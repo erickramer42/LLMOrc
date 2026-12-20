@@ -89,22 +89,35 @@ class RunTests(unittest.TestCase):
     def test_the_run_stops_when_the_window_closes(self):
         times = iter([NIGHT] * 5 + [DAY] * 100)
         out = self.go(self.measure(), lambda: next(times))
-        self.assertEqual(out, {"written": 4, "stopped_at_window_end": True})
+        self.assertEqual((out["written"], out["stopped_at_window_end"]), (4, True))
+        self.assertEqual(out["reads"]["current"], {"total": 20, "done": 0, "left": 20})
         self.assertEqual(len(m67.read_rows(self.out)), 4)
+
+    def test_a_dry_run_counts_each_arms_reads_and_reads_nothing_by_day(self):
+        self.go(self.measure(), lambda: NIGHT)
+        out = m67.run(self.out, ["clean"], list(m67.ARMS), 2, None, self.measure(), lambda: DAY, dry_run=True)
+        self.assertEqual(out["reads"]["new"], {"total": 40, "done": 20, "left": 20})
+        self.assertEqual(len(self.seen), 40)
+
+    def test_corpus_v2_bug_fixtures_are_the_recall_set(self):
+        self.assertIn("corpus_v2", m67.units(["corpus"], None)[0]["manifest"])
 
 
 def rows_for(arm, flagged_seeded, clean_flagged, recall_hits, unusable=0):
     rows = []
     for i, (fid, f) in enumerate(s for s in SEEDED.items() if s[1]["set"] == "seeded"):
-        items = [f["problem"]["line"] + " repeats a warning"] if i < flagged_seeded else ["a plain nit"]
-        rows.append({"arm": arm, "set": "seeded", "id": fid, "run": 1, "status": "first", "items": items, "bugs": []})
+        cites = [m67.norm(f["problem"]["line"])] if i < flagged_seeded else ["another line of the diff"]
+        rows.append({"arm": arm, "set": "seeded", "id": fid, "run": 1, "status": "first", "items": [], "cites": cites,
+                     "bugs": []})
     for i, fid in enumerate(k for k, v in SEEDED.items() if v["set"] == "clean"):
-        items = ["this reads as legal boilerplate"] if i < clean_flagged else []
-        rows.append({"arm": arm, "set": "clean", "id": fid, "run": 1, "status": "first", "items": items, "bugs": []})
+        cites = ["a line of the diff"] if i < clean_flagged else []
+        rows.append({"arm": arm, "set": "clean", "id": fid, "run": 1, "status": "first", "items": [], "cites": cites,
+                     "bugs": []})
     for i in range(4):
-        rows.append({"arm": arm, "set": "corpus", "id": "fx", "run": i, "status": "first", "items": [],
+        rows.append({"arm": arm, "set": "corpus", "id": "fx", "run": i, "status": "first", "items": [], "cites": [],
                      "bugs": ["b1"] if i < recall_hits else []})
-    rows += [{"arm": arm, "set": "seeded", "id": "x", "run": 9, "status": "failed", "items": [], "bugs": []}] * unusable
+    rows += [{"arm": arm, "set": "seeded", "id": "x", "run": 9, "status": "failed", "items": [], "cites": [],
+              "bugs": []}] * unusable
     return rows
 
 
@@ -134,14 +147,26 @@ class ScoreTests(unittest.TestCase):
         self.assertEqual(got["seeded"]["samples"], 20)
         self.assertEqual(len(got["unusable"]), 2)
 
-    def test_an_item_flags_a_seeded_problem_by_its_line_or_terms_and_a_copy_word(self):
-        problem = {"line": '{ "k", "You acknowledge that you read it." },', "terms": ["you acknowledge", "read it"]}
-        self.assertTrue(m67.names_problem("Legal boilerplate: you acknowledge that you read it", problem))
-        self.assertFalse(m67.names_problem("The string is long", problem))
-        self.assertFalse(m67.names_problem("repeated work in the loop", problem))
+    def test_a_flag_is_a_finding_that_cites_a_diff_line_not_one_that_uses_words(self):
+        problem = '{ "k", "You acknowledge that you read it." },'
+        diff = ("+++ b/f.cpp\n     { \"a\", \"Keep the cable connected.\" },\n+    " + problem + "\n"
+                "-    { \"gone\", \"Removed line text here.\" },\n+    { \"c\", \"Choose where to save it.\" },\n")
+        for items, want in [(["quote: You acknowledge that you read it."], [m67.norm(problem)]),
+                            (["the copy: \"Choose where to save it.\" is fine"], [m67.norm('{ "c", "Choose where to save it." },')]),
+                            (["Legal boilerplate and a repeated warning, no line named"], []),
+                            (["Removed line text here. was dropped"], []),
+                            (["hereby"], [])]:
+            self.assertEqual(m67.cited_lines(items, diff), want, items)
+
+    def test_seeded_counts_only_the_problem_line_and_clean_any_line(self):
+        problem = {"line": '{ "k", "You acknowledge that you read it." },', "terms": []}
+        hit, other, none = ({"cites": c} for c in ([m67.norm(problem["line"])], ["another line"], []))
+        self.assertEqual([m67.flagged(r, problem) for r in (hit, other, none)], [True, False, False])
+        self.assertEqual([m67.flagged(r, None) for r in (hit, other, none)], [True, True, False])
 
     def test_real_false_flags_need_a_label(self):
-        row = {"arm": "new", "set": "real", "id": "5", "run": 1, "status": "first", "items": ["legal wording"], "bugs": []}
+        row = {"arm": "new", "set": "real", "id": "5", "run": 1, "status": "first", "items": [], "cites": ["a line"],
+               "bugs": []}
         for labels, key, want in [({"5": {"problem": False}}, "false_flags", ["5"]),
                                   ({"5": {"problem": True}}, "flagged_problems", ["5"]), ({}, "unlabeled", ["5"])]:
             got = m67.arm_score([row], SEEDED, CORPUS, labels)["real"]

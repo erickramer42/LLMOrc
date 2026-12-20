@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Callable, Dict, Iterator, List, Optional
 
 from eval_harness.common import m1_hits, parse_blocker, read_input, reviewer_status
-from eval_harness.corpus import MANIFEST as CORPUS_MANIFEST
+from eval_harness.corpus import MANIFEST_V2 as CORPUS_MANIFEST
 from eval_harness.corpus import REPO_ROOT, load_manifest
 from llmorch import ui_copy_prompt
 
@@ -31,8 +31,8 @@ SEEDED_MIN = Fraction(60, 100)
 CLEAN_MAX = 1
 ITEM_KEYS = ("blockers", "questions", "nits")
 UNUSABLE = ("failed", "refused")
-COPY_WORDS = re.compile(r"repeat\w*|already|duplicat\w*|redundan\w*|boilerplate|legal\w*|disclaim\w*|hereby|own risk|acknowledg\w*",
-                        re.IGNORECASE)
+LITERAL = re.compile(r"\"((?:[^\"\\]|\\.)*)\"")
+MIN_KEY = 8
 
 Measure = Callable[..., dict]
 Fetch = Callable[[str, str, List[str]], str]
@@ -126,7 +126,7 @@ def sample(unit: dict, arm: str, run: int, measure: Measure) -> dict:
     with arm_env(arm):
         res = measure(unit["proposal"], unit["diff"], "", header_artifact=False, **kwargs)
     row = {"arm": arm, "set": unit["set"], "id": unit["id"], "run": run, "record_path": res.get("record_path"),
-           "status": "refused", "items": [], "bugs": []}
+           "status": "refused", "items": [], "cites": [], "bugs": []}
     if "input_refused" in res or not res.get("record_path"):
         return row
     rec = json.loads(Path(res["record_path"]).read_text(encoding="utf-8"))
@@ -138,19 +138,27 @@ def sample(unit: dict, arm: str, run: int, measure: Measure) -> dict:
     row["prompt_version"] = rec["metadata"].get("prompt_version")
     row["items"] = [str(x) for key in ITEM_KEYS for x in reply.get(key, []) or []]
     stored = [parse_blocker(str(b))["hedge_text"] for b in reply.get("blockers", []) or []]
+    row["cites"] = cited_lines(row["items"], unit["diff"])
     row["bugs"] = sorted({b["id"] for b in unit.get("bugs", []) for s in stored if m1_hits(s, b["symbols"])})
     return row
 
 
 def run(out: Path, sets: List[str], arms: List[str], runs: int, repo: Optional[str], measure: Measure,
         now: Callable[[], datetime] = datetime.now, fetch: Fetch = git_diff,
-        frame: Callable[[], object] = contextlib.nullcontext) -> dict:
-    """Appends one row per (arm, diff, run) not yet done; stops when the 23:00 to 04:00 window closes."""
-    if not in_window(now()):
+        frame: Callable[[], object] = contextlib.nullcontext, dry_run: bool = False) -> dict:
+    """Appends one row per (arm, diff, run) not yet done; stops when the 23:00 to 04:00 window closes. Reports each
+    arm's reads: all of them, those done and those left; a dry run reads nothing and may run any time."""
+    if not dry_run and not in_window(now()):
         raise SystemExit("ERROR: outside the 23:00 to 04:00 window; run again then")
     have = done_keys(read_rows(out))
     made, stopped = 0, False
     todo = units(sets, repo, fetch)
+    total = len(todo) * runs
+    reads = {a: {"total": total, "done": sum(k[0] == a and k[1] in sets for k in have), "left": 0} for a in arms}
+    for a in arms:
+        reads[a]["left"] = sum((a, u["set"], u["id"], n) not in have for u in todo for n in range(1, runs + 1))
+    if dry_run:
+        return {"reads": reads, "written": 0}
     with frame():
         for arm in arms:
             for unit in todo:
@@ -168,30 +176,35 @@ def run(out: Path, sets: List[str], arms: List[str], runs: int, repo: Optional[s
                     break
             if stopped:
                 break
-    return {"written": made, "stopped_at_window_end": stopped}
+    return {"reads": reads, "written": made, "stopped_at_window_end": stopped}
 
 
 def norm(text: str) -> str:
-    return re.sub(r"\s+", " ", text.lower()).strip()
+    return re.sub(r"\s+", " ", text.replace("\\", "").lower()).strip()
 
 
-def is_copy_flag(item: str) -> bool:
-    return bool(COPY_WORDS.search(item))
+def line_keys(content: str) -> List[str]:
+    """What a finding may quote of one diff line: the whole line or one of its string literals."""
+    keys = [norm(content)] + [norm(m) for m in LITERAL.findall(content)]
+    return [k for k in keys if len(k) >= MIN_KEY]
 
 
-def names_problem(item: str, problem: dict) -> bool:
-    """An item flags a seeded problem when it is a copy flag that quotes the problem line or names enough of its terms."""
-    if not is_copy_flag(item):
-        return False
-    text, line = norm(item), norm(problem["line"])
-    terms = [t.lower() for t in problem["terms"]]
-    return line in text or sum(t in text for t in terms) >= min(2, len(terms))
+def cited_lines(items: List[str], diff: str) -> List[str]:
+    """The diff's added and unchanged lines (normalized) that any finding quotes."""
+    text = norm(" ".join(items))
+    found = []
+    for line in diff.splitlines():
+        if line[:1] in ("+", " ") and not line.startswith("+++"):
+            if any(k in text for k in line_keys(line[1:])) and norm(line[1:]) not in found:
+                found.append(norm(line[1:]))
+    return found
 
 
 def flagged(row: dict, problem: Optional[dict]) -> bool:
+    """A finding of any severity that cites a line of the diff; for a seeded diff only the problem line counts."""
     if problem is None:
-        return any(is_copy_flag(i) for i in row["items"])
-    return any(names_problem(i, problem) for i in row["items"])
+        return bool(row["cites"])
+    return norm(problem["line"]) in row["cites"]
 
 
 def recall(rows: List[dict], corpus: List[dict]) -> Optional[Fraction]:
@@ -216,14 +229,14 @@ def arm_score(rows: List[dict], seeded: Dict[str, dict], corpus: List[dict], rea
             real_unlabeled.add(r["id"])
         elif flagged(r, None):
             (real_true if label["problem"] else real_false).add(r["id"])
-    per_diff = {s: round(sum(sum(is_copy_flag(i) for i in r["items"]) for r in by_set[s]) / len(by_set[s]), 2)
+    per_diff = {s: round(sum(len(r["cites"]) for r in by_set[s]) / len(by_set[s]), 2)
                 for s in ("seeded", "clean", "real") if by_set[s]}
     return {"seeded": {"samples": len(by_set["seeded"]), "flagged": len(hits),
                        "missed": sorted({r["id"] for r in by_set["seeded"]} - {r["id"] for r in hits})},
             "clean": {"controls": len({r["id"] for r in by_set["clean"]}), "false_flags": clean},
             "real": {"diffs": len({r["id"] for r in by_set["real"]}), "false_flags": sorted(real_false),
                      "flagged_problems": sorted(real_true), "unlabeled": sorted(real_unlabeled)},
-            "flags_per_diff": per_diff, "recall": recall(by_set["corpus"], corpus),
+            "reads": len(rows), "flags_per_diff": per_diff, "recall": recall(by_set["corpus"], corpus),
             "unusable": [f"{r['set']}/{r['id']}#{r['run']}" for r in rows if r["status"] in UNUSABLE]}
 
 
@@ -273,6 +286,7 @@ def main(argv=None, measure: Optional[Measure] = None, now: Callable[[], datetim
     go.add_argument("--arm", dest="arms", action="append", choices=ARMS)
     go.add_argument("--runs", type=int, default=1)
     go.add_argument("--repo", help="a clone of the project, for the real set's diffs")
+    go.add_argument("--dry-run", action="store_true", help="print each arm's read count; read nothing, any hour")
     sub.add_parser("score", help="the registered measures and the ship rule, no model")
     args = ap.parse_args(argv)
     if args.cmd == "score":
@@ -283,7 +297,7 @@ def main(argv=None, measure: Optional[Measure] = None, now: Callable[[], datetim
         from llmorch.gpu_run import live_run
         measure, frame = run_round1_review, frame or live_run
     print(json.dumps(run(args.out, args.sets or list(SETS), args.arms or list(ARMS), args.runs, args.repo,
-                         measure, now, fetch, frame or contextlib.nullcontext), indent=1))
+                         measure, now, fetch, frame or contextlib.nullcontext, args.dry_run), indent=1))
     return 0
 
 
