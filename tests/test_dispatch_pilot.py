@@ -195,6 +195,16 @@ class Stops(unittest.TestCase):
         self.assertIn("stopped (tokens) with uncommitted work", out["note"])
         self.assertTrue(any("lock" in c for c in calls))
 
+    def test_a_draft_end_with_a_dirty_tree_stays_draft_and_is_not_locked(self):
+        calls = []
+
+        def git(args, **kw):
+            calls.append(args)
+            return completed(" ?? stray.txt") if "status" in args else self.git(args, **kw)
+        out = self.go(FakeHub(raw_pull(draft=True, branch="dispatch/x")), [assistant("m1", 10), result_event()], run=git)
+        self.assertEqual(out["state"], "draft")
+        self.assertFalse(any("lock" in c for c in calls))
+
     def test_a_clean_exit_with_no_pull_request_stays_blocked(self):
         out = self.go(FakeHub(), [assistant("m1", 10), result_event()])
         self.assertEqual(out["state"], "blocked")

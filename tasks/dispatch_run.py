@@ -100,7 +100,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
             changes.update(state="failed", note=f"the client exited {client.code} with no result")
         else:
             changes.update(_finish(cfg, hub, rec, _pushed(tree, run)))
-        if tree and changes.get("state") != "merge-ready" and dispatch_job.dirty(tree, run):
+        if tree and not (changes.get("pr") or rec.get("pr")) and dispatch_job.dirty(tree, run):
             was = f"{changes['state']} ({changes['stop']})" if changes.get("stop") else changes["state"]
             dispatch_job.keep_worktree(cfg, tree, run)
             changes.update(state="unfinished", note=f"{was} with uncommitted work in {tree}: finish it there")
