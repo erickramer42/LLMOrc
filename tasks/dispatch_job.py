@@ -96,7 +96,10 @@ def make_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Pat
     cfg.worktree_root.mkdir(parents=True, exist_ok=True)
     before = rec.get("prev_worktree")
     if before and Path(before).exists() and Path(before) != path:
-        _git(cfg.repo, "worktree", "remove", "--force", "--force", before, run=run)
+        why = holds_work(cfg, before, run)
+        if why:
+            raise JobError(f"the earlier worktree {before} {why}: finish it there, nothing was removed")
+        _git(cfg.repo, "worktree", "remove", "--force", before, run=run)
     if rec["kind"] == "fix":
         fetch(cfg, rec["branch"], run)
         _git(cfg.repo, "worktree", "add", "-B", rec["branch"], str(path), f"origin/{rec['branch']}", run=run)
@@ -114,7 +117,7 @@ def make_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Pat
 def remove_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> None:
     """The worktree of a merged or closed pull request; the branch is never deleted."""
     if rec.get("worktree") and Path(rec["worktree"]).exists():
-        _git(cfg.repo, "worktree", "remove", "--force", "--force", rec["worktree"], run=run)
+        _git(cfg.repo, "worktree", "remove", "--force", rec["worktree"], run=run)
 
 
 def dirty(tree: Path, run: Callable = subprocess.run) -> bool:
@@ -122,6 +125,26 @@ def dirty(tree: Path, run: Callable = subprocess.run) -> bool:
     out = run(["git", "-C", str(tree), "status", "--porcelain", "--untracked-files=all"], capture_output=True, text=True,
               encoding="utf-8", check=False)
     return out.returncode == 0 and bool((out.stdout or "").strip())
+
+
+def locked(cfg: Config, tree: str, run: Callable = subprocess.run) -> bool:
+    """Whether git lists the worktree as locked."""
+    out = run(["git", "-C", str(cfg.repo), "worktree", "list", "--porcelain"], capture_output=True, text=True,
+              encoding="utf-8", check=False)
+    here = False
+    for line in (out.stdout or "").splitlines():
+        if line.startswith("worktree "):
+            here = Path(line[9:]).resolve() == Path(tree).resolve()
+        elif here and line.split(" ")[0] == "locked":
+            return True
+    return False
+
+
+def holds_work(cfg: Config, tree: str, run: Callable = subprocess.run) -> str:
+    """Why an earlier worktree must stay (uncommitted work or a lock), or an empty string."""
+    if dirty(Path(tree), run):
+        return "has uncommitted work"
+    return "is locked" if locked(cfg, tree, run) else ""
 
 
 def keep_worktree(cfg: Config, tree: Path, run: Callable = subprocess.run) -> None:

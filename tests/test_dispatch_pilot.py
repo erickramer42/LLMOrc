@@ -27,6 +27,7 @@ from tasks import (  # noqa: E402
     pr_watch,
 )
 from tasks.dispatch_env import Files  # noqa: E402
+from tasks.dispatch_job import JobError  # noqa: E402
 from tests.dispatch_fakes import (  # noqa: E402
     FakeClient,
     FakeHub,
@@ -144,7 +145,7 @@ class Stops(unittest.TestCase):
             return completed("")
         if "rev-parse" in args:
             return completed(HEAD + "\n")
-        if "worktree" in args:
+        if "add" in args:
             Path(args[args.index("add") + 3]).mkdir(parents=True, exist_ok=True)
         return completed()
 
@@ -180,6 +181,19 @@ class Stops(unittest.TestCase):
         self.assertIn("uncommitted", out["note"])
         self.assertTrue(any("lock" in c for c in calls))
         self.assertIn("unfinished", self.sent[0])
+
+    def test_a_budget_stop_with_a_dirty_tree_is_unfinished_locked_and_keeps_the_reason(self):
+        calls = []
+
+        def git(args, **kw):
+            calls.append(args)
+            if "status" in args:
+                return completed(" M a.py")
+            return self.git(args, **kw)
+        out = self.go(FakeHub(), [assistant("m1", 80)], run=git)
+        self.assertEqual((out["state"], out["stop"]), ("unfinished", "tokens"))
+        self.assertIn("stopped (tokens) with uncommitted work", out["note"])
+        self.assertTrue(any("lock" in c for c in calls))
 
     def test_a_clean_exit_with_no_pull_request_stays_blocked(self):
         out = self.go(FakeHub(), [assistant("m1", 10), result_event()])
@@ -290,16 +304,62 @@ class Retry(unittest.TestCase):
             return completed()
         fresh = job(kind="task", retry="fresh", prev_worktree=str(old), round=1, pr=None)
         dispatch_job.make_worktree(self.cfg, fresh, run)
-        self.assertEqual(calls[0][-4:], ["remove", "--force", "--force", str(old)])
+        self.assertEqual(next(c for c in calls if "remove" in c)[-3:], ["remove", "--force", str(old)])
         self.assertEqual(calls[-1][-5:-2], ["add", "-B", "dispatch/x"])
         self.assertTrue(calls[-1][-1].endswith("origin/main"))
         calls.clear()
         dispatch_job.make_worktree(self.cfg, job(kind="fix", prev_worktree=str(old), round=1), run)
-        self.assertEqual(calls[0][-4:], ["remove", "--force", "--force", str(old)])
+        self.assertEqual(next(c for c in calls if "remove" in c)[-3:], ["remove", "--force", str(old)])
         self.assertEqual(calls[-1][-1], "origin/dispatch/x")
         calls.clear()
         dispatch_job.make_worktree(self.cfg, job(kind="task", retry="resume", round=1), run)
         self.assertEqual(calls[-1][-1], "dispatch/x")
+
+    def test_an_earlier_worktree_with_work_or_a_lock_is_never_removed(self):
+        old = self.root / "old"
+        old.mkdir()
+        calls = []
+        cases = [("dirty", lambda c: completed(" M a.py") if "status" in c else completed()),
+                 ("locked", lambda c: completed(f"worktree {old}\nlocked reason\n") if "list" in c else completed())]
+        for label, answer in cases:
+            with self.subTest(label):
+                calls.clear()
+
+                def run(cmd, answer=answer, **kw):
+                    calls.append(cmd)
+                    return answer(cmd)
+                with self.assertRaises(JobError) as ctx:
+                    dispatch_job.make_worktree(self.cfg, job(kind="task", retry="fresh", prev_worktree=str(old), round=1), run)
+                self.assertIn("nothing was removed", str(ctx.exception))
+                self.assertFalse(any("remove" in c or "add" in c for c in calls))
+
+    def test_remove_worktree_leaves_a_locked_tree(self):
+        tree = self.root / "t"
+        tree.mkdir()
+
+        def run(cmd, **kw):
+            return completed("", 128, "cannot remove a locked working tree") if "remove" in cmd else completed()
+        with self.assertRaises(JobError):
+            dispatch_job.remove_worktree(self.cfg, {"worktree": str(tree)}, run)
+        self.assertTrue(tree.exists())
+        calls = []
+        dispatch_job.remove_worktree(self.cfg, {"worktree": str(tree)}, lambda c, **k: calls.append(c) or completed())
+        self.assertEqual(calls[0][-3:], ["remove", "--force", str(tree)])
+
+    def test_a_retry_of_a_faulted_job_whose_tree_has_work_is_unfinished_and_locked(self):
+        tree = self.root / "kept"
+        tree.mkdir()
+        rec = job(state="failed", pr=None, worktree=str(tree), round=0)
+        calls, told = [], []
+
+        def run(cmd, **kw):
+            calls.append(cmd)
+            return completed(" M a.py") if "status" in cmd else completed()
+        out = dispatch_retry.start(self.cfg, FakeHub(), rec, [rec], lambda k, t: told.append(t) or t, mock.Mock(), run)
+        self.assertEqual(rec["state"], "unfinished")
+        self.assertIn("no retry", out)
+        self.assertTrue(any("lock" in c for c in calls))
+        self.assertTrue(told)
 
     def test_fill_reports_a_lost_job_and_retries_it(self):
         records = job(state="running", runner_pid=99999, pr=None)
