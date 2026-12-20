@@ -1,5 +1,6 @@
 """agent_tools rule-check: deterministic checks of a project's prose rules, each on a good tree and a bad one."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import os
 import subprocess

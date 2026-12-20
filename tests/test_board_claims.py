@@ -1,5 +1,6 @@
 """Tests of the claim lease (ADR-0022): one claim per worker, a lease per worker, the pool as fallback; stdio covers stdio-* (ADR-0029)."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import sys
 from pathlib import Path

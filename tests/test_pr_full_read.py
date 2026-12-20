@@ -1,5 +1,6 @@
 """Tests of the full read a safety or abi read in part queues (ADR-0013): its scoped diff, its answer merged into the review, one per head, and the reviewer's move turning red."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import sys
 import unittest

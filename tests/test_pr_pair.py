@@ -1,5 +1,6 @@
 """Tests of two first readers (ADR-0013): the union of both sides, the wait for the second, and what a pair's first read freezes."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import sys
 import unittest

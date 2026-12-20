@@ -1,5 +1,6 @@
 """agent_tools task-tokens: per-task tokens read from lane session transcripts, from small fixture transcripts."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import sys
 import tempfile

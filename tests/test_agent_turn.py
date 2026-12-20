@@ -1,5 +1,6 @@
 """agent_tools turn: the per-machine queue, test lock and build slots, and a project's verify commands run through them."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import os
 import shutil

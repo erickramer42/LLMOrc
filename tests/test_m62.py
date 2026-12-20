@@ -1,5 +1,6 @@
 """Tests of the Sixty-Second Measurement's classification, runs, spend cap and score; stand-in worker and runner, no model."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import sys
 import tempfile

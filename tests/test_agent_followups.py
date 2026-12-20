@@ -1,5 +1,6 @@
 """agent_tools followups on a temporary git repository and a sample roadmap section."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

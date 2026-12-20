@@ -1,5 +1,6 @@
 """Tests of the escape loop's nightly and weekly passes with no model and no git (ADR-0161)."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import sys
 import tempfile

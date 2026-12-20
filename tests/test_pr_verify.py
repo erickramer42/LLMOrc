@@ -1,5 +1,6 @@
 """Tests of a second model's check of each blocker (ADR-0013): who checks, what holds, the wait, the replay and the pool's spend."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import sys
 from pathlib import Path

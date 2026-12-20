@@ -1,5 +1,6 @@
 """agent_tools run on small local commands that replay recorded logs."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

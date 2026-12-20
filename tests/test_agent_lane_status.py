@@ -1,5 +1,6 @@
 """agent_tools lane-status and lanes on temp git repos, a temp coordination file and recorded verify-turn and precheck state files: no network."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

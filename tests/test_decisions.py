@@ -1,5 +1,6 @@
 """Tests of a project's decided rules reaching the pool reader, the tribunal and the hosted check as fenced data."""
 
+import clean_env  # noqa: F401  # isort: skip
 import dataclasses
 import json
 import os

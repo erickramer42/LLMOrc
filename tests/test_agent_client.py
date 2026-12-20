@@ -1,5 +1,6 @@
 """Tests of agent_client and eval_harness.raw_call against the fake HTTP layer."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

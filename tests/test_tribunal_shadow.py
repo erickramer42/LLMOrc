@@ -1,5 +1,6 @@
 """Tests of pr-watch's tribunal shadow copies (ADR-0056): posted beside a pull request's read, never part of its review."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import sys
 from datetime import datetime, timezone

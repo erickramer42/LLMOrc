@@ -1,5 +1,6 @@
 """agent_tools health on fixture record directories: each service's staleness, the reads, the keeper STOP, the budget and the verdict (ADR-0120)."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

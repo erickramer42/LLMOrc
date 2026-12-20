@@ -1,5 +1,6 @@
 """Tests of the worker pool pricing a call from its tokens (ADR-0074), with the model command faked."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import subprocess
 import sys

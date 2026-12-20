@@ -1,5 +1,6 @@
 """Reads of a renamed-file change over the cap: path rewrites counted as moved, and what remains read in groups of files (ADR-0013)."""
 
+import clean_env  # noqa: F401  # isort: skip
 import shutil
 import sys
 import tempfile

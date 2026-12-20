@@ -1,5 +1,6 @@
 """agent_tools grades: the thresholds, the per-area figures from records and git, and the written rows (ADR-0126)."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

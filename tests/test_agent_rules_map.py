@@ -1,5 +1,6 @@
 """agent_tools rules-map: rules split from an agent doc and a rules folder, each mapped to its enforcer."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import os
 import sys

@@ -1,5 +1,6 @@
 """Tests of the agent tools' usage log: what one call writes, what it never writes, its caller, and the usage count."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

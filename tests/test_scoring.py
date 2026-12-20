@@ -1,5 +1,6 @@
 """Tests of the measurement scorers: probe, bake-off, rounds 1 and 2, replay, outside, runaway."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

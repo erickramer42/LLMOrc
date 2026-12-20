@@ -1,5 +1,6 @@
 """The precheck pre-push hook: install into a temp git repo, the pushed ranges, a compile database outside the checkout."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import os
 import shutil

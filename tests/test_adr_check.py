@@ -1,4 +1,5 @@
 """Tests of scripts/adr_check.py: ADRs as numbered files and as area-file entries, the measurement shas and the README index."""
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import importlib.util
 import io

@@ -1,5 +1,6 @@
 """agent_tools brief and board set-row on a temp project: the start footer and the coordination table's rows."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

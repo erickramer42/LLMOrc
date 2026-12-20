@@ -1,5 +1,6 @@
 """stale_pins on Havne #274's diff and its test_socketcan_clock.cpp at the base (docs/fixtures/agent_stale_pins), and on small diffs."""
 
+import clean_env  # noqa: F401  # isort: skip
 import subprocess
 import sys
 import tempfile

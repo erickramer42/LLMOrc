@@ -1,5 +1,6 @@
 """The services that run with no session: the scheduled-task definitions for the keeper and the MCP server, the tribunal task held off during a live-model run and restored on any exit, and the keeper's shortcut (ADR-0088, ADR-0089); no schtasks, PowerShell or Lumo runs."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

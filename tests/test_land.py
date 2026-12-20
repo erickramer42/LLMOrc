@@ -1,5 +1,6 @@
 """Tests of the land step (ADR-0144): the queue's order, each landing path and each refusal, with git, gh and the inboxes faked."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import importlib.util
 import io

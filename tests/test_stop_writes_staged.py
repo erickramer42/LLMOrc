@@ -1,4 +1,5 @@
 """Tests of scripts/stop_writes_staged.py: which staged files trigger the scan, and the message on a hit."""
+import clean_env  # noqa: F401  # isort: skip
 import importlib.util
 import unittest
 from pathlib import Path

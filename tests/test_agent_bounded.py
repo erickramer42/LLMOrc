@@ -1,5 +1,6 @@
 """agent_tools.bounded kills a hung child and everything it started at the deadline."""
 
+import clean_env  # noqa: F401  # isort: skip
 import subprocess
 import sys
 import time

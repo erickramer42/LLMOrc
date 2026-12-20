@@ -1,5 +1,6 @@
 """agent_tools restack on temporary git repositories that reproduce a stack whose parent pull request was squash-merged."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

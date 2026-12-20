@@ -1,5 +1,6 @@
 """Generated files in precheck: which specs a range touches, the check command's outcomes, and the lanes.json section."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

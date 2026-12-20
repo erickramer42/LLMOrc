@@ -1,5 +1,6 @@
 """agent_tools weekly-cleanup on a temp git project: the three finders, the mechanical fixes on one branch, the pull request body and each refusal (ADR-0152)."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

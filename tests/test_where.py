@@ -1,5 +1,6 @@
 """Tests of the symbol pass and agent_tools where on a small C++, QML and Python repository."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import subprocess

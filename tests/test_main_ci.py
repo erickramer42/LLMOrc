@@ -1,5 +1,6 @@
 """Tests of main's red streaks (ADR-0082): one line when main turns red naming the merge, one when it is green again, and pr-actions' label for a red main shares."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import hashlib
 import io

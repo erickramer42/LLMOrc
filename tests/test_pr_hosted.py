@@ -1,5 +1,6 @@
 """Tests of the hosted check of a pull request read's blockers (ADR-0091): supported, refuted, unclear, a failed call and the setting off, through pr-watch; no model."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import sys
 import unittest

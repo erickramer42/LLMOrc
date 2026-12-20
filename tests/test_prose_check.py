@@ -1,5 +1,6 @@
 """The prose check on commit messages and pull request text: the command, gh's pull request text and precheck's warning."""
 
+import clean_env  # noqa: F401  # isort: skip
 import io
 import json
 import shutil

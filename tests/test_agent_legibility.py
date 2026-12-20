@@ -1,5 +1,6 @@
 """agent_tools legibility on scratch git repositories: each metric passing and failing, the config layers, the command."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

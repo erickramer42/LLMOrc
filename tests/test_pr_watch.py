@@ -1,5 +1,6 @@
 """Tests of pr-watch (ADR-0013): each open pull request's next safe step, against a fake gh."""
 
+import clean_env  # noqa: F401  # isort: skip
 import itertools
 import json
 import sys

@@ -1,5 +1,6 @@
 """agent_tools prune on real git repositories and a fake gh: each keep's reason, each removal, the tag and the refusals."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

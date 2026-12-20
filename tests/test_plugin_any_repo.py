@@ -1,5 +1,6 @@
 """The install into a repository with no remote, no CI workflow and no agent instructions (ADR-0119)."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

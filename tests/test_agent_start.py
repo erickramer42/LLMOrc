@@ -1,5 +1,6 @@
 """agent_tools start on temp git repositories: the checkout's place, each kind of stale claim, the smoke run, the health verdict and the exit codes (ADR-0122)."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

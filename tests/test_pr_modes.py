@@ -1,5 +1,6 @@
 """Tests of the per-pull-request modes a label gives pr-watch (ADR-0129): check posts nothing, threads_only reads nothing new, drive is the default, and any doubt means check."""
 
+import clean_env  # noqa: F401  # isort: skip
 import dataclasses
 import json
 import sys

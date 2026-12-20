@@ -1,5 +1,6 @@
 """Tests of the author's replies in a re-review (ADR-0034): a delta read's replies, and concerns answered with file:line evidence carried to later heads."""
 
+import clean_env  # noqa: F401  # isort: skip
 import sys
 from pathlib import Path
 

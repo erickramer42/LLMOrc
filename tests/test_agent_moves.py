@@ -1,5 +1,6 @@
 """agent_tools moves on temp git repositories: a split that only moves lines, and ones that do not."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

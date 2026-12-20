@@ -1,5 +1,6 @@
 """Tests of profile-init (ADR-0051): a drafted profile, its index and projects.json entry, or nothing."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json
