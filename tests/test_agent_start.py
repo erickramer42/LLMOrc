@@ -218,7 +218,7 @@ class PauseTest(Repo):
     def test_the_cli_exits_one_with_lines_and_zero_silent_and_a_missing_config_exits_two(self):
         git(self.root, "worktree", "add", "-q", "-b", "feat/x", str(self.root.parent / "wt-x"), "main")
         git(self.root.parent / "wt-x", "commit", "--allow-empty", "-qm", "e")
-        args = SimpleNamespace(pause=True, project=None, no_fetch=True, json=False)
+        args = SimpleNamespace(pause=True, health=False, project=None, no_fetch=True, json=False)
         for text, code in (("none", 1), ("wt-x feat/x", 0)):
             self.notes(text)
             out, cwd = io.StringIO(), os.getcwd()
