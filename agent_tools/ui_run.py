@@ -15,8 +15,8 @@ OFFLINE = ("mock", "replay")
 SCHEME = re.compile(r"\b([A-Za-z][A-Za-z0-9+.-]*)://")
 SURROGATE = ["--target", "ecuio-j2534-surrogate", "fake_j2534", "fake_j2534_legacy"]
 APP = Path("app/Release/havne.exe")
+OFFSCREEN = "qoffscreen.dll"
 CLI = Path("cli/Release/havne-cli.exe")
-STARTED = r"\S"
 GRAB_MISSING = "grab hook missing: the app has no HAVNE_GRAB_DIR screen grab yet"
 
 
@@ -59,12 +59,31 @@ def scratch(repo: Path, base: Path | None = None) -> Path:
     return folder
 
 
-def app_env(folder: Path, env: dict) -> dict:
+def plugin_path(plan: Plan, env: dict) -> str | None:
+    """The folder holding qoffscreen.dll when the build does not ship it (None when it does): the environment's own
+    QT_QPA_PLATFORM_PLUGIN_PATH, else the Qt kit the build tree's CMakeCache names. Without the plugin the app
+    opens a fatal-error dialog on the desktop, so a run without one is refused."""
+    have = plan.repo / plan.build_dir / APP.parent / "platforms" / OFFSCREEN
+    if have.exists():
+        return None
+    cache = plan.repo / plan.build_dir / "CMakeCache.txt"
+    text = cache.read_text(encoding="utf-8", errors="replace") if cache.exists() else ""
+    kit = re.search(r"^Qt6_DIR:\w+=(.+)$", text, re.MULTILINE)
+    options = [env.get("QT_QPA_PLATFORM_PLUGIN_PATH", "")] + ([str(Path(kit.group(1)).parents[2] / "plugins" / "platforms")] if kit else [])
+    for folder in options:
+        if folder and (Path(folder) / OFFSCREEN).exists():
+            return folder
+    raise UiRunError(f"no {OFFSCREEN} beside the app or in its Qt kit: set QT_QPA_PLATFORM_PLUGIN_PATH to a Qt "
+                     f"platforms folder that has it (without it the app opens an error dialog on the desktop)")
+
+
+def app_env(folder: Path, env: dict, plugins: str | None = None) -> dict:
     out = {k: v for k, v in env.items() if not k.startswith("ECUIO_FAKE_")}
     appdata = folder / "appdata"
     for sub in ("settings", "appdata", "local"):
         (folder / sub).mkdir(exist_ok=True)
-    return out | {"HAVNE_SETTINGS_DIR": str(folder / "settings"), "APPDATA": str(appdata),
+    extra = {"QT_QPA_PLATFORM_PLUGIN_PATH": plugins} if plugins else {}
+    return out | extra | {"HAVNE_SETTINGS_DIR": str(folder / "settings"), "APPDATA": str(appdata),
                   "LOCALAPPDATA": str(folder / "local"), "QT_QPA_PLATFORM": "offscreen",
                   "QT_QUICK_BACKEND": "software", "QT_QPA_FONTDIR": "C:/Windows/Fonts"}
 
@@ -94,40 +113,63 @@ def run_build(plan: Plan, popen=subprocess.Popen, slot=None, say=print) -> int:
         return go()
 
 
-def run_app(plan: Plan, uri: str | None, ready: str, timeout: float, seconds: float, popen=subprocess.Popen,
-            clock=time.monotonic, sleep=time.sleep, kill=None, base: Path | None = None) -> dict:
-    """Starts the app, waits for a startup line in its output, holds it `seconds`, stops it by PID; rc 0 when it
-    printed the line and was still running, 1 when it exited early or never printed it."""
+def visible_windows(pid: int) -> int:
+    """How many visible top-level windows the process owns (0 off Windows: nothing to count)."""
+    if os.name != "nt":
+        return 0
+    import ctypes
+    from ctypes import wintypes
+    user32, count = ctypes.windll.user32, [0]
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(hwnd, _):
+        owner = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        count[0] += owner.value == pid and bool(user32.IsWindowVisible(hwnd))
+        return True
+
+    user32.EnumWindows(each, 0)
+    return count[0]
+
+
+def run_app(plan: Plan, uri: str | None, ready: str | None, timeout: float, seconds: float, popen=subprocess.Popen,
+            clock=time.monotonic, sleep=time.sleep, kill=None, base: Path | None = None,
+            windows=visible_windows) -> dict:
+    """Starts the app and holds it `seconds` once it is up (its output matches `ready`, or with no `ready` once it
+    has run that long), then stops it by PID; rc 0 when it was up, still running and showed no window, else 1."""
     exe = plan.repo / plan.build_dir / APP
     if not exe.exists():
         raise UiRunError(f"{exe} is not built: run ui-run --build first")
     args = [uri] if uri else []
     offline_only(args)
+    plugins = plugin_path(plan, dict(os.environ))
     folder = scratch(plan.repo, base)
     log = folder / "app.log"
     with log.open("wb") as out:
-        proc = popen([str(exe), *args], cwd=str(plan.repo), env=app_env(folder, dict(os.environ)), stdout=out,
+        proc = popen([str(exe), *args], cwd=str(plan.repo), env=app_env(folder, dict(os.environ), plugins), stdout=out,
                      stderr=subprocess.STDOUT)
         (folder / "app.pid").write_text(f"{proc.pid}\n", encoding="utf-8")
-        found, rc = False, None
+        found, rc, shown = False, None, 0
         deadline = clock() + timeout
         try:
             while clock() < deadline:
-                found = found or bool(re.search(ready, log.read_text(encoding="utf-8", errors="replace")))
+                found = found or bool(ready and re.search(ready, log.read_text(encoding="utf-8", errors="replace")))
                 rc = proc.poll()
-                if rc is not None or found:
+                if rc is not None or found or ready is None:
                     break
                 sleep(0.2)
-            if found and rc is None:
+            if rc is None:
                 sleep(seconds)
+                shown = windows(proc.pid)
                 rc = proc.poll()
+                found = found or ready is None
         finally:
             if proc.poll() is None:
                 stop(proc.pid, kill)
             (folder / "app.pid").unlink(missing_ok=True)
     alive_at_end = rc is None
-    return {"pid": proc.pid, "started": found, "exited_early": not alive_at_end, "log": str(log),
-            "rc": 0 if found and alive_at_end else 1}
+    return {"pid": proc.pid, "started": found, "exited_early": not alive_at_end, "windows": shown,
+            "log": str(log), "rc": 0 if found and alive_at_end and not shown else 1}
 
 
 def run_cli(plan: Plan, argv: list[str], runner=subprocess.run, base: Path | None = None) -> dict:

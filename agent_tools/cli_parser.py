@@ -436,7 +436,7 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     ur.add_argument("--x86-dir", default="build-win32", help="the x86 surrogate's build folder (default build-win32)")
     ur.add_argument("--app", action="store_true", help="start the app offscreen, wait for its startup line, stop it by PID")
     ur.add_argument("--uri", help="the mock:// or replay:// URI passed to the app")
-    ur.add_argument("--ready", default=r"\S", help="a regex for the startup line in the app's output (default any output)")
+    ur.add_argument("--ready", help="a regex for the startup line in the app's output (default: the app has run --seconds)")
     ur.add_argument("--timeout", type=float, default=30.0, help="seconds to wait for the startup line (default 30)")
     ur.add_argument("--seconds", type=float, default=2.0, help="seconds the app must stay up after it (default 2)")
     ur.add_argument("--screen", help="a named screen to grab (needs the app's grab hook; reports it missing until then)")

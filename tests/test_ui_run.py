@@ -26,6 +26,8 @@ class Proc:
 
 
 class Tree(unittest.TestCase):
+    plugin = True
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -35,6 +37,10 @@ class Tree(unittest.TestCase):
             path = self.repo / "build" / exe
             path.parent.mkdir(parents=True)
             path.write_bytes(b"")
+        if self.plugin:
+            plat = self.repo / "build" / ui_run.APP.parent / "platforms"
+            plat.mkdir()
+            (plat / ui_run.OFFSCREEN).write_bytes(b"")
         self.plan = ui_run.Plan(self.repo)
 
 
@@ -79,6 +85,25 @@ class Environment(Tree):
             self.assertTrue(env[key].startswith(str(a)), key)
 
 
+class Plugin(Tree):
+    plugin = False
+
+    def test_missing_offscreen_plugin_is_refused_not_launched(self):
+        with self.assertRaisesRegex(ui_run.UiRunError, "error dialog"):
+            ui_run.run_app(self.plan, None, None, 1.0, 0.0, base=self.base)
+
+    def test_plugin_found_in_the_kit_the_cache_names_or_the_environment(self):
+        kit = self.repo.parent / "Qt" / "6" / "msvc"
+        (kit / "plugins" / "platforms").mkdir(parents=True)
+        (kit / "plugins" / "platforms" / ui_run.OFFSCREEN).write_bytes(b"")
+        cache = self.repo / "build" / "CMakeCache.txt"
+        cache.write_text("Qt6_DIR:PATH=" + kit.as_posix() + "/lib/cmake/Qt6", encoding="utf-8")
+        self.assertEqual(str(kit / "plugins" / "platforms"), str(Path(ui_run.plugin_path(self.plan, {}))))
+        cache.unlink()
+        self.assertEqual(str(kit / "plugins" / "platforms"),
+                         ui_run.plugin_path(self.plan, {"QT_QPA_PLATFORM_PLUGIN_PATH": str(kit / "plugins" / "platforms")}))
+
+
 class App(Tree):
     def run_app(self, proc, **kw):
         stopped = []
@@ -89,8 +114,9 @@ class App(Tree):
             stdout.flush()
             return proc
 
-        out = ui_run.run_app(self.plan, kw.get("uri"), r"ready", 1.0, 0.0, popen, sleep=lambda s: None,
-                             kill=stopped.append, base=self.base)
+        out = ui_run.run_app(self.plan, kw.get("uri"), kw.get("ready", r"ready"), 1.0, 0.0, popen,
+                             sleep=lambda s: None, kill=stopped.append, base=self.base,
+                             windows=lambda pid: kw.get("windows", 0))
         return out, stopped
 
     def test_started_app_is_stopped_by_pid(self):
@@ -100,6 +126,17 @@ class App(Tree):
         self.assertEqual((0, True, [4321]), (out["rc"], out["started"], stopped))
         self.assertEqual("mock://demo", self.seen[0][1])
         self.assertFalse((ui_run.scratch(self.repo, self.base) / "app.pid").exists())
+
+    def test_silent_app_counts_as_up_when_it_stays_running(self):
+        out, stopped = self.run_app(Proc(pid=9), ready=None)
+        self.assertEqual((0, True, [9]), (out["rc"], out["started"], stopped))
+        self.assertEqual(1, self.run_app(Proc(rc=1), ready=None)[0]["rc"])
+
+    def test_a_visible_window_fails_the_run(self):
+        proc = Proc()
+        proc.text = "ready\n"
+        out, stopped = self.run_app(proc, windows=1)
+        self.assertEqual((1, 1, [77]), (out["rc"], out["windows"], stopped))
 
     def test_early_exit_and_missing_line_fail(self):
         crashed = Proc(rc=1)
