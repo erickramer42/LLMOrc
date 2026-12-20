@@ -211,8 +211,26 @@ class SplitRule(NamedTuple):
                      or self.lines is not None and lines > self.lines))
 
 
+def _main_checkout(root: Path) -> Optional[Path]:
+    try:
+        out = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                             cwd=root, capture_output=True, text=True, timeout=10, check=True).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return Path(out).parent if out else None
+
+
 def projects_path() -> Path:
-    return Path(os.environ.get("LLMORCH_PROJECTS_FILE") or REPO_ROOT / "projects.json")
+    env = os.environ.get("LLMORCH_PROJECTS_FILE")
+    if env:
+        return Path(env)
+    here = REPO_ROOT / "projects.json"
+    if here.exists():
+        return here
+    main = _main_checkout(REPO_ROOT)
+    if main is not None and (main / "projects.json").exists():
+        return main / "projects.json"
+    return here
 
 
 @dataclass(frozen=True)
