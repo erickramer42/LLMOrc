@@ -40,7 +40,8 @@ def problem(flows) -> str:
         ok = isinstance(item, dict) and {"name", "sources", "words"} <= set(item) <= {"name", "sources", "words", "keys"} and isinstance(item["name"], str) \
             and bool(item["name"].strip()) and isinstance(item["sources"], list) and bool(item["sources"]) \
             and all(isinstance(g, str) and g.strip() for g in item["sources"]) \
-            and isinstance(item["words"], int) and not isinstance(item["words"], bool) and item["words"] > 0             and _keys_ok(item.get("keys"))
+            and isinstance(item["words"], int) and not isinstance(item["words"], bool) and item["words"] > 0 \
+            and _keys_ok(item.get("keys"))
         if not ok or item["name"] in names:
             return shape + ", names unique"
         names.add(item["name"])
