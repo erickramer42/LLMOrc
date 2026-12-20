@@ -60,8 +60,12 @@ def _row_problems(report: Report, row: Row) -> list:
     return out
 
 
+SHADOW_PREFIX = "shadow-pr-"
+
+
 def _read_problems(report: Report, down: set) -> list:
-    old = [r for r in report.reads if (r["age_minutes"] or 0) > report.cfg.read_minutes]
+    old = [r for r in report.reads if (r["age_minutes"] or 0) > report.cfg.read_minutes
+           and not str(r.get("poster") or "").startswith(SHADOW_PREFIX)]
     out = []
     if old:
         first = max(old, key=lambda r: r["age_minutes"] or 0)
