@@ -20,6 +20,9 @@ QML_JOIN = re.compile(r"\s*\+\s*")
 LEGAL_RULES = [(r"\bhereby\b", "legalese: hereby"),
                (r"\byou (?:acknowledge|agree|understand) that\b", "legalese: you acknowledge that")]
 LEGAL_FIX = "say what happens in plain words; drop the contract phrasing"
+CPP_ROW = re.compile(r"\{\s*([A-Za-z_][\w:]*)\s*,")
+QML_ID = re.compile(r"\bid\s*:\s*([A-Za-z_]\w*)")
+QML_DISAMBIGUATION = re.compile(r"\s*,\s*(?:\"((?:[^\"\\\n]|\\.)*)\"|'((?:[^'\\\n]|\\.)*)')")
 ESCAPE = re.compile(r"\\(u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|.)", re.DOTALL)
 
 
@@ -28,6 +31,7 @@ class Copy(NamedTuple):
     line: int
     end: int
     text: str
+    key: str = ""
 
 
 def problem(sources) -> str:
@@ -55,8 +59,24 @@ def _line(text: str, at: int) -> int:
     return text.count("\n", 0, at) + 1
 
 
+def _row_key(text: str, at: int) -> str:
+    """The identifier opening the braced row that holds offset `at` (`{ID, ...}`), or an empty string outside a row."""
+    brace = max(text.rfind("{", 0, at), text.rfind("}", 0, at))
+    m = CPP_ROW.match(text, brace) if brace >= 0 and text[brace] == "{" else None
+    return m.group(1) if m else ""
+
+
+def _qml_key(text: str, call: "re.Match", end: int) -> str:
+    """The qsTr disambiguation string when given, else the nearest `id:` above the call."""
+    dis = QML_DISAMBIGUATION.match(text, end)
+    if dis:
+        return dis.group(1) if dis.group(1) is not None else dis.group(2)
+    ids = QML_ID.findall(text, 0, call.start())
+    return ids[-1] if ids else ""
+
+
 def cpp_strings(path: str, text: str) -> List[Copy]:
-    """String literals outside comments, character literals and raw strings; adjacent literals join into one."""
+    """String literals outside comments, character literals and raw strings; adjacent literals join into one, keyed by their table row id."""
     out: List[Copy] = []
     at, size = 0, len(text)
     while at < size:
@@ -84,13 +104,13 @@ def cpp_strings(path: str, text: str) -> List[Copy]:
             parts.append(nxt.group(1))
             end = nxt.end()
         if not INCLUDE.match(text, text.rfind(chr(10), 0, first) + 1):
-            out.append(Copy(path, _line(text, first), _line(text, end - 1), _unescape("".join(parts))))
+            out.append(Copy(path, _line(text, first), _line(text, end - 1), _unescape("".join(parts)), _row_key(text, first)))
         at = end
     return out
 
 
 def qml_strings(path: str, text: str) -> List[Copy]:
-    """The text of each qsTr(...) call; literals joined with + are one string."""
+    """The text of each qsTr(...) call; literals joined with + are one string, keyed by the disambiguation or the nearest id."""
     out: List[Copy] = []
     for call in QML_CALL.finditer(text):
         part = QML_PART.match(text, call.end())
@@ -101,7 +121,8 @@ def qml_strings(path: str, text: str) -> List[Copy]:
             joint = QML_JOIN.match(text, end)
             part = QML_PART.match(text, joint.end()) if joint else None
         if pieces:
-            out.append(Copy(path, _line(text, call.start()), _line(text, end - 1), _unescape("".join(pieces))))
+            out.append(Copy(path, _line(text, call.start()), _line(text, end - 1), _unescape("".join(pieces)),
+                        _qml_key(text, call, end)))
     return out
 
 

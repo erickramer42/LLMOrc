@@ -1,7 +1,7 @@
 """Word budgets and legalese tells per UI flow (lanes.json prose.ui_flows), read from the strings ui_copy.py extracts."""
 
 import re
-from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
+from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple, Union
 
 from agent_tools import ui_copy, where
 
@@ -16,19 +16,31 @@ class Flow(NamedTuple):
     name: str
     sources: List[str]
     words: int
+    keys: Union[str, List[str], None] = None
+
+
+def _keys_ok(keys) -> bool:
+    if keys is None:
+        return True
+    if isinstance(keys, str):
+        try:
+            return bool(keys) and re.compile(keys) is not None
+        except re.error:
+            return False
+    return isinstance(keys, list) and bool(keys) and all(isinstance(k, str) and k for k in keys)
 
 
 def problem(flows) -> str:
     """Why a prose.ui_flows value cannot be used, or an empty string."""
-    shape = "ui_flows is a non-empty list of {name, sources: [globs], words: a whole number above 0}"
+    shape = "ui_flows is a non-empty list of {name, sources: [globs], words: a whole number above 0, optional keys: a regex or a list of string ids}"
     if not isinstance(flows, list) or not flows:
         return shape
     names: Set[str] = set()
     for item in flows:
-        ok = isinstance(item, dict) and set(item) == {"name", "sources", "words"} and isinstance(item["name"], str) \
+        ok = isinstance(item, dict) and {"name", "sources", "words"} <= set(item) <= {"name", "sources", "words", "keys"} and isinstance(item["name"], str) \
             and bool(item["name"].strip()) and isinstance(item["sources"], list) and bool(item["sources"]) \
             and all(isinstance(g, str) and g.strip() for g in item["sources"]) \
-            and isinstance(item["words"], int) and not isinstance(item["words"], bool) and item["words"] > 0
+            and isinstance(item["words"], int) and not isinstance(item["words"], bool) and item["words"] > 0             and _keys_ok(item.get("keys"))
         if not ok or item["name"] in names:
             return shape + ", names unique"
         names.add(item["name"])
@@ -36,7 +48,7 @@ def problem(flows) -> str:
 
 
 def flows_of(items: List[dict]) -> List[Flow]:
-    return [Flow(i["name"], i["sources"], i["words"]) for i in items]
+    return [Flow(i["name"], i["sources"], i["words"], i.get("keys")) for i in items]
 
 
 def words(text: str) -> int:
@@ -47,15 +59,23 @@ def _matches(flow: Flow, path: str) -> bool:
     return any(ui_copy.glob_re(g).match(path) for g in flow.sources)
 
 
+def _selected(flow: Flow, c: ui_copy.Copy) -> bool:
+    if flow.keys is None:
+        return True
+    if isinstance(flow.keys, str):
+        return bool(c.key) and re.search(flow.keys, c.key) is not None
+    return c.key in flow.keys
+
+
 def strings(repo: str, rev: str, flow: Flow, sources: List[dict]) -> List[ui_copy.Copy]:
-    """The flow's strings at the revision: every file matching its globs and one of the ui_sources."""
+    """The flow's strings at the revision: every file matching its globs and one of the ui_sources, narrowed to its keys when it has them."""
     listing = where._git(repo, ["ls-tree", "-r", "--name-only", rev])
     if listing.returncode != 0:
         raise where.WhereError(f"git ls-tree failed: {listing.stderr.decode('utf-8', 'replace').strip()}")
     paths = sorted(p for p in listing.stdout.decode("utf-8", "replace").splitlines()
                    if _matches(flow, p) and ui_copy.kind_of(p, sources))
     texts = where._blobs(repo, rev, paths) if paths else {}
-    return [c for found in ui_copy.by_file(texts, sources).values() for c in found]
+    return [c for found in ui_copy.by_file(texts, sources).values() for c in found if _selected(flow, c)]
 
 
 def total(found: List[ui_copy.Copy]) -> int:
@@ -64,13 +84,13 @@ def total(found: List[ui_copy.Copy]) -> int:
 
 def added_strings(before: List[ui_copy.Copy], after: List[ui_copy.Copy]) -> List[ui_copy.Copy]:
     """The strings of `after` with no equal string left in `before`, the biggest first."""
-    left: Dict[Tuple[str, str], int] = {}
+    left: Dict[Tuple[str, str, str], int] = {}
     for c in before:
-        left[(c.path, c.text)] = left.get((c.path, c.text), 0) + 1
+        left[(c.path, c.key, c.text)] = left.get((c.path, c.key, c.text), 0) + 1
     new = []
     for c in after:
-        if left.get((c.path, c.text), 0):
-            left[(c.path, c.text)] -= 1
+        if left.get((c.path, c.key, c.text), 0):
+            left[(c.path, c.key, c.text)] -= 1
         else:
             new.append(c)
     return sorted(new, key=lambda c: (-words(c.text), c.path, c.line))
