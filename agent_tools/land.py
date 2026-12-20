@@ -14,7 +14,7 @@ from tasks.projects import projects_path
 
 TIMEOUT_S = 1800
 RESTART_ON = ("tasks/", "llmorch/")
-ALWAYS = ("tests.test_coord_state", "tests.test_main_pull")
+ALWAYS = ("tests.test_00_clean_env", "tests.test_coord_state", "tests.test_main_pull")
 CI_LINE = "tests.test_ci_line"
 TEST_DIRS = ("tests", "tests_mcp")
 Run = Callable[[List[str], str, Optional[dict]], Tuple[int, str]]
@@ -120,7 +120,7 @@ class Lander:
 
     def checks(self) -> None:
         if not self.apply:
-            return self.step("would run the affected tests, test_coord_state and test_main_pull, test_ci_line and "
+            return self.step("would run the affected tests, test_00_clean_env, test_coord_state and test_main_pull, test_ci_line and "
                              "test_dispatch* when tasks/ changed, docs_size check and comment_check over the range")
         named = self.affected_tests()
         if named:

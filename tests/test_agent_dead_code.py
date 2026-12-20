@@ -1,5 +1,6 @@
 """agent_tools weekly-cleanup --kind dead-code on a temp git project with a stand-in compiler: what is found, what the compile check keeps, and every refusal to fix."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json
