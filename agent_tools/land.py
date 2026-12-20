@@ -183,7 +183,7 @@ class Lander:
         out = []
         trees = owner.parse_trees(self.git("worktree", "list", "--porcelain", cwd=self.root)[1])
         for tree in (t for t in trees if t.branch == self.branch):
-            code, text = self.git("worktree", "remove", "--force", tree.path, cwd=self.root)
+            code, text = self.git("worktree", "remove", tree.path, cwd=self.root)
             out.append(f"worktree {Path(tree.path).name} removed" if code == 0
                        else f"worktree {tree.path} stays ({_last(text)}): remove it by hand")
         code, text = self.git("branch", "-D", self.branch, cwd=self.root)

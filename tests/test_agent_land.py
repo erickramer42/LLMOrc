@@ -1,5 +1,6 @@
 """agent_tools land with git, the checks and the services faked: each step's order, each stop, and the guards."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import os
 import sys
@@ -95,7 +96,7 @@ class LandCase(unittest.TestCase):
         self.assertEqual(last, f"landed feat/x at {SHA[:12]} on dev")
         order = ["fetch origin", "checkout --detach origin/feat/x", "merge --no-edit origin/dev", "-m unittest tests.test_widget",
                  "tests.test_coord_state", "docs_size.py check", "comment_check.py check origin/dev HEAD",
-                 "push origin HEAD:refs/heads/dev", "pull --ff-only origin dev", "worktree remove --force",
+                 "push origin HEAD:refs/heads/dev", "pull --ff-only origin dev", "worktree remove",
                  "branch -D feat/x", "push origin --delete feat/x", "taskkill /PID 4242 /F", "schtasks /Run /TN llmorch worker-pool llmorch"]
         at = [next(i for i, t in enumerate(fake.texts()) if n in t) for n in order]
         self.assertEqual(at, sorted(at))
