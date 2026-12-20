@@ -324,7 +324,7 @@ class RefusalTests(Project):
         cases = [("no block", {k: v for k, v in full.items() if k != "weekly_cleanup"}, "add \"weekly_cleanup\": {\"trunk\": \"origin/main\"}"),
                  ("an empty block", {**full, "weekly_cleanup": {}}, "has no weekly_cleanup.trunk"),
                  ("no worktrees folder", {k: v for k, v in full.items() if k != "worktrees"}, "add \"worktrees\": \"<folder>\""),
-                 ("an unknown key", {**full, "weekly_cleanup": {"trunk": "main", "since": 3}}, "takes only branch, days, exclude, max_files, trunk"),
+                 ("an unknown key", {**full, "weekly_cleanup": {"trunk": "main", "since": 3}}, "takes only branch, compile_cmd, compile_db, days, exclude, max_files, trunk"),
                  ("days of zero", {**full, "weekly_cleanup": {"trunk": "main", "days": 0}}, "whole number of days"),
                  ("days as true", {**full, "weekly_cleanup": {"trunk": "main", "days": True}}, "whole number of days"),
                  ("exclude not a list", {**full, "weekly_cleanup": {"trunk": "main", "exclude": "abi/**"}}, "weekly_cleanup.exclude is a list"),

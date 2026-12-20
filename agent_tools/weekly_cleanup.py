@@ -7,12 +7,12 @@ from datetime import date
 from pathlib import Path
 from typing import Dict, List, NamedTuple, Set, Tuple
 
-from agent_tools import VERSION, doc_check, drift_pr, precheck, prose_check, stale_pins, unslop
+from agent_tools import VERSION, dead_code, doc_check, drift_pr, lane_config, precheck, prose_check, stale_pins, unslop
 from agent_tools.doc_claims import Ctx, Finding
 from tasks import stop_writes
 from tasks.projects import Project, ProjectError, _glob, load_project, projects_path
 
-KEYS = {"trunk", "days", "branch", "exclude", "max_files"}
+KEYS = {"trunk", "days", "branch", "exclude", "max_files", "compile_db", "compile_cmd"}
 DEFAULT_MAX_FILES = 10
 DEFAULT_DAYS = 7
 DEFAULT_BRANCH = "cleanup/weekly"
@@ -24,6 +24,7 @@ CODE_SPAN = re.compile(r"(`[^`\n]*`)")
 NON_KEYBOARD = "non-keyboard character"
 MESSAGE = "chore(docs): replace characters a US keyboard cannot type"
 PIN_MESSAGE = "chore(tests): follow a renamed message in the tests that pin the old text"
+DEAD_MESSAGE = "chore(drift): remove unreferenced static functions and unused includes the unit compiles without"
 BOTH_MESSAGE = "chore(drift): replace non-keyboard characters and follow renamed messages in tests"
 SAFE = str.maketrans({0x2026: "...", 0x201C: '"', 0x201D: '"', 0x2018: "'", 0x2019: "'", 0x00A0: " ", 0x202F: " ",
                       0x2009: " ", 0x2212: "-"})
@@ -40,6 +41,8 @@ class Config(NamedTuple):
     docs: bool
     exclude: Tuple[str, ...] = ()
     max_files: int = DEFAULT_MAX_FILES
+    compile_db: str = ""
+    compile_cmd: Tuple[str, ...] = ()
 
 
 class Report(NamedTuple):
@@ -49,6 +52,7 @@ class Report(NamedTuple):
     pins: stale_pins.Stale
     docs: List[Finding]
     docs_run: bool
+    dead: List[dead_code.Dead] = []
 
 
 class Result(NamedTuple):
@@ -61,6 +65,7 @@ class Result(NamedTuple):
     worktree: str
     dropped: Dict[str, str] = {}
     pinned: int = 0
+    kind: str = "prose"
 
 
 def config(proj: Project, days: int = 0) -> Config:
@@ -90,10 +95,21 @@ def config(proj: Project, days: int = 0) -> Config:
     cap = block.get("max_files", DEFAULT_MAX_FILES)
     if isinstance(cap, bool) or not isinstance(cap, int) or cap < 1:
         raise CleanupError(f"{proj.name}'s weekly_cleanup.max_files is a whole number of files, 1 or more")
+    compile_db = block.get("compile_db") or _lane_compile_db(proj)
+    compile_cmd = block.get("compile_cmd", [])
+    if not isinstance(compile_db, str) or not isinstance(compile_cmd, list) or not all(isinstance(a, str) and a for a in compile_cmd):
+        raise CleanupError(f"{proj.name}'s weekly_cleanup.compile_db is a path and compile_cmd a list of arguments with {{file}} for the source")
     safety = (entry.get("coordination") or {}).get("safety_globs", [])
     if not isinstance(safety, list):
         raise CleanupError(f"{proj.name}'s coordination.safety_globs is a list of path globs")
-    return Config(trunk, window, branch, "doc_check" in entry, tuple(safety) + tuple(exclude), cap)
+    return Config(trunk, window, branch, "doc_check" in entry, tuple(safety) + tuple(exclude), cap, compile_db, tuple(compile_cmd))
+
+
+def _lane_compile_db(proj: Project) -> str:
+    try:
+        return str(lane_config.precheck(proj).get("compile_db", ""))
+    except lane_config.LaneConfigError:
+        return ""
 
 
 def window(proj: Project, cfg: Config) -> Tuple[str, str]:
@@ -191,10 +207,10 @@ def screen(files: List[str], cfg: Config) -> Tuple[List[str], Dict[str, str]]:
     return kept, dropped
 
 
-def land(proj: Project, wt: Path, cfg: Config, today: str, files: List[str], message: str = MESSAGE) -> Tuple[str, str]:
+def land(proj: Project, wt: Path, cfg: Config, today: str, files: List[str], message: str = MESSAGE, kind: str = "prose") -> Tuple[str, str]:
     """(branch, sha): one commit of the files on a new branch in the worktree."""
     stop_writes.check("weekly-cleanup branch", proj.name)
-    branch = f"{cfg.branch}/{today}"
+    branch = f"{cfg.branch}/{today}" if kind == "prose" else f"{cfg.branch}/{kind}-{today}"
     try:
         proj.git("checkout", "-q", "-b", branch, cwd=wt)
     except ProjectError:
@@ -210,7 +226,7 @@ def land(proj: Project, wt: Path, cfg: Config, today: str, files: List[str], mes
     return branch, proj.git("rev-parse", "HEAD", cwd=wt).strip()
 
 
-def run(proj: Project, cfg: Config, apply: bool, today: str) -> Result:
+def run(proj: Project, cfg: Config, apply: bool, today: str, kind: str = "prose") -> Result:
     base, head = window(proj, cfg)
     try:
         wt = proj.add_worktree(head, f"cleanup-{today}")
@@ -223,7 +239,12 @@ def run(proj: Project, cfg: Config, apply: bool, today: str) -> Result:
         dropped: Dict[str, str] = {}
         message = MESSAGE
         by_pins: Dict[str, int] = {}
-        if apply:
+        dead: List[dead_code.Dead] = []
+        if kind == "dead-code":
+            by_dead, dropped, dead = dead_code.fix(wt, cfg.compile_db, cfg.compile_cmd, lambda files: screen(files, cfg), apply)
+            fixed = by_dead if apply else {}
+            message = DEAD_MESSAGE
+        elif apply:
             chars = {h.path for h in report.prose if h.rule == NON_KEYBOARD}
             pins = {h.path for h in report.pins.hits if h.literal in report.pins.renames}
             kept, dropped = screen(sorted(chars | pins), cfg)
@@ -233,10 +254,11 @@ def run(proj: Project, cfg: Config, apply: bool, today: str) -> Result:
             message = BOTH_MESSAGE if by_chars and by_pins else PIN_MESSAGE if by_pins else MESSAGE
         branch = sha = ""
         if fixed:
-            branch, sha = land(proj, wt, cfg, today, sorted(fixed), message)
+            branch, sha = land(proj, wt, cfg, today, sorted(fixed), message, kind)
             keep = True
             report = gather(wt, proj.name, cfg, base, "HEAD")
-        return Result(cfg, proj.name, report, fixed, branch, sha, str(wt) if keep else "", dropped, sum(by_pins.values()) if apply else 0)
+        return Result(cfg, proj.name, report._replace(dead=dead), fixed, branch, sha, str(wt) if keep else "", dropped,
+                      sum(by_pins.values()) if apply else 0, kind)
     finally:
         if not keep:
             proj.git("worktree", "remove", "--force", str(wt), ok=(0, 128))
@@ -268,7 +290,11 @@ def body(result: Result, apply: bool) -> str:
     count = sum(result.fixed.values())
     head = [f"Weekly cleanup of {result.name}: the deterministic findings on {cfg.trunk} at {rep.head[:12]}, "
             f"window {rep.base[:12]}..{rep.head[:12]} ({cfg.days} days). No model ran.", "", "## Fixed on this branch", ""]
-    if result.fixed:
+    if result.fixed and result.kind == "dead-code":
+        head.append(f"{count} removals in {len(result.fixed)} files, each kept only because its translation unit still compiles: "
+                    f"static functions nothing references and includes whose names the file never uses.")
+        head += [f"- `{d.path}:{d.line}` {d.kind} {d.name}" for d in rep.dead if d.fixed][:LIST_CAP]
+    elif result.fixed:
         head.append(f"{count} lines in {len(result.fixed)} files: characters a US keyboard cannot type replaced with their "
                     f"keyboard form (ellipsis, curly quotes, odd spaces, minus sign), outside code spans."
                     + (f" {result.pinned} of them are test lines that held a string a hunk renamed, now the new string." if result.pinned else ""))
@@ -281,6 +307,8 @@ def body(result: Result, apply: bool) -> str:
     skipped = "" if rep.docs_run else "Did not run: add a doc_check block to the project's entry in projects.json."
     out = head + ["", "## Left for a hand fix", ""]
     out += _section("Prose rules", prose) + _section("Stale pins", pins) + _section("Doc check", docs, skipped)
+    if result.kind == "dead-code":
+        out += _section("Dead code", [f"`{d.path}:{d.line}` {d.kind} {d.name}: {d.why}" for d in rep.dead if not d.fixed])
     return "\n".join(out).rstrip("\n") + "\n"
 
 
@@ -289,6 +317,8 @@ def digest(result: Result, apply: bool) -> List[str]:
     pins = len(rep.pins.hits) + len(rep.pins.more) + len(rep.pins.common)
     line = (f"weekly-cleanup {result.name} {rep.base[:12]}..{rep.head[:12]} ({result.cfg.days} days): {len(rep.prose)} prose, "
             f"{pins} stale pins, {len(rep.docs)} doc-check" + ("" if rep.docs_run else " (doc check not configured)"))
+    if result.kind == "dead-code":
+        line += f"; dead code: {len(rep.dead)} findings, {sum(d.fixed for d in rep.dead)} {'removed' if result.branch else 'removable'}"
     if result.dropped:
         line += f"; {len(result.dropped)} files left alone ({', '.join(sorted(set(result.dropped.values())))})"
     if result.branch:
@@ -319,7 +349,7 @@ def main(args) -> int:
             if open_now:
                 print(drift_pr.skip_line(open_now))
                 return 0
-        result = run(proj, cfg, apply, date.today().isoformat())
+        result = run(proj, cfg, apply, date.today().isoformat(), args.kind)
     except (CleanupError, ProjectError, unslop.UnslopError, OSError, ValueError) as exc:
         print(f"cannot run the weekly cleanup: {exc}", file=sys.stderr)
         return 2
@@ -340,7 +370,8 @@ def main(args) -> int:
     if args.json:
         payload = {"version": VERSION, "project": result.name, "branch": result.branch, "sha": result.sha,
                    "worktree": result.worktree, "fixed": result.fixed, "dropped": result.dropped, "digest": lines, "body": text,
-                   "prose": rows(result.report)[0], "pins": rows(result.report)[1], "docs": rows(result.report)[2]}
+                   "prose": rows(result.report)[0], "pins": rows(result.report)[1], "docs": rows(result.report)[2], "kind": result.kind,
+                   "dead": [d._asdict() for d in result.report.dead]}
         print(json.dumps(payload, indent=1))
         return 0
     print("\n".join(lines if args.body_file else lines + ["", text.rstrip("\n")]))
