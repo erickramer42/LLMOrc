@@ -184,14 +184,13 @@ def _carried(board: Board, gh: GitHub, proj: Project, number: int, prior: dict, 
     parts = ([f"{len(carry.merges)} merges whose git show --remerge-diff names no file "
               f"outside {', '.join(proj.carry_paths)}"] if carry.merges else [])
     parts += [f"changes to {', '.join(carry.paths)} alone"] if carry.paths else []
-    parts += [f"conflicts in {', '.join(carry.sided)} resolved to one parent's side"] if carry.sided else []
     why = " and ".join(parts) or "commits that change no file"
     return (lambda checks: (
         f"Re-approved {head[:12]}: the approval at {prior['head'][:12]} carries, as the "
         f"commits since it that main lacks are {why}, and {checks}. This is not a full read "
         "of the merged tree."),
         {"base": base, "carried": {"rule": carry.rule, "merges": carry.merges,
-                                   "paths": carry.paths, "sided": carry.sided}})
+                                   "paths": carry.paths}})
 
 
 def _rebased(board: Board, gh: GitHub, proj: Project, number: int, prior: dict, head: str,
@@ -253,7 +252,7 @@ def reapprove(board: Board, project: str, number: int, gh: Optional[GitHub] = No
     stale = _unposted(path)
     try:
         head = proj.resolve(pull["head"])
-        same =_same(board, proj, number, pull, head)
+        same = _same(board, proj, number, pull, head)
         prior = same[0] if same else _fix_base(proj, _posted(board, proj.github, number), head)
     except ProjectError as exc:
         raise TaskError(f"{exc}; fetch the pull request's head into the clone") from None

@@ -97,7 +97,7 @@ Exit status: 0 done, 1 refused or failed, 2 usage error. `profile-init` exits 2 
 ```sh
 python -m tasks pr-watch-service --project <name> --drafts   # one pass: read, review, re-read, dismiss stale reviews
 python -m tasks pr-submit --project <name> --pr <n> [--pair] [--fresh]   # post a read of a pull request
-python -m tasks pr-reapprove --project <name> --pr <n>   # approve fix commits that touch only an approval's concern files, or a head the approval carries to across a merge of main (conflicts resolved to one parent's side included) or a rebase, replacing a read pr-watch already wrote at the head (ADR-0095)
+python -m tasks pr-reapprove --project <name> --pr <n>   # approve fix commits that touch only an approval's concern files, or a head the approval carries to across a merge of main or a rebase, replacing a read pr-watch already wrote at the head (ADR-0095)
 python -m tasks pr-decide --project <name> --pr <n> --item <n> --why "<decision>"   # an owner decision on a review item (its number in agent_tools review): it joins the project's decided rules, stops holding in review, brief and dispatch, and nothing is posted to GitHub (ADR-0158)
 python -m tasks dispatch fix <pr> --project <name> [--extra-round [--only <file:line>]... [--note "<text>"]]   # a fix job, or with --extra-round one round past fix_rounds scoped to the named held items plus the note, counted in the record (ADR-0143)
 python -m tasks pr-actions --project <name> [--red] [--move author|worker|reviewer|owner|checks]   # whose move each pull request waits on; an approved head with no auto-merge set is the owner's (ADR-0034); a failed check also red on main is labeled main's (ADR-0082)
