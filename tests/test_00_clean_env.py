@@ -1,5 +1,6 @@
 """The first module discovery loads: scrubs the environment before any test imports config."""
 
+import ast
 import os
 import subprocess
 import sys
@@ -22,6 +23,7 @@ PROBE = "\n".join([
 LEAK = {"LLMORCH_HOSTED_CHECK_COMMAND": '["check", "{system_file}"]',
         "LLMORCH_SHADOW_CHECKERS": "local", "LLMORCH_OLLAMA_URL": "http://leak.invalid/api",
         "LLMORC_MAIN_PULL": "1"}
+LOCAL_ROOTS = {"llmorch", "tasks", "eval_harness", "mcp_server", "support", "board_model", "coord_support", "dispatch_fakes"}
 FIX = "a test module imports config before the test package scrubs; the earliest import must be clean_env"
 
 
@@ -44,6 +46,18 @@ class CleanEnvironmentTests(unittest.TestCase):
                  "from llmorch import config; print(config.HOSTED_CHECK, config.SHADOW_CHECKERS)")
         done = self.run_python("-c", probe)
         self.assertEqual(done.stdout.strip(), "False ()", FIX + done.stderr)
+
+    def test_every_test_module_imports_clean_env_first(self):
+        bad = []
+        for path in sorted((REPO_ROOT / "tests").glob("test_*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            imports = [n for n in tree.body if isinstance(n, (ast.Import, ast.ImportFrom))]
+            names = [n.names[0].name if isinstance(n, ast.Import) else n.module for n in imports]
+            local = [i for i, name in enumerate(names) if name.split(".")[0] in LOCAL_ROOTS]
+            if "clean_env" not in names or (local and names.index("clean_env") > local[0]):
+                bad.append(path.name)
+        self.assertEqual(bad, [], "add `import clean_env  # noqa: F401  # isort: skip` before any project import in: "
+                         + ", ".join(bad))
 
     def test_a_targeted_run_starts_from_a_clean_environment(self):
         for form in ("tests.probe_clean_env", "tests/probe_clean_env.py"):
