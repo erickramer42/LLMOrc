@@ -500,4 +500,9 @@ def _withdraw_ended(board: Board, proj: Project, gh: GitHub, live: set) -> List[
                 continue
         if gone:
             lines.append(f"#{number} {how} at {sha[:12]} (withdrew {', '.join(gone)})")
+        if pull["merged"]:
+            told = pr_lane.send(board, proj.name, pull.get("branch") or "", f"#{number} {sha} merged",
+                                f"merged: #{number} at {sha[:8]}")
+            if told:
+                lines.append(f"#{number} {told}")
     return lines

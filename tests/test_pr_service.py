@@ -187,11 +187,14 @@ class ServiceTests(PullTestCase):
         self.assertEqual(len(actions()["items"]), 2)
         self.fake.pull.update(state="closed", merged_at="2026-12-03T11:00:00Z",
                               merge_commit_sha="b" * 40)
-        with mock.patch.object(pr_github.GitHub, "pulls", return_value=[]):
+        with mock.patch.object(pr_github.GitHub, "pulls", return_value=[]),                 mock.patch("tasks.pr_lane.send", return_value="lane: sent") as sent:
             last = self.pass_at(1)["last_pass"]
+        self.assertEqual(sent.call_args.args[2:], (self.fake.pull.get("branch") or "", f"#5 {'b' * 40} merged",
+                                                   f"merged: #5 at {'b' * 8}"))
         self.assertEqual(actions()["items"], [])
         self.assertEqual(last["waiting_reads"], [])
-        self.assertEqual(last["actions"], [f"#5 merged at {'b' * 12} (withdrew {task_id})"])
+        self.assertEqual(last["actions"], [f"#5 merged at {'b' * 12} (withdrew {task_id})",
+                                           "#5 lane: sent"])
         self.assertEqual(self.board.peek(task_id)["withdrawn"]["reason"],
                          f"#5 merged at {'b' * 12}")
 
