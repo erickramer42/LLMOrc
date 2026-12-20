@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Optional
 
+from agent_tools import lane_doc_sync
 from tasks import (
     gh_webhook_service,
     keeper,
@@ -76,6 +77,7 @@ class Report:
     cfg: Config
     records: Path
     problems: list = field(default_factory=list)
+    unnamed_tools: list = field(default_factory=list)
 
     @property
     def verdict(self) -> str:
@@ -320,4 +322,5 @@ def build(name: str, records: Path, projects_file: Optional[Path] = None, now: O
     except (OSError, ValueError, AttributeError):
         holds = {}
     return Report(name, now, rows, waiting, stop, stop_writes.reason(project=name, records=records),
-                  budget(board, name, now), holds, cfg, records)
+                  budget(board, name, now), holds, cfg, records,
+                  unnamed_tools=lane_doc_sync.missing(proj.root, proj.lane_docs) if proj.lane_docs else [])
