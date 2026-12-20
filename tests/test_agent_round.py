@@ -380,8 +380,11 @@ def tree(path, branch="x", prunable=False):
     return owner.Tree(path, "h" * 40, branch, None, prunable)
 
 
+WORKFLOW_IDS = {"CI": 11, "fuzz": 22}
+
+
 def ok(name, sha, status="completed", conclusion="success"):
-    return {"name": name, "head_sha": sha, "status": status, "conclusion": conclusion, "id": 1, "workflow_id": hash(name) % 99,
+    return {"name": name, "head_sha": sha, "status": status, "conclusion": conclusion, "id": 1, "workflow_id": WORKFLOW_IDS[name],
             "created_at": "2026-12-20T10:00:00Z"}
 
 

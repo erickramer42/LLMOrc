@@ -6,7 +6,7 @@ from typing import Callable, List, Optional, Tuple
 
 from tasks import dispatch_end, dispatch_job, dispatch_run, dispatch_state
 from tasks.dispatch_config import Config
-from tasks.dispatch_hub import Hub
+from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_job import JobError
 
 Say = Callable[[str], None]
@@ -98,11 +98,37 @@ def resume(cfg: Config, item: str, records: List[dict], popen: Callable = subpro
     return f"{item} resumed as {new['lane']} in {kept}"
 
 
+def dispose(cfg: Config, rec: dict, state: str, notify, say: Say, run: Callable) -> None:
+    """A job whose pull request is merged or closed: its worktree goes and its record settles."""
+    try:
+        dispatch_job.remove_worktree(cfg, rec, run)
+    except dispatch_job.JobError as exc:
+        say(f"{rec['item']}: worktree kept: {exc}")
+    rec.update(state=state, ended=rec["ended"] or dispatch_state.stamp())
+    dispatch_state.write(cfg.state_dir, rec)
+    if state == "merged" and notify:
+        notify(f"dispatch:{rec['item']}:landed", f"{rec['item']} #{rec['pr']} merged: drop its line from the roadmap")
+
+
+def _settled(cfg: Config, hub: Hub, rec: dict, notify: dispatch_run.Notify, say: Say, run: Callable) -> bool:
+    try:
+        state = hub.view(rec["pr"])["state"]
+    except HubError:
+        return False
+    if state not in ("MERGED", "CLOSED"):
+        return False
+    dispose(cfg, rec, state.lower(), notify, say, run)
+    say(f"{rec['item']}: #{rec['pr']} is {state.lower()}: no retry")
+    return True
+
+
 def retry_all(cfg: Config, hub: Optional[Hub], records: List[dict], notify: dispatch_run.Notify, say: Say,
               popen: Callable = subprocess.Popen, run: Callable = subprocess.run) -> None:
-    """Retries each faulted item once while a slot is free; a second fault is blocked and reported."""
+    """Retries each faulted item once while a slot is free; a second fault is blocked and reported; a faulted job whose pull request is merged or closed is settled, not retried."""
     hub = hub or Hub(cfg.github)
     for rec in faulted(records):
+        if rec.get("pr") and _settled(cfg, hub, rec, notify, say, run):
+            continue
         if not retried(records, rec) and sum(1 for r in records if dispatch_state.live(r)) >= cfg.max_jobs:
             say(f"{rec['item']}: its retry waits for a free job slot")
             continue

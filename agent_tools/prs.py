@@ -8,7 +8,7 @@ from pathlib import Path
 from agent_tools import review
 from agent_tools.logtext import shorten
 from agent_tools.runlog import fit
-from tasks import pr_escalate, pr_pair, pr_watch
+from tasks import dispatch_config, dispatch_state, pr_escalate, pr_pair, pr_watch
 from tasks.board import FAILED, Board, TaskError, records_dir
 from tasks.pr_actions import AUTHOR, CHECKS, OWNER, REVIEWER
 from tasks.pr_github import Checks, GitHub
@@ -19,6 +19,7 @@ MAX_PULLS = 100
 RED_NAMES = 3
 NAME_CHARS = 40
 HOLD_CHARS = 60
+FIX_RUNNING = "fix round running"
 
 
 class PrsError(Exception):
@@ -70,6 +71,7 @@ class Pull:
     failed_read: bool = False
     auto_merge: bool = False
     move: str = ""
+    fix_running: bool = False
 
     @property
     def at_head(self) -> bool:
@@ -150,6 +152,7 @@ def report(gh: Gh, proj, records: Path | None = None) -> Report:
     holds = pr_watch.holds(board, proj.name) if proj else {}
     cancels = proj.unrun_cancels if proj else ()
     pulls = []
+    busy = fixing(proj)
     for row in gh.open_pulls():
         number, head = int(row["number"]), row["headRefOid"]
         posted = review.posted(gh.repo, number, records / "pr_reviews")
@@ -158,9 +161,21 @@ def report(gh: Gh, proj, records: Path | None = None) -> Report:
                     gh.checks(head, cancels), record, holds.get(number))
         pull.failed_read = pull.at_head and _failed_read(board, record)
         pull.auto_merge = bool(row.get("autoMergeRequest"))
+        pull.fix_running = number in busy
         pull.move = whose(pull)
         pulls.append(pull)
     return Report(gh.repo, proj.name if proj else None, pulls)
+
+
+def fixing(proj) -> set[int]:
+    """The pull requests a live dispatch job is working on now, from the project's dispatch records."""
+    if not proj:
+        return set()
+    try:
+        recs = dispatch_state.read_all(dispatch_config.load(proj.name).state_dir)
+    except (dispatch_config.DispatchError, OSError, ValueError, KeyError):
+        return set()
+    return {int(r["pr"]) for r in recs if r.get("pr") and dispatch_state.live(r)}
 
 
 def _name(check: str) -> str:
@@ -194,6 +209,8 @@ def line(pull: Pull) -> str:
              _red(pull.checks), pending, _review(pull)]
     if pull.hold is not None:
         parts.append("hold: " + shorten(pull.hold, HOLD_CHARS))
+    if pull.fix_running:
+        parts.append(FIX_RUNNING)
     return " | ".join(parts)
 
 
@@ -211,7 +228,7 @@ def as_json(rep: Report) -> dict:
             "pulls": [{"pr": p.number, "head": p.head, "draft": p.draft,
                        "merge_state": p.merge_state, "move": p.move,
                        "red": p.checks.failed, "pending": p.checks.pending,
-                       "excused": p.checks.excused, "hold": p.hold,
+                       "excused": p.checks.excused, "hold": p.hold, "fix_running": p.fix_running,
                        "review": None if not p.record else {
                            "event": p.event, "head": p.record["head"], "at_head": p.at_head,
                            "posted_utc": p.record["review"]["posted_utc"],

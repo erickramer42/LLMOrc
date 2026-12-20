@@ -122,18 +122,7 @@ def sweep(cfg: Config, records: List[dict], hub: Optional[Hub], notify: Optional
             except HubError:
                 continue
             if pull["state"] in ("MERGED", "CLOSED"):
-                dispatch_dispose(cfg, rec, pull["state"].lower(), notify, say, run)
-
-
-def dispatch_dispose(cfg: Config, rec: dict, state: str, notify, say: Say, run: Callable) -> None:
-    try:
-        dispatch_job.remove_worktree(cfg, rec, run)
-    except dispatch_job.JobError as exc:
-        say(f"{rec['item']}: worktree kept: {exc}")
-    rec.update(state=state, ended=rec["ended"] or dispatch_state.stamp())
-    dispatch_state.write(cfg.state_dir, rec)
-    if state == "merged" and notify:
-        notify(f"dispatch:{rec['item']}:landed", f"{rec['item']} #{rec['pr']} merged: drop its line from the roadmap")
+                dispatch_retry.dispose(cfg, rec, pull["state"].lower(), notify, say, run)
 
 
 def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid) -> None:

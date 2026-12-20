@@ -262,6 +262,15 @@ class Retry(unittest.TestCase):
                                  self.run_git(ahead))
         return dispatch_state.read_all(self.cfg.state_dir)
 
+    def test_a_faulted_job_whose_pull_request_is_merged_or_closed_is_settled_not_retried(self):
+        for state in ("MERGED", "CLOSED"):
+            with self.subTest(state=state):
+                self.popen.reset_mock()
+                recs = self.retry([job(state="lost", fault="lost")], ahead=3, hub=FakeHub(raw_pull(state=state)))
+                self.assertEqual([r["state"] for r in recs], [state.lower()])
+                self.popen.assert_not_called()
+                self.assertIn(f"is {state.lower()}: no retry", self.said[-1])
+
     def test_a_lost_job_with_no_commits_restarts_fresh_and_keeps_its_fault(self):
         lost = job(state="lost", fault="lost", pr=None, head=None, worktree="/old")
         recs = self.retry([lost])

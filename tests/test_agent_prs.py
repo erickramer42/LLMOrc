@@ -125,6 +125,15 @@ class LinesTest(Run):
         self.assertIn("red 2: tidy, macOS build | 0 pending |", out)
         self.assertIn("no project names it", out.splitlines()[0])
 
+    def test_a_pull_request_with_a_live_dispatch_job_says_fix_round_running(self):
+        with mock.patch.object(prs, "fixing", return_value={7}):
+            _, out, _, _ = self.run_prs("--project", "app")
+            _, js, _, _ = self.run_prs("--project", "app", "--json")
+        lines = out.splitlines()
+        self.assertTrue(lines[1].endswith("| fix round running"), lines[1])
+        self.assertNotIn("fix round running", lines[2])
+        self.assertEqual({p["pr"]: p["fix_running"] for p in json.loads(js)["pulls"]}, {7: True, 9: False})
+
     def test_gh_is_only_asked_to_read(self):
         _, _, _, gh = self.run_prs()
         api = [c for c in gh.calls if c[1] == "api"]

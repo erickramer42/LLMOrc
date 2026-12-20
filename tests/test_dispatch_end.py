@@ -374,14 +374,14 @@ class Events(unittest.TestCase):
         self.popen.assert_called_once()
         self.assertIn("fix job 1 for #7 started: red", self.said[-1])
 
-    def test_an_approved_green_pull_request_with_an_open_held_item_gets_a_fix_job_and_one_without_stays_ready(self):
+    def test_a_green_pull_request_with_an_open_held_item_gets_a_fix_job_unless_it_is_approved(self):
         self.cfg = make_config(Path(self.tmp.name), arm="hold")
         line = "blocker core/include/operation.h:12: dump.h reads past the end"
-        for items, started in (([line], 1), ([], 0)):
-            with self.subTest(items=items), mock.patch.object(dispatch_end, "held_items", return_value=items):
+        for items, decision, started in (([line], "", 1), ([], "", 0), ([line], "APPROVED", 0)):
+            with self.subTest(items=items, decision=decision), mock.patch.object(dispatch_end, "held_items", return_value=items):
                 self.popen.reset_mock()
                 shutil.rmtree(self.cfg.state_dir, ignore_errors=True)
-                self.handle(7, FakeHub(raw_pull(review="APPROVED")), job(state="ready"))
+                self.handle(7, FakeHub(raw_pull(review=decision)), job(state="ready"))
                 self.assertEqual(self.popen.call_count, started)
         self.assertIn("fix job 1 for #7 started: held: 1 review items hold at the head: " + line, self.said[0])
         self.assertIn("ready", self.said[1])
@@ -391,20 +391,25 @@ class Events(unittest.TestCase):
             fixes = [dispatch_state.new_record("x", "fix", "do x", "sonnet", "high", False, None, n) for n in (1, 2)]
             for rec in fixes:
                 dispatch_state.write(self.cfg.state_dir, rec)
-            self.handle(7, FakeHub(raw_pull(review="APPROVED")), job(state="ready"))
+            self.handle(7, FakeHub(raw_pull()), job(state="ready"))
             self.assertIn("blocked: held: 1 review items", self.said[-1])
             self.popen.assert_not_called()
-            self.handle(7, FakeHub(raw_pull(review="APPROVED")), job(state="ready", safety=True))
+            self.handle(7, FakeHub(raw_pull()), job(state="ready", safety=True))
             self.assertIn("never auto-fixed", self.said[-1])
 
-    def test_held_items_are_the_holding_ones_with_blockers_first_and_unreadable_records_hold_nothing(self):
+    def test_held_items_are_the_holding_ones_of_the_latest_review_at_the_head_blockers_first_and_unreadable_records_hold_nothing(self):
         items = [review.Item("nit", "b.py", "q", "nit claim", "h", True, review.HOLDS, 3),
                  review.Item("blocker", "a.py", "q", "big   claim", "h", True, review.HOLDS, 9),
+                 review.Item("blocker", "d.py", "q", "from before", "old", False, review.HOLDS, 5),
                  review.Item("blocker", "c.py", "q", "gone", "h", True, review.QUOTE_GONE, None)]
         pull = dispatch_hub._pull(raw_pull())
+        head = pull["head"]
         with mock.patch.object(review, "project"), mock.patch.object(review, "repo_at"), mock.patch.object(
-                review, "report", return_value=SimpleNamespace(items=items)):
+                review, "report", return_value=SimpleNamespace(items=items, latest={"head": head})):
             self.assertEqual(dispatch_end.held_items(self.cfg, pull), ["blocker a.py:9: big claim", "nit b.py:3: nit claim"])
+        with mock.patch.object(review, "project"), mock.patch.object(review, "repo_at"), mock.patch.object(
+                review, "report", return_value=SimpleNamespace(items=items, latest={"head": "z" * 40})):
+            self.assertEqual(dispatch_end.held_items(self.cfg, pull), [])
         with mock.patch.object(review, "project", side_effect=review.ReviewError("no project")):
             self.assertEqual(dispatch_end.held_items(self.cfg, pull), [])
 
