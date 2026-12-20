@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from agent_tools import board_rows, ci, lane_config, owner, prs, review
+from agent_tools import board_rows, ci, lane_config, owner, prs, prune, review, round_orphans
 from agent_tools.logtext import shorten
 from tasks import pr_actions, pr_service
 from tasks.board import Board, TaskError
@@ -23,8 +23,8 @@ SESSION_LINES = 6
 ITEMS_SHOWN = 3
 DRIFT_LOOKUPS = 8
 MAIN = "main"
-CUT_ORDER = ("now", "sessions", "queue", "prs", "main", "drift")
-FAILS = (ci.CiError, review.ReviewError, prs.PrsError, owner.OwnerError, lane_config.LaneConfigError,
+CUT_ORDER = ("now", "sessions", "queue", "prs", "main", "orphans", "drift")
+FAILS = (prune.PruneError, ci.CiError, review.ReviewError, prs.PrsError, owner.OwnerError, lane_config.LaneConfigError,
          TaskError, OSError, ValueError, KeyError, TypeError, json.JSONDecodeError)
 REF = re.compile(r"(?<![\w/#])#(\d+)(?!\d)")
 BEFORE_REF = re.compile(r"\b(?:since|after|from|by|via|of|before)\s+$")
@@ -262,6 +262,11 @@ def drift_lines(ctx: Context) -> list[str]:
     return out
 
 
+def orphan_lines(ctx: Context) -> list[str]:
+    pulls = prune.read_pulls(ctx.proj.github, ctx.run)
+    return round_orphans.read(ctx.proj, ctx.records, ctx.run, ctx.ci_gh, pulls, ctx.now.timestamp())
+
+
 def _waiting(ctx: Context) -> list[tuple[str, int]]:
     """(waiting since, number) of each lane-less open pull request that needs an author move, oldest first; a conflict with no queue item sorts last."""
     queue = pr_actions.read(pr_actions.path(Board(ctx.records / "tasks"), ctx.proj.name)) or {}
@@ -341,7 +346,7 @@ def build(proj, records: Path, run=None, now: datetime | None = None) -> Digest:
         _lanes(ctx)
     sections = [_part(name, reader, ctx) for name, reader in (
         ("now", now_lines), ("sessions", session_lines), ("queue", queue_lines), ("prs", pull_lines),
-        ("main", main_lines), ("drift", drift_lines))]
+        ("main", main_lines), ("orphans", orphan_lines), ("drift", drift_lines))]
     by_name = {s.name: s for s in sections}
     for name, shown in (("now", NOW_LINES), ("sessions", SESSION_LINES)):
         by_name[name].lines = by_name[name].lines[:shown]

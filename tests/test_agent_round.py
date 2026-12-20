@@ -19,7 +19,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import __main__ as cli  # noqa: E402
-from agent_tools import round_digest  # noqa: E402
+from agent_tools import owner, round_digest, round_orphans  # noqa: E402
 from tasks.projects import load_project  # noqa: E402
 
 NOW = datetime(2026, 12, 12, 17, 0, tzinfo=timezone.utc)
@@ -45,11 +45,15 @@ def run_row(workflow: int, name: str, status: str, conclusion: str | None, sha: 
             "head_sha": sha, "created_at": created, "event": "push"}
 
 
+QUIET_GIT = {"rev-parse --verify": "abc", "rev-parse --abbrev-ref": "origin/dev", "ls-remote": "", "branch -r": "",
+             "worktree list": "worktree /main\nHEAD aaa\nbranch refs/heads/dev\n", "for-each-ref": ""}
+
+
 class FakeGh:
     """subprocess.run for gh: only GETs, pr list and pr view; every call is kept."""
 
-    def __init__(self, fail="", merged=None, pulls=None, main_runs=None):
-        self.fail, self.calls = fail, []
+    def __init__(self, fail="", merged=None, pulls=None, main_runs=None, git=None, push_runs=None):
+        self.fail, self.calls, self.git, self.push_runs = fail, [], QUIET_GIT if git is None else git, push_runs or []
         self.merged = merged if merged is not None else {255: "MERGED", 259: "CLOSED", 258: "MERGED"}
         self.pulls = PRS if pulls is None else pulls
         self.main_runs = main_runs if main_runs is not None else [
@@ -60,11 +64,15 @@ class FakeGh:
     def __call__(self, args, **_):
         self.calls.append(list(args))
         text = " ".join(args)
+        if args[0] == "git":
+            rest = " ".join(args[4:])
+            hit = next((v for k, v in self.git.items() if rest.startswith(k)), None)
+            return self._out(b"", 1, b"no repository") if hit is None else self._out(hit.encode(), 0)
         if self.fail and self.fail in text:
             return self._out(b"", 1, b"HTTP 502")
         if args[1:3] == ["pr", "list"]:
             return self._ok([{"number": n, "headRefOid": sha, "headRefName": ref, "isDraft": False,
-                              "mergeStateStatus": "CLEAN"} for n, (ref, sha) in sorted(self.pulls.items())])
+                              "mergeStateStatus": "CLEAN", "baseRefName": "main", "state": "OPEN"} for n, (ref, sha) in sorted(self.pulls.items())])
         if args[1:3] == ["pr", "view"]:
             return self._ok({"headRefName": "x", "headRefOid": "0" * 40, "state": self.merged.get(int(args[3]), "OPEN"),
                              "isCrossRepository": False})
@@ -77,6 +85,8 @@ class FakeGh:
             number = int(path.split("/")[1])
             ref, sha = self.pulls[number]
             return self._ok({"number": number, "state": "open", "head": {"ref": ref, "sha": sha}})
+        if path.startswith("actions/runs?event=push"):
+            return self._ok({"workflow_runs": self.push_runs})
         if path.startswith("actions/runs?branch=main"):
             return self._ok({"workflow_runs": self.main_runs})
         if path.startswith("actions/runs?branch="):
@@ -161,7 +171,7 @@ class DigestTest(Case):
     def test_every_part_reads_in_order(self):
         digest, fake = self.build()
         text = "\n".join(digest.lines())
-        self.assertEqual([s.name for s in digest.sections], ["now", "sessions", "queue", "prs", "main", "drift"])
+        self.assertEqual([s.name for s in digest.sections], ["now", "sessions", "queue", "prs", "main", "orphans", "drift"])
         self.assertIn("v0.9.1 released", text)
         self.assertIn("havne2: 12-12: #257 REQUEST_CHANGES fix", text)
         self.assertIn("queue: not read (no action list yet", text)
@@ -172,7 +182,7 @@ class DigestTest(Case):
         self.assertIn("#257 0811d060 APPROVE at 11111111; no items hold; ci ok", prs)
         self.assertEqual(self.sections(digest)["main"].lines,
                          ["fuzz in_progress at 8265ca9f (last done: failure at 60752f8e)"])
-        self.assertTrue(all(c[1:3] in (["pr", "list"], ["pr", "view"], ["api", "-X"]) for c in fake.calls))
+        self.assertTrue(all(c[1:3] in (["pr", "list"], ["pr", "view"], ["api", "-X"]) for c in fake.calls if c[0] == "gh"))
 
     def test_drift_names_listed_open_pull_requests_github_closed_and_open_ones_without_a_lane(self):
         digest, fake = self.build()
@@ -213,8 +223,8 @@ class StaleQueueTest(Case):
 
 class FailureTest(Case):
     def test_each_failed_source_says_so_and_the_rest_still_prints(self):
-        cases = {"pr list": ("prs", "drift"), "actions/runs?branch=main": ("main",),
-                 "pr view": (), "pulls/250": ()}
+        cases = {"pr list": ("prs", "drift", "orphans"), "actions/runs?branch=main": ("main",),
+                 "actions/runs?event=push": ("orphans",), "pr view": (), "pulls/250": ()}
         for fail, names in cases.items():
             with self.subTest(fail=fail):
                 found = self.sections(self.build(FakeGh(fail=fail))[0])
@@ -261,7 +271,7 @@ class BudgetTest(Case):
         answer = json.loads(out.getvalue())
         self.assertEqual((status, answer["version"], answer["project"]), (0, cli.VERSION, "havne"))
         self.assertEqual([s["name"] for s in answer["sections"]],
-                         ["now", "sessions", "queue", "prs", "main", "drift"])
+                         ["now", "sessions", "queue", "prs", "main", "orphans", "drift"])
         self.assertLessEqual(answer["bytes"], round_digest.BUDGET)
 
 
@@ -364,6 +374,79 @@ class CommandLineTest(Case):
         self.assertIn("cannot start the round", err.getvalue())
         with mock.patch("subprocess.run", FakeGh(fail="gh")), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(cli.main(["round", "--project", "havne"]), 0)
+
+
+def tree(path, branch="x", prunable=False):
+    return owner.Tree(path, "h" * 40, branch, None, prunable)
+
+
+def ok(name, sha, status="completed", conclusion="success"):
+    return {"name": name, "head_sha": sha, "status": status, "conclusion": conclusion, "id": 1, "workflow_id": hash(name) % 99,
+            "created_at": "2026-12-20T10:00:00Z"}
+
+
+class OrphanSourceTest(unittest.TestCase):
+    def test_green_heads_need_every_workflow_at_the_commit_to_succeed(self):
+        runs = [ok("CI", "a" * 40), ok("fuzz", "a" * 40), ok("CI", "b" * 40), ok("fuzz", "b" * 40, conclusion="failure"),
+                ok("CI", "c" * 40, status="in_progress", conclusion=None)]
+        self.assertEqual(round_orphans.green_heads(runs), {"a" * 40})
+
+    def test_branches_with_no_pull_request_at_a_green_head(self):
+        green = {"a" * 40}
+        pulls = [{"headRefName": "closed/one", "baseRefName": "dev"}, {"headRefName": "open/two", "baseRefName": "dev"}]
+        cases = {
+            "chore/llmorch-sweep": ({"chore/llmorch-sweep": "a" * 40}, ["branch chore/llmorch-sweep green at aaaaaaaa, no pull request: open one"]),
+            "closed pull request": ({"closed/one": "a" * 40}, []),
+            "open pull request": ({"open/two": "a" * 40}, []),
+            "head not green": ({"feat/red": "b" * 40}, []),
+            "trunk holds it": ({"feat/landed": "a" * 40}, []),
+            "a base": ({"dev": "a" * 40}, []),
+        }
+        for name, (heads, want) in cases.items():
+            with self.subTest(name):
+                got = round_orphans.branch_lines(heads, pulls, {"feat/landed"}, {"main", "dev"}, green)
+                self.assertEqual(got, want)
+
+    def test_dirty_worktrees_no_one_holds(self):
+        trees = [tree("/main"), tree("/w/a"), tree("/w/b"), tree("/w/c"), tree("/w/d"), tree("/w/e", prunable=True), tree("/w/f")]
+        dirty = {p: "2 uncommitted paths" for p in ("/w/a", "/w/b", "/w/c", "/w/d", "/w/e", "/w/f")}
+        idle = {"/w/a": 30.0, "/w/b": 30.0, "/w/c": 30.0, "/w/d": 1.0, "/w/e": 30.0, "/w/f": None}
+        got = round_orphans.worktree_lines(trees, dirty, {"/w/b"}, idle, 6.0, {"/w/c"})
+        self.assertEqual(got, ["worktree a 2 uncommitted paths, idle 30 h: commit it or run prune --auto"])
+        self.assertEqual(round_orphans.worktree_lines(trees, {}, set(), idle, 6.0, set()), [])
+
+    def test_ended_dispatch_records_with_no_pull_request(self):
+        def rec(item, rnd, state, pr=None, note=None):
+            return {"item": item, "round": rnd, "state": state, "pr": pr, "note": note}
+        records = [rec("a", 0, "blocked"), rec("b", 0, "failed", note="red"), rec("b", 1, "draft", pr=7),
+                   rec("c", 0, "stopped", pr=9), rec("d", 0, "running"), rec("e", 0, "merged"), rec("f", 0, "unverified")]
+        self.assertEqual(round_orphans.job_lines(records), [
+            "job a blocked, no pull request: read its log and run dispatch fix or drop it",
+            "job f unverified, no pull request: read its log and run dispatch fix or drop it"])
+
+    def test_archives_with_saved_changes_that_no_branch_resumed(self):
+        refs = {"refs/archive/feat/x": "1" * 40, "refs/archive/feat/y-20261220": "2" * 40, "refs/archive/feat/z": "3" * 40,
+                "refs/archive/feat/clean": "4" * 40, "refs/archive/feat/w-20261220": "5" * 40}
+        saved = {"feat-x", "feat-y", "feat-z", "feat-w"}
+        got = round_orphans.archive_lines(refs, {"feat/z", "feat/w"}, saved)
+        self.assertEqual(got, [
+            "archive feat/x at 11111111, not resumed: git switch -c feat/x refs/archive/feat/x, or delete the ref",
+            "archive feat/y-20261220 at 22222222, not resumed: git switch -c feat/y-20261220 refs/archive/feat/y-20261220, or delete the ref"])
+
+
+class OrphanDigestTest(Case):
+    def test_one_runs_read_and_one_all_state_pull_list_feed_every_branch_line(self):
+        sha = "a" * 40
+        fake = FakeGh(git={**QUIET_GIT, "ls-remote": sha + "\trefs/heads/chore/llmorch-sweep\n" + sha + "\trefs/heads/dev\n"},
+                      push_runs=[ok("CI", sha)])
+        found = self.sections(self.build(fake)[0])["orphans"]
+        self.assertEqual(found.lines, ["branch chore/llmorch-sweep green at aaaaaaaa, no pull request: open one"])
+        calls = [" ".join(c) for c in fake.calls]
+        self.assertEqual(sum("--state all" in c for c in calls), 1)
+        self.assertEqual(sum("actions/runs?event=push" in c for c in calls), 1)
+
+    def test_nothing_orphaned_says_none(self):
+        self.assertEqual(self.sections(self.build()[0])["orphans"].render(), ["orphans: none"])
 
 
 if __name__ == "__main__":
