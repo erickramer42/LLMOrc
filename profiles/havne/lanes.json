@@ -303,12 +303,40 @@
     ],
     "ui_flows": [
       {
-        "name": "consent-lines",
+        "name": "consent-dump",
         "sources": [
           "core/src/consent_lines.cpp",
           "core/src/**/consent_lines.cpp"
         ],
-        "words": 568
+        "words": 132,
+        "keys": "^(ECUIO_CONSENT_LINE_ENGINE_STATE|ECUIO_CONSENT_LINE_LOCKOUT_COUNT|ECUIO_CONSENT_LINE_POWER_READ|ECUIO_CONSENT_LINE_BLURB_READ|ECUIO_CONSENT_LINE_CLOSING_ROUTINE|ECUIO_CONSENT_LINE_NO_WAY_BACK)$"
+      },
+      {
+        "name": "consent-flash",
+        "sources": [
+          "core/src/consent_lines.cpp",
+          "core/src/**/consent_lines.cpp"
+        ],
+        "words": 214,
+        "keys": "^(ECUIO_CONSENT_LINE_LOCKOUT_COUNT|ECUIO_CONSENT_LINE_POWER|ECUIO_CONSENT_LINE_NO_UNDO|ECUIO_CONSENT_LINE_OWN_RESTORE|ECUIO_CONSENT_LINE_RECOVERY|ECUIO_CONSENT_LINE_BLURB_WRITE|ECUIO_CONSENT_LINE_CLOSING_ROUTINE|ECUIO_CONSENT_LINE_NO_WAY_BACK)$"
+      },
+      {
+        "name": "consent-unlock",
+        "sources": [
+          "core/src/consent_lines.cpp",
+          "core/src/**/consent_lines.cpp"
+        ],
+        "words": 65,
+        "keys": "^(ECUIO_CONSENT_LINE_ENGINE_STATE|ECUIO_CONSENT_LINE_LOCKOUT|ECUIO_CONSENT_LINE_LOCKOUT_COUNT)$"
+      },
+      {
+        "name": "consent-plugin",
+        "sources": [
+          "core/src/consent_lines.cpp",
+          "core/src/**/consent_lines.cpp"
+        ],
+        "words": 118,
+        "keys": "^(ECUIO_CONSENT_LINE_HAVNE_1|ECUIO_CONSENT_LINE_BLURB_PLUGIN|ECUIO_CONSENT_LINE_WRITE_ON_ASK|ECUIO_CONSENT_LINE_HAVNE_5|ECUIO_CONSENT_LINE_NOT_A_CONFIRMATION)$"
       }
     ]
   }
