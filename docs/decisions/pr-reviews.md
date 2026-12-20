@@ -204,7 +204,7 @@ as only `pr-<n>` reads do; and its spend counts toward no per pull request flag.
 `["tribunal*", "stdio*"]`, and replaces `tribunal_shadow`; naming both is a config error. Each head
 the pool reads gets one copy per pattern, with the read's commit and payload, held for that pattern
 and posted as `shadow-pr-<n>`. A tribunal pattern's copy is checked by the worker as above; any other
-pattern's copy is posted as the read is. Unlike the legacy switch's, a copy is withdrawn when its pull
+pattern's copy is posted as the read is. A copy, like the legacy switch's, is withdrawn when its pull
 request moves on to another head or, while open or claimed, is merged or closed (ADR-0013). The
 record's `shadow_copies` holds one entry per pattern: the pattern, the copy's task id or none, why,
 the check time and, for a posted copy, `posted_utc`, so a measurement can hold a copy's answer to a

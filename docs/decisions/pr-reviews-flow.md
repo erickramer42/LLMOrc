@@ -232,7 +232,7 @@ socket (a named pipe on Windows, a Unix socket elsewhere): an auth line, then on
 <need> | <pass line>`. A missing file or closed pipe sends nothing and keeps the items; it is no pass error. The socket
 is local IPC, not a network exception; the protocol is undocumented past the auth line, and a test pins the bytes
 against the agent CLI's format. A pull request at the owner's move (approved or re-approved, every check green) is also
-sent once as `#<n> <head8> | merge-ready: approved and green | <pass line>`. A pull request that merges is told once as `merged: #<n> at <sha8>`, to the session registered on its branch, else the project's inbox (`pr_lane.send`, keyed by number and merge sha).
+sent once as `#<n> <head8> | merge-ready: approved and green | <pass line>`. A pull request that left the open list since the last pass and merged is told once, keyed by number and merge sha, as `merged: #<n> at <sha8>` to the project's inbox, with a copy to the session registered on its branch (`tasks/pr_merged.py`; the first pass with no saved open list tells nothing).
 
 **CI results to the waiting session** (`tasks/pr_ci.py`, through `pr_github.GitHub`).
 
