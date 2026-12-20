@@ -11,11 +11,12 @@ from tasks.projects import ProjectError
 
 SKIPPED = {"cancelled", "stale"}
 TRUNKS = {"main", "dev"}
-Run = Tuple[int, str, str, str, int]
+Run = Tuple[int, str, str, str, int, str]
+TEST_WORKFLOW = "CI"
 
 
 def run_of(payload: dict) -> Optional[Run]:
-    """(run id, branch, sha, conclusion, attempt) of a completed run worth a line, else None."""
+    """(run id, branch, sha, conclusion, attempt, workflow name) of a completed run worth a line, else None."""
     run = payload.get("workflow_run") or {}
     number, sha = run.get("id"), str(run.get("head_sha") or "")
     conclusion = str(run.get("conclusion") or "")
@@ -24,7 +25,7 @@ def run_of(payload: dict) -> Optional[Run]:
     if not conclusion or conclusion in SKIPPED:
         return None
     attempt = run.get("run_attempt")
-    return number, str(run.get("head_branch") or "?"), sha, conclusion, attempt if isinstance(attempt, int) else 1
+    return number, str(run.get("head_branch") or "?"), sha, conclusion, attempt if isinstance(attempt, int) else 1, str(run.get("name") or "")
 
 
 def key(run: Run) -> str:
@@ -45,7 +46,7 @@ def culprit(github: Callable[[], GitHub], run_id: int) -> str:
 
 
 def text(github: Callable[[], GitHub], run: Run, again: bool = False) -> str:
-    number, branch, sha, conclusion, _ = run
+    number, branch, sha, conclusion = run[:4]
     head = f"CI {number} {branch}@{sha[:12]}: "
     if conclusion in PASSED_CHECKS:
         return head + "green"
@@ -92,27 +93,55 @@ def _lane_of(board: Board, project: str, branch: str) -> Optional[Path]:
         return None
 
 
-def to_lane(board: Board, project: str, run: Run, said: str) -> str:
+def to_lane(board: Board, project: str, run: Run, said: str, where: str = "") -> str:
     """Sends the line to the inbox of the lane holding the run's branch; to the project's inbox, headed
     "for <lane> (its inbox is gone): ", when that inbox is missing or closed; to the project's inbox
     alone for trunk or a branch no lane holds."""
+    where = where or key(run)
     lane = None if run[1] in TRUNKS else _lane_of(board, project, run[1])
     if lane is None:
-        return pr_notify.note(board, project, key(run), said)
-    got = pr_notify.note(board, project, key(run), said, to=lambda _b, _p: lane)
+        return pr_notify.note(board, project, where, said)
+    got = pr_notify.note(board, project, where, said, to=lambda _b, _p: lane)
     if got == "" or got.startswith("noted:"):
         return got
-    return pr_notify.note(board, project, key(run), f"for {lane.stem} (its inbox is gone): {said}")
+    return pr_notify.note(board, project, where, f"for {lane.stem} (its inbox is gone): {said}")
+
+
+def test_workflow(board: Board, project: str) -> str:
+    entry = pr_notify._entry(board, project)
+    name = entry.get("ci_workflow") if isinstance(entry, dict) else None
+    return name if isinstance(name, str) and name.strip() else TEST_WORKFLOW
+
+
+def sha_key(run: Run) -> str:
+    return f"ci-line sha {run[2]} branch {run[1]}"
+
+
+def settled_green(github: Callable[[], GitHub], run: Run) -> bool:
+    """True when every run of the run's workflow for its sha has finished and passed."""
+    try:
+        runs = [r for r in github().sha_runs(run[2]) if r.get("name") == run[5]]
+    except (TaskError, OSError):
+        return False
+    return bool(runs) and all(r.get("status") == "completed" and r.get("conclusion") in PASSED_CHECKS
+                              for r in runs)
 
 
 def announce(board: Board, project: str, github: Callable[[], GitHub], run: Run) -> List[str]:
     """Tells the project's inbox the run's line once per run id and attempt; the pass's line, or none."""
-    if pr_notify.told(board, project, key(run)):
+    green = run[3] in PASSED_CHECKS
+    mine = run[5] == test_workflow(board, project)
+    if green and not mine:
+        return []
+    where = f"{sha_key(run)} {'green' if green else 'red'}" if mine else key(run)
+    if pr_notify.told(board, project, where):
         return []
     if rerun(board, project, github, run):
         return []
+    if green and not settled_green(github, run):
+        return []
     said = text(github, run, attempt_after_rerun(board, project, run))
-    got = dispatch_event.report_line(board, project, run[1], key(run), said)
+    got = dispatch_event.report_line(board, project, run[1], where, said)
     if got is None:
-        got = to_lane(board, project, run, said)
+        got = to_lane(board, project, run, said, where)
     return [got] if got else []

@@ -33,7 +33,7 @@ def _note(log: Path, text: str) -> None:
 def fire(board: Board, project: str, github: Callable[[], GitHub], run: ci_line.Run,
          spawn: Optional[Spawn] = None) -> List[str]:
     """Starts the land step for the run's line when the queue has an entry and the run is not a red attempt being rerun on infrastructure (ADR-0082); returns a line only when the start failed."""
-    _, branch, sha, conclusion, _ = run
+    _, branch, sha, conclusion = run[:4]
     if ci_line.held(board, project, run) or not land_queue.waiting(board, project):
         return []
     log = land_queue.log_path(board, project)
