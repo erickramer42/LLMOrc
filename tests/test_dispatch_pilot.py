@@ -316,6 +316,8 @@ class Routing(unittest.TestCase):
                 mock.patch("tasks.dispatch_notify.notifier") as notifier, \
                 mock.patch.object(ci_line.pr_notify, "told", return_value=False), \
                 mock.patch.object(ci_line, "rerun", return_value=False), \
+                mock.patch.object(ci_line, "test_workflow", return_value="CI"), \
+                mock.patch.object(ci_line, "settled_green", return_value=True), \
                 mock.patch.object(ci_line, "attempt_after_rerun", return_value=False), \
                 mock.patch.object(ci_line.pr_notify, "note", return_value="project") as project:
             notifier.return_value = lambda key, text: f"report_to: {text}"
