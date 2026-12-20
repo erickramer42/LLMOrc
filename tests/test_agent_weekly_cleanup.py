@@ -187,6 +187,35 @@ class ApplyTests(Project):
         self.assertIn("set weekly_cleanup.branch to another prefix", err)
         self.assertEqual(self.worktrees(), 1)
 
+    def drift(self, **block):
+        self.configure({**self.entry, "weekly_cleanup": {"trunk": "main", **block},
+                        "coordination": {"lane_prefix": "l", "coordinator": "l1", "state_dir": "s", "safety_globs": ["core/src/*flash*"]}})
+        commit(self.root, {"core/src/a_flash.md": f"Wait{DOTS}\n", "abi/x.md": f"Wait{DOTS}\n", "docs/ok.md": f"Wait{DOTS}\n",
+                           "docs/two.md": f"Wait{DOTS}\n"}, "docs(x): more")
+        code, out, err = self.run_cli("--apply", "--json")
+        self.assertEqual((code, err), (0, ""))
+        return json.loads(out)
+
+    def test_a_fix_never_touches_a_safety_glob_or_an_excluded_path_and_each_is_reported(self):
+        data = self.drift(exclude=["abi/**"])
+        self.assertEqual(sorted(data["fixed"]), ["README.md", "docs/ok.md", "docs/two.md"])
+        self.assertEqual(data["dropped"], {"abi/x.md": "matches abi/**", "core/src/a_flash.md": "matches core/src/*flash*"})
+        self.assertIn("- `abi/x.md`: matches abi/**", data["body"])
+        self.assertEqual(git(Path(data["worktree"]), "diff", "--name-only", "HEAD~", "HEAD").split("\n"),
+                         ["README.md", "docs/ok.md", "docs/two.md"])
+
+    def test_a_fix_stops_at_max_files_and_reports_the_rest(self):
+        data = self.drift(max_files=2)
+        self.assertEqual(sorted(data["fixed"]), ["README.md", "abi/x.md"])
+        self.assertEqual(data["dropped"]["docs/ok.md"], "over the 2-file cap")
+
+    def test_install_prints_the_nightly_task_and_runs_nothing(self):
+        code, out, _ = self.run_cli("--install")
+        self.assertEqual(code, 0)
+        self.assertIn('schtasks /Create /TN "llmorch drift-prs p" /SC DAILY', out)
+        self.assertIn("weekly-cleanup p --days 1 --apply", out)
+        self.assertEqual((self.worktrees(), git(self.root, "branch", "--list", "cleanup/*")), (1, ""))
+
     def test_the_code_span_stays_when_a_line_has_both(self):
         self.assertEqual(weekly_cleanup.mechanical(f"{LQ}a{RQ} `{LQ}b{RQ}` {DOTS}"), '"a" `' + LQ + "b" + RQ + '` ...')
 
@@ -203,9 +232,11 @@ class RefusalTests(Project):
         cases = [("no block", {k: v for k, v in full.items() if k != "weekly_cleanup"}, "add \"weekly_cleanup\": {\"trunk\": \"origin/main\"}"),
                  ("an empty block", {**full, "weekly_cleanup": {}}, "has no weekly_cleanup.trunk"),
                  ("no worktrees folder", {k: v for k, v in full.items() if k != "worktrees"}, "add \"worktrees\": \"<folder>\""),
-                 ("an unknown key", {**full, "weekly_cleanup": {"trunk": "main", "since": 3}}, "takes only branch, days, trunk"),
+                 ("an unknown key", {**full, "weekly_cleanup": {"trunk": "main", "since": 3}}, "takes only branch, days, exclude, max_files, trunk"),
                  ("days of zero", {**full, "weekly_cleanup": {"trunk": "main", "days": 0}}, "whole number of days"),
                  ("days as true", {**full, "weekly_cleanup": {"trunk": "main", "days": True}}, "whole number of days"),
+                 ("exclude not a list", {**full, "weekly_cleanup": {"trunk": "main", "exclude": "abi/**"}}, "weekly_cleanup.exclude is a list"),
+                 ("max_files of zero", {**full, "weekly_cleanup": {"trunk": "main", "max_files": 0}}, "weekly_cleanup.max_files is a whole number"),
                  ("a bad branch prefix", {**full, "weekly_cleanup": {"trunk": "main", "branch": "a b"}}, "branch-name prefix"),
                  ("a trunk that is no ref", {**full, "weekly_cleanup": {"trunk": "origin/main"}}, "run git fetch there, or fix weekly_cleanup.trunk")]
         for name, entry, fix in cases:
