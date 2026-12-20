@@ -18,7 +18,7 @@ from tasks import gh_webhook, pr_ci, pr_notify, pr_review, pr_service, stop_writ
 from tasks.board import Board, TaskError
 
 EVENTS = "workflow_run,check_suite,pull_request,pull_request_review,push"
-LINE_EVENTS = "workflow_run"
+LINE_EVENTS = "workflow_run,pull_request"
 BACKOFF_FIRST = 5
 BACKOFF_MAX = 300
 STEADY = 120

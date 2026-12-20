@@ -92,8 +92,13 @@ def _push_actions(payload: dict) -> List[Action]:
 
 def route(event: str, payload: dict, line_only: bool = False) -> List[Action]:
     """The hooks an event asks for, as (name, argument): [] for an event no hook reads; a
-    project that tells one line per run (line_only) reads only a finished workflow run."""
+    project that tells one line per run (line_only) reads only a finished workflow run and a merged pull request."""
     if line_only:
+        if event == "pull_request":
+            pull = payload.get("pull_request") or {}
+            number = pull.get("number")
+            merged = payload.get("action") == "closed" and pull.get("merged") is True
+            return [(WATCH, number)] if merged and isinstance(number, int) else []
         run = ci_line.run_of(payload) if event == "workflow_run" else None
         return [(CI_LINE, run)] if run else []
     action = str(payload.get("action") or "")

@@ -85,7 +85,12 @@ class RouteTests(unittest.TestCase):
             ("a run still going", "workflow_run", payload(action="in_progress", conclusion=None), []),
             ("a run with no commit", "workflow_run", payload(sha="x"), []),
             ("a push", "push", {"ref": "refs/heads/feat/x", "after": A}, []),
-            ("a closed pull request", "pull_request", {"action": "closed", "pull_request": {"number": 3}}, []),
+            ("a closed unmerged pull request", "pull_request",
+             {"action": "closed", "pull_request": {"number": 3, "merged": False}}, []),
+            ("a merged pull request", "pull_request",
+             {"action": "closed", "pull_request": {"number": 3, "merged": True}}, [(gh_webhook.WATCH, 3)]),
+            ("an opened pull request", "pull_request",
+             {"action": "opened", "pull_request": {"number": 3, "merged": False}}, []),
         ]
         for name, event, body, want in cases:
             with self.subTest(name):
@@ -296,9 +301,9 @@ class LaneRouteTests(LineCase):
 
 class ServiceTests(LineCase):
 
-    def test_the_forwarder_of_a_line_project_takes_only_workflow_runs(self):
+    def test_the_forwarder_of_a_line_project_takes_workflow_runs_and_pull_requests(self):
         argv = gh_webhook_service.children(self.board, "demo", REPO, 8776, "k", "gh")[1].argv
-        self.assertIn("--events=workflow_run", argv)
+        self.assertIn("--events=workflow_run,pull_request", argv)
 
     def test_the_forwarder_of_another_project_takes_every_event(self):
         self.projects.write_text(json.dumps({"projects": {"demo": {
