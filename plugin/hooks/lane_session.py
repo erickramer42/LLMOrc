@@ -54,7 +54,7 @@ def named(path: Path, lane: str) -> bool:
 
 
 def _content(row: dict) -> str:
-    content = (row.get("message") or {}).get("content")
+    content = row.get("content") if row.get("type") == "system" else (row.get("message") or {}).get("content")
     return content if isinstance(content, str) else ""
 
 
@@ -62,7 +62,7 @@ def settings_in(path: Path) -> Tuple[Optional[str], Optional[str]]:
     """The last model family and effort level the session set or ran; None for one it never showed."""
     model = effort = None
     for line, row in rows(path):
-        if row.get("type") == "user" and "Set " in line:
+        if row.get("type") in ("user", "system") and "Set " in line:
             m, e = SET_MODEL.search(_content(row)), SET_EFFORT.search(_content(row))
             model = family(m.group(1)) or model if m else model
             effort = (e.group(1).lower() if e and e.group(1).lower() in EFFORTS else effort) if e else effort
@@ -74,12 +74,15 @@ def settings_in(path: Path) -> Tuple[Optional[str], Optional[str]]:
 
 
 def current(folders: List[str], lane: str) -> Tuple[Optional[str], Optional[str]]:
-    """The lane's model family and effort: its newest session's last word on each, else an older session's, since a clear keeps both."""
+    """The lane's model family from its newest session, else an older one's (a clear keeps it); its effort from the newest session alone (a clear drops it)."""
     model = effort = None
+    first = True
     for path in transcript_files(folders):
-        if model and effort:
+        if not first and model:
             break
         if named(path, lane):
             m, e = settings_in(path)
-            model, effort = model or m, effort or e
+            model = model or m
+            if first:
+                effort, first = e, False
     return model, effort
