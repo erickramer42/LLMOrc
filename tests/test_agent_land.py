@@ -122,6 +122,12 @@ class LandCase(unittest.TestCase):
         self.assertFalse(fake.has("schtasks"))
         self.assertIn("no restart path changed", self.out[-1])
 
+    def test_a_test_importing_a_changed_module_runs(self):
+        (self.tree / "tests" / "test_user.py").write_text("from agent_tools import mod as m\n", encoding="utf-8")
+        fake = Fake(["agent_tools/mod.py"])
+        self.run_land(fake)
+        self.assertTrue(fake.has("tests.test_user"))
+
     def test_each_failing_step_stops_before_dev_moves(self):
         cases = {"conflict": "merge --no-edit", "affected": "tests.test_widget", "always": "tests.test_coord_state",
                  "docs": "docs_size.py", "comments": "comment_check.py", "dirty": "status --porcelain"}
