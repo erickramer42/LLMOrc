@@ -1,0 +1,291 @@
+"""M-67's runs and score: the current reviewer prompt against the UI-copy prompt, both on the local tribunal, appended to a JSON Lines file; score reads it and the labels, no model."""
+
+import argparse
+import contextlib
+import json
+import os
+import re
+import subprocess
+import sys
+from datetime import datetime
+from fractions import Fraction
+from pathlib import Path
+from typing import Callable, Dict, Iterator, List, Optional
+
+from eval_harness.common import m1_hits, parse_blocker, read_input, reviewer_status
+from eval_harness.corpus import MANIFEST as CORPUS_MANIFEST
+from eval_harness.corpus import REPO_ROOT, load_manifest
+from llmorch import ui_copy_prompt
+
+REGISTRATION = "f745ea5"
+FIXTURES = REPO_ROOT / "docs" / "fixtures"
+SEEDED = FIXTURES / "m67.json"
+CANDIDATES = FIXTURES / "m67_real_candidates.txt"
+REAL_LABELS = FIXTURES / "m67_real_labels.json"
+OUT = FIXTURES / "m67_runs.jsonl"
+LANES = REPO_ROOT / "profiles" / "havne" / "lanes.json"
+WINDOW = (23, 4)
+ARMS = ("current", "new")
+SETS = ("seeded", "clean", "real", "corpus")
+SEEDED_MIN = Fraction(60, 100)
+CLEAN_MAX = 1
+ITEM_KEYS = ("blockers", "questions", "nits")
+UNUSABLE = ("failed", "refused")
+COPY_WORDS = re.compile(r"repeat\w*|already|duplicat\w*|redundan\w*|boilerplate|legal\w*|disclaim\w*|hereby|own risk|acknowledg\w*",
+                        re.IGNORECASE)
+
+Measure = Callable[..., dict]
+Fetch = Callable[[str, str, List[str]], str]
+
+
+def in_window(now: datetime) -> bool:
+    start, end = WINDOW
+    return now.hour >= start or now.hour < end
+
+
+@contextlib.contextmanager
+def arm_env(arm: str) -> Iterator[None]:
+    before = os.environ.get(ui_copy_prompt.ENV)
+    if arm == "new":
+        os.environ[ui_copy_prompt.ENV] = "1"
+    else:
+        os.environ.pop(ui_copy_prompt.ENV, None)
+    try:
+        yield
+    finally:
+        if before is None:
+            os.environ.pop(ui_copy_prompt.ENV, None)
+        else:
+            os.environ[ui_copy_prompt.ENV] = before
+
+
+def read_rows(out: Path) -> List[dict]:
+    if not out.is_file():
+        return []
+    return [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def row_key(row: dict) -> tuple:
+    return (row["arm"], row["set"], row["id"], row["run"])
+
+
+def done_keys(rows: List[dict]) -> set:
+    return {row_key(r) for r in rows if r["status"] not in UNUSABLE}
+
+
+def candidates(path: Path = CANDIDATES) -> List[dict]:
+    rows = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            pr, sha, title = line.split(" ", 2)
+            rows.append({"pr": pr, "sha": sha, "title": title})
+    return rows
+
+
+def ui_pathspecs(lanes: Path = LANES) -> List[str]:
+    sources = json.loads(lanes.read_text(encoding="utf-8"))["prose"]["ui_sources"]
+    return [f":(glob){s['glob']}" for s in sources]
+
+
+def git_diff(repo: str, sha: str, specs: List[str]) -> str:
+    done = subprocess.run(["git", "-C", repo, "diff", f"{sha}^1", sha, "--", *specs],
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+    if done.returncode:
+        raise RuntimeError(f"git diff {sha}: {done.stderr.strip()}")
+    return done.stdout
+
+
+def units(sets: List[str], repo: Optional[str], fetch: Fetch = git_diff) -> List[dict]:
+    """Each diff to read: id, set, proposal, diff, and a corpus fixture's index and manifest name."""
+    out: List[dict] = []
+    seeded = json.loads(SEEDED.read_text(encoding="utf-8"))["fixtures"]
+    for f in seeded:
+        if f["set"] in sets:
+            out.append({"id": f["id"], "set": f["set"], "proposal": f["proposal"],
+                        "diff": read_input(str(REPO_ROOT / f["diff"]))})
+    if "real" in sets:
+        if not repo:
+            raise ValueError("the real set needs --repo, a clone of the project")
+        specs = ui_pathspecs()
+        for c in candidates():
+            out.append({"id": c["pr"], "set": "real", "proposal": c["title"], "diff": fetch(repo, c["sha"], specs)})
+    if "corpus" in sets:
+        manifest = load_manifest(CORPUS_MANIFEST)
+        for f in manifest["fixtures"]:
+            if f["kind"] == "bug":
+                out.append({"id": f["id"], "set": "corpus", "proposal": f["proposal"],
+                            "diff": read_input(str(f["diff_path"])), "index": str(f["index_path"]),
+                            "manifest": manifest["name"], "bugs": f["known_bugs"]})
+    return out
+
+
+def sample(unit: dict, arm: str, run: int, measure: Measure) -> dict:
+    kwargs = {"index_path": unit["index"]} if unit.get("index") else {}
+    if unit.get("manifest") is not None:
+        kwargs["corpus_manifest"] = unit["manifest"]
+    with arm_env(arm):
+        res = measure(unit["proposal"], unit["diff"], "", header_artifact=False, **kwargs)
+    row = {"arm": arm, "set": unit["set"], "id": unit["id"], "run": run, "record_path": res.get("record_path"),
+           "status": "refused", "items": [], "bugs": []}
+    if "input_refused" in res or not res.get("record_path"):
+        return row
+    rec = json.loads(Path(res["record_path"]).read_text(encoding="utf-8"))
+    rounds = rec["outputs"]["round_history"]
+    if not rounds:
+        return row
+    reply = rounds[0]["reviewer"]
+    row["status"] = reviewer_status(rounds[0])
+    row["prompt_version"] = rec["metadata"].get("prompt_version")
+    row["items"] = [str(x) for key in ITEM_KEYS for x in reply.get(key, []) or []]
+    stored = [parse_blocker(str(b))["hedge_text"] for b in reply.get("blockers", []) or []]
+    row["bugs"] = sorted({b["id"] for b in unit.get("bugs", []) for s in stored if m1_hits(s, b["symbols"])})
+    return row
+
+
+def run(out: Path, sets: List[str], arms: List[str], runs: int, repo: Optional[str], measure: Measure,
+        now: Callable[[], datetime] = datetime.now, fetch: Fetch = git_diff,
+        frame: Callable[[], object] = contextlib.nullcontext) -> dict:
+    """Appends one row per (arm, diff, run) not yet done; stops when the 23:00 to 04:00 window closes."""
+    if not in_window(now()):
+        raise SystemExit("ERROR: outside the 23:00 to 04:00 window; run again then")
+    have = done_keys(read_rows(out))
+    made, stopped = 0, False
+    todo = units(sets, repo, fetch)
+    with frame():
+        for arm in arms:
+            for unit in todo:
+                for n in range(1, runs + 1):
+                    if (arm, unit["set"], unit["id"], n) in have:
+                        continue
+                    if not in_window(now()):
+                        stopped = True
+                        break
+                    row = sample(unit, arm, n, measure)
+                    with out.open("a", encoding="utf-8", newline="\n") as fh:
+                        fh.write(json.dumps(row) + "\n")
+                    made += 1
+                if stopped:
+                    break
+            if stopped:
+                break
+    return {"written": made, "stopped_at_window_end": stopped}
+
+
+def norm(text: str) -> str:
+    return re.sub(r"\s+", " ", text.lower()).strip()
+
+
+def is_copy_flag(item: str) -> bool:
+    return bool(COPY_WORDS.search(item))
+
+
+def names_problem(item: str, problem: dict) -> bool:
+    """An item flags a seeded problem when it is a copy flag that quotes the problem line or names enough of its terms."""
+    if not is_copy_flag(item):
+        return False
+    text, line = norm(item), norm(problem["line"])
+    terms = [t.lower() for t in problem["terms"]]
+    return line in text or sum(t in text for t in terms) >= min(2, len(terms))
+
+
+def flagged(row: dict, problem: Optional[dict]) -> bool:
+    if problem is None:
+        return any(is_copy_flag(i) for i in row["items"])
+    return any(names_problem(i, problem) for i in row["items"])
+
+
+def recall(rows: List[dict], corpus: List[dict]) -> Optional[Fraction]:
+    """The mean over known bugs of the share of usable runs whose stored blockers name the bug."""
+    rates = []
+    for fixture in corpus:
+        mine = [r for r in rows if r["id"] == fixture["id"] and r["status"] not in UNUSABLE]
+        if mine:
+            rates += [Fraction(sum(b["id"] in r["bugs"] for r in mine), len(mine)) for b in fixture["known_bugs"]]
+    return sum(rates, Fraction(0)) / len(rates) if rates else None
+
+
+def arm_score(rows: List[dict], seeded: Dict[str, dict], corpus: List[dict], real_labels: Dict[str, dict]) -> dict:
+    usable = [r for r in rows if r["status"] not in UNUSABLE]
+    by_set = {s: [r for r in usable if r["set"] == s] for s in SETS}
+    hits = [r for r in by_set["seeded"] if flagged(r, seeded[r["id"]]["problem"])]
+    clean = sorted({r["id"] for r in by_set["clean"] if flagged(r, None)})
+    real_false, real_true, real_unlabeled = set(), set(), set()
+    for r in by_set["real"]:
+        label = real_labels.get(r["id"])
+        if label is None:
+            real_unlabeled.add(r["id"])
+        elif flagged(r, None):
+            (real_true if label["problem"] else real_false).add(r["id"])
+    per_diff = {s: round(sum(sum(is_copy_flag(i) for i in r["items"]) for r in by_set[s]) / len(by_set[s]), 2)
+                for s in ("seeded", "clean", "real") if by_set[s]}
+    return {"seeded": {"samples": len(by_set["seeded"]), "flagged": len(hits),
+                       "missed": sorted({r["id"] for r in by_set["seeded"]} - {r["id"] for r in hits})},
+            "clean": {"controls": len({r["id"] for r in by_set["clean"]}), "false_flags": clean},
+            "real": {"diffs": len({r["id"] for r in by_set["real"]}), "false_flags": sorted(real_false),
+                     "flagged_problems": sorted(real_true), "unlabeled": sorted(real_unlabeled)},
+            "flags_per_diff": per_diff, "recall": recall(by_set["corpus"], corpus),
+            "unusable": [f"{r['set']}/{r['id']}#{r['run']}" for r in rows if r["status"] in UNUSABLE]}
+
+
+def ship_rule(cur: dict, new: dict) -> dict:
+    """The registered rule: the new prompt flags at least 60% of the seeded problems, flags at most 1 clean control, and
+    shows no recall drop on the existing review fixtures."""
+    n = new["seeded"]["samples"]
+    checks = {"seeded_flagged_at_least_60_percent": bool(n) and Fraction(new["seeded"]["flagged"], n) >= SEEDED_MIN,
+              "clean_controls_flagged_at_most_1": len(new["clean"]["false_flags"]) <= CLEAN_MAX,
+              "no_recall_drop": new["recall"] is not None and cur["recall"] is not None
+              and new["recall"] >= cur["recall"]}
+    return {"ship": all(checks.values()), "checks": checks}
+
+
+def score(rows: List[dict], seeded: Dict[str, dict], corpus: List[dict], real_labels: Dict[str, dict]) -> dict:
+    arms = {a: arm_score([r for r in rows if r["arm"] == a], seeded, corpus, real_labels) for a in ARMS}
+    return {"registration": REGISTRATION, "arms": arms, **ship_rule(arms["current"], arms["new"])}
+
+
+def jsonable(value: object) -> object:
+    if isinstance(value, Fraction):
+        return {"fraction": str(value), "value": round(float(value), 4)}
+    if isinstance(value, dict):
+        return {k: jsonable(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [jsonable(v) for v in value]
+    return value
+
+
+def load_labels(path: Path = REAL_LABELS) -> Dict[str, dict]:
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+
+def scored(out: Path) -> dict:
+    seeded = {f["id"]: f for f in json.loads(SEEDED.read_text(encoding="utf-8"))["fixtures"] if f["set"] == "seeded"}
+    corpus = [f for f in load_manifest(CORPUS_MANIFEST)["fixtures"] if f["kind"] == "bug"]
+    return score(read_rows(out), seeded, corpus, load_labels())
+
+
+def main(argv=None, measure: Optional[Measure] = None, now: Callable[[], datetime] = datetime.now,
+         fetch: Fetch = git_diff, frame: Optional[Callable[[], object]] = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--out", type=Path, default=OUT)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    go = sub.add_parser("run", help="read the diffs under both arms, 23:00 to 04:00 only; resumes from --out")
+    go.add_argument("--set", dest="sets", action="append", choices=SETS)
+    go.add_argument("--arm", dest="arms", action="append", choices=ARMS)
+    go.add_argument("--runs", type=int, default=1)
+    go.add_argument("--repo", help="a clone of the project, for the real set's diffs")
+    sub.add_parser("score", help="the registered measures and the ship rule, no model")
+    args = ap.parse_args(argv)
+    if args.cmd == "score":
+        print(json.dumps(jsonable(scored(args.out)), indent=1))
+        return 0
+    if measure is None:
+        from llmorch.debate import run_round1_review
+        from llmorch.gpu_run import live_run
+        measure, frame = run_round1_review, frame or live_run
+    print(json.dumps(run(args.out, args.sets or list(SETS), args.arms or list(ARMS), args.runs, args.repo,
+                         measure, now, fetch, frame or contextlib.nullcontext), indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

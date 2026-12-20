@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Tuple
 
+from llmorch import ui_copy_prompt
 from llmorch.decisions import Decisions
 
 DEFAULT = Path(__file__).resolve().parent.parent / "profiles" / "havne"
@@ -50,7 +51,7 @@ class Profile:
         if not self.local_review:
             raise ProfileError(f"{self.name}: a hosted-only profile has no reviewer or engineer text; "
                                "add them and drop local_review from profile.json to run the tribunal")
-        return self.reviewer + (self.header_scope if header else self.impl_scope)
+        return self.reviewer + (self.header_scope if header else self.impl_scope) + ui_copy_prompt.addendum()
 
     def layer_of(self, path: Optional[str]) -> Layer:
         """The first layer with a pattern found in the lowercased path, else the fallback."""

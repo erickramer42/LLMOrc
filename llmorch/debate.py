@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
-from llmorch import blocker_gates, config, decisions, hosted_check, profiles, step_journal
+from llmorch import blocker_gates, config, decisions, hosted_check, profiles, step_journal, ui_copy_prompt
 from llmorch.adjudication import (
     AGENT_FAILURE_VERDICT,
     INPUT_TOO_LARGE_VERDICT,
@@ -494,7 +494,7 @@ def _run_mode(mode: str, record_id: str, max_rounds: int, rounds_fn,
         record_id, _record_inputs(setup, proposal, code_diff, code_context, header_artifact),
         verdict, rounds, settings, failures,
         round2_arms=arms if mode == PAIR_MODE else None, output_dir=records_dir,
-        prompt_version=setup.profile.prompt_version + PROMPT_SUFFIX
+        prompt_version=setup.profile.prompt_version + PROMPT_SUFFIX + ui_copy_prompt.suffix()
         + (decisions.SUFFIX if setup.profile.decisions.text else ""))
     return _Run(setup, check, rounds, arms, failures, verdict, record)
 

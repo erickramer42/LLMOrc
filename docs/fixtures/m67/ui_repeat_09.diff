@@ -1,0 +1,14 @@
+diff --git a/python/havne/consent.py b/python/havne/consent.py
+index 3f1c2a9..8b7d4e0 100644
+--- a/python/havne/consent.py
++++ b/python/havne/consent.py
+@@ -4,6 +4,9 @@
+     "backup.title": "Save a copy of the stock calibration",
+     "flash.warn_vin": "Check that the VIN matches your vehicle.",
+     "backup.done": "Backup saved to the folder you chose.",
++    "table.fuel": "Fuel map",
++    "flash.confirm_vin": "Confirm the VIN shown is your vehicle's before continuing.",
++    "table.ign": "Ignition timing",
+     "revert.title": "Restore the stock calibration",
+     "flash.title": "Write the tune to the ECU",
+     "consent.intro": "Havne reads and writes the ECU memory.",

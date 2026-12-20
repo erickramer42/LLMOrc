@@ -1,0 +1,14 @@
+diff --git a/core/src/consent_lines.cpp b/core/src/consent_lines.cpp
+index 3f1c2a9..8b7d4e0 100644
+--- a/core/src/consent_lines.cpp
++++ b/core/src/consent_lines.cpp
+@@ -6,6 +6,9 @@
+     { "flash.title", "Write the tune to the ECU" },
+     { "flash.warn_road", "Do not use a tuned vehicle on public roads where it is not allowed." },
+     { "consent.intro", "Havne reads and writes the ECU memory." },
++    { "export.title", "Export the tune as a file" },
++    { "flash.confirm_road", "Check the laws where you drive before using this tune on the road." },
++    { "export.done", "Exported to {path}." },
+     { "backup.title", "Save a copy of the stock calibration" },
+     { "backup.done", "Backup saved to the folder you chose." },
+     { "revert.title", "Restore the stock calibration" },

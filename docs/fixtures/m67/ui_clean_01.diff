@@ -1,0 +1,14 @@
+diff --git a/app/qml/FlashPage.qml b/app/qml/FlashPage.qml
+index 3f1c2a9..8b7d4e0 100644
+--- a/app/qml/FlashPage.qml
++++ b/app/qml/FlashPage.qml
+@@ -5,6 +5,9 @@
+     Text { objectName: "backup.title"; text: qsTr("Save a copy of the stock calibration") }
+     Text { objectName: "flash.warn_power"; text: qsTr("Do not turn off the ignition while flashing.") }
+     Text { objectName: "backup.done"; text: qsTr("Backup saved to the folder you chose.") }
++    Text { objectName: "progress.reading"; text: qsTr("Reading the ECU memory. This takes about two minutes.") }
++    Text { objectName: "progress.writing"; text: qsTr("Writing the tune. The bar shows how far it is.") }
++    Text { objectName: "progress.verify"; text: qsTr("Checking the written data against your file.") }
+     Text { objectName: "revert.title"; text: qsTr("Restore the stock calibration") }
+     Text { objectName: "flash.title"; text: qsTr("Write the tune to the ECU") }
+     Text { objectName: "consent.intro"; text: qsTr("Havne reads and writes the ECU memory.") }
