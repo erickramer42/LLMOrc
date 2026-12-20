@@ -114,7 +114,10 @@ class Lander:
             raise Stop(f"{label} failed: {_last(out)}")
 
     def affected_tests(self) -> List[str]:
-        found = self.find(self.tree, "origin/dev..HEAD").pytest + importers.importing(self.tree, self.changed, TEST_DIRS)
+        imported, skipped = importers.importing_capped(self.tree, self.changed, TEST_DIRS)
+        if skipped:
+            self.say(f"{skipped} importers skipped; CI runs the full suite")
+        found = self.find(self.tree, "origin/dev..HEAD").pytest + imported
         names = [p[:-3].replace("/", ".") for p in found if p.endswith(".py") and p.split("/")[0] in TEST_DIRS]
         return [n for n in dict.fromkeys(names) if (Path(self.tree) / (n.replace(".", "/") + ".py")).is_file()]
 
