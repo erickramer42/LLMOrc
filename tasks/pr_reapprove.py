@@ -1,5 +1,8 @@
 """Re-approval of a new head from an approval at an earlier one, with no new read (ADR-0013) or with a read of a merge's conflict resolution alone (ADR-0095)."""
 
+import contextlib
+import json
+from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
 from tasks import (
@@ -246,8 +249,7 @@ def reapprove(board: Board, project: str, number: int, gh: Optional[GitHub] = No
         raise NotEligible(f"#{number} is a draft, which gets no approval")
     labels = sorted(FULL_READ_LABELS.intersection(pull.get("labels") or []))
     path = record_path(board, proj.github, number, pull["head"])
-    if path.is_file():
-        raise TaskError(f"#{number} at {pull['head'][:12]} already has a record: {path.name}")
+    stale = _unposted(path)
     try:
         head = proj.resolve(pull["head"])
         same = _same(board, proj, number, pull, head)
@@ -278,8 +280,30 @@ def reapprove(board: Board, project: str, number: int, gh: Optional[GitHub] = No
               "concern_files": files,
               "review": _post(gh, proj, number, head, APPROVE, say(got.passed_text()))}
     _note(record, note)
+    if stale:
+        record["replaced_read"] = stale.get("task_id")
     _save(path, record)
+    if stale:
+        _retire(board, stale, number, head)
     return record
+
+
+def _unposted(path: Path) -> Optional[dict]:
+    """The record at the head when it holds a read with no posted review, which a carried approval replaces;
+    TaskError when a review is posted there."""
+    if not path.is_file():
+        return None
+    record = json.loads(path.read_text(encoding="utf-8"))
+    if record.get("review"):
+        raise TaskError(f"#{record['pr']} at {record['head'][:12]} already has a record: {path.name}")
+    return record
+
+
+def _retire(board: Board, stale: dict, number: int, head: str) -> None:
+    for task_id in (stale.get("task_id"), stale.get("pair_task")):
+        if task_id:
+            with contextlib.suppress(TaskError):
+                board.withdraw(task_id, f"#{number} at {head[:12]} carries an approval: re-approved with no read")
 
 
 def submit_resolution(board: Board, project: str, number: int, gh: GitHub,

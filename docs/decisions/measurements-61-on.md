@@ -252,3 +252,30 @@ copy, and a longer prompt costs a little recall on the fixtures.
 
 Ship rule: the new prompt ships when it flags at least 60% of the seeded UI-copy problems, flags at most 1 clean control, and
 shows no recall drop on the existing review fixtures. Otherwise it stays off and the result lists each miss and each false flag.
+
+## M-68: Dispatcher Jobs That Finish Unattended After the Self-Recovery Fixes
+
+Status: Registered 2026-12-20; the sample starts with the first Havne dispatch job started after dispatch-review-fixes and
+dispatch-self-recover are on dev.
+Registered: be2298fade9867caa68c1feee4430120fb3eba77
+
+Question: after the self-recovery fixes, do Havne's dispatch jobs reach a mergeable pull request with no person stepping in,
+often enough to turn the dispatcher on for this repository?
+
+Sample: Havne dispatch jobs (ADR-0143) started after both fixes land, the first 20, or every job started within 14 days if
+fewer than 20 start; fix and retry rounds count toward their item. Absolute only, no lane baseline (lanes are always
+attended).
+
+Counts: an item is unattended when its pull request reaches merge-ready with no manual `dispatch fix`, `resume`, `drop`, slug
+re-tag or push by a person; the hold-arm hand check is not an intervention (as M-65's amendment). Self-retries and
+self-restarts by the dispatcher are not interventions.
+
+Measures: unattended share; interventions by kind; blocked, lost and unverified counts; how M-68 differs from M-65 (post-fix
+sample; its result decides the dispatcher for this repository, not the Havne pilot's width).
+
+Prediction (2026-12-20, before any sample): 12 to 16 of 20 unattended (60 to 80%); the most common intervention is a manual fix
+round on a held review item. Basis: the fixes remove today's blocked, lost and cleanup interventions, and held items still need
+a decision.
+
+Ship rule: 70% or more unattended turns on the dispatcher for this repository (roadmap item dispatch-llmorch); below 70% drops
+dispatch-llmorch and the dispatcher stays Havne-only.

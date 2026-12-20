@@ -102,3 +102,4 @@ The pool's measurements from M-61: each prediction as registered, the result and
 - The Dispatcher's Headless Jobs on Mid-Size Roadmap Items, Merge-Ready Rate and Tokens per Item (M-65)
 - Do Concerns Demoted After the First Posted Review Hold? (M-66)
 - A Reviewer Prompt That Flags Repeated Warnings and Legal Boilerplate in UI Copy (M-67)
+- Dispatcher Jobs That Finish Unattended After the Self-Recovery Fixes (M-68)

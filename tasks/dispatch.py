@@ -33,6 +33,11 @@ def add_parser(sub) -> None:
     d.add_argument("action", choices=ACTIONS)
     d.add_argument("target", nargs="?", help="job, resume, drop: the item id; fix: the pull request number")
     d.add_argument("--project", required=True)
+    d.add_argument("--extra-round", action="store_true",
+                   help="fix: one round past fix_rounds, a person's call, counted in the record")
+    d.add_argument("--only", action="append", default=[], metavar="FILE:LINE",
+                   help="fix --extra-round: fix only this held item (repeat for more)")
+    d.add_argument("--note", help="fix --extra-round: text added to the brief")
     d.add_argument("--why", help="drop: the reason, kept in the record")
     d.add_argument("--dry-run", action="store_true", help="fill: print the plan and the command lines; start nothing")
 
@@ -136,8 +141,10 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid) ->
     say(("counts: " + dispatch_state.counts(records)) if records else "no jobs")
 
 
-def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, notify=None, popen=subprocess.Popen) -> int:
-    """The event handler for a job pull request: settle it, or start its fix job; 1 when it is not a job's."""
+def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, notify=None, popen=subprocess.Popen,
+                extra: Optional[dict] = None) -> int:
+    """The event handler for a job pull request: settle it, or start its fix job; 1 when it is not a job's.
+    extra (only, note) is a person's one round past fix_rounds."""
     hub = hub or Hub(cfg.github)
     notify = notify or notifier(cfg)
     records = dispatch_state.read_all(cfg.state_dir)
@@ -155,7 +162,10 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
     changes = dispatch_end.handle(cfg, hub, rec, others)
     problem = changes.get("trouble")
     if problem:
-        say(dispatch_run.start_fix(cfg, hub, rec, records, str(problem), notify, popen))
+        say(dispatch_run.start_fix(cfg, hub, rec, records, str(problem), notify, popen, extra))
+        return 0
+    if extra:
+        say(f"#{number}: nothing to fix, no extra round started")
         return 0
     if changes:
         before = rec["state"]
@@ -204,7 +214,10 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
         elif args.action == "status":
             status(cfg, say)
         elif args.action == "fix":
-            return handle_pull(cfg, int(args.target), say)
+            if (args.only or args.note) and not args.extra_round:
+                raise DispatchError("--only and --note go with --extra-round")
+            extra = {"only": args.only, "note": (args.note or "").strip()} if args.extra_round else None
+            return handle_pull(cfg, int(args.target), say, extra=extra)
         elif args.action == "resume":
             say(dispatch_retry.resume(cfg, args.target or "", dispatch_state.read_all(cfg.state_dir)))
         elif args.action == "drop":

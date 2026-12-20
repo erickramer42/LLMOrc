@@ -24,7 +24,7 @@
  "397": {"problem": false, "line": "", "reason": "unlock state words move to core and the CLI, wording not restated"},
  "401": {"problem": false, "line": "", "reason": "count-noun helper for a layout verdict, same words"},
  "394": {"problem": true, "line": "To the extent the law allows, Havne's authors accept no responsibility", "reason": "the new own-risk-read line is legal boilerplate restating the own-risk disclaimer nearly word for word for a read"},
- "408": {"problem": true, "line": "Writing a module is at your own risk. A failed write can leave the", "reason": "three new lines each say 'at your own risk' (blurb-plugin at consent, blurb-read and blurb-write at each confirmation), a stacked disclaimer across one flow"},
+ "408": {"problem": false, "line": "", "reason": "three risk lines sit in three flows (plugin consent, read confirm, write confirm), one per flow, not a stacked disclaimer"},
  "406": {"problem": false, "line": "", "reason": "moves CLI headers into folders, include paths only"},
  "410": {"problem": false, "line": "", "reason": "test path comments only"},
  "413": {"problem": false, "line": "", "reason": "new own-file line states what Havne checks for a file of your own, not shown elsewhere at the restore-file confirmation; picker labels are new"}

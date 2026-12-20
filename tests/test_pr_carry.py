@@ -227,6 +227,43 @@ class CarryTests(PullTestCase):
         self.assertRegex(line, rf"^#5 submitted: resolution read task_\S+ at {head[:12]}, "
                                rf"carrying the approval at {self.head[:12]}$")
 
+    def clean_head(self):
+        head = self.merge(self.head, self.main_tip)
+        self.push(head)
+        return head
+
+    def test_a_conflict_resolved_to_one_parents_file_is_read_never_carried(self):
+        self.configure(worktrees="trees")
+        for side in ("pull request", "main"):
+            with self.subTest(side):
+                main = self.main_conflicting()
+                taken = {"core/a.cpp": f"int count = 0;\n{MAIN_LINE}\n"} if side == "main" else None
+                self.push(self.merge(self.head, main, taken), main)
+                with self.assertRaises(pr_reapprove.Resolution):
+                    pr_reapprove.reapprove(self.board, "demo", 5, self.gh)
+        self.assertEqual(len(self.fake.posted), 1)
+
+    def test_a_read_pr_watch_already_wrote_at_the_head_gives_way_to_the_carry(self):
+        self.clean_head()
+        waiting = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.assertIsNone(waiting["review"])
+        out = pr_reapprove.reapprove(self.board, "demo", 5, self.gh)
+        self.assertEqual((out["review"]["event"], out["replaced_read"]), (APPROVE, waiting["task_id"]))
+        self.assertEqual(self.board.get(waiting["task_id"])["state"], "withdrawn")
+        with self.assertRaisesRegex(pr_reapprove.TaskError, "already has a record"):
+            pr_reapprove.reapprove(self.board, "demo", 5, self.gh)
+
+    def test_pr_watch_carries_over_the_read_it_wrote_and_leaves_a_head_that_does_not_carry(self):
+        self.clean_head()
+        waiting = pr_review.submit(self.board, "demo", 5, self.gh)
+        line = pr_watch.watch_once(self.board, "demo", self.gh)[0]
+        self.assertRegex(line, rf"^#5 reapproved: .* from the approval at {self.head[:12]}, replacing the read "
+                               rf"{waiting['task_id']}")
+        other = self.commit(self.head, {"core/b.cpp": "int b;\n"})
+        self.push(other)
+        waiting = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.assertIn(f"waiting: read {waiting['task_id']}", pr_watch.watch_once(self.board, "demo", self.gh)[0])
+
 
 if __name__ == "__main__":
     unittest.main()

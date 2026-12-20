@@ -169,7 +169,7 @@ def release_worktree(cfg: Config, tree: Path, run: Callable = subprocess.run) ->
 def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int] = None) -> str:
     """The brief rendered for the lane: from the item's text for a task, from the pull request for a fix."""
     if pr is not None:
-        return brief.build(proj, lane, pr=pr)
+        return brief.build(proj, lane, pr=pr, only=rec.get("only") or None, note=rec.get("owner_note") or "")
     task = cfg.state_dir / "tasks" / f"{rec['item']}-{rec['round']}.txt"
     task.parent.mkdir(parents=True, exist_ok=True)
     text = task_with_land(rec["text"])
