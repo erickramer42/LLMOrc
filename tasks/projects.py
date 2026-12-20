@@ -904,9 +904,9 @@ def _coordination_rule(entry, name: str, base: Path) -> Optional[CoordinationRul
     if not isinstance(prefix, str) or not re.fullmatch(r"[a-z]+", prefix):
         raise ProjectError(f"project {name!r}: coordination.lane_prefix takes lower-case letters, "
                            "\"lane\" for lanes named lane1, lane2")
-    if not isinstance(coordinator, str) or not re.fullmatch(prefix + r"\d+", coordinator):
+    if not isinstance(coordinator, str) or not re.fullmatch(prefix + r"\d*", coordinator):
         raise ProjectError(f"project {name!r}: coordination.coordinator takes the coordinator's lane "
-                           f"name, {prefix!r} and a number, for example \"{prefix}1\"")
+                           f"name, {prefix!r} and an optional number, for example \"{prefix}1\"")
     for key in ("state_dir", "deny_file"):
         value = entry.get(key, "x")
         if not isinstance(value, str) or not value.strip():

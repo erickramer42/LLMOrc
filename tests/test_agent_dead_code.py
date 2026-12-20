@@ -77,6 +77,8 @@ class DeadCode(unittest.TestCase):
         self.root = self.dir / "proj"
         self.root.mkdir()
         twc.git(self.root, "init", "-q", "-b", "main")
+        twc.git(self.root, "config", "user.name", "t")
+        twc.git(self.root, "config", "user.email", "t@t")
         twc.commit(self.root, FILES, "feat(x): start", twc.OLD_DATE)
         twc.commit(self.root, {"README.md": "# Doc\n"}, "feat(x): recent")
         self.compiler = self.dir / "fakecc.py"
