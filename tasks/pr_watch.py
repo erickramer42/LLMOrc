@@ -15,6 +15,7 @@ from tasks import (
     pr_full_read,
     pr_labels,
     pr_lane,
+    pr_merged,
     pr_modes,
     pr_notify,
     pr_owner_approval,
@@ -28,7 +29,7 @@ from tasks import (
     pr_verify,
     stop_writes,
 )
-from tasks.board import CLAIMED, FAILED, OPEN, POSTED_BY_PR, WITHDRAWN, Board, TaskError
+from tasks.board import CLAIMED, FAILED, OPEN, WITHDRAWN, Board, TaskError
 from tasks.pr_carry import NoCarry
 from tasks.pr_github import GitHub, NotGreen
 from tasks.pr_patch_id import PATCH_ID
@@ -37,6 +38,7 @@ from tasks.pr_review import Attributed
 from tasks.projects import Project, ProjectError
 
 SHADOW_BY_PR = re.compile(r"shadow-pr-(\d+)")
+NAMES_PR = re.compile(r"(?<![\w])pr-(\d+)(?!\d)")
 READY = "; " + pr_actions.READY
 
 
@@ -98,6 +100,7 @@ def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
         if steps is not None:
             steps[pull["number"]] = {"head": pull["head"], "draft": pull["draft"], "step": step}
     add(_withdraw_ended(board, proj, gh, {pull["number"] for pull in pulls}))
+    add(_merged_told(board, proj, gh, {pull["number"] for pull in pulls}))
     add(_closed_labels(board, proj, gh))
     shadows(board, proj, pulls)
     add(repros(board, proj, pulls))
@@ -177,6 +180,15 @@ def watch_pull(board: Board, project: str, number: int, gh: Optional[GitHub] = N
             step = f"writes stopped: {exc}"
         lines.append(f"#{number} {step}")
     return lines + _withdraw_ended(board, proj, gh, {pull["number"] for pull in pulls})
+
+
+def _merged_told(board: Board, proj: Project, gh: GitHub, live: set) -> List[str]:
+    try:
+        return pr_merged.step(board, proj.name, gh, live)
+    except stop_writes.WritesStopped as exc:
+        return [f"writes stopped: {exc}"]
+    except OSError as exc:
+        return [f"error: merged notices: {exc}"]
 
 
 def _closed_labels(board: Board, proj: Project, gh: GitHub) -> List[str]:
@@ -475,9 +487,11 @@ def _withdraw_ended(board: Board, proj: Project, gh: GitHub, live: set) -> List[
     except (TaskError, OSError, json.JSONDecodeError) as exc:
         return [f"error: ended pull requests' board work: {exc}"]
     for row in rows:
-        posted = POSTED_BY_PR.fullmatch(row["poster"])
+        posted = NAMES_PR.search(row["poster"])
         if posted and row["project"] == proj.name and row["state"] in (OPEN, CLAIMED):
-            mine.setdefault(int(posted[1]), []).append(row["task_id"])
+            ids = mine.setdefault(int(posted[1]), [])
+            if row["task_id"] not in ids:
+                ids.append(row["task_id"])
     lines = []
     for number, ids in sorted(mine.items()):
         if number in live:

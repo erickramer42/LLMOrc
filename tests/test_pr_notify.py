@@ -18,7 +18,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import pr_notify, pr_service  # noqa: E402
+from tasks import pr_ci, pr_merged, pr_notify, pr_service  # noqa: E402
 from tasks.__main__ import main  # noqa: E402
 from test_pr_review import TOKEN, PullTestCase, blocker  # noqa: E402
 
@@ -185,3 +185,37 @@ class NotifyTests(PullTestCase):
         self.assertEqual(sent, ["notified: #5 01234567 | merge-ready: approved and green | "
                                 "posted: APPROVE at 0123456789ab"])
         self.assertEqual(len(self.sent), 1)
+
+
+class MergedNoticeTests(PullTestCase):
+
+    def setUp(self):
+        super().setUp()
+        self.inbox = self.tmp / "home" / "havne-1.inbox.json"
+        self.configure(notify={"inbox_file": str(self.inbox)})
+        self.told = []
+        self.lane = []
+
+    def fake_gh(self, pulls):
+        return mock.Mock(pull=lambda n: pulls[n])
+
+    def step(self, gh, live, waiters=()):
+        with mock.patch.object(pr_notify, "read_inbox", return_value=({"socket": "s", "token": "t"}, "")),                 mock.patch.object(pr_notify, "send", side_effect=lambda a, d: self.told.append(d)),                 mock.patch.object(pr_ci, "lane_waiters", return_value=list(waiters)),                 mock.patch.object(pr_ci, "send_texts", side_effect=lambda w, c: self.lane.append((w, c)) or ""):
+            return pr_merged.step(self.board, "demo", gh, set(live))
+
+    def test_a_merge_is_told_to_the_inbox_once_with_a_copy_to_the_lane(self):
+        merged = {"merged": True, "merge_sha": "13bd895dcafe", "head": "h" * 40, "branch": "feat/x"}
+        gh = self.fake_gh({406: merged, 407: dict(merged, merged=False)})
+        self.assertEqual(self.step(gh, {406, 407}), [])
+        lane = {"session": str(self.tmp / "lane.json")}
+        self.assertEqual(self.step(gh, set(), [lane]), ["#406 noted: merged: #406 at 13bd895d"])
+        self.assertEqual(len(self.told), 1)
+        self.assertIn(b"merged: #406 at 13bd895d", self.told[0])
+        self.assertEqual(self.lane, [(Path(lane["session"]), ["merged: #406 at 13bd895d"])])
+        self.assertEqual(self.step(gh, set()), [])
+        self.assertEqual(len(self.told), 1)
+
+    def test_the_first_pass_without_state_tells_nothing(self):
+        gh = self.fake_gh({1: {"merged": True, "merge_sha": "a" * 40, "head": "h", "branch": "b"}})
+        self.assertEqual(self.step(gh, set()), [])
+        self.assertEqual(self.told, [])

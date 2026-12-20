@@ -255,7 +255,7 @@ class ShadowReadersTests(Helpers):
                     self.assertEqual(self.board.peek(task_id)["withdrawn"]["reason"],
                                      f"#5 {how} at {shown}")
 
-    def test_an_ended_pull_requests_finished_copy_and_the_legacy_copy_are_left_alone(self):
+    def test_an_ended_pull_requests_finished_copy_is_left_alone_and_the_legacy_copy_is_withdrawn(self):
         _, real, copies = self.first_read()
         self.answer_as(copies["stdio*"], "stdio-9b07", [])
         legacy = self.board.submit("large_diff_read", "demo", self.head, {"base": self.base,
@@ -265,7 +265,7 @@ class ShadowReadersTests(Helpers):
         with mock.patch.object(pr_github.GitHub, "pulls", return_value=[]):
             pr_watch.watch_once(self.board, "demo", self.gh)
         self.assertEqual(self.board.peek(copies["stdio*"])["state"], "done")
-        self.assertEqual(self.board.peek(legacy)["state"], OPEN)
+        self.assertEqual(self.board.peek(legacy)["state"], "withdrawn")
         self.assertEqual(self.board.peek(copies["tribunal*"])["state"], "withdrawn")
 
     def test_the_list_and_the_older_switch_name_one_way(self):
