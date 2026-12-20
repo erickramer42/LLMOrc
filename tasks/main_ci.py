@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from agent_tools.ci import digest_job
-from tasks import infra_rerun, main_conflicts, main_precheck, pr_ci, pr_notify, pr_service
+from tasks import flake_rerun, infra_rerun, main_conflicts, main_precheck, pr_ci, pr_notify, pr_service
 from tasks.board import Board, TaskError
 from tasks.pr_github import PASSED_CHECKS, GitHub, newest_workflow_runs
 from tasks.projects import ProjectError
@@ -270,7 +270,7 @@ def _rerun(gh: GitHub, state: dict, decided: list, i: int) -> str:
     """Reruns the failed jobs of decided[i] once when it is red on infrastructure alone and
     counts it told, its result to come; STARTED when it did, WAIT when a log is not yet readable."""
     sha, said, newest = decided[i]
-    got = infra_rerun.try_rerun(gh, state["reran"], newest) if said == RED else ""
+    got = infra_rerun.try_rerun(gh, state["reran"], newest, flake=state.get("flake")) if said == RED else ""
     if got == infra_rerun.STARTED:
         state.setdefault("rerun_wait", []).append(sha)
         state["reported"], state["told"] = sha, RED
@@ -358,6 +358,7 @@ def poll(board: Board, project: str, github: Callable[[], GitHub]) -> List[str]:
         state["reran"] = infra_rerun.Reran(_file(board, project, "reran.json"), state.get("reran"))
         try:
             gh, inbox = infra_rerun.Cached(github()), pr_notify.inbox_file(board, project)
+            state["flake"] = flake_rerun.for_project(board, project, lambda: gh, pr_ci.send_texts)
         except (TaskError, ProjectError) as exc:
             return [f"error: main: {exc}"]
         try:
@@ -366,7 +367,7 @@ def poll(board: Board, project: str, github: Callable[[], GitHub]) -> List[str]:
             lines += _precheck(board, project, github, state, runs, inbox)
         except TaskError as exc:
             lines = [f"error: main: {exc}"]
-        pr_ci.write_file(where, json.dumps({k: v for k, v in state.items() if k != "reran"},
+        pr_ci.write_file(where, json.dumps({k: v for k, v in state.items() if k not in ("reran", "flake")},
                                            indent=2, ensure_ascii=False))
     return lines
 

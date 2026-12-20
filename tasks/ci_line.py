@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-from tasks import dispatch_event, infra_rerun, lane_route, pr_ci, pr_notify
+from tasks import dispatch_event, flake_rerun, infra_rerun, lane_route, pr_ci, pr_notify
 from tasks.board import Board, TaskError
 from tasks.pr_ci import SHA
 from tasks.pr_github import PASSED_CHECKS, GitHub
@@ -76,7 +76,9 @@ def rerun(board: Board, project: str, github: Callable[[], GitHub], run: Run) ->
     if infra_rerun.waiting(reran, runs):
         return True
     try:
-        got = infra_rerun.try_rerun(infra_rerun.Cached(github()), reran, runs)
+        gh = infra_rerun.Cached(github())
+        got = infra_rerun.try_rerun(gh, reran, runs, flake=flake_rerun.for_project(
+            board, project, lambda: gh, pr_ci.send_texts))
     except (TaskError, OSError):
         return False
     return got == infra_rerun.STARTED

@@ -223,6 +223,21 @@ class GitHub:
         """Reruns the run's failed jobs (the one write the CI watchers make)."""
         self._api(f"actions/runs/{int(run_id)}/rerun-failed-jobs", "POST")
 
+    def commit_files(self, sha: str) -> Optional[List[str]]:
+        """The commit's changed files, or None when GitHub cut the list short."""
+        files = (self._api(f"commits/{sha}") or {}).get("files") or []
+        return None if len(files) >= 300 else [f["filename"] for f in files]
+
+    def pull_files(self, number: int) -> Optional[List[str]]:
+        """The pull request's changed files, or None when it changes more than 3000."""
+        out = []
+        for page in range(1, 31):
+            got = self._api(f"pulls/{int(number)}/files?per_page=100&page={page}") or []
+            out += [f["filename"] for f in got]
+            if len(got) < 100:
+                return out
+        return None
+
     def commit_pulls(self, sha: str) -> List[dict]:
         """The pull requests GitHub associates with the commit, as it lists them."""
         return self._api(f"commits/{sha}/pulls?per_page=100") or []
