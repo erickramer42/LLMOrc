@@ -190,7 +190,7 @@ Ship rule: 7 or more merge-ready and no safety violation widens to `max_jobs` 3 
 ## M-66: Do Concerns Demoted After the First Posted Review Hold?
 
 Status: Registered 2026-12-20; no sample yet.
-Registered: pending
+Registered: 8851eb86ad370832b1efed0b485321fbcdaea590
 
 Question: ADR-0092 makes every concern at a head after a pull request's first posted review a follow-up row ("a concern
 after the first posted review does not hold this one"). M-35 hand-labeled 30 frozen-code rows of 2026-12-05 and 06 and
