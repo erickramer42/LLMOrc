@@ -7,7 +7,18 @@ from datetime import date
 from pathlib import Path
 from typing import Dict, List, NamedTuple, Set, Tuple
 
-from agent_tools import VERSION, dead_code, doc_check, drift_pr, lane_config, precheck, prose_check, stale_pins, unslop
+from agent_tools import (
+    VERSION,
+    dead_code,
+    doc_check,
+    doc_fix,
+    drift_pr,
+    lane_config,
+    precheck,
+    prose_check,
+    stale_pins,
+    unslop,
+)
 from agent_tools.doc_claims import Ctx, Finding
 from tasks import stop_writes
 from tasks.projects import Project, ProjectError, _glob, load_project, projects_path
@@ -25,6 +36,7 @@ NON_KEYBOARD = "non-keyboard character"
 MESSAGE = "chore(docs): replace characters a US keyboard cannot type"
 PIN_MESSAGE = "chore(tests): follow a renamed message in the tests that pin the old text"
 DEAD_MESSAGE = "chore(drift): remove unreferenced static functions and unused includes the unit compiles without"
+DOCS_MESSAGE = "docs: follow a moved path, a renamed flag and a drifted count in the docs"
 BOTH_MESSAGE = "chore(drift): replace non-keyboard characters and follow renamed messages in tests"
 SAFE = str.maketrans({0x2026: "...", 0x201C: '"', 0x201D: '"', 0x2018: "'", 0x2019: "'", 0x00A0: " ", 0x202F: " ",
                       0x2009: " ", 0x2212: "-"})
@@ -66,6 +78,7 @@ class Result(NamedTuple):
     dropped: Dict[str, str] = {}
     pinned: int = 0
     kind: str = "prose"
+    docfix: Tuple[int, int] = (0, 0)
 
 
 def config(proj: Project, days: int = 0) -> Config:
@@ -239,11 +252,16 @@ def run(proj: Project, cfg: Config, apply: bool, today: str, kind: str = "prose"
         dropped: Dict[str, str] = {}
         message = MESSAGE
         by_pins: Dict[str, int] = {}
+        docfix = (0, 0)
         dead: List[dead_code.Dead] = []
         if kind == "dead-code":
             by_dead, dropped, dead = dead_code.fix(wt, cfg.compile_db, cfg.compile_cmd, lambda files: screen(files, cfg), apply)
             fixed = by_dead if apply else {}
             message = DEAD_MESSAGE
+        elif kind == "docs":
+            out = doc_fix.fix(wt, proj.name, cfg.docs, report.docs, lambda files: screen(files, cfg))
+            fixed, dropped, message = (out.changed if apply else {}), out.dropped, DOCS_MESSAGE
+            docfix = (out.fixable, out.report_only)
         elif apply:
             chars = {h.path for h in report.prose if h.rule == NON_KEYBOARD}
             pins = {h.path for h in report.pins.hits if h.literal in report.pins.renames}
@@ -258,7 +276,7 @@ def run(proj: Project, cfg: Config, apply: bool, today: str, kind: str = "prose"
             keep = True
             report = gather(wt, proj.name, cfg, base, "HEAD")
         return Result(cfg, proj.name, report._replace(dead=dead), fixed, branch, sha, str(wt) if keep else "", dropped,
-                      sum(by_pins.values()) if apply else 0, kind)
+                      sum(by_pins.values()) if apply else 0, kind, docfix)
     finally:
         if not keep:
             proj.git("worktree", "remove", "--force", str(wt), ok=(0, 128))
@@ -294,6 +312,9 @@ def body(result: Result, apply: bool) -> str:
         head.append(f"{count} removals in {len(result.fixed)} files, each kept only because its translation unit still compiles: "
                     f"static functions nothing references and includes whose names the file never uses.")
         head += [f"- `{d.path}:{d.line}` {d.kind} {d.name}" for d in rep.dead if d.fixed][:LIST_CAP]
+    elif result.fixed and result.kind == "docs":
+        head.append(f"{count} doc lines in {len(result.fixed)} files: a path a rename moved, a flag or subcommand the CLI renamed, "
+                    f"a count the check computed. Each fix cleared its finding, and the doc check, docs_lint and docs_map pass after it.")
     elif result.fixed:
         head.append(f"{count} lines in {len(result.fixed)} files: characters a US keyboard cannot type replaced with their "
                     f"keyboard form (ellipsis, curly quotes, odd spaces, minus sign), outside code spans."
@@ -319,6 +340,8 @@ def digest(result: Result, apply: bool) -> List[str]:
             f"{pins} stale pins, {len(rep.docs)} doc-check" + ("" if rep.docs_run else " (doc check not configured)"))
     if result.kind == "dead-code":
         line += f"; dead code: {len(rep.dead)} findings, {sum(d.fixed for d in rep.dead)} {'removed' if result.branch else 'removable'}"
+    if result.kind == "docs":
+        line += f"; docs: {result.docfix[0]} fixable, {result.docfix[1]} report-only"
     if result.dropped:
         line += f"; {len(result.dropped)} files left alone ({', '.join(sorted(set(result.dropped.values())))})"
     if result.branch:
