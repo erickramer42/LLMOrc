@@ -80,6 +80,24 @@ def start(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatc
     return f"{rec['item']} retried as {new['lane']} ({kind}, {mode}) after {rec['state']}"
 
 
+def resume(cfg: Config, item: str, records: List[dict], popen: Callable = subprocess.Popen) -> str:
+    """A new round of an unfinished item in its own locked worktree; refused for any other state."""
+    rec = dispatch_state.latest(records, item)
+    if rec is None or rec["state"] != "unfinished":
+        raise JobError(f"{item}: resume takes an unfinished job, not {rec['state'] if rec else 'none'}")
+    kept = rec.get("worktree")
+    if not kept or not Path(kept).is_dir():
+        raise JobError(f"{item}: its worktree {kept} is gone: nothing to resume")
+    new = dispatch_state.new_record(rec["item"], "task", rec["text"], rec["model"], rec["effort"], rec["safety"],
+                                    rec["area"], rec["round"] + 1)
+    new.update(lane=f"{cfg.lane_name}{dispatch_state.lane_number(records)}", retry="reuse", prev_worktree=kept,
+               note=f"resume after {rec['state']}")
+    dispatch_state.write(cfg.state_dir, new)
+    new["runner_pid"] = dispatch_run.spawn(cfg, new, popen)
+    dispatch_state.write(cfg.state_dir, new)
+    return f"{item} resumed as {new['lane']} in {kept}"
+
+
 def retry_all(cfg: Config, hub: Optional[Hub], records: List[dict], notify: dispatch_run.Notify, say: Say,
               popen: Callable = subprocess.Popen, run: Callable = subprocess.run) -> None:
     """Retries each faulted item once while a slot is free; a second fault is blocked and reported."""

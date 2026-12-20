@@ -7,7 +7,10 @@ import sys
 from typing import Dict, NamedTuple, Optional
 
 REPEAT = 8
-USAGE = ("input_tokens", "output_tokens", "cache_read_input_tokens")
+USAGE = ("input_tokens", "output_tokens", "cache_creation_input_tokens")
+CACHE_READ = "cache_read_input_tokens"
+PRICED = {"input": "input_tokens", "output": "output_tokens", "cache_read": CACHE_READ,
+          "cache_creation": "cache_creation_input_tokens"}
 
 
 class Trip(NamedTuple):
@@ -19,6 +22,15 @@ def _num(value) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
+def price_of(prices, model: str) -> Dict[str, float]:
+    """The per-million-token prices of the first model class whose name the model's name contains, or none."""
+    name = (model or "").lower()
+    for label, table in prices:
+        if label in name:
+            return dict(table)
+    return {}
+
+
 def _blocks(message: dict) -> list:
     content = message.get("content")
     return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
@@ -27,17 +39,32 @@ def _blocks(message: dict) -> list:
 class Monitor:
     """Tokens, wall time, a stalled stream, a tool call pending too long and a call repeated, from the events fed to it."""
 
-    def __init__(self, budgets: Dict[str, float], now: float) -> None:
-        self.budgets, self.start, self.last = budgets, now, now
-        self.by_message: Dict[str, int] = {}
+    def __init__(self, budgets: Dict[str, float], now: float, prices: Optional[Dict[str, float]] = None) -> None:
+        self.budgets, self.start, self.last, self.prices = budgets, now, now, prices or {}
+        self.by_message: Dict[str, Dict[str, int]] = {}
         self.pending: Dict[str, float] = {}
         self.background = 0
         self.signature: Optional[str] = None
         self.repeats = 0
 
+    def _sum(self, keys) -> int:
+        return sum(m.get(k, 0) for m in self.by_message.values() for k in keys)
+
     @property
     def tokens(self) -> int:
-        return sum(self.by_message.values())
+        """Input, output and cache creation tokens; the cache reads are counted apart."""
+        return self._sum(USAGE)
+
+    @property
+    def cache_read(self) -> int:
+        return self._sum((CACHE_READ,))
+
+    @property
+    def cost_est(self) -> Optional[float]:
+        """The stream's cost at the model's per-million-token prices, cache reads included; None without prices."""
+        if not self.prices:
+            return None
+        return sum(self._sum((key,)) * self.prices.get(kind, 0.0) for kind, key in PRICED.items()) / 1_000_000
 
     def feed(self, event: object, now: float) -> None:
         self.last = now
@@ -56,7 +83,8 @@ class Monitor:
 
     def _assistant(self, message: dict, now: float) -> None:
         usage = message.get("usage") if isinstance(message.get("usage"), dict) else {}
-        self.by_message[str(message.get("id") or f"anon{len(self.by_message)}")] = sum(_num(usage.get(k)) for k in USAGE)
+        self.by_message[str(message.get("id") or f"anon{len(self.by_message)}")] = {
+            k: _num(usage.get(k)) for k in (*USAGE, CACHE_READ)}
         for block in _blocks(message):
             if block.get("type") != "tool_use":
                 continue
@@ -70,6 +98,9 @@ class Monitor:
         b = self.budgets
         if b.get("max_tokens") and self.tokens > b["max_tokens"]:
             return Trip("tokens", f"tokens: {self.tokens} is over max_tokens {b['max_tokens']:g}")
+        spent = self.cost_est
+        if b.get("max_cost_usd") and spent is not None and spent > b["max_cost_usd"]:
+            return Trip("cost", f"cost: an estimated ${spent:.2f} is over max_cost_usd {b['max_cost_usd']:g}")
         if b.get("max_wall_min") and (now - self.start) / 60 > b["max_wall_min"]:
             return Trip("wall", f"wall: over max_wall_min {b['max_wall_min']:g}")
         if self.repeats >= REPEAT:

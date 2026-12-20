@@ -53,15 +53,15 @@ class Monitor(unittest.TestCase):
     def mon(self, **budgets):
         return dispatch_budget.Monitor({k: float(v) for k, v in budgets.items()}, 0.0)
 
-    def test_tokens_sum_each_message_once_with_cache_reads(self):
+    def test_tokens_sum_each_message_once(self):
         m = self.mon(max_tokens=100)
         event = assistant("m1", 30)
         event["message"]["usage"].update(input_tokens=10, cache_read_input_tokens=20)
         m.feed(event, 1.0)
         m.feed(event, 2.0)
-        self.assertEqual(m.tokens, 60)
+        self.assertEqual(m.tokens, 40)
         self.assertIsNone(m.tripped(3.0))
-        m.feed(assistant("m2", 41), 4.0)
+        m.feed(assistant("m2", 61), 4.0)
         self.assertEqual(m.tripped(5.0).kind, "tokens")
 
     def test_wall_trips_after_the_minutes_from_the_start(self):

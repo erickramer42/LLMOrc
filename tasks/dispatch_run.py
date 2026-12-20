@@ -92,8 +92,10 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
                                                        rec["pr"] if rec["kind"] == "fix" else None))
         client = dispatch_job.run_client(cfg, rec, rec["lane"], tree, text, log, files, popen, contain=contain,
                                          on_start=lambda pid: rec.update(client_pid=pid))
-        tokens, cost, done = dispatch_job.usage(log)
-        changes = {"tokens": max(tokens, client.tokens), "cost": cost}
+        tokens, cache, cost, done = dispatch_job.usage(log)
+        changes = {"tokens": max(tokens, client.tokens), "cache_read_tokens": max(cache, client.cache_read), "cost": cost}
+        if not done and client.cost_est is not None:
+            changes.update(cost=round(client.cost_est, 4), cost_est=True)
         if client.stop:
             changes.update(_stopped(hub, rec, client.stop))
         elif client.code != 0 and not done:
@@ -104,6 +106,8 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
             was = f"{changes['state']} ({changes['stop']})" if changes.get("stop") else changes["state"]
             dispatch_job.keep_worktree(cfg, tree, run)
             changes.update(state="unfinished", note=f"{was} with uncommitted work in {tree}: finish it there")
+        if tree and rec.get("retry") == "reuse" and (changes.get("pr") or rec.get("pr")):
+            dispatch_job.release_worktree(cfg, tree, run)
     except (JobError, dispatch_env.EnvError, OSError) as exc:
         changes = {"state": "blocked", "note": f"the job could not run: {exc}"}
     changes["ended"] = dispatch_state.stamp()

@@ -143,9 +143,9 @@ class CommandLine(unittest.TestCase):
             log = Path(tmp) / "s.log"
             log.write_text("not json\n" + json.dumps({"type": "result", "total_cost_usd": 1.5, "usage": {
                 "input_tokens": 10, "output_tokens": 5, "cache_read_input_tokens": 100}}) + "\n", encoding="utf-8")
-            self.assertEqual(dispatch_job.usage(log), (115, 1.5, True))
+            self.assertEqual(dispatch_job.usage(log), (15, 100, 1.5, True))
             log.write_text("{}\n", encoding="utf-8")
-            self.assertEqual(dispatch_job.usage(log), (0, 0.0, False))
+            self.assertEqual(dispatch_job.usage(log), (0, 0, 0.0, False))
 
 
 class State(unittest.TestCase):

@@ -24,14 +24,14 @@ from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_notify import notifier
 from tasks.projects import ProjectError, load_project
 
-ACTIONS = ("plan", "fill", "status", "job", "fix", "drop")
+ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "resume")
 Say = Callable[[str], None]
 
 
 def add_parser(sub) -> None:
     d = sub.add_parser("dispatch", help="Run queued roadmap items as headless jobs, each ending merge-ready (ADR-0143)")
     d.add_argument("action", choices=ACTIONS)
-    d.add_argument("target", nargs="?", help="job: the item id; fix: the pull request number")
+    d.add_argument("target", nargs="?", help="job, resume, drop: the item id; fix: the pull request number")
     d.add_argument("--project", required=True)
     d.add_argument("--why", help="drop: the reason, kept in the record")
     d.add_argument("--dry-run", action="store_true", help="fill: print the plan and the command lines; start nothing")
@@ -216,6 +216,8 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
             status(cfg, say)
         elif args.action == "fix":
             return handle_pull(cfg, int(args.target), say)
+        elif args.action == "resume":
+            say(dispatch_retry.resume(cfg, args.target or "", dispatch_state.read_all(cfg.state_dir)))
         elif args.action == "drop":
             dispatch_drop.drop(cfg, args.target or "", args.why or "", say)
         else:

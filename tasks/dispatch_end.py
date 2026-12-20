@@ -186,7 +186,7 @@ def report(rec: dict, cfg: Config) -> str:
         state, "read the job log and decide")
     pr = f"#{rec['pr']}" if rec.get("pr") else "none"
     lines = [rec["item"], f"{rec['branch']}@{str(rec.get('head') or '-')[:7]}", f"pull request {pr}", said,
-             f"{rec['tokens']} tokens, ${rec['cost']:.2f}, {rec['wall_min']:.0f} min", f"next: {nxt}"]
+             f"{rec['tokens']} tokens, {'~' if rec.get('cost_est') else ''}${rec['cost']:.2f}, {rec['wall_min']:.0f} min", f"next: {nxt}"]
     return "\n".join(lines[:cfg.report_lines])
 
 

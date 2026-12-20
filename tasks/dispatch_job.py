@@ -25,6 +25,7 @@ LAND = ("Land step for this run, replacing any land step above: open the pull re
 DISALLOWED = ("Bash(gh pr merge:*)", "Bash(gh pr ready:*)", "Bash(gh api graphql:*)")
 FOREGROUND = ("Run every build and test in the foreground and wait for it in the same tool call; never run one in the "
               "background and never end your turn to wait for a result: under this run ending your turn ends the job.")
+RESUMED = "This worktree holds uncommitted work from the last round: read it, finish it and commit it."
 LOG_CAP = 2_000_000
 SILENT_FIRST = re.compile(r"silent|terminal", re.I)
 DENY_ENV = "LLMORCH_JOB_DENY_FILE"
@@ -38,6 +39,8 @@ class Client(NamedTuple):
     code: int
     stop: Optional[dispatch_budget.Trip]
     tokens: int
+    cache_read: int = 0
+    cost_est: Optional[float] = None
 
 
 def lane_of(cfg: Config, number: int) -> str:
@@ -92,6 +95,11 @@ def fetch(cfg: Config, branch: Optional[str] = None, run: Callable = subprocess.
 def make_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Path:
     """A fresh worktree on dispatch/<id> from the trunk's remote head, or on the existing branch for a fix or a resumed retry;
     the worktree an earlier round kept is removed first, since a branch is checked out once."""
+    if rec.get("retry") == "reuse":
+        kept = Path(rec.get("prev_worktree") or "")
+        if not kept.is_dir():
+            raise JobError(f"the worktree {kept} of the unfinished round is gone: nothing to resume")
+        return kept
     path = cfg.worktree_root / f"{cfg.lane_name}-{rec['item']}-{rec['round']}"
     cfg.worktree_root.mkdir(parents=True, exist_ok=True)
     before = rec.get("prev_worktree")
@@ -153,23 +161,31 @@ def keep_worktree(cfg: Config, tree: Path, run: Callable = subprocess.run) -> No
         capture_output=True, text=True, check=False)
 
 
+def release_worktree(cfg: Config, tree: Path, run: Callable = subprocess.run) -> None:
+    """The lock of a resumed worktree dropped once its round ended with a pull request."""
+    run(["git", "-C", str(cfg.repo), "worktree", "unlock", str(tree)], capture_output=True, text=True, check=False)
+
+
 def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int] = None) -> str:
     """The brief rendered for the lane: from the item's text for a task, from the pull request for a fix."""
     if pr is not None:
         return brief.build(proj, lane, pr=pr)
     task = cfg.state_dir / "tasks" / f"{rec['item']}-{rec['round']}.txt"
     task.parent.mkdir(parents=True, exist_ok=True)
-    task.write_text(task_with_land(rec["text"]), encoding="utf-8")
+    text = task_with_land(rec["text"])
+    if rec.get("retry") == "reuse":
+        text = f"{text}\n\n{RESUMED}"
+    task.write_text(text, encoding="utf-8")
     return brief.build(proj, lane, task_file=str(task))
 
 
-def usage(log: Path) -> Tuple[int, float, bool]:
-    """Tokens (input, output and cache reads summed), cost, and whether the stream ended in a result, from the stream log."""
-    tokens, cost, done = 0, 0.0, False
+def usage(log: Path) -> Tuple[int, int, float, bool]:
+    """Tokens (input, output and cache creation), cache reads, cost, and whether the stream ended in a result, from the stream log."""
+    tokens, cache, cost, done = 0, 0, 0.0, False
     try:
         lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
-        return 0, 0.0, False
+        return 0, 0, 0.0, False
     for line in lines:
         try:
             event = json.loads(line)
@@ -177,9 +193,10 @@ def usage(log: Path) -> Tuple[int, float, bool]:
             continue
         if isinstance(event, dict) and event.get("type") == "result":
             u = event.get("usage") or {}
-            tokens = sum(int(u.get(k) or 0) for k in ("input_tokens", "output_tokens", "cache_read_input_tokens"))
+            tokens = sum(int(u.get(k) or 0) for k in dispatch_budget.USAGE)
+            cache = int(u.get(dispatch_budget.CACHE_READ) or 0)
             cost, done = float(event.get("total_cost_usd") or 0.0), not event.get("is_error")
-    return tokens, cost, done
+    return tokens, cache, cost, done
 
 
 def keep_tail(log: Path, cap: int = LOG_CAP) -> None:
@@ -237,7 +254,7 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
     log.parent.mkdir(parents=True, exist_ok=True)
     command = argv(cfg, rec, files)
     command[0] = shutil.which(command[0]) or command[0]
-    monitor = dispatch_budget.Monitor(dict(cfg.budgets), clock())
+    monitor = dispatch_budget.Monitor(dict(cfg.budgets), clock(), dispatch_budget.price_of(cfg.prices, rec["model"]))
     with log.open("wb") as out:
         proc = popen(command, cwd=str(tree), env=env(cfg, lane, files), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                      stderr=subprocess.STDOUT)
@@ -249,7 +266,7 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
         trip = _watch(proc, lines, out, monitor, clock, kill, poll_s)
     keep_tail(log)
     proc.wait()
-    return Client(proc.returncode, trip, monitor.tokens)
+    return Client(proc.returncode, trip, monitor.tokens, monitor.cache_read, monitor.cost_est)
 
 
 def free_gb() -> Optional[float]:
