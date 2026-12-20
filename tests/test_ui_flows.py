@@ -11,7 +11,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from agent_tools import lane_config, precheck_checks, ui_flows  # noqa: E402
+from agent_tools import lane_config, precheck_checks, ui_copy, ui_flows  # noqa: E402
 from tests.test_agent_unslop import BASE_FILES, commit, git  # noqa: E402
 
 SOURCES = [{"glob": "app/**/*.qml", "kind": "qml"}]
@@ -99,3 +99,52 @@ class FlowConfigTest(unittest.TestCase):
         (root / "lanes.json").write_text(json.dumps({"prose": {"ui_flows": [{"name": "a"}]}}), encoding="utf-8")
         with self.assertRaises(lane_config.LaneConfigError):
             lane_config.ui_flows(proj)
+
+
+CPP_SOURCES = [{"glob": "core/*.cpp", "kind": "cpp"}]
+TABLE = '''constexpr row kLines[] = {
+    {LINE_A, 0, "a", "", "Use it at your own risk."},
+    {LINE_B, 0, "b", "", "We take no liability."},
+    {LINE_C, 0, "c", "", "You are liable for this."},
+    {LINE_D, 0, "d", "", "Use it at your own risk. We take no liability."},
+};
+'''
+KEY_FLOWS = [{"name": "one", "sources": ["core/t.cpp"], "words": 50, "keys": ["LINE_A"]},
+             {"name": "two", "sources": ["core/t.cpp"], "words": 50, "keys": "^LINE_B$"},
+             {"name": "three", "sources": ["core/t.cpp"], "words": 50, "keys": ["LINE_C"]}]
+
+
+class FlowKeyTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        git(self.root, "init", "-q")
+        self.base = commit(self.root, BASE_FILES, "feat(x): start")
+
+    def tells(self, flows, table=TABLE):
+        head = commit(self.root, {"core/t.cpp": table}, "feat(x): table")
+        found = precheck_checks.ui_copy_check(str(self.root), self.base, head, CPP_SOURCES, make, flows)
+        return [x for x in found if x[0] == "ui-copy-legalese"]
+
+    def test_the_cpp_extractor_keys_each_string_by_its_row_id(self):
+        keys = {c.text: c.key for c in ui_copy.cpp_strings("t.cpp", TABLE + 'x = f("loose");\n')}
+        self.assertEqual((keys["We take no liability."], keys["loose"]), ("LINE_B", ""))
+
+    def test_the_qml_extractor_keys_by_disambiguation_else_the_nearest_id(self):
+        text = 'Item { id: box\n Text { text: qsTr("Hi") }\n Text { text: qsTr("Yo", "greeting") } }\n'
+        self.assertEqual([c.key for c in ui_copy.qml_strings("a.qml", text)], ["box", "greeting"])
+
+    def test_one_risk_phrase_in_each_of_three_key_flows_is_quiet(self):
+        self.assertEqual(self.tells(KEY_FLOWS), [])
+
+    def test_two_risk_phrases_in_one_key_flow_warn(self):
+        found = self.tells([dict(KEY_FLOWS[0], keys=r"^LINE_[AB]$")])
+        self.assertIn("one: 2 risk phrases", found[0][2][0])
+
+    def test_a_flow_without_keys_reads_the_whole_file(self):
+        found = self.tells([{"name": "all", "sources": ["core/t.cpp"], "words": 50}])
+        self.assertIn("all: 5 risk phrases", found[0][2][0])
+
+    def test_a_bad_keys_value_names_the_shape(self):
+        bad = [dict(KEY_FLOWS[0], keys=k) for k in ("", "(", [], [""], 5)]
+        self.assertEqual([bool(ui_flows.problem([f])) for f in bad + [KEY_FLOWS[0]]], [True] * 5 + [False])
