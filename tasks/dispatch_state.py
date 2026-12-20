@@ -13,7 +13,7 @@ from typing import Callable, Iterator, List, Optional
 from agent_tools import lane_status
 
 STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "blocked", "unfinished", "stopped", "lost", "failed",
-          "unverified", "merged", "closed")
+          "unverified", "merged", "closed", "dropped")
 LOCK_WAIT_S = 30.0
 LOCK_STALE_S = 120.0
 
