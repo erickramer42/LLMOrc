@@ -224,7 +224,7 @@ safety-scoped-at-least-the-rest part is (6% against 0%). Labels in docs/fixtures
 ## M-67: A Reviewer Prompt That Flags Repeated Warnings and Legal Boilerplate in UI Copy
 
 Status: Registered 2026-12-20; no sample run.
-Registered: pending
+Registered: f745ea5209762905f8b34194e212d09539feee12
 
 Question: does a reviewer prompt that flags UI copy repeating a warning or reading as legal boilerplate catch those problems
 without false flags and without losing recall on the existing review fixtures?
