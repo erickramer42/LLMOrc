@@ -6,6 +6,7 @@ from typing import Dict, List, NamedTuple, Optional, Set, Tuple
 PATH_TOKEN = re.compile(r"[\w.+\-/]+")
 PLACEHOLDER = "\0R{}\0"
 RELATIVE = re.compile(r"^(?:\.{1,2}/|/)+")
+INCLUDE = re.compile(r'\s*#\s*include\s*"([^"]+)"')
 
 
 class Found(NamedTuple):
@@ -29,10 +30,32 @@ def _table(pairs: List[Tuple[str, str]], side: int) -> Dict[str, Optional[int]]:
     return out
 
 
-def _normal(text: str, table: Dict[str, Optional[int]]) -> str:
+def _resolve(token: str, folder: str) -> str:
+    parts = folder.split("/") if folder else []
+    for part in token.split("/"):
+        if part == "..":
+            if parts:
+                parts.pop()
+        elif part not in ("", "."):
+            parts.append(part)
+    return "/".join(parts)
+
+
+def _normal(text: str, table: Dict[str, Optional[int]], folder: str = "") -> str:
+    """The text with each renamed path one token; a quoted include target and a ./ or ../ path
+    that no rename names is its path resolved from the file's own folder, so a file that moves
+    and keeps its target reads the same."""
+    quoted = INCLUDE.match(text)
+
     def swap(m: "re.Match[str]") -> str:
-        got = table.get(RELATIVE.sub("", m.group(0)))
-        return m.group(0) if got is None else PLACEHOLDER.format(got)
+        token = m.group(0)
+        stem = token.rstrip(".")
+        got = table.get(RELATIVE.sub("", stem))
+        if got is not None:
+            return PLACEHOLDER.format(got) + token[len(stem):]
+        if (quoted and m.start() == quoted.start(1)) or token.startswith(("./", "../")):
+            return "\0P" + _resolve(token, folder) + "\0"
+        return token
     return PATH_TOKEN.sub(swap, text)
 
 
@@ -52,15 +75,17 @@ def find(parsed, covered_added: Set[Tuple[str, int]], covered_removed: Set[Tuple
     per_file: Dict[str, int] = {}
     for p in parsed:
         gone: Dict[str, List[Tuple[str, int, str]]] = {}
+        old_folder, new_folder = p.old_path.rpartition("/")[0], p.path.rpartition("/")[0]
         for run in p.removed:
             for n, text in run.lines():
                 if (run.path, n) not in covered_removed:
-                    gone.setdefault(_normal(text, old_table), []).append((run.path, n, text))
+                    gone.setdefault(_normal(text, old_table, old_folder), []).append(
+                        (run.path, n, text))
         for run in p.added:
             for n, text in run.lines():
                 if (run.path, n) in covered_added:
                     continue
-                pool = gone.get(_normal(text, new_table)) or []
+                pool = gone.get(_normal(text, new_table, new_folder)) or []
                 at = next((i for i, o in enumerate(pool) if o[2] != text), None)
                 if at is not None:
                     old = pool.pop(at)
