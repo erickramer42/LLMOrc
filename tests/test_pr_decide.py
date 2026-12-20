@@ -31,7 +31,7 @@ class DecideTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         (self.tmp / "clone").mkdir()
         self.sha = clone(self.tmp / "clone", head_files())
-        records(self.tmp / "records", lambda name, record: None if name == LAST else record)
+        records(self.tmp / "records", lambda name, record: None if name == LAST else record | {"head": self.sha})
         self.board = self.tmp / "coordination.md"
         self.board.write_bytes(BOARD.encode("utf-8"))
         self.projects = self.tmp / "projects.json"

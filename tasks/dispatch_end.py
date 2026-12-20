@@ -114,10 +114,6 @@ def _moved(hub: Hub, rec: dict, pull: Pull) -> dict:
     return {"state": "blocked", "note": f"moved: {note}"}
 
 
-def _approved_green(pull: Pull) -> bool:
-    return pull["review"] == "APPROVED" and pull.checks == "green"
-
-
 def _clear(pull: Pull) -> bool:
     return pull.checks == "green" and pull["review"] != "CHANGES_REQUESTED"
 
@@ -173,7 +169,7 @@ def handle(cfg: Config, hub: Hub, rec: dict, others: List[Pull]) -> Dict[str, ob
         return {"state": "unverified", "note": f"GitHub could not be read: {exc}"}
     if pull["state"] in ("MERGED", "CLOSED"):
         return {"state": pull["state"].lower(), "note": None}
-    problem = trouble(pull) or (None if _approved_green(pull) else held_problem(cfg, pull))
+    problem = trouble(pull) or held_problem(cfg, pull)
     if problem:
         return {"state": "held", "note": problem, "trouble": problem}
     if pull["draft"]:

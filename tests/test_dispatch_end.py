@@ -374,14 +374,14 @@ class Events(unittest.TestCase):
         self.popen.assert_called_once()
         self.assertIn("fix job 1 for #7 started: red", self.said[-1])
 
-    def test_a_green_pull_request_with_an_open_held_item_gets_a_fix_job_unless_it_is_approved(self):
+    def test_an_approved_green_pull_request_with_an_open_held_item_gets_a_fix_job_and_one_without_stays_ready(self):
         self.cfg = make_config(Path(self.tmp.name), arm="hold")
         line = "blocker core/include/operation.h:12: dump.h reads past the end"
-        for items, decision, started in (([line], "", 1), ([], "", 0), ([line], "APPROVED", 0)):
-            with self.subTest(items=items, decision=decision), mock.patch.object(dispatch_end, "held_items", return_value=items):
+        for items, started in (([line], 1), ([], 0)):
+            with self.subTest(items=items), mock.patch.object(dispatch_end, "held_items", return_value=items):
                 self.popen.reset_mock()
                 shutil.rmtree(self.cfg.state_dir, ignore_errors=True)
-                self.handle(7, FakeHub(raw_pull(review=decision)), job(state="ready"))
+                self.handle(7, FakeHub(raw_pull(review="APPROVED")), job(state="ready"))
                 self.assertEqual(self.popen.call_count, started)
         self.assertIn("fix job 1 for #7 started: held: 1 review items hold at the head: " + line, self.said[0])
         self.assertIn("ready", self.said[1])
