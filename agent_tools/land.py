@@ -109,9 +109,14 @@ class Lander:
         self.step(f"merged origin/dev into origin/{self.branch}: {len(self.changed)} files, head {self.sha[:12]}")
 
     def test_run(self, label: str, names: List[str]) -> None:
-        code, out = self.run([sys.executable, "-m", "unittest", *names], self.tree, None)
-        if code != 0:
-            raise Stop(f"{label} failed: {_last(out)}")
+        mcp = [n for n in names if n.startswith("tests_mcp.")]
+        rest = [n for n in names if n not in mcp]
+        calls = [[sys.executable, "-m", "unittest", *rest]] if rest else []
+        calls += [[sys.executable, "-m", "unittest", "discover", "-s", "tests_mcp", "-p", n.split(".", 1)[1] + ".py"] for n in mcp]
+        for argv in calls:
+            code, out = self.run(argv, self.tree, None)
+            if code != 0:
+                raise Stop(f"{label} failed: {_last(out)}")
 
     def affected_tests(self) -> List[str]:
         imported, skipped = importers.importing_capped(self.tree, self.changed, TEST_DIRS)

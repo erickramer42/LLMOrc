@@ -128,6 +128,15 @@ class LandCase(unittest.TestCase):
         self.run_land(fake)
         self.assertTrue(fake.has("tests.test_user"))
 
+    def test_a_tests_mcp_module_runs_by_discover_with_tests_mcp_on_the_path(self):
+        (self.tree / "tests_mcp").mkdir()
+        (self.tree / "tests_mcp" / "test_durable.py").write_text("", encoding="utf-8")
+        fake = Fake(["mcp_server/a.py"])
+        self.run_land(fake, pytest=("tests/test_widget.py", "tests_mcp/test_durable.py"))
+        self.assertTrue(fake.has("-m unittest tests.test_widget"))
+        self.assertFalse(fake.has("tests_mcp.test_durable"))
+        self.assertTrue(fake.has("-m unittest discover -s tests_mcp -p test_durable.py"))
+
     def test_each_failing_step_stops_before_dev_moves(self):
         cases = {"conflict": "merge --no-edit", "affected": "tests.test_widget", "always": "tests.test_coord_state",
                  "docs": "docs_size.py", "comments": "comment_check.py", "dirty": "status --porcelain"}

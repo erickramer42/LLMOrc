@@ -102,6 +102,8 @@ class Repo:
         self.path = Path(self.dir.name)
         self.write(".github/workflows/ci.yml", fixture("ci_excerpt.yml"))
         self.write("scripts/tidy.sh", fixture("tidy_filter.sh"))
+        for _, script in precheck.SELECT:
+            self.write(f"scripts/{script}", "")
         self.write(".github/clang-tidy-requirements.txt", PIN)
         for name, body in (sources or {}).items():
             self.write(name, body)
@@ -147,6 +149,12 @@ class CiLines(unittest.TestCase):
         self.assertEqual([r.name for r in lost], ["docs_lint.py"])
         self.assertIn("update SELECT in agent_tools/precheck.py", lost[0].detail[0])
         self.assertNotIn("docs_lint lint", [n for n, _ in found])
+
+    def test_a_script_the_repo_lacks_is_not_required_and_one_it_has_is_found_in_any_job_without_python3(self):
+        text = "jobs:\n  other:\n    steps:\n      - run: python scripts/docs_size.py check || { echo \"python scripts/docs_size.py x\"; }\n"
+        found, lost = precheck.ci_commands(text, BASE, HEAD, lambda script: script == "docs_size.py")
+        self.assertEqual(lost, [])
+        self.assertEqual([(n, a[1:]) for n, a in found], [("docs_size check", ["scripts/docs_size.py", "check"])])
 
     def test_an_unknown_shell_variable_is_refused(self):
         text = fixture("ci_excerpt.yml").replace('"$base" HEAD', '"$other" HEAD')
