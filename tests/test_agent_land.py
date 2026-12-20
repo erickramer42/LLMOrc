@@ -198,6 +198,18 @@ class LandCase(unittest.TestCase):
         done.assert_not_called()
         self.assertTrue(any("pass --item" in line for line in self.out))
 
+    def test_a_worktree_named_lane_and_task_finds_the_lane_item(self):
+        self.proj.coordination = SimpleNamespace(lane_prefix="lane")
+        trees = f"worktree {self.root.parent}/lane4-drop\nHEAD {SHA}\nbranch refs/heads/feat/x\n"
+        fake = Fake(["agent_tools/a.py"], trees=trees)
+        with mock.patch.object(stop_writes, "check"), \
+                mock.patch.object(roadmap, "config", return_value=SimpleNamespace(file="f")), \
+                mock.patch.object(roadmap, "read", return_value=[{"id": "drop", "state": "doing", "lane": "lane4"}]), \
+                mock.patch.object(roadmap, "done") as done:
+            self.lander(fake).land()
+        done.assert_called_once()
+        self.assertEqual(done.call_args.args[1], "drop")
+
     def test_config_reads_the_land_block(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "projects.json"
