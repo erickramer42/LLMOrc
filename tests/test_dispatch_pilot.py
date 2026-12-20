@@ -92,6 +92,14 @@ class Monitor(unittest.TestCase):
         self.assertIsNone(m.tripped(40 * MIN))
         self.assertEqual(m.tripped(42 * MIN + 1).kind, "stall")
 
+    def test_the_stall_timer_pauses_while_a_background_task_runs_and_resumes_when_none_do(self):
+        m = self.mon(stall_min=5)
+        m.feed({"type": "system", "subtype": "background_tasks_changed", "tasks": [{"task_id": "b1"}]}, 0.0)
+        self.assertIsNone(m.tripped(60 * MIN))
+        m.feed({"type": "system", "subtype": "background_tasks_changed", "tasks": []}, 61 * MIN)
+        self.assertIsNone(m.tripped(66 * MIN))
+        self.assertEqual(m.tripped(66 * MIN + 1).kind, "stall")
+
 
 class ClientRun(unittest.TestCase):
     def setUp(self):
@@ -140,7 +148,7 @@ class Stops(unittest.TestCase):
             Path(args[args.index("add") + 3]).mkdir(parents=True, exist_ok=True)
         return completed()
 
-    def go(self, hub, events):
+    def go(self, hub, events, run=None):
         rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", False, None)
         rec["lane"] = "dispatch1"
         proc = FakeClient(events, code=1)
@@ -148,13 +156,34 @@ class Stops(unittest.TestCase):
                 mock.patch("tasks.dispatch_budget.kill_tree", lambda p: None), \
                 mock.patch("tasks.dispatch_job.time.monotonic", lambda: 0.0):
             return dispatch_run.run_job(self.cfg, mock.Mock(), rec, hub, lambda key, text: self.sent.append(text) or text,
-                                        run=self.git, popen=lambda *a, **k: proc, fill=lambda: None)
+                                        run=run or self.git, popen=lambda *a, **k: proc, fill=lambda: None)
 
     def test_a_budget_trip_is_stopped_by_kind_keeps_its_pull_request_and_is_reported(self):
         out = self.go(FakeHub(raw_pull(draft=True, branch="dispatch/x")), [assistant("m1", 80)])
         self.assertEqual((out["state"], out["stop"], out["pr"], out["tokens"]), ("stopped", "tokens", 7, 80))
         self.assertIn("stopped: tokens", self.sent[0])
         self.assertEqual(dispatch_state.read_all(self.cfg.state_dir)[0]["stop"], "tokens")
+
+    def test_a_job_that_exits_with_uncommitted_work_is_unfinished_locked_and_reported(self):
+        calls = []
+
+        def git(args, **kw):
+            calls.append(args)
+            if "status" in args:
+                return completed(" M a.py")
+            if "lock" in args:
+                return completed()
+            return self.git(args, **kw)
+
+        out = self.go(FakeHub(), [assistant("m1", 10), result_event()], run=git)
+        self.assertEqual(out["state"], "unfinished")
+        self.assertIn("uncommitted", out["note"])
+        self.assertTrue(any("lock" in c for c in calls))
+        self.assertIn("unfinished", self.sent[0])
+
+    def test_a_clean_exit_with_no_pull_request_stays_blocked(self):
+        out = self.go(FakeHub(), [assistant("m1", 10), result_event()])
+        self.assertEqual(out["state"], "blocked")
 
     def test_a_client_that_dies_with_no_result_is_a_counted_failed_fault(self):
         out = self.go(FakeHub(), [])
@@ -261,12 +290,12 @@ class Retry(unittest.TestCase):
             return completed()
         fresh = job(kind="task", retry="fresh", prev_worktree=str(old), round=1, pr=None)
         dispatch_job.make_worktree(self.cfg, fresh, run)
-        self.assertEqual(calls[0][-3:], ["remove", "--force", str(old)])
+        self.assertEqual(calls[0][-4:], ["remove", "--force", "--force", str(old)])
         self.assertEqual(calls[-1][-5:-2], ["add", "-B", "dispatch/x"])
         self.assertTrue(calls[-1][-1].endswith("origin/main"))
         calls.clear()
         dispatch_job.make_worktree(self.cfg, job(kind="fix", prev_worktree=str(old), round=1), run)
-        self.assertEqual(calls[0][-3:], ["remove", "--force", str(old)])
+        self.assertEqual(calls[0][-4:], ["remove", "--force", "--force", str(old)])
         self.assertEqual(calls[-1][-1], "origin/dispatch/x")
         calls.clear()
         dispatch_job.make_worktree(self.cfg, job(kind="task", retry="resume", round=1), run)

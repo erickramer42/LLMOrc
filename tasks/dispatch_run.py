@@ -15,7 +15,7 @@ from tasks.projects import Project
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
-REPORTED = ("merge-ready", "blocked", "stopped")
+REPORTED = ("merge-ready", "blocked", "stopped", "unfinished")
 Notify = Callable[[str, str], str]
 
 
@@ -99,6 +99,9 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
             changes.update(state="failed", note=f"the client exited {client.code} with no result")
         else:
             changes.update(_finish(cfg, hub, rec, _pushed(tree, run)))
+            if changes.get("state") == "blocked" and dispatch_job.dirty(tree, run):
+                dispatch_job.keep_worktree(cfg, tree, run)
+                changes.update(state="unfinished", note=f"the job ended with uncommitted work in {tree}: finish it there")
     except (JobError, dispatch_env.EnvError, OSError) as exc:
         changes = {"state": "blocked", "note": f"the job could not run: {exc}"}
     changes["ended"] = dispatch_state.stamp()

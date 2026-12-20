@@ -422,7 +422,7 @@ class Events(unittest.TestCase):
         dispatch.sweep(self.cfg, records, FakeHub(raw_pull(state="MERGED")), lambda k, t: self.sent.append(t), self.said.append,
                        lambda cmd, **kw: calls.append(cmd) or completed())
         self.assertEqual(rec["state"], "merged")
-        self.assertEqual(calls[0][-3:], ["remove", "--force", str(tree)])
+        self.assertEqual(calls[0][-4:], ["remove", "--force", "--force", str(tree)])
         self.assertTrue(all("branch" not in c for c in calls))
         self.assertIn("drop its line from the roadmap", self.sent[0])
 
