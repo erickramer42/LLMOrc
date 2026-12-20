@@ -246,7 +246,8 @@ class CoordTextTests(unittest.TestCase):
                        ("scratch_dir", {"command": ""}), ("scratch_dir", {"command": "a", "env": "B"}), ("explain_in_full", "yes"),
                        ("safety_globs", "src/*"), ("safety_globs", [""]), ("safety_globs", [1]), ("safety_label", ""), ("safety_label", 4),
                        ("coordinator_hand_check", "yes"), ("coordinator_hand_check", 1), ("coordinator_arms_non_safety", "yes"),
-                       ("coordinator_arms_non_safety", 0), ("coordinator_arms_non_safety", True))
+                       ("coordinator_arms_non_safety", 0), ("coordinator_arms_non_safety", True),
+                       ("clients", "mcp-json"), ("clients", [1]), ("clients", [""]))
         for key, bad in bad_options:
             with self.subTest(key=key, bad=bad):
                 self.configure(**{key: bad})
@@ -264,6 +265,18 @@ class CoordTextTests(unittest.TestCase):
         self.assertEqual(self.placed(), [FILES[0], style, coordinator])
         self.coord(apply=True)
         self.assertEqual(self.placed(), FILES)
+
+    def test_a_client_choice_writes_only_that_clients_skill_folders_and_removes_a_marked_copy_elsewhere(self):
+        self.coord(apply=True)
+        self.assertEqual(self.placed(), FILES)
+        self.configure(clients=["mcp-json"])
+        out = self.coord(apply=True)
+        self.assertEqual({r["file"]: r["state"] for r in out["files"]}[FILES[0]], "removed")
+        self.assertEqual(self.placed(), FILES[2:])
+        self.coord(apply=True, client_names=["gemini-settings"])
+        self.assertEqual(self.placed(), FILES[:3])
+        with self.assertRaisesRegex(install.UsageError, "unknown client nope"):
+            self.coord(client_names=["nope"])
 
     def test_a_role_keeps_the_other_roles_skill_when_the_plugin_did_not_write_it(self):
         mine = self.repo / FILES[4]

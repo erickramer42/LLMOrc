@@ -150,11 +150,12 @@ def skill_text(item: dict, given: Dict[str, str], config: Dict[str, Dict[str, st
 
 
 def planned(spec: dict, root: Path, given: Dict[str, str], role: Optional[str] = None,
-            config: Optional[Dict[str, Dict[str, str]]] = None, every: bool = False) -> Dict[Path, str]:
+            config: Optional[Dict[str, Dict[str, str]]] = None, every: bool = False,
+            skills_dirs: Optional[list] = None) -> Dict[Path, str]:
     """Each file's target path and rendered text: skills under each skills folder, styles under each style folder; with a role, only the items that name no role or that one; a skill with a config key is written only for a project that has that block (ADR-0160), and every adds the others with empty text so an install can remove a file it wrote."""
     kit, where = spec["coordination"], spec["install"]
     out = {}
-    for kind, folders, name in (("skills", where["skills_dirs"], lambda n: Path(n) / "SKILL.md"),
+    for kind, folders, name in (("skills", skills_dirs or where["skills_dirs"], lambda n: Path(n) / "SKILL.md"),
                                 ("output_styles", where["output_styles_dirs"], lambda n: Path(n + ".md"))):
         for item in kit[kind]:
             if role and item.get("role") not in (None, role):
