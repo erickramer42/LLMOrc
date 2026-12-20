@@ -147,6 +147,8 @@ class WithoutWorkflow(unittest.TestCase):
     def test_a_workflow_keeps_its_own_lines_and_ignores_the_checks(self):
         (self.root / ".github/workflows").mkdir(parents=True)
         (self.root / ".github/workflows/ci.yml").write_text("jobs:\n  scope:\n    steps: []\n", encoding="utf-8")
+        (self.root / "scripts").mkdir()
+        (self.root / "scripts/docs_size.py").write_text("", encoding="utf-8")
         results = self.run_check([{"name": "mine", "argv": ["python", "-c", "pass"]}])
         self.assertNotIn("mine", results)
         self.assertEqual(results["docs_size.py"].status, "fail")
