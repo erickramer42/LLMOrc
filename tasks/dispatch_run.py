@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import Callable, List, Optional
 
-from tasks import dispatch_budget, dispatch_end, dispatch_env, dispatch_job, dispatch_state
+from tasks import dispatch_budget, dispatch_end, dispatch_env, dispatch_job, dispatch_state, hidden_console
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_job import JobError
@@ -21,9 +21,7 @@ Notify = Callable[[str, str], str]
 
 def spawn(cfg: Config, rec: dict, popen: Callable = subprocess.Popen) -> int:
     """The runner for the job as a detached process; its pid."""
-    flags = 0
-    if sys.platform == "win32":
-        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+    flags = hidden_console.flags(new_group=True)
     log = cfg.state_dir / "logs" / f"{rec['item']}-{rec['round']}.runner.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     with log.open("ab") as out:
