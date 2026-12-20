@@ -272,6 +272,11 @@ class BuildTests(RunnerCase):
             repro_runner.run_steps(self.proj, RULE, self.head, ["python ok.py", "python bad.py"], guarded=guard)
             self.assertEqual(events, ["slot", "guard", "slot dropped"])
 
+    def test_run_steps_takes_the_default_guard_when_none_is_given(self):
+        with mock.patch.object(repro_runner.gpu_run, "live_run", side_effect=quiet) as guard:
+            got = repro_runner.run_steps(self.proj, RULE, self.head, ["python ok.py"])
+        self.assertEqual((got["status"], guard.call_count), (repro_runner.PASSES, 1))
+
     def test_the_default_guard_never_waits(self):
         with mock.patch.object(repro_runner.gpu_run, "live_run", side_effect=quiet) as guard:
             with repro_runner._guarded():

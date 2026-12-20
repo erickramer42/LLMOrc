@@ -295,6 +295,6 @@ python -m eval_harness.gates_replay <records> --labels <labels> --repo <clone> [
 python -m eval_harness.shadow_score --labels <labels> [--records <dir>] [--board <dir>]   # the hosted check and its shadow routes against blind labels, no model; the 54th's blind items and labeler (`m54_items`, `m54_labeler dry-run|run|labels`; dry-run calls no model; run needs --m54-stopped, --cap-usd and LLMORCH_M54_LABELER_COMMAND, a JSON list with `{system_file}`, tools off)
 python -m eval_harness.m58_heads ...; python -m eval_harness.m58_verify run|score ...   # the 58th's heads (no model) and the verifier at each of them; run calls the model
 python -m eval_harness.m60_replay run|score ...   # the 60th's replay of stored heads with a cheaper reader; run --dry-run lists heads, reads and cost, --go posts shadow reads
-python -m eval_harness.m62_repro run|score ...   # the 62nd's repro of each buggy head's first known bug, run at the head and at the fix; run calls the model
+python -m eval_harness.m62_repro run|score ...; python -m eval_harness.m63_repro dry-run|run|score ...   # the 62nd's repro of each buggy head's first known bug at the head and the fix; the 63rd's C++ repro of each stored Havne blocker at its head (dry-run lists the sample and preflight, --build-head cold-builds one head; run resumes from --out; score needs M-54's labels committed); run calls the model
 python scripts/token_burn.py <transcripts> <from> [<to>] [--totals]   # session traffic; the $ is an estimate
 ```
