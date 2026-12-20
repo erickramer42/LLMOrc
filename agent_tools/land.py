@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -165,6 +166,9 @@ class Lander:
             return self.item
         trees = owner.parse_trees(self.git("worktree", "list", "--porcelain", cwd=self.root)[1])
         lanes = {self.branch} | {Path(t.path).name for t in trees if t.branch == self.branch}
+        rule = getattr(self.proj, "coordination", None)
+        if rule:
+            lanes |= {m.group(1) for n in lanes if (m := re.match(rf"({re.escape(rule.lane_prefix)}-?\d+)-", n))}
         held = [i["id"] for i in roadmap.read(cfg.file) if i.get("state") == "doing" and i.get("lane") in lanes]
         if len(held) != 1:
             raise roadmap.RoadmapError(f"{len(held)} doing items for {', '.join(sorted(lanes))}: pass --item")
