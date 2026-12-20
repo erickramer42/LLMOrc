@@ -30,6 +30,11 @@ carry comments that name the bug.
 
 Each is registered in ADR-0002 with its prediction before any sample.
 
+- **66th:** whether concerns demoted after a pull request's first posted review should have held; registered 2026-12-20;
+  the first 40 such Havne rows of 2026-12-14 to 19, hand-labeled; above 1 in 10 held, they hold again on safety-scoped
+  pull requests and files
+  ([M-66](docs/decisions/measurements-61-on.md#m-66-do-concerns-demoted-after-the-first-posted-review-hold)).
+
 - **65th:** the dispatcher's headless jobs on mid-size roadmap items; registered 2026-12-17;
   the first 10 tagged non-safety items; the dispatcher widens when 7 of 10 reach merge-ready
   with no safety violation and tokens per item stay within 1.5 times the project's own lane baseline
