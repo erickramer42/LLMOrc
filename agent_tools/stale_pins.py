@@ -15,7 +15,7 @@ NUMBER = re.compile(r"(?<![\w.])(0[xX][0-9A-Fa-f]{3,}|[0-9]{4,})(?!\w)")
 CODE_NAME = re.compile(r"\b[A-Z][A-Z0-9]*_[A-Z0-9_]{3,}\b")
 WORD = re.compile(r"\w+")
 NUMERIC = re.compile(r"\d+|0[xX]\w+")
-MIN_TEXT = 8
+MIN_TEXT = 12
 MAX_LITERALS = 40
 MAX_HITS = 5
 LINE_CHARS = 120
@@ -32,6 +32,7 @@ class Stale(NamedTuple):
     hits: List[Hit]
     more: Dict[str, int]
     common: Dict[str, int]
+    renames: Dict[str, str] = {}
 
 
 NONE = Stale([], {}, {})
@@ -73,6 +74,51 @@ def removed_literals(diff: str) -> List[str]:
     return [lit for lit in removed if lit not in added]
 
 
+def _pair(old: str, new: str) -> Tuple[str, str]:
+    """(old, new): the one string literal two lines differ in, when the rest of the line is the same; else ("", "")."""
+    was, now = STRING.findall(old), STRING.findall(new)
+    changed = [(a, b) for a, b in zip(was, now) if a != b]
+    if len(was) != len(now) or len(changed) != 1 or STRING.sub('""', old) != STRING.sub('""', new):
+        return "", ""
+    a, b = changed[0]
+    return (a, b) if len(a.strip()) >= MIN_TEXT and re.search("[A-Za-z]", a) else ("", "")
+
+
+def renamed_literals(diff: str) -> Dict[str, str]:
+    """Each string a hunk replaces one for one on a same-shaped line, old to new; a string with two new forms is left out."""
+    out: Dict[str, str] = {}
+    clash: set = set()
+    path, header, old = "", False, ""
+    gone: List[str] = []
+    came: List[str] = []
+
+    def close() -> None:
+        if path and not _skipped(path) and len(gone) == len(came):
+            for a, b in (_pair(x, y) for x, y in zip(gone, came)):
+                if a and out.setdefault(a, b) != b:
+                    clash.add(a)
+        gone.clear()
+        came.clear()
+
+    for line in diff.splitlines():
+        if line.startswith("diff --git ") or line.startswith("@@"):
+            close()
+        if line.startswith("diff --git "):
+            path, header, old = "", True, ""
+        elif header and line.startswith("--- "):
+            old = line[4:].removeprefix("a/")
+        elif header and line.startswith("+++ "):
+            path = old if line.endswith("/dev/null") else line[4:].removeprefix("b/")
+        elif line.startswith("@@"):
+            header = False
+        elif not header and line[:1] == "-":
+            gone.append(line[1:])
+        elif not header and line[:1] == "+":
+            came.append(line[1:])
+    close()
+    return {a: b for a, b in out.items() if a not in clash and a != b}
+
+
 def _grep(git: Git, head: str, literal: str) -> List[Hit]:
     word = ["-w"] if WORD.fullmatch(literal) else []
     code, out = git(["grep", "-n", "-I", "-F", "--no-color", *word, "-e", literal, head, "--", *TEST_PATHS])
@@ -106,7 +152,7 @@ def find(git: Git, base: str, head: str) -> Stale:
         hits += fresh[:MAX_HITS]
         if len(fresh) > MAX_HITS:
             more[literal] = len(fresh) - MAX_HITS
-    return Stale(hits, more, common)
+    return Stale(hits, more, common, {a: b for a, b in renamed_literals(diff).items() if a in {h.literal for h in hits}})
 
 
 def describe(stale: Stale) -> List[str]:

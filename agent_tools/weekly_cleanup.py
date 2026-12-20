@@ -23,6 +23,8 @@ COMMIT_TIMEOUT_S = 600
 CODE_SPAN = re.compile(r"(`[^`\n]*`)")
 NON_KEYBOARD = "non-keyboard character"
 MESSAGE = "chore(docs): replace characters a US keyboard cannot type"
+PIN_MESSAGE = "chore(tests): follow a renamed message in the tests that pin the old text"
+BOTH_MESSAGE = "chore(drift): replace non-keyboard characters and follow renamed messages in tests"
 SAFE = str.maketrans({0x2026: "...", 0x201C: '"', 0x201D: '"', 0x2018: "'", 0x2019: "'", 0x00A0: " ", 0x202F: " ",
                       0x2009: " ", 0x2212: "-"})
 
@@ -58,6 +60,7 @@ class Result(NamedTuple):
     sha: str
     worktree: str
     dropped: Dict[str, str] = {}
+    pinned: int = 0
 
 
 def config(proj: Project, days: int = 0) -> Config:
@@ -153,6 +156,25 @@ def apply_fixes(wt: Path, hits: List[prose_check.Hit]) -> Dict[str, int]:
     return changed
 
 
+def apply_pins(wt: Path, stale: stale_pins.Stale, allowed: List[str]) -> Dict[str, int]:
+    """Replaces an old string literal with its one new form on each listed test line of the allowed files; lines changed per file."""
+    changed: Dict[str, int] = {}
+    for hit in stale.hits:
+        new = stale.renames.get(hit.literal)
+        if new is None or hit.path not in allowed:
+            continue
+        with open(wt / hit.path, encoding="utf-8", newline="") as handle:
+            lines = handle.read().splitlines(keepends=True)
+        quoted = '"' + hit.literal + '"'
+        if len(lines) < hit.line or quoted not in lines[hit.line - 1]:
+            continue
+        lines[hit.line - 1] = lines[hit.line - 1].replace(quoted, '"' + new + '"')
+        with open(wt / hit.path, "w", encoding="utf-8", newline="") as handle:
+            handle.write("".join(lines))
+        changed[hit.path] = changed.get(hit.path, 0) + 1
+    return changed
+
+
 def screen(files: List[str], cfg: Config) -> Tuple[List[str], Dict[str, str]]:
     """(kept, dropped): the files a fix may change, at most cfg.max_files, and each other file with its reason."""
     patterns = [(g, _glob(g)) for g in cfg.exclude]
@@ -169,7 +191,7 @@ def screen(files: List[str], cfg: Config) -> Tuple[List[str], Dict[str, str]]:
     return kept, dropped
 
 
-def land(proj: Project, wt: Path, cfg: Config, today: str, files: List[str]) -> Tuple[str, str]:
+def land(proj: Project, wt: Path, cfg: Config, today: str, files: List[str], message: str = MESSAGE) -> Tuple[str, str]:
     """(branch, sha): one commit of the files on a new branch in the worktree."""
     stop_writes.check("weekly-cleanup branch", proj.name)
     branch = f"{cfg.branch}/{today}"
@@ -179,7 +201,7 @@ def land(proj: Project, wt: Path, cfg: Config, today: str, files: List[str]) -> 
         raise CleanupError(f"branch {branch} exists in {proj.root}: delete it or set weekly_cleanup.branch to another prefix") from None
     try:
         proj.git("add", "--", *files, cwd=wt)
-        proj.git("commit", "-q", "-m", MESSAGE, cwd=wt, timeout=COMMIT_TIMEOUT_S)
+        proj.git("commit", "-q", "-m", message, cwd=wt, timeout=COMMIT_TIMEOUT_S)
     except ProjectError as exc:
         proj.git("checkout", "-q", "--detach", cwd=wt)
         proj.git("branch", "-D", branch)
@@ -199,16 +221,22 @@ def run(proj: Project, cfg: Config, apply: bool, today: str) -> Result:
         report = gather(wt, proj.name, cfg, base, head)
         fixed: Dict[str, int] = {}
         dropped: Dict[str, str] = {}
+        message = MESSAGE
+        by_pins: Dict[str, int] = {}
         if apply:
-            wanted = sorted({h.path for h in report.prose if h.rule == NON_KEYBOARD})
-            kept, dropped = screen(wanted, cfg)
-            fixed = apply_fixes(wt, [h for h in report.prose if h.path in kept])
+            chars = {h.path for h in report.prose if h.rule == NON_KEYBOARD}
+            pins = {h.path for h in report.pins.hits if h.literal in report.pins.renames}
+            kept, dropped = screen(sorted(chars | pins), cfg)
+            by_chars = apply_fixes(wt, [h for h in report.prose if h.path in kept])
+            by_pins = apply_pins(wt, report.pins, kept)
+            fixed = {path: by_chars.get(path, 0) + by_pins.get(path, 0) for path in sorted(by_chars.keys() | by_pins.keys())}
+            message = BOTH_MESSAGE if by_chars and by_pins else PIN_MESSAGE if by_pins else MESSAGE
         branch = sha = ""
         if fixed:
-            branch, sha = land(proj, wt, cfg, today, sorted(fixed))
+            branch, sha = land(proj, wt, cfg, today, sorted(fixed), message)
             keep = True
             report = gather(wt, proj.name, cfg, base, "HEAD")
-        return Result(cfg, proj.name, report, fixed, branch, sha, str(wt) if keep else "", dropped)
+        return Result(cfg, proj.name, report, fixed, branch, sha, str(wt) if keep else "", dropped, sum(by_pins.values()) if apply else 0)
     finally:
         if not keep:
             proj.git("worktree", "remove", "--force", str(wt), ok=(0, 128))
@@ -242,7 +270,8 @@ def body(result: Result, apply: bool) -> str:
             f"window {rep.base[:12]}..{rep.head[:12]} ({cfg.days} days). No model ran.", "", "## Fixed on this branch", ""]
     if result.fixed:
         head.append(f"{count} lines in {len(result.fixed)} files: characters a US keyboard cannot type replaced with their "
-                    f"keyboard form (ellipsis, curly quotes, odd spaces, minus sign), outside code spans.")
+                    f"keyboard form (ellipsis, curly quotes, odd spaces, minus sign), outside code spans."
+                    + (f" {result.pinned} of them are test lines that held a string a hunk renamed, now the new string." if result.pinned else ""))
     else:
         head.append("Nothing: no finding had a mechanical fix." if apply else "Nothing yet: this was a dry run, and --apply makes the branch.")
     if result.dropped:
@@ -268,16 +297,16 @@ def digest(result: Result, apply: bool) -> List[str]:
     return [line, "no branch: no finding had a mechanical fix" if apply else "dry run: --apply makes the branch"]
 
 
-def schtask(project: str, repo: str) -> str:
-    """The schtasks line that runs the nightly drift pass; printed, never registered."""
-    run = f'conhost.exe --headless cmd /c \"cd /d {repo} && <python.exe> -m agent_tools weekly-cleanup {project} --days 1 --apply\"'
+def schtask(project: str, python: str, package: str) -> str:
+    """The schtasks line that runs the nightly drift pass, quotes escaped as in docs/usage.md; printed, never registered."""
+    run = f'conhost.exe --headless \\"{python}\\" \\"{package}\\" weekly-cleanup {project} --days 1 --apply'
     return f'schtasks /Create /TN "llmorch drift-prs {project}" /SC DAILY /ST 02:00 /F /TR "{run}"'
 
 
 def main(args) -> int:
     """Exit 0 when the cleanup ran, whatever it found; 2 when the project or checkout cannot be used."""
     if getattr(args, "install", False):
-        print(schtask(args.project, str(Path(__file__).resolve().parent.parent)))
+        print(schtask(args.project, sys.executable, str(Path(__file__).resolve().parent)))
         return 0
     try:
         proj = load_project(args.project)

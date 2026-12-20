@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -83,6 +84,9 @@ class Project(unittest.TestCase):
         return git(self.root, "worktree", "list").count("\n") + 1
 
 
+NL, BS = chr(10), chr(92)
+
+
 class FindingsTests(Project):
     def test_a_dry_run_reports_each_finder_and_changes_nothing(self):
         code, out, _ = self.run_cli()
@@ -137,22 +141,26 @@ class ApplyTests(Project):
         self.assertEqual((code, err), (0, ""))
         data = json.loads(out)
         wt = Path(data["worktree"])
-        self.assertEqual((code, data["branch"], data["fixed"]), (0, BRANCH, {"README.md": 2}))
+        self.assertEqual((code, data["branch"], data["fixed"]), (0, BRANCH, {"README.md": 2, "tests/test_limits.py": 1}))
         self.assertEqual(git(wt, "rev-parse", "HEAD"), data["sha"])
         self.assertEqual(git(wt, "rev-parse", "HEAD~"), self.head)
-        self.assertEqual(git(wt, "log", "-1", "--format=%B"), weekly_cleanup.MESSAGE)
-        self.assertEqual(prose_tells.check_message(weekly_cleanup.MESSAGE), [])
+        self.assertEqual(git(wt, "log", "-1", "--format=%B"), weekly_cleanup.BOTH_MESSAGE)
+        self.assertEqual(prose_tells.check_message(weekly_cleanup.BOTH_MESSAGE), [])
+        self.assertIn("retry cap reached", (wt / "tests/test_limits.py").read_text(encoding="utf-8"))
+        self.assertNotIn("retry limit reached", (wt / "tests/test_limits.py").read_text(encoding="utf-8"))
         self.assertEqual(git(self.root, "rev-parse", "main"), self.head)
         text = (wt / "README.md").read_bytes().decode("utf-8")
         self.assertEqual(text.split("\r\n")[1], f'She said "hi" and `{LQ}keep{RQ}` stays.')
         self.assertEqual(text.split("\r\n")[5], f"Trailing...{ARROW}")
         self.assertEqual(text.count("\r\n"), 6)
-        self.assertEqual(git(wt, "diff", "--name-only", "HEAD~", "HEAD"), "README.md")
-        self.assertIn("2 lines in 1 files", data["body"])
+        self.assertEqual(git(wt, "diff", "--name-only", "HEAD~", "HEAD"), "README.md" + NL + "tests/test_limits.py")
+        self.assertIn("3 lines in 2 files", data["body"])
+        self.assertIn("1 of them are test lines", data["body"])
         self.assertIn("### Prose rules (3)", data["body"])
         self.assertNotIn("README.md:2", data["body"])
 
     def test_apply_without_a_mechanical_fix_makes_no_branch_and_removes_its_worktree(self):
+        self.configure({**self.entry, "weekly_cleanup": {"trunk": "main", "exclude": ["tests/**"]}})
         commit(self.root, {"README.md": "# Doc\nA robust step.\n"}, "docs(x): plain")
         code, out, _ = self.run_cli("--apply")
         self.assertEqual(code, 0)
@@ -198,23 +206,33 @@ class ApplyTests(Project):
 
     def test_a_fix_never_touches_a_safety_glob_or_an_excluded_path_and_each_is_reported(self):
         data = self.drift(exclude=["abi/**"])
-        self.assertEqual(sorted(data["fixed"]), ["README.md", "docs/ok.md", "docs/two.md"])
+        self.assertEqual(sorted(data["fixed"]), ["README.md", "docs/ok.md", "docs/two.md", "tests/test_limits.py"])
         self.assertEqual(data["dropped"], {"abi/x.md": "matches abi/**", "core/src/a_flash.md": "matches core/src/*flash*"})
         self.assertIn("- `abi/x.md`: matches abi/**", data["body"])
         self.assertEqual(git(Path(data["worktree"]), "diff", "--name-only", "HEAD~", "HEAD").split("\n"),
-                         ["README.md", "docs/ok.md", "docs/two.md"])
+                         ["README.md", "docs/ok.md", "docs/two.md", "tests/test_limits.py"])
 
     def test_a_fix_stops_at_max_files_and_reports_the_rest(self):
         data = self.drift(max_files=2)
         self.assertEqual(sorted(data["fixed"]), ["README.md", "abi/x.md"])
+        self.assertEqual(data["dropped"]["tests/test_limits.py"], "over the 2-file cap")
         self.assertEqual(data["dropped"]["docs/ok.md"], "over the 2-file cap")
 
     def test_install_prints_the_nightly_task_and_runs_nothing(self):
         code, out, _ = self.run_cli("--install")
         self.assertEqual(code, 0)
         self.assertIn('schtasks /Create /TN "llmorch drift-prs p" /SC DAILY', out)
-        self.assertIn("weekly-cleanup p --days 1 --apply", out)
+        self.assertNotIn("<python.exe>", out)
         self.assertEqual((self.worktrees(), git(self.root, "branch", "--list", "cleanup/*")), (1, ""))
+
+    def test_the_task_line_parses_back_to_a_command_that_runs_the_package_with_its_arguments(self):
+        python, package = "C:" + BS + "Program Files" + BS + "Python" + BS + "python.exe", "E:" + BS + "my repo" + BS + "agent_tools"
+        line = weekly_cleanup.schtask("p", python, package)
+        parts = shlex.split(line)
+        self.assertEqual(parts[:4], ["schtasks", "/Create", "/TN", "llmorch drift-prs p"])
+        tr = parts[parts.index("/TR") + 1]
+        self.assertEqual(shlex.split(tr), ["conhost.exe", "--headless", python, package, "weekly-cleanup", "p", "--days", "1", "--apply"])
+        self.assertEqual(parts[-1], tr)
 
     def test_the_code_span_stays_when_a_line_has_both(self):
         self.assertEqual(weekly_cleanup.mechanical(f"{LQ}a{RQ} `{LQ}b{RQ}` {DOTS}"), '"a" `' + LQ + "b" + RQ + '` ...')
