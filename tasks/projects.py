@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Dict, List, NamedTuple, Optional, Tuple
 
 from tasks import lane_docs as lane_docs_rule
-from tasks import route_rules, router, skills_config
+from tasks import projects_ask, route_rules, router, skills_config
 from tasks.route_rules import RouteRule
 from tasks.router import Rule as RouterRule
 
@@ -159,6 +159,8 @@ class CoordinationRule(NamedTuple):
     start_silent: bool = True
     start_model: bool = False
     clients: Tuple[str, ...] = ()
+    ask_first_to: Optional[str] = None
+    ask_first: Tuple[str, ...] = ()
 
     def allows(self, rel: str) -> bool:
         return any(_glob(a).fullmatch(rel) for a in self.allowed)
@@ -914,12 +916,12 @@ def _coordination_rule(entry, name: str, base: Path) -> Optional[CoordinationRul
         return None
     keys = ("lane_prefix", "coordinator", "state_dir", "board", "deny_file", "role_env", "role_value", "replaces",
             "report_lines", "landing", "scratch_dir", "explain_in_full", "safety_globs", "safety_label",
-            "coordinator_hand_check", "coordinator_arms_non_safety", "premise_after", "start_silent", "start_model", "clients")
+            "coordinator_hand_check", "coordinator_arms_non_safety", "premise_after", "start_silent", "start_model", "clients", "ask_first")
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"lane_prefix", "coordinator", "state_dir"} <= set(entry):
         raise ProjectError(f"project {name!r}: coordination takes lane_prefix, coordinator and state_dir, "
                            "and optional board, deny_file, role_env, role_value, replaces, report_lines, landing, "
                            "scratch_dir, explain_in_full, safety_globs, safety_label, coordinator_hand_check, "
-                           "coordinator_arms_non_safety, premise_after, start_silent, start_model and clients")
+                           "coordinator_arms_non_safety, premise_after, start_silent, start_model, clients and ask_first")
     clients = entry.get("clients", [])
     if not isinstance(clients, list) or not all(isinstance(c, str) and c for c in clients):
         raise ProjectError(f"project {name!r}: coordination.clients takes a list of client names, for example [\"mcp-json\"]; "
@@ -949,7 +951,7 @@ def _coordination_rule(entry, name: str, base: Path) -> Optional[CoordinationRul
     return CoordinationRule(prefix, coordinator, (base / Path(entry["state_dir"]).expanduser()).resolve(),
                             **_board_limits(entry.get("board", {}), name),
                             deny_file=(base / Path(deny).expanduser()).resolve() if deny else None,
-                            replaces=_replaces(entry.get("replaces", []), name), report_lines=lines, premise_after=after, clients=tuple(dict.fromkeys(clients)), **texts,
+                            replaces=_replaces(entry.get("replaces", []), name), report_lines=lines, premise_after=after, clients=tuple(dict.fromkeys(clients)), **texts, **projects_ask.parse(entry, name),
                             **_role(entry, coordinator, name))
 
 
