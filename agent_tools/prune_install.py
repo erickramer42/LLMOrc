@@ -45,7 +45,7 @@ def task_name(project: str) -> str:
 
 def task_xml(project: str, python: str = sys.executable, folder: Path = REPO) -> str:
     """One daily task, one instance, no window, an hour at most, running the apply for the project."""
-    argv = ["--headless", python, "-m", "agent_tools", "prune", "--project", project, "--apply"]
+    argv = ["--headless", python, "-m", "agent_tools", "tidy", "--prune", "--project", project, "--apply"]
     return TEMPLATE.format(day=FIRST_DAY, at=AT, arguments=escape(subprocess.list2cmdline(argv)),
                            folder=escape(str(folder)))
 
@@ -53,7 +53,7 @@ def task_xml(project: str, python: str = sys.executable, folder: Path = REPO) ->
 def hook_line(project: str, folder: Path = REPO) -> str:
     """A shell line for a land script, run after its merge: this branch only, failures never stop the script."""
     where = '"${LLMORC_DIR:-' + folder.as_posix() + '}"'
-    return (f'(cd {where} && python -m agent_tools prune --project {project} --branch "$branch" --apply '
+    return (f'(cd {where} && python -m agent_tools tidy --prune --project {project} --branch "$branch" --apply '
             f'>/dev/null 2>&1 || true)')
 
 

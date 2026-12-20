@@ -196,10 +196,10 @@ def _health(name: str, run: Callable) -> tuple:
         report = health_report.analyze(run(name, records_dir()))
     except (ProjectError, OSError, ValueError, KeyError) as exc:
         return {"project": name, "verdict": None, "problems": 0, "error": str(exc)}, [
-            Problem(WARN, "health", f"health of {name} could not be read: {exc}", "python -m agent_tools health", "fix the project's entry or its records")]
+            Problem(WARN, "health", f"health of {name} could not be read: {exc}", "python -m agent_tools start --health", "fix the project's entry or its records")]
     n = len(report.problems)
     row = {"project": name, "verdict": report.verdict, "problems": n}
-    found = [Problem(WARN, "health", f"{name} {report.verdict}: {n} problem{'' if n == 1 else 's'} in the review loop", "python -m agent_tools health",
+    found = [Problem(WARN, "health", f"{name} {report.verdict}: {n} problem{'' if n == 1 else 's'} in the review loop", "python -m agent_tools start --health",
                      "run it for each problem's file and fix")] if report.verdict != OK else []
     return row, found
 

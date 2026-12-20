@@ -1,10 +1,11 @@
-"""The prose-check command: report-only prose rules over a range's commit messages and a pull request's text."""
+"""The prose checker: rules over commit messages and pull request text, tells in added lines, and the pull request gate."""
 
+import argparse
 import sys
 from typing import List, Optional, Tuple
 
-from agent_tools import affected, pr_create, precheck, prose_check, prose_tells, runlog, unslop
-from agent_tools.cli_lanes import _json
+from agent_tools import affected, lane_config, pr_create, precheck, prose_check, prose_tells, runlog, unslop
+from agent_tools.cli_lanes import _json, project_ui_sources
 
 
 class ProseCheckError(Exception):
@@ -51,6 +52,13 @@ def _hits(args) -> Tuple[List[prose_check.Hit], str]:
 
 def prose_check_command(args) -> int:
     """Exit 0 whether or not a rule hits (1 on a hit with --strict), 2 when an input cannot be read."""
+    if args.lines:
+        return unslop_command(argparse.Namespace(**{**vars(args), "range": args.lines}))
+    if args.create:
+        if args.title is None or not args.body_file:
+            print("cannot check prose: --create needs --title and --body-file", file=sys.stderr)
+            return 2
+        return pr_create_command(args)
     try:
         hits, what = _hits(args)
     except (ProseCheckError, unslop.UnslopError, affected.AffectedError, prose_tells.ProseError) as exc:
@@ -77,3 +85,19 @@ def pr_create_command(args) -> int:
     except prose_tells.ProseError as exc:
         print(f"cannot check prose: {exc}", file=sys.stderr)
         return 2
+
+
+def unslop_command(args) -> int:
+    try:
+        answer = unslop.find(args.repo, args.range, ui_sources=project_ui_sources(args.project))
+    except (unslop.UnslopError, lane_config.LaneConfigError) as exc:
+        print(f"cannot check unslop: {exc}", file=sys.stderr)
+        return 2
+    status = 1 if answer.hits else 0
+    if args.json:
+        return _json(unslop.as_json(answer), status)
+    out, cut = runlog.fit(*unslop.describe(answer))
+    if cut:
+        out.append(f"... {cut} more lines (--json lists each)")
+    print("\n".join(out))
+    return status

@@ -127,6 +127,10 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     pc.add_argument("--body-file", help="a file with a pull request body to check, or - for standard input")
     pc.add_argument("--event", help="a GitHub event payload file: check its pull request's title and body")
     pc.add_argument("--strict", action="store_true", help="exit 1 when a rule hits (CI); the default only reports")
+    pc.add_argument("--lines", metavar="RANGE", help="instead: generated-text tells in the lines base..head adds, each with its fix (exit 1 on a hit)")
+    pc.add_argument("--project", help="with --lines: the projects.json project whose prose.ui_sources strings are read (default: the one with github)")
+    pc.add_argument("--create", action="store_true", help="instead: gh pr create after the rules pass over --title and --body-file (the pr-create gate)")
+    pc.add_argument("gh_args", nargs="*", help="with --create: more gh pr create flags after --, such as --base dev or --draft")
     prc = sub.add_parser("pr-create", help="gh pr create after the prose rules pass over the title and body; a hit refuses before anything posts")
     prc.add_argument("--repo", default=".", help="a clone or worktree (default: here)")
     prc.add_argument("--title", required=True, help="the pull request title: type(scope): verb ...")
@@ -218,6 +222,7 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     la = sub.add_parser("lanes", help="One line per lane and per worktree no lane names: branch and push "
                                       "state, uncommitted changes, verify slot or queue place, newest log, "
                                       "precheck, pull request and CI, read only")
+    la.add_argument("lane", nargs="?", help="one line on this lane instead (its row in the coordination table)")
     la.add_argument("--project", help="the projects.json project (default: the one with github)")
     la.add_argument("--all", action="store_true", help="every worktree no lane holds, the quiet ones too")
     la.add_argument("--cleanup", action="store_true", help="a dry run classing each worktree by merge state, "
@@ -238,6 +243,10 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     td.add_argument("--apply", action="store_true", help="remove what the dry run lists")
     td.add_argument("--days", type=int, help="age in days for root files and idle worktrees (default: lanes.json tidy.days, else 7)")
     td.add_argument("--force", action="store_true", help="also remove idle or merged worktrees that hold uncommitted paths; their branches stay")
+    td.add_argument("--prune", action="store_true", help="instead: worktrees and local branches whose pull request is merged or closed (the prune command's rules; --apply removes them)")
+    td.add_argument("--branch", help="with --prune: only this branch")
+    td.add_argument("--remote", action="store_true", help="with --prune: also delete the origin branch of each branch no pull request names whose tip the trunk holds")
+    td.add_argument("--install", action="store_true", help="with --prune: print the nightly scheduled task and the land hook line; registers nothing")
     rd = sub.add_parser("round", help="One digest of a coordinator round: the coordination file, the action "
                                       "queue, each open pull request, main's CI and the file's drift")
     rd.add_argument("--project", help="the projects.json project (default: the one with github)")
@@ -335,6 +344,7 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
                                       "project's notes (shas, branches, pull requests, paths), a smoke run and the "
                                       "health verdict; exit 0 OK, 1 WARN, 2 FAIL")
     st.add_argument("--project", help="the projects.json project (default: the one whose root is this repository)")
+    st.add_argument("--health", action="store_true", help="instead: only the review loop's health (each service's last pass, the reads waiting, the keeper STOP, the pool budget and the holds); exit 0 OK, 1 WARN, 2 FAIL")
     st.add_argument("--no-fetch", action="store_true", help="skip git fetch origin (offline)")
     st.add_argument("--pause", action="store_true", help="before /clear: list each open worktree and unlanded branch the "
                                                          "notes section does not name; exit 1 when any, silent when none")

@@ -33,7 +33,6 @@ from agent_tools import (  # noqa: E402
     fuzz_rerun,
     grades,
     land,
-    lane_config,
     legibility,
     measure,
     mistakes,
@@ -56,7 +55,6 @@ from agent_tools import (  # noqa: E402
     runlog,
     task_tokens,
     unittest_log,
-    unslop,
     usage_log,
     where,
     why,
@@ -71,7 +69,6 @@ from agent_tools.cli_lanes import (  # noqa: E402
     lane_status_command,
     lanes_command,
     owner_command,
-    project_ui_sources,
     prune_command,
     round_command,
     start_command,
@@ -81,7 +78,7 @@ from agent_tools.cli_lanes import (  # noqa: E402
 )
 from agent_tools.cli_parser import build_parser  # noqa: E402
 from agent_tools.cli_precheck import precheck_command  # noqa: E402
-from agent_tools.cli_prose import pr_create_command, prose_check_command  # noqa: E402
+from agent_tools.cli_prose import pr_create_command, prose_check_command, unslop_command  # noqa: E402
 from agent_tools.logtext import read_log, shorten  # noqa: E402
 from agent_tools.weekly_cleanup import main as weekly_cleanup_command  # noqa: E402
 from tasks import pr_watch  # noqa: E402
@@ -636,22 +633,6 @@ def moves_command(args) -> int:
     return status
 
 
-def unslop_command(args) -> int:
-    try:
-        answer = unslop.find(args.repo, args.range, ui_sources=project_ui_sources(args.project))
-    except (unslop.UnslopError, lane_config.LaneConfigError) as exc:
-        print(f"cannot check unslop: {exc}", file=sys.stderr)
-        return 2
-    status = 1 if answer.hits else 0
-    if args.json:
-        return _json(unslop.as_json(answer), status)
-    out, cut = runlog.fit(*unslop.describe(answer))
-    if cut:
-        out.append(f"... {cut} more lines (--json lists each)")
-    print("\n".join(out))
-    return status
-
-
 def conflicts_command(args) -> int:
     try:
         head, onto = conflicts.sides(args.repo, args.target, args.onto, args.remote)
@@ -811,7 +792,13 @@ def parse(argv=None) -> argparse.Namespace:
     return build_parser()[0].parse_args(argv)
 
 
+ALIASES = {"lane-status": "lanes <lane>", "prune": "tidy --prune", "unslop": "prose-check --lines RANGE",
+           "health": "start --health"}
+
+
 def dispatch(args) -> int:
+    if args.command in ALIASES:
+        print(f"agent_tools: {args.command} is now `{ALIASES[args.command]}`; the old name stays an alias", file=sys.stderr)
     if args.command == "mutants":
         return mutants_command(args)
     if args.command == "findings" and args.source != "-" and not os.path.isfile(args.source):

@@ -113,6 +113,8 @@ def lane_status_command(args) -> int:
 
 
 def lanes_command(args) -> int:
+    if args.lane:
+        return lane_status_command(args)
     if args.cleanup or args.apply:
         return lane_cleanup.main(args, review.project)
     try:
@@ -153,6 +155,8 @@ def prune_command(args) -> int:
 
 
 def tidy_command(args) -> int:
+    if args.prune:
+        return prune_command(args)
     try:
         proj = review.project(args.project)
         answer = tidy.plan(proj, days=args.days, force=args.force)
@@ -224,6 +228,8 @@ def health_digest_command(args) -> int:
 
 
 def start_command(args) -> int:
+    if args.health:
+        return health_command(args)
     if args.pause:
         try:
             lines = start.pause(Path.cwd(), args.project, fetch=not args.no_fetch)

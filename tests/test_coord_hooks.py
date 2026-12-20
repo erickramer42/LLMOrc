@@ -42,7 +42,7 @@ class StartGateTests(CoordCase):
         with mock.patch("plugin.hooks.start_gate.subprocess.Popen") as popen:
             self.assertTrue(self.real_fire("demo"))
         argv = popen.call_args.args[0]
-        self.assertEqual(argv[1:], ["-m", "agent_tools", "prune", "--project", "demo", "--apply"])
+        self.assertEqual(argv[1:], ["-m", "agent_tools", "tidy", "--prune", "--project", "demo", "--apply"])
         self.assertEqual(popen.call_args.kwargs["stdout"], subprocess.DEVNULL)
         with mock.patch("plugin.hooks.start_gate.subprocess.Popen", side_effect=OSError("no python")):
             self.assertFalse(self.real_fire("demo"))
