@@ -265,5 +265,51 @@
       "^Errors while running CTest",
       "\\((Failed|Timeout|SEGFAULT|Not Run|Subprocess aborted)\\)$"
     ]
+  },
+  "prose": {
+    "ui_sources": [
+      {
+        "glob": "core/src/consent_lines.cpp",
+        "kind": "cpp"
+      },
+      {
+        "glob": "core/src/**/consent_lines.cpp",
+        "kind": "cpp"
+      },
+      {
+        "glob": "cli/**/*_lines.h",
+        "kind": "cpp"
+      },
+      {
+        "glob": "cli/**/*_lines.cpp",
+        "kind": "cpp"
+      },
+      {
+        "glob": "app/qml/**/*.qml",
+        "kind": "qml"
+      },
+      {
+        "glob": "python/havne/consent.py",
+        "kind": "python"
+      },
+      {
+        "glob": "cli/*_lines.h",
+        "kind": "cpp"
+      },
+      {
+        "glob": "cli/*_lines.cpp",
+        "kind": "cpp"
+      }
+    ],
+    "ui_flows": [
+      {
+        "name": "consent-lines",
+        "sources": [
+          "core/src/consent_lines.cpp",
+          "core/src/**/consent_lines.cpp"
+        ],
+        "words": 568
+      }
+    ]
   }
 }
