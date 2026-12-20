@@ -1,5 +1,6 @@
 """A repository with no origin remote and no CI workflow: the trunk is its local main, and precheck.checks stand in for ci.yml."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import os
 import subprocess

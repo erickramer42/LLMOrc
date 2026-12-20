@@ -1,5 +1,6 @@
 """Tests of the repo index's Python harvest on the standard library's ast, chosen by the profile."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import shutil
 import subprocess

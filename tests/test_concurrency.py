@@ -1,5 +1,6 @@
 """Tests of concurrent model calls (ADR-0017) against a fake HTTP layer that answers by model."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import os
 import sys

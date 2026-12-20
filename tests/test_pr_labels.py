@@ -1,5 +1,6 @@
 """Tests of the labels pr-watch acts on (ADR-0101): a read now, a hold and its release, each answered once."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import re
 import sys

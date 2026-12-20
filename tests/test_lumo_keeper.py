@@ -1,5 +1,6 @@
 """The Lumo desktop keeper (ADR-0089): the log's events from a recorded excerpt, the pure decision as a table, the websocket frames and handshake over a socket pair, and a pass with a fake page, app and board."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import socket
 import sys

@@ -1,5 +1,6 @@
 """agent_tools mistakes: repeated mistakes mined from a project's records, grouped by cause, each with a proposed check."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import os
 import subprocess

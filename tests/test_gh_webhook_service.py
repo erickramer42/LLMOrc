@@ -1,5 +1,6 @@
 """The gh-webhook supervisor (ADR-0085): one locked instance, a secret kept across restarts, backoff and a log line per start and exit, the schtasks commands, and the health problem for a forwarder down more than 15 minutes; processes are fakes."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

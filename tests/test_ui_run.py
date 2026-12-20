@@ -1,5 +1,6 @@
 """agent_tools ui-run: the offline-transport guard, the build steps, the per-worktree environment, and the app and CLI runs."""
 
+import clean_env  # noqa: F401  # isort: skip
 import subprocess
 import sys
 import tempfile

@@ -1,5 +1,6 @@
 """Tests of the GPU quiet-window guard and the unload of a live run's models (ADR-0088); no model, no network, a temp tree and a fake process list."""
 
+import clean_env  # noqa: F401  # isort: skip
 import os
 import sys
 import tempfile

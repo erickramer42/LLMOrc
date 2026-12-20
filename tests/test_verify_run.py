@@ -1,5 +1,6 @@
 """Tests of the executable verifier (ADR-0111): the verdict from runs only, the stages' order, and the headless worker's contract through a stand-in CLI; real git, no model."""
 
+import clean_env  # noqa: F401  # isort: skip
 import hashlib
 import json
 import subprocess

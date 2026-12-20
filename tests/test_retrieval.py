@@ -1,5 +1,6 @@
 """Tests of retrieval's context pack and the indexer's queued call-site harvester."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import unittest
 from pathlib import Path

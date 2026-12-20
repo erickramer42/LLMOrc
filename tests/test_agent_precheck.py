@@ -1,5 +1,6 @@
 """The agent tools' precheck on a project's ci.yml lines recorded from Havne (docs/fixtures/agent_precheck) and a fake process runner."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

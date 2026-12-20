@@ -1,5 +1,6 @@
 """The agent tools' pytest digest on synthetic pytest output, alone and in a CI log."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import sys

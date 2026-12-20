@@ -1,5 +1,6 @@
 """agent_tools ui_copy: the strings each kind of source holds, the sources config, and the prose rules over added lines."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import shutil
 import sys

@@ -1,5 +1,6 @@
 """Tests of the cost view's figures (ADR-0015) over a ledger, task records and the measured savings file."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import re
 import sys

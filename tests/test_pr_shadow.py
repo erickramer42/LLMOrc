@@ -1,5 +1,6 @@
 """Tests of the shadow checks beside the hosted check (ADR-0097): routes off and on, a review unchanged by any shadow verdict or error, the Lumo board read, the local model's guard, input limit and retries, and the scoring; no model."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import json
 import os

@@ -1,5 +1,6 @@
 """Tests of the pull request scorecard's figures over a small synthetic records folder (ADR-0068)."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

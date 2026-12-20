@@ -1,5 +1,6 @@
 """The lane inbox a branch's worktree names (ADR-0134): a worktree's lane mark and the file its session saved, with a real git worktree."""
 
+import clean_env  # noqa: F401  # isort: skip
 import subprocess
 import sys
 import tempfile

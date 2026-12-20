@@ -1,5 +1,6 @@
 """agent_tools build_lock: the machine-wide build slot, its line, its nested marker and its memory floor."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import os
 import shutil

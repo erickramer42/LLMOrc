@@ -1,5 +1,6 @@
 """Tests of the blocker gates (ADR-0090): the thread-role map, the claim-type checks, the vote and their place in a debate round."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import os
 import subprocess

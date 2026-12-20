@@ -1,5 +1,6 @@
 """Prompt-injection cases against the deterministic layer (ADR-0011)."""
 
+import clean_env  # noqa: F401  # isort: skip
 import copy
 import json
 import os

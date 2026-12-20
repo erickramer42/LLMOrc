@@ -1,5 +1,6 @@
 """agent_tools affected on temp git repositories whose files carry Havne-style Testing headers."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

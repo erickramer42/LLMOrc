@@ -1,5 +1,6 @@
 """The agent tools' ci digest on gh answers and job logs recorded from Havne's CI (docs/fixtures/agent_ci)."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

@@ -1,5 +1,6 @@
 """Tests of the task board (ADR-0006) on a temporary git repository with a worktree."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

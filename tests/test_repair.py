@@ -1,5 +1,6 @@
 """Tests of the repair runners and the shipped prompt they must leave alone."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

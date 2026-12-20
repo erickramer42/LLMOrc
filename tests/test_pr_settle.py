@@ -1,5 +1,6 @@
 """Tests of settled heads (ADR-0024): a later head waits for its checks or fifteen quiet minutes, and a head replaced first is skipped, one in three with a shadow read."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import sys
 import unittest

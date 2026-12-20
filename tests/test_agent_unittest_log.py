@@ -1,5 +1,6 @@
 """The agent tools' unittest digest on a synthetic `gh run view --log-failed` log."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import sys

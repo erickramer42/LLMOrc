@@ -1,5 +1,6 @@
 """Tests of project profiles (ADR-0016): Havne's model-facing text, pinned byte for byte."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import hashlib
 import io

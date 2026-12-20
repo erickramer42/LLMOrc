@@ -1,5 +1,6 @@
 """Tests of the hand check of each blocker pr-watch holds at a head (ADR-0013), against a fake gh."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

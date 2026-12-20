@@ -1,5 +1,6 @@
 """agent_tools review on Havne pull request #126's recorded review records (docs/fixtures/agent_review) and a temp git repository."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

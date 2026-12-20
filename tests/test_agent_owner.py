@@ -1,5 +1,6 @@
 """agent_tools owner with fake gh and git answers and a temp coordination file: no network, no git writes."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

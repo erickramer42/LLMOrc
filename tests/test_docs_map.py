@@ -1,4 +1,5 @@
 """Tests of scripts/docs_map.py: the path-to-doc gate, the anchors a map entry names and the gaps baseline."""
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import importlib.util
 import io

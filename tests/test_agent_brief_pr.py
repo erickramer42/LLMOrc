@@ -1,5 +1,6 @@
 """agent_tools brief --pr with fake gh and git answers, review records and a temp project: no network, no writes."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

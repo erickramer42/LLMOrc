@@ -1,4 +1,5 @@
 """Tests of scripts/ruff_staged.py: the staged-file filter, the version pin, the refusals and the fix line."""
+import clean_env  # noqa: F401  # isort: skip
 import importlib.util
 import subprocess
 import unittest

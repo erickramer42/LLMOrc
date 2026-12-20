@@ -1,5 +1,6 @@
 """Tests of settled comments (ADR-0094): each form settles a blocker only when code verifies it, is kept per pull request and head, carries to later heads and never turns a failed or empty read into an approval."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import sys
 from pathlib import Path

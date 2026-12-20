@@ -1,5 +1,6 @@
 """agent_tools doc-check on a temp git project: each kind of claim that no longer matches the code or the records, and the claims that still do (ADR-0125)."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

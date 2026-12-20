@@ -1,5 +1,6 @@
 """Tests of the judge: schema, verdicts, convergence, diff reading, evidence, linkage, findings."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import os
 import re

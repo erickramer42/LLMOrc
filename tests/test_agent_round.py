@@ -1,5 +1,6 @@
 """agent_tools round with fake gh answers, review records and a temp coordination file: no network, no git."""
 
+import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json

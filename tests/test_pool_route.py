@@ -1,5 +1,6 @@
 """Tests of the worker pool's side route for heads with no tribunal shadow copy (ADR-0077), with the model commands faked."""
 
+import clean_env  # noqa: F401  # isort: skip
 import json
 import sys
 from datetime import datetime

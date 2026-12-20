@@ -38,6 +38,13 @@ class CleanEnvironmentTests(unittest.TestCase):
                 self.assertEqual(done.stdout.splitlines(), [
                     "[]", "False () http://localhost:11434/api/chat"], FIX + done.stderr)
 
+    def test_a_pattern_run_of_one_module_ignores_a_leaked_hosted_check(self):
+        probe = ("import unittest; "
+                 "unittest.defaultTestLoader.discover('tests', pattern='test_pr_review.py'); "
+                 "from llmorch import config; print(config.HOSTED_CHECK, config.SHADOW_CHECKERS)")
+        done = self.run_python("-c", probe)
+        self.assertEqual(done.stdout.strip(), "False ()", FIX + done.stderr)
+
     def test_a_targeted_run_starts_from_a_clean_environment(self):
         for form in ("tests.probe_clean_env", "tests/probe_clean_env.py"):
             with self.subTest(form=form):

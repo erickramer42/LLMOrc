@@ -1,5 +1,6 @@
 """The diff class of a change (ADR-0112): the rules from config, the moves share, and the route every pr-review record carries."""
 
+import clean_env  # noqa: F401  # isort: skip
 import importlib.util
 import json
 import shutil

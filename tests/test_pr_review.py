@@ -1,5 +1,6 @@
 """Tests of pull request reviews from the board (ADR-0013) against a fake gh."""
 
+import clean_env  # noqa: F401  # isort: skip
 import itertools
 import json
 import sys
@@ -13,7 +14,6 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from llmorch import config  # noqa: E402
 from tasks import kinds, pr_github, pr_reapprove, pr_review, pr_rules  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.pr_review import APPROVE, COMMENT, REQUEST_CHANGES  # noqa: E402
@@ -156,10 +156,6 @@ class PullTestCase(BoardTestCase):
 
     def setUp(self):
         super().setUp()
-        for name, clean in (("HOSTED_CHECK", False), ("SHADOW_CHECKERS", ())):
-            patcher = mock.patch.object(config, name, clean)
-            patcher.start()
-            self.addCleanup(patcher.stop)
         data = json.loads(self.projects.read_text(encoding="utf-8"))
         data["projects"]["demo"]["github"] = "owner/demo"
         data["projects"]["demo"]["hand_check_blockers"] = False
