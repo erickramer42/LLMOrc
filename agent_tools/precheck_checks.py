@@ -3,7 +3,7 @@
 import sys
 from typing import Callable, List, Optional
 
-from agent_tools import prose_check, prose_tells, unslop
+from agent_tools import prose_check, prose_tells, ui_flows, unslop, where
 
 CHANGED = "{changed_py}"
 NO_TESTS = 5
@@ -63,6 +63,22 @@ def unslop_check(repo: str, base: str, head: str, make: Callable) -> Optional[ob
     if not answer.hits:
         return None
     return _warn("unslop", *unslop.describe(answer), make)
+
+
+def ui_copy_check(repo: str, base: str, head: str, sources: Optional[List[dict]], make: Callable,
+                  flows: Optional[List[dict]] = None) -> List[object]:
+    """A warning listing the prose-rule findings in the user-facing strings the range adds to the project's ui_sources
+    files, and the budget and legalese results of the ui_flows the range touches."""
+    if not sources:
+        return []
+    try:
+        added = unslop.added_lines(repo, base, head)
+        hits = unslop.ui_hits(repo, head, added, sources, unslop.extra_rules(repo))
+        budgets = ui_flows.check(repo, base, head, added, sources, ui_flows.flows_of(flows), make) if flows else []
+    except (unslop.UnslopError, where.WhereError) as exc:
+        return [make("ui-copy", "note", [f"not read: {exc}"])]
+    found = [_warn("ui-copy", *unslop.describe(unslop.Answer(base, head, len(added), hits)), make)] if hits else []
+    return found + budgets
 
 
 def prose_check_result(repo: str, base: str, head: str, run: Callable, make: Callable) -> Optional[object]:

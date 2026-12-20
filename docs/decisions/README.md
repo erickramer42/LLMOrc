@@ -164,6 +164,7 @@ The model-free `agent_tools` package: its rules, the log digests, the usage log,
 - One Line's History: Its Commit, Pull Request, Review, Cited ADRs and Later Commits (0107)
 - The Base Context Drops Text a Role Never Uses (0146)
 - Five Process Skills Are Plugin Skills, Filled From a Project's Config Block (0160)
+- The Prose Rules Also Read the Strings a Project's User-Facing Sources Hold (0162)
 
 ## [Agent Tools: Pull Requests and CI](agent-tools-github.md)
 
@@ -187,6 +188,7 @@ The `agent_tools` commands that read a pull request's CI, its open review items,
 - A Pull Request's CI Cost on One Read (0148)
 - A Check That Fails the Same Way Again and Again Prints a Prompt to Test the Premise, With No Model (0151)
 - A Start, a Brief and a Report Are Checked for Their Shape, and a Lane's Model Against the Start, With No Model (0159)
+- A UI Flow Has a Word Budget, and Contract Phrasing in Its Strings Is Flagged (0163)
 
 ## [Agent Tools: Merges, Fixes and Releases](agent-tools-fixes.md)
 

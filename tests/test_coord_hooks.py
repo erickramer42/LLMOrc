@@ -19,6 +19,36 @@ def send(text):
 
 class StartGateTests(CoordCase):
 
+    def setUp(self):
+        super().setUp()
+        self.real_fire = start_gate.fire_prune
+        patch = mock.patch.object(start_gate, "fire_prune")
+        self.fired = patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_a_cleared_start_fires_prune_once_and_nothing_else_does(self):
+        self.configure()
+        self.board(("lane2", "cleared"), ("lane3", "working"))
+        for text, fires in [("You are lane2. Task: x", 1), ("You are lane3. Task: x", 0), ("You are lane1. Task: x", 0),
+                            ("report: lane2 is done", 0)]:
+            with self.subTest(text):
+                self.fired.reset_mock()
+                self.gate(text)
+                self.assertEqual(self.fired.call_count, fires)
+        self.fired.assert_not_called()
+
+    def test_the_prune_launch_is_detached_with_no_output_and_a_failed_launch_changes_nothing(self):
+        with mock.patch("plugin.hooks.start_gate.subprocess.Popen") as popen:
+            self.assertTrue(self.real_fire("demo"))
+        argv = popen.call_args.args[0]
+        self.assertEqual(argv[1:], ["-m", "agent_tools", "prune", "--project", "demo", "--apply"])
+        self.assertEqual(popen.call_args.kwargs["stdout"], subprocess.DEVNULL)
+        with mock.patch("plugin.hooks.start_gate.subprocess.Popen", side_effect=OSError("no python")):
+            self.assertFalse(self.real_fire("demo"))
+        with mock.patch("plugin.hooks.start_gate.subprocess.Popen") as popen, mock.patch.dict(os.environ, {"LLMORCH_NO_AUTOPRUNE": "1"}):
+            self.assertFalse(self.real_fire("demo"))
+        popen.assert_not_called()
+
     def gate(self, text):
         return run_hook(start_gate, self.argv(), send(text))[::2]
 
@@ -333,7 +363,7 @@ class ScriptTests(CoordCase):
         script = ROOT / "plugin" / "hooks" / "start_gate.py"
         for text, code in (("You are lane2.", 0), ("You are lane3.", 2)):
             done = subprocess.run([sys.executable, str(script), *self.argv()], input=json.dumps(send(text)),
-                                  capture_output=True, text=True, cwd=self.tmp, env={**os.environ, "PYTHONPATH": ""})
+                                  capture_output=True, text=True, cwd=self.tmp, env={**os.environ, "PYTHONPATH": "", "LLMORCH_NO_AUTOPRUNE": "1"})
             self.assertEqual(done.returncode, code, done.stderr)
 
 

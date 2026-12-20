@@ -258,3 +258,16 @@ The coordination rules that a project keeps in its agent memory (one task then a
 - **The skills.** The coordinator skill carries the start sequence (check the premise, send at the owner's word with `notify_when_idle`, nothing task-shaped to a reported or running lane, bundled items), the pull request sweep from `agent_tools round` with the merge order and the held-is-never-armed rule, the helper brief rules and the notification rule; the lane skill carries the verify-before-push tools and the immediate report on a blocker. Descriptions stay one line of at most 200 characters.
 
 Tests pin each refusal and pass of the hook (the start and brief, the fork, the line count and the knob, each model and effort case over fixture transcripts, a cleared session keeping the earlier setting, another lane's and a helper's rows ignored, what cannot be read), the knobs' defaults and refusals, and the hook's place in the install and its import list; each was seen to fail with its change reverted.
+
+## ADR-0163: A UI Flow Has a Word Budget, and Contract Phrasing in Its Strings Is Flagged
+
+Status: Proposed
+Date: 2026-12-19
+
+A flow is what a person reads before one action, such as a consent dialog. ADR-0162 reads each added string alone; copy also bloats by growing a flow string by string, and legal jargon shows as stacked phrases and repeated sentences.
+
+- **Flows.** A project's lanes.json `prose.ui_flows` is a list of `{name, sources: [globs], words: N}` with unique names, refused with the shape when malformed. A flow's strings are those `agent_tools/ui_copy.py` extracts from the files at a revision that match its globs and one of the `ui_sources`; its size is their word count. Nothing ships in the sources: a project sets its own budgets.
+- **Budget.** `precheck` reads each flow whose globs match a file the range adds lines to, at the base and at the head. A `ui-copy-budget` warning names the flow, the words before and after, and the three biggest strings the range added, only when the flow grew and is past its budget; a flow already past its budget and not grown gets a note.
+- **Legalese.** The per-string rules add `hereby` and `you acknowledge|agree|understand that`, as `ui-copy` hits with a plain-words fix. A `ui-copy-legalese` warning covers a touched flow that holds two or more risk phrases (at your own risk, without warranty, liability, liable) or one sentence of four words or more repeated across its strings.
+
+Tests pin growth past the budget with the biggest strings, growth inside it, the over-budget note, an untouched flow, each legalese rule, the short repeated label that stays quiet, and the config refusal; each was seen to fail with its change reverted.

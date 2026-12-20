@@ -37,6 +37,17 @@ def _lane_project(name, github=True):
         raise lane_config.LaneConfigError(str(exc)) from None
 
 
+def project_ui_sources(name):
+    """The project's prose.ui_sources; none when no project is named and none is the default."""
+    try:
+        proj = _lane_project(name, github=False)
+    except lane_config.LaneConfigError:
+        if name:
+            raise
+        return []
+    return lane_config.ui_sources(proj)
+
+
 def brief_command(args) -> int:
     try:
         footer = brief.build(_lane_project(args.project), args.lane, args.task_file, args.pr)
@@ -116,12 +127,13 @@ def lanes_command(args) -> int:
 
 
 def prune_command(args) -> int:
+    proj = None
     try:
         proj = review.project(args.project)
         if args.install:
             print("\n".join(prune_install.describe(proj.name)))
             return 0
-        answer = prune.plan(proj, only=args.branch, remote=args.remote)
+        answer = prune.plan(proj, only=args.branch, remote=args.remote, auto=True)
         lines = prune.describe(answer, args.apply)
         failed = 0
         if args.apply:
@@ -130,6 +142,8 @@ def prune_command(args) -> int:
             prune.log(proj.name, done)
     except (prune.PruneError, review.ReviewError, OSError, UnicodeDecodeError) as exc:
         print(f"cannot prune: {exc}", file=sys.stderr)
+        if args.apply and proj is not None:
+            prune.log(proj.name, [f"cannot prune: {exc}"])
         return 2
     if args.json:
         return _json({"project": proj.name, "lines": lines, "failed": failed}, 1 if failed else 0)

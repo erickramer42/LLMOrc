@@ -504,7 +504,8 @@ def _generated_result(repo: str, spec: dict, strict: bool, run: Runner) -> Resul
 
 def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] = None, tidy: bool = True,
           compile_db: str = "", soft: bool = False, test_paths: Tuple[str, ...] = (),
-          generated: Optional[dict] = None, checks: Optional[List[dict]] = None) -> List[Result]:
+          generated: Optional[dict] = None, checks: Optional[List[dict]] = None,
+          ui_sources: Optional[List[dict]] = None, ui_flows: Optional[List[dict]] = None) -> List[Result]:
     env = dict(os.environ) if env is None else env
     base, head, notes = resolve_range(run, repo, spec)
     workflow = _read(repo, WORKFLOW)
@@ -526,6 +527,7 @@ def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] =
     prose = precheck_checks.prose_check_result(repo, base, head, run, Result)
     if prose:
         results.append(prose)
+    results += precheck_checks.ui_copy_check(repo, base, head, ui_sources, Result, ui_flows)
     results += generated_check(repo, base, head, run, generated or {})
     if tidy and (workflow or _read(repo, TIDY_SCRIPT)):
         results.append(tidy_check(repo, base, head, run, env, compile_db, soft))

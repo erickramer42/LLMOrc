@@ -3,7 +3,8 @@
 import json
 import re
 
-from agent_tools import generated_files, parity_config, precheck_checks
+from agent_tools import generated_files, parity_config, precheck_checks, ui_copy
+from agent_tools import ui_flows as flow_copy
 
 PLACEHOLDER = re.compile(r"\{(\w+)\}")
 KNOWN = ("lane", "task", "tools_dir")
@@ -80,6 +81,24 @@ def precheck(proj) -> dict:
     return section
 
 
+def ui_sources(proj) -> list:
+    """The project's prose.ui_sources, the {glob, kind} files whose user-facing strings the prose rules read (ui_copy.py); empty when absent."""
+    section = _paths(proj, "prose", raw=("ui_sources", "ui_flows"))
+    bad = ui_copy.problem(section["ui_sources"]) if "ui_sources" in section else ""
+    if bad:
+        raise LaneConfigError(f"lanes.json: prose.{bad}")
+    return section.get("ui_sources", [])
+
+
+def ui_flows(proj) -> list:
+    """The project's prose.ui_flows, the {name, sources, words} flows whose copy has a word budget (ui_flows.py); empty when absent."""
+    section = _paths(proj, "prose", raw=("ui_sources", "ui_flows"))
+    bad = flow_copy.problem(section["ui_flows"]) if "ui_flows" in section else ""
+    if bad:
+        raise LaneConfigError(f"lanes.json: prose.{bad}")
+    return section.get("ui_flows", [])
+
+
 def status(proj) -> dict:
     """The project's optional status section: verify_dir, the verify queue's state folder, log_dir, a worktree's
     log folder, and quiet_hours, how long a commit keeps a worktree in lanes' default view."""
@@ -90,6 +109,11 @@ def tidy(proj) -> dict:
     """The project's optional tidy section: out_dirs, the folders whose files expire (log_dir's parent when absent), and
     days, out_days, the age in days at which clutter, an idle worktree or an out folder file goes."""
     return _paths(proj, "tidy", numbers=("days", "out_days"), lists=("out_dirs",))
+
+
+def prune(proj) -> dict:
+    """The project's optional prune section: archive_dir, where prune saves a dirty worktree's changes (a relative folder is read from the profile folder), branch_days, the age in days past which a branch with no pull request is archived and deleted, and active_hours, how long after its newest change a worktree stays (6)."""
+    return _paths(proj, "prune", "archive_dir", numbers=("branch_days", "active_hours"))
 
 
 def _paths(proj, name: str, *keys: str, numbers: tuple = (), lists: tuple = (), raw: tuple = ()) -> dict:

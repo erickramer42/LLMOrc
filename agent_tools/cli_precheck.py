@@ -1,0 +1,112 @@
+"""The precheck command: the range checks, the pre-push hook run and the hook install."""
+
+import sys
+from datetime import date
+from pathlib import Path
+
+from agent_tools import (
+    blast_radius,
+    lane_config,
+    lane_status,
+    open_claims,
+    parity,
+    parity_config,
+    precheck,
+    precheck_hook,
+    push_notice,
+    trunk,
+)
+from agent_tools.cli_lanes import _json, _lane_project
+
+
+def precheck_command(args) -> int:
+    try:
+        proj = _precheck_project(args)
+        repo = args.repo or precheck.checkout_here(proj.root, proj.github or "")
+        if args.install_hook:
+            return _install_hook(args, repo, proj.name)
+        section = lane_config.precheck(proj) if proj else {}
+        compile_db = args.compile_db or section.get("compile_db", "")
+        test_paths = tuple(section.get("test_paths", ()))
+        shown = Path(repo).resolve().as_posix()
+        parity_section = section.get("parity")
+        if args.parity_report:
+            print("\n".join(parity.describe_rows(parity.rows(parity_section or {}, proj.github or "", _gh))))
+            return 0
+        generated, extra, ui = section.get("generated"), None, lane_config.ui_sources(proj) if proj else []
+        flows = lane_config.ui_flows(proj) if proj else []
+        if parity_section:
+            mode, why = parity_config.decide(parity_section, date.today(), lambda: parity.evidence(
+                parity_section, proj.github or "", _gh))
+            generated = parity_config.generated_for(generated or {}, mode)
+
+            def extra(r, spec, prior):
+                return parity.for_range(proj, r, spec, parity_section, prior, mode, why)
+        if args.pre_push:
+            client = push_notice.client_pid()
+            with lane_status.marked(repo, "push", ""):
+                status, lines = precheck_hook.pre_push(repo, precheck_hook.main_stdin(), compile_db,
+                                                       test_paths=test_paths, generated=generated,
+                                                       checks=section.get("checks"), extra=extra, ui_sources=ui, ui_flows=flows)
+            push_notice.after(proj.name, repo, status, lines, client)
+            return _print_unless_closed("\n".join([f"repo: {shown}"] + lines), status)
+        spec, trunk_notes = trunk.range_spec(precheck.run_process, repo, args.range)
+        with lane_status.marked(repo, "range", spec):
+            results = [precheck.Result("trunk", "note", [n]) for n in trunk_notes]
+            results += precheck.check(repo, spec, compile_db=compile_db, test_paths=test_paths,
+                                      generated=generated, checks=section.get("checks"), ui_sources=ui, ui_flows=flows)
+            results += extra(repo, spec, results) if extra else []
+            results += open_claims.precheck_results(repo, spec, proj.github if proj else repo)
+            results += _blast_radius(repo, spec, proj)
+    except (precheck.PrecheckError, lane_config.LaneConfigError) as exc:
+        print(f"cannot precheck: {exc}", file=sys.stderr)
+        return 2
+    status = 1 if precheck.failed(results) else 0
+    if args.json:
+        return _json({"repo": shown} | precheck.as_json(results), status)
+    print("\n".join([f"repo: {shown}"] + precheck.describe(results)))
+    return status
+
+
+def _blast_radius(repo: str, spec: str, proj) -> list:
+    if proj is None:
+        return []
+    try:
+        base, head, _ = precheck.resolve_range(precheck.run_process, repo, spec)
+        found = blast_radius.block(proj.name, precheck.changed_files(precheck.run_process, repo, base, head),
+                                   precheck.Result)
+    except precheck.PrecheckError:
+        return []
+    return [found] if found else []
+
+
+def _print_unless_closed(text: str, status: int) -> int:
+    try:
+        print(text)
+    except OSError:
+        pass
+    return status
+
+
+def _gh(argv):
+    return precheck.run_process(argv, ".")
+
+
+def _precheck_project(args):
+    try:
+        return _lane_project(args.project, github=False)
+    except lane_config.LaneConfigError:
+        if args.repo and not (args.install_hook or args.pre_push):
+            return None
+        raise
+
+
+def _install_hook(args, repo: str, project: str) -> int:
+    done = precheck_hook.install(repo, project, args.apply)
+    if args.json:
+        return _json({"path": str(done.path), "written": done.written, "hook": done.text, "note": done.note}, 0)
+    print(done.text if not done.written else "", end="")
+    print(done.note)
+    return 0
+
+

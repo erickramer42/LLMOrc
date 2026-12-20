@@ -17,7 +17,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import __main__ as cli  # noqa: E402
-from agent_tools import bounded, lane_status, lanes, owner, precheck_hook  # noqa: E402
+from agent_tools import bounded, cli_precheck, lane_status, lanes, owner, precheck_hook  # noqa: E402
 
 DATE = "2026-12-13T10:00:00+00:00"
 STAMP = int(datetime.fromisoformat(DATE).timestamp())
@@ -287,7 +287,7 @@ class MarkerTest(Case):
             return 0, []
 
         out = io.StringIO()
-        with mock.patch.object(cli.precheck, "check", check), \
+        with mock.patch.object(cli_precheck.precheck, "check", check), \
                 mock.patch.object(cli.open_claims, "precheck_results", lambda *a: []), \
                 mock.patch.object(precheck_hook, "pre_push", hook), \
                 mock.patch.object(precheck_hook, "main_stdin", lambda: []), contextlib.redirect_stdout(out):
