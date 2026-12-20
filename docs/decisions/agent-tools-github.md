@@ -271,3 +271,17 @@ A flow is what a person reads before one action, such as a consent dialog. ADR-0
 - **Legalese.** The per-string rules add `hereby` and `you acknowledge|agree|understand that`, as `ui-copy` hits with a plain-words fix. A `ui-copy-legalese` warning covers a touched flow that holds two or more risk phrases (at your own risk, without warranty, liability, liable) or one sentence of four words or more repeated across its strings.
 
 Tests pin growth past the budget with the biggest strings, growth inside it, the over-budget note, an untouched flow, each legalese rule, the short repeated label that stays quiet, the config refusal, the row and `qsTr` keys, one risk phrase in each of three key flows staying quiet while two in one flow warn, and a flow without `keys` reading the whole file; each was seen to fail with its change reverted.
+
+## ADR-0164: One Command Lands a Lane's Branch on dev
+
+Status: Proposed
+Date: 2026-12-19
+
+`python -m agent_tools land <branch> [--project P] [--item ID] [--apply]` is the coordinator's landing as one command. Without `--apply` it prints each step and runs nothing; with it, one line per step and a final line.
+
+- **Steps.** (1) In the commit worktree, fetch, check out `origin/<branch>` detached and merge `origin/dev`; a conflict aborts the merge and stops, as does a dirty worktree or a branch that adds nothing. (2) Checks, each stopping the land: the tests `affected` names for `origin/dev..HEAD`, `test_coord_state` and `test_main_pull`, `test_ci_line` and `test_dispatch*` when `tasks/` changed, `docs_size check`, and `comment_check` over the range. (3) `git push origin HEAD:refs/heads/dev`, then `git pull --ff-only origin dev` in the main checkout with `LLMORC_MAIN_PULL=1`. (4) `roadmap done` at the pushed head for `--item`, else the one doing item whose lane is the branch or its worktree folder; none or several is a line asking for `--item`, and the land goes on. (5) The branch's worktree, the local branch and the remote branch are deleted; a locked folder or a failed delete is a line, not a stop. (6) When a path under `restart_on` changed, each service's processes are stopped by PID (found by command-line fragment) and its scheduled task is run.
+- **A stop leaves dev untouched.** Every stop is before the push; a rejected push says dev is untouched and to land again. A pull that fails after the push says dev holds the commit.
+- **Guards.** The push and the deletes call `stop_writes.check` (ADR-0103) first; a stopped push stops the land, stopped deletes are one line.
+- **Config.** The project's `land` block in projects.json holds `worktree` (the commit worktree), `services` (each `{name, match, task}`) and `restart_on` (default `tasks/`, `llmorch/`), refused with the shape when malformed. No folder or service name is in the code.
+
+Tests fake git, the checks, the services and the roadmap, and pin the step order, each stop leaving the push and the deletes unmade, the guards, a locked worktree, an ambiguous lane and the config shape (`tests/test_agent_land.py`).

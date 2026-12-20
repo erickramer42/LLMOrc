@@ -178,6 +178,13 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     r.add_argument("--name", help="the fresh branch --apply pushes (default <branch>-restack)")
     r.add_argument("--project", help="the projects.json project (default: the one with github)")
     r.add_argument("--apply", action="store_true", help="push the fresh branch (no force) and open its pull request")
+    ld = sub.add_parser("land", help="Land a lane's branch on dev: merge dev in the commit worktree, run the checks, push, "
+                                     "pull the main checkout, mark the roadmap item, delete the branch and restart "
+                                     "services; a dry run unless --apply")
+    ld.add_argument("branch", help="the lane's branch, pushed to origin")
+    ld.add_argument("--project", help="the projects.json project (default: the one with github)")
+    ld.add_argument("--item", help="the roadmap item to mark done (default: the one its lane holds)")
+    ld.add_argument("--apply", action="store_true", help="land it; without this each step is only printed")
     fu = sub.add_parser("followups", help="Each roadmap follow-up line: likely-landed, maybe or open, from the "
                                           "project's trunk history; no model, nothing written")
     fu.add_argument("--project", help="the projects.json project (default: the one with github)")
