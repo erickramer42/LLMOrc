@@ -257,7 +257,7 @@ shows no recall drop on the existing review fixtures. Otherwise it stays off and
 
 Status: Registered 2026-12-20; the sample starts with the first Havne dispatch job started after dispatch-review-fixes and
 dispatch-self-recover are on dev.
-Registered: pending
+Registered: be2298fade9867caa68c1feee4430120fb3eba77
 
 Question: after the self-recovery fixes, do Havne's dispatch jobs reach a mergeable pull request with no person stepping in,
 often enough to turn the dispatcher on for this repository?
