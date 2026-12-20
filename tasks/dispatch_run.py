@@ -15,7 +15,7 @@ from tasks.projects import Project
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
-REPORTED = ("merge-ready", "blocked", "stopped")
+REPORTED = ("merge-ready", "blocked", "stopped", "unfinished")
 Notify = Callable[[str, str], str]
 
 
@@ -79,6 +79,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
             fill: Callable[[], object] = lambda: None) -> dict:
     """One job from worktree to the end check; the record is written at each step and the next item is filled last."""
     started = time.monotonic()
+    tree = None
     rec.update(runner_pid=os.getpid(), state="running")
     dispatch_state.write(cfg.state_dir, rec)
     log = cfg.state_dir / "logs" / f"{rec['item']}-{rec['round']}.stream.log"
@@ -99,6 +100,10 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
             changes.update(state="failed", note=f"the client exited {client.code} with no result")
         else:
             changes.update(_finish(cfg, hub, rec, _pushed(tree, run)))
+        if tree and not (changes.get("pr") or rec.get("pr")) and dispatch_job.dirty(tree, run):
+            was = f"{changes['state']} ({changes['stop']})" if changes.get("stop") else changes["state"]
+            dispatch_job.keep_worktree(cfg, tree, run)
+            changes.update(state="unfinished", note=f"{was} with uncommitted work in {tree}: finish it there")
     except (JobError, dispatch_env.EnvError, OSError) as exc:
         changes = {"state": "blocked", "note": f"the job could not run: {exc}"}
     changes["ended"] = dispatch_state.stamp()

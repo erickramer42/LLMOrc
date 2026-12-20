@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Dict, List, NamedTuple, Optional, Tuple
 
+from tasks import lane_docs as lane_docs_rule
 from tasks import route_rules, router, skills_config
 from tasks.route_rules import RouteRule
 from tasks.router import Rule as RouterRule
@@ -210,8 +211,26 @@ class SplitRule(NamedTuple):
                      or self.lines is not None and lines > self.lines))
 
 
+def _main_checkout(root: Path) -> Optional[Path]:
+    try:
+        out = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                             cwd=root, capture_output=True, text=True, timeout=10, check=True).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return Path(out).parent if out else None
+
+
 def projects_path() -> Path:
-    return Path(os.environ.get("LLMORCH_PROJECTS_FILE") or REPO_ROOT / "projects.json")
+    env = os.environ.get("LLMORCH_PROJECTS_FILE")
+    if env:
+        return Path(env)
+    here = REPO_ROOT / "projects.json"
+    if here.exists():
+        return here
+    main = _main_checkout(REPO_ROOT)
+    if main is not None and (main / "projects.json").exists():
+        return main / "projects.json"
+    return here
 
 
 @dataclass(frozen=True)
@@ -255,6 +274,7 @@ class Project:
     coordination: Optional[CoordinationRule] = None
     decisions: Optional["decided.Rule"] = None
     skills: Tuple[Tuple[str, Tuple[Tuple[str, str], ...]], ...] = ()
+    lane_docs: Optional[lane_docs_rule.LaneDocs] = None
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
 
     def lease(self, worker: str) -> int:
@@ -548,7 +568,15 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    router=_router_rule(entry.get("router"), name),
                    coordination=_coordination_rule(entry.get("coordination"), name, path.parent),
                    decisions=_decisions_rule(entry.get("decisions"), name, path.parent),
-                   skills=_skills(entry.get("skills"), name))
+                   skills=_skills(entry.get("skills"), name),
+                   lane_docs=_lane_docs(entry.get("lane_docs"), name))
+
+
+def _lane_docs(entry, name: str):
+    try:
+        return lane_docs_rule.parse(entry, name)
+    except ValueError as exc:
+        raise ProjectError(str(exc)) from None
 
 
 def _skills(entry, name: str):

@@ -1,5 +1,6 @@
 """Tests of tenancy (ADR-0012): isolation, quotas, the fair queue and tenant tokens."""
 
+import test_00_clean_env  # noqa: F401  # isort: skip
 import json
 import sys
 import tempfile

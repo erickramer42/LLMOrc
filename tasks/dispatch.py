@@ -9,6 +9,7 @@ from typing import Callable, List, Optional
 from agent_tools import followups
 from tasks import (
     dispatch_config,
+    dispatch_drop,
     dispatch_end,
     dispatch_env,
     dispatch_job,
@@ -23,7 +24,7 @@ from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_notify import notifier
 from tasks.projects import ProjectError, load_project
 
-ACTIONS = ("plan", "fill", "status", "job", "fix")
+ACTIONS = ("plan", "fill", "status", "job", "fix", "drop")
 Say = Callable[[str], None]
 
 
@@ -32,6 +33,7 @@ def add_parser(sub) -> None:
     d.add_argument("action", choices=ACTIONS)
     d.add_argument("target", nargs="?", help="job: the item id; fix: the pull request number")
     d.add_argument("--project", required=True)
+    d.add_argument("--why", help="drop: the reason, kept in the record")
     d.add_argument("--dry-run", action="store_true", help="fill: print the plan and the command lines; start nothing")
 
 
@@ -214,6 +216,8 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
             status(cfg, say)
         elif args.action == "fix":
             return handle_pull(cfg, int(args.target), say)
+        elif args.action == "drop":
+            dispatch_drop.drop(cfg, args.target or "", args.why or "", say)
         else:
             return _runner(cfg, args.target)
     except (DispatchError, ProjectError, followups.FollowupsError, dispatch_job.JobError, HubError, OSError,

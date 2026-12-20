@@ -307,5 +307,33 @@ class ConfigCliTests(HealthCase):
         self.assertEqual(self.run_cli("--project", "nope")[0], 2)
 
 
+class LaneDocTests(HealthCase):
+    def docs(self, text: str, **rule):
+        (Path(self.tmp.name) / "LANE.md").write_text(text, encoding="utf-8")
+        self.entry["lane_docs"] = {"files": ["LANE.md"], **rule}
+        self.write_projects()
+
+    def test_a_command_no_lane_doc_names_is_a_warn_naming_the_tool_and_file(self):
+        names = cli.build_parser()[1]
+        self.docs(" ".join(n for n in names if n not in ("where", "measure")), exclude=["measure"])
+        report = self.report()
+        self.assertEqual(report.unnamed_tools, [("where", "LANE.md")])
+        problem = [p for p in report.problems if p.where == "lane-docs"][0]
+        self.assertEqual(problem.file, "LANE.md")
+        self.assertEqual((problem.level, "add where to LANE.md" in problem.fix), ("WARN", True))
+
+    def test_a_project_with_every_command_named_has_no_warning(self):
+        self.docs(" ".join(cli.build_parser()[1]))
+        self.assertEqual(self.report().problems, [])
+
+    def test_a_bad_lane_docs_entry_is_refused_naming_the_fix(self):
+        for bad in ({"files": []}, {"files": "x"}, {"files": ["a"], "exclude": "m"}, {"files": ["a"], "other": 1}, []):
+            with self.subTest(bad):
+                self.entry["lane_docs"] = bad
+                self.write_projects()
+                with self.assertRaisesRegex(ProjectError, "lane_docs takes files"):
+                    self.report()
+
+
 if __name__ == "__main__":
     unittest.main()

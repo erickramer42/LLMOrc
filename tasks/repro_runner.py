@@ -240,7 +240,7 @@ def run_steps(proj: Project, rule: ReproRule, head: str, commands: List[str], cw
         else:
             argvs = [argv for argv, _ in parsed]
             build = any(rule.builds(a) for a in argvs)
-            with _machine_build(proj, build), guarded() if build else contextlib.nullcontext(), \
+            with _machine_build(proj, build), (guarded or _guarded)() if build else contextlib.nullcontext(), \
                     worktree(proj, head) as (sha, tree):
                 out["head"] = sha
                 place(tree, files or {})

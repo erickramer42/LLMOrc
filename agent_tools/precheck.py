@@ -32,7 +32,7 @@ DIAGNOSTIC_AT = re.compile(r"^(.+?):(\d+):\d+: (warning|error): ")
 HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@")
 JOB = re.compile(r"^  ([A-Za-z0-9_-]+):\s*$")
 INCLUDE = re.compile(r'#\s*include\s*[<"]([^>"]+)[>"]')
-CI_LINE = re.compile(r"python3 (-[PI]) (scripts/\w+\.py)([^|)&;\n]*)")
+CI_LINE = re.compile(r"python3? (?:(-[PI]) )?(scripts/\w+\.py)([^|)&;\n]*)")
 Runner = Callable[[List[str], str, Optional[dict]], Tuple[int, str]]
 
 
@@ -153,25 +153,28 @@ def _job_lines(text: str, job: str) -> List[str]:
     return lines
 
 
-def ci_commands(text: str, base: str, head: str) -> Tuple[List[Tuple[str, List[str]]], List[Result]]:
-    """(name, argv) of each selected script's lines in ci.yml's jobs; a selection with no line is a failure."""
+def ci_commands(text: str, base: str, head: str, present: Callable[[str], bool] = lambda script: True
+                ) -> Tuple[List[Tuple[str, List[str]]], List[Result]]:
+    """(name, argv) of each selected script's lines in ci.yml (its named job first, any job else); a script the repo has with no line is a failure."""
     found: List[Tuple[str, List[str]]] = []
     lost: List[Result] = []
     for job, script in SELECT:
-        hits = [m for line in _job_lines(text, job) for m in CI_LINE.finditer(line)
-                if m.group(2) == f"scripts/{script}"]
+        if not present(script):
+            continue
+        hits = [m for line in _job_lines(text, job) for m in CI_LINE.finditer(line) if m.group(2) == f"scripts/{script}"]
+        hits = hits or [m for m in CI_LINE.finditer(text) if m.group(2) == f"scripts/{script}" and m.group(3).count('"') % 2 == 0]
         if not hits:
             lost.append(Result(script, "fail", [f"{WORKFLOW} job {job} has no python3 line for "
                                                 f"scripts/{script}: update SELECT in agent_tools/precheck.py"]))
         for m in hits:
             args = [_substitute(a, base, head) for a in shlex.split(m.group(3))]
             found.append((f"{script[:-3]} {' '.join(args[:1])}".strip(),
-                          [sys.executable, m.group(1), m.group(2), *args]))
+                          [sys.executable, *([m.group(1)] if m.group(1) else []), m.group(2), *args]))
     return found, lost
 
 
 def _substitute(word: str, base: str, head: str) -> str:
-    if word == "$base":
+    if word in ("$base", "$BASE"):
         return base
     if word == "HEAD":
         return head
@@ -511,7 +514,7 @@ def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] =
     workflow = _read(repo, WORKFLOW)
     results = [Result("range", "note", [n]) for n in notes]
     if workflow:
-        commands, lost = ci_commands(workflow, base, head)
+        commands, lost = ci_commands(workflow, base, head, lambda script: (Path(repo) / "scripts" / script).is_file())
         results += lost
         for name, argv in commands:
             code, out = run(argv, repo, None)
@@ -529,7 +532,7 @@ def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] =
         results.append(prose)
     results += precheck_checks.ui_copy_check(repo, base, head, ui_sources, Result, ui_flows)
     results += generated_check(repo, base, head, run, generated or {})
-    if tidy and (workflow or _read(repo, TIDY_SCRIPT)):
+    if tidy and _read(repo, TIDY_SCRIPT):
         results.append(tidy_check(repo, base, head, run, env, compile_db, soft))
     return results
 

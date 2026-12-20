@@ -120,7 +120,7 @@ The review loop is several services (pr-watch, the worker pool, the tribunal wor
 - **Reads.** The open reads with their age, flagged past `read_minutes` (45), and each read held for a route whose service is stale or stopped. A worker pattern maps to a service by prefix: `tribunal*`, `stdio*` (the keeper) and the pool's worker prefix; `health.routes` adds more.
 - **Stops.** The keeper's STOP file (its text, and the route it takes out, Lumo's `stdio*`) and the `STOP_WRITES` switch are each a WARN. The pool's budget line shows spent and left today; a warning or light-only stage is a WARN and a reached cap a FAIL. Open pull request holds are listed and never a problem.
 - **Verdict.** A stale pr-watch or pool, or a reached cap, is a FAIL; every other problem is a WARN. Each problem line names the file to read and the fix. The last line is `OK`, or `WARN`/`FAIL` with the count. Exit status 0, 1 or 2 to match.
-- **Config.** A project's optional `health` block: `service_minutes` (by service; defaults 20, 20, 60, 20, 5, 30), `read_minutes`, `skip` (services not run here), `routes` and `mcp_http_url`. An unknown key or a bad value is refused.
+- **Config.** A project's optional `health` block: `service_minutes` (by service; defaults 20, 20, 60, 20, 5, 30), `read_minutes`, `skip` (services not run here), `routes` and `mcp_http_url`. An unknown key or a bad value is refused. A project's optional `lane_docs` entry (`files`: paths or globs under its root; `exclude`: commands only the coordinator uses) adds one WARN per `agent_tools` command no listed file names, naming the command and the first file to add it to; a bad entry is refused naming the fix.
 
 ## ADR-0121: Unslop Checks a Range's Added Lines for Generated-Text Tells
 

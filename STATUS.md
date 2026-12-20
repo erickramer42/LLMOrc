@@ -30,9 +30,14 @@ carry comments that name the bug.
 
 Each is registered in ADR-0002 with its prediction before any sample.
 
+- **67th:** whether a reviewer prompt that flags UI copy repeating a warning or reading as legal boilerplate ships; registered
+  2026-12-20; about 20 seeded problems, about 20 clean controls and up to 30 real Havne pull requests; ships at 60% of
+  seeded flagged, at most 1 clean control flagged and no recall drop
+  ([M-67](docs/decisions/measurements-61-on.md#m-67-a-reviewer-prompt-that-flags-repeated-warnings-and-legal-boilerplate-in-ui-copy)).
+
 - **66th:** whether concerns demoted after a pull request's first posted review should have held; registered 2026-12-20;
   the first 40 such Havne rows of 2026-12-14 to 19, hand-labeled; above 1 in 10 held, they hold again on safety-scoped
-  pull requests and files
+  pull requests and files; run 2026-12-20 (`61a0790`): 2 of 40 held, ADR-0092 stays
   ([M-66](docs/decisions/measurements-61-on.md#m-66-do-concerns-demoted-after-the-first-posted-review-hold)).
 
 - **65th:** the dispatcher's headless jobs on mid-size roadmap items; registered 2026-12-17;

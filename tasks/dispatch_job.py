@@ -23,6 +23,8 @@ SILENT = ("Silent terminal: write to the terminal only what the owner must act o
 LAND = ("Land step for this run, replacing any land step above: open the pull request as a draft and stop. Do not mark "
         "it ready, do not arm auto-merge, and do not wait for CI or review.")
 DISALLOWED = ("Bash(gh pr merge:*)", "Bash(gh pr ready:*)", "Bash(gh api graphql:*)")
+FOREGROUND = ("Run every build and test in the foreground and wait for it in the same tool call; never run one in the "
+              "background and never end your turn to wait for a result: under this run ending your turn ends the job.")
 LOG_CAP = 2_000_000
 SILENT_FIRST = re.compile(r"silent|terminal", re.I)
 DENY_ENV = "LLMORCH_JOB_DENY_FILE"
@@ -45,7 +47,8 @@ def lane_of(cfg: Config, number: int) -> str:
 def prompt(footer: str) -> str:
     """The brief with the silent-terminal rule on its first line: the brief's own when it opens with one, else the plugin's."""
     first = next((ln for ln in footer.splitlines() if ln.strip()), "")
-    return footer if SILENT_FIRST.search(first) else f"{SILENT}\n\n{footer}"
+    head = footer if SILENT_FIRST.search(first) else f"{SILENT}\n\n{footer}"
+    return f"{head}\n\n{FOREGROUND}"
 
 
 def task_with_land(text: str) -> str:
@@ -93,6 +96,9 @@ def make_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Pat
     cfg.worktree_root.mkdir(parents=True, exist_ok=True)
     before = rec.get("prev_worktree")
     if before and Path(before).exists() and Path(before) != path:
+        why = holds_work(cfg, before, run)
+        if why:
+            raise JobError(f"the earlier worktree {before} {why}: finish it there, nothing was removed")
         _git(cfg.repo, "worktree", "remove", "--force", before, run=run)
     if rec["kind"] == "fix":
         fetch(cfg, rec["branch"], run)
@@ -112,6 +118,39 @@ def remove_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> N
     """The worktree of a merged or closed pull request; the branch is never deleted."""
     if rec.get("worktree") and Path(rec["worktree"]).exists():
         _git(cfg.repo, "worktree", "remove", "--force", rec["worktree"], run=run)
+
+
+def dirty(tree: Path, run: Callable = subprocess.run) -> bool:
+    """Whether the worktree has a changed or untracked path."""
+    out = run(["git", "-C", str(tree), "status", "--porcelain", "--untracked-files=all"], capture_output=True, text=True,
+              encoding="utf-8", check=False)
+    return out.returncode == 0 and bool((out.stdout or "").strip())
+
+
+def locked(cfg: Config, tree: str, run: Callable = subprocess.run) -> bool:
+    """Whether git lists the worktree as locked."""
+    out = run(["git", "-C", str(cfg.repo), "worktree", "list", "--porcelain"], capture_output=True, text=True,
+              encoding="utf-8", check=False)
+    here = False
+    for line in (out.stdout or "").splitlines():
+        if line.startswith("worktree "):
+            here = Path(line[9:]).resolve() == Path(tree).resolve()
+        elif here and line.split(" ")[0] == "locked":
+            return True
+    return False
+
+
+def holds_work(cfg: Config, tree: str, run: Callable = subprocess.run) -> str:
+    """Why an earlier worktree must stay (uncommitted work or a lock), or an empty string."""
+    if dirty(Path(tree), run):
+        return "has uncommitted work"
+    return "is locked" if locked(cfg, tree, run) else ""
+
+
+def keep_worktree(cfg: Config, tree: Path, run: Callable = subprocess.run) -> None:
+    """The worktree locked so prune skips it while its uncommitted work waits for a person."""
+    run(["git", "-C", str(cfg.repo), "worktree", "lock", "--reason", "dispatch: unfinished work", str(tree)],
+        capture_output=True, text=True, check=False)
 
 
 def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int] = None) -> str:
