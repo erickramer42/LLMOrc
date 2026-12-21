@@ -1,0 +1,29 @@
+60 f80d5ecd Merge pull request #60 (a dev batch)
+68 7d52b7ea feat(core): check the codes a run caused on every end
+87 6339cb54 refactor(cli): keep one lowercase hex writer for bytes
+72 bb7a20fb feat(ui): let a run clear the codes it caused on the person's word
+89 f09e229c feat(core): leave a module by its closing routine and wait for its restart
+126 89b77824 fix(app): close review rows 769-772, 774, 775 and 825 and add the cases their fixes left out
+141 7ed29648 docs(adr): fold the decision records into one file per area
+124 15411eef fix(core): salt the security store's vehicle numbers, hold part-written modules in every CLI session and cut short seeds
+148 a1ba90d5 refactor(core): close a run by its module's answers, not by timers
+139 4a54b788 fix(core): write every sector of a flash and a restore, take no copy at a flash, and name the car in the journal
+164 4de38533 refactor(core): name each URI scheme once and classify URIs through it
+186 d55ff15d refactor: name recording files in one table and share the QML value helpers
+229 fc062d15 feat(core): drop the part-written hold, raise a notice and keep one recovery record per car
+234 76a2222e fix(core): return a burst's unnamed modules with a functional 10 81 at the restart
+262 4561c9aa chore(core): land the 12-12 dead-code, dedupe and prune-tests sweeps
+276 dc620442 feat(core): read 1 to 6 DIDs in one 0x22 through the request engine and print them with havne-cli dids
+304 882e78df feat(core): download and start a flash's helper before its erase, and leave by a functional reset
+323 9145b863 feat(core): add dvi:// to read an OBDX Pro through its DVI frames from ELM327 mode
+358 47d03137 refactor(core): name refusals and their codes through the C ABI for the app and havne-cli
+362 561f52c3 fix(cli): let recover wait for the VIN and pick a candidate journal, and say what is safe at ignition off
+382 7eb73fd9 feat(core)!: keep Cancel to the first erase, sentence the end words, say one unlock attempt
+395 0373a2cb feat(cli): ask for fewer flags: one image, a named copy, the backups folder, one variant
+397 06b06eb3 feat(core): word an unlock's outcome once, in core, for the card, the log and havne-cli
+401 c2e0d03f chore(docs): restore the recovery facts, count nouns in one CLI helper and pin two tests
+394 731bdcce fix(core): show a run's own lines at its confirmation and keep consent's behind one line
+408 69dabfcb feat(core): show each confirmation's lines in full and cut its words
+406 13bd895d refactor(core): move core/src and cli/ into folders by area and command
+410 a9629b46 refactor(tests): move tests/ and the app's C++ into folders mirroring the sources
+413 d46bbb0f feat(core): flash any file that fits the plan and drop the VIN refusals

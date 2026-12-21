@@ -12,10 +12,12 @@ from typing import Callable, Iterator, List, Optional
 
 from agent_tools import lane_status
 
-STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "blocked", "stopped", "lost", "failed",
-          "unverified", "merged", "closed")
+STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "blocked", "unfinished", "stopped", "lost", "failed",
+          "unverified", "merged", "closed", "dropped")
 LOCK_WAIT_S = 30.0
-LOCK_STALE_S = 120.0
+LOCK_STALE_S = 1800.0
+REPLACE_TRIES = 20
+REPLACE_WAIT_S = 0.05
 
 
 def alive_pid(pid: int) -> bool:
@@ -38,19 +40,27 @@ def new_record(item_id: str, kind: str, text: str, model: str, effort: str, safe
                rnd: int = 0) -> dict:
     return {"item": item_id, "kind": kind, "text": text, "hash": hashlib.sha256(text.encode("utf-8")).hexdigest()[:12],
             "model": model, "effort": effort, "safety": safety, "area": area, "round": rnd,
-            "branch": f"dispatch/{item_id}", "worktree": None, "runner_pid": None, "client_pid": None,
-            "started": stamp(), "ended": None, "state": "running", "tokens": 0, "cost": 0.0, "wall_min": 0.0,
+            "branch": f"dispatch/{item_id}", "worktree": None, "runner_pid": None, "runner_start": None, "client_pid": None,
+            "started": stamp(), "ended": None, "state": "running", "tokens": 0, "cache_read_tokens": 0, "cost": 0.0, "cost_est": False, "wall_min": 0.0,
             "pr": None, "head": None, "lane": None, "log": None, "reported": None, "note": None, "stop": None,
-            "fault": None, "retry": None, "prev_worktree": None, "hand_armed": False, "rechecks": 0, "recheck_told": False}
+            "fault": None, "holder": None, "retry": None, "prev_worktree": None, "hand_armed": False, "rechecks": 0, "recheck_told": False}
 
 
-def write(state_dir: Path, rec: dict) -> None:
+def write(state_dir: Path, rec: dict, sleep: Callable[[float], None] = time.sleep) -> None:
     """The record moved into place whole, through a temp file in the same folder."""
     path = record_path(state_dir, rec)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(f".{os.getpid()}.tmp")
     tmp.write_text(json.dumps(rec, indent=1, sort_keys=True), encoding="utf-8")
-    os.replace(tmp, path)
+    for attempt in range(REPLACE_TRIES):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            # trap: Windows refuses the replace while a reader has the target open
+            if attempt == REPLACE_TRIES - 1:
+                raise
+            sleep(REPLACE_WAIT_S)
 
 
 def read_all(state_dir: Path) -> List[dict]:
@@ -74,6 +84,15 @@ def for_pr(records: List[dict], number: int) -> Optional[dict]:
     return max(found, key=lambda r: r["round"]) if found else None
 
 
+def latest_per_pr(records: List[dict]) -> List[dict]:
+    """The highest-round record of each pull request, so a task round and its fix rounds count once."""
+    found: dict = {}
+    for r in records:
+        if r.get("pr") and (r["pr"] not in found or r["round"] >= found[r["pr"]]["round"]):
+            found[r["pr"]] = r
+    return list(found.values())
+
+
 def lane_number(records: List[dict]) -> int:
     """The lowest lane number no running record holds."""
     used = {re.sub(r"\D", "", r.get("lane") or "") for r in records if r["state"] == "running"}
@@ -93,15 +112,26 @@ def counts(records: List[dict]) -> str:
             f"rechecks {sum(r.get('rechecks') or 0 for r in records)}")
 
 
+def runner_alive(rec: dict, alive: Callable[[int], bool] = alive_pid,
+                 start_of: Optional[Callable[[int], Optional[int]]] = None) -> bool:
+    """The runner's pid runs and, when the record has its start time, is the same process (a reused pid is not)."""
+    pid = rec["runner_pid"]
+    if not alive(pid):
+        return False
+    began = rec.get("runner_start")
+    now = (start_of or lane_status.start_time)(pid) if began else None
+    return now is None or now == began
+
+
 def live(rec: dict, alive: Callable[[int], bool] = alive_pid) -> bool:
-    return rec["state"] == "running" and bool(rec.get("runner_pid")) and alive(rec["runner_pid"])
+    return rec["state"] == "running" and bool(rec.get("runner_pid")) and runner_alive(rec, alive)
 
 
 def reap_lost(state_dir: Path, records: List[dict], alive: Callable[[int], bool] = alive_pid) -> List[dict]:
     """Records that say running with a dead runner become lost (read once, through the OS); returns those."""
     lost = []
     for rec in records:
-        if rec["state"] == "running" and rec.get("runner_pid") and not alive(rec["runner_pid"]):
+        if rec["state"] == "running" and rec.get("runner_pid") and not runner_alive(rec, alive):
             rec.update(state="lost", fault="lost", note="its runner died", ended=stamp())
             write(state_dir, rec)
             lost.append(rec)
@@ -132,7 +162,8 @@ def start_lock(state_dir: Path, wait_s: float = LOCK_WAIT_S, alive: Callable[[in
         yield
     finally:
         with contextlib.suppress(OSError):
-            path.unlink()
+            if path.read_text(encoding="utf-8").strip() == str(os.getpid()):
+                path.unlink()
 
 
 def _stale(path: Path, alive: Callable[[int], bool]) -> bool:

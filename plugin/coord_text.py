@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 from typing import Dict, Optional
 
+from tasks import projects_ask
 from tasks.projects import CoordinationRule
 
 PLUGIN_DIR = Path(__file__).resolve().parent
@@ -94,6 +95,7 @@ def values(rule: CoordinationRule, board: str, scratch: Optional[str] = None, pr
     given.update(safety_rules(rule, given))
     given["drafts_rule"] = (f"Write no brief, note, plan or draft file, tracked or local, except in `{scratch}`; keep that folder pruned and delete a file when its task ends. {CLEANUP_RULE.format(where=f'`{scratch}`')}"
                             if scratch else f"Write no brief, note, plan or draft file, tracked or local. {CLEANUP_RULE.format(where='the project out folder')}")
+    given["ask_first_rule"] = "\n\n" + projects_ask.rule_text(rule.ask_first_to or "", rule.ask_first, project) if rule.ask_first else ""
     given["answer_rule"] = ("When the owner asks for an explanation or detail, give it in full; the terminal rule limits what you volunteer, never what you are asked."
                             if rule.explain_in_full else "When the owner asks a question, answer it first and briefly, then stop.")
     return given

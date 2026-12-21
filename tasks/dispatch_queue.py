@@ -3,6 +3,8 @@
 import re
 from typing import Callable, List, NamedTuple, Optional, Tuple
 
+from tasks import dispatch_state
+
 TAG = re.compile(r"\[ready:([^\]]*)\]")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 MODELS = ("opus", "sonnet", "haiku", "fable")
@@ -94,7 +96,7 @@ def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, f
     """Each item not yet run with what blocks it now (None when it can start), and the ids that have a job record."""
     have = {r["item"] for r in records}
     busy = [r for r in records if r["state"] == "running" and live(r)]
-    open_prs = [r for r in records if r["state"] in OPEN_STATES and r.get("pr")]
+    open_prs = [r for r in dispatch_state.latest_per_pr(records) if r["state"] in OPEN_STATES]
     areas = {r.get("area") for r in records if r["state"] in OPEN_STATES and r.get("area") and (r["state"] != "running" or live(r))}
     out, taken, started = [], set(), 0
     for item in items:

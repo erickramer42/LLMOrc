@@ -45,6 +45,28 @@ class ImportersTest(unittest.TestCase):
         self.assertIn("tests/test_agent_push_notice.py", got)
         self.assertIn("tests/test_agent_start.py", got)
 
+    def test_past_the_cap_only_files_that_use_the_module_stay(self):
+        cases = [
+            ("from pkg import mod as m\nm.thing()", True),
+            ("import pkg.mod\npkg.mod.thing()", True),
+            ("from pkg import mod\nx = mock.patch('pkg.mod.thing')", True),
+            ("from pkg.mod import thing", False),
+            ("from pkg import mod", False),
+        ]
+        for source, kept in cases:
+            with self.subTest(source=source), tempfile.TemporaryDirectory() as tree:
+                (Path(tree) / "tests").mkdir()
+                (Path(tree) / "tests" / "test_a.py").write_text(source + "\n", encoding="utf-8")
+                got = importers.importing_capped(tree, ["pkg/mod.py"], ["tests"], cap=0)
+                self.assertEqual(got, (["tests/test_a.py"], 0) if kept else ([], 1))
+                self.assertEqual(importers.importing_capped(tree, ["pkg/mod.py"], ["tests"], cap=1), (["tests/test_a.py"], 0))
+
+    def test_the_lanes_commit_survives_the_cap(self):
+        changed = ["agent_tools/__main__.py", "agent_tools/cli_lanes.py", "agent_tools/cli_prose.py"]
+        got, _ = importers.importing_capped(str(REPO_ROOT), changed, ["tests"], cap=1)
+        self.assertIn("tests/test_agent_push_notice.py", got)
+        self.assertIn("tests/test_agent_start.py", got)
+
     def test_a_non_python_change_selects_nothing(self):
         self.assertEqual(importers.importing(str(REPO_ROOT), ["README.md"], ["tests"]), [])
 

@@ -501,9 +501,10 @@ def review_command(args) -> int:
         print(f"cannot list review items: {exc}", file=sys.stderr)
         return 2
     status = 1 if any(i.state == review.HOLDS for i in rep.items) else 0
+    running = args.pr in prs.fixing(proj)
     if args.json:
-        return _json(review.as_json(rep) | {"digest": review.describe(rep)}, status)
-    print("\n".join(review.describe(rep)))
+        return _json(review.as_json(rep) | {"fix_running": running, "digest": review.describe(rep)}, status)
+    print("\n".join(review.describe(rep) + ([prs.FIX_RUNNING] if running else [])))
     return status
 
 
@@ -553,6 +554,7 @@ def _apply_fix(proj, cfg, facts, steps, args) -> int:
         run = apply.Run(Path(proj.root), facts, cfg, steps, apply.pool_ask(records_dir(), proj.name),
                         [], records_dir() / "fix_pr" / "logs")
         run.shell = apply.shell_of(cfg)
+        run.journal = apply.journal_for(records_dir() / "fix_pr", proj.name, facts)
         run.repo = apply.prepare(Path(proj.root), cfg, facts.head)
     except (apply.Stop, ProjectError, OSError) as exc:
         print(f"cannot apply the fix: {exc}", file=sys.stderr)
@@ -563,6 +565,8 @@ def _apply_fix(proj, cfg, facts, steps, args) -> int:
     except apply.Stop as exc:
         stopped = str(exc)
     apply.log(records_dir() / "fix_pr", proj.name, run, pushed, stopped, datetime.now())
+    if not stopped:
+        run.journal.remove()
     out = apply.describe(run, pushed, stopped)
     if args.json:
         return _json({"pr": facts.pr, "head": facts.head, "pushed": pushed, "stopped": stopped,

@@ -170,6 +170,8 @@ A corpus run is hundreds of samples and a debate with the hosted check is a call
 - **Replays cost nothing and say so.** A replayed sample prints `replayed`; a replayed hosted row carries `replayed`, zero calls, cost and seconds, and adds nothing to the run's spend.
 - **Versions.** No prompt, template or judge changes, so `PROMPT_VERSION` and `JUDGE_VERSION` stay.
 
+- **Board jobs.** A pool read (`worker_pool.read_one`), a fix-pr apply run and a tribunal worker's debate journal their paid steps under the job's record folder, always on. A pool call is kept under a hash of the task id, commit, model, command, max output tokens, prompt versions and the full prompt text, only after its reply parses; a fix-pr model step under the pull request, head, step, prompt version, the pool command's identity and the full prompt, only after the step's edit applied. A replayed call reports `replayed` with cost 0 and its original cost in `original_cost_usd`; the ledger row of a read with a replay carries `replayed`, `replayed_calls` and `replayed_original_usd`, so a cost-per-read figure can drop it. A journal is deleted when its read is done, failed or withdrawn, and a pass prunes the rest. The tribunal passes its journal to the debate's hosted check.
+
 **Costs.** A journal file grows by one line a step and is deleted by hand. The hosted command's model is whatever the command names: a model chosen outside the command is not in the hash.
 
 ## ADR-0111: An Executable Verifier Runs a Head's Tests and One Worker-Written Probe, Off Until M-58 Clears

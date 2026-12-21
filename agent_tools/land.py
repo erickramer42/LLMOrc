@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -109,12 +110,20 @@ class Lander:
         self.step(f"merged origin/dev into origin/{self.branch}: {len(self.changed)} files, head {self.sha[:12]}")
 
     def test_run(self, label: str, names: List[str]) -> None:
-        code, out = self.run([sys.executable, "-m", "unittest", *names], self.tree, None)
-        if code != 0:
-            raise Stop(f"{label} failed: {_last(out)}")
+        mcp = [n for n in names if n.startswith("tests_mcp.")]
+        rest = [n for n in names if n not in mcp]
+        calls = [[sys.executable, "-m", "unittest", *rest]] if rest else []
+        calls += [[sys.executable, "-m", "unittest", "discover", "-s", "tests_mcp", "-p", n.split(".", 1)[1] + ".py"] for n in mcp]
+        for argv in calls:
+            code, out = self.run(argv, self.tree, None)
+            if code != 0:
+                raise Stop(f"{label} failed: {_last(out)}")
 
     def affected_tests(self) -> List[str]:
-        found = self.find(self.tree, "origin/dev..HEAD").pytest + importers.importing(self.tree, self.changed, TEST_DIRS)
+        imported, skipped = importers.importing_capped(self.tree, self.changed, TEST_DIRS)
+        if skipped:
+            self.say(f"{skipped} importers skipped; CI runs the full suite")
+        found = self.find(self.tree, "origin/dev..HEAD").pytest + imported
         names = [p[:-3].replace("/", ".") for p in found if p.endswith(".py") and p.split("/")[0] in TEST_DIRS]
         return [n for n in dict.fromkeys(names) if (Path(self.tree) / (n.replace(".", "/") + ".py")).is_file()]
 
@@ -157,6 +166,9 @@ class Lander:
             return self.item
         trees = owner.parse_trees(self.git("worktree", "list", "--porcelain", cwd=self.root)[1])
         lanes = {self.branch} | {Path(t.path).name for t in trees if t.branch == self.branch}
+        rule = getattr(self.proj, "coordination", None)
+        if rule:
+            lanes |= {m.group(1) for n in lanes if (m := re.match(rf"({re.escape(rule.lane_prefix)}-?\d+)-", n))}
         held = [i["id"] for i in roadmap.read(cfg.file) if i.get("state") == "doing" and i.get("lane") in lanes]
         if len(held) != 1:
             raise roadmap.RoadmapError(f"{len(held)} doing items for {', '.join(sorted(lanes))}: pass --item")

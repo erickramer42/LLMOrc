@@ -109,6 +109,13 @@ class JobFiles(unittest.TestCase):
         self.assertEqual(files.mcp, None)
         self.assertIn("job-no-pr-merge-or-ready", [r["id"] for r in json.loads(files.deny.read_text(encoding="utf-8"))["rules"]])
 
+    def test_the_client_bash_timeout_is_the_tool_budget(self):
+        for budgets, want in [((("max_tool_min", 45.0),), "2700000"), ((), None)]:
+            with self.subTest(budgets):
+                files = dispatch_env.build(make_config(self.root, budgets=budgets), self.rec, self.git)
+                env = json.loads(files.settings.read_text(encoding="utf-8")).get("env", {})
+                self.assertEqual((env.get("BASH_MAX_TIMEOUT_MS"), env.get("BASH_DEFAULT_TIMEOUT_MS")), (want, want))
+
     def test_each_unresolved_source_refuses(self):
         cases = [("no coordination block", dict(coordinated=False), "no coordination block"),
                  ("no settings flag", dict(settings_flag=""), "settings_flag"),

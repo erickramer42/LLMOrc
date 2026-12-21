@@ -85,6 +85,9 @@ class FakeClient:
     def wait(self, *a, **k) -> int:
         return self.returncode
 
+    def poll(self) -> None:
+        return None
+
     def kill(self) -> None:
         self.killed = True
 

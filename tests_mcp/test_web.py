@@ -1,5 +1,6 @@
 """Tests of the web API (ADR-0015): token and tenant rules, the event stream, cancel and the Host check."""
 
+import test_00_clean_env  # noqa: F401  # isort: skip
 import json
 import os
 import sys

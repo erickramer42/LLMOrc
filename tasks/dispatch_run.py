@@ -7,32 +7,66 @@ import time
 from pathlib import Path
 from typing import Callable, List, Optional
 
-from tasks import dispatch_budget, dispatch_end, dispatch_env, dispatch_job, dispatch_state, hidden_console
-from tasks.dispatch_config import Config
-from tasks.dispatch_hub import Hub, HubError
+from agent_tools import lane_config, lane_status
+from tasks import dispatch_budget, dispatch_end, dispatch_env, dispatch_job, dispatch_state, hidden_console, stop_writes
+from tasks.dispatch_config import Config, DispatchError
+from tasks.dispatch_hub import Hub
 from tasks.dispatch_job import JobError
 from tasks.projects import Project
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
-REPORTED = ("merge-ready", "blocked", "stopped")
+REPORTED = ("merge-ready", "blocked", "stopped", "unfinished")
 Notify = Callable[[str, str], str]
 
 
 def spawn(cfg: Config, rec: dict, popen: Callable = subprocess.Popen) -> int:
     """The runner for the job as a detached process; its pid."""
-    flags = hidden_console.flags(new_group=True)
     log = cfg.state_dir / "logs" / f"{rec['item']}-{rec['round']}.runner.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     with log.open("ab") as out:
-        proc = popen([sys.executable, "-m", "tasks", "dispatch", "job", rec["item"], "--project", cfg.project],
-                     cwd=str(REPO_ROOT), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
-                     creationflags=flags, close_fds=True)
+        def start(flags: int):
+            return popen([sys.executable, "-m", "tasks", "dispatch", "job", rec["item"], "--project", cfg.project],
+                         cwd=str(REPO_ROOT), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                         creationflags=flags, close_fds=True)
+        try:
+            proc = start(hidden_console.flags(new_group=True, breakaway=True))
+        except PermissionError:
+            proc = start(hidden_console.flags(new_group=True))
     return proc.pid
 
 
-def _pushed(tree: Path, run: Callable) -> Optional[str]:
-    out = run(["git", "-C", str(tree), "rev-parse", "HEAD"], capture_output=True, text=True, check=False)
+def launch(cfg: Config, rec: dict, popen: Callable = subprocess.Popen) -> bool:
+    """The record written as running and its runner spawned; a spawn that fails ends the record blocked, and False."""
+    dispatch_state.write(cfg.state_dir, rec)
+    try:
+        rec["runner_pid"] = spawn(cfg, rec, popen)
+        rec["runner_start"] = lane_status.start_time(rec["runner_pid"])
+    except OSError as exc:
+        rec.update(state="blocked", note=f"the runner could not start: {exc}", ended=dispatch_state.stamp())
+        dispatch_state.write(cfg.state_dir, rec)
+        return False
+    dispatch_state.write(cfg.state_dir, rec)
+    return True
+
+
+def start_gate(cfg: Config, records: List[dict], free: Optional[Callable[[], Optional[float]]] = None) -> Optional[str]:
+    """Why a start waits (the stop-writes switch, no free job slot, memory under min_free_gb), or None."""
+    why = stop_writes.reason(project=cfg.project, repo=cfg.github)
+    if why:
+        return why
+    if sum(1 for r in records if dispatch_state.live(r)) >= cfg.max_jobs:
+        return f"all {cfg.max_jobs} job slots are in use"
+    room = (free or dispatch_job.free_gb)() if cfg.min_free_gb else None
+    if room is not None and room < cfg.min_free_gb:
+        return f"free memory {room:.1f} GB is under min_free_gb {cfg.min_free_gb:g}"
+    return None
+
+
+def _pushed(tree: Path, branch: str, run: Callable) -> Optional[str]:
+    """The branch head as the remote has it after a fetch: the sha the job last pushed."""
+    run(["git", "-C", str(tree), "fetch", "--quiet", "origin", branch], capture_output=True, text=True, check=False)
+    out = run(["git", "-C", str(tree), "rev-parse", f"origin/{branch}"], capture_output=True, text=True, check=False)
     return (out.stdout or "").strip() or None if out.returncode == 0 else None
 
 
@@ -41,21 +75,29 @@ def _finish(cfg: Config, hub: Hub, rec: dict, pushed: Optional[str]) -> dict:
     if rec["kind"] == "task":
         found = dispatch_end.end_check(hub, rec)
         if found.get("head") and pushed and found["head"] != pushed:
-            return {"state": "blocked", "pr": found["pr"], "note": f"moved: the branch head {found['head'][:7]} "
-                                                                  f"is not the job's last push {pushed[:7]}"}
+            return {"state": "blocked", "pr": found["pr"], "head": pushed,
+                    "note": f"moved: the branch head {found['head'][:7]} is not the job's last push {pushed[:7]}"}
+        if found["state"] == "unverified" and pushed:
+            found["head"] = pushed
         return found
-    try:
-        pull = hub.view(rec["pr"])
-    except HubError as exc:
-        return {"state": "unverified", "note": f"GitHub could not be read: {exc}"}
     rec["head"] = pushed or rec["head"]
-    return dispatch_end.settle(cfg, hub, rec, pull, []) if not pull["draft"] else {"state": "draft", "note": None}
+    return {"note": None, **(dispatch_end.handle(cfg, hub, rec, []) or {"state": "draft"})}
 
 
-def _stopped(hub: Hub, rec: dict, trip: dispatch_budget.Trip) -> dict:
-    """A budget trip: stopped by kind, the pull request and head kept when the branch has one."""
+def _holder(proj: Optional[Project]) -> Optional[str]:
+    """The tree holding the build lock now and for how long, or None."""
+    try:
+        return lane_status.build_holder(lane_status.verify_dir(proj), time.time()) or None if proj else None
+    except lane_config.LaneConfigError:
+        return None
+
+
+def _stopped(hub: Hub, rec: dict, trip: dispatch_budget.Trip, proj: Optional[Project] = None) -> dict:
+    """A budget trip: stopped by kind, the pull request and head kept when the branch has one; a tool trip names the build-lock holder."""
     found = dispatch_end.end_check(hub, rec) if rec["kind"] == "task" else {}
     out = {"state": "stopped", "stop": trip.kind, "note": trip.text}
+    if trip.kind == "tool":
+        out["holder"] = _holder(proj)
     out.update({k: found[k] for k in ("pr", "head") if found.get(k)})
     return out
 
@@ -79,10 +121,14 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
             fill: Callable[[], object] = lambda: None) -> dict:
     """One job from worktree to the end check; the record is written at each step and the next item is filled last."""
     started = time.monotonic()
-    rec.update(runner_pid=os.getpid(), state="running")
+    tree = None
+    rec.update(runner_pid=os.getpid(), runner_start=lane_status.start_time(os.getpid()), state="running")
     dispatch_state.write(cfg.state_dir, rec)
     log = cfg.state_dir / "logs" / f"{rec['item']}-{rec['round']}.stream.log"
     try:
+        free = dispatch_job.free_gb()
+        if free is not None and free < cfg.min_free_gb:
+            raise dispatch_job.Transient(f"memory: {free:.1f} GB free is under min_free_gb {cfg.min_free_gb:g}")
         files = dispatch_env.build(cfg, rec, run)
         tree = dispatch_job.make_worktree(cfg, rec, run)
         rec.update(worktree=str(tree), log=str(log))
@@ -91,15 +137,27 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
                                                        rec["pr"] if rec["kind"] == "fix" else None))
         client = dispatch_job.run_client(cfg, rec, rec["lane"], tree, text, log, files, popen, contain=contain,
                                          on_start=lambda pid: rec.update(client_pid=pid))
-        tokens, cost, done = dispatch_job.usage(log)
-        changes = {"tokens": max(tokens, client.tokens), "cost": cost}
+        tokens, cache, cost, done = dispatch_job.usage(log)
+        changes = {"tokens": max(tokens, client.tokens), "cache_read_tokens": max(cache, client.cache_read), "cost": cost}
+        if not done and client.cost_est is not None:
+            changes.update(cost=round(client.cost_est, 4), cost_est=True)
         if client.stop:
-            changes.update(_stopped(hub, rec, client.stop))
+            changes.update(_stopped(hub, rec, client.stop, proj))
+        elif dispatch_job.capped(log):
+            changes.update(_stopped(hub, rec, dispatch_budget.Trip("cost", "cost: the client stopped at its own max_cost_usd")))
         elif client.code != 0 and not done:
             changes.update(state="failed", note=f"the client exited {client.code} with no result")
         else:
-            changes.update(_finish(cfg, hub, rec, _pushed(tree, run)))
-    except (JobError, dispatch_env.EnvError, OSError) as exc:
+            changes.update(_finish(cfg, hub, rec, _pushed(tree, rec["branch"], run)))
+        if tree and not (changes.get("pr") or rec.get("pr")) and dispatch_job.dirty(tree, run):
+            was = f"{changes['state']} ({changes['stop']})" if changes.get("stop") else changes["state"]
+            dispatch_job.keep_worktree(cfg, tree, run)
+            changes.update(state="unfinished", note=f"{was} with uncommitted work in {tree}: finish it there")
+        if tree and rec.get("retry") == "reuse" and not dispatch_job.dirty(tree, run):
+            dispatch_job.release_worktree(cfg, tree, run)
+    except (dispatch_job.Transient, OSError) as exc:
+        changes = {"state": "blocked", "note": f"the job could not run: {exc}", "transient": True}
+    except (JobError, dispatch_env.EnvError) as exc:
         changes = {"state": "blocked", "note": f"the job could not run: {exc}"}
     changes["ended"] = dispatch_state.stamp()
     changes["wall_min"] = (time.monotonic() - started) / 60
@@ -128,6 +186,9 @@ def recheck(cfg: Config, hub: Hub, rec: dict, records: List[dict], others: list,
         return f"{rec['item']} unverified after {cfg.fix_rounds} rechecks"
     rec["rechecks"] = (rec.get("rechecks") or 0) + 1
     changes = dispatch_end.end_check(hub, rec) if rec["kind"] == "task" else dispatch_end.handle(cfg, hub, rec, others)
+    if changes.get("head") and rec.get("head") and changes["head"] != rec["head"] and rec["kind"] == "task":
+        changes = {"state": "blocked", "note": f"moved: the branch head {changes['head'][:7]} is not the job's last "
+                                               f"push {rec['head'][:7]}"}
     if changes.get("trouble"):
         rec["state"] = "held"
         dispatch_state.write(cfg.state_dir, rec)
@@ -141,13 +202,48 @@ def recheck(cfg: Config, hub: Hub, rec: dict, records: List[dict], others: list,
     return f"{rec['item']}: {rec['state']} after end recheck {rec['rechecks']}"
 
 
+def _scope(hub: Hub, cfg: Config, rec: dict, fixes: List[dict], extra: dict) -> dict:
+    """The record fields of a person's extra round, or DispatchError when it is not due or names no held item."""
+    past = len(fixes) >= cfg.fix_rounds
+    if past and any(f.get("extra_round") for f in fixes):
+        raise DispatchError(f"#{rec['pr']} has had its extra round: read the job log and decide")
+    try:
+        held = dispatch_end.held_items(cfg, hub.view(rec["pr"]))
+    except dispatch_end.ReviewUnread as exc:
+        raise DispatchError(f"the review records could not be read: {exc}") from None
+    for name in extra["only"]:
+        if not any(f" {name}:" in f" {line}" for line in held):
+            raise DispatchError(f"{name} is not a review item holding at the head: "
+                                + ("; ".join(held) or "none hold"))
+    return {"extra_round": past, "only": list(extra["only"]), "owner_note": extra["note"]}
+
+
 def start_fix(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: str, notify: Notify,
-              popen: Callable = subprocess.Popen) -> str:
-    """One fix job for a job pull request that is red, held or in conflict: what happened, said in a line."""
-    fixes = [r for r in records if r["item"] == rec["item"] and r["kind"] == "fix" and not r.get("retry")]
+              popen: Callable = subprocess.Popen, extra: Optional[dict] = None) -> str:
+    """One fix job for a job pull request that is red, held or in conflict: what happened, said in a line.
+    extra (only, note) is a person's one round past fix_rounds, scoped to the held items it names."""
     if rec["safety"]:
+        rec.update(state="held", note=f"safety: {problem}: never auto-fixed, a person decides")
+        dispatch_state.write(cfg.state_dir, rec)
+        notify(f"dispatch:{rec['item']}:{rec['round']}:safety-unfixed",
+               f"{rec['item']} #{rec['pr']} is a safety pull request ({problem}): a person decides")
         return f"#{rec['pr']} is a safety pull request: reported, never auto-fixed"
-    if len(fixes) >= cfg.fix_rounds:
+    with dispatch_state.start_lock(cfg.state_dir):
+        return _fix_locked(cfg, hub, rec, records, problem, notify, popen, extra)
+
+
+def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: str, notify: Notify,
+                popen: Callable, extra: Optional[dict]) -> str:
+    disk = dispatch_state.read_all(cfg.state_dir)
+    if any(r["kind"] == "fix" and r.get("pr") == rec["pr"] and dispatch_state.live(r) for r in disk):
+        return f"#{rec['pr']}: a fix job is already running"
+    waits = start_gate(cfg, disk)
+    if waits:
+        return f"no fix job for #{rec['pr']}: {waits}"
+    known = {(r["item"], r["round"]): r for r in [*records, *disk]}.values()
+    fixes = [r for r in known if r["item"] == rec["item"] and r["kind"] == "fix" and not r.get("retry")]
+    scope = _scope(hub, cfg, rec, fixes, extra) if extra else {}
+    if len(fixes) >= cfg.fix_rounds and not scope:
         rec.update(state="blocked", stop="fix_rounds", note=f"{problem} after {cfg.fix_rounds} fix rounds")
         dispatch_state.write(cfg.state_dir, rec)
         notice(cfg, rec, notify)
@@ -159,8 +255,7 @@ def start_fix(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: st
     rnd = len(fixes) + 1
     new = dispatch_state.new_record(rec["item"], "fix", rec["text"], rec["model"], _raised(rec["effort"], rnd),
                                     False, rec["area"], rec["round"] + 1)
-    new.update(pr=rec["pr"], head=rec["head"], lane=rec["lane"], note=problem, prev_worktree=rec.get("worktree"))
-    dispatch_state.write(cfg.state_dir, new)
-    new["runner_pid"] = spawn(cfg, new, popen)
-    dispatch_state.write(cfg.state_dir, new)
-    return f"fix job {rnd} for #{rec['pr']} started: {problem}"
+    new.update(pr=rec["pr"], head=rec["head"], lane=rec["lane"], note=problem, prev_worktree=rec.get("worktree"), **scope)
+    if not launch(cfg, new, popen):
+        return f"no fix job for #{rec['pr']}: {new['note']}"
+    return f"fix job {rnd} for #{rec['pr']} started{' as the extra round' if scope.get('extra_round') else ''}: {problem}"

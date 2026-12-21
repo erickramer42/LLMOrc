@@ -41,6 +41,9 @@ class Clone:
         (root / ".github" / "workflows").mkdir(parents=True)
         (root / ".github" / "workflows" / "ci.yml").write_text(CI, encoding="utf-8")
         (root / "docs").mkdir()
+        (root / "scripts").mkdir()
+        for _, script in precheck.SELECT:
+            (root / "scripts" / script).write_text("", encoding="utf-8")
 
     def commit(self, text: str, path: str = DOC) -> str:
         (self.root / path).write_text(text, encoding="utf-8")

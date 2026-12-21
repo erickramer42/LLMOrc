@@ -220,3 +220,62 @@ during the key-off routines being cleared on entering `asking` (`request_operati
 a later read of the head, its changelog or a green CI run answers; none is a blocker nothing else caught.
 Decision: 2 of 40 is not above 1 in 10, so ADR-0092 stays as it is; the prediction's 10 to 25% is not met (5%), its
 safety-scoped-at-least-the-rest part is (6% against 0%). Labels in docs/fixtures/m66_followup_rows.jsonl.
+
+## M-67: A Reviewer Prompt That Flags Repeated Warnings and Legal Boilerplate in UI Copy
+
+Status: Registered 2026-12-20; no sample run.
+Registered: f745ea5209762905f8b34194e212d09539feee12
+
+Question: does a reviewer prompt that flags UI copy repeating a warning or reading as legal boilerplate catch those problems
+without false flags and without losing recall on the existing review fixtures?
+
+Sample: seeded diffs plus real ones. Seeded: about 20 Havne-style UI-copy diffs, each adding a warning that repeats one already
+on screen or legal boilerplate (hereby, at your own risk stacked, you acknowledge, repeated disclaimers), plus about 20 clean
+UI-copy diffs of the same size as controls. All are committed as fixtures with labels before any run. Real: Havne's merged pull
+requests that touch user-facing strings (the ui-copy sources in Havne's lanes.json) since the ui-copy work began, at most 30,
+hand-labeled blind before scoring.
+
+Arms: the current reviewer prompt against the new prompt (flags UI copy that repeats a warning or reads as legal boilerplate; a
+`PROMPT_VERSION` bump), on the same diffs.
+
+Reader: the local tribunal (Ollama), in the 23:00 to 04:00 GPU window.
+
+Counts: seeded problems, clean controls and real pull requests per arm; flags per diff; the existing review fixtures per arm.
+
+Measures: the share of seeded problems flagged, per arm; false flags on the clean controls and on the real pull requests; recall
+on the existing review fixtures, per arm.
+
+Prediction (2026-12-20, before any sample): the new prompt flags 50 to 80% of the seeded problems against 0 to 15% for the
+current prompt; 0 to 3 of about 20 clean controls and 0 to 4 of the real pull requests are falsely flagged; recall on the
+existing review fixtures changes by -5 to 0 points. Basis: a local reader follows an explicit instruction on short, obvious
+copy, and a longer prompt costs a little recall on the fixtures.
+
+Ship rule: the new prompt ships when it flags at least 60% of the seeded UI-copy problems, flags at most 1 clean control, and
+shows no recall drop on the existing review fixtures. Otherwise it stays off and the result lists each miss and each false flag.
+
+## M-68: Dispatcher Jobs That Finish Unattended After the Self-Recovery Fixes
+
+Status: Registered 2026-12-20; the sample starts with the first Havne dispatch job started after dispatch-review-fixes and
+dispatch-self-recover are on dev.
+Registered: be2298fade9867caa68c1feee4430120fb3eba77
+
+Question: after the self-recovery fixes, do Havne's dispatch jobs reach a mergeable pull request with no person stepping in,
+often enough to turn the dispatcher on for this repository?
+
+Sample: Havne dispatch jobs (ADR-0143) started after both fixes land, the first 20, or every job started within 14 days if
+fewer than 20 start; fix and retry rounds count toward their item. Absolute only, no lane baseline (lanes are always
+attended).
+
+Counts: an item is unattended when its pull request reaches merge-ready with no manual `dispatch fix`, `resume`, `drop`, slug
+re-tag or push by a person; the hold-arm hand check is not an intervention (as M-65's amendment). Self-retries and
+self-restarts by the dispatcher are not interventions.
+
+Measures: unattended share; interventions by kind; blocked, lost and unverified counts; how M-68 differs from M-65 (post-fix
+sample; its result decides the dispatcher for this repository, not the Havne pilot's width).
+
+Prediction (2026-12-20, before any sample): 12 to 16 of 20 unattended (60 to 80%); the most common intervention is a manual fix
+round on a held review item. Basis: the fixes remove today's blocked, lost and cleanup interventions, and held items still need
+a decision.
+
+Ship rule: 70% or more unattended turns on the dispatcher for this repository (roadmap item dispatch-llmorch); below 70% drops
+dispatch-llmorch and the dispatcher stays Havne-only.

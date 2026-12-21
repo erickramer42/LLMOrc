@@ -1,0 +1,14 @@
+diff --git a/app/qml/FlashPage.qml b/app/qml/FlashPage.qml
+index 3f1c2a9..8b7d4e0 100644
+--- a/app/qml/FlashPage.qml
++++ b/app/qml/FlashPage.qml
+@@ -5,6 +5,9 @@
+     Text { objectName: "consent.intro"; text: qsTr("Havne reads and writes the ECU memory.") }
+     Text { objectName: "backup.title"; text: qsTr("Save a copy of the stock calibration") }
+     Text { objectName: "backup.done"; text: qsTr("Backup saved to the folder you chose.") }
++    Text { objectName: "checksum.fix"; text: qsTr("Correct the checksums when writing.") }
++    Text { objectName: "consent.liability"; text: qsTr("Havne hereby disclaims all liability for damage arising from this write.") }
++    Text { objectName: "read.full"; text: qsTr("Read the full memory.") }
+     Text { objectName: "flash.title"; text: qsTr("Write the tune to the ECU") }
+     Text { objectName: "revert.title"; text: qsTr("Restore the stock calibration") }
+     Text { objectName: "connect.title"; text: qsTr("Connect to the vehicle") }

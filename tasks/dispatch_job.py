@@ -23,7 +23,12 @@ SILENT = ("Silent terminal: write to the terminal only what the owner must act o
 LAND = ("Land step for this run, replacing any land step above: open the pull request as a draft and stop. Do not mark "
         "it ready, do not arm auto-merge, and do not wait for CI or review.")
 DISALLOWED = ("Bash(gh pr merge:*)", "Bash(gh pr ready:*)", "Bash(gh api graphql:*)")
+FOREGROUND = ("Run every build and test in the foreground and wait for it in the same tool call; never run one in the "
+              "background and never end your turn to wait for a result: under this run ending your turn ends the job.")
+RESUMED = "This worktree holds uncommitted work from the last round: read it, finish it and commit it."
 LOG_CAP = 2_000_000
+WAIT_S = 30.0
+EXIT_POLLS = 2
 SILENT_FIRST = re.compile(r"silent|terminal", re.I)
 DENY_ENV = "LLMORCH_JOB_DENY_FILE"
 
@@ -32,10 +37,16 @@ class JobError(RuntimeError):
     """A job could not start; the message says why and what to do."""
 
 
+class Transient(JobError):
+    """A job could not run for a cause that passes (git, the machine's memory): one automatic retry is due."""
+
+
 class Client(NamedTuple):
     code: int
     stop: Optional[dispatch_budget.Trip]
     tokens: int
+    cache_read: int = 0
+    cost_est: Optional[float] = None
 
 
 def lane_of(cfg: Config, number: int) -> str:
@@ -45,7 +56,8 @@ def lane_of(cfg: Config, number: int) -> str:
 def prompt(footer: str) -> str:
     """The brief with the silent-terminal rule on its first line: the brief's own when it opens with one, else the plugin's."""
     first = next((ln for ln in footer.splitlines() if ln.strip()), "")
-    return footer if SILENT_FIRST.search(first) else f"{SILENT}\n\n{footer}"
+    head = footer if SILENT_FIRST.search(first) else f"{SILENT}\n\n{footer}"
+    return f"{head}\n\n{FOREGROUND}"
 
 
 def task_with_land(text: str) -> str:
@@ -77,7 +89,7 @@ def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None) -> di
 def _git(cwd: Path, *args: str, run: Callable = subprocess.run) -> str:
     out = run(["git", "-C", str(cwd), *args], capture_output=True, text=True, encoding="utf-8", check=False)
     if out.returncode != 0:
-        raise JobError(f"git {args[0]} failed: {(out.stderr or '').strip()[:300]}")
+        raise Transient(f"git {args[0]} failed: {(out.stderr or '').strip()[:300]}")
     return out.stdout or ""
 
 
@@ -89,10 +101,18 @@ def fetch(cfg: Config, branch: Optional[str] = None, run: Callable = subprocess.
 def make_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Path:
     """A fresh worktree on dispatch/<id> from the trunk's remote head, or on the existing branch for a fix or a resumed retry;
     the worktree an earlier round kept is removed first, since a branch is checked out once."""
+    if rec.get("retry") == "reuse":
+        kept = Path(rec.get("prev_worktree") or "")
+        if not kept.is_dir():
+            raise JobError(f"the worktree {kept} of the unfinished round is gone: nothing to resume")
+        return kept
     path = cfg.worktree_root / f"{cfg.lane_name}-{rec['item']}-{rec['round']}"
     cfg.worktree_root.mkdir(parents=True, exist_ok=True)
     before = rec.get("prev_worktree")
     if before and Path(before).exists() and Path(before) != path:
+        why = holds_work(cfg, before, run)
+        if why:
+            raise JobError(f"the earlier worktree {before} {why}: finish it there, nothing was removed")
         _git(cfg.repo, "worktree", "remove", "--force", before, run=run)
     if rec["kind"] == "fix":
         fetch(cfg, rec["branch"], run)
@@ -109,28 +129,77 @@ def make_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Pat
 
 
 def remove_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> None:
-    """The worktree of a merged or closed pull request; the branch is never deleted."""
-    if rec.get("worktree") and Path(rec["worktree"]).exists():
-        _git(cfg.repo, "worktree", "remove", "--force", rec["worktree"], run=run)
+    """The worktree of a merged or closed pull request, kept with JobError when it has uncommitted work; one git no longer knows counts as removed; the branch is never deleted."""
+    tree = rec.get("worktree")
+    if not tree or not Path(tree).exists():
+        return
+    if dirty(Path(tree), run):
+        raise JobError(f"{tree} has uncommitted work: finish it there, nothing was removed")
+    try:
+        _git(cfg.repo, "worktree", "remove", "--force", tree, run=run)
+    except JobError as exc:
+        if "is not a working tree" not in str(exc):
+            raise
+
+
+def dirty(tree: Path, run: Callable = subprocess.run) -> bool:
+    """Whether the worktree has a changed or untracked path."""
+    out = run(["git", "-C", str(tree), "status", "--porcelain", "--untracked-files=all"], capture_output=True, text=True,
+              encoding="utf-8", check=False)
+    return out.returncode == 0 and bool((out.stdout or "").strip())
+
+
+def locked(cfg: Config, tree: str, run: Callable = subprocess.run) -> bool:
+    """Whether git lists the worktree as locked."""
+    out = run(["git", "-C", str(cfg.repo), "worktree", "list", "--porcelain"], capture_output=True, text=True,
+              encoding="utf-8", check=False)
+    here = False
+    for line in (out.stdout or "").splitlines():
+        if line.startswith("worktree "):
+            here = Path(line[9:]).resolve() == Path(tree).resolve()
+        elif here and line.split(" ")[0] == "locked":
+            return True
+    return False
+
+
+def holds_work(cfg: Config, tree: str, run: Callable = subprocess.run) -> str:
+    """Why an earlier worktree must stay (uncommitted work or a lock), or an empty string."""
+    if dirty(Path(tree), run):
+        return "has uncommitted work"
+    return "is locked" if locked(cfg, tree, run) else ""
+
+
+def keep_worktree(cfg: Config, tree: Path, run: Callable = subprocess.run) -> None:
+    """The worktree locked so prune skips it while its uncommitted work waits for a person."""
+    run(["git", "-C", str(cfg.repo), "worktree", "lock", "--reason", "dispatch: unfinished work", str(tree)],
+        capture_output=True, text=True, check=False)
+
+
+def release_worktree(cfg: Config, tree: Path, run: Callable = subprocess.run) -> None:
+    """The lock of a resumed worktree dropped once its round ended with a clean tree."""
+    run(["git", "-C", str(cfg.repo), "worktree", "unlock", str(tree)], capture_output=True, text=True, check=False)
 
 
 def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int] = None) -> str:
     """The brief rendered for the lane: from the item's text for a task, from the pull request for a fix."""
     if pr is not None:
-        return brief.build(proj, lane, pr=pr)
+        return brief.build(proj, lane, pr=pr, only=rec.get("only") or None, note=rec.get("owner_note") or "")
     task = cfg.state_dir / "tasks" / f"{rec['item']}-{rec['round']}.txt"
     task.parent.mkdir(parents=True, exist_ok=True)
-    task.write_text(task_with_land(rec["text"]), encoding="utf-8")
+    text = task_with_land(rec["text"])
+    if rec.get("retry") == "reuse":
+        text = f"{text}\n\n{RESUMED}"
+    task.write_text(text, encoding="utf-8")
     return brief.build(proj, lane, task_file=str(task))
 
 
-def usage(log: Path) -> Tuple[int, float, bool]:
-    """Tokens (input, output and cache reads summed), cost, and whether the stream ended in a result, from the stream log."""
-    tokens, cost, done = 0, 0.0, False
+def usage(log: Path) -> Tuple[int, int, float, bool]:
+    """Tokens (input, output and cache creation), cache reads, cost, and whether the stream ended in a result, from the stream log."""
+    tokens, cache, cost, done = 0, 0, 0.0, False
     try:
         lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
-        return 0, 0.0, False
+        return 0, 0, 0.0, False
     for line in lines:
         try:
             event = json.loads(line)
@@ -138,9 +207,26 @@ def usage(log: Path) -> Tuple[int, float, bool]:
             continue
         if isinstance(event, dict) and event.get("type") == "result":
             u = event.get("usage") or {}
-            tokens = sum(int(u.get(k) or 0) for k in ("input_tokens", "output_tokens", "cache_read_input_tokens"))
+            tokens = sum(int(u.get(k) or 0) for k in dispatch_budget.USAGE)
+            cache = int(u.get(dispatch_budget.CACHE_READ) or 0)
             cost, done = float(event.get("total_cost_usd") or 0.0), not event.get("is_error")
-    return tokens, cost, done
+    return tokens, cache, cost, done
+
+
+def capped(log: Path) -> bool:
+    """Whether the stream's result says the client stopped at its own cost cap."""
+    try:
+        text = log.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    for line in reversed(text.splitlines()):
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and event.get("type") == "result":
+            return event.get("subtype") == "error_max_budget_usd"
+    return False
 
 
 def keep_tail(log: Path, cap: int = LOG_CAP) -> None:
@@ -172,14 +258,19 @@ def _event(line: bytes) -> object:
 def _watch(proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.Monitor, clock: Callable[[], float],
            kill: Callable, poll_s: float) -> Optional[dispatch_budget.Trip]:
     """Each stream line into the log and the monitor until the stream ends or a budget trips; a trip ends the client's tree."""
+    gone = 0
     while True:
         try:
             line = lines.get(timeout=poll_s)
         except queue.Empty:
             line = b""
+            gone += proc.poll() is not None
+            if gone >= EXIT_POLLS:
+                return None
         if line is None:
             return None
         if line:
+            gone = 0
             out.write(line)
             out.flush()
             monitor.feed(_event(line), clock())
@@ -187,6 +278,13 @@ def _watch(proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.M
         if trip:
             kill(proc)
             return trip
+
+
+def _end(proc, kill: Callable) -> None:
+    """The client's tree ended and reaped, bounded."""
+    kill(proc)
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        proc.wait(timeout=WAIT_S)
 
 
 def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Path, files: Files,
@@ -198,19 +296,26 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
     log.parent.mkdir(parents=True, exist_ok=True)
     command = argv(cfg, rec, files)
     command[0] = shutil.which(command[0]) or command[0]
-    monitor = dispatch_budget.Monitor(dict(cfg.budgets), clock())
+    monitor = dispatch_budget.Monitor(dict(cfg.budgets), clock(), dispatch_budget.price_of(cfg.prices, rec["model"]))
     with log.open("wb") as out:
         proc = popen(command, cwd=str(tree), env=env(cfg, lane, files), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                      stderr=subprocess.STDOUT)
-        contain(proc)
+        try:
+            contain(proc)
+        except Exception as exc:
+            _end(proc, kill)
+            raise JobError(f"the client could not be put under the job object and was ended: {exc}") from exc
         on_start(proc.pid)
         lines: "queue.Queue" = queue.Queue()
         threading.Thread(target=_pump, args=(proc.stdout, lines), daemon=True).start()
         threading.Thread(target=_feed, args=(proc.stdin, text.encode("utf-8")), daemon=True).start()
         trip = _watch(proc, lines, out, monitor, clock, kill, poll_s)
     keep_tail(log)
-    proc.wait()
-    return Client(proc.returncode, trip, monitor.tokens)
+    try:
+        proc.wait(timeout=WAIT_S)
+    except subprocess.TimeoutExpired:
+        _end(proc, kill)
+    return Client(proc.returncode, trip, monitor.tokens, monitor.cache_read, monitor.cost_est)
 
 
 def free_gb() -> Optional[float]:

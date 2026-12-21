@@ -30,6 +30,7 @@ class Config(NamedTuple):
     min_free_gb: float = 0.0
     allowed_tools: Tuple[str, ...] = ()
     budgets: Tuple[Tuple[str, float], ...] = ()
+    prices: Tuple[Tuple[str, Tuple[Tuple[str, float], ...]], ...] = ()
     fix_rounds: int = 2
     max_open: int = 4
     deny_file: Optional[Path] = None
@@ -87,6 +88,18 @@ def _budgets(value, name: str) -> Tuple[Tuple[str, float], ...]:
     return tuple(sorted((k, float(v)) for k, v in value.items()))
 
 
+def _prices(value, name: str) -> Tuple[Tuple[str, Tuple[Tuple[str, float], ...]], ...]:
+    kinds = ("input", "output", "cache_read", "cache_creation")
+    if value is None:
+        return ()
+    if (not isinstance(value, dict) or not all(isinstance(t, dict) and t and not set(t) - set(kinds) and all(
+            isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 for v in t.values())
+            for t in value.values())):
+        raise DispatchError(f"project {name!r}: dispatch.prices maps a model class to its USD per million "
+                            f"tokens for {', '.join(kinds)}")
+    return tuple((k.lower(), tuple(sorted((a, float(b)) for a, b in t.items()))) for k, t in value.items())
+
+
 def _tools(value, name: str) -> Tuple[str, ...]:
     if value is None:
         return ()
@@ -113,7 +126,7 @@ def _free(entry: dict, name: str) -> float:
 
 def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: Optional[Path] = None) -> Config:
     keys = ("client", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
-            "budgets", "fix_rounds", "max_open", "deny_file", "report_to", "arm")
+            "budgets", "prices", "fix_rounds", "max_open", "deny_file", "report_to", "arm")
     name = proj.name
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client", "settings_flag"} <= set(entry):
         raise DispatchError(f"project {name!r}: dispatch takes client, settings_flag, worktree_root and optional {', '.join(k for k in keys if k not in ('worktree_root', 'client', 'settings_flag'))}")
@@ -137,7 +150,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
         worktree_root=_path(entry, "worktree_root", base, name),
         max_jobs=_count(entry, "max_jobs", 2, name), lane_name=_word(entry, "lane_name", "dispatch", name),
         trunk=_word(entry, "trunk", "main", name, r"[\w./-]+"), min_free_gb=_free(entry, name),
-        allowed_tools=_tools(entry.get("allowed_tools"), name), budgets=_budgets(entry.get("budgets"), name),
+        allowed_tools=_tools(entry.get("allowed_tools"), name), budgets=_budgets(entry.get("budgets"), name), prices=_prices(entry.get("prices"), name),
         fix_rounds=_count(entry, "fix_rounds", 2, name), max_open=_count(entry, "max_open", 4, name),
         deny_file=_path(entry, "deny_file", base, name) if deny else None,
         report_to=report or (coord.coordinator if coord else None),

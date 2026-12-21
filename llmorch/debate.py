@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
-from llmorch import blocker_gates, config, decisions, hosted_check, profiles, step_journal
+from llmorch import blocker_gates, config, decisions, hosted_check, profiles, step_journal, ui_copy_prompt
 from llmorch.adjudication import (
     AGENT_FAILURE_VERDICT,
     INPUT_TOO_LARGE_VERDICT,
@@ -494,7 +494,7 @@ def _run_mode(mode: str, record_id: str, max_rounds: int, rounds_fn,
         record_id, _record_inputs(setup, proposal, code_diff, code_context, header_artifact),
         verdict, rounds, settings, failures,
         round2_arms=arms if mode == PAIR_MODE else None, output_dir=records_dir,
-        prompt_version=setup.profile.prompt_version + PROMPT_SUFFIX
+        prompt_version=setup.profile.prompt_version + PROMPT_SUFFIX + ui_copy_prompt.suffix()
         + (decisions.SUFFIX if setup.profile.decisions.text else ""))
     return _Run(setup, check, rounds, arms, failures, verdict, record)
 
@@ -531,7 +531,8 @@ def run_debate(proposal: str, code_diff: str = "", code_context: str = "",
                interface: Optional[dict] = None,
                resume_rounds: Optional[List[dict]] = None,
                on_round: Optional[Callable[[List[dict]], None]] = None,
-               profile: Optional[Profile] = None) -> dict:
+               profile: Optional[Profile] = None,
+               journal_path: Optional[str] = None) -> dict:
     """Orchestrates the full debate loop. Returns structured decision
     with audit trail. header_artifact selects the header-scoped reviewer
     prompt (interface definitions) instead of implementation standards.
@@ -565,8 +566,8 @@ def run_debate(proposal: str, code_diff: str = "", code_context: str = "",
         agent_failures: List[str] = []
         final_verdict = None
         critiques = _critiques_section(round_history[-1]) if round_history else ""
-        checker = (hosted_check.Checker(journal=step_journal.Journal(config.HOSTED_CHECK_JOURNAL)
-                                        if config.HOSTED_CHECK_JOURNAL else None,
+        kept = journal_path or config.HOSTED_CHECK_JOURNAL
+        checker = (hosted_check.Checker(journal=step_journal.Journal(kept) if kept else None,
                                         decisions=setup.profile.decisions.text)
                    if config.HOSTED_CHECK else None)
         for round_num in range(len(round_history) + 1, MAX_DEBATE_ROUNDS + 1):

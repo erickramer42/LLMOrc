@@ -21,6 +21,7 @@ from tasks import (
     pool_budget,
     pr_actions,
     pr_ci,
+    pr_decide,
     pr_hand_check,
     pr_notify,
     pr_reapprove,
@@ -129,7 +130,11 @@ def _pr_parsers(sub) -> None:
     pv = sub.add_parser("pr-review", help="Post a pull request's checked read as a review")
     pa = sub.add_parser("pr-reapprove", help="Approve fix commits that touch only an approval's concern files, "
                         "or a head the approval carries to across a merge of main")
-    for p in (ps, pv, pa):
+    pd = sub.add_parser("pr-decide", help="Record an owner decision on a review item (ADR-0158): it joins the "
+                        "project's decided rules and stops holding; nothing is posted to GitHub")
+    pd.add_argument("--item", type=int, required=True, help="the item's number in agent_tools review")
+    pd.add_argument("--why", required=True, help="the decision, in one or two sentences")
+    for p in (ps, pv, pa, pd):
         p.add_argument("--project", required=True)
         p.add_argument("--pr", type=int, required=True)
     ps.add_argument("--pair", action="store_true",
@@ -588,6 +593,8 @@ def _board_command(board: Board, args) -> dict:
                                fresh=args.fresh)
     elif args.command.startswith("pr-hand-check"):
         out = _hand_check(board, args)
+    elif args.command == "pr-decide":
+        out = pr_decide.decide(args.project, args.pr, args.item, args.why)
     elif args.command == "pr-reapprove":
         out = pr_reapprove.reapprove(board, args.project, args.pr)
     elif args.command == "pr-review":

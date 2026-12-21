@@ -1,5 +1,6 @@
 """MCP server tests (ADR-0003): an in-process client calls every tool and resource on a fake model."""
 
+import test_00_clean_env  # noqa: F401  # isort: skip
 import _imp
 import contextlib
 import importlib

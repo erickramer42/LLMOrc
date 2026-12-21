@@ -60,8 +60,12 @@ def _row_problems(report: Report, row: Row) -> list:
     return out
 
 
+SHADOW_PREFIX = "shadow-pr-"
+
+
 def _read_problems(report: Report, down: set) -> list:
-    old = [r for r in report.reads if (r["age_minutes"] or 0) > report.cfg.read_minutes]
+    old = [r for r in report.reads if (r["age_minutes"] or 0) > report.cfg.read_minutes
+           and not str(r.get("poster") or "").startswith(SHADOW_PREFIX)]
     out = []
     if old:
         first = max(old, key=lambda r: r["age_minutes"] or 0)
@@ -98,6 +102,9 @@ def problems(report: Report) -> list:
                            "shadow_readers in projects.json"))
     if report.stop_writes:
         out.append(Problem(WARN, "stop-writes", report.stop_writes, "mcp_records/STOP_WRITES", "python -m tasks stop-writes off"))
+    out += [Problem(WARN, "lane-docs", f"agent_tools {tool} is named in no lane doc", file,
+                    f"add {tool} to {file}, or list it in lane_docs.exclude in projects.json")
+            for tool, file in report.unnamed_tools]
     out += [p for p in [_budget_problem(report)] if p]
     return sorted(out, key=lambda p: p.level != FAIL)
 

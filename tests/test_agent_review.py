@@ -181,9 +181,9 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(lines[0], f"review #126 at {self.sha[:12]} (head given): latest "
                                    "REQUEST_CHANGES at 565730f26926 2026-12-05T23:29Z; 3 open, "
                                    "1 hold; reviews posted outside the records are not seen")
-        self.assertTrue(lines[1].startswith("- concern holds app/operationflow.cpp:3: "))
-        self.assertIn("- concern quote gone tests/test_bridge_operation.cpp: ", lines[2])
-        self.assertIn("- concern file gone core/src/core_conversation.cpp", out)
+        self.assertRegex(lines[1], r"^- \[\d\] concern holds app/operationflow.cpp:3: ")
+        self.assertRegex(lines[2], r"^- \[\d\] concern quote gone tests/test_bridge_operation.cpp: ")
+        self.assertRegex(out, r"- \[\d\] concern file gone core/src/core_conversation.cpp")
 
     def test_json_lists_every_item_with_its_state(self):
         status, out, _ = self.run_cli("126", "--head", self.sha, "--json")

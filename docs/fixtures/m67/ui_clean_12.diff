@@ -1,0 +1,14 @@
+diff --git a/core/src/consent_lines.cpp b/core/src/consent_lines.cpp
+index 3f1c2a9..8b7d4e0 100644
+--- a/core/src/consent_lines.cpp
++++ b/core/src/consent_lines.cpp
+@@ -6,6 +6,9 @@
+     { "consent.intro", "Havne reads and writes the ECU memory." },
+     { "backup.title", "Save a copy of the stock calibration" },
+     { "backup.done", "Backup saved to the folder you chose." },
++    { "help.open", "Open the user guide." },
++    { "about.title", "About Havne" },
++    { "session.saved", "Session saved." },
+     { "flash.title", "Write the tune to the ECU" },
+     { "revert.title", "Restore the stock calibration" },
+     { "connect.title", "Connect to the vehicle" },

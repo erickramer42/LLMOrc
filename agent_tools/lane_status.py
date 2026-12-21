@@ -80,6 +80,28 @@ def alive(pid: int) -> bool:
     return True
 
 
+def start_time(pid: int) -> int | None:
+    """The process's start time in OS ticks, or None when it cannot be read; a reused pid has another one."""
+    if pid <= 0:
+        return None
+    if os.name == "nt":
+        kernel = ctypes.windll.kernel32
+        handle = kernel.OpenProcess(0x1000, False, pid)
+        if not handle:
+            return None
+        stamps = (ctypes.c_ulonglong * 4)()
+        try:
+            ok = kernel.GetProcessTimes(handle, *(ctypes.byref(stamps, 8 * i) for i in range(4)))
+            return int(stamps[0]) if ok else None
+        finally:
+            kernel.CloseHandle(handle)
+    try:
+        fields = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()
+        return int(fields[19])
+    except (OSError, IndexError, ValueError):
+        return None
+
+
 def age(secs: float) -> str:
     secs = max(0, int(secs))
     if secs < 60:
@@ -245,6 +267,12 @@ def lock_line(verify_dir: Path | None, now: float) -> str:
         return "test lock not configured"
     lock = _holder(verify_dir / "verify.lock" / "tree")
     return f"test lock: {Path(lock[0]).name} {age(now - lock[1])}" if lock and lock[0] else "test lock free"
+
+
+def build_holder(verify_dir: Path | None, now: float) -> str:
+    """The tree that holds the build lock and for how long, empty when it is free or not configured."""
+    build = _holder(verify_dir / "build.lock" / "tree") if verify_dir else None
+    return f"{Path(build[0]).name} {age(now - build[1])}" if build and build[0] else ""
 
 
 def verify_line(verify_dir: Path | None, tree_path: str, now: float, name_lock: bool = True) -> str:

@@ -63,11 +63,11 @@ class HealthCase(unittest.TestCase):
         put(self.records / "tribunal" / "decision_debate_1.json", "{}")
         put(self.records / "audit.jsonl", "")
 
-    def task(self, task_id: str, minutes: float, workers: list):
+    def task(self, task_id: str, minutes: float, workers: list, caller: str = "pr-5-reader"):
         put(self.records / "tasks" / f"{task_id}.json", {
             "task_id": task_id, "kind": "large_diff_read", "project": "demo", "commit": "a" * 40, "state": "open",
             "created_utc": (NOW - timedelta(minutes=minutes)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "caller": "pr-5-reader", "workers": workers, "claim": None, "attempts": [],
+            "caller": caller, "workers": workers, "claim": None, "attempts": [],
             "diff": {"changed_lines": 10}, "payload": {"findings": []}})
 
     def ledger(self, dollars: float):
@@ -225,6 +225,12 @@ class ReadTests(HealthCase):
         self.write_projects()
         self.assertEqual(self.found(), {("WARN", "reads"), ("WARN", "tribunal-worker")})
 
+    def test_a_shadow_copy_waiting_for_its_window_is_no_late_read_but_a_real_read_is(self):
+        for caller, found in (("shadow-pr-419", set()), ("pr-5-reader", {("WARN", "reads")})):
+            with self.subTest(caller):
+                self.task("task_20261216_080000_aaaaaa", 100, ["tribunal*"], caller)
+                self.assertEqual(self.found(), found)
+
     def test_a_demand_driven_service_is_idle_not_stale_with_nothing_waiting(self):
         os.utime(self.records / "tribunal" / "decision_debate_1.json", (0, 0))
         rows = {r.service: r for r in self.report().rows}
@@ -305,6 +311,34 @@ class ConfigCliTests(HealthCase):
         code, text = self.run_cli("--project", "demo")
         self.assertEqual((code, text.splitlines()[-1]), (2, "FAIL: 2 problems"))
         self.assertEqual(self.run_cli("--project", "nope")[0], 2)
+
+
+class LaneDocTests(HealthCase):
+    def docs(self, text: str, **rule):
+        (Path(self.tmp.name) / "LANE.md").write_text(text, encoding="utf-8")
+        self.entry["lane_docs"] = {"files": ["LANE.md"], **rule}
+        self.write_projects()
+
+    def test_a_command_no_lane_doc_names_is_a_warn_naming_the_tool_and_file(self):
+        names = cli.build_parser()[1]
+        self.docs(" ".join(n for n in names if n not in ("where", "measure")), exclude=["measure"])
+        report = self.report()
+        self.assertEqual(report.unnamed_tools, [("where", "LANE.md")])
+        problem = [p for p in report.problems if p.where == "lane-docs"][0]
+        self.assertEqual(problem.file, "LANE.md")
+        self.assertEqual((problem.level, "add where to LANE.md" in problem.fix), ("WARN", True))
+
+    def test_a_project_with_every_command_named_has_no_warning(self):
+        self.docs(" ".join(cli.build_parser()[1]))
+        self.assertEqual(self.report().problems, [])
+
+    def test_a_bad_lane_docs_entry_is_refused_naming_the_fix(self):
+        for bad in ({"files": []}, {"files": "x"}, {"files": ["a"], "exclude": "m"}, {"files": ["a"], "other": 1}, []):
+            with self.subTest(bad):
+                self.entry["lane_docs"] = bad
+                self.write_projects()
+                with self.assertRaisesRegex(ProjectError, "lane_docs takes files"):
+                    self.report()
 
 
 if __name__ == "__main__":

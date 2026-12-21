@@ -3,6 +3,7 @@
 import re
 from typing import Dict, List, Optional
 
+from agent_tools import review
 from tasks import dispatch_state
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import Hub, HubError, Pull
@@ -13,7 +14,14 @@ DESIGN = re.compile(r"(?m)^\s*(?:\*\*)?Design intent:(?:\*\*)?\s*\S")
 COLD = re.compile(r"(?im)^\s*(?:[-*]\s*)?(?:\*\*)?cold[- ]read(?:\*\*)?:\s*\S")
 TROUBLE = ("conflict", "red", "held")
 FAULTS = ("lost", "failed", "unverified")
+ITEMS_QUOTED = 3
+CLAIM_CHARS = 90
+UNREAD = (review.ReviewError, OSError, ValueError, KeyError, TypeError)
 HOLD = "hold"
+
+
+class ReviewUnread(RuntimeError):
+    """The posted review's records or the head could not be read, so nothing may be armed past them."""
 
 
 class NotUnarmed(RuntimeError):
@@ -46,6 +54,29 @@ def trouble(pull: Pull) -> Optional[str]:
     if pull["review"] == "CHANGES_REQUESTED":
         return "held"
     return None
+
+
+def held_items(cfg: Config, pull: Pull) -> List[str]:
+    """The items of the latest posted review that hold at the pull request's head, one line each; none when that review is of another head or no review is posted; ReviewUnread when the records, the project or the head cannot be read."""
+    try:
+        if not review.posted(cfg.github, pull["number"]):
+            return []
+        rep = review.report(cfg.github, pull["number"], "open", review.repo_at(review.project(cfg.project), pull["head"]))
+    except UNREAD as exc:
+        raise ReviewUnread(str(exc)) from None
+    if rep.latest.get("head") != pull["head"]:
+        return []
+    holding = sorted((i for i in rep.items if i.state == review.HOLDS and i.latest), key=lambda i: i.severity != "blocker")
+    return [f"{i.severity} {i.file}:{i.line}: {' '.join(i.claim.split())[:CLAIM_CHARS]}" for i in holding]
+
+
+def held_problem(cfg: Config, pull: Pull) -> Optional[str]:
+    """held, with the first items quoted, when a review item holds at the head; None otherwise."""
+    items = held_items(cfg, pull)
+    if not items:
+        return None
+    more = f"; {len(items) - ITEMS_QUOTED} more" if len(items) > ITEMS_QUOTED else ""
+    return f"held: {len(items)} review items hold at the head: " + "; ".join(items[:ITEMS_QUOTED]) + more
 
 
 def overlapping(pull: Pull, others: List[Pull]) -> Optional[int]:
@@ -144,7 +175,10 @@ def handle(cfg: Config, hub: Hub, rec: dict, others: List[Pull]) -> Dict[str, ob
         return {"state": "unverified", "note": f"GitHub could not be read: {exc}"}
     if pull["state"] in ("MERGED", "CLOSED"):
         return {"state": pull["state"].lower(), "note": None}
-    problem = trouble(pull)
+    try:
+        problem = trouble(pull) or held_problem(cfg, pull)
+    except ReviewUnread as exc:
+        return {"state": "held", "note": f"the review records could not be read, never armed: {exc}"}
     if problem:
         return {"state": "held", "note": problem, "trouble": problem}
     if pull["draft"]:
@@ -163,7 +197,7 @@ def report(rec: dict, cfg: Config) -> str:
         state, "read the job log and decide")
     pr = f"#{rec['pr']}" if rec.get("pr") else "none"
     lines = [rec["item"], f"{rec['branch']}@{str(rec.get('head') or '-')[:7]}", f"pull request {pr}", said,
-             f"{rec['tokens']} tokens, ${rec['cost']:.2f}, {rec['wall_min']:.0f} min", f"next: {nxt}"]
+             f"{rec['tokens']} tokens, {'~' if rec.get('cost_est') else ''}${rec['cost']:.2f}, {rec['wall_min']:.0f} min", f"next: {nxt}"]
     return "\n".join(lines[:cfg.report_lines])
 
 

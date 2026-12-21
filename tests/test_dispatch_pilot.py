@@ -27,6 +27,7 @@ from tasks import (  # noqa: E402
     pr_watch,
 )
 from tasks.dispatch_env import Files  # noqa: E402
+from tasks.dispatch_job import JobError  # noqa: E402
 from tests.dispatch_fakes import (  # noqa: E402
     FakeClient,
     FakeHub,
@@ -52,15 +53,15 @@ class Monitor(unittest.TestCase):
     def mon(self, **budgets):
         return dispatch_budget.Monitor({k: float(v) for k, v in budgets.items()}, 0.0)
 
-    def test_tokens_sum_each_message_once_with_cache_reads(self):
+    def test_tokens_sum_each_message_once(self):
         m = self.mon(max_tokens=100)
         event = assistant("m1", 30)
         event["message"]["usage"].update(input_tokens=10, cache_read_input_tokens=20)
         m.feed(event, 1.0)
         m.feed(event, 2.0)
-        self.assertEqual(m.tokens, 60)
+        self.assertEqual(m.tokens, 40)
         self.assertIsNone(m.tripped(3.0))
-        m.feed(assistant("m2", 41), 4.0)
+        m.feed(assistant("m2", 61), 4.0)
         self.assertEqual(m.tripped(5.0).kind, "tokens")
 
     def test_wall_trips_after_the_minutes_from_the_start(self):
@@ -91,6 +92,14 @@ class Monitor(unittest.TestCase):
         m.feed(tool_done("c1"), 37 * MIN)
         self.assertIsNone(m.tripped(40 * MIN))
         self.assertEqual(m.tripped(42 * MIN + 1).kind, "stall")
+
+    def test_the_stall_timer_pauses_while_a_background_task_runs_and_resumes_when_none_do(self):
+        m = self.mon(stall_min=5)
+        m.feed({"type": "system", "subtype": "background_tasks_changed", "tasks": [{"task_id": "b1"}]}, 0.0)
+        self.assertIsNone(m.tripped(60 * MIN))
+        m.feed({"type": "system", "subtype": "background_tasks_changed", "tasks": []}, 61 * MIN)
+        self.assertIsNone(m.tripped(66 * MIN))
+        self.assertEqual(m.tripped(66 * MIN + 1).kind, "stall")
 
 
 class ClientRun(unittest.TestCase):
@@ -136,11 +145,11 @@ class Stops(unittest.TestCase):
             return completed("")
         if "rev-parse" in args:
             return completed(HEAD + "\n")
-        if "worktree" in args:
+        if "add" in args:
             Path(args[args.index("add") + 3]).mkdir(parents=True, exist_ok=True)
         return completed()
 
-    def go(self, hub, events):
+    def go(self, hub, events, run=None):
         rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", False, None)
         rec["lane"] = "dispatch1"
         proc = FakeClient(events, code=1)
@@ -148,13 +157,57 @@ class Stops(unittest.TestCase):
                 mock.patch("tasks.dispatch_budget.kill_tree", lambda p: None), \
                 mock.patch("tasks.dispatch_job.time.monotonic", lambda: 0.0):
             return dispatch_run.run_job(self.cfg, mock.Mock(), rec, hub, lambda key, text: self.sent.append(text) or text,
-                                        run=self.git, popen=lambda *a, **k: proc, fill=lambda: None)
+                                        run=run or self.git, popen=lambda *a, **k: proc, fill=lambda: None)
 
     def test_a_budget_trip_is_stopped_by_kind_keeps_its_pull_request_and_is_reported(self):
         out = self.go(FakeHub(raw_pull(draft=True, branch="dispatch/x")), [assistant("m1", 80)])
         self.assertEqual((out["state"], out["stop"], out["pr"], out["tokens"]), ("stopped", "tokens", 7, 80))
         self.assertIn("stopped: tokens", self.sent[0])
         self.assertEqual(dispatch_state.read_all(self.cfg.state_dir)[0]["stop"], "tokens")
+
+    def test_a_job_that_exits_with_uncommitted_work_is_unfinished_locked_and_reported(self):
+        calls = []
+
+        def git(args, **kw):
+            calls.append(args)
+            if "status" in args:
+                return completed(" M a.py")
+            if "lock" in args:
+                return completed()
+            return self.git(args, **kw)
+
+        out = self.go(FakeHub(), [assistant("m1", 10), result_event()], run=git)
+        self.assertEqual(out["state"], "unfinished")
+        self.assertIn("uncommitted", out["note"])
+        self.assertTrue(any("lock" in c for c in calls))
+        self.assertIn("unfinished", self.sent[0])
+
+    def test_a_budget_stop_with_a_dirty_tree_is_unfinished_locked_and_keeps_the_reason(self):
+        calls = []
+
+        def git(args, **kw):
+            calls.append(args)
+            if "status" in args:
+                return completed(" M a.py")
+            return self.git(args, **kw)
+        out = self.go(FakeHub(), [assistant("m1", 80)], run=git)
+        self.assertEqual((out["state"], out["stop"]), ("unfinished", "tokens"))
+        self.assertIn("stopped (tokens) with uncommitted work", out["note"])
+        self.assertTrue(any("lock" in c for c in calls))
+
+    def test_a_draft_end_with_a_dirty_tree_stays_draft_and_is_not_locked(self):
+        calls = []
+
+        def git(args, **kw):
+            calls.append(args)
+            return completed(" ?? stray.txt") if "status" in args else self.git(args, **kw)
+        out = self.go(FakeHub(raw_pull(draft=True, branch="dispatch/x")), [assistant("m1", 10), result_event()], run=git)
+        self.assertEqual(out["state"], "draft")
+        self.assertFalse(any("lock" in c for c in calls))
+
+    def test_a_clean_exit_with_no_pull_request_stays_blocked(self):
+        out = self.go(FakeHub(), [assistant("m1", 10), result_event()])
+        self.assertEqual(out["state"], "blocked")
 
     def test_a_client_that_dies_with_no_result_is_a_counted_failed_fault(self):
         out = self.go(FakeHub(), [])
@@ -209,6 +262,15 @@ class Retry(unittest.TestCase):
                                  self.run_git(ahead))
         return dispatch_state.read_all(self.cfg.state_dir)
 
+    def test_a_faulted_job_whose_pull_request_is_merged_or_closed_is_settled_not_retried(self):
+        for state in ("MERGED", "CLOSED"):
+            with self.subTest(state=state):
+                self.popen.reset_mock()
+                recs = self.retry([job(state="lost", fault="lost")], ahead=3, hub=FakeHub(raw_pull(state=state)))
+                self.assertEqual([r["state"] for r in recs], [state.lower()])
+                self.popen.assert_not_called()
+                self.assertIn(f"is {state.lower()}: no retry", self.said[-1])
+
     def test_a_lost_job_with_no_commits_restarts_fresh_and_keeps_its_fault(self):
         lost = job(state="lost", fault="lost", pr=None, head=None, worktree="/old")
         recs = self.retry([lost])
@@ -240,8 +302,10 @@ class Retry(unittest.TestCase):
             self.assertEqual(dispatch_retry.faulted([job(state="stopped", stop=stop)]), [])
         recs = self.retry([job(state="stopped", stop="tool", pr=None)])
         self.assertEqual(recs[-1]["retry"], "fresh")
-        again = self.retry([recs[0], job(state="stopped", stop="tool", pr=None, retry="fresh", round=1)])
-        self.assertEqual(again[-1]["note"], "build lock")
+        for holder, note in (("tree-a 5m", "build lock held by tree-a 5m"),
+                             (None, "a tool call pending too long, the build lock free")):
+            again = self.retry([recs[0], job(state="stopped", stop="tool", pr=None, retry="fresh", round=1, holder=holder)])
+            self.assertEqual(again[-1]["note"], note)
 
     def test_a_retry_waits_for_a_free_slot(self):
         self.cfg = self.cfg._replace(max_jobs=1)
@@ -261,16 +325,62 @@ class Retry(unittest.TestCase):
             return completed()
         fresh = job(kind="task", retry="fresh", prev_worktree=str(old), round=1, pr=None)
         dispatch_job.make_worktree(self.cfg, fresh, run)
-        self.assertEqual(calls[0][-3:], ["remove", "--force", str(old)])
+        self.assertEqual(next(c for c in calls if "remove" in c)[-3:], ["remove", "--force", str(old)])
         self.assertEqual(calls[-1][-5:-2], ["add", "-B", "dispatch/x"])
         self.assertTrue(calls[-1][-1].endswith("origin/main"))
         calls.clear()
         dispatch_job.make_worktree(self.cfg, job(kind="fix", prev_worktree=str(old), round=1), run)
-        self.assertEqual(calls[0][-3:], ["remove", "--force", str(old)])
+        self.assertEqual(next(c for c in calls if "remove" in c)[-3:], ["remove", "--force", str(old)])
         self.assertEqual(calls[-1][-1], "origin/dispatch/x")
         calls.clear()
         dispatch_job.make_worktree(self.cfg, job(kind="task", retry="resume", round=1), run)
         self.assertEqual(calls[-1][-1], "dispatch/x")
+
+    def test_an_earlier_worktree_with_work_or_a_lock_is_never_removed(self):
+        old = self.root / "old"
+        old.mkdir()
+        calls = []
+        cases = [("dirty", lambda c: completed(" M a.py") if "status" in c else completed()),
+                 ("locked", lambda c: completed(f"worktree {old}\nlocked reason\n") if "list" in c else completed())]
+        for label, answer in cases:
+            with self.subTest(label):
+                calls.clear()
+
+                def run(cmd, answer=answer, **kw):
+                    calls.append(cmd)
+                    return answer(cmd)
+                with self.assertRaises(JobError) as ctx:
+                    dispatch_job.make_worktree(self.cfg, job(kind="task", retry="fresh", prev_worktree=str(old), round=1), run)
+                self.assertIn("nothing was removed", str(ctx.exception))
+                self.assertFalse(any("remove" in c or "add" in c for c in calls))
+
+    def test_remove_worktree_leaves_a_locked_tree(self):
+        tree = self.root / "t"
+        tree.mkdir()
+
+        def run(cmd, **kw):
+            return completed("", 128, "cannot remove a locked working tree") if "remove" in cmd else completed()
+        with self.assertRaises(JobError):
+            dispatch_job.remove_worktree(self.cfg, {"worktree": str(tree)}, run)
+        self.assertTrue(tree.exists())
+        calls = []
+        dispatch_job.remove_worktree(self.cfg, {"worktree": str(tree)}, lambda c, **k: calls.append(c) or completed())
+        self.assertEqual(calls[-1][-3:], ["remove", "--force", str(tree)])
+
+    def test_a_retry_of_a_faulted_job_whose_tree_has_work_is_unfinished_and_locked(self):
+        tree = self.root / "kept"
+        tree.mkdir()
+        rec = job(state="failed", pr=None, worktree=str(tree), round=0)
+        calls, told = [], []
+
+        def run(cmd, **kw):
+            calls.append(cmd)
+            return completed(" M a.py") if "status" in cmd else completed()
+        out = dispatch_retry.start(self.cfg, FakeHub(), rec, [rec], lambda k, t: told.append(t) or t, mock.Mock(), run)
+        self.assertEqual(rec["state"], "unfinished")
+        self.assertIn("no retry", out)
+        self.assertTrue(any("lock" in c for c in calls))
+        self.assertTrue(told)
 
     def test_fill_reports_a_lost_job_and_retries_it(self):
         records = job(state="running", runner_pid=99999, pr=None)

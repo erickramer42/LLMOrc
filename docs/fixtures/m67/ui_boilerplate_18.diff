@@ -1,0 +1,14 @@
+diff --git a/python/havne/consent.py b/python/havne/consent.py
+index 3f1c2a9..8b7d4e0 100644
+--- a/python/havne/consent.py
++++ b/python/havne/consent.py
+@@ -4,6 +4,9 @@
+     "backup.title": "Save a copy of the stock calibration",
+     "consent.disclaimer": "Havne is not responsible for damage caused by a wrong tune.",
+     "backup.done": "Backup saved to the folder you chose.",
++    "tune.notes": "Notes for this tune",
++    "consent.stack": "Proceed at your own risk. Havne accepts no responsibility. Use is entirely at your own risk.",
++    "tune.author": "Author",
+     "revert.title": "Restore the stock calibration",
+     "flash.title": "Write the tune to the ECU",
+     "consent.intro": "Havne reads and writes the ECU memory.",

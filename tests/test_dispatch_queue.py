@@ -110,11 +110,12 @@ class Holds(unittest.TestCase):
 class Prompt(unittest.TestCase):
     def test_the_silent_rule_is_first_with_or_without_the_briefs_own(self):
         own = "Silent terminal: say nothing.\n\nTask: x"
-        self.assertEqual(dispatch_job.prompt(own), own)
+        self.assertEqual(dispatch_job.prompt(own), f"{own}\n\n{dispatch_job.FOREGROUND}")
         other = "You are dispatch1.\n\nTask: x"
         out = dispatch_job.prompt(other)
         self.assertTrue(out.startswith(dispatch_job.SILENT))
-        self.assertTrue(out.endswith(other))
+        self.assertIn(other, out)
+        self.assertTrue(out.endswith(dispatch_job.FOREGROUND))
 
     def test_the_task_ends_with_the_draft_stop_line(self):
         self.assertTrue(dispatch_job.task_with_land("do it").endswith(dispatch_job.LAND))
@@ -142,9 +143,9 @@ class CommandLine(unittest.TestCase):
             log = Path(tmp) / "s.log"
             log.write_text("not json\n" + json.dumps({"type": "result", "total_cost_usd": 1.5, "usage": {
                 "input_tokens": 10, "output_tokens": 5, "cache_read_input_tokens": 100}}) + "\n", encoding="utf-8")
-            self.assertEqual(dispatch_job.usage(log), (115, 1.5, True))
+            self.assertEqual(dispatch_job.usage(log), (15, 100, 1.5, True))
             log.write_text("{}\n", encoding="utf-8")
-            self.assertEqual(dispatch_job.usage(log), (0, 0.0, False))
+            self.assertEqual(dispatch_job.usage(log), (0, 0, 0.0, False))
 
 
 class State(unittest.TestCase):

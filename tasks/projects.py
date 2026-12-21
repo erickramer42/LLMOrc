@@ -17,7 +17,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Dict, List, NamedTuple, Optional, Tuple
 
-from tasks import route_rules, router, skills_config
+from tasks import lane_docs as lane_docs_rule
+from tasks import projects_ask, route_rules, router, skills_config
 from tasks.route_rules import RouteRule
 from tasks.router import Rule as RouterRule
 
@@ -158,6 +159,8 @@ class CoordinationRule(NamedTuple):
     start_silent: bool = True
     start_model: bool = False
     clients: Tuple[str, ...] = ()
+    ask_first_to: Optional[str] = None
+    ask_first: Tuple[str, ...] = ()
 
     def allows(self, rel: str) -> bool:
         return any(_glob(a).fullmatch(rel) for a in self.allowed)
@@ -210,8 +213,26 @@ class SplitRule(NamedTuple):
                      or self.lines is not None and lines > self.lines))
 
 
+def _main_checkout(root: Path) -> Optional[Path]:
+    try:
+        out = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                             cwd=root, capture_output=True, text=True, timeout=10, check=True).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return Path(out).parent if out else None
+
+
 def projects_path() -> Path:
-    return Path(os.environ.get("LLMORCH_PROJECTS_FILE") or REPO_ROOT / "projects.json")
+    env = os.environ.get("LLMORCH_PROJECTS_FILE")
+    if env:
+        return Path(env)
+    here = REPO_ROOT / "projects.json"
+    if here.exists():
+        return here
+    main = _main_checkout(REPO_ROOT)
+    if main is not None and (main / "projects.json").exists():
+        return main / "projects.json"
+    return here
 
 
 @dataclass(frozen=True)
@@ -255,6 +276,7 @@ class Project:
     coordination: Optional[CoordinationRule] = None
     decisions: Optional["decided.Rule"] = None
     skills: Tuple[Tuple[str, Tuple[Tuple[str, str], ...]], ...] = ()
+    lane_docs: Optional[lane_docs_rule.LaneDocs] = None
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
 
     def lease(self, worker: str) -> int:
@@ -548,7 +570,15 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    router=_router_rule(entry.get("router"), name),
                    coordination=_coordination_rule(entry.get("coordination"), name, path.parent),
                    decisions=_decisions_rule(entry.get("decisions"), name, path.parent),
-                   skills=_skills(entry.get("skills"), name))
+                   skills=_skills(entry.get("skills"), name),
+                   lane_docs=_lane_docs(entry.get("lane_docs"), name))
+
+
+def _lane_docs(entry, name: str):
+    try:
+        return lane_docs_rule.parse(entry, name)
+    except ValueError as exc:
+        raise ProjectError(str(exc)) from None
 
 
 def _skills(entry, name: str):
@@ -886,12 +916,12 @@ def _coordination_rule(entry, name: str, base: Path) -> Optional[CoordinationRul
         return None
     keys = ("lane_prefix", "coordinator", "state_dir", "board", "deny_file", "role_env", "role_value", "replaces",
             "report_lines", "landing", "scratch_dir", "explain_in_full", "safety_globs", "safety_label",
-            "coordinator_hand_check", "coordinator_arms_non_safety", "premise_after", "start_silent", "start_model", "clients")
+            "coordinator_hand_check", "coordinator_arms_non_safety", "premise_after", "start_silent", "start_model", "clients", "ask_first")
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"lane_prefix", "coordinator", "state_dir"} <= set(entry):
         raise ProjectError(f"project {name!r}: coordination takes lane_prefix, coordinator and state_dir, "
                            "and optional board, deny_file, role_env, role_value, replaces, report_lines, landing, "
                            "scratch_dir, explain_in_full, safety_globs, safety_label, coordinator_hand_check, "
-                           "coordinator_arms_non_safety, premise_after, start_silent, start_model and clients")
+                           "coordinator_arms_non_safety, premise_after, start_silent, start_model, clients and ask_first")
     clients = entry.get("clients", [])
     if not isinstance(clients, list) or not all(isinstance(c, str) and c for c in clients):
         raise ProjectError(f"project {name!r}: coordination.clients takes a list of client names, for example [\"mcp-json\"]; "
@@ -921,7 +951,7 @@ def _coordination_rule(entry, name: str, base: Path) -> Optional[CoordinationRul
     return CoordinationRule(prefix, coordinator, (base / Path(entry["state_dir"]).expanduser()).resolve(),
                             **_board_limits(entry.get("board", {}), name),
                             deny_file=(base / Path(deny).expanduser()).resolve() if deny else None,
-                            replaces=_replaces(entry.get("replaces", []), name), report_lines=lines, premise_after=after, clients=tuple(dict.fromkeys(clients)), **texts,
+                            replaces=_replaces(entry.get("replaces", []), name), report_lines=lines, premise_after=after, clients=tuple(dict.fromkeys(clients)), **texts, **projects_ask.parse(entry, name),
                             **_role(entry, coordinator, name))
 
 

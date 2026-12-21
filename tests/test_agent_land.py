@@ -128,6 +128,15 @@ class LandCase(unittest.TestCase):
         self.run_land(fake)
         self.assertTrue(fake.has("tests.test_user"))
 
+    def test_a_tests_mcp_module_runs_by_discover_with_tests_mcp_on_the_path(self):
+        (self.tree / "tests_mcp").mkdir()
+        (self.tree / "tests_mcp" / "test_durable.py").write_text("", encoding="utf-8")
+        fake = Fake(["mcp_server/a.py"])
+        self.run_land(fake, pytest=("tests/test_widget.py", "tests_mcp/test_durable.py"))
+        self.assertTrue(fake.has("-m unittest tests.test_widget"))
+        self.assertFalse(fake.has("tests_mcp.test_durable"))
+        self.assertTrue(fake.has("-m unittest discover -s tests_mcp -p test_durable.py"))
+
     def test_each_failing_step_stops_before_dev_moves(self):
         cases = {"conflict": "merge --no-edit", "affected": "tests.test_widget", "always": "tests.test_coord_state",
                  "docs": "docs_size.py", "comments": "comment_check.py", "dirty": "status --porcelain"}
@@ -197,6 +206,18 @@ class LandCase(unittest.TestCase):
         self.assertTrue(last.startswith("landed"))
         done.assert_not_called()
         self.assertTrue(any("pass --item" in line for line in self.out))
+
+    def test_a_worktree_named_lane_and_task_finds_the_lane_item(self):
+        self.proj.coordination = SimpleNamespace(lane_prefix="lane")
+        trees = f"worktree {self.root.parent}/lane4-drop\nHEAD {SHA}\nbranch refs/heads/feat/x\n"
+        fake = Fake(["agent_tools/a.py"], trees=trees)
+        with mock.patch.object(stop_writes, "check"), \
+                mock.patch.object(roadmap, "config", return_value=SimpleNamespace(file="f")), \
+                mock.patch.object(roadmap, "read", return_value=[{"id": "drop", "state": "doing", "lane": "lane4"}]), \
+                mock.patch.object(roadmap, "done") as done:
+            self.lander(fake).land()
+        done.assert_called_once()
+        self.assertEqual(done.call_args.args[1], "drop")
 
     def test_config_reads_the_land_block(self):
         with tempfile.TemporaryDirectory() as tmp:
