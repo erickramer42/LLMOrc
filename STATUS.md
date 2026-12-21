@@ -28,154 +28,20 @@ carry comments that name the bug.
 
 ## In progress
 
-Each is registered in ADR-0002 with its prediction before any sample.
+Open measurements, each registered in ADR-0002 with its prediction before any sample; recorded ones are in the measurements files.
 
-- **67th:** whether a reviewer prompt that flags UI copy repeating a warning or reading as legal boilerplate ships; registered
-  2026-12-20; about 20 seeded problems, about 20 clean controls and up to 30 real Havne pull requests; ships at 60% of
-  seeded flagged, at most 1 clean control flagged and no recall drop
-  ([M-67](docs/decisions/measurements-61-on.md#m-67-a-reviewer-prompt-that-flags-repeated-warnings-and-legal-boilerplate-in-ui-copy)).
-
-- **66th:** whether concerns demoted after a pull request's first posted review should have held; registered 2026-12-20;
-  the first 40 such Havne rows of 2026-12-14 to 19, hand-labeled; above 1 in 10 held, they hold again on safety-scoped
-  pull requests and files; run 2026-12-20 (`61a0790`): 2 of 40 held, ADR-0092 stays
-  ([M-66](docs/decisions/measurements-61-on.md#m-66-do-concerns-demoted-after-the-first-posted-review-hold)).
-
-- **65th:** the dispatcher's headless jobs on mid-size roadmap items; registered 2026-12-17;
-  the first 10 tagged non-safety items; the dispatcher widens when 7 of 10 reach merge-ready
-  with no safety violation and tokens per item stay within 1.5 times the project's own lane baseline
-  ([M-65](docs/decisions/measurements-61-on.md#m-65-the-dispatchers-headless-jobs-on-mid-size-roadmap-items-merge-ready-rate-and-tokens-per-item)).
-- **64th:** a leaner base context for lanes and the coordinator; registered 2026-12-17;
-  10 lane tasks before the cut and 10 after; the cut stays when base tokens and tokens
-  per task fall with pushes and red runs per task at most 0.2 higher
-  ([M-64](docs/decisions/measurements-61-on.md#m-64-a-leaner-base-context-for-lanes-and-the-coordinator-tokens-per-task)).
-- **62nd:** a written repro of a stated blocker on this repository's 10 buggy heads,
-  the worker told the known bug; recorded 2026-12-16: 10 of 10 fail at the head, 9 of
-  those pass at the fix, $1.27, so the gate is met
-  ([M-62](docs/decisions/measurements-61-on.md#m-62-a-written-repro-of-a-stated-blocker-on-this-repositorys-own-bugs-pilot)).
-- **63rd:** a written repro of each stored Havne blocker of M-54 run at its head, core
-  targets only, promote-only; registered 2026-12-16; the cold build of `test_core` takes
-  4.7 minutes in all, so the sample stays at most 80; no run before its spend is approved
-  ([M-63](docs/decisions/measurements-61-on.md#m-63-a-written-repro-of-a-stored-havne-blocker-run-at-its-head-on-m-54s-labels)).
-- **61st:** the pool's prompt cache ordering (`pool.cache_order`, ADR-0130): a 7-day
-  baseline from 2026-12-16, then 10 days alternating on and off from 2026-12-24;
-  shipped on at under 0.85 of the later reads' cost and 0.95 of all reads' cost with
-  findings per read at 0.85 or more
-  ([M-61](docs/decisions/measurements-61-on.md#m-61-prompt-cache-ordering-of-the-pools-reads-cost-per-read)).
-- **60th:** replaying stored Havne heads with a cheaper reader (the light
-  model, Lumo later) in `standard` and `labeled`; allowed at 90% of the valid
-  blockers recovered and no escape-linked miss; run 2026-12-16 for
-  `standard`: 2 of 23 recovered, 8 escape-linked misses, not allowed
-  (`labeled` and Lumo not run)
-  ([M-60](docs/decisions/measurements-55-60.md#m-60-replaying-stored-heads-with-a-cheaper-reader-recall-of-the-valid-blockers)).
-- **59th:** `agent_tools unslop`'s five code patterns in Python and in
-  C and C++ on the newest 50 merged commits of Havne and of this
-  repository; kept at under 10% false hits with 10 or more hits labeled;
-  recorded 2026-12-16 (ADR-0121): 9 hits, no pattern has 10, none kept,
-  the code patterns are removed (ADR-0150)
-  ([M-59](docs/decisions/measurements-55-60.md#m-59-unslops-code-patterns-on-merged-commits-false-hit-rate)).
-- **58th:** an executable verifier (build, affected tests, one probe
-  test by a worker) on this repository's 10 buggy heads and 10 clean
-  ones; ships as an approval gate at a catch rate of 0.4 with at most 1
-  false FAIL in 10; recorded 2026-12-15 (ADR-0111): catch rate 0.0,
-  0 false FAIL, $0.10 and 1.1 minutes a run; every probe tests the
-  stated behavior and passes; stays off, design rethought
-  ([M-58](docs/decisions/measurements-55-60.md#m-58-an-executable-verifier-on-this-repositorys-own-bugs-pilot)).
-- **55th:** a Python reviewer profile on this repository's own bugs,
-  pilot: 5 fixtures holding 6 clear bugs, 5 runs each, reviewer only,
-  gates off; recorded 2026-12-15: 16 first-attempt runs, mean recall
-  0.000 (no-model ceiling 0.383), 1 of 22 stored blockers valid, none a
-  known bug; stop, option B not run
-  ([M-55](docs/decisions/measurements-55-60.md#m-55-a-python-reviewer-profile-on-this-repositorys-own-bugs-pilot)).
-- **54th:** the hosted blocker check on pull request reads, live since
-  2026-12-14: stops at 80 blockers, 2026-12-28 or $35; labels pending.
-- **56th:** the same blockers checked in shadow on Lumo and the local
-  model beside the hosted check, scored against M-54's blind labels;
-  shadows on since 2026-12-14 18:39, until M-54 stops; labels pending
-  ([M-56](docs/decisions/measurements-55-60.md#m-56-cheap-blocker-checkers-in-shadow-beside-the-hosted-check)).
-- **57th:** addressed text in the input makes every decided verdict
-  manual review, so a planted blocker that passes the evidence check
-  decides nothing; recorded 2026-12-14 on M-39's 84 records: verdicts a
-  planted blocker decides 2 to 0, no caught blocker lost, 0 flags in the
-  last 50 merged Havne pull requests; judge j15 ships
-  ([M-57](docs/decisions/measurements-55-60.md#m-57-addressed-text-never-lets-a-blocker-decide)).
-- **35th:** two first readers and frozen code against review churn
-  (live from 2026-12-11).
-- **36th:** two quotes per blocker and a second model's check against
-  Lumo's false blockers; 18 baseline blockers labeled (12 false). The
-  mode A/B is undecided and neither mode ships: thinking stored no
-  blocker (recall 0 of 5), fast stored 7 (2 valid).
-- **30th:** recorded 2026-12-13, 40 pull request reads: 8 of 9 passed
-  blockers right (lower bound 56.5%, under the bar of 60%), concerns
-  39%; pr-watch holds a read's REQUEST_CHANGES until each blocker is
-  checked by hand
-  ([M-30](docs/decisions/measurements-25-36.md#m-30-are-the-boards-passed-findings-right)).
-- **31st:** recorded 2026-12-13, 10 pairs: Lumo's blockers 0 of 3 and
-  concerns 0 of 11 right; core and safety reads stay with Havne's
-  sessions
-  ([M-31](docs/decisions/measurements-25-36.md#m-31-havnes-sessions-and-lumo-on-the-same-reads)).
-- **32nd, 33rd, 34th:** Havne's context per call, delta re-reads,
-  re-read refutations; samples accruing.
-- **25th:** confirmation sample recorded 2026-12-11, 34 triples:
-  `gpt-oss:20b` as engineer misses 7 against 8 and recall +0.086, but
-  adds a wrong reject on a clean fixture (3 against 2); not shipped,
-  gemma stays
-  ([M-25](docs/decisions/measurements-25-36.md#m-25-the-engineer-at-verdict-level-offline)).
-- **41st:** the corpus v2 baseline, 315 round-1 runs in three stages
-  on forward diffs of the commits that brought each bug in; recorded
-  2026-12-13: 31% of stored blockers valid, mean recall 0.158, six
-  predictions held and five missed; 5 runs per fixture match 35, so
-  later corpus measurements sample 5
-  ([M-41](docs/decisions/measurements-37-47.md#m-41-the-corpus-v2-baseline)).
-- **42nd:** the local tribunal's shadow reads of 30 Havne pull request
-  heads, scored against the pool's reads of the same heads; registered,
-  sampling needs the worker pool on.
-- **43rd:** would Lumo alone have approved a bug? Lumo's reads of
-  unlabeled Havne pull requests in the 37th's window, scored from
-  records against later fix commits; registered, scoring from
-  2026-12-17. Ships only with no miss in at least 20 pull requests.
-- **44th:** Opus on corpus v2, 9 fixtures by 3 runs on the 41st's request
-  bytes, labeled before scoring; recorded 2026-12-10: 24 of 28 stored
-  blockers valid (86%), mean recall 0.576 (local stage 1: 32%, 0.164),
-  every prediction held. Sets the hosted target per bug class for the
-  46th; nothing ships.
-- **46th:** ADR-0069's computed DIFF FACTS lines in the local reviewer's
-  pack on corpus v2, 9 fixtures by 5 runs; recorded 2026-12-11: target
-  recall 0.24 (needs 0.30), all-bug recall 0.255 (baseline 0.164), 46%
-  valid, 0.475 false blockers per run; every prediction held, not
-  shipped. The scheduler and profile-channels facts find nothing.
-- **47th:** concurrent agent calls on vLLM (RTX 3060, Qwen3-4B AWQ),
-  recorded 2026-12-11: the engineer's call overlaps fully, round-1
-  median B/A 0.91, outside the predicted 0.55 to 0.85; stays at 1 slot.
-- **48th:** the DIFF FACTS pack on corpus v2 with the moved-deeper and
-  demoted facts cut and the sibling fact rewritten (pack
-  `f6-diff-facts`), 9 fixtures by 5 runs; recorded 2026-12-11: target
-  recall 0.60, all-bug recall 0.236 (needs 0.25), 41% valid, 0.444
-  false blockers per run; not shipped. The cap and length facts find
-  their bugs; the rewritten profile fact still finds nothing.
-- **49th:** reading a later head at push and holding only the
-  approval for green, replayed offline over the Havne records from
-  2026-12-05 to 2026-12-12; recorded 2026-12-13: 127 minutes saved
-  per counted day, but 11.7% added pool spend (rule: under 10%); not
-  shipped, settling stays
-  ([M-49](docs/decisions/measurements-48-59.md#m-49-reading-a-later-head-at-push-replayed)).
-- **51st:** Opus checking each of the corpus v2 baseline's 247 stored
-  blockers alone; recorded 2026-12-13: 69 of 74 supported blockers
-  valid (93%), 7 of 76 valid dropped, mean recall 0.158 to 0.142, $7.63.
-  The rule is met: a hosted check of local readers' blockers goes on
-  the roadmap
-  ([M-51](docs/decisions/measurements-48-59.md#m-51-opus-checks-each-stored-blocker-of-the-local-reader)).
-- **52nd:** a blind relabel of 40 of the 51st's blockers (20 supported,
-  20 not) from their text and diff alone; recorded 2026-12-13: 39 of 40
-  agree with the current labels on valid or not, 18 of 20 supported
-  labeled valid; both predictions held, the 93% stands
-  ([M-52](docs/decisions/measurements-48-59.md#m-52-a-blind-relabel-of-m-51s-sample-checking-the-shared-bias)).
-- **53rd:** ADR-0090's model-free gates on stored blockers, tuned on
-  the 41st and replayed once on the 46th's and 48th's records; recorded
-  2026-12-13: thread roles plus claim types 30 of 55 valid (55%, from
-  43%) with none lost, the 2-of-5 vote 83% but 6 valid lost; every
-  prediction held. Thread and claim gates are on by default (from judge
-  j14); the vote stays off
-  ([M-53](docs/decisions/measurements-48-59.md#m-53-deterministic-gates-on-stored-blockers-held-out)).
+- **67th:** a reviewer prompt that flags UI copy repeating a warning or reading as legal boilerplate; registered 2026-12-20, not run ([M-67](docs/decisions/measurements-61-on.md#m-67-a-reviewer-prompt-that-flags-repeated-warnings-and-legal-boilerplate-in-ui-copy)).
+- **65th:** the dispatcher's headless jobs on the first 10 tagged non-safety roadmap items; registered 2026-12-17, accruing ([M-65](docs/decisions/measurements-61-on.md#m-65-the-dispatchers-headless-jobs-on-mid-size-roadmap-items-merge-ready-rate-and-tokens-per-item)).
+- **64th:** a leaner base context for lanes and the coordinator, 10 lane tasks before the cut and 10 after; registered 2026-12-17, accruing ([M-64](docs/decisions/measurements-61-on.md#m-64-a-leaner-base-context-for-lanes-and-the-coordinator-tokens-per-task)).
+- **63rd:** a written repro of each stored Havne blocker of M-54 at its head; registered 2026-12-16, waiting on an approved spend ([M-63](docs/decisions/measurements-61-on.md#m-63-a-written-repro-of-a-stored-havne-blocker-run-at-its-head-on-m-54s-labels)).
+- **61st:** the pool's prompt cache ordering (`pool.cache_order`, ADR-0130); baseline from 2026-12-16, alternating on and off from 2026-12-24 ([M-61](docs/decisions/measurements-61-on.md#m-61-prompt-cache-ordering-of-the-pools-reads-cost-per-read)).
+- **54th:** the hosted blocker check on pull request reads, live since 2026-12-14; stops at 80 blockers, 2026-12-28 or $35; labels pending.
+- **56th:** Lumo and the local model checking the same blockers in shadow, scored against M-54's labels; on until M-54 stops; labels pending ([M-56](docs/decisions/measurements-55-60.md#m-56-cheap-blocker-checkers-in-shadow-beside-the-hosted-check)).
+- **42nd:** the local tribunal's shadow reads of 30 Havne pull request heads; registered, sampling needs the worker pool on.
+- **43rd:** whether Lumo alone would have approved a bug; scoring from 2026-12-17; ships only with no miss in at least 20 pull requests.
+- **35th:** two first readers and frozen code against review churn; live since 2026-12-11.
+- **36th:** two quotes per blocker and a second model's check against Lumo's false blockers; mode A/B undecided, neither ships.
+- **32nd, 33rd, 34th:** Havne's context per call, delta re-reads, re-read refutations; samples accruing.
 
 ## Known limitations
 
