@@ -73,6 +73,9 @@ def _pushed(tree: Path, branch: str, run: Callable) -> Optional[str]:
 def _finish(cfg: Config, hub: Hub, rec: dict, pushed: Optional[str]) -> dict:
     """The record's change at the client's exit: a task ends at a draft pull request, a fix at the pull request as the project leaves it."""
     if rec["kind"] == "task":
+        blocked = dispatch_end.open_safety(cfg, hub, rec) if rec["safety"] and pushed else None
+        if blocked:
+            return {**blocked, "head": pushed}
         found = dispatch_end.end_check(hub, rec)
         if found.get("head") and pushed and found["head"] != pushed:
             return {"state": "blocked", "pr": found["pr"], "head": pushed,
@@ -255,7 +258,7 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
         return f"no fix job for #{rec['pr']}: {exc}"
     rnd = len(fixes) + 1
     new = dispatch_state.new_record(rec["item"], "fix", rec["text"], rec["model"], _raised(rec["effort"], rnd),
-                                    False, rec["area"], rec["round"] + 1)
+                                    False, rec["area"], rec["round"] + 1, rec.get("intent"))
     new.update(pr=rec["pr"], head=rec["head"], lane=rec["lane"], note=problem, prev_worktree=rec.get("worktree"), **scope)
     if not launch(cfg, new, popen):
         return f"no fix job for #{rec['pr']}: {new['note']}"

@@ -16,6 +16,7 @@ from tasks import (  # noqa: E402
     ci_line,
     dispatch,
     dispatch_budget,
+    dispatch_cold,
     dispatch_config,
     dispatch_event,
     dispatch_job,
@@ -33,6 +34,7 @@ from tests.dispatch_fakes import (  # noqa: E402
     FakeHub,
     assistant,
     completed,
+    good_evidence,
     make_config,
     raw_pull,
     tool_done,
@@ -233,7 +235,7 @@ class Stops(unittest.TestCase):
         recs = [job(stop="tokens"), job(stop="tokens", round=1), job(fault="lost", round=2), job(fault="unverified", round=3),
                 job(hand_armed=True, round=4, rechecks=2)]
         self.assertEqual(dispatch_state.counts(recs),
-                         "lost 1, unverified 1, failed 0; stops: tokens 2; armed after a hand check 1; rechecks 2")
+                         "lost 1, unverified 1, failed 0; stops: tokens 2; armed after a hand check 1; armed by the owner 0; rechecks 2")
 
 
 class Retry(unittest.TestCase):
@@ -522,9 +524,10 @@ class ArmHold(unittest.TestCase):
         both = FakeHub(raw_pull(), raw_pull(number=8, files=("src/a.py",)))
         dispatch_state.write(self.cfg.state_dir, job(item="y", pr=8))
         self.assertEqual(self.handle(both, job())["state"], "held")
-        safety = FakeHub(raw_pull(files=("src/safe/x.py",), body="Design intent: x\nCold read: y did not write it"))
+        safety = FakeHub(raw_pull(files=("src/safe/x.py",), body="Design intent: x"))
         safety.pulls[8] = raw_pull(number=8, files=("src/safe/x.py",))
-        self.assertEqual(self.handle(safety, job(safety=True))["state"], "merge-ready")
+        with mock.patch.object(dispatch_cold, "evidence", return_value=good_evidence()):
+            self.assertEqual(self.handle(safety, job(safety=True, intent="x"))["state"], "merge-ready")
 
     def test_the_default_still_arms_and_the_switch_takes_auto_or_hold_only(self):
         auto = make_config(Path(self.tmp.name))

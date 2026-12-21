@@ -11,6 +11,7 @@ MODELS = ("opus", "sonnet", "haiku", "fable")
 MODEL_ID = re.compile(r"[a-z][a-z0-9]*-[a-z0-9][a-z0-9.-]*")
 WORD = re.compile(r"[a-z0-9][a-z0-9_-]*")
 ID_WORDS = 6
+INTENT = re.compile(r"Design intent:\s*(.+?)(?=\s+[A-Z][A-Za-z ]{0,30}:\s|$)")
 OPEN_STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "unverified")
 
 
@@ -23,6 +24,7 @@ class Item(NamedTuple):
     area: Optional[str]
     line: int
     after: Optional[str] = None
+    intent: Optional[str] = None
 
 
 class Problem(NamedTuple):
@@ -68,8 +70,12 @@ def parse_line(number: int, raw: str) -> Tuple[Optional[Item], Optional[Problem]
         return None, Problem(number, raw[:60], why)
     text = re.sub(r"\s+", " ", TAG.sub("", raw)).strip()
     text = re.sub(r"^-\s*", "", text)
+    found = INTENT.search(text)
+    intent = found.group(1).strip() if found else None
+    if fields["safety"] and not intent:
+        return None, Problem(number, raw[:60], "a safety line carries 'Design intent: <what the change must keep true, and why>' in its text")
     return Item(fields["slug"] or slug_of(text), text, fields["model"], fields["effort"], fields["safety"],
-                fields["area"], number, fields["after"]), None
+                fields["area"], number, fields["after"], intent), None
 
 
 def parse(lines: List[str]) -> Tuple[List[Item], List[Problem]]:

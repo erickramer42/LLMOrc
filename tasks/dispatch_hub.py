@@ -2,7 +2,9 @@
 
 import json
 import os
+import re
 import subprocess
+import tempfile
 from typing import Callable, List, Optional
 
 from tasks import stop_writes
@@ -30,11 +32,16 @@ class Pull(dict):
         return "green"
 
 
+def _armed_by(request: Optional[dict]) -> Optional[str]:
+    who = (request or {}).get("enabledBy")
+    return who.get("login") if isinstance(who, dict) else who
+
+
 def _pull(raw: dict) -> Pull:
     return Pull(number=raw["number"], state=raw["state"], draft=bool(raw.get("isDraft")), head=raw.get("headRefOid"),
                 branch=raw.get("headRefName"), files=[f["path"] for f in raw.get("files") or []],
                 labels=[lab["name"] for lab in raw.get("labels") or []], body=raw.get("body") or "",
-                armed=bool(raw.get("autoMergeRequest")), mergeable=raw.get("mergeable"),
+                armed=bool(raw.get("autoMergeRequest")), armed_by=_armed_by(raw.get("autoMergeRequest")), mergeable=raw.get("mergeable"),
                 review=raw.get("reviewDecision") or "", rollup=raw.get("statusCheckRollup") or [])
 
 
@@ -77,3 +84,29 @@ class Hub:
     def disarm(self, number: int) -> None:
         stop_writes.check("dispatch disarm", repo=self.repo)
         self._gh("pr", "merge", str(number), "--repo", self.repo, "--disable-auto")
+
+    def _with_body(self, text: str, *args: str) -> str:
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "body.md")
+            with open(path, "w", encoding="utf-8", newline="\n") as out:
+                out.write(text)
+            return self._gh(*args, "--body-file", path)
+
+    def create(self, branch: str, title: str, body: str, base: str, labels: List[str]) -> int:
+        """A draft pull request for the branch with the labels; its number."""
+        stop_writes.check("dispatch create", repo=self.repo)
+        extra = [a for label in labels for a in ("--label", label)]
+        out = self._with_body(body, "pr", "create", "--repo", self.repo, "--head", branch, "--base", base,
+                              "--title", title, "--draft", *extra)
+        found = re.search(r"/pull/(\d+)", out)
+        if not found:
+            raise HubError(f"gh pr create: no pull request number in the answer: {out.strip()[:200]}")
+        return int(found.group(1))
+
+    def label(self, number: int, name: str) -> None:
+        stop_writes.check("dispatch label", repo=self.repo)
+        self._gh("pr", "edit", str(number), "--repo", self.repo, "--add-label", name)
+
+    def edit_body(self, number: int, body: str) -> None:
+        stop_writes.check("dispatch edit body", repo=self.repo)
+        self._with_body(body, "pr", "edit", str(number), "--repo", self.repo)

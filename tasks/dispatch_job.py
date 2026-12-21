@@ -22,7 +22,13 @@ SILENT = ("Silent terminal: write to the terminal only what the owner must act o
           "and nudges get no text. Act, record state, end the turn empty.")
 LAND = ("Land step for this run, replacing any land step above: open the pull request as a draft and stop. Do not mark "
         "it ready, do not arm auto-merge, and do not wait for CI or review.")
+SAFETY_LAND = ("Land step for this run, replacing any land step above: this is a safety change. Keep the Design intent "
+               "above true and say in the body how the change keeps it. Push the branch, write the pull request body "
+               "to {body} (untracked), and stop. The runner opens the draft pull request; do not open one, do not mark "
+               "it ready, do not arm auto-merge, and do not wait for CI or review.")
+BODY_FILE = ".dispatch-body.md"
 DISALLOWED = ("Bash(gh pr merge:*)", "Bash(gh pr ready:*)", "Bash(gh api graphql:*)")
+SAFETY_DISALLOWED = ("Bash(gh pr create:*)",)
 FOREGROUND = ("Run every build and test in the foreground and wait for it in the same tool call; never run one in the "
               "background and never end your turn to wait for a result: under this run ending your turn ends the job.")
 RESUMED = "This worktree holds uncommitted work from the last round: read it, finish it and commit it."
@@ -60,8 +66,8 @@ def prompt(footer: str) -> str:
     return f"{head}\n\n{FOREGROUND}"
 
 
-def task_with_land(text: str) -> str:
-    return f"{text}\n\n{LAND}"
+def task_with_land(text: str, safety_body: Optional[Path] = None) -> str:
+    return f"{text}\n\n{SAFETY_LAND.format(body=safety_body) if safety_body else LAND}"
 
 
 def argv(cfg: Config, rec: dict, files: Files) -> List[str]:
@@ -73,7 +79,7 @@ def argv(cfg: Config, rec: dict, files: Files) -> List[str]:
         out += [cfg.mcp_flag, str(files.mcp)]
     if cfg.allowed_tools:
         out += ["--allowed-tools", *cfg.allowed_tools]
-    out += ["--disallowed-tools", *DISALLOWED]
+    out += ["--disallowed-tools", *DISALLOWED, *(SAFETY_DISALLOWED if rec.get("safety") else ())]
     cost = cfg.budget("max_cost_usd")
     return out + (["--max-budget-usd", f"{cost:g}"] if cost else [])
 
@@ -186,7 +192,7 @@ def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int
         return brief.build(proj, lane, pr=pr, only=rec.get("only") or None, note=rec.get("owner_note") or "")
     task = cfg.state_dir / "tasks" / f"{rec['item']}-{rec['round']}.txt"
     task.parent.mkdir(parents=True, exist_ok=True)
-    text = task_with_land(rec["text"])
+    text = task_with_land(rec["text"], tree / BODY_FILE if rec["safety"] else None)
     if rec.get("retry") == "reuse":
         text = f"{text}\n\n{RESUMED}"
     task.write_text(text, encoding="utf-8")

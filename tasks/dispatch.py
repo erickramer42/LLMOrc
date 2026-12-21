@@ -119,7 +119,7 @@ def _settle_records(cfg: Config, records: List[dict], hub: Optional[Hub], notify
 
 
 def _new(cfg: Config, item: dispatch_queue.Item, records: List[dict]) -> dict:
-    rec = dispatch_state.new_record(item.id, "task", item.text, item.model, item.effort, item.safety, item.area)
+    rec = dispatch_state.new_record(item.id, "task", item.text, item.model, item.effort, item.safety, item.area, intent=item.intent)
     rec["lane"] = f"{cfg.lane_name}{dispatch_state.lane_number(records)}"
     return rec
 
@@ -190,6 +190,8 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
         if rec["state"] != before:
             dispatch_run.notice(cfg, rec, notify)
             dispatch_state.write(cfg.state_dir, rec)
+        if changes.get("cold_wait"):
+            notify(f"dispatch:{rec['item']}:{rec['round']}:cold-wait", f"{rec['item']} #{number} draft: {rec['note']}")
         say(f"#{number}: {rec['state']}" + (f" ({rec['note']})" if rec.get("note") else ""))
     else:
         say(f"#{number}: nothing to do")
