@@ -212,6 +212,12 @@ holds `off`. Before claiming, a pass asks the route's command one token
 (`--max-tokens 1`, prompt `ok`): 402 or 429 turns the route off as above with no
 read claimed; any other failure is left to the reads.
 
+**Unparsable replies.** A reply the pool cannot parse (no items list, not one JSON
+object, more than one answer) is kept, cut at 20,000 characters under its reason, in
+`worker_pool/<project>.replies/` beside the pass log, one file per reply. At the
+second kept reply for one read and head the pool stops claiming that read, and the
+claim's end reason on the board says so; another reader takes it.
+
 ## ADR-0080: Each Commit Merged to the Main Line Gets One Cold Read Through the Side Route
 
 Status: Accepted
