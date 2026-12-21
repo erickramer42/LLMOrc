@@ -124,7 +124,7 @@ def safety_rules(rule: CoordinationRule, given: Dict[str, str]) -> Dict[str, str
         return {"safety_start_rule": ""}
     what = safety_what(rule)
     return {"safety_start_rule": f" A task that will open a safety pull request (one that {what}) carries \"Design intent:\" in its start: what the change must keep true, and why.",
-            "land_rule": given["land_rule"] + f" A safety pull request (one that {what}) is armed by the owner, never by you or a lane; it needs \"Design intent:\" in its start and its body and an independent cold read before the lane's first push.",
+            "land_rule": given["land_rule"] + " A safety pull request (defined in Hand out a task) is armed by the owner, never by you or a lane; it needs \"Design intent:\" in its start and its body and an independent cold read before the lane's first push.",
             "lane_land_rule": given["lane_land_rule"] + f" A safety pull request (one that {what}) is different: put \"Design intent:\" in its body, get an independent cold read of the diff from a reader who did not write it before your first push, and never arm its merge; the owner arms it."}
 
 

@@ -88,7 +88,8 @@ class ConfigTests(SelfServeCase):
         self.configure({**BLOCK})
         rule = load_project("demo", self.projects).coordination
         given = coord_text.values(rule, "board", project="demo")
-        self.assertIn("## Before you message boss", given["ask_first_rule"])
+        self.assertEqual(len(given["ask_first_rule"].strip().splitlines()), 1)
+        self.assertIn("Before you message boss", given["ask_first_rule"])
         self.assertIn("pr-decide --project demo --pr N --item N --why", given["ask_first_rule"])
         for role in ("lane", "coordinator"):
             text = coord_text.render((coord_text.PLUGIN_DIR / "skills" / role / "SKILL.md").read_text(encoding="utf-8"), given)

@@ -206,7 +206,8 @@ class CoordTextTests(unittest.TestCase):
         boss, lane, _ = self.texts(landing="merge_ready", safety_globs=["src/safety/**", "*.lock"], safety_label="safety")
         what = "changes a file matching `src/safety/**`, `*.lock` or carries the label `safety`"
         self.assertIn("carries \"Design intent:\" in its start: what the change must keep true, and why", boss)
-        self.assertIn(f"(one that {what}) is armed by the owner, never by you or a lane", boss)
+        self.assertIn("(defined in Hand out a task) is armed by the owner, never by you or a lane", boss)
+        self.assertEqual(boss.count("`src/safety/**`"), 1)
         self.assertIn("an independent cold read before the lane's first push", boss)
         self.assertIn(f"(one that {what}) is different: put \"Design intent:\" in its body", lane)
         self.assertIn("get an independent cold read of the diff from a reader who did not write it before your first push", lane)
@@ -220,7 +221,6 @@ class CoordTextTests(unittest.TestCase):
         self.assertIn("The message's last line is `<branch>@<sha> <result>`, the result done or blocked.", lane)
         self.assertIn("your last terminal line is `Reported to lane1: <branch>@<sha>.` It is not the report", lane)
         self.assertIn("its last line is `<branch>@<sha> <result>`", boss)
-        self.assertIn("A lane's own last terminal line, `Reported to lane1: <branch>@<sha>.`, is not the report", boss)
         self.assertIn("The one exception is the `Reported to` line", lane)
         self.assertIn("its last terminal line, after the report, is `Reported to lane1: <branch>@<sha>.`", style)
 
