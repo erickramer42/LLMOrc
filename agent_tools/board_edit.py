@@ -58,6 +58,21 @@ def set_row(text: str, r: board_check.Rules, key: str, task: str, given: dict | 
     return "\n".join(lines)
 
 
+def add_line(text: str, section: str, line: str) -> str:
+    """The text with `line` appended under the `## section` heading, after that section's last non-blank line."""
+    if "\n" in line or "\r" in line or not line.strip():
+        raise BoardEditError("the line is one non-empty line: join it")
+    heading = section if section.startswith("## ") else f"## {section}"
+    lines = text.split("\n")
+    bounds = _bounds(lines, heading)
+    if bounds is None:
+        raise BoardEditError(f"no {heading!r} section: name an existing one")
+    start, end = bounds
+    last = max((i for i in range(start + 1, end) if lines[i].strip()), default=start)
+    lines.insert(last + 1, line)
+    return "\n".join(lines)
+
+
 def _row(cells: list[str]) -> str:
     return "| " + " | ".join(cells) + " |"
 

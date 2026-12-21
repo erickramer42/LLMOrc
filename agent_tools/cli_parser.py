@@ -366,8 +366,8 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     ft.add_argument("--touching", nargs="+", metavar="PATH", help="print the features whose files or core files include these paths, own files first")
     d = sub.add_parser("board", help="Edit the project's coordination table")
     d.nested = d.add_subparsers(dest="board_command")
-    sr = d.nested.add_parser("set-row", help="Replace one row, found by its first cell, in place; a dry "
-                                             "run when the file is tracked")
+    sr = d.nested.add_parser("set-row", help="Replace one row, found by its first cell, in place and print "
+                                             "nothing; a tracked file is a dry run that prints the diff")
     sr.add_argument("key", help="the row's first cell, the lane name exactly")
     sr.add_argument("text", help="the Task cell's new text, or a whole row starting with |")
     sr.add_argument("--project", help="the projects.json project (default: the one with github)")
@@ -386,7 +386,10 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     br = d.nested.add_parser("replace", help="Replace a text found exactly once; trims and refuses as session does")
     br.add_argument("old")
     br.add_argument("new")
-    for p in (bc, bs, br):
+    ba = d.nested.add_parser("add-line", help="Append one line under a section; trims and refuses as session does")
+    ba.add_argument("text", help="the line to add")
+    ba.add_argument("--section", required=True, help="the section's name, such as Owner or ## Owner")
+    for p in (bc, bs, br, ba):
         p.add_argument("--project", help="the projects.json project (default: the one with github)")
     pc = sub.add_parser("precheck", help="A project's cheap CI checks run locally on a git range, "
                                          "and clang-tidy on its changed C++")

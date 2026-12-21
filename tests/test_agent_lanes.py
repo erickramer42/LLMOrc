@@ -171,10 +171,8 @@ class SetRowTests(ProjectCase):
     def test_a_cell_text_replaces_the_task_cell_and_no_other_line_moves(self):
         status, out, err = self.set_row("havne3", "cleared")
         expected = [line.replace("| clear-ready (#230 open) |", "| cleared |") for line in SESSIONS]
-        self.assertEqual((status, err), (0, ""))
+        self.assertEqual((status, out, err), (0, "", ""))
         self.assertEqual(self.board_lines(), expected)
-        self.assertIn("-| havne3 | model-b | clear-ready (#230 open) |", out)
-        self.assertIn("+| havne3 | model-b | cleared |", out)
 
     def test_a_whole_row_replaces_the_row_when_its_first_cell_is_the_key(self):
         row = "| havne2 | model-a | clear-ready (#229 open) |"
