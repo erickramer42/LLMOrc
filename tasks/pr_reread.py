@@ -4,11 +4,13 @@ import json
 from pathlib import Path
 from typing import List, Optional, Tuple
 
+from agent_tools import review_decided
 from tasks import kinds, pr_answers, pr_github, pr_pair, pr_review, pr_verify
 from tasks.board import CLAIMED, DONE, FAILED, OPEN, WITHDRAWN, Board, TaskError
 from tasks.projects import Project
 
 MAX_REREADS = 2
+DECIDED = "pr-decide"
 QUESTION = ("The pull request's author replied to these findings after the review. "
             "Judge each from the code at this commit.")
 
@@ -78,6 +80,21 @@ def _new_replies(gh: pr_github.GitHub, number: int, record: dict) -> List[dict]:
     return pr_answers.unanswered(record, gh.replies(number, author))
 
 
+def _decided(board: Board, proj: Project, gh: pr_github.GitHub, number: int, record: dict,
+             items: List[dict]) -> Optional[str]:
+    """The step once the owner decided every concern standing at the head (pr-decide): the review
+    is posted again with them set aside, so a clean draft gets its COMMENT; None while one is open."""
+    rows = review_decided.load(proj.github, number)
+    found = [(c, rows.get((c["file"], c["quote"]))) for c in items]
+    if not items or not all(row for _, row in found):
+        return None
+    dropped = [(c, {"file": c["file"], "quote": c["quote"],
+                    "reason": f"the owner decided it ({row['id']}): {row['why']}"}) for c, row in found]
+    out = pr_review.review(board, proj.name, number, gh, reread=(DECIDED, dropped))
+    return (f"posted: {out['review']['event']} at {record['head'][:12]} after the owner decided "
+            f"{len(dropped)} concerns")
+
+
 def step(board: Board, proj: Project, gh: pr_github.GitHub, number: int, path: Path,
          record: dict) -> Optional[str]:
     """pr-watch's step for a head whose review is not an approval: settle the
@@ -96,6 +113,9 @@ def step(board: Board, proj: Project, gh: pr_github.GitHub, number: int, path: P
     labeled = pr_review.FULL_READ_LABELS.intersection(record.get("labels") or [])
     if not items or (labeled and pr_review._read_in_part(view)):
         return None
+    settled = _decided(board, proj, gh, number, record, items)
+    if settled:
+        return settled
     new = _new_replies(gh, number, record)
     if not new:
         return None

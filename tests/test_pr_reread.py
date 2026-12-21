@@ -2,14 +2,19 @@
 
 import clean_env  # noqa: F401  # isort: skip
 import json
+import os
+import shutil
 import sys
+import tempfile
 from pathlib import Path
+from unittest import mock
 
 TESTS = Path(__file__).resolve().parent
 for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
+from agent_tools import review_decided  # noqa: E402
 from tasks import kinds, pr_actions, pr_reread, pr_review, worker_pool  # noqa: E402
 from test_pr_review import NEW_LINE, PullTestCase, blocker  # noqa: E402
 from test_worker_pool import POOL, FakeCli  # noqa: E402
@@ -68,6 +73,23 @@ class RereadTests(PullTestCase):
                       record["review"]["body"])
         audit = pr_reread.refutations_path(self.board, "owner/demo").read_text(encoding="utf-8")
         self.assertEqual([json.loads(r)["reread"] for r in audit.splitlines()], [task_id])
+
+    def test_a_draft_s_concerns_all_decided_post_its_clean_comment_again_once(self):
+        records = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, records, ignore_errors=True)
+        patcher = mock.patch.dict(os.environ, {"LLMORCH_RECORDS_DIR": str(records)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.fake.pull["draft"] = True
+        self.assertIsNone(self.step())
+        review_decided.save("owner/demo", 5, {"file": CONCERN["file"], "quote": CONCERN["quote"],
+                                              "id": "12-21-1", "why": "bounded elsewhere"})
+        line = self.step()
+        self.assertTrue(line.startswith("posted: COMMENT at ") and line.endswith("after the owner decided 1 concerns"), line)
+        record = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertTrue(pr_review.draft_clean(record["review"]))
+        self.assertIn("Concerns the owner decided after the review:", record["review"]["body"])
+        self.assertIsNone(self.step())
 
     def test_a_comment_over_the_review_cap_has_no_read_to_re_read(self):
         path = pr_review.record_path(self.board, "owner/demo", 5, self.head)

@@ -267,7 +267,8 @@ def render(view: dict, event: str, why: str, show: Callable[[str], Optional[str]
         out += ["", "Concerns a re-read refuted earlier at this head:", ""]
         out += [_item(i, show, False) + f" Refuted: {r['how']}" for i, r in earlier]
     if dropped:
-        out += ["", f"Concerns the re-read {reread[0]} refuted after the author's reply:", ""]
+        out += ["", "Concerns the owner decided after the review:" if reread[0] == "pr-decide"
+                else f"Concerns the re-read {reread[0]} refuted after the author's reply:", ""]
         out += [_item(c, show, False) + f" Refuted from `{r['file']}`: {r['reason']}\n\n"
                 + _fenced(r["quote"]) for c, r in dropped]
     extra = list(extra)
