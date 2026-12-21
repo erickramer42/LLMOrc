@@ -158,6 +158,14 @@ class Spawn(Base):
         self.assertEqual(seen, [0x09000200, 0x08000200])
 
 
+class Breakaway(Base):
+    def test_the_breakaway_flag_needs_no_windows_only_constant(self):
+        bare = SimpleNamespace(CREATE_NO_WINDOW=0x08000000, CREATE_NEW_PROCESS_GROUP=0x200)
+        with mock.patch.object(hidden_console, "os", SimpleNamespace(name="nt")), \
+                mock.patch.object(hidden_console, "subprocess", bare):
+            self.assertEqual(hidden_console.flags(new_group=True, breakaway=True), 0x09000200)
+
+
 class Sweep(Base):
     def test_a_blocked_stopped_or_failed_record_settles_when_its_pull_request_merges_and_a_dirty_tree_stays(self):
         tree = self.root / "tree"
