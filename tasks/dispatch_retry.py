@@ -19,8 +19,8 @@ def faulted(records: List[dict]) -> List[dict]:
         if rec["item"] not in latest or rec["round"] > latest[rec["item"]]["round"]:
             latest[rec["item"]] = rec
     return [r for r in latest.values()
-            if r["state"] in ("lost", "failed") or (r["state"] == "stopped" and r.get("stop") == "tool")
-            or (r["state"] == "blocked" and r.get("transient"))]
+            if not r.get("config") and (r["state"] in ("lost", "failed") or (r["state"] == "stopped" and r.get("stop") == "tool")
+            or (r["state"] == "blocked" and r.get("transient")))]
 
 
 def retried(records: List[dict], rec: dict) -> bool:
@@ -84,14 +84,40 @@ def start(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatc
     return f"{rec['item']} retried as {new['lane']} ({kind}, {mode}) after {rec['state']}"
 
 
-def resume(cfg: Config, item: str, records: List[dict], popen: Callable = subprocess.Popen) -> str:
-    """A new round of an unfinished item in its own locked worktree; refused for any other state."""
+def unpushed(rec: dict, run: Callable = subprocess.run) -> bool:
+    """Whether the job's worktree holds commits its branch has not pushed (all its commits when the branch is not on the remote)."""
+    tree, branch = rec.get("worktree"), rec["branch"]
+    if not tree or not Path(tree).is_dir():
+        return False
+    for base in (f"origin/{branch}", "origin/HEAD"):
+        out = run(["git", "-C", str(tree), "rev-list", "--count", f"{base}..HEAD"],
+                  capture_output=True, text=True, encoding="utf-8", check=False)
+        if out.returncode == 0:
+            return (out.stdout or "").strip().isdigit() and int(out.stdout) > 0
+    return False
+
+
+def restart_command(cfg: Config, rec: dict, run: Callable = subprocess.run) -> str:
+    """The command that restarts a blocked or stopped job, or an empty string when none applies."""
+    base = f"python -m tasks dispatch %s --project {cfg.project}"
+    if rec["state"] == "stopped" and rec.get("worktree") and unpushed(rec, run):
+        return base % f"resume {rec['item']}"
+    if rec["state"] in ("blocked", "stopped") and rec.get("pr"):
+        return base % f"fix {rec['pr']}"
+    return base % f"drop {rec['item']} --why <reason>" if rec["state"] in ("blocked", "stopped") else ""
+
+
+def resume(cfg: Config, item: str, records: List[dict], popen: Callable = subprocess.Popen,
+           run: Callable = subprocess.run) -> str:
+    """A new round of an unfinished item, or of a stopped one with unpushed commits, in its own worktree; refused for any other state."""
     rec = dispatch_state.latest(records, item)
-    if rec is None or rec["state"] != "unfinished":
-        raise JobError(f"{item}: resume takes an unfinished job, not {rec['state'] if rec else 'none'}")
+    if rec is None or rec["state"] not in ("unfinished", "stopped"):
+        raise JobError(f"{item}: resume takes an unfinished or stopped job, not {rec['state'] if rec else 'none'}")
     kept = rec.get("worktree")
     if not kept or not Path(kept).is_dir():
         raise JobError(f"{item}: its worktree {kept} is gone: nothing to resume")
+    if rec["state"] == "stopped" and not unpushed(rec, run):
+        raise JobError(f"{item}: stopped with no unpushed commits in {kept}: nothing to resume")
     with dispatch_state.start_lock(cfg.state_dir):
         disk = dispatch_state.read_all(cfg.state_dir)
         waits = dispatch_run.start_gate(cfg, disk)

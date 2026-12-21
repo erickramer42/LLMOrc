@@ -117,6 +117,20 @@ class LandCase(unittest.TestCase):
         self.assertEqual((pull[1], pull[2]["LLMORC_MAIN_PULL"]), (str(self.root), "1"))
         self.assertEqual(len(self.out), 7)
 
+    def test_health_waits_for_the_new_supervisor_before_it_prints(self):
+        row = lambda state, result: SimpleNamespace(service=land.health.WEBHOOK, state=state, result=result, detail="")  # noqa: E731
+        for readings, wait, want, naps in (
+                (["stale", "stale", "ok"], 45.0, "webhook health: ok up", 2),
+                (["ok"], 45.0, "webhook health: ok up", 0),
+                (["stale"] * 3, 0.0, "webhook health: stale up", 0)):
+            with self.subTest(readings=readings):
+                naps_seen = []
+                lander = land.Lander(self.proj, self.cfg, "feat/x", "", True, Fake([]), lambda repo, spec: None, self.out.append,
+                                     sleep=naps_seen.append, health_wait=wait)
+                with mock.patch.object(lander, "health_row", side_effect=[row(s, "up") for s in readings]):
+                    self.assertEqual(lander.health_line(), want)
+                self.assertEqual(len(naps_seen), naps)
+
     def test_every_service_stops_before_any_starts(self):
         self.cfg = land.Config(str(self.tree), (("a", "run_tasks.py gh-webhook", "task-a"), ("b", "run_tasks.py gh-webhook", "task-b")),
                                ("tasks/", "llmorch/"))

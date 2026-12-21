@@ -28,7 +28,7 @@ def spawn(cfg: Config, rec: dict, popen: Callable = subprocess.Popen) -> int:
         def start(flags: int):
             return popen([sys.executable, "-m", "tasks", "dispatch", "job", rec["item"], "--project", cfg.project],
                          cwd=str(REPO_ROOT), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
-                         creationflags=flags, close_fds=True)
+                         creationflags=flags, close_fds=True, env=dispatch_env.process_env(cfg))
         try:
             proc = start(hidden_console.flags(new_group=True, breakaway=True))
         except PermissionError:
@@ -162,7 +162,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
     except (dispatch_job.Transient, OSError) as exc:
         changes = {"state": "blocked", "note": f"the job could not run: {exc}", "transient": True}
     except (JobError, dispatch_env.EnvError) as exc:
-        changes = {"state": "blocked", "note": f"the job could not run: {exc}"}
+        changes = {"state": "blocked", "note": f"the job could not run: {exc}", "config": isinstance(exc, dispatch_env.EnvError)}
     changes["ended"] = dispatch_state.stamp()
     changes["wall_min"] = (time.monotonic() - started) / 60
     dispatch_end.update(cfg.state_dir, rec, changes)
@@ -245,7 +245,7 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     if waits:
         return f"no fix job for #{rec['pr']}: {waits}"
     known = {(r["item"], r["round"]): r for r in [*records, *disk]}.values()
-    fixes = [r for r in known if r["item"] == rec["item"] and r["kind"] == "fix" and not r.get("retry")]
+    fixes = [r for r in known if r["item"] == rec["item"] and r["kind"] == "fix" and not r.get("retry") and not r.get("config")]
     scope = _scope(hub, cfg, rec, fixes, extra) if extra else {}
     if len(fixes) >= cfg.fix_rounds and not scope:
         rec.update(state="blocked", stop="fix_rounds", note=f"{problem} after {cfg.fix_rounds} fix rounds")

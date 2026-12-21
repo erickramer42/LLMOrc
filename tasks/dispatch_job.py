@@ -2,7 +2,6 @@
 
 import contextlib
 import json
-import os
 import queue
 import re
 import shutil
@@ -14,7 +13,7 @@ from pathlib import Path
 from typing import BinaryIO, Callable, List, NamedTuple, Optional, Tuple
 
 from agent_tools import brief
-from tasks import dispatch_budget
+from tasks import dispatch_budget, dispatch_env
 from tasks.dispatch_config import Config
 from tasks.dispatch_env import Files
 
@@ -85,7 +84,7 @@ def argv(cfg: Config, rec: dict, files: Files) -> List[str]:
 
 
 def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None) -> dict:
-    out = dict(os.environ if base is None else base)
+    out = dispatch_env.process_env(cfg, base)
     if cfg.role_env:
         out[cfg.role_env] = lane
     out[DENY_ENV] = str(files.deny)

@@ -46,6 +46,7 @@ class Config(NamedTuple):
     arm: str = "auto"
     owner: Optional[str] = None
     cold_wait_min: int = 120
+    state_env: Tuple[Tuple[str, str], ...] = ()
 
     def budget(self, key: str) -> Optional[float]:
         return dict(self.budgets).get(key)
@@ -157,6 +158,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
         deny_file=_path(entry, "deny_file", base, name) if deny else None,
         report_to=report or (coord.coordinator if coord else None),
         role_env=coord.role_env if coord else None,
+        state_env=((name.upper().replace("-", "_") + "_STATE_DIR", str(coord.state_dir)),) if coord else (),
         safety_globs=coord.safety_globs if coord else (), safety_label=coord.safety_label if coord else None,
         report_lines=coord.report_lines if coord else 6)
 

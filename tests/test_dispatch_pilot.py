@@ -231,6 +231,15 @@ class Stops(unittest.TestCase):
         out = dispatch_run.start_fix(self.cfg, FakeHub(raw_pull()), rec, [rec, retry, fix], "red", lambda k, t: t, popen)
         self.assertIn("fix job 2 for #7 started", out)
 
+    def test_a_fix_that_failed_on_a_config_error_does_not_use_up_a_fix_round_or_its_retry(self):
+        rec = job(round=2)
+        first, second = (dispatch_state.new_record("x", "fix", "do x", "sonnet", "high", False, None, n) for n in (1, 2))
+        second.update(state="blocked", config=True)
+        popen = mock.Mock(return_value=mock.Mock(pid=9))
+        out = dispatch_run.start_fix(self.cfg, FakeHub(raw_pull()), rec, [rec, first, second], "red", lambda k, t: t, popen)
+        self.assertIn("fix job 2 for #7 started", out)
+        self.assertEqual(dispatch_retry.faulted([second]), [])
+
     def test_status_counts_stops_by_kind_and_the_lost_and_unverified_jobs(self):
         recs = [job(stop="tokens"), job(stop="tokens", round=1), job(fault="lost", round=2), job(fault="unverified", round=3),
                 job(hand_armed=True, round=4, rechecks=2)]

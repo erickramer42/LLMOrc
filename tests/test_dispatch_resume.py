@@ -11,7 +11,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from tasks import dispatch_budget, dispatch_config, dispatch_job, dispatch_retry, dispatch_run, dispatch_state  # noqa: E402
+from tasks import dispatch, dispatch_budget, dispatch_config, dispatch_job, dispatch_retry, dispatch_run, dispatch_state  # noqa: E402
 from tasks.dispatch_job import JobError  # noqa: E402
 from tests.dispatch_fakes import FakeClient, FakeHub, completed, make_config, raw_pull  # noqa: E402
 from tests.dispatch_fakes import result as result_event  # noqa: E402
@@ -155,7 +155,29 @@ class Resume(unittest.TestCase):
         self.assertEqual(new["runner_pid"], 4242)
         self.assertIn("resumed", said)
 
-    def test_any_state_but_unfinished_is_refused_and_nothing_starts(self):
+    def test_a_stopped_job_with_unpushed_commits_resumes_in_its_own_tree_and_status_names_the_command(self):
+        tree = self.root / "trees" / "dispatch-x-1"
+        tree.mkdir(parents=True)
+        rec = self.record("stopped", tree)
+        with mock.patch.object(dispatch_retry, "unpushed", return_value=True):
+            said = dispatch_retry.resume(self.cfg, "x", [rec], self.popen)
+            self.assertEqual(dispatch_retry.restart_command(self.cfg, rec), "python -m tasks dispatch resume x --project demo")
+        new = dispatch_state.latest(dispatch_state.read_all(self.cfg.state_dir), "x")
+        self.assertEqual((new["retry"], new["prev_worktree"]), ("reuse", str(tree)))
+        self.assertIn("resumed", said)
+        with mock.patch.object(dispatch_retry, "unpushed", return_value=False), self.assertRaises(JobError):
+            dispatch_retry.resume(self.cfg, "x", [rec], self.popen)
+
+    def test_status_names_the_restart_command_of_a_blocked_or_stopped_job(self):
+        pr = dict(self.record("blocked"), pr=7)
+        lines = []
+        dispatch_state.write(self.cfg.state_dir, pr)
+        dispatch.status(self.cfg, lines.append)
+        self.assertIn("restart: python -m tasks dispatch fix 7 --project demo", lines[0])
+        self.assertEqual(dispatch_retry.restart_command(self.cfg, self.record("blocked")),
+                         "python -m tasks dispatch drop x --why <reason> --project demo")
+
+    def test_any_state_but_unfinished_or_stopped_is_refused_and_nothing_starts(self):
         tree = self.root / "trees" / "dispatch-x-1"
         tree.mkdir(parents=True)
         for state in ("draft", "stopped", "blocked", "running", "failed"):

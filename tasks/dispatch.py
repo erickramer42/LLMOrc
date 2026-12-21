@@ -144,10 +144,13 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
     records = dispatch_state.read_all(cfg.state_dir)
     dispatch_state.reap_lost(cfg.state_dir, records, alive)
     now = datetime.now().astimezone()
-    for r in (r for r in records if every or r["state"] == "running"):
+    stuck = {id(r) for r in records if r["state"] in ("blocked", "stopped") and r is dispatch_state.latest(records, r["item"])}
+    for r in (r for r in records if every or r["state"] == "running" or id(r) in stuck):
         age = now - datetime.fromisoformat(r["started"])
+        restart = dispatch_retry.restart_command(cfg, r) if id(r) in stuck else ""
         say(f"{r['item']} {r['kind']}{r['round']} {r['state']} {'#' + str(r['pr']) if r.get('pr') else '-'} "
-            f"{int(age.total_seconds() // 60)}m" + (f" denied {r['denials']}" if r.get("denials") else ""))
+            f"{int(age.total_seconds() // 60)}m" + (f" denied {r['denials']}" if r.get("denials") else "")
+            + (f"; restart: {restart}" if restart else ""))
     say(("counts: " + dispatch_state.counts(records)) if records else "no jobs")
 
 
@@ -273,6 +276,12 @@ def _runner(cfg: Config, item_id: Optional[str]) -> int:
         contain = KillOnClose().assign
     hub = Hub(cfg.github)
     notify = notifier(cfg)
-    dispatch_run.run_job(cfg, load_project(cfg.project), rec, hub, notify, contain=contain,
-                         fill=lambda: fill(cfg, lambda text: None, hub=hub, notify=notify))
+
+    def next_item() -> None:
+        try:
+            fill(cfg, lambda text: None, hub=hub, notify=notify)
+        except followups.FollowupsError as exc:
+            print(f"dispatch: the next item did not start: {exc}", file=sys.stderr)
+
+    dispatch_run.run_job(cfg, load_project(cfg.project), rec, hub, notify, contain=contain, fill=next_item)
     return 0
