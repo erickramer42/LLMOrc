@@ -105,3 +105,48 @@ def read_inbox(where: Path) -> Tuple[Optional[dict], str]:
             and isinstance(inbox.get("token"), str)):
         return None, f"inbox file {where} lacks socket or token"
     return inbox, ""
+
+
+SEND_TIMEOUT_S = 5.0
+
+
+def _frames(token: str, contents: list) -> bytes:
+    lines = [{"type": "auth", "token": token}] + [{"type": "user", "message": {"role": "user", "content": c}} for c in contents]
+    return b"".join(json.dumps(x, separators=(",", ":")).encode("utf-8") + b"\n" for x in lines)
+
+
+def _write(address: str, data: bytes) -> None:
+    from tasks import stop_writes
+
+    stop_writes.check("pipe send")
+    if os.name == "nt":
+        with open(address, "r+b") as pipe:
+            pipe.write(data)
+        return
+    import socket
+
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(SEND_TIMEOUT_S)
+        sock.connect(address)
+        sock.sendall(data)
+
+
+def send_texts(where: Path, contents: list) -> str:
+    """Sends the texts to the session whose inbox file is `where` with the standard library only; returns why not, or ""."""
+    inbox, why = read_inbox(where)
+    if inbox is None:
+        return why
+    result: list = []
+
+    def run() -> None:
+        try:
+            _write(inbox["socket"], _frames(inbox["token"], contents))
+        except OSError as exc:
+            result.append(f"pipe {inbox['socket']} closed ({type(exc).__name__})")
+
+    import threading
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(SEND_TIMEOUT_S)
+    return f"pipe {inbox['socket']} took no write in {SEND_TIMEOUT_S:g} s" if worker.is_alive() else "".join(result)

@@ -221,7 +221,7 @@ class PromptAlertTests(CoordCase):
     def run_alert(self, env=None, data=None, **entry):
         self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "role_env": "LANE_ROLE",
                         "role_value": "lane1"}, **entry)
-        with mock.patch("tasks.pr_ci.send_texts", return_value="") as sent:
+        with mock.patch("tasks.pipe_inbox.send_texts", return_value="") as sent:
             code = run_hook(prompt_alert, self.argv(), self.DATA if data is None else data, environ=env or {})[0]
         return code, sent.call_args_list
 
@@ -236,6 +236,17 @@ class PromptAlertTests(CoordCase):
         self.assertEqual(self.run_alert({"LANE_ROLE": "lane1"}, notify={"inbox_file": inbox})[1], [])
         self.assertEqual(self.run_alert(notify={"inbox_file": inbox}, data={})[1], [])
         self.assertEqual(self.run_alert()[1], [])
+
+    def test_the_script_sends_under_isolated_mode_with_only_the_standard_library(self):
+        inbox = self.tmp / "box.json"
+        inbox.write_text(json.dumps({"socket": str(self.tmp / "no-such-pipe"), "token": "t", "written_utc": "2026-12-21T00:00:00Z"}), encoding="utf-8")
+        self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state"}, notify={"inbox_file": str(inbox)})
+        path = Path(__file__).resolve().parent.parent / "plugin" / "hooks" / "prompt_alert.py"
+        code = "import sys, runpy\nsys.modules['requests'] = None\nsys.argv = sys.argv[1:]\nrunpy.run_path(sys.argv[0], run_name='__main__')"
+        done = subprocess.run([sys.executable, "-I", "-c", code, str(path), *self.argv()], input=json.dumps(self.DATA),
+                              capture_output=True, text=True, cwd=self.tmp)
+        self.assertNotIn("Traceback", done.stderr)
+        self.assertIn("prompt_alert: not sent: pipe", done.stderr)
 
 
 class ImportTests(CoordCase):

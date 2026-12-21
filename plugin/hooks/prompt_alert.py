@@ -41,9 +41,7 @@ def main(argv=None, environ: Optional[Dict[str, str]] = None) -> int:
         return 0
     if where is None or is_coordinator(rule, env):
         return 0
-    from tasks import pr_ci
-
-    why = pr_ci.send_texts(where, [line(data)])
+    why = pipe_inbox.send_texts(where, [line(data)])
     if why:
         print(f"prompt_alert: not sent: {why}", file=sys.stderr)
     return 0
