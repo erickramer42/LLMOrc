@@ -209,8 +209,9 @@ def report(rec: dict, cfg: Config) -> str:
     nxt = {"merge-ready": "arm it" if rec["safety"] else "merge it", "ready": "wait for its checks"}.get(
         state, "read the job log and decide")
     pr = f"#{rec['pr']}" if rec.get("pr") else "none"
+    denied = f", {rec['denials']} denied: {rec.get('first_denial')}" if rec.get("denials") else ""
     lines = [rec["item"], f"{rec['branch']}@{str(rec.get('head') or '-')[:7]}", f"pull request {pr}", said,
-             f"{rec['tokens']} tokens, {'~' if rec.get('cost_est') else ''}${rec['cost']:.2f}, {rec['wall_min']:.0f} min", f"next: {nxt}"]
+             f"{rec['tokens']} tokens, {'~' if rec.get('cost_est') else ''}${rec['cost']:.2f}, {rec['wall_min']:.0f} min{denied}", f"next: {nxt}"]
     return "\n".join(lines[:cfg.report_lines])
 
 

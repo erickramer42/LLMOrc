@@ -213,6 +213,45 @@ def usage(log: Path) -> Tuple[int, int, float, bool]:
     return tokens, cache, cost, done
 
 
+DENIED = re.compile(r"permission|not allowed|denied", re.I)
+DENIAL_CAP = 160
+
+
+def _first(tool: str, args: object) -> str:
+    return f"{tool} {json.dumps(args, sort_keys=True)}"[:DENIAL_CAP]
+
+
+def denials(log: Path) -> Tuple[int, Optional[str]]:
+    """The count of tools the client was denied and the first one with its input, from the result's permission_denials and the denied tool_result errors."""
+    try:
+        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return 0, None
+    calls: dict = {}
+    seen: dict = {}
+    for line in lines:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        content = (event.get("message") or {}).get("content")
+        for block in content if isinstance(content, list) else []:
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "tool_use":
+                calls[block.get("id")] = (block.get("name"), block.get("input"))
+            elif block.get("type") == "tool_result" and block.get("is_error") and DENIED.search(str(block.get("content"))):
+                name, args = calls.get(block.get("tool_use_id"), ("?", {}))
+                seen.setdefault(block.get("tool_use_id") or len(seen), _first(str(name), args))
+        if event.get("type") == "result":
+            for denied in event.get("permission_denials") or []:
+                if isinstance(denied, dict):
+                    seen.setdefault(denied.get("tool_use_id") or len(seen), _first(str(denied.get("tool_name")), denied.get("tool_input")))
+    return len(seen), next(iter(seen.values()), None)
+
+
 def capped(log: Path) -> bool:
     """Whether the stream's result says the client stopped at its own cost cap."""
     try:

@@ -54,7 +54,8 @@ def show_plan(cfg: Config, records: List[dict], say: Say, free: Optional[float])
     entries, have = dispatch_queue.plan(items, records, cfg.max_jobs, cfg.max_open, free, cfg.min_free_gb,
                                         dispatch_state.live)
     for e in entries:
-        tags = " ".join(w for w in ("safety" if e.item.safety else "", f"area={e.item.area}" if e.item.area else "") if w)
+        tags = " ".join(w for w in ("safety" if e.item.safety else "", f"area={e.item.area}" if e.item.area else "",
+                                           f"after={e.item.after}" if e.item.after else "") if w)
         say(f"{e.item.id}: {e.item.model} {e.item.effort} {tags}".rstrip() + (f" -> blocked: {e.blocker}" if e.blocker else " -> starts"))
     for p in problems:
         say(f"not queued: item {p.line} ({p.text}): {p.fix}")
@@ -145,7 +146,7 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid) ->
     for r in records:
         age = now - datetime.fromisoformat(r["started"])
         say(f"{r['item']} {r['kind']}{r['round']} {r['state']} {'#' + str(r['pr']) if r.get('pr') else '-'} "
-            f"{int(age.total_seconds() // 60)}m")
+            f"{int(age.total_seconds() // 60)}m" + (f" denied {r['denials']}" if r.get("denials") else ""))
     say(("counts: " + dispatch_state.counts(records)) if records else "no jobs")
 
 
