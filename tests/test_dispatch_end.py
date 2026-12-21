@@ -405,12 +405,14 @@ class Events(unittest.TestCase):
         pull = dispatch_hub._pull(raw_pull())
         head = pull["head"]
         with mock.patch.object(review, "project"), mock.patch.object(review, "repo_at"), mock.patch.object(
+                review, "posted", return_value=[{}]), mock.patch.object(
                 review, "report", return_value=SimpleNamespace(items=items, latest={"head": head})):
             self.assertEqual(dispatch_end.held_items(self.cfg, pull), ["blocker a.py:9: big claim", "nit b.py:3: nit claim"])
         with mock.patch.object(review, "project"), mock.patch.object(review, "repo_at"), mock.patch.object(
+                review, "posted", return_value=[{}]), mock.patch.object(
                 review, "report", return_value=SimpleNamespace(items=items, latest={"head": "z" * 40})):
             self.assertEqual(dispatch_end.held_items(self.cfg, pull), [])
-        with mock.patch.object(review, "project", side_effect=review.ReviewError("no project")):
+        with mock.patch.object(review, "posted", return_value=[]):
             self.assertEqual(dispatch_end.held_items(self.cfg, pull), [])
 
     def stored(self):
@@ -463,7 +465,7 @@ class Events(unittest.TestCase):
         dispatch.sweep(self.cfg, records, FakeHub(raw_pull(state="MERGED")), lambda k, t: self.sent.append(t), self.said.append,
                        lambda cmd, **kw: calls.append(cmd) or completed())
         self.assertEqual(rec["state"], "merged")
-        self.assertEqual(calls[0][-3:], ["remove", "--force", str(tree)])
+        self.assertEqual(calls[-1][-3:], ["remove", "--force", str(tree)])
         self.assertTrue(all("branch" not in c for c in calls))
         self.assertIn("drop its line from the roadmap", self.sent[0])
 

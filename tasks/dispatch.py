@@ -26,6 +26,8 @@ from tasks.projects import ProjectError, load_project
 
 ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "resume")
 Say = Callable[[str], None]
+ENDED = ("running", "merged", "closed", "dropped")
+PERSONS = ("blocked", "stopped", "failed", "lost", "unfinished", "merged", "closed", "dropped")
 
 
 def add_parser(sub) -> None:
@@ -73,13 +75,9 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
         return 0
     with dispatch_state.start_lock(cfg.state_dir):
         records = dispatch_state.read_all(cfg.state_dir)
-        for lost in dispatch_state.reap_lost(cfg.state_dir, records):
-            say(f"{lost['item']} lost: its runner died; the worktree and branch are kept")
-            if notify and not dry:
-                notify(f"dispatch:{lost['item']}:{lost['round']}:lost", f"{lost['item']} lost: its runner died; the worktree and branch are kept")
-        sweep(cfg, records, hub, notify, say, run)
         if not dry:
-            dispatch_retry.retry_all(cfg, hub, records, notify or notifier(cfg), say, popen, run)
+            _settle_records(cfg, records, hub, notify, say, run)
+            dispatch_retry.retry_all(cfg, hub, records, notify or notifier(cfg), say, popen, run, free)
         entries = show_plan(cfg, records, say, free())
         ready = [e for e in entries if e.blocker is None]
         if not ready:
@@ -99,14 +97,24 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
         except dispatch_job.JobError as exc:
             say(f"fill starts nothing: the trunk could not be fetched ({exc})")
             return 0
+        started = 0
         for e in ready:
             rec = _new(cfg, e.item, records)
-            dispatch_state.write(cfg.state_dir, rec)
-            rec["runner_pid"] = dispatch_run.spawn(cfg, rec, popen)
-            dispatch_state.write(cfg.state_dir, rec)
             records.append(rec)
-            say(f"started {rec['item']} as {rec['lane']}")
-        return len(ready)
+            if dispatch_run.launch(cfg, rec, popen):
+                started += 1
+                say(f"started {rec['item']} as {rec['lane']}")
+            else:
+                say(f"{rec['item']} blocked: {rec['note']}")
+        return started
+
+
+def _settle_records(cfg: Config, records: List[dict], hub: Optional[Hub], notify, say: Say, run: Callable) -> None:
+    for lost in dispatch_state.reap_lost(cfg.state_dir, records):
+        say(f"{lost['item']} lost: its runner died; the worktree and branch are kept")
+        if notify:
+            notify(f"dispatch:{lost['item']}:{lost['round']}:lost", f"{lost['item']} lost: its runner died; the worktree and branch are kept")
+    sweep(cfg, records, hub, notify, say, run)
 
 
 def _new(cfg: Config, item: dispatch_queue.Item, records: List[dict]) -> dict:
@@ -121,7 +129,7 @@ def sweep(cfg: Config, records: List[dict], hub: Optional[Hub], notify: Optional
     if hub is None:
         return
     for rec in records:
-        if rec["state"] in dispatch_queue.OPEN_STATES and rec["state"] != "running" and rec.get("pr"):
+        if rec["state"] not in ENDED and rec.get("pr"):
             try:
                 pull = hub.view(rec["pr"])
             except HubError:
@@ -148,12 +156,18 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
     hub = hub or Hub(cfg.github)
     notify = notify or notifier(cfg)
     records = dispatch_state.read_all(cfg.state_dir)
+    dispatch_state.reap_lost(cfg.state_dir, records)
     rec = dispatch_state.for_pr(records, number) or _unverified_task(hub, records, number)
     if rec is None:
         say(f"#{number} is not a dispatcher job's pull request")
         return 1
     if rec["state"] == "running":
         say(f"#{number}: its job is still running")
+        return 0
+    if any(r is rec for r in dispatch_retry.faulted(records)):
+        return _recover(cfg, hub, number, say, notify, popen)
+    if rec["state"] in PERSONS and not (extra and rec["state"] == "blocked"):
+        say(f"#{number}: {rec['state']}: a person or the retry decides, no fix job")
         return 0
     others = _others(hub, records, rec)
     if rec["state"] == "unverified":
@@ -179,6 +193,17 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
     return 0
 
 
+def _recover(cfg: Config, hub: Hub, number: int, say: Say, notify, popen: Callable) -> int:
+    """A lost, failed or transiently blocked job at an event for its pull request: its one automatic retry, under the start lock."""
+    why = stop_writes.reason(project=cfg.project, repo=cfg.github)
+    if why:
+        say(f"#{number}: no retry: {why}")
+        return 0
+    with dispatch_state.start_lock(cfg.state_dir):
+        dispatch_retry.retry_all(cfg, hub, dispatch_state.read_all(cfg.state_dir), notify, say, popen)
+    return 0
+
+
 def _unverified_task(hub: Hub, records: List[dict], number: int) -> Optional[dict]:
     """The unverified task job with no pull request on record whose branch has this pull request on GitHub."""
     for rec in records:
@@ -194,8 +219,8 @@ def _unverified_task(hub: Hub, records: List[dict], number: int) -> Optional[dic
 
 def _others(hub: Hub, records: List[dict], rec: dict) -> list:
     out = []
-    for other in records:
-        if other["item"] != rec["item"] and other.get("pr") and other["state"] in ("draft", "ready", "held", "armed", "merge-ready"):
+    for other in dispatch_state.latest_per_pr(records):
+        if other["item"] != rec["item"] and other["state"] in ("draft", "ready", "held", "armed", "merge-ready"):
             try:
                 out.append(hub.view(other["pr"]))
             except HubError:

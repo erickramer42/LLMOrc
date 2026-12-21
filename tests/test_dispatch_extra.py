@@ -59,6 +59,9 @@ class ExtraRound(unittest.TestCase):
         with self.assertRaisesRegex(DispatchError, r"c\.py:9 is not a review item holding"):
             self.extra(["c.py:9"])
         self.popen.assert_not_called()
+        held = max(self.fixes(), key=lambda r: r["round"])
+        held["state"] = "held"
+        dispatch_state.write(self.cfg.state_dir, held)
         dispatch.handle_pull(self.cfg, 7, self.said.append, FakeHub(raw_pull(review="APPROVED")),
                              lambda key, text: text, self.popen)
         self.assertIn("after 2 fix rounds", self.said[-1])

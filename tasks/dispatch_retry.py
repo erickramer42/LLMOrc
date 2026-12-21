@@ -13,17 +13,19 @@ Say = Callable[[str], None]
 
 
 def faulted(records: List[dict]) -> List[dict]:
-    """The latest record of each item when it is lost, failed or stopped on a tool call pending too long."""
+    """The latest record of each item when it is lost, failed, blocked on a transient cause or stopped on a tool call pending too long."""
     latest: dict = {}
     for rec in records:
         if rec["item"] not in latest or rec["round"] > latest[rec["item"]]["round"]:
             latest[rec["item"]] = rec
     return [r for r in latest.values()
-            if r["state"] in ("lost", "failed") or (r["state"] == "stopped" and r.get("stop") == "tool")]
+            if r["state"] in ("lost", "failed") or (r["state"] == "stopped" and r.get("stop") == "tool")
+            or (r["state"] == "blocked" and r.get("transient"))]
 
 
 def retried(records: List[dict], rec: dict) -> bool:
-    return any(r["item"] == rec["item"] and r.get("retry") for r in records)
+    """Whether the faulted record is itself the one automatic retry; a person's resume is not."""
+    return rec.get("retry") in ("fresh", "resume")
 
 
 def _ahead(cfg: Config, rec: dict, run: Callable) -> bool:
@@ -73,10 +75,9 @@ def start(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatc
                                     rec["area"], rec["round"] + 1)
     new.update(pr=rec.get("pr"), head=rec.get("head"), lane=f"{cfg.lane_name}{dispatch_state.lane_number(records)}",
                retry=mode, prev_worktree=rec.get("worktree"), note=f"retry after {rec['state']}")
-    dispatch_state.write(cfg.state_dir, new)
-    new["runner_pid"] = dispatch_run.spawn(cfg, new, popen)
-    dispatch_state.write(cfg.state_dir, new)
     records.append(new)
+    if not dispatch_run.launch(cfg, new, popen):
+        return f"{rec['item']}: no retry: {new['note']}"
     return f"{rec['item']} retried as {new['lane']} ({kind}, {mode}) after {rec['state']}"
 
 
@@ -92,9 +93,8 @@ def resume(cfg: Config, item: str, records: List[dict], popen: Callable = subpro
                                     rec["area"], rec["round"] + 1)
     new.update(lane=f"{cfg.lane_name}{dispatch_state.lane_number(records)}", retry="reuse", prev_worktree=kept,
                note=f"resume after {rec['state']}")
-    dispatch_state.write(cfg.state_dir, new)
-    new["runner_pid"] = dispatch_run.spawn(cfg, new, popen)
-    dispatch_state.write(cfg.state_dir, new)
+    if not dispatch_run.launch(cfg, new, popen):
+        raise JobError(f"{item}: {new['note']}")
     return f"{item} resumed as {new['lane']} in {kept}"
 
 
@@ -123,7 +123,8 @@ def _settled(cfg: Config, hub: Hub, rec: dict, notify: dispatch_run.Notify, say:
 
 
 def retry_all(cfg: Config, hub: Optional[Hub], records: List[dict], notify: dispatch_run.Notify, say: Say,
-              popen: Callable = subprocess.Popen, run: Callable = subprocess.run) -> None:
+              popen: Callable = subprocess.Popen, run: Callable = subprocess.run,
+              free: Callable = dispatch_job.free_gb) -> None:
     """Retries each faulted item once while a slot is free; a second fault is blocked and reported; a faulted job whose pull request is merged or closed is settled, not retried."""
     hub = hub or Hub(cfg.github)
     for rec in faulted(records):
@@ -131,6 +132,10 @@ def retry_all(cfg: Config, hub: Optional[Hub], records: List[dict], notify: disp
             continue
         if not retried(records, rec) and sum(1 for r in records if dispatch_state.live(r)) >= cfg.max_jobs:
             say(f"{rec['item']}: its retry waits for a free job slot")
+            continue
+        room = free()
+        if not retried(records, rec) and room is not None and room < cfg.min_free_gb:
+            say(f"{rec['item']}: its retry waits for {cfg.min_free_gb:g} GB of free memory")
             continue
         try:
             say(start(cfg, hub, rec, records, notify, popen, run))

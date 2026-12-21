@@ -15,7 +15,7 @@ from agent_tools import lane_status
 STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "blocked", "unfinished", "stopped", "lost", "failed",
           "unverified", "merged", "closed", "dropped")
 LOCK_WAIT_S = 30.0
-LOCK_STALE_S = 120.0
+LOCK_STALE_S = 1800.0
 
 
 def alive_pid(pid: int) -> bool:
@@ -72,6 +72,15 @@ def latest(records: List[dict], item_id: str) -> Optional[dict]:
 def for_pr(records: List[dict], number: int) -> Optional[dict]:
     found = [r for r in records if r.get("pr") == number]
     return max(found, key=lambda r: r["round"]) if found else None
+
+
+def latest_per_pr(records: List[dict]) -> List[dict]:
+    """The highest-round record of each pull request, so a task round and its fix rounds count once."""
+    found: dict = {}
+    for r in records:
+        if r.get("pr") and (r["pr"] not in found or r["round"] >= found[r["pr"]]["round"]):
+            found[r["pr"]] = r
+    return list(found.values())
 
 
 def lane_number(records: List[dict]) -> int:
@@ -132,7 +141,8 @@ def start_lock(state_dir: Path, wait_s: float = LOCK_WAIT_S, alive: Callable[[in
         yield
     finally:
         with contextlib.suppress(OSError):
-            path.unlink()
+            if path.read_text(encoding="utf-8").strip() == str(os.getpid()):
+                path.unlink()
 
 
 def _stale(path: Path, alive: Callable[[int], bool]) -> bool:

@@ -35,6 +35,10 @@ class JobError(RuntimeError):
     """A job could not start; the message says why and what to do."""
 
 
+class Transient(JobError):
+    """A job could not run for a cause that passes (git, the machine's memory): one automatic retry is due."""
+
+
 class Client(NamedTuple):
     code: int
     stop: Optional[dispatch_budget.Trip]
@@ -83,7 +87,7 @@ def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None) -> di
 def _git(cwd: Path, *args: str, run: Callable = subprocess.run) -> str:
     out = run(["git", "-C", str(cwd), *args], capture_output=True, text=True, encoding="utf-8", check=False)
     if out.returncode != 0:
-        raise JobError(f"git {args[0]} failed: {(out.stderr or '').strip()[:300]}")
+        raise Transient(f"git {args[0]} failed: {(out.stderr or '').strip()[:300]}")
     return out.stdout or ""
 
 
@@ -123,9 +127,17 @@ def make_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Pat
 
 
 def remove_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> None:
-    """The worktree of a merged or closed pull request; the branch is never deleted."""
-    if rec.get("worktree") and Path(rec["worktree"]).exists():
-        _git(cfg.repo, "worktree", "remove", "--force", rec["worktree"], run=run)
+    """The worktree of a merged or closed pull request, kept with JobError when it has uncommitted work; one git no longer knows counts as removed; the branch is never deleted."""
+    tree = rec.get("worktree")
+    if not tree or not Path(tree).exists():
+        return
+    if dirty(Path(tree), run):
+        raise JobError(f"{tree} has uncommitted work: finish it there, nothing was removed")
+    try:
+        _git(cfg.repo, "worktree", "remove", "--force", tree, run=run)
+    except JobError as exc:
+        if "is not a working tree" not in str(exc):
+            raise
 
 
 def dirty(tree: Path, run: Callable = subprocess.run) -> bool:
@@ -197,6 +209,22 @@ def usage(log: Path) -> Tuple[int, int, float, bool]:
             cache = int(u.get(dispatch_budget.CACHE_READ) or 0)
             cost, done = float(event.get("total_cost_usd") or 0.0), not event.get("is_error")
     return tokens, cache, cost, done
+
+
+def capped(log: Path) -> bool:
+    """Whether the stream's result says the client stopped at its own cost cap."""
+    try:
+        text = log.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    for line in reversed(text.splitlines()):
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and event.get("type") == "result":
+            return event.get("subtype") == "error_max_budget_usd"
+    return False
 
 
 def keep_tail(log: Path, cap: int = LOG_CAP) -> None:

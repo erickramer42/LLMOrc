@@ -20,6 +20,10 @@ UNREAD = (review.ReviewError, OSError, ValueError, KeyError, TypeError)
 HOLD = "hold"
 
 
+class ReviewUnread(RuntimeError):
+    """The posted review's records or the head could not be read, so nothing may be armed past them."""
+
+
 class NotUnarmed(RuntimeError):
     """Auto-merge could not be confirmed off, so nothing may push to the branch."""
 
@@ -53,11 +57,13 @@ def trouble(pull: Pull) -> Optional[str]:
 
 
 def held_items(cfg: Config, pull: Pull) -> List[str]:
-    """The items of the latest posted review that hold at the pull request's head, one line each; none when that review is of another head, no review is posted or the records, the project or the head cannot be read."""
+    """The items of the latest posted review that hold at the pull request's head, one line each; none when that review is of another head or no review is posted; ReviewUnread when the records, the project or the head cannot be read."""
     try:
+        if not review.posted(cfg.github, pull["number"]):
+            return []
         rep = review.report(cfg.github, pull["number"], "open", review.repo_at(review.project(cfg.project), pull["head"]))
-    except UNREAD:
-        return []
+    except UNREAD as exc:
+        raise ReviewUnread(str(exc)) from None
     if rep.latest.get("head") != pull["head"]:
         return []
     holding = sorted((i for i in rep.items if i.state == review.HOLDS and i.latest), key=lambda i: i.severity != "blocker")
@@ -169,7 +175,10 @@ def handle(cfg: Config, hub: Hub, rec: dict, others: List[Pull]) -> Dict[str, ob
         return {"state": "unverified", "note": f"GitHub could not be read: {exc}"}
     if pull["state"] in ("MERGED", "CLOSED"):
         return {"state": pull["state"].lower(), "note": None}
-    problem = trouble(pull) or held_problem(cfg, pull)
+    try:
+        problem = trouble(pull) or held_problem(cfg, pull)
+    except ReviewUnread as exc:
+        return {"state": "held", "note": f"the review records could not be read, never armed: {exc}"}
     if problem:
         return {"state": "held", "note": problem, "trouble": problem}
     if pull["draft"]:

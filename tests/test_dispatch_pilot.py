@@ -363,7 +363,7 @@ class Retry(unittest.TestCase):
         self.assertTrue(tree.exists())
         calls = []
         dispatch_job.remove_worktree(self.cfg, {"worktree": str(tree)}, lambda c, **k: calls.append(c) or completed())
-        self.assertEqual(calls[0][-3:], ["remove", "--force", str(tree)])
+        self.assertEqual(calls[-1][-3:], ["remove", "--force", str(tree)])
 
     def test_a_retry_of_a_faulted_job_whose_tree_has_work_is_unfinished_and_locked(self):
         tree = self.root / "kept"
