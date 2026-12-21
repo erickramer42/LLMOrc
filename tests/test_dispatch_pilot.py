@@ -302,8 +302,10 @@ class Retry(unittest.TestCase):
             self.assertEqual(dispatch_retry.faulted([job(state="stopped", stop=stop)]), [])
         recs = self.retry([job(state="stopped", stop="tool", pr=None)])
         self.assertEqual(recs[-1]["retry"], "fresh")
-        again = self.retry([recs[0], job(state="stopped", stop="tool", pr=None, retry="fresh", round=1)])
-        self.assertEqual(again[-1]["note"], "build lock")
+        for holder, note in (("tree-a 5m", "build lock held by tree-a 5m"),
+                             (None, "a tool call pending too long, the build lock free")):
+            again = self.retry([recs[0], job(state="stopped", stop="tool", pr=None, retry="fresh", round=1, holder=holder)])
+            self.assertEqual(again[-1]["note"], note)
 
     def test_a_retry_waits_for_a_free_slot(self):
         self.cfg = self.cfg._replace(max_jobs=1)

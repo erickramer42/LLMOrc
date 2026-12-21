@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 from typing import Callable, List, Optional
 
+from agent_tools import lane_config, lane_status
 from tasks import dispatch_budget, dispatch_end, dispatch_env, dispatch_job, dispatch_state, hidden_console, stop_writes
 from tasks.dispatch_config import Config, DispatchError
 from tasks.dispatch_hub import Hub
@@ -40,6 +41,7 @@ def launch(cfg: Config, rec: dict, popen: Callable = subprocess.Popen) -> bool:
     dispatch_state.write(cfg.state_dir, rec)
     try:
         rec["runner_pid"] = spawn(cfg, rec, popen)
+        rec["runner_start"] = lane_status.start_time(rec["runner_pid"])
     except OSError as exc:
         rec.update(state="blocked", note=f"the runner could not start: {exc}", ended=dispatch_state.stamp())
         dispatch_state.write(cfg.state_dir, rec)
@@ -48,13 +50,16 @@ def launch(cfg: Config, rec: dict, popen: Callable = subprocess.Popen) -> bool:
     return True
 
 
-def start_gate(cfg: Config, records: List[dict]) -> Optional[str]:
-    """Why a start waits (the stop-writes switch, no free job slot), or None."""
+def start_gate(cfg: Config, records: List[dict], free: Optional[Callable[[], Optional[float]]] = None) -> Optional[str]:
+    """Why a start waits (the stop-writes switch, no free job slot, memory under min_free_gb), or None."""
     why = stop_writes.reason(project=cfg.project, repo=cfg.github)
     if why:
         return why
     if sum(1 for r in records if dispatch_state.live(r)) >= cfg.max_jobs:
         return f"all {cfg.max_jobs} job slots are in use"
+    room = (free or dispatch_job.free_gb)() if cfg.min_free_gb else None
+    if room is not None and room < cfg.min_free_gb:
+        return f"free memory {room:.1f} GB is under min_free_gb {cfg.min_free_gb:g}"
     return None
 
 
@@ -79,10 +84,20 @@ def _finish(cfg: Config, hub: Hub, rec: dict, pushed: Optional[str]) -> dict:
     return {"note": None, **(dispatch_end.handle(cfg, hub, rec, []) or {"state": "draft"})}
 
 
-def _stopped(hub: Hub, rec: dict, trip: dispatch_budget.Trip) -> dict:
-    """A budget trip: stopped by kind, the pull request and head kept when the branch has one."""
+def _holder(proj: Optional[Project]) -> Optional[str]:
+    """The tree holding the build lock now and for how long, or None."""
+    try:
+        return lane_status.build_holder(lane_status.verify_dir(proj), time.time()) or None if proj else None
+    except lane_config.LaneConfigError:
+        return None
+
+
+def _stopped(hub: Hub, rec: dict, trip: dispatch_budget.Trip, proj: Optional[Project] = None) -> dict:
+    """A budget trip: stopped by kind, the pull request and head kept when the branch has one; a tool trip names the build-lock holder."""
     found = dispatch_end.end_check(hub, rec) if rec["kind"] == "task" else {}
     out = {"state": "stopped", "stop": trip.kind, "note": trip.text}
+    if trip.kind == "tool":
+        out["holder"] = _holder(proj)
     out.update({k: found[k] for k in ("pr", "head") if found.get(k)})
     return out
 
@@ -107,7 +122,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
     """One job from worktree to the end check; the record is written at each step and the next item is filled last."""
     started = time.monotonic()
     tree = None
-    rec.update(runner_pid=os.getpid(), state="running")
+    rec.update(runner_pid=os.getpid(), runner_start=lane_status.start_time(os.getpid()), state="running")
     dispatch_state.write(cfg.state_dir, rec)
     log = cfg.state_dir / "logs" / f"{rec['item']}-{rec['round']}.stream.log"
     try:
@@ -127,7 +142,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
         if not done and client.cost_est is not None:
             changes.update(cost=round(client.cost_est, 4), cost_est=True)
         if client.stop:
-            changes.update(_stopped(hub, rec, client.stop))
+            changes.update(_stopped(hub, rec, client.stop, proj))
         elif dispatch_job.capped(log):
             changes.update(_stopped(hub, rec, dispatch_budget.Trip("cost", "cost: the client stopped at its own max_cost_usd")))
         elif client.code != 0 and not done:

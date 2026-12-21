@@ -43,7 +43,10 @@ def how(cfg: Config, rec: dict, run: Callable) -> Tuple[str, str]:
 
 
 def block(cfg: Config, rec: dict, notify: dispatch_run.Notify) -> str:
-    why = "build lock" if rec.get("stop") == "tool" else f"{rec['state']} again after one retry"
+    if rec.get("stop") == "tool":
+        why = f"build lock held by {rec['holder']}" if rec.get("holder") else "a tool call pending too long, the build lock free"
+    else:
+        why = f"{rec['state']} again after one retry"
     rec.update(state="blocked", note=why)
     dispatch_state.write(cfg.state_dir, rec)
     dispatch_run.notice(cfg, rec, notify)
@@ -89,12 +92,17 @@ def resume(cfg: Config, item: str, records: List[dict], popen: Callable = subpro
     kept = rec.get("worktree")
     if not kept or not Path(kept).is_dir():
         raise JobError(f"{item}: its worktree {kept} is gone: nothing to resume")
-    new = dispatch_state.new_record(rec["item"], "task", rec["text"], rec["model"], rec["effort"], rec["safety"],
-                                    rec["area"], rec["round"] + 1)
-    new.update(lane=f"{cfg.lane_name}{dispatch_state.lane_number(records)}", retry="reuse", prev_worktree=kept,
-               note=f"resume after {rec['state']}")
-    if not dispatch_run.launch(cfg, new, popen):
-        raise JobError(f"{item}: {new['note']}")
+    with dispatch_state.start_lock(cfg.state_dir):
+        disk = dispatch_state.read_all(cfg.state_dir)
+        waits = dispatch_run.start_gate(cfg, disk)
+        if waits:
+            raise JobError(f"{item}: no resume: {waits}")
+        new = dispatch_state.new_record(rec["item"], "task", rec["text"], rec["model"], rec["effort"], rec["safety"],
+                                        rec["area"], rec["round"] + 1)
+        new.update(lane=f"{cfg.lane_name}{dispatch_state.lane_number(disk)}", retry="reuse", prev_worktree=kept,
+                   note=f"resume after {rec['state']}")
+        if not dispatch_run.launch(cfg, new, popen):
+            raise JobError(f"{item}: {new['note']}")
     return f"{item} resumed as {new['lane']} in {kept}"
 
 

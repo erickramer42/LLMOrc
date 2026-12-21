@@ -27,6 +27,8 @@ FOREGROUND = ("Run every build and test in the foreground and wait for it in the
               "background and never end your turn to wait for a result: under this run ending your turn ends the job.")
 RESUMED = "This worktree holds uncommitted work from the last round: read it, finish it and commit it."
 LOG_CAP = 2_000_000
+WAIT_S = 30.0
+EXIT_POLLS = 2
 SILENT_FIRST = re.compile(r"silent|terminal", re.I)
 DENY_ENV = "LLMORCH_JOB_DENY_FILE"
 
@@ -256,14 +258,19 @@ def _event(line: bytes) -> object:
 def _watch(proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.Monitor, clock: Callable[[], float],
            kill: Callable, poll_s: float) -> Optional[dispatch_budget.Trip]:
     """Each stream line into the log and the monitor until the stream ends or a budget trips; a trip ends the client's tree."""
+    gone = 0
     while True:
         try:
             line = lines.get(timeout=poll_s)
         except queue.Empty:
             line = b""
+            gone += proc.poll() is not None
+            if gone >= EXIT_POLLS:
+                return None
         if line is None:
             return None
         if line:
+            gone = 0
             out.write(line)
             out.flush()
             monitor.feed(_event(line), clock())
@@ -271,6 +278,13 @@ def _watch(proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.M
         if trip:
             kill(proc)
             return trip
+
+
+def _end(proc, kill: Callable) -> None:
+    """The client's tree ended and reaped, bounded."""
+    kill(proc)
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        proc.wait(timeout=WAIT_S)
 
 
 def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Path, files: Files,
@@ -286,14 +300,21 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
     with log.open("wb") as out:
         proc = popen(command, cwd=str(tree), env=env(cfg, lane, files), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                      stderr=subprocess.STDOUT)
-        contain(proc)
+        try:
+            contain(proc)
+        except Exception as exc:
+            _end(proc, kill)
+            raise JobError(f"the client could not be put under the job object and was ended: {exc}") from exc
         on_start(proc.pid)
         lines: "queue.Queue" = queue.Queue()
         threading.Thread(target=_pump, args=(proc.stdout, lines), daemon=True).start()
         threading.Thread(target=_feed, args=(proc.stdin, text.encode("utf-8")), daemon=True).start()
         trip = _watch(proc, lines, out, monitor, clock, kill, poll_s)
     keep_tail(log)
-    proc.wait()
+    try:
+        proc.wait(timeout=WAIT_S)
+    except subprocess.TimeoutExpired:
+        _end(proc, kill)
     return Client(proc.returncode, trip, monitor.tokens, monitor.cache_read, monitor.cost_est)
 
 

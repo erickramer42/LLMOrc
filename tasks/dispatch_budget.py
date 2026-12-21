@@ -7,6 +7,7 @@ import sys
 from typing import Dict, NamedTuple, Optional
 
 REPEAT = 8
+SUBAGENT_TOOLS = ("Task", "Agent")
 USAGE = ("input_tokens", "output_tokens", "cache_creation_input_tokens")
 CACHE_READ = "cache_read_input_tokens"
 PRICED = {"input": "input_tokens", "output": "output_tokens", "cache_read": CACHE_READ,
@@ -43,6 +44,7 @@ class Monitor:
         self.budgets, self.start, self.last, self.prices = budgets, now, now, prices or {}
         self.by_message: Dict[str, Dict[str, int]] = {}
         self.pending: Dict[str, float] = {}
+        self.delegated: set = set()
         self.background = 0
         self.signature: Optional[str] = None
         self.repeats = 0
@@ -89,6 +91,8 @@ class Monitor:
             if block.get("type") != "tool_use":
                 continue
             self.pending[str(block.get("id"))] = now
+            if block.get("name") in SUBAGENT_TOOLS:
+                self.delegated.add(str(block.get("id")))
             signature = f"{block.get('name')} {json.dumps(block.get('input'), sort_keys=True, default=str)}"
             self.repeats = self.repeats + 1 if signature == self.signature else 1
             self.signature = signature
@@ -105,7 +109,8 @@ class Monitor:
             return Trip("wall", f"wall: over max_wall_min {b['max_wall_min']:g}")
         if self.repeats >= REPEAT:
             return Trip("repeat", f"repeat: the same tool call {self.repeats} times in a row")
-        if self.pending and b.get("max_tool_min") and (now - min(self.pending.values())) / 60 > b["max_tool_min"]:
+        calls = [t for k, t in self.pending.items() if k not in self.delegated]
+        if calls and b.get("max_tool_min") and (now - min(calls)) / 60 > b["max_tool_min"]:
             return Trip("tool", f"tool: one call pending over max_tool_min {b['max_tool_min']:g}")
         if not self.pending and not self.background and b.get("stall_min") and (now - self.last) / 60 > b["stall_min"]:
             return Trip("stall", f"stall: no stream event for over stall_min {b['stall_min']:g}")
