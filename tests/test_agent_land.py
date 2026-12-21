@@ -18,12 +18,13 @@ from agent_tools import land, roadmap  # noqa: E402
 from tasks import stop_writes  # noqa: E402
 
 SHA = "a" * 40
+WEBHOOK = "webhook health: ok up"
 SERVICES = (("pool", "worker-pool llmorch", "llmorch worker-pool llmorch"), ("mcp", "mcp_server", "llmorch mcp-http"))
 
 
 class Fake:
-    def __init__(self, changed, trees="", fail=(), pids="4242\n", dirty=False):
-        self.dirty = dirty
+    def __init__(self, changed, trees="", fail=(), pids="4242\n", dirty=False, main_head=SHA):
+        self.dirty, self.main_head = dirty, main_head
         self.changed, self.trees, self.fail, self.pids, self.calls = changed, trees, fail, pids, []
 
     def __call__(self, argv, cwd, env=None):
@@ -39,7 +40,7 @@ class Fake:
         if text.startswith("diff --name-only --diff-filter=U"):
             return 0, "a.py\nb.py\n"
         if text.startswith("rev-parse HEAD"):
-            return 0, SHA + "\n"
+            return 0, (self.main_head if str(cwd).endswith("main") else SHA) + "\n"
         if text.startswith("worktree list"):
             return 0, self.trees
         if argv[0] == "powershell":
@@ -68,7 +69,8 @@ class LandCase(unittest.TestCase):
 
     def lander(self, fake, apply=True, item="", pytest=("tests/test_widget.py",)):
         found = SimpleNamespace(pytest=list(pytest))
-        return land.Lander(self.proj, self.cfg, "feat/x", item, apply, fake, lambda repo, spec: found, self.out.append)
+        return land.Lander(self.proj, self.cfg, "feat/x", item, apply, fake, lambda repo, spec: found, self.out.append,
+                           lambda: WEBHOOK)
 
     def trees(self):
         return (f"worktree {self.tree}\nHEAD {SHA}\ndetached\n\n"
@@ -97,15 +99,29 @@ class LandCase(unittest.TestCase):
         order = ["fetch origin", "checkout --detach origin/feat/x", "merge --no-edit origin/dev", "-m unittest tests.test_widget",
                  "tests.test_coord_state", "docs_size.py check", "comment_check.py check origin/dev HEAD",
                  "push origin HEAD:refs/heads/dev", "pull --ff-only origin dev", "worktree remove",
-                 "branch -D feat/x", "push origin --delete feat/x", "taskkill /PID 4242 /F", "schtasks /Run /TN llmorch worker-pool llmorch"]
-        at = [next(i for i, t in enumerate(fake.texts()) if n in t) for n in order]
+                 "branch -D feat/x", "push origin --delete feat/x", "rev-parse HEAD", "taskkill /PID 4242 /F",
+                 "schtasks /Run /TN llmorch worker-pool llmorch"]
+        at = [next(i for i, t in enumerate(fake.texts()) if n in t) for n in order[:-3]]
+        at += [max(i for i, t in enumerate(fake.texts()) if t == "rev-parse HEAD")]
+        at += [next(i for i, t in enumerate(fake.texts()) if n in t) for n in order[-2:]]
         self.assertEqual(at, sorted(at))
+        self.assertEqual(self.out[-1], f"7. {WEBHOOK}")
+        check = [c for c in fake.calls if c[0][:3] == ["git", "rev-parse", "HEAD"]][-1]
+        self.assertTrue(str(check[1]).endswith("main"))
         self.assertEqual([c.args[0] for c in guard.call_args_list], ["land push", "land delete"])
         done.assert_called_once()
         self.assertEqual(done.call_args.args[1:], ("land", SHA))
         pull = next(c for c in fake.calls if c[0][:2] == ["git", "pull"])
         self.assertEqual((pull[1], pull[2]["LLMORC_MAIN_PULL"]), (str(self.root), "1"))
-        self.assertEqual(len(self.out), 6)
+        self.assertEqual(len(self.out), 7)
+
+    def test_restart_waits_for_main_to_hold_the_pushed_sha(self):
+        fake = Fake(["tasks/a.py"], main_head="b" * 40)
+        last, _, _ = self.run_land(fake)
+        self.assertFalse(fake.has("schtasks"))
+        self.assertFalse(fake.has("taskkill"))
+        self.assertIn(f"not the pushed {SHA[:12]}", self.out[-1])
+        self.assertTrue(last.startswith("landed"))
 
     def test_tasks_changes_add_the_ci_line_and_dispatch_tests(self):
         fake = Fake(["tasks/a.py"])
