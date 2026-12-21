@@ -13,7 +13,8 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import brief_pr, owner, review  # noqa: E402
-from tasks import dispatch, dispatch_end, dispatch_job, dispatch_state  # noqa: E402
+from tasks import dispatch, dispatch_end, dispatch_job, dispatch_state, pr_hand_check  # noqa: E402
+from tasks.board import Board  # noqa: E402
 from tasks.dispatch_config import DispatchError  # noqa: E402
 from tests.dispatch_fakes import FakeHub, make_config, raw_pull  # noqa: E402
 
@@ -92,11 +93,55 @@ class ExtraRound(unittest.TestCase):
             dispatch_job.footer(object(), self.cfg, rec, "lane", Path("."), 7)
         build.assert_called_once_with(mock.ANY, "lane", pr=7, only=["a.py:1"], note="n")
 
+    def test_a_note_alone_starts_the_extra_round_when_no_item_holds(self):
+        with mock.patch.object(dispatch_end, "held_items", return_value=[]):
+            self.assertEqual(self.extra([], "fix writes.md:253"), 0)
+            self.assertIn("started as the extra round", self.said[-1])
+        self.assertEqual(len(self.fixes()), 3)
+
     def test_only_and_note_need_extra_round(self):
         args = SimpleNamespace(action="fix", target="7", project="demo", only=["a.py:1"], note=None, extra_round=False)
         with mock.patch.object(dispatch.dispatch_config, "load", return_value=self.cfg), \
                 mock.patch("sys.stderr"):
             self.assertEqual(dispatch.command(args, self.said.append), 1)
+
+
+class HandBlocker(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.cfg = make_config(Path(self.tmp.name))
+        env = mock.patch.dict("os.environ", {"LLMORCH_RECORDS_DIR": self.tmp.name})
+        env.start()
+        self.addCleanup(env.stop)
+        posted = mock.patch.object(review, "posted", return_value=[])
+        posted.start()
+        self.addCleanup(posted.stop)
+        self.board = Board(Path(self.tmp.name) / "tasks")
+
+    def test_an_open_hand_check_blocker_is_trouble_that_names_its_file_and_line(self):
+        head = "a" * 40
+        pr_hand_check.record(self.board, "o/demo", 7, head, "body", ["docs/adr/writes.md:253 the claim\nis wrong"])
+        pull = FakeHub(raw_pull(review="APPROVED")).view(7)
+        self.assertEqual(dispatch_end.held_items(self.cfg, pull), ["blocker docs/adr/writes.md:253: the claim is wrong"])
+        out = dispatch_end.handle(self.cfg, FakeHub(raw_pull(review="APPROVED")), {"pr": 7, "state": "ready", "safety": False}, [])
+        self.assertEqual(out["state"], "held")
+        self.assertIn("docs/adr/writes.md:253", out["trouble"])
+        other = FakeHub(raw_pull(head="b" * 40, review="APPROVED")).view(7)
+        self.assertEqual(dispatch_end.held_items(self.cfg, other), [])
+
+    def test_the_brief_lists_a_hand_check_blocker_and_only_matches_its_file_and_line(self):
+        head = "a" * 40
+        pr_hand_check.record(self.board, "o/demo", 7, head, "body", ["docs/adr/writes.md:253 the claim is wrong"])
+        answer = SimpleNamespace(pr=7, state="open", head=head, title="t", branch="b", holders=[], cross_repo=False)
+        with mock.patch.object(review, "report", return_value=SimpleNamespace(items=[])), \
+                mock.patch.object(review, "repo_at"), mock.patch.object(owner, "find", return_value=answer), \
+                mock.patch.object(owner, "where", return_value="tree"), \
+                mock.patch.object(brief_pr, "ci_lines", return_value=[]):
+            scoped = brief_pr.task(SimpleNamespace(github="o/demo"), 7, None, ["docs/adr/writes.md:253"], "")
+            missed = brief_pr.task(SimpleNamespace(github="o/demo"), 7, None, ["x.py:1"], "")
+        self.assertIn("blocker docs/adr/writes.md:253: the claim is wrong", scoped)
+        self.assertNotIn("writes.md", missed)
 
 
 if __name__ == "__main__":

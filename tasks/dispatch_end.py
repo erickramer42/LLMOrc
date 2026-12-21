@@ -4,7 +4,8 @@ import re
 from typing import Dict, List, Optional
 
 from agent_tools import review
-from tasks import dispatch_state
+from tasks import dispatch_state, pr_hand_check
+from tasks.board import Board
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import Hub, HubError, Pull
 from tasks.projects import _glob
@@ -18,7 +19,6 @@ ITEMS_QUOTED = 3
 CLAIM_CHARS = 90
 UNREAD = (review.ReviewError, OSError, ValueError, KeyError, TypeError)
 HOLD = "hold"
-
 
 class ReviewUnread(RuntimeError):
     """The posted review's records or the head could not be read, so nothing may be armed past them."""
@@ -56,8 +56,21 @@ def trouble(pull: Pull) -> Optional[str]:
     return None
 
 
+def _hand_blockers(cfg: Config, pull: Pull) -> List[str]:
+    try:
+        found = pr_hand_check.open_blockers(Board(), cfg.github, pull["number"], pull["head"])
+    except UNREAD as exc:
+        raise ReviewUnread(str(exc)) from None
+    return pr_hand_check.blocker_lines(found, CLAIM_CHARS)
+
+
 def held_items(cfg: Config, pull: Pull) -> List[str]:
-    """The items of the latest posted review that hold at the pull request's head, one line each; none when that review is of another head or no review is posted; ReviewUnread when the records, the project or the head cannot be read."""
+    """The items that hold at the pull request's head, one line each, blockers first: those of the latest posted review at that head and the blockers its hand check left open; ReviewUnread when the records, the project or the head cannot be read."""
+    items = [*_review_items(cfg, pull), *_hand_blockers(cfg, pull)]
+    return sorted(items, key=lambda line: not line.startswith("blocker"))
+
+
+def _review_items(cfg: Config, pull: Pull) -> List[str]:
     try:
         if not review.posted(cfg.github, pull["number"]):
             return []

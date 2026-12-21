@@ -13,6 +13,7 @@ CONFIRMED, REFUTED = "confirmed", "refuted"
 WAITING = "waiting: hand check of "
 HELD_KEYS = ("finding", "file", "quote", "claim")
 NOTE = "split_note"
+LOCATED = re.compile(r"(\S+:\d+)[:\s]*(.*)", re.S)
 
 
 def _own(blocker: dict) -> dict:
@@ -82,6 +83,22 @@ def read(board: Board, repo: str, number: int, head: str) -> Optional[dict]:
         return None
     out = json.loads(where.read_text(encoding="utf-8"))
     return out if isinstance(out, dict) and out.get("head") == head else None
+
+
+def open_blockers(board: Board, repo: str, number: int, head: str) -> List[str]:
+    """The blockers the hand check recorded at exactly head and left open."""
+    return list((read(board, repo, number, head) or {}).get("blockers") or [])
+
+
+def blocker_lines(blockers: List[str], width: int) -> List[str]:
+    """Each blocker as `blocker file:line: text`, cut to width, so --only names it by its file:line."""
+    out = []
+    for text in blockers:
+        said = " ".join(text.split())
+        located = LOCATED.match(said)
+        out.append(f"blocker {located.group(1)}: {located.group(2)[:width]}" if located
+                   else f"blocker hand check: {said[:width]}")
+    return out
 
 
 def rows(check: Optional[dict]) -> Dict[int, dict]:
