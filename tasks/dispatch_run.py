@@ -153,7 +153,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
             was = f"{changes['state']} ({changes['stop']})" if changes.get("stop") else changes["state"]
             dispatch_job.keep_worktree(cfg, tree, run)
             changes.update(state="unfinished", note=f"{was} with uncommitted work in {tree}: finish it there")
-        if tree and rec.get("retry") == "reuse" and (changes.get("pr") or rec.get("pr")) and not dispatch_job.dirty(tree, run):
+        if tree and rec.get("retry") == "reuse" and not dispatch_job.dirty(tree, run):
             dispatch_job.release_worktree(cfg, tree, run)
     except (dispatch_job.Transient, OSError) as exc:
         changes = {"state": "blocked", "note": f"the job could not run: {exc}", "transient": True}

@@ -176,7 +176,7 @@ def keep_worktree(cfg: Config, tree: Path, run: Callable = subprocess.run) -> No
 
 
 def release_worktree(cfg: Config, tree: Path, run: Callable = subprocess.run) -> None:
-    """The lock of a resumed worktree dropped once its round ended with a pull request."""
+    """The lock of a resumed worktree dropped once its round ended with a clean tree."""
     run(["git", "-C", str(cfg.repo), "worktree", "unlock", str(tree)], capture_output=True, text=True, check=False)
 
 

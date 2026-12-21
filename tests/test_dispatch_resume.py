@@ -106,16 +106,20 @@ class Runs(unittest.TestCase):
         self.assertFalse(any("add" in c or "remove" in c for c in self.calls))
         self.assertTrue(any("unlock" in c for c in self.calls))
 
-    def test_a_resume_round_with_no_pull_request_keeps_its_lock(self):
-        cfg = make_config(self.root)
-        tree = self.root / "trees" / "dispatch-x-0"
-        tree.mkdir(parents=True)
-        rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", False, None, 1)
-        rec.update(retry="reuse", prev_worktree=str(tree))
-        with mock.patch("tasks.dispatch_end.end_check", return_value={"state": "blocked", "note": "no pull request"}):
-            out = self.go(cfg, [message("m1", output_tokens=10), result_event()], rec)
-        self.assertEqual(out["state"], "blocked")
-        self.assertFalse(any("unlock" in c for c in self.calls))
+    def test_a_resume_round_with_no_pull_request_unlocks_a_clean_tree_and_keeps_a_dirty_one_locked(self):
+        for dirty, unlocked in ((False, True), (True, False)):
+            with self.subTest(dirty=dirty):
+                self.calls = []
+                cfg = make_config(self.root / str(dirty))
+                tree = self.root / "trees" / f"dispatch-x-{dirty}"
+                tree.mkdir(parents=True, exist_ok=True)
+                rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", False, None, 1)
+                rec.update(retry="reuse", prev_worktree=str(tree))
+                with mock.patch("tasks.dispatch_end.end_check", return_value={"state": "blocked", "note": "no pull request"}), \
+                        mock.patch("tasks.dispatch_job.dirty", return_value=dirty):
+                    out = self.go(cfg, [message("m1", output_tokens=10), result_event()], rec)
+                self.assertEqual(out["state"], "unfinished" if dirty else "blocked")
+                self.assertEqual(any("unlock" in c for c in self.calls), unlocked)
 
     def test_the_brief_of_a_resume_round_says_the_tree_holds_uncommitted_work(self):
         cfg = make_config(self.root)
