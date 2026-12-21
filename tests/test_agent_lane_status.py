@@ -2,6 +2,7 @@
 
 import clean_env  # noqa: F401  # isort: skip
 import contextlib
+import dataclasses
 import io
 import json
 import os
@@ -367,6 +368,14 @@ class LanesTest(Case):
         self.assertIn("; verify queue 2 (1 naming no tree); ", lanes.header(answer))
         self.assertEqual(next(r.queued for r in answer.rows if r.status.lane == "havne3"), 2)
         self.assertIn("| verify: queued 2 of 2 |", self.find("havne3")[1])
+
+    def test_a_worktree_two_rows_hold_is_listed_once_and_the_second_row_names_the_first(self):
+        answer = self.read()
+        first = next(r for r in answer.rows if r.status.tree)
+        twin = dataclasses.replace(first, status=dataclasses.replace(first.status, lane="havne99", task="same task"))
+        got = lanes.once([first, twin], NOW)
+        self.assertEqual(got[0], lanes.line(first, NOW))
+        self.assertEqual(got[1], f"havne99: same worktree as {first.status.lane} | task: same task")
 
     def test_an_open_pull_request_by_branch_or_by_the_rows_number_with_its_checks(self):
         self.rows[5] = "| havne6 | Opus medium | waits on #90 |"

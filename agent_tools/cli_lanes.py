@@ -62,8 +62,8 @@ def brief_command(args) -> int:
 
 
 def board_command(args) -> int:
-    if args.board_command not in ("set-row", "check", "session", "replace"):
-        print("board takes a subcommand: set-row, check, session or replace", file=sys.stderr)
+    if args.board_command not in ("set-row", "check", "session", "replace", "add-line"):
+        print("board takes a subcommand: set-row, check, session, replace or add-line", file=sys.stderr)
         return 2
     try:
         proj = _lane_project(args.project)
@@ -81,6 +81,8 @@ def board_command(args) -> int:
     if args.json:
         return _json({"key": edit.key, "line": edit.line_no, "old": edit.old, "new": edit.new,
                       "written": edit.written, "diff": board_rows.diff(edit), "note": held}, 0)
+    if edit.written:
+        return 0
     print("\n".join(board_rows.diff(edit) + ([held] if held else [])))
     return 0
 
@@ -160,7 +162,7 @@ def tidy_command(args) -> int:
     try:
         proj = review.project(args.project)
         answer = tidy.plan(proj, days=args.days, force=args.force)
-        lines = tidy.describe(answer, args.apply)
+        lines = tidy.describe(answer, args.apply, args.verbose)
         failed = 0
         if args.apply:
             done, failed = tidy.apply(answer)
@@ -194,7 +196,7 @@ def ui_run_command(args) -> int:
 def round_command(args) -> int:
     try:
         proj = review.project(args.project)
-        digest = round_digest.build(proj, records_dir())
+        digest = round_digest.build(proj, records_dir(), board=args.board)
     except (review.ReviewError, OSError) as exc:
         print(f"cannot start the round: {exc}", file=sys.stderr)
         return 2

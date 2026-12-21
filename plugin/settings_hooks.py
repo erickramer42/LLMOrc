@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from typing import List, NamedTuple, Optional, Tuple
 
-SCRIPTS = ("start_gate", "deny_commands", "state_check", "ci_inbox", "premise_loop", "root_clutter", "where_hint", "message_shape")
+SCRIPTS = ("start_gate", "deny_commands", "state_check", "ci_inbox", "premise_loop", "root_clutter", "where_hint", "message_shape", "prompt_alert")
 OURS = re.compile(r"plugin/hooks/(" + "|".join(SCRIPTS) + r")\.py\b")
 EDITS = "Bash|PowerShell|Edit|Write|NotebookEdit|MultiEdit"
 SHELLS = "Bash|PowerShell"
@@ -42,6 +42,7 @@ def wanted(llmorch: str, args: str, deny: bool, inbox: bool) -> List[Hook]:
             Hook("PostToolUseFailure", SHELLS, "premise_loop", command("premise_loop"))]
     if inbox:
         out.append(Hook("SessionStart", None, "ci_inbox", command("ci_inbox")))
+        out.append(Hook("Notification", "permission_prompt", "prompt_alert", command("prompt_alert")))
     return out
 
 

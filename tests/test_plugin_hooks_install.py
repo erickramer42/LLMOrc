@@ -86,8 +86,8 @@ class HooksInstallTests(unittest.TestCase):
                           "state_check", "where_hint"])
         self.configure(notify={"inbox_file": str(self.tmp / "inbox.json")})
         self.assertEqual(sorted(h["hook"] for h in self.hooks()["hooks"]),
-                         ["ci_inbox", "deny_commands", "message_shape", "premise_loop", "premise_loop", "root_clutter",
-                          "start_gate", "state_check", "state_check", "where_hint"])
+                         ["ci_inbox", "deny_commands", "message_shape", "premise_loop", "premise_loop", "prompt_alert",
+                          "root_clutter", "start_gate", "state_check", "state_check", "where_hint"])
 
     def test_hooks_that_are_not_ours_stay_whatever_runs(self):
         foreign = {"type": "command", "command": "python tools/lint.py"}

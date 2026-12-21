@@ -242,6 +242,7 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     td.add_argument("--project", help="the projects.json project (default: the one with github)")
     td.add_argument("--apply", action="store_true", help="remove what the dry run lists")
     td.add_argument("--days", type=int, help="age in days for root files and idle worktrees (default: lanes.json tidy.days, else 7)")
+    td.add_argument("--verbose", action="store_true", help="also list each kept entry and why")
     td.add_argument("--force", action="store_true", help="also remove idle or merged worktrees that hold uncommitted paths; their branches stay")
     td.add_argument("--prune", action="store_true", help="instead: worktrees and local branches whose pull request is merged or closed (the prune command's rules; --apply removes them)")
     td.add_argument("--branch", help="with --prune: only this branch")
@@ -250,6 +251,7 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     rd = sub.add_parser("round", help="One digest of a coordinator round: the coordination file, the action "
                                       "queue, each open pull request, main's CI and the file's drift")
     rd.add_argument("--project", help="the projects.json project (default: the one with github)")
+    rd.add_argument("--board", action="store_true", help="also print the coordination file's Now lines and Sessions rows")
     hl = sub.add_parser("health", help="Is the review loop working: each service's last pass, the reads waiting, "
                                        "the keeper STOP, the pool budget and the holds; exit 0 OK, 1 WARN, 2 FAIL")
     hl.add_argument("--project", help="the projects.json project (default: the one with github)")
@@ -366,8 +368,8 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     ft.add_argument("--touching", nargs="+", metavar="PATH", help="print the features whose files or core files include these paths, own files first")
     d = sub.add_parser("board", help="Edit the project's coordination table")
     d.nested = d.add_subparsers(dest="board_command")
-    sr = d.nested.add_parser("set-row", help="Replace one row, found by its first cell, in place; a dry "
-                                             "run when the file is tracked")
+    sr = d.nested.add_parser("set-row", help="Replace one row, found by its first cell, in place and print "
+                                             "nothing; a tracked file is a dry run that prints the diff")
     sr.add_argument("key", help="the row's first cell, the lane name exactly")
     sr.add_argument("text", help="the Task cell's new text, or a whole row starting with |")
     sr.add_argument("--project", help="the projects.json project (default: the one with github)")
@@ -386,7 +388,10 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     br = d.nested.add_parser("replace", help="Replace a text found exactly once; trims and refuses as session does")
     br.add_argument("old")
     br.add_argument("new")
-    for p in (bc, bs, br):
+    ba = d.nested.add_parser("add-line", help="Append one line under a section; trims and refuses as session does")
+    ba.add_argument("text", help="the line to add")
+    ba.add_argument("--section", required=True, help="the section's name, such as Owner or ## Owner")
+    for p in (bc, bs, br, ba):
         p.add_argument("--project", help="the projects.json project (default: the one with github)")
     pc = sub.add_parser("precheck", help="A project's cheap CI checks run locally on a git range, "
                                          "and clang-tidy on its changed C++")

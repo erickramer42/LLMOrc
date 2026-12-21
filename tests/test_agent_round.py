@@ -161,7 +161,7 @@ class Case(unittest.TestCase):
 
     def build(self, fake=None):
         fake = fake or FakeGh()
-        return round_digest.build(self.proj, self.records, fake, NOW), fake
+        return round_digest.build(self.proj, self.records, fake, NOW, board=True), fake
 
     def sections(self, digest) -> dict:
         return {s.name: s for s in digest.sections}
@@ -171,7 +171,7 @@ class DigestTest(Case):
     def test_every_part_reads_in_order(self):
         digest, fake = self.build()
         text = "\n".join(digest.lines())
-        self.assertEqual([s.name for s in digest.sections], ["now", "sessions", "queue", "prs", "main", "orphans", "drift"])
+        self.assertEqual([s.name for s in digest.sections], ["prompts", "now", "sessions", "queue", "prs", "main", "orphans", "drift"])
         self.assertIn("v0.9.1 released", text)
         self.assertIn("havne2: 12-12: #257 REQUEST_CHANGES fix", text)
         self.assertIn("queue: not read (no action list yet", text)
@@ -183,6 +183,12 @@ class DigestTest(Case):
         self.assertEqual(self.sections(digest)["main"].lines,
                          ["fuzz in_progress at 8265ca9f (last done: failure at 60752f8e)"])
         self.assertTrue(all(c[1:3] in (["pr", "list"], ["pr", "view"], ["api", "-X"]) for c in fake.calls if c[0] == "gh"))
+
+    def test_the_board_parts_print_only_with_board_and_a_quiet_prompts_part_prints_nothing(self):
+        digest = round_digest.build(self.proj, self.records, FakeGh(), NOW)
+        self.assertEqual([s.name for s in digest.sections],
+                         ["prompts", "queue", "prs", "main", "orphans", "drift"])
+        self.assertFalse([x for x in digest.lines() if x.startswith(("prompts", "now", "sessions"))])
 
     def test_drift_names_listed_open_pull_requests_github_closed_and_open_ones_without_a_lane(self):
         digest, fake = self.build()
@@ -271,7 +277,7 @@ class BudgetTest(Case):
         answer = json.loads(out.getvalue())
         self.assertEqual((status, answer["version"], answer["project"]), (0, cli.VERSION, "havne"))
         self.assertEqual([s["name"] for s in answer["sections"]],
-                         ["now", "sessions", "queue", "prs", "main", "orphans", "drift"])
+                         ["prompts", "queue", "prs", "main", "orphans", "drift"])
         self.assertLessEqual(answer["bytes"], round_digest.BUDGET)
 
 

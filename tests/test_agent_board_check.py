@@ -173,6 +173,14 @@ class CommandTests(ProjectCase):
         self.assertNotIn("\n", raw.replace("\r\n", ""))
         self.assertIn("| s2 | m | new task |\r\n| s9 | m9 | fresh |\r\n", raw)
 
+    def test_add_line_appends_under_its_section_and_prints_nothing(self):
+        status, out, err = call("board", "add-line", "--section", "Owner", "- ask x")
+        self.assertEqual((status, out, err), (0, "", ""))
+        self.assertIn("## Owner\n- ask x\n", self.board.read_text(encoding="utf-8"))
+        status, _, err = call("board", "add-line", "--section", "Nowhere", "- y")
+        self.assertEqual(status, 1)
+        self.assertIn("name an existing one", err)
+
     def test_an_edit_that_breaks_a_limit_is_refused_and_the_file_is_unchanged(self):
         before = self.board.read_bytes()
         status, _, err = call("board", "session", "s2", "x" * 450)

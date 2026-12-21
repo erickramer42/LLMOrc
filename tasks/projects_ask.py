@@ -24,6 +24,5 @@ def parse(entry: dict, name: str) -> dict:
 def rule_text(to: str, answers: Tuple[str, ...], project: str) -> str:
     if not answers:
         return ""
-    lines = "\n".join(f"- {a.replace('{project}', project)}" for a in answers)
-    return (f"## Before you message {to}\n\nRun the command that answers the ask; a message to {to} is for "
-            f"what none of them answers.\n\n{lines}")
+    commands = "; ".join((a.split("`: ")[0] + "`" if "`: " in a else a).replace("{project}", project) for a in answers)
+    return f"Before you message {to}, run the command that answers the ask: {commands}."
