@@ -1,4 +1,4 @@
-"""The pool's unparsable replies: kept per read and head, counted to stop re-reading a read the model keeps answering wrongly; pure, no model."""
+"""The pool's unparsable replies: kept per read and head, counted to stop re-reading a read the model keeps answering wrongly; reads and writes worker_pool/<project>.replies/ only, no model."""
 
 import re
 from pathlib import Path
