@@ -24,7 +24,7 @@ SERVICES = (("pool", "worker-pool llmorch", "llmorch worker-pool llmorch"), ("mc
 
 class Fake:
     def __init__(self, changed, trees="", fail=(), pids="4242\n", dirty=False, main_head=SHA):
-        self.dirty, self.main_head = dirty, main_head
+        self.dirty, self.main_head, self.started = dirty, main_head, False
         self.changed, self.trees, self.fail, self.pids, self.calls = changed, trees, fail, pids, []
 
     def __call__(self, argv, cwd, env=None):
@@ -43,8 +43,10 @@ class Fake:
             return 0, (self.main_head if str(cwd).endswith("main") else SHA) + "\n"
         if text.startswith("worktree list"):
             return 0, self.trees
+        if argv[0] == "schtasks":
+            self.started = True
         if argv[0] == "powershell":
-            return 0, self.pids
+            return 0, self.pids + ("9999\n" if self.started else "")
         return 0, ""
 
     def texts(self):
@@ -114,6 +116,18 @@ class LandCase(unittest.TestCase):
         pull = next(c for c in fake.calls if c[0][:2] == ["git", "pull"])
         self.assertEqual((pull[1], pull[2]["LLMORC_MAIN_PULL"]), (str(self.root), "1"))
         self.assertEqual(len(self.out), 7)
+
+    def test_every_service_stops_before_any_starts(self):
+        self.cfg = land.Config(str(self.tree), (("a", "run_tasks.py gh-webhook", "task-a"), ("b", "run_tasks.py gh-webhook", "task-b")),
+                               ("tasks/", "llmorch/"))
+        fake = Fake(["tasks/a.py"])
+        self.run_land(fake)
+        texts = fake.texts()
+        kills = [i for i, t in enumerate(texts) if t.startswith("taskkill")]
+        starts = [i for i, t in enumerate(texts) if t.startswith("schtasks")]
+        self.assertEqual(len(starts), 2)
+        self.assertLess(max(kills), min(starts))
+        self.assertFalse(fake.has("taskkill /PID 9999"))
 
     def test_restart_waits_for_main_to_hold_the_pushed_sha(self):
         fake = Fake(["tasks/a.py"], main_head="b" * 40)

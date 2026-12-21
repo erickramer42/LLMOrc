@@ -224,13 +224,16 @@ class Lander:
         head = self.git("rev-parse", "HEAD", cwd=self.root)
         if head[0] != 0 or head[1].strip() != self.sha:
             return self.step(f"no service restart: {self.root} is at {head[1].strip()[:12] or 'unknown'}, not the pushed {self.sha[:12]}")
-        out = []
-        for name, match, task in self.cfg.services:
-            pids = self.pids(match)
+        stopped = []
+        for service in self.cfg.services:
+            pids = self.pids(service[1])
             for pid in pids:
                 self.run(["taskkill", "/PID", str(pid), "/F"], self.root, None)
+            stopped.append(len(pids))
+        out = []
+        for (name, _match, task), count in zip(self.cfg.services, stopped):
             code, text = self.run(["schtasks", "/Run", "/TN", task], self.root, None)
-            out.append(f"{name}: stopped {len(pids)}, " + ("started" if code == 0 else f"task {task} did not start ({_last(text)})"))
+            out.append(f"{name}: stopped {count}, " + ("started" if code == 0 else f"task {task} did not start ({_last(text)})"))
         self.step("; ".join(out))
         self.step(self.webhook_line())
 
