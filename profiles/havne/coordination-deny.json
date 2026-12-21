@@ -131,8 +131,8 @@
         "shell"
       ],
       "match": "\\bgh\\s+pr\\s+merge\\b[^;&|\\n]*--auto\\b",
-      "message": "the sessions use the owner's gh login, so the dispatcher cannot tell this arm from the owner's: arm only a pull request without the safety label; the owner arms a safety one",
-      "ask": true
+      "unless": "GH_TOKEN=\\$LLMORC_GH_TOKEN",
+      "message": "a bare gh call runs as the owner, and the dispatcher reads the owner's arm as the owner's own: arm as LLMOrc: GH_TOKEN=$LLMORC_GH_TOKEN gh pr merge --auto ...; the owner arms a safety pull request from their own terminal"
     }
   ]
 }

@@ -247,6 +247,7 @@ class HavneDenyFileTests(unittest.TestCase):
             ("Bash", {"command": "gh pr checks 5 --watch"}, "watchers"),
             ("Bash", {"command": "watch -n 30 gh pr view 5"}, "watchers"),
             ("Edit", {"file_path": "/work/repo" + CLIENT + "/rules/core.md"}, "rules-folder-from-a-worktree"),
+            ("Bash", {"command": "gh pr merge 5 --auto --merge"}, "arm-auto-merge"),
         ]:
             with self.subTest(tool=tool, **ti):
                 self.assertIn(rule, self.ids(tool, **ti))
@@ -263,6 +264,7 @@ class HavneDenyFileTests(unittest.TestCase):
             ("Bash", {"command": "MSYS_NO_PATHCONV=1 wsl.exe -- ls /mnt/e"}),
             ("Edit", {"file_path": "/work/repo/core/src/dtc_titles.cpp"}),
             ("Bash", {"command": "grep -n watch notes.md"}), ("Bash", {"command": "gh run view 123 --log-failed"}),
+            ("Bash", {"command": "GH_TOKEN=$LLMORC_GH_TOKEN gh pr merge 5 --auto --merge"}),
         ]:
             with self.subTest(tool=tool, **ti):
                 self.assertEqual(self.ids(tool, **ti), [])

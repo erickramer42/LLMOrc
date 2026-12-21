@@ -248,6 +248,13 @@ class OwnerArm(unittest.TestCase):
         self.assertEqual(out["state"], "held")
         self.assertIn("disarm 7", hub.calls)
 
+    def test_a_bot_login_arm_of_a_safety_pull_request_is_disarmed_and_held(self):
+        hub = FakeHub(raw_pull(files=SAFE, labels=("safety",), body=f"Design intent: {INTENT}", armed="bot-login"))
+        out = self.settle(hub, good_evidence())
+        self.assertEqual(out["state"], "held")
+        self.assertNotIn("owner_armed", out)
+        self.assertIn("disarm 7", hub.calls)
+
     def test_an_owner_arm_without_a_counted_read_or_at_a_moved_head_is_disarmed(self):
         hub = FakeHub(raw_pull(files=SAFE, labels=("safety",), armed="owner1"))
         self.assertEqual(self.settle(hub, None)["state"], "ready")
