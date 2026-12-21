@@ -284,6 +284,13 @@ class OrphanTests(TidyCase):
         tidy.tidy_orphans.apply(answer, self.gh)
         self.assertEqual((old.exists(), new.exists()), (False, True))
 
+    def test_the_dry_run_prints_removals_only_and_verbose_adds_the_kept_rows(self):
+        put(self.root / ".claude" / "worktrees" / "vt-old.log", 30)
+        put(self.root / ".claude" / "worktrees" / "vt-new.log", 1)
+        answer = self.plan()
+        self.assertFalse([x for x in tidy.describe(answer) if x.startswith("keep ")])
+        self.assertTrue([x for x in tidy.describe(answer, verbose=True) if x.startswith("keep ")])
+
     def test_apply_reads_the_worktree_list_again_and_stop_writes_refuses(self):
         folder, build = self.orphan("vt-late")
         answer = self.plan()

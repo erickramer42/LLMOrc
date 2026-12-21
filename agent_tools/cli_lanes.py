@@ -162,7 +162,7 @@ def tidy_command(args) -> int:
     try:
         proj = review.project(args.project)
         answer = tidy.plan(proj, days=args.days, force=args.force)
-        lines = tidy.describe(answer, args.apply)
+        lines = tidy.describe(answer, args.apply, args.verbose)
         failed = 0
         if args.apply:
             done, failed = tidy.apply(answer)

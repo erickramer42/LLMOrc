@@ -337,6 +337,10 @@ class Fill(unittest.TestCase):
         dispatch_state.write(self.cfg.state_dir, rec)
         lines = []
         dispatch.status(self.cfg, lines.append, alive=lambda pid: False)
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith("counts: "))
+        lines.clear()
+        dispatch.status(self.cfg, lines.append, alive=lambda pid: False, every=True)
         self.assertEqual(len(lines), 2)
         self.assertRegex(lines[0], r"^one task0 lost - \d+m$")
         self.assertEqual(lines[1], "counts: lost 1, unverified 0, failed 0; stops: none; armed after a hand check 0; rechecks 0")

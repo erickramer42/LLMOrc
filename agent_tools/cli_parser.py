@@ -242,6 +242,7 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     td.add_argument("--project", help="the projects.json project (default: the one with github)")
     td.add_argument("--apply", action="store_true", help="remove what the dry run lists")
     td.add_argument("--days", type=int, help="age in days for root files and idle worktrees (default: lanes.json tidy.days, else 7)")
+    td.add_argument("--verbose", action="store_true", help="also list each kept entry and why")
     td.add_argument("--force", action="store_true", help="also remove idle or merged worktrees that hold uncommitted paths; their branches stay")
     td.add_argument("--prune", action="store_true", help="instead: worktrees and local branches whose pull request is merged or closed (the prune command's rules; --apply removes them)")
     td.add_argument("--branch", help="with --prune: only this branch")

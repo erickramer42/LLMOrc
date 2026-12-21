@@ -41,6 +41,7 @@ def add_parser(sub) -> None:
                    help="fix --extra-round: fix only this held item (repeat for more)")
     d.add_argument("--note", help="fix --extra-round: text added to the brief")
     d.add_argument("--why", help="drop: the reason, kept in the record")
+    d.add_argument("--all", action="store_true", help="status: every job, not only the running ones")
     d.add_argument("--dry-run", action="store_true", help="fill: print the plan and the command lines; start nothing")
 
 
@@ -139,11 +140,11 @@ def sweep(cfg: Config, records: List[dict], hub: Optional[Hub], notify: Optional
                 dispatch_retry.dispose(cfg, rec, pull["state"].lower(), notify, say, run)
 
 
-def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid) -> None:
+def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, every: bool = False) -> None:
     records = dispatch_state.read_all(cfg.state_dir)
     dispatch_state.reap_lost(cfg.state_dir, records, alive)
     now = datetime.now().astimezone()
-    for r in records:
+    for r in (r for r in records if every or r["state"] == "running"):
         age = now - datetime.fromisoformat(r["started"])
         say(f"{r['item']} {r['kind']}{r['round']} {r['state']} {'#' + str(r['pr']) if r.get('pr') else '-'} "
             f"{int(age.total_seconds() // 60)}m" + (f" denied {r['denials']}" if r.get("denials") else ""))
@@ -240,7 +241,7 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
         elif args.action == "fill":
             fill(cfg, say, args.dry_run, hub=Hub(cfg.github), notify=notifier(cfg))
         elif args.action == "status":
-            status(cfg, say)
+            status(cfg, say, every=args.all)
         elif args.action == "fix":
             if (args.only or args.note) and not args.extra_round:
                 raise DispatchError("--only and --note go with --extra-round")
