@@ -17,7 +17,8 @@ SURROGATE = ["--target", "ecuio-j2534-surrogate", "fake_j2534", "fake_j2534_lega
 APP = Path("app/Release/havne.exe")
 OFFSCREEN = "qoffscreen.dll"
 CLI = Path("cli/Release/havne-cli.exe")
-GRAB_MISSING = "grab hook missing: the app has no HAVNE_GRAB_DIR screen grab yet"
+GRAB_MISSING = ("no screen file appeared: the app must write HAVNE_GRAB_DIR/<HAVNE_GRAB_SCREEN>.png for the "
+                "named screen (its grab hook is missing or the screen name is unknown to it)")
 
 
 class UiRunError(Exception):
@@ -51,10 +52,14 @@ def build_steps(plan: Plan) -> list[list[str]]:
     return steps
 
 
-def scratch(repo: Path, base: Path | None = None) -> Path:
-    """This worktree's own folder for settings, AppData, logs and the PID file, never the owner's instance."""
+def scratch_path(repo: Path, base: Path | None = None) -> Path:
     tag = hashlib.sha1(str(repo.resolve()).lower().encode("utf-8")).hexdigest()[:10]
-    folder = (base or Path(tempfile.gettempdir())) / f"ui-run-{tag}"
+    return (base or Path(tempfile.gettempdir())) / f"ui-run-{tag}"
+
+
+def scratch(repo: Path, base: Path | None = None) -> Path:
+    """This worktree's own folder for settings, AppData, logs, screen grabs and the PID file, never the owner's instance."""
+    folder = scratch_path(repo, base)
     folder.mkdir(parents=True, exist_ok=True)
     return folder
 
@@ -196,9 +201,6 @@ def main(args, project=None, popen=subprocess.Popen, runner=subprocess.run) -> i
     extra = extra[1:] if extra[:1] == ["--"] else extra
     result: dict = {}
     try:
-        if args.screen:
-            print(GRAB_MISSING, file=sys.stderr)
-            return 2
         if args.build:
             slot = None
             if project is not None:
@@ -208,11 +210,17 @@ def main(args, project=None, popen=subprocess.Popen, runner=subprocess.run) -> i
             result["build"] = rc
             if rc:
                 return _done(args, result, rc)
+        if args.screen:
+            from agent_tools import ui_screens
+            rev = subprocess.run(["git", "-C", str(plan.repo), "rev-parse", "HEAD"], capture_output=True, text=True,
+                                 check=False).stdout.strip() or "norev"
+            for name in args.screen:
+                result[f"screen {name}"] = ui_screens.run_screen(plan, name, rev, args.uri, args.timeout, popen)
         if args.app:
             result["app"] = run_app(plan, args.uri, args.ready, args.timeout, args.seconds, popen)
         elif extra:
             result["cli"] = run_cli(plan, extra, runner)
-        elif not args.build:
+        elif not (args.build or args.screen):
             raise UiRunError("nothing to do: pass --build, --app, or -- <havne-cli arguments>")
     except UiRunError as exc:
         print(f"cannot run: {exc}", file=sys.stderr)

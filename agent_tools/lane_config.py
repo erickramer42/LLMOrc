@@ -3,7 +3,7 @@
 import json
 import re
 
-from agent_tools import generated_files, parity_config, precheck_checks, ui_copy
+from agent_tools import generated_files, parity_config, precheck_checks, ui_copy, ui_screens
 from agent_tools import ui_flows as flow_copy
 
 PLACEHOLDER = re.compile(r"\{(\w+)\}")
@@ -71,11 +71,13 @@ def precheck(proj) -> dict:
     test_paths, the git globs that name its test files, and generated, the files a generator writes with the command
     that checks each one (generated_files.py), parity, the CI-first checks and their mode (parity_config.py), and
     checks, the {name, argv} commands that stand in for a repository's missing CI workflow."""
-    section = _paths(proj, "precheck", "compile_db", lists=("test_paths",), raw=("generated", "parity", "checks"))
+    section = _paths(proj, "precheck", "compile_db", lists=("test_paths",), raw=("generated", "parity", "checks", "screens"))
     bad = generated_files.problem(section["generated"]) if "generated" in section else ""
     bad = bad or (parity_config.problem(section["parity"]) if "parity" in section else "")
     if not bad and "checks" in section and precheck_checks.problem(section["checks"]):
         bad = f"checks: {precheck_checks.problem(section['checks'])}"
+    if not bad and "screens" in section:
+        bad = f"screens: {ui_screens.problem(section['screens'])}" if ui_screens.problem(section["screens"]) else ""
     if bad:
         raise LaneConfigError(f"lanes.json: precheck.{bad}")
     return section
