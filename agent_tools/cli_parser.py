@@ -457,7 +457,9 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     ur.add_argument("--ready", help="a regex for the startup line in the app's output (default: the app has run --seconds)")
     ur.add_argument("--timeout", type=float, default=30.0, help="seconds to wait for the startup line (default 30)")
     ur.add_argument("--seconds", type=float, default=2.0, help="seconds the app must stay up after it (default 2)")
-    ur.add_argument("--screen", help="a named screen to grab (needs the app's grab hook; reports it missing until then)")
+    ur.add_argument("--screen", action="append", metavar="NAME",
+                    help="a named screen to grab (repeatable): the app runs offscreen with HAVNE_GRAB_DIR and HAVNE_GRAB_SCREEN "
+                         "set and must write <NAME>.png; the path is printed (a run with no file exits 1)")
     ur.add_argument("extra", nargs=argparse.REMAINDER, help="-- then havne-cli arguments, run on the offline transport")
     _add_common(sub)
     return parser, tuple(sub.choices)

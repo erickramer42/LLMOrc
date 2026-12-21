@@ -179,10 +179,11 @@ class Cli(Tree):
 
 
 class Command(unittest.TestCase):
-    def test_screen_reports_the_missing_hook(self):
-        status, _, err = call("ui-run", "--repo", ".", "--screen", "Live")
-        self.assertEqual(2, status)
-        self.assertIn("grab hook missing", err)
+    def test_screen_in_an_unbuilt_tree_exits_2(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            status, _, err = call("ui-run", "--repo", tmp, "--screen", "live")
+            self.assertEqual(2, status)
+            self.assertIn("is not built", err)
 
     def test_nothing_to_do_and_real_transport_exit_2(self):
         with tempfile.TemporaryDirectory() as tmp:
