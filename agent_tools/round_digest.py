@@ -7,10 +7,11 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from agent_tools import board_rows, ci, lane_config, owner, prs, prune, review, round_orphans
+from agent_tools import board_rows, ci, lane_config, owner, prompt_wait, prs, prune, review, round_orphans
 from agent_tools.logtext import shorten
 from tasks import pr_actions, pr_service
 from tasks.board import Board, TaskError
+from tasks.projects import projects_path
 
 BUDGET = 1536
 LINE_CHARS = 110
@@ -23,6 +24,8 @@ SESSION_LINES = 6
 ITEMS_SHOWN = 3
 DRIFT_LOOKUPS = 8
 MAIN = "main"
+QUIET = ("prompts",)
+BOARD_PARTS = ("now", "sessions")
 CUT_ORDER = ("now", "sessions", "queue", "prs", "main", "orphans", "drift")
 FAILS = (prune.PruneError, ci.CiError, review.ReviewError, prs.PrsError, owner.OwnerError, lane_config.LaneConfigError,
          TaskError, OSError, ValueError, KeyError, TypeError, json.JSONDecodeError)
@@ -46,6 +49,8 @@ class Section:
     full: list[str] = field(default_factory=list)
 
     def render(self) -> list[str]:
+        if self.name in QUIET and not self.lines and not self.error:
+            return []
         if self.error:
             return [f"{self.name}: not read ({self.error})"]
         if not self.lines and not self.cut:
@@ -309,6 +314,15 @@ def _lanes(ctx: Context) -> None:
             ctx.no_lane.append(number)
 
 
+def prompt_lines(ctx: Context) -> list[str]:
+    entry = json.loads(projects_path().read_text(encoding="utf-8"))["projects"][ctx.proj.name]
+    block = entry.get("task_tokens")
+    if not isinstance(block, dict) or not isinstance(block.get("transcripts"), list):
+        return []
+    found = prompt_wait.waiting(block["transcripts"], str(block.get("opener") or ""), ctx.now)
+    return [shorten(x, LINE_CHARS) for x in found]
+
+
 def _part(name: str, reader, ctx: Context) -> Section:
     try:
         lines = reader(ctx)
@@ -327,13 +341,13 @@ def trim(digest: Digest, budget: int = BUDGET) -> None:
     head = digest.lines()[0]
     for floor in (1, 0):
         for name in CUT_ORDER:
-            section = by_name[name]
-            while size(digest.sections, head) > budget and len(section.lines) > floor:
+            section = by_name.get(name)
+            while size(digest.sections, head) > budget and section is not None and len(section.lines) > floor:
                 section.lines.pop()
                 section.cut += 1
 
 
-def build(proj, records: Path, run=None, now: datetime | None = None) -> Digest:
+def build(proj, records: Path, run=None, now: datetime | None = None, board: bool = False) -> Digest:
     """Every part read in turn; a part that fails says so and the rest still read."""
     ctx = Context(proj, records, run or subprocess.run, now or datetime.now().astimezone())
     ctx.ci_gh = ci.Gh(proj.github, run)
@@ -344,11 +358,11 @@ def build(proj, records: Path, run=None, now: datetime | None = None) -> Digest:
         ctx.pulls_error = _why(exc)
     if ctx.board_lines and ctx.pulls:
         _lanes(ctx)
-    sections = [_part(name, reader, ctx) for name, reader in (
-        ("now", now_lines), ("sessions", session_lines), ("queue", queue_lines), ("prs", pull_lines),
-        ("main", main_lines), ("orphans", orphan_lines), ("drift", drift_lines))]
+    parts = (("prompts", prompt_lines), ("now", now_lines), ("sessions", session_lines), ("queue", queue_lines),
+             ("prs", pull_lines), ("main", main_lines), ("orphans", orphan_lines), ("drift", drift_lines))
+    sections = [_part(name, reader, ctx) for name, reader in parts if board or name not in BOARD_PARTS]
     by_name = {s.name: s for s in sections}
-    for name, shown in (("now", NOW_LINES), ("sessions", SESSION_LINES)):
+    for name, shown in ((n, k) for n, k in (("now", NOW_LINES), ("sessions", SESSION_LINES)) if n in by_name):
         by_name[name].lines = by_name[name].lines[:shown]
         by_name[name].cut = len(by_name[name].full) - len(by_name[name].lines)
     digest = Digest(proj.name, ctx.now, sections)

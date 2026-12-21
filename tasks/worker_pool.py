@@ -12,7 +12,17 @@ from statistics import median
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
 from llmorch.diff_reader import diff_paths
-from tasks import pool_budget, pool_replay, pr_github, pr_notify, pr_review, pr_service, pr_settle, pr_verify
+from tasks import (
+    pool_budget,
+    pool_parse,
+    pool_replay,
+    pr_github,
+    pr_notify,
+    pr_review,
+    pr_service,
+    pr_settle,
+    pr_verify,
+)
 from tasks.board import CLAIMED, OPEN, Board, TaskError
 from tasks.kinds import LARGE_DIFF_READ, MAX_NOTE, SECOND_READ
 from tasks.projects import ProjectError
@@ -77,6 +87,7 @@ def eligible(board: Board, project: str, spec: pool_budget.PoolSpec) -> List[dic
     rows = board.list(OPEN, limit=1_000_000, worker=spec.prefix + "0")
     checks = pr_verify.ledger(board, project)
     return [r for r in rows if r["project"] == project
+            and not pool_parse.stopped(board, project, r["task_id"], r["commit"])
             and (r.get("side") != "B" or second_reader(board, project, r))
             and (r["kind"] == LARGE_DIFF_READ or (
                 r["kind"] == SECOND_READ and (pr_service.POSTED_BY_PR.fullmatch(r["poster"])
@@ -422,6 +433,18 @@ def parse(reply: str) -> Tuple[list, str]:
     return answers[0]["items"], note
 
 
+def parsed(board: Board, project: str, row: dict, reply: str) -> Tuple[list, str]:
+    """parse(reply); an unparsable reply is kept beside the pass log and counted, and from the
+    pool_parse.LIMIT-th the error says the pool stops reading the read."""
+    try:
+        return parse(reply)
+    except PoolError as exc:
+        n = pool_parse.save(board, project, row["task_id"], row["commit"], reply, str(exc))
+        if n >= pool_parse.LIMIT:
+            raise PoolError(f"the pool stops reading this after {n} unparsable replies: {exc}") from None
+        raise
+
+
 def read_one(board: Board, project: str, spec: pool_budget.PoolSpec, row: dict, model: str,
              run: Callable = subprocess.run, timeout: float = CALL_TIMEOUT_S) -> dict:
     """Claims one read, answers it and sends the answer, the rejected items
@@ -455,7 +478,7 @@ def read_one(board: Board, project: str, spec: pool_budget.PoolSpec, row: dict, 
             kept = pool_replay.lookup(journal, key, parse)
             reply, usage = kept if kept else ask(spec, model, text, run, timeout)
             out.setdefault("calls", []).append(usage)
-            items, note = parse(reply)
+            items, note = parsed(board, project, row, reply)
             pool_replay.keep(journal, key, reply, usage)
             return reply, usage, [items, note]
 
