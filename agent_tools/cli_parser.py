@@ -250,6 +250,7 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     rd = sub.add_parser("round", help="One digest of a coordinator round: the coordination file, the action "
                                       "queue, each open pull request, main's CI and the file's drift")
     rd.add_argument("--project", help="the projects.json project (default: the one with github)")
+    rd.add_argument("--board", action="store_true", help="also print the coordination file's Now lines and Sessions rows")
     hl = sub.add_parser("health", help="Is the review loop working: each service's last pass, the reads waiting, "
                                        "the keeper STOP, the pool budget and the holds; exit 0 OK, 1 WARN, 2 FAIL")
     hl.add_argument("--project", help="the projects.json project (default: the one with github)")

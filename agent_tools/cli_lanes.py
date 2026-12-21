@@ -196,7 +196,7 @@ def ui_run_command(args) -> int:
 def round_command(args) -> int:
     try:
         proj = review.project(args.project)
-        digest = round_digest.build(proj, records_dir())
+        digest = round_digest.build(proj, records_dir(), board=args.board)
     except (review.ReviewError, OSError) as exc:
         print(f"cannot start the round: {exc}", file=sys.stderr)
         return 2

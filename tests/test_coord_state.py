@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from plugin.hooks import ci_inbox, state_check
+from plugin.hooks import ci_inbox, prompt_alert, state_check
 from tasks import projects
 from tests.coord_support import CoordCase, run_hook
 
@@ -215,6 +215,29 @@ class CiInboxTests(CoordCase):
         self.assertTrue(self.mine().exists())
 
 
+class PromptAlertTests(CoordCase):
+    DATA = {"message": "Needs your permission to use Bash", "cwd": "wt/lane3", "notification_type": "permission_prompt"}
+
+    def run_alert(self, env=None, data=None, **entry):
+        self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "role_env": "LANE_ROLE",
+                        "role_value": "lane1"}, **entry)
+        with mock.patch("tasks.pr_ci.send_texts", return_value="") as sent:
+            code = run_hook(prompt_alert, self.argv(), self.DATA if data is None else data, environ=env or {})[0]
+        return code, sent.call_args_list
+
+    def test_a_lane_prompt_is_one_line_in_the_shared_inbox_and_the_coordinators_own_is_not_sent(self):
+        inbox = str(self.tmp / "box.json")
+        code, calls = self.run_alert(notify={"inbox_file": inbox})
+        self.assertEqual(code, 0)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0].args[0], Path(inbox))
+        self.assertIn("lane3 waits on a permission prompt", calls[0].args[1][0])
+        self.assertIn("never answer it", calls[0].args[1][0])
+        self.assertEqual(self.run_alert({"LANE_ROLE": "lane1"}, notify={"inbox_file": inbox})[1], [])
+        self.assertEqual(self.run_alert(notify={"inbox_file": inbox}, data={})[1], [])
+        self.assertEqual(self.run_alert()[1], [])
+
+
 class ImportTests(CoordCase):
     PRINT = "print(json.dumps(sorted(m for m in sys.modules if m.split('.')[0] not in sys.stdlib_module_names)))\n"
     BASELINE = "import json, sys\n" + PRINT
@@ -237,7 +260,7 @@ class ImportTests(CoordCase):
         self.assertEqual(started.returncode, 0, started.stderr)
         baseline = set(json.loads(started.stdout.splitlines()[-1]))
         for script in ("start_gate", "deny_commands", "state_check", "ci_inbox", "premise_loop", "root_clutter", "where_hint",
-                       "message_shape"):
+                       "message_shape", "prompt_alert"):
             with self.subTest(script):
                 path = Path(__file__).resolve().parent.parent / "plugin" / "hooks" / f"{script}.py"
                 done = subprocess.run([sys.executable, "-I", "-c", self.PROBE, str(path), *self.argv()], input="{}",
