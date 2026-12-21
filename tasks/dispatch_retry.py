@@ -75,7 +75,7 @@ def start(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatc
         except dispatch_end.NotUnarmed as exc:
             return f"no retry for {rec['item']}: {exc}"
     new = dispatch_state.new_record(rec["item"], kind, rec["text"], rec["model"], rec["effort"], rec["safety"],
-                                    rec["area"], rec["round"] + 1)
+                                    rec["area"], rec["round"] + 1, rec.get("intent"))
     new.update(pr=rec.get("pr"), head=rec.get("head"), lane=f"{cfg.lane_name}{dispatch_state.lane_number(records)}",
                retry=mode, prev_worktree=rec.get("worktree"), note=f"retry after {rec['state']}")
     records.append(new)
@@ -98,7 +98,7 @@ def resume(cfg: Config, item: str, records: List[dict], popen: Callable = subpro
         if waits:
             raise JobError(f"{item}: no resume: {waits}")
         new = dispatch_state.new_record(rec["item"], "task", rec["text"], rec["model"], rec["effort"], rec["safety"],
-                                        rec["area"], rec["round"] + 1)
+                                        rec["area"], rec["round"] + 1, rec.get("intent"))
         new.update(lane=f"{cfg.lane_name}{dispatch_state.lane_number(disk)}", retry="reuse", prev_worktree=kept,
                    note=f"resume after {rec['state']}")
         if not dispatch_run.launch(cfg, new, popen):

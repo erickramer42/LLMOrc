@@ -1,13 +1,16 @@
 """What a job's pull request is after its client exits: the draft check, the safety check, arming and disarming, all read from GitHub."""
 
 import re
-from typing import Dict, List, Optional
+from datetime import datetime
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
 
 from agent_tools import review
-from tasks import dispatch_state, pr_hand_check
+from tasks import dispatch_cold, dispatch_state, pr_hand_check
 from tasks.board import Board
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import Hub, HubError, Pull
+from tasks.dispatch_job import BODY_FILE
 from tasks.projects import _glob
 from tasks.stop_writes import WritesStopped
 
@@ -36,13 +39,43 @@ def is_safety(cfg: Config, pull: Pull) -> bool:
     return any(p.fullmatch(f) for f in pull["files"] for p in patterns)
 
 
-def safety_gap(pull: Pull) -> Optional[str]:
-    """What a safety pull request's body lacks, or None."""
-    if not DESIGN.search(pull["body"]):
-        return "its body has no Design intent: line"
-    if not COLD.search(pull["body"]):
-        return "its body has no cold-read line naming a reader that did not write the diff"
-    return None
+def _plain(text: str) -> str:
+    return text.replace("\r\n", "\n").strip()
+
+
+def wanted_body(body: str, rec: dict, line: Optional[str]) -> str:
+    """The body with the record's Design intent line first and the handler's cold-read line last; any other Design intent or cold-read line is dropped."""
+    rest = "\n".join(ln for ln in _plain(body).split("\n") if not DESIGN.match(ln) and not COLD.match(ln)).strip()
+    return "\n\n".join(p for p in (f"Design intent: {rec['intent']}", rest, line) if p)
+
+
+def sync_body(hub: Hub, rec: dict, pull: Pull, line: Optional[str]) -> Tuple[Pull, Optional[str]]:
+    """The pull request with its body as wanted_body says, written and read back; the reason when it cannot be."""
+    want = wanted_body(pull["body"], rec, line)
+    if _plain(pull["body"]) == want:
+        return pull, None
+    try:
+        hub.edit_body(pull["number"], want + "\n")
+        fresh = hub.view(pull["number"])
+    except (HubError, WritesStopped) as exc:
+        return pull, f"the pull request body could not be written: {exc}"
+    if _plain(fresh["body"]) != want:
+        return fresh, "the pull request body did not read back as written"
+    return fresh, None
+
+
+def labeled(cfg: Config, hub: Hub, pull: Pull) -> Tuple[Pull, Optional[str]]:
+    """The pull request with the safety label when it is a safety pull request, added and read back; the reason when it cannot be."""
+    if not cfg.safety_label or cfg.safety_label in pull["labels"] or not is_safety(cfg, pull):
+        return pull, None
+    try:
+        hub.label(pull["number"], cfg.safety_label)
+        fresh = hub.view(pull["number"])
+    except (HubError, WritesStopped) as exc:
+        return pull, f"the {cfg.safety_label} label could not be added: {exc}"
+    if cfg.safety_label not in fresh["labels"]:
+        return fresh, f"the {cfg.safety_label} label did not read back"
+    return fresh, None
 
 
 def trouble(pull: Pull) -> Optional[str]:
@@ -109,6 +142,32 @@ def disarm_confirmed(hub: Hub, number: int) -> None:
         raise NotUnarmed(f"auto-merge on #{number} could not be confirmed off: {exc}") from None
 
 
+def open_safety(cfg: Config, hub: Hub, rec: dict) -> Optional[dict]:
+    """A safety job's draft pull request opened by the runner with the label and the intent line first, read back; None when it is open or cannot be read, else the blocked change."""
+    try:
+        if hub.for_branch(rec["branch"]):
+            return None
+    except HubError:
+        return None
+    path = Path(rec["worktree"] or "") / BODY_FILE
+    try:
+        text = path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return {"state": "blocked", "note": f"safety job wrote no pull request body at {path}"}
+    if not rec.get("intent") or not text:
+        return {"state": "blocked", "note": "safety job has no Design intent or no body text"}
+    title = next((ln.strip("# ").strip() for ln in text.splitlines() if ln.strip("# ").strip()), rec["item"])[:100]
+    try:
+        number = hub.create(rec["branch"], title, wanted_body(text, rec, None), cfg.trunk, [cfg.safety_label] if cfg.safety_label else [])
+        pull = hub.view(number)
+    except (HubError, WritesStopped) as exc:
+        return {"state": "blocked", "note": f"the safety pull request could not be opened: {exc}"}
+    if not pull["draft"] or (cfg.safety_label and cfg.safety_label not in pull["labels"]) or not _plain(pull["body"]).startswith(f"Design intent: {rec['intent']}"):
+        return {"state": "blocked", "pr": number, "note": f"#{number} did not read back as a labeled draft with the Design intent first"}
+    path.unlink(missing_ok=True)
+    return None
+
+
 def end_check(hub: Hub, rec: dict) -> dict:
     """The job record after the client's exit: a draft pull request for the branch, else blocked or unverified."""
     try:
@@ -137,21 +196,66 @@ def _clear(pull: Pull) -> bool:
     return pull.checks == "green" and pull["review"] != "CHANGES_REQUESTED"
 
 
-def _safety(hub: Hub, rec: dict, pull: Pull, safety: bool) -> dict:
+def _disarmed(hub: Hub, pull: Pull, out: dict) -> dict:
     if pull["armed"]:
         try:
             disarm_confirmed(hub, pull["number"])
         except NotUnarmed as exc:
             return {"state": "blocked", "note": f"safety: {exc}"}
+    return out
+
+
+def _safety(cfg: Config, hub: Hub, rec: dict, pull: Pull, safety: bool) -> dict:
+    pull, fail = labeled(cfg, hub, pull)
+    if fail:
+        return _disarmed(hub, pull, {"state": "blocked", "note": f"safety: {fail}"})
     if safety != rec["safety"]:
-        return {"state": "held", "note": f"safety: the tag says {'safety' if rec['safety'] else 'no safety'} and the "
-                                         f"changed files and labels say {'safety' if safety else 'none'}; never armed"}
-    gap = safety_gap(pull)
-    if gap:
-        return {"state": "blocked", "note": f"safety pull request: {gap}"}
+        return _disarmed(hub, pull, {"state": "held", "note": f"safety: the tag says {'safety' if rec['safety'] else 'no safety'} and the "
+                                     f"changed files and labels say {'safety' if safety else 'none'}; never armed"})
+    if not rec.get("intent"):
+        return _disarmed(hub, pull, {"state": "blocked", "note": "safety pull request: the job record has no Design intent"})
+    verdict = dispatch_cold.check(cfg, rec, pull)
+    pull, fail = sync_body(hub, rec, pull, verdict.line)
+    if fail:
+        return _disarmed(hub, pull, {"state": "blocked", "note": f"safety pull request: {fail}"})
+    if verdict.gap:
+        return _disarmed(hub, pull, {"state": "ready" if verdict.waiting else "blocked", "note": f"safety pull request: {verdict.gap}"})
+    cold = {"cold_read": verdict.reader}
+    if pull["armed"] and pull["armed_by"] and pull["armed_by"] == cfg.owner:
+        return {"state": "merge-ready" if _clear(pull) else "armed", "note": "armed by the owner", "owner_armed": True, **cold}
+    if pull["armed"]:
+        return _disarmed(hub, pull, {"state": "held", "note": f"safety: armed by {pull['armed_by'] or 'an unknown login'}, not the owner; disarmed", **cold})
     if _clear(pull):
-        return {"state": "merge-ready", "note": "arm it"}
-    return {"state": "ready", "note": "safety: waiting on checks or review"}
+        return {"state": "merge-ready", "note": "arm it", **cold}
+    return {"state": "ready", "note": "safety: waiting on checks or review", **cold}
+
+
+def _waited(cfg: Config, rec: dict) -> bool:
+    try:
+        began = datetime.fromisoformat(rec["ended"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    return (datetime.now().astimezone() - began).total_seconds() >= cfg.cold_wait_min * 60
+
+
+def _draft(cfg: Config, hub: Hub, rec: dict, pull: Pull) -> dict:
+    """A draft job pull request: the label on a safety one, the cold-read line once pr-watch's read counts, one report when no read counts in time."""
+    base = {"state": "draft"} if rec["state"] != "draft" else {}
+    pull, fail = labeled(cfg, hub, pull)
+    if fail:
+        return {"state": "blocked", "note": f"safety: {fail}"}
+    if not rec["safety"] or not rec.get("intent"):
+        return base
+    verdict = dispatch_cold.check(cfg, rec, pull)
+    pull, fail = sync_body(hub, rec, pull, verdict.line)
+    if fail:
+        return {"state": "blocked", "note": f"safety pull request: {fail}"}
+    if verdict.gap and not verdict.waiting:
+        return {"state": "blocked", "note": f"safety pull request: {verdict.gap}"}
+    if verdict.gap and _waited(cfg, rec) and not rec.get("cold_wait_told"):
+        return {"state": "draft", "note": f"no cold read at {pull['head'][:7]} after {cfg.cold_wait_min} min ({verdict.gap})",
+                "cold_wait": True, "cold_wait_told": True}
+    return base
 
 
 def settle(cfg: Config, hub: Hub, rec: dict, pull: Pull, others: List[Pull]) -> dict:
@@ -160,7 +264,7 @@ def settle(cfg: Config, hub: Hub, rec: dict, pull: Pull, others: List[Pull]) -> 
         return _moved(hub, rec, pull)
     safety = is_safety(cfg, pull)
     if safety or rec["safety"]:
-        return _safety(hub, rec, pull, safety)
+        return _safety(cfg, hub, rec, pull, safety)
     if pull["armed"]:
         out = {"state": "merge-ready" if _clear(pull) else "armed", "note": "auto-merge armed"}
         if cfg.arm == HOLD and rec["state"] == "ready":
@@ -195,15 +299,19 @@ def handle(cfg: Config, hub: Hub, rec: dict, others: List[Pull]) -> Dict[str, ob
     if problem:
         return {"state": "held", "note": problem, "trouble": problem}
     if pull["draft"]:
-        return {"state": "draft"} if rec["state"] != "draft" else {}
+        return _draft(cfg, hub, rec, pull)
     return settle(cfg, hub, rec, pull, others)
 
 
 def report(rec: dict, cfg: Config) -> str:
     """The runner's report for a state that goes to the coordinator, at most report_lines lines, built from the record."""
     state = rec["state"]
-    if state == "merge-ready":
-        said = "merge-ready (arm it)" if rec["safety"] else "merge-ready (auto-merge armed)"
+    if state == "merge-ready" and rec["safety"] and rec.get("owner_armed"):
+        said = "merge-ready (armed by the owner)"
+    elif state == "merge-ready" and rec["safety"]:
+        said = f"merge-ready (arm it): cold read {rec.get('cold_read')} at {str(rec.get('head'))[:7]}, Design intent matches"
+    elif state == "merge-ready":
+        said = "merge-ready (auto-merge armed)"
     else:
         said = f"{state}: {rec['note']}"
     nxt = {"merge-ready": "arm it" if rec["safety"] else "merge it", "ready": "wait for its checks"}.get(
@@ -216,7 +324,7 @@ def report(rec: dict, cfg: Config) -> str:
 
 
 def update(state_dir, rec: dict, changes: dict) -> dict:
-    rec.update({k: v for k, v in changes.items() if k != "trouble"})
+    rec.update({k: v for k, v in changes.items() if k not in ("trouble", "cold_wait")})
     if rec["state"] in FAULTS:
         rec["fault"] = rec["state"]
     dispatch_state.write(state_dir, rec)

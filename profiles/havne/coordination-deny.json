@@ -124,6 +124,15 @@
       "match": "\\bgh\\s+pr\\s+create\\b",
       "unless": "--body-file\\b|\\s-F\\s",
       "message": "write the pull request text to a file and pass --body-file: an inline body breaks on quotes and backticks and can carry a default footer"
+    },
+    {
+      "id": "arm-auto-merge",
+      "tools": [
+        "shell"
+      ],
+      "match": "\\bgh\\s+pr\\s+merge\\b[^;&|\\n]*--auto\\b",
+      "unless": "GH_TOKEN=\\$LLMORC_GH_TOKEN",
+      "message": "a bare gh call runs as the owner, and the dispatcher reads the owner's arm as the owner's own: arm as LLMOrc: GH_TOKEN=$LLMORC_GH_TOKEN gh pr merge --auto ...; the owner arms a safety pull request from their own terminal"
     }
   ]
 }

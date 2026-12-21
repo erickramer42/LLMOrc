@@ -44,6 +44,8 @@ class Config(NamedTuple):
     mcp_flag: Optional[str] = None
     projects_file: Path = Path("projects.json")
     arm: str = "auto"
+    owner: Optional[str] = None
+    cold_wait_min: int = 120
 
     def budget(self, key: str) -> Optional[float]:
         return dict(self.budgets).get(key)
@@ -126,7 +128,7 @@ def _free(entry: dict, name: str) -> float:
 
 def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: Optional[Path] = None) -> Config:
     keys = ("client", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
-            "budgets", "prices", "fix_rounds", "max_open", "deny_file", "report_to", "arm")
+            "budgets", "prices", "fix_rounds", "max_open", "deny_file", "report_to", "arm", "cold_wait_min")
     name = proj.name
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client", "settings_flag"} <= set(entry):
         raise DispatchError(f"project {name!r}: dispatch takes client, settings_flag, worktree_root and optional {', '.join(k for k in keys if k not in ('worktree_root', 'client', 'settings_flag'))}")
@@ -142,7 +144,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
         raise DispatchError(f"project {name!r}: dispatch.arm takes auto (arm a clear job pull request) or hold "
                             "(leave it unarmed and tell report_to to check it)")
     return Config(
-        project=name, arm=arm, repo=proj.root, github=proj.github, client=_client(entry, name),
+        project=name, arm=arm, owner=proj.owner, cold_wait_min=_count(entry, "cold_wait_min", 120, name), repo=proj.root, github=proj.github, client=_client(entry, name),
         settings_flag=_flag(entry, "settings_flag", name),
         mcp_flag=_flag(entry, "mcp_flag", name, False) or None, coordinated=coord is not None,
         projects_file=projects_file or base / "projects.json",

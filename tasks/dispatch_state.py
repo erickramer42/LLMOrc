@@ -37,13 +37,14 @@ def record_path(state_dir: Path, rec: dict) -> Path:
 
 
 def new_record(item_id: str, kind: str, text: str, model: str, effort: str, safety: bool, area: Optional[str],
-               rnd: int = 0) -> dict:
+               rnd: int = 0, intent: Optional[str] = None) -> dict:
     return {"item": item_id, "kind": kind, "text": text, "hash": hashlib.sha256(text.encode("utf-8")).hexdigest()[:12],
             "model": model, "effort": effort, "safety": safety, "area": area, "round": rnd,
             "branch": f"dispatch/{item_id}", "worktree": None, "runner_pid": None, "runner_start": None, "client_pid": None,
             "started": stamp(), "ended": None, "state": "running", "tokens": 0, "cache_read_tokens": 0, "cost": 0.0, "cost_est": False, "wall_min": 0.0,
             "pr": None, "head": None, "lane": None, "log": None, "reported": None, "note": None, "stop": None, "denials": 0, "first_denial": None,
-            "fault": None, "holder": None, "retry": None, "prev_worktree": None, "hand_armed": False, "rechecks": 0, "recheck_told": False}
+            "fault": None, "holder": None, "retry": None, "prev_worktree": None, "hand_armed": False, "rechecks": 0, "recheck_told": False,
+            "intent": intent, "owner_armed": False, "cold_wait_told": False, "cold_wait_since": None}
 
 
 def write(state_dir: Path, rec: dict, sleep: Callable[[float], None] = time.sleep) -> None:
@@ -109,6 +110,7 @@ def counts(records: List[dict]) -> str:
     said = ", ".join(f"{k} {v}" for k, v in sorted(stops.items())) or "none"
     return (f"lost {fault['lost']}, unverified {fault['unverified']}, failed {fault['failed']}; stops: {said}; "
             f"armed after a hand check {sum(1 for r in records if r.get('hand_armed'))}; "
+            f"armed by the owner {sum(1 for r in records if r.get('owner_armed'))}; "
             f"rechecks {sum(r.get('rechecks') or 0 for r in records)}")
 
 
