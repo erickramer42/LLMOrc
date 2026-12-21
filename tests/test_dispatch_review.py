@@ -24,6 +24,7 @@ from tasks import (  # noqa: E402
     dispatch_state,
     hidden_console,
 )
+from tasks.dispatch_hub import HubError  # noqa: E402
 from tests.dispatch_fakes import FakeClient, FakeHub, completed, make_config, raw_pull  # noqa: E402
 from tests.dispatch_fakes import result as result_event  # noqa: E402
 
@@ -203,7 +204,7 @@ class Recheck(Base):
         self.assertIn("moved", rec["note"])
 
     def test_the_head_an_unverified_task_ends_with_is_the_jobs_last_push(self):
-        out = dispatch_run._finish(self.cfg, mock.Mock(for_branch=mock.Mock(side_effect=dispatch_run.HubError("down"))),
+        out = dispatch_run._finish(self.cfg, mock.Mock(for_branch=mock.Mock(side_effect=HubError("down"))),
                                    job(state="running"), HEAD)
         self.assertEqual((out["state"], out["head"]), ("unverified", HEAD))
 
