@@ -86,9 +86,10 @@ class RouteTests(unittest.TestCase):
             ("a run with no commit", "workflow_run", payload(sha="x"), []),
             ("a push", "push", {"ref": "refs/heads/feat/x", "after": A}, []),
             ("a closed unmerged pull request", "pull_request",
-             {"action": "closed", "pull_request": {"number": 3, "merged": False}}, []),
+             {"action": "closed", "pull_request": {"number": 3, "merged": False}}, [(gh_webhook.FILL, None)]),
             ("a merged pull request", "pull_request",
-             {"action": "closed", "pull_request": {"number": 3, "merged": True}}, [(gh_webhook.WATCH, 3)]),
+             {"action": "closed", "pull_request": {"number": 3, "merged": True}},
+             [(gh_webhook.WATCH, 3), (gh_webhook.FILL, None)]),
             ("an opened pull request", "pull_request",
              {"action": "opened", "pull_request": {"number": 3, "merged": False}}, []),
         ]

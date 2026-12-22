@@ -36,6 +36,7 @@ PORT = 8775
 Action = Tuple[str, Optional[object]]
 MAIN_CI, PR_CI, PRECHECK, WATCH, REGISTER = "main_ci", "pr_ci", "precheck", "watch", "register"
 CI_LINE = "ci_line"
+FILL = "fill"
 BRANCH_REF = "refs/heads/"
 REVIEW_ACTIONS = {"submitted", "edited", "dismissed"}
 
@@ -73,7 +74,7 @@ def _pull_actions(action: str, payload: dict) -> List[Action]:
     if not isinstance(number, int):
         return []
     if action == "closed":
-        return [(WATCH, number)] + ([(MAIN_CI, None)] if pull.get("merged") else [])
+        return [(WATCH, number)] + ([(MAIN_CI, None)] if pull.get("merged") else []) + [(FILL, None)]
     base = pull.get("base") or {}
     conflicting = pull.get("mergeable_state") == "dirty" or pull.get("mergeable") is False
     if (action == "synchronize" or conflicting) and pull.get("state", "open") == "open" \
@@ -97,8 +98,10 @@ def route(event: str, payload: dict, line_only: bool = False) -> List[Action]:
         if event == "pull_request":
             pull = payload.get("pull_request") or {}
             number = pull.get("number")
-            merged = payload.get("action") == "closed" and pull.get("merged") is True
-            return [(WATCH, number)] if merged and isinstance(number, int) else []
+            if payload.get("action") != "closed":
+                return []
+            merged = pull.get("merged") is True and isinstance(number, int)
+            return ([(WATCH, number)] if merged else []) + [(FILL, None)]
         run = ci_line.run_of(payload) if event == "workflow_run" else None
         return [(CI_LINE, run)] if run else []
     action = str(payload.get("action") or "")
@@ -146,6 +149,8 @@ def _hook(board: Board, project: str, github: Callable[[], GitHub], name: str, a
         return main_ci.precheck(board, project, github, arg)
     if name == REGISTER:
         return _register(board, project, github, *arg)
+    if name == FILL:
+        return dispatch_event.start_fill(board, project)
     if name == CI_LINE:
         return (ci_line.announce(board, project, github, arg) + land_event.fire(board, project, github, arg)
                 + dispatch_event.fire(board, project, arg[1], ci_line.held(board, project, arg)))

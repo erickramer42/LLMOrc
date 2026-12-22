@@ -162,5 +162,24 @@ class HandBlocker(unittest.TestCase):
         self.assertNotIn("writes.md", missed)
 
 
+class RoadmapVariable(unittest.TestCase):
+    def test_plan_and_fill_read_a_roadmap_path_whose_state_variable_is_unset(self):
+        for action in ("plan", "fill"):
+            for env in ({}, {"DEMO_STATE_DIR": ""}):
+                with self.subTest(action=action, env=env), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    (root / "state").mkdir()
+                    (root / "state" / "roadmap.md").write_text("- [ready: sonnet low] x\n", encoding="utf-8")
+                    cfg = make_config(root, state_env=(("DEMO_STATE_DIR", str(root / "state")),))
+                    said, read = [], []
+                    args = SimpleNamespace(action=action, project="demo", dry_run=True)
+                    with mock.patch.dict("os.environ", env, clear=True), \
+                            mock.patch.object(dispatch.dispatch_config, "load", return_value=cfg), \
+                            mock.patch.object(dispatch.followups, "load_config", return_value={"roadmap": "$DEMO_STATE_DIR/roadmap.md"}), \
+                            mock.patch.object(dispatch.followups, "items", side_effect=lambda text, c, sink=read: sink.append(text) or []):
+                        self.assertEqual(dispatch.command(args, said.append), 0)
+                    self.assertEqual(read, ["- [ready: sonnet low] x\n"])
+
+
 if __name__ == "__main__":
     unittest.main()

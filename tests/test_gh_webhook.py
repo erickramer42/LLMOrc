@@ -52,7 +52,7 @@ def body_of(name: str) -> bytes:
 class RouteTests(unittest.TestCase):
 
     def test_each_event_asks_for_its_hooks(self):
-        main, ci, pre, watch = gh_webhook.MAIN_CI, gh_webhook.PR_CI, gh_webhook.PRECHECK, gh_webhook.WATCH
+        main, ci, pre, watch, fill = gh_webhook.MAIN_CI, gh_webhook.PR_CI, gh_webhook.PRECHECK, gh_webhook.WATCH, gh_webhook.FILL
         cases = [
             ("a main push run, any action", "workflow_run_main_completed", [(main, None)]),
             ("a main push run starting", "workflow_run_main_requested", [(main, None)]),
@@ -62,8 +62,8 @@ class RouteTests(unittest.TestCase):
             ("a branch check suite", "check_suite_branch_completed", [(ci, None)]),
             ("a review submitted", "pull_request_review_submitted", [(watch, 256)]),
             ("a review dismissed", "pull_request_review_dismissed", [(watch, 256)]),
-            ("a merge", "pull_request_closed_merged", [(watch, 256), (main, None)]),
-            ("a close without a merge", "pull_request_closed_unmerged", [(watch, 257)]),
+            ("a merge", "pull_request_closed_merged", [(watch, 256), (main, None), (fill, None)]),
+            ("a close without a merge", "pull_request_closed_unmerged", [(watch, 257), (fill, None)]),
             ("a new head", "pull_request_synchronize", [(pre, MAIN_SHA)]),
             ("a pull request GitHub calls dirty", "pull_request_dirty", [(pre, MAIN_SHA)]),
             ("an opened pull request", "pull_request_opened", []),
