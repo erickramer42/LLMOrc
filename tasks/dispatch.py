@@ -85,7 +85,7 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
         records = dispatch_state.read_all(cfg.state_dir)
         if not dry:
             _settle_records(cfg, records, hub, notify, say, run)
-            dispatch_retry.retry_all(cfg, hub, records, notify or notifier(cfg), say, popen, run, free)
+            dispatch_retry.retry_all(cfg, hub, records, notify or notifier(cfg), say, popen, run, free, machine)
         entries = show_plan(cfg, records, say, free(), machine)
         ready = [e for e in entries if e.blocker is None]
         if not dry and dispatch_hold.start(cfg, entries, popen):
