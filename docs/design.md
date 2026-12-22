@@ -219,7 +219,7 @@ A dispatcher job that ends blocked gets the same recovery. The owner approves on
 
 ### UI copy review
 
-Interface strings carry repeated warnings and legal boilerplate that a reviewer should flag. `precheck` already warns on per-string rules, flow word budgets and risk phrases ([agent-tools-github.md](decisions/agent-tools-github.md)). Planned: a reviewer prompt that flags these in a diff, shipped only if [M-67](decisions/measurements-61-on.md) shows it finds them without new false blockers.
+Interface strings carry repeated warnings and legal boilerplate that a reviewer should flag. `precheck` already warns on per-string rules, flow word budgets and risk phrases ([agent-tools-github.md](decisions/agent-tools-github.md)). A reviewer prompt note that flags these in a diff is built behind `LLMORCH_UI_COPY_PROMPT` and stays off: [M-67](decisions/measurements-61-on.md#m-67-a-reviewer-prompt-that-flags-repeated-warnings-and-legal-boilerplate-in-ui-copy) found it flags 85% of seeded problems against 40%, but 10 of 20 clean controls were flagged where the rule allows 1.
 
 ### Proof that a test failed first
 

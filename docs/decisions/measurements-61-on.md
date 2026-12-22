@@ -4,7 +4,7 @@ The measurements from M-63: each prediction as registered, the result and the de
 
 ## M-63: A Written Repro of a Stored Havne Blocker, Run at Its Head, on M-54's Labels
 
-Status: Registered 2026-12-16; step 1 done, no blocker run.
+Status: Registered 2026-12-16; run the night of 2026-12-21 to 12-22 on 47 blockers; not scored, it waits on M-54's labels.
 Registered: d208f9537092053b9809d2bad47fbe08f988713c
 
 Question: can a worker, told a stored blocker, write a test that fails at that blocker's head, and does a failing repro separate valid
@@ -61,6 +61,20 @@ runner's missing network fails the configure's googletest fetch, so the run need
 `-DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=<the clone's v1.14.0 source>` (the timed build skipped that fetch). The runner makes one
 worktree per command, so the run needs one tree for the three commands of a repro. `ctest -R` is written without `^` and `$`, which
 the runner refuses as shell syntax, so a fail is read from the named case's own result in ctest's output.
+
+Run (2026-12-21 23:04 to 12-22, `eval_harness.m63_repro run`, 47 blockers of 31 pull requests, records in the scratch folder's
+`m63-runs.jsonl`, CPU only, the worker's calls on the API): 27 refused as outside the core targets (57%), 20 reachable. Of the 20:
+10 fail, 7 no file, 3 infrastructure, 0 passes and 0 broken. The three infrastructure rows are memory waits, not repro results: the
+GPU task of M-67 started at 23:07 and held a 20 GB model, so the build waited 900 s for 10 GB free and gave up (0.8, 2.9 and 4.3 GB
+free; the rows took 15, 68 and 50 minutes of wall). Cost $5.54 of the $40 cap, $0.28 a reachable blocker (the failing repros $0.38),
+median wall 3.0 minutes (failing repros 3.8, range 2.8 to 19.0). Against the prediction: refused is above its 20 to 50%, no file
+(35% of the reachable) is inside 20 to 40%, broken (0) is below 10 to 25%, cost is inside $0.30 to $0.80 only for the failing repros
+and median wall is below 8 to 20 minutes. Measures (1) to (3) need M-54's labels, which are not committed (M-54 is not scored), so
+the ship rule, which needs 20 reachable labeled blockers, 8 valid and 4 false, reads undecided. The 3 infrastructure blockers are
+rerun when no model holds memory.
+
+Decision: none yet; the repro stays in shadow. Scoring runs `eval_harness.m63_repro score` once M-54's labels are committed; no
+other labeler stands in for them.
 
 ## M-64: A Leaner Base Context for Lanes and the Coordinator, Tokens per Task
 
@@ -145,7 +159,7 @@ safety-scoped-at-least-the-rest part is (6% against 0%). Labels in docs/fixtures
 
 ## M-67: A Reviewer Prompt That Flags Repeated Warnings and Legal Boilerplate in UI Copy
 
-Status: Registered 2026-12-20; no sample run.
+Status: Run the night of 2026-12-21 to 12-22 and scored; the new prompt does not ship.
 Registered: f745ea5209762905f8b34194e212d09539feee12
 
 Question: does a reviewer prompt that flags UI copy repeating a warning or reading as legal boilerplate catch those problems
@@ -174,6 +188,25 @@ copy, and a longer prompt costs a little recall on the fixtures.
 
 Ship rule: the new prompt ships when it flags at least 60% of the seeded UI-copy problems, flags at most 1 clean control, and
 shows no recall drop on the existing review fixtures. Otherwise it stays off and the result lists each miss and each false flag.
+
+Result (152 reads, 76 per arm, records `docs/fixtures/m67_runs.jsonl`, real labels `docs/fixtures/m67_real_labels.json`, scored by
+`eval_harness.m67_ui_copy score`; a flag is any finding that cites a line of the diff, and for a seeded diff the problem line).
+Seeded problems flagged: current 8 of 20 (40%), new 17 of 20 (85%). Clean controls falsely flagged: current 16 of 20, new 10 of 20.
+Real pull requests: 27 diffs scored (two reads were unusable: 60 and 141), the 4 labeled problems among them flagged by both arms,
+and the 23 others falsely flagged 18 times by the current prompt and 17 times by the new. Recall on the existing review fixtures
+(mean share of reads naming each known bug): current 1 of 11 (9%), new 4 of 11 (36%). Flags per read: seeded 1.35 against 1.95,
+clean 1.65 against 1.55, real 3.07 against 3.04. Against the prediction: the new arm's 85% is above 50 to 80% and the current
+arm's 40% above 0 to 15%; clean false flags (10 of about 20) and real false flags (17) are far above 0 to 3 and 0 to 4; recall rose
+27 points where -5 to 0 was predicted. Misses of the new prompt: `ui_boilerplate_16`, `ui_boilerplate_17`, `ui_repeat_04`. Its
+false flags on clean controls: `ui_clean_02`, `03`, `04`, `06`, `08`, `09`, `11`, `15`, `17`, `18`; on real pull requests: 124, 126,
+139, 148, 262, 276, 304, 323, 358, 362, 382, 395, 397, 401, 406, 413, 87.
+
+The current prompt flags 80% of the clean controls and 78% of the real non-problem diffs, because any finding that cites a line
+counts, so the false-flag counts measure the reader's noise more than the new note. The new prompt lowers the clean rate from 80%
+to 50% and the real rate to 74%, and raises the seeded rate from 40% to 85%.
+
+Decision: of the three checks, the seeded rate (85% at least 60%) and the recall (no drop) pass, and clean false flags (10, at most
+1) fail, so the new prompt stays off and `LLMORCH_UI_COPY_PROMPT` stays unset. No `PROMPT_VERSION` change is made for it.
 
 ## M-68: Dispatcher Jobs That Finish Unattended After the Self-Recovery Fixes
 

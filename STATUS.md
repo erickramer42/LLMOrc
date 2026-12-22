@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-17.
+Last updated: 2026-12-22.
 
 The current state in one page. The system is in [design.md](docs/design.md),
 the numbers in [results.md](docs/results.md), every measurement in
@@ -30,10 +30,9 @@ carry comments that name the bug.
 
 Open measurements, each registered in ADR-0002 with its prediction before any sample; recorded ones are in the measurements files.
 
-- **67th:** a reviewer prompt that flags UI copy repeating a warning or reading as legal boilerplate; registered 2026-12-20, not run ([M-67](docs/decisions/measurements-61-on.md#m-67-a-reviewer-prompt-that-flags-repeated-warnings-and-legal-boilerplate-in-ui-copy)).
 - **65th:** the dispatcher's headless jobs on the first 10 tagged non-safety roadmap items; registered 2026-12-17, accruing ([M-65](docs/decisions/measurements-61-on.md#m-65-the-dispatchers-headless-jobs-on-mid-size-roadmap-items-merge-ready-rate-and-tokens-per-item)).
 - **64th:** a leaner base context for lanes and the coordinator, 10 lane tasks before the cut and 10 after; registered 2026-12-17, accruing ([M-64](docs/decisions/measurements-61-on.md#m-64-a-leaner-base-context-for-lanes-and-the-coordinator-tokens-per-task)).
-- **63rd:** a written repro of each stored Havne blocker of M-54 at its head; registered 2026-12-16, waiting on an approved spend ([M-63](docs/decisions/measurements-61-on.md#m-63-a-written-repro-of-a-stored-havne-blocker-run-at-its-head-on-m-54s-labels)).
+- **63rd:** a written repro of each stored Havne blocker of M-54 at its head; run 2026-12-21 to 12-22 (20 reachable of 47: 10 fail, 7 no file, 3 memory waits), scoring waits on M-54's labels ([M-63](docs/decisions/measurements-61-on.md#m-63-a-written-repro-of-a-stored-havne-blocker-run-at-its-head-on-m-54s-labels)).
 - **61st:** the pool's prompt cache ordering (`pool.cache_order`, ADR-0130); baseline from 2026-12-16, alternating on and off from 2026-12-24 ([M-61](docs/decisions/measurements-61-62.md#m-61-prompt-cache-ordering-of-the-pools-reads-cost-per-read)).
 - **54th:** the hosted blocker check on pull request reads, live since 2026-12-14; stops at 80 blockers, 2026-12-28 or $35; labels pending.
 - **56th:** Lumo and the local model checking the same blockers in shadow, scored against M-54's labels; on until M-54 stops; labels pending ([M-56](docs/decisions/measurements-55-60.md#m-56-cheap-blocker-checkers-in-shadow-beside-the-hosted-check)).
