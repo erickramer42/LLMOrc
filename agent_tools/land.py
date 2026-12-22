@@ -85,7 +85,7 @@ class Lander:
         self.apply, self.run, self.find, self.say = apply, run, find_affected, say
         self.webhook_line = webhook_line or self.health_line
         self.root, self.tree = str(proj.root), cfg.worktree
-        self.n, self.sha, self.changed = 0, "", []
+        self.n, self.sha, self.changed, self.landed = 0, "", [], False
 
     def step(self, text: str) -> None:
         self.n += 1
@@ -113,9 +113,17 @@ class Lander:
             raise Stop(f"merging origin/dev conflicts in {', '.join(files) or _last(out)}: merge it by hand")
         self.changed = self.need("git diff", self.git("diff", "--name-only", "origin/dev", "HEAD")).splitlines()
         if not self.changed:
-            raise Stop(f"{self.branch} adds nothing to origin/dev")
+            return self.resume()
         self.sha = self.need("git rev-parse", self.git("rev-parse", "HEAD"))
         self.step(f"merged origin/dev into origin/{self.branch}: {len(self.changed)} files, head {self.sha[:12]}")
+
+    def resume(self) -> None:
+        if self.git("merge-base", "--is-ancestor", f"origin/{self.branch}", "origin/dev")[0] != 0:
+            raise Stop(f"{self.branch} adds nothing to origin/dev")
+        self.landed = True
+        self.sha = self.need("git rev-parse", self.git("rev-parse", "origin/dev"))
+        self.changed = self.need("git diff", self.git("diff", "--name-only", "origin/main", f"origin/{self.branch}")).splitlines()
+        self.step(f"origin/{self.branch} is already on dev at {self.sha[:12]}: resuming after the push")
 
     def test_run(self, label: str, names: List[str]) -> None:
         mcp = [n for n in names if n.startswith("tests_mcp.")]
@@ -163,11 +171,17 @@ class Lander:
         code, out = self.git("push", "origin", "HEAD:refs/heads/dev")
         if code != 0:
             raise Stop(f"push to dev failed, dev untouched: {_last(out)}; run land again")
+        self.pull()
+
+    def pull(self) -> None:
+        if not self.apply:
+            return self.step(f"would fast-forward {self.root} to dev")
         env = dict(os.environ, LLMORC_MAIN_PULL="1")
         code, out = self.git("pull", "--ff-only", "origin", "dev", cwd=self.root, env=env)
         if code != 0:
-            raise Stop(f"dev holds {self.sha[:12]} but the pull in {self.root} failed: {_last(out)}")
-        self.step(f"pushed {self.sha[:12]} to dev and fast-forwarded {self.root}")
+            raise Stop(f"dev holds {self.sha[:12]} but the pull in {self.root} failed: {_last(out)}; fix it, then run land again to mark, clean up and restart")
+        self.step(f"fast-forwarded {self.root} to {self.sha[:12]}" if self.landed
+                  else f"pushed {self.sha[:12]} to dev and fast-forwarded {self.root}")
 
     def lane_item(self, cfg: roadmap.Config) -> str:
         if self.item:
@@ -266,7 +280,8 @@ class Lander:
 
     def land(self) -> str:
         try:
-            for part in (self.merge, self.checks, self.push, self.mark, self.cleanup, self.restart):
+            self.merge()
+            for part in ((self.pull,) if self.landed else (self.checks, self.push)) + (self.mark, self.cleanup, self.restart):
                 part()
         except Stop as exc:
             self.step(f"stopped: {exc}")
