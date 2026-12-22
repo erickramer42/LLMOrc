@@ -19,6 +19,7 @@ class Edit:
     after: str
     tracked: bool
     written: bool = False
+    dropped: str = ""
 
 
 def cells(line: str) -> list[str]:
@@ -51,25 +52,60 @@ def table_rows(lines: list[str], section: str) -> dict:
     return rows
 
 
-def new_row(old: str, key: str, text: str, limit: int) -> str:
-    """The replacement row: a whole row whose first cell is the key, else the old row with its last cell set."""
+def new_row(old: str, key: str, text: str, limit: int, field: str | None = None,
+            header: list | None = None) -> tuple[str, str]:
+    """The replacement row: a whole row whose first cell is the key, else the old row with its last cell (or `field`'s) set, the text cut at a clause to fit `limit`; the row and the tail cut off."""
     if "\n" in text or "\r" in text:
         raise lane_config.LaneConfigError("the text is one line: join it, or write it as a cell")
     if text.startswith("|"):
         if cells(text)[0] != key:
             raise lane_config.LaneConfigError(
                 f"the row's first cell is {cells(text)[0]!r}, not {key!r}: start it with | {key} |")
-        row = text
-    else:
-        if "|" in text:
-            raise lane_config.LaneConfigError("a | in the text splits the cell: write it as /, or pass "
-                                              "the whole row starting with |")
-        head = old.rstrip().rstrip("|").rsplit("|", 1)[0]
-        row = f"{head}| {text} |"
-    if len(row) > limit:
-        raise lane_config.LaneConfigError(f"the row is {len(row)} characters, the limit is {limit}: "
-                                          f"shorten the text")
-    return row
+        if len(text) > limit:
+            raise lane_config.LaneConfigError(f"the row is {len(text)} characters, the limit is {limit}: "
+                                              f"shorten the row")
+        return text, ""
+    if "|" in text:
+        raise lane_config.LaneConfigError("a | in the text splits the cell: write it as /, or pass "
+                                          "the whole row starting with |")
+    parts = cells(old)
+    names = [h.lower() for h in header or []]
+    at = len(parts) - 1
+    if field:
+        if field.lower() not in names[1:] or names.index(field.lower()) >= len(parts):
+            raise lane_config.LaneConfigError(f"no field {field!r}: the fields are {', '.join((header or [])[1:])}")
+        at = names.index(field.lower())
+    parts[at] = ""
+    room = limit - len(_row(parts))
+    if room < 4:
+        raise lane_config.LaneConfigError(f"the other cells leave {max(room, 0)} of {limit} characters: "
+                                          f"shorten the row's other cells")
+    parts[at], dropped = _shorten(text, room)
+    return _row(parts), dropped
+
+
+def _row(parts: list[str]) -> str:
+    return "| " + " | ".join(parts) + " |"
+
+
+def _shorten(text: str, room: int) -> tuple[str, str]:
+    """The text cut at its last clause or word inside `room` characters and ended with `...`, and the tail cut off."""
+    if len(text) <= room:
+        return text, ""
+    kept = text[:room - 3]
+    for stop in ("; ", " "):
+        at = kept.rfind(stop)
+        if at > len(kept) // 2:
+            kept = kept[:at]
+            break
+    kept = kept.rstrip(" ;,")
+    return kept + "...", text[len(kept):].strip(" ;,")
+
+
+def header_of(lines: list[str], section: str) -> list[str]:
+    """The section's table header cells."""
+    heading = next((i for i, x in enumerate(lines) if x.strip() == section), 0)
+    return cells(next((x for x in lines[heading + 1:] if x.startswith("|")), ""))
 
 
 def is_tracked(path: Path) -> bool:
@@ -78,7 +114,7 @@ def is_tracked(path: Path) -> bool:
     return done.returncode == 0
 
 
-def plan(root: Path, config: dict, key: str, text: str) -> Edit:
+def plan(root: Path, config: dict, key: str, text: str, field: str | None = None) -> Edit:
     """The edit to the board file, or a LaneConfigError naming the fix."""
     rel = config["file"]
     path = root / rel
@@ -100,9 +136,9 @@ def plan(root: Path, config: dict, key: str, text: str) -> Edit:
     index = rows[key][0] - 1
     old = lines[index].rstrip("\r\n")
     ending = lines[index][len(old):]
-    new = new_row(old, key, text, config["max_line_chars"])
+    new, dropped = new_row(old, key, text, config["max_line_chars"], field, header_of(lines, config["section"]))
     after = "".join(lines[:index]) + new + ending + "".join(lines[index + 1:])
-    return Edit(path, key, rows[key][0], old, new, before, after, is_tracked(path))
+    return Edit(path, key, rows[key][0], old, new, before, after, is_tracked(path), dropped=dropped)
 
 
 def diff(edit: Edit) -> list[str]:

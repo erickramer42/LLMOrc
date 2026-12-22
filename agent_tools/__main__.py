@@ -504,6 +504,9 @@ def review_command(args) -> int:
     running = args.pr in prs.fixing(proj)
     if args.json:
         return _json(review.as_json(rep) | {"fix_running": running, "digest": review.describe(rep)}, status)
+    if args.holds:
+        print("\n".join(review.describe_holds(rep)))
+        return status
     print("\n".join(review.describe(rep) + ([prs.FIX_RUNNING] if running else [])))
     return status
 

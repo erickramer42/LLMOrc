@@ -240,6 +240,23 @@ class CommandTest(unittest.TestCase):
                 self.assertEqual((status, out), (2, ""))
                 self.assertIn(said, err)
 
+    def test_holds_prints_only_the_holding_item_with_its_whole_claim(self):
+        status, out, _ = self.run_cli("126", "--head", self.sha, "--holds")
+        lines = out.splitlines()
+        self.assertEqual((status, len(lines)), (1, 1))
+        self.assertRegex(lines[0], r"^- \[\d\] concern app/operationflow.cpp:3: ")
+        self.assertGreater(len(lines[0]), review.CLAIM_CHARS + 40)
+
+    def test_the_project_is_the_one_whose_repository_holds_the_working_directory(self):
+        self.write_projects({"a": {"root": str(self.tmp), "github": "o/a"},
+                             "havne": {"root": str(self.tmp / "clone"), "github": GITHUB}})
+        before = os.getcwd()
+        os.chdir(self.tmp / "clone")
+        self.addCleanup(os.chdir, before)
+        status, out, _ = self.run_cli("126", "--head", self.sha)
+        self.assertEqual(status, 1)
+        self.assertIn("review #126", out)
+
     def test_the_digest_stays_near_1_kb_and_counts_what_it_cut(self):
         item = standing(FIRST, "blocker", "app/consentflow.cpp")
         items = [review.Item(**item, head="a" * 40, latest=True, state=review.HOLDS, line=n)
