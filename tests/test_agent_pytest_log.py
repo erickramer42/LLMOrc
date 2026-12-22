@@ -94,6 +94,10 @@ class PytestLogTest(unittest.TestCase):
                                 "FAIL tests/test_cli.py::test_main", "  SystemExit: 1"]),
                  (["===== 5 passed, 1 warning in 0.03s ====="], False,
                   ["pytest run: 5 passed, 1 warning in 0.03s"]),
+                 (["FAILED tests_mcp/test_web.py::StaleDashboardTests::test_a_build_older_than_its_sources_is_named",
+                   "1 failed, 96 passed, 9 skipped, 3 warnings, 3 subtests passed in 110.57s (0:01:50)"], True,
+                  ["pytest run: 1 failed, 96 passed, 9 skipped, 3 warnings, 3 subtests passed in 110.57s",
+                   "FAIL tests_mcp/test_web.py::StaleDashboardTests::test_a_build_older_than_its_sources_is_named"]),
                  (OUTPUT[:-1], True, None),
                  (["Ran 3 tests in 0.2s", "FAILED (failures=1)"], False, []))
         for lines, failed, described in cases:

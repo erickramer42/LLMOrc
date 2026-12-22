@@ -88,4 +88,3 @@ holds their history).
 - **#20** Say what the engineer does with a correctness violation.
 - **#21** The bridge fixture's proposal contradicts its diff.
 - **#25** Function signatures in the Python index (a pack-format change).
-- **#26** Run `agent_tools` on a real pytest log.
