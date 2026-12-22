@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import Callable, List, Optional
 
-from agent_tools import lane_config, lane_status
+from agent_tools import build_lock, lane_config, lane_status
 from tasks import (
     dispatch_budget,
     dispatch_end,
@@ -110,7 +110,7 @@ def _question(line: str, pushed: Optional[str], tree: Path) -> dict:
 def _holder(proj: Optional[Project]) -> Optional[str]:
     """The tree holding the build lock now and for how long, or None."""
     try:
-        return lane_status.build_holder(lane_status.verify_dir(proj), time.time()) or None if proj else None
+        return build_lock.live_holder(lane_status.verify_dir(proj), time.time()) or None if proj else None
     except lane_config.LaneConfigError:
         return None
 

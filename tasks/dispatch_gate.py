@@ -63,7 +63,7 @@ def gpu_holder() -> str:
 def slot_holder(cfg: Config, proj=None, now: Optional[float] = None) -> str:
     """The tree holding the build slot and for how long, empty when it is free or not configured."""
     root = state_folder(proj or _project(cfg))
-    return lane_status.build_holder(root, time.time() if now is None else now) if root else ""
+    return build_lock.live_holder(root, time.time() if now is None else now) if root else ""
 
 
 def slot_blocked(reason: Optional[str]) -> bool:

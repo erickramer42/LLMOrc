@@ -293,6 +293,19 @@ class Retry(unittest.TestCase):
                 self.popen.assert_not_called()
                 self.assertIn(f"is {state.lower()}: no retry", self.said[-1])
 
+    def test_a_retry_waits_while_the_build_slot_or_the_gpu_is_held(self):
+        for held in ("the build slot is held by other-tree 3m", "the GPU holds ollama x 9 GB", None):
+            with self.subTest(held=held):
+                self.popen.reset_mock()
+                self.said.clear()
+                lost = job(state="lost", fault="lost", pr=None, head=None)
+                dispatch_state.write(self.cfg.state_dir, lost)
+                dispatch_retry.retry_all(self.cfg, FakeHub(raw_pull()), [lost], self.notify, self.said.append, self.popen,
+                                         self.run_git(0), machine=lambda cfg, why=held: why)
+                self.assertEqual(self.popen.called, held is None)
+                if held:
+                    self.assertEqual(self.said, [f"x: its retry waits: {held}"])
+
     def test_a_lost_job_with_no_commits_restarts_fresh_and_keeps_its_fault(self):
         lost = job(state="lost", fault="lost", pr=None, head=None, worktree="/old")
         recs = self.retry([lost])
@@ -403,6 +416,21 @@ class Retry(unittest.TestCase):
         self.assertIn("no retry", out)
         self.assertTrue(any("lock" in c for c in calls))
         self.assertTrue(told)
+
+    def test_a_fix_retry_keeps_a_tree_with_unpushed_commits_and_any_other_retry_goes_on(self):
+        for pr, unpushed, kept in ((7, 2, True), (7, 0, False), (None, 2, False)):
+            with self.subTest(pr=pr, unpushed=unpushed):
+                tree = self.root / f"kept-{pr}-{unpushed}"
+                tree.mkdir(exist_ok=True)
+                rec = job(state="failed", pr=pr, worktree=str(tree), round=0)
+
+                def run(cmd, tree=tree, unpushed=unpushed, **kw):
+                    if "rev-list" in cmd:
+                        return completed(f"{unpushed if str(tree) in cmd else 3}\n")
+                    return completed("")
+                out = dispatch_retry.start(self.cfg, FakeHub(raw_pull()), rec, [rec], self.notify, self.popen, run)
+                self.assertEqual("has unpushed commits" in out, kept)
+                self.assertEqual(rec["state"], "unfinished" if kept else "failed")
 
     def test_fill_reports_a_lost_job_and_retries_it(self):
         records = job(state="running", runner_pid=99999, pr=None)
