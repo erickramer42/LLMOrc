@@ -162,10 +162,6 @@ class HandBlocker(unittest.TestCase):
         self.assertNotIn("writes.md", missed)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class RoadmapVariable(unittest.TestCase):
     def test_plan_and_fill_read_a_roadmap_path_whose_state_variable_is_unset(self):
         for action in ("plan", "fill"):
@@ -183,3 +179,7 @@ class RoadmapVariable(unittest.TestCase):
                             mock.patch.object(dispatch.followups, "items", side_effect=lambda text, c, sink=read: sink.append(text) or []):
                         self.assertEqual(dispatch.command(args, said.append), 0)
                     self.assertEqual(read, ["- [ready: sonnet low] x\n"])
+
+
+if __name__ == "__main__":
+    unittest.main()
