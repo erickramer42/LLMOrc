@@ -90,6 +90,16 @@ class Calls(unittest.TestCase):
         m.feed(tool_done("c2"), 52 * MIN)
         self.assertIsNone(m.tripped(80 * MIN))
 
+    def test_a_tool_stop_names_the_call_that_hung_and_a_stop_record_keeps_it(self):
+        m = dispatch_budget.Monitor({"max_tool_min": 30.0}, 0.0)
+        m.feed(assistant("m1", 1, "Bash", {"command": "find / -name a"}, call_id="c1"), 0.0)
+        trip = m.tripped(31 * MIN)
+        self.assertEqual(trip.call, 'Bash {"command": "find / -name a"}')
+        with mock.patch("tasks.dispatch_run._holder", return_value=None):
+            self.assertEqual(dispatch_run._stopped(mock.Mock(), record(kind="fix"), trip)["stop_call"], trip.call)
+        m.feed(tool_done("c1"), 32 * MIN)
+        self.assertEqual(m.calls, {})
+
     def test_a_tool_stop_names_the_build_lock_holder(self):
         rec = record(kind="fix")
         trip = dispatch_budget.Trip("tool", "tool: one call pending")

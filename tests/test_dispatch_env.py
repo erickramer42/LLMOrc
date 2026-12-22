@@ -44,6 +44,13 @@ PASS = ["git push origin dispatch/x", "git push -u origin dispatch/main-fix", "g
         "git status", "python -m unittest discover -s tests"]
 
 
+ROOT_DENY = Path(__file__).resolve().parent.parent / "profiles" / "havne" / "dispatch-deny.json"
+FIND = [("find / -name coordination.md", True), ("find -L / -name a", True), ("cd x && find / -maxdepth 3 -name a", True), ("find /c -name a", True),
+        ("find /mnt/c/ -name a", True), ("find C:/ -name a", True), ("find C:\\ -name a", True), ("find D: -name a", True),
+        ("timeout 60 find / -name a | head", True), ("find . -name a", False), ("find src -name a", False),
+        ("find /mnt/c/work/x -name a", False), ("find C:/trees/x -name a", False)]
+
+
 class DenyRules(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -63,6 +70,16 @@ class DenyRules(unittest.TestCase):
             for tool in ("Bash", "PowerShell"):
                 with self.subTest(command=command, tool=tool):
                     self.assertIn(rule, self.ids(rules, tool, command))
+
+    def test_the_havne_find_from_root_rule_hits_a_root_and_passes_a_path_below_it(self):
+        cfg = make_config(self.root, deny_file=ROOT_DENY)
+        rules = deny_commands.load_rules(dispatch_deny.write(cfg, self.root / "deny.json"))
+        for command, hit in FIND:
+            for tool in ("Bash", "PowerShell"):
+                with self.subTest(command=command, tool=tool):
+                    self.assertEqual("job-no-find-from-root" in self.ids(rules, tool, command), hit)
+        message = next(r.message for r in rules if r.id == "job-no-find-from-root")
+        self.assertIn("$HAVNE_STATE_DIR", message)
 
     def test_ordinary_job_commands_pass(self):
         _, rules = self.rules()
