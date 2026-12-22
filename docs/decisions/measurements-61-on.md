@@ -261,7 +261,7 @@ question can be cut alone.
 
 Status: Registered 2026-12-22; the sample starts with the first Havne dispatch item started after the pull request that carries
 this entry is on dev and the main checkout runs it.
-Registered: pending
+Registered: 5574c38adb38d1b79b611a00b3146ac432a3d313
 
 Question: with the causes of [M-68](#m-68-dispatcher-jobs-that-finish-unattended-after-the-self-recovery-fixes)'s first ten items
 fixed in the dispatcher, do Havne's dispatch jobs reach a mergeable pull request with no person stepping in, often enough to turn
