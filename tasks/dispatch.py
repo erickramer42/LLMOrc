@@ -25,11 +25,11 @@ from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_notify import notifier
 from tasks.projects import ProjectError, load_project
 
-ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "resume")
+ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "resume", "answer")
 Say = Callable[[str], None]
 WAIT_TEXT = {"slot": "on the build slot", "memory": "for memory"}
 ENDED = ("running", "merged", "closed", "dropped")
-PERSONS = ("blocked", "stopped", "failed", "lost", "unfinished", "merged", "closed", "dropped")
+PERSONS = ("blocked", "stopped", "failed", "lost", "unfinished", "question", "merged", "closed", "dropped")
 
 
 def add_parser(sub) -> None:
@@ -43,6 +43,7 @@ def add_parser(sub) -> None:
                    help="fix --extra-round: fix only this held item (repeat for more)")
     d.add_argument("--note", help="fix --extra-round: text added to the brief")
     d.add_argument("--why", help="drop: the reason, kept in the record")
+    d.add_argument("--text", help="answer: the answer to the job's question, put in the next round's brief")
     d.add_argument("--all", action="store_true", help="status: every job, not only the running ones")
     d.add_argument("--dry-run", action="store_true", help="fill: print the plan and the command lines, start nothing; drop: print the drop, write nothing")
 
@@ -161,7 +162,7 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
         sweep(cfg, records, hub, None, say, run)
     now = datetime.now().astimezone()
     waiting = waiting or dispatch_gate.reader(cfg)
-    stuck = {id(r) for r in records if r["state"] in ("blocked", "stopped") and r is dispatch_state.latest(records, r["item"])}
+    stuck = {id(r) for r in records if r["state"] in ("blocked", "stopped", "question") and r is dispatch_state.latest(records, r["item"])}
     for r in (r for r in records if every or r["state"] == "running" or id(r) in stuck):
         age = now - datetime.fromisoformat(r["started"])
         restart = dispatch_retry.restart_command(cfg, r) if id(r) in stuck else ""
@@ -282,6 +283,8 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
             return handle_pull(cfg, int(args.target), say, extra=extra)
         elif args.action == "resume":
             say(dispatch_retry.resume(cfg, args.target or "", dispatch_state.read_all(cfg.state_dir)))
+        elif args.action == "answer":
+            say(dispatch_retry.answer(cfg, args.target or "", args.text or "", dispatch_state.read_all(cfg.state_dir)))
         elif args.action == "drop":
             dispatch_drop.drop(cfg, args.target or "", args.why or "", say, Hub(cfg.github), args.dry_run)
         else:

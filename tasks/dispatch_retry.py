@@ -115,6 +115,8 @@ def restart_command(cfg: Config, rec: dict, run: Callable = subprocess.run) -> s
     base = f"python -m tasks dispatch %s --project {cfg.project}"
     if rec["state"] == "stopped" and rec.get("worktree") and unpushed(rec, run):
         return base % f"resume {rec['item']}"
+    if rec["state"] == "question":
+        return base % f'answer {rec["item"]} --text "<answer>"'
     if rec["state"] in ("blocked", "stopped") and rec.get("pr"):
         return base % f"fix {rec['pr']}"
     return base % f"drop {rec['item']} --why <reason>" if rec["state"] in ("blocked", "stopped") else ""
@@ -131,18 +133,38 @@ def resume(cfg: Config, item: str, records: List[dict], popen: Callable = subpro
         raise JobError(f"{item}: its worktree {kept} is gone: nothing to resume")
     if rec["state"] == "stopped" and not unpushed(rec, run):
         raise JobError(f"{item}: stopped with no unpushed commits in {kept}: nothing to resume")
+    return _new_round(cfg, rec, popen, f"resume after {rec['state']}", "resume")
+
+
+def answer(cfg: Config, item: str, text: str, records: List[dict], popen: Callable = subprocess.Popen) -> str:
+    """A new round of an item that ended on a question, in its own worktree with the person's answer in the brief."""
+    rec = dispatch_state.latest(records, item)
+    if rec is None or rec["state"] != "question":
+        raise JobError(f"{item}: answer takes a job that asked a question, not {rec['state'] if rec else 'none'}")
+    if not text.strip():
+        raise JobError(f'answer needs --text "<answer>" to: {rec.get("question")}')
+    kept = rec.get("worktree")
+    if not kept or not Path(kept).is_dir():
+        raise JobError(f"{item}: its worktree {kept} is gone: drop it and re-queue, the branch has the pushed work")
+    return _new_round(cfg, rec, popen, f"answer to: {rec.get('question')}", "answer",
+                      question=rec.get("question"), answer=text.strip())
+
+
+def _new_round(cfg: Config, rec: dict, popen: Callable, note: str, verb: str, **fields) -> str:
+    """The next round of a task in the kept worktree, started under the start lock when the gate is open."""
+    kept = rec["worktree"]
     with dispatch_state.start_lock(cfg.state_dir):
         disk = dispatch_state.read_all(cfg.state_dir)
         waits = dispatch_run.start_gate(cfg, disk)
         if waits:
-            raise JobError(f"{item}: no resume: {waits}")
+            raise JobError(f"{rec['item']}: no {verb}: {waits}")
         new = dispatch_state.new_record(rec["item"], "task", rec["text"], rec["model"], rec["effort"], rec["safety"],
                                         rec["area"], rec["round"] + 1, rec.get("intent"))
         new.update(lane=f"{cfg.lane_name}{dispatch_state.lane_number(disk)}", retry="reuse", prev_worktree=kept,
-                   note=f"resume after {rec['state']}")
+                   note=note, **fields)
         if not dispatch_run.launch(cfg, new, popen):
-            raise JobError(f"{item}: {new['note']}")
-    return f"{item} resumed as {new['lane']} in {kept}"
+            raise JobError(f"{rec['item']}: {new['note']}")
+    return f"{rec['item']} {verb}{'d' if verb.endswith('e') else 'ed'} as {new['lane']} in {kept}"
 
 
 def dispose(cfg: Config, rec: dict, state: str, notify, say: Say, run: Callable) -> None:

@@ -25,7 +25,7 @@ from tasks.projects import Project
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
-REPORTED = ("merge-ready", "blocked", "stopped", "unfinished")
+REPORTED = ("merge-ready", "blocked", "stopped", "unfinished", "question")
 Notify = Callable[[str, str], str]
 
 
@@ -97,6 +97,12 @@ def _finish(cfg: Config, hub: Hub, rec: dict, pushed: Optional[str]) -> dict:
     return {"note": None, **(dispatch_end.handle(cfg, hub, rec, []) or {"state": "draft"})}
 
 
+def _question(line: str, pushed: Optional[str], tree: Path) -> dict:
+    """A job that ended on a question: the line as the note, the pushed head kept, no pull request and no arming."""
+    return {"state": "question", "question": line, "head": pushed,
+            "note": line if pushed else f"{line} (nothing was pushed: the work is in {tree})"}
+
+
 def _holder(proj: Optional[Project]) -> Optional[str]:
     """The tree holding the build lock now and for how long, or None."""
     try:
@@ -164,13 +170,18 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
             changes.update(_stopped(hub, rec, dispatch_budget.Trip("cost", "cost: the client stopped at its own max_cost_usd")))
         elif client.code != 0 and not done:
             changes.update(state="failed", note=f"the client exited {client.code} with no result")
+        elif rec["kind"] == "task" and dispatch_job.asked(log):
+            changes.update(_question(dispatch_job.asked(log), _pushed(tree, rec["branch"], run), tree))
         else:
             changes.update(_finish(cfg, hub, rec, _pushed(tree, rec["branch"], run)))
         if tree and not (changes.get("pr") or rec.get("pr")) and dispatch_job.dirty(tree, run):
             was = f"{changes['state']} ({changes['stop']})" if changes.get("stop") else changes["state"]
+            was = f"question ({changes['note']})" if changes["state"] == "question" else was
             dispatch_job.keep_worktree(cfg, tree, run)
             changes.update(state="unfinished", note=f"{was} with uncommitted work in {tree}: finish it there")
-        if tree and rec.get("retry") == "reuse" and not dispatch_job.dirty(tree, run):
+        if tree and changes["state"] == "question":
+            dispatch_job.keep_worktree(cfg, tree, run)
+        elif tree and rec.get("retry") == "reuse" and not dispatch_job.dirty(tree, run):
             dispatch_job.release_worktree(cfg, tree, run)
     except (dispatch_job.Transient, OSError) as exc:
         changes = {"state": "blocked", "note": f"the job could not run: {exc}", "transient": True}

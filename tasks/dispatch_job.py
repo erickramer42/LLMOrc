@@ -31,6 +31,13 @@ SAFETY_DISALLOWED = ("Bash(gh pr create:*)",)
 FOREGROUND = ("Run every build and test in the foreground and wait for it in the same tool call; never run one in the "
               "background and never end your turn to wait for a result: under this run ending your turn ends the job.")
 RESUMED = "This worktree holds uncommitted work from the last round: read it, finish it and commit it."
+ASK = ("When the task, the code and the decisions on record leave a choice you cannot make, and a wrong guess costs more "
+       "than a round trip, do not guess: commit and push the branch, open no pull request (this replaces the land step "
+       "above), and end your final message with one line `QUESTION: X or Y? lean X`. A person answers and the next "
+       "round continues from your pushed work.")
+ANSWERED = "A person answered your question ({question}): {answer}\n\nContinue from the committed work in this worktree."
+QUESTION_LINE = re.compile(r"^QUESTION:\s*(\S.*)$", re.M)
+QUESTION_CAP = 300
 LOG_CAP = 2_000_000
 WAIT_S = 30.0
 WAIT_POLL_S = 5.0
@@ -69,7 +76,7 @@ def prompt(footer: str) -> str:
 
 
 def task_with_land(text: str, safety_body: Optional[Path] = None) -> str:
-    return f"{text}\n\n{SAFETY_LAND.format(body=safety_body) if safety_body else LAND}"
+    return f"{text}\n\n{SAFETY_LAND.format(body=safety_body) if safety_body else LAND}\n\n{ASK}"
 
 
 def argv(cfg: Config, rec: dict, files: Files) -> List[str]:
@@ -195,7 +202,9 @@ def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int
     task = cfg.state_dir / "tasks" / f"{rec['item']}-{rec['round']}.txt"
     task.parent.mkdir(parents=True, exist_ok=True)
     text = task_with_land(rec["text"], tree / BODY_FILE if rec["safety"] else None)
-    if rec.get("retry") == "reuse":
+    if rec.get("answer"):
+        text = f"{text}\n\n{ANSWERED.format(question=rec.get('question'), answer=rec['answer'])}"
+    elif rec.get("retry") == "reuse":
         text = f"{text}\n\n{RESUMED}"
     task.write_text(text, encoding="utf-8")
     return brief.build(proj, lane, task_file=str(task))
@@ -219,6 +228,24 @@ def usage(log: Path) -> Tuple[int, int, float, bool]:
             cache = int(u.get(dispatch_budget.CACHE_READ) or 0)
             cost, done = float(event.get("total_cost_usd") or 0.0), not event.get("is_error")
     return tokens, cache, cost, done
+
+
+def asked(log: Path) -> Optional[str]:
+    """The `QUESTION:` line the client ended its final message with, from the stream log's result; None when it asked nothing or the stream ended in an error."""
+    try:
+        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    found = None
+    for line in lines:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and event.get("type") == "result":
+            lasts = QUESTION_LINE.findall(str(event.get("result") or ""))
+            found = None if event.get("is_error") or not lasts else lasts[-1].strip()[:QUESTION_CAP]
+    return found
 
 
 DENIED = re.compile(r"permission|not allowed|denied", re.I)
