@@ -177,6 +177,28 @@ class Resume(unittest.TestCase):
         self.assertEqual(dispatch_retry.restart_command(self.cfg, self.record("blocked")),
                          "python -m tasks dispatch drop x --why <reason> --project demo")
 
+    def test_status_names_why_a_job_stopped_from_its_note_or_the_runner_log(self):
+        dispatch_state.write(self.cfg.state_dir, dict(self.record("blocked"), note="the job could not run: no state dir"))
+        lines = []
+        dispatch.status(self.cfg, lines.append)
+        self.assertIn("; why: the job could not run: no state dir; restart:", lines[0])
+        quiet = dict(self.record("stopped"), item="y")
+        dispatch_state.write(self.cfg.state_dir, quiet)
+        log = self.cfg.state_dir / "logs" / "y-1.runner.log"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text("first\nHAVNE_STATE_DIR is unset\n\n", encoding="utf-8")
+        lines.clear()
+        dispatch.status(self.cfg, lines.append)
+        self.assertTrue(any("; log: HAVNE_STATE_DIR is unset; restart:" in line for line in lines))
+
+    def test_a_blocked_record_of_a_merged_pull_request_settles_and_status_offers_no_fix(self):
+        dispatch_state.write(self.cfg.state_dir, dict(self.record("blocked"), pr=7))
+        lines = []
+        dispatch.status(self.cfg, lines.append, hub=FakeHub(raw_pull(7, state="MERGED")), run=lambda *a, **k: completed())
+        self.assertEqual(dispatch_state.latest(dispatch_state.read_all(self.cfg.state_dir), "x")["state"], "merged")
+        self.assertFalse(any("fix 7" in line for line in lines))
+        self.assertEqual(dispatch_retry.restart_command(self.cfg, self.record("merged")), "")
+
     def test_any_state_but_unfinished_or_stopped_is_refused_and_nothing_starts(self):
         tree = self.root / "trees" / "dispatch-x-1"
         tree.mkdir(parents=True)

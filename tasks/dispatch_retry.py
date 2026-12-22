@@ -97,6 +97,19 @@ def unpushed(rec: dict, run: Callable = subprocess.run) -> bool:
     return False
 
 
+def reason(cfg: Config, rec: dict) -> str:
+    """Why a job stopped: its record's note, else the last line of its runner log; empty when neither says."""
+    note = " ".join(str(rec.get("note") or "").split())
+    if note:
+        return f"why: {note[:200]}"
+    log = cfg.state_dir / "logs" / f"{rec['item']}-{rec['round']}.runner.log"
+    try:
+        lines = [x.strip() for x in log.read_text(encoding="utf-8", errors="replace").splitlines() if x.strip()]
+    except OSError:
+        return ""
+    return f"log: {lines[-1][:200]}" if lines else ""
+
+
 def restart_command(cfg: Config, rec: dict, run: Callable = subprocess.run) -> str:
     """The command that restarts a blocked or stopped job, or an empty string when none applies."""
     base = f"python -m tasks dispatch %s --project {cfg.project}"

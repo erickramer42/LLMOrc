@@ -13,7 +13,7 @@ if str(REPO_ROOT) not in sys.path:
 from agent_tools import round_orphans  # noqa: E402
 from tasks import dispatch_drop, dispatch_state  # noqa: E402
 from tasks.dispatch_config import DispatchError  # noqa: E402
-from tests.dispatch_fakes import make_config  # noqa: E402
+from tests.dispatch_fakes import FakeHub, make_config, raw_pull  # noqa: E402
 
 
 class DropCase(unittest.TestCase):
@@ -49,6 +49,25 @@ class DropCase(unittest.TestCase):
                 dispatch_drop.drop(self.cfg, "x", "why", self.out.append)
             self.assertIn(word, str(ctx.exception))
             self.assertEqual(self.newest()["state"], state)
+
+    def test_a_blocked_record_of_a_merged_or_closed_pull_request_is_dropped_and_an_open_one_refused(self):
+        for state, dropped in (("MERGED", True), ("CLOSED", True), ("OPEN", False)):
+            with self.subTest(state):
+                self.put("blocked", pr=5)
+                hub = FakeHub(raw_pull(5, state=state))
+                if dropped:
+                    dispatch_drop.drop(self.cfg, "x", "landed", self.out.append, hub)
+                    self.assertEqual(self.newest()["state"], "dropped")
+                else:
+                    with self.assertRaises(DispatchError):
+                        dispatch_drop.drop(self.cfg, "x", "landed", self.out.append, hub)
+                    self.assertEqual(self.newest()["state"], "blocked")
+
+    def test_dry_run_prints_the_drop_and_writes_nothing(self):
+        self.put("blocked")
+        dispatch_drop.drop(self.cfg, "x", "obsolete", self.out.append, dry_run=True)
+        self.assertEqual(self.newest()["state"], "blocked")
+        self.assertTrue(self.out and "would be dropped" in self.out[0])
 
     def test_a_reason_is_required(self):
         self.put("blocked")

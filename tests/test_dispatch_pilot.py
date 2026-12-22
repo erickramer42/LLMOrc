@@ -112,7 +112,7 @@ class ClientRun(unittest.TestCase):
 
     def run_client(self, cfg, proc, **kw):
         files = Files(self.root / "s.json", None, self.root / "d.json")
-        return dispatch_job.run_client(cfg, {"model": "m", "effort": "low"}, "dispatch1", self.root, "go",
+        return dispatch_job.run_client(cfg, {"model": "m", "effort": "low", "branch": "dispatch/x"}, "dispatch1", self.root, "go",
                                        self.root / "log" / "x.log", files, popen=lambda *a, **k: proc,
                                        poll_s=0.01, **kw)
 
@@ -131,6 +131,17 @@ class ClientRun(unittest.TestCase):
         self.assertEqual(out.stop.kind, "wall")
         clean = self.run_client(make_config(self.root), FakeClient([assistant("m1"), result_event()]))
         self.assertEqual((clean.stop, clean.code, clean.tokens), (None, 0, 10))
+
+    def test_the_branch_is_pushed_once_before_the_wall_budget_ends_the_client(self):
+        ticks = itertools.count(0, 4 * 60)
+        pushes = []
+        cfg = make_config(self.root, budgets=(("max_wall_min", 10.0),))
+        out = self.run_client(cfg, FakeClient([assistant("m1"), assistant("m2")]), clock=lambda: float(next(ticks)),
+                              kill=lambda p: None, run=lambda cmd, **k: pushes.append(cmd) or completed())
+        self.assertEqual(out.stop.kind, "wall")
+        self.assertEqual(len(pushes), 1)
+        self.assertEqual(pushes[0][-3:], ["push", "origin", "HEAD:refs/heads/dispatch/x"][-3:])
+        self.assertFalse(dispatch_job.push_branch(self.root, "b", lambda *a, **k: completed(code=1)))
 
 
 class Stops(unittest.TestCase):

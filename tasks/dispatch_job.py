@@ -33,6 +33,7 @@ FOREGROUND = ("Run every build and test in the foreground and wait for it in the
 RESUMED = "This worktree holds uncommitted work from the last round: read it, finish it and commit it."
 LOG_CAP = 2_000_000
 WAIT_S = 30.0
+PUSH_S = 120.0
 EXIT_POLLS = 2
 SILENT_FIRST = re.compile(r"silent|terminal", re.I)
 DENY_ENV = "LLMORCH_JOB_DENY_FILE"
@@ -300,8 +301,8 @@ def _event(line: bytes) -> object:
 
 
 def _watch(proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.Monitor, clock: Callable[[], float],
-           kill: Callable, poll_s: float) -> Optional[dispatch_budget.Trip]:
-    """Each stream line into the log and the monitor until the stream ends or a budget trips; a trip ends the client's tree."""
+           kill: Callable, poll_s: float, on_push: Callable[[], object] = lambda: None) -> Optional[dispatch_budget.Trip]:
+    """Each stream line into the log and the monitor until the stream ends or a budget trips; a trip ends the client's tree; the branch is pushed once shortly before the wall budget."""
     gone = 0
     while True:
         try:
@@ -318,6 +319,8 @@ def _watch(proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.M
             out.write(line)
             out.flush()
             monitor.feed(_event(line), clock())
+        if monitor.push_due(clock()):
+            on_push()
         trip = monitor.tripped(clock())
         if trip:
             kill(proc)
@@ -331,10 +334,20 @@ def _end(proc, kill: Callable) -> None:
         proc.wait(timeout=WAIT_S)
 
 
+def push_branch(tree: Path, branch: str, run: Callable = subprocess.run) -> bool:
+    """The worktree's commits pushed to the job branch; False when git refuses or does not answer."""
+    try:
+        out = run(["git", "-C", str(tree), "push", "origin", f"HEAD:refs/heads/{branch}"], capture_output=True,
+                  text=True, encoding="utf-8", check=False, timeout=PUSH_S)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return out.returncode == 0
+
+
 def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Path, files: Files,
                popen: Callable = subprocess.Popen, on_start: Callable[[int], None] = lambda pid: None,
                contain: Callable = lambda proc: None, clock: Callable[[], float] = time.monotonic,
-               kill: Callable = dispatch_budget.kill_tree, poll_s: float = 1.0) -> Client:
+               kill: Callable = dispatch_budget.kill_tree, poll_s: float = 1.0, run: Callable = subprocess.run) -> Client:
     """Starts the client in the worktree with the prompt on stdin, its stream into the log and the budget monitor, and waits
     for it; its exit code, the budget that stopped it (None when none) and the tokens the stream showed."""
     log.parent.mkdir(parents=True, exist_ok=True)
@@ -353,7 +366,7 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
         lines: "queue.Queue" = queue.Queue()
         threading.Thread(target=_pump, args=(proc.stdout, lines), daemon=True).start()
         threading.Thread(target=_feed, args=(proc.stdin, text.encode("utf-8")), daemon=True).start()
-        trip = _watch(proc, lines, out, monitor, clock, kill, poll_s)
+        trip = _watch(proc, lines, out, monitor, clock, kill, poll_s, lambda: push_branch(tree, rec["branch"], run))
     keep_tail(log)
     try:
         proc.wait(timeout=WAIT_S)

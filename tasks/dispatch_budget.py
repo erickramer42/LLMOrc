@@ -7,6 +7,7 @@ import sys
 from typing import Dict, NamedTuple, Optional
 
 REPEAT = 8
+PUSH_LEAD_MIN = 3.0
 SUBAGENT_TOOLS = ("Task", "Agent")
 USAGE = ("input_tokens", "output_tokens", "cache_creation_input_tokens")
 CACHE_READ = "cache_read_input_tokens"
@@ -48,6 +49,7 @@ class Monitor:
         self.background = 0
         self.signature: Optional[str] = None
         self.repeats = 0
+        self.pushed = False
 
     def _sum(self, keys) -> int:
         return sum(m.get(k, 0) for m in self.by_message.values() for k in keys)
@@ -96,6 +98,14 @@ class Monitor:
             signature = f"{block.get('name')} {json.dumps(block.get('input'), sort_keys=True, default=str)}"
             self.repeats = self.repeats + 1 if signature == self.signature else 1
             self.signature = signature
+
+    def push_due(self, now: float) -> bool:
+        """True once, PUSH_LEAD_MIN (at most half of max_wall_min) before the wall budget ends, so the job branch is pushed first."""
+        wall = self.budgets.get("max_wall_min")
+        if self.pushed or not wall or (now - self.start) / 60 < wall - min(PUSH_LEAD_MIN, wall / 2):
+            return False
+        self.pushed = True
+        return True
 
     def tripped(self, now: float) -> Optional[Trip]:
         """The first budget the stream has passed at this time, or None; the stall timer is idle while a tool call is pending or a background task the client started runs."""
