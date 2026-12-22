@@ -17,7 +17,7 @@ How this repository records decisions, checks its comments and Markdown (size, c
 - Ruff Lints the Python in CI (0099)
 - One Switch Stops Every Outward Write (0103)
 - A Codebase's Legibility to Agents in Seven Pass or Fail Metrics (0109)
-- One Command Installs LLM Orchestrator Into Another Repository (0119)
+- One Command Installs LLMOrc Into Another Repository (0119)
 - The Plugin Installs a Project's Coordination Hooks Into Its Client Settings (0138)
 - A Dispatcher Runs Queued Roadmap Items as Headless Jobs, Each Ending Merge-Ready (0143)
 - A Recorded Hand Check Lands Its Branch When CI Is Green, With No Model (0144)
@@ -31,6 +31,7 @@ How pull request reads are ordered, flagged and withdrawn, how reviews are count
 
 - A Scorecard Computed from the Stored Records (0068)
 - Computed Facts in the Reviewer's Pack, Off by Default (0069)
+- One Setting Combines Lean Computed Facts and a Class Checklist for the Local Reader, Off by Default (0166)
 - The Escape Loop Runs From Two Scheduled Commands, With a Labeler Off by Default (0161)
 - Pull Request Reads First (0021)
 - A Per-PR Flag, Not a Cap (0045)

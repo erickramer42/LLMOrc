@@ -5,13 +5,14 @@ import re
 import subprocess
 from typing import Callable, Dict, List, Optional
 
-from llmorch import pack_arith, pack_guards
+from llmorch import local_reader, pack_arith, pack_guards
 from llmorch.diff_reader import base_blobs, hunks
 
-ENABLED = os.environ.get("LLMORCH_PACK_FACTS", "") == "1"
+LEAN = local_reader.ENABLED
+ENABLED = LEAN or os.environ.get("LLMORCH_PACK_FACTS", "") == "1"
 REPO_ENV = "LLMORCH_PACK_FACTS_REPO"
-PACK_FORMAT = "f6-diff-facts"
-PROMPT_SUFFIX = "+diff-facts2" if ENABLED else ""
+PACK_FORMAT = local_reader.PACK_FORMAT if LEAN else "f6-diff-facts"
+PROMPT_SUFFIX = local_reader.suffix() if LEAN else ("+diff-facts2" if ENABLED else "")
 SECTION_TITLE = "DIFF FACTS (computed from the diff and its base file, not model-written)"
 MAX_FACTS = 10
 FACT_LIMIT = 400
@@ -38,10 +39,13 @@ def env_reader() -> Optional[BaseReader]:
     return git_reader(repo) if repo else None
 
 
-def diff_facts(code_diff: str, index: dict, read_base: Optional[BaseReader] = None) -> List[str]:
+def diff_facts(code_diff: str, index: dict, read_base: Optional[BaseReader] = None,
+               siblings: Optional[bool] = None) -> List[str]:
     """The fact lines for a diff, in file order, repeats dropped and capped
     at MAX_FACTS. Every fact needs the diff and the index only, except the
-    sibling check and base-file constants, which also need read_base."""
+    sibling check and base-file constants, which also need read_base. The
+    sibling check is left out when siblings is false (default: not LEAN)."""
+    siblings = not LEAN if siblings is None else siblings
     blobs = base_blobs(code_diff)
     by_file: Dict[str, list] = {}
     for hunk in hunks(code_diff):
@@ -53,7 +57,7 @@ def diff_facts(code_diff: str, index: dict, read_base: Optional[BaseReader] = No
         blob = blobs.get(old_path)
         base = read_base(old_path, blob) if read_base and blob else None
         for extractor in (lambda: pack_arith.facts(path, file_hunks, index, base or ""),  # noqa: B023
-                          lambda: pack_guards.facts(path, file_hunks, base)):  # noqa: B023
+                          lambda: pack_guards.facts(path, file_hunks, base, siblings)):  # noqa: B023
             try:
                 found = extractor()
             except Exception:

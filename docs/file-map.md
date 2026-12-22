@@ -17,6 +17,7 @@ Each module's docstring says its boundary; [design.md](design.md) says how the p
 | `hosted_check.py` | The hosted check of each stored blocker, off by default; the one module that starts a hosted model ([ADR-0091](decisions/review-pipeline-checks.md)) |
 | `diff_reader.py` | The one unified-diff reader |
 | `pack_facts.py`, `pack_arith.py`, `pack_guards.py` | The pack's computed DIFF FACTS section, off by default ([ADR-0069](decisions/pr-reviews.md)) |
+| `local_reader.py` | The combined local-reader setting: lean facts and the class checklist, off by default ([ADR-0166](decisions/pr-reviews.md)) |
 | `reviewer_prompt.py`, `profiles.py`, `file_metadata.py` | Prompts and `PROMPT_VERSION`, project profiles, a path's layer |
 | `indexer.py`, `index_symbols.py`, `index_python.py`, `retrieval.py` | The repo context index and the review-time context pack (`PACK_FORMAT_VERSION`) |
 | `golden_tests.py`, `review_fixtures.py` | The golden suite and its snippets |
