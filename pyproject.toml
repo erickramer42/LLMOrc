@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "llmorchestrator"
-version = "0"
+version = "1.0.0"
 requires-python = ">=3.11"
 dependencies = ["requests>=2.34.2"]
 
