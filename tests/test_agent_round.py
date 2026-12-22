@@ -416,6 +416,27 @@ class OrphanSourceTest(unittest.TestCase):
                 got = round_orphans.branch_lines(heads, pulls, {"feat/landed"}, {"main", "dev"}, green)
                 self.assertEqual(got, want)
 
+    def test_sweep_branches_with_no_pull_request_whatever_their_ci(self):
+        sha = {n: c * 40 for n, c in (("dedupe", "a"), ("red", "b"), ("none", "c"), ("run", "d"), ("fresh", "e"))}
+        heads = {"chore/dedupe-2026-12-22": sha["dedupe"], "chore/llmorch-prune-tests-x": sha["red"],
+                 "chore/dead-code-y": sha["none"], "chore/dedupe-run": sha["run"], "chore/dedupe-fresh": sha["fresh"],
+                 "chore/dedupe-open": sha["dedupe"], "chore/dedupe-landed": sha["dedupe"], "feat/other": sha["none"]}
+        runs = [ok("CI", sha["dedupe"]), ok("CI", sha["red"], conclusion="failure"), ok("CI", sha["run"], status="queued", conclusion=None)]
+        when = {name: 1000 for name in heads} | {"chore/dedupe-fresh": 9500}
+        pulls = [{"headRefName": "chore/dedupe-open", "baseRefName": "dev"}]
+        got = round_orphans.sweep_lines(heads, pulls, {"chore/dedupe-landed"}, runs, when, 10000.0, lambda n: f"land.sh pr {n}")
+        self.assertEqual(got, [
+            "sweep branch chore/dead-code-y at cccccccc, CI none, no pull request: land.sh pr chore/dead-code-y",
+            "sweep branch chore/dedupe-2026-12-22 at aaaaaaaa, CI green, no pull request: land.sh pr chore/dedupe-2026-12-22",
+            "sweep branch chore/dedupe-run at dddddddd, CI running, no pull request: land.sh pr chore/dedupe-run",
+            "sweep branch chore/llmorch-prune-tests-x at bbbbbbbb, CI red, no pull request: land.sh pr chore/llmorch-prune-tests-x"])
+
+    def test_open_command_comes_from_the_sweep_skill_config(self):
+        cmd = "`tools/land.sh pr <branch> --title <the commit subject> --body <file>`"
+        proj = type("P", (), {"skills": ((round_orphans.SWEEP_SKILL, (("pr_cmd", cmd),)),)})()
+        self.assertEqual(round_orphans.open_command(proj, "chore/dedupe-x"), "tools/land.sh pr chore/dedupe-x")
+        self.assertEqual(round_orphans.open_command(type("P", (), {"skills": ()})(), "b"), "open a pull request for b")
+
     def test_dirty_worktrees_no_one_holds(self):
         trees = [tree("/main"), tree("/w/a"), tree("/w/b"), tree("/w/c"), tree("/w/d"), tree("/w/e", prunable=True), tree("/w/f")]
         dirty = {p: "2 uncommitted paths" for p in ("/w/a", "/w/b", "/w/c", "/w/d", "/w/e", "/w/f")}
