@@ -5,7 +5,8 @@ import json
 from agent_tools import ci, lane_config, owner, review
 from agent_tools.logtext import shorten
 from agent_tools.runlog import fit
-from tasks.board import TaskError
+from tasks import pr_hand_check
+from tasks.board import Board, TaskError
 
 TASK_BYTES = 2000
 CUT_NOTE_BYTES = 110
@@ -33,12 +34,18 @@ def item_lines(proj, answer: owner.Answer, only: list[str] | None = None) -> lis
         return [f"review items: not read ({_why(exc)})"]
     held = sorted((i for i in rep.items if i.state == review.HOLDS and (not only or f"{i.file}:{i.line}" in only)),
                   key=lambda i: i.severity != "blocker")
-    if not held:
+    lines = [f"- {i.severity} {i.file}:{i.line}: {shorten(i.claim, CLAIM_CHARS)}" for i in held]
+    try:
+        hand = pr_hand_check.blocker_lines(pr_hand_check.open_blockers(Board(), proj.github, answer.pr, answer.head), CLAIM_CHARS)
+    except FAILS as exc:
+        hand = [f"hand check blockers: not read ({_why(exc)})"]
+    lines = [f"- {h}" for h in hand if not only or any(f" {n}:" in f" {h}" for n in only)] + lines
+    if not lines:
         return ["review items: none hold at the head"]
-    out = [f"review items holding at the head ({len(held)}):"]
-    out += [f"- {i.severity} {i.file}:{i.line}: {shorten(i.claim, CLAIM_CHARS)}" for i in held[:ITEMS_SHOWN]]
-    if len(held) > ITEMS_SHOWN:
-        out.append(f"- ... {len(held) - ITEMS_SHOWN} more: agent_tools review {answer.pr}")
+    out = [f"review items holding at the head ({len(lines)}):"]
+    out += lines[:ITEMS_SHOWN]
+    if len(lines) > ITEMS_SHOWN:
+        out.append(f"- ... {len(lines) - ITEMS_SHOWN} more: agent_tools review {answer.pr}")
     return out
 
 

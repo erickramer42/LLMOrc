@@ -18,12 +18,13 @@ from agent_tools import land, roadmap  # noqa: E402
 from tasks import stop_writes  # noqa: E402
 
 SHA = "a" * 40
+WEBHOOK = "webhook health: ok up"
 SERVICES = (("pool", "worker-pool llmorch", "llmorch worker-pool llmorch"), ("mcp", "mcp_server", "llmorch mcp-http"))
 
 
 class Fake:
-    def __init__(self, changed, trees="", fail=(), pids="4242\n", dirty=False):
-        self.dirty = dirty
+    def __init__(self, changed, trees="", fail=(), pids="4242\n", dirty=False, main_head=SHA):
+        self.dirty, self.main_head, self.started = dirty, main_head, False
         self.changed, self.trees, self.fail, self.pids, self.calls = changed, trees, fail, pids, []
 
     def __call__(self, argv, cwd, env=None):
@@ -39,11 +40,13 @@ class Fake:
         if text.startswith("diff --name-only --diff-filter=U"):
             return 0, "a.py\nb.py\n"
         if text.startswith("rev-parse HEAD"):
-            return 0, SHA + "\n"
+            return 0, (self.main_head if str(cwd).endswith("main") else SHA) + "\n"
         if text.startswith("worktree list"):
             return 0, self.trees
+        if argv[0] == "schtasks":
+            self.started = True
         if argv[0] == "powershell":
-            return 0, self.pids
+            return 0, self.pids + ("9999\n" if self.started else "")
         return 0, ""
 
     def texts(self):
@@ -68,7 +71,8 @@ class LandCase(unittest.TestCase):
 
     def lander(self, fake, apply=True, item="", pytest=("tests/test_widget.py",)):
         found = SimpleNamespace(pytest=list(pytest))
-        return land.Lander(self.proj, self.cfg, "feat/x", item, apply, fake, lambda repo, spec: found, self.out.append)
+        return land.Lander(self.proj, self.cfg, "feat/x", item, apply, fake, lambda repo, spec: found, self.out.append,
+                           lambda: WEBHOOK)
 
     def trees(self):
         return (f"worktree {self.tree}\nHEAD {SHA}\ndetached\n\n"
@@ -97,15 +101,55 @@ class LandCase(unittest.TestCase):
         order = ["fetch origin", "checkout --detach origin/feat/x", "merge --no-edit origin/dev", "-m unittest tests.test_widget",
                  "tests.test_coord_state", "docs_size.py check", "comment_check.py check origin/dev HEAD",
                  "push origin HEAD:refs/heads/dev", "pull --ff-only origin dev", "worktree remove",
-                 "branch -D feat/x", "push origin --delete feat/x", "taskkill /PID 4242 /F", "schtasks /Run /TN llmorch worker-pool llmorch"]
-        at = [next(i for i, t in enumerate(fake.texts()) if n in t) for n in order]
+                 "branch -D feat/x", "push origin --delete feat/x", "rev-parse HEAD", "taskkill /PID 4242 /F",
+                 "schtasks /Run /TN llmorch worker-pool llmorch"]
+        at = [next(i for i, t in enumerate(fake.texts()) if n in t) for n in order[:-3]]
+        at += [max(i for i, t in enumerate(fake.texts()) if t == "rev-parse HEAD")]
+        at += [next(i for i, t in enumerate(fake.texts()) if n in t) for n in order[-2:]]
         self.assertEqual(at, sorted(at))
+        self.assertEqual(self.out[-1], f"7. {WEBHOOK}")
+        check = [c for c in fake.calls if c[0][:3] == ["git", "rev-parse", "HEAD"]][-1]
+        self.assertTrue(str(check[1]).endswith("main"))
         self.assertEqual([c.args[0] for c in guard.call_args_list], ["land push", "land delete"])
         done.assert_called_once()
         self.assertEqual(done.call_args.args[1:], ("land", SHA))
         pull = next(c for c in fake.calls if c[0][:2] == ["git", "pull"])
         self.assertEqual((pull[1], pull[2]["LLMORC_MAIN_PULL"]), (str(self.root), "1"))
-        self.assertEqual(len(self.out), 6)
+        self.assertEqual(len(self.out), 7)
+
+    def test_health_waits_for_the_new_supervisor_before_it_prints(self):
+        row = lambda state, result: SimpleNamespace(service=land.health.WEBHOOK, state=state, result=result, detail="")  # noqa: E731
+        for readings, wait, want, naps in (
+                (["stale", "stale", "ok"], 45.0, "webhook health: ok up", 2),
+                (["ok"], 45.0, "webhook health: ok up", 0),
+                (["stale"] * 3, 0.0, "webhook health: stale up", 0)):
+            with self.subTest(readings=readings):
+                naps_seen = []
+                lander = land.Lander(self.proj, self.cfg, "feat/x", "", True, Fake([]), lambda repo, spec: None, self.out.append,
+                                     sleep=naps_seen.append, health_wait=wait)
+                with mock.patch.object(lander, "health_row", side_effect=[row(s, "up") for s in readings]):
+                    self.assertEqual(lander.health_line(), want)
+                self.assertEqual(len(naps_seen), naps)
+
+    def test_every_service_stops_before_any_starts(self):
+        self.cfg = land.Config(str(self.tree), (("a", "run_tasks.py gh-webhook", "task-a"), ("b", "run_tasks.py gh-webhook", "task-b")),
+                               ("tasks/", "llmorch/"))
+        fake = Fake(["tasks/a.py"])
+        self.run_land(fake)
+        texts = fake.texts()
+        kills = [i for i, t in enumerate(texts) if t.startswith("taskkill")]
+        starts = [i for i, t in enumerate(texts) if t.startswith("schtasks")]
+        self.assertEqual(len(starts), 2)
+        self.assertLess(max(kills), min(starts))
+        self.assertFalse(fake.has("taskkill /PID 9999"))
+
+    def test_restart_waits_for_main_to_hold_the_pushed_sha(self):
+        fake = Fake(["tasks/a.py"], main_head="b" * 40)
+        last, _, _ = self.run_land(fake)
+        self.assertFalse(fake.has("schtasks"))
+        self.assertFalse(fake.has("taskkill"))
+        self.assertIn(f"not the pushed {SHA[:12]}", self.out[-1])
+        self.assertTrue(last.startswith("landed"))
 
     def test_tasks_changes_add_the_ci_line_and_dispatch_tests(self):
         fake = Fake(["tasks/a.py"])
@@ -218,6 +262,29 @@ class LandCase(unittest.TestCase):
             self.lander(fake).land()
         done.assert_called_once()
         self.assertEqual(done.call_args.args[1], "drop")
+
+    def test_a_doing_item_taken_before_the_lanes_last_landing_is_not_marked(self):
+        lane = "feat/x"
+        was = {"id": "was", "state": "done", "lane": lane, "done_utc": "2026-12-20T18:00:00Z"}
+        cases = (
+            ("stale", [{"id": "old", "state": "doing", "lane": lane, "taken_utc": "2026-12-20T17:35:00Z"}, was], None),
+            ("fresh", [{"id": "new", "state": "doing", "lane": lane, "taken_utc": "2026-12-20T18:30:00Z"}, was], "new"),
+        )
+        for label, items, want in cases:
+            with self.subTest(label):
+                self.out.clear()
+                fake = Fake(["agent_tools/a.py"])
+                with mock.patch.object(stop_writes, "check"), \
+                        mock.patch.object(roadmap, "config", return_value=SimpleNamespace(file="f")), \
+                        mock.patch.object(roadmap, "read", return_value=items), \
+                        mock.patch.object(roadmap, "done") as done:
+                    last = self.lander(fake).land()
+                self.assertTrue(last.startswith("landed"))
+                if want is None:
+                    done.assert_not_called()
+                    self.assertTrue(any("no roadmap item marked: pass --item" in line for line in self.out))
+                else:
+                    self.assertEqual(done.call_args.args[1], want)
 
     def test_config_reads_the_land_block(self):
         with tempfile.TemporaryDirectory() as tmp:

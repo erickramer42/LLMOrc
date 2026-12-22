@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -210,6 +211,67 @@ class DenyRulesTests(unittest.TestCase):
         self.assertEqual(deny_commands.hits([rule], {"tool_name": "Bash", "cwd": "/home", "tool_input": {"command": "wsl"}}), [])
 
 
+class RestoreCleanPathsTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.repo = Path(self.tmp.name)
+        for args in (["init", "-q"], ["config", "user.email", "a@b"], ["config", "user.name", "n"]):
+            subprocess.run(["git", *args], cwd=self.repo, check=True, capture_output=True)
+        for name in ("a.txt", "b.txt"):
+            (self.repo / name).write_text("x\n", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=self.repo, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-qm", "c"], cwd=self.repo, check=True, capture_output=True)
+        (self.repo / "b.txt").write_text("y\n", encoding="utf-8")
+        self.other = self.repo / "other"
+        self.other.mkdir()
+        for args in (["init", "-q"], ["config", "user.email", "a@b"], ["config", "user.name", "n"]):
+            subprocess.run(["git", *args], cwd=self.other, check=True, capture_output=True)
+        for name in ("a.txt", "c.txt"):
+            (self.other / name).write_text("x\n", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=self.other, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-qm", "c"], cwd=self.other, check=True, capture_output=True)
+        (self.other / "a.txt").write_text("y\n", encoding="utf-8")
+        root = Path(__file__).resolve().parent.parent
+        files = [root / "profiles" / "havne" / "coordination-deny.json", root / "plugin" / "hooks" / "deny.example.json"]
+        self.rule_sets = [deny_commands.load_rules(f) for f in files]
+
+    def asks(self, command):
+        data = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(self.repo)}
+        return [bool(deny_commands.hits(rules, data)) for rules in self.rule_sets]
+
+    def test_a_restore_asks_only_when_a_named_path_has_uncommitted_work(self):
+        for command, asks in [
+            ("git checkout origin/main -- a.txt", False),
+            ("git checkout HEAD -- a.txt", False),
+            ("git restore a.txt", False),
+            ("git restore --source=HEAD~1 a.txt", False),
+            ("git checkout HEAD -- b.txt", True),
+            ("git restore b.txt", True),
+            ("git restore .", True),
+            ("git checkout HEAD -- a.txt b.txt", True),
+            ("git restore a.txt && git restore b.txt", True),
+            ("git restore 'a.txt", True),
+            ("cd {other} && git checkout origin/main -- a.txt", True),
+            ("cd {other} && git checkout origin/main -- c.txt", False),
+            ("cd {other}; git --no-pager restore a.txt; git restore c.txt", True),
+            ("cd {other} && cd .. && git restore a.txt", False),
+            ("cd nope && git restore a.txt", True),
+            ("cd && git restore a.txt", True),
+            ("git -C {other} checkout HEAD -- a.txt; git restore a.txt", True),
+            ("git --no-pager restore a.txt; git restore a.txt", False),
+            ("git restore sub\\a.txt", True),
+            ("git --git-dir={other}/.git --work-tree={other} checkout origin/main -- c.txt", True),
+            ("git --git-dir {other}/.git restore c.txt", True),
+            ("git --work-tree {other} restore c.txt", True),
+            ("git --work-tree={other} checkout HEAD -- a.txt", True),
+            ("git -C {other} checkout origin/main -- c.txt", False),
+            ("git restore --staged b.txt", False),
+        ]:
+            with self.subTest(command):
+                self.assertEqual(self.asks(command.format(other=self.other.as_posix())), [asks] * len(self.rule_sets))
+
+
 class HavneDenyFileTests(unittest.TestCase):
     ROOT = "/work/repo"
     WT = ROOT + CLIENT + "/worktrees/x"
@@ -247,6 +309,7 @@ class HavneDenyFileTests(unittest.TestCase):
             ("Bash", {"command": "gh pr checks 5 --watch"}, "watchers"),
             ("Bash", {"command": "watch -n 30 gh pr view 5"}, "watchers"),
             ("Edit", {"file_path": "/work/repo" + CLIENT + "/rules/core.md"}, "rules-folder-from-a-worktree"),
+            ("Bash", {"command": "gh pr merge 5 --auto --merge"}, "arm-auto-merge"),
         ]:
             with self.subTest(tool=tool, **ti):
                 self.assertIn(rule, self.ids(tool, **ti))
@@ -263,6 +326,7 @@ class HavneDenyFileTests(unittest.TestCase):
             ("Bash", {"command": "MSYS_NO_PATHCONV=1 wsl.exe -- ls /mnt/e"}),
             ("Edit", {"file_path": "/work/repo/core/src/dtc_titles.cpp"}),
             ("Bash", {"command": "grep -n watch notes.md"}), ("Bash", {"command": "gh run view 123 --log-failed"}),
+            ("Bash", {"command": "GH_TOKEN=$LLMORC_GH_TOKEN gh pr merge 5 --auto --merge"}),
         ]:
             with self.subTest(tool=tool, **ti):
                 self.assertEqual(self.ids(tool, **ti), [])
@@ -295,7 +359,8 @@ class DenyFileTests(CoordCase):
             ("an empty message", {"rules": [{**good, "message": " "}]}, "message takes the fix"),
             ("a bad regex", {"rules": [{**good, "match": "("}]}, "is not a regular expression"),
             ("a bad unless", {"rules": [{**good, "unless": "["}]}, "unless is not a regular expression"),
-            ("ask as text", {"rules": [{**good, "ask": "yes"}]}, "ask takes true or false"),
+            ("ask as text", {"rules": [{**good, "ask": "yes"}]}, "ask and unless_clean take true or false"),
+            ("unless_clean on a deny rule", {"rules": [{**good, "unless_clean": True}]}, "unless_clean applies to an ask rule"),
         ]
         for label, body, fragment in cases:
             with self.subTest(label):
@@ -326,6 +391,21 @@ class DenyFileTests(CoordCase):
         self.assertEqual((code, json.loads(out)["hookSpecificOutput"]["permissionDecision"]), (0, "ask"))
         code, out, err = self.call("Bash", command="rm -rf x")
         self.assertEqual((code, out, err), (2, "", "denied: never\n"))
+
+    def test_an_ask_reaches_the_shared_inbox_at_once_and_the_coordinators_own_does_not(self):
+        self.write({"rules": [{"id": "a", "tools": ["shell"], "match": "rm", "message": "careful", "ask": True}]})
+        self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "deny_file": "deny.json",
+                        "role_env": "LANE_ROLE", "role_value": "lane1"}, notify={"inbox_file": str(self.tmp / "box.json")})
+        data = {"tool_name": "Bash", "tool_input": {"command": "rm x"}, "cwd": "wt/lane3"}
+        for env, sent in [({}, 1), ({"LANE_ROLE": "lane1"}, 0)]:
+            with self.subTest(env), mock.patch("tasks.pipe_inbox.send_texts", return_value="") as send:
+                code = run_hook(deny_commands, self.argv(), data, environ=env)[0]
+                self.assertEqual((code, send.call_count), (0, sent))
+                if sent:
+                    text = send.call_args.args[1][0]
+                    self.assertIn("lane3 waits on a permission prompt", text)
+                    self.assertIn("careful", text)
+                    self.assertIn("rm x", text)
 
     def test_a_dispatcher_jobs_extra_rules_hold_with_or_without_the_projects_own(self):
         job = self.tmp / "job-deny.json"

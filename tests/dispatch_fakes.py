@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 from typing import Dict, List
 
+from tasks.dispatch_cold import Evidence
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import HubError, _pull
 
@@ -24,7 +25,7 @@ def raw_pull(number=7, head="a" * 40, draft=False, armed=False, files=("src/a.py
     ok = [{"status": "COMPLETED", "conclusion": "SUCCESS"}] if rollup is None else rollup
     return {"number": number, "state": state, "isDraft": draft, "headRefOid": head, "headRefName": branch,
             "files": [{"path": f} for f in files], "labels": [{"name": n} for n in labels], "body": body,
-            "autoMergeRequest": {"enabledBy": "x"} if armed else None, "mergeable": mergeable,
+            "autoMergeRequest": {"enabledBy": {"login": armed if isinstance(armed, str) else "x"}} if armed else None, "mergeable": mergeable,
             "reviewDecision": review, "statusCheckRollup": ok}
 
 
@@ -36,6 +37,7 @@ class FakeHub:
         self.calls: List[str] = []
         self.arm_works, self.disarm_works = arm_works, disarm_works
         self.down = False
+        self.create_fails, self.label_works, self.head = False, True, "a" * 40
 
     def view(self, number: int):
         self.calls.append(f"view {number}")
@@ -52,7 +54,24 @@ class FakeHub:
     def arm(self, number: int) -> None:
         self.calls.append(f"arm {number}")
         if self.arm_works:
-            self.pulls[number]["autoMergeRequest"] = {"enabledBy": "x"}
+            self.pulls[number]["autoMergeRequest"] = {"enabledBy": {"login": "x"}}
+
+    def create(self, branch: str, title: str, body: str, base: str, labels: List[str]) -> int:
+        self.calls.append(f"create {branch}")
+        if self.create_fails:
+            raise HubError("gh pr create failed: refused")
+        number = max(self.pulls, default=0) + 1
+        self.pulls[number] = raw_pull(number=number, head=self.head, draft=True, labels=labels, body=body, branch=branch)
+        return number
+
+    def label(self, number: int, name: str) -> None:
+        self.calls.append(f"label {number} {name}")
+        if self.label_works:
+            self.pulls[number]["labels"].append({"name": name})
+
+    def edit_body(self, number: int, body: str) -> None:
+        self.calls.append(f"body {number}")
+        self.pulls[number]["body"] = body
 
     def disarm(self, number: int) -> None:
         self.calls.append(f"disarm {number}")
@@ -107,3 +126,12 @@ def tool_done(call_id: str) -> dict:
 
 def completed(out: str = "", code: int = 0, err: str = "") -> subprocess.CompletedProcess:
     return subprocess.CompletedProcess([], code, out, err)
+
+
+def good_evidence(**kw):
+    """pr-watch's labeled full read by a pool worker, posted as an approval at the default head."""
+    base = dict(head="a" * 40, labels=["safety"], read="full", event="APPROVE", clean_draft=False, done=True, in_part=[],
+                worker="havne-sub-pool-1", model="pool-model-1", pool="havne-sub-pool-", shadow=["tribunal*", "stdio*"],
+                for_owner=0)
+    base.update(kw)
+    return Evidence(**base)

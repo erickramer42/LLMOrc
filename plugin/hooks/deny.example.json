@@ -58,9 +58,10 @@
     {
       "id": "restore-by-checkout",
       "tools": ["shell"],
-      "match": "\\bgit\\s+(?:checkout\\s+(?:[^;&|\\n]*\\s)?--\\s+\\S|restore\\s+(?!(?:--staged|-S)\\b)[^;&|\\n]*\\S)",
+      "match": "\\bgit\\s+(?:(?:-[Cc]|--(?:git-dir|work-tree|namespace|exec-path))(?:\\s+|=)\\S+\\s+|--?[\\w-]+(?:=\\S+)?\\s+)*(?:checkout\\s+(?:[^;&|\\n]*\\s)?--\\s+\\S|restore\\s+(?!(?:--staged|-S)\\b)[^;&|\\n]*\\S)",
       "message": "this discards uncommitted work: restore from your own backup copy of the file, or commit or stash first",
-      "ask": true
+      "ask": true,
+      "unless_clean": true
     },
     {
       "id": "pr-body-inline",

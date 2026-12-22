@@ -41,7 +41,8 @@ def add_parser(sub) -> None:
                    help="fix --extra-round: fix only this held item (repeat for more)")
     d.add_argument("--note", help="fix --extra-round: text added to the brief")
     d.add_argument("--why", help="drop: the reason, kept in the record")
-    d.add_argument("--dry-run", action="store_true", help="fill: print the plan and the command lines; start nothing")
+    d.add_argument("--all", action="store_true", help="status: every job, not only the running ones")
+    d.add_argument("--dry-run", action="store_true", help="fill: print the plan and the command lines, start nothing; drop: print the drop, write nothing")
 
 
 def lines_of(cfg: Config) -> List[str]:
@@ -54,7 +55,8 @@ def show_plan(cfg: Config, records: List[dict], say: Say, free: Optional[float])
     entries, have = dispatch_queue.plan(items, records, cfg.max_jobs, cfg.max_open, free, cfg.min_free_gb,
                                         dispatch_state.live)
     for e in entries:
-        tags = " ".join(w for w in ("safety" if e.item.safety else "", f"area={e.item.area}" if e.item.area else "") if w)
+        tags = " ".join(w for w in ("safety" if e.item.safety else "", f"area={e.item.area}" if e.item.area else "",
+                                           f"after={e.item.after}" if e.item.after else "") if w)
         say(f"{e.item.id}: {e.item.model} {e.item.effort} {tags}".rstrip() + (f" -> blocked: {e.blocker}" if e.blocker else " -> starts"))
     for p in problems:
         say(f"not queued: item {p.line} ({p.text}): {p.fix}")
@@ -118,7 +120,7 @@ def _settle_records(cfg: Config, records: List[dict], hub: Optional[Hub], notify
 
 
 def _new(cfg: Config, item: dispatch_queue.Item, records: List[dict]) -> dict:
-    rec = dispatch_state.new_record(item.id, "task", item.text, item.model, item.effort, item.safety, item.area)
+    rec = dispatch_state.new_record(item.id, "task", item.text, item.model, item.effort, item.safety, item.area, intent=item.intent)
     rec["lane"] = f"{cfg.lane_name}{dispatch_state.lane_number(records)}"
     return rec
 
@@ -138,14 +140,21 @@ def sweep(cfg: Config, records: List[dict], hub: Optional[Hub], notify: Optional
                 dispatch_retry.dispose(cfg, rec, pull["state"].lower(), notify, say, run)
 
 
-def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid) -> None:
+def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, every: bool = False,
+           hub: Optional[Hub] = None, run: Callable = subprocess.run) -> None:
     records = dispatch_state.read_all(cfg.state_dir)
     dispatch_state.reap_lost(cfg.state_dir, records, alive)
+    if hub:
+        sweep(cfg, records, hub, None, say, run)
     now = datetime.now().astimezone()
-    for r in records:
+    stuck = {id(r) for r in records if r["state"] in ("blocked", "stopped") and r is dispatch_state.latest(records, r["item"])}
+    for r in (r for r in records if every or r["state"] == "running" or id(r) in stuck):
         age = now - datetime.fromisoformat(r["started"])
+        restart = dispatch_retry.restart_command(cfg, r) if id(r) in stuck else ""
         say(f"{r['item']} {r['kind']}{r['round']} {r['state']} {'#' + str(r['pr']) if r.get('pr') else '-'} "
-            f"{int(age.total_seconds() // 60)}m")
+            f"{int(age.total_seconds() // 60)}m" + (f" denied {r['denials']}" if r.get("denials") else "")
+            + (f"; {dispatch_retry.reason(cfg, r)}" if id(r) in stuck and dispatch_retry.reason(cfg, r) else "")
+            + (f"; restart: {restart}" if restart else ""))
     say(("counts: " + dispatch_state.counts(records)) if records else "no jobs")
 
 
@@ -175,6 +184,8 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
         return 0
     changes = dispatch_end.handle(cfg, hub, rec, others)
     problem = changes.get("trouble")
+    if not problem and extra and extra["note"] and not extra["only"]:
+        problem = "held: an extra round on the note, no item holds"
     if problem:
         say(dispatch_run.start_fix(cfg, hub, rec, records, str(problem), notify, popen, extra))
         return 0
@@ -187,6 +198,8 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
         if rec["state"] != before:
             dispatch_run.notice(cfg, rec, notify)
             dispatch_state.write(cfg.state_dir, rec)
+        if changes.get("cold_wait"):
+            notify(f"dispatch:{rec['item']}:{rec['round']}:cold-wait", f"{rec['item']} #{number} draft: {rec['note']}")
         say(f"#{number}: {rec['state']}" + (f" ({rec['note']})" if rec.get("note") else ""))
     else:
         say(f"#{number}: nothing to do")
@@ -237,7 +250,7 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
         elif args.action == "fill":
             fill(cfg, say, args.dry_run, hub=Hub(cfg.github), notify=notifier(cfg))
         elif args.action == "status":
-            status(cfg, say)
+            status(cfg, say, every=args.all, hub=Hub(cfg.github))
         elif args.action == "fix":
             if (args.only or args.note) and not args.extra_round:
                 raise DispatchError("--only and --note go with --extra-round")
@@ -246,7 +259,7 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
         elif args.action == "resume":
             say(dispatch_retry.resume(cfg, args.target or "", dispatch_state.read_all(cfg.state_dir)))
         elif args.action == "drop":
-            dispatch_drop.drop(cfg, args.target or "", args.why or "", say)
+            dispatch_drop.drop(cfg, args.target or "", args.why or "", say, Hub(cfg.github), args.dry_run)
         else:
             return _runner(cfg, args.target)
     except (DispatchError, ProjectError, followups.FollowupsError, dispatch_job.JobError, HubError, OSError,
@@ -267,6 +280,12 @@ def _runner(cfg: Config, item_id: Optional[str]) -> int:
         contain = KillOnClose().assign
     hub = Hub(cfg.github)
     notify = notifier(cfg)
-    dispatch_run.run_job(cfg, load_project(cfg.project), rec, hub, notify, contain=contain,
-                         fill=lambda: fill(cfg, lambda text: None, hub=hub, notify=notify))
+
+    def next_item() -> None:
+        try:
+            fill(cfg, lambda text: None, hub=hub, notify=notify)
+        except followups.FollowupsError as exc:
+            print(f"dispatch: the next item did not start: {exc}", file=sys.stderr)
+
+    dispatch_run.run_job(cfg, load_project(cfg.project), rec, hub, notify, contain=contain, fill=next_item)
     return 0

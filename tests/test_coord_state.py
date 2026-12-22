@@ -8,9 +8,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from plugin.hooks import ci_inbox, state_check
+from plugin.hooks import ci_inbox, prompt_alert, state_check
 from tasks import projects
-from tests.coord_support import CoordCase, run_hook
+from tests.coord_support import REAL_NOTICE, CoordCase, run_hook
 
 BLOCK = {"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "board": {
     "allowed": ["coordination.md", "roadmap.md", "sweeps/test-metrics.csv", "sweeps/*-last.txt", "view-fixtures/*.py",
@@ -153,11 +153,24 @@ class CiInboxTests(CoordCase):
         self.run_as({"CLAUDE_CODE_MESSAGING_TOKEN": "tok-new"}, session="again")
         self.assertEqual(self.saved(self.shared)["token"], "tok-new")
 
-    def test_with_no_role_a_session_never_takes_an_inbox_another_session_holds(self):
+    def test_with_no_role_a_session_never_takes_an_inbox_a_live_session_holds_and_replaces_one_whose_pipe_is_dead(self):
         self.block()
-        self.run_as()
+        live = self.tmp / "live-pipe"
+        live.write_text("", encoding="utf-8")
+        self.run_as({"CLAUDE_CODE_MESSAGING_SOCKET": str(live)})
         self.run_as({"CLAUDE_CODE_MESSAGING_SOCKET": "sock-b"}, session="other")
+        self.assertEqual(self.saved(self.shared)["socket"], str(live))
+        live.unlink()
+        self.run_as({"CLAUDE_CODE_MESSAGING_SOCKET": "sock-b"}, session="other")
+        self.assertEqual(self.saved(self.shared)["socket"], "sock-b")
+
+    def test_with_a_role_set_a_lane_never_replaces_a_dead_pipe_and_the_coordinator_does(self):
+        self.block(role_env="LANE_ROLE")
+        self.run_as({"LANE_ROLE": "lane1"}, session="boss")
+        self.run_as({"LANE_ROLE": "lane3", "CLAUDE_CODE_MESSAGING_SOCKET": "sock-b"}, session="lane")
         self.assertEqual(self.saved(self.shared)["socket"], "sock-a")
+        self.run_as({"LANE_ROLE": "lane1", "CLAUDE_CODE_MESSAGING_SOCKET": "sock-c"}, session="boss2")
+        self.assertEqual(self.saved(self.shared)["socket"], "sock-c")
 
     def test_no_notify_entry_writes_no_shared_inbox_and_a_missing_pipe_warns_without_failing(self):
         self.configure()
@@ -215,6 +228,69 @@ class CiInboxTests(CoordCase):
         self.assertTrue(self.mine().exists())
 
 
+class PromptAlertTests(CoordCase):
+    DATA = {"message": "Needs your permission to use Bash", "cwd": "wt/lane3", "notification_type": "permission_prompt"}
+
+    def run_alert(self, env=None, data=None, **entry):
+        self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "role_env": "LANE_ROLE",
+                        "role_value": "lane1"}, **entry)
+        with mock.patch("tasks.pipe_inbox.send_texts", return_value="") as sent:
+            code = run_hook(prompt_alert, self.argv(), self.DATA if data is None else data, environ=env or {})[0]
+        return code, sent.call_args_list
+
+    def test_a_lane_prompt_is_one_line_in_the_shared_inbox_and_the_coordinators_own_is_not_sent(self):
+        inbox = str(self.tmp / "box.json")
+        code, calls = self.run_alert(notify={"inbox_file": inbox})
+        self.assertEqual(code, 0)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0].args[0], Path(inbox))
+        self.assertIn("lane3 waits on a permission prompt", calls[0].args[1][0])
+        self.assertIn("never answer it", calls[0].args[1][0])
+        self.assertEqual(self.run_alert({"LANE_ROLE": "lane1"}, notify={"inbox_file": inbox})[1], [])
+        self.assertEqual(self.run_alert(notify={"inbox_file": inbox}, data={})[1], [])
+        self.assertEqual(self.run_alert()[1], [])
+
+    def test_the_owner_gets_a_desktop_notice_from_a_lane_with_no_inbox_or_a_failed_send_and_never_from_the_coordinator(self):
+        inbox = str(self.tmp / "box.json")
+        for env, entry, sends in [({}, {"notify": {"inbox_file": inbox}}, 1), ({}, {}, 1), ({"LANE_ROLE": "lane1"}, {"notify": {"inbox_file": inbox}}, 0)]:
+            with self.subTest(env=env, entry=entry), mock.patch("plugin.hooks.common.desktop_notice") as shown:
+                self.run_alert(env, **entry)
+                self.assertEqual(shown.call_count, sends)
+                if sends:
+                    self.assertIn("lane3 waits on a permission prompt", shown.call_args.args[1])
+
+    def test_the_desktop_notice_is_a_hidden_toast_on_windows_only_and_honors_the_opt_out(self):
+        with mock.patch.dict(os.environ), mock.patch("subprocess.Popen") as popen:
+            os.environ.pop("LLMORCH_NO_DESKTOP_NOTICE", None)
+            for platform, calls in [("win32", 1), ("linux", 0)]:
+                popen.reset_mock()
+                with mock.patch("sys.platform", platform):
+                    REAL_NOTICE("title", "it's \"quoted\" $x")
+                self.assertEqual(popen.call_count, calls)
+            popen.reset_mock()
+            with mock.patch("sys.platform", "win32"):
+                REAL_NOTICE("title", "it's \"quoted\" $x")
+            self.assertEqual(popen.call_args.args[0][0], "powershell")
+            self.assertNotIn("quoted", " ".join(popen.call_args.args[0]))
+            self.assertEqual(popen.call_args.kwargs["env"]["LLMORC_NOTICE_TEXT"], "it's \"quoted\" $x")
+            os.environ["LLMORCH_NO_DESKTOP_NOTICE"] = "1"
+            popen.reset_mock()
+            with mock.patch("sys.platform", "win32"):
+                REAL_NOTICE("t", "x")
+            popen.assert_not_called()
+
+    def test_the_script_sends_under_isolated_mode_with_only_the_standard_library(self):
+        inbox = self.tmp / "box.json"
+        inbox.write_text(json.dumps({"socket": str(self.tmp / "no-such-pipe"), "token": "t", "written_utc": "2026-12-21T00:00:00Z"}), encoding="utf-8")
+        self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state"}, notify={"inbox_file": str(inbox)})
+        path = Path(__file__).resolve().parent.parent / "plugin" / "hooks" / "prompt_alert.py"
+        code = "import sys, runpy\nsys.modules['requests'] = None\nsys.argv = sys.argv[1:]\nrunpy.run_path(sys.argv[0], run_name='__main__')"
+        done = subprocess.run([sys.executable, "-I", "-c", code, str(path), *self.argv()], input=json.dumps(self.DATA),
+                              capture_output=True, text=True, cwd=self.tmp, env={**os.environ, "LLMORCH_NO_DESKTOP_NOTICE": "1"})
+        self.assertNotIn("Traceback", done.stderr)
+        self.assertIn("prompt_alert: not sent: pipe", done.stderr)
+
+
 class ImportTests(CoordCase):
     PRINT = "print(json.dumps(sorted(m for m in sys.modules if m.split('.')[0] not in sys.stdlib_module_names)))\n"
     BASELINE = "import json, sys\n" + PRINT
@@ -225,19 +301,19 @@ class ImportTests(CoordCase):
     ALLOWED = {"__main__", "plugin", "plugin.hooks", "plugin.hooks.common", "tasks", "tasks.projects", "tasks.route_rules",
                "tasks.router", "tasks.pipe_inbox", "plugin.coord_text", "tasks.root_files", "plugin.hooks.lane_session",
                "tasks.skills_config", "tasks.hidden_console", "tasks.lane_docs",
-               "tasks.projects_ask", "plugin.hooks.self_serve"}
+               "tasks.projects_ask", "plugin.hooks.self_serve", "plugin.hooks.prompt_alert"}
 
     def test_each_hook_script_runs_under_isolated_mode_importing_only_the_standard_library_and_the_light_modules(self):
         self.configure(notify={"inbox_file": str(self.tmp / "box.json")})
         (self.state / "coordination.md").write_text("| lane2 | cleared |\n", encoding="utf-8")
         env = {**os.environ, "HOME": str(self.tmp), "USERPROFILE": str(self.tmp), "CLAUDE_CODE_MESSAGING_SOCKET": "s",
-               "CLAUDE_CODE_MESSAGING_TOKEN": "t"}
+               "CLAUDE_CODE_MESSAGING_TOKEN": "t", "LLMORCH_NO_DESKTOP_NOTICE": "1"}
         started = subprocess.run([sys.executable, "-I", "-c", self.BASELINE], capture_output=True, text=True, env=env,
                                  cwd=self.tmp)
         self.assertEqual(started.returncode, 0, started.stderr)
         baseline = set(json.loads(started.stdout.splitlines()[-1]))
         for script in ("start_gate", "deny_commands", "state_check", "ci_inbox", "premise_loop", "root_clutter", "where_hint",
-                       "message_shape"):
+                       "message_shape", "prompt_alert"):
             with self.subTest(script):
                 path = Path(__file__).resolve().parent.parent / "plugin" / "hooks" / f"{script}.py"
                 done = subprocess.run([sys.executable, "-I", "-c", self.PROBE, str(path), *self.argv()], input="{}",

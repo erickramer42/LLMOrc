@@ -18,7 +18,7 @@ from tests.dispatch_fakes import make_config  # noqa: E402
 
 GOOD = [
     ("- Cache the index [ready: sonnet high]", "cache-the-index", "sonnet", "high", False, None),
-    ("- [ready: opus xhigh safety area=core slug=big] Rework the core", "big", "opus", "xhigh", True, "core"),
+    ("- [ready: opus xhigh safety area=core slug=big] Rework the core. Design intent: keep it small", "big", "opus", "xhigh", True, "core"),
     ("- Fix a flaky test in the long suite today [ready: sonnet-5-5 medium]", "fix-a-flaky-test-in-the", "sonnet-5-5", "medium", False, None),
 ]
 BAD = [

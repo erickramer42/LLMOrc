@@ -16,7 +16,18 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import kinds, pool_budget, pool_replay, pr_github, pr_notify, pr_review, pr_rules, pr_service, worker_pool  # noqa: E402
+from tasks import (  # noqa: E402
+    kinds,
+    pool_budget,
+    pool_parse,
+    pool_replay,
+    pr_github,
+    pr_notify,
+    pr_review,
+    pr_rules,
+    pr_service,
+    worker_pool,
+)
 from tasks.projects import ProjectError  # noqa: E402
 from test_pr_review import NEW_LINE, PullTestCase, blocker  # noqa: E402
 from test_tasks import at  # noqa: E402
@@ -303,6 +314,27 @@ class PoolTests(PullTestCase):
         self.assertEqual(len(self.record(task_id)["attempts"][0]["note"]), kinds.MAX_NOTE)
         with self.assertRaises(kinds.PayloadError):
             kinds.note(long)
+
+    def test_a_read_whose_reply_twice_does_not_parse_is_kept_and_left_for_another_reader(self):
+        task_id = self.post(6)
+        long = '{"note": "x"} ' + "y" * (pool_parse.MAX_SAVED * 2)
+        self.run_pool(FakeCli(long, {"items": [], "note": NOTE}), max_reads=1)
+        kept = sorted(pool_parse.folder(self.board, "demo").glob("*.txt"))
+        self.assertEqual(len(kept), 1)
+        text = kept[0].read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("the reply has no items list\n\n{\"note\""))
+        self.assertLess(len(text), pool_parse.MAX_SAVED + 200)
+        self.assertEqual(self.record(task_id)["state"], "open")
+        health = self.run_pool(FakeCli('{"note": "again"}'), max_reads=1)
+        self.assertEqual(len(list(pool_parse.folder(self.board, "demo").glob("*.txt"))), 2)
+        self.assertIn("stops reading this after 2 unparsable replies", health["last_pass"]["errors"][0])
+        task = self.record(task_id)
+        self.assertEqual(task["state"], "open")
+        self.assertIn("stops reading this after 2", task["withdrawn_claims"][-1]["reason"])
+        cli = FakeCli()
+        self.run_pool(cli, max_reads=2)
+        self.assertEqual(cli.calls, [])
+        self.assertEqual(self.record(task_id)["attempts"], [])
 
     def test_a_failed_worker_sends_nothing_reopens_the_read_and_its_spend_is_counted(self):
         wrong = {"is_error": False, "result": "{}", "modelUsage": {LIGHT: {}}}

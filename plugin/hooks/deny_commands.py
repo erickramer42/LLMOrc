@@ -3,6 +3,8 @@
 import json
 import os
 import re
+import shlex
+import subprocess
 import sys
 from pathlib import Path
 from typing import List, NamedTuple, Optional, Tuple
@@ -11,14 +13,14 @@ _HERE = Path(__file__).resolve().parent
 sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _HERE]
 sys.path.insert(0, str(_HERE.parents[1]))
 
-from plugin.hooks import common  # noqa: E402
+from plugin.hooks import common, prompt_alert  # noqa: E402
 from tasks.projects import ProjectError  # noqa: E402
 
 SHELL_TOOLS = ("Bash", "PowerShell")
 EDIT_TOOLS = ("Edit", "Write", "NotebookEdit", "MultiEdit")
 GROUPS = {"shell": SHELL_TOOLS, "edit": EDIT_TOOLS}
 JOB_ENV = "LLMORCH_JOB_DENY_FILE"
-FIELDS = {"id", "tools", "match", "unless", "cwd", "message", "ask"}
+FIELDS = {"id", "tools", "match", "unless", "cwd", "message", "ask", "unless_clean"}
 
 
 class DenyFileError(ValueError):
@@ -33,6 +35,7 @@ class Rule(NamedTuple):
     unless: Optional["re.Pattern[str]"] = None
     cwd: Optional["re.Pattern[str]"] = None
     ask: bool = False
+    unless_clean: bool = False
 
 
 def _regex(value, where: str, key: str) -> "re.Pattern[str]":
@@ -59,11 +62,13 @@ def _rule(raw, index: int, seen: set) -> Rule:
                             "(Edit, Write, NotebookEdit, MultiEdit)")
     if not isinstance(raw["message"], str) or not raw["message"].strip():
         raise DenyFileError(f"{where}: message takes the fix, in one sentence, shown with the refusal")
-    if not isinstance(raw.get("ask", False), bool):
-        raise DenyFileError(f"{where}: ask takes true or false")
+    if any(not isinstance(raw.get(k, False), bool) for k in ("ask", "unless_clean")):
+        raise DenyFileError(f"{where}: ask and unless_clean take true or false")
+    if raw.get("unless_clean") and not raw.get("ask"):
+        raise DenyFileError(f"{where}: unless_clean applies to an ask rule; set ask to true")
     optional = {k: _regex(raw[k], where, k) for k in ("unless", "cwd") if k in raw}
     return Rule(name, tuple(dict.fromkeys(t for g in tools for t in GROUPS[g])), _regex(raw["match"], where, "match"),
-                raw["message"].strip(), ask=raw.get("ask", False), **optional)
+                raw["message"].strip(), ask=raw.get("ask", False), unless_clean=raw.get("unless_clean", False), **optional)
 
 
 def load_rules(path: Path) -> List[Rule]:
@@ -96,20 +101,115 @@ def subject(tool: str, tool_input: dict) -> str:
     return common.text(tool_input.get("file_path") or tool_input.get("notebook_path")).replace("\\", "/")
 
 
+SEGMENT = re.compile(r"[;&|\n]+")
+VALUE_OPTIONS = {"-s", "--source", "--pathspec-from-file"}
+REDIRECTING = ("--git-dir", "--work-tree")
+GIT_VALUE_OPTIONS = {"-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"}
+
+
+def _in(base: str, directory: str) -> Optional[str]:
+    if not directory or directory.startswith("~") or "$" in directory:
+        return None
+    full = os.path.normpath(os.path.join(base, directory))
+    return full if os.path.isdir(full) else None
+
+
+def _restored(words: List[str], base: str) -> Optional[Tuple[str, List[str]]]:
+    where, i = base, 1
+    while i < len(words) and words[i].startswith("-"):
+        if words[i] == "-C":
+            if i + 1 >= len(words):
+                return None
+            where = _in(where, words[i + 1])
+            if where is None:
+                return None
+            i += 2
+        elif words[i] in REDIRECTING or words[i].startswith(tuple(o + "=" for o in REDIRECTING)):
+            return None
+        elif words[i] in GIT_VALUE_OPTIONS:
+            i += 2
+        else:
+            i += 1
+    if i >= len(words) or words[i] not in ("checkout", "restore"):
+        return None
+    rest = words[i + 1:]
+    if "--" in rest:
+        return where, rest[rest.index("--") + 1:]
+    if words[i] == "checkout":
+        return where, []
+    paths, skip = [], False
+    for w in rest:
+        if skip:
+            skip = False
+        elif w in VALUE_OPTIONS:
+            skip = True
+        elif not w.startswith("-"):
+            paths.append(w)
+    return where, paths
+
+
+def paths_clean(command: str, cwd: str) -> bool:
+    """Whether every path a git checkout or restore in the command names has no uncommitted change, read where the command runs."""
+    here: Optional[str] = cwd if cwd and os.path.isdir(cwd) else None
+    checks: List[Tuple[str, List[str]]] = []
+    for segment in SEGMENT.split(command):
+        if "git" not in segment and not re.match(r"\s*(?:cd|pushd|popd)\b", segment):
+            continue
+        if "\\" in segment:
+            return False
+        try:
+            words = shlex.split(segment)
+        except ValueError:
+            return False
+        if not words:
+            continue
+        if words[0] in ("cd", "pushd", "popd"):
+            if words[0] == "popd" or len(words) != 2 or here is None:
+                return False
+            here = _in(here, words[1])
+            if here is None:
+                return False
+        elif "git" in words:
+            if here is None:
+                return False
+            git = words[words.index("git"):]
+            if not {"checkout", "restore"} & set(git):
+                continue
+            found = _restored(git, here)
+            if found is None or not found[1]:
+                return False
+            checks.append(found)
+    if not checks:
+        return False
+    for where, paths in checks:
+        try:
+            done = subprocess.run(["git", "-C", where, "status", "--porcelain", "--", *paths], capture_output=True,
+                                  text=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        if done.returncode != 0 or done.stdout.strip():
+            return False
+    return True
+
+
 def hits(rules: List[Rule], data: dict) -> List[Rule]:
     tool = data.get("tool_name", "")
     text = subject(tool, common.tool_input(data))
     here = common.text(data.get("cwd")).replace("\\", "/")
-    return [r for r in rules if tool in r.tools and r.match.search(text) and not (r.unless and r.unless.search(text))
-            and (r.cwd is None or r.cwd.search(here))]
+    found = [r for r in rules if tool in r.tools and r.match.search(text) and not (r.unless and r.unless.search(text))
+             and (r.cwd is None or r.cwd.search(here))]
+    return [r for r in found if not (r.unless_clean and paths_clean(text, common.text(data.get("cwd"))))]
 
 
-def answer(found: List[Rule]) -> int:
+def answer(found: List[Rule], data: Optional[dict] = None, ns=None, environ=None) -> int:
     denied = [r.message for r in found if not r.ask]
     if denied:
         print("denied: " + "; ".join(denied), file=sys.stderr)
         return 2
     if found:
+        if ns is not None:
+            what = subject(data.get("tool_name", ""), common.tool_input(data))
+            prompt_alert.notify(ns, data, "; ".join(r.message for r in found) + f" [{what}]", environ)
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask",
                                                  "permissionDecisionReason": "; ".join(r.message for r in found)}}))
     return 0
@@ -121,7 +221,7 @@ def _fixing(data: dict, files: List[Path]) -> bool:
     return data.get("tool_name") in EDIT_TOOLS and any(path and Path(path).resolve() == f.resolve() for f in files)
 
 
-def main(argv=None) -> int:
+def main(argv=None, environ=None) -> int:
     ns = common.parse(argv)
     data = common.stdin_json()
     if data.get("tool_name") not in SHELL_TOOLS + EDIT_TOOLS:
@@ -133,7 +233,7 @@ def main(argv=None) -> int:
         if rule.deny_file is not None:
             files.append(rule.deny_file)
             rules = load_rules(rule.deny_file)
-        return answer(hits(rules + job_rules(), data))
+        return answer(hits(rules + job_rules(), data), data, ns, environ)
     except (ProjectError, DenyFileError) as exc:
         if _fixing(data, files):
             return 0

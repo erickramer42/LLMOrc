@@ -28,7 +28,7 @@ def spawn(cfg: Config, rec: dict, popen: Callable = subprocess.Popen) -> int:
         def start(flags: int):
             return popen([sys.executable, "-m", "tasks", "dispatch", "job", rec["item"], "--project", cfg.project],
                          cwd=str(REPO_ROOT), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
-                         creationflags=flags, close_fds=True)
+                         creationflags=flags, close_fds=True, env=dispatch_env.process_env(cfg))
         try:
             proc = start(hidden_console.flags(new_group=True, breakaway=True))
         except PermissionError:
@@ -73,6 +73,9 @@ def _pushed(tree: Path, branch: str, run: Callable) -> Optional[str]:
 def _finish(cfg: Config, hub: Hub, rec: dict, pushed: Optional[str]) -> dict:
     """The record's change at the client's exit: a task ends at a draft pull request, a fix at the pull request as the project leaves it."""
     if rec["kind"] == "task":
+        blocked = dispatch_end.open_safety(cfg, hub, rec) if rec["safety"] and pushed else None
+        if blocked:
+            return {**blocked, "head": pushed}
         found = dispatch_end.end_check(hub, rec)
         if found.get("head") and pushed and found["head"] != pushed:
             return {"state": "blocked", "pr": found["pr"], "head": pushed,
@@ -139,6 +142,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
                                          on_start=lambda pid: rec.update(client_pid=pid))
         tokens, cache, cost, done = dispatch_job.usage(log)
         changes = {"tokens": max(tokens, client.tokens), "cache_read_tokens": max(cache, client.cache_read), "cost": cost}
+        changes["denials"], changes["first_denial"] = dispatch_job.denials(log)
         if not done and client.cost_est is not None:
             changes.update(cost=round(client.cost_est, 4), cost_est=True)
         if client.stop:
@@ -158,7 +162,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
     except (dispatch_job.Transient, OSError) as exc:
         changes = {"state": "blocked", "note": f"the job could not run: {exc}", "transient": True}
     except (JobError, dispatch_env.EnvError) as exc:
-        changes = {"state": "blocked", "note": f"the job could not run: {exc}"}
+        changes = {"state": "blocked", "note": f"the job could not run: {exc}", "config": isinstance(exc, dispatch_env.EnvError)}
     changes["ended"] = dispatch_state.stamp()
     changes["wall_min"] = (time.monotonic() - started) / 60
     dispatch_end.update(cfg.state_dir, rec, changes)
@@ -241,7 +245,7 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     if waits:
         return f"no fix job for #{rec['pr']}: {waits}"
     known = {(r["item"], r["round"]): r for r in [*records, *disk]}.values()
-    fixes = [r for r in known if r["item"] == rec["item"] and r["kind"] == "fix" and not r.get("retry")]
+    fixes = [r for r in known if r["item"] == rec["item"] and r["kind"] == "fix" and not r.get("retry") and not r.get("config")]
     scope = _scope(hub, cfg, rec, fixes, extra) if extra else {}
     if len(fixes) >= cfg.fix_rounds and not scope:
         rec.update(state="blocked", stop="fix_rounds", note=f"{problem} after {cfg.fix_rounds} fix rounds")
@@ -254,7 +258,7 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
         return f"no fix job for #{rec['pr']}: {exc}"
     rnd = len(fixes) + 1
     new = dispatch_state.new_record(rec["item"], "fix", rec["text"], rec["model"], _raised(rec["effort"], rnd),
-                                    False, rec["area"], rec["round"] + 1)
+                                    False, rec["area"], rec["round"] + 1, rec.get("intent"))
     new.update(pr=rec["pr"], head=rec["head"], lane=rec["lane"], note=problem, prev_worktree=rec.get("worktree"), **scope)
     if not launch(cfg, new, popen):
         return f"no fix job for #{rec['pr']}: {new['note']}"

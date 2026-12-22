@@ -56,6 +56,7 @@ def _claims_row(task: dict) -> dict:
     row = {"worker": task["claim"]["worker"]} if task["claim"] else {}
     if task.get("claims"):
         row["expired_claims"] = len(task["claims"])
+        row["orphaned_claims"] = sum(1 for c in task["claims"] if c.get("orphaned"))
     return row
 
 

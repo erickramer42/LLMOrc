@@ -2,7 +2,6 @@
 
 import contextlib
 import json
-import os
 import queue
 import re
 import shutil
@@ -14,7 +13,7 @@ from pathlib import Path
 from typing import BinaryIO, Callable, List, NamedTuple, Optional, Tuple
 
 from agent_tools import brief
-from tasks import dispatch_budget
+from tasks import dispatch_budget, dispatch_env
 from tasks.dispatch_config import Config
 from tasks.dispatch_env import Files
 
@@ -22,12 +21,19 @@ SILENT = ("Silent terminal: write to the terminal only what the owner must act o
           "and nudges get no text. Act, record state, end the turn empty.")
 LAND = ("Land step for this run, replacing any land step above: open the pull request as a draft and stop. Do not mark "
         "it ready, do not arm auto-merge, and do not wait for CI or review.")
+SAFETY_LAND = ("Land step for this run, replacing any land step above: this is a safety change. Keep the Design intent "
+               "above true and say in the body how the change keeps it. Push the branch, write the pull request body "
+               "to {body} (untracked), and stop. The runner opens the draft pull request; do not open one, do not mark "
+               "it ready, do not arm auto-merge, and do not wait for CI or review.")
+BODY_FILE = ".dispatch-body.md"
 DISALLOWED = ("Bash(gh pr merge:*)", "Bash(gh pr ready:*)", "Bash(gh api graphql:*)")
+SAFETY_DISALLOWED = ("Bash(gh pr create:*)",)
 FOREGROUND = ("Run every build and test in the foreground and wait for it in the same tool call; never run one in the "
               "background and never end your turn to wait for a result: under this run ending your turn ends the job.")
 RESUMED = "This worktree holds uncommitted work from the last round: read it, finish it and commit it."
 LOG_CAP = 2_000_000
 WAIT_S = 30.0
+PUSH_S = 120.0
 EXIT_POLLS = 2
 SILENT_FIRST = re.compile(r"silent|terminal", re.I)
 DENY_ENV = "LLMORCH_JOB_DENY_FILE"
@@ -60,8 +66,8 @@ def prompt(footer: str) -> str:
     return f"{head}\n\n{FOREGROUND}"
 
 
-def task_with_land(text: str) -> str:
-    return f"{text}\n\n{LAND}"
+def task_with_land(text: str, safety_body: Optional[Path] = None) -> str:
+    return f"{text}\n\n{SAFETY_LAND.format(body=safety_body) if safety_body else LAND}"
 
 
 def argv(cfg: Config, rec: dict, files: Files) -> List[str]:
@@ -73,13 +79,13 @@ def argv(cfg: Config, rec: dict, files: Files) -> List[str]:
         out += [cfg.mcp_flag, str(files.mcp)]
     if cfg.allowed_tools:
         out += ["--allowed-tools", *cfg.allowed_tools]
-    out += ["--disallowed-tools", *DISALLOWED]
+    out += ["--disallowed-tools", *DISALLOWED, *(SAFETY_DISALLOWED if rec.get("safety") else ())]
     cost = cfg.budget("max_cost_usd")
     return out + (["--max-budget-usd", f"{cost:g}"] if cost else [])
 
 
 def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None) -> dict:
-    out = dict(os.environ if base is None else base)
+    out = dispatch_env.process_env(cfg, base)
     if cfg.role_env:
         out[cfg.role_env] = lane
     out[DENY_ENV] = str(files.deny)
@@ -186,7 +192,7 @@ def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int
         return brief.build(proj, lane, pr=pr, only=rec.get("only") or None, note=rec.get("owner_note") or "")
     task = cfg.state_dir / "tasks" / f"{rec['item']}-{rec['round']}.txt"
     task.parent.mkdir(parents=True, exist_ok=True)
-    text = task_with_land(rec["text"])
+    text = task_with_land(rec["text"], tree / BODY_FILE if rec["safety"] else None)
     if rec.get("retry") == "reuse":
         text = f"{text}\n\n{RESUMED}"
     task.write_text(text, encoding="utf-8")
@@ -211,6 +217,45 @@ def usage(log: Path) -> Tuple[int, int, float, bool]:
             cache = int(u.get(dispatch_budget.CACHE_READ) or 0)
             cost, done = float(event.get("total_cost_usd") or 0.0), not event.get("is_error")
     return tokens, cache, cost, done
+
+
+DENIED = re.compile(r"permission|not allowed|denied", re.I)
+DENIAL_CAP = 160
+
+
+def _first(tool: str, args: object) -> str:
+    return f"{tool} {json.dumps(args, sort_keys=True)}"[:DENIAL_CAP]
+
+
+def denials(log: Path) -> Tuple[int, Optional[str]]:
+    """The count of tools the client was denied and the first one with its input, from the result's permission_denials and the denied tool_result errors."""
+    try:
+        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return 0, None
+    calls: dict = {}
+    seen: dict = {}
+    for line in lines:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        content = (event.get("message") or {}).get("content")
+        for block in content if isinstance(content, list) else []:
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "tool_use":
+                calls[block.get("id")] = (block.get("name"), block.get("input"))
+            elif block.get("type") == "tool_result" and block.get("is_error") and DENIED.search(str(block.get("content"))):
+                name, args = calls.get(block.get("tool_use_id"), ("?", {}))
+                seen.setdefault(block.get("tool_use_id") or len(seen), _first(str(name), args))
+        if event.get("type") == "result":
+            for denied in event.get("permission_denials") or []:
+                if isinstance(denied, dict):
+                    seen.setdefault(denied.get("tool_use_id") or len(seen), _first(str(denied.get("tool_name")), denied.get("tool_input")))
+    return len(seen), next(iter(seen.values()), None)
 
 
 def capped(log: Path) -> bool:
@@ -256,8 +301,8 @@ def _event(line: bytes) -> object:
 
 
 def _watch(proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.Monitor, clock: Callable[[], float],
-           kill: Callable, poll_s: float) -> Optional[dispatch_budget.Trip]:
-    """Each stream line into the log and the monitor until the stream ends or a budget trips; a trip ends the client's tree."""
+           kill: Callable, poll_s: float, on_push: Callable[[], object] = lambda: None) -> Optional[dispatch_budget.Trip]:
+    """Each stream line into the log and the monitor until the stream ends or a budget trips; a trip ends the client's tree; the branch is pushed once shortly before the wall budget."""
     gone = 0
     while True:
         try:
@@ -274,6 +319,8 @@ def _watch(proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.M
             out.write(line)
             out.flush()
             monitor.feed(_event(line), clock())
+        if monitor.push_due(clock()):
+            on_push()
         trip = monitor.tripped(clock())
         if trip:
             kill(proc)
@@ -287,10 +334,20 @@ def _end(proc, kill: Callable) -> None:
         proc.wait(timeout=WAIT_S)
 
 
+def push_branch(tree: Path, branch: str, run: Callable = subprocess.run) -> bool:
+    """The worktree's commits pushed to the job branch; False when git refuses or does not answer."""
+    try:
+        out = run(["git", "-C", str(tree), "push", "origin", f"HEAD:refs/heads/{branch}"], capture_output=True,
+                  text=True, encoding="utf-8", check=False, timeout=PUSH_S)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return out.returncode == 0
+
+
 def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Path, files: Files,
                popen: Callable = subprocess.Popen, on_start: Callable[[int], None] = lambda pid: None,
                contain: Callable = lambda proc: None, clock: Callable[[], float] = time.monotonic,
-               kill: Callable = dispatch_budget.kill_tree, poll_s: float = 1.0) -> Client:
+               kill: Callable = dispatch_budget.kill_tree, poll_s: float = 1.0, run: Callable = subprocess.run) -> Client:
     """Starts the client in the worktree with the prompt on stdin, its stream into the log and the budget monitor, and waits
     for it; its exit code, the budget that stopped it (None when none) and the tokens the stream showed."""
     log.parent.mkdir(parents=True, exist_ok=True)
@@ -309,7 +366,7 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
         lines: "queue.Queue" = queue.Queue()
         threading.Thread(target=_pump, args=(proc.stdout, lines), daemon=True).start()
         threading.Thread(target=_feed, args=(proc.stdin, text.encode("utf-8")), daemon=True).start()
-        trip = _watch(proc, lines, out, monitor, clock, kill, poll_s)
+        trip = _watch(proc, lines, out, monitor, clock, kill, poll_s, lambda: push_branch(tree, rec["branch"], run))
     keep_tail(log)
     try:
         proc.wait(timeout=WAIT_S)

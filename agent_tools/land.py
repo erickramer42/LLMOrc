@@ -5,15 +5,19 @@ import os
 import re
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-from agent_tools import affected, importers, owner, review, roadmap
+from agent_tools import affected, health, importers, owner, review, roadmap
 from tasks import stop_writes
+from tasks.board import records_dir
 from tasks.projects import projects_path
 
 TIMEOUT_S = 1800
+HEALTH_WAIT_S = 45.0
+HEALTH_POLL_S = 3.0
 RESTART_ON = ("tasks/", "llmorch/")
 ALWAYS = ("tests.test_00_clean_env", "tests.test_coord_state", "tests.test_main_pull")
 CI_LINE = "tests.test_ci_line"
@@ -73,9 +77,13 @@ def _last(out: str) -> str:
 
 class Lander:
     def __init__(self, proj, cfg: Config, branch: str, item: str, apply: bool, run: Run = _run,
-                 find_affected: Callable = affected.find, say: Callable[[str], None] = print):
+                 find_affected: Callable = affected.find, say: Callable[[str], None] = print,
+                 webhook_line: Optional[Callable[[], str]] = None, sleep: Callable[[float], None] = time.sleep,
+                 health_wait: float = HEALTH_WAIT_S):
+        self.sleep, self.health_wait = sleep, health_wait
         self.proj, self.cfg, self.branch, self.item = proj, cfg, branch, item
         self.apply, self.run, self.find, self.say = apply, run, find_affected, say
+        self.webhook_line = webhook_line or self.health_line
         self.root, self.tree = str(proj.root), cfg.worktree
         self.n, self.sha, self.changed = 0, "", []
 
@@ -169,7 +177,11 @@ class Lander:
         rule = getattr(self.proj, "coordination", None)
         if rule:
             lanes |= {m.group(1) for n in lanes if (m := re.match(rf"({re.escape(rule.lane_prefix)}-?\d+)-", n))}
-        held = [i["id"] for i in roadmap.read(cfg.file) if i.get("state") == "doing" and i.get("lane") in lanes]
+        items = [i for i in roadmap.read(cfg.file) if i.get("lane") in lanes]
+        landed = max((i.get("done_utc") or "" for i in items if i.get("state") == "done"), default="")
+        held = [i["id"] for i in items if i.get("state") == "doing" and (i.get("taken_utc") or "") >= landed]
+        if not held and landed and any(i.get("state") == "doing" for i in items):
+            raise roadmap.RoadmapError("no roadmap item marked: pass --item")
         if len(held) != 1:
             raise roadmap.RoadmapError(f"{len(held)} doing items for {', '.join(sorted(lanes))}: pass --item")
         return held[0]
@@ -218,14 +230,39 @@ class Lander:
         hit = [p for p in self.changed if p.startswith(self.cfg.restart_on)]
         if not hit or not self.cfg.services:
             return self.step("no service restart" + ("" if hit else ": no restart path changed"))
-        out = []
-        for name, match, task in self.cfg.services:
-            pids = self.pids(match)
+        head = self.git("rev-parse", "HEAD", cwd=self.root)
+        if head[0] != 0 or head[1].strip() != self.sha:
+            return self.step(f"no service restart: {self.root} is at {head[1].strip()[:12] or 'unknown'}, not the pushed {self.sha[:12]}")
+        stopped = []
+        for service in self.cfg.services:
+            pids = self.pids(service[1])
             for pid in pids:
                 self.run(["taskkill", "/PID", str(pid), "/F"], self.root, None)
+            stopped.append(len(pids))
+        out = []
+        for (name, _match, task), count in zip(self.cfg.services, stopped):
             code, text = self.run(["schtasks", "/Run", "/TN", task], self.root, None)
-            out.append(f"{name}: stopped {len(pids)}, " + ("started" if code == 0 else f"task {task} did not start ({_last(text)})"))
+            out.append(f"{name}: stopped {count}, " + ("started" if code == 0 else f"task {task} did not start ({_last(text)})"))
         self.step("; ".join(out))
+        self.step(self.webhook_line())
+
+    def health_row(self):
+        rows = health.build(self.proj.name, records_dir()).rows
+        return next((r for r in rows if r.service == health.WEBHOOK), None)
+
+    def health_line(self) -> str:
+        """The webhook row once the restarted supervisor has registered, or its last reading after HEALTH_WAIT_S."""
+        deadline = time.monotonic() + self.health_wait
+        while True:
+            try:
+                row = self.health_row()
+            except Exception as exc:
+                return f"webhook health unread: {exc}"
+            if row is None:
+                return "webhook health: no webhook row"
+            if row.state == health.STATE_OK or time.monotonic() >= deadline:
+                return f"webhook health: {row.state} {row.result}" + (f" ({row.detail})" if row.detail else "")
+            self.sleep(HEALTH_POLL_S)
 
     def land(self) -> str:
         try:

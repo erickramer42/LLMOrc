@@ -252,7 +252,7 @@ def line(item: Item) -> str:
     return f"{'remove' if item.act else 'keep'} {item.kind} {item.name}{where}: {item.reason}"
 
 
-def describe(answer: Plan, apply: bool = False) -> list[str]:
+def describe(answer: Plan, apply: bool = False, verbose: bool = False) -> list[str]:
     acts = sum(i.act for i in answer.items)
     kinds = {k: sum(1 for i in answer.items if i.act and i.kind == k) for k in ("file", "folder", "worktree", "out", "orphan", "loose")}
     head = (f"tidy of {answer.project}: {acts} to remove ({kinds['file']} files, {kinds['folder']} folders, "
@@ -260,6 +260,8 @@ def describe(answer: Plan, apply: bool = False) -> list[str]:
             f"{kinds['orphan']} orphan worktree folders, {kinds['loose']} loose worktree files), "
             f"{len(answer.items) - acts} kept; {answer.days} days, out folders {answer.out_days} days "
             f"({'applying' if apply else 'dry run, --apply acts'})")
+    if not verbose:
+        return [head] + ([answer.note] if answer.note else []) + [line(i) for i in answer.items if i.act]
     kept: dict[tuple[str, str], list[str]] = {}
     for item in (i for i in answer.items if not i.act):
         kept.setdefault((item.kind, re.sub(r"[#\d.]+", "N", item.reason)), []).append(item.name)

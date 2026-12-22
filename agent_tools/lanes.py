@@ -239,9 +239,24 @@ def line(row: Row, now: float | None = None) -> str:
             f"{_pr_text(row.pr)}")
 
 
+def once(rows: list[Row], now: float | None = None) -> list[str]:
+    """Each row's line, a worktree already shown by an earlier row named there instead of repeated."""
+    seen: dict = {}
+    out = []
+    for row in rows:
+        tree = row.status.tree
+        if tree is not None and tree.path in seen:
+            out.append(f"{row.status.lane}: same worktree as {seen[tree.path]} | task: {shorten(row.status.task, TASK_CHARS)}")
+            continue
+        if tree is not None:
+            seen[tree.path] = row.status.lane
+        out.append(line(row, now))
+    return out
+
+
 def describe(answer: Lanes, now: float | None = None) -> list[str]:
     hidden = [f"{answer.hidden} quiet worktrees hidden (--all)"] if answer.hidden else []
-    return [header(answer)] + [line(row, now) for row in answer.rows] + hidden
+    return [header(answer)] + once(answer.rows, now) + hidden
 
 
 def as_json(answer: Lanes, now: float | None = None) -> dict:

@@ -14,17 +14,17 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import review  # noqa: E402
-from tasks import dispatch, dispatch_end, dispatch_hub, dispatch_job, dispatch_run, dispatch_state  # noqa: E402
-from tests.dispatch_fakes import FakeClient, FakeHub, completed, make_config, raw_pull  # noqa: E402
+from tasks import dispatch, dispatch_cold, dispatch_end, dispatch_hub, dispatch_job, dispatch_run, dispatch_state  # noqa: E402
+from tests.dispatch_fakes import FakeClient, FakeHub, completed, good_evidence, make_config, raw_pull  # noqa: E402
 from tests.dispatch_fakes import result as result_event  # noqa: E402
 
 HEAD = "a" * 40
-BODY = "Design intent: keep it small.\nCold read: reviewer-x, did not write the diff"
+BODY = "Design intent: keep it small.\n\nWhat changed."
 
 
 def job(**kw):
     rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", kw.pop("safety", False), None)
-    rec.update({"pr": 7, "head": HEAD, "lane": "dispatch1", "state": "draft", **kw})
+    rec.update({"pr": 7, "head": HEAD, "lane": "dispatch1", "state": "draft", "intent": "keep it small.", **kw})
     return rec
 
 
@@ -53,10 +53,10 @@ class Settle(unittest.TestCase):
     def test_a_safety_match_is_never_armed(self):
         for label, pull in (("file", raw_pull(files=("src/safe/x.py",), body=BODY)),
                             ("label", raw_pull(labels=("safety",), body=BODY))):
-            with self.subTest(label):
+            with self.subTest(label), mock.patch.object(dispatch_cold, "evidence", return_value=good_evidence()):
                 hub = FakeHub(pull)
                 out = self.run_settle(hub, job(safety=True))
-                self.assertEqual(out, {"state": "merge-ready", "note": "arm it"})
+                self.assertEqual((out["state"], out["note"]), ("merge-ready", "arm it"))
                 self.assertNotIn("arm 7", hub.calls)
 
     def test_a_tag_and_the_files_that_disagree_refuse_the_arm_both_ways(self):
@@ -67,16 +67,12 @@ class Settle(unittest.TestCase):
             self.assertIn("never armed", out["note"])
             self.assertNotIn("arm 7", hub.calls)
 
-    def test_a_safety_body_needs_design_intent_and_a_cold_read_line(self):
-        for body, why in (("", "Design intent"), ("Design intent: x", "cold-read")):
-            out = self.run_settle(FakeHub(raw_pull(files=("src/safe/x.py",), body=body)), job(safety=True))
-            self.assertEqual(out["state"], "blocked")
-            self.assertIn(why, out["note"])
-
-    def test_a_safety_pull_request_that_is_armed_is_disarmed_first(self):
+    def test_a_safety_pull_request_armed_by_another_login_is_disarmed_and_held(self):
         hub = FakeHub(raw_pull(files=("src/safe/x.py",), body=BODY, armed=True))
-        self.run_settle(hub, job(safety=True))
+        with mock.patch.object(dispatch_cold, "evidence", return_value=good_evidence()):
+            out = self.run_settle(hub, job(safety=True))
         self.assertIn("disarm 7", hub.calls)
+        self.assertEqual(out["state"], "held")
 
     def test_overlapping_files_hold_it_unarmed(self):
         hub = FakeHub(raw_pull(), raw_pull(number=8, files=("src/a.py",)))
@@ -337,9 +333,13 @@ class Fill(unittest.TestCase):
         dispatch_state.write(self.cfg.state_dir, rec)
         lines = []
         dispatch.status(self.cfg, lines.append, alive=lambda pid: False)
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith("counts: "))
+        lines.clear()
+        dispatch.status(self.cfg, lines.append, alive=lambda pid: False, every=True)
         self.assertEqual(len(lines), 2)
         self.assertRegex(lines[0], r"^one task0 lost - \d+m$")
-        self.assertEqual(lines[1], "counts: lost 1, unverified 0, failed 0; stops: none; armed after a hand check 0; rechecks 0")
+        self.assertEqual(lines[1], "counts: lost 1, unverified 0, failed 0; stops: none; armed after a hand check 0; armed by the owner 0; rechecks 0")
 
 
 class Events(unittest.TestCase):

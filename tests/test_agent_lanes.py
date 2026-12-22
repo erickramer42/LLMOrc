@@ -171,10 +171,8 @@ class SetRowTests(ProjectCase):
     def test_a_cell_text_replaces_the_task_cell_and_no_other_line_moves(self):
         status, out, err = self.set_row("havne3", "cleared")
         expected = [line.replace("| clear-ready (#230 open) |", "| cleared |") for line in SESSIONS]
-        self.assertEqual((status, err), (0, ""))
+        self.assertEqual((status, out, err), (0, "", ""))
         self.assertEqual(self.board_lines(), expected)
-        self.assertIn("-| havne3 | model-b | clear-ready (#230 open) |", out)
-        self.assertIn("+| havne3 | model-b | cleared |", out)
 
     def test_a_whole_row_replaces_the_row_when_its_first_cell_is_the_key(self):
         row = "| havne2 | model-a | clear-ready (#229 open) |"
@@ -201,7 +199,6 @@ class SetRowTests(ProjectCase):
             ("havne3", "a\nb", [], "line", "one"),
             ("havne3", "| havne2 | m | t |", [], "first cell", "havne3"),
             ("havne3", long_row, [], "400", "shorten"),
-            ("havne3", "x" * 400, [], "400", "shorten"),
         ]
         before = self.board.read_bytes()
         for key, text, extra, *words in cases:
@@ -214,6 +211,26 @@ class SetRowTests(ProjectCase):
                     self.assertNotIn("---", err)
                     self.assertNotIn("Session,", err)
                 self.assertEqual(self.board.read_bytes(), before)
+
+    def test_a_text_past_the_line_cap_is_cut_at_a_clause_to_fit(self):
+        text = "; ".join(f"clause number {n}" for n in range(40))
+        self.assertEqual(self.set_row("havne3", text)[0], 0)
+        row = next(x for x in self.board_lines() if x.startswith("| havne3 |"))
+        self.assertLessEqual(len(row), 400)
+        self.assertTrue(row.endswith("...|".replace("|", " |")))
+        self.assertIn("clause number 0;", row)
+        status, out, _ = self.set_row("havne3", text)
+        dropped = out.split(": ", 1)[1].strip()
+        self.assertRegex(out, rf"^cut {len(dropped)} characters to fit the line cap: clause number \d+")
+        self.assertTrue(text.endswith(dropped))
+
+    def test_a_field_names_the_column_to_set(self):
+        self.assertEqual(self.set_row("havne2", "model-z", "--field", "Model")[0], 0)
+        row = next(x for x in self.board_lines() if x.startswith("| havne2 |"))
+        self.assertTrue(row.startswith("| havne2 | model-z | fix/flash-journal-notice"))
+        status, _, err = self.set_row("havne2", "x", "--field", "Nope")
+        self.assertEqual(status, 2)
+        self.assertIn("Model", err)
 
     def test_a_file_past_the_line_limit_is_refused_with_its_count(self):
         self.write_board(SESSIONS + ["pad"] * (41 - len(SESSIONS)))

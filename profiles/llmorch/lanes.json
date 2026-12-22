@@ -1,0 +1,23 @@
+{
+  "template": [
+    "You are {lane}. SILENT TERMINAL from your first turn: print nothing in your terminal (no plans, progress, waiting lines, CI results, recap, replies to callbacks or harness nudges; end such turns with no text). Your only terminal text is the last line: `Reported to llmorc: <branch>@<sha>.`",
+    "Read ../llmorc-state/coordination.md \"## Sessions\", then do this one task: {task}",
+    "Tools (from {tools_dir}): where <symbol> before grep chains; round for one digest of the board, open pull requests and CI; precheck origin/dev..HEAD before every push; ui-run for an app tree. Work on a branch off origin/dev, push the branch, never land. Report to llmorc by SendMessage, 6 lines max, last line `<branch>@<sha> done|blocked`."
+  ],
+  "board": {
+    "file": "../llmorc-state/coordination.md",
+    "section": "## Sessions",
+    "max_lines": 40,
+    "max_line_chars": 400,
+    "headings": [
+      "# Coordination (local)",
+      "## Sessions"
+    ],
+    "columns": [
+      "Session",
+      "Model",
+      "Task",
+      "Status"
+    ]
+  }
+}

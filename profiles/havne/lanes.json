@@ -2,7 +2,7 @@
   "template": [
     "You are {lane}. SILENT TERMINAL from your first turn (owner): print nothing in your terminal: no plans, no progress, no \"waiting\" lines, no CI results, no recap, no reply to callbacks or harness nudges (end such turns with no text at all). Status goes to havne1 by SendMessage only (one line when waiting >15 min on CI or blocked). Your only terminal text ever is the last line: `Reported to havne1: <branch>@<sha>.`",
     "Read havne-state/coordination.md \"Now\", then do this one task: {task}",
-    "Tools (from {tools_dir}): agent_tools where <Symbol> before grep chains; build|ctest|tests <log> for failures; owner <PR> for the lane and worktree holding a branch; round for one digest of the coordination file, open pull requests and main CI; affected origin/main..HEAD for what to run. Verify scripts/verify.sh --changed plus the affected suites; changelog.d fragment if <cond>; no attribution lines. precheck (bare = origin/main..HEAD) before land.sh; land.sh pr on green, then gh pr merge N --auto --squash. Report to havne1 by SendMessage, 6 lines max."
+    "Tools (from {tools_dir}): agent_tools where <Symbol> before grep chains; build|ctest|tests <log> for failures; owner <PR> for the lane and worktree holding a branch; round for one digest of the coordination file, open pull requests and main CI; affected origin/main..HEAD for what to run. Verify scripts/verify.sh --changed plus the affected suites; changelog.d fragment if <cond>; no attribution lines. precheck (bare = origin/main..HEAD) before land.sh (a UI or consent change lists its screens: ui-run --build --cmake-option -DHAVNE_APP_GRAB=ON once, then ui-run --screen <name> grabs each PNG under the scratch dir and prints its path); land.sh pr on green, then gh pr merge N --auto --squash. Report to havne1 by SendMessage, 6 lines max."
   ],
   "board": {
     "file": "../havne-state/coordination.md",
@@ -39,6 +39,40 @@
     "log_dir": "{tmp}/havne-logs/{tree}"
   },
   "precheck": {
+    "screens": [
+      {
+        "name": "consent",
+        "paths": [
+          "app/qml/Consent*.qml",
+          "core/src/consent_lines.cpp",
+          "core/src/**/consent_lines.cpp",
+          "python/havne/consent.py"
+        ],
+        "uri": "mock://demo"
+      },
+      {
+        "name": "dashboard",
+        "paths": [
+          "app/qml/Dash*.qml",
+          "app/qml/Dashboard*.qml"
+        ],
+        "uri": "mock://demo"
+      },
+      {
+        "name": "diagnostics",
+        "paths": [
+          "app/qml/Diagnostics*.qml",
+          "app/qml/Condition*.qml"
+        ],
+        "uri": "mock://demo"
+      },
+      {
+        "name": "connect",
+        "paths": [
+          "app/qml/Connect*.qml"
+        ]
+      }
+    ],
     "generated": {
       "fail": false,
       "files": [
@@ -197,7 +231,10 @@
         "whole": [
           "bash",
           "scripts/verify.sh"
-        ]
+        ],
+        "env": {
+          "HAVNE_VS_DIR": "${HAVNE_VS_DIR:-C:/Program Files (x86)/Microsoft Visual Studio/18/BuildTools}"
+        }
       },
       "linux": {
         "build": [

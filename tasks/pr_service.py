@@ -9,17 +9,14 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Iterator, List, NamedTuple, Optional
 
-from tasks import pool_budget, pr_actions, pr_notify, pr_review, pr_watch
+from tasks import pool_budget, pool_live, pr_actions, pr_notify, pr_review, pr_watch
 from tasks.board import OPEN, POSTED_BY_PR, Board, TaskError
 from tasks.board import _now as board_now
 from tasks.pr_github import TOKEN_VAR, GitHub
 from tasks.projects import ProjectError
 
 if os.name == "nt":
-    import msvcrt
     import winreg
-else:
-    import fcntl
 
 LOG_BYTES = 1_000_000
 LOG_KEEP = 5
@@ -80,12 +77,7 @@ def lock(path: Path) -> Iterator[None]:
             _lock(handle, False)
 
 
-def _lock(handle, take: bool) -> None:
-    if os.name == "nt":
-        handle.seek(0)
-        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK if take else msvcrt.LK_UNLCK, 1)
-    else:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB if take else fcntl.LOCK_UN)
+_lock = pool_live.flock
 
 
 def token() -> str:

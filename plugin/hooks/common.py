@@ -2,7 +2,9 @@
 
 import argparse
 import json
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 from typing import List, Optional
@@ -51,6 +53,29 @@ def tool_input(data: dict) -> dict:
 
 def text(value) -> str:
     return value if isinstance(value, str) else ""
+
+
+TOAST = ("[void][Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime];"
+         "$x=[Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent('ToastText02');"
+         "$n=$x.GetElementsByTagName('text');"
+         "[void]$n.Item(0).AppendChild($x.CreateTextNode($env:LLMORC_NOTICE_TITLE));"
+         "[void]$n.Item(1).AppendChild($x.CreateTextNode($env:LLMORC_NOTICE_TEXT));"
+         "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier("
+         "'{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe')"
+         ".Show([Windows.UI.Notifications.ToastNotification]::new($x))")
+
+
+def desktop_notice(title: str, message: str) -> None:
+    """Raises a desktop toast so the owner sees a waiting session without the coordinator; Windows only, a no-op elsewhere or when LLMORCH_NO_DESKTOP_NOTICE is set, and it never raises."""
+    if sys.platform != "win32" or os.environ.get("LLMORCH_NO_DESKTOP_NOTICE"):
+        return
+    env = {**os.environ, "LLMORC_NOTICE_TITLE": title, "LLMORC_NOTICE_TEXT": message}
+    try:
+        subprocess.Popen(["powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", TOAST],
+                         env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except OSError:
+        return
 
 
 def stdin_json() -> dict:

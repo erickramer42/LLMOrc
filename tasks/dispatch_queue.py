@@ -11,6 +11,7 @@ MODELS = ("opus", "sonnet", "haiku", "fable")
 MODEL_ID = re.compile(r"[a-z][a-z0-9]*-[a-z0-9][a-z0-9.-]*")
 WORD = re.compile(r"[a-z0-9][a-z0-9_-]*")
 ID_WORDS = 6
+INTENT = re.compile(r"Design intent:\s*(.+?)(?=\s+[A-Z][A-Za-z ]{0,30}:\s|$)")
 OPEN_STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "unverified")
 
 
@@ -22,6 +23,8 @@ class Item(NamedTuple):
     safety: bool
     area: Optional[str]
     line: int
+    after: Optional[str] = None
+    intent: Optional[str] = None
 
 
 class Problem(NamedTuple):
@@ -39,15 +42,15 @@ def _fields(body: str) -> Tuple[Optional[dict], str]:
         return None, f"unknown model {model!r}: use one of {', '.join(MODELS)} or a full model id"
     if effort not in EFFORTS:
         return None, f"unknown effort {effort!r}: use one of {', '.join(EFFORTS)}"
-    found = {"model": model, "effort": effort, "safety": False, "area": None, "slug": None}
+    found = {"model": model, "effort": effort, "safety": False, "area": None, "slug": None, "after": None}
     for word in rest:
         key, eq, value = word.partition("=")
         if word == "safety" and not found["safety"]:
             found["safety"] = True
-        elif eq and key in ("area", "slug") and found[key] is None and WORD.fullmatch(value):
+        elif eq and key in ("area", "slug", "after") and found[key] is None and WORD.fullmatch(value):
             found[key] = value
         else:
-            return None, f"cannot read {word!r} in the tag: the options are safety, area=<word>, slug=<word>, each once"
+            return None, f"cannot read {word!r} in the tag: the options are safety, area=<word>, slug=<word>, after=<slug>, each once"
     return found, ""
 
 
@@ -67,8 +70,12 @@ def parse_line(number: int, raw: str) -> Tuple[Optional[Item], Optional[Problem]
         return None, Problem(number, raw[:60], why)
     text = re.sub(r"\s+", " ", TAG.sub("", raw)).strip()
     text = re.sub(r"^-\s*", "", text)
+    found = INTENT.search(text)
+    intent = found.group(1).strip() if found else None
+    if fields["safety"] and not intent:
+        return None, Problem(number, raw[:60], "a safety line carries 'Design intent: <what the change must keep true, and why>' in its text")
     return Item(fields["slug"] or slug_of(text), text, fields["model"], fields["effort"], fields["safety"],
-                fields["area"], number), None
+                fields["area"], number, fields["after"], intent), None
 
 
 def parse(lines: List[str]) -> Tuple[List[Item], List[Problem]]:
@@ -95,6 +102,8 @@ def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, f
          min_free_gb: float = 0.0, live: Callable[[dict], bool] = lambda rec: True) -> Tuple[List[Entry], List[str]]:
     """Each item not yet run with what blocks it now (None when it can start), and the ids that have a job record."""
     have = {r["item"] for r in records}
+    merged = {r["item"] for r in records if r["state"] == "merged"}
+    known = have | {i.id for i in items}
     busy = [r for r in records if r["state"] == "running" and live(r)]
     open_prs = [r for r in dispatch_state.latest_per_pr(records) if r["state"] in OPEN_STATES]
     areas = {r.get("area") for r in records if r["state"] in OPEN_STATES and r.get("area") and (r["state"] != "running" or live(r))}
@@ -103,7 +112,11 @@ def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, f
         if item.id in have:
             continue
         blocker = None
-        if free_gb is not None and free_gb < min_free_gb:
+        if item.after and item.after not in known:
+            blocker = f"plan error: after={item.after} names no item in the queue or the job records"
+        elif item.after and item.after not in merged:
+            blocker = f"waits for {item.after}: no merged pull request for it yet"
+        elif free_gb is not None and free_gb < min_free_gb:
             blocker = f"free memory {free_gb:.1f} GB is under min_free_gb {min_free_gb:g}"
         elif len(busy) + started >= max_jobs:
             blocker = f"all {max_jobs} job slots are in use"
