@@ -133,7 +133,18 @@ def check(repo: str, project: Optional[str] = None, fixture_path: Path = FIXTURE
             "verify": got["verify"]["counts"], "unmatched": got["rules"].get("unmatched", []),
             "unlayered": unlayered(root, project, projects_file), "commit_msg_hook": _hook(root),
             "attribution": attribution(root, install.manifest()),
+            "hooks": stale_hooks(root, project, projects_file),
             "skills": skills(root, install.manifest(), project, list(entries))}
+
+
+def stale_hooks(root: Path, project: str, projects_file: Path) -> Dict[str, object]:
+    """The coordination hooks the project's settings lack or hold outdated; a report with the fix when any, empty when the project has no coordination block."""
+    try:
+        found = install.hooks(str(root), project, projects_file)
+    except (install.InstallError, install.UsageError):
+        return {}
+    missing = [h["hook"] for h in found["hooks"] if h["state"] != "unchanged" and h.get("file") == "settings.json"]
+    return {"missing": missing, **({"note": "the settings lack current coordination hooks: run python plugin hooks --apply, then restart the session"} if missing else {})}
 
 
 def attribution(root: Path, spec: dict, user: Optional[Path] = None) -> Dict[str, object]:

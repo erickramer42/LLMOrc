@@ -6,6 +6,8 @@ from pathlib import Path
 for _name in [n for n in os.environ if n.startswith(("LLMORCH_", "LLMORC_"))]:
     del os.environ[_name]
 
+os.environ["LLMORCH_NO_DESKTOP_NOTICE"] = "1"
+
 STOP_LOG = Path(__file__).resolve().parent.parent / "mcp_records" / "stop_writes.log"
 
 

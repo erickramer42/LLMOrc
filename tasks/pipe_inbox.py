@@ -75,6 +75,14 @@ def lane_name(path: Path) -> str:
     return text.splitlines()[0].strip() if text.strip() else ""
 
 
+def pipe_alive(address: str) -> bool:
+    """Whether the saved pipe or socket still exists; a session that ended leaves none."""
+    try:
+        return os.path.exists(address)
+    except (OSError, ValueError):
+        return False
+
+
 def write_inbox(where: Path, env: Dict[str, str], now: datetime) -> None:
     """Saves the session's socket and token where pr-watch reads them; the file
     is the owner's alone on POSIX, and inherits its folder's access on Windows."""

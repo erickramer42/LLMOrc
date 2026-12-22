@@ -26,13 +26,15 @@ def env_name(project: str) -> str:
 
 def may_write_shared(where: Path, rule: CoordinationRule, env: Dict[str, str]) -> bool:
     """Whether this session may write the project's shared inbox: it is the coordinator's, or it holds the
-    pipe already saved there; with no role configured, also when nothing is saved yet."""
+    pipe already saved there; with no role configured, also when nothing is saved yet or the saved pipe is dead."""
     saved, _ = pipe_inbox.read_inbox(where)
     if saved is not None and saved["socket"] == env.get(pipe_inbox.SOCKET_VAR):
         return True
     if rule.role_env is not None:
         return env.get(rule.role_env) == rule.role_value
-    return saved is None and not where.exists()
+    if saved is not None:
+        return not pipe_inbox.pipe_alive(saved["socket"])
+    return not where.exists()
 
 
 def export(path: Path, project: str, env: Dict[str, str]) -> None:

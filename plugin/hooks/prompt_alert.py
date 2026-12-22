@@ -35,9 +35,13 @@ def notify(ns, data: dict, said: str = "", environ: Optional[Dict[str, str]] = N
     except (ProjectError, OSError) as exc:
         print(f"prompt_alert: not sent: {exc}", file=sys.stderr)
         return
-    if where is None or is_coordinator(rule, env):
+    if is_coordinator(rule, env):
         return
-    why = pipe_inbox.send_texts(where, [line(data, said)])
+    text = line(data, said)
+    common.desktop_notice(f"{ns.project}: a session waits", text)
+    if where is None:
+        return
+    why = pipe_inbox.send_texts(where, [text])
     if why:
         print(f"prompt_alert: not sent: {why}", file=sys.stderr)
 

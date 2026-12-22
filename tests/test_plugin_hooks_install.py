@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from plugin import __main__ as cli
-from plugin import install, settings_hooks
+from plugin import check, install, settings_hooks
 from tests.coord_support import EXAMPLE_DENY
 from tests.test_plugin_install import _git_repo
 
@@ -71,6 +71,17 @@ class HooksInstallTests(unittest.TestCase):
         self.assertTrue(all(c.startswith("python -I ") and "/plugin/hooks/" in c and "--project demo" in c for c in commands))
         self.assertEqual(sorted(c.rsplit(" ", 1)[1] for c in commands if c.endswith(("--hook", "--session"))),
                          ["--hook", "--session"])
+
+    def test_check_names_a_hook_the_saved_settings_lack_and_the_fix(self):
+        self.configure(notify={"inbox_file": str(self.tmp / "inbox.json")})
+        self.hooks(apply=True)
+        self.assertEqual(check.stale_hooks(self.repo, "demo", self.projects), {"missing": []})
+        data = self.saved()
+        del data["hooks"]["Notification"]
+        self.settings.write_text(json.dumps(data), encoding="utf-8")
+        found = check.stale_hooks(self.repo, "demo", self.projects)
+        self.assertEqual(found["missing"], ["prompt_alert"])
+        self.assertIn("plugin hooks", found["note"])
 
     def test_a_rerun_changes_no_byte_and_says_so(self):
         self.hooks(apply=True)

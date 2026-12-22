@@ -261,6 +261,11 @@ class RestoreCleanPathsTests(unittest.TestCase):
             ("git -C {other} checkout HEAD -- a.txt; git restore a.txt", True),
             ("git --no-pager restore a.txt; git restore a.txt", False),
             ("git restore sub\\a.txt", True),
+            ("git --git-dir={other}/.git --work-tree={other} checkout origin/main -- c.txt", True),
+            ("git --git-dir {other}/.git restore c.txt", True),
+            ("git --work-tree {other} restore c.txt", True),
+            ("git --work-tree={other} checkout HEAD -- a.txt", True),
+            ("git -C {other} checkout origin/main -- c.txt", False),
             ("git restore --staged b.txt", False),
         ]:
             with self.subTest(command):

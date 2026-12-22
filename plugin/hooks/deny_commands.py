@@ -103,7 +103,8 @@ def subject(tool: str, tool_input: dict) -> str:
 
 SEGMENT = re.compile(r"[;&|\n]+")
 VALUE_OPTIONS = {"-s", "--source", "--pathspec-from-file"}
-GIT_VALUE_OPTIONS = {"-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"}
+REDIRECTING = ("--git-dir", "--work-tree")
+GIT_VALUE_OPTIONS ={"-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"}
 
 
 def _in(base: str, directory: str) -> Optional[str]:
@@ -123,6 +124,8 @@ def _restored(words: List[str], base: str) -> Optional[Tuple[str, List[str]]]:
             if where is None:
                 return None
             i += 2
+        elif words[i] in REDIRECTING or words[i].startswith(tuple(o + "=" for o in REDIRECTING)):
+            return None
         elif words[i] in GIT_VALUE_OPTIONS:
             i += 2
         else:

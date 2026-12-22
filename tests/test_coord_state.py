@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from plugin.hooks import ci_inbox, prompt_alert, state_check
+from plugin.hooks import ci_inbox, common, prompt_alert, state_check
 from tasks import projects
 from tests.coord_support import CoordCase, run_hook
 
@@ -153,11 +153,24 @@ class CiInboxTests(CoordCase):
         self.run_as({"CLAUDE_CODE_MESSAGING_TOKEN": "tok-new"}, session="again")
         self.assertEqual(self.saved(self.shared)["token"], "tok-new")
 
-    def test_with_no_role_a_session_never_takes_an_inbox_another_session_holds(self):
+    def test_with_no_role_a_session_never_takes_an_inbox_a_live_session_holds_and_replaces_one_whose_pipe_is_dead(self):
         self.block()
-        self.run_as()
+        live = self.tmp / "live-pipe"
+        live.write_text("", encoding="utf-8")
+        self.run_as({"CLAUDE_CODE_MESSAGING_SOCKET": str(live)})
         self.run_as({"CLAUDE_CODE_MESSAGING_SOCKET": "sock-b"}, session="other")
+        self.assertEqual(self.saved(self.shared)["socket"], str(live))
+        live.unlink()
+        self.run_as({"CLAUDE_CODE_MESSAGING_SOCKET": "sock-b"}, session="other")
+        self.assertEqual(self.saved(self.shared)["socket"], "sock-b")
+
+    def test_with_a_role_set_a_lane_never_replaces_a_dead_pipe_and_the_coordinator_does(self):
+        self.block(role_env="LANE_ROLE")
+        self.run_as({"LANE_ROLE": "lane1"}, session="boss")
+        self.run_as({"LANE_ROLE": "lane3", "CLAUDE_CODE_MESSAGING_SOCKET": "sock-b"}, session="lane")
         self.assertEqual(self.saved(self.shared)["socket"], "sock-a")
+        self.run_as({"LANE_ROLE": "lane1", "CLAUDE_CODE_MESSAGING_SOCKET": "sock-c"}, session="boss2")
+        self.assertEqual(self.saved(self.shared)["socket"], "sock-c")
 
     def test_no_notify_entry_writes_no_shared_inbox_and_a_missing_pipe_warns_without_failing(self):
         self.configure()
@@ -236,6 +249,35 @@ class PromptAlertTests(CoordCase):
         self.assertEqual(self.run_alert({"LANE_ROLE": "lane1"}, notify={"inbox_file": inbox})[1], [])
         self.assertEqual(self.run_alert(notify={"inbox_file": inbox}, data={})[1], [])
         self.assertEqual(self.run_alert()[1], [])
+
+    def test_the_owner_gets_a_desktop_notice_from_a_lane_with_no_inbox_or_a_failed_send_and_never_from_the_coordinator(self):
+        inbox = str(self.tmp / "box.json")
+        for env, entry, sends in [({}, {"notify": {"inbox_file": inbox}}, 1), ({}, {}, 1), ({"LANE_ROLE": "lane1"}, {"notify": {"inbox_file": inbox}}, 0)]:
+            with self.subTest(env=env, entry=entry), mock.patch("plugin.hooks.common.desktop_notice") as shown:
+                self.run_alert(env, **entry)
+                self.assertEqual(shown.call_count, sends)
+                if sends:
+                    self.assertIn("lane3 waits on a permission prompt", shown.call_args.args[1])
+
+    def test_the_desktop_notice_is_a_hidden_toast_on_windows_only_and_honors_the_opt_out(self):
+        with mock.patch.dict(os.environ), mock.patch("subprocess.Popen") as popen:
+            os.environ.pop("LLMORCH_NO_DESKTOP_NOTICE", None)
+            for platform, calls in [("win32", 1), ("linux", 0)]:
+                popen.reset_mock()
+                with mock.patch("sys.platform", platform):
+                    common.desktop_notice("title", "it's \"quoted\" $x")
+                self.assertEqual(popen.call_count, calls)
+            popen.reset_mock()
+            with mock.patch("sys.platform", "win32"):
+                common.desktop_notice("title", "it's \"quoted\" $x")
+            self.assertEqual(popen.call_args.args[0][0], "powershell")
+            self.assertNotIn("quoted", " ".join(popen.call_args.args[0]))
+            self.assertEqual(popen.call_args.kwargs["env"]["LLMORC_NOTICE_TEXT"], "it's \"quoted\" $x")
+            os.environ["LLMORCH_NO_DESKTOP_NOTICE"] = "1"
+            popen.reset_mock()
+            with mock.patch("sys.platform", "win32"):
+                common.desktop_notice("t", "x")
+            popen.assert_not_called()
 
     def test_the_script_sends_under_isolated_mode_with_only_the_standard_library(self):
         inbox = self.tmp / "box.json"
