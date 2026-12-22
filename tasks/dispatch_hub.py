@@ -5,7 +5,7 @@ import os
 import re
 import subprocess
 import tempfile
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Tuple
 
 from tasks import stop_writes
 from tasks.pr_github import TOKEN_VAR
@@ -76,6 +76,14 @@ class Hub:
             return [p["number"] for p in listed]
         except (ValueError, KeyError, TypeError) as exc:
             raise HubError(f"gh pr list: unreadable answer ({type(exc).__name__})") from None
+
+    def commits(self, number: int) -> List[Tuple[str, str]]:
+        """The pull request's commits as (sha, committed date), oldest first."""
+        try:
+            raw = json.loads(self._gh("pr", "view", str(number), "--repo", self.repo, "--json", "commits"))
+            return [(c["oid"], c["committedDate"]) for c in raw["commits"]]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise HubError(f"gh pr view {number}: unreadable answer ({type(exc).__name__})") from None
 
     def arm(self, number: int) -> None:
         stop_writes.check("dispatch arm", repo=self.repo)
