@@ -96,6 +96,17 @@ class Pause(unittest.TestCase):
         self.assertIn(f"A person answered your question ({ASKED}): the lock first", text)
         self.assertNotIn(dispatch_job.RESUMED, text)
 
+    def test_a_fix_brief_carries_no_instruction_to_ask(self):
+        cfg = make_config(self.root)
+        rec = dispatch_state.new_record("x", "fix", "do x", "sonnet", "high", False, None, 1)
+        rec.update(pr=7, owner_note="look at the lock")
+        with mock.patch("tasks.dispatch_job.brief.build", return_value="the pr brief") as build:
+            text = dispatch_job.footer(mock.Mock(), cfg, rec, "dispatch1", self.root, 7)
+        self.assertEqual(text, "the pr brief")
+        self.assertEqual(build.call_args.kwargs, {"pr": 7, "only": None, "note": "look at the lock"})
+        self.assertFalse((cfg.state_dir / "tasks").exists())
+        self.assertNotIn("QUESTION", dispatch_job.prompt(text))
+
 
 class Answer(unittest.TestCase):
     def setUp(self):
