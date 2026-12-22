@@ -279,7 +279,7 @@ class LandedByPushTests(Case):
         self.land(merge=("feat/lane",))
         self.roadmap([{"id": "free", "state": "doing", "lane": "llmorc9"},
                       {"id": "other", "state": "doing", "lane": "llmorc4"},
-                      {"id": "pushed", "state": "done", "lane": "llmorc1"}])
+                      {"id": "pushed", "state": "done", "lane": "llmorc6"}])
         items = self.by_name(self.later_plan())
         self.assertEqual(items["feat/lane"].reason, "its lane llmorc4 has a doing roadmap item")
         self.assertEqual(items["feat/free"].reason, "the roadmap item free is doing")

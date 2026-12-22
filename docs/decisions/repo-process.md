@@ -171,7 +171,7 @@ An agent new to a codebase needs a setup command, a list of its commands, the te
 
 A clean-clone run of the setup command is a CI job's work, not this tool's. Tests build scratch repositories that pass every metric, then break each one alone.
 
-## ADR-0119: One Command Installs LLM Orchestrator Into Another Repository
+## ADR-0119: One Command Installs LLMOrc Into Another Repository
 
 Status: Accepted
 Date: 2026-12-16
