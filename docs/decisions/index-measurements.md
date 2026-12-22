@@ -103,3 +103,4 @@ The pool's measurements from M-61: each prediction as registered, the result and
 - Do Concerns Demoted After the First Posted Review Hold? (M-66)
 - A Reviewer Prompt That Flags Repeated Warnings and Legal Boilerplate in UI Copy (M-67)
 - Dispatcher Jobs That Finish Unattended After the Self-Recovery Fixes (M-68)
+- The Combined Local Reader on Corpus v2 (M-69)
