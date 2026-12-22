@@ -3,7 +3,7 @@
 import re
 from pathlib import Path
 
-from agent_tools import ci, lane_status, owner, prune, prune_archive
+from agent_tools import build_lock, ci, lane_status, owner, prune, prune_archive
 from agent_tools.logtext import shorten
 from tasks import dispatch_config, dispatch_state
 
@@ -64,9 +64,10 @@ def worktree_lines(trees: list[owner.Tree], dirty: dict[str, str], held: set[str
                    hours: float, live: set[str]) -> list[str]:
     """One line for each worktree with uncommitted paths that no lane file, Sessions row or running job holds and that has been quiet for hours."""
     out = []
+    running = {build_lock.normal(path) for path in live}
     for tree in trees[1:]:
         quiet = idle.get(tree.path)
-        if tree.prunable or tree.path in held or tree.path in live or tree.path not in dirty or quiet is None or quiet < hours:
+        if tree.prunable or tree.path in held or build_lock.normal(tree.path) in running or tree.path not in dirty or quiet is None or quiet < hours:
             continue
         out.append(f"worktree {Path(tree.path).name} {dirty[tree.path]}, idle {quiet:.0f} h: commit it or run prune --auto")
     return out

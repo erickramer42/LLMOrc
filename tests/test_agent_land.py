@@ -18,13 +18,15 @@ from agent_tools import land, roadmap  # noqa: E402
 from tasks import stop_writes  # noqa: E402
 
 SHA = "a" * 40
+DEV = "d" * 40
 WEBHOOK = "webhook health: ok up"
 SERVICES = (("pool", "worker-pool llmorch", "llmorch worker-pool llmorch"), ("mcp", "mcp_server", "llmorch mcp-http"))
 
 
 class Fake:
-    def __init__(self, changed, trees="", fail=(), pids="4242\n", dirty=False, main_head=SHA):
-        self.dirty, self.main_head, self.started = dirty, main_head, False
+    def __init__(self, changed, trees="", fail=(), pids="4242\n", dirty=False, main_head=SHA, on_dev=False, pr_merged=False):
+        self.dirty, self.main_head, self.started, self.on_dev = dirty, main_head, False, on_dev
+        self.pr_merged = pr_merged
         self.changed, self.trees, self.fail, self.pids, self.calls = changed, trees, fail, pids, []
 
     def __call__(self, argv, cwd, env=None):
@@ -36,9 +38,19 @@ class Fake:
         if text.startswith("status --porcelain") and self.dirty:
             return 0, " M f.py"
         if text.startswith("diff --name-only origin/dev HEAD"):
-            return 0, "\n".join(self.changed)
+            return 0, "" if self.on_dev else "\n".join(self.changed)
         if text.startswith("diff --name-only --diff-filter=U"):
             return 0, "a.py\nb.py\n"
+        if text.startswith("merge-base --is-ancestor"):
+            return (0 if self.on_dev else 1), ""
+        if text.startswith("diff --name-only origin/main"):
+            return 0, "\n".join(self.changed)
+        if text.startswith("rev-parse origin/dev"):
+            return 0, DEV + "\n"
+        if text.startswith("rev-parse origin/feat/x"):
+            return 0, SHA + "\n"
+        if argv[0] == "gh":
+            return (0, "not json") if self.pr_merged is None else (0, '[{"number": 3}]' if self.pr_merged else "[]")
         if text.startswith("rev-parse HEAD"):
             return 0, (self.main_head if str(cwd).endswith("main") else SHA) + "\n"
         if text.startswith("worktree list"):
@@ -201,6 +213,32 @@ class LandCase(unittest.TestCase):
         fake = Fake([])
         last, _, _ = self.run_land(fake)
         self.assertIn("adds nothing", last)
+
+    def test_a_rerun_after_a_stopped_pull_marks_cleans_up_and_restarts(self):
+        fake = Fake(["tasks/a.py"], trees=self.trees(), on_dev=True, pr_merged=True, main_head=DEV)
+        last, _, done = self.run_land(fake)
+        self.assertEqual(last, f"landed feat/x at {SHA[:12]} on dev")
+        self.assertEqual(done.call_args.args[1:], ("land", SHA))
+        for needle in ("pull --ff-only origin dev", "branch -D feat/x", "taskkill /PID 4242 /F"):
+            self.assertTrue(fake.has(needle), needle)
+        for needle in ("push origin HEAD:refs/heads/dev", "unittest"):
+            self.assertFalse(fake.has(needle), needle)
+        done.assert_called_once()
+
+    def test_a_branch_on_dev_without_a_merged_pull_request_is_not_resumed(self):
+        for label, merged in (("no pull request", False), ("an unreadable answer", None)):
+            with self.subTest(label):
+                fake = Fake(["tasks/a.py"], trees=self.trees(), on_dev=True, pr_merged=merged)
+                last, _, done = self.run_land(fake)
+                self.assertIn("adds nothing", last)
+                for needle in ("worktree remove", "branch -D", "pull --ff-only"):
+                    self.assertFalse(fake.has(needle), needle)
+                done.assert_not_called()
+
+    def test_a_failed_pull_names_the_rerun(self):
+        fake = Fake(["tasks/a.py"], fail=("pull --ff-only",))
+        last, _, _ = self.run_land(fake)
+        self.assertIn("run land again to mark, clean up and restart", last)
 
     def test_a_rejected_push_leaves_the_checkout_and_branch(self):
         fake = Fake(["tasks/a.py"], fail=("refs/heads/dev",))
