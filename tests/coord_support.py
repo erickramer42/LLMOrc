@@ -6,6 +6,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from plugin.hooks import common
+
+REAL_NOTICE = common.desktop_notice
 EXAMPLE_DENY = Path(__file__).resolve().parent.parent / "plugin" / "hooks" / "deny.example.json"
 
 
@@ -13,6 +16,9 @@ class CoordCase(unittest.TestCase):
     """A projects.json with one project whose coordination block a test sets."""
 
     def setUp(self):
+        notice = mock.patch.object(common, "desktop_notice")
+        notice.start()
+        self.addCleanup(notice.stop)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)

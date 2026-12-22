@@ -8,9 +8,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from plugin.hooks import ci_inbox, common, prompt_alert, state_check
+from plugin.hooks import ci_inbox, prompt_alert, state_check
 from tasks import projects
-from tests.coord_support import CoordCase, run_hook
+from tests.coord_support import REAL_NOTICE, CoordCase, run_hook
 
 BLOCK = {"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "board": {
     "allowed": ["coordination.md", "roadmap.md", "sweeps/test-metrics.csv", "sweeps/*-last.txt", "view-fixtures/*.py",
@@ -265,18 +265,18 @@ class PromptAlertTests(CoordCase):
             for platform, calls in [("win32", 1), ("linux", 0)]:
                 popen.reset_mock()
                 with mock.patch("sys.platform", platform):
-                    common.desktop_notice("title", "it's \"quoted\" $x")
+                    REAL_NOTICE("title", "it's \"quoted\" $x")
                 self.assertEqual(popen.call_count, calls)
             popen.reset_mock()
             with mock.patch("sys.platform", "win32"):
-                common.desktop_notice("title", "it's \"quoted\" $x")
+                REAL_NOTICE("title", "it's \"quoted\" $x")
             self.assertEqual(popen.call_args.args[0][0], "powershell")
             self.assertNotIn("quoted", " ".join(popen.call_args.args[0]))
             self.assertEqual(popen.call_args.kwargs["env"]["LLMORC_NOTICE_TEXT"], "it's \"quoted\" $x")
             os.environ["LLMORCH_NO_DESKTOP_NOTICE"] = "1"
             popen.reset_mock()
             with mock.patch("sys.platform", "win32"):
-                common.desktop_notice("t", "x")
+                REAL_NOTICE("t", "x")
             popen.assert_not_called()
 
     def test_the_script_sends_under_isolated_mode_with_only_the_standard_library(self):
@@ -286,7 +286,7 @@ class PromptAlertTests(CoordCase):
         path = Path(__file__).resolve().parent.parent / "plugin" / "hooks" / "prompt_alert.py"
         code = "import sys, runpy\nsys.modules['requests'] = None\nsys.argv = sys.argv[1:]\nrunpy.run_path(sys.argv[0], run_name='__main__')"
         done = subprocess.run([sys.executable, "-I", "-c", code, str(path), *self.argv()], input=json.dumps(self.DATA),
-                              capture_output=True, text=True, cwd=self.tmp)
+                              capture_output=True, text=True, cwd=self.tmp, env={**os.environ, "LLMORCH_NO_DESKTOP_NOTICE": "1"})
         self.assertNotIn("Traceback", done.stderr)
         self.assertIn("prompt_alert: not sent: pipe", done.stderr)
 
@@ -307,7 +307,7 @@ class ImportTests(CoordCase):
         self.configure(notify={"inbox_file": str(self.tmp / "box.json")})
         (self.state / "coordination.md").write_text("| lane2 | cleared |\n", encoding="utf-8")
         env = {**os.environ, "HOME": str(self.tmp), "USERPROFILE": str(self.tmp), "CLAUDE_CODE_MESSAGING_SOCKET": "s",
-               "CLAUDE_CODE_MESSAGING_TOKEN": "t"}
+               "CLAUDE_CODE_MESSAGING_TOKEN": "t", "LLMORCH_NO_DESKTOP_NOTICE": "1"}
         started = subprocess.run([sys.executable, "-I", "-c", self.BASELINE], capture_output=True, text=True, env=env,
                                  cwd=self.tmp)
         self.assertEqual(started.returncode, 0, started.stderr)
