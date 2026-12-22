@@ -11,7 +11,8 @@ from dataclasses import dataclass, field
 from agent_tools.logtext import shorten, source_location
 from agent_tools.unittest_log import _RUNNER_ROOT, Failure
 
-_COUNT = r"\d+ (?:failed|passed|skipped|deselected|xfailed|xpassed|errors?|warnings?|rerun)"
+_COUNT = (r"\d+ (?:failed|passed|skipped|deselected|xfailed|xpassed|errors?|warnings?|rerun"
+          r"|subtests (?:failed|passed|skipped))")
 _TOTALS = re.compile(r"^=*\s*(?P<totals>(?:(?:" + _COUNT + r")(?:, )?)+|no tests ran)"
                      r" in (?P<secs>[\d.]+)s\b.*?=*\s*$")
 _SECTION = re.compile(r"^=+ (?P<name>FAILURES|ERRORS) =+\s*$")
@@ -98,7 +99,7 @@ def parse(lines: list[str]) -> list[Run]:
         if totals:
             text = f"{totals.group('totals')} in {totals.group('secs')}s"
             failures = _named(blocks, summary)
-            bad = bool(failures) or bool(re.search(r"\d+ (?:failed|errors?)\b", text))
+            bad = bool(failures) or bool(re.search(r"\d+ (?:failed|errors?|subtests failed)\b", text))
             runs.append(Run(text, bad, failures))
             blocks, summary = [], []
         i += 1

@@ -444,6 +444,10 @@ class OrphanSourceTest(unittest.TestCase):
         got = round_orphans.worktree_lines(trees, dirty, {"/w/b"}, idle, 6.0, {"/w/c"})
         self.assertEqual(got, ["worktree a 2 uncommitted paths, idle 30 h: commit it or run prune --auto"])
         self.assertEqual(round_orphans.worktree_lines(trees, {}, set(), idle, 6.0, set()), [])
+        for spelling in ("\\w\\c", "/w/c/"):
+            with self.subTest(spelling=spelling):
+                got = round_orphans.worktree_lines(trees, dirty, {"/w/b"}, idle, 6.0, {spelling})
+                self.assertEqual(got, ["worktree a 2 uncommitted paths, idle 30 h: commit it or run prune --auto"])
 
     def test_ended_dispatch_records_with_no_pull_request(self):
         def rec(item, rnd, state, pr=None, note=None, tree=None):
