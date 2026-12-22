@@ -20,30 +20,34 @@ def is_coordinator(rule: CoordinationRule, env: Dict[str, str]) -> bool:
     return rule.role_env is not None and env.get(rule.role_env) == rule.role_value
 
 
-def line(data: dict) -> str:
+def line(data: dict, said: str = "") -> str:
     cwd = common.text(data.get("cwd")) or os.getcwd()
     who = pipe_inbox.lane_name(Path(cwd)) or Path(cwd).name
-    said = " ".join(common.text(data.get("message")).split()) or "a permission prompt"
+    said = " ".join((said or common.text(data.get("message"))).split()) or "a permission prompt"
     return f"{who} waits on a permission prompt (report it to the owner; never answer it): {said}"[:LINE_CHARS]
 
 
-def main(argv=None, environ: Optional[Dict[str, str]] = None) -> int:
-    ns = common.parse(argv)
-    data = common.stdin_json()
+def notify(ns, data: dict, said: str = "", environ: Optional[Dict[str, str]] = None) -> None:
     env = dict(os.environ if environ is None else environ)
-    if data.get("notification_type", "permission_prompt") != "permission_prompt" or not data.get("message"):
-        return 0
     try:
         rule = common.load(ns)
         where = pipe_inbox.inbox_path(common.projects_file(ns), ns.project)
     except (ProjectError, OSError) as exc:
         print(f"prompt_alert: not sent: {exc}", file=sys.stderr)
-        return 0
+        return
     if where is None or is_coordinator(rule, env):
-        return 0
-    why = pipe_inbox.send_texts(where, [line(data)])
+        return
+    why = pipe_inbox.send_texts(where, [line(data, said)])
     if why:
         print(f"prompt_alert: not sent: {why}", file=sys.stderr)
+
+
+def main(argv=None, environ: Optional[Dict[str, str]] = None) -> int:
+    ns = common.parse(argv)
+    data = common.stdin_json()
+    if data.get("notification_type", "permission_prompt") != "permission_prompt" or not data.get("message"):
+        return 0
+    notify(ns, data, environ=environ)
     return 0
 
 
