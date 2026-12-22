@@ -75,6 +75,12 @@ def lane_name(path: Path) -> str:
     return text.splitlines()[0].strip() if text.strip() else ""
 
 
+def is_coordinator_checkout(path: Path) -> bool:
+    """Whether path is in a project's main checkout (its .git is a folder) with no lane mark: the coordinator's place (ADR-0138)."""
+    where = git_dir(path)
+    return where is not None and where.name == ".git" and where.is_dir() and not lane_name(path)
+
+
 def pipe_alive(address: str) -> bool:
     """Whether the saved pipe or socket still exists; a session that ended leaves none."""
     try:
