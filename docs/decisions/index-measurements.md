@@ -109,3 +109,4 @@ The measurements from M-63: each prediction as registered, the result and the de
 - A Reviewer Prompt That Flags Repeated Warnings and Legal Boilerplate in UI Copy (M-67)
 - Dispatcher Jobs That Finish Unattended After the Self-Recovery Fixes (M-68)
 - The Combined Local Reader on Corpus v2 (M-69)
+- Releasing a Hosted-Supported Blocker From the Hand Check, on M-54's Labels (M-71)

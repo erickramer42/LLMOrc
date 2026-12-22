@@ -256,3 +256,47 @@ the three checklist-only classes (`count_under_error`, `start_before_gui_owns`, 
 each. All met: the setting is a candidate for one measurement on corpus v3 (held out), and nothing ships from this entry. Otherwise
 not a candidate, and the result lists per question whether a run raised it and whether the raise was a valid blocker, so a failing
 question can be cut alone.
+
+## M-71: Releasing a Hosted-Supported Blocker From the Hand Check, on M-54's Labels
+
+Status: Registered 2026-12-22; no label exists before 2026-12-28, so it is scored at M-54's stop.
+Registered: pending
+
+Question: of the blockers the release rule of [ADR-0167](review-pipeline-checks.md#adr-0167-a-blocker-the-hosted-check-supports-posts-without-a-hand-check-off-by-default)
+would post with no hand check, how many are valid? The rule releases a blocker whose final hosted row is `supported`, whose quote is
+located in a changed file at the head and whose reason is unhedged, unless a veto keeps the hand check (a `safety` or `abi` label or
+`safety_globs`, addressed text, G1 or G2, a passing repro, a missing or failed row). It can only turn "waiting: hand check" into a
+REQUEST_CHANGES. [M-54](measurements-48-59.md#m-54-the-hosted-blocker-check-on-pull-request-reads-live) scores the check itself; it
+does not score this set, the hand checks saved, or what each veto holds back.
+
+Design: a second score over M-54's blind labels at M-54's stop, as [M-63](#m-63-a-written-repro-of-a-stored-havne-blocker-run-at-its-head-on-m-54s-labels)
+rides on them. No new sample, no new label, no model call and no GPU: the release reads stored rows and the files at the head, so an
+offline replay over the records equals the live decision. M-54's own measures and ship rule are untouched.
+
+Sample: M-54's arm A blockers at its stop (80, or what 2026-12-28 gives; about 48 supported and 18 on pull requests with no
+`safety` or `abi` label at the 12-22 mix), each with M-54's blind label (valid or false). The would-release set is every
+blocker with a final `supported` row that passes the release's own checks (located quote, unhedged reason, no veto but the label
+and the globs), labeled pull requests included: the label decides where the rule applies, not how well the checker judges. The
+live release set is the would-release blockers on pull requests with no safety label and no safety-globbed file.
+
+Measures: (1) would-release precision, valid over would-release, with its Wilson 95% lower bound, and the same for the live
+release set (pull requests with no label) apart; (2) the share of supported blockers released, and the share of today's hand checks the live
+release frees; (3) per veto, the supported blockers it keeps held and their valid share; (4) each
+false release, by reader and defect; (5) false releases on a safety-globbed file (a bug if any); (6) the standing blockers at
+later heads that would take the extra hosted call, and what it costs, counted from the records.
+
+Prediction (2026-12-22, before any label exists): (1) would-release precision 75 to 90%, the live set 75 to 90%; the lower bound
+over 40 or more clears 60% (36 of 48, 40 of 48 for 70%); (2) 75 to 90% of supported blockers pass the release's own checks, and
+the live release frees 25 to 45% of all supported ones, about 12 of 32 at today's counts; (3) the located-quote check holds back 0
+to 15% of supported blockers, the hedge re-read 0 to 5%, addressed text 0 to 2, G1 and G2 together 0 to 5 and a passing repro 0
+(M-63 had 0 passing repros among 20 reachable blockers); the held ones are valid 0 to 60%, below the released set's; (4) at most 1 in 5
+released is false, and each false one is a claim about behavior the quote does not show, not a missing quote; (5) 0; (6) fewer
+than 1 per 2 blockers released. Basis: [M-51](measurements-48-59.md#m-51-opus-checks-each-stored-blocker-of-the-local-reader)
+supported 74 of 247 and 69 were valid (93%), [M-30](measurements-25-36.md#m-30-are-the-boards-passed-findings-right) passed 8 of 9;
+at least 2 of the 19 supported blockers with a hand row already read as refuted by hand, so a precision near 90% is not expected.
+
+Ship rule, with at least 20 valid in the would-release set (fewer: undecided, and the labeling is extended): a Wilson 95% lower
+bound of at least 60% on the would-release set, the bar of M-30, and no false release on a safety-globbed file: `hosted_release` goes
+on in Havne's `projects.json` for its pull requests with no `safety` or `abi` label, after the owner's change of the setting.
+Below the bar, or a safety-globbed false release: it stays off, and the result lists each false release by reader and defect.
+The live set's own precision is reported, not a second bar.
