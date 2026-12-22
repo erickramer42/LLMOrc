@@ -44,9 +44,13 @@ class Report:
 
 
 def _common_dir(where: str) -> str | None:
-    done = subprocess.run(["git", "-C", where, "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                          capture_output=True, text=True, check=False)
-    return os.path.normcase(os.path.realpath(done.stdout.strip())) if done.returncode == 0 else None
+    try:
+        with subprocess.Popen(["git", "-C", where, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as proc:
+            out = proc.communicate()[0]
+    except OSError:
+        return None
+    return os.path.normcase(os.path.realpath(out.strip())) if proc.returncode == 0 and out.strip() else None
 
 
 def _from_cwd(entries: dict) -> str | None:
