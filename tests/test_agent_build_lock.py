@@ -390,6 +390,56 @@ class CommandTests(ProjectCase):
         self.assertIsNone(turn.project_build_lock(proj, str(self.root), branch="x", environ={}))
 
 
+class WaitingTests(BuildCase):
+    def wait_of(self, tree="/w/job"):
+        return build_lock.waiting_on(self.root, tree, time.time(), is_alive=lambda pid: pid != DEAD, windows=False,
+                                     table=lambda: None)
+
+    def ticket(self, tree, winpid=LIVE):
+        queue = self.root / "build.queue"
+        queue.mkdir(exist_ok=True)
+        (queue / f"{time.time_ns()}-w{winpid}-{winpid}").write_text(f"{tree}\n", encoding="utf-8")
+
+    def test_a_live_ticket_naming_the_tree_is_a_wait_for_the_slot_naming_its_holder(self):
+        self.lock(winpid=LIVE)
+        self.ticket("/w/job")
+        got = self.wait_of()
+        self.assertEqual(got.kind, "slot")
+        self.assertRegex(got.holder, r"^other ")
+
+    def test_only_a_live_ticket_of_that_tree_is_a_wait(self):
+        self.lock(winpid=LIVE)
+        cases = [("another tree", "/w/else", LIVE), ("a dead run", "/w/job", DEAD)]
+        for label, tree, winpid in cases:
+            with self.subTest(label):
+                self.ticket(tree, winpid)
+                self.assertIsNone(self.wait_of())
+        self.assertIsNone(build_lock.waiting_on(self.root / "nowhere", "/w/job", time.time()))
+
+    def test_the_holder_with_the_memory_mark_is_a_wait_for_memory_and_a_build_that_runs_is_not(self):
+        folder = self.lock(winpid=LIVE)
+        (folder / "tree").write_text("/w/job\n", encoding="utf-8")
+        self.assertIsNone(self.wait_of())
+        (folder / "memory-wait").write_text("1.0 GB free, 6 needed; biggest holder: java 8.0 GB\n", encoding="utf-8")
+        self.assertEqual(self.wait_of(), build_lock.Wait("memory", "1.0 GB free, 6 needed; biggest holder: java 8.0 GB"))
+        self.assertIsNone(self.wait_of("/w/else"))
+        (folder / "winpid").write_text(f"{DEAD}\n", encoding="utf-8")
+        self.assertIsNone(self.wait_of())
+
+    def test_the_memory_mark_stands_only_while_the_build_waits_for_memory(self):
+        frees = [1.0, 9.0]
+        seen = []
+
+        def sleep(_):
+            seen.append(self.wait_of("/w/a"))
+
+        slot = self.build(sleep=sleep, floor=6.0, free_gb=lambda: frees.pop(0), biggest=lambda: "java 8.0 GB")
+        slot.take(False, "c", self.said.append)
+        self.assertEqual([w.kind for w in seen], ["memory"])
+        self.assertIsNone(self.wait_of("/w/a"))
+        self.assertFalse((self.root / "build.lock" / "memory-wait").exists())
+
+
 class _Proj:
     def __init__(self, folder: Path):
         self.profile = folder / "profile"

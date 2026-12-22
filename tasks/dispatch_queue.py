@@ -99,7 +99,8 @@ class Entry(NamedTuple):
 
 
 def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, free_gb: Optional[float] = None,
-         min_free_gb: float = 0.0, live: Callable[[dict], bool] = lambda rec: True) -> Tuple[List[Entry], List[str]]:
+         min_free_gb: float = 0.0, live: Callable[[dict], bool] = lambda rec: True,
+         machine: Optional[str] = None) -> Tuple[List[Entry], List[str]]:
     """Each item not yet run with what blocks it now (None when it can start), and the ids that have a job record."""
     have = {r["item"] for r in records}
     merged = {r["item"] for r in records if r["state"] == "merged"}
@@ -118,6 +119,8 @@ def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, f
             blocker = f"waits for {item.after}: no merged pull request for it yet"
         elif free_gb is not None and free_gb < min_free_gb:
             blocker = f"free memory {free_gb:.1f} GB is under min_free_gb {min_free_gb:g}"
+        elif machine:
+            blocker = machine
         elif len(busy) + started >= max_jobs:
             blocker = f"all {max_jobs} job slots are in use"
         elif len(open_prs) >= max_open:

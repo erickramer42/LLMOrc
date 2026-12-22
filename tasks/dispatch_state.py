@@ -44,7 +44,7 @@ def new_record(item_id: str, kind: str, text: str, model: str, effort: str, safe
             "started": stamp(), "ended": None, "state": "running", "tokens": 0, "cache_read_tokens": 0, "cost": 0.0, "cost_est": False, "wall_min": 0.0,
             "pr": None, "head": None, "lane": None, "log": None, "reported": None, "note": None, "stop": None, "denials": 0, "first_denial": None,
             "fault": None, "holder": None, "retry": None, "prev_worktree": None, "hand_armed": False, "rechecks": 0, "recheck_told": False,
-            "intent": intent, "owner_armed": False, "cold_wait_told": False, "cold_wait_since": None}
+            "waits": {}, "wait_min": 0.0, "intent": intent, "owner_armed": False, "cold_wait_told": False, "cold_wait_since": None}
 
 
 def write(state_dir: Path, rec: dict, sleep: Callable[[float], None] = time.sleep) -> None:
