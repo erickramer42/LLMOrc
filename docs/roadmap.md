@@ -26,7 +26,7 @@ Any repository adopts review, the board, lanes and hooks as project config rathe
 
 A pool should recover from a dead worker with no person. Claims carry a lease ([ADR-0022](decisions/task-board-claims.md)), and a pool claim whose pass no longer runs ends and counts against the retry cap. Planned: every claim expires when its pass dies ([ADR-0022](decisions/task-board-claims.md)), retries stay capped, and the pool reports what it recovered, so a stalled read returns to the queue without a restart.
 
-A dispatcher job that ends blocked needs the same recovery. Planned: the owner approves one extra fix round on a blocked job, and the dispatcher runs it as a fix job on the same branch with the blocker as its brief, so a blocked job returns to merge-ready without a lane taking it over by hand.
+A dispatcher job that ends blocked gets the same recovery. The owner approves one extra fix round with `dispatch fix <pr> --extra-round`, and the dispatcher runs it as a fix job on the same branch with the blocker as its brief, so a blocked job returns to merge-ready without a lane taking it over by hand.
 
 ## UI copy review
 

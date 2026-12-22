@@ -99,6 +99,24 @@ class ExtraRound(unittest.TestCase):
             self.assertIn("started as the extra round", self.said[-1])
         self.assertEqual(len(self.fixes()), 3)
 
+    def test_a_blocked_job_with_nothing_held_runs_its_blocker_as_the_brief(self):
+        last = max(dispatch_state.read_all(self.cfg.state_dir), key=lambda r: r["round"])
+        last["note"] = "moved: the branch head abc1234 is not the job's last"
+        dispatch_state.write(self.cfg.state_dir, last)
+        with mock.patch.object(dispatch_end, "held_items", return_value=[]):
+            self.assertEqual(self.extra(), 0)
+        self.assertIn("started as the extra round", self.said[-1])
+        new = max(self.fixes(), key=lambda r: r["round"])
+        self.assertIn("moved: the branch head abc1234", new["owner_note"])
+        self.popen.assert_called_once()
+
+    def test_a_fix_rounds_stop_is_not_repeated_as_a_note(self):
+        last = max(dispatch_state.read_all(self.cfg.state_dir), key=lambda r: r["round"])
+        last.update(note="held after 2 fix rounds", stop="fix_rounds")
+        dispatch_state.write(self.cfg.state_dir, last)
+        self.assertEqual(self.extra(["a.py:1"]), 0)
+        self.assertEqual(max(self.fixes(), key=lambda r: r["round"])["owner_note"], "")
+
     def test_only_and_note_need_extra_round(self):
         args = SimpleNamespace(action="fix", target="7", project="demo", only=["a.py:1"], note=None, extra_round=False)
         with mock.patch.object(dispatch.dispatch_config, "load", return_value=self.cfg), \
