@@ -44,7 +44,7 @@ class WaitsAreNotWork(unittest.TestCase):
         return m
 
     def test_a_call_pending_in_the_build_line_never_trips_the_tool_budget_and_its_work_after_does(self):
-        for kind in ("slot", "memory"):
+        for kind in ("slot", "memory", "test"):
             with self.subTest(kind):
                 m = self.call(max_tool_min=30)
                 m.observe(10 * MIN, kind)
@@ -210,12 +210,18 @@ class StatusNamesTheWait(unittest.TestCase):
         for rec in (running, ended):
             dispatch_state.write(cfg.state_dir, rec)
         said = []
-        wait = lambda rec: build_lock.Wait("slot", "other-tree 4m") if rec["item"] == "x" else None  # noqa: E731
-        dispatch.status(cfg, said.append, alive=lambda pid: True, every=True, waiting=wait)
-        lines = {line.split()[0]: line for line in said if line[0] in "xy"}
-        self.assertIn("; waiting on the build slot, held by other-tree 4m", lines["x"])
-        self.assertIn("; waited 12.5m on the build slot, 2m for memory", lines["y"])
-        self.assertNotIn("waiting", lines["y"])
+        kind = ["slot"]
+        wait = lambda rec: build_lock.Wait(kind[0], "other-tree 4m") if rec["item"] == "x" else None  # noqa: E731
+        ended["waits"]["test"] = 3.0
+        dispatch_state.write(cfg.state_dir, ended)
+        for kind[0], phrase in (("slot", "the build slot, held by"), ("test", "the test line, held by")):
+            with self.subTest(kind[0]):
+                said.clear()
+                dispatch.status(cfg, said.append, alive=lambda pid: True, every=True, waiting=wait)
+                lines = {line.split()[0]: line for line in said if line[0] in "xy"}
+                self.assertIn(f"; waiting on {phrase} other-tree 4m", lines["x"])
+                self.assertIn("; waited 12.5m on the build slot, 2m for memory, 3m in the test line", lines["y"])
+                self.assertNotIn("waiting", lines["y"])
 
 
 if __name__ == "__main__":

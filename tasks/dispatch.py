@@ -28,7 +28,8 @@ from tasks.projects import ProjectError, load_project
 
 ACTIONS = ("plan", "fill", "status", "job", "wait", "fix", "drop", "resume", "answer")
 Say = Callable[[str], None]
-WAIT_TEXT = {"slot": "on the build slot", "memory": "for memory"}
+WAIT_TEXT = {"slot": "on the build slot", "memory": "for memory", "test": "in the test line"}
+WAITING_NOW = {"slot": "the build slot, held by", "memory": "memory:", "test": "the test line, held by"}
 ENDED = ("running", "merged", "closed", "dropped")
 PERSONS = ("blocked", "stopped", "failed", "lost", "unfinished", "question", "merged", "closed", "dropped")
 
@@ -151,7 +152,7 @@ def sweep(cfg: Config, records: List[dict], hub: Optional[Hub], notify: Optional
 def _waits(rec: dict, waiting: Callable) -> str:
     """What a job's line says of waiting: the live wait with its holder when it runs, the minutes it waited once they are in the record."""
     now = waiting(rec) if rec["state"] == "running" else None
-    parts = [f"waiting on {'the build slot, held by' if now.kind == 'slot' else 'memory:'} {now.holder}"] if now else []
+    parts = [f"waiting on {WAITING_NOW[now.kind]} {now.holder}"] if now else []
     if rec.get("wait_min"):
         parts.append("waited " + ", ".join(f"{rec['waits'][k]:g}m {WAIT_TEXT[k]}" for k in WAIT_TEXT if k in rec["waits"]))
     return "; " + "; ".join(parts) if parts else ""

@@ -16,6 +16,7 @@ from agent_tools import lane_status, test_lock
 
 MARKER = "AGENT_TOOLS_BUILD_LOCK"
 NAME = "build"
+TEST_NAME = "verify"
 MEMORY_MARK = "memory-wait"
 GIB = 1024 ** 3
 DEFAULT_MEMORY_WAIT_S = 600.0
@@ -127,7 +128,7 @@ def normal(path: str) -> str:
 
 
 class Wait(NamedTuple):
-    """A run held back by the build line: `slot` queued behind the holder, `memory` holding the slot under the floor; `holder` says what it waits on."""
+    """A run held back: `slot` queued in the build line behind the holder, `memory` holding the slot under the floor, `test` queued in the test line; `holder` says what it waits on."""
     kind: str
     holder: str
 
@@ -141,25 +142,35 @@ def live_holder(root: Path, now: float, is_alive=lane_status.alive, windows: boo
     return held if held and test_lock.holder_alive(q.lock, q.me, now, is_alive, windows, table) else ""
 
 
-def waiting_on(root: Path, tree: str, now: float, is_alive=lane_status.alive, windows: bool = os.name == "nt",
-               table=test_lock.msys_table) -> Wait | None:
-    """Whether a run for `tree` waits in the build line right now, read from the state folder alone: a live ticket in
-    the queue that names the tree is a wait for the slot, and a live holder that is the tree with the memory mark is a
-    wait for the floor. A dead run's ticket or lock is no wait."""
-    q = test_lock.Queue(root, NAME, test_lock.Who(0, 0, tree), is_alive=is_alive, clock=lambda: now, windows=windows,
-                        table=table)
+def _queued(q: test_lock.Queue, tree: str, now: float, is_alive, windows: bool, table) -> bool:
     mine = normal(tree)
     try:
         tickets = sorted(p for p in q.queue.iterdir() if p.is_file())
     except OSError:
-        tickets = []
-    if any(normal(test_lock.file_text(p)) == mine and test_lock.ticket_alive(p, q.me, now, is_alive, windows, table)
-           for p in tickets):
+        return False
+    return any(normal(test_lock.file_text(p)) == mine and test_lock.ticket_alive(p, q.me, now, is_alive, windows, table)
+               for p in tickets)
+
+
+def waiting_on(root: Path, tree: str, now: float, is_alive=lane_status.alive, windows: bool = os.name == "nt",
+               table=test_lock.msys_table) -> Wait | None:
+    """Whether a run for `tree` waits in a line right now, read from the state folder alone: a live ticket in the
+    build queue that names the tree is a wait for the slot, a live holder that is the tree with the memory mark is a
+    wait for the floor, and a live ticket in the test queue that names it is a wait for the tests. A dead run's ticket
+    or lock is no wait."""
+    def line(name: str) -> test_lock.Queue:
+        return test_lock.Queue(root, name, test_lock.Who(0, 0, tree), is_alive=is_alive, clock=lambda: now,
+                               windows=windows, table=table)
+
+    q = line(NAME)
+    if _queued(q, tree, now, is_alive, windows, table):
         return Wait("slot", live_holder(root, now, is_alive, windows, table) or "a holder that is gone")
     note = test_lock.file_text(q.lock / MEMORY_MARK)
-    if note and normal(test_lock.file_text(q.lock / "tree")) == mine \
+    if note and normal(test_lock.file_text(q.lock / "tree")) == normal(tree) \
             and test_lock.holder_alive(q.lock, q.me, now, is_alive, windows, table):
         return Wait("memory", note)
+    if _queued(line(TEST_NAME), tree, now, is_alive, windows, table):
+        return Wait("test", lane_status.lock_line(root, now).removeprefix("test lock: "))
     return None
 
 

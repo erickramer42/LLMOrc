@@ -395,8 +395,8 @@ class WaitingTests(BuildCase):
         return build_lock.waiting_on(self.root, tree, time.time(), is_alive=lambda pid: pid != DEAD, windows=False,
                                      table=lambda: None)
 
-    def ticket(self, tree, winpid=LIVE):
-        queue = self.root / "build.queue"
+    def ticket(self, tree, winpid=LIVE, line="build"):
+        queue = self.root / f"{line}.queue"
         queue.mkdir(exist_ok=True)
         (queue / f"{time.time_ns()}-w{winpid}-{winpid}").write_text(f"{tree}\n", encoding="utf-8")
 
@@ -415,6 +415,17 @@ class WaitingTests(BuildCase):
                 self.ticket(tree, winpid)
                 self.assertIsNone(self.wait_of())
         self.assertIsNone(build_lock.waiting_on(self.root / "nowhere", "/w/job", time.time()))
+
+    def test_a_live_ticket_in_the_test_line_is_a_wait_for_the_tests_and_a_build_ticket_wins(self):
+        cases = [("live", "/w/job", LIVE, "test"), ("another tree", "/w/else", LIVE, None), ("dead", "/w/job", DEAD, None)]
+        for label, tree, winpid, kind in cases:
+            with self.subTest(label):
+                shutil.rmtree(self.root / "verify.queue", ignore_errors=True)
+                self.ticket(tree, winpid, line="verify")
+                got = self.wait_of()
+                self.assertEqual(got.kind if got else None, kind)
+        self.ticket("/w/job", line="build")
+        self.assertEqual(self.wait_of().kind, "slot")
 
     def test_the_holder_with_the_memory_mark_is_a_wait_for_memory_and_a_build_that_runs_is_not(self):
         folder = self.lock(winpid=LIVE)
