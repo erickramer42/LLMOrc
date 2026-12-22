@@ -13,6 +13,7 @@ from agent_tools import VERSION, build_lock, lane_status, mutants, test_lock
 
 KEYS = ("build", "test", "whole", "before_test")
 PLACE = re.compile(r"\{(\w+)\}")
+DEFAULTED = re.compile(r"\$\{(\w+):-([^}]*)\}")
 KNOWN = ("main", "tree", "tmp")
 STEP_CHARS = 100
 
@@ -86,6 +87,8 @@ def _argv(value) -> bool:
 
 
 def expand(text: str, places: dict) -> str:
+    """The text with `${NAME:-default}` read from the environment (the default when NAME is unset or empty) and each {place} filled."""
+    text = DEFAULTED.sub(lambda m: os.environ.get(m.group(1)) or m.group(2), text)
     return PLACE.sub(lambda m: places.get(m.group(1), m.group(0)), text)
 
 

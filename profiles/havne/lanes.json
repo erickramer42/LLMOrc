@@ -233,7 +233,7 @@
           "scripts/verify.sh"
         ],
         "env": {
-          "HAVNE_VS_DIR": "C:/Program Files (x86)/Microsoft Visual Studio/18/BuildTools"
+          "HAVNE_VS_DIR": "${HAVNE_VS_DIR:-C:/Program Files (x86)/Microsoft Visual Studio/18/BuildTools}"
         }
       },
       "linux": {

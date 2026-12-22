@@ -345,7 +345,21 @@ class CommandTests(ConfigTests):
         root, plan = turn.load(_Proj(self.dir), "linux")
         self.assertEqual(plan.queue, "linux")
         self.assertTrue(str(root).endswith("verify-turn"))
-        self.assertEqual(turn.load(_Proj(self.dir), "verify")[1].env.get("HAVNE_VS_DIR", "")[:2], "C:")
+        env = turn.load(_Proj(self.dir), "verify")[1].env
+        where = turn.places("t", "m", "x")
+        with mock.patch.dict(os.environ, {"HAVNE_VS_DIR": "", "HAVNE_WSL_SRC": "mine"}):
+            self.assertEqual(turn.expand(env["HAVNE_VS_DIR"], where)[:2], "C:")
+        with mock.patch.dict(os.environ, {"HAVNE_VS_DIR": "D:/vs"}):
+            self.assertEqual(turn.expand(env["HAVNE_VS_DIR"], where), "D:/vs")
+
+    def test_a_plain_env_value_still_overrides_the_environment(self):
+        config = json.loads((REPO_ROOT / "profiles" / "havne" / "lanes.json").read_text(encoding="utf-8"))
+        self.write_lanes(config)
+        env = turn.load(_Proj(self.dir), "linux")[1].env
+        with mock.patch.dict(os.environ, {"HAVNE_WSL_SRC": "mine"}):
+            merged = {**os.environ, **{k: turn.expand(v, turn.places("/a/tree", "/m", "/t"))
+                                       for k, v in env.items()}}
+        self.assertEqual(merged["HAVNE_WSL_SRC"], "$HOME/src/tree")
 
 
 class _Proj:

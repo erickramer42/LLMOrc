@@ -219,6 +219,10 @@ class SetRowTests(ProjectCase):
         self.assertLessEqual(len(row), 400)
         self.assertTrue(row.endswith("...|".replace("|", " |")))
         self.assertIn("clause number 0;", row)
+        status, out, _ = self.set_row("havne3", text)
+        dropped = out.split(": ", 1)[1].strip()
+        self.assertRegex(out, rf"^cut {len(dropped)} characters to fit the line cap: clause number \d+")
+        self.assertTrue(text.endswith(dropped))
 
     def test_a_field_names_the_column_to_set(self):
         self.assertEqual(self.set_row("havne2", "model-z", "--field", "Model")[0], 0)

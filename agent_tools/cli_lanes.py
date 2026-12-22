@@ -77,11 +77,13 @@ def board_command(args) -> int:
         what = "set the row" if args.board_command == "set-row" else f"{args.board_command} the board"
         print(f"cannot {what}: {exc}", file=sys.stderr)
         return 2
+    if edit.dropped:
+        print(f"cut {len(edit.dropped)} characters to fit the line cap: {edit.dropped}")
     held = "" if edit.written else (
         "dry run: nothing written" + ("" if args.dry_run else "; the file is tracked, pass --apply to write it"))
     if args.json:
         return _json({"key": edit.key, "line": edit.line_no, "old": edit.old, "new": edit.new,
-                      "written": edit.written, "diff": board_rows.diff(edit), "note": held}, 0)
+                      "written": edit.written, "dropped": edit.dropped, "diff": board_rows.diff(edit), "note": held}, 0)
     if edit.written:
         return 0
     print("\n".join(board_rows.diff(edit) + ([held] if held else [])))
