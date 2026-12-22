@@ -29,13 +29,12 @@ REPORTED = ("merge-ready", "blocked", "stopped", "unfinished", "question")
 Notify = Callable[[str, str], str]
 
 
-def spawn(cfg: Config, rec: dict, popen: Callable = subprocess.Popen) -> int:
-    """The runner for the job as a detached process; its pid."""
-    log = cfg.state_dir / "logs" / f"{rec['item']}-{rec['round']}.runner.log"
+def detach(cfg: Config, args: List[str], log: Path, popen: Callable = subprocess.Popen) -> int:
+    """`python -m tasks dispatch <args>` as a detached process that writes to the log; its pid."""
     log.parent.mkdir(parents=True, exist_ok=True)
     with log.open("ab") as out:
         def start(flags: int):
-            return popen([sys.executable, "-m", "tasks", "dispatch", "job", rec["item"], "--project", cfg.project],
+            return popen([sys.executable, "-m", "tasks", "dispatch", *args, "--project", cfg.project],
                          cwd=str(REPO_ROOT), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                          creationflags=flags, close_fds=True, env=dispatch_env.process_env(cfg))
         try:
@@ -43,6 +42,11 @@ def spawn(cfg: Config, rec: dict, popen: Callable = subprocess.Popen) -> int:
         except PermissionError:
             proc = start(hidden_console.flags(new_group=True))
     return proc.pid
+
+
+def spawn(cfg: Config, rec: dict, popen: Callable = subprocess.Popen) -> int:
+    """The runner for the job as a detached process; its pid."""
+    return detach(cfg, ["job", rec["item"]], cfg.state_dir / "logs" / f"{rec['item']}-{rec['round']}.runner.log", popen)
 
 
 def launch(cfg: Config, rec: dict, popen: Callable = subprocess.Popen) -> bool:

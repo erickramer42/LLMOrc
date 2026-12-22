@@ -8,6 +8,8 @@ from agent_tools import build_lock, lane_config, lane_status
 from tasks.dispatch_config import Config
 from tasks.projects import ProjectError, load_project
 
+SLOT_HELD = "the build slot is held by "
+
 
 def _project(cfg: Config):
     try:
@@ -58,11 +60,21 @@ def gpu_holder() -> str:
     return build_lock.loaded_model()
 
 
+def slot_holder(cfg: Config, proj=None, now: Optional[float] = None) -> str:
+    """The tree holding the build slot and for how long, empty when it is free or not configured."""
+    root = state_folder(proj or _project(cfg))
+    return lane_status.build_holder(root, time.time() if now is None else now) if root else ""
+
+
+def slot_blocked(reason: Optional[str]) -> bool:
+    """Whether a start's blocker is the held build slot."""
+    return bool(reason) and reason.startswith(SLOT_HELD)
+
+
 def machine_wait(cfg: Config, proj=None, now: Optional[float] = None, gpu: Callable[[], str] = gpu_holder) -> Optional[str]:
     """Why a start waits for the machine (the build slot held, the GPU loaded), or None; memory is the caller's own check."""
-    root = state_folder(proj or _project(cfg))
-    held = lane_status.build_holder(root, time.time() if now is None else now) if root else ""
+    held = slot_holder(cfg, proj, now)
     if held:
-        return f"the build slot is held by {held}"
+        return f"{SLOT_HELD}{held}"
     loaded = gpu() if cfg.wait_gpu else ""
     return f"the GPU holds {loaded}" if loaded else None
