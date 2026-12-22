@@ -39,7 +39,7 @@ Each module's docstring says its boundary; [design.md](design.md) says how the p
 | `.agent_tools/` | `start.example.json`, the template of the git-ignored local config for `agent_tools start`: notes file, trunk, smoke command and health project ([ADR-0122](decisions/agent-tools-fixes.md#adr-0122-one-session-start-check-before-new-work)) |
 | `.github/workflows/` | CI on Python 3.11 and 3.13, no model |
 | `pyproject.toml` | The core's one dependency, the `mcp`, `web`, `otel` and `dev` extras (pinned) and the ruff rules |
-| `docs/*.md`, `README.md`, `STATUS.md` | The design, results, usage and guides |
+| `docs/*.md`, `README.md`, `STATUS.md` | The design, results, usage and guides; [roadmap.md](roadmap.md) holds the planned directions |
 
 **Dependency order (acyclic):** `profiles`, `diff_reader` and
 `review_fixtures` and `gpu_guard` are leaves, then `pack_arith`, `pack_guards` and
