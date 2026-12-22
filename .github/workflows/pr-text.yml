@@ -9,6 +9,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
@@ -16,3 +18,9 @@ jobs:
       - name: Title and body follow the message rules
         run: |
           python -m agent_tools prose-check --event "$GITHUB_EVENT_PATH" --strict || { echo "::error::edit the pull request title or body so each line above passes (agent_tools/prose_tells.py holds the rules); the check reruns on edit"; exit 1; }
+      - name: Changed command-line files touch their doc
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python scripts/docs_map.py check "$BASE" HEAD || { echo "::error::touch the mapped doc, or add a line Docs: none (<why>) to the pull request body; the check reruns on edit"; exit 1; }
