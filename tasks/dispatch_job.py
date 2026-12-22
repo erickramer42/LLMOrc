@@ -33,7 +33,7 @@ FOREGROUND = ("Run every build and test in the foreground and wait for it in the
 RESUMED = "This worktree holds uncommitted work from the last round: read it, finish it and commit it."
 ASK = ("When the task, the code and the decisions on record leave a choice you cannot make, and a wrong guess costs more "
        "than a round trip, do not guess: commit and push the branch, open no pull request (this replaces the land step "
-       "above), and end your final message with one line `QUESTION: X or Y? lean X`. A person answers and the next "
+       "below), and end your final message with one line `QUESTION: X or Y? lean X`. A person answers and the next "
        "round continues from your pushed work.")
 ANSWERED = "A person answered your question ({question}): {answer}\n\nContinue from the committed work in this worktree."
 QUESTION_LINE = re.compile(r"^QUESTION:\s*(\S.*)$", re.M)
@@ -76,7 +76,7 @@ def prompt(footer: str) -> str:
 
 
 def task_with_land(text: str, safety_body: Optional[Path] = None) -> str:
-    return f"{text}\n\n{SAFETY_LAND.format(body=safety_body) if safety_body else LAND}\n\n{ASK}"
+    return f"{text}\n\n{ASK}\n\n{SAFETY_LAND.format(body=safety_body) if safety_body else LAND}"
 
 
 def argv(cfg: Config, rec: dict, files: Files) -> List[str]:

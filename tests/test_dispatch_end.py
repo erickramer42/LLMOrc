@@ -339,7 +339,7 @@ class Fill(unittest.TestCase):
         dispatch.status(self.cfg, lines.append, alive=lambda pid: False, every=True)
         self.assertEqual(len(lines), 2)
         self.assertRegex(lines[0], r"^one task0 lost - \d+m$")
-        self.assertEqual(lines[1], "counts: lost 1, unverified 0, failed 0; stops: none; armed after a hand check 0; armed by the owner 0; rechecks 0")
+        self.assertEqual(lines[1], "counts: lost 1, unverified 0, failed 0; stops: none; armed after a hand check 0; armed by the owner 0; answered by a person 0; rechecks 0")
 
 
 class Events(unittest.TestCase):
