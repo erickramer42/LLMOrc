@@ -517,6 +517,28 @@ class Events(unittest.TestCase):
             self.assertEqual(out, [])
             handle.assert_not_called()
 
+    def test_a_merge_or_close_starts_one_detached_fill_only_where_it_can_run(self):
+        cases = [
+            ("a dispatch project", True, None, "dispatch fill started (pid 4242)", 1),
+            ("a project with no dispatch block", False, None, None, 0),
+            ("writes stopped", True, "stop-writes is set", None, 0),
+        ]
+        for what, has_block, stopped, want, spawned in cases:
+            with self.subTest(what):
+                popen = mock.Mock(return_value=mock.Mock(pid=4242))
+                with mock.patch.object(dispatch_event, "load", return_value=self.cfg if has_block else None), \
+                        mock.patch.object(dispatch_event.stop_writes, "reason", return_value=stopped):
+                    out = dispatch_event.start_fill(mock.Mock(), "demo", popen)
+                self.assertEqual(out, [want] if want else [])
+                self.assertEqual(popen.call_count, spawned)
+                if spawned:
+                    self.assertEqual(popen.call_args.args[0][-4:], ["dispatch", "fill", "--project", self.cfg.project])
+
+    def test_the_webhook_fill_hook_runs_the_dispatch_event(self):
+        with mock.patch.object(dispatch_event, "start_fill", return_value=["f"]) as start:
+            self.assertEqual(gh_webhook._hook(mock.Mock(), "demo", mock.Mock(), gh_webhook.FILL, None), ["f"])
+        start.assert_called_once()
+
     def test_the_webhook_hook_for_a_ci_line_runs_the_dispatch_event_with_the_runs_branch_and_hold(self):
         run = (5, "dispatch/x", HEAD, "failure", 1, "CI")
         with mock.patch.object(ci_line, "announce", return_value=["a"]), \
