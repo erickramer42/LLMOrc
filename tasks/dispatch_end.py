@@ -314,7 +314,8 @@ def report(rec: dict, cfg: Config) -> str:
         said = "merge-ready (auto-merge armed)"
     else:
         said = f"{state}: {rec['note']}"
-    nxt = {"merge-ready": "arm it" if rec["safety"] else "merge it", "ready": "wait for its checks"}.get(
+    nxt = {"merge-ready": "arm it" if rec["safety"] else "merge it", "ready": "wait for its checks",
+           "question": f'dispatch answer {rec["item"]} --text "<answer>" --project {cfg.project}'}.get(
         state, "read the job log and decide")
     pr = f"#{rec['pr']}" if rec.get("pr") else "none"
     denied = f", {rec['denials']} denied: {rec.get('first_denial')}" if rec.get("denials") else ""

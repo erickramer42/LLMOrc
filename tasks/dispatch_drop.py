@@ -6,7 +6,7 @@ from tasks import dispatch_state
 from tasks.dispatch_config import Config, DispatchError
 from tasks.dispatch_hub import Hub, HubError
 
-DROPPABLE = ("blocked", "unfinished", "stopped", "failed", "unverified", "lost")
+DROPPABLE = ("blocked", "unfinished", "question", "stopped", "failed", "unverified", "lost")
 
 
 def _pull_open(hub: Optional[Hub], number: int) -> bool:
@@ -38,5 +38,5 @@ def drop(cfg: Config, item_id: str, why: str, say: Callable[[str], None], hub: O
     rec.update(state="dropped", dropped_why=why.strip(), dropped=now, ended=rec.get("ended") or now)
     dispatch_state.write(cfg.state_dir, rec)
     say(f"{item_id} dropped (was {was}): {why.strip()}")
-    if was == "unfinished" and rec.get("worktree"):
+    if was in ("unfinished", "question") and rec.get("worktree"):
         say(f"the worktree {rec['worktree']} stays locked: git worktree unlock it, then remove it or finish the work")

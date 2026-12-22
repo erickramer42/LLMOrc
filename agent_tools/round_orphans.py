@@ -11,6 +11,9 @@ LINE_CHARS = 110
 ENDED = ("blocked", "unfinished", "stopped", "failed", "unverified", "lost")
 DAY_SUFFIX = re.compile(r"-\d{8}$")
 RUNS = "actions/runs?event=push&per_page=100"
+SWEEP = re.compile(r"chore/(?:llmorch-)?(?:dead-code|prune-tests|dedupe)")
+SWEEP_QUIET = 30 * 60
+SWEEP_SKILL = "sweep-guardrails"
 
 
 def green_heads(runs: list[dict]) -> set[str]:
@@ -27,6 +30,34 @@ def branch_lines(heads: dict[str, str], pulls: list[dict], landed: set[str], kep
     has_pull = {p["headRefName"] for p in pulls}
     return [f"branch {name} green at {sha[:8]}, no pull request: open one" for name, sha in sorted(heads.items())
             if name not in kept and name not in has_pull and name not in landed and sha in green]
+
+
+def ci_result(runs: list[dict], sha: str) -> str:
+    """green when every workflow's newest push run at the commit succeeded, red when one failed, running for the rest, none when no push run exists."""
+    rows = [run for run in runs if run.get("head_sha") == sha]
+    if not rows:
+        return "none"
+    newest = [f.newest for f in ci.flows(rows)]
+    if any(n.get("status") == "completed" and n.get("conclusion") != "success" for n in newest):
+        return "red"
+    return "green" if all(n.get("status") == "completed" for n in newest) else "running"
+
+
+def open_command(proj, branch: str) -> str:
+    """The sweep skill's pull-request command from the project's config, cut before its first flag, with the branch filled in."""
+    block = dict(dict(proj.skills).get(SWEEP_SKILL, ()))
+    cmd = block.get("pr_cmd", "").strip("`").split(" --")[0].strip()
+    return cmd.replace("<branch>", branch) if cmd else f"open a pull request for {branch}"
+
+
+def sweep_lines(heads: dict[str, str], pulls: list[dict], landed: set[str], runs: list[dict], when: dict[str, int],
+                now: float, open_cmd) -> list[str]:
+    """One line for each sweep branch ahead of the trunk with no pull request in any state and a head quiet for 30 minutes, whatever its CI."""
+    has_pull = {p["headRefName"] for p in pulls}
+    return [f"sweep branch {name} at {sha[:8]}, CI {ci_result(runs, sha)}, no pull request: {open_cmd(name)}"
+            for name, sha in sorted(heads.items())
+            if SWEEP.match(name) and name not in has_pull and name not in landed
+            and now - when.get(name, 0) >= SWEEP_QUIET]
 
 
 def worktree_lines(trees: list[owner.Tree], dirty: dict[str, str], held: set[str], idle: dict[str, float | None],
@@ -91,7 +122,11 @@ def read(proj, records: Path, run, ci_gh, pulls: list[dict], now: float) -> list
     landed = {m.removeprefix(f"{prune.REMOTE}/") for m in merged}
     kept = set(prune.ALWAYS_KEPT) | {p["baseRefName"] for p in pulls} | {trunk.removeprefix(f"{prune.REMOTE}/")}
     runs = (ci_gh.json(RUNS) or {}).get("workflow_runs") or []
-    lines = branch_lines(heads, pulls, landed, kept, green_heads(runs))
+    plain = {n: sha for n, sha in heads.items() if not SWEEP.match(n)}
+    lines = branch_lines(plain, pulls, landed, kept, green_heads(runs))
+    stamps = prune._git(root, ["for-each-ref", "--format=%(refname:short)%09%(committerdate:unix)", f"refs/remotes/{prune.REMOTE}"], run)
+    when = {k.removeprefix(f"{prune.REMOTE}/"): int(v) for k, _, v in (row.partition("\t") for row in stamps.splitlines()) if v.isdigit()}
+    lines += sweep_lines(heads, pulls, landed, runs, when, now, lambda name: open_command(proj, name))
     trees = owner.parse_trees(prune._git(root, ["worktree", "list", "--porcelain"], run))
     folder, _, hours = prune_archive.settings(proj)
     folder = folder or records / "prune" / "archive" / proj.name

@@ -12,6 +12,7 @@ from tasks.dispatch_config import Config
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 GIT_TIMEOUT_S = 20
+CLIENT_TOOL_CEILING_MIN = 24 * 60
 
 
 class EnvError(RuntimeError):
@@ -85,7 +86,7 @@ def build(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
     data, _ = settings_hooks.merge({}, settings_hooks.wanted(root.as_posix(), args, True, False))
     minutes = cfg.budget("max_tool_min")
     if minutes:
-        ms = str(int(minutes * 60_000))
+        ms = str(CLIENT_TOOL_CEILING_MIN * 60_000)
         data["env"] = {**data.get("env", {}), "BASH_MAX_TIMEOUT_MS": ms, "BASH_DEFAULT_TIMEOUT_MS": ms}
     files.settings.parent.mkdir(parents=True, exist_ok=True)
     files.settings.write_text(json.dumps(data, indent=2), encoding="utf-8")

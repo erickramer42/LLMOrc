@@ -1,92 +1,14 @@
-# Measurements 61 and after
+# Measurements 63 and after
 
-The pool's measurements from M-61: each prediction as registered, the result and the decision.
-
-## M-61: Prompt Cache Ordering of the Pool's Reads, Cost per Read
-
-Status: Registered 2026-12-16; the baseline phase starts with this commit.
-Registered: 4d78f854c6144af37a77fd93a7c83b29383aaca6
-
-Question: does `pool.cache_order` (ADR-0130) lower the pool's cost per read at no loss of findings? Sample: Havne's done reads on the
-pool's own route, by the ledger's `cache_order` flag and token fields. Phase 1, the baseline, is every read from this commit through
-2026-12-23 with the switch off (no flip). Phase 2 is 10 days from 2026-12-24 with `cache_order` set in local projects.json on 12-24, 26,
-28, 30 and 2027-01-01 and off on the other five; each read counts by its own row's flag, not the day. A later read is one whose pull
-request head and model had an earlier read less than 5 minutes before (by row time).
-
-Measures, per model: mean `cost_usd` per read; cache-read share of input, `cache_read_tokens` over input, cache read and cache write
-tokens; both for later reads and first reads; stored findings per done read; failed reads per read. Costs are compared as the ratio of on
-to off within a model, weighted by the off phase's model mix.
-
-Prediction (2026-12-16, before any sample): baseline cache-read share 5% to 35% of input (the command's system prompt is already cached
-across calls), later reads no more than 10 points above first reads. On: later reads 50% to 80%, all reads 25% to 50%; later-read cost 15%
-to 30% under off, all reads 5% to 10% under, first reads 0% to 8% over (the write premium); findings per read within 15% of off.
-
-Ship rule: with at least 40 later reads in each of phase 2's arms (else phase 2 runs 7 more days once), `cache_order` is set on in the
-default when later-read cost on is at most 0.85 of off, all-read cost at most 0.95, findings per done read at least 0.85 of off, and
-failed reads per read at most 5 points above off, and the all-read cost difference exceeds the difference between the baseline's first and
-second halves. Otherwise it stays off and the ADR records why. No spend beyond the pool's own reads.
-
-## M-62: A Written Repro of a Stated Blocker, on This Repository's Own Bugs, Pilot
-
-Status: Run 2026-12-16; the gate is met, so a measurement on M-54's labeled blockers is registered next.
-Registered: 659e51e693b75ab617bcf546d29b2efd284fb230
-
-Question: told a blocker's claim, can a worker write one test that fails at the head because of that defect and passes once it is
-fixed? [M-58](measurements-55-60.md#m-58-an-executable-verifier-on-this-repositorys-own-bugs-pilot) found 0 of 10 buggy heads failed
-when the worker knew only the change's subject, since each known bug sits in a case the subject leaves unstated. Here the worker is
-told the case, so a miss is the writing, not the reach. A blocker's repro ([ADR-0105](review-pipeline-checks.md)) is judged on
-what it does at the head and at the fix. The pilot screens and does not rank: 10 heads resolve a share in steps of 0.1.
-
-Sample: the 10 buggy heads of `docs/fixtures/m58_heads.json`, one run each, and for each head its first-listed known bug (the other
-4 are not sampled). The input is the corpus's own text for that bug, `claim: <summary>; file: <file>`, with the head's subject and
-diff; the corpus text is fuller than a reader's blocker, so the result is a ceiling. Worker: M-58's command (headless `--model
-sonnet`, tools Read, Grep, Glob, Write, Edit and Bash limited to `python -m unittest`, throwaway worktree at the head, socket guard,
-no network beyond the API hosts), with instructions `rp1` that ask for `tests/test_repro_probe.py`, a unittest test that fails at
-this commit because of the stated defect and passes once it is fixed, or no file when it cannot. The file is run alone in a fresh
-worktree at the head through the runner of ADR-0105. When it fails there, the same file is run in a fresh worktree at the known
-bug's `fixed_by` commit. The worker never sees the fix.
-
-Counts: a repro fails when the run exits nonzero and the log shows a test ran; a log with `Failed to import test module`, a
-`SyntaxError` or no test run is broken, listed and not a fail. Sound: a failing repro that exits 0 at `fixed_by`.
-
-Measures: (1) repros that fail at the head, of 10; (2) of those, sound; (3) of those, the share whose failing assertion names the
-known bug's file and behavior (labeled by hand from the logs in `eval_harness/m62_labels.json`, committed before scoring); (4) heads
-with no file, broken repros and infrastructure failures (timeout, worker error), listed; (5) cost and wall time per run.
-
-Prediction (2026-12-16, before any sample): (1) 5 to 8 of 10; (2) at least 90% of them; (3) at least 80%; (4) 1 to 3 with no file,
-at most 1 broken, at most 1 infrastructure failure; (5) $0.10 to $0.30 per run, total under $3, median wall 1 to 5 minutes.
-
-Ship rule: with (1) at least 6 of 10 and (2) at least 90%, a measurement on M-54's labeled blockers is registered on its own,
-with the rule that a failing repro lifts the hand-check hold and a passing or missing repro changes nothing. Otherwise that measurement is not run:
-writing the repro, not reaching the case, is the limit, and the result lists each head by what its repro did. Spend is capped at $4
-for the run, no GPU, CPU only.
-
-Result (2026-12-16, 10 runs at 3aed3f6, records `docs/fixtures/m62_runs.jsonl`, scored by `eval_harness.m62_repro score`): (1) 10 of 10
-repros fail at the head, each on an assertion about the claimed behavior; (2) 9 of those 10 pass at the fix (90%), and the tenth
-(`check_runs_stale_counted`) fails at `3567775` with `ValueError: too many values to unpack (expected 2)`, because that commit
-changed what `GitHub.checks` returns, so the repro does not run there; (3) 10 of 10 name the known bug's behavior, labeled by hand
-from the logs in `eval_harness/m62_labels.json`, written after a first score that read no labels (the gate does not read them);
-(4) no head without a file, no broken repro, no infrastructure failure; (5) mean cost $0.13 a run (range $0.07 to $0.23), total
-$1.27, median wall 0.5 minutes, longest 1.0. Against the prediction: (1) is above its range (5 to 8), (4) is below it (1 to 3 with
-no file) and the median wall is below 1 to 5 minutes; (2) sits on its bound, with one unit of 10; (3) and the cost are inside. The
-runner's worktree prefix in the logs is written `<worktrees>` and one placeholder address in a probe `client-ip`.
-
-The claim given to the worker is the corpus's own summary, which states each bug's case in full: a reader's blocker is shorter
-and often vaguer, and this repository is Python with tests that run in a second, so the result is a ceiling for a writer, and it
-says nothing about Havne's C++ builds or about a blocker that is false. A repro that fails at the head is evidence only if the
-same repro passes once the defect is fixed; the drift at `3567775` is the reason the control stays in any later measurement.
-
-Decision: the gate is met (10 of 10 at least 6, 90% at least 90%), so the measurement on M-54's labeled blockers is registered on
-its own, with the promote-only rule: a failing repro lifts the hand-check hold, a passing or missing repro changes nothing. It
-needs the Havne repro allowlist widened for the build and test commands its blockers need, which is not done here.
+The measurements from M-63: each prediction as registered, the result and the decision.
 
 ## M-63: A Written Repro of a Stored Havne Blocker, Run at Its Head, on M-54's Labels
 
-Status: Registered 2026-12-16; step 1 done, no blocker run.
+Status: Registered 2026-12-16; run the night of 2026-12-21 to 12-22 on 47 blockers; not scored, it waits on M-54's labels.
 Registered: d208f9537092053b9809d2bad47fbe08f988713c
 
 Question: can a worker, told a stored blocker, write a test that fails at that blocker's head, and does a failing repro separate valid
-blockers from false ones? [M-62](#m-62-a-written-repro-of-a-stated-blocker-on-this-repositorys-own-bugs-pilot) met its gate on this
+blockers from false ones? [M-62](measurements-61-62.md#m-62-a-written-repro-of-a-stated-blocker-on-this-repositorys-own-bugs-pilot) met its gate on this
 repository's Python (10 of 10 fail at the head, 9 pass at the fix), with the corpus's full bug summary as the claim. Here the claim
 is a reader's blocker and the code is Havne's C++. The rule under test is promote-only: a failing repro lifts the hand-check hold on
 that blocker; a passing, missing or refused repro changes nothing, and no blocker is demoted by it.
@@ -139,6 +61,20 @@ runner's missing network fails the configure's googletest fetch, so the run need
 `-DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=<the clone's v1.14.0 source>` (the timed build skipped that fetch). The runner makes one
 worktree per command, so the run needs one tree for the three commands of a repro. `ctest -R` is written without `^` and `$`, which
 the runner refuses as shell syntax, so a fail is read from the named case's own result in ctest's output.
+
+Run (2026-12-21 23:04 to 12-22, `eval_harness.m63_repro run`, 47 blockers of 31 pull requests, records in
+`docs/fixtures/m63_runs.jsonl`, CPU only, the worker's calls on the API): 27 refused as outside the core targets (57%), 20 reachable. Of the 20:
+10 fail, 7 no file, 3 infrastructure, 0 passes and 0 broken. The three infrastructure rows are memory waits, not repro results: the
+GPU task of M-67 started at 23:07 and held a 20 GB model, so the build waited 900 s for 10 GB free and gave up (0.8, 2.9 and 4.3 GB
+free; the rows took 15, 68 and 50 minutes of wall). Cost $5.54 of the $40 cap, $0.28 a reachable blocker (the failing repros $0.38),
+median wall 3.0 minutes (failing repros 3.8, range 2.8 to 19.0). Against the prediction: refused is above its 20 to 50%, no file
+(35% of the reachable) is inside 20 to 40%, broken (0) is below 10 to 25%, cost is inside $0.30 to $0.80 only for the failing repros
+and median wall is below 8 to 20 minutes. Measures (1) to (3) need M-54's labels, which are not committed (M-54 is not scored), so
+the ship rule, which needs 20 reachable labeled blockers, 8 valid and 4 false, reads undecided. The 3 infrastructure blockers are
+rerun when no model holds memory.
+
+Decision: none yet; the repro stays in shadow. Scoring runs `eval_harness.m63_repro score` once M-54's labels are committed; no
+other labeler stands in for them.
 
 ## M-64: A Leaner Base Context for Lanes and the Coordinator, Tokens per Task
 
@@ -197,14 +133,6 @@ after the first posted review does not hold this one"). M-35 hand-labeled 30 fro
 found 7 held (5 held, 2 unsure), among them two flash paths that start with no restore confirmed. Frozen code is
 reverted, so those concerns now reach ADR-0092's row instead. How many of ADR-0092's own rows should have held?
 
-Sample: Havne's stored follow-up rows whose why is ADR-0092's reason, posted from 2026-12-14 to 2026-12-19 local time,
-the first 40 by posted time (all of them if fewer); each labeled by hand at its head, as in M-33: `held` (should have
-held the approval), `fine` or `unsure` (counts as `held`), with a verbatim quote from that head and one line of why.
-Labels go in a fixture under docs/fixtures/ and are committed before the result.
-
-Measures: the held share of all rows; the held share of rows on a `safety` or `abi` pull request or in a file matching
-the project's safety globs, and of the rest; the posted event of each row's review; held rows on approved reviews.
-
 Prediction (2026-12-20, before any sample): 10 to 25% of the rows are `held`, and the held share on safety-scoped rows is
 at least the share on the rest.
 
@@ -223,7 +151,7 @@ safety-scoped-at-least-the-rest part is (6% against 0%). Labels in docs/fixtures
 
 ## M-67: A Reviewer Prompt That Flags Repeated Warnings and Legal Boilerplate in UI Copy
 
-Status: Registered 2026-12-20; no sample run.
+Status: Run the night of 2026-12-21 to 12-22 and scored; the new prompt does not ship.
 Registered: f745ea5209762905f8b34194e212d09539feee12
 
 Question: does a reviewer prompt that flags UI copy repeating a warning or reading as legal boilerplate catch those problems
@@ -253,6 +181,25 @@ copy, and a longer prompt costs a little recall on the fixtures.
 Ship rule: the new prompt ships when it flags at least 60% of the seeded UI-copy problems, flags at most 1 clean control, and
 shows no recall drop on the existing review fixtures. Otherwise it stays off and the result lists each miss and each false flag.
 
+Result (152 reads, 76 per arm, records `docs/fixtures/m67_runs.jsonl`, real labels `docs/fixtures/m67_real_labels.json`, scored by
+`eval_harness.m67_ui_copy score`; a flag is any finding that cites a line of the diff, and for a seeded diff the problem line).
+Seeded problems flagged: current 8 of 20 (40%), new 17 of 20 (85%). Clean controls falsely flagged: current 16 of 20, new 10 of 20.
+Real pull requests: 27 diffs scored (two reads were unusable: 60 and 141), the 4 labeled problems among them flagged by both arms,
+and the 23 others falsely flagged 18 times by the current prompt and 17 times by the new. Recall on the existing review fixtures
+(mean share of reads naming each known bug): current 1 of 11 (9%), new 4 of 11 (36%). Flags per read: seeded 1.35 against 1.95,
+clean 1.65 against 1.55, real 3.07 against 3.04. Against the prediction: the new arm's 85% is above 50 to 80% and the current
+arm's 40% above 0 to 15%; clean false flags (10 of about 20) and real false flags (17) are far above 0 to 3 and 0 to 4; recall rose
+27 points where -5 to 0 was predicted. Misses of the new prompt: `ui_boilerplate_16`, `ui_boilerplate_17`, `ui_repeat_04`. Its
+false flags on clean controls: `ui_clean_02`, `03`, `04`, `06`, `08`, `09`, `11`, `15`, `17`, `18`; on real pull requests: 124, 126,
+139, 148, 262, 276, 304, 323, 358, 362, 382, 395, 397, 401, 406, 413, 87.
+
+The current prompt flags 80% of the clean controls and 78% of the real non-problem diffs, because any finding that cites a line
+counts, so the false-flag counts measure the reader's noise more than the new note. The new prompt lowers the clean rate from 80%
+to 50% and the real rate to 74%, and raises the seeded rate from 40% to 85%.
+
+Decision: of the three checks, the seeded rate (85% at least 60%) and the recall (no drop) pass, and clean false flags (10, at most
+1) fail, so the new prompt stays off and `LLMORCH_UI_COPY_PROMPT` stays unset. No `PROMPT_VERSION` change is made for it.
+
 ## M-68: Dispatcher Jobs That Finish Unattended After the Self-Recovery Fixes
 
 Status: Registered 2026-12-20; the sample starts with the first Havne dispatch job started after dispatch-review-fixes and
@@ -279,3 +226,33 @@ a decision.
 
 Ship rule: 70% or more unattended turns on the dispatcher for this repository (roadmap item dispatch-llmorch); below 70% drops
 dispatch-llmorch and the dispatcher stays Havne-only.
+
+## M-69: The Combined Local Reader on Corpus v2
+
+Status: Registered; no sample yet.
+Registered: d7c9995846df89dc376c792e8b8b7c5b7322cdb5
+
+Question: do computed facts, the gates and a class checklist together lift the local reader toward M-44's Opus on corpus v2? One
+configuration, `LLMORCH_LOCAL_READER_COMBINED=1` ([ADR-0166](pr-reviews.md#adr-0166-one-setting-combines-lean-computed-facts-and-a-class-checklist-for-the-local-reader-off-by-default)):
+lean DIFF FACTS (cap check, unchecked length, removed guard; the sibling-guard line cut after
+[M-46](measurements-37-47.md#m-46-computed-facts-in-the-pack-on-corpus-v2) and
+[M-48](measurements-48-59.md#m-48-fewer-computed-facts-in-the-pack-on-corpus-v2)), gates G1+G2 on by default (j14,
+[M-53](measurements-48-59.md#m-53-deterministic-gates-on-stored-blockers-held-out)) and five checklist questions, one per class only
+Opus found in [M-44](measurements-37-47.md#m-44-opus-on-corpus-v2): `backoff_overshoot`, `count_under_error`,
+`start_before_gui_owns`, `cumulative_gate_freeze`, `payload_length_unclamped`. Pack `f7-diff-facts-lean`, prompt label `+combined1`,
+`LLMORCH_PACK_FACTS_REPO` naming the Havne clone, the M-41 first stage, 9 corpus v2 fixtures topped up to 5 first attempts each
+(retries excluded), 45 in all. Items are labeled before `corpus score` runs, by an Opus-family model, a bias the result carries.
+The checklist's classes come from v2's bugs, so a v2 number is tuned-on evidence, not held-out; corpus v3 stays unopened.
+
+Prediction (before any sample): valid share of stored blockers, pooled, 45 to 65% (M-48 41% before gates, 50% with G1+G2); mean
+recall over the eleven known bugs 0.30 to 0.50 (M-48 0.236, Opus at 0.576); false blockers per run 0.35 to 0.80 (M-48 0.444); stored
+blockers per run on the two clean fixtures 0.4 to 1.0 (M-48 0.40); per class, the share of runs whose stored blocker finds the bug:
+`payload_length_unclamped` 0.8 to 1.0, `backoff_overshoot` 0.6 to 1.0, `count_under_error` 0.0 to 0.6, `start_before_gui_owns`
+0.0 to 0.4, `cumulative_gate_freeze` 0.0 to 0.6; `decode_length_8` and `frame_count_race` no lower than M-48's 3 of 5 and 1 of 5
+minus one run each; the sibling line never appears.
+
+Ship rule: valid share at least 50%, mean recall over eleven at least 0.35, false blockers per run at most 0.6 and at least two of
+the three checklist-only classes (`count_under_error`, `start_before_gui_owns`, `cumulative_gate_freeze`) found in 2 or more runs
+each. All met: the setting is a candidate for one measurement on corpus v3 (held out), and nothing ships from this entry. Otherwise
+not a candidate, and the result lists per question whether a run raised it and whether the raise was a valid blocker, so a failing
+question can be cut alone.

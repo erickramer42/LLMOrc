@@ -12,7 +12,7 @@ from typing import Callable, Iterator, List, Optional
 
 from agent_tools import lane_status
 
-STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "blocked", "unfinished", "stopped", "lost", "failed",
+STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "blocked", "unfinished", "question", "stopped", "lost", "failed",
           "unverified", "merged", "closed", "dropped")
 LOCK_WAIT_S = 30.0
 LOCK_STALE_S = 1800.0
@@ -44,7 +44,7 @@ def new_record(item_id: str, kind: str, text: str, model: str, effort: str, safe
             "started": stamp(), "ended": None, "state": "running", "tokens": 0, "cache_read_tokens": 0, "cost": 0.0, "cost_est": False, "wall_min": 0.0,
             "pr": None, "head": None, "lane": None, "log": None, "reported": None, "note": None, "stop": None, "denials": 0, "first_denial": None,
             "fault": None, "holder": None, "retry": None, "prev_worktree": None, "hand_armed": False, "rechecks": 0, "recheck_told": False,
-            "intent": intent, "owner_armed": False, "cold_wait_told": False, "cold_wait_since": None}
+            "waits": {}, "wait_min": 0.0, "intent": intent, "owner_armed": False, "question": None, "answer": None, "cold_wait_told": False, "cold_wait_since": None}
 
 
 def write(state_dir: Path, rec: dict, sleep: Callable[[float], None] = time.sleep) -> None:
@@ -111,6 +111,7 @@ def counts(records: List[dict]) -> str:
     return (f"lost {fault['lost']}, unverified {fault['unverified']}, failed {fault['failed']}; stops: {said}; "
             f"armed after a hand check {sum(1 for r in records if r.get('hand_armed'))}; "
             f"armed by the owner {sum(1 for r in records if r.get('owner_armed'))}; "
+            f"answered by a person {sum(1 for r in records if r.get('answer'))}; "
             f"rechecks {sum(r.get('rechecks') or 0 for r in records)}")
 
 

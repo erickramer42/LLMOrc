@@ -1,0 +1,176 @@
+"""A dispatcher job that ends on a question pauses in its own worktree, reports it, and an answer starts the next round."""
+
+import clean_env  # noqa: F401  # isort: skip
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from tasks import dispatch, dispatch_end, dispatch_job, dispatch_retry, dispatch_run, dispatch_state  # noqa: E402
+from tasks.dispatch_job import JobError  # noqa: E402
+from tests.dispatch_fakes import FakeClient, FakeHub, completed, make_config, raw_pull  # noqa: E402
+from tests.dispatch_fakes import result as result_event  # noqa: E402
+
+HEAD = "a" * 40
+ASKED = "Which first, the lock or the queue? lean the lock"
+
+
+def finished(text):
+    return {**result_event(), "result": text}
+
+
+class Pause(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.calls = []
+        self.sent = []
+
+    def git(self, args, **kw):
+        self.calls.append(args)
+        if "rev-parse" in args:
+            return completed(HEAD + "\n")
+        if "add" in args:
+            Path(args[args.index("add") + 3]).mkdir(parents=True, exist_ok=True)
+        return completed()
+
+    def go(self, events, kind="task", dirty=False, pushed=True):
+        cfg = make_config(self.root)
+        cfg.repo.mkdir(parents=True, exist_ok=True)
+        rec = dispatch_state.new_record("x", kind, "do x", "sonnet", "high", False, None)
+        rec["lane"] = "dispatch1"
+        if kind == "fix":
+            rec["pr"] = 7
+        with mock.patch("tasks.dispatch_job.footer", return_value="You are dispatch1.\n\nTask: x"), \
+                mock.patch("tasks.dispatch_budget.kill_tree", lambda p: None), \
+                mock.patch("tasks.dispatch_job.dirty", return_value=dirty), \
+                mock.patch("tasks.dispatch_run._pushed", return_value=HEAD if pushed else None):
+            return dispatch_run.run_job(cfg, mock.Mock(), rec, FakeHub(raw_pull(draft=True, branch="dispatch/x")),
+                                        lambda key, text: self.sent.append(text) or text, run=self.git,
+                                        popen=lambda *a, **k: FakeClient(events), fill=lambda: None)
+
+    def test_a_job_that_ends_on_a_question_pauses_with_its_work_pushed_and_the_question_reported(self):
+        out = self.go([finished(f"Pushed the lock.\nQUESTION: {ASKED}")])
+        self.assertEqual((out["state"], out["question"], out["note"], out["head"], out["pr"]), ("question", ASKED, ASKED, HEAD, None))
+        self.assertTrue(any("lock" in c for c in self.calls))
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn(f"question: {ASKED}", self.sent[0])
+        self.assertIn('dispatch answer x --text "<answer>" --project demo', self.sent[0])
+
+    def test_a_question_with_nothing_pushed_says_where_the_work_is_and_a_dirty_tree_stays_unfinished(self):
+        out = self.go([finished(f"QUESTION: {ASKED}")], pushed=False)
+        self.assertEqual(out["state"], "question")
+        self.assertIn("nothing was pushed", out["note"])
+        out = self.go([finished(f"QUESTION: {ASKED}")], dirty=True)
+        self.assertEqual(out["state"], "unfinished")
+        self.assertIn(ASKED, out["note"])
+
+    def test_only_a_clean_result_of_a_task_job_counts_as_a_question(self):
+        self.assertEqual(self.go([finished("done, no question here")])["state"], "draft")
+        self.assertEqual(self.go([finished(f"QUESTION: {ASKED}")], kind="fix")["state"], "draft")
+        errored = {**finished(f"QUESTION: {ASKED}"), "is_error": True}
+        self.assertNotEqual(self.go([errored])["state"], "question")
+
+    def test_the_last_question_line_of_the_final_message_is_the_question(self):
+        log = self.root / "stream.log"
+        events = [{"type": "assistant", "message": {"content": [{"type": "text", "text": "QUESTION: early? lean no"}]}},
+                  finished("QUESTION: first? lean a\nmore text\nQUESTION:  second? lean b  ")]
+        log.write_text("\n".join(json.dumps(e) for e in events), encoding="utf-8")
+        self.assertEqual(dispatch_job.asked(log), "second? lean b")
+        self.assertIsNone(dispatch_job.asked(self.root / "missing.log"))
+
+    def test_a_task_brief_tells_the_job_when_to_ask_and_a_resumed_one_carries_the_answer(self):
+        self.assertIn("QUESTION: X or Y? lean X", dispatch_job.task_with_land("do x"))
+        cfg = make_config(self.root)
+        rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", False, None, 1)
+        rec.update(retry="reuse", question=ASKED, answer="the lock first")
+        with mock.patch("tasks.dispatch_job.brief.build", lambda proj, lane, task_file=None, pr=None: Path(task_file).read_text(encoding="utf-8")):
+            text = dispatch_job.footer(mock.Mock(), cfg, rec, "dispatch1", self.root)
+        self.assertIn(f"A person answered your question ({ASKED}): the lock first", text)
+        self.assertNotIn(dispatch_job.RESUMED, text)
+
+    def test_a_fix_brief_carries_no_instruction_to_ask(self):
+        cfg = make_config(self.root)
+        rec = dispatch_state.new_record("x", "fix", "do x", "sonnet", "high", False, None, 1)
+        rec.update(pr=7, owner_note="look at the lock")
+        with mock.patch("tasks.dispatch_job.brief.build", return_value="the pr brief") as build:
+            text = dispatch_job.footer(mock.Mock(), cfg, rec, "dispatch1", self.root, 7)
+        self.assertEqual(text, "the pr brief")
+        self.assertEqual(build.call_args.kwargs, {"pr": 7, "only": None, "note": "look at the lock"})
+        self.assertFalse((cfg.state_dir / "tasks").exists())
+        self.assertNotIn("QUESTION", dispatch_job.prompt(text))
+
+
+class Answer(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.cfg = make_config(self.root)
+        self.popen = mock.Mock(return_value=mock.Mock(pid=4242))
+        self.tree = self.root / "trees" / "dispatch-x-1"
+        self.tree.mkdir(parents=True)
+
+    def record(self, state="question", tree=True):
+        rec = dispatch_state.new_record("x", "task", "do x", "opus", "medium", False, "core", 1)
+        rec.update(state=state, worktree=str(self.tree) if tree else None, lane="dispatch1", question=ASKED, note=ASKED)
+        return rec
+
+    def test_an_answer_starts_a_new_round_in_the_same_tree_with_the_answer_in_the_record(self):
+        said = dispatch_retry.answer(self.cfg, "x", "  the lock first  ", [self.record()], self.popen)
+        new = dispatch_state.latest(dispatch_state.read_all(self.cfg.state_dir), "x")
+        self.assertEqual((new["round"], new["kind"], new["retry"], new["prev_worktree"], new["state"]),
+                         (2, "task", "reuse", str(self.tree), "running"))
+        self.assertEqual((new["question"], new["answer"], new["model"], new["effort"]), (ASKED, "the lock first", "opus", "medium"))
+        self.assertIn("answered", said)
+
+    def test_an_answer_needs_a_question_some_text_and_the_tree(self):
+        for state in ("draft", "unfinished", "blocked", "running", "merged"):
+            with self.subTest(state), self.assertRaises(JobError):
+                dispatch_retry.answer(self.cfg, "x", "yes", [self.record(state)], self.popen)
+        for text, rec in (("", self.record()), ("   ", self.record()), ("yes", self.record(tree=False))):
+            with self.subTest(text=text), self.assertRaises(JobError):
+                dispatch_retry.answer(self.cfg, "x", text, [rec], self.popen)
+        with self.assertRaises(JobError):
+            dispatch_retry.answer(self.cfg, "other", "yes", [self.record()], self.popen)
+        self.popen.assert_not_called()
+        self.assertEqual(dispatch_state.read_all(self.cfg.state_dir), [])
+
+    def test_an_answer_waits_for_the_start_gate_like_a_resume(self):
+        with mock.patch.object(dispatch_run, "start_gate", return_value="all 2 job slots are in use"), \
+                self.assertRaises(JobError) as ctx:
+            dispatch_retry.answer(self.cfg, "x", "yes", [self.record()], self.popen)
+        self.assertIn("no answer: all 2 job slots are in use", str(ctx.exception))
+
+    def test_status_offers_the_answer_command_and_a_person_s_answer_is_counted(self):
+        dispatch_state.write(self.cfg.state_dir, self.record())
+        lines = []
+        dispatch.status(self.cfg, lines.append)
+        self.assertIn(f"; why: {ASKED}; restart: python -m tasks dispatch answer x --text \"<answer>\" --project demo", lines[0])
+        answered = dict(self.record("draft"), answer="the lock first", round=2)
+        self.assertIn("answered by a person 1", dispatch_state.counts([self.record(), answered]))
+        self.assertIn("answered by a person 0", dispatch_state.counts([self.record()]))
+
+    def test_a_question_is_left_to_a_person_by_a_pull_request_event_and_can_be_dropped(self):
+        rec = dict(self.record(), pr=7)
+        dispatch_state.write(self.cfg.state_dir, rec)
+        said = []
+        self.assertEqual(dispatch.handle_pull(self.cfg, 7, said.append, hub=FakeHub(raw_pull(7, draft=True)), notify=lambda k, t: t), 0)
+        self.assertIn("a person or the retry decides", said[0])
+        self.assertEqual(dispatch_end.report(dict(rec, tokens=1, cost=0.1, wall_min=1.0, head=HEAD), self.cfg).splitlines()[3], f"question: {ASKED}")
+        dispatch_state.write(self.cfg.state_dir, self.record())
+        out = []
+        dispatch.dispatch_drop.drop(self.cfg, "x", "not needed", out.append, None)
+        self.assertEqual(dispatch_state.latest(dispatch_state.read_all(self.cfg.state_dir), "x")["state"], "dropped")
+        self.assertIn("stays locked", out[-1])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,6 +1,6 @@
-# LLM Orchestrator
+# LLMOrc
 
-Reliable results from unreliable LLMs. LLM Orchestrator is a harness
+Reliable results from unreliable LLMs. LLMOrc is a harness
 for running language models unattended on a real repository. Models
 only draft: deterministic Python checks every answer against the code it
 cites and decides, and a failure ends in manual review, never approval.
@@ -32,7 +32,7 @@ my C++/Qt OBD-II scan tool, on one 12 GB GPU.
 - No-model tools for coding agents (session start, loop health, quality
   grades) and one command that wires them, the tribunal and a lane kit
   of hooks into another repository ([usage](docs/usage.md),
-  [ADR-0119](docs/decisions/repo-process.md#adr-0119-one-command-installs-llm-orchestrator-into-another-repository)).
+  [ADR-0119](docs/decisions/repo-process.md#adr-0119-one-command-installs-llmorc-into-another-repository)).
 
 ## How it works
 
@@ -147,7 +147,7 @@ Every command, the board and the MCP server included: [usage](docs/usage.md).
 - [Havne](https://github.com/erickramer42/havne)
 - [Ollama](https://ollama.com)
 - [Adapting the tribunal to another codebase](docs/portability_guide.md)
-- [Roadmap](docs/roadmap.md)
+- [Roadmap](docs/design.md#roadmap)
 
 ## License
 

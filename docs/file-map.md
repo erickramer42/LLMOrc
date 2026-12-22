@@ -17,6 +17,7 @@ Each module's docstring says its boundary; [design.md](design.md) says how the p
 | `hosted_check.py` | The hosted check of each stored blocker, off by default; the one module that starts a hosted model ([ADR-0091](decisions/review-pipeline-checks.md)) |
 | `diff_reader.py` | The one unified-diff reader |
 | `pack_facts.py`, `pack_arith.py`, `pack_guards.py` | The pack's computed DIFF FACTS section, off by default ([ADR-0069](decisions/pr-reviews.md)) |
+| `local_reader.py` | The combined local-reader setting: lean facts and the class checklist, off by default ([ADR-0166](decisions/pr-reviews.md)) |
 | `reviewer_prompt.py`, `profiles.py`, `file_metadata.py` | Prompts and `PROMPT_VERSION`, project profiles, a path's layer |
 | `indexer.py`, `index_symbols.py`, `index_python.py`, `retrieval.py` | The repo context index and the review-time context pack (`PACK_FORMAT_VERSION`) |
 | `golden_tests.py`, `review_fixtures.py` | The golden suite and its snippets |
@@ -39,7 +40,7 @@ Each module's docstring says its boundary; [design.md](design.md) says how the p
 | `.agent_tools/` | `start.example.json`, the template of the git-ignored local config for `agent_tools start`: notes file, trunk, smoke command and health project ([ADR-0122](decisions/agent-tools-fixes.md#adr-0122-one-session-start-check-before-new-work)) |
 | `.github/workflows/` | CI on Python 3.11 and 3.13, no model |
 | `pyproject.toml` | The core's one dependency, the `mcp`, `web`, `otel` and `dev` extras (pinned) and the ruff rules |
-| `docs/*.md`, `README.md`, `STATUS.md` | The design, results, usage and guides; [roadmap.md](roadmap.md) holds the planned directions |
+| `docs/*.md`, `README.md`, `STATUS.md` | The design, results, usage and guides; [design.md](design.md#roadmap) holds the planned directions |
 
 **Dependency order (acyclic):** `profiles`, `diff_reader` and
 `review_fixtures` and `gpu_guard` are leaves, then `pack_arith`, `pack_guards` and
