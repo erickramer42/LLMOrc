@@ -85,7 +85,7 @@ class Lander:
         self.apply, self.run, self.find, self.say = apply, run, find_affected, say
         self.webhook_line = webhook_line or self.health_line
         self.root, self.tree = str(proj.root), cfg.worktree
-        self.n, self.sha, self.changed, self.landed = 0, "", [], False
+        self.n, self.sha, self.head, self.changed, self.landed = 0, "", "", [], False
 
     def step(self, text: str) -> None:
         self.n += 1
@@ -117,11 +117,20 @@ class Lander:
         self.sha = self.need("git rev-parse", self.git("rev-parse", "HEAD"))
         self.step(f"merged origin/dev into origin/{self.branch}: {len(self.changed)} files, head {self.sha[:12]}")
 
+    def pull_merged(self) -> bool:
+        code, out = self.run(["gh", "pr", "list", "--repo", self.proj.github, "--head", self.branch, "--state", "merged",
+                              "--json", "number"], self.root, None)
+        try:
+            return code == 0 and bool(json.loads(out))
+        except ValueError:
+            return False
+
     def resume(self) -> None:
-        if self.git("merge-base", "--is-ancestor", f"origin/{self.branch}", "origin/dev")[0] != 0:
+        if self.git("merge-base", "--is-ancestor", f"origin/{self.branch}", "origin/dev")[0] != 0 or not self.pull_merged():
             raise Stop(f"{self.branch} adds nothing to origin/dev")
         self.landed = True
-        self.sha = self.need("git rev-parse", self.git("rev-parse", "origin/dev"))
+        self.sha = self.need("git rev-parse", self.git("rev-parse", f"origin/{self.branch}"))
+        self.head = self.need("git rev-parse", self.git("rev-parse", "origin/dev"))
         self.changed = self.need("git diff", self.git("diff", "--name-only", "origin/main", f"origin/{self.branch}")).splitlines()
         self.step(f"origin/{self.branch} is already on dev at {self.sha[:12]}: resuming after the push")
 
@@ -245,8 +254,9 @@ class Lander:
         if not hit or not self.cfg.services:
             return self.step("no service restart" + ("" if hit else ": no restart path changed"))
         head = self.git("rev-parse", "HEAD", cwd=self.root)
-        if head[0] != 0 or head[1].strip() != self.sha:
-            return self.step(f"no service restart: {self.root} is at {head[1].strip()[:12] or 'unknown'}, not the pushed {self.sha[:12]}")
+        want = self.head or self.sha
+        if head[0] != 0 or head[1].strip() != want:
+            return self.step(f"no service restart: {self.root} is at {head[1].strip()[:12] or 'unknown'}, not the pushed {want[:12]}")
         stopped = []
         for service in self.cfg.services:
             pids = self.pids(service[1])
