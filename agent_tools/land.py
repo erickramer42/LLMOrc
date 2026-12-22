@@ -177,7 +177,11 @@ class Lander:
         rule = getattr(self.proj, "coordination", None)
         if rule:
             lanes |= {m.group(1) for n in lanes if (m := re.match(rf"({re.escape(rule.lane_prefix)}-?\d+)-", n))}
-        held = [i["id"] for i in roadmap.read(cfg.file) if i.get("state") == "doing" and i.get("lane") in lanes]
+        items = [i for i in roadmap.read(cfg.file) if i.get("lane") in lanes]
+        landed = max((i.get("done_utc") or "" for i in items if i.get("state") == "done"), default="")
+        held = [i["id"] for i in items if i.get("state") == "doing" and (i.get("taken_utc") or "") >= landed]
+        if not held and landed and any(i.get("state") == "doing" for i in items):
+            raise roadmap.RoadmapError("no roadmap item marked: pass --item")
         if len(held) != 1:
             raise roadmap.RoadmapError(f"{len(held)} doing items for {', '.join(sorted(lanes))}: pass --item")
         return held[0]
