@@ -2,6 +2,7 @@
 
 import contextlib
 import json
+import os
 import queue
 import re
 import shutil
@@ -13,7 +14,7 @@ from pathlib import Path
 from typing import BinaryIO, Callable, List, NamedTuple, Optional, Tuple
 
 from agent_tools import brief
-from tasks import dispatch_budget, dispatch_env
+from tasks import dispatch_budget, dispatch_env, dispatch_state
 from tasks.dispatch_config import Config
 from tasks.dispatch_env import Files
 
@@ -363,10 +364,12 @@ def _event(line: bytes) -> object:
 
 def _watch(proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.Monitor, clock: Callable[[], float],
            kill: Callable, poll_s: float, on_push: Callable[[], object] = lambda: None,
-           waiting: Callable[[], Optional[str]] = lambda: None) -> Optional[dispatch_budget.Trip]:
-    """Each stream line into the log and the monitor until the stream ends or a budget trips; a trip ends the client's tree; the branch is pushed once shortly before the wall budget."""
+           waiting: Callable[[], Optional[str]] = lambda: None,
+           beat: Callable[[], object] = lambda: None) -> Optional[dispatch_budget.Trip]:
+    """Each stream line into the log and the monitor until the stream ends or a budget trips; a trip ends the client's tree; the branch is pushed once shortly before the wall budget; `beat` runs every BEAT_S while it watches."""
     gone = 0
     checked = None
+    beaten = None
     while True:
         try:
             line = lines.get(timeout=poll_s)
@@ -383,6 +386,9 @@ def _watch(proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.M
             out.flush()
             monitor.feed(_event(line), clock())
         now = clock()
+        if beaten is None or now - beaten >= dispatch_state.BEAT_S:
+            beat()
+            beaten = now
         if monitor.pending and (checked is None or now - checked >= WAIT_POLL_S):
             monitor.observe(now, waiting())
             checked = now
@@ -392,6 +398,12 @@ def _watch(proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.M
         if trip:
             kill(proc)
             return trip
+
+
+def touch(log: Path) -> None:
+    """The stream log's change time set to now: the runner's sign of life while the client prints nothing."""
+    with contextlib.suppress(OSError):
+        os.utime(log)
 
 
 def _end(proc, kill: Callable) -> None:
@@ -435,7 +447,8 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
         lines: "queue.Queue" = queue.Queue()
         threading.Thread(target=_pump, args=(proc.stdout, lines), daemon=True).start()
         threading.Thread(target=_feed, args=(proc.stdin, text.encode("utf-8")), daemon=True).start()
-        trip = _watch(proc, lines, out, monitor, clock, kill, poll_s, lambda: push_branch(tree, rec["branch"], run), waiting)
+        trip = _watch(proc, lines, out, monitor, clock, kill, poll_s, lambda: push_branch(tree, rec["branch"], run), waiting,
+                      lambda: touch(log))
     keep_tail(log)
     try:
         proc.wait(timeout=WAIT_S)

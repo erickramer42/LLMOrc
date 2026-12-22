@@ -1,6 +1,7 @@
 """One JSON record per dispatcher job, written whole, and the lock that guards a start."""
 
 import contextlib
+import ctypes
 import hashlib
 import json
 import os
@@ -19,6 +20,9 @@ LOCK_STALE_S = 1800.0
 REPLACE_TRIES = 20
 REPLACE_WAIT_S = 0.05
 AUTO_RETRIES = ("fresh", "resume")
+ACCESS_DENIED = 5
+BEAT_S = 60.0
+BEAT_FRESH_S = 300.0
 
 
 def alive_pid(pid: int) -> bool:
@@ -73,16 +77,15 @@ def _later(one: Optional[str], other: Optional[str]) -> bool:
 
 
 def void(rec: dict, before: Optional[dict]) -> bool:
-    """Whether the record is an automatic retry that began while the round it retries still ran: that round's record says
-    running, or ended after the retry started. Such a retry was started on a wrong lost verdict and counts for nothing."""
-    if rec.get("retry") not in AUTO_RETRIES or before is None:
+    """Whether the record is an ended automatic retry that began while the round it retries still ran: that round's record says
+    running, or ended after the retry started. Its start rests on a wrong lost verdict; one that still runs is a live job."""
+    if rec.get("retry") not in AUTO_RETRIES or before is None or rec["state"] == "running":
         return False
     return before["state"] == "running" or _later(before.get("ended"), rec.get("started"))
 
 
-def read_all(state_dir: Path, every: bool = False) -> List[dict]:
-    """Every job record, oldest start first; a file that does not parse is skipped, and so is a void retry unless every is set
-    (a runner looks up its own record that way)."""
+def read_all(state_dir: Path) -> List[dict]:
+    """Every job record, oldest start first; a file that does not parse is skipped, and so is a void retry."""
     out = []
     for path in sorted(jobs_dir(state_dir).glob("*.json")):
         with contextlib.suppress(OSError, ValueError):
@@ -90,7 +93,7 @@ def read_all(state_dir: Path, every: bool = False) -> List[dict]:
             if isinstance(rec, dict) and {"item", "round", "state"} <= set(rec):
                 out.append(rec)
     by_round = {(r["item"], r["round"]): r for r in out}
-    out = [r for r in out if every or not void(r, by_round.get((r["item"], r["round"] - 1)))]
+    out = [r for r in out if not void(r, by_round.get((r["item"], r["round"] - 1)))]
     return sorted(out, key=lambda r: (r.get("started") or "", r["round"]))
 
 
@@ -134,12 +137,34 @@ def counts(records: List[dict]) -> str:
             f"rechecks {sum(r.get('rechecks') or 0 for r in records)}")
 
 
+def refused(pid: int) -> bool:
+    """Whether Windows refuses this caller the pid's process, which says some process holds the pid."""
+    if os.name != "nt" or pid <= 0:
+        return False
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    handle = kernel.OpenProcess(0x1000, False, pid)
+    if handle:
+        kernel.CloseHandle(handle)
+        return False
+    return ctypes.get_last_error() == ACCESS_DENIED
+
+
+def beating(rec: dict, clock: Callable[[], float] = time.time) -> bool:
+    """Whether the job's stream log, which its runner touches while the client runs, changed within BEAT_FRESH_S."""
+    try:
+        return clock() - os.path.getmtime(rec["log"]) <= BEAT_FRESH_S
+    except (OSError, KeyError, TypeError):
+        return False
+
+
 def runner_alive(rec: dict, alive: Callable[[int], bool] = alive_pid,
-                 start_of: Optional[Callable[[int], Optional[int]]] = None) -> bool:
-    """The runner's pid runs and, when the record has its start time, is the same process (a reused pid is not)."""
+                 start_of: Optional[Callable[[int], Optional[int]]] = None,
+                 denied: Optional[Callable[[int], bool]] = None) -> bool:
+    """The runner's pid runs and, when the record has its start time, is the same process (a reused pid is not); a pid this
+    caller may not open counts only while the job's stream log is fresh, since a reused pid can be refused too."""
     pid = rec["runner_pid"]
     if not alive(pid):
-        return False
+        return (denied or refused)(pid) and beating(rec)
     began = rec.get("runner_start")
     now = (start_of or lane_status.start_time)(pid) if began else None
     return now is None or now == began

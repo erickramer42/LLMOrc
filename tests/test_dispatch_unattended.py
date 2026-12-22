@@ -1,11 +1,13 @@
 """The fixes for the steps people took on the first dispatched Havne items: a red run still going, a person's review, a warm worktree, a void retry and a continued round."""
 
 import clean_env  # noqa: F401  # isort: skip
+import itertools
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,8 +19,9 @@ if str(REPO_ROOT) not in sys.path:
 
 from agent_tools import brief_pr, lane_status, person_review, review  # noqa: E402
 from tasks import dispatch, dispatch_end, dispatch_job, dispatch_m68, dispatch_retry, dispatch_state  # noqa: E402
+from tasks.dispatch_env import Files  # noqa: E402
 from tasks.dispatch_hub import Hub  # noqa: E402
-from tests.dispatch_fakes import FakeHub, completed, make_config, raw_pull  # noqa: E402
+from tests.dispatch_fakes import FakeClient, FakeHub, assistant, completed, make_config, raw_pull, result  # noqa: E402
 
 HEAD = "a" * 40
 FAILED = {"status": "COMPLETED", "conclusion": "FAILURE"}
@@ -67,8 +70,11 @@ class Base(unittest.TestCase):
         self.sent.append(text)
         return text
 
-    def disk(self, every=False):
-        return dispatch_state.read_all(self.cfg.state_dir, every)
+    def disk(self):
+        return dispatch_state.read_all(self.cfg.state_dir)
+
+    def files(self):
+        return sorted(json.loads(p.read_text(encoding="utf-8"))["round"] for p in dispatch_state.jobs_dir(self.cfg.state_dir).glob("*.json"))
 
     def keep(self, *records):
         for rec in records:
@@ -196,24 +202,30 @@ class WarmWorktree(Base):
 
 
 class VoidRetry(Base):
-    def rounds(self, first_state, first_ended, retry="resume"):
+    def rounds(self, first_state, first_ended, retry="resume", state="blocked"):
         live = job(kind="fix", round=1, state=first_state, started="2026-12-21T15:09:12-06:00", ended=first_ended)
-        ghost = job(kind="fix", round=2, state="blocked", transient=True, retry=retry, started="2026-12-21T15:09:16-06:00",
+        ghost = job(kind="fix", round=2, state=state, transient=True, retry=retry, started="2026-12-21T15:09:16-06:00",
                     ended="2026-12-21T15:09:18-06:00", note="the job could not run: git worktree failed")
         return self.keep(job(state="held", started="2026-12-21T13:43:46-06:00"), live, ghost)
 
-    def test_a_retry_that_began_while_its_round_still_ran_counts_for_nothing(self):
+    def test_an_ended_retry_that_began_while_its_round_still_ran_counts_for_nothing(self):
         cases = [
-            ("the round still runs", "running", None, "resume", [0, 1]),
-            ("the round ended after the retry began", "stopped", "2026-12-21T15:55:44-06:00", "resume", [0, 1]),
-            ("the round ended before the retry began", "lost", "2026-12-21T15:09:16-06:00", "resume", [0, 1, 2]),
-            ("a round a person resumed", "stopped", "2026-12-21T15:55:44-06:00", "reuse", [0, 1, 2]),
+            ("the round still runs", "running", None, "resume", "blocked", [0, 1]),
+            ("the round ended after the retry began", "stopped", "2026-12-21T15:55:44-06:00", "resume", "blocked", [0, 1]),
+            ("the round ended before the retry began", "lost", "2026-12-21T15:09:16-06:00", "resume", "blocked", [0, 1, 2]),
+            ("a round a person resumed", "stopped", "2026-12-21T15:55:44-06:00", "reuse", "blocked", [0, 1, 2]),
+            ("the retry itself still runs", "running", None, "resume", "running", [0, 1, 2]),
         ]
-        for name, state, ended, retry, kept in cases:
+        for name, state, ended, retry, ghost, kept in cases:
             with self.subTest(name):
                 self.cfg = make_config(self.root, state_dir=self.root / name.replace(" ", "-"))
-                self.rounds(state, ended, retry)
-                self.assertEqual(([r["round"] for r in self.disk()], [r["round"] for r in self.disk(every=True)]), (kept, [0, 1, 2]))
+                self.rounds(state, ended, retry, ghost)
+                self.assertEqual(([r["round"] for r in self.disk()], self.files()), (kept, [0, 1, 2]))
+
+    def test_a_void_retry_that_still_runs_holds_its_slot_and_is_the_items_latest(self):
+        self.rounds("running", None, state="running")
+        records = self.disk()
+        self.assertEqual((dispatch_state.latest(records, "x")["round"], sum(r["state"] == "running" for r in records)), (2, 2))
 
     def test_the_round_that_ran_decides_and_the_void_retry_blocks_nothing(self):
         self.rounds("stopped", "2026-12-21T15:55:44-06:00")
@@ -223,29 +235,45 @@ class VoidRetry(Base):
         with mock.patch.object(dispatch_job, "make_worktree"), mock.patch.object(dispatch_retry, "unpushed", return_value=False):
             dispatch_retry.retry_all(self.cfg, FakeHub(raw_pull()), self.disk(), self.notify, self.said.append, self.popen,
                                      lambda cmd, **kw: completed("2\n" if "rev-list" in cmd else ""), lambda: 64.0, lambda cfg: None)
-        new = self.disk(every=True)[-1]
+        new = self.disk()[-1]
         self.assertEqual((new["round"], new["retry"], new["state"], new["avoid_call"]), (2, "resume", "running", "verify --changed"))
         self.assertFalse(any("blocked" in line for line in self.said + self.sent), self.said)
 
-    def test_a_runner_still_finds_its_own_void_record(self):
-        self.rounds("running", None)
-        ran = []
-        with mock.patch("tasks.dispatch_run.run_job", side_effect=lambda cfg, proj, rec, *a, **k: ran.append(rec["round"])), \
-                mock.patch.object(dispatch, "Hub"), mock.patch.object(dispatch, "notifier"), \
-                mock.patch.object(dispatch, "load_project"), mock.patch.object(dispatch.sys, "platform", "linux"):
-            ghost = self.disk(every=True)[-1]
-            ghost["state"] = "running"
-            self.keep(ghost)
-            dispatch._runner(self.cfg, "x")
-        self.assertEqual(ran, [2])
 
+class RefusedPid(Base):
+    def alive(self, log, denied=True, alive=False):
+        rec = job(state="running", runner_pid=4242, log=log and str(log))
+        return dispatch_state.runner_alive(rec, lambda pid: alive, denied=lambda pid: denied)
 
-class Alive(unittest.TestCase):
-    def test_a_process_the_caller_may_not_open_is_alive_and_an_ended_one_is_not(self):
-        system = 4 if os.name == "nt" else 1
+    def test_a_pid_the_caller_may_not_open_is_alive_only_while_the_stream_log_is_fresh(self):
+        log = self.root / "x-0.stream.log"
+        log.write_bytes(b"")
+        self.assertEqual((self.alive(log), self.alive(log, denied=False), self.alive(None), self.alive(self.root / "none.log")),
+                         (True, False, False, False))
+        os.utime(log, (time.time() - dispatch_state.BEAT_FRESH_S - 60,) * 2)
+        self.assertEqual((self.alive(log), self.alive(log, alive=True)), (False, True))
+        dispatch_job.touch(log)
+        self.assertTrue(self.alive(log))
+
+    def test_a_pid_this_process_may_open_or_that_ended_is_not_refused_and_the_lane_check_stays_strict(self):
         ended = subprocess.Popen([sys.executable, "-c", "pass"])
         ended.wait()
-        self.assertEqual((lane_status.alive(system), lane_status.alive(os.getpid()), lane_status.alive(ended.pid)), (True, True, False))
+        self.assertEqual((dispatch_state.refused(os.getpid()), dispatch_state.refused(ended.pid), dispatch_state.refused(0)),
+                         (False, False, False))
+        if os.name == "nt":
+            self.assertEqual((dispatch_state.refused(4), lane_status.alive(4)), (True, False))
+
+    def test_the_watch_touches_the_stream_log_once_a_beat_while_the_client_runs(self):
+        files = Files(self.root / "s.json", None, self.root / "d.json")
+        log = self.root / "log" / "x.log"
+        for name, clock, least, most in (("the clock stands still", lambda: 0.0, 1, 1),
+                                         ("the clock moves a beat a read", itertools.count(0, dispatch_state.BEAT_S).__next__, 2, 99)):
+            with self.subTest(name), mock.patch.object(dispatch_job, "touch") as touch:
+                dispatch_job.run_client(make_config(self.root, budgets=()), {"model": "m", "effort": "low", "branch": "dispatch/x"},
+                                        "dispatch1", self.root, "go", log, files, clock=clock, poll_s=0.01,
+                                        popen=lambda *a, **k: FakeClient([assistant("m1"), assistant("m2"), result()]))
+                self.assertTrue(least <= touch.call_count <= most, touch.call_count)
+                self.assertEqual(touch.call_args.args, (log,))
 
 
 class Continued(Base):
