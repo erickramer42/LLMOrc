@@ -46,9 +46,6 @@ this commit because of the stated defect and passes once it is fixed, or no file
 worktree at the head through the runner of ADR-0105. When it fails there, the same file is run in a fresh worktree at the known
 bug's `fixed_by` commit. The worker never sees the fix.
 
-Counts: a repro fails when the run exits nonzero and the log shows a test ran; a log with `Failed to import test module`, a
-`SyntaxError` or no test run is broken, listed and not a fail. Sound: a failing repro that exits 0 at `fixed_by`.
-
 Measures: (1) repros that fail at the head, of 10; (2) of those, sound; (3) of those, the share whose failing assertion names the
 known bug's file and behavior (labeled by hand from the logs in `eval_harness/m62_labels.json`, committed before scoring); (4) heads
 with no file, broken repros and infrastructure failures (timeout, worker error), listed; (5) cost and wall time per run.
@@ -68,8 +65,7 @@ changed what `GitHub.checks` returns, so the repro does not run there; (3) 10 of
 from the logs in `eval_harness/m62_labels.json`, written after a first score that read no labels (the gate does not read them);
 (4) no head without a file, no broken repro, no infrastructure failure; (5) mean cost $0.13 a run (range $0.07 to $0.23), total
 $1.27, median wall 0.5 minutes, longest 1.0. Against the prediction: (1) is above its range (5 to 8), (4) is below it (1 to 3 with
-no file) and the median wall is below 1 to 5 minutes; (2) sits on its bound, with one unit of 10; (3) and the cost are inside. The
-runner's worktree prefix in the logs is written `<worktrees>` and one placeholder address in a probe `client-ip`.
+no file) and the median wall is below 1 to 5 minutes; (2) sits on its bound, with one unit of 10; (3) and the cost are inside.
 
 The claim given to the worker is the corpus's own summary, which states each bug's case in full: a reader's blocker is shorter
 and often vaguer, and this repository is Python with tests that run in a second, so the result is a ceiling for a writer, and it
@@ -196,14 +192,6 @@ Question: ADR-0092 makes every concern at a head after a pull request's first po
 after the first posted review does not hold this one"). M-35 hand-labeled 30 frozen-code rows of 2026-12-05 and 06 and
 found 7 held (5 held, 2 unsure), among them two flash paths that start with no restore confirmed. Frozen code is
 reverted, so those concerns now reach ADR-0092's row instead. How many of ADR-0092's own rows should have held?
-
-Sample: Havne's stored follow-up rows whose why is ADR-0092's reason, posted from 2026-12-14 to 2026-12-19 local time,
-the first 40 by posted time (all of them if fewer); each labeled by hand at its head, as in M-33: `held` (should have
-held the approval), `fine` or `unsure` (counts as `held`), with a verbatim quote from that head and one line of why.
-Labels go in a fixture under docs/fixtures/ and are committed before the result.
-
-Measures: the held share of all rows; the held share of rows on a `safety` or `abi` pull request or in a file matching
-the project's safety globs, and of the rest; the posted event of each row's review; held rows on approved reviews.
 
 Prediction (2026-12-20, before any sample): 10 to 25% of the rows are `held`, and the held share on safety-scoped rows is
 at least the share on the rest.
