@@ -93,6 +93,12 @@ class Holds(unittest.TestCase):
         got, _ = self.blockers([rec("old", state="merged", pr=3, area="x")])
         self.assertIsNone(got["one"])
 
+    def test_a_job_waiting_on_an_answer_holds_its_area_and_its_open_pull_request_slot(self):
+        got, _ = self.blockers([rec("old", state="question", area="x", pid=None)])
+        self.assertIn("area x", got["one"])
+        got, _ = self.blockers([rec("r1", state="question", pr=1, pid=None), rec("r2", state="draft", pr=2)], max_open=2)
+        self.assertIn("max_open 2", got["three"])
+
     def test_slots_open_prs_and_memory(self):
         got, _ = self.blockers([rec("r1"), rec("r2")], live=lambda r: True)
         self.assertIsNone(got["one"])
