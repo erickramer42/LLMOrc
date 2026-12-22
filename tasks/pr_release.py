@@ -1,0 +1,116 @@
+"""The release of a hosted-supported blocker from its hand check (ADR-0167): reads a head's stored hosted rows and the files at the head, never a model; it can only turn a hold into a post, and any failure keeps the hold."""
+
+import re
+from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
+
+from llmorch import blocker_gates, hosted_check, thread_roles
+from llmorch.adjudication import HEDGE_PATTERNS, MIN_QUOTE_CHARS, addressed_text, evidence_sources
+from llmorch.decisions import SUFFIX
+from tasks import pr_hand_check, pr_hosted
+from tasks.projects import worker_matches
+
+RELEASE_VERSION = "rl1"
+GATES = ("thread", "claim")
+VERSIONS = (hosted_check.HOSTED_CHECK_VERSION, hosted_check.HOSTED_CHECK_VERSION + SUFFIX)
+PASSES = "passes"
+
+
+class Facts(NamedTuple):
+    """What a blocker's release reads besides its row: the worker that raised it, the diff of
+    the read it came from, each changed file of that read at the head, and the status of its repro."""
+    worker: Optional[str]
+    diff: str
+    texts: Dict[str, str]
+    repro: Optional[str]
+
+
+def locate(quote: str, texts: Dict[str, str], prefer: str) -> Optional[Tuple[str, int]]:
+    """The changed file and 1-based line where the quote starts, matched as hosted_check.unsound
+    matches it (whitespace collapsed) but in a changed file alone; the blocker's own file first."""
+    if len(re.sub(r"\s", "", quote)) < MIN_QUOTE_CHARS:
+        return None
+    want, span = hosted_check.squash(quote), max(1, len(quote.strip().splitlines()))
+    for path in sorted(texts, key=lambda p: p != prefer):
+        if want not in hosted_check.squash(texts[path]):
+            continue
+        lines = texts[path].splitlines()
+        for n in range(len(lines)):
+            if want in hosted_check.squash("\n".join(lines[n:n + span])):
+                return path, n + 1
+    return None
+
+
+def _gate(blocker: dict, facts: Facts) -> Optional[str]:
+    ctx = blocker_gates.GateContext(facts.texts, thread_roles.access_roles(facts.texts),
+                                    evidence_sources(facts.diff), blocker_gates.removed_lines(facts.diff),
+                                    frozenset(), GATES)
+    return blocker_gates.gate_reason({"assertion": blocker["claim"], "file": blocker["file"],
+                                      "quote": blocker["quote"]}, ctx)
+
+
+def _held(row: Optional[dict], blocker: dict, patterns: Tuple[str, ...], facts: Facts) -> Optional[str]:
+    """Why the hand check stays, else None; the first veto in order."""
+    if facts.worker is None or not any(worker_matches(facts.worker, p) for p in patterns):
+        return f"the worker {facts.worker} is not named"
+    if row is None:
+        return "no hosted row at this head"
+    if row.get("blocker") != pr_hosted.text_of(blocker):
+        return "the hosted row is of another claim, file or quote"
+    if row.get("version") not in VERSIONS:
+        return f"the hosted row is {row.get('version')}, not {hosted_check.HOSTED_CHECK_VERSION}"
+    if row.get("verdict") != hosted_check.SUPPORTED:
+        return f"the hosted row is {row.get('verdict')}"
+    reason = str(row.get("reason") or "")
+    if not reason.strip() or HEDGE_PATTERNS.search(reason):
+        return "the hosted reason is empty or hedges"
+    if locate(str(row.get("quote") or ""), facts.texts, blocker["file"]) is None:
+        return "the hosted quote is not in a changed file at the head"
+    if addressed_text(facts.diff):
+        return "the read's diff carries addressed text"
+    gated = _gate(blocker, facts)
+    if gated:
+        return f"gate {gated} holds the blocker"
+    return "its repro passes at the head" if facts.repro == PASSES else None
+
+
+def judge(blocker: dict, row: Optional[dict], patterns: Tuple[str, ...], facts_of: Callable[[dict], Facts],
+          safety: bool) -> dict:
+    """One blocker's rl1 item: released with the located file, line, quote and reason, or the
+    reason it stays held; a failure of any step is a hold."""
+    out = {"finding": blocker["finding"], "version": (row or {}).get("version"), "released": False}
+    try:
+        why = ("a safety or abi pull request" if safety
+               else _held(row, blocker, patterns, facts_of(blocker)))
+        if why is None:
+            file, line = locate(row["quote"], facts_of(blocker).texts, blocker["file"])
+            return {**out, "released": True, "file": file, "line": line, "quote": row["quote"],
+                    "reason": row["reason"]}
+        return {**out, "held": why}
+    except Exception as exc:  # noqa: BLE001
+        return {**out, "held": f"a step failed: {type(exc).__name__}: {str(exc)[:120]}"}
+
+
+def decide(record: dict, blockers: List[dict], patterns: Tuple[str, ...], facts_of: Callable[[dict], Facts],
+           safety: bool) -> List[dict]:
+    """The rl1 items of the blockers that wait for a hand check, read from the head's stored hosted rows."""
+    rows = {i["finding"]: i for i in (record.get("hosted") or {}).get("items", [])}
+    return [judge(b, rows.get(b["finding"]), patterns, facts_of, safety) for b in blockers]
+
+
+def freed(items: List[dict]) -> Set[int]:
+    return {i["finding"] for i in items if i["released"]}
+
+
+def checks(blockers: List[dict], items: List[dict]) -> List[dict]:
+    """Each released blocker as the review body lists it: its own file and quote, and where the hosted quote is."""
+    by_finding = {i["finding"]: i for i in items if i["released"]}
+    return [{"finding": b["finding"], "file": b["file"], "quote": b["quote"],
+             "by_file": by_finding[b["finding"]]["file"], "by_line": by_finding[b["finding"]]["line"],
+             "by_quote": by_finding[b["finding"]]["quote"], "reason": by_finding[b["finding"]]["reason"]}
+            for b in blockers if b["finding"] in by_finding]
+
+
+def line(check: dict) -> str:
+    said = (f"holds: posted without a hand check, the hosted check supported it and its quote is in "
+            f"`{check['by_file']}` line {check['by_line']}: {check['reason']}")
+    return f"{said}\n\n{pr_hand_check._fenced(check['by_quote'])}"

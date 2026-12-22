@@ -263,21 +263,19 @@ Status: Registered 2026-12-22; no label exists before 2026-12-28, so it is score
 Registered: 687e4874f0ad157fe8565653d499468e556ac0fc
 
 Question: of the blockers the release rule of [ADR-0167](review-pipeline-checks.md#adr-0167-a-blocker-the-hosted-check-supports-posts-without-a-hand-check-off-by-default)
-would post with no hand check, how many are valid? The rule releases a blocker whose final hosted row is `supported`, whose quote is
-located in a changed file at the head and whose reason is unhedged, unless a veto keeps the hand check (a `safety` or `abi` label or
-`safety_globs`, addressed text, G1 or G2, a passing repro, a missing or failed row). It can only turn "waiting: hand check" into a
-REQUEST_CHANGES. [M-54](measurements-48-59.md#m-54-the-hosted-blocker-check-on-pull-request-reads-live) scores the check itself; it
-does not score this set, the hand checks saved, or what each veto holds back.
+would post with no hand check, how many are valid? It releases a blocker whose final hosted row is `supported` with its quote located
+in a changed file and an unhedged reason, unless a veto keeps the hand check (a safety label or glob, addressed text, G1 or G2, a
+passing repro, a missing or failed row); it only turns "waiting: hand check" into a REQUEST_CHANGES.
+[M-54](measurements-48-59.md#m-54-the-hosted-blocker-check-on-pull-request-reads-live) scores the check, not this set.
 
 Design: a second score over M-54's blind labels at M-54's stop, as [M-63](#m-63-a-written-repro-of-a-stored-havne-blocker-run-at-its-head-on-m-54s-labels)
-rides on them. No new sample, no new label, no model call and no GPU: the release reads stored rows and the files at the head, so an
-offline replay over the records equals the live decision. M-54's own measures and ship rule are untouched.
+rides on them: no new sample, label, model call or GPU; the release reads stored rows and files, so a replay equals the live decision.
 
 Sample: M-54's arm A blockers at its stop (80, or what 2026-12-28 gives; about 48 supported and 18 on pull requests with no
 `safety` or `abi` label at the 12-22 mix), each with M-54's blind label (valid or false). The would-release set is every
 blocker with a final `supported` row that passes the release's own checks (located quote, unhedged reason, no veto but the label
-and the globs), labeled pull requests included: the label decides where the rule applies, not how well the checker judges. The
-live release set is the would-release blockers on pull requests with no safety label and no safety-globbed file.
+and the globs), labeled pull requests included, since the label decides where the rule applies, not how well the checker judges.
+The live set is the would-release blockers with no safety label and no safety-globbed file.
 
 Measures: (1) would-release precision, valid over would-release, with its Wilson 95% lower bound, and the same for the live
 release set (pull requests with no label) apart; (2) the share of supported blockers released, and the share of today's hand checks the live

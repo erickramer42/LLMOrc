@@ -61,6 +61,9 @@ approves: the verdict is derived from what remains.
   ([ADR-0013](decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board));
   with the hosted check set, a review waits until each blocker has its
   check, and a refuted or unclear one posts as a concern (ADR-0091);
+  with a project's `hosted_release` set, a supported blocker of a named
+  worker posts with no hand check unless a safety label or glob, a gate or
+  addressed text keeps it (ADR-0167);
   shadow checks on Lumo and the local model sit beside it and change
   nothing (ADR-0097). A `safety` or `abi` pull request gets a full read
   of every head (ADR-0024), after the first posted review every concern

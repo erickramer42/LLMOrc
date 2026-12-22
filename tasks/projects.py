@@ -265,6 +265,7 @@ class Project:
     shadow_readers: Tuple[str, ...] = ()
     approval_rule: Optional[str] = None
     hand_check_blockers: bool = True
+    hosted_release: Tuple[str, ...] = ()
     draft_ready: bool = False
     light_checks: Tuple[Tuple[str, bool], ...] = ()
     owner: Optional[str] = None
@@ -560,6 +561,7 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    approval_rule=_approval_rule(entry.get("approval_rule"), name),
                    hand_check_blockers=_flag(entry.get("hand_check_blockers", True),
                                              "hand_check_blockers", name),
+                   hosted_release=_texts(entry.get("hosted_release", []), "hosted_release", name),
                    draft_ready=_drafts(entry, name),
                    light_checks=_light_checks(entry, name),
                    owner=_login(entry.get("owner"), name),
