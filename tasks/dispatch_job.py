@@ -30,6 +30,13 @@ DISALLOWED = ("Bash(gh pr merge:*)", "Bash(gh pr ready:*)", "Bash(gh api graphql
 SAFETY_DISALLOWED = ("Bash(gh pr create:*)",)
 FOREGROUND = ("Run every build and test in the foreground and wait for it in the same tool call; never run one in the "
               "background and never end your turn to wait for a result: under this run ending your turn ends the job.")
+TOOL_RULES = ("Tool rules; each of these is denied and costs a turn: write a file with the Write tool, never a heredoc whose "
+              "text holds a dollar sign or a backslash; change files with the Edit tool, never sed -i; build and test "
+              "only through the project's verify script, never by calling cmake or another build tool directly.")
+STATE_NOTE = ("The coordination state folder is {path}, already set as ${name} in your environment: read it from there "
+              "and never run `find` from a drive or filesystem root to look for it.")
+AVOID_NOTE = ("The last run of this task stopped on a call that hung past the tool limit: do not run it again, or an "
+              "equal one: {call}")
 RESUMED = "This worktree holds uncommitted work from the last round: read it, finish it and commit it."
 ASK = ("When the task, the code and the decisions on record leave a choice you cannot make, and a wrong guess costs more "
        "than a round trip, do not guess: commit and push the branch, open no pull request (this replaces the land step "
@@ -68,11 +75,15 @@ def lane_of(cfg: Config, number: int) -> str:
     return f"{cfg.lane_name}{number}"
 
 
-def prompt(footer: str) -> str:
-    """The brief with the silent-terminal rule on its first line: the brief's own when it opens with one, else the plugin's."""
+def prompt(footer: str, state_env: Tuple[Tuple[str, str], ...] = (), avoid: Optional[str] = None) -> str:
+    """The brief with the silent-terminal rule on its first line: the brief's own when it opens with one, else the plugin's;
+    the foreground, tool and state-folder rules follow, and a call a retry must not repeat."""
     first = next((ln for ln in footer.splitlines() if ln.strip()), "")
     head = footer if SILENT_FIRST.search(first) else f"{SILENT}\n\n{footer}"
-    return f"{head}\n\n{FOREGROUND}"
+    parts = [head, FOREGROUND, TOOL_RULES, *(STATE_NOTE.format(path=v, name=k) for k, v in state_env)]
+    if avoid:
+        parts.append(AVOID_NOTE.format(call=avoid))
+    return "\n\n".join(parts)
 
 
 def task_with_land(text: str, safety_body: Optional[Path] = None) -> str:

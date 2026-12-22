@@ -18,6 +18,7 @@ PRICED = {"input": "input_tokens", "output": "output_tokens", "cache_read": CACH
 class Trip(NamedTuple):
     kind: str
     text: str
+    call: str = ""
 
 
 def _num(value) -> int:
@@ -46,6 +47,7 @@ class Monitor:
         self.by_message: Dict[str, Dict[str, int]] = {}
         self.pending: Dict[str, float] = {}
         self.pending_idle: Dict[str, float] = {}
+        self.calls: Dict[str, str] = {}
         self.delegated: set = set()
         self.waits: Dict[str, float] = {}
         self.wait_kind: Optional[str] = None
@@ -108,6 +110,7 @@ class Monitor:
                 if block.get("type") == "tool_result":
                     self.pending.pop(str(block.get("tool_use_id")), None)
                     self.pending_idle.pop(str(block.get("tool_use_id")), None)
+                    self.calls.pop(str(block.get("tool_use_id")), None)
             if not self.pending:
                 self.observe(now, None)
 
@@ -123,6 +126,7 @@ class Monitor:
             if block.get("name") in SUBAGENT_TOOLS:
                 self.delegated.add(str(block.get("id")))
             signature = f"{block.get('name')} {json.dumps(block.get('input'), sort_keys=True, default=str)}"
+            self.calls[str(block.get("id"))] = signature
             self.repeats = self.repeats + 1 if signature == self.signature else 1
             self.signature = signature
 
@@ -151,9 +155,9 @@ class Monitor:
         if self.repeats >= REPEAT:
             return Trip("repeat", f"repeat: the same tool call {self.repeats} times in a row")
         idle = self.idle(now)
-        calls = [now - t - (idle - self.pending_idle.get(k, idle)) for k, t in self.pending.items() if k not in self.delegated]
-        if calls and b.get("max_tool_min") and max(calls) / 60 > b["max_tool_min"]:
-            return Trip("tool", f"tool: one call pending over max_tool_min {b['max_tool_min']:g}")
+        calls = {k: now - t - (idle - self.pending_idle.get(k, idle)) for k, t in self.pending.items() if k not in self.delegated}
+        if calls and b.get("max_tool_min") and max(calls.values()) / 60 > b["max_tool_min"]:
+            return Trip("tool", f"tool: one call pending over max_tool_min {b['max_tool_min']:g}", self.calls.get(max(calls, key=calls.get), ""))
         if not self.pending and not self.background and b.get("stall_min") and (now - self.last) / 60 > b["stall_min"]:
             return Trip("stall", f"stall: no stream event for over stall_min {b['stall_min']:g}")
         return None

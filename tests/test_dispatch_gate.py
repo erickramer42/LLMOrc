@@ -117,10 +117,10 @@ class RecordedWaits(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
-        cfg = make_config(root)
+        cfg = make_config(root, state_env=(("DEMO_STATE_DIR", "/s/state"),))
         cfg.repo.mkdir(parents=True)
         rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", False, None)
-        rec["lane"] = "dispatch1"
+        rec.update(lane="dispatch1", avoid_call="Bash find / -name a")
         client = dispatch_job.Client(1, None, 5, waited={"slot": 12.5, "memory": 2.0})
         with mock.patch("tasks.dispatch_run.dispatch_env.build", return_value=mock.Mock()), \
                 mock.patch("tasks.dispatch_run.dispatch_job.make_worktree", return_value=root / "tree"), \
@@ -132,6 +132,8 @@ class RecordedWaits(unittest.TestCase):
                                        fill=lambda: None)
         self.assertEqual((out["waits"], out["wait_min"]), ({"slot": 12.5, "memory": 2.0}, 14.5))
         self.assertTrue(callable(ran.call_args.kwargs["waiting"]))
+        for part in ("/s/state", "$DEMO_STATE_DIR", "find / -name a"):
+            self.assertIn(part, ran.call_args.args[4])
         self.assertEqual(json.loads(dispatch_state.record_path(cfg.state_dir, rec).read_text(encoding="utf-8"))["wait_min"], 14.5)
 
 

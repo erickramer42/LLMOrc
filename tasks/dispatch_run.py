@@ -121,6 +121,7 @@ def _stopped(hub: Hub, rec: dict, trip: dispatch_budget.Trip, proj: Optional[Pro
     out = {"state": "stopped", "stop": trip.kind, "note": trip.text}
     if trip.kind == "tool":
         out["holder"] = _holder(proj)
+        out["stop_call"] = trip.call
     out.update({k: found[k] for k in ("pr", "head") if found.get(k)})
     return out
 
@@ -157,7 +158,8 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
         rec.update(worktree=str(tree), log=str(log))
         dispatch_state.write(cfg.state_dir, rec)
         text = dispatch_job.prompt(dispatch_job.footer(proj, cfg, rec, rec["lane"], tree,
-                                                       rec["pr"] if rec["kind"] == "fix" else None))
+                                                       rec["pr"] if rec["kind"] == "fix" else None),
+                                     cfg.state_env, rec.get("avoid_call"))
         client = dispatch_job.run_client(cfg, rec, rec["lane"], tree, text, log, files, popen, contain=contain,
                                          on_start=lambda pid: rec.update(client_pid=pid),
                                          waiting=dispatch_gate.probe(proj, str(tree)))

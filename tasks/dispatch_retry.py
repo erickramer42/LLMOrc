@@ -79,7 +79,8 @@ def start(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatc
     new = dispatch_state.new_record(rec["item"], kind, rec["text"], rec["model"], rec["effort"], rec["safety"],
                                     rec["area"], rec["round"] + 1, rec.get("intent"))
     new.update(pr=rec.get("pr"), head=rec.get("head"), lane=f"{cfg.lane_name}{dispatch_state.lane_number(records)}",
-               retry=mode, prev_worktree=rec.get("worktree"), note=f"retry after {rec['state']}")
+               retry=mode, prev_worktree=rec.get("worktree"), note=f"retry after {rec['state']}",
+               avoid_call=rec.get("stop_call") if rec.get("stop") == "tool" else None)
     records.append(new)
     if not dispatch_run.launch(cfg, new, popen):
         return f"{rec['item']}: no retry: {new['note']}"

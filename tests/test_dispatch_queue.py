@@ -116,12 +116,21 @@ class Holds(unittest.TestCase):
 class Prompt(unittest.TestCase):
     def test_the_silent_rule_is_first_with_or_without_the_briefs_own(self):
         own = "Silent terminal: say nothing.\n\nTask: x"
-        self.assertEqual(dispatch_job.prompt(own), f"{own}\n\n{dispatch_job.FOREGROUND}")
+        self.assertEqual(dispatch_job.prompt(own), f"{own}\n\n{dispatch_job.FOREGROUND}\n\n{dispatch_job.TOOL_RULES}")
         other = "You are dispatch1.\n\nTask: x"
         out = dispatch_job.prompt(other)
         self.assertTrue(out.startswith(dispatch_job.SILENT))
         self.assertIn(other, out)
-        self.assertTrue(out.endswith(dispatch_job.FOREGROUND))
+        self.assertTrue(out.endswith(dispatch_job.TOOL_RULES))
+
+    def test_the_tool_rules_the_state_folder_and_an_avoided_call_follow_the_brief(self):
+        text = dispatch_job.prompt("Task: x", (("HAVNE_STATE_DIR", "/s/state"),), "Bash find / -name a")
+        for part in ("heredoc", "sed -i", "cmake", "/s/state", "$HAVNE_STATE_DIR", "find / -name a"):
+            with self.subTest(part=part):
+                self.assertIn(part, text)
+        plain = dispatch_job.prompt("Task: x")
+        self.assertNotIn("state folder", plain)
+        self.assertNotIn("hung past", plain)
 
     def test_the_task_ends_with_the_draft_stop_line(self):
         self.assertTrue(dispatch_job.task_with_land("do it").endswith(dispatch_job.LAND))

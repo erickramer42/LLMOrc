@@ -336,8 +336,9 @@ class Retry(unittest.TestCase):
     def test_only_a_tool_stop_is_retried_and_twice_is_a_build_lock_block(self):
         for stop in ("tokens", "wall", "stall", "repeat"):
             self.assertEqual(dispatch_retry.faulted([job(state="stopped", stop=stop)]), [])
-        recs = self.retry([job(state="stopped", stop="tool", pr=None)])
+        recs = self.retry([job(state="stopped", stop="tool", pr=None, stop_call="Bash find /")])
         self.assertEqual(recs[-1]["retry"], "fresh")
+        self.assertEqual(recs[-1]["avoid_call"], "Bash find /")
         for holder, note in (("tree-a 5m", "build lock held by tree-a 5m"),
                              (None, "a tool call pending too long, the build lock free")):
             again = self.retry([recs[0], job(state="stopped", stop="tool", pr=None, retry="fresh", round=1, holder=holder)])
