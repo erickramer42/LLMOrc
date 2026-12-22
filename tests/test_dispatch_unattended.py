@@ -16,7 +16,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import brief_pr, lane_status, person_review, review  # noqa: E402
-from tasks import dispatch, dispatch_end, dispatch_job, dispatch_retry, dispatch_state  # noqa: E402
+from tasks import dispatch, dispatch_end, dispatch_job, dispatch_m68, dispatch_retry, dispatch_state  # noqa: E402
 from tasks.dispatch_hub import Hub  # noqa: E402
 from tests.dispatch_fakes import FakeHub, completed, make_config, raw_pull  # noqa: E402
 
@@ -268,6 +268,7 @@ class Continued(Base):
         self.assertEqual((new["round"], new["kind"], new["retry"], new["continued"], new["prev_worktree"], new["state"]),
                          (1, "task", "reuse", "wall", first["worktree"], "running"))
         self.assertIn("one automatic round", self.sent[-1])
+        self.assertEqual([s.kind for s in dispatch_m68.record_steps("x", [first, new, {**new, "continued": None}])], ["resume"])
         new.update(state="unfinished", stop="tokens", worktree=first["worktree"])
         self.assertEqual(len(self.retry([first, new])), 2)
 
