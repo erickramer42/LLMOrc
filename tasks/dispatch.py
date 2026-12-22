@@ -1,4 +1,4 @@
-"""`python -m tasks dispatch`: plan, fill, status, job and fix for a project's queued roadmap items."""
+"""`python -m tasks dispatch`: plan, fill, status, job, wait and fix for a project's queued roadmap items."""
 
 import argparse
 import subprocess
@@ -13,6 +13,7 @@ from tasks import (
     dispatch_end,
     dispatch_env,
     dispatch_gate,
+    dispatch_hold,
     dispatch_job,
     dispatch_queue,
     dispatch_retry,
@@ -25,7 +26,7 @@ from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_notify import notifier
 from tasks.projects import ProjectError, load_project
 
-ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "resume", "answer")
+ACTIONS = ("plan", "fill", "status", "job", "wait", "fix", "drop", "resume", "answer")
 Say = Callable[[str], None]
 WAIT_TEXT = {"slot": "on the build slot", "memory": "for memory"}
 ENDED = ("running", "merged", "closed", "dropped")
@@ -87,6 +88,8 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
             dispatch_retry.retry_all(cfg, hub, records, notify or notifier(cfg), say, popen, run, free)
         entries = show_plan(cfg, records, say, free(), machine)
         ready = [e for e in entries if e.blocker is None]
+        if not dry and dispatch_hold.start(cfg, entries, popen):
+            say("a start is held for the build slot: a waiter runs fill when it frees")
         if not ready:
             return 0
         try:
@@ -274,6 +277,9 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
             show_plan(cfg, records, say, dispatch_job.free_gb())
         elif args.action == "fill":
             fill(cfg, say, args.dry_run, hub=Hub(cfg.github), notify=notifier(cfg))
+        elif args.action == "wait":
+            hub, notify = Hub(cfg.github), notifier(cfg)
+            dispatch_hold.wait(cfg, lambda: fill(cfg, say, hub=hub, notify=notify))
         elif args.action == "status":
             status(cfg, say, every=args.all, hub=Hub(cfg.github))
         elif args.action == "fix":
