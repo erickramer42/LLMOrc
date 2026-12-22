@@ -71,7 +71,7 @@ Tools: `review_diff`, `get_decision`, `list_decisions`, `cancel_review`,
 `submit_result`, `rules_for_paths`, `new_worker_name`. Over HTTP the server adds
 `/metrics`, `/healthz`, `/readyz`, a REST API under `/api`, and the
 dashboard at `/ui/` (build it with `cd web && npm ci && npm run build`; the server logs a warning when `web/dist` is older than `web/src`). `python -m mcp_server token add <id> --scope admin` prints how to paste the token into the dashboard's token box; the Costs page needs the `admin` scope.
-Limits, scopes, tenants and the audit log are in [ADR-0004](decisions/mcp-server.md#adr-0004-mcp-server-over-http-tokens-audit-log-and-limits) and [ADR-0012](decisions/mcp-server.md#adr-0012-tenancy-for-the-mcp-server); clients tried are in [mcp-clients.md](mcp-clients.md).
+Limits, scopes, tenants and the audit log are in [ADR-0004](decisions/mcp-server.md#adr-0004-mcp-server-over-http-tokens-audit-log-and-limits) and [ADR-0012](decisions/mcp-server.md#adr-0012-tenancy-for-the-mcp-server); clients tried are in [design.md](design.md#mcp-client-compatibility).
 
 ## Task board
 
