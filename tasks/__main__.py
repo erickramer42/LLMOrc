@@ -23,6 +23,7 @@ from tasks import (
     pr_ci,
     pr_decide,
     pr_hand_check,
+    pr_hold_clear,
     pr_notify,
     pr_reapprove,
     pr_review,
@@ -134,7 +135,13 @@ def _pr_parsers(sub) -> None:
                         "project's decided rules and stops holding; nothing is posted to GitHub")
     pd.add_argument("--item", type=int, required=True, help="the item's number in agent_tools review")
     pd.add_argument("--why", required=True, help="the decision, in one or two sentences")
-    for p in (ps, pv, pa, pd):
+    pc = sub.add_parser("pr-hold-clear", help="Clear a review item the coordinator refuted by hand at the head (ADR-0165); "
+                        "a new head reopens it, a safety pull request is refused")
+    pc.add_argument("--item", type=int, required=True, help="the item's number in agent_tools review")
+    pc.add_argument("--reason", required=True, help="why it does not hold, one line")
+    pc.add_argument("--quote", required=True, help="the refuting text, verbatim from the file at the head")
+    pc.add_argument("--file", help="the file the quote is in, the item's own by default")
+    for p in (ps, pv, pa, pd, pc):
         p.add_argument("--project", required=True)
         p.add_argument("--pr", type=int, required=True)
     ps.add_argument("--pair", action="store_true",
@@ -595,6 +602,8 @@ def _board_command(board: Board, args) -> dict:
         out = _hand_check(board, args)
     elif args.command == "pr-decide":
         out = pr_decide.decide(args.project, args.pr, args.item, args.why)
+    elif args.command == "pr-hold-clear":
+        out = pr_hold_clear.clear(args.project, args.pr, args.item, args.reason, args.quote, args.file)
     elif args.command == "pr-reapprove":
         out = pr_reapprove.reapprove(board, args.project, args.pr)
     elif args.command == "pr-review":

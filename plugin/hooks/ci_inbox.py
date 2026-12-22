@@ -1,5 +1,6 @@
 """SessionStart hook: saves this session's messaging pipe, to its own inbox and, for the coordinator, where the project's CI lines and pull request notices go (tasks.pr_notify, ADR-0013, ADR-0134)."""
 
+import json
 import os
 import re
 import sys
@@ -24,17 +25,31 @@ def env_name(project: str) -> str:
     return re.sub(r"[^A-Za-z0-9]", "_", project).upper() + "_INBOX"
 
 
-def may_write_shared(where: Path, rule: CoordinationRule, env: Dict[str, str]) -> bool:
-    """Whether this session may write the project's shared inbox: it is the coordinator's, or it holds the
-    pipe already saved there; with no role configured, also when nothing is saved yet or the saved pipe is dead."""
+def may_write_shared(where: Path, rule: CoordinationRule, env: Dict[str, str], cwd: str) -> bool:
+    """Whether this session may write the project's shared inbox: it holds the pipe already saved there, or it is
+    the coordinator's (role_env set: its variable equals role_value; else it sits in the main checkout with no lane
+    mark) and, with no role_env, nothing is saved yet or the saved pipe is dead."""
     saved, _ = pipe_inbox.read_inbox(where)
     if saved is not None and saved["socket"] == env.get(pipe_inbox.SOCKET_VAR):
         return True
     if rule.role_env is not None:
         return env.get(rule.role_env) == rule.role_value
+    if not pipe_inbox.is_coordinator_checkout(Path(cwd)):
+        return False
     if saved is not None:
         return not pipe_inbox.pipe_alive(saved["socket"])
     return not where.exists()
+
+
+def missing_role_notice(rule: CoordinationRule, env: Dict[str, str], cwd: str) -> str:
+    """The SessionStart line for a main-checkout session with no lane mark that lacks the configured role variable."""
+    if rule.role_env is None or env.get(rule.role_env) == rule.role_value:
+        return ""
+    if not pipe_inbox.is_coordinator_checkout(Path(cwd)):
+        return ""
+    return (f"This session is in the main checkout with no lane mark, but {rule.role_env} is not {rule.role_value}, so it is "
+            f"not treated as the coordinator: CI lines and prompt alerts go elsewhere. Restart it with "
+            f"{rule.role_env}={rule.role_value} to be the coordinator.")
 
 
 def export(path: Path, project: str, env: Dict[str, str]) -> None:
@@ -54,10 +69,14 @@ def main(argv=None, environ: Optional[Dict[str, str]] = None, home: Optional[Pat
         mine = session_inbox(ns.project, session, home or Path.home())
         pipe_inbox.write_inbox(mine, env, datetime.now())
         export(mine, ns.project, env)
-        write_lane(ns.project, common.text(data.get("cwd")) or os.getcwd(), env, home or Path.home())
+        cwd = common.text(data.get("cwd")) or os.getcwd()
+        write_lane(ns.project, cwd, env, home or Path.home())
         where = pipe_inbox.inbox_path(common.projects_file(ns), ns.project)
-        if where is not None and may_write_shared(where, rule, env):
+        if where is not None and may_write_shared(where, rule, env, cwd):
             write_shared(where, env)
+        notice = missing_role_notice(rule, env, cwd)
+        if notice:
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": notice}}))
     except (ProjectError, OSError) as exc:
         print(f"ci_inbox: the session's pipe was not saved: {exc}", file=sys.stderr)
     return 0

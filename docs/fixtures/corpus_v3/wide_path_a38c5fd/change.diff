@@ -1,0 +1,366 @@
+diff --git a/core/src/dump_export.cpp b/core/src/dump_export.cpp
+index 56fe61b..6f7aae7 100644
+--- a/core/src/dump_export.cpp
++++ b/core/src/dump_export.cpp
+@@ -474,7 +474,7 @@ bool removable_name(const std::string& name)
+ ecuio_status_t remove_at(const std::string& utf8, std::string* why)
+ {
+ #ifdef _WIN32
+-    const std::wstring w = files::wide(utf8);
++    const std::wstring w = ecuio_utf8_wide(utf8);
+     const DWORD was =
+         w.empty() ? INVALID_FILE_ATTRIBUTES : GetFileAttributesW(w.c_str());
+     if (was == INVALID_FILE_ATTRIBUTES) {
+@@ -522,7 +522,7 @@ bool drop(const std::string& utf8) noexcept
+ {
+     try {
+ #ifdef _WIN32
+-        const std::wstring w = files::wide(utf8);
++        const std::wstring w = ecuio_utf8_wide(utf8);
+         if (w.empty()) {
+             return false;
+         }
+@@ -572,7 +572,7 @@ bool flush_folder_of(const std::string& utf8, std::string* why)
+ bool set_read_only(const std::string& utf8, std::string* why)
+ {
+ #ifdef _WIN32
+-    const std::wstring w = files::wide(utf8);
++    const std::wstring w = ecuio_utf8_wide(utf8);
+     if (!w.empty() && SetFileAttributesW(w.c_str(), FILE_ATTRIBUTE_READONLY)) {
+         return true;
+     }
+diff --git a/core/src/elm327_log.cpp b/core/src/elm327_log.cpp
+index 180bce5..e09a9de 100644
+--- a/core/src/elm327_log.cpp
++++ b/core/src/elm327_log.cpp
+@@ -104,22 +104,12 @@ std::string log_dir()
+ 
+ #ifdef _WIN32
+ 
+-bool wide(const std::string& path, std::wstring& out)
+-{
+-    out.assign(path.size() + 1, L'\0');
+-    if (!ecuio_utf8_to_wide(path.c_str(), &out[0], out.size())) {
+-        return false;
+-    }
+-    out.resize(wcslen(out.c_str()));
+-    return true;
+-}
+-
+ /* A new file at path, or none (*exists when one was there) */
+ elm327_log_file create_new(const std::string& path, bool* exists)
+ {
+     *exists = false;
+-    std::wstring w;
+-    if (!wide(path, w)) {
++    const std::wstring w = ecuio_utf8_wide(path);
++    if (w.empty()) {
+         return ELM327_LOG_NONE;
+     }
+     HANDLE h = CreateFileW(w.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr,
+@@ -151,8 +141,8 @@ struct find_closer {
+  * catches it) */
+ void list_logs(const std::string& dir, std::vector<std::string>& names)
+ {
+-    std::wstring pattern;
+-    if (!wide(dir + kPrefix + "*", pattern)) {
++    const std::wstring pattern = ecuio_utf8_wide(dir + kPrefix + "*");
++    if (pattern.empty()) {
+         return;
+     }
+     WIN32_FIND_DATAW fd;
+@@ -171,8 +161,8 @@ void list_logs(const std::string& dir, std::vector<std::string>& names)
+ 
+ void remove_file(const std::string& path)
+ {
+-    std::wstring w;
+-    if (wide(path, w)) {
++    const std::wstring w = ecuio_utf8_wide(path);
++    if (!w.empty()) {
+         (void)DeleteFileW(w.c_str());
+     }
+ }
+diff --git a/core/src/folder_files.h b/core/src/folder_files.h
+index a556798..8c53977 100644
+--- a/core/src/folder_files.h
++++ b/core/src/folder_files.h
+@@ -62,16 +62,6 @@ inline std::string errno_words(int err)
+ }
+ 
+ #ifdef _WIN32
+-inline std::wstring wide(const std::string& utf8)
+-{
+-    std::wstring w(utf8.size() + 1, L'\0');
+-    if (!ecuio_utf8_to_wide(utf8.c_str(), &w[0], w.size())) {
+-        return std::wstring();
+-    }
+-    w.resize(wcslen(w.c_str()));
+-    return w;
+-}
+-
+ inline std::string os_words(DWORD code)
+ {
+     switch (code) {
+@@ -103,7 +93,7 @@ inline std::string os_words(int err)
+ inline std::string absolute(const std::string& path)
+ {
+ #ifdef _WIN32
+-    const std::wstring w = wide(path);
++    const std::wstring w = ecuio_utf8_wide(path);
+     wchar_t buf[4096];
+     const DWORD n = GetFullPathNameW(w.c_str(), 4096, buf, nullptr);
+     if (n == 0 || n >= 4096) {
+@@ -162,7 +152,7 @@ inline std::string absolute(const std::string& path)
+ inline FILE* open_file(const std::string& utf8, bool write, std::string* why)
+ {
+ #ifdef _WIN32
+-    const std::wstring w = wide(utf8);
++    const std::wstring w = ecuio_utf8_wide(utf8);
+     if (w.empty()) {
+         *why = "the name isn't valid UTF-8";
+         return nullptr;
+@@ -215,7 +205,7 @@ inline FILE* open_existing(const std::string& utf8, bool* none,
+ {
+     *none = false;
+ #ifdef _WIN32
+-    const std::wstring w = wide(utf8);
++    const std::wstring w = ecuio_utf8_wide(utf8);
+     if (w.empty()) {
+         *why = "the name isn't valid UTF-8";
+         return nullptr;
+@@ -247,7 +237,7 @@ inline FILE* open_existing(const std::string& utf8, bool* none,
+ inline bool exists(const std::string& utf8)
+ {
+ #ifdef _WIN32
+-    const std::wstring w = wide(utf8);
++    const std::wstring w = ecuio_utf8_wide(utf8);
+     return !w.empty() &&
+            GetFileAttributesW(w.c_str()) != INVALID_FILE_ATTRIBUTES;
+ #else
+@@ -265,7 +255,7 @@ inline bool stamp_of(const std::string& utf8, uint64_t* bytes,
+     int64_t at = 0;
+ #ifdef _WIN32
+     WIN32_FILE_ATTRIBUTE_DATA a{};
+-    const std::wstring w = wide(utf8);
++    const std::wstring w = ecuio_utf8_wide(utf8);
+     if (w.empty() ||
+         !GetFileAttributesExW(w.c_str(), GetFileExInfoStandard, &a) ||
+         (a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+@@ -301,7 +291,7 @@ inline bool stamp_of(const std::string& utf8, uint64_t* bytes,
+ inline bool make_folder(const std::string& utf8, std::string* why)
+ {
+ #ifdef _WIN32
+-    const std::wstring w = wide(utf8);
++    const std::wstring w = ecuio_utf8_wide(utf8);
+     if (w.empty()) {
+         *why = "the name isn't valid UTF-8";
+         return false;
+@@ -443,8 +433,8 @@ inline bool rename_to(const std::string& from, const std::string& to,
+                       bool replace, std::string* why)
+ {
+ #ifdef _WIN32
+-    const std::wstring a = wide(from);
+-    const std::wstring b = wide(to);
++    const std::wstring a = ecuio_utf8_wide(from);
++    const std::wstring b = ecuio_utf8_wide(to);
+     if (a.empty() || b.empty()) {
+         *why = "the name isn't valid UTF-8";
+         return false;
+@@ -512,8 +502,8 @@ inline bool replace_with(const std::string& from, const std::string& to,
+     bool* moved = renamed != nullptr ? renamed : &ignored;
+     *moved = false;
+ #ifdef _WIN32
+-    const std::wstring a = wide(from);
+-    const std::wstring b = wide(to);
++    const std::wstring a = ecuio_utf8_wide(from);
++    const std::wstring b = ecuio_utf8_wide(to);
+     if (a.empty() || b.empty()) {
+         *why = "the name isn't valid UTF-8";
+         return false;
+@@ -566,7 +556,7 @@ inline bool replace_with(const std::string& from, const std::string& to,
+ inline void remove_file(const std::string& utf8)
+ {
+ #ifdef _WIN32
+-    const std::wstring w = wide(utf8);
++    const std::wstring w = ecuio_utf8_wide(utf8);
+     if (!w.empty()) {
+         DeleteFileW(w.c_str());
+     }
+@@ -578,7 +568,7 @@ inline void remove_file(const std::string& utf8)
+ inline void remove_folder(const std::string& utf8)
+ {
+ #ifdef _WIN32
+-    const std::wstring w = wide(utf8);
++    const std::wstring w = ecuio_utf8_wide(utf8);
+     if (!w.empty()) {
+         RemoveDirectoryW(w.c_str());
+     }
+@@ -642,7 +632,7 @@ inline lock_got lock_once(const std::string& utf8, file_lock* lock,
+ {
+ #ifdef _WIN32
+     if (lock->handle == INVALID_HANDLE_VALUE) {
+-        const std::wstring w = wide(utf8);
++        const std::wstring w = ecuio_utf8_wide(utf8);
+         if (w.empty()) {
+             *why = "the name isn't valid UTF-8";
+             return lock_got::failed;
+@@ -763,7 +753,7 @@ inline bool list_folder(const std::string& utf8,
+ {
+     names->clear();
+ #ifdef _WIN32
+-    const std::wstring w = wide(utf8 + "\\*");
++    const std::wstring w = ecuio_utf8_wide(utf8 + "\\*");
+     if (w.empty()) {
+         return false;
+     }
+diff --git a/core/src/plugin.cpp b/core/src/plugin.cpp
+index d228706..f8612ef 100644
+--- a/core/src/plugin.cpp
++++ b/core/src/plugin.cpp
+@@ -45,15 +45,6 @@ bool copy_out(const std::string& s, char* out, size_t cap)
+     return true;
+ }
+ 
+-void copy_field(char* dst, size_t cap, const std::string& s)
+-{
+-    size_t n = 0;
+-    for (; n + 1 < cap && n < s.size(); ++n) {
+-        dst[n] = s[n];
+-    }
+-    dst[n] = '\0';
+-}
+-
+ /* A value fixture file's entries, or a placed thrown with its words
+  * ("line L, column C: why"); std::bad_alloc too */
+ std::vector<ecuio_plugin_value_t> read_values(const ecuio_plugin& p,
+@@ -138,7 +129,7 @@ std::vector<ecuio_plugin_value_t> read_values(const ecuio_plugin& p,
+             v.value = value->number;
+             v.variant = index;
+             v.line = e.line;
+-            copy_field(v.signal, sizeof v.signal, key);
++            ecuio_sf::copy_text(v.signal, sizeof v.signal, key);
+             v.def = def;
+             out.push_back(v);
+         }
+@@ -248,9 +239,9 @@ ecuio_status_t ecuio_plugin_info(const ecuio_plugin_t* plugin,
+     ecuio_plugin_info_t info{};
+     info.struct_size = sizeof(ecuio_plugin_info_t);
+     info.tiers = plugin->tiers;
+-    copy_field(info.id, sizeof info.id, plugin->id);
+-    copy_field(info.version, sizeof info.version, plugin->version);
+-    copy_field(info.name, sizeof info.name, plugin->name);
++    ecuio_sf::copy_text(info.id, sizeof info.id, plugin->id);
++    ecuio_sf::copy_text(info.version, sizeof info.version, plugin->version);
++    ecuio_sf::copy_text(info.name, sizeof info.name, plugin->name);
+     info.variant_count = static_cast<uint32_t>(plugin->variants.size());
+     info.fixture_count = static_cast<uint32_t>(plugin->fixtures.size());
+     info.page_count = static_cast<uint32_t>(plugin->pages.size());
+@@ -314,9 +305,9 @@ ecuio_status_t ecuio_plugin_publisher(const ecuio_plugin_t* plugin,
+     ecuio_plugin_publisher_t f{};
+     f.struct_size = sizeof f;
+     f.terms_len = static_cast<uint32_t>(pub.terms.size());
+-    copy_field(f.name, sizeof f.name, pub.name);
+-    copy_field(f.contact, sizeof f.contact, pub.contact);
+-    copy_field(f.license, sizeof f.license, pub.license);
++    ecuio_sf::copy_text(f.name, sizeof f.name, pub.name);
++    ecuio_sf::copy_text(f.contact, sizeof f.contact, pub.contact);
++    ecuio_sf::copy_text(f.license, sizeof f.license, pub.license);
+     std::memcpy(f.terms_sha256, pub.terms_sha256, sizeof f.terms_sha256);
+     *out = f;
+     return ECUIO_OK;
+@@ -438,7 +429,7 @@ ecuio_plugin_conversation_ecu(const ecuio_plugin_t* plugin, uint32_t index,
+     ecu.struct_size = sizeof(ecuio_plugin_conversation_ecu_t);
+     ecu.rx_id = from.rx;
+     ecu.tx_id = from.tx;
+-    copy_field(ecu.id, sizeof ecu.id, from.id);
++    ecuio_sf::copy_text(ecu.id, sizeof ecu.id, from.id);
+     *out = ecu;
+     return ECUIO_OK;
+ }
+diff --git a/core/src/recorder_text.cpp b/core/src/recorder_text.cpp
+index b36a34e..16808be 100644
+--- a/core/src/recorder_text.cpp
++++ b/core/src/recorder_text.cpp
+@@ -202,16 +202,6 @@ std::string write_reason(int err)
+ }
+ 
+ #ifdef _WIN32
+-std::wstring wide(const std::string& utf8)
+-{
+-    std::wstring w(utf8.size() + 1, L'\0');
+-    if (!ecuio_utf8_to_wide(utf8.c_str(), &w[0], w.size())) {
+-        return std::wstring();
+-    }
+-    w.resize(wcslen(w.c_str()));
+-    return w;
+-}
+-
+ std::string os_reason(DWORD code)
+ {
+     wchar_t* text = nullptr;
+@@ -241,7 +231,7 @@ std::string os_reason(DWORD code)
+ 
+ FILE* open_file(const std::string& path)
+ {
+-    const std::wstring w = wide(path);
++    const std::wstring w = ecuio_utf8_wide(path);
+     /* Text mode, as the app writes them (CRLF on Windows), and shared
+      * for reading, so the reader can open a recording being written */
+     return w.empty() ? nullptr : _wfsopen(w.c_str(), L"w", _SH_DENYWR);
+@@ -258,7 +248,7 @@ FILE* open_file(const std::string& path)
+ bool write_bytes(const std::string& path, const std::string& bytes)
+ {
+ #ifdef _WIN32
+-    const std::wstring w = wide(path);
++    const std::wstring w = ecuio_utf8_wide(path);
+     FILE* f = w.empty() ? nullptr : _wfsopen(w.c_str(), L"wb", _SH_DENYWR);
+ #else
+     FILE* f = std::fopen(path.c_str(), "wb");
+@@ -288,7 +278,7 @@ bool make_root(const std::string& root, std::string* why)
+             continue;
+         }
+ #ifdef _WIN32
+-        const std::wstring w = wide(prefix);
++        const std::wstring w = ecuio_utf8_wide(prefix);
+         if (w.empty()) {
+             *why = "the folder's name isn't valid UTF-8";
+             return false;
+@@ -316,7 +306,7 @@ bool make_leaf(const std::string& path, bool* taken, std::string* why)
+ {
+     *taken = false;
+ #ifdef _WIN32
+-    const std::wstring w = wide(path);
++    const std::wstring w = ecuio_utf8_wide(path);
+     if (w.empty()) {
+         *why = "the folder's name isn't valid UTF-8";
+         return false;
+diff --git a/core/src/win_utf8.h b/core/src/win_utf8.h
+index e1c7b45..4a37348 100644
+--- a/core/src/win_utf8.h
++++ b/core/src/win_utf8.h
+@@ -16,6 +16,8 @@
+ #include <windows.h>
+ 
+ #include <cstddef>
++#include <cwchar>
++#include <string>
+ 
+ /* UTF-8 to UTF-16, terminator included. False, with out empty, when the
+  * input isn't valid UTF-8 or doesn't fit in cap wide characters. */
+@@ -44,6 +46,16 @@ inline bool ecuio_wide_to_utf8(const wchar_t* in, char* out, size_t cap)
+     return true;
+ }
+ 
++inline std::wstring ecuio_utf8_wide(const std::string& utf8)
++{
++    std::wstring w(utf8.size() + 1, L'\0');
++    if (!ecuio_utf8_to_wide(utf8.c_str(), &w[0], w.size())) {
++        return std::wstring();
++    }
++    w.resize(wcslen(w.c_str()));
++    return w;
++}
++
+ #endif /* _WIN32 */
+ 
+ #endif /* ECUIO_WIN_UTF8_H */

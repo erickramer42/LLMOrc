@@ -178,6 +178,7 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
     if rec["state"] in PERSONS and not (extra and rec["state"] == "blocked"):
         say(f"#{number}: {rec['state']}: a person or the retry decides, no fix job")
         return 0
+    extra = _with_blocker(rec, extra)
     others = _others(hub, records, rec)
     if rec["state"] == "unverified":
         say(dispatch_run.recheck(cfg, hub, rec, records, others, notify, popen))
@@ -204,6 +205,14 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
     else:
         say(f"#{number}: nothing to do")
     return 0
+
+
+def _with_blocker(rec: dict, extra: Optional[dict]) -> Optional[dict]:
+    """An extra round on a blocked job with no note and no named item carries the job's own blocker as its brief, except a fix_rounds stop, which the held items already state."""
+    if extra and rec["state"] == "blocked" and rec.get("note") and rec.get("stop") != "fix_rounds" \
+            and not extra["note"] and not extra["only"]:
+        return {**extra, "note": f"the job ended blocked: {rec['note']}"}
+    return extra
 
 
 def _recover(cfg: Config, hub: Hub, number: int, say: Say, notify, popen: Callable) -> int:

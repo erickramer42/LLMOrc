@@ -1,0 +1,186 @@
+diff --git a/core/src/conversation.cpp b/core/src/conversation.cpp
+index 51dc886..bce9700 100644
+--- a/core/src/conversation.cpp
++++ b/core/src/conversation.cpp
+@@ -104,6 +104,15 @@ bool tell(ecuio_conversation* v, ecuio_request_engine* e, int32_t kind,
+     return answered(v, e, c);
+ }
+ 
++void tell_end(ecuio_conversation* v, ecuio_request_engine* e, uint8_t result,
++              uint8_t nrc)
++{
++    v->buffer[0] = v->access.levels[v->access.in_flight].level;
++    v->buffer[1] = result;
++    v->buffer[2] = nrc;
++    (void)tell(v, e, ECUIO_GUEST_UNLOCK, 3);
++}
++
+ /* The word's attempt has ended as u: reported, the settle counted, and
+  * the module told the level, its result and the module's code */
+ void word_ended(ecuio_conversation* v, ecuio_request_engine* e, conv_unlock u,
+@@ -116,12 +125,23 @@ void word_ended(ecuio_conversation* v, ecuio_request_engine* e, conv_unlock u,
+     r.level = v->access.levels[v->access.in_flight].level;
+     r.unlock = u;
+     r.nrc = nrc;
+-    r.late = false;
+     ++r.words_ended;
+-    v->buffer[0] = r.level;
+-    v->buffer[1] = result;
+-    v->buffer[2] = nrc;
+-    (void)tell(v, e, ECUIO_GUEST_UNLOCK, 3);
++    tell_end(v, e, result, nrc);
++}
++
++bool asked_again(ecuio_conversation* v, ecuio_request_engine* e, bool late)
++{
++    if (!late || v->late_asked || v->word) {
++        return false;
++    }
++    ecuio_conversation_report& r = v->report;
++    v->late_asked = true;
++    v->word = true;
++    v->word_level = v->access.levels[v->access.in_flight].level;
++    r.late = true;
++    r.unlock = conv_unlock::waiting;
++    tell_end(v, e, ECUIO_GUEST_ENDED, 0);
++    return true;
+ }
+ 
+ /* The module's reply, or its timeout, to the module */
+@@ -170,9 +190,9 @@ void offer_key(ecuio_conversation* v, ecuio_request_engine* e, uint32_t n,
+         if (!ecuio_key_window_open(chan(e, v).key, now_us)) {
+             /* closed by the session, the link or a late step: not the
+              * module's doing (its own time never moves now_us) */
+-            const bool late = chan(e, v).key.until_us != 0;
+-            word_ended(v, e, conv_unlock::ended, ECUIO_GUEST_ENDED, 0);
+-            r.late = late;
++            if (!asked_again(v, e, chan(e, v).key.until_us != 0)) {
++                word_ended(v, e, conv_unlock::ended, ECUIO_GUEST_ENDED, 0);
++            }
+             return;
+         }
+         r.unlock = conv_unlock::ended;
+@@ -224,8 +244,9 @@ void settle_key(ecuio_conversation* v, ecuio_request_engine* e,
+         word_ended(v, e, conv_unlock::failed, ECUIO_GUEST_REFUSED, res.nrc);
+         return;
+     case ecuio_security::key_answer::not_counted:
+-        word_ended(v, e, conv_unlock::ended, ECUIO_GUEST_ENDED, 0);
+-        v->report.late = res.late;
++        if (!asked_again(v, e, res.late)) {
++            word_ended(v, e, conv_unlock::ended, ECUIO_GUEST_ENDED, 0);
++        }
+         return;
+     default: /* told already, as a lost session */
+         return;
+@@ -289,6 +310,9 @@ void check_session(ecuio_conversation* v, ecuio_request_engine* e,
+     if (running) {
+         word_ended(v, e, counted ? conv_unlock::failed : conv_unlock::ended,
+                    counted ? ECUIO_GUEST_REFUSED : ECUIO_GUEST_ENDED, 0);
++    } else if (v->late_asked && v->word) {
++        v->word = false;
++        word_ended(v, e, conv_unlock::ended, ECUIO_GUEST_ENDED, 0);
+     } else if (open) {
+         v->report.unlock = conv_unlock::lost;
+     }
+@@ -588,6 +612,7 @@ bool ecuio_conversation_unlock(ecuio_conversation* v, uint8_t level)
+     }
+     v->word = true;
+     v->word_level = level;
++    v->late_asked = false;
+     if (v->access.at != phase::idle) {
+         return true; /* the report stays the running attempt's until the step */
+     }
+@@ -595,6 +620,7 @@ bool ecuio_conversation_unlock(ecuio_conversation* v, uint8_t level)
+     r.level = level;
+     r.unlock = conv_unlock::waiting;
+     r.nrc = 0;
++    r.late = false;
+     r.left_us = 0;
+     return true;
+ }
+diff --git a/core/src/conversation.h b/core/src/conversation.h
+index 6ee9b52..8b57dde 100644
+--- a/core/src/conversation.h
++++ b/core/src/conversation.h
+@@ -161,6 +161,7 @@ struct ecuio_conversation {
+     uint32_t kept_len = 0;
+     bool word = false; /* an unlock's word waits for the step */
+     uint8_t word_level = 0;
++    bool late_asked = false;
+     bool was_entered = false; /* the channel's session at the last look */
+     uint16_t seen_lost = 0;   /* its session_lost at the last look */
+     uint16_t seen_handed = 0; /* and its session_handed */
+diff --git a/core/src/conversation_publish.h b/core/src/conversation_publish.h
+index cd73ec7..6544170 100644
+--- a/core/src/conversation_publish.h
++++ b/core/src/conversation_publish.h
+@@ -73,7 +73,7 @@ inline void ecuio_conversation_publish(ecuio_session_t* s,
+     const ecuio_conversation_report& r = b.conversation.report;
+     if (r.words_ended != b.ends_seen) {
+         b.ends_seen = r.words_ended;
+-        if (b.hold_settle && (ecuio_conversation_seed_retried(r) || r.late)) {
++        if (b.hold_settle && ecuio_conversation_seed_retried(r)) {
+             b.settle_held = true;
+         } else {
+             b.settle_held = false;
+diff --git a/core/src/operation_session.h b/core/src/operation_session.h
+index 2d7cfa8..41fe329 100644
+--- a/core/src/operation_session.h
++++ b/core/src/operation_session.h
+@@ -195,7 +195,6 @@ struct session_run {
+     bool resend = false;
+     bool timing_logged = false;
+     bool delay_waited = false;
+-    bool late_asked = false;
+     bool closing_out = false;
+     bool closing_aside = false;
+     bool closing_stopped = false;
+diff --git a/core/src/request_operation.h b/core/src/request_operation.h
+index e447558..b928a33 100644
+--- a/core/src/request_operation.h
++++ b/core/src/request_operation.h
+@@ -287,7 +287,6 @@ inline void take_armed(ecuio_session_t* s, ecuio_request_engine* e,
+     o->ready_from_us = 0;
+     o->timing_logged = false;
+     o->delay_waited = false;
+-    o->late_asked = false;
+     o->unlock_paused = false;
+     o->step_paused = false;
+     o->entry_first_us = 0;
+diff --git a/core/src/request_operation_steps.h b/core/src/request_operation_steps.h
+index 7df29a4..c7ee2a6 100644
+--- a/core/src/request_operation_steps.h
++++ b/core/src/request_operation_steps.h
+@@ -347,7 +347,7 @@ inline void log_late(ecuio_session_t* s)
+     if (char* line = log_slot(s)) {
+         std::snprintf(line, sizeof s->run_lines.text[0],
+                       "run unlock  the key's window ran out before it went "
+-                      "(nothing reached the module): the seed is asked "
++                      "(nothing reached the module): the seed was asked "
+                       "again once");
+     }
+ }
+@@ -360,6 +360,9 @@ inline void word_end(ecuio_session_t* s, ecuio_bound_channel& b, session_run& o,
+     const bool delayed = ecuio_conversation_seed_retried(r) &&
+                          r.nrc == ecuio_security::kNrcDelayNotExpired &&
+                          !o.delay_waited;
++    if (r.late) {
++        log_late(s);
++    }
+     if (u == ecuio_unlock_state::unlocked) {
+         ++o.unlocks;
+     }
+@@ -382,13 +385,6 @@ inline void word_end(ecuio_session_t* s, ecuio_bound_channel& b, session_run& o,
+         o.word_given = false;
+         o.word_again = true;
+         o.pause_until_us = seed_again_us(b, o, now_us);
+-    } else if (u == ecuio_unlock_state::ended && r.late && !o.late_asked &&
+-               retry_left(o, now_us)) {
+-        o.late_asked = true;
+-        o.word_given = false;
+-        o.word_again = true;
+-        o.pause_until_us = now_us + kBusyGapUs;
+-        log_late(s);
+     } else {
+         let_settle(b);
+         not_entered(o.r, run_end::unlock_refused, r.nrc);

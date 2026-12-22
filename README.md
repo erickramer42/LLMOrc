@@ -95,6 +95,12 @@ false-positive class has resisted every lever tried. Details:
 [results](docs/results.md) and the
 [measurements](docs/decisions/README.md).
 
+The gates shipped after M-41
+([M-53](docs/decisions/measurements-48-59.md#m-53-deterministic-gates-on-stored-blockers-held-out))
+raise the valid share from 43% to 55% on held-out runs that also had
+computed facts; a gates-on number for the default reader waits on corpus
+v3.
+
 ## Where to look
 
 | To see | Look at |

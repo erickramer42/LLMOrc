@@ -16,8 +16,10 @@ from tasks.projects import CoordinationRule, ProjectError  # noqa: E402
 LINE_CHARS = 200
 
 
-def is_coordinator(rule: CoordinationRule, env: Dict[str, str]) -> bool:
-    return rule.role_env is not None and env.get(rule.role_env) == rule.role_value
+def is_coordinator(rule: CoordinationRule, env: Dict[str, str], cwd: str = "") -> bool:
+    if rule.role_env is not None:
+        return env.get(rule.role_env) == rule.role_value
+    return bool(cwd) and pipe_inbox.is_coordinator_checkout(Path(cwd))
 
 
 def line(data: dict, said: str = "") -> str:
@@ -35,7 +37,7 @@ def notify(ns, data: dict, said: str = "", environ: Optional[Dict[str, str]] = N
     except (ProjectError, OSError) as exc:
         print(f"prompt_alert: not sent: {exc}", file=sys.stderr)
         return
-    if is_coordinator(rule, env):
+    if is_coordinator(rule, env, common.text(data.get("cwd")) or os.getcwd()):
         return
     text = line(data, said)
     common.desktop_notice(f"{ns.project}: a session waits", text)

@@ -1,0 +1,43 @@
+diff --git a/core/src/request_engine_state.h b/core/src/request_engine_state.h
+index d3d8ca3..f134813 100644
+--- a/core/src/request_engine_state.h
++++ b/core/src/request_engine_state.h
+@@ -684,15 +684,24 @@ inline bool ecuio_engine_obd_waits(const ecuio_engine_channel& ch)
+     return ecuio_engine_obd_in_session(ch) && !ecuio_engine_obd_forced(ch);
+ }
+ 
++inline bool ecuio_engine_obd_ahead(const ecuio_engine_channel& ch)
++{
++    return !ch.handed &&
++           ch.session_source == ECUIO_SESSION_SOURCE_CONVERSATION &&
++           ch.session_step == ECUIO_SESSION_STATE_ENTERING &&
++           ecuio_engine_obd_work(ch);
++}
++
+ inline bool ecuio_engine_obd_holds(const ecuio_engine_channel& ch)
+ {
+     if (ch.handed) {
+         return false;
+     }
+-    const bool entering = ch.session_step == ECUIO_SESSION_STATE_ENTERING;
+     if (ch.session_source == ECUIO_SESSION_SOURCE_CONVERSATION) {
+-        return entering && ecuio_engine_obd_work(ch);
++        // trap: the run's hold sends no OBD item, so one listed held its entry
++        return !ch.run_entry && ecuio_engine_obd_ahead(ch);
+     }
++    const bool entering = ch.session_step == ECUIO_SESSION_STATE_ENTERING;
+     return ch.session_source == ECUIO_SESSION_SOURCE_SET &&
+            (ch.obd_out || ch.retry_us != 0 ||
+             (entering && ecuio_engine_obd_forced(ch) &&
+@@ -722,8 +731,9 @@ inline uint8_t ecuio_engine_session_idle(const ecuio_engine_channel& ch)
+     if (ch.retry_us != 0) {
+         return uint8_t{ECUIO_SESSION_IDLE_RETRY};
+     }
+-    return ecuio_engine_obd_holds(ch) ? uint8_t{ECUIO_SESSION_IDLE_OBD_ITEM}
+-                                      : uint8_t{ECUIO_SESSION_IDLE_NONE};
++    return ecuio_engine_obd_holds(ch) || ecuio_engine_obd_ahead(ch)
++               ? uint8_t{ECUIO_SESSION_IDLE_OBD_ITEM}
++               : uint8_t{ECUIO_SESSION_IDLE_NONE};
+ }
+ 
+ inline bool ecuio_engine_codes_asks(const ecuio_engine_channel& ch)

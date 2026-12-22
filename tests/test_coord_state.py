@@ -115,14 +115,26 @@ class CiInboxTests(CoordCase):
         self.home = self.tmp / "home"
         self.shared = self.tmp / "shared" / "box.json"
         self.envfile = self.tmp / "env.sh"
+        self.main = self.tmp / "main"
+        (self.main / ".git").mkdir(parents=True)
+
+    def tree(self, name, marked=""):
+        tree, git = self.tmp / name, self.tmp / (name + ".git")
+        tree.mkdir()
+        git.mkdir()
+        (tree / ".git").write_text(f"gitdir: {git}\n", encoding="utf-8")
+        if marked:
+            (git / "agent_tools-lane").write_text(marked + "\n", encoding="utf-8")
+        return tree
 
     def block(self, **extra):
         self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", **extra},
                        notify={"inbox_file": str(self.shared)})
 
-    def run_as(self, env=None, session="s1"):
+    def run_as(self, env=None, session="s1", cwd=None):
         env = {**self.ENV, "CLAUDE_ENV_FILE": str(self.envfile), **(env or {})}
-        return run_hook(ci_inbox, self.argv(), {"session_id": session}, environ=env, home=self.home)
+        data = {"session_id": session, "cwd": str(cwd or self.main)}
+        return run_hook(ci_inbox, self.argv(), data, environ=env, home=self.home)
 
     def saved(self, path):
         return json.loads(path.read_text(encoding="utf-8"))
@@ -163,6 +175,29 @@ class CiInboxTests(CoordCase):
         live.unlink()
         self.run_as({"CLAUDE_CODE_MESSAGING_SOCKET": "sock-b"}, session="other")
         self.assertEqual(self.saved(self.shared)["socket"], "sock-b")
+
+    def test_with_no_role_only_a_main_checkout_session_with_no_lane_mark_is_the_coordinator(self):
+        self.block()
+        for name, cwd in (("marked", self.tree("marked", "lane3")), ("unmarked", self.tree("unmarked")), ("elsewhere", self.tmp)):
+            with self.subTest(name):
+                self.run_as(session=name, cwd=cwd)
+                self.assertFalse(self.shared.exists())
+        self.run_as(session="boss", cwd=self.main)
+        self.assertEqual(self.saved(self.shared)["socket"], "sock-a")
+
+    def test_a_main_checkout_session_without_the_role_variable_gets_a_notice_naming_it_and_its_value(self):
+        self.block(role_env="LANE_ROLE", role_value="boss")
+        cases = [({}, self.main, True), ({"LANE_ROLE": "boss"}, self.main, False), ({}, self.tree("w", "lane3"), False),
+                 ({}, self.tree("v"), False), ({}, self.tmp, False)]
+        for env, cwd, notice in cases:
+            with self.subTest(env=env, cwd=cwd.name):
+                out = self.run_as(env, cwd=cwd)[1]
+                self.assertEqual(bool(out), notice)
+                if notice:
+                    text = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+                    self.assertIn("LANE_ROLE=boss", text)
+        self.block()
+        self.assertEqual(self.run_as()[1], "")
 
     def test_with_a_role_set_a_lane_never_replaces_a_dead_pipe_and_the_coordinator_does(self):
         self.block(role_env="LANE_ROLE")
@@ -250,6 +285,25 @@ class PromptAlertTests(CoordCase):
         self.assertEqual(self.run_alert(notify={"inbox_file": inbox}, data={})[1], [])
         self.assertEqual(self.run_alert()[1], [])
 
+    def test_with_no_role_a_prompt_from_the_main_checkout_with_no_lane_mark_is_the_coordinators_and_not_sent(self):
+        inbox = str(self.tmp / "box.json")
+        main = self.tmp / "main"
+        (main / ".git").mkdir(parents=True)
+        wt, git = self.tmp / "wt", self.tmp / "wt.git"
+        wt.mkdir()
+        git.mkdir()
+        (wt / ".git").write_text(f"gitdir: {git}\n", encoding="utf-8")
+        for cwd, sends in ((main, 0), (wt, 1)):
+            with self.subTest(cwd=cwd.name), mock.patch("tasks.pipe_inbox.send_texts", return_value="") as sent:
+                self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state"}, notify={"inbox_file": inbox})
+                run_hook(prompt_alert, self.argv(), {**self.DATA, "cwd": str(cwd)}, environ={})
+                self.assertEqual(sent.call_count, sends)
+        (git / "agent_tools-lane").write_text("lane3\n", encoding="utf-8")
+        (main / ".git" / "agent_tools-lane").write_text("lane3\n", encoding="utf-8")
+        with mock.patch("tasks.pipe_inbox.send_texts", return_value="") as sent:
+            run_hook(prompt_alert, self.argv(), {**self.DATA, "cwd": str(main)}, environ={})
+            self.assertEqual(sent.call_count, 1)
+
     def test_the_owner_gets_a_desktop_notice_from_a_lane_with_no_inbox_or_a_failed_send_and_never_from_the_coordinator(self):
         inbox = str(self.tmp / "box.json")
         for env, entry, sends in [({}, {"notify": {"inbox_file": inbox}}, 1), ({}, {}, 1), ({"LANE_ROLE": "lane1"}, {"notify": {"inbox_file": inbox}}, 0)]:
@@ -305,6 +359,7 @@ class ImportTests(CoordCase):
 
     def test_each_hook_script_runs_under_isolated_mode_importing_only_the_standard_library_and_the_light_modules(self):
         self.configure(notify={"inbox_file": str(self.tmp / "box.json")})
+        (self.tmp / ".git").mkdir()
         (self.state / "coordination.md").write_text("| lane2 | cleared |\n", encoding="utf-8")
         env = {**os.environ, "HOME": str(self.tmp), "USERPROFILE": str(self.tmp), "CLAUDE_CODE_MESSAGING_SOCKET": "s",
                "CLAUDE_CODE_MESSAGING_TOKEN": "t", "LLMORCH_NO_DESKTOP_NOTICE": "1"}

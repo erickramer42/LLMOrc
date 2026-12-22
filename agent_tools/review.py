@@ -6,14 +6,14 @@ import re
 import subprocess
 from dataclasses import dataclass
 
-from agent_tools import review_decided
+from agent_tools import review_cleared, review_decided
 from agent_tools.findings import Repo, quote_lines
 from agent_tools.logtext import shorten
 from agent_tools.runlog import fit
 from tasks.board import records_dir
 from tasks.projects import ProjectError, load_project, projects_path
 
-HOLDS, QUOTE_GONE, FILE_GONE, DECIDED = "holds", "quote gone", "file gone", "decided"
+HOLDS, QUOTE_GONE, FILE_GONE, DECIDED, CLEARED = "holds", "quote gone", "file gone", "decided", "cleared"
 CLAIM_CHARS = 80
 
 
@@ -172,10 +172,14 @@ def report(github: str, number: int, pr_state: str, repo: Repo, folder=None) -> 
     items = open_items(records)
     check(items, repo)
     decided = review_decided.load(github, number)
+    cleared = review_cleared.load(github, number)
     for item in items:
         row = decided.get((item.file, item.quote))
         if row and item.state == HOLDS:
             item.state, item.decision = DECIDED, row["id"]
+        row = cleared.get((item.file, item.quote))
+        if row and item.state == HOLDS and row["head"] == repo.commit:
+            item.state = CLEARED
     return Report(number, repo.commit, pr_state, records[-1], items)
 
 

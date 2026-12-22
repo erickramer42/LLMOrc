@@ -26,7 +26,7 @@ Any repository adopts review, the board, lanes and hooks as project config rathe
 
 A pool should recover from a dead worker with no person. Claims carry a lease ([ADR-0022](decisions/task-board-claims.md)), and a pool claim whose pass no longer runs ends and counts against the retry cap. Planned: every claim expires when its pass dies ([ADR-0022](decisions/task-board-claims.md)), retries stay capped, and the pool reports what it recovered, so a stalled read returns to the queue without a restart.
 
-A dispatcher job that ends blocked needs the same recovery. Planned: the owner approves one extra fix round on a blocked job, and the dispatcher runs it as a fix job on the same branch with the blocker as its brief, so a blocked job returns to merge-ready without a lane taking it over by hand.
+A dispatcher job that ends blocked gets the same recovery. The owner approves one extra fix round with `dispatch fix <pr> --extra-round`, and the dispatcher runs it as a fix job on the same branch with the blocker as its brief, so a blocked job returns to merge-ready without a lane taking it over by hand.
 
 ## UI copy review
 
@@ -52,7 +52,7 @@ Lanes that edit the same files collide at land. A merge's conflicts can be dry-r
 
 A coordinator's round is mostly reading and routing. One digest covers a round ([ADR-0081](decisions/agent-tools.md)), one command lands a branch ([ADR-0164](decisions/agent-tools-github.md)) and the board holds the work ([ADR-0006](decisions/task-board.md)). Planned: a loop of round, land and board that runs in code and calls a model only to judge a diff or answer a lane's question.
 
-Planned: the coordinator clears a review hold it has refuted by hand when the hold is not a blocker the pull request watcher posted. `pr-hand-check-blocker` refuses such a hold today ([ADR-0013](decisions/pr-reviews-flow.md)) and the owner-only decision command is not the coordinator's. The clearing is recorded with the refuting quote and the head it was read at, and a new head reopens the hold. A pull request that a project labels safety stays owner-armed: the loop lands the others and leaves those to the owner.
+The coordinator clears a review hold it has refuted by hand when the hold is not a blocker the pull request watcher posted: `pr-hand-check-blocker` takes only those ([ADR-0013](decisions/pr-reviews-flow.md)) and the owner-only decision command is not the coordinator's. `pr-hold-clear` records the refuting quote and the head it was read at, and a new head reopens the hold ([ADR-0165](decisions/pr-reviews-flow.md)). A pull request that a project labels safety stays owner-armed: the loop lands the others and leaves those to the owner.
 
 ## Requests between projects
 

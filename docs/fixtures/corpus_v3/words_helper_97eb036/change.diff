@@ -1,0 +1,331 @@
+diff --git a/app/bridge_conditions.cpp b/app/bridge_conditions.cpp
+index e9cd3b4..e3b50c6 100644
+--- a/app/bridge_conditions.cpp
++++ b/app/bridge_conditions.cpp
+@@ -2,6 +2,7 @@
+ // Testing: BRIDGE: BridgeTest (test_bridge)
+ 
+ #include "sessionbridge.h"
++#include "countwords.h"
+ #include "bridgetext.h"
+ #include "healthreport.h"
+ #include "urlwrite.h"
+@@ -22,13 +23,6 @@ using namespace bridgetext;
+ 
+ namespace {
+ 
+-// "1 condition", "2 conditions"
+-QString conditionCountText(uint32_t count)
+-{
+-    return count == 1 ? QStringLiteral("1 condition")
+-                      : QStringLiteral("%1 conditions").arg(count);
+-}
+-
+ } // namespace
+ 
+ void SessionBridge::onConditions(const ecuio_condition_event_t* events,
+@@ -172,8 +166,8 @@ void SessionBridge::attachSessionConditions(ecuio_session_t* session,
+             m_conditionsFromRecording = true;
+             m_conditionsLines
+                 << QStringLiteral("Alerts: judging the recording's own %1")
+-                       .arg(conditionCountText(
+-                           ecuio_condition_set_count(own.get())));
++                       .arg(counted(ecuio_condition_set_count(own.get()),
++                                    "condition", "conditions"));
+             emit conditionsChanged();
+             return;
+         }
+@@ -195,8 +189,8 @@ void SessionBridge::attachSessionConditions(ecuio_session_t* session,
+     }
+     if (attachConditions(session, saved, &why)) {
+         m_conditionsLines << QStringLiteral("Alerts: judging %1")
+-                                 .arg(conditionCountText(
+-                                     ecuio_condition_set_count(saved)));
++                                 .arg(counted(ecuio_condition_set_count(saved),
++                                              "condition", "conditions"));
+     } else {
+         m_conditionsLines << QStringLiteral("Alerts not judged: %1").arg(why);
+         showSavedConditions();
+@@ -259,7 +253,7 @@ void SessionBridge::applySavedConditions()
+     const uint32_t count = ecuio_condition_set_count(set);
+     if (attachConditions(m_session, set, &why)) {
+         emit logMessage(QStringLiteral("Alerts: judging %1")
+-                            .arg(conditionCountText(count)));
++                            .arg(counted(count, "condition", "conditions")));
+     } else {
+         emit logMessage(QStringLiteral("Alerts not judged: %1").arg(why));
+     }
+@@ -304,8 +298,10 @@ QVariantMap SessionBridge::saveConditions(const QString& text)
+     const QString wait = conditionsWait();
+     const QString saved =
+         QStringLiteral("Alerts saved: %1")
+-            .arg(conditionCountText(static_cast<uint32_t>(
+-                result.value(QStringLiteral("conditions")).toInt())));
++            .arg(
++                counted(static_cast<uint32_t>(
++                            result.value(QStringLiteral("conditions")).toInt()),
++                        "condition", "conditions"));
+     emit logMessage(wait.isEmpty()
+                         ? saved
+                         : QStringLiteral("%1; the change %2").arg(saved, wait));
+diff --git a/app/bridge_recorder.cpp b/app/bridge_recorder.cpp
+index 53b0394..7058bdc 100644
+--- a/app/bridge_recorder.cpp
++++ b/app/bridge_recorder.cpp
+@@ -2,6 +2,7 @@
+ // Testing: BRIDGE: BridgeTest (test_bridge)
+ 
+ #include "sessionbridge.h"
++#include "countwords.h"
+ #include "ecuio/recording.h"
+ #include "bridgetext.h"
+ #include "carryover.h"
+@@ -237,7 +238,7 @@ QString noRoomLine(const QStringList& names)
+                ? QString()
+                : QStringLiteral("Logging %1 the adapter has no room for: %2: "
+                                 "their columns stay empty")
+-                     .arg(signalCountText(static_cast<int>(names.size())),
++                     .arg(counted(names.size(), "signal", "signals"),
+                           names.join(QStringLiteral(", ")));
+ }
+ 
+@@ -317,8 +318,7 @@ bool SessionBridge::startLog()
+                              : QString();
+     emit logMessage(QStringLiteral("Log started: %1 (%2%3)")
+                         .arg(recordingFolder(),
+-                             signalCountText(static_cast<int>(ids.size())),
+-                             pace));
++                             counted(ids.size(), "signal", "signals"), pace));
+     return true;
+ }
+ 
+diff --git a/app/bridge_room.cpp b/app/bridge_room.cpp
+index e904987..f2c6ed7 100644
+--- a/app/bridge_room.cpp
++++ b/app/bridge_room.cpp
+@@ -1,4 +1,5 @@
+ #include "sessionbridge.h"
++#include "countwords.h"
+ 
+ #include <QStringList>
+ 
+@@ -32,25 +33,18 @@ QString listText(const QStringList& items)
+            QStringLiteral(" and ") + items.last();
+ }
+ 
+-QString countOf(int n, const char* one)
+-{
+-    return QStringLiteral("%1 %2%3")
+-        .arg(n)
+-        .arg(QLatin1String(one))
+-        .arg(n == 1 ? QString() : QStringLiteral("s"));
+-}
+-
+ QString holderText(const Holders& h)
+ {
+     QStringList parts;
+     if (h.ticks > 0) {
+-        parts << countOf(h.ticks, "tick");
++        parts << counted(h.ticks, "tick", "ticks");
+     }
+     for (const auto& g : h.gauges) {
+-        parts << countOf(g.second, "gauge") + QStringLiteral(" on ") + g.first;
++        parts << counted(g.second, "gauge", "gauges") + QStringLiteral(" on ") +
++                     g.first;
+     }
+     if (h.alerts > 0) {
+-        parts << countOf(h.alerts, "alert");
++        parts << counted(h.alerts, "alert", "alerts");
+     }
+     return parts.join(QStringLiteral(", "));
+ }
+diff --git a/app/bridge_support.cpp b/app/bridge_support.cpp
+index 31983dd..2411028 100644
+--- a/app/bridge_support.cpp
++++ b/app/bridge_support.cpp
+@@ -2,6 +2,7 @@
+ // Testing: BRIDGE: BridgeTest (test_bridge)
+ 
+ #include "sessionbridge.h"
++#include "countwords.h"
+ #include "bridgetext.h"
+ #include "default_pick.h" /* cli/: the default pick, as havne-cli's --pick ranked */
+ #include "scan_line.h"       /* cli/: when a module's session earns a line */
+@@ -400,7 +401,7 @@ QString pickText(const ecuio_signal_set_t* set,
+         minSweepMs > 0
+             ? QStringLiteral(" (at least %1 ms between sweeps)").arg(minSweepMs)
+             : QString();
+-    const QString count = signalCountText(static_cast<int>(ids.size()));
++    const QString count = counted(ids.size(), "signal", "signals");
+     return polled ? QStringLiteral("Picked %1%2; ?poll= asks only the polled "
+                                    "ones among them: %3")
+                         .arg(count, pace, list)
+diff --git a/app/bridge_together.cpp b/app/bridge_together.cpp
+index e61710f..3cad73d 100644
+--- a/app/bridge_together.cpp
++++ b/app/bridge_together.cpp
+@@ -1,4 +1,5 @@
+ #include "sessionbridge.h"
++#include "countwords.h"
+ 
+ #include <QSet>
+ 
+@@ -11,14 +12,6 @@ namespace {
+ 
+ const char* const kObd2 = PluginStore::Obd2Pick;
+ 
+-QString countText(int n, const char* one)
+-{
+-    return QStringLiteral("%1 %2%3")
+-        .arg(n)
+-        .arg(QLatin1String(one))
+-        .arg(n == 1 ? QString() : QStringLiteral("s"));
+-}
+-
+ // Every key present, so QML reads one shape
+ QVariantMap answerOf(bool ok, const QString& reads, const QString& words)
+ {
+@@ -317,18 +310,15 @@ SessionBridge::mergeTogether(const PluginStore::Parts& parts,
+     const QVariantMap totals = answer->value(QStringLiteral("totals")).toMap();
+     emit logMessage(
+         QStringLiteral("Read together: %1, %2, %3, %4 (%5)")
+-            .arg(
+-                countText(totals.value(QStringLiteral("plugins")).toInt(),
+-                          "plugin"),
+-                countText(totals.value(QStringLiteral("modules")).toInt(),
+-                          "module"),
+-                bridgetext::signalCountText(
+-                    totals.value(QStringLiteral("signals")).toInt()),
+-                countText(
+-                    static_cast<int>(
+-                        answer->value(QStringLiteral("notes")).toList().size()),
+-                    "note"),
+-                answer->value(QStringLiteral("profile")).toString()));
++            .arg(counted(totals.value(QStringLiteral("plugins")).toInt(),
++                         "plugin", "plugins"),
++                 counted(totals.value(QStringLiteral("modules")).toInt(),
++                         "module", "modules"),
++                 counted(totals.value(QStringLiteral("signals")).toInt(),
++                         "signal", "signals"),
++                 counted(answer->value(QStringLiteral("notes")).toList().size(),
++                         "note", "notes"),
++                 answer->value(QStringLiteral("profile")).toString()));
+     return made;
+ }
+ 
+diff --git a/app/bridgetext.h b/app/bridgetext.h
+index c9037f5..9a9b51a 100644
+--- a/app/bridgetext.h
++++ b/app/bridgetext.h
+@@ -81,13 +81,6 @@ inline QString hexByte(uint8_t b)
+                                     QLatin1Char('0')).toUpper();
+ }
+ 
+-// "1 signal", "2 signals": the activity log's count of a file's signals
+-inline QString signalCountText(int count)
+-{
+-    return count == 1 ? QStringLiteral("1 signal")
+-                      : QStringLiteral("%1 signals").arg(count);
+-}
+-
+ // Core's words for a refused call, else its status
+ inline QString detailOr(ecuio_status_t rc)
+ {
+diff --git a/core/src/recorder_control.cpp b/core/src/recorder_control.cpp
+index 4c3cd48..2ce4926 100644
+--- a/core/src/recorder_control.cpp
++++ b/core/src/recorder_control.cpp
+@@ -10,6 +10,7 @@
+ // puts are in recorder.cpp, the attach in recorder_attach.cpp.
+ 
+ #include "recorder.h"
++#include "count_words.h"
+ #include "recorder_includes.h"
+ 
+ #include <memory>
+@@ -30,8 +31,7 @@ void push_focus(ecuio_recorder_t* r, const focus_named& f)
+     }
+     for (size_t k = 0; k < parts.size(); ++k) {
+         if (k == 0) {
+-            lines +=
+-                std::to_string(named) + (named == 1 ? " signal" : " signals");
++            lines += ecuio_count(named, "signal", "signals");
+             if (f.min_sweep_ms != 0) {
+                 lines += ", at least " + std::to_string(f.min_sweep_ms) +
+                          " ms between sweeps";
+diff --git a/core/src/recorder_writer.cpp b/core/src/recorder_writer.cpp
+index 131b276..fba3bc8 100644
+--- a/core/src/recorder_writer.cpp
++++ b/core/src/recorder_writer.cpp
+@@ -11,6 +11,7 @@
+ // row inlines them.
+ 
+ #include "bounded_text.h"
++#include "count_words.h"
+ #include "ecuio/recording.h"
+ #include "access_cut.h"
+ #include "folder_files.h"
+@@ -191,8 +192,8 @@ void ecuio_recorder::event_line(uint64_t host_us, const char* kind,
+ void ecuio_recorder::drop_line(uint64_t host_us, uint64_t dropped)
+ {
+     event_line(host_us, "drop",
+-               "the recording dropped " + std::to_string(dropped) +
+-                   (dropped == 1 ? " frame" : " frames") +
++               "the recording dropped " +
++                   ecuio_count(dropped, "frame", "frames") +
+                    ": the disk fell behind");
+ }
+ 
+diff --git a/core/src/signal_file_merge.cpp b/core/src/signal_file_merge.cpp
+index 52d883c..e70c720 100644
+--- a/core/src/signal_file_merge.cpp
++++ b/core/src/signal_file_merge.cpp
+@@ -8,6 +8,7 @@
+ // notes' sentences in signal_file_merge_notes.cpp.
+ 
+ #include "ecuio/profile.h"
++#include "count_words.h"
+ #include "ecuio/signal_sets.h"
+ #include "ecuio/signals.h"
+ #include "error_detail.h"
+@@ -47,11 +48,6 @@ std::string hex(uint32_t id)
+     return text;
+ }
+ 
+-std::string parts_words(size_t n)
+-{
+-    return std::to_string(n) + (n == 1 ? " part" : " parts");
+-}
+-
+ /* A source's texts as a "source" block: its name always, the rest given */
+ Value written_source(const ecuio_signal_source_t& s)
+ {
+@@ -227,7 +223,8 @@ void merger::check_bounds() const
+ {
+     const std::vector<size_t> list = alive();
+     if (list.empty() && !base_modules_) {
+-        throw refusal{"no signal of the " + parts_words(parts_.size()) +
++        throw refusal{"no signal of the " +
++                      ecuio_count(parts_.size(), "part", "parts") +
+                       " is left to read"};
+     }
+     size_t second = 0;
+@@ -406,13 +403,14 @@ std::string merger::write() const
+     add(doc, "havne_signals", whole_value(ECUIO_SIGNAL_FILE_FORMAT));
+     const size_t n = parts_.size();
+     add(doc, "name",
+-        text_value(n == 0   ? std::string("obd2's modules alone")
+-                   : n == 1 ? parts_words(n) + " read alone"
+-                            : parts_words(n) + " read together"));
++        text_value(n == 0 ? std::string("obd2's modules alone")
++                   : n == 1
++                       ? ecuio_count(n, "part", "parts") + " read alone"
++                       : ecuio_count(n, "part", "parts") + " read together"));
+     Value source = empty_of(Type::object);
+     add(source, "name",
+         text_value(n == 0 ? std::string("A merge of no part")
+-                          : "A merge of " + parts_words(n)));
++                          : "A merge of " + ecuio_count(n, "part", "parts")));
+     add(doc, "source", std::move(source));
+     if (base_) {
+         add(doc, "extends", text_value("obd2"));
