@@ -1,0 +1,502 @@
+diff --git a/core/include/ecuio/operation.h b/core/include/ecuio/operation.h
+index d712e35..e01023a 100644
+--- a/core/include/ecuio/operation.h
++++ b/core/include/ecuio/operation.h
+@@ -52,6 +52,8 @@ extern "C" {
+ /* The person confirmed battery support: a charger in its power-supply
+  * mode. A write-class run needs it. */
+ #define ECUIO_OPERATION_BATTERY_SUPPORT 0x4u
++/* The person confirmed a recovery: a flash's start with no copy */
++#define ECUIO_OPERATION_RECOVER 0x8u
+ 
+ /* A run's phase: closed, append-only */
+ #define ECUIO_OPERATION_PHASE_NONE          0u /* no run was started */
+@@ -108,6 +110,7 @@ extern "C" {
+ #define ECUIO_OPERATION_END_WRITTEN         16u
+ #define ECUIO_OPERATION_END_CHECK_FAILED    17u
+ #define ECUIO_OPERATION_END_RECOVERY_NEEDED 18u
++#define ECUIO_OPERATION_END_RECOVERED       19u
+ 
+ /* A state's checks: what the run has read */
+ #define ECUIO_OPERATION_CHECK_RPM 0x1u /* rpm holds the engine's answer */
+@@ -289,6 +292,10 @@ ecuio_session_operation_start(ecuio_session_t* session,
+ ecuio_status_t ecuio_session_operation_start_from(
+     ecuio_session_t* session, const ecuio_operation_request_t* request,
+     const char* folder_utf8, const char* copy_utf8);
++/* ECUIO_OPERATION_RECOVER: the folder's journal of the module must name
++ * this plugin, plan and images; the run is the flash's over every sector
++ * the journal names (overwrite-safe: those not yet written), and only
++ * ECUIO_OPERATION_END_RECOVERED lifts the hold */
+ 
+ /*
+  * Asks the run under way to stop. It ends CANCELED once the request that
+diff --git a/core/src/core_operation.cpp b/core/src/core_operation.cpp
+index 643877d..1f50b29 100644
+--- a/core/src/core_operation.cpp
++++ b/core/src/core_operation.cpp
+@@ -47,6 +47,9 @@ constexpr char kClosedWords[] =
+ constexpr char kClosedFlashWords[] =
+     "the session closed after the flash began writing: flash the module "
+     "again before it runs";
++constexpr char kClosedRecoveryWords[] =
++    "the session closed before the recovery began writing: the module is "
++    "still part-written";
+ constexpr char kClosedUnwrittenWords[] =
+     "the session closed before the flash began writing: nothing was written";
+ 
+@@ -164,8 +167,9 @@ ecuio_status_t judge_request(const ecuio_operation_request_t& q)
+         return refuse(ECUIO_ERR_INVALID_ARGUMENT,
+                       "the request's struct_size is smaller than the struct");
+     }
+-    if ((q.flags & ~(ECUIO_OPERATION_MAY_UNLOCK | ECUIO_OPERATION_PARKED |
+-                     ECUIO_OPERATION_BATTERY_SUPPORT)) != 0) {
++    if ((q.flags &
++         ~(ECUIO_OPERATION_MAY_UNLOCK | ECUIO_OPERATION_PARKED |
++           ECUIO_OPERATION_BATTERY_SUPPORT | ECUIO_OPERATION_RECOVER)) != 0) {
+         return refuse(ECUIO_ERR_INVALID_ARGUMENT,
+                       "the request sets a flag this Havne doesn't know");
+     }
+@@ -440,13 +444,36 @@ ecuio_status_t start_flash(ecuio_session_t* s, session_run& o, const plan& p,
+     return st;
+ }
+ 
++ecuio_status_t start_recovery(ecuio_session_t* s, session_run& o, const plan& p,
++                              const ecuio_bound_channel& b, const char* folder)
++{
++    ecuio_status_t st = ecuio_operation::flash_fits(p, b.write_bound.load());
++    if (st != ECUIO_OK) {
++        return st;
++    }
++    o.current.clear();
++    uint32_t sectors = 0;
++    uint64_t bytes = 0;
++    st = ecuio_operation::flash_recovery_journal(s, o, p, folder, &sectors,
++                                                 &bytes);
++    o.f = ecuio_operation::flash_run{};
++    o.f.chosen = sectors;
++    o.f.written = bytes;
++    return st;
++}
++
+ /* The run's file before anything is sent: a dump's copy, a flash's
+  * journal */
+ ecuio_status_t open_files(ecuio_session_t* s, session_run& o, const plan& p,
+                           const ecuio_bound_channel& b, const char* folder,
+-                          const char* copy, std::unique_ptr<dump_sink>* sink)
++                          const char* copy, bool recover,
++                          std::unique_ptr<dump_sink>* sink)
+ {
+     o.journal.close(false);
++    o.recover = false;
++    if (p.has_flash && recover) {
++        return start_recovery(s, o, p, b, folder);
++    }
+     if (p.has_flash) {
+         return start_flash(s, o, p, b, folder, copy);
+     }
+@@ -470,7 +497,12 @@ ecuio_status_t start(ecuio_session_t* s, const ecuio_operation_request_t& q,
+     if (st != ECUIO_OK) {
+         return st;
+     }
+-    if (ecuio_module_part_written(s, channel)) {
++    const bool recover = (q.flags & ECUIO_OPERATION_RECOVER) != 0;
++    if (recover && (!p->has_flash || copy != nullptr)) {
++        return refuse(ECUIO_ERR_INVALID_ARGUMENT,
++                      "a recovery is a flash's, with no copy");
++    }
++    if (!recover && ecuio_module_part_written(s, channel)) {
+         return ecuio_refuse_part_written(s, channel);
+     }
+     ecuio_bound_channel* b = ecuio_bound_channel_of(s, channel);
+@@ -519,14 +551,18 @@ ecuio_status_t start(ecuio_session_t* s, const ecuio_operation_request_t& q,
+         o->sink->close(); /* the run before: its writer joined */
+     }
+     std::unique_ptr<dump_sink> sink;
+-    st = open_files(s, *o, *p, *b, folder, copy, &sink);
++    st = open_files(s, *o, *p, *b, folder, copy, recover, &sink);
+     if (st != ECUIO_OK) {
+         return st;
+     }
++    if (recover && channel < ECUIO_MAX_CHANNELS) {
++        const std::lock_guard<std::mutex> lock(s->support_mutex);
++        s->recovery[channel].attempts = o->attempts;
++    }
+     if (!open) {
+         st = ecuio_session_unlock_mark(s, *b, channel, p->level, nullptr);
+         if (st != ECUIO_OK) {
+-            o->journal.close(p->has_flash);
++            o->journal.close(p->has_flash && !o->recover);
+             return st; /* the sink's end removes the unfinished file */
+         }
+     }
+@@ -560,7 +596,7 @@ void ecuio_operation_closed(ecuio_session* s) noexcept
+     const bool past_floor =
+         flash && (o->f.floor ||
+                   (o->f.asked && ecuio_operation::flash_moves_floor(o->f)));
+-    o->journal.close(live && flash && !past_floor);
++    o->journal.close(live && flash && !past_floor && !o->recover);
+     if (!live) {
+         return;
+     }
+@@ -584,6 +620,8 @@ void ecuio_operation_closed(ecuio_session* s) noexcept
+         std::memcpy(v.name, o->sink->name(), sizeof v.name);
+     } else if (past_floor) {
+         std::memcpy(v.words, kClosedFlashWords, sizeof kClosedFlashWords);
++    } else if (flash && o->recover) {
++        std::memcpy(v.words, kClosedRecoveryWords, sizeof kClosedRecoveryWords);
+     } else if (flash) {
+         std::memcpy(v.words, kClosedUnwrittenWords,
+                     sizeof kClosedUnwrittenWords);
+diff --git a/core/src/core_operation_flash.cpp b/core/src/core_operation_flash.cpp
+index d680ad6..b6fe248 100644
+--- a/core/src/core_operation_flash.cpp
++++ b/core/src/core_operation_flash.cpp
+@@ -45,8 +45,81 @@ bool ranges_are_images(const ecuio_dump_t* d, const plan& p)
+     return true;
+ }
+ 
++ecuio_status_t recovery_pins(const ecuio_session* s, const plan& p,
++                             const journal_head& h)
++{
++    if (h.fingerprint != ecuio_sha256::hex(s->conversation->fingerprint)) {
++        return refuse(ECUIO_ERR_INVALID_ARGUMENT,
++                      "the flash was begun by another plugin: recover the "
++                      "module with the plugin that began it");
++    }
++    if (h.operation != p.id) {
++        return refuse(ECUIO_ERR_INVALID_ARGUMENT,
++                      "the flash was begun by another plan: recover the "
++                      "module with the plan that began it");
++    }
++    bool same = h.images.size() == p.steps.size();
++    for (size_t i = 0; same && i < p.steps.size(); ++i) {
++        same = h.images[i] == ecuio_sha256::hex(p.steps[i].sha256);
++    }
++    if (!same) {
++        return refuse(ECUIO_ERR_INVALID_ARGUMENT,
++                      "the flash was begun with other images: recover the "
++                      "module with the images it began with");
++    }
++    for (const sector& c : h.sectors) {
++        flash_sector f;
++        uint64_t flat = 0;
++        if (!flash_locate(p, c, &f, &flat)) {
++            return refuse(ECUIO_ERR_INVALID_ARGUMENT,
++                          "the journal's sectors aren't this plan's");
++        }
++    }
++    return ECUIO_OK;
++}
++
+ } // namespace
+ 
++ecuio_status_t flash_recovery_journal(const ecuio_session* s, session_run& o,
++                                      const plan& p, const std::string& folder,
++                                      uint32_t* sectors, uint64_t* bytes)
++{
++    journal_record j;
++    std::string why;
++    const journal_found found = journal_load(folder, p.rx_id, &j, &why);
++    if (found == journal_found::failed) {
++        return refuse(ECUIO_ERR_IN_USE, why);
++    }
++    if (found == journal_found::none) {
++        return refuse(ECUIO_ERR_INVALID_ARGUMENT,
++                      "the folder holds no unfinished flash of this module: "
++                      "there is nothing to recover");
++    }
++    const ecuio_status_t st = recovery_pins(s, p, j.head);
++    if (st != ECUIO_OK) {
++        return st;
++    }
++    const uint32_t from = p.writes.overwrite_safe ? j.mark.written : 0;
++    o.recover_sectors.assign(j.head.sectors.begin() + from,
++                             j.head.sectors.end());
++    *bytes = 0;
++    for (const sector& c : o.recover_sectors) {
++        *bytes += c.bytes;
++    }
++    *sectors = static_cast<uint32_t>(o.recover_sectors.size());
++    ++j.head.recoveries;
++    o.journal_base = from;
++    o.journal_sectors = static_cast<uint32_t>(j.head.sectors.size());
++    o.attempts = j.head.recoveries;
++    o.copy_pinned = !j.head.copy.empty();
++    o.journal.close(false);
++    if (!o.journal.open(folder, std::move(j.head), &why, j.mark)) {
++        return refuse(ECUIO_ERR_LOAD_FAILED, why);
++    }
++    o.recover = true;
++    return ECUIO_OK;
++}
++
+ ecuio_status_t flash_fits(const plan& p, uint32_t write_bound)
+ {
+     uint32_t need = 3;
+@@ -132,6 +205,10 @@ ecuio_status_t flash_journal(const ecuio_session* s, session_run& o,
+                 std::chrono::system_clock::now().time_since_epoch())
+                 .count();
+     *sectors = n;
++    o.journal_base = 0;
++    o.journal_sectors = n;
++    o.attempts = 0;
++    o.copy_pinned = copy != nullptr;
+     o.journal.close(false);
+     if (!o.journal.open(folder, std::move(h), &why)) {
+         return refuse(ECUIO_ERR_LOAD_FAILED, why);
+diff --git a/core/src/operation_flash.h b/core/src/operation_flash.h
+index c5d183e..c140d8b 100644
+--- a/core/src/operation_flash.h
++++ b/core/src/operation_flash.h
+@@ -124,6 +124,22 @@ inline void flash_begin(flash_run& r, const plan& p, uint32_t wire_max,
+     r.at = r.chosen == 0 ? flash_stage::check : flash_stage::erase;
+ }
+ 
++inline void flash_begin_from(flash_run& r, const plan& p, uint32_t wire_max,
++                             const std::vector<sector>& list)
++{
++    r = flash_run{};
++    r.p = &p;
++    r.wire_max = wire_max < kFlashWireMost ? wire_max : kFlashWireMost;
++    for (const sector& c : list) {
++        uint64_t flat = 0;
++        if (r.chosen < ECUIO_PLUGIN_MAX_SECTORS &&
++            flash_locate(p, c, &r.sectors[r.chosen], &flat)) {
++            ++r.chosen;
++        }
++    }
++    r.at = r.chosen == 0 ? flash_stage::check : flash_stage::erase;
++}
++
+ inline uint64_t flash_bytes(const flash_run& r)
+ {
+     uint64_t n = 0;
+diff --git a/core/src/operation_flash_start.h b/core/src/operation_flash_start.h
+index 69a3237..d2199b5 100644
+--- a/core/src/operation_flash_start.h
++++ b/core/src/operation_flash_start.h
+@@ -29,6 +29,11 @@ ecuio_status_t flash_journal(const ecuio_session* s, session_run& o,
+                              const char* copy, uint32_t* sectors,
+                              uint64_t* bytes);
+ 
++/* The attempt is counted in the journal before anything is sent */
++ecuio_status_t flash_recovery_journal(const ecuio_session* s, session_run& o,
++                                      const plan& p, const std::string& folder,
++                                      uint32_t* sectors, uint64_t* bytes);
++
+ } // namespace ecuio_operation
+ 
+ #endif /* ECUIO_OPERATION_FLASH_START_H */
+diff --git a/core/src/operation_journal.cpp b/core/src/operation_journal.cpp
+index 2039583..f2b1057 100644
+--- a/core/src/operation_journal.cpp
++++ b/core/src/operation_journal.cpp
+@@ -317,7 +317,9 @@ bool journal_writer::open(const std::string& folder, journal_head head,
+         thread_ = std::thread(&journal_writer::loop, this);
+         return true;
+     } catch (const std::exception&) {
+-        ecuio_files::remove_file(path_);
++        if (first.state == journal_state::ready) {
++            ecuio_files::remove_file(path_);
++        }
+         *why = "the flash journal's writer can't start";
+         return false;
+     }
+diff --git a/core/src/operation_session.h b/core/src/operation_session.h
+index aada9f3..2c09f52 100644
+--- a/core/src/operation_session.h
++++ b/core/src/operation_session.h
+@@ -58,6 +58,12 @@ struct session_run {
+     std::unique_ptr<dump_sink> sink;
+     std::vector<uint8_t> current; /* a flash's copy to judge sectors by */
+     journal_writer journal;       /* a flash's */
++    bool recover = false;
++    uint32_t journal_base = 0; /* the journal's sectors before the run's */
++    uint32_t journal_sectors = 0;
++    uint32_t attempts = 0;
++    bool copy_pinned = false;
++    std::vector<sector> recover_sectors;
+     uint32_t channel = 0;   /* the plan's module among the session's */
+     uint32_t operation = 0; /* its index, for the view */
+     bool marked = false;    /* an attempt's mark was saved: its word is owed */
+diff --git a/core/src/recorder_text.cpp b/core/src/recorder_text.cpp
+index 2dbaae2..9aef203 100644
+--- a/core/src/recorder_text.cpp
++++ b/core/src/recorder_text.cpp
+@@ -421,7 +421,7 @@ std::string operation_text(const char* id, uint32_t rx, uint64_t bytes,
+         "link-lost",        "file",           "bad-reply",
+         "engine-running",   "moving",         "voltage-low",
+         "voltage-high",     "written",        "check-failed",
+-        "recovery-needed"};
++        "recovery-needed",  "recovered"};
+     char text[64];
+     std::snprintf(text, sizeof text, ",0x%X,%llu,", rx,
+                   static_cast<unsigned long long>(bytes));
+diff --git a/core/src/request_flash.h b/core/src/request_flash.h
+index 26f0cd4..5dcba7a 100644
+--- a/core/src/request_flash.h
++++ b/core/src/request_flash.h
+@@ -16,7 +16,8 @@ inline uint32_t flash_end_code(const session_run& o)
+         return end_code(o.r.result);
+     }
+     if (f.result == flash_end::written) {
+-        return ECUIO_OPERATION_END_WRITTEN;
++        return o.recover ? ECUIO_OPERATION_END_RECOVERED
++                         : ECUIO_OPERATION_END_WRITTEN;
+     }
+     if (f.result == flash_end::check_failed) {
+         return ECUIO_OPERATION_END_CHECK_FAILED;
+@@ -56,8 +57,8 @@ inline const char* flash_cause(const flash_run& f)
+     }
+ }
+ 
+-inline void flash_words(const session_run& o, uint32_t end, char* out,
+-                        size_t cap)
++inline void flash_words_of(const session_run& o, uint32_t end, char* out,
++                           size_t cap)
+ {
+     const flash_run& f = o.f;
+     if (f.result == flash_end::none) {
+@@ -67,7 +68,8 @@ inline void flash_words(const session_run& o, uint32_t end, char* out,
+                       "written and checked, but %.70s: the next flash of this "
+                       "module is refused while it says writing",
+                       o.journal.words());
+-    } else if (end == ECUIO_OPERATION_END_WRITTEN) {
++    } else if (end == ECUIO_OPERATION_END_WRITTEN ||
++               end == ECUIO_OPERATION_END_RECOVERED) {
+         std::snprintf(out, cap, "%s", "");
+     } else if (end == ECUIO_OPERATION_END_CHECK_FAILED && !f.floor) {
+         std::snprintf(out, cap,
+@@ -96,6 +98,48 @@ inline void flash_words(const session_run& o, uint32_t end, char* out,
+     }
+ }
+ 
++inline void flash_words(const session_run& o, uint32_t end, char* out,
++                        size_t cap)
++{
++    char words[sizeof o.view.words];
++    flash_words_of(o, end, words, sizeof words);
++    if (!o.recover || end == ECUIO_OPERATION_END_RECOVERED || o.f.floor) {
++        std::snprintf(out, cap, "%s", words);
++        return;
++    }
++    std::snprintf(out, cap,
++                  "%.90s; the module is still part-written: recover it "
++                  "again before it runs",
++                  words);
++}
++
++inline void flash_report(ecuio_session_t* s, const session_run& o, bool written,
++                         bool held)
++{
++    if ((!o.recover && !held) || o.channel >= ECUIO_MAX_CHANNELS) {
++        return;
++    }
++    const std::lock_guard<std::mutex> lock(s->support_mutex);
++    ecuio_module_recovery_t& r = s->recovery[o.channel];
++    const uint32_t operation = o.operation;
++    r = ecuio_module_recovery_t{};
++    r.operation = operation;
++    r.attempts = o.attempts;
++    r.sectors = static_cast<uint16_t>(o.journal_sectors);
++    r.flags = o.copy_pinned ? ECUIO_RECOVERY_COPY_PINNED : 0u;
++    if (written) {
++        r.state = ECUIO_RECOVERY_RECOVERED;
++        r.sectors_written = r.sectors;
++        return;
++    }
++    r.state = ECUIO_RECOVERY_NEEDED;
++    r.sectors_written =
++        static_cast<uint16_t>(o.journal_base + o.f.done_sectors);
++    std::snprintf(r.words, sizeof r.words, "%s",
++                  "a flash of this module didn't finish: recover it before "
++                  "it runs");
++}
++
+ /* The flash's request offered as the channel's talk, a write */
+ inline void flash_offer(session_run& o, ecuio_request_engine* e,
+                         const uint8_t* pdu, uint32_t len, int64_t now_us)
+@@ -149,8 +193,8 @@ inline bool flash_step(session_run& o, ecuio_request_engine* e, int64_t now_us)
+     case flash_action::journal: {
+         journal_mark m;
+         m.state = journal_state::writing;
+-        m.written = f.done_sectors;
+-        m.erased = f.done_sectors + (f.at == flash_stage::erase ? 1u : 0u);
++        m.written = o.journal_base + f.done_sectors;
++        m.erased = m.written + (f.at == flash_stage::erase ? 1u : 0u);
+         o.journal.post(m);
+         flash_journaled(f);
+         return true;
+@@ -176,11 +220,12 @@ inline void flash_finish(ecuio_session_t* s, session_run& o,
+     }
+     const flash_run& f = o.f;
+     const bool written = f.result == flash_end::written;
+-    if (!o.journal_closed && o.journal.is_open() && (written || !f.floor)) {
++    const bool held = !written && (f.floor || o.recover);
++    if (!o.journal_closed && o.journal.is_open() && !held) {
+         journal_mark m;
+         m.state = written ? journal_state::done : journal_state::ready;
+-        m.written = f.done_sectors;
+-        m.erased = f.done_sectors;
++        m.written = o.journal_base + f.done_sectors;
++        m.erased = m.written;
+         o.journal.post(m);
+     }
+     o.journal_closed = true;
+@@ -192,10 +237,15 @@ inline void flash_finish(ecuio_session_t* s, session_run& o,
+             return;
+         }
+     } else {
++        o.own = own_step::left;
++    }
++    if (held) {
+         e->chans[o.channel].part_written = true;
+         s->part_written.fetch_or(1u << o.channel);
+-        o.own = own_step::left;
++    } else if (o.recover) {
++        s->part_written.fetch_and(~(1u << o.channel));
+     }
++    flash_report(s, o, written, held);
+     e->operation_hold = false;
+     if (ecuio_bound_channel* b = ecuio_bound_channel_of(s, o.channel)) {
+         drop_word(*b, o);
+diff --git a/core/src/request_operation.h b/core/src/request_operation.h
+index c4f70b9..e37464d 100644
+--- a/core/src/request_operation.h
++++ b/core/src/request_operation.h
+@@ -163,8 +163,13 @@ inline void on_pass(ecuio_session_t* s, ecuio_request_engine* e, int64_t now_us)
+     uint8_t stage = o->stage.load(std::memory_order_acquire);
+     if (stage == kStageArmed) {
+         begin(o->r, *o->p, e->write_max);
+-        flash_begin(o->f, *o->p, e->write_max,
+-                    o->current.empty() ? nullptr : o->current.data());
++        if (o->recover) {
++            flash_begin_from(o->f, *o->p, e->write_max, o->recover_sectors);
++            e->chans[o->channel].part_written = false;
++        } else {
++            flash_begin(o->f, *o->p, e->write_max,
++                        o->current.empty() ? nullptr : o->current.data());
++        }
+         o->pause_until_us = 0;
+         o->journal_closed = false;
+         check_begin(o->k, check_engine_of(e, o->channel), o->channel, false);
+diff --git a/python/havne/_ecuio.py b/python/havne/_ecuio.py
+index 5da4c5a..88f1c9a 100644
+--- a/python/havne/_ecuio.py
++++ b/python/havne/_ecuio.py
+@@ -407,6 +407,7 @@ ECUIO_OPERATION_END_LINK_LOST = 9
+ ECUIO_OPERATION_END_MOVING = 13
+ ECUIO_OPERATION_END_NONE = 0
+ ECUIO_OPERATION_END_NO_ANSWER = 4
++ECUIO_OPERATION_END_RECOVERED = 19
+ ECUIO_OPERATION_END_RECOVERY_NEEDED = 18
+ ECUIO_OPERATION_END_REFUSED = 3
+ ECUIO_OPERATION_END_SAVED = 1
+@@ -435,6 +436,7 @@ ECUIO_OPERATION_PHASE_SAVING = 6
+ ECUIO_OPERATION_PHASE_UNLOCKING = 3
+ ECUIO_OPERATION_PHASE_VERIFYING = 11
+ ECUIO_OPERATION_PHASE_WRITING = 10
++ECUIO_OPERATION_RECOVER = 8
+ ECUIO_PART_PLUGIN = 1
+ ECUIO_PLUGIN_BUDGET_MAX = 0xf4240
+ ECUIO_PLUGIN_FIXTURES_FORMAT = 1

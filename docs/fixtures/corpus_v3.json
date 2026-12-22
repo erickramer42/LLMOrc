@@ -7,7 +7,8 @@
   "Bug fixtures are forward diffs of the commits that introduced each known bug (git diff <commit>^ <commit>); the fix commit that names the cause is not part of the fixture.",
   "Each diff excludes tests (any tests folder), docs/, *.md, changelog.d/ and verification/. The proposal is the commit's own subject line.",
   "base_rev is the tree the diff applies to, and repo_context.json is its --no-llm index. post_rev is the commit; score claims against it.",
-  "One bug fixture is scoped to the files that hold its bug ('scope'); the others are the whole commit.",
+  "Two bug fixtures are scoped to the files that hold their bug ('scope'); the others are the whole commit.",
+  "Two candidates were left out: the commit that gave a dump the ignition-off close (its bug is a rule a later commit widened, not a defect of that commit) and the commit that learned each reply's frame count (the later fix extends its behavior).",
   "The clean fixtures are refactors that no later commit names by pull request or hash."
  ],
  "fixtures": [
@@ -213,6 +214,62 @@
     }
    ],
    "leak": "None: a forward diff, scoped to the three files that hold the journal's return."
+  },
+  {
+   "id": "alloc_cap_c2abace",
+   "kind": "bug",
+   "direction": "forward",
+   "commit": "c2abace",
+   "subject": "feat(core): run a module under an instruction budget and a memory cap",
+   "base_rev": "3b446c0",
+   "post_rev": "c2abace",
+   "scope": [
+    "core/src/wasm_sandbox.cpp"
+   ],
+   "diff": "docs/fixtures/corpus_v3/alloc_cap_c2abace/change.diff",
+   "index": "docs/fixtures/corpus_v3/alloc_cap_c2abace/repo_context.json",
+   "proposal": "feat(core): run a module under an instruction budget and a memory cap",
+   "known_bugs": [
+    {
+     "id": "cap_judged_after_the_sum",
+     "summary": "take adds the allocation head to the request size before judging it, so on a 32-bit core the sum wraps and a function that declares nearly 4 GiB of locals is given a few bytes, which the runtime then zeroes whole; the request size is never compared with the cap before the addition.",
+     "file": "core/src/wasm_sandbox.cpp",
+     "symbols": [
+      "take",
+      "kHead",
+      "RUNTIME_BYTES_MAX",
+      "total"
+     ]
+    }
+   ],
+   "leak": "None: a forward diff, scoped to the allocator's file."
+  },
+  {
+   "id": "journal_end_d27e41e",
+   "kind": "bug",
+   "direction": "forward",
+   "commit": "d27e41e",
+   "subject": "feat(core): recover a part-written module through the flash's own run",
+   "base_rev": "1005e27",
+   "post_rev": "d27e41e",
+   "scope": "all source",
+   "diff": "docs/fixtures/corpus_v3/journal_end_d27e41e/change.diff",
+   "index": "docs/fixtures/corpus_v3/journal_end_d27e41e/repo_context.json",
+   "proposal": "feat(core): recover a part-written module through the flash's own run",
+   "known_bugs": [
+    {
+     "id": "journal_sector_end_unchecked",
+     "summary": "recovery_pins accepts a journal sector when flash_locate finds its start inside one of the plan's images; the sector's length is not judged, so an edited journal's sector can run past the image's end and be read and erased beyond the bytes the plan holds.",
+     "file": "core/src/core_operation_flash.cpp",
+     "symbols": [
+      "recovery_pins",
+      "flash_locate",
+      "bytes",
+      "sectors"
+     ]
+    }
+   ],
+   "leak": "None: a forward diff."
   },
   {
    "id": "wide_path_a38c5fd",
