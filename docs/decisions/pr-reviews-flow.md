@@ -256,3 +256,18 @@ sent once as `#<n> <head8> | merge-ready: approved and green | <pass line>`. A p
 **Versions.** `review_rules` `r16`; blocker checks `bc1`; `second_read` `sr4`; `large_diff_read` `ld14` (ADR-0117,
 ADR-0137; the board keeps earlier instructions for reads in flight); the pool's prompt `wp9`. No rule here changes
 `JUDGE_VERSION`.
+
+## ADR-0165: A Coordinator Clears a Review Hold It Refuted by Hand, at One Head
+
+Status: Accepted
+Date: 2026-12-22
+
+A posted review's item can hold a pull request after a hand check shows the claim wrong. `pr-hand-check-blocker` refuses it, because that command takes only a blocker pr-watch holds for a hand check (ADR-0013), and `pr-decide` is the owner's lasting rule (ADR-0158), so the coordinator had no way to clear it short of the owner.
+
+- **The command.** `python -m tasks pr-hold-clear --project <p> --pr <n> --item <n> --reason "<one line>" --quote "<text>" [--file <path>]` takes an item by its number in `agent_tools review`. It must hold at the pull request's head. The quote must be found verbatim in the file at that head, the item's own file by default.
+- **The record.** `<records>/pr_cleared/<repo>_pr<n>.json` keeps the item's file and quote, the head it was read at, the reason, the refuting quote and file, and the time. The item reads as `cleared`; every consumer that counts holds (`agent_tools review`, the brief, a dispatcher job's held items) skips it.
+- **One head.** The row applies only while the head equals the recorded one. A new head reads the item as holding again, with no command, so a fix that touches the file is checked afresh.
+- **Not the owner's rule.** Nothing is written to the project's decided rules and nothing is posted to GitHub. `pr-decide` stays the owner's command.
+- **Not a watcher blocker.** An item of severity blocker is refused with a pointer to `pr-hand-check-blocker`; only the holds pr-watch did not post as blockers clear this way.
+- **Safety stays the owner's.** A pull request carrying the project's `coordination.safety_label`, or changing a file that matches its `safety_globs` (the test dispatch uses), is refused, and a pull request that cannot be read clears nothing, so this command never makes a safety pull request mergeable; the loop lands the others and leaves those to the owner.
+- **Versions.** No prompt, judge or evidence check changes; `PROMPT_VERSION` and `JUDGE_VERSION` stay.

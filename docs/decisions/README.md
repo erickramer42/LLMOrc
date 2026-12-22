@@ -47,6 +47,7 @@ How pull request reads are ordered, flagged and withdrawn, how reviews are count
 How a pull request becomes a board read and a GitHub review: submit, review, hand checks, re-approval, attribution, the watch service and the rules that classify a read's findings.
 
 - Reviews of Pull Requests from the Board (0013)
+- A Coordinator Clears a Review Hold It Refuted by Hand, at One Head (0165)
 
 ## [Pull Request Review Gating](pr-reviews-gating.md)
 

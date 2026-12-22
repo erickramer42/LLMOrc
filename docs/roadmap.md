@@ -52,7 +52,7 @@ Lanes that edit the same files collide at land. A merge's conflicts can be dry-r
 
 A coordinator's round is mostly reading and routing. One digest covers a round ([ADR-0081](decisions/agent-tools.md)), one command lands a branch ([ADR-0164](decisions/agent-tools-github.md)) and the board holds the work ([ADR-0006](decisions/task-board.md)). Planned: a loop of round, land and board that runs in code and calls a model only to judge a diff or answer a lane's question.
 
-Planned: the coordinator clears a review hold it has refuted by hand when the hold is not a blocker the pull request watcher posted. `pr-hand-check-blocker` refuses such a hold today ([ADR-0013](decisions/pr-reviews-flow.md)) and the owner-only decision command is not the coordinator's. The clearing is recorded with the refuting quote and the head it was read at, and a new head reopens the hold. A pull request that a project labels safety stays owner-armed: the loop lands the others and leaves those to the owner.
+The coordinator clears a review hold it has refuted by hand when the hold is not a blocker the pull request watcher posted: `pr-hand-check-blocker` takes only those ([ADR-0013](decisions/pr-reviews-flow.md)) and the owner-only decision command is not the coordinator's. `pr-hold-clear` records the refuting quote and the head it was read at, and a new head reopens the hold ([ADR-0165](decisions/pr-reviews-flow.md)). A pull request that a project labels safety stays owner-armed: the loop lands the others and leaves those to the owner.
 
 ## Requests between projects
 

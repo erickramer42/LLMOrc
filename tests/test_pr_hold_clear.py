@@ -19,9 +19,10 @@ for p in (TESTS.parent, TESTS):
 from agent_tools import brief_pr, review, review_cleared  # noqa: E402
 from tasks import dispatch_end, dispatch_hub, pr_hold_clear  # noqa: E402
 from tests.dispatch_fakes import make_config, raw_pull  # noqa: E402
-from tests.test_agent_review import GITHUB, LAST, clone, head_files, records  # noqa: E402
+from tests.test_agent_review import GITHUB, LAST, clone, git, head_files, records  # noqa: E402
 
 REASON = "the flow is bounded by the caller"
+PLAIN = {"labels": [], "files": ["docs/a.md"]}
 
 
 class ClearTest(unittest.TestCase):
@@ -48,10 +49,10 @@ class ClearTest(unittest.TestCase):
         held = [i for i in self.report().items if i.state == review.HOLDS]
         return held, self.report().items.index(held[0]) + 1
 
-    def clear(self, number, labels=(), quote=None, **kw):
+    def clear(self, number, pull=None, quote=None, **kw):
         item = self.report().items[number - 1]
         return pr_hold_clear.clear("havne", 126, number, kw.pop("reason", REASON), quote or item.quote,
-                                   head=self.sha, labels=list(labels), **kw)
+                                   head=self.sha, pull=pull or PLAIN, **kw)
 
     def test_a_cleared_hold_stops_holding_at_its_head_and_keeps_the_quote_and_head_it_was_read_at(self):
         held, number = self.holding()
@@ -70,13 +71,27 @@ class ClearTest(unittest.TestCase):
     def test_a_new_head_reopens_the_hold(self):
         held, number = self.holding()
         self.clear(number)
-        row = review_cleared.load(GITHUB, 126)[(held[0].file, held[0].quote)]
-        review_cleared.save(GITHUB, 126, {**row, "head": "0" * 40})
-        self.assertEqual(len([i for i in self.report().items if i.state == review.HOLDS]), len(held))
+        self.assertEqual([i for i in self.report().items if i.state == review.HOLDS], [])
+        root = self.tmp / "clone"
+        git(root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "next")
+        newer = git(root, "rev-parse", "HEAD")
+        self.assertNotEqual(newer, self.sha)
+        reopened = [i for i in self.report(newer).items if i.state == review.HOLDS]
+        self.assertEqual([i.quote for i in reopened], [i.quote for i in held])
+
+    def test_a_blocker_pr_watch_posted_is_refused_and_points_to_the_hand_check_command(self):
+        _, number = self.holding()
+        rep = self.report()
+        rep.items[number - 1].severity = "blocker"
+        with mock.patch.object(review, "report", return_value=rep), \
+                self.assertRaisesRegex(pr_hold_clear.ClearError, "pr-hand-check-blocker"):
+            self.clear(number)
+        self.assertEqual(review_cleared.load(GITHUB, 126), {})
 
     def test_a_safety_pull_request_a_quote_not_in_the_file_and_a_second_line_reason_are_refused(self):
         held, number = self.holding()
-        for kw, message in (({"labels": ["safety"]}, "the owner decides it"), ({"quote": "not in the file"}, "not verbatim"),
+        for kw, message in (({"pull": {"labels": ["safety"], "files": []}}, "safety pull request"),
+                            ({"pull": {"labels": [], "files": ["app/x.cpp"]}}, "safety pull request"),({"quote": "not in the file"}, "not verbatim"),
                             ({"reason": "a\nb"}, "one line"), ({"reason": " "}, "one line")):
             with self.subTest(message=message), self.assertRaisesRegex(pr_hold_clear.ClearError, message):
                 self.clear(number, **kw)
@@ -88,13 +103,13 @@ class ClearTest(unittest.TestCase):
         self.clear(number)
         for item, message in ((number, "does not hold"), (99, "item 99 is not one")):
             with self.subTest(item=item), self.assertRaisesRegex(pr_hold_clear.ClearError, message):
-                pr_hold_clear.clear("havne", 126, item, REASON, "q", head=self.sha, labels=[])
+                pr_hold_clear.clear("havne", 126, item, REASON, "q", head=self.sha, pull=PLAIN)
 
     def test_an_unreadable_label_list_clears_nothing(self):
         _, number = self.holding()
         failing = mock.Mock(side_effect=dispatch_hub.HubError("gh down"))
         with mock.patch.object(pr_hold_clear.Hub, "view", failing), \
-                self.assertRaisesRegex(pr_hold_clear.ClearError, "labels could not be read"):
+                self.assertRaisesRegex(pr_hold_clear.ClearError, "could not be read, nothing cleared"):
             pr_hold_clear.clear("havne", 126, number, REASON, "q", head=self.sha)
         self.assertEqual(review_cleared.load(GITHUB, 126), {})
 
