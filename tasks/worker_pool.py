@@ -88,6 +88,7 @@ def eligible(board: Board, project: str, spec: pool_budget.PoolSpec) -> List[dic
     checks = pr_verify.ledger(board, project)
     return [r for r in rows if r["project"] == project
             and not pool_parse.stopped(board, project, r["task_id"], r["commit"])
+            and r.get("orphaned_claims", 0) < pool_parse.LIMIT
             and (r.get("side") != "B" or second_reader(board, project, r))
             and (r["kind"] == LARGE_DIFF_READ or (
                 r["kind"] == SECOND_READ and (pr_service.POSTED_BY_PR.fullmatch(r["poster"])

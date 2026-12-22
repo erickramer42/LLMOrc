@@ -33,7 +33,7 @@ from typing import List, Optional, Tuple
 
 from llmorch import adjudication, diff_reader
 from llmorch.diff_reader import diff_paths
-from tasks import board_split, board_worktrees, kinds
+from tasks import board_split, board_worktrees, kinds, pool_live
 from tasks.board_files import _deny, _index_context, _read_diff, _Sources
 from tasks.board_records import (
     CLAIM_WORKTREE,
@@ -184,15 +184,30 @@ class Board:
         return datetime.strptime(last, STAMP).replace(tzinfo=timezone.utc) + timedelta(
             minutes=lease)
 
+    def _orphaned(self, task: dict) -> bool:
+        """A pool worker's claim whose pass no longer runs: the pass claims and
+        answers under its lock, which the system frees when the process ends."""
+        try:
+            prefix = self._project(task["project"]).pool_workers
+        except ProjectError:
+            return False
+        return bool(prefix and fnmatch.fnmatchcase(task["claim"]["worker"], prefix + "*")
+                    and pool_live.dead(pool_live.lock_path(self.dir, task["project"])))
+
     def _lapse(self, task: dict) -> bool:
         """Ends a claim with no answer within its lease: an answer already
         sent finishes as it stands, else the task reopens with the claim kept
         in its history and may fall back to the pool. True when the task
         changed."""
-        if task["state"] != CLAIMED or _utc() < self._due(task):
+        if task["state"] != CLAIMED:
+            return False
+        orphaned = self._orphaned(task)
+        if not orphaned and _utc() < self._due(task):
             return False
         claim = task["claim"]
         claim["expired_utc"] = _now()
+        if orphaned:
+            claim["orphaned"] = True
         if task["attempts"] and claim.get("code") == LOADED_CODE:
             self._finish(task)
         else:

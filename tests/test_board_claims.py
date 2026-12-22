@@ -12,7 +12,7 @@ for p in (TESTS.parent, TESTS):
         sys.path.insert(0, str(p))
 
 from tasks import board as board_module  # noqa: E402
-from tasks import board_worktrees  # noqa: E402
+from tasks import board_worktrees, pool_live, pr_service, worker_pool  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.projects import ProjectError, SplitRule, load_project  # noqa: E402
 from test_tasks import FINDING, BoardTestCase, _git, at, item, stamp  # noqa: E402
@@ -261,6 +261,34 @@ class ClaimLeaseTests(BoardTestCase):
             self.assertEqual(self.board.peek(read)["state"], "claimed")
         with at(60):
             self.assertEqual(self.board.peek(read)["state"], "open")
+
+    def test_a_pool_claim_ends_when_its_pass_no_longer_runs_and_counts_against_the_cap(self):
+        self.configure(pool={"workers": POOL})
+        lock = worker_pool.paths(self.board, "demo").lock
+        self.assertEqual(lock, pool_live.lock_path(self.board.dir, "demo"))
+        read = self.post_as("pr-8")
+        with at(0):
+            self.board.claim(read, POOL + "1")
+        with at(1):
+            self.assertEqual(self.board.peek(read)["state"], "claimed")
+        lock.parent.mkdir(parents=True)
+        lock.touch()
+        with at(2), pr_service.lock(lock):
+            self.assertEqual(self.board.peek(read)["state"], "claimed")
+        with at(3):
+            view = self.board.peek(read)
+        self.assertEqual((view["state"], view["expired_claims"][0]["worker"]), ("open", POOL + "1"))
+        self.assertEqual(self.record(read)["claims"][0]["orphaned"], True)
+        self.assertEqual([r.get("orphaned_claims") for r in self.board.list("open", worker=POOL + "0")], [1])
+        with at(4):
+            self.board.claim(read, POOL + "1")
+        with at(5):
+            self.board.peek(read)
+        row = self.board.list("open", worker=POOL + "0")[0]
+        self.assertEqual(row["orphaned_claims"], 2)
+        spec = mock.Mock(prefix=POOL)
+        with mock.patch.object(worker_pool.pr_verify, "ledger", return_value={}):
+            self.assertEqual(worker_pool.eligible(self.board, "demo", spec), [])
 
     def test_a_bad_threshold_is_refused(self):
         for value in (0, "15", True):
