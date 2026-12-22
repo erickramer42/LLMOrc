@@ -147,7 +147,7 @@ Every command, the board and the MCP server included: [usage](docs/usage.md).
 - [Havne](https://github.com/erickramer42/havne)
 - [Ollama](https://ollama.com)
 - [Adapting the tribunal to another codebase](docs/portability_guide.md)
-- [Roadmap](docs/roadmap.md)
+- [Roadmap](docs/design.md#roadmap)
 
 ## License
 

@@ -51,6 +51,27 @@ def tracked_sizes(root):
     return {n: line_count(root / n) for n in names if (root / n).is_file()}
 
 
+MARKERS = ("<<<<<<<", ">>>>>>>")
+
+
+def marker_lines(path, text):
+    out = []
+    for number, line in enumerate(text.splitlines(), 1):
+        if line.startswith(MARKERS) or line.rstrip() == "=======":
+            out.append(f"{path}:{number}: a merge conflict marker: delete the marker line and keep the side that is right")
+    return out
+
+
+def conflict_markers(root):
+    listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", "*.md"],
+                            capture_output=True, check=True).stdout
+    out = []
+    for name in listed.decode("utf-8", "surrogateescape").split("\0"):
+        if counted(name) and (root / name).is_file():
+            out += marker_lines(name, (root / name).read_text(encoding="utf-8", errors="replace"))
+    return out
+
+
 def summary(sizes):
     over = sum(1 for n in sizes.values() if n > LINES)
     return f"{len(sizes)} files, {sum(sizes.values())} lines, {over} over {LINES}"
@@ -67,7 +88,7 @@ def main(argv=None):
     if command == "count":
         print(summary(sizes))
         return 0
-    found = problems(sizes)
+    found = problems(sizes) + conflict_markers(root)
     for line in found:
         print(line)
     print(f"docs size: {summary(sizes)}, {len(found)} problem(s)")
