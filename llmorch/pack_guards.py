@@ -198,9 +198,9 @@ def sibling_facts(path: str, hunk: Hunk, base: Optional[str]) -> List[str]:
     return out
 
 
-def facts(path: str, hunk_list: List[Hunk], base: Optional[str]) -> List[str]:
-    """The check-differ facts for one file's hunks."""
+def facts(path: str, hunk_list: List[Hunk], base: Optional[str], siblings: bool = True) -> List[str]:
+    """The check-differ facts for one file's hunks; the sibling facts only with siblings."""
     out = depth_facts(path, hunk_list, base)
-    for hunk in hunk_list:
+    for hunk in hunk_list if siblings else ():
         out.extend(sibling_facts(path, hunk, base))
     return out
