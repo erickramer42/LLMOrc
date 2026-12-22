@@ -45,6 +45,23 @@ class NotDue(Setup):
             out = dispatch_run.start_fix(self.cfg, hub, rec, [rec], problem, lambda key, text: text, popen)
         return out, rec, popen
 
+    def test_a_pull_request_that_needs_nothing_settles_even_at_the_rounds_cap(self):
+        held = "held: 1 review items hold at the head: blocker a.py:1: first"
+        cases = [
+            ("merged", raw_pull(state="MERGED"), "red", [], "merged"),
+            ("nothing holds", raw_pull(review="APPROVED"), held, [], "armed"),
+            ("an item still holds", raw_pull(review="APPROVED"), held, HELD, "blocked"),
+        ]
+        for name, pull, problem, items, state in cases:
+            with self.subTest(name):
+                self.cfg = make_config(self.root, state_dir=self.root / f"cap-{name.replace(' ', '-')}")
+                prior = [fix_rec(round=n) for n in (1, 2)]
+                rec = fix_rec()
+                popen = mock.Mock()
+                with mock.patch.object(dispatch_end, "held_items", return_value=items):
+                    out = dispatch_run.start_fix(self.cfg, FakeHub(pull), rec, [rec, *prior], problem, lambda key, text: text, popen)
+                self.assertEqual((rec["state"], popen.called), (state, False), out)
+
     def test_a_fix_round_starts_only_when_something_still_needs_fixing(self):
         held = "held: 1 review items hold at the head: blocker a.py:1: first"
         cases = [

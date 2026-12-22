@@ -308,15 +308,15 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     known = {(r["item"], r["round"]): r for r in [*records, *disk]}.values()
     fixes = [r for r in known if r["item"] == rec["item"] and r["kind"] == "fix" and not r.get("retry") and not r.get("config")]
     scope = _scope(hub, cfg, rec, fixes, extra) if extra else {}
+    settled = None if scope else _unneeded(cfg, hub, rec, problem)
+    if settled:
+        dispatch_end.update(cfg.state_dir, rec, settled)
+        return f"#{rec['pr']}: nothing to fix, {rec['state']}"
     if len(fixes) >= cfg.fix_rounds and not scope:
         rec.update(state="blocked", stop="fix_rounds", note=f"{problem} after {cfg.fix_rounds} fix rounds")
         dispatch_state.write(cfg.state_dir, rec)
         notice(cfg, rec, notify)
         return f"#{rec['pr']} blocked: {problem} after {cfg.fix_rounds} fix rounds"
-    settled = None if scope else _unneeded(cfg, hub, rec, problem)
-    if settled:
-        dispatch_end.update(cfg.state_dir, rec, settled)
-        return f"#{rec['pr']}: nothing to fix, {rec['state']}"
     try:
         dispatch_end.disarm_confirmed(hub, rec["pr"])
     except dispatch_end.NotUnarmed as exc:
