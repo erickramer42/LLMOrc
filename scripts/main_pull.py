@@ -35,7 +35,7 @@ RESTART_FILES = ("llmorch/__init__.py", "llmorch/adjudication.py", "llmorch/agen
                  "mcp_server/tracing.py", "mcp_server/web.py", "llmorch/pack_arith.py", "llmorch/pack_facts.py",
                  "llmorch/pack_guards.py", "llmorch/profiles.py", "llmorch/retrieval.py", "llmorch/reviewer_prompt.py",
                  "scripts/token_burn.py", "llmorch/step_journal.py", "tasks/__init__.py", "tasks/board_worktrees.py",
-                 "tasks/cost_view.py", "tasks/lane_docs.py", "tasks/pool_budget.py", "tasks/projects_ask.py", "tasks/route_rules.py", "tasks/router.py",
+                 "tasks/cost_view.py", "tasks/lane_docs.py", "tasks/pool_budget.py", "tasks/pool_live.py", "tasks/projects_ask.py", "tasks/route_rules.py", "tasks/router.py",
                  "tasks/skills_config.py", "tasks/stop_writes.py",
                  "llmorch/thread_roles.py", "llmorch/ui_copy_prompt.py")
 Run = Callable[[List[str], Optional[dict]], subprocess.CompletedProcess]

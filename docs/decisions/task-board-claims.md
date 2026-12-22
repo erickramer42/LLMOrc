@@ -27,6 +27,13 @@ pattern's minutes. When it passes:
 - *An answer sent and a retry pending:* the task finishes on what it has: items that
   passed stand, rejected ones become unverified; the view shows `claim_expired_utc`.
 
+A pool worker's claim also ends when the pool's pass no longer runs: the pass claims
+and answers under the project's pass lock, which the system frees when the process
+ends, so a claim by a pool worker while the lock file exists and no pass holds it
+ends at the next read, whatever its lease. The ended claim is marked `orphaned`, the
+list row shows `orphaned_claims`, and the pool stops claiming a read at
+`orphaned_claims` equal to the parse-failure limit (2).
+
 A late answer is refused and says when the claim expired and what the task is now
 (open, claimed by another worker, or finished). A worker on a long read answers
 within the lease or loses the claim.
