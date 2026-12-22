@@ -104,7 +104,7 @@ def subject(tool: str, tool_input: dict) -> str:
 SEGMENT = re.compile(r"[;&|\n]+")
 VALUE_OPTIONS = {"-s", "--source", "--pathspec-from-file"}
 REDIRECTING = ("--git-dir", "--work-tree")
-GIT_VALUE_OPTIONS ={"-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"}
+GIT_VALUE_OPTIONS = {"-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"}
 
 
 def _in(base: str, directory: str) -> Optional[str]:
