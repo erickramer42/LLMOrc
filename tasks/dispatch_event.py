@@ -1,9 +1,10 @@
 """A job pull request's events: a pr-watch pass or a CI line settles it or starts its fix job, and the CI line reaches report_to."""
 
+import subprocess
 from pathlib import Path
-from typing import List, Optional
+from typing import Callable, List, Optional
 
-from tasks import dispatch, dispatch_config, dispatch_job, dispatch_notify, dispatch_state, stop_writes
+from tasks import dispatch, dispatch_config, dispatch_job, dispatch_notify, dispatch_run, dispatch_state, stop_writes
 from tasks.board import Board
 from tasks.dispatch_config import Config, DispatchError, NoDispatch
 from tasks.dispatch_hub import HubError
@@ -68,3 +69,19 @@ def fire(board: Board, project: str, branch: str, held: bool) -> List[str]:
     rec = by_branch(cfg, branch) if cfg and not held else None
     got = settle(board, cfg, rec["pr"]) if rec and rec.get("pr") else ""
     return [got] if got else []
+
+
+def start_fill(board: Board, project: str, popen: Callable = subprocess.Popen) -> List[str]:
+    """Starts `dispatch fill` as a detached process for a project with a dispatch block, at a pull request merged or closed;
+    nothing for another project or while its writes are stopped. fill takes the start lock, so a second one is harmless."""
+    try:
+        cfg = load(board, project)
+    except DispatchError as exc:
+        return [f"dispatch config: {exc}"]
+    if cfg is None or stop_writes.reason(project=cfg.project, repo=cfg.github):
+        return []
+    try:
+        pid = dispatch_run.detach(cfg, ["fill"], cfg.state_dir / "logs" / "fill-event.log", popen)
+    except OSError as exc:
+        return [f"error: dispatch fill: {exc}"]
+    return [f"dispatch fill started (pid {pid})"]
