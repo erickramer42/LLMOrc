@@ -1,6 +1,7 @@
 """The task text of a lane's brief for fixing a pull request, from gh, git and the review records, read-only (ADR-0070)."""
 
 import json
+import textwrap
 
 from agent_tools import ci, lane_config, owner, review
 from agent_tools.logtext import shorten
@@ -8,7 +9,7 @@ from agent_tools.runlog import fit
 from tasks import pr_hand_check
 from tasks.board import Board, TaskError
 
-TASK_BYTES = 2000
+TASK_BYTES = 3200
 CUT_NOTE_BYTES = 110
 ITEMS_SHOWN = 8
 JOBS_SHOWN = 4
@@ -16,6 +17,9 @@ CLAIM_CHARS = 90
 ERROR_CHARS = 150
 FIX_CHARS = 230
 NOTE_CHARS = 400
+SAID_LINES = 4
+SAID_WIDTH = 150
+REQUEST_CHANGES = "REQUEST_CHANGES"
 MAIN = "main"
 FAILS = (ci.CiError, review.ReviewError, owner.OwnerError, lane_config.LaneConfigError, TaskError,
          OSError, ValueError, KeyError, TypeError, json.JSONDecodeError)
@@ -46,6 +50,35 @@ def item_lines(proj, answer: owner.Answer, only: list[str] | None = None) -> lis
     out += lines[:ITEMS_SHOWN]
     if len(lines) > ITEMS_SHOWN:
         out.append(f"- ... {len(lines) - ITEMS_SHOWN} more: agent_tools review {answer.pr}")
+    return out
+
+
+def _said(label: str, text: str) -> list[str]:
+    lines = textwrap.wrap(" ".join(text.split()), SAID_WIDTH)
+    if not lines:
+        return []
+    more = len(lines) > SAID_LINES
+    lines = lines[:SAID_LINES]
+    if more:
+        lines[-1] = shorten(lines[-1], SAID_WIDTH - 3) + "..."
+    return [f"{label}:", *(f"  {ln}" for ln in lines)]
+
+
+def said_lines(proj, answer: owner.Answer) -> list[str]:
+    """The text a person wrote: the body of the latest posted review that asked for changes and the hand check's body at the head."""
+    out = []
+    try:
+        asked = [r for r in review.posted(proj.github, answer.pr) if (r.get("review") or {}).get("event") == REQUEST_CHANGES]
+        if asked:
+            out += _said("latest review asked for changes", asked[-1]["review"].get("body") or "")
+    except FAILS as exc:
+        out.append(f"review text: not read ({_why(exc)})")
+    try:
+        check = pr_hand_check.read(Board(), proj.github, answer.pr, answer.head)
+        if check:
+            out += _said("hand check at the head", check.get("body") or "")
+    except FAILS as exc:
+        out.append(f"hand check text: not read ({_why(exc)})")
     return out
 
 
@@ -106,7 +139,7 @@ def task(proj, number: int, run=None, only: list[str] | None = None, note: str =
         head.append(f"note: {shorten(' '.join(note.split()), NOTE_CHARS)}")
     if only:
         head.append("scope: fix only the review items below; leave every other item and check alone")
-    body = item_lines(proj, answer, only) + ([] if only else ci_lines(proj, answer, run))
+    body = item_lines(proj, answer, only) + ([] if only else said_lines(proj, answer) + ci_lines(proj, answer, run))
     out, cut = fit(head, body, TASK_BYTES - CUT_NOTE_BYTES)
     if cut:
         out.append(f"... {cut} more lines: agent_tools review {number} and ci {number}")

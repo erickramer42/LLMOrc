@@ -19,7 +19,7 @@ from tasks import (
     stop_writes,
 )
 from tasks.dispatch_config import Config, DispatchError
-from tasks.dispatch_hub import Hub
+from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_job import JobError
 from tasks.projects import Project
 
@@ -139,6 +139,27 @@ def notice(cfg: Config, rec: dict, notify: Notify) -> None:
     rec["reported"] = dispatch_state.stamp()
 
 
+def _gone(hub: Hub, rec: dict) -> Optional[dict]:
+    """The settled change when the job's pull request is already merged or closed, else None."""
+    if not rec.get("pr"):
+        return None
+    try:
+        state = hub.view(rec["pr"])["state"]
+    except HubError:
+        return None
+    return {"state": state.lower(), "note": None, "stop": None, "holder": None} if state in ("MERGED", "CLOSED") else None
+
+
+def _close(cfg: Config, rec: dict, changes: dict, started: float, notify: Notify, fill: Callable[[], object]) -> dict:
+    changes["ended"] = dispatch_state.stamp()
+    changes["wall_min"] = (time.monotonic() - started) / 60
+    dispatch_end.update(cfg.state_dir, rec, changes)
+    notice(cfg, rec, notify)
+    dispatch_state.write(cfg.state_dir, rec)
+    fill()
+    return rec
+
+
 def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run: Callable = subprocess.run,
             popen: Callable = subprocess.Popen, contain: Callable = lambda proc: None,
             fill: Callable[[], object] = lambda: None) -> dict:
@@ -147,6 +168,9 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
     tree = None
     rec.update(runner_pid=os.getpid(), runner_start=lane_status.start_time(os.getpid()), state="running")
     dispatch_state.write(cfg.state_dir, rec)
+    gone = _gone(hub, rec) if rec["kind"] == "fix" else None
+    if gone:
+        return _close(cfg, rec, gone, started, notify, fill)
     log = cfg.state_dir / "logs" / f"{rec['item']}-{rec['round']}.stream.log"
     try:
         free = dispatch_job.free_gb()
@@ -191,13 +215,8 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
         changes = {"state": "blocked", "note": f"the job could not run: {exc}", "transient": True}
     except (JobError, dispatch_env.EnvError) as exc:
         changes = {"state": "blocked", "note": f"the job could not run: {exc}", "config": isinstance(exc, dispatch_env.EnvError)}
-    changes["ended"] = dispatch_state.stamp()
-    changes["wall_min"] = (time.monotonic() - started) / 60
-    dispatch_end.update(cfg.state_dir, rec, changes)
-    notice(cfg, rec, notify)
-    dispatch_state.write(cfg.state_dir, rec)
-    fill()
-    return rec
+    gone = _gone(hub, {**rec, "pr": changes.get("pr") or rec.get("pr")})
+    return _close(cfg, rec, {**changes, **gone} if gone else changes, started, notify, fill)
 
 
 def _raised(effort: str, rnd: int) -> str:
@@ -264,6 +283,20 @@ def start_fix(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: st
         return _fix_locked(cfg, hub, rec, records, problem, notify, popen, extra)
 
 
+def _unneeded(cfg: Config, hub: Hub, rec: dict, problem: str) -> Optional[dict]:
+    """The settled change when the pull request is merged or closed, or its held review items no longer hold at an unchanged head; else None."""
+    try:
+        pull = hub.view(rec["pr"])
+        if pull["state"] in ("MERGED", "CLOSED"):
+            return {"state": pull["state"].lower(), "note": None}
+        if not problem.startswith("held") or pull["head"] != rec["head"] or dispatch_end.trouble(pull) or dispatch_end.held_items(cfg, pull):
+            return None
+    except (HubError, dispatch_end.ReviewUnread):
+        return None
+    changes = dispatch_end.handle(cfg, hub, rec, [])
+    return None if changes.get("trouble") else changes
+
+
 def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: str, notify: Notify,
                 popen: Callable, extra: Optional[dict]) -> str:
     disk = dispatch_state.read_all(cfg.state_dir)
@@ -280,6 +313,10 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
         dispatch_state.write(cfg.state_dir, rec)
         notice(cfg, rec, notify)
         return f"#{rec['pr']} blocked: {problem} after {cfg.fix_rounds} fix rounds"
+    settled = None if scope else _unneeded(cfg, hub, rec, problem)
+    if settled:
+        dispatch_end.update(cfg.state_dir, rec, settled)
+        return f"#{rec['pr']}: nothing to fix, {rec['state']}"
     try:
         dispatch_end.disarm_confirmed(hub, rec["pr"])
     except dispatch_end.NotUnarmed as exc:

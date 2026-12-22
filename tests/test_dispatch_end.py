@@ -183,7 +183,7 @@ class FixRoute(unittest.TestCase):
         hub = FakeHub(raw_pull(armed=True))
         out, order = self.start(hub, job(state="armed"))
         self.assertIn("started", out)
-        self.assertEqual(order, [["view 7", "disarm 7", "view 7"]])
+        self.assertEqual(order, [["view 7", "view 7", "disarm 7", "view 7"]])
         fix = [r for r in dispatch_state.read_all(self.cfg.state_dir) if r["kind"] == "fix"][0]
         self.assertEqual((fix["round"], fix["pr"], fix["effort"]), (1, 7, "high"))
 
