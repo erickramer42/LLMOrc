@@ -129,9 +129,9 @@ def _free(entry: dict, name: str) -> float:
 
 
 def _gpu(entry: dict, name: str) -> bool:
-    value = entry.get("wait_gpu", True)
+    value = entry.get("wait_gpu", False)
     if not isinstance(value, bool):
-        raise DispatchError(f"project {name!r}: dispatch.wait_gpu takes true (a start waits while an Ollama model is loaded) or false")
+        raise DispatchError(f"project {name!r}: dispatch.wait_gpu takes true (a start waits while an Ollama model is loaded) or false (the default)")
     return value
 
 

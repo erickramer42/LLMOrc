@@ -89,3 +89,4 @@ holds their history).
 - **#21** The bridge fixture's proposal contradicts its diff.
 - **#25** Function signatures in the Python index (a pack-format change).
 - **#26** Run `agent_tools` on a real pytest log.
+- **#27** Run the dispatcher's `fill` again after a gate hold: a start held for the build slot waits for the next job exit or a person's `fill` (ADR-0143).

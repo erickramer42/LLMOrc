@@ -174,11 +174,11 @@ class StartGate(unittest.TestCase):
                 entries, _ = dispatch_queue.plan([item], [], 2, 4, machine=held)
                 self.assertEqual(entries[0].blocker, want)
 
-    def test_the_config_takes_wait_gpu_as_a_flag_defaulting_to_on(self):
+    def test_the_config_takes_wait_gpu_as_a_flag_defaulting_to_off(self):
         proj = mock.Mock(github="o/r", coordination=None, owner=None)
         proj.name = "demo"
         base = {"client": "agent", "settings_flag": "--settings", "worktree_root": "trees"}
-        for extra, want in (({}, True), ({"wait_gpu": False}, False)):
+        for extra, want in (({}, False), ({"wait_gpu": True}, True)):
             got = dispatch_config.parse({**base, **extra}, proj, self.root, self.root)
             self.assertEqual(got.wait_gpu, want)
         with self.assertRaisesRegex(dispatch_config.DispatchError, "wait_gpu takes true"):
