@@ -56,6 +56,20 @@ class DocsSizeTests(unittest.TestCase):
                 self.assertEqual(docs_size.main(["count", tmp]), 0)
             self.assertEqual(out.getvalue().strip(), "1 files, 2 lines, 0 over 300")
 
+    def test_a_conflict_marker_in_tracked_markdown_fails_the_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "-C", tmp, "init", "-q"], check=True)
+            text = "fine\r\n<<<<<<< HEAD\r\na\r\n=======\r\nb\r\n>>>>>>> main\r\nSetup\r\n=====\r\n"
+            (root / "a.md").write_bytes(text.encode())
+            subprocess.run(["git", "-C", tmp, "add", "a.md"], check=True)
+            self.assertEqual(
+                [line.split(":")[1] for line in docs_size.conflict_markers(root)], ["2", "4", "6"])
+            self.assertIn("delete the marker line", docs_size.conflict_markers(root)[0])
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(docs_size.main(["check", tmp]), 1)
+
     def test_the_repository_passes_and_a_bad_command_exits_2(self):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
