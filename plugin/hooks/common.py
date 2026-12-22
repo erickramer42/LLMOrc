@@ -65,17 +65,27 @@ TOAST = ("[void][Windows.UI.Notifications.ToastNotificationManager,Windows.UI.No
          ".Show([Windows.UI.Notifications.ToastNotification]::new($x))")
 
 
+NOTICE_SECONDS = 10
+
+
 def desktop_notice(title: str, message: str) -> None:
-    """Raises a desktop toast so the owner sees a waiting session without the coordinator; Windows only, a no-op elsewhere or when LLMORCH_NO_DESKTOP_NOTICE is set, and it never raises."""
+    """Raises a desktop toast so the owner sees a waiting session without the coordinator; Windows only, a no-op elsewhere or when LLMORCH_NO_DESKTOP_NOTICE is set, bounded to NOTICE_SECONDS, and it never raises: a failure is one stderr line."""
     if sys.platform != "win32" or os.environ.get("LLMORCH_NO_DESKTOP_NOTICE"):
         return
     env = {**os.environ, "LLMORC_NOTICE_TITLE": title, "LLMORC_NOTICE_TEXT": message}
     try:
-        subprocess.Popen(["powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", TOAST],
-                         env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    except OSError:
-        return
+        done = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", TOAST],
+                              env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=NOTICE_SECONDS,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except subprocess.TimeoutExpired:
+        why = f"no answer in {NOTICE_SECONDS} seconds"
+    except (OSError, ValueError) as exc:
+        why = str(exc)
+    else:
+        if done.returncode == 0:
+            return
+        why = " ".join((done.stderr or "").split())[:120] or f"powershell exited {done.returncode}"
+    print(f"desktop notice: not shown: {why}", file=sys.stderr)
 
 
 def stdin_json() -> dict:

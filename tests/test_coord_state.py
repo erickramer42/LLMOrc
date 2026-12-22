@@ -1,4 +1,6 @@
 import clean_env  # noqa: F401  # isort: skip
+import contextlib
+import io
 import json
 import os
 import stat
@@ -8,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from plugin.hooks import ci_inbox, prompt_alert, state_check
+from plugin.hooks import ci_inbox, common, prompt_alert, state_check
 from tasks import projects
 from tests.coord_support import REAL_NOTICE, CoordCase, run_hook
 
@@ -314,7 +316,7 @@ class PromptAlertTests(CoordCase):
                     self.assertIn("lane3 waits on a permission prompt", shown.call_args.args[1])
 
     def test_the_desktop_notice_is_a_hidden_toast_on_windows_only_and_honors_the_opt_out(self):
-        with mock.patch.dict(os.environ), mock.patch("subprocess.Popen") as popen:
+        with mock.patch.dict(os.environ), mock.patch("subprocess.run", return_value=mock.Mock(returncode=0)) as popen:
             os.environ.pop("LLMORCH_NO_DESKTOP_NOTICE", None)
             for platform, calls in [("win32", 1), ("linux", 0)]:
                 popen.reset_mock()
@@ -332,6 +334,34 @@ class PromptAlertTests(CoordCase):
             with mock.patch("sys.platform", "win32"):
                 REAL_NOTICE("t", "x")
             popen.assert_not_called()
+
+    def test_a_toast_that_hangs_or_fails_costs_one_stderr_line_and_is_bounded(self):
+        failed = mock.Mock(returncode=1, stderr="no  toast\nhere")
+        cases = [("hang", subprocess.TimeoutExpired("powershell", 10), "no answer in 10 seconds"),
+                 ("missing", FileNotFoundError("powershell"), "powershell"),
+                 ("exit", failed, "no toast here")]
+        for name, effect, want in cases:
+            with self.subTest(name), mock.patch.dict(os.environ), mock.patch("sys.platform", "win32"):
+                os.environ.pop("LLMORCH_NO_DESKTOP_NOTICE", None)
+                run = mock.Mock(side_effect=effect) if isinstance(effect, Exception) else mock.Mock(return_value=effect)
+                with mock.patch("subprocess.run", run), contextlib.redirect_stderr(io.StringIO()) as err:
+                    REAL_NOTICE("t", "x")
+                self.assertEqual(run.call_args.kwargs["timeout"], common.NOTICE_SECONDS)
+                self.assertEqual(err.getvalue().count("\n"), 1)
+                self.assertIn(want, err.getvalue())
+
+    def test_the_alert_names_the_lane_by_its_role_then_its_lane_mark_then_its_folder(self):
+        main = self.tmp / "main"
+        (main / ".git").mkdir(parents=True)
+        cases = [("role", {"LANE_ROLE": "lane7"}, None, "lane7"), ("mark", {}, "lane5", "lane5"), ("folder", {}, None, "main")]
+        for name, env, mark, who in cases:
+            with self.subTest(name):
+                (main / ".git" / "agent_tools-lane").unlink(missing_ok=True)
+                if mark:
+                    (main / ".git" / "agent_tools-lane").write_text(mark + "\n", encoding="utf-8")
+                _, calls = self.run_alert(env, data={**self.DATA, "cwd": str(main)}, notify={"inbox_file": str(self.tmp / "box.json")})
+                self.assertEqual(len(calls), 1)
+                self.assertTrue(calls[0].args[1][0].startswith(f"{who} waits"), calls[0].args[1][0])
 
     def test_the_script_sends_under_isolated_mode_with_only_the_standard_library(self):
         inbox = self.tmp / "box.json"
