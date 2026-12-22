@@ -271,7 +271,7 @@ dispatch-llmorch and the dispatcher stays Havne-only.
 ## M-69: The Combined Local Reader on Corpus v2
 
 Status: Registered; no sample yet.
-Registered: pending
+Registered: d7c9995846df89dc376c792e8b8b7c5b7322cdb5
 
 Question: do computed facts, the gates and a class checklist together lift the local reader toward M-44's Opus on corpus v2? One
 configuration, `LLMORCH_LOCAL_READER_COMBINED=1` ([ADR-0166](pr-reviews.md#adr-0166-one-setting-combines-lean-computed-facts-and-a-class-checklist-for-the-local-reader-off-by-default)):
