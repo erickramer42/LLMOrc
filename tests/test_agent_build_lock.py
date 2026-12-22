@@ -427,6 +427,14 @@ class WaitingTests(BuildCase):
         self.ticket("/w/job", line="build")
         self.assertEqual(self.wait_of().kind, "slot")
 
+    def test_the_test_wait_names_the_test_lock_holder_or_that_it_is_gone(self):
+        self.ticket("/w/job", line="verify")
+        self.assertEqual(self.wait_of().holder, "a holder that is gone")
+        lock = self.root / "verify.lock"
+        lock.mkdir()
+        (lock / "tree").write_text("/w/other\n", encoding="utf-8")
+        self.assertRegex(self.wait_of().holder, r"^other ")
+
     def test_the_holder_with_the_memory_mark_is_a_wait_for_memory_and_a_build_that_runs_is_not(self):
         folder = self.lock(winpid=LIVE)
         (folder / "tree").write_text("/w/job\n", encoding="utf-8")

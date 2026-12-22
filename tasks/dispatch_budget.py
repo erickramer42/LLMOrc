@@ -56,7 +56,7 @@ class Monitor:
         self.pushed = False
 
     def observe(self, now: float, kind: Optional[str]) -> None:
-        """What the job's pending call waits on at this time: `slot`, `memory` or None; the time spent in either is kept apart from work."""
+        """What the job's pending call waits on at this time: `slot`, `memory`, `test` or None; the time spent in either is kept apart from work."""
         if kind == self.wait_kind:
             return
         if self.wait_kind:

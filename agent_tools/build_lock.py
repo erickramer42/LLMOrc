@@ -170,7 +170,8 @@ def waiting_on(root: Path, tree: str, now: float, is_alive=lane_status.alive, wi
             and test_lock.holder_alive(q.lock, q.me, now, is_alive, windows, table):
         return Wait("memory", note)
     if _queued(line(TEST_NAME), tree, now, is_alive, windows, table):
-        return Wait("test", lane_status.lock_line(root, now).removeprefix("test lock: "))
+        held = lane_status.lock_line(root, now)
+        return Wait("test", held.removeprefix("test lock: ") if held.startswith("test lock: ") else "a holder that is gone")
     return None
 
 
