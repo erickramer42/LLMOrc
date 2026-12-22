@@ -37,6 +37,7 @@ class FakeHub:
         self.calls: List[str] = []
         self.arm_works, self.disarm_works = arm_works, disarm_works
         self.down = False
+        self.commit_lists: Dict[int, list] = {}
         self.create_fails, self.label_works, self.head = False, True, "a" * 40
         self.person: Dict[int, List[dict]] = {}
 
@@ -50,6 +51,12 @@ class FakeHub:
         if self.down:
             raise HubError("network down")
         return _pull(self.pulls[number])
+
+    def commits(self, number: int) -> list:
+        self.calls.append(f"commits {number}")
+        if self.down:
+            raise HubError("network down")
+        return self.commit_lists.get(number, [])
 
     def for_branch(self, branch: str) -> List[int]:
         self.calls.append(f"branch {branch}")

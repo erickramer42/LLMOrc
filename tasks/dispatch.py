@@ -1,4 +1,4 @@
-"""`python -m tasks dispatch`: plan, fill, status, job, wait and fix for a project's queued roadmap items."""
+"""`python -m tasks dispatch`: plan, fill, status, job, wait, fix and m68 for a project's queued roadmap items."""
 
 import argparse
 import os
@@ -16,6 +16,7 @@ from tasks import (
     dispatch_gate,
     dispatch_hold,
     dispatch_job,
+    dispatch_m68,
     dispatch_queue,
     dispatch_retry,
     dispatch_run,
@@ -27,7 +28,7 @@ from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_notify import notifier
 from tasks.projects import ProjectError, load_project
 
-ACTIONS = ("plan", "fill", "status", "job", "wait", "fix", "drop", "resume", "answer")
+ACTIONS = ("plan", "fill", "status", "job", "wait", "fix", "drop", "resume", "answer", "m68")
 Say = Callable[[str], None]
 WAIT_TEXT = {"slot": "on the build slot", "memory": "for memory", "test": "in the test line"}
 WAITING_NOW = {"slot": "the build slot, held by", "memory": "memory:", "test": "the test line, held by"}
@@ -47,6 +48,8 @@ def add_parser(sub) -> None:
     d.add_argument("--note", help="fix --extra-round: text added to the brief")
     d.add_argument("--why", help="drop: the reason, kept in the record")
     d.add_argument("--text", help="answer: the answer to the job's question, put in the next round's brief")
+    d.add_argument("--since", default=dispatch_m68.SINCE, help="m68: the commit or ISO time the sample starts after")
+    d.add_argument("--log", help=f"m68: the hand-step log, one JSON line per step (default: the file {dispatch_m68.LOG_ENV} names)")
     d.add_argument("--all", action="store_true", help="status: every job, not only the running ones")
     d.add_argument("--dry-run", action="store_true", help="fill: print the plan and the command lines, start nothing; drop: print the drop, write nothing")
 
@@ -294,6 +297,8 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
             say(dispatch_retry.resume(cfg, args.target or "", dispatch_state.read_all(cfg.state_dir)))
         elif args.action == "answer":
             say(dispatch_retry.answer(cfg, args.target or "", args.text or "", dispatch_state.read_all(cfg.state_dir)))
+        elif args.action == "m68":
+            dispatch_m68.report(cfg, say, args.since, args.log, Hub(cfg.github))
         elif args.action == "drop":
             dispatch_drop.drop(cfg, args.target or "", args.why or "", say, Hub(cfg.github), args.dry_run)
         else:
