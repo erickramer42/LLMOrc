@@ -1,0 +1,587 @@
+diff --git a/core/src/core_did_read.cpp b/core/src/core_did_read.cpp
+index 06f90d0..3ca8b64 100644
+--- a/core/src/core_did_read.cpp
++++ b/core/src/core_did_read.cpp
+@@ -1,6 +1,7 @@
+ #include "ecuio/core.h"
+ #include "did_split.h"
+ #include "error_detail.h"
++#include "part_written.h"
+ #include "request/request_talk.h"
+ #include "session.h"
+ 
+@@ -65,6 +66,9 @@ ecuio_status_t ecuio_session_read_dids(ecuio_session_t* session,
+     if (refused != ECUIO_OK) {
+         return refused;
+     }
++    if (ecuio_module_part_written(session, read->channel)) {
++        return ecuio_refuse_part_written(session, read->channel);
++    }
+     ecuio_did_read_slot& d = session->did_read;
+     std::lock_guard<std::mutex> lock(d.mutex);
+     if (d.answer.state == ECUIO_DID_READ_WAITING) {
+diff --git a/core/src/request/request_engine_reply.cpp b/core/src/request/request_engine_reply.cpp
+index cb4ce1d..df11b04 100644
+--- a/core/src/request/request_engine_reply.cpp
++++ b/core/src/request/request_engine_reply.cpp
+@@ -35,6 +35,10 @@ void ecuio_engine_sent(ecuio_request_engine* e, uint32_t c, int32_t r,
+             e->asked_us[ch.pack_rows[k]] = now_us;
+         }
+     }
++    if (r == ECUIO_ENGINE_ONCE && ch.keepalive_under_floor) {
++        ch.keepalive_under_floor = false;
++        return;
++    }
+     const int64_t from =
+         (start_us < 0 || start_us > now_us) ? now_us : start_us;
+     ch.next_send_us = from + e->gap_us;
+diff --git a/core/src/request/request_engine_send.cpp b/core/src/request/request_engine_send.cpp
+index a8bcc7c..f136373 100644
+--- a/core/src/request/request_engine_send.cpp
++++ b/core/src/request/request_engine_send.cpp
+@@ -59,7 +59,15 @@ bool ecuio_engine_due_lead(ecuio_request_engine* e, uint32_t c,
+     }
+     (void)ecuio_talk_key_lapsed(ch.talk, ch.key, now_us);
+     if (now_us < ecuio_engine_floor_us(ch)) {
+-        *r = ECUIO_ENGINE_NONE;
++        const bool keep = ecuio_engine_keepalive_passes_floor(e, ch) &&
++                          now_us - ch.last_sent_us >= e->keepalive_us &&
++                          !ecuio_engine_key_awaited(e, ch, now_us);
++        const bool built = ch.identifying || ch.diagnosing || ch.scanning ||
++                           ch.clearing || ch.codes.out || ch.sessioning ||
++                           ch.talk.out;
++        ch.keepalive_under_floor =
++            keep && (built || ecuio_engine_keepalive_due(e, c, now_us));
++        *r = ch.keepalive_under_floor ? ECUIO_ENGINE_ONCE : ECUIO_ENGINE_NONE;
+         return true;
+     }
+     const bool awaited = ecuio_engine_key_awaited(e, ch, now_us);
+@@ -515,6 +523,8 @@ int32_t ecuio_engine_due_obd(ecuio_request_engine* e, uint32_t c)
+ int32_t ecuio_engine_due(ecuio_request_engine* e, uint32_t c,
+                          int64_t now_us)
+ {
++    // trap: a flag left by an unsent pick would let a later ONCE skip the gap
++    e->chans[c].keepalive_under_floor = false;
+     if (e->chans[c].part_written) {
+         return ECUIO_ENGINE_NONE;
+     }
+@@ -565,6 +575,7 @@ int32_t ecuio_engine_due(ecuio_request_engine* e, uint32_t c,
+ int32_t ecuio_engine_due_session(ecuio_request_engine* e, uint32_t c,
+                                  int64_t now_us)
+ {
++    e->chans[c].keepalive_under_floor = false;
+     const ecuio_engine_channel& ch = e->chans[c];
+     if (ch.part_written || ch.outstanding != ECUIO_ENGINE_NONE ||
+         now_us < ch.next_send_us || !ecuio_engine_module_open(ch) ||
+diff --git a/core/src/request/request_engine_session.cpp b/core/src/request/request_engine_session.cpp
+index 6e11cc0..354b6ca 100644
+--- a/core/src/request/request_engine_session.cpp
++++ b/core/src/request/request_engine_session.cpp
+@@ -184,9 +184,11 @@ int64_t ecuio_engine_session_next_us(const ecuio_request_engine* e,
+         return INT64_MAX;
+     }
+     int64_t at = ch.next_send_us;
+-    if (ch.session_step == ECUIO_SESSION_STATE_ENTERED &&
+-        ch.last_sent_us + e->keepalive_us > at) {
+-        at = ch.last_sent_us + e->keepalive_us;
++    if (ch.session_step == ECUIO_SESSION_STATE_ENTERED) {
++        const int64_t keep = ch.last_sent_us + e->keepalive_us;
++        if (keep > at || ecuio_engine_keepalive_passes_floor(e, ch)) {
++            at = keep;
++        }
+     }
+     const int64_t held = ecuio_engine_key_held_until(e, ch);
+     return held > at ? held : at;
+@@ -248,19 +250,35 @@ bool ecuio_engine_session_entry_due(ecuio_request_engine* e, uint32_t c,
+                                      ch.session_asked);
+ }
+ 
+-bool ecuio_engine_keepalive_due(ecuio_request_engine* e, uint32_t c,
+-                                int64_t now_us)
++namespace {
++
++bool keepalive_free(const ecuio_request_engine* e,
++                    const ecuio_engine_channel& ch)
+ {
+-    const ecuio_engine_channel& ch = e->chans[c];
+     const bool write_unsettled = ch.talk.kind == ecuio_talk_kind::write &&
+                                  ch.talk.result.end != ecuio_talk_end::none;
+     return ecuio_engine_session_sub(ch) != 0 && !ch.taken &&
+            !e->closing_quiet && !write_unsettled &&
+-           ch.session_step == ECUIO_SESSION_STATE_ENTERED &&
++           ch.session_step == ECUIO_SESSION_STATE_ENTERED;
++}
++
++}
++
++bool ecuio_engine_keepalive_due(ecuio_request_engine* e, uint32_t c,
++                                int64_t now_us)
++{
++    const ecuio_engine_channel& ch = e->chans[c];
++    return keepalive_free(e, ch) &&
+            now_us - ch.last_sent_us >= e->keepalive_us &&
+            ecuio_engine_session_fill(e, c, ECUIO_TESTER_PRESENT, 0x00);
+ }
+ 
++bool ecuio_engine_keepalive_passes_floor(const ecuio_request_engine* e,
++                                         const ecuio_engine_channel& ch)
++{
++    return keepalive_free(e, ch) && !ecuio_engine_obd_holds(ch);
++}
++
+ bool ecuio_engine_loss_abandons(ecuio_engine_channel& ch, int64_t now_us)
+ {
+     if (ch.refused_losses == 0 ||
+diff --git a/core/src/request/request_engine_session.h b/core/src/request/request_engine_session.h
+index e123d7e..7aa4fe0 100644
+--- a/core/src/request/request_engine_session.h
++++ b/core/src/request/request_engine_session.h
+@@ -110,6 +110,9 @@ bool ecuio_engine_session_entry_due(ecuio_request_engine* e, uint32_t c,
+ bool ecuio_engine_keepalive_due(ecuio_request_engine* e, uint32_t c,
+                                 int64_t now_us);
+ 
++bool ecuio_engine_keepalive_passes_floor(const ecuio_request_engine* e,
++                                         const ecuio_engine_channel& ch);
++
+ bool ecuio_engine_loss_abandons(ecuio_engine_channel& ch, int64_t now_us);
+ 
+ void ecuio_engine_reentry_refused(ecuio_engine_channel& ch,
+@@ -168,4 +171,14 @@ int64_t ecuio_engine_leave_wait_until(const ecuio_request_engine* e,
+ 
+ bool ecuio_engine_pending_out(const ecuio_request_engine* e);
+ 
++inline bool ecuio_engine_ends_leave(const uint8_t* p, size_t len)
++{
++    if (len >= 2 && p[0] == ECUIO_SESSION_CONTROL + 0x40 &&
++        p[1] == ECUIO_SESSION_DEFAULT) {
++        return true;
++    }
++    return len >= 3 && p[0] == ECUIO_NEGATIVE_RESPONSE &&
++           p[1] == ECUIO_SESSION_CONTROL && p[2] != ECUIO_NRC_RESPONSE_PENDING;
++}
++
+ #endif
+diff --git a/core/src/request/request_engine_state.h b/core/src/request/request_engine_state.h
+index 15517f6..3c277bb 100644
+--- a/core/src/request/request_engine_state.h
++++ b/core/src/request/request_engine_state.h
+@@ -261,6 +261,7 @@ void ecuio_engine_count(uint32_t& n);
+ 
+ struct ecuio_engine_channel {
+     bool part_written = false;  /* a flash failed past its floor: never asked */
++    bool keepalive_under_floor = false;
+     int64_t deadline_us = 0;    /* when the outstanding request's wait ends */
+     int64_t sent_us = 0;        /* when it went out (ADR-0042) */
+     int64_t next_send_us = 0;   /* the floor: no request before this */
+diff --git a/core/src/transports/dvi_setup.cpp b/core/src/transports/dvi_setup.cpp
+index 167c687..47aba5e 100644
+--- a/core/src/transports/dvi_setup.cpp
++++ b/core/src/transports/dvi_setup.cpp
+@@ -158,6 +158,7 @@ ecuio_status_t enter(transport* t)
+     const size_t n = dvi_reboot(reboot, 3);
+     reboot[n] = '\r';
+     log_hex(t, ">", reboot, n);
++    t->binary = false;
+     if (!write_all(t, reboot, n + 1) ||
+         drain_quiet(t, DVI_QUIET_MS) == dvi_io::failed) {
+         return ECUIO_ERR_LOAD_FAILED;
+@@ -199,6 +200,7 @@ ecuio_status_t enter(transport* t)
+         return refuse_entry(t, "DXDP1", e, dx, "OK");
+     }
+     t->reader.clear();
++    t->binary = true;
+     elm327_log_write(t->log, "DVI is on: the stream is binary frames");
+     return ECUIO_OK;
+ }
+@@ -514,16 +516,24 @@ void describe_session(transport* t, ecuio_session_info_t* info)
+ 
+ void leave_dvi(transport* t)
+ {
+-    if (!t->port_open || !t->configured) {
++    if (!t->port_open || !t->binary) {
+         return;
+     }
+     t->stop.reset();
++    leave_dvi_keeping_stop(t);
++}
++
++void leave_dvi_keeping_stop(transport* t)
++{
++    if (!t->port_open || !t->binary) {
++        return;
++    }
+     uint8_t f[8];
+     size_t n = dvi_set(DVI_NETWORK, DVI_SUB_MODE, DVI_MODE_OFF, f, sizeof f);
+     (void)exchange(t, f, n, nullptr, 0, nullptr, DVI_LEAVE_MS);
+     n = dvi_set(DVI_NETWORK, DVI_SUB_API, 0, f, sizeof f);
+     (void)exchange(t, f, n, nullptr, 0, nullptr, DVI_LEAVE_MS);
+     t->configured = false;
++    t->binary = false;
+ }
+-
+ }
+diff --git a/core/src/transports/dvi_transport.cpp b/core/src/transports/dvi_transport.cpp
+index a8a70b8..115c0e7 100644
+--- a/core/src/transports/dvi_transport.cpp
++++ b/core/src/transports/dvi_transport.cpp
+@@ -35,6 +35,11 @@ ecuio_status_t open_port(transport* t, char* why, uint32_t why_cap)
+         return elm327_stream_open(t->port_name, &t->stop.flag(), &t->port, why,
+                                   why_cap);
+     }
++    if (t->opener == elm327_port_open_os) {
++        return elm327_port_open_os_until(t->port_name, t->serial_baud,
++                                         &t->stop.flag(), &t->port, why,
++                                         why_cap);
++    }
+     return t->opener(t->port_name, t->serial_baud, &t->port, why, why_cap);
+ }
+ 
+@@ -84,6 +89,13 @@ bool asks_nothing(const transport* t)
+ 
+ namespace {
+ 
++// trap: an adapter left in binary frames fails ELM327's ATZ until power-cycled
++void leave_and_close(transport* t)
++{
++    leave_dvi(t);
++    close_port(t);
++}
++
+ ecuio_status_t dvi_start(ecuio_session_t* session, void* impl)
+ {
+     auto* t = static_cast<transport*>(impl);
+@@ -114,8 +126,7 @@ void dvi_detach(ecuio_session_t* session, void* impl)
+         t->worker.join();
+     }
+     elm327_log_write(t->log, "the session closes");
+-    leave_dvi(t);
+-    close_port(t);
++    leave_and_close(t);
+     delete t;
+ }
+ 
+@@ -272,7 +283,7 @@ ecuio_status_t open_adapter(transport* t, const char* uri)
+     log_heading(t, uri);
+     st = run_setup(t);
+     if (st != ECUIO_OK) {
+-        close_port(t);
++        leave_and_close(t);
+     }
+     return st;
+ }
+@@ -312,7 +323,7 @@ ecuio_status_t hand_over(ecuio_session_t* session,
+ {
+     auto* wrap = new (std::nothrow) ecuio_transport_t();
+     if (wrap == nullptr) {
+-        close_port(t.get());
++        leave_and_close(t.get());
+         return ECUIO_ERR_OUT_OF_MEMORY;
+     }
+     wrap->ops = &kDviOps;
+@@ -323,7 +334,7 @@ ecuio_status_t hand_over(ecuio_session_t* session,
+                                                  t->tx_ids, t->chan_count);
+     if (st != ECUIO_OK) {
+         delete wrap;
+-        close_port(t.get());
++        leave_and_close(t.get());
+         return st;
+     }
+     t->epoch = host_clock::now();
+@@ -364,7 +375,7 @@ ecuio_status_t dvi_attach(ecuio_session_t* session, const char* uri,
+     }
+     st = probe_modules(session, req, t.get());
+     if (st != ECUIO_OK) {
+-        close_port(t.get());
++        leave_and_close(t.get());
+         return st;
+     }
+     return hand_over(session, t);
+diff --git a/core/src/transports/dvi_transport.h b/core/src/transports/dvi_transport.h
+index 76d1010..f722377 100644
+--- a/core/src/transports/dvi_transport.h
++++ b/core/src/transports/dvi_transport.h
+@@ -51,6 +51,7 @@ struct ecuio_dvi_transport {
+     bool port_open = false;
+ 
+     bool configured = false;
++    bool binary = false;
+ 
+     bool listen_only = false;
+     uint32_t rx_ids[ECUIO_MAX_CHANNELS] = {};
+@@ -79,6 +80,8 @@ struct ecuio_dvi_transport {
+     bool acked = false;
+     bool write_failed = false;
+     uint32_t matched = 0;
++    uint32_t leave_c = UINT32_MAX;
++    bool left = false;
+     bool extended_noted = false;
+ 
+     std::unique_ptr<uint8_t[]> out;
+@@ -112,6 +115,8 @@ ecuio_status_t set_channel_filters(transport* t);
+ void describe_session(transport* t, ecuio_session_info_t* info);
+ bool read_battery(transport* t, uint32_t* mv);
+ void leave_dvi(transport* t);
++// trap: the worker must not reset a stop the detach asked for while it ran
++void leave_dvi_keeping_stop(transport* t);
+ 
+ dvi_io read_into_reader(transport* t, uint32_t ms);
+ bool write_all(transport* t, const uint8_t* data, size_t n);
+diff --git a/core/src/transports/dvi_worker.cpp b/core/src/transports/dvi_worker.cpp
+index 64b08dc..ec9f649 100644
+--- a/core/src/transports/dvi_worker.cpp
++++ b/core/src/transports/dvi_worker.cpp
+@@ -35,6 +35,9 @@ void deliver(transport* t, uint32_t id, const uint8_t* data, size_t len)
+             ecuio_conversations_frame(t->session, &t->engine, c, frame.data,
+                                       frame.data_length);
+         }
++        if (c == t->leave_c && ecuio_engine_ends_leave(data, len)) {
++            t->left = true;
++        }
+         ++t->matched;
+         return;
+     }
+@@ -191,6 +194,7 @@ bool setup_pass(transport* t, worker_state& w)
+         return false;
+     }
+     if (!ready) {
++        leave_dvi_keeping_stop(t);
+         close_port(t);
+     }
+     link_on_read(w.h, !ready, false, false);
+@@ -335,13 +339,30 @@ void leave_sessions(transport* t)
+     if (!t->configured || !t->port_open || t->listen_only) {
+         return;
+     }
++    ecuio_request_engine& e = t->engine;
++    ecuio_request q[ECUIO_MAX_CHANNELS];
++    bool leave[ECUIO_MAX_CHANNELS] = {};
++    bool any = false;
++    for (uint32_t c = 0; c < t->chan_count; ++c) {
++        leave[c] = ecuio_engine_session_leave(&e, c, &q[c]);
++        any = any || leave[c];
++    }
++    if (!any && !ecuio_engine_pending_out(&e)) {
++        return;
++    }
++    const int64_t start = now_us(t);
++    while (ecuio_engine_leave_wait_until(&e, leave, start) > now_us(t)) {
++        if (read_into_reader(t, DVI_READ_SLICE_MS) == dvi_io::failed) {
++            return;
++        }
++        pump(t);
++    }
+     for (uint32_t c = 0; c < t->chan_count; ++c) {
+-        ecuio_request q;
+-        if (!ecuio_engine_session_leave(&t->engine, c, &q)) {
++        if (!leave[c]) {
+             continue;
+         }
+-        const size_t len = std::min<size_t>(q.len, sizeof(q.bytes));
+-        const size_t n = dvi_write_frame(t->tx_ids[c], q.bytes, len,
++        const size_t len = std::min<size_t>(q[c].len, sizeof(q[c].bytes));
++        const size_t n = dvi_write_frame(t->tx_ids[c], q[c].bytes, len,
+                                          t->out.get(), t->out_cap);
+         elm327_log_write(t->log,
+                          "the close returns %X to the default session (10 01)",
+@@ -349,15 +370,18 @@ void leave_sessions(transport* t)
+         if (n == 0 || !write_all(t, t->out.get(), n)) {
+             return;
+         }
+-        t->matched = 0;
++        t->leave_c = c;
++        t->left = false;
+         const auto by = std::chrono::steady_clock::now() +
+                         std::chrono::milliseconds(DVI_LEAVE_MS);
+-        while (t->matched == 0 && std::chrono::steady_clock::now() < by) {
++        while (!t->left && std::chrono::steady_clock::now() < by) {
+             if (read_into_reader(t, DVI_READ_SLICE_MS) == dvi_io::failed) {
++                t->leave_c = UINT32_MAX;
+                 return;
+             }
+             pump(t);
+         }
++        t->leave_c = UINT32_MAX;
+     }
+ }
+ 
+diff --git a/core/src/transports/elm327_port.cpp b/core/src/transports/elm327_port.cpp
+index db76c9d..fe4f09c 100644
+--- a/core/src/transports/elm327_port.cpp
++++ b/core/src/transports/elm327_port.cpp
+@@ -29,7 +29,8 @@ void set_why(char* why, uint32_t cap, const char* text)
+ } // namespace
+ 
+ bool elm327_await_link(elm327_link (*state)(void*), void* ctx,
+-                       uint32_t budget_ms, char* why, uint32_t why_cap)
++                       uint32_t budget_ms, const std::atomic<bool>* stop,
++                       char* why, uint32_t why_cap)
+ {
+     const auto by =
+         std::chrono::steady_clock::now() + std::chrono::milliseconds(budget_ms);
+@@ -44,6 +45,11 @@ bool elm327_await_link(elm327_link (*state)(void*), void* ctx,
+                     "and in range?");
+             return false;
+         }
++        if (stop != nullptr && stop->load()) {
++            set_why(why, why_cap,
++                    "the session closed while the Bluetooth link connected");
++            return false;
++        }
+         if (std::chrono::steady_clock::now() >= by) {
+             if (why_cap > 0) {
+                 snprintf(why, why_cap,
+@@ -178,6 +184,7 @@ const char* elm327_port_name_example()
+ namespace {
+ 
+ ecuio_status_t serial_open(const char* name, uint32_t serial_baud,
++                           const std::atomic<bool>*,
+                            ecuio_elm327_port_t* out, char* why,
+                            uint32_t why_cap)
+ {
+@@ -317,7 +324,8 @@ elm327_link rfcomm_state(void* ctx)
+ }
+ 
+ // trap: open() of a bound /dev/rfcommN starts the RFCOMM connect and returns before it is up
+-bool await_rfcomm(int fd, char* why, uint32_t why_cap)
++bool await_rfcomm(int fd, const std::atomic<bool>* stop, char* why,
++                  uint32_t why_cap)
+ {
+     struct stat st{};
+     if (fstat(fd, &st) != 0 || !S_ISCHR(st.st_mode) ||
+@@ -332,7 +340,7 @@ bool await_rfcomm(int fd, char* why, uint32_t why_cap)
+     }
+     w.id = static_cast<int16_t>(minor(st.st_rdev));
+     const bool up = elm327_await_link(rfcomm_state, &w, ELM327_LINK_CONNECT_MS,
+-                                      why, why_cap);
++                                      stop, why, why_cap);
+     close(w.sock);
+     return up;
+ }
+@@ -465,6 +473,7 @@ const char* elm327_port_name_example()
+ namespace {
+ 
+ ecuio_status_t serial_open(const char* name, uint32_t serial_baud,
++                           const std::atomic<bool>* stop,
+                            ecuio_elm327_port_t* out, char* why,
+                            uint32_t why_cap)
+ {
+@@ -523,10 +532,12 @@ ecuio_status_t serial_open(const char* name, uint32_t serial_baud,
+         return ECUIO_ERR_LOAD_FAILED;
+     }
+ #ifdef __linux__
+-    if (!await_rfcomm(fd, why, why_cap)) {
++    if (!await_rfcomm(fd, stop, why, why_cap)) {
+         close(fd);
+         return ECUIO_ERR_LOAD_FAILED;
+     }
++#else
++    (void)stop;
+ #endif
+     (void)tcflush(fd, TCIOFLUSH);
+ 
+@@ -548,6 +559,16 @@ ecuio_status_t serial_open(const char* name, uint32_t serial_baud,
+ ecuio_status_t elm327_port_open_os(const char* name, uint32_t serial_baud,
+                                    ecuio_elm327_port_t* out, char* why,
+                                    uint32_t why_cap)
++{
++    return elm327_port_open_os_until(name, serial_baud, nullptr, out, why,
++                                     why_cap);
++}
++
++ecuio_status_t elm327_port_open_os_until(const char* name,
++                                         uint32_t serial_baud,
++                                         const std::atomic<bool>* stop,
++                                         ecuio_elm327_port_t* out, char* why,
++                                         uint32_t why_cap)
+ {
+     /* A WiFi adapter's address (ADR-0026) */
+     if (elm327_tcp_address(name, strlen(name), nullptr, nullptr)) {
+@@ -557,5 +578,5 @@ ecuio_status_t elm327_port_open_os(const char* name, uint32_t serial_baud,
+         set_why(why, why_cap, "not a serial port name");
+         return ECUIO_ERR_LOAD_FAILED;
+     }
+-    return serial_open(name, serial_baud, out, why, why_cap);
++    return serial_open(name, serial_baud, stop, out, why, why_cap);
+ }
+diff --git a/core/src/transports/elm327_port.h b/core/src/transports/elm327_port.h
+index 1bf36de..240a79b 100644
+--- a/core/src/transports/elm327_port.h
++++ b/core/src/transports/elm327_port.h
+@@ -14,6 +14,7 @@
+ #include "ecuio/core.h"
+ #include "ecuio/internal.h"
+ 
++#include <atomic>
+ #include <cstddef>
+ #include <cstdint>
+ 
+@@ -40,6 +41,12 @@ ecuio_status_t elm327_port_open_os(const char* name, uint32_t serial_baud,
+                                    ecuio_elm327_port_t* out, char* why,
+                                    uint32_t why_cap);
+ 
++ecuio_status_t elm327_port_open_os_until(const char* name,
++                                         uint32_t serial_baud,
++                                         const std::atomic<bool>* stop,
++                                         ecuio_elm327_port_t* out, char* why,
++                                         uint32_t why_cap);
++
+ ecuio_elm327_port_open_t elm327_port_opener();
+ 
+ enum class elm327_link : uint8_t { up, connecting, failed };
+@@ -48,6 +55,7 @@ constexpr uint32_t ELM327_LINK_CONNECT_MS = 15000;
+ constexpr uint32_t ELM327_LINK_STEP_MS = 50;
+ 
+ bool elm327_await_link(elm327_link (*state)(void*), void* ctx,
+-                       uint32_t budget_ms, char* why, uint32_t why_cap);
++                       uint32_t budget_ms, const std::atomic<bool>* stop,
++                       char* why, uint32_t why_cap);
+ 
+ #endif /* ECUIO_ELM327_PORT_H */
+diff --git a/core/src/transports/elm327_transport.cpp b/core/src/transports/elm327_transport.cpp
+index fa61c5a..5abdcb3 100644
+--- a/core/src/transports/elm327_transport.cpp
++++ b/core/src/transports/elm327_transport.cpp
+@@ -100,6 +100,11 @@ ecuio_status_t open_port(transport* t, char* why, uint32_t why_cap)
+         return elm327_stream_open(t->port_name, &t->stop.flag(), &t->port, why,
+                                   why_cap);
+     }
++    if (t->opener == elm327_port_open_os) {
++        return elm327_port_open_os_until(t->port_name, t->serial_baud,
++                                         &t->stop.flag(), &t->port, why,
++                                         why_cap);
++    }
+     return t->opener(t->port_name, t->serial_baud, &t->port, why, why_cap);
+ }
+ 
+diff --git a/core/src/transports/j2534_worker.cpp b/core/src/transports/j2534_worker.cpp
+index 0f1ed55..768e9e3 100644
+--- a/core/src/transports/j2534_worker.cpp
++++ b/core/src/transports/j2534_worker.cpp
+@@ -300,18 +300,6 @@ bool close_read(ecuio_j2534_transport* t, int64_t left_us, read_outcome* o)
+     return false;
+ }
+ 
+-/* Whether payload ends a 10 01: 50 01, or 7F 10 with any code but 78
+- * (still working). */
+-bool ends_leave(const uint8_t* p, uint16_t len)
+-{
+-    if (len >= 2 && p[0] == ECUIO_SESSION_CONTROL + 0x40 &&
+-        p[1] == ECUIO_SESSION_DEFAULT) {
+-        return true;
+-    }
+-    return len >= 3 && p[0] == ECUIO_NEGATIVE_RESPONSE &&
+-           p[1] == ECUIO_SESSION_CONTROL && p[2] != ECUIO_NRC_RESPONSE_PENDING;
+-}
+-
+ /* ADR-0060's close: 10 01 to each channel in the extended session, its
+  * answer read before the filter stops. */
+ void leave_sessions(ecuio_j2534_transport* t, link_health& h)
+@@ -357,7 +345,7 @@ void leave_sessions(ecuio_j2534_transport* t, link_health& h)
+         if (!waiting || now >= until || close_read(t, until - now, &o)) {
+             return;
+         }
+-        if (o.matched && ends_leave(o.payload, o.len)) {
++        if (o.matched && ecuio_engine_ends_leave(o.payload, o.len)) {
+             awaiting[o.chan] = false;
+         }
+     }

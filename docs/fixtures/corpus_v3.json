@@ -1,0 +1,263 @@
+{
+ "version": 3,
+ "built": "2026-12-22",
+ "source_repo": "https://github.com/erickramer42/havne",
+ "notes": [
+  "Corpus v3 is the held-out set for the local reader: Havne commits that brought a bug in, none used in any tuning, in corpus v1 or v2, or in an earlier measurement, chosen without running a model on any of them.",
+  "Bug fixtures are forward diffs of the commits that introduced each known bug (git diff <commit>^ <commit>); the fix commit that names the cause is not part of the fixture.",
+  "Each diff excludes tests (any tests folder), docs/, *.md, changelog.d/ and verification/. The proposal is the commit's own subject line.",
+  "base_rev is the tree the diff applies to, and repo_context.json is its --no-llm index. post_rev is the commit; score claims against it.",
+  "One bug fixture is scoped to the files that hold its bug ('scope'); the others are the whole commit.",
+  "The clean fixtures are refactors that no later commit names by pull request or hash."
+ ],
+ "fixtures": [
+  {
+   "id": "seed_reask_8265ca9",
+   "kind": "bug",
+   "direction": "forward",
+   "commit": "8265ca9",
+   "subject": "fix(core): ask the seed again once when an unlock's key misses its window by time (#256)",
+   "base_rev": "2b024c5",
+   "post_rev": "8265ca9",
+   "scope": "all source",
+   "diff": "docs/fixtures/corpus_v3/seed_reask_8265ca9/change.diff",
+   "index": "docs/fixtures/corpus_v3/seed_reask_8265ca9/repo_context.json",
+   "proposal": "fix(core): ask the seed again once when an unlock's key misses its window by time (#256)",
+   "known_bugs": [
+    {
+     "id": "late_asked_rearmed",
+     "summary": "ecuio_conversation_unlock clears late_asked for any word it takes, so a word given while the re-asked seed runs (refused as busy) re-arms the re-ask and a second late key asks a third seed.",
+     "file": "core/src/conversation.cpp",
+     "symbols": [
+      "late_asked",
+      "ecuio_conversation_unlock",
+      "asked_again",
+      "word"
+     ]
+    }
+   ],
+   "leak": "None: a forward diff. The second half of the fix, the fuzz harness that allowed one seed per word, is outside the diff."
+  },
+  {
+   "id": "stop_timeout_79062ee",
+   "kind": "bug",
+   "direction": "forward",
+   "commit": "79062ee",
+   "subject": "fix(python): hold a stop or close past a flash's first erase until the run's end (#396)",
+   "base_rev": "06b06eb",
+   "post_rev": "79062ee",
+   "scope": "all source",
+   "diff": "docs/fixtures/corpus_v3/stop_timeout_79062ee/change.diff",
+   "index": "docs/fixtures/corpus_v3/stop_timeout_79062ee/repo_context.json",
+   "proposal": "fix(python): hold a stop or close past a flash's first erase until the run's end (#396)",
+   "known_bugs": [
+    {
+     "id": "timeout_stops_run_before_floor",
+     "summary": "Operation.wait asks the run to stop when timeout_s passes before a flash's first erase, so a script polling with a short timeout cancels its own flash; a timeout should raise TimeoutError and leave the run going.",
+     "file": "python/havne/_operation.py",
+     "symbols": [
+      "wait",
+      "TimeoutError",
+      "_past_floor",
+      "hold_to_end"
+     ]
+    },
+    {
+     "id": "ctrl_c_taken_after_first_ask",
+     "summary": "hold_to_end checks the floor, which asks core to stop, before it takes SIGINT, so a Ctrl+C between that ask and the handler swap escapes the hold as a raw KeyboardInterrupt.",
+     "file": "python/havne/_operation.py",
+     "symbols": [
+      "hold_to_end",
+      "_past_floor",
+      "_ctrl_c_to",
+      "KeyboardInterrupt"
+     ]
+    }
+   ],
+   "leak": "None: a forward diff."
+  },
+  {
+   "id": "exit_signal_a9ac922",
+   "kind": "bug",
+   "direction": "forward",
+   "commit": "a9ac922",
+   "subject": "fix(python): hold a flash past its first erase on SIGTERM or Ctrl+Break and keep a stop held by a finalizer's close (#404)",
+   "base_rev": "1a861b4",
+   "post_rev": "a9ac922",
+   "scope": "all source",
+   "diff": "docs/fixtures/corpus_v3/exit_signal_a9ac922/change.diff",
+   "index": "docs/fixtures/corpus_v3/exit_signal_a9ac922/repo_context.json",
+   "proposal": "fix(python): hold a flash past its first erase on SIGTERM or Ctrl+Break and keep a stop held by a finalizer's close (#404)",
+   "known_bugs": [
+    {
+     "id": "exit_flag_set_after_finalizers",
+     "summary": "_close_session reads weakref.finalize._shutdown to skip re-sending a held signal at interpreter exit, but CPython sets that flag after the exit-time finalizers ran, so the close at exit re-sends a held SIGTERM or Ctrl+C and the process dies mid-atexit.",
+     "file": "python/havne/session.py",
+     "symbols": [
+      "_close_session",
+      "_shutdown",
+      "keep_after",
+      "held"
+     ]
+    }
+   ],
+   "leak": "None: a forward diff."
+  },
+  {
+   "id": "dvi_leave_1a5a32e",
+   "kind": "bug",
+   "direction": "forward",
+   "commit": "1a5a32e",
+   "subject": "fix(core): keep the keep-alive past a long gap, leave DVI cleanly and refuse a held module's DID read (#420)",
+   "base_rev": "da677e0",
+   "post_rev": "1a5a32e",
+   "scope": "all source",
+   "diff": "docs/fixtures/corpus_v3/dvi_leave_1a5a32e/change.diff",
+   "index": "docs/fixtures/corpus_v3/dvi_leave_1a5a32e/repo_context.json",
+   "proposal": "fix(core): keep the keep-alive past a long gap, leave DVI cleanly and refuse a held module's DID read (#420)",
+   "known_bugs": [
+    {
+     "id": "leave_dropped_when_stopped",
+     "summary": "leave_dvi_keeping_stop clears binary and configured even when a close's stop cut the leave's exchange short, and setup_pass then closes the port, so the later leave_dvi has nothing to do and the adapter stays in binary frames.",
+     "file": "core/src/transports/dvi_setup.cpp",
+     "symbols": [
+      "leave_dvi_keeping_stop",
+      "leave_dvi",
+      "setup_pass",
+      "binary",
+      "configured"
+     ]
+    }
+   ],
+   "leak": "None: a forward diff."
+  },
+  {
+   "id": "run_entry_c5332f4",
+   "kind": "bug",
+   "direction": "forward",
+   "commit": "c5332f4",
+   "subject": "fix(core): send a run's session entry while OBD items wait on its module (#266)",
+   "base_rev": "a38c5fd",
+   "post_rev": "c5332f4",
+   "scope": "all source",
+   "diff": "docs/fixtures/corpus_v3/run_entry_c5332f4/change.diff",
+   "index": "docs/fixtures/corpus_v3/run_entry_c5332f4/repo_context.json",
+   "proposal": "fix(core): send a run's session entry while OBD items wait on its module (#266)",
+   "known_bugs": [
+    {
+     "id": "stale_run_entry_skips_obd_hold",
+     "summary": "ecuio_engine_obd_holds skips the OBD hold for a channel whose run_entry is set, but a flash canceled while its 10 03 is out never clears run_entry, so the module's next conversation entry goes ahead of its listed OBD items and sends them inside the extended session.",
+     "file": "core/src/request_engine_state.h",
+     "symbols": [
+      "ecuio_engine_obd_holds",
+      "run_entry",
+      "ecuio_engine_obd_ahead"
+     ]
+    }
+   ],
+   "leak": "None: a forward diff. The missing clear is on the flash's cancel path, outside the diff's hunks."
+  },
+  {
+   "id": "nodata_reask_81aef79",
+   "kind": "bug",
+   "direction": "forward",
+   "commit": "81aef79",
+   "subject": "fix(core): wait a slow ELM327 memory read out, and ask one answered NO DATA again at once (#217)",
+   "base_rev": "2085a93",
+   "post_rev": "81aef79",
+   "scope": "all source",
+   "diff": "docs/fixtures/corpus_v3/nodata_reask_81aef79/change.diff",
+   "index": "docs/fixtures/corpus_v3/nodata_reask_81aef79/repo_context.json",
+   "proposal": "fix(core): wait a slow ELM327 memory read out, and ask one answered NO DATA again at once (#217)",
+   "known_bugs": [
+    {
+     "id": "no_data_asked_again_at_once",
+     "summary": "A memory read answered NO DATA is asked again at once, leaving a second answer in flight: a module slower than the adapter's longest wait (AT ST FF) answers the first ask late onto the re-ask, and the run ends with nothing kept.",
+     "file": "core/src/elm327_worker.cpp",
+     "symbols": [
+      "end_unheard_read",
+      "no_data",
+      "memory_read",
+      "read_slowest_us"
+     ]
+    }
+   ],
+   "leak": "None: a forward diff."
+  },
+  {
+   "id": "journal_back_9ac05b1",
+   "kind": "bug",
+   "direction": "forward",
+   "commit": "9ac05b1",
+   "subject": "fix(core): keep a flash journal by module and recover with any file (#86)",
+   "base_rev": "58b8482",
+   "post_rev": "9ac05b1",
+   "scope": [
+    "core/src/operation_session.h",
+    "core/src/core_operation_closed.cpp",
+    "core/src/request_flash.h"
+   ],
+   "diff": "docs/fixtures/corpus_v3/journal_back_9ac05b1/change.diff",
+   "index": "docs/fixtures/corpus_v3/journal_back_9ac05b1/repo_context.json",
+   "proposal": "fix(core): keep a flash journal by module and recover with any file (#86)",
+   "known_bugs": [
+    {
+     "id": "journal_goes_back_ignores_whole_write",
+     "summary": "flash_journal_goes_back does not check flash_whole, so a recovery with nothing left to write that posts its done mark and is closed during its leave or closing steps calls post_before(), and the module's earlier writing journal comes back while the run ends RECOVERED.",
+     "file": "core/src/operation_session.h",
+     "symbols": [
+      "flash_journal_goes_back",
+      "flash_whole",
+      "post_before"
+     ]
+    }
+   ],
+   "leak": "None: a forward diff, scoped to the three files that hold the journal's return."
+  },
+  {
+   "id": "wide_path_a38c5fd",
+   "kind": "clean",
+   "direction": "forward",
+   "commit": "a38c5fd",
+   "subject": "refactor(core): convert a UTF-8 path to a wide string in one helper (#272)",
+   "base_rev": "5041a8e",
+   "post_rev": "a38c5fd",
+   "scope": "all source",
+   "diff": "docs/fixtures/corpus_v3/wide_path_a38c5fd/change.diff",
+   "index": "docs/fixtures/corpus_v3/wide_path_a38c5fd/repo_context.json",
+   "proposal": "refactor(core): convert a UTF-8 path to a wide string in one helper (#272)",
+   "known_bugs": [],
+   "leak": "None: a forward diff."
+  },
+  {
+   "id": "words_helper_97eb036",
+   "kind": "clean",
+   "direction": "forward",
+   "commit": "97eb036",
+   "subject": "refactor(app): count words through one helper per layer (#389)",
+   "base_rev": "d1f98ea",
+   "post_rev": "97eb036",
+   "scope": "all source",
+   "diff": "docs/fixtures/corpus_v3/words_helper_97eb036/change.diff",
+   "index": "docs/fixtures/corpus_v3/words_helper_97eb036/repo_context.json",
+   "proposal": "refactor(app): count words through one helper per layer (#389)",
+   "known_bugs": [],
+   "leak": "None: a forward diff."
+  },
+  {
+   "id": "errno_words_18ccf2f",
+   "kind": "clean",
+   "direction": "forward",
+   "commit": "18ccf2f",
+   "subject": "refactor(core): keep one set of OS and errno words for files and the recorder (#311)",
+   "base_rev": "abcfe7d",
+   "post_rev": "18ccf2f",
+   "scope": "all source",
+   "diff": "docs/fixtures/corpus_v3/errno_words_18ccf2f/change.diff",
+   "index": "docs/fixtures/corpus_v3/errno_words_18ccf2f/repo_context.json",
+   "proposal": "refactor(core): keep one set of OS and errno words for files and the recorder (#311)",
+   "known_bugs": [],
+   "leak": "None: a forward diff."
+  }
+ ]
+}

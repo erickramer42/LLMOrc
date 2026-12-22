@@ -1,0 +1,293 @@
+diff --git a/core/src/folder_files.h b/core/src/folder_files.h
+index 8c53977..1a7031a 100644
+--- a/core/src/folder_files.h
++++ b/core/src/folder_files.h
+@@ -42,6 +42,16 @@
+ 
+ namespace ecuio_files {
+ 
++#ifndef _WIN32
++// trap: strerror_r is GNU (returns the text) or XSI (returns 0 or an error)
++inline const char* errno_text(const char* r, const char*) { return r; }
++inline const char* errno_text(int r, const char* buf)
++{
++    return r == 0 ? buf : nullptr;
++}
++
++#endif
++
+ /* The C library's errno, in words */
+ inline std::string errno_words(int err)
+ {
+@@ -56,8 +66,23 @@ inline std::string errno_words(int err)
+         return "it exists already";
+     case ENOSPC:
+         return "the disk is full";
+-    default:
+-        return "error " + std::to_string(err);
++    case EFBIG:
++        return "the file reached the file system's size limit";
++    case EIO:
++        return "the storage stopped answering";
++    default: {
++        char buf[128] = {};
++#ifdef _WIN32
++        const bool ok = strerror_s(buf, sizeof buf, err) == 0;
++        const char* s = buf;
++#else
++        const auto r = strerror_r(err, buf, sizeof buf);
++        const char* s = errno_text(r, buf);
++        const bool ok = s != nullptr;
++#endif
++        return ok && *s != '\0' ? std::string(s)
++                                : "error " + std::to_string(err);
++    }
+     }
+ }
+ 
+@@ -80,8 +105,28 @@ inline std::string os_words(DWORD code)
+     case ERROR_SHARING_VIOLATION:
+         return "another program has it open";
+     default:
+-        return "Windows error " + std::to_string(code);
++        break;
++    }
++    wchar_t* text = nullptr;
++    const DWORD n = FormatMessageW(
++        FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM |
++            FORMAT_MESSAGE_IGNORE_INSERTS,
++        nullptr, code, 0, reinterpret_cast<LPWSTR>(&text), 0, nullptr);
++    std::string out;
++    if (n > 0 && text != nullptr) {
++        char buf[512];
++        if (ecuio_wide_to_utf8(text, buf, sizeof buf)) {
++            out = buf;
++        }
++    }
++    if (text != nullptr) {
++        LocalFree(text);
++    }
++    while (!out.empty() && (out.back() == '\n' || out.back() == '\r' ||
++                            out.back() == ' ' || out.back() == '.')) {
++        out.pop_back();
+     }
++    return out.empty() ? "Windows error " + std::to_string(code) : out;
+ }
+ #else
+ inline std::string os_words(int err)
+diff --git a/core/src/recorder_text.cpp b/core/src/recorder_text.cpp
+index 16808be..e8bfacd 100644
+--- a/core/src/recorder_text.cpp
++++ b/core/src/recorder_text.cpp
+@@ -7,6 +7,8 @@
+ 
+ #include "recorder_text.h"
+ 
++#include "folder_files.h"
++
+ #include "ecuio/signals.h"
+ 
+ #include <algorithm>
+@@ -173,62 +175,12 @@ std::string reduce_label(const char* label)
+     return out;
+ }
+ 
+-/* The C library's words for errno */
+ std::string errno_text(int err)
+ {
+-#ifdef _WIN32
+-    char buf[128];
+-    return strerror_s(buf, sizeof buf, err) == 0 ? std::string(buf)
+-                                                 : "the write failed";
+-#else
+-    const char* s = std::strerror(err);
+-    return s != nullptr ? std::string(s) : "the write failed";
+-#endif
+-}
+-
+-/* The OS's words for a failed write, never the path */
+-std::string write_reason(int err)
+-{
+-    switch (err) {
+-    case ENOSPC:
+-        return "the disk is full";
+-    case EFBIG:
+-        return "the file reached the file system's size limit";
+-    case EIO:
+-        return "the storage stopped answering";
+-    default:
+-        return errno_text(err);
+-    }
++    return ecuio_files::errno_words(err);
+ }
+ 
+ #ifdef _WIN32
+-std::string os_reason(DWORD code)
+-{
+-    wchar_t* text = nullptr;
+-    const DWORD n = FormatMessageW(
+-        FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM |
+-            FORMAT_MESSAGE_IGNORE_INSERTS,
+-        nullptr, code, 0, reinterpret_cast<LPWSTR>(&text), 0, nullptr);
+-    std::string out;
+-    if (n > 0 && text != nullptr) {
+-        char buf[512];
+-        if (ecuio_wide_to_utf8(text, buf, sizeof buf)) {
+-            out = buf;
+-        }
+-    }
+-    if (text != nullptr) {
+-        LocalFree(text);
+-    }
+-    while (!out.empty() && (out.back() == '\n' || out.back() == '\r' ||
+-                            out.back() == ' ' || out.back() == '.')) {
+-        out.pop_back();
+-    }
+-    if (out.empty()) {
+-        out = "Windows error " + std::to_string(code);
+-    }
+-    return out;
+-}
+-
+ FILE* open_file(const std::string& path)
+ {
+     const std::wstring w = ecuio_utf8_wide(path);
+@@ -286,7 +238,7 @@ bool make_root(const std::string& root, std::string* why)
+         if (!CreateDirectoryW(w.c_str(), nullptr)) {
+             const DWORD e = GetLastError();
+             if (e != ERROR_ALREADY_EXISTS && e != ERROR_ACCESS_DENIED) {
+-                *why = os_reason(e);
++                *why = ecuio_files::os_words(e);
+                 return false;
+             }
+         }
+@@ -318,7 +270,7 @@ bool make_leaf(const std::string& path, bool* taken, std::string* why)
+     if (e == ERROR_ALREADY_EXISTS) {
+         *taken = true;
+     } else {
+-        *why = os_reason(e);
++        *why = ecuio_files::os_words(e);
+     }
+ #else
+     if (mkdir(path.c_str(), 0777) == 0)
+diff --git a/core/src/recorder_text.h b/core/src/recorder_text.h
+index b21d931..4f979c2 100644
+--- a/core/src/recorder_text.h
++++ b/core/src/recorder_text.h
+@@ -67,7 +67,6 @@ std::string label_lines(const ecuio_signal_set_t* set,
+                         const ecuio_signal_def_t& d, const std::string& name);
+ std::string reduce_label(const char* label);
+ std::string errno_text(int err);
+-std::string write_reason(int err);
+ FILE* open_file(const std::string& path);
+ bool write_bytes(const std::string& path, const std::string& bytes);
+ bool make_root(const std::string& root, std::string* why);
+diff --git a/core/src/recorder_writer.cpp b/core/src/recorder_writer.cpp
+index 2d7897a..131b276 100644
+--- a/core/src/recorder_writer.cpp
++++ b/core/src/recorder_writer.cpp
+@@ -13,6 +13,7 @@
+ #include "bounded_text.h"
+ #include "ecuio/recording.h"
+ #include "access_cut.h"
++#include "folder_files.h"
+ #include "hex.h"
+ #include "recorder_impl.h"
+ #include "recorder_text.h"
+@@ -118,7 +119,7 @@ void ecuio_recorder::fail(int err)
+         if (failed()) {
+             return;
+         }
+-        reason = write_reason(err);
++        reason = ecuio_files::errno_words(err);
+     }
+     state.store(ECUIO_RECORDING_FAILED, std::memory_order_release);
+ }
+diff --git a/core/src/recording_reader_source.cpp b/core/src/recording_reader_source.cpp
+index b9c670b..cc8b0f9 100644
+--- a/core/src/recording_reader_source.cpp
++++ b/core/src/recording_reader_source.cpp
+@@ -26,6 +26,27 @@ bool stopped(ecuio_open_progress_t progress, void* user, uint64_t at,
+     return false;
+ }
+ 
++const char* time_refusal(uint64_t host_us, uint64_t prev_us)
++{
++    if (host_us < prev_us) {
++        return "host_us is earlier than the row before it";
++    }
++    if (host_us / kSecondUs > UINT32_MAX) {
++        return "host_us is past what a recording spans";
++    }
++    return nullptr;
++}
++
++bool tick(ecuio_open_progress_t progress, void* user, uint64_t at,
++          uint64_t total, uint64_t* next, bool* canceled)
++{
++    if (progress == nullptr || at < *next) {
++        return false;
++    }
++    *next = at + kProgressBytes;
++    return stopped(progress, user, at, total, canceled);
++}
++
+ bool header_read(line_reader& lines, std::string& line, const char* file,
+                  const char* header)
+ {
+@@ -102,10 +123,8 @@ bool ecuio_recording::read_signals(ecuio_open_progress_t progress, void* user,
+             why = "the row is longer than a recording's rows can be";
+         } else if (!rows::parse_signal_row(line.data(), line.size(), r, &why)) {
+             /* why is set */
+-        } else if (r.host_us < prev_us) {
+-            why = "host_us is earlier than the row before it";
+-        } else if (r.host_us / kSecondUs > UINT32_MAX) {
+-            why = "host_us is past what a recording spans";
++        } else {
++            why = time_refusal(r.host_us, prev_us);
+         }
+         signal_entry* s = nullptr;
+         double v = 0.0;
+@@ -171,11 +190,9 @@ bool ecuio_recording::read_signals(ecuio_open_progress_t progress, void* user,
+             merge(ns.lowest, ns.highest, v);
+             merge(s->lowest, s->highest, v);
+         }
+-        if (progress != nullptr && lines.offset() >= next_progress) {
+-            next_progress = lines.offset() + kProgressBytes;
+-            if (stopped(progress, user, lines.offset(), total, canceled)) {
+-                return false;
+-            }
++        if (tick(progress, user, lines.offset(), total, &next_progress,
++                 canceled)) {
++            return false;
+         }
+     }
+     info.duration_us = (std::max)(info.duration_us, prev_us);
+@@ -319,10 +336,8 @@ bool ecuio_recording::read_frames(ecuio_open_progress_t progress, void* user,
+         } else if (!ecuio_frames_csv::parse_row(line.c_str(), &r, &scan.row(),
+                                                 &why)) {
+             /* why is set */
+-        } else if (r.host_us < prev_us) {
+-            why = "host_us is earlier than the row before it";
+-        } else if (r.host_us / kSecondUs > UINT32_MAX) {
+-            why = "host_us is past what a recording spans";
++        } else {
++            why = time_refusal(r.host_us, prev_us);
+         }
+         if (why != nullptr) {
+             ecuio_detail_set("frames.csv line %llu: %s",
+@@ -380,11 +395,9 @@ bool ecuio_recording::read_frames(ecuio_open_progress_t progress, void* user,
+         if (scan.idle()) {
+             rescan = lines.offset();
+         }
+-        if (progress != nullptr && lines.offset() >= next_progress) {
+-            next_progress = lines.offset() + kProgressBytes;
+-            if (stopped(progress, user, lines.offset(), total, canceled)) {
+-                return false;
+-            }
++        if (tick(progress, user, lines.offset(), total, &next_progress,
++                 canceled)) {
++            return false;
+         }
+     }
+     info.duration_us = (std::max)(info.duration_us, prev_us);
