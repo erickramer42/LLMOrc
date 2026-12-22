@@ -13,7 +13,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from plugin.hooks import deny_commands  # noqa: E402
-from tasks import dispatch, dispatch_deny, dispatch_env, dispatch_state  # noqa: E402
+from tasks import dispatch, dispatch_deny, dispatch_env, dispatch_run, dispatch_state  # noqa: E402
 from tests.dispatch_fakes import completed, make_config  # noqa: E402
 
 HIT = [
@@ -108,6 +108,16 @@ class JobFiles(unittest.TestCase):
         self.assertEqual(data["hooks"].get("SessionStart", [{}])[0]["hooks"][0]["command"].count("ci_inbox"), 0)
         self.assertEqual(files.mcp, None)
         self.assertIn("job-no-pr-merge-or-ready", [r["id"] for r in json.loads(files.deny.read_text(encoding="utf-8"))["rules"]])
+
+    def test_a_runner_and_its_client_get_the_projects_state_variable_unless_the_process_has_it(self):
+        cfg = make_config(self.root, state_env=(("DEMO_STATE_DIR", "/state"),))
+        for base, want in (({}, "/state"), ({"DEMO_STATE_DIR": ""}, "/state"), ({"DEMO_STATE_DIR": "/mine"}, "/mine")):
+            with self.subTest(base=base):
+                self.assertEqual(dispatch_env.process_env(cfg, base)["DEMO_STATE_DIR"], want)
+        popen = mock.Mock(return_value=mock.Mock(pid=5))
+        with mock.patch.dict("os.environ", {"DEMO_STATE_DIR": ""}):
+            dispatch_run.spawn(cfg, self.rec, popen)
+        self.assertEqual(popen.call_args.kwargs["env"]["DEMO_STATE_DIR"], "/state")
 
     def test_the_client_bash_timeout_is_the_tool_budget(self):
         for budgets, want in [((("max_tool_min", 45.0),), "2700000"), ((), None)]:

@@ -112,7 +112,7 @@ class ClientRun(unittest.TestCase):
 
     def run_client(self, cfg, proc, **kw):
         files = Files(self.root / "s.json", None, self.root / "d.json")
-        return dispatch_job.run_client(cfg, {"model": "m", "effort": "low"}, "dispatch1", self.root, "go",
+        return dispatch_job.run_client(cfg, {"model": "m", "effort": "low", "branch": "dispatch/x"}, "dispatch1", self.root, "go",
                                        self.root / "log" / "x.log", files, popen=lambda *a, **k: proc,
                                        poll_s=0.01, **kw)
 
@@ -131,6 +131,17 @@ class ClientRun(unittest.TestCase):
         self.assertEqual(out.stop.kind, "wall")
         clean = self.run_client(make_config(self.root), FakeClient([assistant("m1"), result_event()]))
         self.assertEqual((clean.stop, clean.code, clean.tokens), (None, 0, 10))
+
+    def test_the_branch_is_pushed_once_before_the_wall_budget_ends_the_client(self):
+        ticks = itertools.count(0, 4 * 60)
+        pushes = []
+        cfg = make_config(self.root, budgets=(("max_wall_min", 10.0),))
+        out = self.run_client(cfg, FakeClient([assistant("m1"), assistant("m2")]), clock=lambda: float(next(ticks)),
+                              kill=lambda p: None, run=lambda cmd, **k: pushes.append(cmd) or completed())
+        self.assertEqual(out.stop.kind, "wall")
+        self.assertEqual(len(pushes), 1)
+        self.assertEqual(pushes[0][-3:], ["push", "origin", "HEAD:refs/heads/dispatch/x"][-3:])
+        self.assertFalse(dispatch_job.push_branch(self.root, "b", lambda *a, **k: completed(code=1)))
 
 
 class Stops(unittest.TestCase):
@@ -230,6 +241,15 @@ class Stops(unittest.TestCase):
         popen = mock.Mock(return_value=mock.Mock(pid=9))
         out = dispatch_run.start_fix(self.cfg, FakeHub(raw_pull()), rec, [rec, retry, fix], "red", lambda k, t: t, popen)
         self.assertIn("fix job 2 for #7 started", out)
+
+    def test_a_fix_that_failed_on_a_config_error_does_not_use_up_a_fix_round_or_its_retry(self):
+        rec = job(round=2)
+        first, second = (dispatch_state.new_record("x", "fix", "do x", "sonnet", "high", False, None, n) for n in (1, 2))
+        second.update(state="blocked", config=True)
+        popen = mock.Mock(return_value=mock.Mock(pid=9))
+        out = dispatch_run.start_fix(self.cfg, FakeHub(raw_pull()), rec, [rec, first, second], "red", lambda k, t: t, popen)
+        self.assertIn("fix job 2 for #7 started", out)
+        self.assertEqual(dispatch_retry.faulted([second]), [])
 
     def test_status_counts_stops_by_kind_and_the_lost_and_unverified_jobs(self):
         recs = [job(stop="tokens"), job(stop="tokens", round=1), job(fault="lost", round=2), job(fault="unverified", round=3),

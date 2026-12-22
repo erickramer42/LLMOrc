@@ -89,7 +89,7 @@ class Denials(unittest.TestCase):
             dispatch_state.write(cfg.state_dir, job)
             said = []
             dispatch.status(cfg, said.append, alive=lambda pid: True, every=True)
-            self.assertRegex(said[0], r"denied 2$")
+            self.assertRegex(said[0], r"denied 2(;|$)")
             self.assertIn("2 denied: Bash {}", dispatch_end.report(job, cfg))
             job.update(denials=0)
             self.assertNotIn("denied", dispatch_end.report(job, cfg))

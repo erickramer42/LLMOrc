@@ -30,7 +30,7 @@ class HiddenConsoleTest(unittest.TestCase):
     def test_spawn_and_the_prune_hook_never_detach_from_the_console(self):
         seen = []
         with tempfile.TemporaryDirectory() as d:
-            cfg = mock.Mock(spec=Config, state_dir=Path(d), project="p")
+            cfg = mock.Mock(spec=Config, state_dir=Path(d), project="p", state_env=())
             dispatch_run.spawn(cfg, {"item": "x", "round": 1}, popen=lambda *a, **k: seen.append(k) or mock.Mock(pid=1))
         env = {k: v for k, v in __import__("os").environ.items() if k != "LLMORCH_NO_AUTOPRUNE"}
         with mock.patch.object(subprocess, "Popen", lambda *a, **k: seen.append(k)), \

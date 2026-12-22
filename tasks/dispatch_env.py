@@ -1,6 +1,7 @@
 """What a job's client run is given outside its worktree: a settings file with the project's hooks, its MCP config and the merged deny file."""
 
 import json
+import os
 import subprocess
 from pathlib import Path
 from typing import Callable, NamedTuple, Optional
@@ -31,6 +32,15 @@ def main_root(path: Path, run: Callable = subprocess.run) -> Path:
     except (OSError, subprocess.SubprocessError):
         return path
     return Path(out.stdout.strip()).parent.resolve() if out.returncode == 0 and out.stdout.strip() else path
+
+
+def process_env(cfg: Config, base: Optional[dict] = None) -> dict:
+    """The environment of a runner and its client: the process's own, with the project's state variable set when it is unset or empty."""
+    out = dict(os.environ if base is None else base)
+    for key, value in cfg.state_env:
+        if not out.get(key):
+            out[key] = value
+    return out
 
 
 def paths(cfg: Config, rec: dict) -> Files:
