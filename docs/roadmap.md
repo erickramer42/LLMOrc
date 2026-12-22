@@ -29,3 +29,35 @@ A pool should recover from a dead worker with no person. Claims carry a lease ([
 ## UI copy review
 
 Interface strings carry repeated warnings and legal boilerplate that a reviewer should flag. `precheck` already warns on per-string rules, flow word budgets and risk phrases ([agent-tools-github.md](decisions/agent-tools-github.md)). Planned: a reviewer prompt that flags these in a diff, shipped only if [M-67](decisions/measurements-61-on.md) shows it finds them without new false blockers.
+
+## Proof that a test failed first
+
+A test that passes with and without the fix pins nothing. The direction is a land that proves each new test earned its place. The precheck already warns on a range that deletes a test case or loosens an assertion ([ADR-0140](decisions/agent-tools-github.md)), and a blocker may carry a repro the board runs at the head ([ADR-0105](decisions/review-pipeline-checks.md)). Planned: at land, revert the non-test part of the change and require the new tests to fail, so a test that still passes blocks the land.
+
+## Lanes run land's own checks first
+
+A lane that reports before the checks the landing runs finds the failure one round later. `land` runs a fixed check set before it pushes ([ADR-0164](decisions/agent-tools-github.md)), and `precheck` runs a project's cheap CI checks locally ([ADR-0078](decisions/agent-tools.md), [ADR-0142](decisions/agent-tools-github.md)). Planned: a lane runs land's own check set, from the same config, before it reports, so a branch reaches the coordinator already passing what the landing would run.
+
+## Model and effort suggested from recorded outcomes
+
+The model and effort for a task are chosen by hand today. A router already picks the reader per class from measured cells ([ADR-0128](decisions/agent-tools-fixes.md)), a pull request's CI cost reads on one line ([ADR-0148](decisions/agent-tools-github.md)), and a lane's model is checked against its start ([ADR-0159](decisions/agent-tools-github.md)). Planned: a suggestion of model and effort per task from the recorded outcomes of similar tasks (size, files touched, fix rounds, cost), computed from stored data with no model.
+
+## File-disjoint task splits and conflict prediction
+
+Lanes that edit the same files collide at land. A merge's conflicts can be dry-run ([ADR-0047](decisions/agent-tools-fixes.md)) and a landing rebuilds them ([ADR-0113](decisions/agent-tools-fixes.md)), but only after both branches exist. Planned: split a task list into file-disjoint tasks and predict which queued tasks conflict before dispatch, so lanes that would collide run one after the other.
+
+## A deterministic coordinator loop
+
+A coordinator's round is mostly reading and routing. One digest covers a round ([ADR-0081](decisions/agent-tools.md)), one command lands a branch ([ADR-0164](decisions/agent-tools-github.md)) and the board holds the work ([ADR-0006](decisions/task-board.md)). Planned: a loop of round, land and board that runs in code and calls a model only to judge a diff or answer a lane's question.
+
+## Requests between projects
+
+Projects on one machine ask each other for changes by message, and the request is easy to lose. The board holds work between agents ([ADR-0006](decisions/task-board.md)) and hands tasks to named workers ([ADR-0042](decisions/task-board-claims.md)). Planned: a request to another project is filed on the receiving project's board and tracked until the sha that answers it lands.
+
+## Review backed by a simulated ECU, a replay and screenshots
+
+A read of a diff cannot show what a program does against a device. An executable verifier runs a head's tests and a probe ([ADR-0111](decisions/review-pipeline-checks.md)). Planned: review backed by Havne's simulated ECU or a recorded replay, so a blocker on protocol behavior carries a run, and screenshot review on the app's grab hook, so a blocker on the interface carries an image.
+
+## Domain fact packs for cheap readers
+
+A cheap reader misses what a specialist knows, such as ISO-TP framing or the order of J2534 calls. Computed facts already go into the reader's pack ([ADR-0069](decisions/pr-reviews.md)) and a feature index is read from a ref by rule ([ADR-0132](decisions/agent-tools-fixes.md)). Planned: reviewed fact packs per domain, added to the pack when a change touches that domain, so a cheap reader checks against the protocol and not its memory.
