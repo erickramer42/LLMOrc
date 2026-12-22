@@ -263,6 +263,29 @@ class LandCase(unittest.TestCase):
         done.assert_called_once()
         self.assertEqual(done.call_args.args[1], "drop")
 
+    def test_a_doing_item_taken_before_the_lanes_last_landing_is_not_marked(self):
+        lane = "feat/x"
+        was = {"id": "was", "state": "done", "lane": lane, "done_utc": "2026-12-20T18:00:00Z"}
+        cases = (
+            ("stale", [{"id": "old", "state": "doing", "lane": lane, "taken_utc": "2026-12-20T17:35:00Z"}, was], None),
+            ("fresh", [{"id": "new", "state": "doing", "lane": lane, "taken_utc": "2026-12-20T18:30:00Z"}, was], "new"),
+        )
+        for label, items, want in cases:
+            with self.subTest(label):
+                self.out.clear()
+                fake = Fake(["agent_tools/a.py"])
+                with mock.patch.object(stop_writes, "check"), \
+                        mock.patch.object(roadmap, "config", return_value=SimpleNamespace(file="f")), \
+                        mock.patch.object(roadmap, "read", return_value=items), \
+                        mock.patch.object(roadmap, "done") as done:
+                    last = self.lander(fake).land()
+                self.assertTrue(last.startswith("landed"))
+                if want is None:
+                    done.assert_not_called()
+                    self.assertTrue(any("no roadmap item marked: pass --item" in line for line in self.out))
+                else:
+                    self.assertEqual(done.call_args.args[1], want)
+
     def test_config_reads_the_land_block(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "projects.json"
