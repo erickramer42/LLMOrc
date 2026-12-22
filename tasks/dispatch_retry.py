@@ -4,7 +4,7 @@ import subprocess
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-from tasks import dispatch_end, dispatch_job, dispatch_run, dispatch_state
+from tasks import dispatch_end, dispatch_gate, dispatch_job, dispatch_run, dispatch_state
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_job import JobError
@@ -60,7 +60,10 @@ def start(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatc
     if retried(records, rec):
         return block(cfg, rec, notify)
     kept = rec.get("worktree")
-    why = dispatch_job.holds_work(cfg, kept, run) if kept and Path(kept).exists() else ""
+    kind, mode = how(cfg, rec, run)
+    why = ""
+    if kept and Path(kept).exists():
+        why = dispatch_job.holds_work(cfg, kept, run) or ("has unpushed commits" if kind == "fix" and unpushed(rec, run) else "")
     if why:
         dispatch_job.keep_worktree(cfg, Path(kept), run)
         rec.update(state="unfinished", note=f"{rec['state']} and the worktree {kept} {why}: finish it there")
@@ -68,7 +71,6 @@ def start(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatc
         dispatch_run.notice(cfg, rec, notify)
         dispatch_state.write(cfg.state_dir, rec)
         return f"{rec['item']} unfinished: no retry, its worktree {why}"
-    kind, mode = how(cfg, rec, run)
     if rec.get("pr"):
         try:
             dispatch_end.disarm_confirmed(hub, rec["pr"])
@@ -193,8 +195,9 @@ def _settled(cfg: Config, hub: Hub, rec: dict, notify: dispatch_run.Notify, say:
 
 def retry_all(cfg: Config, hub: Optional[Hub], records: List[dict], notify: dispatch_run.Notify, say: Say,
               popen: Callable = subprocess.Popen, run: Callable = subprocess.run,
-              free: Callable = dispatch_job.free_gb) -> None:
-    """Retries each faulted item once while a slot is free; a second fault is blocked and reported; a faulted job whose pull request is merged or closed is settled, not retried."""
+              free: Callable = dispatch_job.free_gb,
+              machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait) -> None:
+    """Retries each faulted item once while a slot is free and the machine gate (build slot, GPU) is open; a second fault is blocked and reported; a faulted job whose pull request is merged or closed is settled, not retried."""
     hub = hub or Hub(cfg.github)
     for rec in faulted(records):
         if rec.get("pr") and _settled(cfg, hub, rec, notify, say, run):
@@ -205,6 +208,10 @@ def retry_all(cfg: Config, hub: Optional[Hub], records: List[dict], notify: disp
         room = free()
         if not retried(records, rec) and room is not None and room < cfg.min_free_gb:
             say(f"{rec['item']}: its retry waits for {cfg.min_free_gb:g} GB of free memory")
+            continue
+        held = None if retried(records, rec) else machine(cfg)
+        if held:
+            say(f"{rec['item']}: its retry waits: {held}")
             continue
         try:
             say(start(cfg, hub, rec, records, notify, popen, run))

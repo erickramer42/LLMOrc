@@ -2,6 +2,7 @@
 
 import clean_env  # noqa: F401  # isort: skip
 import itertools
+import shutil
 import sys
 import tempfile
 import unittest
@@ -293,6 +294,19 @@ class Retry(unittest.TestCase):
                 self.popen.assert_not_called()
                 self.assertIn(f"is {state.lower()}: no retry", self.said[-1])
 
+    def test_a_retry_waits_while_the_build_slot_or_the_gpu_is_held(self):
+        for held in ("the build slot is held by other-tree 3m", "the GPU holds ollama x 9 GB", None):
+            with self.subTest(held=held):
+                self.popen.reset_mock()
+                self.said.clear()
+                lost = job(state="lost", fault="lost", pr=None, head=None)
+                dispatch_state.write(self.cfg.state_dir, lost)
+                dispatch_retry.retry_all(self.cfg, FakeHub(raw_pull()), [lost], self.notify, self.said.append, self.popen,
+                                         self.run_git(0), machine=lambda cfg, why=held: why)
+                self.assertEqual(self.popen.called, held is None)
+                if held:
+                    self.assertEqual(self.said, [f"x: its retry waits: {held}"])
+
     def test_a_lost_job_with_no_commits_restarts_fresh_and_keeps_its_fault(self):
         lost = job(state="lost", fault="lost", pr=None, head=None, worktree="/old")
         recs = self.retry([lost])
@@ -404,17 +418,38 @@ class Retry(unittest.TestCase):
         self.assertTrue(any("lock" in c for c in calls))
         self.assertTrue(told)
 
-    def test_fill_reports_a_lost_job_and_retries_it(self):
-        records = job(state="running", runner_pid=99999, pr=None)
-        dispatch_state.write(self.cfg.state_dir, records)
-        with mock.patch("agent_tools.lane_status.alive", return_value=False), \
-                mock.patch("tasks.dispatch.lines_of", return_value=[]), \
-                mock.patch("tasks.stop_writes.reason", return_value=None):
-            dispatch.fill(self.cfg, self.said.append, popen=self.popen, run=self.run_git(0), hub=FakeHub(),
-                          notify=self.notify)
-        self.assertIn("x lost: its runner died", self.sent[0])
-        recs = dispatch_state.read_all(self.cfg.state_dir)
-        self.assertEqual([(r["state"], r["fault"], r.get("retry")) for r in recs], [("lost", "lost", None), ("running", None, "fresh")])
+    def test_a_fix_retry_keeps_a_tree_with_unpushed_commits_and_any_other_retry_goes_on(self):
+        for pr, unpushed, kept in ((7, 2, True), (7, 0, False), (None, 2, False)):
+            with self.subTest(pr=pr, unpushed=unpushed):
+                tree = self.root / f"kept-{pr}-{unpushed}"
+                tree.mkdir(exist_ok=True)
+                rec = job(state="failed", pr=pr, worktree=str(tree), round=0)
+
+                def run(cmd, tree=tree, unpushed=unpushed, **kw):
+                    if "rev-list" in cmd:
+                        return completed(f"{unpushed if str(tree) in cmd else 3}\n")
+                    return completed("")
+                out = dispatch_retry.start(self.cfg, FakeHub(raw_pull()), rec, [rec], self.notify, self.popen, run)
+                self.assertEqual("has unpushed commits" in out, kept)
+                self.assertEqual(rec["state"], "unfinished" if kept else "failed")
+
+    def test_fill_reports_a_lost_job_and_retries_it_unless_its_own_gate_holds(self):
+        for held, want in ((None, [("lost", "lost", None), ("running", None, "fresh")]),
+                           ("the build slot is held by other-tree 3m", [("lost", "lost", None)])):
+            with self.subTest(held=held):
+                shutil.rmtree(self.cfg.state_dir, ignore_errors=True)
+                self.popen.reset_mock()
+                self.said.clear()
+                dispatch_state.write(self.cfg.state_dir, job(state="running", runner_pid=99999, pr=None))
+                with mock.patch("agent_tools.lane_status.alive", return_value=False), \
+                        mock.patch("tasks.dispatch.lines_of", return_value=[]), \
+                        mock.patch("tasks.stop_writes.reason", return_value=None):
+                    dispatch.fill(self.cfg, self.said.append, popen=self.popen, run=self.run_git(0), hub=FakeHub(),
+                                  notify=self.notify, machine=lambda cfg, why=held: why)
+                self.assertIn("x lost: its runner died", self.sent[-1])
+                recs = dispatch_state.read_all(self.cfg.state_dir)
+                self.assertEqual([(r["state"], r["fault"], r.get("retry")) for r in recs], want)
+                self.assertEqual(any("its retry waits" in line for line in self.said), held is not None)
 
 
 class Routing(unittest.TestCase):

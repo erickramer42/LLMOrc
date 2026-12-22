@@ -132,6 +132,15 @@ class Wait(NamedTuple):
     holder: str
 
 
+def live_holder(root: Path, now: float, is_alive=lane_status.alive, windows: bool = os.name == "nt",
+                table=test_lock.msys_table) -> str:
+    """The tree holding the build slot and for how long, empty when the slot is free or its holder is gone."""
+    q = test_lock.Queue(root, NAME, test_lock.Who(0, 0, ""), is_alive=is_alive, clock=lambda: now, windows=windows,
+                        table=table)
+    held = lane_status.build_holder(root, now)
+    return held if held and test_lock.holder_alive(q.lock, q.me, now, is_alive, windows, table) else ""
+
+
 def waiting_on(root: Path, tree: str, now: float, is_alive=lane_status.alive, windows: bool = os.name == "nt",
                table=test_lock.msys_table) -> Wait | None:
     """Whether a run for `tree` waits in the build line right now, read from the state folder alone: a live ticket in
@@ -146,7 +155,7 @@ def waiting_on(root: Path, tree: str, now: float, is_alive=lane_status.alive, wi
         tickets = []
     if any(normal(test_lock.file_text(p)) == mine and test_lock.ticket_alive(p, q.me, now, is_alive, windows, table)
            for p in tickets):
-        return Wait("slot", lane_status.build_holder(root, now) or "a holder that is gone")
+        return Wait("slot", live_holder(root, now, is_alive, windows, table) or "a holder that is gone")
     note = test_lock.file_text(q.lock / MEMORY_MARK)
     if note and normal(test_lock.file_text(q.lock / "tree")) == mine \
             and test_lock.holder_alive(q.lock, q.me, now, is_alive, windows, table):

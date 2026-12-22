@@ -12,7 +12,7 @@ MODEL_ID = re.compile(r"[a-z][a-z0-9]*-[a-z0-9][a-z0-9.-]*")
 WORD = re.compile(r"[a-z0-9][a-z0-9_-]*")
 ID_WORDS = 6
 INTENT = re.compile(r"Design intent:\s*(.+?)(?=\s+[A-Z][A-Za-z ]{0,30}:\s|$)")
-OPEN_STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "unverified")
+OPEN_STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "unverified", "question")
 
 
 class Item(NamedTuple):

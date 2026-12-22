@@ -3,6 +3,8 @@
 import clean_env  # noqa: F401  # isort: skip
 import itertools
 import json
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -153,6 +155,17 @@ class StartGate(unittest.TestCase):
         self.assertIsNone(self.wait())
         self.hold()
         self.assertRegex(self.wait(), r"^the build slot is held by other-tree ")
+
+    def test_a_build_lock_whose_holder_is_gone_holds_no_start_and_no_tool_stop_names_it(self):
+        ended = subprocess.Popen([sys.executable, "-c", "pass"])
+        ended.wait()
+        for winpid, held in ((os.getpid(), True), (ended.pid, False)):
+            with self.subTest(winpid=winpid):
+                self.hold()
+                (self.root / "build.lock" / "winpid").write_text(f"{winpid}\n", encoding="utf-8")
+                with mock.patch("tasks.dispatch_run.lane_status.verify_dir", return_value=self.root):
+                    named = dispatch_run._holder(self.proj)
+                self.assertEqual((bool(self.wait()), bool(named)), (held, held))
 
     def test_a_start_waits_while_a_model_is_on_the_gpu_unless_the_project_opts_out(self):
         loaded = lambda: "ollama qwen3:14b 11 GB"  # noqa: E731
