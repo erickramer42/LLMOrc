@@ -70,6 +70,12 @@ class DocsSizeTests(unittest.TestCase):
             with contextlib.redirect_stdout(out):
                 self.assertEqual(docs_size.main(["check", tmp]), 1)
 
+    def test_a_setext_heading_and_a_fenced_example_are_not_conflict_markers(self):
+        text = "Summary\n=======\n\n```\n<<<<<<< HEAD\na\n=======\nb\n>>>>>>> main\n```\n"
+        self.assertEqual(docs_size.marker_lines("a.md", text), [])
+        after = "```\nx\n```\n<<<<<<< HEAD\n=======\n>>>>>>> main\n"
+        self.assertEqual([m.split(":")[1] for m in docs_size.marker_lines("a.md", after)], ["4", "5", "6"])
+
     def test_the_repository_passes_and_a_bad_command_exits_2(self):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
