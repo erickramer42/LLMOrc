@@ -3,7 +3,7 @@
 import json
 import textwrap
 
-from agent_tools import ci, lane_config, owner, review
+from agent_tools import ci, lane_config, owner, person_review, review
 from agent_tools.logtext import shorten
 from agent_tools.runlog import fit
 from tasks import pr_hand_check
@@ -19,6 +19,7 @@ FIX_CHARS = 230
 NOTE_CHARS = 400
 SAID_LINES = 4
 SAID_WIDTH = 150
+COMMENT_LINES = 3
 REQUEST_CHANGES = "REQUEST_CHANGES"
 MAIN = "main"
 FAILS = (ci.CiError, review.ReviewError, owner.OwnerError, lane_config.LaneConfigError, TaskError,
@@ -64,9 +65,32 @@ def _said(label: str, text: str) -> list[str]:
     return [f"{label}:", *(f"  {ln}" for ln in lines)]
 
 
-def said_lines(proj, answer: owner.Answer) -> list[str]:
-    """The text a person wrote: the body of the latest posted review that asked for changes and the hand check's body at the head."""
+def person_lines(proj, answer: owner.Answer, run=None) -> list[str]:
+    """What the owner's login wrote in a review on GitHub at the head: each body, then each inline comment with its file:line."""
+    login = getattr(proj, "owner", None)
+    if not login:
+        return []
+    gh = ci.Gh(proj.github, run)
+    base = f"pulls/{int(answer.pr)}"
+    reviews = gh.json(f"{base}/reviews?per_page=100") or []
+    if not person_review.at_head(reviews, [], login, answer.head):
+        return []
+    found = person_review.at_head(reviews, gh.json(f"{base}/comments?per_page=100") or [], login, answer.head)
+    found = person_review.not_ours(found, review.posted(proj.github, answer.pr))
+    if not found:
+        return []
+    said = [ln for rev in found for ln in _said("", rev["body"])[1:]]
+    return ["a person's review at the head:", *said, *person_review.comment_lines(found, SAID_WIDTH, COMMENT_LINES)]
+
+
+def said_lines(proj, answer: owner.Answer, run=None) -> list[str]:
+    """The text a person wrote: the body of the latest posted review that asked for changes, the hand check's body at the head and
+    the owner's own review on GitHub at the head with its inline comments."""
     out = []
+    try:
+        out += person_lines(proj, answer, run)
+    except FAILS as exc:
+        out.append(f"a person's review: not read ({_why(exc)})")
     try:
         asked = [r for r in review.posted(proj.github, answer.pr) if (r.get("review") or {}).get("event") == REQUEST_CHANGES]
         if asked:
@@ -139,7 +163,7 @@ def task(proj, number: int, run=None, only: list[str] | None = None, note: str =
         head.append(f"note: {shorten(' '.join(note.split()), NOTE_CHARS)}")
     if only:
         head.append("scope: fix only the review items below; leave every other item and check alone")
-    body = item_lines(proj, answer, only) + ([] if only else said_lines(proj, answer) + ci_lines(proj, answer, run))
+    body = item_lines(proj, answer, only) + ([] if only else said_lines(proj, answer, run) + ci_lines(proj, answer, run))
     out, cut = fit(head, body, TASK_BYTES - CUT_NOTE_BYTES)
     if cut:
         out.append(f"... {cut} more lines: agent_tools review {number} and ci {number}")

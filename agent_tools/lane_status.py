@@ -23,6 +23,7 @@ MSYS = re.compile(r"^/([a-zA-Z])(?=/|$)")
 LABEL = re.compile(r"\s+\([^()]*\)\s*$")
 MAX_LOOKUPS = 3
 STILL_ACTIVE = 259
+ACCESS_DENIED = 5
 TRUNKS = ("refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/remotes/origin/master")
 TRACK = re.compile(r"(ahead|behind) (\d+)")
 NOT_FOUND = "no worktree: its row names no branch, worktree folder, @sha or pull request a worktree holds"
@@ -62,10 +63,10 @@ def alive(pid: int) -> bool:
     if pid <= 0:
         return False
     if os.name == "nt":
-        kernel = ctypes.windll.kernel32
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
         handle = kernel.OpenProcess(0x1000, False, pid)
         if not handle:
-            return False
+            return ctypes.get_last_error() == ACCESS_DENIED
         code = ctypes.c_ulong()
         try:
             return bool(kernel.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == STILL_ACTIVE

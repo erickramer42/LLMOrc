@@ -38,6 +38,9 @@ STATE_NOTE = ("The coordination state folder is {path}, already set as ${name} i
 AVOID_NOTE = ("The last run of this task stopped on a call that hung past the tool limit: do not run it again, or an "
               "equal one: {call}")
 RESUMED = "This worktree holds uncommitted work from the last round: read it, finish it and commit it."
+CONTINUED = ("The last round of this task stopped at its {stop} budget, and this worktree holds what it did: its commits and "
+             "any uncommitted files. Read its commits and the changed files first, do only what is left, and do not redo a "
+             "build or a check the last round passed unless a file under it changed. This is the one continued round.")
 ASK = ("When the task, the code and the decisions on record leave a choice you cannot make, and a wrong guess costs more "
        "than a round trip, do not guess: commit and push the branch, open no pull request (this replaces the land step "
        "below), and end your final message with one line `QUESTION: X or Y? lean X`. A person answers and the next "
@@ -124,9 +127,23 @@ def fetch(cfg: Config, branch: Optional[str] = None, run: Callable = subprocess.
     _git(cfg.repo, "fetch", "--quiet", "origin", branch or cfg.trunk, run=run)
 
 
+def _warm(cfg: Config, rec: dict, tree: Path, run: Callable) -> bool:
+    """Whether the earlier round's clean worktree now stands on the branch at its remote head, its build files kept; False when
+    it is on another branch or cannot be moved forward, so a fresh one is made."""
+    fetch(cfg, rec["branch"], run)
+    try:
+        if _git(tree, "rev-parse", "--abbrev-ref", "HEAD", run=run).strip() != rec["branch"]:
+            return False
+        _git(tree, "merge", "--ff-only", f"origin/{rec['branch']}", run=run)
+    except Transient:
+        return False
+    return True
+
+
 def make_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Path:
     """A fresh worktree on dispatch/<id> from the trunk's remote head, or on the existing branch for a fix or a resumed retry;
-    the worktree an earlier round kept is removed first, since a branch is checked out once."""
+    a fix round takes the earlier round's clean worktree with its build files when it can be moved to the remote head, and any
+    other worktree an earlier round kept is removed first, since a branch is checked out once."""
     if rec.get("retry") == "reuse":
         kept = Path(rec.get("prev_worktree") or "")
         if not kept.is_dir():
@@ -139,6 +156,8 @@ def make_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Pat
         why = holds_work(cfg, before, run)
         if why:
             raise JobError(f"the earlier worktree {before} {why}: finish it there, nothing was removed")
+        if rec["kind"] == "fix" and _warm(cfg, rec, Path(before), run):
+            return Path(before)
         _git(cfg.repo, "worktree", "remove", "--force", before, run=run)
     if rec["kind"] == "fix":
         fetch(cfg, rec["branch"], run)
@@ -215,6 +234,8 @@ def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int
     text = task_with_land(rec["text"], tree / BODY_FILE if rec["safety"] else None)
     if rec.get("answer"):
         text = f"{text}\n\n{ANSWERED.format(question=rec.get('question'), answer=rec['answer'])}"
+    elif rec.get("continued"):
+        text = f"{text}\n\n{CONTINUED.format(stop=rec['continued'])}"
     elif rec.get("retry") == "reuse":
         text = f"{text}\n\n{RESUMED}"
     task.write_text(text, encoding="utf-8")

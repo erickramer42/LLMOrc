@@ -18,6 +18,7 @@ LOCK_WAIT_S = 30.0
 LOCK_STALE_S = 1800.0
 REPLACE_TRIES = 20
 REPLACE_WAIT_S = 0.05
+AUTO_RETRIES = ("fresh", "resume")
 
 
 def alive_pid(pid: int) -> bool:
@@ -64,14 +65,32 @@ def write(state_dir: Path, rec: dict, sleep: Callable[[float], None] = time.slee
             sleep(REPLACE_WAIT_S)
 
 
-def read_all(state_dir: Path) -> List[dict]:
-    """Every job record, oldest start first; a file that does not parse is skipped."""
+def _later(one: Optional[str], other: Optional[str]) -> bool:
+    try:
+        return datetime.fromisoformat(str(one)) > datetime.fromisoformat(str(other))
+    except (ValueError, TypeError):
+        return False
+
+
+def void(rec: dict, before: Optional[dict]) -> bool:
+    """Whether the record is an automatic retry that began while the round it retries still ran: that round's record says
+    running, or ended after the retry started. Such a retry was started on a wrong lost verdict and counts for nothing."""
+    if rec.get("retry") not in AUTO_RETRIES or before is None:
+        return False
+    return before["state"] == "running" or _later(before.get("ended"), rec.get("started"))
+
+
+def read_all(state_dir: Path, every: bool = False) -> List[dict]:
+    """Every job record, oldest start first; a file that does not parse is skipped, and so is a void retry unless every is set
+    (a runner looks up its own record that way)."""
     out = []
     for path in sorted(jobs_dir(state_dir).glob("*.json")):
         with contextlib.suppress(OSError, ValueError):
             rec = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(rec, dict) and {"item", "round", "state"} <= set(rec):
                 out.append(rec)
+    by_round = {(r["item"], r["round"]): r for r in out}
+    out = [r for r in out if every or not void(r, by_round.get((r["item"], r["round"] - 1)))]
     return sorted(out, key=lambda r: (r.get("started") or "", r["round"]))
 
 

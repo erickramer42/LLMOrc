@@ -1,0 +1,301 @@
+"""The fixes for the steps people took on the first dispatched Havne items: a red run still going, a person's review, a warm worktree, a void retry and a continued round."""
+
+import clean_env  # noqa: F401  # isort: skip
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from agent_tools import brief_pr, lane_status, person_review, review  # noqa: E402
+from tasks import dispatch, dispatch_end, dispatch_job, dispatch_retry, dispatch_state  # noqa: E402
+from tasks.dispatch_hub import Hub  # noqa: E402
+from tests.dispatch_fakes import FakeHub, completed, make_config, raw_pull  # noqa: E402
+
+HEAD = "a" * 40
+FAILED = {"status": "COMPLETED", "conclusion": "FAILURE"}
+PASSED = {"status": "COMPLETED", "conclusion": "SUCCESS"}
+GOING = {"status": "IN_PROGRESS", "conclusion": None}
+ASKED = {"id": 11, "state": "COMMENTED", "body": "Two fixes before ready.",
+         "comments": [{"path": "app/Gauge.qml", "line": 40, "body": "Bound the footer to the tile width."}]}
+REVIEWS = [
+    {"id": 11, "user": {"login": "owner1"}, "state": "COMMENTED", "commit_id": HEAD, "body": "Two fixes\nbefore ready."},
+    {"id": 12, "user": {"login": "owner1"}, "state": "COMMENTED", "commit_id": HEAD, "body": ""},
+    {"id": 13, "user": {"login": "owner1"}, "state": "CHANGES_REQUESTED", "commit_id": "b" * 40, "body": "an older head"},
+    {"id": 14, "user": {"login": "owner1"}, "state": "APPROVED", "commit_id": HEAD, "body": "fine"},
+    {"id": 15, "user": {"login": "reader"}, "state": "COMMENTED", "commit_id": HEAD, "body": "another login"},
+    {"id": 16, "user": {"login": "owner1"}, "state": "COMMENTED", "commit_id": HEAD, "body": "   "},
+]
+COMMENTS = [
+    {"pull_request_review_id": 12, "path": "app/Gauge.qml", "line": 40, "body": "Bound the footer\nto the tile width."},
+    {"pull_request_review_id": 12, "path": "app/Chip.qml", "line": None, "original_line": 7, "body": "word " * 200},
+    {"pull_request_review_id": 15, "path": "x.py", "line": 1, "body": "not the owner's"},
+]
+
+
+def job(**kw):
+    rec = dispatch_state.new_record("x", kw.pop("kind", "task"), "do x", "sonnet", "high", False, None, kw.pop("round", 0))
+    rec.update({"pr": 7, "head": HEAD, "lane": "dispatch1", "state": "draft", **kw})
+    return rec
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.cfg = make_config(self.root, owner="owner1")
+        self.sent, self.said = [], []
+        self.popen = mock.Mock(return_value=SimpleNamespace(pid=4242))
+        for name, value in (("tasks.stop_writes.reason", None), ("tasks.dispatch_end.held_items", [])):
+            patcher = mock.patch(name, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.posted = mock.patch.object(review, "posted", return_value=[])
+        self.posted.start()
+        self.addCleanup(self.posted.stop)
+
+    def notify(self, key, text):
+        self.sent.append(text)
+        return text
+
+    def disk(self, every=False):
+        return dispatch_state.read_all(self.cfg.state_dir, every)
+
+    def keep(self, *records):
+        for rec in records:
+            dispatch_state.write(self.cfg.state_dir, rec)
+        return list(records)
+
+
+class RedRun(Base):
+    def test_a_failed_check_starts_no_fix_round_until_its_run_ends(self):
+        cases = [
+            ("another check still runs", [FAILED, GOING], "held", False),
+            ("a status is pending", [FAILED, {"state": "PENDING"}], "held", False),
+            ("the run ended", [FAILED, PASSED], "held", True),
+            ("running and nothing failed", [PASSED, GOING], "draft", False),
+        ]
+        for name, rollup, state, starts in cases:
+            with self.subTest(name):
+                changes = dispatch_end.handle(self.cfg, FakeHub(raw_pull(draft=True, rollup=rollup)), job(), [])
+                self.assertEqual((changes.get("state", "draft"), changes.get("trouble") == "red"), (state, starts), changes)
+                if state == "held" and not starts:
+                    self.assertEqual(changes["note"], dispatch_end.RED_RUNNING)
+
+    def test_the_event_handler_waits_for_the_run_and_then_starts_the_round(self):
+        hub = FakeHub(raw_pull(draft=True, rollup=[FAILED, GOING]))
+        self.keep(job())
+        dispatch.handle_pull(self.cfg, 7, self.said.append, hub, self.notify, self.popen)
+        self.assertEqual(([r["kind"] for r in self.disk()], self.disk()[0]["state"]), (["task"], "held"))
+        hub.pulls[7]["statusCheckRollup"] = [FAILED, PASSED]
+        dispatch.handle_pull(self.cfg, 7, self.said.append, hub, self.notify, self.popen)
+        self.assertEqual([(r["kind"], r["note"]) for r in self.disk()][-1], ("fix", "red"))
+
+
+class PersonReview(Base):
+    def test_only_the_owners_review_at_the_head_that_says_something_counts(self):
+        found = person_review.at_head(REVIEWS, COMMENTS, "owner1", HEAD)
+        self.assertEqual([(r["id"], r["body"], len(r["comments"])) for r in found], [(11, "Two fixes\nbefore ready.", 0), (12, "", 2)])
+        self.assertEqual(found[1]["comments"][1]["line"], 7)
+        self.assertEqual(person_review.at_head(REVIEWS, COMMENTS, "", HEAD), [])
+        self.assertEqual(person_review.first_words(found, 60), "app/Gauge.qml:40: Bound the footer to the tile width.")
+        self.assertEqual([r["id"] for r in person_review.not_ours(found, [{"review": {"id": "11"}}])], [12])
+
+    def test_a_persons_review_at_the_head_holds_the_pull_request_for_a_fix_round(self):
+        cases = [
+            ("a review at the head", [ASKED], [], "owner1", True),
+            ("a review of another head", [{**ASKED, "head": "b" * 40}], [], "owner1", False),
+            ("a review the records posted", [ASKED], [{"review": {"id": "11", "event": "COMMENT"}}], "owner1", False),
+            ("a project with no owner login", [ASKED], [], None, False),
+            ("no review", [], [], "owner1", False),
+        ]
+        for name, reviews, posted, login, holds in cases:
+            with self.subTest(name):
+                hub = FakeHub(raw_pull(draft=True))
+                hub.person[7] = reviews
+                review.posted.return_value = posted
+                changes = dispatch_end.handle(make_config(self.root, owner=login), hub, job(), [])
+                self.assertEqual("trouble" in changes, holds, changes)
+                if holds:
+                    self.assertEqual(changes["trouble"], "held: a person's review at the head asks for changes: Two fixes before ready.")
+
+    def test_a_review_that_cannot_be_read_holds_the_pull_request_unarmed(self):
+        hub = FakeHub(raw_pull())
+        real, hub.person_reviews = hub.person_reviews, mock.Mock(side_effect=dispatch_end.HubError("gh api failed"))
+        changes = dispatch_end.handle(self.cfg, hub, job(state="ready"), [])
+        self.assertEqual((changes["state"], "trouble" in changes, hub.calls.count("arm 7")), ("held", False, 0))
+        hub.person_reviews = real
+        self.assertEqual(dispatch_end.handle(self.cfg, hub, job(state="ready"), [])["state"], "armed")
+
+    def test_the_hub_reads_reviews_then_their_inline_comments(self):
+        asked = []
+
+        def run(args, **kw):
+            asked.append(args[-1])
+            return completed(json.dumps(COMMENTS if "/comments" in args[-1] else REVIEWS))
+        found = Hub("o/demo", run, token="").person_reviews(7, "owner1", HEAD)
+        self.assertEqual(([r["id"] for r in found], asked),
+                         ([11, 12], ["repos/o/demo/pulls/7/reviews?per_page=100", "repos/o/demo/pulls/7/comments?per_page=100"]))
+        asked.clear()
+        self.assertEqual((Hub("o/demo", run, token="").person_reviews(7, "nobody", HEAD), len(asked)), ([], 1))
+
+    def test_the_fix_brief_carries_the_review_body_and_each_inline_comment(self):
+        def run(args, **kw):
+            data = COMMENTS if "/comments" in args[-1] else REVIEWS
+            return SimpleNamespace(returncode=0, stdout=json.dumps(data).encode(), stderr=b"")
+        proj = SimpleNamespace(github="o/demo", owner="owner1")
+        answer = SimpleNamespace(pr=7, head=HEAD)
+        lines = brief_pr.person_lines(proj, answer, run)
+        self.assertEqual(lines[:3], ["a person's review at the head:", "  Two fixes before ready.",
+                                     "- app/Gauge.qml:40: Bound the footer to the tile width."])
+        self.assertTrue(lines[3].startswith("- app/Chip.qml:7: word word"))
+        self.assertEqual((len(lines), lines[-1].endswith("...")), (3 + brief_pr.COMMENT_LINES, True))
+        self.assertEqual(brief_pr.said_lines(proj, answer, run)[:1], ["a person's review at the head:"])
+        self.assertEqual(brief_pr.person_lines(SimpleNamespace(github="o/demo", owner=None), answer, run), [])
+        review.posted.return_value = [{"review": {"id": 11}}, {"review": {"id": 12}}]
+        self.assertEqual(brief_pr.person_lines(proj, answer, run), [])
+
+
+class WarmWorktree(Base):
+    def make(self, kind, on_branch="dispatch/x", merges=True):
+        old = self.root / "old"
+        old.mkdir(exist_ok=True)
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append(cmd[3:])
+            if "--abbrev-ref" in cmd:
+                return completed(on_branch + "\n")
+            return completed("", 0 if merges or "merge" not in cmd else 1, "not a fast-forward")
+        tree = dispatch_job.make_worktree(self.cfg, job(kind=kind, round=1, prev_worktree=str(old), retry=None if kind == "fix" else "fresh"), run)
+        return tree == old, calls
+
+    def test_a_fix_round_takes_the_earlier_rounds_clean_worktree_at_the_remote_head(self):
+        warm, calls = self.make("fix")
+        self.assertTrue(warm)
+        self.assertIn(["merge", "--ff-only", "origin/dispatch/x"], calls)
+        self.assertFalse(any(c[:2] == ["worktree", "remove"] or c[:2] == ["worktree", "add"] for c in calls), calls)
+
+    def test_a_worktree_that_cannot_be_moved_forward_or_belongs_to_a_task_retry_is_replaced(self):
+        for name, kw in (("diverged", {"kind": "fix", "merges": False}), ("another branch", {"kind": "fix", "on_branch": "main"}),
+                         ("a task retry", {"kind": "task"})):
+            with self.subTest(name):
+                warm, calls = self.make(**kw)
+                self.assertFalse(warm)
+                self.assertEqual([c[:2] for c in calls if c[0] == "worktree" and c[1] in ("remove", "add")],
+                                 [["worktree", "remove"], ["worktree", "add"]])
+
+
+class VoidRetry(Base):
+    def rounds(self, first_state, first_ended, retry="resume"):
+        live = job(kind="fix", round=1, state=first_state, started="2026-12-21T15:09:12-06:00", ended=first_ended)
+        ghost = job(kind="fix", round=2, state="blocked", transient=True, retry=retry, started="2026-12-21T15:09:16-06:00",
+                    ended="2026-12-21T15:09:18-06:00", note="the job could not run: git worktree failed")
+        return self.keep(job(state="held", started="2026-12-21T13:43:46-06:00"), live, ghost)
+
+    def test_a_retry_that_began_while_its_round_still_ran_counts_for_nothing(self):
+        cases = [
+            ("the round still runs", "running", None, "resume", [0, 1]),
+            ("the round ended after the retry began", "stopped", "2026-12-21T15:55:44-06:00", "resume", [0, 1]),
+            ("the round ended before the retry began", "lost", "2026-12-21T15:09:16-06:00", "resume", [0, 1, 2]),
+            ("a round a person resumed", "stopped", "2026-12-21T15:55:44-06:00", "reuse", [0, 1, 2]),
+        ]
+        for name, state, ended, retry, kept in cases:
+            with self.subTest(name):
+                self.cfg = make_config(self.root, state_dir=self.root / name.replace(" ", "-"))
+                self.rounds(state, ended, retry)
+                self.assertEqual(([r["round"] for r in self.disk()], [r["round"] for r in self.disk(every=True)]), (kept, [0, 1, 2]))
+
+    def test_the_round_that_ran_decides_and_the_void_retry_blocks_nothing(self):
+        self.rounds("stopped", "2026-12-21T15:55:44-06:00")
+        tool = self.disk()[-1]
+        tool.update(stop="tool", stop_call="verify --changed")
+        self.keep(tool)
+        with mock.patch.object(dispatch_job, "make_worktree"), mock.patch.object(dispatch_retry, "unpushed", return_value=False):
+            dispatch_retry.retry_all(self.cfg, FakeHub(raw_pull()), self.disk(), self.notify, self.said.append, self.popen,
+                                     lambda cmd, **kw: completed("2\n" if "rev-list" in cmd else ""), lambda: 64.0, lambda cfg: None)
+        new = self.disk(every=True)[-1]
+        self.assertEqual((new["round"], new["retry"], new["state"], new["avoid_call"]), (2, "resume", "running", "verify --changed"))
+        self.assertFalse(any("blocked" in line for line in self.said + self.sent), self.said)
+
+    def test_a_runner_still_finds_its_own_void_record(self):
+        self.rounds("running", None)
+        ran = []
+        with mock.patch("tasks.dispatch_run.run_job", side_effect=lambda cfg, proj, rec, *a, **k: ran.append(rec["round"])), \
+                mock.patch.object(dispatch, "Hub"), mock.patch.object(dispatch, "notifier"), \
+                mock.patch.object(dispatch, "load_project"), mock.patch.object(dispatch.sys, "platform", "linux"):
+            ghost = self.disk(every=True)[-1]
+            ghost["state"] = "running"
+            self.keep(ghost)
+            dispatch._runner(self.cfg, "x")
+        self.assertEqual(ran, [2])
+
+
+class Alive(unittest.TestCase):
+    def test_a_process_the_caller_may_not_open_is_alive_and_an_ended_one_is_not(self):
+        system = 4 if os.name == "nt" else 1
+        ended = subprocess.Popen([sys.executable, "-c", "pass"])
+        ended.wait()
+        self.assertEqual((lane_status.alive(system), lane_status.alive(os.getpid()), lane_status.alive(ended.pid)), (True, True, False))
+
+
+class Continued(Base):
+    def stopped(self, **kw):
+        tree = self.root / "tree"
+        tree.mkdir(exist_ok=True)
+        return job(pr=None, head=None, state="stopped", stop="wall", worktree=str(tree), **kw)
+
+    def retry(self, records, ahead=2, **kw):
+        self.keep(*records)
+        dispatch_retry.retry_all(self.cfg, FakeHub(), records, self.notify, self.said.append, self.popen,
+                                 lambda cmd, **k: completed(f"{ahead}\n" if "rev-list" in cmd else ""),
+                                 kw.get("free", lambda: 64.0), lambda cfg: kw.get("held"))
+        return self.disk()
+
+    def test_a_task_that_stopped_at_its_wall_or_token_budget_is_continued_once_in_its_worktree(self):
+        first = self.stopped()
+        recs = self.retry([first])
+        new = recs[-1]
+        self.assertEqual((new["round"], new["kind"], new["retry"], new["continued"], new["prev_worktree"], new["state"]),
+                         (1, "task", "reuse", "wall", first["worktree"], "running"))
+        self.assertIn("one automatic round", self.sent[-1])
+        new.update(state="unfinished", stop="tokens", worktree=first["worktree"])
+        self.assertEqual(len(self.retry([first, new])), 2)
+
+    def test_what_is_not_continued(self):
+        gone = self.stopped()
+        gone["worktree"] = str(self.root / "gone")
+        cases = [
+            ("no commit on the branch", [self.stopped()], {"ahead": 0}),
+            ("a fix round", [self.stopped(kind="fix")], {}),
+            ("a job with a pull request", [{**self.stopped(), "pr": 7}], {}),
+            ("a stall stop", [{**self.stopped(), "stop": "stall"}], {}),
+            ("its worktree is gone", [gone], {}),
+            ("the build slot is held", [self.stopped()], {"held": "the build slot is held"}),
+            ("a retried round while the build slot is held", [self.stopped(retry="fresh")], {"held": "the build slot is held"}),
+        ]
+        for name, records, kw in cases:
+            with self.subTest(name):
+                self.cfg = make_config(self.root, state_dir=self.root / name.replace(" ", "-"))
+                self.assertEqual(len(self.retry(records, **kw)), 1)
+
+    def test_uncommitted_work_alone_is_continued_and_the_brief_says_what_the_round_is(self):
+        recs = self.retry([{**self.stopped(), "state": "unfinished"}], ahead=0)
+        self.assertEqual(recs[-1]["continued"], "wall")
+        with mock.patch("agent_tools.brief.build", side_effect=lambda proj, lane, task_file: Path(task_file).read_text(encoding="utf-8")):
+            text = dispatch_job.footer(None, self.cfg, recs[-1], "dispatch1", self.root / "tree")
+        self.assertIn("stopped at its wall budget", text)
+        self.assertNotIn(dispatch_job.RESUMED, text)
+
+
+if __name__ == "__main__":
+    unittest.main()

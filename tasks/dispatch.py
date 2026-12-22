@@ -306,7 +306,7 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
 
 
 def _runner(cfg: Config, item_id: Optional[str]) -> int:
-    records = dispatch_state.read_all(cfg.state_dir)
+    records = dispatch_state.read_all(cfg.state_dir, every=True)
     rec = dispatch_state.latest(records, item_id or "")
     if rec is None or rec["state"] != "running":
         raise DispatchError(f"no running job record for {item_id!r}: `job` is started by `fill`, not by hand")

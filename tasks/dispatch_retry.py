@@ -10,6 +10,7 @@ from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_job import JobError
 
 Say = Callable[[str], None]
+PAUSES = ("wall", "tokens")
 
 
 def faulted(records: List[dict]) -> List[dict]:
@@ -21,6 +22,19 @@ def faulted(records: List[dict]) -> List[dict]:
     return [r for r in latest.values()
             if not r.get("config") and (r["state"] in ("lost", "failed") or (r["state"] == "stopped" and r.get("stop") == "tool")
             or (r["state"] == "blocked" and r.get("transient")))]
+
+
+def paused(records: List[dict]) -> List[dict]:
+    """The latest record of each item when it is a task that stopped at its wall or token budget with no pull request and its
+    worktree still there, and no round of the item was continued by the dispatcher before: one automatic round is due."""
+    latest: dict = {}
+    for rec in records:
+        if rec["item"] not in latest or rec["round"] > latest[rec["item"]]["round"]:
+            latest[rec["item"]] = rec
+    done = {r["item"] for r in records if r.get("continued")}
+    return [r for r in latest.values()
+            if r["kind"] == "task" and r.get("stop") in PAUSES and r["state"] in ("stopped", "unfinished") and not r.get("pr")
+            and r["item"] not in done and r.get("worktree") and Path(r["worktree"]).is_dir()]
 
 
 def retried(records: List[dict], rec: dict) -> bool:
@@ -56,7 +70,10 @@ def block(cfg: Config, rec: dict, notify: dispatch_run.Notify) -> str:
 
 def start(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatch_run.Notify,
           popen: Callable = subprocess.Popen, run: Callable = subprocess.run) -> str:
-    """One retry of a faulted job, or its block when it was retried before; what happened, said in a line."""
+    """One retry of a faulted job, or its block when it was retried before; a job paused at its wall or token budget is continued
+    in its own worktree instead; what happened, said in a line."""
+    if rec.get("stop") in PAUSES and rec["state"] in ("stopped", "unfinished"):
+        return _continue(cfg, rec, records, notify, popen, run)
     if retried(records, rec):
         return block(cfg, rec, notify)
     kept = rec.get("worktree")
@@ -85,6 +102,23 @@ def start(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatc
     if not dispatch_run.launch(cfg, new, popen):
         return f"{rec['item']}: no retry: {new['note']}"
     return f"{rec['item']} retried as {new['lane']} ({kind}, {mode}) after {rec['state']}"
+
+
+def _continue(cfg: Config, rec: dict, records: List[dict], notify: dispatch_run.Notify, popen: Callable, run: Callable) -> str:
+    """The one automatic round of a task that stopped at its wall or token budget, in the worktree that holds its work; none
+    for a job that left no commit and no uncommitted file. The caller holds the start lock and has passed the start gate."""
+    if rec["state"] == "stopped" and not _ahead(cfg, rec, run):
+        return f"{rec['item']}: not continued after its {rec['stop']} budget: its branch has no commit"
+    new = dispatch_state.new_record(rec["item"], "task", rec["text"], rec["model"], rec["effort"], rec["safety"],
+                                    rec["area"], rec["round"] + 1, rec.get("intent"))
+    new.update(lane=f"{cfg.lane_name}{dispatch_state.lane_number(records)}", retry="reuse", prev_worktree=rec["worktree"],
+               continued=rec["stop"], note=f"continued by the dispatcher after its {rec['stop']} budget")
+    records.append(new)
+    if not dispatch_run.launch(cfg, new, popen):
+        return f"{rec['item']}: not continued: {new['note']}"
+    notify(f"dispatch:{rec['item']}:{new['round']}:continued",
+           f"{rec['item']} continues as {new['lane']} in its worktree after its {rec['stop']} budget: one automatic round, nothing to do")
+    return f"{rec['item']} continued as {new['lane']} after its {rec['stop']} budget"
 
 
 def unpushed(rec: dict, run: Callable = subprocess.run) -> bool:
@@ -200,17 +234,18 @@ def retry_all(cfg: Config, hub: Optional[Hub], records: List[dict], notify: disp
               machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait) -> None:
     """Retries each faulted item once while a slot is free and the machine gate (build slot, GPU) is open; a second fault is blocked and reported; a faulted job whose pull request is merged or closed is settled, not retried."""
     hub = hub or Hub(cfg.github)
-    for rec in faulted(records):
+    for rec in [*faulted(records), *paused(records)]:
         if rec.get("pr") and _settled(cfg, hub, rec, notify, say, run):
             continue
-        if not retried(records, rec) and sum(1 for r in records if dispatch_state.live(r)) >= cfg.max_jobs:
+        starts = rec.get("stop") in PAUSES or not retried(records, rec)
+        if starts and sum(1 for r in records if dispatch_state.live(r)) >= cfg.max_jobs:
             say(f"{rec['item']}: its retry waits for a free job slot")
             continue
         room = free()
-        if not retried(records, rec) and room is not None and room < cfg.min_free_gb:
+        if starts and room is not None and room < cfg.min_free_gb:
             say(f"{rec['item']}: its retry waits for {cfg.min_free_gb:g} GB of free memory")
             continue
-        held = None if retried(records, rec) else machine(cfg)
+        held = machine(cfg) if starts else None
         if held:
             say(f"{rec['item']}: its retry waits: {held}")
             continue
