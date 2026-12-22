@@ -199,7 +199,6 @@ class SetRowTests(ProjectCase):
             ("havne3", "a\nb", [], "line", "one"),
             ("havne3", "| havne2 | m | t |", [], "first cell", "havne3"),
             ("havne3", long_row, [], "400", "shorten"),
-            ("havne3", "x" * 400, [], "400", "shorten"),
         ]
         before = self.board.read_bytes()
         for key, text, extra, *words in cases:
@@ -212,6 +211,22 @@ class SetRowTests(ProjectCase):
                     self.assertNotIn("---", err)
                     self.assertNotIn("Session,", err)
                 self.assertEqual(self.board.read_bytes(), before)
+
+    def test_a_text_past_the_line_cap_is_cut_at_a_clause_to_fit(self):
+        text = "; ".join(f"clause number {n}" for n in range(40))
+        self.assertEqual(self.set_row("havne3", text)[0], 0)
+        row = next(x for x in self.board_lines() if x.startswith("| havne3 |"))
+        self.assertLessEqual(len(row), 400)
+        self.assertTrue(row.endswith("...|".replace("|", " |")))
+        self.assertIn("clause number 0;", row)
+
+    def test_a_field_names_the_column_to_set(self):
+        self.assertEqual(self.set_row("havne2", "model-z", "--field", "Model")[0], 0)
+        row = next(x for x in self.board_lines() if x.startswith("| havne2 |"))
+        self.assertTrue(row.startswith("| havne2 | model-z | fix/flash-journal-notice"))
+        status, _, err = self.set_row("havne2", "x", "--field", "Nope")
+        self.assertEqual(status, 2)
+        self.assertIn("Model", err)
 
     def test_a_file_past_the_line_limit_is_refused_with_its_count(self):
         self.write_board(SESSIONS + ["pad"] * (41 - len(SESSIONS)))

@@ -345,6 +345,7 @@ class CommandTests(ConfigTests):
         root, plan = turn.load(_Proj(self.dir), "linux")
         self.assertEqual(plan.queue, "linux")
         self.assertTrue(str(root).endswith("verify-turn"))
+        self.assertEqual(turn.load(_Proj(self.dir), "verify")[1].env.get("HAVNE_VS_DIR", "")[:2], "C:")
 
 
 class _Proj:

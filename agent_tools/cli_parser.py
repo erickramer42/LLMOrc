@@ -104,8 +104,9 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     r.add_argument("cmd", nargs=argparse.REMAINDER, help="-- then the command and its arguments")
     v = sub.add_parser("review", help="A pull request's open review items, checked at its head")
     v.add_argument("pr", type=int)
-    v.add_argument("--project", help="the projects.json project (default: the one with github)")
+    v.add_argument("--project", help="the projects.json project (default: the one whose repository holds the working directory, else the one with github)")
     v.add_argument("--head", help="the commit to check at (default: the head, through gh)")
+    v.add_argument("--holds", action="store_true", help="print only the open holds, each with its whole claim")
     a = sub.add_parser("affected", help="The tests a git range's changed files name")
     a.add_argument("range", help="base..head, or base...head from their merge base")
     a.add_argument("--repo", default=".", help="a clone or worktree (default: here)")
@@ -373,6 +374,7 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     sr.add_argument("key", help="the row's first cell, the lane name exactly")
     sr.add_argument("text", help="the Task cell's new text, or a whole row starting with |")
     sr.add_argument("--project", help="the projects.json project (default: the one with github)")
+    sr.add_argument("--field", help="the column to set (default: the last); a text past the line cap is cut at a clause")
     sr.add_argument("--apply", action="store_true", help="write a tracked file too")
     sr.add_argument("--dry-run", action="store_true", help="show the diff and write nothing")
     bc = d.nested.add_parser("check", help="The board against its lanes.json limits: lines, bytes, line length, "

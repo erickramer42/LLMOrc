@@ -69,7 +69,8 @@ def board_command(args) -> int:
         proj = _lane_project(args.project)
         if args.board_command != "set-row":
             return (board_cli.check if args.board_command == "check" else board_cli.edit)(args, proj)
-        edit = board_rows.plan(proj.root, lane_config.board(lane_config.load(proj)), args.key, args.text)
+        edit = board_rows.plan(proj.root, lane_config.board(lane_config.load(proj)), args.key, args.text,
+                              args.field)
         if args.apply or not (args.dry_run or edit.tracked):
             board_rows.write(edit)
     except (lane_config.LaneConfigError, lane_status.LaneStatusError, OSError, UnicodeDecodeError) as exc:

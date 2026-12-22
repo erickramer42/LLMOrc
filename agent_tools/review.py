@@ -1,6 +1,7 @@
 """A pull request's open review items from the PR review records, checked against the head through the project's git (ADR-0040); gh only for the head."""
 
 import json
+import os
 import re
 import subprocess
 from dataclasses import dataclass
@@ -42,6 +43,22 @@ class Report:
     items: list[Item]
 
 
+def _common_dir(where: str) -> str | None:
+    done = subprocess.run(["git", "-C", where, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                          capture_output=True, text=True, check=False)
+    return os.path.normcase(os.path.realpath(done.stdout.strip())) if done.returncode == 0 else None
+
+
+def _from_cwd(entries: dict) -> str | None:
+    """The project whose repository (a worktree of it too) holds the working directory."""
+    here = _common_dir(".")
+    if here is None:
+        return None
+    found = [n for n, e in entries.items()
+             if isinstance(e, dict) and e.get("github") and e.get("root") and _common_dir(e["root"]) == here]
+    return found[0] if len(found) == 1 else None
+
+
 def project(name: str | None, github: bool = True):
     """The named project, or the one projects.json names with a github repository; github=False takes a named
     project that has none (a repository with no remote)."""
@@ -55,6 +72,8 @@ def project(name: str | None, github: bool = True):
                                   "your projects")
             entries = json.loads(path.read_text(encoding="utf-8")).get("projects", {})
             names = [n for n, e in entries.items() if isinstance(e, dict) and e.get("github")]
+            here = _from_cwd(entries)
+            names = [here] if here else names
             if len(names) != 1:
                 raise ReviewError(f"{path.name} names {len(names)} projects with a github "
                                   "repository: pass --project")
@@ -180,6 +199,12 @@ def describe(rep: Report) -> list[str]:
     if cut:
         out.append(f"... {cut} more items: --json lists all")
     return out
+
+
+def describe_holds(rep: Report) -> list[str]:
+    """Each holding item with its whole claim, one line each."""
+    return [f"- [{rep.items.index(i) + 1}] {i.severity} {i.file}:{i.line}: {i.claim}"
+            for i in sorted(rep.items, key=_order) if i.state == HOLDS] or ["no open holds"]
 
 
 def as_json(rep: Report) -> dict:
