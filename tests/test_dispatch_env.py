@@ -119,8 +119,10 @@ class JobFiles(unittest.TestCase):
             dispatch_run.spawn(cfg, self.rec, popen)
         self.assertEqual(popen.call_args.kwargs["env"]["DEMO_STATE_DIR"], "/state")
 
-    def test_the_client_bash_timeout_is_the_tool_budget(self):
-        for budgets, want in [((("max_tool_min", 45.0),), "2700000"), ((), None)]:
+    def test_the_client_bash_timeout_is_a_ceiling_past_the_tool_budget_so_a_wait_in_the_build_line_is_not_cut_off(self):
+        ceiling = str(dispatch_env.CLIENT_TOOL_CEILING_MIN * 60_000)
+        self.assertGreater(dispatch_env.CLIENT_TOOL_CEILING_MIN, 8 * 60)
+        for budgets, want in [((("max_tool_min", 45.0),), ceiling), ((), None)]:
             with self.subTest(budgets):
                 files = dispatch_env.build(make_config(self.root, budgets=budgets), self.rec, self.git)
                 env = json.loads(files.settings.read_text(encoding="utf-8")).get("env", {})

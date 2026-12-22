@@ -47,6 +47,7 @@ class Config(NamedTuple):
     owner: Optional[str] = None
     cold_wait_min: int = 120
     state_env: Tuple[Tuple[str, str], ...] = ()
+    wait_gpu: bool = False
 
     def budget(self, key: str) -> Optional[float]:
         return dict(self.budgets).get(key)
@@ -127,9 +128,16 @@ def _free(entry: dict, name: str) -> float:
     return float(value)
 
 
+def _gpu(entry: dict, name: str) -> bool:
+    value = entry.get("wait_gpu", True)
+    if not isinstance(value, bool):
+        raise DispatchError(f"project {name!r}: dispatch.wait_gpu takes true (a start waits while an Ollama model is loaded) or false")
+    return value
+
+
 def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: Optional[Path] = None) -> Config:
     keys = ("client", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
-            "budgets", "prices", "fix_rounds", "max_open", "deny_file", "report_to", "arm", "cold_wait_min")
+            "budgets", "prices", "fix_rounds", "max_open", "deny_file", "report_to", "arm", "cold_wait_min", "wait_gpu")
     name = proj.name
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client", "settings_flag"} <= set(entry):
         raise DispatchError(f"project {name!r}: dispatch takes client, settings_flag, worktree_root and optional {', '.join(k for k in keys if k not in ('worktree_root', 'client', 'settings_flag'))}")
@@ -152,7 +160,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
         state_dir=_path(entry, "state_dir", base, name, records / "dispatch" / name),
         worktree_root=_path(entry, "worktree_root", base, name),
         max_jobs=_count(entry, "max_jobs", 2, name), lane_name=_word(entry, "lane_name", "dispatch", name),
-        trunk=_word(entry, "trunk", "main", name, r"[\w./-]+"), min_free_gb=_free(entry, name),
+        trunk=_word(entry, "trunk", "main", name, r"[\w./-]+"), min_free_gb=_free(entry, name), wait_gpu=_gpu(entry, name),
         allowed_tools=_tools(entry.get("allowed_tools"), name), budgets=_budgets(entry.get("budgets"), name), prices=_prices(entry.get("prices"), name),
         fix_rounds=_count(entry, "fix_rounds", 2, name), max_open=_count(entry, "max_open", 4, name),
         deny_file=_path(entry, "deny_file", base, name) if deny else None,

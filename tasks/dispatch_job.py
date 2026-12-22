@@ -33,6 +33,7 @@ FOREGROUND = ("Run every build and test in the foreground and wait for it in the
 RESUMED = "This worktree holds uncommitted work from the last round: read it, finish it and commit it."
 LOG_CAP = 2_000_000
 WAIT_S = 30.0
+WAIT_POLL_S = 5.0
 PUSH_S = 120.0
 EXIT_POLLS = 2
 SILENT_FIRST = re.compile(r"silent|terminal", re.I)
@@ -53,6 +54,7 @@ class Client(NamedTuple):
     tokens: int
     cache_read: int = 0
     cost_est: Optional[float] = None
+    waited: Optional[dict] = None
 
 
 def lane_of(cfg: Config, number: int) -> str:
@@ -301,9 +303,11 @@ def _event(line: bytes) -> object:
 
 
 def _watch(proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.Monitor, clock: Callable[[], float],
-           kill: Callable, poll_s: float, on_push: Callable[[], object] = lambda: None) -> Optional[dispatch_budget.Trip]:
+           kill: Callable, poll_s: float, on_push: Callable[[], object] = lambda: None,
+           waiting: Callable[[], Optional[str]] = lambda: None) -> Optional[dispatch_budget.Trip]:
     """Each stream line into the log and the monitor until the stream ends or a budget trips; a trip ends the client's tree; the branch is pushed once shortly before the wall budget."""
     gone = 0
+    checked = None
     while True:
         try:
             line = lines.get(timeout=poll_s)
@@ -319,6 +323,10 @@ def _watch(proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.M
             out.write(line)
             out.flush()
             monitor.feed(_event(line), clock())
+        now = clock()
+        if monitor.pending and (checked is None or now - checked >= WAIT_POLL_S):
+            monitor.observe(now, waiting())
+            checked = now
         if monitor.push_due(clock()):
             on_push()
         trip = monitor.tripped(clock())
@@ -347,9 +355,11 @@ def push_branch(tree: Path, branch: str, run: Callable = subprocess.run) -> bool
 def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Path, files: Files,
                popen: Callable = subprocess.Popen, on_start: Callable[[int], None] = lambda pid: None,
                contain: Callable = lambda proc: None, clock: Callable[[], float] = time.monotonic,
-               kill: Callable = dispatch_budget.kill_tree, poll_s: float = 1.0, run: Callable = subprocess.run) -> Client:
+               kill: Callable = dispatch_budget.kill_tree, poll_s: float = 1.0, run: Callable = subprocess.run,
+               waiting: Callable[[], Optional[str]] = lambda: None) -> Client:
     """Starts the client in the worktree with the prompt on stdin, its stream into the log and the budget monitor, and waits
-    for it; its exit code, the budget that stopped it (None when none) and the tokens the stream showed."""
+    for it; its exit code, the budget that stopped it (None when none), the tokens the stream showed and the minutes a pending
+    call waited on the build slot or the memory floor (`waiting` names which, None when it does not; that time counts toward no budget)."""
     log.parent.mkdir(parents=True, exist_ok=True)
     command = argv(cfg, rec, files)
     command[0] = shutil.which(command[0]) or command[0]
@@ -366,13 +376,13 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
         lines: "queue.Queue" = queue.Queue()
         threading.Thread(target=_pump, args=(proc.stdout, lines), daemon=True).start()
         threading.Thread(target=_feed, args=(proc.stdin, text.encode("utf-8")), daemon=True).start()
-        trip = _watch(proc, lines, out, monitor, clock, kill, poll_s, lambda: push_branch(tree, rec["branch"], run))
+        trip = _watch(proc, lines, out, monitor, clock, kill, poll_s, lambda: push_branch(tree, rec["branch"], run), waiting)
     keep_tail(log)
     try:
         proc.wait(timeout=WAIT_S)
     except subprocess.TimeoutExpired:
         _end(proc, kill)
-    return Client(proc.returncode, trip, monitor.tokens, monitor.cache_read, monitor.cost_est)
+    return Client(proc.returncode, trip, monitor.tokens, monitor.cache_read, monitor.cost_est, monitor.waited_min(clock()))
 
 
 def free_gb() -> Optional[float]:

@@ -10,12 +10,13 @@ import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
+from typing import Callable, NamedTuple
 
-from agent_tools import test_lock
+from agent_tools import lane_status, test_lock
 
 MARKER = "AGENT_TOOLS_BUILD_LOCK"
 NAME = "build"
+MEMORY_MARK = "memory-wait"
 GIB = 1024 ** 3
 DEFAULT_MEMORY_WAIT_S = 600.0
 OLLAMA_ROW = re.compile(r"^(\S+)\s+\S+\s+(\d+(?:\.\d+)?)\s*(GB|MB)\b")
@@ -101,9 +102,14 @@ def biggest_process(listing: str, windows: bool) -> str:
     return f"{best[0]} {best[1]:.1f} GB" if best[0] else ""
 
 
+def loaded_model(run: Callable[[list[str]], str] = _run) -> str:
+    """The largest model `ollama ps` lists now, as `ollama <name> <size>`; empty when none is loaded or Ollama does not answer."""
+    return ollama_model(run(["ollama", "ps"]))
+
+
 def biggest_holder(run: Callable[[list[str]], str] = _run, windows: bool = os.name == "nt") -> str:
     """An Ollama model from `ollama ps` when one is loaded, else the largest process; `unknown` when neither reads."""
-    model = ollama_model(run(["ollama", "ps"]))
+    model = loaded_model(run)
     if model:
         return model
     listing = run(["tasklist", "/fo", "csv", "/nh"] if windows else ["ps", "-eo", "rss=,comm=", "--sort=-rss"])
@@ -118,6 +124,41 @@ def normal(path: str) -> str:
         text = f"{drive.group(1)}:/{text[drive.end():]}"
     text = posixpath.normpath(text) if text else text
     return text.lower() if os.name == "nt" else text
+
+
+class Wait(NamedTuple):
+    """A run held back by the build line: `slot` queued behind the holder, `memory` holding the slot under the floor; `holder` says what it waits on."""
+    kind: str
+    holder: str
+
+
+def waiting_on(root: Path, tree: str, now: float, is_alive=lane_status.alive, windows: bool = os.name == "nt",
+               table=test_lock.msys_table) -> Wait | None:
+    """Whether a run for `tree` waits in the build line right now, read from the state folder alone: a live ticket in
+    the queue that names the tree is a wait for the slot, and a live holder that is the tree with the memory mark is a
+    wait for the floor. A dead run's ticket or lock is no wait."""
+    q = test_lock.Queue(root, NAME, test_lock.Who(0, 0, tree), is_alive=is_alive, clock=lambda: now, windows=windows,
+                        table=table)
+    mine = normal(tree)
+    try:
+        tickets = sorted(p for p in q.queue.iterdir() if p.is_file())
+    except OSError:
+        tickets = []
+    if any(normal(test_lock.file_text(p)) == mine and test_lock.ticket_alive(p, q.me, now, is_alive, windows, table)
+           for p in tickets):
+        return Wait("slot", lane_status.build_holder(root, now) or "a holder that is gone")
+    note = test_lock.file_text(q.lock / MEMORY_MARK)
+    if note and normal(test_lock.file_text(q.lock / "tree")) == mine \
+            and test_lock.holder_alive(q.lock, q.me, now, is_alive, windows, table):
+        return Wait("memory", note)
+    return None
+
+
+def _write_mark(path: Path, text: str) -> None:
+    try:
+        path.write_text(text, encoding="utf-8")
+    except OSError:
+        pass
 
 
 @dataclass
@@ -170,21 +211,26 @@ class BuildLock:
         Past `max_wait_s` the run is refused, naming the biggest holder and the free memory."""
         started = self.q.clock()
         waited = False
-        while self.min_free_gb > 0:
-            free = self.free_gb()
-            if free is None or free >= self.min_free_gb:
-                if waited:
-                    shown = "memory unreadable" if free is None else f"{free:.1f} GB free"
-                    say(f"turn: memory freed after {self.q.clock() - started:.0f} s ({shown}); resuming: {command}")
-                return
-            holder = self.biggest()
-            need = f"{free:.1f} GB free, {self.min_free_gb:g} needed; biggest holder: {holder}"
-            if self.q.clock() - started >= self.max_wait_s:
-                raise LowMemory(f"memory still low after {self.max_wait_s:g} s ({need}): free memory or stop the "
-                                f"holder, then rerun, or lower turn.min_free_gb")
-            waited = True
-            self.q.say_once(say, f"memory {holder}", f"waiting for memory ({need})")
-            (self.q.sleep or time.sleep)(test_lock.POLL_S)
+        mark = self.q.lock / MEMORY_MARK
+        try:
+            while self.min_free_gb > 0:
+                free = self.free_gb()
+                if free is None or free >= self.min_free_gb:
+                    if waited:
+                        shown = "memory unreadable" if free is None else f"{free:.1f} GB free"
+                        say(f"turn: memory freed after {self.q.clock() - started:.0f} s ({shown}); resuming: {command}")
+                    return
+                holder = self.biggest()
+                need = f"{free:.1f} GB free, {self.min_free_gb:g} needed; biggest holder: {holder}"
+                if self.q.clock() - started >= self.max_wait_s:
+                    raise LowMemory(f"memory still low after {self.max_wait_s:g} s ({need}): free memory or stop the "
+                                    f"holder, then rerun, or lower turn.min_free_gb")
+                waited = True
+                _write_mark(mark, f"{need}\n")
+                self.q.say_once(say, f"memory {holder}", f"waiting for memory ({need})")
+                (self.q.sleep or time.sleep)(test_lock.POLL_S)
+        finally:
+            mark.unlink(missing_ok=True)
 
     def drop(self) -> None:
         self.q.release()

@@ -8,7 +8,16 @@ from pathlib import Path
 from typing import Callable, List, Optional
 
 from agent_tools import lane_config, lane_status
-from tasks import dispatch_budget, dispatch_end, dispatch_env, dispatch_job, dispatch_state, hidden_console, stop_writes
+from tasks import (
+    dispatch_budget,
+    dispatch_end,
+    dispatch_env,
+    dispatch_gate,
+    dispatch_job,
+    dispatch_state,
+    hidden_console,
+    stop_writes,
+)
 from tasks.dispatch_config import Config, DispatchError
 from tasks.dispatch_hub import Hub
 from tasks.dispatch_job import JobError
@@ -50,8 +59,9 @@ def launch(cfg: Config, rec: dict, popen: Callable = subprocess.Popen) -> bool:
     return True
 
 
-def start_gate(cfg: Config, records: List[dict], free: Optional[Callable[[], Optional[float]]] = None) -> Optional[str]:
-    """Why a start waits (the stop-writes switch, no free job slot, memory under min_free_gb), or None."""
+def start_gate(cfg: Config, records: List[dict], free: Optional[Callable[[], Optional[float]]] = None,
+               machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait) -> Optional[str]:
+    """Why a start waits (the stop-writes switch, no free job slot, memory under min_free_gb, the build slot held, the GPU loaded), or None."""
     why = stop_writes.reason(project=cfg.project, repo=cfg.github)
     if why:
         return why
@@ -60,7 +70,7 @@ def start_gate(cfg: Config, records: List[dict], free: Optional[Callable[[], Opt
     room = (free or dispatch_job.free_gb)() if cfg.min_free_gb else None
     if room is not None and room < cfg.min_free_gb:
         return f"free memory {room:.1f} GB is under min_free_gb {cfg.min_free_gb:g}"
-    return None
+    return machine(cfg)
 
 
 def _pushed(tree: Path, branch: str, run: Callable) -> Optional[str]:
@@ -139,10 +149,13 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
         text = dispatch_job.prompt(dispatch_job.footer(proj, cfg, rec, rec["lane"], tree,
                                                        rec["pr"] if rec["kind"] == "fix" else None))
         client = dispatch_job.run_client(cfg, rec, rec["lane"], tree, text, log, files, popen, contain=contain,
-                                         on_start=lambda pid: rec.update(client_pid=pid))
+                                         on_start=lambda pid: rec.update(client_pid=pid),
+                                         waiting=dispatch_gate.probe(proj, str(tree)))
         tokens, cache, cost, done = dispatch_job.usage(log)
         changes = {"tokens": max(tokens, client.tokens), "cache_read_tokens": max(cache, client.cache_read), "cost": cost}
         changes["denials"], changes["first_denial"] = dispatch_job.denials(log)
+        changes["waits"] = client.waited or {}
+        changes["wait_min"] = round(sum(changes["waits"].values()), 1)
         if not done and client.cost_est is not None:
             changes.update(cost=round(client.cost_est, 4), cost_est=True)
         if client.stop:
