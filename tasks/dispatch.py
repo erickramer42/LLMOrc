@@ -1,6 +1,7 @@
 """`python -m tasks dispatch`: plan, fill, status, job, wait and fix for a project's queued roadmap items."""
 
 import argparse
+import os
 import subprocess
 import sys
 from datetime import datetime
@@ -273,6 +274,7 @@ def _others(hub: Hub, records: List[dict], rec: dict) -> list:
 def command(args: argparse.Namespace, say: Say = print) -> int:
     try:
         cfg = dispatch_config.load(args.project)
+        os.environ.update(dispatch_env.process_env(cfg))
         if args.action == "plan":
             records = dispatch_state.read_all(cfg.state_dir)
             show_plan(cfg, records, say, dispatch_job.free_gb())
