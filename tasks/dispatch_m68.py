@@ -22,7 +22,7 @@ SINCE = "cc5d704"
 LOG_ENV = "LLMORCH_M68_LOG"
 REACHED = ("merge-ready", "armed", "merged")
 OPEN = ("running", "draft", "ready", "held")
-KINDS = ("fix", "resume", "drop", "answer", "slug re-tag", "push", "arm")
+KINDS = ("fix", "resume", "drop", "answer", "slug re-tag", "push")
 NAMES = (("slug re-tag", r"\bslug|re ?tag|\btag"), ("fix", r"\bfix"), ("resume", r"\bresum"), ("drop", r"\bdrop"),
          ("answer", r"\banswer"), ("push", r"\bpush"), ("arm", r"\barm"))
 Say = Callable[[str], None]
@@ -49,6 +49,7 @@ class Entries(NamedTuple):
     steps: List[Step]
     unreadable: int
     found: bool
+    arms: Tuple[Step, ...] = ()
 
 
 def when(text) -> Optional[datetime]:
@@ -112,8 +113,6 @@ def record_steps(item: str, rounds: List[dict]) -> List[Step]:
             out.append(Step(item, "answer" if rec.get("answer") else "resume", ["records"], f"round {rec['round']}"))
         if rec["state"] == "dropped":
             out.append(Step(item, "drop", ["records"], str(rec.get("dropped_why") or "")))
-        if rec.get("owner_armed"):
-            out.append(Step(item, "arm", ["records"], "armed by the owner"))
         if str(rec.get("note") or "").startswith("moved:"):
             out.append(Step(item, "push", ["records"], f"round {rec['round']}, {rec['note']}"))
     return out
@@ -164,7 +163,7 @@ def read_log(path: Path, records: List[dict]) -> Entries:
         lines = path.read_text(encoding="utf-8").splitlines()
     except OSError:
         return Entries([], 0, False)
-    steps, bad = [], 0
+    steps, arms, bad = [], [], 0
     for line in filter(str.strip, lines):
         try:
             entry = json.loads(line)
@@ -176,8 +175,9 @@ def read_log(path: Path, records: List[dict]) -> Entries:
         rec = dispatch_state.for_pr(records, entry["pr"]) if isinstance(entry.get("pr"), int) else None
         item = str(entry.get("item") or (rec["item"] if rec else ""))
         said = ": ".join(str(entry[k]) for k in ("by", "why") if entry.get(k))
-        steps.append(Step(item, canon(entry["kind"]), ["log"], said))
-    return Entries(steps, bad, True)
+        step = Step(item, canon(entry["kind"]), ["log"], said)
+        (arms if step.kind == "arm" else steps).append(step)
+    return Entries(steps, bad, True, tuple(arms))
 
 
 def add(steps: List[Step], new: Step) -> None:
@@ -221,7 +221,7 @@ class Row(NamedTuple):
         if self.unattended:
             tail = "unattended"
         elif self.state in REACHED:
-            tail = f"merge-ready with a person: {said}"
+            tail = f"with a person: {said}"
         else:
             tail = ("open" if self.state in OPEN else "not merge-ready") + (f": {said}" if said else "")
         return f"{self.item} {'#' + str(self.pr) if self.pr else '-'} {self.state} {tail}"
@@ -286,13 +286,20 @@ def total_lines(rows: List[Row], sample: Sample) -> List[str]:
     ]
 
 
+def arm_line(groups: Dict[str, List[dict]], sample: Sample, entries: Entries) -> str:
+    """Arms by a person on a sampled item: reported, never counted as an intervention (M-68 names only fix, resume, drop, re-tag and push)."""
+    found = [f"{i} (records: armed by the owner)" for i in sample.items if any(r.get("owner_armed") for r in groups[i])]
+    found += [f"{s.item} (log{': ' + s.why if s.why else ''})" for s in entries.arms if s.item in sample.items]
+    return f"arms, not counted under M-68: {len(found)}" + (": " + "; ".join(found) if found else "")
+
+
 def log_lines(path: str, entries: Entries, steps: Dict[str, List[Step]]) -> List[str]:
     if not path:
         return [f"no hand-step log given (--log or {LOG_ENV}): steps come from the records and GitHub only"]
     if not entries.found:
         return [f"hand-step log {path} is missing: steps come from the records and GitHub only"]
     outside = [s for s in entries.steps if s.item not in steps]
-    out = [f"hand-step log {path}: {len(entries.steps)} lines, {len(entries.steps) - len(outside)} on sampled items, "
+    out = [f"hand-step log {path}: {len(entries.steps) + len(entries.arms)} lines, {len(entries.steps) - len(outside)} step lines on sampled items, "
            f"{len(outside)} outside the sample, {entries.unreadable} unreadable"]
     out.extend(f"log, outside the sample: {s.item or 'no item'} {s.kind}" + (f" ({s.why})" if s.why else "") for s in outside)
     return out
@@ -310,9 +317,11 @@ def report(cfg: Config, say: Say, since: str = SINCE, log: Optional[str] = None,
     entries = read_log(Path(log), records) if log else Entries([], 0, False)
     steps, notes = gather(groups, sample, hub, entries, now)
     rows = rows_of(groups, sample, steps, alive)
-    say(f"M-68 on {cfg.project}: jobs started since {since} ({start.isoformat(timespec='minutes')}), {len(rows)} sampled, "
-        f"window closes {sample.closes.date().isoformat()}")
+    say(f"M-68 on {cfg.project}: read {len(records)} records from {dispatch_state.jobs_dir(cfg.state_dir)}; jobs started since {since} "
+        f"({start.isoformat(timespec='minutes')}), {len(rows)} sampled, window closes {sample.closes.date().isoformat()}")
+    if not records:
+        say("no job records there: run from the checkout whose records folder holds them (a worktree without projects.json reads its own empty one)")
     for row in rows:
         say(row.line())
-    for line in [*total_lines(rows, sample), *log_lines(log, entries, steps), *notes]:
+    for line in [*total_lines(rows, sample), arm_line(groups, sample, entries), *log_lines(log, entries, steps), *notes]:
         say(line)

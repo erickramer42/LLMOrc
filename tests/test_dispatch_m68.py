@@ -123,7 +123,7 @@ class Steps(unittest.TestCase):
             ("a person's resume", {"retry": "reuse"}, ["resume"]),
             ("a person's answer", {"retry": "reuse", "answer": "yes", "question": "which?"}, ["answer"]),
             ("a drop", {"state": "dropped", "dropped_why": "obsolete"}, ["drop"]),
-            ("an arm by the owner", {"owner_armed": True}, ["arm"]),
+            ("an arm by the owner is not an intervention", {"owner_armed": True}, []),
             ("the hold-arm hand check", {"hand_armed": True}, []),
             ("a branch head that is not the job's last push", {"state": "blocked", "note": "moved: the branch head 862e895 is not the job's last push 0746b09"}, ["push"]),
         ]
@@ -205,15 +205,15 @@ class Report(unittest.TestCase):
         self.assertIn("5 sampled", said)
         for want in (
             "clean #1 merged unattended",
-            "pushed #2 merged merge-ready with a person: push (github+log: 1 commit no job pushed, from ccccccc; havne1: typo)",
-            "asked #3 merged merge-ready with a person: answer (records: round 1)",
+            "pushed #2 merged with a person: push (github+log: 1 commit no job pushed, from ccccccc; havne1: typo)",
+            "asked #3 merged with a person: answer (records: round 1)",
             "gone #4 dropped not merge-ready: drop (records+log: not needed; havne1: gone)",
             "open - draft open",
             "unattended 1 of 20 (5%), ship line 70% (14 of 20): undecided; 15 not started yet",
             "interventions 3 over 3 items: drop 1, answer 1, push 1",
             "found by: records 2, github 1, log 2",
             "blocked 0, lost 0, unverified 0; other not merge-ready: dropped 1; open 1",
-            "hand-step log " + str(self.log) + ": 3 lines, 2 on sampled items, 1 outside the sample, 2 unreadable",
+            "hand-step log " + str(self.log) + ": 3 lines, 2 step lines on sampled items, 1 outside the sample, 2 unreadable",
             "log, outside the sample: ghost slug re-tag (havne1: stale)",
         ):
             self.assertIn(want, said)
@@ -225,6 +225,7 @@ class Report(unittest.TestCase):
         hub.down = True
         said = "\n".join(self.go(hub))
         self.assertIn("is missing: steps come from the records and GitHub only", said)
+        self.assertIn(f"read 2 records from {dispatch_state.jobs_dir(self.cfg.state_dir)}; jobs started since", said)
         self.assertIn("github unread for clean #1, its pushes unchecked: network down", said)
         self.assertIn("lost - lost not merge-ready", said)
         self.assertIn("clean #1 merged unattended", said)
@@ -234,12 +235,26 @@ class Report(unittest.TestCase):
         self.log.write_text(json.dumps({"item": "clean", "kind": "fix", "by": "havne1"}), encoding="utf-8")
         with mock.patch.dict(os.environ, {dispatch_m68.LOG_ENV: str(self.log)}):
             said = "\n".join(self.go(self.hub()))
-        self.assertIn("clean #1 merged merge-ready with a person: fix (log: havne1)", said)
+        self.assertIn("clean #1 merged with a person: fix (log: havne1)", said)
         self.out.clear()
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop(dispatch_m68.LOG_ENV, None)
             dispatch_m68.report(self.cfg, self.out.append, SINCE, None, self.hub(), NOW, DEAD)
         self.assertIn("no hand-step log given (--log or LLMORCH_M68_LOG)", "\n".join(self.out))
+
+    def test_an_arm_is_reported_on_its_own_line_and_never_makes_an_item_attended(self):
+        self.put(rec("owned", hour=1, pr=1, state="merge-ready", owner_armed=True), rec("hand", hour=1, pr=3, state="merge-ready"))
+        self.log.write_text(json.dumps({"item": "hand", "kind": "manual arm", "by": "havne1", "why": "checked"}), encoding="utf-8")
+        said = "\n".join(self.go(self.hub()))
+        for want in ("owned #1 merge-ready unattended", "hand #3 merge-ready unattended", "unattended 2 of 20 (10%)",
+                     "interventions 0 over 0 items: none",
+                     "arms, not counted under M-68: 2: owned (records: armed by the owner); hand (log: havne1: checked)"):
+            self.assertIn(want, said)
+
+    def test_no_records_says_where_it_looked(self):
+        said = "\n".join(self.go(self.hub()))
+        self.assertIn(f"read 0 records from {dispatch_state.jobs_dir(self.cfg.state_dir)}", said)
+        self.assertIn("no job records there: run from the checkout whose records folder holds them", said)
 
     def test_a_fault_the_dispatcher_recovered_from_is_counted_and_the_records_stay_untouched(self):
         self.put(rec("a", 0, state="failed", fault="failed", pr=1), rec("a", 1, hour=2, retry="fresh", state="merge-ready", pr=1))
