@@ -20,6 +20,8 @@ Kept without that proof:
 - **Safety pins:** {safety_pins} A safety pin is folded or cut only with its mutant rerun against the case that keeps it, and the mutant and result recorded in the pull request body.
 - **One end-to-end case per user-facing flow.**
 
+Fold second: a case the coverage run flags redundant but that stays (fix proof, safety pin, order or timing, ABI-null, table pin, mutant-proven) gets a fold attempt before it is kept. Move its assertions into the related case or a table row so every check survives while the case count and setup lines fall. A fix proof or safety pin folds only with the mutant rerun against the keeping case, recorded in the pull request body. A case kept after the attempt carries a written reason it cannot be folded (what it alone pins and why its assertions cannot join another case).
+
 Everything else is cut or folded:
 - **Comments:** strip all test comments except tool directives and a rare one-line `trap:`.
 - **Tables:** one row per distinct behavior class, not per value; boundary rows only at a real boundary.
@@ -40,10 +42,10 @@ A new case states in its pull request what it pins that nothing else does. A fix
 2. **Budget:** lines to cut = test lines - {ratio} x product lines. Split it across areas by each area's share of test lines; write each target before cutting.
 3. **Time:** {slow_cmd} lists the slowest cases; take those no open branch owns. Fake the wait, fold or cut; record seconds before and after per case.
 4. **Cut an area:** {cover_cmd} names the next area and its redundant cases; skip an area an open branch or lane owns. Coverage is the union over every test tier: a case outside the coverage run (another tier, a script test) that covers a line keeps it, and a case only those cover stays. One area per pull request, under the review cap; what is left goes in the report.
-5. **Stop rule:** keep cutting until the area meets its target, or every remaining case over the target has a written reason (what it alone pins).
+5. **Stop rule:** keep cutting and folding until the area meets its target, or every remaining case over the target has a written reason it cannot be folded (what it alone pins).
 6. **Gate:** the `llmorch-sweep-guardrails` gate; a failing cut goes back in, named in the report. Measure again.
 7. **Open the pull request** by the project's workflow. Never merge it.
 
 ## Report
 
-Lead with test lines, product lines and their ratio, case count and seconds, before and after, and the distance to the target ratio. Then per area: target, lines and cases cut or folded, coverage kept, time cuts, fix proofs and safety pins folded (mutants rerun), anything put back. Comment strips, time cuts, cuts and folds are separate commits.
+Lead with test lines, product lines and their ratio, case count and seconds, before and after, and the distance to the target ratio. Then per area: target, lines and cases cut, lines and cases folded (counted apart from cuts), coverage kept, kept cases with their cannot-fold reasons, time cuts, fix proofs and safety pins folded (mutants rerun), anything put back. Comment strips, time cuts, cuts and folds are separate commits.
