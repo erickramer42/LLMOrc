@@ -260,7 +260,7 @@ question can be cut alone.
 ## M-71: Releasing a Hosted-Supported Blocker From the Hand Check, on M-54's Labels
 
 Status: Registered 2026-12-22; no label exists before 2026-12-28, so it is scored at M-54's stop.
-Registered: pending
+Registered: 687e4874f0ad157fe8565653d499468e556ac0fc
 
 Question: of the blockers the release rule of [ADR-0167](review-pipeline-checks.md#adr-0167-a-blocker-the-hosted-check-supports-posts-without-a-hand-check-off-by-default)
 would post with no hand check, how many are valid? The rule releases a blocker whose final hosted row is `supported`, whose quote is
