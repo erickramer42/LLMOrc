@@ -103,23 +103,37 @@ def subject(tool: str, tool_input: dict) -> str:
 
 SEGMENT = re.compile(r"[;&|\n]+")
 VALUE_OPTIONS = {"-s", "--source", "--pathspec-from-file"}
+GIT_VALUE_OPTIONS = {"-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"}
 
 
-def _restored_paths(segment: str) -> Optional[List[str]]:
-    try:
-        words = shlex.split(segment)
-    except ValueError:
+def _in(base: str, directory: str) -> Optional[str]:
+    if not directory or directory.startswith("~") or "$" in directory:
         return None
-    if "git" not in words:
-        return []
-    words = words[words.index("git") + 1:]
-    if not words or words[0] not in ("checkout", "restore"):
-        return []
-    rest = words[1:]
+    full = os.path.normpath(os.path.join(base, directory))
+    return full if os.path.isdir(full) else None
+
+
+def _restored(words: List[str], base: str) -> Optional[Tuple[str, List[str]]]:
+    where, i = base, 1
+    while i < len(words) and words[i].startswith("-"):
+        if words[i] == "-C":
+            if i + 1 >= len(words):
+                return None
+            where = _in(where, words[i + 1])
+            if where is None:
+                return None
+            i += 2
+        elif words[i] in GIT_VALUE_OPTIONS:
+            i += 2
+        else:
+            i += 1
+    if i >= len(words) or words[i] not in ("checkout", "restore"):
+        return None
+    rest = words[i + 1:]
     if "--" in rest:
-        return rest[rest.index("--") + 1:] or None
-    if words[0] == "checkout":
-        return None
+        return where, rest[rest.index("--") + 1:]
+    if words[i] == "checkout":
+        return where, []
     paths, skip = [], False
     for w in rest:
         if skip:
@@ -128,27 +142,51 @@ def _restored_paths(segment: str) -> Optional[List[str]]:
             skip = True
         elif not w.startswith("-"):
             paths.append(w)
-    return paths or None
+    return where, paths
 
 
 def paths_clean(command: str, cwd: str) -> bool:
-    """Whether every path a git checkout or restore in the command names has no uncommitted change."""
-    named: List[str] = []
+    """Whether every path a git checkout or restore in the command names has no uncommitted change, read where the command runs."""
+    here: Optional[str] = cwd if cwd and os.path.isdir(cwd) else None
+    checks: List[Tuple[str, List[str]]] = []
     for segment in SEGMENT.split(command):
-        if "git" not in segment:
+        if "git" not in segment and not re.match(r"\s*(?:cd|pushd|popd)\b", segment):
             continue
-        paths = _restored_paths(segment)
-        if paths is None:
+        if "\\" in segment:
             return False
-        named += paths
-    if not named or not cwd:
+        try:
+            words = shlex.split(segment)
+        except ValueError:
+            return False
+        if not words:
+            continue
+        if words[0] in ("cd", "pushd", "popd"):
+            if words[0] == "popd" or len(words) != 2 or here is None:
+                return False
+            here = _in(here, words[1])
+            if here is None:
+                return False
+        elif "git" in words:
+            if here is None:
+                return False
+            git = words[words.index("git"):]
+            if not {"checkout", "restore"} & set(git):
+                continue
+            found = _restored(git, here)
+            if found is None or not found[1]:
+                return False
+            checks.append(found)
+    if not checks:
         return False
-    try:
-        done = subprocess.run(["git", "-C", cwd, "status", "--porcelain", "--", *named], capture_output=True, text=True,
-                              timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return done.returncode == 0 and not done.stdout.strip()
+    for where, paths in checks:
+        try:
+            done = subprocess.run(["git", "-C", where, "status", "--porcelain", "--", *paths], capture_output=True,
+                                  text=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        if done.returncode != 0 or done.stdout.strip():
+            return False
+    return True
 
 
 def hits(rules: List[Rule], data: dict) -> List[Rule]:

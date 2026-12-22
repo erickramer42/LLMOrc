@@ -223,6 +223,15 @@ class RestoreCleanPathsTests(unittest.TestCase):
         subprocess.run(["git", "add", "."], cwd=self.repo, check=True, capture_output=True)
         subprocess.run(["git", "commit", "-qm", "c"], cwd=self.repo, check=True, capture_output=True)
         (self.repo / "b.txt").write_text("y\n", encoding="utf-8")
+        self.other = self.repo / "other"
+        self.other.mkdir()
+        for args in (["init", "-q"], ["config", "user.email", "a@b"], ["config", "user.name", "n"]):
+            subprocess.run(["git", *args], cwd=self.other, check=True, capture_output=True)
+        for name in ("a.txt", "c.txt"):
+            (self.other / name).write_text("x\n", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=self.other, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-qm", "c"], cwd=self.other, check=True, capture_output=True)
+        (self.other / "a.txt").write_text("y\n", encoding="utf-8")
         root = Path(__file__).resolve().parent.parent
         files = [root / "profiles" / "havne" / "coordination-deny.json", root / "plugin" / "hooks" / "deny.example.json"]
         self.rule_sets = [deny_commands.load_rules(f) for f in files]
@@ -243,10 +252,19 @@ class RestoreCleanPathsTests(unittest.TestCase):
             ("git checkout HEAD -- a.txt b.txt", True),
             ("git restore a.txt && git restore b.txt", True),
             ("git restore 'a.txt", True),
+            ("cd {other} && git checkout origin/main -- a.txt", True),
+            ("cd {other} && git checkout origin/main -- c.txt", False),
+            ("cd {other}; git --no-pager restore a.txt; git restore c.txt", True),
+            ("cd {other} && cd .. && git restore a.txt", False),
+            ("cd nope && git restore a.txt", True),
+            ("cd && git restore a.txt", True),
+            ("git -C {other} checkout HEAD -- a.txt; git restore a.txt", True),
+            ("git --no-pager restore a.txt; git restore a.txt", False),
+            ("git restore sub\\a.txt", True),
             ("git restore --staged b.txt", False),
         ]:
             with self.subTest(command):
-                self.assertEqual(self.asks(command), [asks] * len(self.rule_sets))
+                self.assertEqual(self.asks(command.format(other=self.other.as_posix())), [asks] * len(self.rule_sets))
 
 
 class HavneDenyFileTests(unittest.TestCase):
