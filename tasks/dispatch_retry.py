@@ -31,6 +31,8 @@ def faulted(records: List[dict]) -> List[dict]:
 def pause(rec: dict) -> Optional[str]:
     """What the record's continued round would answer: a wall or token stop, or uncommitted work kept after a tool stop or
     after a lost or failed round; None for any other end."""
+    if rec.get("trunk_moved"):
+        return None
     if rec["state"] in ("stopped", "unfinished") and rec.get("stop") in PAUSES:
         return rec["stop"]
     if rec["state"] != "unfinished":
@@ -149,9 +151,8 @@ def _continue(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dis
     moved = [] if rec.get("pr") else dispatch_done.trunk_changed(cfg, rec, run)
     if moved:
         dispatch_job.keep_worktree(cfg, Path(rec["worktree"]), run)
-        rec.update(state="unfinished", stop=None, note=f"{rec['state']} ({stop}); the trunk changed its files since ({', '.join(moved[:5])}): "
-                   f"check the item still holds before a round continues it, work kept in {rec['worktree']}")
-        dispatch_state.write(cfg.state_dir, rec)
+        rec.update(state="unfinished", trunk_moved=moved[:5], note=f"{rec['state']} ({stop}); the trunk changed its files since ({', '.join(moved[:5])}): "
+                   f"check the item still holds, then `dispatch resume {rec['item']} --project {cfg.project}` continues it in {rec['worktree']}")
         dispatch_run.notice(cfg, rec, notify)
         dispatch_state.write(cfg.state_dir, rec)
         return f"{rec['item']}: not continued after {after}: the trunk changed its files ({', '.join(moved[:5])})"

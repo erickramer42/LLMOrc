@@ -128,10 +128,25 @@ class Moved(Base):
 
     def test_a_wall_stop_whose_files_the_trunk_changed_is_kept_for_a_person_not_continued(self):
         recs = self.retry(self.stopped(), True)
-        self.assertEqual((len(recs), recs[0]["state"], recs[0]["stop"]), (1, "unfinished", None))
-        self.assertIn("abc1234", recs[0]["note"])
+        self.assertEqual((len(recs), recs[0]["state"], recs[0]["stop"], recs[0]["trunk_moved"]), (1, "unfinished", "wall", ["abc1234"]))
+        self.assertIn("dispatch resume x --project demo", recs[0]["note"])
         self.assertIn("still holds", self.sent[-1])
         self.popen.assert_not_called()
+
+    def test_a_second_fill_after_the_hold_neither_reads_the_trunk_nor_tells_again(self):
+        first = self.retry(self.stopped(), True)
+        told, calls = len(self.sent), []
+        dispatch_retry.retry_all(self.cfg, FakeHub(), first, self.notify, self.said.append, self.popen,
+                                 lambda cmd, **k: calls.append(cmd) or completed(""), lambda: 64.0, lambda cfg: None)
+        self.assertEqual((calls, len(self.sent), len(self.disk())), ([], told, 1))
+        self.assertEqual(dispatch_retry.paused(first), [])
+
+    def test_resume_continues_a_held_record_and_the_new_round_is_free_of_the_hold(self):
+        first = self.retry(self.stopped(), True)
+        with mock.patch("tasks.dispatch_retry.unpushed", return_value=True):
+            dispatch_retry.resume(self.cfg, "x", first, popen=self.popen, run=lambda cmd, **k: completed(""))
+        recs = self.disk()
+        self.assertEqual((len(recs), recs[-1]["retry"], recs[-1].get("trunk_moved")), (2, "reuse", None))
 
     def test_the_same_stop_with_no_trunk_change_on_its_files_is_continued(self):
         recs = self.retry(self.stopped(), False)
