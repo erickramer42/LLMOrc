@@ -34,10 +34,11 @@ class Waited(Exception):
 
 
 class BuildCase(LockCase):
-    def build(self, tree="/w/a", sleep=None, environ=None, floor=0.0, clock=time.time, **readers):
+    def build(self, tree="/w/a", sleep=None, environ=None, floor=0.0, clock=time.time, start_of=lambda pid: None,
+              **readers):
         me = test_lock.Who(LIVE, LIVE, tree, 3600.0)
         tests = test_lock.Queue(self.root, "verify", me, is_alive=lambda pid: pid != DEAD,
-                                sleep=sleep or self.fail_sleep, clock=clock, table=lambda: None)
+                                sleep=sleep or self.fail_sleep, clock=clock, table=lambda: None, start_of=start_of)
         return build_lock.BuildLock.of(tests, floor, {} if environ is None else environ, **readers)
 
     def lock(self, **files):
@@ -105,11 +106,44 @@ class LineTests(BuildCase):
             self.build(sleep=lambda _: (_ for _ in ()).throw(Waited())).take(False, "c", self.said.append)
         self.assertFalse((self.root / "build.lock").exists())
 
-    def test_a_dead_holders_slot_is_taken_at_once(self):
-        self.lock(winpid=DEAD)
-        self.build().take(False, "c", self.said.append)
-        self.assertEqual((self.root / "build.lock" / "tree").read_text(encoding="utf-8"), "/w/a\n")
-        self.assertEqual(self.said, [])
+    def test_a_gone_holders_slot_is_taken_at_once_and_a_live_ones_is_waited_for(self):
+        cases = (("its pid is dead", DEAD, None, 7, True),
+                 ("another process took its pid", LIVE, f"{LIVE} 6", 7, True),
+                 ("its pid runs at the written start", LIVE, f"{LIVE} 7", 7, False),
+                 ("winstart names a pid a script wrote over", LIVE, f"{DEAD} 6", 7, False),
+                 ("its start cannot be read", LIVE, f"{LIVE} 6", None, False),
+                 ("a shell script's holder with no winstart", LIVE, None, 7, False))
+        for name, winpid, written, now, taken in cases:
+            with self.subTest(name):
+                shutil.rmtree(self.root / "build.lock", ignore_errors=True)
+                self.said = []
+                held = self.lock(winpid=winpid)
+                if written:
+                    (held / "winstart").write_text(f"{written}\n", encoding="utf-8")
+                slot = self.build(sleep=lambda _: (_ for _ in ()).throw(Waited()), start_of=lambda pid, now=now: now)
+                if not taken:
+                    with self.assertRaises(Waited):
+                        slot.take(False, "c", self.said.append)
+                    slot.drop()
+                    continue
+                slot.take(False, "c", self.said.append)
+                self.assertEqual((held / "tree").read_text(encoding="utf-8"), "/w/a\n")
+                self.assertEqual(((held / "winstart").read_text(encoding="utf-8"), self.said), (f"{LIVE} 7\n", []))
+                slot.drop()
+
+    def test_the_holders_start_follows_the_pid_its_winpid_names(self):
+        starts = {LIVE: 7, 4242: 9}
+        slot = self.build(start_of=starts.get)
+        slot.take(False, "c", self.said.append)
+        winstart = self.root / "build.lock" / "winstart"
+        self.assertEqual(winstart.read_text(encoding="utf-8"), f"{LIVE} 7\n")
+        slot.q.mark(4242)
+        self.assertEqual(winstart.read_text(encoding="utf-8"), "4242 9\n")
+        slot.q.mark(31)
+        self.assertFalse(winstart.exists())
+        slot.q.mark(None)
+        self.assertEqual(winstart.read_text(encoding="utf-8"), f"{LIVE} 7\n")
+        slot.drop()
 
     def test_the_waiting_line_repeats_when_it_changes_and_not_on_each_poll(self):
         held = self.lock(winpid=LIVE, pid=LIVE)
