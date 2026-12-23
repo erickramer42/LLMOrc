@@ -432,3 +432,14 @@ def retry_all(cfg: Config, hub: Optional[Hub], records: List[dict], notify: disp
             say(start(cfg, hub, rec, records, notify, popen, run))
         except (JobError, OSError) as exc:
             say(f"{rec['item']}: no retry: {exc}")
+    for rec in fix_due(records):
+        try:
+            say(dispatch_run.start_due(cfg, hub, rec, records, notify, popen))
+        except (JobError, OSError) as exc:
+            say(f"{rec['item']}: its kept fix round did not start: {exc}")
+
+
+def fix_due(records: List[dict]) -> List[dict]:
+    """The latest record of each item whose fix round the start gate refused, while its pull request is still the job's."""
+    return [r for r in dispatch_state.latest_per_item(records)
+            if r.get("fix_due") and r.get("pr") and r["state"] not in ("running", "merged", "closed", "dropped")]

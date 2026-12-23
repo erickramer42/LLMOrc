@@ -168,7 +168,8 @@ def slot_free(cfg: Config) -> bool:
     records = dispatch_state.read_all(cfg.state_dir)
     entries, _ = dispatch_queue.plan(items, records, cfg.max_jobs, cfg.max_open, None, 0.0, dispatch_state.live, None, cfg.batch_max,
                                      dispatch_admit.Admission(cfg).hold)
-    return (bool(dispatch_retry.queued(records)) or bool(dispatch_retry.lean_due(cfg, records)) or any(e.blocker is None for e in entries)
+    return (bool(dispatch_retry.queued(records) or dispatch_retry.fix_due(records)) or bool(dispatch_retry.lean_due(cfg, records))
+            or any(e.blocker is None for e in entries)
             or dispatch_batch.due(records, items, cfg.batch_max, _waits_retry(records), dispatch_state.live))
 
 

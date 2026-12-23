@@ -12,6 +12,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from plugin.hooks import deny_commands  # noqa: E402
 from tasks import (  # noqa: E402
+    dispatch,
     dispatch_budget,
     dispatch_config,
     dispatch_job,
@@ -207,6 +208,23 @@ class FixModel(Base):
                 cfg = make_config(self.root, state_dir=self.root / name, fix_rounds=3)
                 said, new = self.fix(cfg, *earlier)
                 self.assertEqual((new["round"], new["effort"]), (len(earlier) + 1, want))
+
+    def test_a_fix_round_the_start_gate_refused_is_kept_and_the_next_fill_starts_it(self):
+        task = self.keep(job(state="held", pr=7, head=HEAD))[0]
+        hub = FakeHub(raw_pull())
+        with mock.patch.object(dispatch_run, "start_gate", return_value="all 2 job slots are in use"):
+            said = dispatch_run.start_fix(self.cfg, hub, task, [task], "red", self.notify, self.popen)
+            self.assertIn("kept, fill starts it when the gate opens", said)
+            dispatch_retry.retry_all(self.cfg, hub, self.disk(), self.notify, self.said.append, self.popen)
+        self.popen.assert_not_called()
+        self.assertEqual([r.get("fix_due") for r in self.disk()], ["red"])
+        with mock.patch("tasks.dispatch.lines_of", return_value=[]):
+            self.assertTrue(dispatch.slot_free(self.cfg))
+        with mock.patch.object(dispatch_run, "start_gate", return_value=None):
+            dispatch_retry.retry_all(self.cfg, hub, self.disk(), self.notify, self.said.append, self.popen)
+            dispatch_retry.retry_all(self.cfg, hub, self.disk(), self.notify, self.said.append, self.popen)
+        self.popen.assert_called_once()
+        self.assertEqual([(r["kind"], r["state"], r.get("fix_due")) for r in self.disk()], [("task", "held", None), ("fix", "running", None)])
 
     def test_a_fix_round_after_the_first_runs_one_model_up(self):
         first = job(kind="fix", round=1, state="held", pr=7, head=HEAD)

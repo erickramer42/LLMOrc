@@ -369,14 +369,25 @@ def _unneeded(cfg: Config, hub: Hub, rec: dict, problem: str) -> Optional[dict]:
     return None if changes.get("trouble") else changes
 
 
+def start_due(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: Notify, popen: Callable) -> str:
+    """The fix round the start gate refused for this record, tried again; the caller holds the start lock."""
+    return _fix_locked(cfg, hub, rec, records, rec["fix_due"], notify, popen, None)
+
+
 def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: str, notify: Notify,
                 popen: Callable, extra: Optional[dict]) -> str:
     disk = dispatch_state.read_all(cfg.state_dir)
     if any(r["kind"] == "fix" and r.get("pr") == rec["pr"] and dispatch_state.live(r) for r in disk):
         return f"#{rec['pr']}: a fix job is already running"
     waits = start_gate(cfg, disk)
-    if waits:
+    if waits and extra:
         return f"no fix job for #{rec['pr']}: {waits}"
+    if waits:
+        rec["fix_due"] = problem
+        dispatch_state.write(cfg.state_dir, rec)
+        return f"no fix job for #{rec['pr']}: {waits}; kept, fill starts it when the gate opens"
+    if rec.pop("fix_due", None):
+        dispatch_state.write(cfg.state_dir, rec)
     known = {(r["item"], r["round"]): r for r in [*records, *disk]}.values()
     fixes = [r for r in known if r["item"] == rec["item"] and r["kind"] == "fix" and not r.get("retry") and not r.get("config")]
     scope = _scope(hub, cfg, rec, fixes, extra) if extra else {}
