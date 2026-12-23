@@ -11,6 +11,7 @@ from pathlib import Path
 from llmorch.profiles import ProfileError
 from tasks import (
     board_handoff,
+    ci_block,
     dispatch,
     escape_loop,
     gh_webhook,
@@ -321,8 +322,12 @@ def _session_parsers(sub) -> None:
                     help="save it to this absolute path instead of notify.inbox_file")
     cw = sub.add_parser("ci-wait", help="Wait on the CI of a pushed commit (ADR-0013)")
     cw.add_argument("--project", required=True)
-    cw.add_argument("--session", required=True, metavar="INBOX_FILE",
-                    help="the waiting session's inbox file, as pr-notify-inbox --to saved it")
+    cw.add_argument("--session", metavar="INBOX_FILE",
+                    help="the waiting session's inbox file, as pr-notify-inbox --to saved it (required unless --block)")
+    cw.add_argument("--block", action="store_true",
+                    help="wait in this command and print the result, for a session with no inbox: exit 0 green, 1 red, 2 open")
+    cw.add_argument("--timeout-min", type=float, default=ci_block.TIMEOUT_MIN,
+                    help="--block: give up after this many minutes (default %(default)g)")
     cw.add_argument("--branch", required=True)
     cw.add_argument("--sha", required=True, help="the full commit pushed")
     cw.add_argument("--run-id", type=int, help="wait on this workflow run alone")
@@ -501,10 +506,29 @@ def _ci_watch(board: Board, project: str) -> int:
     return 1 if failed else 0
 
 
+def _ci_block(board: Board, args) -> int:
+    if not pr_ci.SHA.match(args.sha) or not args.branch.strip():
+        print(json.dumps({"error": "--branch and the full 40-character lowercase --sha are needed"}))
+        return 1
+    secret = pr_service.token()
+    try:
+        repo = pr_review.github_project(board, args.project).github
+    except (TaskError, ProjectError, OSError) as exc:
+        print(json.dumps({"error": str(exc)}))
+        return 1
+    code, line = ci_block.block(lambda: GitHub(repo, secret), args.branch, args.sha, args.run_id, args.dispatch, args.timeout_min)
+    print(pr_service.redact(line, secret))
+    return code
+
+
 def _ci(board: Board, args) -> int:
     if args.command == "ci-watch":
         return _ci_watch(board, args.project)
+    if args.block:
+        return _ci_block(board, args)
     try:
+        if not args.session:
+            raise TaskError("ci-wait needs --session <inbox file>, or --block to wait in the command")
         line = pr_ci.waiter(args.session, args.branch, args.sha, args.run_id, datetime.now(), args.dispatch)
         where = pr_ci.register(board, args.project, line)
     except (TaskError, OSError) as exc:
