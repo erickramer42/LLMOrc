@@ -240,7 +240,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
         elif dispatch_job.capped(log):
             changes.update(_stopped(hub, rec, dispatch_budget.Trip("cost", "cost: the client stopped at its own max_cost_usd")))
         elif client.code != 0 and not done:
-            changes.update(state="failed", note=f"the client exited {client.code} with no result")
+            changes.update(state="failed", fault="failed", note=f"the client exited {client.code} with no result")
         elif rec.get("report"):
             changes.update(_reported(cfg, rec, tree, log, run))
         elif rec["kind"] == "task" and dispatch_job.asked(log, cfg.report_to) and not dispatch_end.end_check(hub, rec).get("pr"):

@@ -125,7 +125,7 @@ class Pause(unittest.TestCase):
         with mock.patch("tasks.dispatch_job.brief.build", return_value="the pr brief") as build:
             text = dispatch_job.footer(mock.Mock(), cfg, rec, "dispatch1", self.root, 7)
         self.assertEqual(text, "the pr brief")
-        self.assertEqual(build.call_args.kwargs, {"pr": 7, "only": None, "note": "look at the lock"})
+        self.assertEqual(build.call_args.kwargs, {"pr": 7, "only": None, "note": "look at the lock", "deep": mock.ANY})
         self.assertFalse((cfg.state_dir / "tasks").exists())
         self.assertNotIn("QUESTION", dispatch_job.prompt(text))
 
