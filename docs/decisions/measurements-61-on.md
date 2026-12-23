@@ -210,10 +210,10 @@ them stored mean recall would be 0.345, still under 0.35.
 
 ## M-70: Dispatcher Jobs That Finish Unattended After the Intervention Fixes
 
-Status: Registered 2026-12-22 and amended three times on 2026-12-23, before any sample; the sample starts with the first
-Havne dispatch item started after both the dispatcher bug fixes (arm method, denial guard, auto-resume) and the fix-round inputs
-(hand-check comment, review body, failing check log) are live in the main checkout. A fix that lands mid-sample is named in the result with its
-commit.
+Status: Registered 2026-12-22 and amended three times on 2026-12-23, before any sample; the sample starts with the first Havne
+dispatch item started after both the dispatcher bug fixes (arm method, denial guard, auto-resume) and the fix-round inputs (hand-
+check comment, review body, failing check log) are live in the main checkout. A fix that lands mid-sample is named in the result
+with its commit.
 Registered: 5574c38adb38d1b79b611a00b3146ac432a3d313
 Amended: 0043e782f92e946dae65d687c0d27f24a7169259
 Amended: 42525ef5e786b7b09022808fd25c36c23bc4c95f
@@ -253,10 +253,9 @@ not have answered it), while the quality close (test-only-observers), the takeov
 (boot-triage) and the three settled states stay counted, leaving 18 or 19 counted; the most common intervention is a push by a
 person after a hand check.
 
-Ship rule: 20 items; a counted share of 70% or more with a fault count of 0 or 1 keeps the dispatcher on for this repository, where
-it already runs (roadmap item dispatch-llmorch). Below 70%, or with 2 or more faults, means dispatch-llmorch goes back on hold, the
-result lists each intervention and fault with its cause, and another round of dispatcher fixes follows from those causes, with a
-successor measurement registered before those fixes land.
+Ship rule: 20 items; a counted share of 70% or more with a fault count of 0 or 1 keeps the dispatcher on for this repository
+(roadmap item dispatch-llmorch). Below 70%, or with 2 or more faults, dispatch-llmorch goes back on hold, the result lists each
+intervention and fault with its cause, and a successor measurement is registered before another round of fixes lands.
 
 ## M-71: Releasing a Hosted-Supported Blocker From the Hand Check, on M-54's Labels
 
