@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-from tasks import dispatch_m68, dispatch_state
+from tasks import dispatch_hold, dispatch_m68, dispatch_state
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import HubError
 from tasks.dispatch_m68 import Step
@@ -78,11 +78,11 @@ def lines_of(cfg: Config, since: datetime, now: datetime, hub=None, log: str = "
 
 def report(cfg: Config, say: Say, notify: Optional[Notify] = None, hours: int = HOURS, hub=None, log: Optional[str] = None,
            now: Optional[datetime] = None) -> None:
-    """The jobs a person touched in the last `hours`, said and, with a notifier, sent to report_to; writes no record."""
+    """The jobs a person touched in the last `hours` and each hold the project has on, said and, with a notifier, sent to report_to; writes no record."""
     now = now or datetime.now().astimezone()
     jobs, notes = lines_of(cfg, now - timedelta(hours=hours), now, hub, log or os.environ.get(dispatch_m68.LOG_ENV) or "")
     head = f"dispatch nightly {cfg.project}, {now.date().isoformat()}, last {hours} h: "
-    text = "\n".join([head + (f"{len(jobs)} jobs a person touched" if jobs else "no job a person touched"), *jobs, *notes])
+    text = "\n".join([head + (f"{len(jobs)} jobs a person touched" if jobs else "no job a person touched"), *dispatch_hold.lines(cfg), *jobs, *notes])
     for row in text.splitlines():
         say(row)
     if notify is not None:

@@ -15,6 +15,7 @@ from tasks import (
     dispatch_end,
     dispatch_env,
     dispatch_gate,
+    dispatch_hold,
     dispatch_job,
     dispatch_leave,
     dispatch_prepare,
@@ -183,8 +184,8 @@ def notice(cfg: Config, rec: dict, notify: Notify) -> None:
         text = report_text(rec, cfg)
     elif rec["state"] == "draft":
         text = f"{rec['item']} #{rec['pr']} draft"
-    elif rec["state"] == "ready" and cfg.arm == dispatch_end.HOLD:
-        text = f"{rec['item']} #{rec['pr']} ready, check it"
+    elif rec["state"] == "ready" and (held := dispatch_hold.arm_held(cfg)):
+        text = f"{rec['item']} #{rec['pr']} ready, " + ("check it" if held == dispatch_hold.DEFAULT["arm"] else f"not armed: arming {held}")
     else:
         return
     notify(key, text)

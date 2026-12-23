@@ -67,6 +67,13 @@ class FakeHub:
             raise HubError("network down")
         return self.commit_lists.get(number, [])
 
+    def open_pulls(self) -> List[dict]:
+        self.calls.append("open pulls")
+        if self.down:
+            raise HubError("network down")
+        return [{"number": n, "branch": p["headRefName"], "files": [f["path"] for f in p["files"]]}
+                for n, p in self.pulls.items() if p["state"] == "OPEN"]
+
     def for_branch(self, branch: str) -> List[int]:
         self.calls.append(f"branch {branch}")
         if self.down:

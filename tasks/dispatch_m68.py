@@ -111,6 +111,8 @@ def record_steps(item: str, rounds: List[dict]) -> List[Step]:
             out.append(Step(item, "fix", ["records"], f"round {rec['round']}, {'extra round' if rec.get('extra_round') else 'a round on a note'}"))
         if rec.get("retry") == "reuse" and not rec.get("continued"):
             out.append(Step(item, "answer" if rec.get("answer") else "resume", ["records"], f"round {rec['round']}"))
+        if rec.get("taken"):
+            out.append(Step(item, "fix", ["records"], f"round {rec['round']}, its pull request taken by a person's dispatch fix"))
         if rec["state"] == "dropped":
             out.append(Step(item, "drop", ["records"], str(rec.get("dropped_why") or "")))
         if str(rec.get("note") or "").startswith("moved:"):

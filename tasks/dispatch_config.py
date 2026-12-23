@@ -9,6 +9,8 @@ from typing import NamedTuple, Optional, Tuple
 from tasks.board import records_dir
 from tasks.projects import Project, ProjectError, load_project, projects_path
 
+SIZES = ("S", "S-M", "M", "M-L", "L")
+
 
 class DispatchError(ValueError):
     """The dispatch block is missing or cannot be used; the message names the fix."""
@@ -61,6 +63,8 @@ class Config(NamedTuple):
     task_note: Optional[Tuple[str, datetime]] = None
     pause_fill: bool = False
     prepare: Optional[Prepare] = None
+    done_when: bool = False
+    max_size: Optional[str] = None
 
     def budget(self, key: str) -> Optional[float]:
         return dict(self.budgets).get(key)
@@ -189,10 +193,21 @@ def _note(value, name: str) -> Optional[Tuple[str, datetime]]:
     return value["text"].strip(), until if until.tzinfo else until.astimezone()
 
 
+def _admission(value, name: str) -> Tuple[bool, Optional[str]]:
+    """(done_when, max_size) of the admission block: what a queued line must carry before a job starts on it."""
+    if value is None:
+        return False, None
+    if (not isinstance(value, dict) or set(value) - {"done_when", "max_size"} or not isinstance(value.get("done_when", False), bool)
+            or value.get("max_size", SIZES[0]) not in SIZES):
+        raise DispatchError(f"project {name!r}: dispatch.admission takes \"done_when\": true (a queued line says 'Done when: <text>') "
+                            f"and \"max_size\": one of {', '.join(SIZES)} (the tag's size= is at most this)")
+    return value.get("done_when", False), value.get("max_size")
+
+
 def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: Optional[Path] = None) -> Config:
     keys = ("client", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
             "budgets", "prices", "fix_rounds", "max_open", "batch_max", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "task_note",
-            "pause_fill", "prepare")
+            "pause_fill", "prepare", "admission")
     name = proj.name
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client", "settings_flag"} <= set(entry):
         raise DispatchError(f"project {name!r}: dispatch takes client, settings_flag, worktree_root and optional {', '.join(k for k in keys if k not in ('worktree_root', 'client', 'settings_flag'))}")
@@ -210,7 +225,9 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
     method = entry.get("merge_method", "merge")
     if method not in ("merge", "squash", "rebase"):
         raise DispatchError(f"project {name!r}: dispatch.merge_method takes merge, squash or rebase, whichever the repository allows")
+    done_when, max_size = _admission(entry.get("admission"), name)
     return Config(
+        done_when=done_when, max_size=max_size,
         project=name, arm=arm, merge_method=method, owner=proj.owner, cold_wait_min=_count(entry, "cold_wait_min", 120, name),
         lean_after_min=_count(entry, "lean_after_min", 1, name) if "lean_after_min" in entry else None, repo=proj.root, github=proj.github, client=_client(entry, name),
         settings_flag=_flag(entry, "settings_flag", name),
