@@ -405,41 +405,52 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
                 "Split the change to get a review.")
         record["review"] = _post(gh, proj, number, head, COMMENT, body)
     else:
-        made = _checkout(proj, number, head)
-        try:
-            payload = {"base": record.get("delta_from", base),
-                       "files": pr_settled.rule_files(proj, record),
-                       "question": pr_intent.question(QUESTION, number, record.get("design_intent"),
-                                                      pr_intent.decided(proj, record)),
-                       "earlier": record.get("earlier_findings") or [],
-                       **_delta_replies(proj, records, record, replies),
-                       **_unread_first(board, proj, records, record, changed),
-                       **({"moves": cut["payload"]} if cut else {})}
-            if grouped:
-                out, record["group_tasks"] = _post_groups(board, project, number, head, payload,
-                                                          grouped["groups"])
-            elif sides:
-                out = board.submit_pair(kinds.LARGE_DIFF_READ, project, head, payload,
-                                        sides, caller=f"pr-{number}")
-                out, record["pair_task"] = out["tasks"][0], out["tasks"][1]["task_id"]
-            else:
-                out = board.submit(kinds.LARGE_DIFF_READ, project, head, payload,
-                                   caller=f"pr-{number}", ahead=record["read"] == "delta")
-        except TaskError:
-            if made:
-                proj.remove_worktree(made, head)
-            raise
-        record["task_id"] = out["task_id"]
-        if cut or grouped:
-            record["moves"] = (cut or grouped)["record"]
-        if made:
-            record["worktree"] = str(made)
-        record.update(_tribunal_shadow(board, proj, number, record, old))
-        record.update(_shadow_copies(board, proj, number, record, old))
+        _start_read(board, project, proj, number, base, record, records, changed, replies,
+                     (cut, grouped, sides), old)
     if old is not None:
         _replaced(board, old, record, earlier)
     _save(path, record)
     return record
+
+
+def _start_read(board: Board, project: str, proj: Project, number: int, base: str, record: dict,
+                records: list, changed: list, replies: list, plan: tuple,
+                old: Optional[dict]) -> None:
+    """Posts the read task (or the pair, or the groups) of a submit into the record,
+    with its worktree, moves and shadow copies; plan is the cut, groups and sides."""
+    cut, grouped, sides = plan
+    head = record["head"]
+    made = _checkout(proj, number, head)
+    try:
+        payload = {"base": record.get("delta_from", base),
+                   "files": pr_settled.rule_files(proj, record),
+                   "question": pr_intent.question(QUESTION, number, record.get("design_intent"),
+                                                  pr_intent.decided(proj, record)),
+                   "earlier": record.get("earlier_findings") or [],
+                   **_delta_replies(proj, records, record, replies),
+                   **_unread_first(board, proj, records, record, changed),
+                   **({"moves": cut["payload"]} if cut else {})}
+        if grouped:
+            out, record["group_tasks"] = _post_groups(board, project, number, head, payload,
+                                                      grouped["groups"])
+        elif sides:
+            out = board.submit_pair(kinds.LARGE_DIFF_READ, project, head, payload,
+                                    sides, caller=f"pr-{number}")
+            out, record["pair_task"] = out["tasks"][0], out["tasks"][1]["task_id"]
+        else:
+            out = board.submit(kinds.LARGE_DIFF_READ, project, head, payload,
+                               caller=f"pr-{number}", ahead=record["read"] == "delta")
+    except TaskError:
+        if made:
+            proj.remove_worktree(made, head)
+        raise
+    record["task_id"] = out["task_id"]
+    if cut or grouped:
+        record["moves"] = (cut or grouped)["record"]
+    if made:
+        record["worktree"] = str(made)
+    record.update(_tribunal_shadow(board, proj, number, record, old))
+    record.update(_shadow_copies(board, proj, number, record, old))
 
 
 def _post_groups(board: Board, project: str, number: int, head: str, payload: dict,
