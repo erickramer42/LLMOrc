@@ -38,6 +38,7 @@ MERGE_SUBJECT = re.compile(r"\(#(\d+)\)\s*$|^Merge pull request #(\d+)")
 PR_SUFFIX = re.compile(r"\s*\(#\d+\)\s*$")
 WORD = re.compile(r"\w+")
 RECORD, FIELD = "\x1e", "\x1f"
+START = re.compile(RECORD + "(?=[0-9a-f]{40}" + FIELD + ")")
 CACHE_VERSION = 1
 
 
@@ -299,13 +300,15 @@ def _parse(record: str) -> tuple:
 
 def _fetch(repo: str, shas: list) -> dict:
     """The parsed commits among shas (a commit's text and changed lines never change): one git log
-    -p over the ones asked for, in no walk."""
+    -p over the ones asked for, in no walk; a record starts at the separator before a full sha, so
+    a changed line that holds the separator stays in its commit."""
+
     if not shas:
         return {}
     raw = _git(repo, ["log", "--no-walk=unsorted", "--stdin", "-p", "-U0", "--no-color", "--no-renames",
                       "--no-ext-diff", f"--format={RECORD}%H{FIELD}%h{FIELD}%cs{FIELD}%s{FIELD}%b{FIELD}"],
                stdin="".join(f"{s}\n" for s in shas).encode())
-    return dict(_parse(r) for r in raw.decode("utf-8", "replace").split(RECORD)[1:])
+    return dict(_parse(r) for r in START.split(raw.decode("utf-8", "replace"))[1:])
 
 
 def history(repo: str, tip: str, since: date, cache: Path | None = None) -> list:

@@ -84,6 +84,16 @@ class Hub:
         except (ValueError, KeyError, TypeError) as exc:
             raise HubError(f"gh pr list: unreadable answer ({type(exc).__name__})") from None
 
+    def open_pulls(self) -> List[dict]:
+        """Every open pull request as its number, branch and changed files."""
+        try:
+            listed = json.loads(self._gh("pr", "list", "--repo", self.repo, "--state", "open", "--limit", "100",
+                                         "--json", "number,headRefName,files") or "[]")
+            return [{"number": p["number"], "branch": p.get("headRefName") or "", "files": [f["path"] for f in p.get("files") or []]}
+                    for p in listed]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise HubError(f"gh pr list: unreadable answer ({type(exc).__name__})") from None
+
     def person_reviews(self, number: int, login: str, head: str) -> List[dict]:
         """The login's reviews at the head that comment or ask for changes, each with its inline comments."""
         base = f"repos/{self.repo}/pulls/{int(number)}"
