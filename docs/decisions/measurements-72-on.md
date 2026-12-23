@@ -4,8 +4,11 @@ The measurements from M-72: each prediction as registered, the result and the de
 
 ## M-72: The Combined Local Reader With Flow Facts and a Comment-Tolerant Quote Match on Corpus v2
 
-Status: Registered; no sample yet.
+Status: Registered 2026-12-23 and amended once on 2026-12-23, before any sample: the count-before-status line quotes the call's
+code with its comments and strings blanked, so pack and prompt label move to `f9-diff-facts-lean-flow-code` and `+combined3`;
+prediction and ship rule are unchanged. No sample yet.
 Registered: db97ead368c42058f54b8d6c08ebf72ccca190ad
+Amended: pending
 
 Question: do the fixes for [M-69](measurements-61-on.md#m-69-the-combined-local-reader-on-corpus-v2)'s miss lift the combined local reader to M-69's
 ship rule on corpus v2? M-69's causes, from its records and labels: (1) the checklist questions with a DIFF FACTS line (1 and 5)
@@ -17,8 +20,8 @@ quote left out, added or rewrote (c34dc2 #e1 `count_under_error`, 098384 #e1 `st
 
 One configuration, `LLMORCH_LOCAL_READER_COMBINED=1` as
 [ADR-0166](pr-reviews.md#adr-0166-one-setting-combines-lean-computed-facts-a-class-checklist-and-a-comment-tolerant-quote-match-for-the-local-reader-off-by-default)
-reads: pack `f8-diff-facts-lean-flow`, which adds a count-before-status line and a running-total line (on corpus v1 and v2 they
-appear on `loader_count` and `marshaling` only); prompt label `+combined2`, where questions 2, 4 and 5 apply only where their fact
+reads: pack `f9-diff-facts-lean-flow-code`, which adds a count-before-status line and a running-total line (on corpus v1 and v2 they
+appear on `loader_count` and `marshaling` only); prompt label `+combined3`, where questions 2, 4 and 5 apply only where their fact
 line appears; judge `j16-comment-tolerant-quotes`. The rest as M-69: `LLMORCH_PACK_FACTS_REPO` naming the Havne clone, gates G1+G2,
 the M-41 first stage, 9 corpus v2 fixtures topped up to 5 first attempts each (retries excluded), 45 in all. Items are labeled from
 `corpus score`'s unlabeled listing before the labeled score runs, by an Opus-family model under M-69's rules, a bias the result
