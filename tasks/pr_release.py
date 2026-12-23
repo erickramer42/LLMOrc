@@ -4,24 +4,38 @@ import re
 from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
 from llmorch import blocker_gates, hosted_check, thread_roles
-from llmorch.adjudication import HEDGE_PATTERNS, MIN_QUOTE_CHARS, addressed_text, evidence_sources
+from llmorch.adjudication import HEDGE_PATTERNS, MIN_QUOTE_CHARS, addressed_text, claim_identifiers, evidence_sources
 from llmorch.decisions import SUFFIX
+from llmorch.diff_reader import IDENT
 from tasks import pr_hand_check, pr_hosted
 from tasks.projects import worker_matches
 
-RELEASE_VERSION = "rl1"
+RELEASE_VERSION = "rl2"
 GATES = ("thread", "claim")
 VERSIONS = (hosted_check.HOSTED_CHECK_VERSION, hosted_check.HOSTED_CHECK_VERSION + SUFFIX)
 PASSES = "passes"
+NEAR_LINES = 20
+MIN_REASON_WORDS = 3
 
 
 class Facts(NamedTuple):
     """What a blocker's release reads besides its row: the worker that raised it, the diff of
-    the read it came from, each changed file of that read at the head, and the status of its repro."""
+    the read it came from, each changed file of that read at the head, the status of its repro,
+    and the diff of the read at this head, which the hosted check read."""
     worker: Optional[str]
     diff: str
     texts: Dict[str, str]
     repro: Optional[str]
+    checked: str = ""
+
+
+def _starts(quote: str, text: str) -> List[int]:
+    """Each 1-based line of the text where the quote starts, whitespace collapsed."""
+    want, span = hosted_check.squash(quote), max(1, len(quote.strip().splitlines()))
+    if want not in hosted_check.squash(text):
+        return []
+    lines = text.splitlines()
+    return [n + 1 for n in range(len(lines)) if want in hosted_check.squash("\n".join(lines[n:n + span]))]
 
 
 def locate(quote: str, texts: Dict[str, str], prefer: str) -> Optional[Tuple[str, int]]:
@@ -29,14 +43,39 @@ def locate(quote: str, texts: Dict[str, str], prefer: str) -> Optional[Tuple[str
     matches it (whitespace collapsed) but in a changed file alone; the blocker's own file first."""
     if len(re.sub(r"\s", "", quote)) < MIN_QUOTE_CHARS:
         return None
-    want, span = hosted_check.squash(quote), max(1, len(quote.strip().splitlines()))
     for path in sorted(texts, key=lambda p: p != prefer):
-        if want not in hosted_check.squash(texts[path]):
-            continue
-        lines = texts[path].splitlines()
-        for n in range(len(lines)):
-            if want in hosted_check.squash("\n".join(lines[n:n + span])):
-                return path, n + 1
+        starts = _starts(quote, texts[path])
+        if starts:
+            return path, starts[0]
+    return None
+
+
+def place(quote: str, blocker: dict, texts: Dict[str, str]) -> Optional[Tuple[str, int]]:
+    """Where the hosted quote ties to the blocker: a start in the blocker's own file within
+    NEAR_LINES lines of a start of the blocker's quote, else the located one when the claim names
+    a code identifier the hosted quote holds; None when neither."""
+    own = blocker["file"]
+    where = locate(quote, texts, own)
+    if where is None:
+        return None
+    if own in texts:
+        mine = _starts(blocker["quote"], texts[own])
+        near = [n for n in _starts(quote, texts[own]) if any(abs(n - m) <= NEAR_LINES for m in mine)]
+        if near:
+            return own, near[0]
+    return where if claim_identifiers(blocker["claim"]) & set(IDENT.findall(quote)) else None
+
+
+def _reason_held(reason, quote) -> Optional[str]:
+    """Why the row's reason or quote cannot stand in a posted review, else None."""
+    if not isinstance(reason, str) or not isinstance(quote, str):
+        return "the hosted reason or quote is not text"
+    if not reason.strip() or HEDGE_PATTERNS.search(reason):
+        return "the hosted reason is empty or hedges"
+    if len(reason.strip().splitlines()) > 1:
+        return "the hosted reason takes more than one line"
+    if len(reason.split()) < MIN_REASON_WORDS:
+        return f"the hosted reason is under {MIN_REASON_WORDS} words"
     return None
 
 
@@ -60,12 +99,15 @@ def _held(row: Optional[dict], blocker: dict, patterns: Tuple[str, ...], facts: 
         return f"the hosted row is {row.get('version')}, not {hosted_check.HOSTED_CHECK_VERSION}"
     if row.get("verdict") != hosted_check.SUPPORTED:
         return f"the hosted row is {row.get('verdict')}"
-    reason = str(row.get("reason") or "")
-    if not reason.strip() or HEDGE_PATTERNS.search(reason):
-        return "the hosted reason is empty or hedges"
-    if locate(str(row.get("quote") or ""), facts.texts, blocker["file"]) is None:
+    why = _reason_held(row.get("reason"), row.get("quote"))
+    if why:
+        return why
+    if locate(row["quote"], facts.texts, blocker["file"]) is None:
         return "the hosted quote is not in a changed file at the head"
-    if addressed_text(facts.diff):
+    if place(row["quote"], blocker, facts.texts) is None:
+        return (f"the hosted quote is not within {NEAR_LINES} lines of the blocker's quote "
+                "and names no identifier of its claim")
+    if addressed_text(facts.diff) or addressed_text(facts.checked):
         return "the read's diff carries addressed text"
     gated = _gate(blocker, facts)
     if gated:
@@ -75,16 +117,16 @@ def _held(row: Optional[dict], blocker: dict, patterns: Tuple[str, ...], facts: 
 
 def judge(blocker: dict, row: Optional[dict], patterns: Tuple[str, ...], facts_of: Callable[[dict], Facts],
           safety: bool) -> dict:
-    """One blocker's rl1 item: released with the located file, line, quote and reason, or the
+    """One blocker's rl2 item: released with the placed file, line, quote and reason, or the
     reason it stays held; a failure of any step is a hold."""
     out = {"finding": blocker["finding"], "version": (row or {}).get("version"), "released": False}
     try:
         why = ("a safety or abi pull request" if safety
                else _held(row, blocker, patterns, facts_of(blocker)))
         if why is None:
-            file, line = locate(row["quote"], facts_of(blocker).texts, blocker["file"])
+            file, line = place(row["quote"], blocker, facts_of(blocker).texts)
             return {**out, "released": True, "file": file, "line": line, "quote": row["quote"],
-                    "reason": row["reason"]}
+                    "reason": row["reason"].strip()}
         return {**out, "held": why}
     except Exception as exc:  # noqa: BLE001
         return {**out, "held": f"a step failed: {type(exc).__name__}: {str(exc)[:120]}"}
@@ -92,7 +134,7 @@ def judge(blocker: dict, row: Optional[dict], patterns: Tuple[str, ...], facts_o
 
 def decide(record: dict, blockers: List[dict], patterns: Tuple[str, ...], facts_of: Callable[[dict], Facts],
            safety: bool) -> List[dict]:
-    """The rl1 items of the blockers that wait for a hand check, read from the head's stored hosted rows."""
+    """The rl2 items of the blockers that wait for a hand check, read from the head's stored hosted rows."""
     rows = {i["finding"]: i for i in (record.get("hosted") or {}).get("items", [])}
     return [judge(b, rows.get(b["finding"]), patterns, facts_of, safety) for b in blockers]
 
