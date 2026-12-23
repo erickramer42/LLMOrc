@@ -72,14 +72,22 @@ def launch(cfg: Config, rec: dict, popen: Callable = subprocess.Popen) -> bool:
 
 def start_gate(cfg: Config, records: List[dict], free: Optional[Callable[[], Optional[float]]] = None,
                machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait) -> Optional[str]:
-    """Why a start waits (the stop-writes switch, no free job slot, memory under min_free_gb, the GPU loaded), or None."""
+    """Why a start waits (the stop-writes switch, no free job slot, memory under min_free_gb or unreadable under it, the GPU
+    loaded or unreadable), or None."""
     why = stop_writes.reason(project=cfg.project, repo=cfg.github)
     if why:
         return why
     if sum(1 for r in records if dispatch_state.live(r)) >= cfg.max_jobs:
         return f"all {cfg.max_jobs} job slots are in use"
-    room = (free or dispatch_job.free_gb)() if cfg.min_free_gb else None
-    if room is not None and room < cfg.min_free_gb:
+    if cfg.min_free_gb:
+        try:
+            room = (free or dispatch_job.free_gb)()
+        except (OSError, ValueError, AttributeError):
+            room = None
+        if not isinstance(room, (int, float)) or room != room:
+            return (f"free memory cannot be read, so min_free_gb {cfg.min_free_gb:g} holds the start: fix the memory read "
+                    "or set dispatch.min_free_gb to 0")
+    if cfg.min_free_gb and room < cfg.min_free_gb:
         return f"free memory {room:.1f} GB is under min_free_gb {cfg.min_free_gb:g}"
     return machine(cfg)
 

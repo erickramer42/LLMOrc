@@ -150,7 +150,7 @@ class PersonReview(Base):
             return completed(json.dumps(COMMENTS if "/comments" in args[-1] else REVIEWS))
         found = Hub("o/demo", run, token="").person_reviews(7, "owner1", HEAD)
         self.assertEqual(([r["id"] for r in found], asked),
-                         ([11, 12], ["repos/o/demo/pulls/7/reviews?per_page=100", "repos/o/demo/pulls/7/comments?per_page=100"]))
+                         ([11, 12], ["repos/o/demo/pulls/7/reviews?per_page=100&page=1", "repos/o/demo/pulls/7/comments?per_page=100&page=1"]))
         asked.clear()
         self.assertEqual((Hub("o/demo", run, token="").person_reviews(7, "nobody", HEAD), len(asked)), ([], 1))
 
