@@ -191,6 +191,7 @@ def call_agent(model: str, system_prompt: str, transcript: str,
         {"role": "user", "content": transcript},
     ]
     reason = "no attempts made"
+    attempt_temp = temperature
 
     for attempt in range(MAX_ATTEMPTS):
         window = gpu_guard.closed()
@@ -203,13 +204,14 @@ def call_agent(model: str, system_prompt: str, transcript: str,
             log.warning("    (%s: %s)", model, reason)
             break
         last = attempt == MAX_ATTEMPTS - 1
-        attempt_temp = temperature if attempt == 0 else TEMPERATURE_RETRY
         body, result, reason, correction, stats = send_once(
             model, messages, attempt_temp, validate, attempt, provider, deadline)
         if telemetry is not None:
             telemetry.append(stats)
         if reason is None:
             return result
+        if correction or body:
+            attempt_temp = TEMPERATURE_RETRY
         if correction:
             # The model replied, but unusably: say why and retry at once.
             messages.append({"role": "user", "content": correction})
