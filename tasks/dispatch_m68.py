@@ -275,7 +275,7 @@ def total_lines(rows: List[Row], sample: Sample) -> List[str]:
         for step in row.steps:
             kinds[step.kind] = kinds.get(step.kind, 0) + 1
     ordered = {k: kinds.get(k, 0) for k in (*KINDS, *sorted(set(kinds) - set(KINDS)))}
-    other = {k: states[k] for k in ("failed", "stopped", "question", "unfinished", "dropped", "closed")}
+    other = {k: states[k] for k in ("failed", "stopped", "question", "unfinished", "dropped", "closed", "done")}
     from_source = {s: sum(1 for r in rows for st in r.steps if s in st.sources) for s in ("records", "github", "log")}
     return [
         f"unattended {done} of {sample.target} ({percent}%), ship line {SHIP_PERCENT}% ({need(sample.target)} of {sample.target}): "
