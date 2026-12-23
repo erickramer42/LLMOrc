@@ -42,7 +42,8 @@ class Planted(unittest.TestCase):
         mutant = mutants.Mutant(1, "calc.py", 2, "x < 10", "x <= 10", "k")
         plan = mutants.Plan(self.tree, None, None, [mutant], state=mutants.state_dir(self.tree))
         mutated = mutants._mutated(mutant, SOURCE)
-        mutants._backup(plan, mutant, SOURCE, mutated)
+        with mock.patch.object(mutants.os, "getpid", return_value=0):
+            mutants._backup(plan, mutant, SOURCE, mutated)
         self.source.write_bytes(mutated)
 
     def run_git(self, cmd, **kw):

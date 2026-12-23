@@ -11,7 +11,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from agent_tools import build_log, ctest_log, runlog
+from agent_tools import build_log, ctest_log, lane_status, runlog
 from agent_tools.logtext import clean_lines, shorten
 
 _PLACEHOLDER = re.compile(r"\{(target|kill|file)\}")
@@ -171,7 +171,7 @@ def _backup(plan: Plan, m: Mutant, original: bytes, mutated: bytes) -> None:
     (plan.state / "pending.bak").write_bytes(original)
     (plan.state / "pending.json").write_text(json.dumps(
         {"file": m.file, "sha256": _sha(original), "mutated_sha256": _sha(mutated),
-         "mutant": m.index}), encoding="utf-8")
+         "mutant": m.index, "pid": os.getpid(), "started": lane_status.start_time(os.getpid())}), encoding="utf-8")
 
 
 def _restore(plan: Plan, path: Path, original: bytes) -> None:
@@ -184,6 +184,27 @@ def _restore(plan: Plan, path: Path, original: bytes) -> None:
     (plan.state / "pending.bak").unlink()
 
 
+def _journal(pending: Path) -> dict:
+    """The mutant journal; RestoreError naming the folder to clear when it cannot be read."""
+    try:
+        info = json.loads(pending.read_text(encoding="utf-8"))
+        if not isinstance(info, dict) or not {"file", "sha256", "mutant"} <= set(info):
+            raise ValueError("fields missing")
+    except ValueError as exc:
+        raise RestoreError(f"the mutant journal {pending} cannot be read ({exc}): check the worktree against git, "
+                           f"put back the planted file from pending.bak, then delete {pending.parent}") from None
+    return info
+
+
+def _planter_runs(info: dict) -> bool:
+    """Whether the process the journal names still runs as itself: alive, and its start time the recorded one or unreadable."""
+    pid = info.get("pid")
+    if not isinstance(pid, int) or not lane_status.alive(pid):
+        return False
+    began, now = info.get("started"), lane_status.start_time(pid)
+    return began is None or now is None or now == began
+
+
 def restore_pending(worktree, force: bool = False) -> str:
     """Put back the file a killed run left mutated; the one line saying so, or an empty string
     when nothing was pending. Unless forced, a file that is neither the original nor the mutant
@@ -193,7 +214,7 @@ def restore_pending(worktree, force: bool = False) -> str:
     pending = state / "pending.json"
     if not pending.is_file():
         return ""
-    info = json.loads(pending.read_text(encoding="utf-8"))
+    info = _journal(pending)
     original = (state / "pending.bak").read_bytes()
     if _sha(original) != info["sha256"]:
         raise RestoreError(f"the backup in {state} does not match its checksum")
@@ -203,6 +224,9 @@ def restore_pending(worktree, force: bool = False) -> str:
         raise RestoreError(f"{info['file']} was edited after a killed run planted M{info['mutant']} "
                            f"in it: its original is {state / 'pending.bak'}; "
                            "run `mutants --recover` to overwrite the file with it")
+    if not force and _planter_runs(info):
+        raise RestoreError(f"the run that planted M{info['mutant']} in {info['file']} (pid {info['pid']}) still runs: "
+                           "let it finish; `mutants --recover` puts the file back now and spoils that run")
     _restore(Plan(root, None, None, [], state=state), path, original)
     return f"restored {info['file']} (mutant M{info['mutant']}) and touched it"
 
