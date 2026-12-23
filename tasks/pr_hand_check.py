@@ -3,7 +3,7 @@
 import json
 import re
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from tasks.board import DONE, Board, TaskError, _now
 from tasks.projects import Project, ProjectError
@@ -113,7 +113,7 @@ def unsettled(check: Optional[dict]) -> List[int]:
                   if done.get(b["finding"], {}).get("verdict") != REFUTED)
 
 
-def _matched(check: Optional[dict], blockers: List[dict]) -> Dict[int, dict]:
+def matched(check: Optional[dict], blockers: List[dict]) -> Dict[int, dict]:
     """The checks of the blockers held with the same file and quote."""
     held = {b["finding"]: (b["file"], b["quote"]) for b in (check or {}).get("held") or []}
     done = rows(check)
@@ -157,20 +157,27 @@ def settle(board: Board, repo: str, record: dict, blocker: dict, row: dict) -> N
     _write(board, check)
 
 
-def gate(board: Board, repo: str, record: dict, view: dict, checks: dict,
-         on: bool) -> Tuple[dict, dict, List[dict]]:
+def gate(board: Board, repo: str, record: dict, view: dict, checks: dict, on: bool,
+         release: Optional[Callable[[List[dict]], Tuple[dict, List[dict]]]] = None
+         ) -> Tuple[dict, dict, List[dict]]:
     """The view with each blocker a hand check at the record's head refuted
     kept as a concern, checks with the head's hand checks as hand, and, when on,
     the blockers with no check, kept held at the head. A blocker with no
-    check stays a blocker."""
+    check stays a blocker. release (ADR-0167) takes those blockers and returns the
+    entry the record keeps under release and the checks of the ones it frees, which
+    are not held and stay blockers."""
     if view["state"] != DONE:
         return view, checks, []
     check = read(board, repo, record["pr"], record["head"])
     result = view["result"]
-    done = _matched(check, result["blockers"])
+    done = matched(check, result["blockers"])
     blockers = [b for b in result["blockers"] if done.get(b["finding"], {}).get("verdict")
                 != REFUTED]
     waiting = [b for b in blockers if b["finding"] not in done] if on else []
+    if release and waiting:
+        record["release"], released = release(waiting)
+        checks = {**checks, "released": released}
+        waiting = [b for b in waiting if b["finding"] not in {c["finding"] for c in released}]
     notes = {(n["finding"], n["file"], n["quote"]): n["why"]
              for n in checks.get("split_notes") or []}
     waiting = [{**b, NOTE: notes[key]} if (key := (b["finding"], b["file"], b["quote"])) in notes

@@ -1,7 +1,7 @@
 """The hosted check of each blocker a pull request read holds (ADR-0091): run at pr-watch's step, a failed one retried on later steps, and kept in the head's record; apply reads the record and never calls a model."""
 
 import time
-from typing import Callable, List, Optional, Tuple
+from typing import Callable, List, Optional, Set, Tuple
 
 from llmorch import config, hosted_check
 from llmorch.decisions import Decisions
@@ -50,7 +50,8 @@ def waiting(entry: dict, blockers: List[dict]) -> List[dict]:
 def step(record: dict, blockers: List[dict], source: Callable[[dict], Tuple[str, str]],
          save: Callable[[], None], runner: Optional[hosted_check.Runner] = None,
          clock: Callable[[], float] = time.monotonic,
-         budget_s: Optional[float] = None, decided: Optional[Decisions] = None) -> List[dict]:
+         budget_s: Optional[float] = None, decided: Optional[Decisions] = None,
+         standing: Optional[Set[int]] = None) -> List[dict]:
     """Check each blocker with no row, then retry each failed or skipped row
     with tries left, one call each, saving the record after each; the caller
     reads the setting. decided is the project's decisions every check carries, named
@@ -85,6 +86,8 @@ def step(record: dict, blockers: List[dict], source: Callable[[dict], Tuple[str,
                 row[k] = round(prior.get(k, 0) + row[k], 6)
         item = {"finding": b["finding"], **row,
                 "attempts": (prior.get("attempts", 1) if prior else 0) + (not capped)}
+        if b["finding"] in (standing or ()):
+            item.update(standing=True, demoted=False)
         if prior is None:
             entry["items"].append(item)
         else:
@@ -110,7 +113,7 @@ def apply(record: dict, view: dict, rows: dict) -> Tuple[dict, dict]:
             demoted.append({**b, "severity": "concern"})
         else:
             blockers.append(b)
-        if got is not None:
+        if got is not None and not got.get("standing"):
             checks.append({"finding": b["finding"], "file": b["file"], "quote": b["quote"],
                            **{k: got.get(k) for k in ("verdict", "reason", "error")}})
     concerns = sorted(list(result["concerns"]) + demoted, key=lambda i: i["finding"])

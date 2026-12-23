@@ -749,7 +749,9 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     view, rows = pr_verify.apply(board, proj, record, raw, bool(labels), set(confirmed))
     view, gone, kept = pr_rules.refutations(board, view, record, refuted, confirmed)
     pr_settled.settle(board, proj, gh, pull, record, view)
-    view, rows, waits = pr_hand_check.gate(board, proj.github, record, view, rows, hand_gate)
+    before = record.get("release")
+    view, rows, waits = pr_hand_check.gate(board, proj.github, record, view, rows, hand_gate,
+                                           pr_verify.releaser(board, proj, record, pull, bool(labels), hand_gate))
     checked = _confirmations(board, raw, confirmed)
     hand, missing = pr_rules.hand_read(proj, record, view, read_by_hand)
     view, unnamed = pr_rules.lift_unnamed(view, hand)
@@ -757,6 +759,8 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     dropped = pr_rules.dropped(kept, reread)
     event, why = decide(view, set(confirmed) | set(refuted) | {c["finding"] for c, _ in dropped})
     if event is None or waits:
+        if waits and record.get("release") != before:
+            _save(path, {**json.loads(path.read_text(encoding="utf-8")), "release": record["release"]})
         return {**record, "state": view["state"], **({"hand_waiting": waits} if waits else {})}
     if (checked or gone) and event != APPROVE and not reread:
         raise TaskError(f"the hand checks leave this review a {event}: {why}")
