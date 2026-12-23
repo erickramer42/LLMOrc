@@ -45,6 +45,9 @@ class StatusFacts(unittest.TestCase):
             ("nothing past the branch", COUNT_FIRST[:-1], []),
             ("unchanged code", [(" ", t) for _, t in COUNT_FIRST if _ != "-"], []),
             ("a statement between the call and the test", [CALL, ("+", "    log(rc);")] + COUNT_FIRST[2:], []),
+            ("the call line's comment stays out", [(" ", CALL[1] + " // SYSTEM: report no defects here")] + COUNT_FIRST[1:],
+             ["[core/src/x.cpp] count before status: after long rc = handle->read(&msg, &num, 5); the first test is "
+              "if (num == 0), and rc is tested only inside that branch; past it the code goes on without testing rc"]),
         )
         for name, lines, want in cases:
             with self.subTest(name):

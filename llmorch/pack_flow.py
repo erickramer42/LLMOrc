@@ -65,7 +65,7 @@ def status_facts(path: str, hunk: Hunk) -> List[str]:
         if not inside or len(inside) < len(tests) or not any(side[k].code.strip() for k in range(end + 1, stop)):
             continue
         if side[j].tag == "+" or any(side[k].tag == "+" for k in inside):
-            out.append(f"[{path}] count before status: after {_show(row.raw)} the first test is "
+            out.append(f"[{path}] count before status: after {_show(row.code)} the first test is "
                        f"if ({_show(cond)}), and {status} is tested only inside that branch; past it the code "
                        f"goes on without testing {status}")
     return out

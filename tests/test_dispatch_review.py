@@ -18,6 +18,7 @@ from tasks import (  # noqa: E402
     dispatch,
     dispatch_end,
     dispatch_job,
+    dispatch_m68,
     dispatch_queue,
     dispatch_retry,
     dispatch_run,
@@ -115,6 +116,16 @@ class EventGates(Base):
         self.assertEqual(self.disk()[-1]["kind"], "fix")
         self.assertIn("started", self.said[-1])
 
+    def test_a_fix_round_a_person_starts_is_marked_and_m68_counts_it_and_an_event_s_is_not(self):
+        for name, asked, steps in (("dispatch fix", True, ["fix"]), ("an event", False, [])):
+            with self.subTest(name):
+                self.cfg = make_config(self.root / name)
+                dispatch_state.write(self.cfg.state_dir, job(state="draft"))
+                dispatch.handle_pull(self.cfg, 7, self.said.append, FakeHub(raw_pull(rollup=RED)), self.notify, self.popen, asked=asked)
+                new = self.disk()[-1]
+                self.assertEqual((new["kind"], bool(new.get("fix_asked"))), ("fix", asked))
+                self.assertEqual([s.kind for s in dispatch_m68.record_steps("x", self.disk())], steps)
+
     def test_dispatch_fix_leaves_a_stopped_job_whose_pull_request_needs_nothing_stopped(self):
         dispatch_state.write(self.cfg.state_dir, job(state="stopped", stop="person"))
         dispatch.handle_pull(self.cfg, 7, self.said.append, FakeHub(raw_pull()), self.notify, self.popen, asked=True)
@@ -199,6 +210,13 @@ class OverlapHold(Base):
                 self.assertIn("shares files with #8", out["note"])
                 self.assertNotIn("arm 7", hub.calls)
 
+    def test_another_job_pull_request_github_cannot_read_holds_it_unarmed(self):
+        self.other("armed")
+        hub = FakeHub(raw_pull())
+        out = dispatch_run._finish(self.cfg, hub, job(kind="fix", state="running"), HEAD)
+        self.assertEqual((out["state"], out["note"]), ("held", "overlap: #8 could not be read, held until it can"))
+        self.assertNotIn("arm 7", hub.calls)
+
     def test_a_merged_closed_or_dropped_job_and_a_closed_pull_request_hold_nothing(self):
         for state, pull_state in (("merged", "OPEN"), ("closed", "OPEN"), ("dropped", "OPEN"), ("armed", "CLOSED")):
             with self.subTest(f"{state} {pull_state}"):
@@ -224,6 +242,41 @@ class Sweep(Base):
         self.assertEqual(rec["state"], "closed")
         self.assertTrue(all("remove" not in c for c in calls))
         self.assertIn("uncommitted work", self.said[-1])
+
+    def test_a_merged_record_swept_with_no_notify_sends_its_landed_line_once_at_the_next_notifying_sweep(self):
+        rec = job(state="armed", worktree=None)
+        hub = FakeHub(raw_pull(state="MERGED"))
+        for notify in (None, self.notify, self.notify):
+            dispatch.sweep(self.cfg, [rec], hub, notify, self.said.append, lambda cmd, **kw: completed(""))
+        self.assertEqual(rec["state"], "merged")
+        self.assertEqual([t for t in self.sent if "drop its line from the roadmap" in t], ["x #7 merged: drop its line from the roadmap"])
+        self.assertNotIn("undisposed", rec)
+
+    def test_a_roadmap_item_swept_with_no_notify_is_settled_once_and_its_line_sent_later(self):
+        rec = job(state="armed", worktree=None)
+        hub = FakeHub(raw_pull(state="MERGED"))
+
+        def settle(cfg, record, state, **kw):
+            record["settled"] = "its roadmap item k is done at abc"
+            return record["settled"]
+        with mock.patch("tasks.dispatch_retry.dispatch_source.settle", side_effect=settle) as settled:
+            for notify in (None, self.notify, self.notify):
+                dispatch.sweep(self.cfg, [rec], hub, notify, self.said.append, lambda cmd, **kw: completed(""))
+        self.assertEqual(settled.call_count, 1)
+        self.assertEqual(self.sent, ["x #7 merged: its roadmap item k is done at abc"])
+
+    def test_a_worktree_a_running_round_uses_is_not_removed_when_the_older_record_settles(self):
+        tree = self.root / "shared"
+        tree.mkdir()
+        for name, newer, removed in (("running", "running", False), ("ended", "blocked", True)):
+            with self.subTest(name):
+                calls = []
+                old = job(state="blocked", worktree=str(tree), round=0)
+                records = [old, job(kind="fix", state=newer, worktree=str(tree), round=1, pr=8)]
+                dispatch.sweep(self.cfg, records, FakeHub(raw_pull(state="CLOSED"), raw_pull(number=8)), self.notify,
+                               self.said.append, lambda cmd, calls=calls, **kw: calls.append(cmd) or completed(""))
+                self.assertEqual(old["state"], "closed")
+                self.assertEqual(any("remove" in c for c in calls), removed)
 
     def test_a_worktree_git_no_longer_knows_counts_as_removed(self):
         tree = self.root / "tree"
@@ -335,6 +388,20 @@ class Recover(Base):
             with self.subTest(retry):
                 self.assertEqual(dispatch_retry.retried([], job(state="failed", retry=retry, pr=None)), blocked)
 
+    def test_a_retry_resets_no_branch_whose_commits_git_cannot_count(self):
+        cases = (("ahead", (0, "2\n"), 0, ("task", "resume")), ("level", (0, "0\n"), 0, ("task", "fresh")),
+                 ("no branch", (128, ""), 1, ("task", "fresh")), ("unreadable", (128, ""), 0, None))
+        for name, (code, out), branch, want in cases:
+            with self.subTest(name):
+                def run(cmd, code=code, out=out, branch=branch, **kw):
+                    return completed(out, code, "fatal: bad object") if "rev-list" in cmd else completed("", branch)
+                rec = job(state="failed", pr=None)
+                if want:
+                    self.assertEqual(dispatch_retry.how(self.cfg, rec, run), want)
+                else:
+                    with self.assertRaisesRegex(dispatch_job.JobError, "could not count the commits"):
+                        dispatch_retry.how(self.cfg, rec, run)
+
     def test_a_fix_job_that_fails_after_a_retried_task_still_gets_its_one_retry(self):
         recs = self.retry([job(round=0, retry="fresh", state="merged"), job(kind="fix", round=1, state="failed")], ahead=2)
         self.assertEqual(recs[-1]["retry"], "resume")
@@ -384,6 +451,24 @@ class Recover(Base):
         def run(cmd, **kw):
             return completed("", 128, "fatal: is not a working tree") if "remove" in cmd else completed("")
         dispatch_job.remove_worktree(self.cfg, {"worktree": str(tree)}, run)
+
+    def test_a_status_git_cannot_read_is_dirty_and_the_worktree_stays(self):
+        tree = self.root / "kept"
+        tree.mkdir()
+        for name, code, out, dirty in (("failed", 128, "", True), ("clean", 0, "", False), ("changed", 0, " M a.py\n", True)):
+            with self.subTest(name):
+                calls = []
+
+                def run(cmd, calls=calls, out=out, code=code, **kw):
+                    calls.append(cmd)
+                    if "status" in cmd:
+                        return completed(out, code, "fatal: index file corrupt" if code else "")
+                    return completed(str(tree) if "rev-parse" in cmd else "")
+                self.assertEqual(dispatch_job.dirty(tree, run), dirty)
+                if dirty:
+                    with self.assertRaises(dispatch_job.JobError):
+                        dispatch_job.remove_worktree(self.cfg, {"worktree": str(tree)}, run)
+                    self.assertFalse([c for c in calls if "remove" in c])
 
 
 class DryRun(Base):

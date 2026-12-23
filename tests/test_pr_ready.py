@@ -100,11 +100,19 @@ class ConfigTests(PullTestCase):
         return load_project("demo", self.projects)
 
     def test_the_drafts_flag_and_the_light_checks_are_checked_when_the_project_loads(self):
-        proj = self.load(**DRAFTS)
-        self.assertEqual((proj.draft_ready, proj.light_checks), (True, (
-            ("scope", False), ("cited-tests", False), ("workflow-check", True))))
-        self.assertFalse(self.load(drafts=None).draft_ready)
+        light = (("scope", False), ("cited-tests", False), ("workflow-check", True))
+        cases = [("review_then_ready", True, True), ("review_only", True, False), (None, False, False)]
+        for value, reviewed, readies in cases:
+            with self.subTest(value):
+                proj = self.load(**{**DRAFTS, "drafts": value})
+                self.assertEqual((proj.draft_ready, proj.draft_readies), (reviewed, readies))
+                self.assertEqual(proj.light_checks, light)
+        self.configure(drafts=None, light_checks=[])
+        with self.assertRaisesRegex(ProjectError, 'drafts takes "review_then_ready" or "review_only"'):
+            self.load(drafts="always", light_checks=["scope"])
+        self.configure(drafts=None, light_checks=[])
         bad = [{"drafts": "always", "light_checks": ["scope"]}, {"drafts": "review_then_ready"},
+               {"drafts": "review_only"}, {"drafts": "review_only", "light_checks": []},
                {"drafts": "review_then_ready", "light_checks": []},
                {"drafts": "review_then_ready", "light_checks": [{"name": "scope", "skip": True}]},
                {"drafts": "review_then_ready", "light_checks": [{"name": "scope", "skipped_ok": 1}]},
@@ -255,6 +263,33 @@ class DraftFlowTests(PullTestCase):
         line, = self.watch()
         self.assertIn("is a draft, which gets no approval", line)
         self.assertEqual(self.posted_events(), ["COMMENT", "APPROVE", "REQUEST_CHANGES"])
+
+    def test_review_only_reviews_a_draft_and_never_makes_it_ready(self):
+        self.configure(drafts="review_only")
+        self.read_answered()
+        self.assertEqual(self.watch(), [f"#5 posted: COMMENT at {self.head[:12]}"])
+        self.assertEqual((self.posted_events(), self.fake.readied), (["COMMENT"], []))
+        self.assertTrue(self.fake.pull["draft"])
+        self.assertNotIn("made_ready", self.record())
+        self.assertNotIn("ready:", self.watch()[0])
+        self.assertEqual(self.fake.readied, [])
+
+    def test_review_only_reviews_the_head_again_under_the_ready_rules_once_a_person_readies_it(self):
+        self.configure(drafts="review_only")
+        self.read_answered()
+        self.watch()
+        self.fake.pull["draft"] = False
+        self.assertEqual(self.watch(), [f"#5 posted: APPROVE at {self.head[:12]}"])
+        self.assertEqual(self.posted_events(), ["COMMENT", "APPROVE"])
+        self.assertEqual(self.record()["earlier"][0]["event"], "COMMENT")
+        self.assertEqual(self.fake.readied, [])
+
+    def test_a_blocker_on_a_review_only_draft_is_still_a_hold(self):
+        self.configure(drafts="review_only")
+        self.read_answered([blocker()])
+        self.watch()
+        self.assertEqual(self.posted_events(), ["REQUEST_CHANGES"])
+        self.assertEqual(self.fake.readied, [])
 
     def test_a_project_without_the_flag_still_skips_a_draft(self):
         self.configure(drafts=None, light_checks=[])

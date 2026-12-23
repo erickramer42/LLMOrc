@@ -54,18 +54,25 @@ def tracked_sizes(root):
 MARKERS = ("<<<<<<<", ">>>>>>>")
 
 
+def _labeled(line):
+    return line.startswith(MARKERS) and len(line.rstrip()) > len(MARKERS[0]) and line[len(MARKERS[0])] == " "
+
+
 def marker_lines(path, text):
+    """Conflict marker lines; inside a fence only git's labeled markers count, so an example writes its markers bare and a
+    real conflict in a fence, or after an unclosed one, is found."""
     out = []
     fence = ""
     inside = False
     for number, line in enumerate(text.splitlines(), 1):
         stripped = line.lstrip()
-        if fence:
-            if stripped.startswith(fence):
-                fence = ""
+        if fence and stripped.startswith(fence):
+            fence = ""
             continue
-        if stripped.startswith(("```", "~~~")):
+        if not fence and stripped.startswith(("```", "~~~")):
             fence = stripped[:3]
+            continue
+        if fence and not _labeled(line) and not (inside and line.rstrip() == "======="):
             continue
         hit = False
         if line.startswith(MARKERS[0]):

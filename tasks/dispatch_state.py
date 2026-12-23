@@ -25,6 +25,8 @@ BEAT_S = 60.0
 BEAT_FRESH_S = 300.0
 SAID_CHARS = 200
 LOST = "its runner died"
+NO_PID = "its runner never recorded a pid: the start that wrote the record ended before the spawn"
+PIDLESS_GRACE_S = 300.0
 STREAM_TAIL = 400_000
 CALL_CHARS = 100
 
@@ -270,12 +272,26 @@ def stream_end(rec: dict) -> str:
     return f"its stream ends on {last}{call}, last touched {at}"
 
 
+def _older(when: Optional[str], seconds: float) -> bool:
+    """Whether the stamp is more than the seconds ago; a stamp that cannot be read counts as older."""
+    try:
+        return (datetime.now().astimezone() - datetime.fromisoformat(str(when))).total_seconds() > seconds
+    except (TypeError, ValueError):
+        return True
+
+
 def reap_lost(state_dir: Path, records: List[dict], alive: Callable[[int], bool] = alive_pid) -> List[dict]:
     """Records that say running with a dead runner become lost (read once, through the OS), the runner log's last line and
-    where the job's stream ends in the note; returns those."""
+    where the job's stream ends in the note, as does one with no runner pid started over PIDLESS_GRACE_S ago; returns those."""
     lost = []
     for rec in records:
-        if rec["state"] == "running" and rec.get("runner_pid") and not runner_alive(rec, alive):
+        if rec["state"] != "running":
+            continue
+        if not rec.get("runner_pid") and _older(rec.get("started"), PIDLESS_GRACE_S):
+            rec.update(state="lost", fault="lost", note=NO_PID, ended=stamp())
+            write(state_dir, rec)
+            lost.append(rec)
+        elif rec.get("runner_pid") and not runner_alive(rec, alive):
             said, end = runner_said(state_dir, rec), stream_end(rec)
             note = LOST + (f"; its log ends: {said}" if said else "") + (f"; {end}" if end else "")
             rec.update(state="lost", fault="lost", note=note, ended=stamp())

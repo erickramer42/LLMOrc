@@ -72,10 +72,10 @@ def person_lines(proj, answer: owner.Answer, run=None) -> list[str]:
         return []
     gh = ci.Gh(proj.github, run)
     base = f"pulls/{int(answer.pr)}"
-    reviews = gh.json(f"{base}/reviews?per_page=100") or []
+    reviews = gh.pages(f"{base}/reviews")
     if not person_review.at_head(reviews, [], login, answer.head):
         return []
-    found = person_review.at_head(reviews, gh.json(f"{base}/comments?per_page=100") or [], login, answer.head)
+    found = person_review.at_head(reviews, gh.pages(f"{base}/comments"), login, answer.head)
     found = person_review.not_ours(found, review.posted(proj.github, answer.pr))
     if not found:
         return []

@@ -33,10 +33,8 @@ def whole(label: str, text: str) -> list[str]:
 
 def _reviews(proj, answer, run) -> tuple[list, list]:
     gh = ci.Gh(proj.github, run)
-    reviews = gh.json(f"pulls/{int(answer.pr)}/reviews?per_page=100")
-    reviews = [r for r in reviews if isinstance(r, dict)] if isinstance(reviews, list) else []
-    comments = gh.json(f"pulls/{int(answer.pr)}/comments?per_page=100") if reviews else []
-    return reviews, comments if isinstance(comments, list) else []
+    reviews = [r for r in gh.pages(f"pulls/{int(answer.pr)}/reviews") if isinstance(r, dict)]
+    return reviews, gh.pages(f"pulls/{int(answer.pr)}/comments") if reviews else []
 
 
 def person(proj, answer, reviews: list, comments: list) -> tuple[list[str], set]:

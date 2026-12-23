@@ -30,6 +30,7 @@ class Item(NamedTuple):
     intent: Optional[str] = None
     report: bool = False
     size: Optional[str] = None
+    key: Optional[str] = None
 
 
 class Problem(NamedTuple):
@@ -90,6 +91,15 @@ def parse_line(number: int, raw: str) -> Tuple[Optional[Item], Optional[Problem]
                 fields["area"], number, fields["after"], intent, fields["report"], fields["size"]), None
 
 
+def tagged(number: int, key: str, text: str, tag: str) -> Tuple[Optional[Item], Optional[Problem]]:
+    """The queued item for a roadmap item's text and its ready tag, or the problem; its id is the tag's slug, else the roadmap id."""
+    fields, _ = _fields(tag)
+    item, problem = parse_line(number, f"{text} [ready: {tag}]")
+    if item is None:
+        return None, Problem(number, key, problem.fix if problem else "write the tag as <model> <effort> ...")
+    return item._replace(id=fields["slug"] or key, key=key), None
+
+
 def parse(lines: List[str]) -> Tuple[List[Item], List[Problem]]:
     """The queued items in the file's order and the problems of the tagged lines that are not queued; a repeated id is a problem."""
     items, problems, seen = [], [], set()
@@ -121,16 +131,18 @@ def _wait(slug: str, ended: dict, said: str, fix: str) -> str:
 def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, free_gb: Optional[float] = None,
          min_free_gb: float = 0.0, live: Callable[[dict], bool] = lambda rec: True,
          machine: Optional[str] = None, batch_max: int = 1,
-         admit: Optional[Callable[[Item], Optional[str]]] = None) -> Tuple[List[Entry], List[str]]:
+         admit: Optional[Callable[[Item], Optional[str]]] = None, known: frozenset = frozenset(),
+         landed: frozenset = frozenset()) -> Tuple[List[Entry], List[str]]:
     """Each item not yet run with what blocks it now (None when it can start) and the batch it starts in, and the ids that
     have a job record. A pull request counts against max_open from its job's start, and a batch counts as one from its first
     job's start, except a pull request marked folded or held for merge order (`dispatch mark`); an item that joins a batch
     needs a job slot only, and its `after` is met by a member of that batch. An item with nothing else in its way is asked of
-    `admit`, and an answer holds it."""
+    `admit`, and an answer holds it. `known` and `landed` are a roadmap file's item ids and its done ones: an `after` or a
+    `needs` naming one waits for it, and a done one counts as merged."""
     have = {r["item"] for r in records}
-    merged = {r["item"] for r in records if r["state"] == "merged"}
+    merged = {r["item"] for r in records if r["state"] == "merged"} | landed
     ended = {r["item"]: r["state"] for r in dispatch_state.latest_per_item(records) if r["state"] in NO_MERGE}
-    known = have | {i.id for i in items}
+    known = have | {i.id for i in items} | known
     busy = [r for r in records if r["state"] == "running" and live(r)]
     forming = dispatch_batch.forming(records)
     inside = {id(r) for rows in forming.values() for r in rows}

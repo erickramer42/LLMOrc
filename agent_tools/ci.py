@@ -18,6 +18,8 @@ ERRORS_BYTES = 1024
 INFRA, REFUSAL, REAL, ROLLUP, OTHER = "infra", "refusal", "real", "rollup", "other"
 NO_LOGS = "no logs"
 NO_RUNS = 3
+PER_PAGE = 100
+PAGE_CAP = 20
 FORMS = ("a pull request as N, #N or its URL, a workflow run as its id or URL, or a commit as a sha "
          "(7 to 40 hex digits) or its URL")
 
@@ -159,6 +161,19 @@ class Gh:
 
     def json(self, path: str, missing: bool = False):
         return json.loads((self.get(path, missing=missing) or b"null").decode("utf-8"))
+
+    def pages(self, path: str, cap: int = PAGE_CAP) -> list:
+        """Every row of a listed path, page by page of PER_PAGE until a short one; CiError for a page that is not a list or
+        a list past cap pages, so no row is cut unseen."""
+        out: list = []
+        for page in range(1, cap + 1):
+            rows = self.json(f"{path}?per_page={PER_PAGE}&page={page}")
+            if not isinstance(rows, list):
+                raise CiError(f"gh api GET {path} page {page}: not a list")
+            out += rows
+            if len(rows) < PER_PAGE:
+                return out
+        raise CiError(f"gh api GET {path}: more than {cap} pages of {PER_PAGE}")
 
 
 class NoPull(CiError):

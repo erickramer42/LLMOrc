@@ -27,6 +27,19 @@ def _failed(out: subprocess.CompletedProcess) -> str:
     return " ".join(((out.stderr or "") + (out.stdout or "")).split())[:300]
 
 
+def _remote_head(tree: Path, branch: str, run: Callable) -> List[str]:
+    """The remote branch's head, empty when it was never pushed; JobError, nothing rebased, when it cannot be read or holds
+    a commit the local branch does not, since the forced push would erase it."""
+    remote = _git(tree, "ls-remote", "origin", f"refs/heads/{branch}", run=run)
+    if remote.returncode != 0:
+        raise JobError(f"{branch} was not rebased: the remote could not be read: {_failed(remote)}")
+    held = remote.stdout.split()[:1]
+    if held and _git(tree, "merge-base", "--is-ancestor", held[0], "HEAD", run=run).returncode != 0:
+        raise JobError(f"{branch} was not rebased: the remote branch has commits the job did not push; "
+                       f"fetch them into {tree}, rebase by hand and resume")
+    return held
+
+
 def rebase(cfg: Config, rec: dict, tree: Path, records: List[dict], run: Callable = subprocess.run) -> str:
     """When the batch this record left has merged, its branch moved onto the trunk without the batch's commits and the remote
     branch replaced under a lease on the head it had; returns a line saying so, or an empty string when none is due or the
@@ -39,15 +52,12 @@ def rebase(cfg: Config, rec: dict, tree: Path, records: List[dict], run: Callabl
     if why:
         raise JobError(f"{branch} was not rebased onto {target}: {why}")
     dispatch_job.fetch(cfg, run=run)
+    held = _remote_head(tree, branch, run)
     out = _git(tree, "rebase", "--onto", target, rec["left_from"], run=run)
     if out.returncode != 0:
         _git(tree, "rebase", "--abort", run=run)
         raise JobError(f"{branch} does not rebase onto {target} now that batch {rec['left_batch']} merged "
                        f"({_failed(out) or 'git rebase failed'}): rebase it by hand and resume")
-    remote = _git(tree, "ls-remote", "origin", f"refs/heads/{branch}", run=run)
-    if remote.returncode != 0:
-        raise JobError(f"{branch} was rebased in {tree} but the remote could not be read: {_failed(remote)}")
-    held = remote.stdout.split()[:1]
     if held:
         pushed = _git(tree, "push", f"--force-with-lease=refs/heads/{branch}:{held[0]}", "origin",
                       f"HEAD:refs/heads/{branch}", run=run)
