@@ -331,10 +331,10 @@ def remove_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> N
 
 
 def dirty(tree: Path, run: Callable = subprocess.run) -> bool:
-    """Whether the worktree has a changed or untracked path."""
+    """Whether the worktree has a changed or untracked path; a status git cannot read counts as one, so the work is kept."""
     out = run(["git", "-C", str(tree), "status", "--porcelain", "--untracked-files=all"], capture_output=True, text=True,
               encoding="utf-8", check=False)
-    return out.returncode == 0 and bool((out.stdout or "").strip())
+    return out.returncode != 0 or bool((out.stdout or "").strip())
 
 
 def restore_mutants(tree) -> str:

@@ -385,6 +385,24 @@ class Recover(Base):
             return completed("", 128, "fatal: is not a working tree") if "remove" in cmd else completed("")
         dispatch_job.remove_worktree(self.cfg, {"worktree": str(tree)}, run)
 
+    def test_a_status_git_cannot_read_is_dirty_and_the_worktree_stays(self):
+        tree = self.root / "kept"
+        tree.mkdir()
+        for name, code, out, dirty in (("failed", 128, "", True), ("clean", 0, "", False), ("changed", 0, " M a.py\n", True)):
+            with self.subTest(name):
+                calls = []
+
+                def run(cmd, calls=calls, out=out, code=code, **kw):
+                    calls.append(cmd)
+                    if "status" in cmd:
+                        return completed(out, code, "fatal: index file corrupt" if code else "")
+                    return completed(str(tree) if "rev-parse" in cmd else "")
+                self.assertEqual(dispatch_job.dirty(tree, run), dirty)
+                if dirty:
+                    with self.assertRaises(dispatch_job.JobError):
+                        dispatch_job.remove_worktree(self.cfg, {"worktree": str(tree)}, run)
+                    self.assertFalse([c for c in calls if "remove" in c])
+
 
 class DryRun(Base):
     def test_a_dry_fill_writes_no_record_and_removes_no_worktree(self):
