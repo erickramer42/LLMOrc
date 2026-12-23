@@ -1,4 +1,5 @@
 import clean_env  # noqa: F401  # isort: skip
+import collections
 import contextlib
 import io
 import json
@@ -316,7 +317,8 @@ class PromptAlertTests(CoordCase):
                     self.assertIn("lane3 waits on a permission prompt", shown.call_args.args[1])
 
     def test_the_desktop_notice_is_a_hidden_toast_on_windows_only_and_honors_the_opt_out(self):
-        with mock.patch.dict(os.environ), mock.patch("subprocess.run", return_value=mock.Mock(returncode=0)) as popen:
+        with mock.patch.dict(os.environ), mock.patch("plugin.hooks.common.flash_taskbar"), \
+                mock.patch("subprocess.run", return_value=mock.Mock(returncode=0)) as popen:
             os.environ.pop("LLMORCH_NO_DESKTOP_NOTICE", None)
             for platform, calls in [("win32", 1), ("linux", 0)]:
                 popen.reset_mock()
@@ -334,6 +336,46 @@ class PromptAlertTests(CoordCase):
             with mock.patch("sys.platform", "win32"):
                 REAL_NOTICE("t", "x")
             popen.assert_not_called()
+
+    def test_the_terminal_window_is_the_first_visible_one_up_the_parent_chain_and_the_walk_is_bounded(self):
+        parents = {900: 800, 800: 700, 700: 600, 600: 500, 500: 1, 11: 12, 12: 11}
+        windows = {500: 5005, 600: 0}
+        cases = [("conpty and shell windows are hidden, the terminal's is found", 900, windows, 5005),
+                 ("the nearest window wins", 900, {**windows, 700: 7007}, 7007),
+                 ("no ancestor owns a window", 900, {}, 0),
+                 ("a parent cycle ends", 11, {}, 0),
+                 ("an unknown pid ends", 4242, windows, 0)]
+        for name, pid, owned, want in cases:
+            with self.subTest(name):
+                self.assertEqual(common.terminal_window(pid, parents, collections.defaultdict(int, owned).__getitem__), want)
+        deep = {n: n + 1 for n in range(1, 200)}
+        self.assertEqual(common.terminal_window(1, deep, lambda p: 9 if p > common.FLASH_DEPTH else 0), 0)
+
+    def test_the_desktop_notice_flashes_the_taskbar_on_windows_only_and_a_failed_flash_costs_one_stderr_line(self):
+        with mock.patch.dict(os.environ), mock.patch("subprocess.run", return_value=mock.Mock(returncode=0)) as toast, \
+                mock.patch("plugin.hooks.common.flash_taskbar") as flash:
+            os.environ.pop("LLMORCH_NO_DESKTOP_NOTICE", None)
+            for platform, calls in [("win32", 1), ("linux", 0)]:
+                flash.reset_mock()
+                with mock.patch("sys.platform", platform):
+                    REAL_NOTICE("t", "x")
+                self.assertEqual(flash.call_count, calls)
+            os.environ["LLMORCH_NO_DESKTOP_NOTICE"] = "1"
+            flash.reset_mock()
+            with mock.patch("sys.platform", "win32"):
+                REAL_NOTICE("t", "x")
+            flash.assert_not_called()
+        failing = [mock.patch("plugin.hooks.common.visible_windows", side_effect=OSError("no user32")),
+                   mock.patch("plugin.hooks.common.visible_windows", return_value={})]
+        for patched in failing:
+            with patched, mock.patch("plugin.hooks.common.process_parents", return_value={}), \
+                    mock.patch("subprocess.run", return_value=mock.Mock(returncode=0)) as toast, \
+                    mock.patch.dict(os.environ), mock.patch("sys.platform", "win32"), contextlib.redirect_stderr(io.StringIO()) as err:
+                os.environ.pop("LLMORCH_NO_DESKTOP_NOTICE", None)
+                REAL_NOTICE("t", "x")
+                self.assertEqual(toast.call_count, 1)
+                self.assertEqual(err.getvalue().count("\n"), 1)
+                self.assertIn("taskbar flash: not shown", err.getvalue())
 
     def test_a_toast_that_hangs_or_fails_costs_one_stderr_line_and_is_bounded(self):
         failed = mock.Mock(returncode=1, stderr="no  toast\nhere")
