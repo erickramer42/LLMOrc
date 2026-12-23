@@ -350,18 +350,61 @@ class PromptAlertTests(CoordCase):
                 self.assertEqual(err.getvalue().count("\n"), 1)
                 self.assertIn(want, err.getvalue())
 
-    def test_the_alert_names_the_lane_by_its_role_then_its_lane_mark_then_its_folder(self):
+    def transcript(self, *rows):
+        path = self.tmp / "session.jsonl"
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        return str(path)
+
+    def test_the_alert_names_the_lane_by_its_role_then_its_lane_mark_then_its_session_name_then_its_folder(self):
         main = self.tmp / "main"
         (main / ".git").mkdir(parents=True)
-        cases = [("role", {"LANE_ROLE": "lane7"}, None, "lane7"), ("mark", {}, "lane5", "lane5"), ("folder", {}, None, "main")]
-        for name, env, mark, who in cases:
+        named, renamed = {"type": "agent-name", "agentName": "lane-4"}, {"type": "custom-title", "customTitle": "side work"}
+        cases = [("role", {"LANE_ROLE": "lane7"}, "lane5", [named], "lane7"), ("mark", {}, "lane5", [named], "lane5"),
+                 ("session", {}, None, [named, {"type": "user"}], "lane4"), ("renamed", {}, None, [named, renamed], "side work"),
+                 ("unnamed", {}, None, [{"type": "user"}], "main"), ("folder", {}, None, None, "main")]
+        for name, env, mark, rows, who in cases:
             with self.subTest(name):
                 (main / ".git" / "agent_tools-lane").unlink(missing_ok=True)
                 if mark:
                     (main / ".git" / "agent_tools-lane").write_text(mark + "\n", encoding="utf-8")
-                _, calls = self.run_alert(env, data={**self.DATA, "cwd": str(main)}, notify={"inbox_file": str(self.tmp / "box.json")})
+                data = {**self.DATA, "cwd": str(main), **({"transcript_path": self.transcript(*rows)} if rows else {})}
+                _, calls = self.run_alert(env, data=data, notify={"inbox_file": str(self.tmp / "box.json")})
                 self.assertEqual(len(calls), 1)
                 self.assertTrue(calls[0].args[1][0].startswith(f"{who} waits"), calls[0].args[1][0])
+
+    def test_a_prompt_notice_carries_the_open_call_from_the_transcript_and_none_when_it_holds_none(self):
+        def call(key, tool, **given):
+            return {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": key, "name": tool, "input": given}]}}
+
+        def result(key):
+            return {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": key, "content": "ok"}]}}
+
+        restore = call("t2", "Bash", command="cd wt/lane3 &&\n  git checkout -- a.py")
+        cases = [("the open command", [call("t1", "Read", file_path="a.py"), result("t1"), restore], " [cd wt/lane3 && git checkout -- a.py]"),
+                 ("the first of two open", [restore, call("t3", "Bash", command="ls")], " [cd wt/lane3 && git checkout -- a.py]"),
+                 ("an edit by tool and path", [call("t4", "Edit", file_path="wt\\a.py")], " [Edit wt/a.py]"),
+                 ("a tool with no target", [call("t5", "ExitPlanMode")], " [ExitPlanMode]"),
+                 ("a side thread's call is not it", [{**restore, "isSidechain": True}], ""),
+                 ("an answered call", [restore, result("t2")], ""),
+                 ("a later message closes it", [restore, {"type": "user", "message": {"content": "go on"}}], ""),
+                 ("no transcript", None, "")]
+        for name, rows, call_text in cases:
+            with self.subTest(name):
+                data = {**self.DATA, "transcript_path": self.transcript(*rows) if rows else str(self.tmp / "none.jsonl")}
+                _, calls = self.run_alert(data=data, notify={"inbox_file": str(self.tmp / "box.json")})
+                self.assertEqual(len(calls), 1)
+                self.assertTrue(calls[0].args[1][0].endswith(": " + self.DATA["message"] + call_text), calls[0].args[1][0])
+
+    def test_a_long_reason_never_costs_the_line_its_command_and_a_long_command_is_cut_with_a_mark(self):
+        reason, command = "this discards uncommitted work: " + "restore from your own backup copy " * 12, "cd wt/lane3 && git checkout -- a.py"
+        said = prompt_alert.line(self.DATA, reason, "lane3", command)
+        self.assertTrue(said.startswith("lane3 waits on a permission prompt (report it to the owner; never answer it): this discards"), said)
+        self.assertTrue(said.endswith(f" [{command}]"), said)
+        self.assertEqual(len(said), prompt_alert.LINE_CHARS)
+        long = prompt_alert.line(self.DATA, reason, "lane3", "x" * 500)
+        self.assertTrue(long.endswith(" [" + "x" * (prompt_alert.COMMAND_CHARS - 3) + "...]"), long)
+        self.assertEqual(len(long), prompt_alert.LINE_CHARS)
+        self.assertTrue(prompt_alert.line(self.DATA, "careful", "lane3").endswith(": careful"))
 
     def test_the_script_sends_under_isolated_mode_with_only_the_standard_library(self):
         inbox = self.tmp / "box.json"

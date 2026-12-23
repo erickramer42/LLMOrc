@@ -106,6 +106,7 @@ def subject(tool: str, tool_input: dict) -> str:
 SEGMENT = re.compile(r"[;&|\n]+")
 VALUE_OPTIONS = {"-s", "--source", "--pathspec-from-file"}
 REDIRECTING = ("--git-dir", "--work-tree")
+UNMERGED = {"DD", "AU", "UD", "UA", "DU", "AA", "UU"}
 GIT_VALUE_OPTIONS = {"-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"}
 
 
@@ -151,7 +152,7 @@ def _restored(words: List[str], base: str) -> Optional[Tuple[str, List[str]]]:
 
 
 def paths_clean(command: str, cwd: str) -> bool:
-    """Whether every path a git checkout or restore in the command names has no uncommitted change, read where the command runs."""
+    """Whether every path a git checkout or restore in the command names has no uncommitted change to a tracked file, read where the command runs; an untracked file does not count, nor does a path a merge, rebase or cherry-pick left unmerged."""
     here: Optional[str] = cwd if cwd and os.path.isdir(cwd) else None
     checks: List[Tuple[str, List[str]]] = []
     for segment in SEGMENT.split(command):
@@ -185,11 +186,11 @@ def paths_clean(command: str, cwd: str) -> bool:
         return False
     for where, paths in checks:
         try:
-            done = subprocess.run(["git", "-C", where, "status", "--porcelain", "--", *paths], capture_output=True,
-                                  text=True, timeout=10)
+            done = subprocess.run(["git", "-C", where, "status", "--porcelain", "--untracked-files=no", "--", *paths],
+                                  capture_output=True, text=True, timeout=10)
         except (OSError, subprocess.SubprocessError):
             return False
-        if done.returncode != 0 or done.stdout.strip():
+        if done.returncode != 0 or any(line[:2] not in UNMERGED for line in done.stdout.splitlines() if line.strip()):
             return False
     return True
 
@@ -212,8 +213,8 @@ def answer(found: List[Rule], data: Optional[dict] = None, ns=None, environ=None
         return 2
     if found:
         if ns is not None:
-            what = subject(data.get("tool_name", ""), common.tool_input(data))
-            prompt_alert.notify(ns, data, "; ".join(r.message for r in found) + f" [{what}]", environ)
+            call = (common.text(data.get("tool_name")), common.tool_input(data))
+            prompt_alert.notify(ns, data, "; ".join(r.message for r in found), environ, call)
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask",
                                                  "permissionDecisionReason": "; ".join(r.message for r in found)}}))
     return 0
