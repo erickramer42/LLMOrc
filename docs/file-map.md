@@ -40,7 +40,7 @@ Each module's docstring says its boundary; [design.md](design.md) says how the p
 | `web/` | The dashboard (React, TypeScript, Vite) |
 | `deploy/` | `Dockerfile`, `compose.yaml` and a Kubernetes example |
 | `.agent_tools/` | `start.example.json`, the template of the git-ignored local config for `agent_tools start`: notes file, trunk, smoke command and health project ([ADR-0122](decisions/agent-tools-fixes.md#adr-0122-one-session-start-check-before-new-work)) |
-| `.github/workflows/` | CI on Python 3.11 and 3.13, no model |
+| `.github/workflows/` | CI, no model: Python 3.13 on a pull request, 3.11 and 3.13 on a push to dev or main; a job runs only when the change can break it (a Markdown-only change runs the tests that read the docs), and `ci-ok` passes when every job passes or is skipped |
 | `pyproject.toml` | The core's one dependency, the `mcp`, `web`, `otel` and `dev` extras (pinned) and the ruff rules |
 | `docs/*.md`, `README.md`, `STATUS.md` | The design, results, usage and guides; [design.md](design.md#roadmap) holds the planned directions |
 
