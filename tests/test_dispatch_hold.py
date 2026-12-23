@@ -14,7 +14,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from tasks import dispatch, dispatch_event, dispatch_hold, dispatch_nightly, dispatch_state  # noqa: E402
+from tasks import dispatch, dispatch_end, dispatch_event, dispatch_hold, dispatch_nightly, dispatch_state  # noqa: E402
 from tests.dispatch_fakes import FakeHub, completed, make_config, raw_pull  # noqa: E402
 
 HEAD = "a" * 40
@@ -47,7 +47,8 @@ class Base(unittest.TestCase):
 
     def hold(self, kind, verb, why="", hub=None):
         dispatch_hold.command(self.cfg, kind, verb, why, self.said.append,
-                              lambda number: dispatch.handle_pull(self.cfg, number, self.said.append, hub, self.notify))
+                              lambda number: dispatch.handle_pull(self.cfg, number, self.said.append, hub, self.notify),
+                              lambda: dispatch_end.disarm_held(self.cfg, hub or FakeHub(), self.said.append))
 
     def run_command(self, *words, **kw):
         args = SimpleNamespace(action=words[0], target=words[1] if len(words) > 1 else None, project="demo", why=kw.get("why"))
@@ -79,6 +80,42 @@ class ArmHold(Base):
         self.assertEqual(sorted(c for c in hub.calls if c.startswith("arm")), ["arm 7", "arm 8"])
         self.assertFalse(dispatch_hold.path(self.cfg).exists())
         self.assertIn("arming: on, no hold", self.said)
+
+    def armed(self, **kw):
+        hub = FakeHub(raw_pull(armed=True), raw_pull(number=8, armed=True, branch="dispatch/y", files=("src/b.py",)),
+                      raw_pull(number=9, armed="owner1", branch="dispatch/z", files=("src/safe/c.py",), labels=("safety",)),
+                      raw_pull(number=10, armed=True, state="MERGED", branch="dispatch/w", files=("src/d.py",)), **kw)
+        for rec in (job(state="armed"), job("y", 8, state="merge-ready"), job("z", 9, safety=True, state="armed", owner_armed=True),
+                    job("w", 10, state="armed"), job("v", 11, state="draft")):
+            dispatch_state.write(self.cfg.state_dir, rec)
+        return hub
+
+    def test_setting_the_hold_disarms_each_armed_pull_request_but_the_owners_and_lifting_it_arms_them_again(self):
+        hub = self.armed()
+        with mock.patch.object(dispatch, "Hub", return_value=hub):
+            self.assertEqual(self.run_command("hold-arm", "on", why="release")[0], 0)
+        got = self.disk()
+        self.assertEqual([got[i]["state"] for i in "xyzwv"], ["ready", "ready", "armed", "armed", "draft"])
+        self.assertEqual(([c for c in hub.calls if c.startswith("disarm")], [bool(hub.pulls[n]["autoMergeRequest"]) for n in (7, 8, 9)]),
+                         (["disarm 7", "disarm 8"], [False, False, True]))
+        self.assertRegex(got["x"]["note"], r"^arming held by the project since .*: release; it is armed when the hold is lifted$")
+        self.assertEqual(self.said[1:], ["#7 x: auto-merge off, ready until the hold is lifted", "#8 y: auto-merge off, ready until the hold is lifted",
+                                         "#9 z: armed by the owner, left armed: the owner disarms it"])
+        self.hold("arm", "off", hub=hub)
+        self.assertEqual(([self.disk()[i]["state"] for i in "xy"], sorted(c for c in hub.calls if c.startswith("arm"))),
+                         (["armed", "armed"], ["arm 7", "arm 8"]))
+
+    def test_a_disarm_github_refuses_is_said_and_the_hold_still_sets(self):
+        hub = self.armed(disarm_works=False)
+        self.hold("arm", "on", "release", hub)
+        self.assertEqual((self.disk()["x"]["state"], bool(dispatch_hold.arm_held(self.cfg))), ("armed", True))
+        self.assertIn("#7 x: still armed: #7 is still armed after gh pr merge --disable-auto", self.said)
+        hub.down = True
+        self.hold("arm", "on", "release again", hub)
+        self.assertIn("#7 x: still armed: network down", self.said)
+        hub.down = False
+        self.hold("fill", "on", "a hand fill", hub)
+        self.assertEqual(sum(c.startswith("disarm") for c in hub.calls), 2)
 
     def test_the_key_stays_the_default_and_a_lifted_hold_never_arms_past_it(self):
         self.cfg = make_config(self.root, arm="hold")

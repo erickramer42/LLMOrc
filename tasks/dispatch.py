@@ -415,7 +415,8 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
         elif args.action == "nightly":
             dispatch_nightly.report(cfg, say, notifier(cfg) if args.send else None, args.hours, Hub(cfg.github), args.log)
         elif args.action in ("hold-arm", "hold-fill"):
-            dispatch_hold.command(cfg, args.action[5:], args.target, args.why or "", say, lambda number: handle_pull(cfg, number, say))
+            dispatch_hold.command(cfg, args.action[5:], args.target, args.why or "", say, lambda number: handle_pull(cfg, number, say),
+                                  lambda: dispatch_end.disarm_held(cfg, Hub(cfg.github), say))
         elif args.action == "drop":
             dispatch_drop.drop(cfg, args.target or "", args.why or "", say, Hub(cfg.github), args.dry_run)
         elif args.action == "stop":

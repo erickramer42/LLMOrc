@@ -3,7 +3,7 @@
 import re
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from agent_tools import person_review, review
 from tasks import dispatch_cold, dispatch_hold, dispatch_state, pr_hand_check
@@ -320,7 +320,7 @@ def settle(cfg: Config, hub: Hub, rec: dict, pull: Pull, others: List[Pull]) -> 
         return {"state": "held", "note": f"overlap: shares files with #{other}, held until it merges"}
     held = dispatch_hold.arm_held(cfg)
     if held:
-        return {"state": "ready", "note": HELD if held == dispatch_hold.DEFAULT["arm"] else f"arming {held}; it is armed when the hold is lifted"}
+        return {"state": "ready", "note": _held_note(held)}
     try:
         hub.arm(pull["number"], cfg.merge_method)
         if not hub.view(pull["number"])["armed"]:
@@ -328,6 +328,34 @@ def settle(cfg: Config, hub: Hub, rec: dict, pull: Pull, others: List[Pull]) -> 
     except (HubError, WritesStopped) as exc:
         return {"state": "blocked", "note": f"no auto-merge: {exc}"}
     return {"state": "armed", "note": "auto-merge armed"}
+
+
+def _held_note(held: str) -> str:
+    return HELD if held == dispatch_hold.DEFAULT["arm"] else f"arming {held}; it is armed when the hold is lifted"
+
+
+def disarm_held(cfg: Config, hub: Hub, say: Callable[[str], None]) -> None:
+    """Under the hold a project just set: auto-merge off, read back, on each armed job pull request that is not a safety
+    one, and its record back to `ready` so lifting the hold arms it again; one line each. A pull request the owner armed
+    or a safety one stays armed and is named; one GitHub refuses or cannot show stays armed, is said, and its record stays."""
+    held = dispatch_hold.arm_held(cfg) or ""
+    for rec in dispatch_state.latest_per_pr(dispatch_state.read_all(cfg.state_dir)):
+        if rec["state"] not in ("armed", "merge-ready"):
+            continue
+        name = f"#{rec['pr']} {rec['item']}"
+        if rec["safety"] or rec.get("owner_armed"):
+            say(f"{name}: armed by the owner, left armed: the owner disarms it")
+            continue
+        try:
+            if hub.view(rec["pr"])["state"] != "OPEN":
+                continue
+            disarm_confirmed(hub, rec["pr"])
+        except (HubError, NotUnarmed) as exc:
+            say(f"{name}: still armed: {exc}")
+            continue
+        rec.update(state="ready", note=_held_note(held))
+        dispatch_state.write(cfg.state_dir, rec)
+        say(f"{name}: auto-merge off, ready until the hold is lifted")
 
 
 def find_pull(cfg: Config, hub: Hub, rec: dict) -> bool:

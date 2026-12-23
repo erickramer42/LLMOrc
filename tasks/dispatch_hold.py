@@ -99,10 +99,12 @@ def _state(cfg: Config, kind: str) -> str:
     return f"{WHAT[kind]}: {held}" if held else f"{WHAT[kind]}: on, no hold"
 
 
-def command(cfg: Config, kind: str, verb: Optional[str], why: str, say: Say, settle: Callable[[int], object]) -> None:
+def command(cfg: Config, kind: str, verb: Optional[str], why: str, say: Say, settle: Callable[[int], object],
+            disarm: Callable[[], object]) -> None:
     """`hold-<kind> on|off|status`: sets or lifts the project's hold under the start lock, so two changes never lose one,
-    and says what holds now. Lifting the arm hold settles each job pull request it left ready, so each is armed through
-    the same checks as at any event, with no person's step; a safety pull request stays the owner's to arm."""
+    and says what holds now. Setting the arm hold then disarms each job pull request that is armed already, so none merges
+    under the hold. Lifting it settles each job pull request it left ready, so each is armed through the same checks as at
+    any event, with no person's step; a safety pull request stays the owner's to arm."""
     if verb not in VERBS:
         raise DispatchError(f"hold-{kind} takes on, off or status")
     if verb == "on" and not why.strip():
@@ -119,6 +121,8 @@ def command(cfg: Config, kind: str, verb: Optional[str], why: str, say: Say, set
                 holds[kind] = {"why": why.strip(), "since": dispatch_state.stamp(), "by": os.environ.get(cfg.role_env or "") or None}
             _write(cfg, holds)
     say(_state(cfg, kind))
+    if verb == "on" and kind == "arm":
+        disarm()
     if lifted and kind == "arm" and not arm_held(cfg):
         for rec in dispatch_state.latest_per_pr(dispatch_state.read_all(cfg.state_dir)):
             if rec["state"] == "ready" and not rec["safety"]:
