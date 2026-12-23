@@ -8,7 +8,7 @@ from agent_tools.logtext import shorten
 from tasks import dispatch_config, dispatch_state
 
 LINE_CHARS = 110
-ENDED = ("blocked", "unfinished", "stopped", "failed", "unverified", "lost")
+ENDED = ("blocked", "unfinished", "stopped", "failed", "unverified", "lost", "question")
 DAY_SUFFIX = re.compile(r"-\d{8}$")
 RUNS = "actions/runs?event=push&per_page=100"
 SWEEP = re.compile(r"chore/(?:llmorch-)?(?:dead-code|prune-tests|dedupe)")
@@ -83,7 +83,9 @@ def job_lines(records: list[dict]) -> list[str]:
     for rec in newest.values():
         if rec["state"] in ENDED and not rec.get("pr"):
             note = " (" + rec["note"] + ")" if rec.get("note") else ""
-            todo = f"finish it in {rec.get('worktree') or 'its worktree'}" if rec["state"] == "unfinished" else "read its log and run dispatch fix or drop it"
+            todo = {"unfinished": f"finish it in {rec.get('worktree') or 'its worktree'}",
+                    "question": f"answer it: dispatch answer {rec['item']} --text <answer>"}.get(
+                rec["state"], "read its log and run dispatch fix or drop it")
             out.append(f"job {rec['item']} {rec['state']}{note}, no pull request: {todo}")
     return out
 

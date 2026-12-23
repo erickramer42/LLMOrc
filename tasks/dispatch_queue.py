@@ -107,7 +107,7 @@ def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, f
     known = have | {i.id for i in items}
     busy = [r for r in records if r["state"] == "running" and live(r)]
     open_prs = [r for r in dispatch_state.latest_per_pr(records) if r["state"] in OPEN_STATES]
-    areas = {r.get("area") for r in records if r["state"] in OPEN_STATES and r.get("area") and (r["state"] != "running" or live(r))}
+    areas = {r.get("area") for r in dispatch_state.latest_per_item(records) if r["state"] in OPEN_STATES and r.get("area") and (r["state"] != "running" or live(r))}
     out, taken, started = [], set(), 0
     for item in items:
         if item.id in have:

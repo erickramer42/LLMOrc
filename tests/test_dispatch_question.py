@@ -41,7 +41,7 @@ class Pause(unittest.TestCase):
             Path(args[args.index("add") + 3]).mkdir(parents=True, exist_ok=True)
         return completed()
 
-    def go(self, events, kind="task", dirty=False, pushed=True):
+    def go(self, events, kind="task", dirty=False, pushed=True, opened=True):
         cfg = make_config(self.root)
         cfg.repo.mkdir(parents=True, exist_ok=True)
         rec = dispatch_state.new_record("x", kind, "do x", "sonnet", "high", False, None)
@@ -52,12 +52,12 @@ class Pause(unittest.TestCase):
                 mock.patch("tasks.dispatch_budget.kill_tree", lambda p: None), \
                 mock.patch("tasks.dispatch_job.dirty", return_value=dirty), \
                 mock.patch("tasks.dispatch_run._pushed", return_value=HEAD if pushed else None):
-            return dispatch_run.run_job(cfg, mock.Mock(), rec, FakeHub(raw_pull(draft=True, branch="dispatch/x")),
+            return dispatch_run.run_job(cfg, mock.Mock(), rec, FakeHub(raw_pull(draft=True, branch="dispatch/x" if opened else "dispatch/other")),
                                         lambda key, text: self.sent.append(text) or text, run=self.git,
                                         popen=lambda *a, **k: FakeClient(events), fill=lambda: None)
 
     def test_a_job_that_ends_on_a_question_pauses_with_its_work_pushed_and_the_question_reported(self):
-        out = self.go([finished(f"Pushed the lock.\nQUESTION: {ASKED}")])
+        out = self.go([finished(f"Pushed the lock.\nQUESTION: {ASKED}")], opened=False)
         self.assertEqual((out["state"], out["question"], out["note"], out["head"], out["pr"]), ("question", ASKED, ASKED, HEAD, None))
         self.assertTrue(any("lock" in c for c in self.calls))
         self.assertEqual(len(self.sent), 1)
@@ -65,10 +65,10 @@ class Pause(unittest.TestCase):
         self.assertIn('dispatch answer x --text "<answer>" --project demo', self.sent[0])
 
     def test_a_question_with_nothing_pushed_says_where_the_work_is_and_a_dirty_tree_stays_unfinished(self):
-        out = self.go([finished(f"QUESTION: {ASKED}")], pushed=False)
+        out = self.go([finished(f"QUESTION: {ASKED}")], pushed=False, opened=False)
         self.assertEqual(out["state"], "question")
         self.assertIn("nothing was pushed", out["note"])
-        out = self.go([finished(f"QUESTION: {ASKED}")], dirty=True)
+        out = self.go([finished(f"QUESTION: {ASKED}")], dirty=True, opened=False)
         self.assertEqual(out["state"], "unfinished")
         self.assertIn(ASKED, out["note"])
 
@@ -76,14 +76,21 @@ class Pause(unittest.TestCase):
         self.assertEqual(self.go([finished("done, no question here")])["state"], "draft")
         self.assertEqual(self.go([finished(f"QUESTION: {ASKED}")], kind="fix")["state"], "draft")
         errored = {**finished(f"QUESTION: {ASKED}"), "is_error": True}
-        self.assertNotEqual(self.go([errored])["state"], "question")
+        self.assertNotEqual(self.go([errored], opened=False)["state"], "question")
 
-    def test_the_last_question_line_of_the_final_message_is_the_question(self):
+    def test_a_question_line_after_an_opened_pull_request_does_not_end_the_job_as_a_question(self):
+        out = self.go([finished(f"Opened the draft.\nQUESTION: {ASKED}")])
+        self.assertEqual((out["state"], out["pr"]), ("draft", 7))
+        self.assertEqual(self.sent, ["x #7 draft"])
+
+    def test_only_the_last_line_of_the_final_message_can_be_the_question(self):
         log = self.root / "stream.log"
         events = [{"type": "assistant", "message": {"content": [{"type": "text", "text": "QUESTION: early? lean no"}]}},
-                  finished("QUESTION: first? lean a\nmore text\nQUESTION:  second? lean b  ")]
+                  finished("QUESTION: first? lean a\nmore text\nQUESTION:  second? lean b  \n\n")]
         log.write_text("\n".join(json.dumps(e) for e in events), encoding="utf-8")
         self.assertEqual(dispatch_job.asked(log), "second? lean b")
+        log.write_text(json.dumps(finished("QUESTION: first? lean a\nand then more work notes")), encoding="utf-8")
+        self.assertIsNone(dispatch_job.asked(log))
         self.assertIsNone(dispatch_job.asked(self.root / "missing.log"))
 
     def test_a_task_brief_tells_the_job_when_to_ask_and_a_resumed_one_carries_the_answer(self):

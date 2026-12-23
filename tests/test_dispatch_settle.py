@@ -1,6 +1,7 @@
 """A fix round that is not due: a merged or closed pull request settles the record, review items that no longer hold settle it, and the brief carries what a person wrote."""
 
 import clean_env  # noqa: F401  # isort: skip
+import json
 import sys
 import tempfile
 import unittest
@@ -15,6 +16,7 @@ if str(REPO_ROOT) not in sys.path:
 from agent_tools import brief_pr, owner, review  # noqa: E402
 from tasks import dispatch_end, dispatch_run, dispatch_state, pr_hand_check  # noqa: E402
 from tasks.board import Board  # noqa: E402
+from tasks.dispatch_hub import Hub, HubError  # noqa: E402
 from tests.dispatch_fakes import FakeClient, FakeHub, completed, make_config, raw_pull  # noqa: E402
 
 HEAD = "a" * 40
@@ -78,6 +80,52 @@ class NotDue(Setup):
                 self.cfg = make_config(self.root, state_dir=self.root / f"state-{name.replace(' ', '-')}")
                 out, rec, popen = self.start(FakeHub(pull), problem, items)
                 self.assertEqual((rec["state"], popen.called), (state, launched), out)
+
+
+class StaleDecision(Setup):
+    start = NotDue.start
+
+    def test_a_request_for_changes_made_at_an_earlier_head_does_not_start_a_model_round_with_nothing_to_fix(self):
+        held = "held"
+        cases = [
+            ("an earlier head", {7: ["b" * 40]}, "armed", False),
+            ("this head", {7: [HEAD]}, "held", True),
+            ("one reviewer at an earlier head and one at this head", {7: ["b" * 40, HEAD]}, "held", True),
+            ("heads unknown", {}, "held", True),
+        ]
+        for name, heads, state, launched in cases:
+            with self.subTest(name):
+                self.cfg = make_config(self.root, state_dir=self.root / f"stale-{name.replace(' ', '-')}")
+                hub = FakeHub(raw_pull(review="CHANGES_REQUESTED"))
+                hub.changes = heads
+                out, rec, popen = self.start(hub, held, [])
+                self.assertEqual((rec["state"], popen.called), (state, launched), out)
+
+    def test_an_unreadable_review_list_leaves_the_decision_as_trouble(self):
+        hub = FakeHub(raw_pull(review="CHANGES_REQUESTED"))
+        hub.changes = {7: ["b" * 40]}
+        pull = hub.view(7)
+        self.assertIsNone(dispatch_end.trouble_now(hub, pull))
+        hub.down = True
+        self.assertEqual(dispatch_end.trouble_now(hub, pull), "held")
+
+
+class ChangeHeads(unittest.TestCase):
+    def test_a_reviewers_newest_approval_request_or_dismissal_decides_and_a_comment_does_not(self):
+        rows = [
+            {"user": {"login": "ann"}, "state": "CHANGES_REQUESTED", "commit_id": "c1"},
+            {"user": {"login": "ann"}, "state": "COMMENTED", "commit_id": "c2"},
+            {"user": {"login": "bob"}, "state": "CHANGES_REQUESTED", "commit_id": "c1"},
+            {"user": {"login": "bob"}, "state": "DISMISSED", "commit_id": "c1"},
+            {"user": {"login": "cy"}, "state": "CHANGES_REQUESTED", "commit_id": "c1"},
+            {"user": {"login": "cy"}, "state": "APPROVED", "commit_id": "c2"},
+            {"user": {"login": "di"}, "state": "CHANGES_REQUESTED", "commit_id": "c3"},
+        ]
+        run = mock.Mock(return_value=completed(json.dumps(rows)))
+        self.assertEqual(Hub("o/r", run=run, token="t").change_heads(7), ["c1", "c3"])
+        self.assertIn("repos/o/r/pulls/7/reviews?per_page=100", run.call_args[0][0])
+        with self.assertRaises(HubError):
+            Hub("o/r", run=mock.Mock(return_value=completed("[1]")), token="t").change_heads(7)
 
 
 class Runner(Setup):

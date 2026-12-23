@@ -46,7 +46,7 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     m.add_argument("plan", nargs="?")
     m.add_argument("--worktree", required=True)
     m.add_argument("--no-baseline", action="store_true")
-    m.add_argument("--recover", action="store_true", help="put back a dead run's backup")
+    m.add_argument("--recover", action="store_true", help="put back a killed run's backup, even over an edited file")
     m.add_argument("--step", help=argparse.SUPPRESS)
     m.add_argument("--logs", help=argparse.SUPPRESS)
     w = sub.add_parser("where", help="A symbol's definitions, callers and tests at a commit")

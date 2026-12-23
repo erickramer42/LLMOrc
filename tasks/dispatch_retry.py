@@ -80,6 +80,7 @@ def start(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatc
     kind, mode = how(cfg, rec, run)
     why = ""
     if kept and Path(kept).exists():
+        dispatch_job.restore_mutants(kept)
         why = dispatch_job.holds_work(cfg, kept, run) or ("has unpushed commits" if kind == "fix" and unpushed(rec, run) else "")
     if why:
         dispatch_job.keep_worktree(cfg, Path(kept), run)
@@ -211,6 +212,7 @@ def dispose(cfg: Config, rec: dict, state: str, notify, say: Say, run: Callable)
     except dispatch_job.JobError as exc:
         say(f"{rec['item']}: worktree kept: {exc}")
     rec.update(state=state, ended=rec["ended"] or dispatch_state.stamp())
+    rec.pop("undisposed", None)
     dispatch_state.write(cfg.state_dir, rec)
     if state == "merged" and notify:
         notify(f"dispatch:{rec['item']}:landed", f"{rec['item']} #{rec['pr']} merged: drop its line from the roadmap")

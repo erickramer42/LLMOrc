@@ -98,7 +98,8 @@ def _finish(cfg: Config, hub: Hub, rec: dict, pushed: Optional[str]) -> dict:
             found["head"] = pushed
         return found
     rec["head"] = pushed or rec["head"]
-    return {"note": None, **(dispatch_end.handle(cfg, hub, rec, []) or {"state": "draft"})}
+    open_others = dispatch_end.others(hub, dispatch_state.read_all(cfg.state_dir), rec)
+    return {"note": None, **(dispatch_end.handle(cfg, hub, rec, open_others) or {"state": "draft"})}
 
 
 def _question(line: str, pushed: Optional[str], tree: Path) -> dict:
@@ -187,6 +188,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
         client = dispatch_job.run_client(cfg, rec, rec["lane"], tree, text, log, files, popen, contain=contain,
                                          on_start=lambda pid: rec.update(client_pid=pid),
                                          waiting=dispatch_gate.probe(proj, str(tree)))
+        dispatch_job.restore_mutants(tree)
         tokens, cache, cost, done = dispatch_job.usage(log)
         changes = {"tokens": max(tokens, client.tokens), "cache_read_tokens": max(cache, client.cache_read), "cost": cost}
         changes["denials"], changes["first_denial"] = dispatch_job.denials(log)
@@ -200,7 +202,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
             changes.update(_stopped(hub, rec, dispatch_budget.Trip("cost", "cost: the client stopped at its own max_cost_usd")))
         elif client.code != 0 and not done:
             changes.update(state="failed", note=f"the client exited {client.code} with no result")
-        elif rec["kind"] == "task" and dispatch_job.asked(log):
+        elif rec["kind"] == "task" and dispatch_job.asked(log) and not dispatch_end.end_check(hub, rec).get("pr"):
             changes.update(_question(dispatch_job.asked(log), _pushed(tree, rec["branch"], run), tree))
         else:
             changes.update(_finish(cfg, hub, rec, _pushed(tree, rec["branch"], run)))
@@ -291,7 +293,7 @@ def _unneeded(cfg: Config, hub: Hub, rec: dict, problem: str) -> Optional[dict]:
         pull = hub.view(rec["pr"])
         if pull["state"] in ("MERGED", "CLOSED"):
             return {"state": pull["state"].lower(), "note": None}
-        if not problem.startswith("held") or pull["head"] != rec["head"] or dispatch_end.trouble(pull) or dispatch_end.held_items(cfg, pull):
+        if not problem.startswith("held") or pull["head"] != rec["head"] or dispatch_end.trouble_now(hub, pull) or dispatch_end.held_items(cfg, pull):
             return None
     except (HubError, dispatch_end.ReviewUnread):
         return None

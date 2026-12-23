@@ -40,6 +40,12 @@ class FakeHub:
         self.commit_lists: Dict[int, list] = {}
         self.create_fails, self.label_works, self.head = False, True, "a" * 40
         self.person: Dict[int, List[dict]] = {}
+        self.changes: Dict[int, List[str]] = {}
+
+    def change_heads(self, number: int) -> List[str]:
+        if self.down:
+            raise HubError("network down")
+        return self.changes.get(number, [])
 
     def person_reviews(self, number: int, login: str, head: str) -> List[dict]:
         if self.down:

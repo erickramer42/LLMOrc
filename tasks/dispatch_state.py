@@ -14,7 +14,7 @@ from typing import Callable, Iterator, List, Optional
 from agent_tools import lane_status
 
 STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "blocked", "unfinished", "question", "stopped", "lost", "failed",
-          "unverified", "merged", "closed", "dropped")
+          "unverified", "merged", "closed", "dropped", "stale")
 LOCK_WAIT_S = 30.0
 LOCK_STALE_S = 1800.0
 REPLACE_TRIES = 20
@@ -100,6 +100,15 @@ def read_all(state_dir: Path) -> List[dict]:
 def latest(records: List[dict], item_id: str) -> Optional[dict]:
     found = [r for r in records if r["item"] == item_id]
     return max(found, key=lambda r: r["round"]) if found else None
+
+
+def latest_per_item(records: List[dict]) -> List[dict]:
+    """The highest-round record of each item: a round an answer or a fix round replaced is not its state."""
+    found: dict = {}
+    for r in records:
+        if r["item"] not in found or r["round"] >= found[r["item"]]["round"]:
+            found[r["item"]] = r
+    return list(found.values())
 
 
 def for_pr(records: List[dict], number: int) -> Optional[dict]:
