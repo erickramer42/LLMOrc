@@ -5,7 +5,7 @@
       "tools": [
         "shell"
       ],
-      "match": "(?:^|[;&|(]\\s*)(?:(?:bash|sh)\\s+)?(?:\\S*[/\\\\])?verify\\.sh\\b|(?:^|[;&|(]\\s*)(?:\\S*[/\\\\])?ctest(?:\\.exe)?\\b",
+      "match": "(?:^|[;&|(]\\s*)(?:(?:bash|sh)\\s+)?(?:\\S*[/\\\\])?verify\\.sh\\b(?![^;&|\\n]*\\s(?:--help|-N|--show-only(?:=\\S*)?)(?=\\s|$))|(?:^|[;&|(]\\s*)(?:\\S*[/\\\\])?ctest(?:\\.exe)?\\b(?![^;&|\\n]*\\s(?:--help|-N|--show-only(?:=\\S*)?)(?=\\s|$))",
       "message": "builds and tests go through scripts/verify-turn.sh (it takes the build slot): bash scripts/verify-turn.sh [--tests-only -R '^Suite[.]']"
     },
     {
@@ -62,7 +62,7 @@
       "tools": [
         "shell"
       ],
-      "match": "\\A(?=[\\s\\S]*\\bwsl(?:\\.exe)?\\b)[\\s\\S]*/mnt/",
+      "match": "\\bwsl(?:\\.exe)?\\b[^;&|\\n]*/mnt/",
       "unless": "MSYS_NO_PATHCONV",
       "message": "prefix wsl.exe calls that carry /mnt/ paths with MSYS_NO_PATHCONV=1"
     },

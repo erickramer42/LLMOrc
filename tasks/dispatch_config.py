@@ -2,6 +2,7 @@
 
 import json
 import re
+from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple, Optional, Tuple
 
@@ -44,10 +45,12 @@ class Config(NamedTuple):
     mcp_flag: Optional[str] = None
     projects_file: Path = Path("projects.json")
     arm: str = "auto"
+    merge_method: str = "merge"
     owner: Optional[str] = None
     cold_wait_min: int = 120
     state_env: Tuple[Tuple[str, str], ...] = ()
     wait_gpu: bool = False
+    task_note: Optional[Tuple[str, datetime]] = None
 
     def budget(self, key: str) -> Optional[float]:
         return dict(self.budgets).get(key)
@@ -135,9 +138,23 @@ def _gpu(entry: dict, name: str) -> bool:
     return value
 
 
+def _note(value, name: str) -> Optional[Tuple[str, datetime]]:
+    problem = (f"project {name!r}: dispatch.task_note takes {{\"text\": <a line for each job's brief>, "
+               "\"until\": <an ISO date and time, local when it has no offset>}}")
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) != {"text", "until"} or not isinstance(value["text"], str) or not value["text"].strip():
+        raise DispatchError(problem)
+    try:
+        until = datetime.fromisoformat(str(value["until"]))
+    except ValueError:
+        raise DispatchError(problem) from None
+    return value["text"].strip(), until if until.tzinfo else until.astimezone()
+
+
 def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: Optional[Path] = None) -> Config:
     keys = ("client", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
-            "budgets", "prices", "fix_rounds", "max_open", "deny_file", "report_to", "arm", "cold_wait_min", "wait_gpu")
+            "budgets", "prices", "fix_rounds", "max_open", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "wait_gpu", "task_note")
     name = proj.name
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client", "settings_flag"} <= set(entry):
         raise DispatchError(f"project {name!r}: dispatch takes client, settings_flag, worktree_root and optional {', '.join(k for k in keys if k not in ('worktree_root', 'client', 'settings_flag'))}")
@@ -152,15 +169,18 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
     if arm not in ("auto", "hold"):
         raise DispatchError(f"project {name!r}: dispatch.arm takes auto (arm a clear job pull request) or hold "
                             "(leave it unarmed and tell report_to to check it)")
+    method = entry.get("merge_method", "merge")
+    if method not in ("merge", "squash", "rebase"):
+        raise DispatchError(f"project {name!r}: dispatch.merge_method takes merge, squash or rebase, whichever the repository allows")
     return Config(
-        project=name, arm=arm, owner=proj.owner, cold_wait_min=_count(entry, "cold_wait_min", 120, name), repo=proj.root, github=proj.github, client=_client(entry, name),
+        project=name, arm=arm, merge_method=method, owner=proj.owner, cold_wait_min=_count(entry, "cold_wait_min", 120, name), repo=proj.root, github=proj.github, client=_client(entry, name),
         settings_flag=_flag(entry, "settings_flag", name),
         mcp_flag=_flag(entry, "mcp_flag", name, False) or None, coordinated=coord is not None,
         projects_file=projects_file or base / "projects.json",
         state_dir=_path(entry, "state_dir", base, name, records / "dispatch" / name),
         worktree_root=_path(entry, "worktree_root", base, name),
         max_jobs=_count(entry, "max_jobs", 2, name), lane_name=_word(entry, "lane_name", "dispatch", name),
-        trunk=_word(entry, "trunk", "main", name, r"[\w./-]+"), min_free_gb=_free(entry, name), wait_gpu=_gpu(entry, name),
+        trunk=_word(entry, "trunk", "main", name, r"[\w./-]+"), min_free_gb=_free(entry, name), wait_gpu=_gpu(entry, name), task_note=_note(entry.get("task_note"), name),
         allowed_tools=_tools(entry.get("allowed_tools"), name), budgets=_budgets(entry.get("budgets"), name), prices=_prices(entry.get("prices"), name),
         fix_rounds=_count(entry, "fix_rounds", 2, name), max_open=_count(entry, "max_open", 4, name),
         deny_file=_path(entry, "deny_file", base, name) if deny else None,

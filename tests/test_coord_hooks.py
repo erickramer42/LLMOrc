@@ -289,6 +289,9 @@ class HavneDenyFileTests(unittest.TestCase):
             ("Bash", {"command": "./scripts/verify.sh"}, "verify-and-ctest"),
             ("Bash", {"command": "cd build && ctest -R Foo"}, "verify-and-ctest"),
             ("Bash", {"command": "ctest --test-dir build"}, "verify-and-ctest"),
+            ("Bash", {"command": "ctest -N && ctest -R Foo"}, "verify-and-ctest"),
+            ("Bash", {"command": "ctest -R Foo -N; ./scripts/verify.sh"}, "verify-and-ctest"),
+            ("Bash", {"command": "cd x; wsl.exe -d Ubuntu -- ls /mnt/e/x"}, "wsl-mnt-paths"),
             ("Bash", {"command": "git push --force origin feat/x"}, "force-push"),
             ("Bash", {"command": "git push -f origin feat/x"}, "force-push"),
             ("Bash", {"command": "git push origin +feat/x"}, "force-push"),
@@ -326,6 +329,10 @@ class HavneDenyFileTests(unittest.TestCase):
             ("Bash", {"command": "bash scripts/verify-turn.sh --tests-only -R '^BridgeTest[.]'"}),
             ("Bash", {"command": "git push origin feat/x"}), ("Bash", {"command": "git push origin fix/main"}),
             ("Bash", {"command": "git push origin HEAD:fix/main"}), ("Bash", {"command": "cat scripts/verify.sh"}),
+            ("Bash", {"command": "ctest --help"}), ("Bash", {"command": "ctest -N"}),
+            ("Bash", {"command": "cd build && ctest --test-dir build --show-only"}),
+            ("Bash", {"command": "ctest --show-only=json-v1 -R Foo"}), ("Bash", {"command": "bash scripts/verify.sh --help"}),
+            ("Bash", {"command": "grep -r /mnt/e notes; wsl.exe -- ls"}), ("Bash", {"command": "ls /mnt/e && wsl.exe --list"}),
             ("Bash", {"command": "git push origin dev"}), ("Bash", {"command": "git push origin not-dispatch/x"}),
             ("Bash", {"command": "git push origin HEAD:not-dispatch/x"}), ("Bash", {"command": "git fetch origin dispatch/x"}),
             ("Bash", {"command": "git log origin/dispatch/x"}),
@@ -402,6 +409,17 @@ class DenyFileTests(CoordCase):
         code, out, _ = self.call("Edit", file_path="/a/generated/x")
         self.assertEqual(code, 2)
 
+    def test_the_gate_and_script_rules_refuse_in_every_shipped_set(self):
+        havne = ROOT / "profiles" / "havne" / "coordination-deny.json"
+        for path in (EXAMPLE_DENY, havne):
+            rules = {r.id: r for r in deny_commands.load_rules(path)}
+            with self.subTest(path.name):
+                self.assertFalse(rules["gate-into-push"].ask or rules["script-in-shell-string"].ask)
+        self.write(json.loads(EXAMPLE_DENY.read_text(encoding="utf-8")))
+        self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "deny_file": "deny.json"})
+        for command in ("gate.sh | tail -3 && git push origin feat/x", "python - <<'EOF'\nprint(1)\nEOF"):
+            self.assertEqual(self.call("Bash", command=command)[0], 2)
+
     def test_an_ask_rule_asks_and_a_deny_rule_wins_over_it(self):
         self.write({"rules": [{"id": "a", "tools": ["shell"], "match": "rm", "message": "careful", "ask": True},
                               {"id": "b", "tools": ["shell"], "match": "rm -rf", "message": "never"}]})
@@ -435,7 +453,7 @@ class DenyFileTests(CoordCase):
             self.assertEqual(self.call("Bash", command="run j2534://dev")[2], "denied: no real hardware" + chr(10))
             self.assertEqual(self.call("Bash", command="run mock://dev")[0], 0)
             job.write_text("{", encoding="utf-8")
-            self.assertEqual(self.call("Bash", command="ls")[0], 2)
+            self.assertEqual(self.call("Bash", command="make")[0], 2)
         self.assertEqual(self.call("Bash", command="run j2534://dev")[0], 0)
 
     def test_a_project_without_a_deny_file_denies_nothing(self):
@@ -444,7 +462,7 @@ class DenyFileTests(CoordCase):
 
     def test_a_broken_config_denies_every_call_except_an_edit_of_the_config_files(self):
         self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "deny_file": "deny.json"})
-        code, _, err = self.call("Bash", command="ls")
+        code, _, err = self.call("Bash", command="make")
         self.assertEqual(code, 2)
         self.assertIn("cannot read its rules", err)
         self.assertIn("copy plugin/hooks/deny.example.json", err)

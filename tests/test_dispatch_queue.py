@@ -5,6 +5,7 @@ import json
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -27,6 +28,8 @@ BAD = [
     ("- one [ready: gpt high]", "unknown model 'gpt'"),
     ("- one [ready: sonnet huge]", "unknown effort 'huge'"),
     ("- one [ready: sonnet high safety safety]", "cannot read 'safety'"),
+    ("- one [ready: sonnet high report report]", "cannot read 'report'"),
+    ("- one [ready: sonnet high report safety] Design intent: x", "cannot be a safety line"),
     ("- one [ready: sonnet high area=A!]", "cannot read 'area=A!'"),
     ("- one [ready: sonnet high] [ready: opus low]", "exactly one"),
     ("- one [ready sonnet high]", "exactly one"),
@@ -46,6 +49,12 @@ class TagGrammar(unittest.TestCase):
                 self.assertEqual((item.id, item.model, item.effort, item.safety, item.area),
                                  (ident, model, effort, safety, area))
                 self.assertNotIn("[ready", item.text)
+
+    def test_a_report_tag_makes_a_report_item_and_no_other_item_is_one(self):
+        item, problem = dispatch_queue.parse_line(1, "- Print the release commands [ready: sonnet high report area=rel]")
+        self.assertIsNone(problem)
+        self.assertEqual((item.report, item.area), (True, "rel"))
+        self.assertFalse(dispatch_queue.parse_line(1, "- Do it [ready: sonnet high]")[0].report)
 
     def test_bad_tags_name_the_line_and_the_fix(self):
         for line, why in BAD:
@@ -143,6 +152,29 @@ class Prompt(unittest.TestCase):
     def test_the_task_ends_with_the_draft_stop_line(self):
         self.assertTrue(dispatch_job.task_with_land("do it").endswith(dispatch_job.LAND))
 
+    def test_a_report_task_ends_with_the_report_line_and_has_no_question_or_draft_line(self):
+        out = dispatch_job.task_with_land("print it", report=True, note="gate note")
+        self.assertEqual(out, f"print it\n\ngate note\n\n{dispatch_job.REPORT_LAND}")
+        self.assertNotIn(dispatch_job.ASK, out)
+
+    def test_the_task_note_is_in_the_brief_only_until_its_time(self):
+        until = datetime(2026, 12, 25, 2, 0).astimezone()
+        cfg = make_config(Path("."), task_note=("changed-only gate", until))
+        self.assertEqual(dispatch_job.gate_note(cfg, until - timedelta(minutes=1)), "changed-only gate")
+        self.assertEqual(dispatch_job.gate_note(cfg, until), "")
+        self.assertEqual(dispatch_job.gate_note(make_config(Path(".")), until), "")
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = cfg._replace(state_dir=Path(tmp))
+            rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", False, None)
+            for now, shown in ((until - timedelta(hours=1), True), (until + timedelta(hours=1), False)):
+                with mock.patch("tasks.dispatch_job.brief.build", return_value="brief") as build:
+                    dispatch_job.footer(None, cfg, rec, "dispatch1", Path(tmp), now=now)
+                    text = Path(build.call_args.kwargs["task_file"]).read_text(encoding="utf-8")
+                self.assertEqual("changed-only gate" in text, shown)
+            with mock.patch("tasks.dispatch_job.brief.build", return_value="brief") as build:
+                dispatch_job.footer(None, cfg, {**rec, "owner_note": "mine"}, "dispatch1", Path(tmp), pr=7, now=until - timedelta(hours=1))
+            self.assertEqual(build.call_args.kwargs["note"], "mine\n\nchanged-only gate")
+
 
 class CommandLine(unittest.TestCase):
     def test_argv_and_env(self):
@@ -158,6 +190,10 @@ class CommandLine(unittest.TestCase):
                 self.assertEqual(argv[argv.index(pair[0]) + 1], pair[1])
             self.assertIn("Bash(gh pr merge:*)", argv[argv.index("--disallowed-tools"):])
             self.assertIn("Bash(gh pr ready:*)", argv)
+            self.assertNotIn("Bash(git push:*)", argv)
+            reported = dispatch_job.argv(cfg, {"model": "sonnet", "effort": "high", "report": True}, files)
+            for tool in ("Bash(git push:*)", "Bash(git tag:*)", "Bash(gh pr create:*)"):
+                self.assertIn(tool, reported)
             env = dispatch_job.env(cfg, "dispatch3", files, {"A": "1"})
             self.assertEqual((env["DEMO_ROLE"], env[dispatch_job.DENY_ENV]), ("dispatch3", str(files.deny)))
 

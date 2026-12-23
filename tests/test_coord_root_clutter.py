@@ -32,7 +32,13 @@ class RootClutterTests(CoordCase):
                             ("Write", {"file_path": str(self.repo / "tmp_fix.py")}),
                             ("Bash", {"command": "python run.py > build-1.log 2>&1"}),
                             ("Bash", {"command": "echo hi >> notes.txt"}),
-                            ("PowerShell", {"command": "ls | tee -a list.txt"})):
+                            ("PowerShell", {"command": "ls | tee -a list.txt"}),
+                            ("Bash", {"command": 'echo hi > "draft.md"'}),
+                            ("Bash", {"command": "bash -c 'echo hi > draft.md'"}),
+                            ("Bash", {"command": 'git commit -m "x" && echo hi > draft.md'}),
+                            ("Bash", {"command": "sh <<EOF\necho hi > draft.md\nEOF"}),
+                            ("Bash", {"command": 'echo "$(echo hi > draft.md)"'}),
+                            ("Bash", {"command": "cat <<'EOF' > draft.md\nbody\nEOF"})):
             with self.subTest(tool=tool, given=given):
                 code, _, err = self.hook(tool, **given)
                 self.assertEqual(code, 2)
@@ -56,7 +62,16 @@ class RootClutterTests(CoordCase):
                             ("Bash", {"command": "make 2>&1 | tail -5 > /dev/null"}),
                             ("Bash", {"command": "make > $OUT/build.log"}),
                             ("Bash", {"command": "make > src/build.log"}),
-                            ("Bash", {"command": "git log > /dev/null 2>&1; echo 1>&2"})):
+                            ("Bash", {"command": "git log > /dev/null 2>&1; echo 1>&2"}),
+                            ("Bash", {"command": 'git commit -m "rename draft -> notes.md"'}),
+                            ("Bash", {"command": "git commit -m 'move a >> log.txt'"}),
+                            ("Bash", {"command": "git commit -F - <<'EOF'\nnotes -> draft.md\nEOF"}),
+                            ("Bash", {"command": "cat <<EOF > src/x.md\nsee > notes.md\nEOF"}),
+                            ("PowerShell", {"command": "git commit -m 'rename draft -> notes.md'"}),
+                            ("Write", {"file_path": str(self.repo / "requirements.txt")}),
+                            ("Write", {"file_path": str(self.repo / "requirements-dev.txt")}),
+                            ("Bash", {"command": "pip freeze > requirements.txt"}),
+                            ("Bash", {"command": "echo hi > src/notes.md # then > draft.md"})):
             with self.subTest(tool=tool, given=given):
                 self.assertEqual(self.hook(tool, **given)[0], 0)
 

@@ -251,6 +251,12 @@ class Report(unittest.TestCase):
                      "arms, not counted under M-68: 2: owned (records: armed by the owner); hand (log: havne1: checked)"):
             self.assertIn(want, said)
 
+    def test_a_report_job_has_no_pull_request_and_is_outside_the_sample(self):
+        self.put(rec("a", pr=1), rec("rep", state="reported", report=True))
+        said = "\n".join(self.go(self.hub()))
+        self.assertIn("a #1 merged", said)
+        self.assertNotIn("rep", said)
+
     def test_no_records_says_where_it_looked(self):
         said = "\n".join(self.go(self.hub()))
         self.assertIn(f"read 0 records from {dispatch_state.jobs_dir(self.cfg.state_dir)}", said)

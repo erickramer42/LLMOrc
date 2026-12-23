@@ -31,12 +31,17 @@ def builtin(trunk: str) -> List[dict]:
     ]
 
 
-def merged(cfg: Config, safety: bool = False) -> dict:
-    """The built-in rules (a safety job's add no pull request create: the runner opens it) plus the project's job-only deny file, whose ids may not repeat a built-in one."""
+def merged(cfg: Config, safety: bool = False, report: bool = False) -> dict:
+    """The built-in rules (a safety job's add no pull request create: the runner opens it; a report job's add no push and no pull request create) plus the project's job-only deny file, whose ids may not repeat a built-in one."""
     rules = builtin(cfg.trunk)
     if safety:
         rules.append({"id": "job-no-pr-create", "tools": ["shell"], "match": r"(?i)\bpr\s+create\b",
                       "message": "a safety job never opens its pull request: write the body to the body file and stop; the runner opens the draft"})
+    if report:
+        rules += [{"id": "job-report-no-push", "tools": ["shell"], "match": r"(?i)\bgit\b[^\n;&|]*\bpush\b",
+                   "message": "a report job pushes nothing: put the report in the final message"},
+                  {"id": "job-report-no-pr-create", "tools": ["shell"], "match": r"(?i)\bpr\s+create\b",
+                   "message": "a report job opens no pull request: put the report in the final message"}]
     if cfg.deny_file:
         try:
             extra = json.loads(cfg.deny_file.read_text(encoding="utf-8")).get("rules")
@@ -52,7 +57,7 @@ def merged(cfg: Config, safety: bool = False) -> dict:
     return {"rules": rules}
 
 
-def write(cfg: Config, path: Path, safety: bool = False) -> Path:
+def write(cfg: Config, path: Path, safety: bool = False, report: bool = False) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(merged(cfg, safety), indent=1), encoding="utf-8")
+    path.write_text(json.dumps(merged(cfg, safety, report), indent=1), encoding="utf-8")
     return path
