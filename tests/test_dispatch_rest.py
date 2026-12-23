@@ -187,6 +187,7 @@ class ResumeGate(unittest.TestCase):
 
     def resume(self, cfg):
         rec = record(state="unfinished", worktree=str(self.tree), lane="dispatch1", round=1)
+        dispatch_state.write(cfg.state_dir, rec)
         return dispatch_retry.resume(cfg, "x", [rec], self.popen)
 
     def test_a_resume_is_kept_while_the_stop_switch_a_slot_or_memory_holds(self):

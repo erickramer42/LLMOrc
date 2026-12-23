@@ -257,10 +257,20 @@ def answer(cfg: Config, item: str, text: str, records: List[dict], popen: Callab
     return _new_round(cfg, rec, popen, note, "answer", **fields)
 
 
+def _unmoved(rec: dict, disk: List[dict], verb: str) -> dict:
+    """The record as read under the start lock; JobError when another start moved its round or state since the check."""
+    fresh = dispatch_state.latest(disk, rec["item"])
+    if fresh is None or (fresh["round"], fresh["state"]) != (rec["round"], rec["state"]):
+        now = f"round {fresh['round']} {fresh['state']}" if fresh else "no record"
+        raise JobError(f"{rec['item']}: {verb} refused: the job moved to {now} meanwhile, nothing started")
+    return fresh
+
+
 def _new_round(cfg: Config, rec: dict, popen: Callable, note: str, verb: str, **fields) -> str:
     """The next round of a task in the kept worktree, started under the start lock when the gate is open, else kept on the record."""
     with dispatch_state.start_lock(cfg.state_dir):
         disk = dispatch_state.read_all(cfg.state_dir)
+        rec = _unmoved(rec, disk, verb)
         waits = dispatch_run.start_gate(cfg, disk)
         if waits:
             rec["queued"] = {"verb": verb, "text": fields.get("answer")}

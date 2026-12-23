@@ -146,12 +146,31 @@ class Answer(unittest.TestCase):
         return rec
 
     def test_an_answer_starts_a_new_round_in_the_same_tree_with_the_answer_in_the_record(self):
-        said = dispatch_retry.answer(self.cfg, "x", "  the lock first  ", [self.record()], self.popen)
+        rec = self.record()
+        dispatch_state.write(self.cfg.state_dir, rec)
+        said = dispatch_retry.answer(self.cfg, "x", "  the lock first  ", [rec], self.popen)
         new = dispatch_state.latest(dispatch_state.read_all(self.cfg.state_dir), "x")
         self.assertEqual((new["round"], new["kind"], new["retry"], new["prev_worktree"], new["state"]),
                          (2, "task", "reuse", str(self.tree), "running"))
         self.assertEqual((new["question"], new["answer"], new["model"], new["effort"]), (ASKED, "the lock first", "opus", "medium"))
         self.assertIn("answered", said)
+
+    def test_a_second_answer_or_resume_on_a_stale_record_list_starts_no_second_runner(self):
+        for state, call in (("question", lambda r: dispatch_retry.answer(self.cfg, "x", "yes", r, self.popen)),
+                            ("unfinished", lambda r: dispatch_retry.resume(self.cfg, "x", r, self.popen))):
+            with self.subTest(state):
+                self.popen.reset_mock()
+                self.cfg = make_config(self.root / state)
+                rec = self.record(state)
+                dispatch_state.write(self.cfg.state_dir, rec)
+                stale = [dict(rec)]
+                call(stale)
+                with self.assertRaisesRegex(JobError, "moved to round 2 running meanwhile"):
+                    call(stale)
+                self.assertEqual(self.popen.call_count, 1)
+                self.assertEqual(len(dispatch_state.read_all(self.cfg.state_dir)), 2)
+        with self.assertRaisesRegex(JobError, "no record"):
+            dispatch_retry.answer(make_config(self.root / "empty"), "x", "yes", [self.record()], self.popen)
 
     def test_an_answer_needs_a_question_some_text_and_the_tree(self):
         for state in ("draft", "unfinished", "blocked", "running", "merged"):
@@ -170,6 +189,7 @@ class Answer(unittest.TestCase):
                                   ("unfinished", lambda r: dispatch_retry.resume(self.cfg, "x", [r], self.popen), "resume")):
             with self.subTest(state), mock.patch.object(dispatch_run, "start_gate", return_value="all 2 job slots are in use"):
                 rec = self.record(state)
+                dispatch_state.write(self.cfg.state_dir, rec)
                 said = call(rec)
                 self.assertIn(f"{want} kept, it waits: all 2 job slots are in use", said)
                 kept = dispatch_state.latest(dispatch_state.read_all(self.cfg.state_dir), "x")
