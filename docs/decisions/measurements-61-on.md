@@ -298,7 +298,7 @@ The live set's own precision is reported, not a second bar.
 ## M-72: The Combined Local Reader With Flow Facts and a Comment-Tolerant Quote Match on Corpus v2
 
 Status: Registered; no sample yet.
-Registered: pending
+Registered: 709240fb9cab69ae742c1b0669f483102f4a6567
 
 Question: do the fixes for [M-69](#m-69-the-combined-local-reader-on-corpus-v2)'s miss lift the combined local reader to M-69's
 ship rule on corpus v2? M-69's causes, from its records and labels: (1) the checklist questions with a DIFF FACTS line (1 and 5)
