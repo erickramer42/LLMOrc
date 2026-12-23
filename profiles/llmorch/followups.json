@@ -1,10 +1,8 @@
 {
-  "roadmap": ".claude/roadmap.md",
-  "section": "^## Next",
-  "item": "^\\| X",
+  "source": "roadmap",
   "trunk": "dev",
   "default_days": 30,
   "max_days": 60,
   "common": 2,
-  "ignore_files": ["CLAUDE.md", "README.md", "STATUS.md", "roadmap.md"]
+  "ignore_files": ["CLAUDE.md", "README.md", "STATUS.md", "roadmap.json"]
 }
