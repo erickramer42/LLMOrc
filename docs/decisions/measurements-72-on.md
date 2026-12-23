@@ -8,7 +8,7 @@ Status: Registered 2026-12-23 and amended once on 2026-12-23, before any sample:
 code with its comments and strings blanked, so pack and prompt label move to `f9-diff-facts-lean-flow-code` and `+combined3`;
 prediction and ship rule are unchanged. No sample yet.
 Registered: db97ead368c42058f54b8d6c08ebf72ccca190ad
-Amended: pending
+Amended: 9fc1bff3db205a86d711abbc01f1bd46d94b089a
 
 Question: do the fixes for [M-69](measurements-61-on.md#m-69-the-combined-local-reader-on-corpus-v2)'s miss lift the combined local reader to M-69's
 ship rule on corpus v2? M-69's causes, from its records and labels: (1) the checklist questions with a DIFF FACTS line (1 and 5)
