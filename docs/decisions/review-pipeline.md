@@ -207,7 +207,7 @@ Tests pin each refusal and pass of the hook (the start and brief, the fork, the 
 
 ## ADR-0163: A UI Flow Has a Word Budget, and Contract Phrasing in Its Strings Is Flagged
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-19
 
 A flow is what a person reads before one action, such as a consent dialog. ADR-0162 reads each added string alone; copy also bloats by growing a flow string by string, and legal jargon shows as stacked phrases and repeated sentences.
