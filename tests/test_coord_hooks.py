@@ -289,6 +289,9 @@ class HavneDenyFileTests(unittest.TestCase):
             ("Bash", {"command": "./scripts/verify.sh"}, "verify-and-ctest"),
             ("Bash", {"command": "cd build && ctest -R Foo"}, "verify-and-ctest"),
             ("Bash", {"command": "ctest --test-dir build"}, "verify-and-ctest"),
+            ("Bash", {"command": "ctest -N && ctest -R Foo"}, "verify-and-ctest"),
+            ("Bash", {"command": "ctest -R Foo -N; ./scripts/verify.sh"}, "verify-and-ctest"),
+            ("Bash", {"command": "cd x; wsl.exe -d Ubuntu -- ls /mnt/e/x"}, "wsl-mnt-paths"),
             ("Bash", {"command": "git push --force origin feat/x"}, "force-push"),
             ("Bash", {"command": "git push -f origin feat/x"}, "force-push"),
             ("Bash", {"command": "git push origin +feat/x"}, "force-push"),
@@ -297,6 +300,13 @@ class HavneDenyFileTests(unittest.TestCase):
             ("Bash", {"command": "git push origin --delete main"}, "push-main-or-tags"),
             ("Bash", {"command": "git push origin :main"}, "push-main-or-tags"),
             ("Bash", {"command": "git push origin HEAD:refs/heads/main"}, "push-main-or-tags"),
+            ("Bash", {"command": "git push origin dispatch/x"}, "push-dispatch-branch"),
+            ("Bash", {"command": "git push origin HEAD:dispatch/x"}, "push-dispatch-branch"),
+            ("Bash", {"command": "git push origin HEAD:refs/heads/dispatch/x"}, "push-dispatch-branch"),
+            ("Bash", {"command": "git push origin refs/heads/dispatch/x"}, "push-dispatch-branch"),
+            ("Bash", {"command": "git push -u origin dispatch/x"}, "push-dispatch-branch"),
+            ("Bash", {"command": "git push origin --delete dispatch/x"}, "push-dispatch-branch"),
+            ("Bash", {"command": "git push origin :dispatch/x"}, "push-dispatch-branch"),
             ("Bash", {"command": "git commit --no-verify -m x"}, "no-verify"),
             ("PowerShell", {"command": "Stop-Process -Name havne -Force"}, "stop-havne-by-name"),
             ("PowerShell", {"command": "taskkill /IM havne.exe /F"}, "stop-havne-by-name"),
@@ -319,6 +329,13 @@ class HavneDenyFileTests(unittest.TestCase):
             ("Bash", {"command": "bash scripts/verify-turn.sh --tests-only -R '^BridgeTest[.]'"}),
             ("Bash", {"command": "git push origin feat/x"}), ("Bash", {"command": "git push origin fix/main"}),
             ("Bash", {"command": "git push origin HEAD:fix/main"}), ("Bash", {"command": "cat scripts/verify.sh"}),
+            ("Bash", {"command": "ctest --help"}), ("Bash", {"command": "ctest -N"}),
+            ("Bash", {"command": "cd build && ctest --test-dir build --show-only"}),
+            ("Bash", {"command": "ctest --show-only=json-v1 -R Foo"}), ("Bash", {"command": "bash scripts/verify.sh --help"}),
+            ("Bash", {"command": "grep -r /mnt/e notes; wsl.exe -- ls"}), ("Bash", {"command": "ls /mnt/e && wsl.exe --list"}),
+            ("Bash", {"command": "git push origin dev"}), ("Bash", {"command": "git push origin not-dispatch/x"}),
+            ("Bash", {"command": "git push origin HEAD:not-dispatch/x"}), ("Bash", {"command": "git fetch origin dispatch/x"}),
+            ("Bash", {"command": "git log origin/dispatch/x"}),
             ("Bash", {"command": "grep -n tests scripts/verify.sh"}),
             ("Bash", {"command": "git push -u origin chore/v091-e-hooks"}), ("Bash", {"command": "git log --oneline"}),
             ("PowerShell", {"command": "Stop-Process -Id 1234"}), ("PowerShell", {"command": "Get-Process havne-cli"}),
@@ -330,6 +347,14 @@ class HavneDenyFileTests(unittest.TestCase):
         ]:
             with self.subTest(tool=tool, **ti):
                 self.assertEqual(self.ids(tool, **ti), [])
+
+    def test_a_people_only_rule_skips_a_dispatcher_job_session(self):
+        push = {"command": "git push origin HEAD:refs/heads/dispatch/x"}
+        with mock.patch.dict(os.environ, {"LLMORCH_JOB_DENY_FILE": ""}):
+            self.assertEqual(self.ids("Bash", **push), ["push-dispatch-branch"])
+        with mock.patch.dict(os.environ, {"LLMORCH_JOB_DENY_FILE": "job-deny.json"}):
+            self.assertEqual(self.ids("Bash", **push), [])
+            self.assertEqual(self.ids("Bash", command="git push origin main"), ["push-main-or-tags"])
 
     def test_the_rules_folder_is_closed_to_a_lane_and_open_to_the_main_checkout(self):
         rules = {"file_path": "/work/repo" + CLIENT + "/rules/core.md"}
@@ -359,7 +384,8 @@ class DenyFileTests(CoordCase):
             ("an empty message", {"rules": [{**good, "message": " "}]}, "message takes the fix"),
             ("a bad regex", {"rules": [{**good, "match": "("}]}, "is not a regular expression"),
             ("a bad unless", {"rules": [{**good, "unless": "["}]}, "unless is not a regular expression"),
-            ("ask as text", {"rules": [{**good, "ask": "yes"}]}, "ask and unless_clean take true or false"),
+            ("ask as text", {"rules": [{**good, "ask": "yes"}]}, "ask, unless_clean and people_only take true or false"),
+            ("people_only as text", {"rules": [{**good, "people_only": "yes"}]}, "ask, unless_clean and people_only take true or false"),
             ("unless_clean on a deny rule", {"rules": [{**good, "unless_clean": True}]}, "unless_clean applies to an ask rule"),
         ]
         for label, body, fragment in cases:
@@ -382,6 +408,19 @@ class DenyFileTests(CoordCase):
         self.assertEqual(self.call("Read", file_path="x")[0], 0)
         code, out, _ = self.call("Edit", file_path="/a/generated/x")
         self.assertEqual(code, 2)
+
+    def test_the_gate_and_script_rules_ask_in_every_shipped_set_and_the_others_deny(self):
+        havne = ROOT / "profiles" / "havne" / "coordination-deny.json"
+        for path in (EXAMPLE_DENY, havne):
+            rules = {r.id: r for r in deny_commands.load_rules(path)}
+            with self.subTest(path.name):
+                self.assertTrue(rules["gate-into-push"].ask and rules["script-in-shell-string"].ask)
+                self.assertFalse(rules["force-push"].ask or rules["no-verify"].ask or rules["sed-in-place"].ask)
+        self.write(json.loads(EXAMPLE_DENY.read_text(encoding="utf-8")))
+        self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "deny_file": "deny.json"})
+        for command in ("gate.sh | tail -3 && git push origin feat/x", "python - <<'EOF'\nprint(1)\nEOF"):
+            code, out, _ = self.call("Bash", command=command)
+            self.assertEqual((code, json.loads(out)["hookSpecificOutput"]["permissionDecision"]), (0, "ask"))
 
     def test_an_ask_rule_asks_and_a_deny_rule_wins_over_it(self):
         self.write({"rules": [{"id": "a", "tools": ["shell"], "match": "rm", "message": "careful", "ask": True},

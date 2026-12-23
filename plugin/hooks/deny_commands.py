@@ -20,7 +20,7 @@ SHELL_TOOLS = ("Bash", "PowerShell")
 EDIT_TOOLS = ("Edit", "Write", "NotebookEdit", "MultiEdit")
 GROUPS = {"shell": SHELL_TOOLS, "edit": EDIT_TOOLS}
 JOB_ENV = "LLMORCH_JOB_DENY_FILE"
-FIELDS = {"id", "tools", "match", "unless", "cwd", "message", "ask", "unless_clean"}
+FIELDS = {"id", "tools", "match", "unless", "cwd", "message", "ask", "unless_clean", "people_only"}
 
 
 class DenyFileError(ValueError):
@@ -36,6 +36,7 @@ class Rule(NamedTuple):
     cwd: Optional["re.Pattern[str]"] = None
     ask: bool = False
     unless_clean: bool = False
+    people_only: bool = False
 
 
 def _regex(value, where: str, key: str) -> "re.Pattern[str]":
@@ -62,13 +63,14 @@ def _rule(raw, index: int, seen: set) -> Rule:
                             "(Edit, Write, NotebookEdit, MultiEdit)")
     if not isinstance(raw["message"], str) or not raw["message"].strip():
         raise DenyFileError(f"{where}: message takes the fix, in one sentence, shown with the refusal")
-    if any(not isinstance(raw.get(k, False), bool) for k in ("ask", "unless_clean")):
-        raise DenyFileError(f"{where}: ask and unless_clean take true or false")
+    if any(not isinstance(raw.get(k, False), bool) for k in ("ask", "unless_clean", "people_only")):
+        raise DenyFileError(f"{where}: ask, unless_clean and people_only take true or false")
     if raw.get("unless_clean") and not raw.get("ask"):
         raise DenyFileError(f"{where}: unless_clean applies to an ask rule; set ask to true")
     optional = {k: _regex(raw[k], where, k) for k in ("unless", "cwd") if k in raw}
     return Rule(name, tuple(dict.fromkeys(t for g in tools for t in GROUPS[g])), _regex(raw["match"], where, "match"),
-                raw["message"].strip(), ask=raw.get("ask", False), unless_clean=raw.get("unless_clean", False), **optional)
+                raw["message"].strip(), ask=raw.get("ask", False), unless_clean=raw.get("unless_clean", False),
+                people_only=raw.get("people_only", False), **optional)
 
 
 def load_rules(path: Path) -> List[Rule]:
@@ -197,8 +199,9 @@ def hits(rules: List[Rule], data: dict) -> List[Rule]:
     given = subject(tool, common.tool_input(data))
     text = shell_text.live(given, tool == "PowerShell") if tool in SHELL_TOOLS else given
     here = common.text(data.get("cwd")).replace("\\", "/")
-    found = [r for r in rules if tool in r.tools and r.match.search(text) and not (r.unless and r.unless.search(text))
-             and (r.cwd is None or r.cwd.search(here))]
+    job = bool(os.environ.get(JOB_ENV, "").strip())
+    found = [r for r in rules if tool in r.tools and not (job and r.people_only) and r.match.search(text)
+             and not (r.unless and r.unless.search(text)) and (r.cwd is None or r.cwd.search(here))]
     return [r for r in found if not (r.unless_clean and paths_clean(given, common.text(data.get("cwd"))))]
 
 

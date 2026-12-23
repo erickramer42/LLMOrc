@@ -104,12 +104,12 @@ def state_of(rec: dict, alive: Callable[[int], bool]) -> str:
 
 
 def record_steps(item: str, rounds: List[dict]) -> List[Step]:
-    """The hand steps the records themselves show; a record's own `retry` of fresh or resume is the dispatcher's, and `reuse` is a person's."""
+    """The hand steps the records show; a `retry` of fresh or resume and a continued round are the dispatcher's, any other `reuse` a person's."""
     out = []
     for rec in rounds:
         if rec["kind"] == "fix" and "owner_note" in rec:
             out.append(Step(item, "fix", ["records"], f"round {rec['round']}, extra round"))
-        if rec.get("retry") == "reuse":
+        if rec.get("retry") == "reuse" and not rec.get("continued"):
             out.append(Step(item, "answer" if rec.get("answer") else "resume", ["records"], f"round {rec['round']}"))
         if rec["state"] == "dropped":
             out.append(Step(item, "drop", ["records"], str(rec.get("dropped_why") or "")))

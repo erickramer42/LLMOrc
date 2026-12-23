@@ -5,7 +5,7 @@
       "tools": [
         "shell"
       ],
-      "match": "(?:^|[;&|(]\\s*)(?:(?:bash|sh)\\s+)?(?:\\S*[/\\\\])?verify\\.sh\\b|(?:^|[;&|(]\\s*)(?:\\S*[/\\\\])?ctest(?:\\.exe)?\\b",
+      "match": "(?:^|[;&|(]\\s*)(?:(?:bash|sh)\\s+)?(?:\\S*[/\\\\])?verify\\.sh\\b(?![^;&|\\n]*\\s(?:--help|-N|--show-only(?:=\\S*)?)(?=\\s|$))|(?:^|[;&|(]\\s*)(?:\\S*[/\\\\])?ctest(?:\\.exe)?\\b(?![^;&|\\n]*\\s(?:--help|-N|--show-only(?:=\\S*)?)(?=\\s|$))",
       "message": "builds and tests go through scripts/verify-turn.sh (it takes the build slot): bash scripts/verify-turn.sh [--tests-only -R '^Suite[.]']"
     },
     {
@@ -23,6 +23,15 @@
       ],
       "match": "\\bgit\\b[^;&|\\n]*\\spush\\b[^;&|\\n]*(?:(?:^|[\\s:+]|refs/heads/)main(?=[\\s;&|]|$)|--tags|--follow-tags|refs/tags|--delete\\s+(?:\\S+\\s+)?main\\b)",
       "message": "no push of main, tags or a deleted main: those are the owner's"
+    },
+    {
+      "id": "push-dispatch-branch",
+      "tools": [
+        "shell"
+      ],
+      "match": "\\bgit\\b[^;&|\\n]*\\spush\\b[^;&|\\n]*(?:^|[\\s:+]|refs/heads/)dispatch/",
+      "people_only": true,
+      "message": "a dispatch/* branch is the dispatcher's: post a review from the owner login on the pull request and the dispatcher's fix round takes it (#50, ADR-0143)"
     },
     {
       "id": "no-verify",
@@ -53,7 +62,7 @@
       "tools": [
         "shell"
       ],
-      "match": "\\A(?=[\\s\\S]*\\bwsl(?:\\.exe)?\\b)[\\s\\S]*/mnt/",
+      "match": "\\bwsl(?:\\.exe)?\\b[^;&|\\n]*/mnt/",
       "unless": "MSYS_NO_PATHCONV",
       "message": "prefix wsl.exe calls that carry /mnt/ paths with MSYS_NO_PATHCONV=1"
     },
@@ -97,10 +106,12 @@
       ],
       "match": "(?<!\\|)\\|(?!\\|)[^;&\\n]*&&\\s*git\\b[^;&|\\n]*\\spush\\b",
       "unless": "pipefail",
+      "ask": true,
       "message": "a pipe before && pushes on a red gate (pipefail is off by default in Git Bash): run the gate, read its output, push in a separate call, or set -o pipefail first"
     },
     {
       "id": "script-in-shell-string",
+      "ask": true,
       "tools": [
         "shell"
       ],

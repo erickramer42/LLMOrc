@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 from typing import Callable, List, Optional, Tuple
 
+from agent_tools import person_review
 from tasks import stop_writes
 from tasks.pr_github import TOKEN_VAR
 
@@ -30,6 +31,11 @@ class Pull(dict):
                              not in PASSING for c in rollup):
             return "pending"
         return "green"
+
+    @property
+    def running(self) -> bool:
+        """Whether a check has not finished, so a failed one may not be all its run will fail."""
+        return any(c.get("status", "COMPLETED") != "COMPLETED" or c.get("state") == "PENDING" for c in self["rollup"])
 
 
 def _armed_by(request: Optional[dict]) -> Optional[str]:
@@ -76,6 +82,18 @@ class Hub:
             return [p["number"] for p in listed]
         except (ValueError, KeyError, TypeError) as exc:
             raise HubError(f"gh pr list: unreadable answer ({type(exc).__name__})") from None
+
+    def person_reviews(self, number: int, login: str, head: str) -> List[dict]:
+        """The login's reviews at the head that comment or ask for changes, each with its inline comments."""
+        base = f"repos/{self.repo}/pulls/{int(number)}"
+        try:
+            reviews = json.loads(self._gh("api", "-X", "GET", f"{base}/reviews?per_page=100") or "[]")
+            if not person_review.at_head(reviews, [], login, head):
+                return []
+            return person_review.at_head(reviews, json.loads(self._gh("api", "-X", "GET", f"{base}/comments?per_page=100") or "[]"),
+                                         login, head)
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise HubError(f"gh api pulls/{number}/reviews: unreadable answer ({type(exc).__name__})") from None
 
     def commits(self, number: int) -> List[Tuple[str, str]]:
         """The pull request's commits as (sha, committed date), oldest first."""
