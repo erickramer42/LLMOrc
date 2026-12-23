@@ -78,7 +78,7 @@ def start_fill(board: Board, project: str, popen: Callable = subprocess.Popen) -
         cfg = load(board, project)
     except DispatchError as exc:
         return [f"dispatch config: {exc}"]
-    if cfg is None or stop_writes.reason(project=cfg.project, repo=cfg.github):
+    if cfg is None or cfg.pause_fill or stop_writes.reason(project=cfg.project, repo=cfg.github):
         return []
     try:
         pid = dispatch_run.detach(cfg, ["fill"], cfg.state_dir / "logs" / "fill-event.log", popen)

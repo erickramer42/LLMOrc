@@ -104,7 +104,7 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
     if why and not dry:
         say(f"fill starts nothing: {why}")
         return 0
-    if scheduled and not slot_free(cfg):
+    if scheduled and (cfg.pause_fill or not slot_free(cfg)):
         return 0
     with dispatch_state.start_lock(cfg.state_dir):
         records = dispatch_state.read_all(cfg.state_dir)
@@ -256,6 +256,8 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
     slots = dispatch_gate.slots_line(cfg)
     if slots:
         say(slots)
+    if cfg.pause_fill:
+        say("fills paused: dispatch.pause_fill is on, so the webhook, a job's exit and the scheduled task start nothing; `dispatch fill` by hand does")
     say(("counts: " + dispatch_state.counts(records)) if records else "no jobs")
 
 
@@ -425,6 +427,8 @@ def _runner(cfg: Config, item_id: Optional[str]) -> int:
     notify = notifier(cfg)
 
     def next_item() -> None:
+        if cfg.pause_fill:
+            return
         try:
             fill(cfg, lambda text: None, hub=hub, notify=notify)
         except followups.FollowupsError as exc:

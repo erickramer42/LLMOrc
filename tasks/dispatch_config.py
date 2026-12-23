@@ -18,6 +18,12 @@ class NoDispatch(DispatchError):
     """The project has no dispatch block, so it has no dispatcher."""
 
 
+class Prepare(NamedTuple):
+    command: Tuple[str, ...]
+    skip_if: Tuple[str, ...] = ()
+    timeout_min: int = 90
+
+
 class Config(NamedTuple):
     project: str
     repo: Path
@@ -53,6 +59,8 @@ class Config(NamedTuple):
     state_env: Tuple[Tuple[str, str], ...] = ()
     wait_gpu: bool = False
     task_note: Optional[Tuple[str, datetime]] = None
+    pause_fill: bool = False
+    prepare: Optional[Prepare] = None
 
     def budget(self, key: str) -> Optional[float]:
         return dict(self.budgets).get(key)
@@ -140,6 +148,33 @@ def _gpu(entry: dict, name: str) -> bool:
     return value
 
 
+def _pause(entry: dict, name: str) -> bool:
+    value = entry.get("pause_fill", False)
+    if not isinstance(value, bool):
+        raise DispatchError(f"project {name!r}: dispatch.pause_fill takes true (the webhook, a job's exit and the scheduled task start no fill; "
+                            "a hand `dispatch fill` still does) or false (the default)")
+    return value
+
+
+def _prepare(value, name: str) -> Optional[Prepare]:
+    problem = (f"project {name!r}: dispatch.prepare takes {{\"command\": [<program>, <argument>...] (the placeholders {{tree}} and {{main}} "
+               "name the job's worktree and the main checkout), \"skip_if\": [<paths in the worktree>] (optional: any that exists means "
+               "the build tree is there and is reused), \"timeout_min\": <whole minutes> (optional, default 90)}")
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) - {"command", "skip_if", "timeout_min"}:
+        raise DispatchError(problem)
+    command, skip, minutes = value.get("command"), value.get("skip_if", []), value.get("timeout_min", 90)
+    if not (isinstance(command, list) and command and all(isinstance(w, str) and w for w in command)):
+        raise DispatchError(problem)
+    if not (isinstance(skip, list) and all(isinstance(w, str) and w.strip() and not Path(w).anchor and ".." not in Path(w).parts
+                                            for w in skip)):
+        raise DispatchError(problem)
+    if isinstance(minutes, bool) or not isinstance(minutes, int) or minutes < 1:
+        raise DispatchError(problem)
+    return Prepare(tuple(command), tuple(skip), minutes)
+
+
 def _note(value, name: str) -> Optional[Tuple[str, datetime]]:
     problem = (f"project {name!r}: dispatch.task_note takes {{\"text\": <a line for each job's brief>, "
                "\"until\": <an ISO date and time, local when it has no offset>}}")
@@ -156,7 +191,8 @@ def _note(value, name: str) -> Optional[Tuple[str, datetime]]:
 
 def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: Optional[Path] = None) -> Config:
     keys = ("client", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
-            "budgets", "prices", "fix_rounds", "max_open", "batch_max", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "task_note")
+            "budgets", "prices", "fix_rounds", "max_open", "batch_max", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "task_note",
+            "pause_fill", "prepare")
     name = proj.name
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client", "settings_flag"} <= set(entry):
         raise DispatchError(f"project {name!r}: dispatch takes client, settings_flag, worktree_root and optional {', '.join(k for k in keys if k not in ('worktree_root', 'client', 'settings_flag'))}")
@@ -184,6 +220,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
         worktree_root=_path(entry, "worktree_root", base, name),
         max_jobs=_count(entry, "max_jobs", 2, name), lane_name=_word(entry, "lane_name", "dispatch", name),
         trunk=_word(entry, "trunk", "main", name, r"[\w./-]+"), min_free_gb=_free(entry, name), wait_gpu=_gpu(entry, name), task_note=_note(entry.get("task_note"), name),
+        pause_fill=_pause(entry, name), prepare=_prepare(entry.get("prepare"), name),
         allowed_tools=_tools(entry.get("allowed_tools"), name), budgets=_budgets(entry.get("budgets"), name), prices=_prices(entry.get("prices"), name),
         fix_rounds=_count(entry, "fix_rounds", 2, name), max_open=_count(entry, "max_open", 4, name), batch_max=_count(entry, "batch_max", 1, name),
         deny_file=_path(entry, "deny_file", base, name) if deny else None,
