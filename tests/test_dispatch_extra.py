@@ -91,7 +91,7 @@ class ExtraRound(unittest.TestCase):
         rec.update(only=["a.py:1"], owner_note="n")
         with mock.patch.object(dispatch_job.brief, "build", return_value="b") as build:
             dispatch_job.footer(object(), self.cfg, rec, "lane", Path("."), 7)
-        build.assert_called_once_with(mock.ANY, "lane", pr=7, only=["a.py:1"], note="n")
+        build.assert_called_once_with(mock.ANY, "lane", pr=7, only=["a.py:1"], note="n", deep=mock.ANY)
 
     def test_a_note_alone_starts_the_extra_round_when_no_item_holds(self):
         with mock.patch.object(dispatch_end, "held_items", return_value=[]):

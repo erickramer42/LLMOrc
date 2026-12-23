@@ -40,17 +40,17 @@ def first_words(found: list[dict], width: int) -> str:
     return shorten(" ".join(text.split()), width)
 
 
-def comment_lines(found: list[dict], width: int, lines: int) -> list[str]:
+def comment_lines(found: list[dict], width: int, lines: int, shown: int = COMMENTS_SHOWN) -> list[str]:
     """Each inline comment of the reviews, file:line first, wrapped to the width and cut to its first lines; the first
-    COMMENTS_SHOWN comments."""
+    `shown` comments."""
     comments = [c for rev in found for c in rev["comments"]]
     out = []
-    for c in comments[:COMMENTS_SHOWN]:
+    for c in comments[:shown]:
         rows = textwrap.wrap(f"- {c['path']}:{c['line']}: {' '.join(c['body'].split())}", width, subsequent_indent="  ")
         if len(rows) > lines:
             rows = rows[:lines]
             rows[-1] = shorten(rows[-1], width - 3) + "..."
         out += rows
-    if len(comments) > COMMENTS_SHOWN:
-        out.append(f"- ... {len(comments) - COMMENTS_SHOWN} more inline comments on the pull request")
+    if len(comments) > shown:
+        out.append(f"- ... {len(comments) - shown} more inline comments on the pull request")
     return out

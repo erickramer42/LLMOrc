@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import BinaryIO, Callable, List, NamedTuple, Optional, Tuple
 
-from agent_tools import brief, mutants, turn_route
+from agent_tools import brief, brief_deep, mutants, turn_route
 from tasks import dispatch_budget, dispatch_env, dispatch_state
 from tasks.dispatch_config import Config
 from tasks.dispatch_env import Files
@@ -54,6 +54,14 @@ RESUMED = "This worktree holds uncommitted work from the last round: read it, fi
 CONTINUED = ("The last round of this task stopped at its {stop} budget, and this worktree holds what it did: its commits and "
              "any uncommitted files. Read its commits and the changed files first, do only what is left, and do not redo a "
              "build or a check the last round passed unless a file under it changed. This is the one continued round.")
+ENDED = ("The last round of this task ended with no result ({how}), and this worktree holds what it did: its commits and "
+         "any uncommitted files. Read its commits and the changed files first, finish what is left and commit it. This is "
+         "the one continued round.")
+ENDS = {"lost": "its runner died", "failed": "its client exited with no result"}
+UNCOMMITTED = "has uncommitted work"
+DUE = {"red": "fix what each red job below shows",
+       "conflict": "merge origin/{trunk} into the branch, resolve each conflict keeping what both sides mean, then build "
+                   "and test the files that conflicted"}
 STRAY_CAP = 20
 STRAYS = ("These uncommitted files are named in no tool call of this task's earlier rounds, so something else wrote them: "
           "{files}. Read each before you build on it, and put back any that is not part of this task (git restore for a "
@@ -329,7 +337,7 @@ def locked(cfg: Config, tree: str, run: Callable = subprocess.run) -> bool:
 def holds_work(cfg: Config, tree: str, run: Callable = subprocess.run) -> str:
     """Why an earlier worktree must stay (uncommitted work or a lock), or an empty string."""
     if dirty(Path(tree), run):
-        return "has uncommitted work"
+        return UNCOMMITTED
     return "is locked" if locked(cfg, tree, run) else ""
 
 
@@ -344,6 +352,13 @@ def release_worktree(cfg: Config, tree: Path, run: Callable = subprocess.run) ->
     run(["git", "-C", str(cfg.repo), "worktree", "unlock", str(tree)], capture_output=True, text=True, check=False)
 
 
+def blocks(event: object) -> List[dict]:
+    """The content blocks of a stream event; none for an event whose message is a text or missing, as a system event's is."""
+    message = event.get("message") if isinstance(event, dict) else None
+    content = message.get("content") if isinstance(message, dict) else None
+    return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+
+
 def _named(cfg: Config, rec: dict) -> str:
     """The tool calls of the item's earlier rounds as one text with forward slashes, from their stream logs."""
     pattern = re.compile(rf"{re.escape(rec['item'])}-\d+\.stream\.log")
@@ -356,10 +371,8 @@ def _named(cfg: Config, rec: dict) -> str:
         except OSError:
             continue
         for line in lines:
-            event = _event(line.encode("utf-8"))
-            content = (event.get("message") or {}).get("content") if isinstance(event, dict) else None
-            for block in content if isinstance(content, list) else []:
-                if isinstance(block, dict) and block.get("type") == "tool_use":
+            for block in blocks(_event(line.encode("utf-8"))):
+                if block.get("type") == "tool_use":
                     calls.append(json.dumps(block.get("input"), ensure_ascii=False))
     return "\n".join(calls).replace("\\\\", "/").replace("\\", "/")
 
@@ -386,13 +399,29 @@ def _strays(cfg: Config, rec: dict, tree: Path, run: Callable) -> str:
     return STRAYS.format(files=shown)
 
 
+def continued_note(rec: dict) -> str:
+    """What a continued round is told of the round before it: the budget it stopped at, or that it ended with no result."""
+    stop = rec["continued"]
+    return ENDED.format(how=ENDS[stop]) if stop in ENDS else CONTINUED.format(stop=stop)
+
+
+def fix_lead(cfg: Config, rec: dict) -> Tuple[str, ...]:
+    """The first lines of a fix round's brief: what the round is due for, from the record's note at its start, and for a
+    continued round what its worktree holds."""
+    due = " ".join(str(rec.get("note") or "").split())
+    how = DUE.get(due, "").format(trunk=cfg.trunk)
+    lines = [f"this round is due: {due}" + (f" ({how})" if how else "")] if due else []
+    return (*lines, continued_note(rec)) if rec.get("continued") else tuple(lines)
+
+
 def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int] = None,
            run: Callable = subprocess.run, now: Optional[datetime] = None) -> str:
     """The brief rendered for the lane: from the item's text for a task, from the pull request for a fix; the project's task note is in both while it lasts."""
     gate = gate_note(cfg, now)
     if pr is not None:
         return brief.build(proj, lane, pr=pr, only=rec.get("only") or None,
-                           note="\n\n".join(part for part in (rec.get("owner_note") or "", gate) if part))
+                           note="\n\n".join(part for part in (rec.get("owner_note") or "", gate) if part),
+                           deep=brief_deep.Deep(fix_lead(cfg, rec)))
     task = cfg.state_dir / "tasks" / f"{rec['item']}-{rec['round']}.txt"
     task.parent.mkdir(parents=True, exist_ok=True)
     text = task_with_land(rec["text"], tree / BODY_FILE if rec["safety"] else None, bool(rec.get("report")),
@@ -401,7 +430,7 @@ def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int
     if rec.get("answer"):
         text = f"{text}\n\n{ANSWERED.format(question=rec.get('question'), answer=rec['answer'])}"
     elif rec.get("continued"):
-        text = f"{text}\n\n{CONTINUED.format(stop=rec['continued'])}"
+        text = f"{text}\n\n{continued_note(rec)}"
     elif rec.get("retry") == "reuse":
         text = f"{text}\n\n{RESUMED}"
     if rec.get("retry") == "reuse" and not rec.get("answer"):
@@ -480,9 +509,8 @@ def _clean_end(log: Path) -> bool:
 def _sent_question(log: Path, report_to: str) -> Optional[str]:
     found = None
     for event in _stream(log):
-        content = (event.get("message") or {}).get("content")
-        for block in content if isinstance(content, list) else []:
-            if isinstance(block, dict) and block.get("type") == "tool_use" and block.get("name") == "SendMessage":
+        for block in blocks(event):
+            if block.get("type") == "tool_use" and block.get("name") == "SendMessage":
                 args = block.get("input") or {}
                 if args.get("to") == report_to:
                     lines = QUESTION_LINE.findall(str(args.get("message") or ""))
@@ -513,10 +541,7 @@ def denials(log: Path) -> Tuple[int, Optional[str]]:
             continue
         if not isinstance(event, dict):
             continue
-        content = (event.get("message") or {}).get("content")
-        for block in content if isinstance(content, list) else []:
-            if not isinstance(block, dict):
-                continue
+        for block in blocks(event):
             if block.get("type") == "tool_use":
                 calls[block.get("id")] = (block.get("name"), block.get("input"))
             elif block.get("type") == "tool_result" and block.get("is_error") and DENIED.search(str(block.get("content"))):

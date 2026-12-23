@@ -23,6 +23,8 @@ CLAIM_CHARS = 90
 UNREAD = (review.ReviewError, OSError, ValueError, KeyError, TypeError)
 HOLD = "hold"
 RED_RUNNING = "red: a check failed while others still run; the fix round waits for the run to end"
+REREAD = ("moved:", "no auto-merge")
+LIFTED = ("draft", "ready", "armed", "merge-ready", "merged", "closed")
 
 class ReviewUnread(RuntimeError):
     """The posted review's records or the head could not be read, so nothing may be armed past them."""
@@ -327,14 +329,63 @@ def settle(cfg: Config, hub: Hub, rec: dict, pull: Pull, others: List[Pull]) -> 
     return {"state": "armed", "note": "auto-merge armed"}
 
 
+def find_pull(cfg: Config, hub: Hub, rec: dict) -> bool:
+    """A task record with no pull request takes the open one of its branch, with its head, and is written: the job's own pull
+    request that its end check never read. False when the record has one, the branch has none or GitHub cannot be read."""
+    if rec.get("pr") or rec["kind"] != "task" or rec.get("report") or rec.get("batch"):
+        return False
+    try:
+        numbers = hub.for_branch(rec["branch"])
+        pull = hub.view(numbers[0]) if numbers else None
+    except HubError:
+        return False
+    if pull is None:
+        return False
+    rec.update(pr=pull["number"], head=pull["head"], found_pr=True)
+    dispatch_state.write(cfg.state_dir, rec)
+    return True
+
+
+def adopt(cfg: Config, hub: Hub, rec: dict, pull: Pull) -> bool:
+    """A head the job did not push becomes the record's when the job's last push is still a commit of the pull request under
+    it, so someone pushed on top of the job's work: the record keeps each such head in `adopted` and is written, and every
+    check then runs at the new head. False when the head is the record's, or the job's push is gone from the pull request (a
+    rewrite), or the commits cannot be read."""
+    if not rec.get("head") or pull["head"] == rec["head"]:
+        return False
+    try:
+        shas = [sha for sha, _ in hub.commits(pull["number"])]
+    except HubError:
+        return False
+    if rec["head"] not in shas or pull["head"] not in shas[shas.index(rec["head"]) + 1:]:
+        return False
+    rec.update(head=pull["head"], adopted=[*(rec.get("adopted") or []), pull["head"]])
+    dispatch_state.write(cfg.state_dir, rec)
+    return True
+
+
+def rereadable(rec: dict) -> bool:
+    """Whether a blocked record's block is one its pull request can lift by itself: the fix-round cap, a moved head, or an arm
+    GitHub refused. Any other block (a job that skipped the draft, a safety gap, a second fault) waits for a person."""
+    note = str(rec.get("note") or "")
+    return bool(rec.get("pr")) and (rec.get("stop") == "fix_rounds" or note.startswith(REREAD))
+
+
 def handle(cfg: Config, hub: Hub, rec: dict, others: List[Pull]) -> Dict[str, object]:
-    """An event for a job's pull request: what changed in the record, or {} when nothing is due now."""
+    """An event for a job's pull request: what changed in the record, or {} when nothing is due now. A head someone pushed on
+    top of the job's is adopted first, and the change then carries it."""
     try:
         pull = hub.view(rec["pr"])
     except HubError as exc:
         return {"state": "unverified", "note": f"GitHub could not be read: {exc}"}
     if pull["state"] in ("MERGED", "CLOSED"):
         return {"state": pull["state"].lower(), "note": None}
+    took = adopt(cfg, hub, rec, pull)
+    out = _handle(cfg, hub, rec, pull, others)
+    return {**out, "head": rec["head"], "adopted": rec["adopted"]} if took else out
+
+
+def _handle(cfg: Config, hub: Hub, rec: dict, pull: Pull, others: List[Pull]) -> Dict[str, object]:
     if pull.checks == "red" and pull.running:
         return {"state": "held", "note": RED_RUNNING}
     try:

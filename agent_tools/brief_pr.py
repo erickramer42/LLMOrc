@@ -116,6 +116,12 @@ def _main_red(gh: ci.Gh, flow: ci.Flow) -> tuple[set[str], str]:
     return {j.name for j in jobs}, (on_main.newest.get("head_sha") or "")[:8]
 
 
+def quiet(rep: ci.Report) -> str:
+    """The one line for a pull request with no red job now."""
+    running = any(f.newest.get("status") != "completed" for f in rep.flows)
+    return "ci: " + ("running, nothing red now" if running else "green" if rep.flows else "no runs yet")
+
+
 def ci_lines(proj, answer: owner.Answer, run=None) -> list[str]:
     """The red jobs with their first error, each marked when the same job is red on main."""
     try:
@@ -123,8 +129,7 @@ def ci_lines(proj, answer: owner.Answer, run=None) -> list[str]:
         rep = ci.report(gh, answer.pr)
         red = [f for f in rep.flows if f.red_now]
         if not red:
-            running = any(f.newest.get("status") != "completed" for f in rep.flows)
-            return ["ci: " + ("running, nothing red now" if running else "green" if rep.flows else "no runs yet")]
+            return [quiet(rep)]
         out, shown = ["ci red now:"], 0
         for flow in red:
             try:
@@ -147,8 +152,9 @@ def ci_lines(proj, answer: owner.Answer, run=None) -> list[str]:
         return [f"ci: not read ({_why(exc)})"]
 
 
-def task(proj, number: int, run=None, only: list[str] | None = None, note: str = "") -> str:
-    """The pull request's facts as a task for the lane that fixes it; a part that cannot be read says so."""
+def task(proj, number: int, run=None, only: list[str] | None = None, note: str = "", deep=None) -> str:
+    """The pull request's facts as a task for the lane that fixes it; a part that cannot be read says so. `deep`
+    (brief_deep.Deep) is a dispatcher fix round's brief: its lead lines, what was written in full and each red job's lines."""
     try:
         answer = owner.find(proj, number, run, run)
     except FAILS as exc:
@@ -163,8 +169,13 @@ def task(proj, number: int, run=None, only: list[str] | None = None, note: str =
         head.append(f"note: {shorten(' '.join(note.split()), NOTE_CHARS)}")
     if only:
         head.append("scope: fix only the review items below; leave every other item and check alone")
-    body = item_lines(proj, answer, only) + ([] if only else said_lines(proj, answer, run) + ci_lines(proj, answer, run))
-    out, cut = fit(head, body, TASK_BYTES - CUT_NOTE_BYTES)
+    if deep is not None:
+        head += [line for line in deep.lead if line]
+        more = deep.lines(proj, answer, run)
+    else:
+        more = said_lines(proj, answer, run) + ci_lines(proj, answer, run)
+    body = item_lines(proj, answer, only) + ([] if only else more)
+    out, cut = fit(head, body, (TASK_BYTES if deep is None else deep.bytes) - CUT_NOTE_BYTES)
     if cut:
         out.append(f"... {cut} more lines: agent_tools review {number} and ci {number}")
     return "\n".join(out)
