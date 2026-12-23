@@ -123,7 +123,7 @@ class ChangeHeads(unittest.TestCase):
         ]
         run = mock.Mock(return_value=completed(json.dumps(rows)))
         self.assertEqual(Hub("o/r", run=run, token="t").change_heads(7), ["c1", "c3"])
-        self.assertIn("repos/o/r/pulls/7/reviews?per_page=100", run.call_args[0][0])
+        self.assertIn("repos/o/r/pulls/7/reviews?per_page=100&page=1", run.call_args[0][0])
         with self.assertRaises(HubError):
             Hub("o/r", run=mock.Mock(return_value=completed("[1]")), token="t").change_heads(7)
 
