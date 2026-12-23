@@ -75,6 +75,12 @@ def _last(out: str) -> str:
     return lines[-1].strip() if lines else "no output"
 
 
+def _names(key: str, names) -> bool:
+    def flat(text: str) -> str:
+        return "-" + re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") + "-"
+    return any(flat(key) in flat(n) for n in names)
+
+
 class Lander:
     def __init__(self, proj, cfg: Config, branch: str, item: str, apply: bool, run: Run = _run,
                  find_affected: Callable = affected.find, say: Callable[[str], None] = print,
@@ -205,9 +211,10 @@ class Lander:
         held = [i["id"] for i in items if i.get("state") == "doing" and (i.get("taken_utc") or "") >= landed]
         if not held and landed and any(i.get("state") == "doing" for i in items):
             raise roadmap.RoadmapError("no roadmap item marked: pass --item")
-        if len(held) != 1:
-            raise roadmap.RoadmapError(f"{len(held)} doing items for {', '.join(sorted(lanes))}: pass --item")
-        return held[0]
+        named = [key for key in held if _names(key, lanes)]
+        if len(named) != 1:
+            raise roadmap.RoadmapError(f"{len(named)} doing items of {', '.join(sorted(lanes))} match the branch {self.branch}: pass --item")
+        return named[0]
 
     def mark(self) -> None:
         if not self.apply:
