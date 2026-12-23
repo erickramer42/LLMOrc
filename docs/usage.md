@@ -174,7 +174,7 @@ schtasks /Create /TN "llmorch prune <name>" /SC DAILY /ST 05:15 /F /TR "conhost.
 
 `/RP *` lets the pr-watch task run while logged off; new tasks start only
 on AC power unless that condition is cleared. `gh-webhook-service --install --apply` creates the
-logon and repeating tasks for the webhook listener and forwarder. `python -m tasks services-install [--config F] [--apply]` prints, or with `--apply` registers, the `llmorch lumo-keeper` and `llmorch mcp-http` tasks (task XML: at logon, every 5 minutes, one instance, restarted on failure, `conhost --headless`, started in the repository folder) and per project with a `dispatch` block one `llmorch dispatch-fill <project>` task (the same XML, every 10 minutes) and one `llmorch dispatch-nightly <project>` task (once a day at 06:00, `dispatch nightly --send`, restarted at most 3 times); run it from an ordinary prompt, and set the MCP server's variables in the user environment.
+logon and repeating tasks for the webhook listener and forwarder. `python -m tasks services-install [--config F] [--apply]` prints, or with `--apply` registers, the `llmorch lumo-keeper` and `llmorch mcp-http` tasks (task XML: a logon trigger and a time trigger starting at install, each repeating every 5 minutes with no end, so a task installed after logon still runs; one instance, restarted on failure, `conhost --headless`, started in the repository folder) and per project with a `dispatch` block one `llmorch dispatch-fill <project>` task (the same XML, every 10 minutes) and one `llmorch dispatch-nightly <project>` task (once a day at 06:00, `dispatch nightly --send`, restarted at most 3 times); run it from an ordinary prompt, and set the MCP server's variables in the user environment.
 
 ## Agent tools
 

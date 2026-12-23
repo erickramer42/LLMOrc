@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
@@ -62,6 +63,24 @@ class ServiceTasks(unittest.TestCase):
             self.assertEqual(root.find("t:Actions/t:Exec/t:Command", NS).text, "conhost.exe")
             self.assertTrue(root.find("t:Actions/t:Exec/t:Arguments", NS).text.startswith("--headless "))
             self.assertEqual(root.find("t:Actions/t:Exec/t:WorkingDirectory", NS).text, str(services_install.REPO))
+
+    def test_each_repeating_task_also_has_a_time_trigger_from_install_that_repeats_with_no_end(self):
+        names = ("llmorch lumo-keeper", "llmorch mcp-http", "llmorch dispatch-fill havne")
+        for name, interval in zip(names, ("PT5M", "PT5M", "PT10M")):
+            root = self.parse(name, start="2026-12-23T10:05:00")
+            for kind in ("LogonTrigger", "TimeTrigger"):
+                self.assertEqual(root.find(f"t:Triggers/t:{kind}/t:Repetition/t:Interval", NS).text, interval)
+                self.assertIsNone(root.find(f"t:Triggers/t:{kind}/t:Repetition/t:Duration", NS))
+                self.assertEqual(root.find(f"t:Triggers/t:{kind}/t:Repetition/t:StopAtDurationEnd", NS).text, "false")
+                self.assertEqual(root.find(f"t:Triggers/t:{kind}/t:Enabled", NS).text, "true")
+            self.assertEqual(root.find("t:Triggers/t:TimeTrigger/t:StartBoundary", NS).text, "2026-12-23T10:05:00")
+            self.assertIsNone(root.find("t:Triggers/t:TimeTrigger/t:EndBoundary", NS))
+
+    def test_the_nightly_task_has_no_time_trigger_and_the_default_start_is_install_time(self):
+        self.assertIsNone(self.parse("llmorch dispatch-nightly havne").find("t:Triggers/t:TimeTrigger", NS))
+        self.assertEqual(services_install.start_boundary(datetime(2026, 12, 23, 10, 5, 7, 999)), "2026-12-23T10:05:07")
+        root = self.parse("llmorch lumo-keeper")
+        self.assertRegex(root.find("t:Triggers/t:TimeTrigger/t:StartBoundary", NS).text, r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$")
 
     def test_each_task_names_its_user_so_no_administrator_is_needed(self):
         for name in ("llmorch lumo-keeper", "llmorch mcp-http"):
