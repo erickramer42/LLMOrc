@@ -167,8 +167,8 @@ class Stops(unittest.TestCase):
             Path(args[args.index("add") + 3]).mkdir(parents=True, exist_ok=True)
         return completed()
 
-    def go(self, hub, events, run=None):
-        rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", False, None)
+    def go(self, hub, events, run=None, safety=False):
+        rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", safety, None, intent="keep the gate closed." if safety else None)
         rec["lane"] = "dispatch1"
         proc = FakeClient(events, code=1)
         with mock.patch("tasks.dispatch_job.footer", return_value="You are dispatch1.\n\nTask: x"), \
@@ -210,8 +210,28 @@ class Stops(unittest.TestCase):
             return self.git(args, **kw)
         out = self.go(FakeHub(), [assistant("m1", 80)], run=git)
         self.assertEqual((out["state"], out["stop"]), ("unfinished", "tokens"))
-        self.assertIn("stopped (tokens) with uncommitted work", out["note"])
+        self.assertIn("stopped (tokens: 80 is over max_tokens 50) with uncommitted work", out["note"])
         self.assertTrue(any("lock" in c for c in calls))
+
+    def test_a_safety_draft_github_refuses_keeps_its_reason_and_the_body_file_alone_leaves_it_blocked(self):
+        body = dispatch_job.BODY_FILE
+        refused = "the safety pull request could not be opened: gh pr create failed: refused"
+        cases = (("the body file only", f"?? {body}\n", "blocked", refused),
+                 ("the body file and a stray file", f"?? {body}\n?? stray.txt\n", "unfinished", f"blocked ({refused}) with uncommitted work in "))
+        for name, status, state, note in cases:
+            with self.subTest(name):
+                def git(args, status=status, **kw):
+                    if "status" in args:
+                        return completed(status)
+                    out = self.git(args, **kw)
+                    if "add" in args:
+                        (Path(args[args.index("add") + 3]) / body).write_text("# Gate\n\nHow it keeps the intent.", encoding="utf-8")
+                    return out
+                hub = FakeHub()
+                hub.create_fails = True
+                out = self.go(hub, [assistant("m1", 10), result_event()], run=git, safety=True)
+                self.assertEqual((out["state"], out["pr"]), (state, None))
+                self.assertIn(note, out["note"])
 
     def test_a_draft_end_with_a_dirty_tree_stays_draft_and_is_not_locked(self):
         calls = []

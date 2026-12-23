@@ -205,6 +205,13 @@ def _gone(hub: Hub, rec: dict) -> Optional[dict]:
     return {"state": state.lower(), "note": None, "stop": None, "holder": None} if state in ("MERGED", "CLOSED") else None
 
 
+def _unfinished_note(changes: dict, tree: Path) -> str:
+    """The note of a job that ended with uncommitted work: the state it ended in with its own note, or its stop, kept ahead of where the work is."""
+    why = " ".join(str(changes.get("note") or "").split()) or changes.get("stop")
+    was = f"{changes['state']} ({why})" if why else changes["state"]
+    return f"{was} with uncommitted work in {tree}: finish it there"
+
+
 def _close(cfg: Config, rec: dict, changes: dict, started: float, notify: Notify, fill: Callable[[], object]) -> dict:
     changes["ended"] = dispatch_state.stamp()
     changes["wall_min"] = (time.monotonic() - started) / 60
@@ -278,10 +285,8 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
             if said:
                 changes.update(state="done", note=_cleared(cfg, rec, tree, said, run))
         if tree and not (changes.get("pr") or rec.get("pr") or rec.get("report")) and dispatch_job.dirty(tree, run):
-            was = f"{changes['state']} ({changes['stop']})" if changes.get("stop") else changes["state"]
-            was = f"question ({changes['note']})" if changes["state"] == "question" else was
             dispatch_job.keep_worktree(cfg, tree, run)
-            changes.update(state="unfinished", note=f"{was} with uncommitted work in {tree}: finish it there")
+            changes.update(state="unfinished", note=_unfinished_note(changes, tree))
         if tree and changes["state"] == "question":
             dispatch_job.keep_worktree(cfg, tree, run)
         elif tree and rec.get("retry") == "reuse" and not dispatch_job.dirty(tree, run):

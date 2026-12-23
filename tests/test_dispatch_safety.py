@@ -106,6 +106,17 @@ class Run(unittest.TestCase):
                 self.assertIn(why, out["note"])
                 self.assertEqual(hub.pulls, {})
 
+    def test_the_runners_body_file_alone_is_no_uncommitted_work_and_an_unread_status_still_is(self):
+        body = dispatch_job.BODY_FILE
+        cases = (("a clean tree", 0, "", False), ("the body file only", 0, f"?? {body}\n", False),
+                 ("the body file and a stray file", 0, f"?? {body}\n?? stray.txt\n", True), ("a changed file", 0, " M a.py\n", True),
+                 ("a body file in a folder", 0, f"?? sub/{body}\n", True), ("a longer name", 0, f"?? {body}.bak\n", True),
+                 ("a status git cannot read", 128, "", True), ("an unread status naming the body file", 128, f"?? {body}\n", True))
+        for name, code, status, want in cases:
+            out = completed(status, code=code)
+            with self.subTest(name):
+                self.assertEqual(dispatch_job.dirty(self.root, lambda *a, out=out, **k: out), want)
+
     def test_nothing_is_created_under_the_stop_writes_switch(self):
         ran = []
         hub = dispatch_hub.Hub("o/demo", run=lambda *a, **k: ran.append(a) or completed("[]"), token="t")
