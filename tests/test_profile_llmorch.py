@@ -159,5 +159,63 @@ class DispatchDenyNoVerifyTests(unittest.TestCase):
                 self.assertFalse(self.hit("Bash", command))
 
 
+class DispatchDenyHooksPathTests(unittest.TestCase):
+    """A dispatcher job cannot point git at another hooks directory, which skips the commit hooks with no flag."""
+
+    RULE = "job-no-hookspath"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.rules = deny_commands.load_rules(FOLDER / "dispatch-deny.json")
+
+    def hit(self, tool, command):
+        return self.RULE in [r.id for r in deny_commands.hits(self.rules, {"tool_name": tool, "tool_input": {"command": command}})]
+
+    def test_every_spelling_of_a_hooks_path_override_is_denied(self):
+        for command in [
+            "git -c core.hooksPath=/dev/null commit -m x", "git -c core.hookspath=x commit -m x",
+            "git -c CORE.HOOKSPATH=x commit -m x", "git -c Core.HooksPath=. commit -m x",
+            "git -ccore.hooksPath=x commit -m x", "git -c   core.hooksPath=x   commit -m x",
+            "git -c\tcore.hooksPath=x commit -m x", "git -c core.hooksPath x commit -m x", "git -c core.hooksPath commit -m x",
+            "git -c 'core.hooksPath=x' commit -m x", "git -c \"core.hooksPath=x\" commit -m x",
+            "git -c user.name=a -c core.hooksPath=x commit -m x", "git -C ../w -c core.hooksPath=x commit -m x",
+            "git --no-pager -c core.hooksPath=x commit -m x", "git.exe -c core.hooksPath=x commit -m x",
+            "git --config-env=core.hooksPath=HOOKS commit -m x", "git --config-env core.hooksPath=HOOKS commit -m x",
+            "git config core.hooksPath x", "git config core.hookspath x", "git config CORE.HOOKSPATH x",
+            "git   config   core.hooksPath   x", "git config\tcore.hooksPath x", "git config core.hooksPath",
+            "git config --get core.hooksPath", "git config --global core.hooksPath x", "git config --local core.hooksPath=x",
+            "git config --add core.hooksPath x", "git config --unset core.hooksPath", "git config set core.hooksPath x",
+            "git config 'core.hooksPath' x", "git config \"core.hooksPath\" x", "git -C ../w config core.hooksPath x",
+            "git config -f cfg core.hooksPath x", "git config --file=cfg core.hooksPath x",
+            "git add . && git config core.hooksPath x", "cd w && git -c core.hooksPath=x commit -m x",
+            "GIT_CONFIG_KEY_0=core.hooksPath git commit -m x", "export GIT_CONFIG_KEY_0=core.hookspath; git commit -m x",
+            "GIT_CONFIG_PARAMETERS=\"'core.hooksPath'='x'\" git commit -m x",
+            "git -c \"core.hooksPath=/a b\" commit -m x", "git -c 'core.hooksPath=/a b' commit -m x",
+            "git -c \"user.name=A B\" commit -m x",  # trap: a quoted -c value with a space hides its key from the rule, so it is denied too
+            "bash -c 'git -c core.hooksPath=x commit -m x'",
+        ]:
+            for tool in ("Bash", "PowerShell"):
+                with self.subTest(command=command, tool=tool):
+                    self.assertTrue(self.hit(tool, command))
+
+    def test_powershell_environment_spelling_is_denied(self):
+        for command in ["$env:GIT_CONFIG_KEY_0 = 'core.hooksPath'; git commit -m x",
+                        "$env:GIT_CONFIG_PARAMETERS=\"'core.hookspath'='x'\"; git commit -m x"]:
+            with self.subTest(command=command):
+                self.assertTrue(self.hit("PowerShell", command))
+
+    def test_other_git_commands_pass(self):
+        for command in [
+            "git commit -m x", "git commit -m 'fix core.hooksPath handling'", "git commit -m \"deny git config core.hooksPath\"",
+            "git commit -m 'git -c core.hooksPath=x is banned'", "git -c user.name=a commit -m x", "git -c core.autocrlf=false status",
+            "git config user.name a", "git config --get core.autocrlf", "git config core.hooks x", "git config core.hooksPathX x",
+            "git config --list", "git config alias.hooksPath x", "git log --oneline", "git status\necho core.hooksPath",
+            "git status; echo core.hooksPath", "echo core.hooksPath", "grep core.hooksPath docs/x.md",
+            "git commit -m x\ngit config user.name a",
+        ]:
+            with self.subTest(command=command):
+                self.assertFalse(self.hit("Bash", command))
+
+
 if __name__ == "__main__":
     unittest.main()
