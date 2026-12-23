@@ -416,7 +416,7 @@ class DenyFileTests(CoordCase):
             self.assertEqual(self.call("Bash", command="run j2534://dev")[2], "denied: no real hardware" + chr(10))
             self.assertEqual(self.call("Bash", command="run mock://dev")[0], 0)
             job.write_text("{", encoding="utf-8")
-            self.assertEqual(self.call("Bash", command="ls")[0], 2)
+            self.assertEqual(self.call("Bash", command="make")[0], 2)
         self.assertEqual(self.call("Bash", command="run j2534://dev")[0], 0)
 
     def test_a_project_without_a_deny_file_denies_nothing(self):
@@ -425,7 +425,7 @@ class DenyFileTests(CoordCase):
 
     def test_a_broken_config_denies_every_call_except_an_edit_of_the_config_files(self):
         self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "deny_file": "deny.json"})
-        code, _, err = self.call("Bash", command="ls")
+        code, _, err = self.call("Bash", command="make")
         self.assertEqual(code, 2)
         self.assertIn("cannot read its rules", err)
         self.assertIn("copy plugin/hooks/deny.example.json", err)

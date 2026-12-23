@@ -1,0 +1,126 @@
+import clean_env  # noqa: F401  # isort: skip
+import unittest
+
+from plugin.hooks import deny_commands
+from tests.coord_support import EXAMPLE_DENY, CoordCase, run_hook
+
+HEREDOC_COMMIT = "git commit -m \"$(cat <<'EOF'\ndon't use sed -i or git push -f\nEOF\n)\""
+
+ALLOWED = [
+    "git commit -m 'fix sed -i handling'",
+    'git commit -m "fix sed -i handling"',
+    "git commit -m 'never --no-verify'",
+    "grep -rn 'gh pr create' docs",
+    'grep -rn "git push --force" docs',
+    "echo done # git push --force",
+    "gh pr create --title 'x' --body-file b.md",
+    "echo 'taskkill /IM x.exe' \"pkill app\"",
+]
+ALLOWED_BASH = [
+    "git commit -m \"say \\\"git push -f\\\" never\"",
+    "cat <<EOF > notes.txt\nlist: --no-verify, sed -i, git push --force\nEOF",
+    "git commit -F - <<'EOF'\nrelease: sed -i and --no-verify\nEOF",
+    "cat <<'EOF'\n$(git push -f)\nEOF",
+    "perl <<EOF\nos.system('git push -f')\nEOF",
+    HEREDOC_COMMIT,
+    HEREDOC_COMMIT + " && git push origin feat/x",
+    "git log --format=%s | grep 'sed -i'",
+    "echo $'it\\'s sed -i'",
+]
+DENIED = [
+    ("git commit -m x && git push -f", "force-push"),
+    ("echo 'a' ; git push --force", "force-push"),
+    ("bash -c 'git push --force'", "force-push"),
+    ("sh -c \"git push --force origin x\"", "force-push"),
+    ("bash -lc 'git push -f'", "force-push"),
+    ("sudo env X=1 bash -c 'git push -f'", "force-push"),
+    ("eval 'git push --force'", "force-push"),
+    ("eval \"git push -f\"", "force-push"),
+    ("git commit -m \"$(git push -f)\"", "force-push"),
+    ("echo $(git push --force)", "force-push"),
+    ("git commit -m 'x' --no-verify", "no-verify"),
+    ("git push -f 'x", "force-push"),
+    ("gh pr create --body '--body-file'", "pr-body-inline"),
+    ("echo hi <<< x; git push -f", "force-push"),
+    ("echo ok # c\ngit push -f", "force-push"),
+]
+DENIED_BASH = [
+    ("echo it\\'s ; git push -f ; echo \\'", "force-push"),
+    ("git commit -m \"x `git push --force`\"", "force-push"),
+    ("sh <<EOF\ngit push --force\nEOF", "force-push"),
+    ("bash <<'EOF'\ngit push -f\nEOF", "force-push"),
+    ("cat <<EOF | sh\ngit push -f\nEOF", "force-push"),
+    ("cat <<EOF\n$(git push -f)\nEOF", "force-push"),
+    ("cat <<EOF\n`git push -f`\nEOF", "force-push"),
+    (HEREDOC_COMMIT + " && git push -f", "force-push"),
+    ("git commit -m \"$(cat <<'EOF'\nmsg\nEOF\n$(git push -f))\"", "force-push"),
+    ("git commit -m 'x'\ncat <<EOF > a.txt\nbody\nEOF\ngit push -f", "force-push"),
+    ("git commit -m \"it's\" && sed -i s/a/b/ f", "sed-in-place"),
+]
+DENIED_POWERSHELL = [
+    ("pwsh -c \"git push --force\"", "force-push"),
+    ("powershell -Command 'git push -f'", "force-push"),
+    ("git commit -m 'x'; git push -f", "force-push"),
+    ("Invoke-Expression 'git push --force'", "force-push"),
+]
+ALLOWED_POWERSHELL = [
+    "git commit -m 'fix sed -i handling'",
+    "Write-Output \"git push --force `\"quoted`\"\"",
+]
+
+
+class ShellTextTests(CoordCase):
+
+    def setUp(self):
+        super().setUp()
+        self.rules = deny_commands.load_rules(EXAMPLE_DENY)
+
+    def hit(self, tool, command):
+        return [r.id for r in deny_commands.hits(self.rules, {"tool_name": tool, "tool_input": {"command": command}})]
+
+    def test_quoted_text_comments_and_non_shell_heredocs_trip_no_rule(self):
+        for tool, commands in (("Bash", ALLOWED + ALLOWED_BASH), ("PowerShell", ALLOWED + ALLOWED_POWERSHELL)):
+            for command in commands:
+                with self.subTest(command, tool=tool):
+                    self.assertEqual(self.hit(tool, command), [])
+
+    def test_code_that_runs_is_still_denied_wherever_it_hides(self):
+        for tool, cases in (("Bash", DENIED + DENIED_BASH), ("PowerShell", DENIED + DENIED_POWERSHELL)):
+            for command, rule in cases:
+                with self.subTest(command, tool=tool):
+                    self.assertIn(rule, self.hit(tool, command))
+
+
+class ReadOnlyTests(CoordCase):
+
+    def test_only_commands_that_read_pass_a_broken_config(self):
+        for command, expected in [
+            ("git status", True), ("git log --oneline -n 3", True), ("git -C ../wt diff HEAD", True),
+            ("git show HEAD:README.md", True), ("cat docs/x.md", True), ("ls -la | head -5", True),
+            ("grep -rn 'a;b' docs", True), ("git status 2>&1", True), ("git log > /dev/null", True),
+            ("git status; git diff", True), ("cat $(ls)", True),
+            ("git push origin x", False), ("git commit -m x", False), ("cat a > b", False), ("ls; rm x", False),
+            ("git diff --output=x", False), ("git -c core.pager=x log", False), ("git status && make", False),
+            ("cat $(rm x)", False), ("rm x", False), ("", False), ("git log | tee out", False), ("head < f", False),
+            ("git", False), ("cat `rm x`", False),
+        ]:
+            with self.subTest(command):
+                self.assertEqual(deny_commands.read_only(command), expected)
+
+    def run_hook(self, tool, command):
+        return run_hook(deny_commands, self.argv(), {"tool_name": tool, "tool_input": {"command": command}})
+
+    def test_a_projects_file_or_deny_file_that_cannot_load_still_lets_reads_through(self):
+        self.projects.write_text("{", encoding="utf-8")
+        for broken in ("projects", "deny"):
+            if broken == "deny":
+                self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "deny_file": "deny.json"})
+            for tool, command, code in [("Bash", "git status", 0), ("Bash", "git log --oneline | head -3", 0),
+                                        ("PowerShell", "ls", 0), ("Bash", "make", 2), ("Bash", "git push origin x", 2),
+                                        ("Bash", "cat a > b", 2), ("PowerShell", "git commit -m x", 2)]:
+                with self.subTest(broken=broken, tool=tool, command=command):
+                    self.assertEqual(self.run_hook(tool, command)[0], code)
+
+
+if __name__ == "__main__":
+    unittest.main()

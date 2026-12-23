@@ -12,7 +12,7 @@ sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _HERE]
 sys.path.insert(0, str(_HERE.parents[1]))
 
 from plugin import coord_text  # noqa: E402
-from plugin.hooks import common  # noqa: E402
+from plugin.hooks import common, shell_text  # noqa: E402
 from tasks import root_files  # noqa: E402
 from tasks.projects import ProjectError  # noqa: E402
 
@@ -21,11 +21,12 @@ CLUTTER_EXT = {".log", ".md", ".txt", ".ps1", ".tmp", ".bak", ".out", ".err", ".
 CLUTTER_NAME = re.compile(r"^_?(tmp|temp|scratch)([-_.]|$)", re.I)
 REDIRECT = re.compile(r"""(?<![<>&])\d?>>?\s*(?!&)(["']?)([^\s"'|;&<>()]+)\1""")
 TEE = re.compile(r"""\btee\s+(?:-a\s+)?(["']?)([^\s"'|;&<>]+)\1""")
+REQUIREMENTS = re.compile(r"^requirements[\w.-]*\.txt$", re.I)
 SKIP = re.compile(r"[$`*?]|^/dev/|^nul$|^\$null$", re.I)
 
 
 def clutter(name: str) -> bool:
-    return not root_files.kept(name) and (Path(name).suffix.lower() in CLUTTER_EXT or bool(CLUTTER_NAME.match(name)))
+    return not root_files.kept(name) and not REQUIREMENTS.match(name) and (Path(name).suffix.lower() in CLUTTER_EXT or bool(CLUTTER_NAME.match(name)))
 
 
 def targets(data: dict) -> List[str]:
@@ -34,7 +35,7 @@ def targets(data: dict) -> List[str]:
     if tool == "Write":
         return [common.text(given.get("file_path"))]
     if tool in SHELL_TOOLS:
-        command = common.text(given.get("command"))
+        command = shell_text.live(common.text(given.get("command")), tool == "PowerShell", targets=True)
         return [m.group(2) for rx in (REDIRECT, TEE) for m in rx.finditer(command)]
     return []
 

@@ -13,7 +13,7 @@ _HERE = Path(__file__).resolve().parent
 sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _HERE]
 sys.path.insert(0, str(_HERE.parents[1]))
 
-from plugin.hooks import common, prompt_alert  # noqa: E402
+from plugin.hooks import common, prompt_alert, shell_text  # noqa: E402
 from tasks.projects import ProjectError  # noqa: E402
 
 SHELL_TOOLS = ("Bash", "PowerShell")
@@ -194,11 +194,12 @@ def paths_clean(command: str, cwd: str) -> bool:
 
 def hits(rules: List[Rule], data: dict) -> List[Rule]:
     tool = data.get("tool_name", "")
-    text = subject(tool, common.tool_input(data))
+    given = subject(tool, common.tool_input(data))
+    text = shell_text.live(given, tool == "PowerShell") if tool in SHELL_TOOLS else given
     here = common.text(data.get("cwd")).replace("\\", "/")
     found = [r for r in rules if tool in r.tools and r.match.search(text) and not (r.unless and r.unless.search(text))
              and (r.cwd is None or r.cwd.search(here))]
-    return [r for r in found if not (r.unless_clean and paths_clean(text, common.text(data.get("cwd"))))]
+    return [r for r in found if not (r.unless_clean and paths_clean(given, common.text(data.get("cwd"))))]
 
 
 def answer(found: List[Rule], data: Optional[dict] = None, ns=None, environ=None) -> int:
@@ -221,6 +222,37 @@ def _fixing(data: dict, files: List[Path]) -> bool:
     return data.get("tool_name") in EDIT_TOOLS and any(path and Path(path).resolve() == f.resolve() for f in files)
 
 
+READ_ONLY = {"cat", "ls", "head", "grep"}
+GIT_READ = {"status", "log", "diff", "show"}
+WRITES = re.compile(r"[<>]|--output|--ext-diff|--textconv|--open-files-in-pager")
+QUIET_REDIRECT = re.compile(r"\d?>&\d|\d?>>?\s*/dev/null")
+
+
+def _reads(words: List[str]) -> bool:
+    name = os.path.basename(words[0].replace("\\", "/")).lower()
+    name = name[:-4] if name.endswith(".exe") else name
+    if name != "git":
+        return name in READ_ONLY
+    i = 1
+    while i + 1 < len(words) and words[i] == "-C":
+        i += 2
+    return i < len(words) and words[i] in GIT_READ
+
+
+def read_only(command: str, powershell: bool = False) -> bool:
+    """Whether every command in the line only reads: git status, log, diff or show, cat, ls, head and grep, with no redirect to a file."""
+    text = QUIET_REDIRECT.sub(" ", shell_text.live(command, powershell))
+    if WRITES.search(text):
+        return False
+    steps = [w for w in (seg.split() for seg in re.split(r"[;&|\n()`]+", text)) if w]
+    return bool(steps) and all(_reads(w) for w in steps)
+
+
+def _reading(data: dict) -> bool:
+    tool = data.get("tool_name")
+    return tool in SHELL_TOOLS and read_only(subject(tool, common.tool_input(data)), tool == "PowerShell")
+
+
 def main(argv=None, environ=None) -> int:
     ns = common.parse(argv)
     data = common.stdin_json()
@@ -235,7 +267,7 @@ def main(argv=None, environ=None) -> int:
             rules = load_rules(rule.deny_file)
         return answer(hits(rules + job_rules(), data), data, ns, environ)
     except (ProjectError, DenyFileError) as exc:
-        if _fixing(data, files):
+        if _fixing(data, files) or _reading(data):
             return 0
         print(f"denied: the deny hook cannot read its rules, so nothing runs until they are fixed: {exc}", file=sys.stderr)
         return 2
