@@ -750,9 +750,7 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     confirmed, refuted = confirmed or {}, refuted or {}
     if record["review"] and not (confirmed or refuted or reread or read_by_hand or full_read):
         return record
-    replaces = (COMMENT, REQUEST_CHANGES) if refuted or reread else (COMMENT,)
-    if record["review"] and record["review"]["event"] not in replaces:
-        raise TaskError(f"#{number} at {head[:12]} already has a {record['review']['event']} review")
+    _check_replaces(record, number, head, bool(refuted or reread))
     if wait:
         pr_pair.wait(board, record, wait)
     raw = pr_pair.view(board, proj, record, board.get)
@@ -770,9 +768,7 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     dropped = pr_rules.dropped(kept, reread)
     event, why = decide(view, set(confirmed) | set(refuted) | {c["finding"] for c, _ in dropped})
     if event is None or waits:
-        if waits and record.get("release") != before:
-            _save(path, {**json.loads(path.read_text(encoding="utf-8")), "release": record["release"]})
-        return {**record, "state": view["state"], **({"hand_waiting": waits} if waits else {})}
+        return _not_posted(path, record, before, view, waits)
     if (checked or gone) and event != APPROVE and not reread:
         raise TaskError(f"the hand checks leave this review a {event}: {why}")
     carried = pr_carry.approval(board, gh, number, record) if event == APPROVE else []
@@ -785,18 +781,12 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     event, why, escalated = _escalated(board, proj.github, number, record,
                                        *_lowered(event, why, comment, pull["draft"]))
     _known_readers(proj, number, view)
-    note = check_attribution(gh, proj, number) if event == APPROVE else ""
-    if event == APPROVE and require_checks:
-        passed = _green(gh, head, until, proj.unrun_cancels).passed_text()
-        why = passed[0].upper() + passed[1:] + "."
+    note, why = _approval_note(gh, proj, number, head, event, why, until, require_checks)
     show = _shower(proj, head)
     if record["review"]:
         record.setdefault("earlier", []).append(record["review"])
     record["worker"] = view.get("worker")
-    rows["seen"] = pr_rules.last_followups(proj.github,
-                                           [r for _, r in pr_records(board, proj.github, number)])
-    extra = (pr_verify.body_lines(rows, lambda f, q: line_of(show(f), q)) + pr_rules.hand_lines(hand)
-             + pr_rules.unread_lines(view, why) + carried)
+    extra = _extra_lines(board, proj, number, rows, show, hand, view, why) + carried
     record["review"] = _post(gh, proj, number, head, event,
                              render(view, event, why, show, checked, gone, extra, reread, kept,
                                     moved=pr_moves.lines(record)))
@@ -806,6 +796,36 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     _note(record, note, escalated, owner)
     _save(path, record)
     return record
+
+
+def _check_replaces(record: dict, number: int, head: str, replaces_changes: bool) -> None:
+    replaces = (COMMENT, REQUEST_CHANGES) if replaces_changes else (COMMENT,)
+    if record["review"] and record["review"]["event"] not in replaces:
+        raise TaskError(f"#{number} at {head[:12]} already has a {record['review']['event']} review")
+
+
+def _not_posted(path: Path, record: dict, before: Optional[dict], view: dict, waits: List[dict]) -> dict:
+    """The record of a review that posts nothing yet; a release entry the hand-check gate wrote is saved."""
+    if waits and record.get("release") != before:
+        _save(path, {**json.loads(path.read_text(encoding="utf-8")), "release": record["release"]})
+    return {**record, "state": view["state"], **({"hand_waiting": waits} if waits else {})}
+
+
+def _approval_note(gh: GitHub, proj: Project, number: int, head: str, event: str, why: str,
+                   until: float, require_checks: bool) -> Tuple[str, str]:
+    note = check_attribution(gh, proj, number) if event == APPROVE else ""
+    if event == APPROVE and require_checks:
+        passed = _green(gh, head, until, proj.unrun_cancels).passed_text()
+        why = passed[0].upper() + passed[1:] + "."
+    return note, why
+
+
+def _extra_lines(board: Board, proj: Project, number: int, rows: dict, show: Callable[[str], Optional[str]],
+                 hand, view: dict, why: str) -> List[str]:
+    rows["seen"] = pr_rules.last_followups(proj.github,
+                                           [r for _, r in pr_records(board, proj.github, number)])
+    return (pr_verify.body_lines(rows, lambda f, q: line_of(show(f), q)) + pr_rules.hand_lines(hand)
+            + pr_rules.unread_lines(view, why))
 
 
 def _at_head(board: Board, proj: Project, gh: GitHub, number: int) -> Tuple[dict, Path, dict]:

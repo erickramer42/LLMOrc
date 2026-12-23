@@ -20,6 +20,7 @@ PENDING = (OPEN, CLAIMED)
 HOLDS = "supported"
 ANSWERED = ("supported", "refuted", "unclear")
 WORKTREE = "board-verify-{head}"
+MAX_EARLIER_READS = 20
 
 
 def ledger_path(board: Board, project: str) -> Path:
@@ -122,11 +123,50 @@ def standing(board: Board, proj: Project, record: dict, view: dict) -> List[dict
     return [b for b in held if not pr_rules.is_new(b["finding"]) and b["finding"] not in done]
 
 
-def _facts(board: Board, proj: Project, record: dict) -> Callable[[dict], pr_release.Facts]:
+def _prior(board: Board, proj: Project, record: dict) -> Optional[dict]:
+    """The record at the head whose standing findings a delta read judged, if one was kept."""
+    head = record.get("delta_from")
+    return next((r for _, r in pr_rules.pr_records(board, proj.github, record["pr"])
+                 if head and r["head"] == head and "standing" in r), None)
+
+
+def _matches(board: Board, record: dict, blocker: dict) -> List[Tuple[str, int]]:
+    """Each read task of the record, and its number there, of a finding it made with the
+    blocker's file, quote and claim."""
+    ids = [record.get("task_id"), record.get("pair_task"), (record.get("full_read") or {}).get("task_id"),
+           *(record.get("group_tasks") or [])]
+    hits = []
+    for task_id in dict.fromkeys(i for i in ids if i):
+        result = board.peek(task_id).get("result") or {}
+        hits += [(task_id, f["finding"]) for f in (result.get("blockers") or []) + (result.get("concerns") or [])
+                 if pr_rules.is_new(f["finding"]) and all(f.get(k) == blocker[k] for k in ("file", "quote", "claim"))]
+    return hits
+
+
+def raiser(board: Board, proj: Project, record: dict, blocker: dict) -> Optional[Tuple[str, int]]:
+    """The read task that raised a blocker of the record's view, and its number there: the
+    record's own for a finding its read made; for an earlier finding a delta read judged, the read
+    at an earlier head that made a finding with its file, quote and claim, followed back through
+    the delta reads before it. None when no earlier record is kept or more than one finding matches."""
+    if pr_rules.is_new(blocker["finding"]):
+        return _source(record, blocker["finding"])
+    for _ in range(MAX_EARLIER_READS):
+        record = _prior(board, proj, record)
+        if record is None:
+            return None
+        hits = _matches(board, record, blocker)
+        if hits:
+            return hits[0] if len(hits) == 1 else None
+    return None
+
+
+def _facts(board: Board, proj: Project, record: dict,
+           version: str = pr_release.RELEASE_VERSION) -> Callable[[dict], pr_release.Facts]:
+    """Each blocker's release facts; under rl1 a standing blocker reads the read at this head, as
+    rl1 did, and no second diff."""
     reads: Dict[str, Tuple[str, Dict[str, str]]] = {}
 
-    def facts_of(blocker: dict) -> pr_release.Facts:
-        task_id, number = _source(record, blocker["finding"])
+    def read(task_id: str) -> Tuple[str, Dict[str, str]]:
         if task_id not in reads:
             diff = (board.dir / _task(board, task_id)["diff"]["path"]).read_text(encoding="utf-8")
             texts = {}
@@ -136,10 +176,18 @@ def _facts(board: Board, proj: Project, record: dict) -> Callable[[dict], pr_rel
                 except ProjectError:
                     continue
             reads[task_id] = diff, texts
-        raised, at = board.source(task_id, number)
+        return reads[task_id]
+
+    def facts_of(blocker: dict) -> pr_release.Facts:
+        task_id, number = _source(record, blocker["finding"])
+        raised = (task_id, number) if version == pr_release.RL1 else raiser(board, proj, record, blocker)
+        if raised is None:
+            raise LookupError("no one read at an earlier head raised the blocker")
+        source, at = board.source(*raised)
         repro = next((r["status"] for r in (record.get("repro") or {}).get("items", [])
                       if r["task_id"] == task_id and r["finding"] == number), None)
-        return pr_release.Facts(finder(_task(board, raised), at)[0], *reads[task_id], repro)
+        checked = "" if version == pr_release.RL1 else read(task_id)[0]
+        return pr_release.Facts(finder(_task(board, source), at)[0], *read(raised[0]), repro, checked)
     return facts_of
 
 

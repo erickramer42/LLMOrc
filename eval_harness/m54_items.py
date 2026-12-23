@@ -61,11 +61,15 @@ def source_id(record: dict, finding: int) -> Optional[str]:
 
 def arm_a(records: List[dict], limit: int = LIMIT) -> Tuple[List[dict], dict, set]:
     """Each blocker with a final hosted row, once at its first head, the first limit of them;
-    the counts of what was left out and the heads reached."""
+    the counts of what was left out and the heads reached. A standing row, made for the release
+    of a blocker from an earlier head (ADR-0167), is no hosted check of a new blocker and is left out."""
     seen, out, heads = set(), [], set()
-    left = {"not_final": 0, "repeats": 0, "unparsed": 0}
+    left = {"not_final": 0, "repeats": 0, "unparsed": 0, "standing": 0}
     for record in records:
         for row in sorted(record["hosted"]["items"], key=lambda r: r["finding"]):
+            if row.get("standing"):
+                left["standing"] += 1
+                continue
             if row["verdict"] not in FINAL:
                 left["not_final"] += 1
                 continue

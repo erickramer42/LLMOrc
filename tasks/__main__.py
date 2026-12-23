@@ -700,6 +700,21 @@ def main(argv=None) -> int:
         return _ci(board, args)
     if args.command in ("stranded", "hand-off"):
         return _hand_off(board, args)
+    if args.command in REPORTS:
+        return _report(board, args)
+    try:
+        out = _board_command(board, args)
+    except (TaskError, ProjectError, OSError, json.JSONDecodeError) as exc:
+        print(json.dumps({"error": str(exc)}))
+        return 1
+    print(json.dumps(out, indent=2, ensure_ascii=False))
+    return 1 if out.get("state") == "failed" or out.get("refused") else 0
+
+
+REPORTS = ("pr-scorecard", "escape-loop", "pr-actions")
+
+
+def _report(board: Board, args) -> int:
     if args.command == "pr-scorecard":
         try:
             print(pr_scorecard.run(board, args.project, args.since, args.json,
@@ -716,22 +731,14 @@ def main(argv=None) -> int:
             print(json.dumps({"error": str(exc)}))
             return 1
         return 0
-    if args.command == "pr-actions":
-        actions = pr_actions.read(pr_actions.path(board, args.project))
-        now = datetime.now().astimezone()
-        pool = pool_budget.current(board, args.project, now)
-        print("\n".join(pr_actions.show(actions, now, args.move, args.red,
-                                        pr_service.STALE_MINUTES,
-                                        main_ci.red_on_main(board, args.project))
-                        + ([pool_budget.describe(pool)] if pool else [])))
-        return 0 if actions else 1
-    try:
-        out = _board_command(board, args)
-    except (TaskError, ProjectError, OSError, json.JSONDecodeError) as exc:
-        print(json.dumps({"error": str(exc)}))
-        return 1
-    print(json.dumps(out, indent=2, ensure_ascii=False))
-    return 1 if out.get("state") == "failed" or out.get("refused") else 0
+    actions = pr_actions.read(pr_actions.path(board, args.project))
+    now = datetime.now().astimezone()
+    pool = pool_budget.current(board, args.project, now)
+    print("\n".join(pr_actions.show(actions, now, args.move, args.red,
+                                    pr_service.STALE_MINUTES,
+                                    main_ci.red_on_main(board, args.project))
+                    + ([pool_budget.describe(pool)] if pool else [])))
+    return 0 if actions else 1
 
 
 if __name__ == "__main__":
