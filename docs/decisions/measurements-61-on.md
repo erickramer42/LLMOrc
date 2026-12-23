@@ -132,7 +132,8 @@ unfinished 1, dropped 4, closed 1; open 2. Recovered by the dispatcher with no p
 
 Decision: missed. The dispatcher is rewritten from the intervention causes, and the successor
 [M-70](#m-70-dispatcher-jobs-that-finish-unattended-after-the-intervention-fixes) is registered before those fixes land.
-dispatch-llmorch is on hold for M-70's result; the ship rule's drop is not applied.
+dispatch-llmorch is on hold for M-70's result; the ship rule's drop is not applied, and M-70's miss rule is another round of
+dispatcher fixes, not a drop.
 
 ## M-69: The Combined Local Reader on Corpus v2
 
@@ -209,11 +210,12 @@ them stored mean recall would be 0.345, still under 0.35.
 
 ## M-70: Dispatcher Jobs That Finish Unattended After the Intervention Fixes
 
-Status: Registered 2026-12-22 and amended 2026-12-23, before any sample; the sample starts with the first Havne dispatch item
+Status: Registered 2026-12-22 and amended twice on 2026-12-23, before any sample; the sample starts with the first Havne dispatch item
 started after both the dispatcher bug fixes (arm method, denial guard, auto-resume) and the fix-round inputs (hand-check comment,
 review body, failing check log) are live in the main checkout. A fix that lands mid-sample is named in the result with its commit.
 Registered: 5574c38adb38d1b79b611a00b3146ac432a3d313
 Amended: 0043e782f92e946dae65d687c0d27f24a7169259
+Amended: pending
 
 Question: with the causes of [M-68](#m-68-dispatcher-jobs-that-finish-unattended-after-the-self-recovery-fixes)'s first ten items
 fixed in the dispatcher, do Havne's dispatch jobs reach a mergeable pull request with no person stepping in, often enough to turn
@@ -250,8 +252,9 @@ not have answered it), while the quality close (test-only-observers), the takeov
 person after a hand check.
 
 Ship rule: 20 items; a counted share of 70% or more with a fault count of 0 or 1 turns on the dispatcher for this repository
-(roadmap item dispatch-llmorch). Below 70%, or with 2 or more faults, the dispatcher stays Havne-only and the result lists each
-intervention and fault with its cause.
+(roadmap item dispatch-llmorch). Below 70%, or with 2 or more faults, means another round of dispatcher fixes from the causes the
+result lists (each intervention and fault with its cause), with a successor measurement registered before those fixes land;
+dispatch-llmorch stays on hold, and the dispatcher stays Havne-only until a measurement meets this rule.
 
 ## M-71: Releasing a Hosted-Supported Blocker From the Hand Check, on M-54's Labels
 
