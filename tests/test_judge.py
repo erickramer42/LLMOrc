@@ -317,6 +317,34 @@ class EvidenceTests(unittest.TestCase):
         _, n = self.demote(quoted("x", "uint8_t data[8];", "core/x.h"), sources={})
         self.assertEqual(n, 1)  # nothing shown, nothing quotable
 
+    def test_the_comment_tolerant_match_reads_code_lines_only(self):
+        source = {"core/x.cpp": ["int a = read_value(x);", "/* why a is read", "* before the test */",
+                                 "if (a > LIMIT) {", "return clamp(a);", "}"]}
+        cases = (
+            ("a source comment left out", "int a = read_value(x);\nif (a > LIMIT) {", False, True),
+            ("a comment of its own", "int a = read_value(x);\n/* the read */", False, True),
+            ("notes and an ellipsis inside a comment",
+             "// in f:\nint a = read_value(x);\n// ... later:\nreturn clamp(a);", False, True),
+            ("code that is not there", "int a = read_value(y);\nif (a > LIMIT) {", False, False),
+            ("comments alone", "// a comment that is long enough", False, False),
+            ("code too short without its comment", "}\n// a long comment line here", False, False),
+            ("as written", "/* why a is read\n* before the test */\nif (a > LIMIT) {", True, True),
+        )
+        for name, quote, strict, tolerant in cases:
+            ev = {"file": "core/x.cpp", "quote": quote}
+            with self.subTest(name):
+                self.assertEqual((adjudication.quote_location(ev, source) is not None,
+                                  adjudication.quote_location(ev, source, tolerant=False) is not None,
+                                  adjudication.quote_location(ev, source, tolerant=True) is not None),
+                                 (strict, strict, tolerant))
+
+    def test_comment_only_lines(self):
+        for line, want in (("// x", True), ("/* open", True), ("* more", True), ("*", True), ("*/", True),
+                           ("/* a */ call();", False), ("*got_frame = false;", False), ("return 0; // x", False),
+                           ("/* a */", True)):
+            with self.subTest(line):
+                self.assertEqual(adjudication.comment_only(line), want)
+
     def test_evidence_stays_aligned_when_placeholders_are_dropped(self):
         out, _ = normalize_agent_output(
             {**REVIEWER_CLEAN, "blockers": ["None", quoted("kept")]}, "reviewer")

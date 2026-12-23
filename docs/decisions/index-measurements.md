@@ -100,9 +100,9 @@ The measurements M-61 to M-64: each prediction as registered, the result and the
 - A Written Repro of a Stored Havne Blocker, Run at Its Head, on M-54's Labels (M-63)
 - A Leaner Base Context for Lanes and the Coordinator, Tokens per Task (M-64)
 
-## [Measurements 65 and after](measurements-61-on.md)
+## [Measurements 65 to 71](measurements-61-on.md)
 
-The measurements from M-65: each prediction as registered, the result and the decision.
+The measurements M-65 to M-71: each prediction as registered, the result and the decision.
 
 - The Dispatcher's Headless Jobs on Mid-Size Roadmap Items, Merge-Ready Rate and Tokens per Item (M-65)
 - Do Concerns Demoted After the First Posted Review Hold? (M-66)
@@ -111,6 +111,12 @@ The measurements from M-65: each prediction as registered, the result and the de
 - The Combined Local Reader on Corpus v2 (M-69)
 - Dispatcher Jobs That Finish Unattended After the Intervention Fixes (M-70)
 - Releasing a Hosted-Supported Blocker From the Hand Check, on M-54's Labels (M-71)
+
+## [Measurements 72 and after](measurements-72-on.md)
+
+The measurements from M-72: each prediction as registered, the result and the decision.
+
+- The Combined Local Reader With Flow Facts and a Comment-Tolerant Quote Match on Corpus v2 (M-72)
 
 ## Measurements
 

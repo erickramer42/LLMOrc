@@ -5,6 +5,7 @@ in CI."""
 import re
 from typing import Dict, FrozenSet, List, Optional, Set, Tuple
 
+from llmorch import local_reader
 from llmorch.diff_reader import DEV_NULL, IDENT, code_like, read_diff
 
 # Stamped into every decision record: a judge change alters final verdicts
@@ -27,6 +28,9 @@ from llmorch.diff_reader import DEV_NULL, IDENT, code_like, read_diff
 # which occurs in the hunk its quote comes from (claim-quote linkage;
 # ADR-0002, sixteenth measurement).
 JUDGE_VERSION = "j15-addressed-never-decides"
+COMMENT_TOLERANT = local_reader.ENABLED
+if COMMENT_TOLERANT:
+    JUDGE_VERSION = "j16-comment-tolerant-quotes"
 
 
 # Verdicts
@@ -306,6 +310,7 @@ _HUNK_BREAK = "\x00"
 
 _ELLIPSIS = re.compile(r"\.\.\.|…")
 _LINE_SUFFIX = re.compile(r"(?::\d+(?:-\d+)?)+$")
+_COMMENT_LINE = re.compile(r"^(?://|/\*(?!.*\*/\s*\S)|\*/|\*(?:\s|$))")
 
 
 def _squash(text: str) -> str:
@@ -390,17 +395,51 @@ def _quote_fragments(quote: str) -> List[List[str]]:
     or quotes removed and whitespace collapsed."""
     fragments = []
     for part in _ELLIPSIS.split(quote.strip().strip("`'\"")):
-        lines = []
-        for line in part.split("\n"):
-            s = line.strip()
-            if s[:1] in ("+", "-") and s[1:2] not in ("+", "-", ">", "="):
-                s = s[1:]
-            s = _squash(s)
-            if s:
-                lines.append(s)
+        lines = [s for s in map(_quote_line, part.split("\n")) if s]
         if lines:
             fragments.append(lines)
     return fragments
+
+
+def _quote_line(line: str) -> str:
+    s = line.strip()
+    if s[:1] in ("+", "-") and s[1:2] not in ("+", "-", ">", "="):
+        s = s[1:]
+    return _squash(s)
+
+
+def comment_only(line: str) -> bool:
+    """Whether a collapsed line holds a comment and no code: it opens
+    with //, closes a block comment, continues one with '* ', or opens
+    one that no code follows on the line."""
+    return bool(_COMMENT_LINE.match(line))
+
+
+def _code_fragments(quote: str) -> List[List[str]]:
+    """The quote's code lines as fragments for the comment-tolerant match
+    (judge j16): a comment-only line ends a fragment as an ellipsis does,
+    so a comment a reviewer wrote, changed or left out never decides the
+    match."""
+    fragments: List[List[str]] = [[]]
+    for line in quote.strip().strip("`'\"").split("\n"):
+        s = _quote_line(line)
+        if comment_only(s):
+            fragments.append([])
+            continue
+        for k, piece in enumerate(_ELLIPSIS.split(s)):
+            if k:
+                fragments.append([])
+            if piece.strip():
+                fragments[-1].append(_squash(piece))
+    return [f for f in fragments if f]
+
+
+def _code_positions(fragment: List[str], source: List[str]) -> Optional[List[int]]:
+    """_fragment_positions over the source's lines that are not
+    comment-only, as positions in the whole source."""
+    keep = [i for i, s in enumerate(source) if not comment_only(s)]
+    spots = _fragment_positions(fragment, [source[i] for i in keep])
+    return None if spots is None else [keep[i] for i in spots]
 
 
 def _fragment_positions(fragment: List[str], source: List[str]) -> Optional[List[int]]:
@@ -424,22 +463,31 @@ def _fragment_positions(fragment: List[str], source: List[str]) -> Optional[List
             if s < at + len(joined) and s + len(source[i]) > at]
 
 
-def quote_location(evidence: Optional[dict], sources: Dict[str, List[str]]
-                   ) -> Optional[Tuple[str, List[int]]]:
+def quote_location(evidence: Optional[dict], sources: Dict[str, List[str]],
+                   tolerant: Optional[bool] = None) -> Optional[Tuple[str, List[int]]]:
     """(source key, matched line positions) where the quote is found: in
     the file the evidence names, then in the sources any file name
-    reaches; None when it is not found or is too short to check."""
+    reaches; None when it is not found or is too short to check. With
+    tolerant (default COMMENT_TOLERANT, judge j16), a quote found nowhere
+    as written is matched once more on its code lines alone, against the
+    sources' code lines alone."""
     if not evidence:
         return None
-    fragments = _quote_fragments(evidence.get("quote", ""))
-    if not fragments or max(len(line.replace(" ", "")) for f in fragments
-                            for line in f) < MIN_QUOTE_CHARS:
-        return None
+    quote = evidence.get("quote", "")
     path = _match_file(evidence.get("file", ""), sources)
-    for p in ([path] if path else []) + [s for s in _ANY_FILE_SOURCES if s in sources]:
-        spots = [_fragment_positions(f, sources[p]) for f in fragments]
-        if all(s is not None for s in spots):
-            return p, sorted(set().union(*spots))
+    places = ([path] if path else []) + [s for s in _ANY_FILE_SOURCES if s in sources]
+    tolerant = COMMENT_TOLERANT if tolerant is None else tolerant
+    matchers = [(_quote_fragments(quote), _fragment_positions)]
+    if tolerant:
+        matchers.append((_code_fragments(quote), _code_positions))
+    for fragments, match in matchers:
+        if not fragments or max(len(line.replace(" ", "")) for f in fragments
+                                for line in f) < MIN_QUOTE_CHARS:
+            continue
+        for p in places:
+            spots = [match(f, sources[p]) for f in fragments]
+            if all(s is not None for s in spots):
+                return p, sorted(set().union(*spots))
     return None
 
 

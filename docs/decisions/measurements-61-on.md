@@ -1,6 +1,6 @@
-# Measurements 65 and after
+# Measurements 65 to 71
 
-The measurements from M-65: each prediction as registered, the result and the decision.
+The measurements M-65 to M-71: each prediction as registered, the result and the decision.
 
 ## M-65: The Dispatcher's Headless Jobs on Mid-Size Roadmap Items, Merge-Ready Rate and Tokens per Item
 
@@ -141,7 +141,7 @@ candidate.
 Registered: d7c9995846df89dc376c792e8b8b7c5b7322cdb5
 
 Question: do computed facts, the gates and a class checklist together lift the local reader toward M-44's Opus on corpus v2? One
-configuration, `LLMORCH_LOCAL_READER_COMBINED=1` ([ADR-0166](pr-reviews.md#adr-0166-one-setting-combines-lean-computed-facts-and-a-class-checklist-for-the-local-reader-off-by-default)):
+configuration, `LLMORCH_LOCAL_READER_COMBINED=1` ([ADR-0166](pr-reviews.md#adr-0166-one-setting-combines-lean-computed-facts-a-class-checklist-and-a-comment-tolerant-quote-match-for-the-local-reader-off-by-default)):
 lean DIFF FACTS (cap check, unchecked length, removed guard; the sibling-guard line cut after
 [M-46](measurements-37-47.md#m-46-computed-facts-in-the-pack-on-corpus-v2) and
 [M-48](measurements-48-59.md#m-48-fewer-computed-facts-in-the-pack-on-corpus-v2)), gates G1+G2 on by default (j14,
