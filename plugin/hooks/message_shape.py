@@ -15,14 +15,20 @@ from tasks.projects import CoordinationRule, ProjectError  # noqa: E402
 
 SILENT = re.compile(r"silent[- ]terminal", re.I)
 OPENING = 800
-LINE_WIDTH = 200
-MODEL = re.compile(r"\bmodel\b\W{0,3}(" + "|".join(lane_session.FAMILIES) + r")\b", re.I)
-EFFORT = re.compile(r"\beffort\b\W{0,3}(" + "|".join(lane_session.EFFORTS) + r")\b", re.I)
-NAMED = "`Model: <fable|opus|sonnet|haiku>, effort: <low|medium|high|xhigh|max>`"
+FAMILY = "|".join(lane_session.FAMILIES)
+LEVEL = "|".join(lane_session.EFFORTS)
+LEVEL_PHRASE = rf"(?:(?:{LEVEL})\s+effort|effort\W{{0,3}}(?:{LEVEL}))"
+MODEL = re.compile(rf"\bmodel\b\W{{0,3}}({FAMILY})\b|\b({FAMILY})\b\W{{1,3}}{LEVEL_PHRASE}\b|\b{LEVEL_PHRASE}\W{{1,3}}({FAMILY})\b", re.I)
+EFFORT = re.compile(rf"\beffort\b\W{{0,3}}({LEVEL})\b|\b({LEVEL})\s+effort\b", re.I)
+NAMED = "`Model: <fable|opus|sonnet|haiku>, effort: <low|medium|high|xhigh|max>` (or `Sonnet, high effort`)"
 
 
 def report_lines(message: str) -> int:
-    return sum(-(-len(line) // LINE_WIDTH) for line in message.splitlines() if line.strip())
+    return sum(1 for line in message.splitlines() if line.strip())
+
+
+def named(found: "re.Match[str]") -> str:
+    return next(g for g in found.groups() if g).lower()
 
 
 def opens_silent(text: str) -> bool:
@@ -39,8 +45,8 @@ def lane_check(name: str, message: str, rule: CoordinationRule, folders: List[st
     if not folders or not (model or effort):
         return None
     have_model, have_effort = lane_session.current(folders, name)
-    wrong = [f"{kind} {want.group(1).lower()}, not {have}" for kind, want, have in
-             (("model", model, have_model), ("effort", effort, have_effort)) if want and have and want.group(1).lower() != have]
+    wrong = [f"{kind} {named(want)}, not {have}" for kind, want, have in
+             (("model", model, have_model), ("effort", effort, have_effort)) if want and have and named(want) != have]
     if wrong:
         return (f"denied: {name} runs a different {' and '.join(wrong)}. Ask the owner to run /model and /effort in "
                 f"{name} right after its clear (a switch mid-task costs the cache), then send the start again.")
@@ -61,7 +67,7 @@ def decide(data: dict, rule: CoordinationRule, folders: List[str], project: str 
         return lane_check(name, message, rule, folders)
     if common.text(given.get("to")).replace("-", "") == rule.coordinator and report_lines(message) > rule.report_lines:
         return (f"denied: a message to {rule.coordinator} has at most {rule.report_lines} lines ({report_lines(message)} here; "
-                f"a line over {LINE_WIDTH} characters counts as more): branch@sha, done or blocked, verify counts, "
+                f"a blank line does not count): branch@sha, done or blocked, verify counts, "
                 "at most one question, the next step. Cut it and send it again.")
     if rule.ask_first_to and common.text(given.get("to")).replace("-", "") == rule.ask_first_to.replace("-", ""):
         return self_serve.refusal(message, rule.ask_first_to, project)
