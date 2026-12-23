@@ -15,7 +15,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from tasks import dispatch, dispatch_config, dispatch_job, dispatch_retry, dispatch_run, dispatch_state  # noqa: E402
+from tasks import dispatch, dispatch_config, dispatch_job, dispatch_m68, dispatch_retry, dispatch_run, dispatch_state  # noqa: E402
 from tests.dispatch_fakes import completed, make_config  # noqa: E402
 
 ASKED = "Which first, the lock or the queue? lean the lock"
@@ -90,6 +90,16 @@ class Lean(unittest.TestCase):
         self.assertIn(f"No one answered your question ({ASKED}) in time, so go on with your lean: the lock", text)
         self.assertNotIn("A person answered", text)
 
+    def test_a_person_s_answer_after_the_lean_was_taken_is_the_person_s(self):
+        rec = dict(asked_rec(40, worktree=str(self.tree)), lean_taken=True,
+                   queued={"verb": "answer", "text": "the lock", "by_lean": True})
+        dispatch_state.write(self.cfg.state_dir, rec)
+        with mock.patch.object(dispatch_run, "start_gate", return_value=None):
+            dispatch_retry.answer(self.cfg, "x", "the queue", dispatch_state.read_all(self.cfg.state_dir), self.popen)
+        new = dispatch_state.latest(dispatch_state.read_all(self.cfg.state_dir), "x")
+        self.assertEqual((new["answer"], "by_lean" in new), ("the queue", False))
+        self.assertEqual([s.kind for s in dispatch_m68.record_steps("x", [new])], ["answer"])
+
     def test_a_safety_question_waits_for_a_person_however_long_it_waits(self):
         dispatch_state.write(self.cfg.state_dir, asked_rec(9999, safety=True, worktree=str(self.tree)))
         said = []
@@ -129,7 +139,7 @@ class Lean(unittest.TestCase):
         hub = mock.Mock()
         hub.view.return_value = {"state": "MERGED"}
         err = io.StringIO()
-        with redirect_stderr(err), mock.patch("tasks.dispatch_retry.dispose", side_effect=lambda cfg, rec, st, n, say, run: say("worktree kept: busy")):
+        with redirect_stderr(err), mock.patch("tasks.dispatch_retry.dispose", side_effect=lambda cfg, rec, st, n, say, run, records: say("worktree kept: busy")):
             got = self._status(as_json=True, hub=hub)
         self.assertEqual(json.loads(got[0]), [])
         self.assertIn("worktree kept: busy", err.getvalue())

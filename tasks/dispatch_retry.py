@@ -81,16 +81,30 @@ def retried(records: List[dict], rec: dict) -> bool:
     return rec.get("retry") in ("fresh", "resume")
 
 
-def _ahead(cfg: Config, rec: dict, run: Callable) -> bool:
+def _ahead(cfg: Config, rec: dict, run: Callable) -> Optional[bool]:
+    """Whether the branch has commits past its base; None when git cannot count them."""
     out = run(["git", "-C", str(cfg.repo), "rev-list", "--count", f"origin/{rec.get('base') or cfg.trunk}..{rec['branch']}"],
               capture_output=True, text=True, encoding="utf-8", check=False)
-    return out.returncode == 0 and (out.stdout or "").strip().isdigit() and int(out.stdout) > 0
+    if out.returncode != 0 or not (out.stdout or "").strip().isdigit():
+        return None
+    return int(out.stdout) > 0
+
+
+def _no_branch(cfg: Config, rec: dict, run: Callable) -> bool:
+    out = run(["git", "-C", str(cfg.repo), "rev-parse", "--verify", "--quiet", f"refs/heads/{rec['branch']}"],
+              capture_output=True, text=True, encoding="utf-8", check=False)
+    return out.returncode == 1
 
 
 def how(cfg: Config, rec: dict, run: Callable) -> Tuple[str, str]:
     """(kind, mode) of the retry: a fix job through `brief --pr` when the branch has commits and a pull request, the task
-    resumed on its branch when it has commits only, else a fresh start."""
-    if not _ahead(cfg, rec, run):
+    resumed on its branch when it has commits only, else a fresh start; JobError when git cannot count the commits of a
+    branch that exists, since a fresh start would reset it."""
+    ahead = _ahead(cfg, rec, run)
+    if ahead is None and not _no_branch(cfg, rec, run):
+        raise JobError(f"{rec['item']}: git could not count the commits of {rec['branch']} in {cfg.repo}, so a fresh start "
+                       "could reset it: no retry; fix the repository, then run dispatch fill")
+    if not ahead:
         return "task", "fresh"
     return ("fix" if rec.get("pr") else "task"), "resume"
 
@@ -128,8 +142,8 @@ def start(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatc
         return _continue(cfg, hub, rec, records, notify, popen, run, due)
     if retried(records, rec):
         return block(cfg, rec, notify)
-    kind, mode = how(cfg, rec, run)
     why = held
+    kind, mode = ("task", "") if why else how(cfg, rec, run)
     if kept and Path(kept).exists() and not why:
         why = "has unpushed commits" if kind == "fix" and unpushed(rec, run) else ""
     if why:
@@ -248,7 +262,7 @@ def _answer_args(item: str, text: str, records: List[dict]) -> Tuple[dict, str, 
     kept = rec.get("worktree")
     if not kept or not Path(kept).is_dir():
         raise JobError(f"{item}: its worktree {kept} is gone: drop it and re-queue, the branch has the pushed work")
-    fields = {"question": rec.get("question"), "answer": text.strip(), **({"by_lean": True} if rec.get("lean_taken") else {})}
+    fields = {"question": rec.get("question"), "answer": text.strip()}
     return rec, f"answer to: {rec.get('question')}", fields
 
 
@@ -265,10 +279,20 @@ def answer(cfg: Config, item: str, text: str, records: List[dict], popen: Callab
     return _new_round(cfg, rec, popen, note, "answer", **fields)
 
 
+def _unmoved(rec: dict, disk: List[dict], verb: str) -> dict:
+    """The record as read under the start lock; JobError when another start moved its round or state since the check."""
+    fresh = dispatch_state.latest(disk, rec["item"])
+    if fresh is None or (fresh["round"], fresh["state"]) != (rec["round"], rec["state"]):
+        now = f"round {fresh['round']} {fresh['state']}" if fresh else "no record"
+        raise JobError(f"{rec['item']}: {verb} refused: the job moved to {now} meanwhile, nothing started")
+    return fresh
+
+
 def _new_round(cfg: Config, rec: dict, popen: Callable, note: str, verb: str, **fields) -> str:
     """The next round of a task in the kept worktree, started under the start lock when the gate is open, else kept on the record."""
     with dispatch_state.start_lock(cfg.state_dir):
         disk = dispatch_state.read_all(cfg.state_dir)
+        rec = _unmoved(rec, disk, verb)
         waits = dispatch_run.start_gate(cfg, disk)
         if waits:
             rec["queued"] = {"verb": verb, "text": fields.get("answer")}
@@ -320,7 +344,7 @@ def lean_due(cfg: Config, records: List[dict], now: Optional[datetime] = None) -
 def take_lean(cfg: Config, records: List[dict], notify: dispatch_run.Notify, say: Say) -> None:
     """Keeps the lean of each due question as its answer, for start_queued to start; the caller holds the start lock."""
     for rec in lean_due(cfg, records):
-        rec.update(lean_taken=True, queued={"verb": "answer", "text": rec["lean"]})
+        rec.update(lean_taken=True, queued={"verb": "answer", "text": rec["lean"], "by_lean": True})
         dispatch_state.write(cfg.state_dir, rec)
         line = f"{rec['item']} asked {rec['question']!r} and no one answered in {cfg.lean_after_min} min: it proceeds on its lean, {rec['lean']}"
         say(line)
@@ -342,6 +366,8 @@ def start_queued(cfg: Config, records: List[dict], say: Say, popen: Callable, ru
         try:
             note, fields = (_answer_args(rec["item"], text or "", records)[1:] if verb == "answer"
                             else _resume_args(cfg, rec["item"], records, run)[1:])
+            if rec["queued"].get("by_lean"):
+                fields["by_lean"] = True
             say(_round(cfg, rec, popen, note, verb, records, **fields))
         except (JobError, OSError) as exc:
             say(f"{rec['item']}: its {verb} is dropped: {exc}")
@@ -351,15 +377,27 @@ def start_queued(cfg: Config, records: List[dict], say: Say, popen: Callable, ru
     return waiting
 
 
-def dispose(cfg: Config, rec: dict, state: str, notify, say: Say, run: Callable) -> None:
-    """A job whose pull request is merged or closed: its worktree goes and its record settles."""
-    try:
-        dispatch_job.remove_worktree(cfg, rec, run)
-    except dispatch_job.JobError as exc:
-        say(f"{rec['item']}: worktree kept: {exc}")
+def _in_use(rec: dict, records: List[dict]) -> bool:
+    """Whether another record running now has this record's worktree, as a fix round reuses it."""
+    tree = rec.get("worktree")
+    return bool(tree) and any(r is not rec and r["state"] == "running" and r.get("worktree") == tree for r in records)
+
+
+def dispose(cfg: Config, rec: dict, state: str, notify, say: Say, run: Callable, records: List[dict] = ()) -> None:
+    """A job whose pull request is merged or closed: its worktree goes, unless a running round uses it, and its record
+    settles; a merged record swept with no notify keeps `undisposed`, so the next notifying sweep sends the landed line."""
+    if _in_use(rec, records):
+        say(f"{rec['item']}: worktree kept: a running round uses {rec['worktree']}")
+    else:
+        try:
+            dispatch_job.remove_worktree(cfg, rec, run)
+        except dispatch_job.JobError as exc:
+            say(f"{rec['item']}: worktree kept: {exc}")
     rec.update(state=state, ended=rec["ended"] or dispatch_state.stamp())
-    rec.pop("undisposed", None)
-    said = dispatch_source.settle(cfg, rec, state, run=run)
+    owed = rec.pop("undisposed", None) and rec.get("settled")
+    said = owed or dispatch_source.settle(cfg, rec, state, run=run)
+    if state == "merged" and not notify:
+        rec["undisposed"] = True
     dispatch_state.write(cfg.state_dir, rec)
     if said:
         say(f"{rec['item']}: {said}")
@@ -367,14 +405,14 @@ def dispose(cfg: Config, rec: dict, state: str, notify, say: Say, run: Callable)
         notify(f"dispatch:{rec['item']}:landed", f"{rec['item']} #{rec['pr']} merged: {said or 'drop its line from the roadmap'}")
 
 
-def _settled(cfg: Config, hub: Hub, rec: dict, notify: dispatch_run.Notify, say: Say, run: Callable) -> bool:
+def _settled(cfg: Config, hub: Hub, rec: dict, notify: dispatch_run.Notify, say: Say, run: Callable, records: List[dict]) -> bool:
     try:
         state = hub.view(rec["pr"])["state"]
     except HubError:
         return False
     if state not in ("MERGED", "CLOSED"):
         return False
-    dispose(cfg, rec, state.lower(), notify, say, run)
+    dispose(cfg, rec, state.lower(), notify, say, run, records)
     say(f"{rec['item']}: #{rec['pr']} is {state.lower()}: no retry")
     return True
 
@@ -388,7 +426,7 @@ def retry_all(cfg: Config, hub: Optional[Hub], records: List[dict], notify: disp
     for rec in [*faulted(records), *paused(records)]:
         if rec["state"] in ENDS and dispatch_end.find_pull(cfg, hub, rec):
             say(f"{rec['item']}: its branch has pull request #{rec['pr']}, taken as the job's")
-        if rec.get("pr") and _settled(cfg, hub, rec, notify, say, run):
+        if rec.get("pr") and _settled(cfg, hub, rec, notify, say, run, records):
             continue
         starts = bool(pause(rec)) or not retried(records, rec)
         if starts and sum(1 for r in records if dispatch_state.live(r)) >= cfg.max_jobs:
@@ -406,3 +444,14 @@ def retry_all(cfg: Config, hub: Optional[Hub], records: List[dict], notify: disp
             say(start(cfg, hub, rec, records, notify, popen, run))
         except (JobError, OSError) as exc:
             say(f"{rec['item']}: no retry: {exc}")
+    for rec in fix_due(records):
+        try:
+            say(dispatch_run.start_due(cfg, hub, rec, records, notify, popen))
+        except (JobError, OSError) as exc:
+            say(f"{rec['item']}: its kept fix round did not start: {exc}")
+
+
+def fix_due(records: List[dict]) -> List[dict]:
+    """The latest record of each item whose fix round the start gate refused, while its pull request is still the job's."""
+    return [r for r in dispatch_state.latest_per_item(records)
+            if r.get("fix_due") and r.get("pr") and r["state"] not in ("running", "merged", "closed", "dropped")]

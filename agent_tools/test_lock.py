@@ -41,10 +41,11 @@ def _ps_output() -> str | None:
 
 
 def parse_table(text: str | None) -> dict[int, int] | None:
-    """{MSYS pid: Windows pid} from the MSYS `ps` listing; None when there is no listing."""
+    """{MSYS pid: Windows pid} from the MSYS `ps` listing; None when there is no listing or no row of it parses, so a
+    listing in another shape reads as no table, not as every shell-script holder gone."""
     if not text:
         return None
-    return {int(m.group(1)): int(m.group(2)) for m in map(PS_ROW.match, text.splitlines()) if m}
+    return {int(m.group(1)): int(m.group(2)) for m in map(PS_ROW.match, text.splitlines()) if m} or None
 
 
 def msys_table() -> dict[int, int] | None:

@@ -162,6 +162,33 @@ class MutantsTest(unittest.TestCase):
         self.assertIn("restored src/calc.py (mutant M1)", out.getvalue())
         self.assert_restored()
 
+    def test_a_live_planter_or_an_unreadable_journal_is_refused_and_recover_names_the_folder(self):
+        plan = self.write_plan([{"old": "x < 10", "new": "x <= 10"}])
+        mutated = mutants._mutated(plan.mutants[0], SOURCE.encode())
+        pending = mutants.state_dir(self.root) / "pending.json"
+        for name, change, force, says in (
+                ("this live run", None, False, "still runs"),
+                ("a reused pid", {"started": -1}, False, None),
+                ("truncated", "{\"file\": \"src/c", False, "cannot be read"),
+                ("truncated, recover", "{\"file\": \"src/c", True, "cannot be read")):
+            with self.subTest(name):
+                mutants._backup(plan, plan.mutants[0], SOURCE.encode(), mutated)
+                self.source.write_bytes(mutated)
+                if isinstance(change, dict):
+                    pending.write_text(json.dumps({**json.loads(pending.read_text(encoding="utf-8")), **change}), encoding="utf-8")
+                elif change:
+                    pending.write_text(change, encoding="utf-8")
+                if says:
+                    with self.assertRaisesRegex(mutants.RestoreError, says):
+                        mutants.restore_pending(self.root, force)
+                    self.assertEqual(self.source.read_bytes(), mutated)
+                else:
+                    self.assertIn("restored src/calc.py", mutants.restore_pending(self.root))
+                    self.assert_restored()
+                for leftover in mutants.state_dir(self.root).glob("pending.*"):
+                    leftover.unlink()
+        self.source.write_bytes(SOURCE.encode())
+
     def test_a_multi_line_mutant_applies_to_a_crlf_file(self):
         crlf = SOURCE.replace("\n", "\r\n").encode()
         self.source.write_bytes(crlf)

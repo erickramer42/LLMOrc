@@ -314,16 +314,16 @@ class BuildLock:
         try:
             while self.min_free_gb > 0:
                 free = self.free_gb()
-                if free is None or free >= self.min_free_gb:
+                if free is not None and free >= self.min_free_gb:
                     if waited:
-                        shown = "memory unreadable" if free is None else f"{free:.1f} GB free"
-                        say(f"turn: memory freed after {self.q.clock() - started:.0f} s ({shown}); resuming: {command}")
+                        say(f"turn: memory freed after {self.q.clock() - started:.0f} s ({free:.1f} GB free); resuming: {command}")
                     return
                 holder = self.biggest()
-                need = f"{free:.1f} GB free, {self.min_free_gb:g} needed; biggest holder: {holder}"
+                shown = "free memory unreadable" if free is None else f"{free:.1f} GB free"
+                need = f"{shown}, {self.min_free_gb:g} needed; biggest holder: {holder}"
                 if self.q.clock() - started >= self.max_wait_s:
                     raise LowMemory(f"memory still low after {self.max_wait_s:g} s ({need}): free memory or stop the "
-                                    f"holder, then rerun, or lower turn.min_free_gb")
+                                    f"holder, then rerun, or lower turn.min_free_gb (0 where memory cannot be read)")
                 waited = True
                 _write_mark(mark, f"{need}\n")
                 self.q.say_once(say, f"memory {holder}", f"waiting for memory ({need})")

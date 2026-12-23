@@ -184,7 +184,8 @@ def slot_free(cfg: Config) -> bool:
     records = dispatch_state.read_all(cfg.state_dir)
     entries, _ = dispatch_queue.plan(items, records, cfg.max_jobs, cfg.max_open, None, 0.0, dispatch_state.live, None, cfg.batch_max,
                                      dispatch_admit.Admission(cfg).hold, queue.known, queue.landed)
-    return (bool(dispatch_retry.queued(records)) or bool(dispatch_retry.lean_due(cfg, records)) or any(e.blocker is None for e in entries)
+    return (bool(dispatch_retry.queued(records) or dispatch_retry.fix_due(records)) or bool(dispatch_retry.lean_due(cfg, records))
+            or any(e.blocker is None for e in entries)
             or dispatch_batch.due(records, items, cfg.batch_max, _waits_retry(records), dispatch_state.live, queue.landed))
 
 
@@ -232,7 +233,7 @@ def sweep(cfg: Config, records: List[dict], hub: Optional[Hub], notify: Optional
     seen: dict = {}
     for rec in records:
         if rec.get("undisposed") and rec["state"] in ("merged", "closed") and notify:
-            dispatch_retry.dispose(cfg, rec, rec["state"], notify, say, run)
+            dispatch_retry.dispose(cfg, rec, rec["state"], notify, say, run, records)
         elif hub is not None and rec["state"] not in ENDED and rec.get("pr"):
             if rec["pr"] not in seen:
                 try:
@@ -240,7 +241,7 @@ def sweep(cfg: Config, records: List[dict], hub: Optional[Hub], notify: Optional
                 except HubError:
                     seen[rec["pr"]] = None
             if seen[rec["pr"]] in ("MERGED", "CLOSED"):
-                dispatch_retry.dispose(cfg, rec, seen[rec["pr"]].lower(), notify, say, run)
+                dispatch_retry.dispose(cfg, rec, seen[rec["pr"]].lower(), notify, say, run, records)
 
 
 def _waits(rec: dict, waiting: Callable) -> str:
@@ -333,7 +334,7 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
     if not problem and extra and extra["note"] and not extra["only"]:
         problem = "held: an extra round on the note, no item holds"
     if problem:
-        say(dispatch_run.start_fix(cfg, hub, rec, records, str(problem), notify, popen, extra))
+        say(dispatch_run.start_fix(cfg, hub, rec, records, str(problem), notify, popen, extra, asked))
         return 0
     if extra:
         say(f"#{number}: nothing to fix, no extra round started")
