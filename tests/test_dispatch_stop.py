@@ -1,11 +1,15 @@
 """`dispatch stop`: only the recorded runner pid at its recorded start time is ended, and the record ends stopped with the reason."""
 
 import clean_env  # noqa: F401  # isort: skip
+import contextlib
+import io
+import json
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -39,9 +43,9 @@ class StopCase(unittest.TestCase):
         self.living.discard(pid)
         self.locked.append((self.cfg.state_dir / "start.lock").exists())
 
-    def stop(self, why="havne3 folds it by hand", start=BEGAN, end=None, **kw):
+    def stop(self, why="havne3 folds it by hand", start=BEGAN, end=None, sleep=lambda s: None, **kw):
         dispatch_stop.stop(self.cfg, "x", why, self.out.append, end=end or self.end, alive=lambda pid: pid in self.living,
-                           start_of=lambda pid: start, client=lambda rec: None, sleep=lambda s: None, **kw)
+                           start_of=lambda pid: start, client=lambda rec: None, sleep=sleep, **kw)
 
     def test_the_recorded_runner_is_ended_and_the_record_stops_with_the_reason(self):
         self.put(kind="fix", rnd=1, pr=453, client_pid=9)
@@ -51,7 +55,7 @@ class StopCase(unittest.TestCase):
         self.assertEqual((rec["state"], rec["stop"], rec["stopped_why"], rec["pr"]), ("stopped", "person", "havne3 folds it by hand", 453))
         self.assertIn("havne3 folds it by hand", rec["note"])
         self.assertTrue(rec["ended"])
-        self.assertIn("x fix1 stopped (runner pid 4242 ended)", self.out[0])
+        self.assertIn("x fix1 stopped (runner pid 4242 ended by the OS after no answer to its stop request", self.out[0])
         records = dispatch_state.read_all(self.cfg.state_dir)
         self.assertEqual((dispatch_retry.faulted(records), dispatch_retry.paused(records)), ([], []))
 
@@ -77,12 +81,70 @@ class StopCase(unittest.TestCase):
         with self.assertRaises(DispatchError):
             dispatch_stop.stop(self.cfg, "none", "why", self.out.append, end=self.end)
 
-    def test_a_runner_that_does_not_end_leaves_the_record_running(self):
-        self.put()
-        with self.assertRaises(DispatchError) as ctx:
-            self.stop(end=self.ended.append)
-        self.assertIn("did not end", str(ctx.exception))
-        self.assertEqual((self.ended, self.newest()["state"]), ([PID], "running"))
+    def test_the_runner_is_asked_first_and_the_os_ends_it_only_when_it_does_not_answer(self):
+        def refused(pid):
+            self.ended.append(pid)
+            return "ERROR: Access is denied."
+
+        def ignored(pid):
+            self.ended.append(pid)
+
+        cases = (("the runner honors its request", True, None, [], "(runner pid 4242 ended at its stop request)", "stopped"),
+                 ("the OS ends a runner that does not answer", False, None, [PID], "ended by the OS after no answer", "stopped"),
+                 ("neither ends it", False, refused, [PID], "the OS refused: ERROR: Access is denied.", "running"),
+                 ("the OS takes it but it runs on", False, ignored, [PID], "still ran 15 s after the OS", "running"))
+        for name, honors, end, ended, word, state in cases:
+            with self.subTest(name):
+                self.put()
+                self.living, self.ended, self.out, polls = {PID}, [], [], []
+
+                def runner(_, honors=honors, polls=polls):
+                    polls.append(dispatch_stop.asked(self.cfg.state_dir, "x", 0, PID, BEGAN))
+                    if honors and polls[-1] is not None:
+                        self.living.discard(PID)
+
+                try:
+                    self.stop(end=end, sleep=runner)
+                    said = self.out[0]
+                except DispatchError as exc:
+                    said = str(exc)
+                self.assertIn(word, said)
+                self.assertEqual((self.ended, polls[0]), (ended, "havne3 folds it by hand"))
+                self.assertEqual(self.newest()["state"], state)
+                self.assertFalse(dispatch_stop.request_path(self.cfg.state_dir, "x", 0).exists())
+
+    def test_the_runner_ends_itself_only_at_a_request_naming_its_round_pid_and_start(self):
+        cases = (("its own request", 0, {"pid": PID, "start": BEGAN, "why": "w"}, True),
+                 ("another pid", 0, {"pid": PID + 1, "start": BEGAN, "why": "w"}, False),
+                 ("another start", 0, {"pid": PID, "start": BEGAN + 1, "why": "w"}, False),
+                 ("another round", 1, {"pid": PID, "start": BEGAN, "why": "w"}, False),
+                 ("a file that does not parse", 0, None, False))
+        for name, rnd, data, leaves in cases:
+            with self.subTest(name):
+                path = dispatch_stop.request_path(self.cfg.state_dir, "x", rnd)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("{" if data is None else json.dumps(data), encoding="utf-8")
+                left, polls = [], []
+
+                def sleep(_, polls=polls):
+                    polls.append(1)
+                    if len(polls) > 2:
+                        raise StopIteration
+
+                with contextlib.suppress(StopIteration), contextlib.redirect_stderr(io.StringIO()):
+                    dispatch_stop.watch(self.cfg.state_dir, "x", 0, PID, BEGAN, leave=left.append, sleep=sleep)
+                self.assertEqual(left, [dispatch_stop.HONORED_EXIT] if leaves else [])
+                path.unlink()
+
+    def test_the_runner_watches_for_its_stop_request_before_the_job_runs(self):
+        rec = self.put()
+        order = []
+        with mock.patch.object(dispatch_stop, "honor", side_effect=lambda cfg, r: order.append(("honor", r["item"]))), \
+                mock.patch("tasks.dispatch.load_project"), mock.patch("tasks.dispatch.Hub"), \
+                mock.patch("tasks.dispatch.notifier"), \
+                mock.patch("tasks.dispatch.dispatch_run.run_job", side_effect=lambda *a, **k: order.append(("run", rec["item"]))):
+            dispatch._runner(self.cfg, "x")
+        self.assertEqual(order, [("honor", "x"), ("run", "x")])
 
     def test_a_record_the_runner_or_a_reader_wrote_meanwhile(self):
         for wrote, kept in (("draft", "draft"), ("lost", "stopped")):

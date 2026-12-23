@@ -5,8 +5,9 @@ import os
 import re
 import time
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional
 
+from plugin.hooks.deny_commands import GROUPS
 from tasks import dispatch_deny, dispatch_end, dispatch_job
 from tasks.dispatch_budget import PAUSE_MARK
 from tasks.dispatch_config import Config
@@ -19,6 +20,7 @@ TOLD = (PAUSE_MARK + " this run is near its {kind} budget and ends soon. This ca
         "`RESUME: <what is left to do>`. One more round then continues from that line in this worktree.")
 RESUME = re.compile(r"^RESUME:\s*(\S.*)$")
 LEFT_CAP = 600
+REFUSABLE = (*GROUPS["shell"], *GROUPS["edit"])
 REPLACE_TRIES = 20
 REPLACE_WAIT_S = 0.05
 
@@ -37,12 +39,14 @@ def _replace(path: Path, text: str) -> None:
             time.sleep(REPLACE_WAIT_S)
 
 
-def told(event: object) -> bool:
-    """Whether a stream event carries a tool result with the pause text: the refusal reached the job itself, not an agent
-    it delegated to, whose events name the call that started it."""
+def told(event: object, calls: Dict[str, str]) -> bool:
+    """Whether a stream event carries the refusal of a shell or edit call (calls: the job's tool call ids to their tool
+    names) with the pause text: the refusal reached the job itself, not an agent it delegated to, whose events name the call
+    that started it; a read of a file that holds the text is no refusal."""
     if isinstance(event, dict) and event.get("parent_tool_use_id"):
         return False
-    return any(b.get("type") == "tool_result" and PAUSE_MARK in str(b.get("content")) for b in dispatch_job.blocks(event))
+    return any(b.get("type") == "tool_result" and b.get("is_error") and calls.get(str(b.get("tool_use_id"))) in REFUSABLE
+               and PAUSE_MARK in str(b.get("content")) for b in dispatch_job.blocks(event))
 
 
 class Pause:
@@ -55,6 +59,7 @@ class Pause:
         self.kind: Optional[str] = None
         self.armed = False
         self.told: Optional[str] = None
+        self.calls: Dict[str, str] = {}
 
     def _write(self, extra: List[dict]) -> bool:
         rec = self.rec
@@ -72,7 +77,10 @@ class Pause:
         self.armed = self._write([{"id": RULE, "tools": ["shell", "edit"], "match": "(?s)^", "message": TOLD.format(kind=kind)}])
 
     def feed(self, event: object) -> None:
-        if not self.armed or not told(event):
+        for block in dispatch_job.blocks(event):
+            if block.get("type") == "tool_use":
+                self.calls[str(block.get("id"))] = str(block.get("name"))
+        if not self.armed or not told(event, self.calls):
             return
         self.told = self.kind
         self.armed = not self._write([])

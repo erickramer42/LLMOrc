@@ -194,8 +194,7 @@ Per checklist question, the runs that raised it in any item and whether a raise 
    before the queued completion runs). One run's valid item is evidence-demoted; one run's stored blocker says the connect thread
    outlives the bridge, which the destructor's join refutes, a false blocker. On `coalescing`, 2 runs hedge-demote a false claim
    that a queued call outlives the bridge.
-4. Total that never resets: no run; the `marshaling` items on `m_currentFrameCount` claim a race or a missing signal, not a
-   frozen gate.
+4. Total that never resets: no run; `marshaling` items on `m_currentFrameCount` claim a race or missing signal, not a frozen gate.
 5. Length from input: 5 of 5 `marshaling` runs, each a valid stored blocker. On `scheduler`, 2 runs evidence-demote a false claim
    that `data_length` sizes the `memmove` unchecked; on `ecu_support`, 3 stored false blockers say `request[0]` is read without a
    length check.
@@ -217,6 +216,7 @@ with its commit.
 Registered: 5574c38adb38d1b79b611a00b3146ac432a3d313
 Amended: 0043e782f92e946dae65d687c0d27f24a7169259
 Amended: 42525ef5e786b7b09022808fd25c36c23bc4c95f
+Amended: 2fea171348193618b61975da8ddb59e5e3a88997
 
 Question: with the causes of [M-68](#m-68-dispatcher-jobs-that-finish-unattended-after-the-self-recovery-fixes)'s first ten items
 fixed in the dispatcher, do Havne's dispatch jobs reach a mergeable pull request with no person stepping in, often enough to keep

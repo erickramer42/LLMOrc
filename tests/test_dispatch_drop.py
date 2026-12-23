@@ -67,6 +67,31 @@ class DropCase(unittest.TestCase):
         self.assertFalse([c for c in hub.calls if c.startswith("close")])
         self.assertEqual(self.newest()["state"], "blocked")
 
+    def test_a_safety_pull_request_or_an_unreadable_one_is_refused_and_nothing_is_closed(self):
+        cases = (
+            ("labeled", "blocked", raw_pull(5, labels=("safety",)), False, "owner"),
+            ("safety file", "ready", raw_pull(5, files=("src/a.py", "src/safe/lock.py")), False, "owner"),
+            ("hub down", "blocked", raw_pull(5), True, "could not be read"),
+            ("no access", "blocked", None, False, "no GitHub access"),
+            ("wrong state", "done", raw_pull(5), False, "only blocked"),
+        )
+        for name, state, pull, down, says in cases:
+            with self.subTest(name):
+                self.put(state, pr=5)
+                hub = None if pull is None else FakeHub(pull)
+                if hub:
+                    hub.down = down
+                with self.assertRaises(DispatchError) as ctx:
+                    dispatch_drop.drop(self.cfg, "x", "why", self.out.append, hub)
+                self.assertIn(says, str(ctx.exception))
+                self.assertFalse([c for c in (hub.calls if hub else []) if c.startswith("close")])
+                self.assertEqual(self.newest()["state"], state)
+
+    def test_a_missing_record_is_refused(self):
+        with self.assertRaises(DispatchError) as ctx:
+            dispatch_drop.drop(self.cfg, "x", "why", self.out.append, FakeHub())
+        self.assertIn("no job record", str(ctx.exception))
+
     def test_a_pull_request_that_will_not_close_leaves_the_record_as_it_was(self):
         self.put("blocked", pr=5)
         hub = FakeHub(raw_pull(5))

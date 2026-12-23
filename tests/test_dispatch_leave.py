@@ -109,6 +109,22 @@ class Rebase(unittest.TestCase):
                 self.assertEqual(self.rebase(), "")
                 self.assertEqual(git(self.tree, "rev-parse", "HEAD"), self.mine)
 
+    def test_a_remote_commit_the_job_did_not_push_or_an_unreadable_remote_stops_the_rebase(self):
+        other = self.root / "other"
+        git(self.root, "clone", "-q", "-b", "dispatch/b", str(self.root / "origin.git"), str(other))
+        commit(other, "person.txt", "a person's fix\n")
+        git(other, "push", "-q", "origin", "dispatch/b")
+        theirs = git(other, "rev-parse", "HEAD")
+        with self.assertRaisesRegex(dispatch_job.JobError, "commits the job did not push"):
+            self.rebase()
+        self.assertEqual(git(self.tree, "ls-remote", "origin", "refs/heads/dispatch/b").split()[0], theirs)
+        self.assertEqual(git(self.tree, "rev-parse", "HEAD"), self.mine)
+        git(self.tree, "remote", "set-url", "origin", str(self.root / "missing.git"))
+        with mock.patch("tasks.dispatch_leave.dispatch_job.fetch"):
+            with self.assertRaisesRegex(dispatch_job.JobError, "remote could not be read"):
+                self.rebase()
+        self.assertEqual(git(self.tree, "rev-parse", "HEAD"), self.mine)
+
     def test_stopped_writes_leave_it_unrebased(self):
         with mock.patch("tasks.dispatch_leave.stop_writes.reason", return_value="stop-writes is set"):
             with self.assertRaisesRegex(dispatch_job.JobError, "stop-writes is set"):

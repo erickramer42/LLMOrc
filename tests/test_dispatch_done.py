@@ -24,7 +24,7 @@ def finished(text):
 
 
 class NoChange(Base):
-    def go(self, events, ahead="0", dirty=False, pushed=False, opened=False):
+    def go(self, events, ahead="0", dirty=False, pushed=False, opened=False, draft=True):
         self.cfg.repo.mkdir(parents=True, exist_ok=True)
         self.calls = []
 
@@ -41,7 +41,7 @@ class NoChange(Base):
                 mock.patch("tasks.dispatch_job.dirty", return_value=dirty), \
                 mock.patch("tasks.dispatch_run._pushed", return_value=HEAD if pushed else None):
             return dispatch_run.run_job(self.cfg, mock.Mock(profile=None), rec,
-                                        FakeHub(raw_pull(draft=True, branch="dispatch/x" if opened else "dispatch/other")),
+                                        FakeHub(raw_pull(draft=draft, branch="dispatch/x" if opened else "dispatch/other")),
                                         self.notify, run=git, popen=lambda *a, **k: FakeClient(events), fill=lambda: None)
 
     def test_a_clean_result_with_no_commit_and_no_pull_request_settles_as_done_and_lets_the_worktree_go(self):
@@ -60,6 +60,9 @@ class NoChange(Base):
             ("an opened draft", {"opened": True}, [finished(NOTHING)], "draft"),
             ("an empty final message", {}, [finished("")], "blocked"),
             ("an errored result", {}, [{**finished(NOTHING), "is_error": True}], "blocked"),
+            ("a denied tool", {}, [{**finished("I was denied every Edit and Bash call, so I changed nothing."),
+                                    "permission_denials": [{"tool_use_id": "t1", "tool_name": "Edit", "tool_input": {}}]}], "blocked"),
+            ("an opened pull request with no push", {"opened": True, "draft": False}, [finished(NOTHING)], "blocked"),
         ]
         for name, kw, events, state in cases:
             with self.subTest(name):

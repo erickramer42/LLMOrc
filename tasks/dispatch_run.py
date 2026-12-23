@@ -20,6 +20,7 @@ from tasks import (
     dispatch_leave,
     dispatch_pause,
     dispatch_prepare,
+    dispatch_source,
     dispatch_state,
     hidden_console,
     stop_writes,
@@ -208,6 +209,8 @@ def _close(cfg: Config, rec: dict, changes: dict, started: float, notify: Notify
     changes["ended"] = dispatch_state.stamp()
     changes["wall_min"] = (time.monotonic() - started) / 60
     dispatch_end.update(cfg.state_dir, rec, changes)
+    if rec["state"] in dispatch_source.NO_PULL:
+        dispatch_source.settle(cfg, rec, rec["state"])
     notice(cfg, rec, notify)
     dispatch_state.write(cfg.state_dir, rec)
     fill()
@@ -266,7 +269,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
             changes.update(dispatch_pause.ended(hub, rec, pause.told, dispatch_pause.left(log), _pushed(tree, rec["branch"], run)))
         elif rec.get("report"):
             changes.update(_reported(cfg, rec, tree, log, run))
-        elif rec["kind"] == "task" and dispatch_job.asked(log, cfg.report_to) and not dispatch_end.end_check(hub, rec).get("pr"):
+        elif rec["kind"] == "task" and dispatch_job.asked(log, cfg.report_to) and dispatch_end.end_check(hub, rec)["note"] == dispatch_done.NO_PULL:
             changes.update(_question(dispatch_job.asked(log, cfg.report_to), _pushed(tree, rec["branch"], run), tree))
         else:
             pushed = _pushed(tree, rec["branch"], run)
@@ -292,7 +295,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
 
 
 def _raised(effort: str, rnd: int) -> str:
-    """The second fix round's effort, one level higher."""
+    """A fix round's effort from the item's first round: one level higher from the second fix round on, never more."""
     index = EFFORTS.index(effort) if effort in EFFORTS else len(EFFORTS) - 1
     return EFFORTS[min(index + (rnd >= 2), len(EFFORTS) - 1)]
 
@@ -342,9 +345,10 @@ def _scope(hub: Hub, cfg: Config, rec: dict, fixes: List[dict], extra: dict) -> 
 
 
 def start_fix(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: str, notify: Notify,
-              popen: Callable = subprocess.Popen, extra: Optional[dict] = None) -> str:
+              popen: Callable = subprocess.Popen, extra: Optional[dict] = None, asked: bool = False) -> str:
     """One fix job for a job pull request that is red, held or in conflict: what happened, said in a line.
-    extra (only, note) is a person's one round past fix_rounds, scoped to the held items it names."""
+    extra (only, note) is a person's one round past fix_rounds, scoped to the held items it names; asked is a person's
+    `dispatch fix`, whose round is marked `fix_asked` for m68."""
     if rec["safety"]:
         rec.update(state="held", note=f"safety: {problem}: never auto-fixed, a person decides")
         dispatch_state.write(cfg.state_dir, rec)
@@ -352,7 +356,7 @@ def start_fix(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: st
                f"{rec['item']} #{rec['pr']} is a safety pull request ({problem}): a person decides")
         return f"#{rec['pr']} is a safety pull request: reported, never auto-fixed"
     with dispatch_state.start_lock(cfg.state_dir):
-        return _fix_locked(cfg, hub, rec, records, problem, notify, popen, extra)
+        return _fix_locked(cfg, hub, rec, records, problem, notify, popen, extra, asked)
 
 
 def _unneeded(cfg: Config, hub: Hub, rec: dict, problem: str) -> Optional[dict]:
@@ -369,14 +373,26 @@ def _unneeded(cfg: Config, hub: Hub, rec: dict, problem: str) -> Optional[dict]:
     return None if changes.get("trouble") else changes
 
 
+def start_due(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: Notify, popen: Callable) -> str:
+    """The fix round the start gate refused for this record, tried again; the caller holds the start lock."""
+    return _fix_locked(cfg, hub, rec, records, rec["fix_due"], notify, popen, None, bool(rec.get("fix_due_asked")))
+
+
 def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: str, notify: Notify,
-                popen: Callable, extra: Optional[dict]) -> str:
+                popen: Callable, extra: Optional[dict], asked: bool = False) -> str:
     disk = dispatch_state.read_all(cfg.state_dir)
     if any(r["kind"] == "fix" and r.get("pr") == rec["pr"] and dispatch_state.live(r) for r in disk):
         return f"#{rec['pr']}: a fix job is already running"
     waits = start_gate(cfg, disk)
-    if waits:
+    if waits and extra:
         return f"no fix job for #{rec['pr']}: {waits}"
+    if waits:
+        rec.update(fix_due=problem, fix_due_asked=asked)
+        dispatch_state.write(cfg.state_dir, rec)
+        return f"no fix job for #{rec['pr']}: {waits}; kept, fill starts it when the gate opens"
+    if rec.pop("fix_due", None):
+        rec.pop("fix_due_asked", None)
+        dispatch_state.write(cfg.state_dir, rec)
     known = {(r["item"], r["round"]): r for r in [*records, *disk]}.values()
     fixes = [r for r in known if r["item"] == rec["item"] and r["kind"] == "fix" and not r.get("retry") and not r.get("config")]
     scope = _scope(hub, cfg, rec, fixes, extra) if extra else {}
@@ -395,10 +411,12 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
         return f"no fix job for #{rec['pr']}: {exc}"
     rnd = len(fixes) + 1
     model = cfg.stepped(rec["model"]) if rnd >= 2 else rec["model"]
-    new = dispatch_state.new_record(rec["item"], "fix", rec["text"], model, _raised(rec["effort"], rnd),
+    first = min((r for r in known if r["item"] == rec["item"]), key=lambda r: r["round"], default=rec)
+    new = dispatch_state.new_record(rec["item"], "fix", rec["text"], model, _raised(first["effort"], rnd),
                                     False, rec["area"], rec["round"] + 1, rec.get("intent"))
     dispatch_state.carry(new, rec)
-    new.update(pr=rec["pr"], head=rec["head"], lane=rec["lane"], note=problem, prev_worktree=rec.get("worktree"), **scope)
+    new.update(pr=rec["pr"], head=rec["head"], lane=rec["lane"], note=problem, prev_worktree=rec.get("worktree"), **scope,
+               **({"fix_asked": True} if asked and not scope else {}))
     if not launch(cfg, new, popen):
         return f"no fix job for #{rec['pr']}: {new['note']}"
     on = f" on {model}" if model != rec["model"] else ""
