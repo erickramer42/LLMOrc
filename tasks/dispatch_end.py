@@ -5,7 +5,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from agent_tools import review
+from agent_tools import person_review, review
 from tasks import dispatch_cold, dispatch_state, pr_hand_check
 from tasks.board import Board
 from tasks.dispatch_config import Config
@@ -22,6 +22,7 @@ ITEMS_QUOTED = 3
 CLAIM_CHARS = 90
 UNREAD = (review.ReviewError, OSError, ValueError, KeyError, TypeError)
 HOLD = "hold"
+RED_RUNNING = "red: a check failed while others still run; the fix round waits for the run to end"
 
 class ReviewUnread(RuntimeError):
     """The posted review's records or the head could not be read, so nothing may be armed past them."""
@@ -123,6 +124,21 @@ def held_problem(cfg: Config, pull: Pull) -> Optional[str]:
         return None
     more = f"; {len(items) - ITEMS_QUOTED} more" if len(items) > ITEMS_QUOTED else ""
     return f"held: {len(items)} review items hold at the head: " + "; ".join(items[:ITEMS_QUOTED]) + more
+
+
+def person_problem(cfg: Config, hub: Hub, pull: Pull) -> Optional[str]:
+    """held, with its first words, when the owner's login posted a review at the head that comments or asks for changes; None
+    otherwise, and for a project with no owner login. ReviewUnread when GitHub cannot be read."""
+    if not cfg.owner:
+        return None
+    try:
+        found = hub.person_reviews(pull["number"], cfg.owner, pull["head"])
+        found = person_review.not_ours(found, review.posted(cfg.github, pull["number"])) if found else []
+    except (HubError, *UNREAD) as exc:
+        raise ReviewUnread(str(exc)) from None
+    if not found:
+        return None
+    return f"held: a person's review at the head asks for changes: {person_review.first_words(found, CLAIM_CHARS)}"
 
 
 def overlapping(pull: Pull, others: List[Pull]) -> Optional[int]:
@@ -292,8 +308,10 @@ def handle(cfg: Config, hub: Hub, rec: dict, others: List[Pull]) -> Dict[str, ob
         return {"state": "unverified", "note": f"GitHub could not be read: {exc}"}
     if pull["state"] in ("MERGED", "CLOSED"):
         return {"state": pull["state"].lower(), "note": None}
+    if pull.checks == "red" and pull.running:
+        return {"state": "held", "note": RED_RUNNING}
     try:
-        problem = trouble(pull) or held_problem(cfg, pull)
+        problem = trouble(pull) or held_problem(cfg, pull) or person_problem(cfg, hub, pull)
     except ReviewUnread as exc:
         return {"state": "held", "note": f"the review records could not be read, never armed: {exc}"}
     if problem:

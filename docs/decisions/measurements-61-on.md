@@ -256,3 +256,34 @@ the three checklist-only classes (`count_under_error`, `start_before_gui_owns`, 
 each. All met: the setting is a candidate for one measurement on corpus v3 (held out), and nothing ships from this entry. Otherwise
 not a candidate, and the result lists per question whether a run raised it and whether the raise was a valid blocker, so a failing
 question can be cut alone.
+
+## M-70: Dispatcher Jobs That Finish Unattended After the Intervention Fixes
+
+Status: Registered 2026-12-22; the sample starts with the first Havne dispatch item started after the pull request that carries
+this entry is on dev and the main checkout runs it.
+Registered: 5574c38adb38d1b79b611a00b3146ac432a3d313
+
+Question: with the causes of [M-68](#m-68-dispatcher-jobs-that-finish-unattended-after-the-self-recovery-fixes)'s first ten items
+fixed in the dispatcher, do Havne's dispatch jobs reach a mergeable pull request with no person stepping in, often enough to turn
+the dispatcher on for this repository?
+
+Sample: Havne dispatch items (ADR-0143) started after the fixes land, the first 20, or every item started within 14 days if fewer
+than 20 start; fix, retry and resume rounds count toward their item. Absolute only, no lane baseline. M-68 keeps sampling to its
+own stop and records its own result; an item started after the fixes land counts in both samples.
+
+Counts: as M-68. An item is unattended when its pull request reaches merge-ready with no manual `dispatch fix`, `resume`, `drop`,
+`answer`, slug re-tag, push or close by a person; the hold-arm hand check, and the review that posts its findings, are not interventions.
+Retries, resumes and fix rounds the dispatcher starts itself are not interventions.
+
+Measures: unattended share; interventions by kind and by cause; blocked, lost and unverified counts; for each cause M-68's first
+ten items showed (a person's review never in a fix brief, a fix round on a run still in progress, a fix round's cold build, a
+retry started beside a live round, a wall stop with no resume), whether it recurs.
+
+Prediction (2026-12-22, before any sample and before the fixes are written): 8 to 13 of 20 unattended (40 to 65%), under the ship
+line; the most common intervention is a push by a person after a hand check, and the next a person's answer to a job's question.
+Basis: of M-68's first ten items one was unattended; the fixes reach the cause of four more (the fix round that died on a cold
+build, the round on a red run still in progress, the two wall stops), three depend on a person recording a hand check instead of
+pushing, and a question, a rejected change and a visual check stay a person's.
+
+Ship rule: 70% or more unattended turns on the dispatcher for this repository (roadmap item dispatch-llmorch); below 70% the
+dispatcher stays Havne-only and the result lists each intervention with its cause.

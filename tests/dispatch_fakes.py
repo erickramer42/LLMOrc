@@ -39,6 +39,12 @@ class FakeHub:
         self.down = False
         self.commit_lists: Dict[int, list] = {}
         self.create_fails, self.label_works, self.head = False, True, "a" * 40
+        self.person: Dict[int, List[dict]] = {}
+
+    def person_reviews(self, number: int, login: str, head: str) -> List[dict]:
+        if self.down:
+            raise HubError("network down")
+        return [r for r in self.person.get(number, []) if r.get("head", head) == head]
 
     def view(self, number: int):
         self.calls.append(f"view {number}")
