@@ -17,6 +17,7 @@ from tasks import (
     dispatch_gate,
     dispatch_job,
     dispatch_leave,
+    dispatch_prepare,
     dispatch_state,
     hidden_console,
     stop_writes,
@@ -237,6 +238,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
             print(f"dispatch: {said}", file=sys.stderr)
         if rec.get("batch") and rec.get("base"):
             dispatch_state.hand_over(cfg.state_dir, dispatch_state.read_all(cfg.state_dir), str(tree), rec)
+        dispatch_prepare.prepare(cfg, proj, rec, tree, run)
         text = dispatch_job.prompt(dispatch_job.footer(proj, cfg, rec, rec["lane"], tree,
                                                        rec["pr"] if rec["kind"] == "fix" else None),
                                      cfg.state_env, rec.get("avoid_call"), dispatch_job.ci_note(cfg, rec))

@@ -13,6 +13,7 @@ WORD = re.compile(r"[a-z0-9][a-z0-9_-]*")
 ID_WORDS = 6
 INTENT = re.compile(r"Design intent:\s*(.+?)(?=\s+[A-Z][A-Za-z ]{0,30}:\s|$)")
 OPEN_STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "unverified", "question", "batched")
+COUNTED_STATES = (*OPEN_STATES, "blocked")
 
 
 class Item(NamedTuple):
@@ -122,7 +123,7 @@ def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, f
     coming = sum(1 for r in alone if r["state"] == "running" and live(r) and r.get("kind", "task") == "task"
                  and not r.get("pr") and not r.get("report"))
     skipped = dispatch_state.cap_skipped(records)
-    opens = sum(1 for r in dispatch_state.latest_per_pr(records) if r["state"] in OPEN_STATES and r["pr"] not in skipped) + len(forming) + coming
+    opens = sum(1 for r in dispatch_state.latest_per_pr(records) if r["state"] in COUNTED_STATES and r["pr"] not in skipped) + len(forming) + coming
     areas = {r.get("area") for r in alone if r["state"] in OPEN_STATES and r.get("area") and (r["state"] != "running" or live(r))}
     out, taken, started, opened = [], set(), 0, 0
     for item in items:
