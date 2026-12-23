@@ -35,6 +35,7 @@ class FakeHub:
     def __init__(self, *pulls: dict, arm_works: bool = True, disarm_works: bool = True):
         self.pulls: Dict[int, dict] = {p["number"]: p for p in pulls}
         self.calls: List[str] = []
+        self.titles: List[str] = []
         self.methods: List[str] = []
         self.arm_works, self.disarm_works = arm_works, disarm_works
         self.down = False
@@ -95,6 +96,7 @@ class FakeHub:
 
     def create(self, branch: str, title: str, body: str, base: str, labels: List[str]) -> int:
         self.calls.append(f"create {branch}")
+        self.titles.append(title)
         if self.create_fails:
             raise HubError("gh pr create failed: refused")
         number = max(self.pulls, default=0) + 1

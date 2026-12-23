@@ -105,7 +105,7 @@ def _finish(cfg: Config, hub: Hub, rec: dict, pushed: Optional[str], run: Callab
     if rec["kind"] == "task" and rec.get("batch"):
         return dispatch_batch_run.finish(cfg, rec, pushed, run, _pushed)
     if rec["kind"] == "task":
-        blocked = dispatch_end.open_safety(cfg, hub, rec) if rec["safety"] and pushed else None
+        blocked = dispatch_end.open_safety(cfg, hub, rec, run) if rec["safety"] and pushed else None
         if blocked:
             return {**blocked, "head": pushed}
         found = dispatch_end.end_check(hub, rec)
