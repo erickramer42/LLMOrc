@@ -241,7 +241,7 @@ A pull request's CI cost is spread over runs, jobs and review rounds: a red run 
 
 ## ADR-0164: One Command Lands a Lane's Branch on dev
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-19
 
 `python -m agent_tools land <branch> [--project P] [--item ID] [--apply]` is the coordinator's landing as one command. Without `--apply` it prints each step and runs nothing; with it, one line per step and a final line.
@@ -255,7 +255,7 @@ Tests fake git, the checks, the services and the roadmap, and pin the step order
 
 ## ADR-0168: Build Slots Have Places and Names, and a Scoped Turn Takes the First Free Slot That Can Serve It
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-22
 
 One slot (ADR-0139) serializes every build of a project, so a dispatcher's jobs (ADR-0143) queue behind one build while a second toolchain on the machine sits idle. A slot has a name and a number of places, a queue's build takes the slot its queue names, and a scoped turn that two slots can serve takes the first that frees. The memory floor holds across all of them: each build waits for `turn.min_free_gb` after it takes its place, and a build that takes a place while another place's build has not started, or started under 60 s ago, waits that out before it reads free memory, so two builds never pass the floor on one reading. `dispatch status` prints `build slots: build: <tree> <age>, <tree> <age> (2 at once until 12-25 02:00); wsl: free`; a held slot holds no start (ADR-0143), and a waiting turn's line and a job's `waiting on` name each holder, the turn's line a widened slot's fallback time too.

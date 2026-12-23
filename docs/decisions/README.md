@@ -30,7 +30,7 @@ How pull request reads are ordered, flagged and withdrawn, how reviews are count
 
 - A Scorecard Computed from the Stored Records (0068)
 - Computed Facts in the Reviewer's Pack, Off by Default (0069)
-- One Setting Combines Lean Computed Facts and a Class Checklist for the Local Reader, Off by Default (0166)
+- One Setting Combines Lean Computed Facts, a Class Checklist and a Comment-Tolerant Quote Match for the Local Reader, Off by Default (0166)
 - The Escape Loop Runs From Two Scheduled Commands, With a Labeler Off by Default (0161)
 - Pull Request Reads First (0021)
 - A Per-PR Flag, Not a Cap (0045)

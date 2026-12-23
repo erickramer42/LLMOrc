@@ -261,7 +261,7 @@ Date: 2026-12-15
 
 ## ADR-0146: The Base Context Drops Text a Role Never Uses
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-18
 
 The count of a session's fixed context (ADR-0145) puts about 5,000 estimated tokens in what a project controls: the agent doc, the memory index, skill listings, the output style and a first-turn command; M-64 measures what cutting it saves.
@@ -273,7 +273,7 @@ Tests pin each role's files and the removal and the keeping, the description cap
 
 ## ADR-0160: Five Process Skills Are Plugin Skills, Filled From a Project's Config Block
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-19
 
 A project's dead-code, dedupe, prune-tests, sweep-guardrails and workflow skills are mostly one text with a few project facts (commands, paths, targets). Each project kept its own copy and drifted.
@@ -288,7 +288,7 @@ Tests pin the skipped and the rendered skill, the refusal for a missing key and 
 
 ## ADR-0162: The Prose Rules Also Read the Strings a Project's User-Facing Sources Hold
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-19
 
 Consent and confirmation text grew into legal jargon and nothing caught it, because the prose checks read only Markdown, commit messages and pull request text (ADR-0150).
