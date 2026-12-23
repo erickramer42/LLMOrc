@@ -100,8 +100,8 @@ Decision: of the three checks, the seeded rate (85% at least 60%) and the recall
 
 ## M-68: Dispatcher Jobs That Finish Unattended After the Self-Recovery Fixes
 
-Status: Registered 2026-12-20; the sample starts with the first Havne dispatch job started after dispatch-review-fixes and
-dispatch-self-recover are on dev.
+Status: Recorded 2026-12-22; the sample started with the first Havne dispatch job after dispatch-review-fixes and
+dispatch-self-recover were on dev.
 Registered: be2298fade9867caa68c1feee4430120fb3eba77
 
 Question: after the self-recovery fixes, do Havne's dispatch jobs reach a mergeable pull request with no person stepping in,
@@ -124,6 +124,15 @@ a decision.
 
 Ship rule: 70% or more unattended turns on the dispatcher for this repository (roadmap item dispatch-llmorch); below 70% drops
 dispatch-llmorch and the dispatcher stays Havne-only.
+
+Result (`python -m tasks dispatch m68 --project havne --since cc5d704`, 20 items sampled): 2 of 20 unattended (10%) against the
+70% line (14 of 20); the prediction of 12 to 16 missed. Interventions: 13 over 10 items (fix 1, resume 1, drop 4, answer 1,
+slug re-tag 1, push 5); found by records 9, github 5. Blocked 1, lost 1, unverified 0; other not merge-ready: question 2,
+unfinished 1, dropped 4, closed 1; open 2. Recovered by the dispatcher with no person: 0.
+
+Decision: missed. The dispatcher is rewritten from the intervention causes, and the successor
+[M-70](#m-70-dispatcher-jobs-that-finish-unattended-after-the-intervention-fixes) is registered before those fixes land.
+dispatch-llmorch is on hold for M-70's result; the ship rule's drop is not applied.
 
 ## M-69: The Combined Local Reader on Corpus v2
 
@@ -166,8 +175,8 @@ fixed in the dispatcher, do Havne's dispatch jobs reach a mergeable pull request
 the dispatcher on for this repository?
 
 Sample: Havne dispatch items (ADR-0143) started after the fixes land, the first 20, or every item started within 14 days if fewer
-than 20 start; fix, retry and resume rounds count toward their item. Absolute only, no lane baseline. M-68 keeps sampling to its
-own stop and records its own result; an item started after the fixes land counts in both samples.
+than 20 start; fix, retry and resume rounds count toward their item. Absolute only, no lane baseline. M-68 is recorded and
+its sample is closed.
 
 Counts: as M-68. An item is unattended when its pull request reaches merge-ready with no manual `dispatch fix`, `resume`, `drop`,
 `answer`, slug re-tag, push or close by a person; the hold-arm hand check, and the review that posts its findings, are not interventions.
