@@ -31,6 +31,12 @@
       "message": "never --no-verify, any abbreviation of it, or git commit -n: fix what the hook refused"
     },
     {
+      "id": "job-no-hookspath",
+      "tools": ["shell"],
+      "match": "(?i)\\bgit\\b[^\\n;&|]*(?:\\s-c\\s*|--config-env[=\\s]\\s*|\\bconfig\\b[^\\n;&|]*\\s)[\"']?core\\.hookspath\\b|\\bGIT_CONFIG_(?:KEY_\\d+|PARAMETERS)\\b[^\\n;&|]*\\bcore\\.hookspath\\b|\\bgit\\b[^\\n;&|]*\\s-c\\s*([\"'])\\s+\\1",
+      "message": "never point git at another hooks directory (git -c core.hooksPath, git config core.hooksPath, GIT_CONFIG_KEY_n, or a quoted git -c value with a space, whose key cannot be read): fix what the hook refused"
+    },
+    {
       "id": "job-no-live-model-orchestrator",
       "tools": ["shell"],
       "match": "(?i)\\borchestrator(?:\\.py)?\\b",
