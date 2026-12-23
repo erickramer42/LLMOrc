@@ -47,16 +47,24 @@ def continued(records: List[dict], item: str) -> bool:
     return any(r["item"] == item and r.get("continued") for r in records)
 
 
+def _budget_fix(rec: dict) -> bool:
+    """Whether the record is a job with a pull request, a fix round or the task that opened it, stopped at its wall or token
+    budget; never a safety one, whose push would void its cold read, nor one whose head someone pushed on top of since,
+    which that person carries on."""
+    return bool(rec.get("pr")) and not rec["safety"] and not rec.get("adopted") and rec["state"] == "stopped"
+
+
 def paused(records: List[dict]) -> List[dict]:
     """The latest record of each item when it is a task that stopped at its wall or token budget, or that kept uncommitted
-    work after a tool stop or a lost or failed round, with no pull request and its worktree still there, and no round of the
-    item was continued by the dispatcher before: one automatic round is due."""
+    work after a tool stop or a lost or failed round, with no pull request, or a job with a pull request that stopped at
+    its wall or token budget (never a safety one), its worktree still there, and no round of the item was continued by the
+    dispatcher before: one automatic round is due."""
     latest: dict = {}
     for rec in records:
         if rec["item"] not in latest or rec["round"] > latest[rec["item"]]["round"]:
             latest[rec["item"]] = rec
     return [r for r in latest.values()
-            if r["kind"] == "task" and pause(r) and not r.get("pr") and not continued(records, r["item"])
+            if pause(r) and (_budget_fix(r) or (r["kind"] == "task" and not r.get("pr"))) and not continued(records, r["item"])
             and r.get("worktree") and Path(r["worktree"]).is_dir()]
 
 
@@ -144,7 +152,8 @@ def _continue(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dis
               run: Callable, stop: str) -> str:
     """The item's one automatic round in the worktree that holds its work, after a wall or token stop (none for a job that left
     no commit and no uncommitted file) or after a tool stop or a lost or failed round that left uncommitted work; a job with
-    a pull request continues as a fix round on it, disarmed first. The caller holds the start lock and has passed the start gate."""
+    a pull request continues as a fix round on it, disarmed first, and what a paused round said is left goes to the new
+    round. The caller holds the start lock and has passed the start gate."""
     after = AFTER.get(stop, f"its {stop} budget")
     if rec["state"] == "stopped" and stop in PAUSES and not _ahead(cfg, rec, run):
         return f"{rec['item']}: not continued after {after}: its branch has no commit"
@@ -166,6 +175,7 @@ def _continue(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dis
     dispatch_state.carry(new, rec)
     new.update(pr=rec.get("pr"), head=rec.get("head"), lane=f"{cfg.lane_name}{dispatch_state.lane_number(records)}",
                retry="reuse", prev_worktree=rec["worktree"], continued=stop, note=f"continued by the dispatcher after {after}",
+               resume_note=rec.get("resume_note"),
                avoid_call=rec.get("stop_call") if stop == "tool" else None)
     records.append(new)
     if not dispatch_run.launch(cfg, new, popen):

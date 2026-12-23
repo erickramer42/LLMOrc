@@ -65,9 +65,16 @@ class Config(NamedTuple):
     prepare: Optional[Prepare] = None
     done_when: bool = False
     max_size: Optional[str] = None
+    fix_models: Tuple[str, ...] = ()
 
     def budget(self, key: str) -> Optional[float]:
         return dict(self.budgets).get(key)
+
+    def stepped(self, model: str) -> str:
+        """The model one step up `fix_models` from this one, an entry being a lower-case part of its name; the model itself
+        when it is the last entry or none."""
+        name = (model or "").lower()
+        return next((self.fix_models[i + 1] for i, step in enumerate(self.fix_models[:-1]) if step in name), model)
 
 
 def _client(entry: dict, name: str) -> str:
@@ -193,6 +200,17 @@ def _note(value, name: str) -> Optional[Tuple[str, datetime]]:
     return value["text"].strip(), until if until.tzinfo else until.astimezone()
 
 
+def _models(value, name: str) -> Tuple[str, ...]:
+    """The fix_models list: each fix round after a pull request's first runs on the model one step up from the round before."""
+    if value is None:
+        return ()
+    if (not isinstance(value, list) or len(value) < 2 or len(set(value)) != len(value)
+            or not all(isinstance(m, str) and re.fullmatch(r"[a-z][a-z0-9.-]*", m) for m in value)):
+        raise DispatchError(f"project {name!r}: dispatch.fix_models takes a list of two or more model names, weakest first, such as "
+                            "[\"sonnet\", \"opus\"]: a fix round after the first runs on the one after its job's")
+    return tuple(value)
+
+
 def _admission(value, name: str) -> Tuple[bool, Optional[str]]:
     """(done_when, max_size) of the admission block: what a queued line must carry before a job starts on it."""
     if value is None:
@@ -207,7 +225,7 @@ def _admission(value, name: str) -> Tuple[bool, Optional[str]]:
 def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: Optional[Path] = None) -> Config:
     keys = ("client", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
             "budgets", "prices", "fix_rounds", "max_open", "batch_max", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "task_note",
-            "pause_fill", "prepare", "admission")
+            "pause_fill", "prepare", "admission", "fix_models")
     name = proj.name
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client", "settings_flag"} <= set(entry):
         raise DispatchError(f"project {name!r}: dispatch takes client, settings_flag, worktree_root and optional {', '.join(k for k in keys if k not in ('worktree_root', 'client', 'settings_flag'))}")
@@ -227,7 +245,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
         raise DispatchError(f"project {name!r}: dispatch.merge_method takes merge, squash or rebase, whichever the repository allows")
     done_when, max_size = _admission(entry.get("admission"), name)
     return Config(
-        done_when=done_when, max_size=max_size,
+        done_when=done_when, max_size=max_size, fix_models=_models(entry.get("fix_models"), name),
         project=name, arm=arm, merge_method=method, owner=proj.owner, cold_wait_min=_count(entry, "cold_wait_min", 120, name),
         lean_after_min=_count(entry, "lean_after_min", 1, name) if "lean_after_min" in entry else None, repo=proj.root, github=proj.github, client=_client(entry, name),
         settings_flag=_flag(entry, "settings_flag", name),

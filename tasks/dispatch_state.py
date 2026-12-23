@@ -25,6 +25,8 @@ BEAT_S = 60.0
 BEAT_FRESH_S = 300.0
 SAID_CHARS = 200
 LOST = "its runner died"
+STREAM_TAIL = 400_000
+CALL_CHARS = 100
 
 
 def alive_pid(pid: int) -> bool:
@@ -232,14 +234,51 @@ def runner_said(state_dir: Path, rec: dict) -> str:
     return lines[-1][:SAID_CHARS] if lines else ""
 
 
+def _call(block: dict) -> str:
+    args = block.get("input") if isinstance(block.get("input"), dict) else {}
+    what = " ".join(str(args.get("command") or args.get("file_path") or "").split())
+    return f"{block.get('name')} {what}".strip()[:CALL_CHARS]
+
+
+def stream_end(rec: dict) -> str:
+    """Where a dead runner's stream log ends: its last event's type, the tool call still pending there, and when the log was
+    last touched (the runner touches it every BEAT_S); empty when the log is gone or holds no event."""
+    try:
+        path = Path(rec["log"])
+        lines = path.read_bytes()[-STREAM_TAIL:].splitlines()
+        at = datetime.fromtimestamp(path.stat().st_mtime).astimezone().isoformat(timespec="seconds")
+    except (OSError, KeyError, TypeError):
+        return ""
+    last, pending = "", {}
+    for line in lines:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict) or not event.get("type"):
+            continue
+        last = "/".join(str(x) for x in (event["type"], event.get("subtype")) if x)
+        message = event.get("message") if isinstance(event.get("message"), dict) else {}
+        for block in message.get("content") if isinstance(message.get("content"), list) else []:
+            if isinstance(block, dict) and block.get("type") == "tool_use":
+                pending[block.get("id")] = _call(block)
+            elif isinstance(block, dict) and block.get("type") == "tool_result":
+                pending.pop(block.get("tool_use_id"), None)
+    if not last:
+        return ""
+    call = f", pending: {list(pending.values())[-1]}" if pending else ""
+    return f"its stream ends on {last}{call}, last touched {at}"
+
+
 def reap_lost(state_dir: Path, records: List[dict], alive: Callable[[int], bool] = alive_pid) -> List[dict]:
-    """Records that say running with a dead runner become lost (read once, through the OS), the runner log's last line in
-    the note; returns those."""
+    """Records that say running with a dead runner become lost (read once, through the OS), the runner log's last line and
+    where the job's stream ends in the note; returns those."""
     lost = []
     for rec in records:
         if rec["state"] == "running" and rec.get("runner_pid") and not runner_alive(rec, alive):
-            said = runner_said(state_dir, rec)
-            rec.update(state="lost", fault="lost", note=LOST + (f"; its log ends: {said}" if said else ""), ended=stamp())
+            said, end = runner_said(state_dir, rec), stream_end(rec)
+            note = LOST + (f"; its log ends: {said}" if said else "") + (f"; {end}" if end else "")
+            rec.update(state="lost", fault="lost", note=note, ended=stamp())
             write(state_dir, rec)
             lost.append(rec)
     return lost

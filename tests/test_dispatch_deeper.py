@@ -1,0 +1,229 @@
+"""Deeper fix rounds and the budget pause: a job told once near its wall or token budget ends on a RESUME line its continued round starts from, a job with a pull request stopped at such a budget is continued once, a later fix round steps up the project's model list, and a lost job's note says where its stream ended."""
+
+import clean_env  # noqa: F401  # isort: skip
+import json
+import sys
+from pathlib import Path
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from plugin.hooks import deny_commands  # noqa: E402
+from tasks import (  # noqa: E402
+    dispatch_budget,
+    dispatch_config,
+    dispatch_job,
+    dispatch_pause,
+    dispatch_retry,
+    dispatch_run,
+    dispatch_state,
+)
+from tests.dispatch_fakes import FakeClient, FakeHub, assistant, completed, make_config, raw_pull, result  # noqa: E402
+from tests.test_dispatch_owns import Base, job  # noqa: E402
+
+HEAD = "a" * 40
+MIN = 60.0
+LEFT = "write the test for b"
+REFUSED = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "c1", "is_error": True,
+                                                    "content": "denied: " + dispatch_pause.TOLD.format(kind="tokens")}]}}
+PLAIN = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "c0", "content": "ok"}]}}
+
+
+def ended(text: str) -> dict:
+    return {**result(), "result": text}
+
+
+class NearBudget(Base):
+    def test_the_monitor_names_a_budget_once_in_its_last_tenth(self):
+        cases = [
+            ("a long wall", {"max_wall_min": 90.0}, 0, 80.9, 81.0, "wall"),
+            ("a short wall keeps five minutes", {"max_wall_min": 20.0}, 0, 14.9, 15.0, "wall"),
+            ("a wall under ten minutes keeps half", {"max_wall_min": 6.0}, 0, 2.9, 3.0, "wall"),
+            ("tokens", {"max_tokens": 1000.0}, 900, 0.0, 0.0, "tokens"),
+            ("tokens before the wall", {"max_tokens": 1000.0, "max_wall_min": 90.0}, 900, 0.0, 85.0, "tokens"),
+        ]
+        for name, budgets, tokens, early, late, kind in cases:
+            with self.subTest(name):
+                m = dispatch_budget.Monitor(budgets, 0.0)
+                if tokens:
+                    self.assertIsNone(m.pause_due(0.0))
+                    m.feed(assistant("m", tokens), 0.0)
+                else:
+                    self.assertIsNone(m.pause_due(early * MIN))
+                self.assertEqual((m.pause_due(late * MIN), m.pause_due(late * MIN)), (kind, None))
+        self.assertIsNone(dispatch_budget.Monitor({"max_cost_usd": 1.0, "stall_min": 1.0}, 0.0).pause_due(999 * MIN))
+
+    def rules(self, deny):
+        return [r.id for r in deny_commands.load_rules(deny)]
+
+    def test_the_pause_refuses_one_call_through_the_deny_file_and_then_lets_the_job_go_on(self):
+        deny = self.root / "job" / "deny.json"
+        pause = dispatch_pause.Pause(self.cfg, job(), deny)
+        pause.feed(REFUSED)
+        self.assertEqual((pause.told, deny.exists()), (None, False))
+        pause.arm("tokens")
+        pause.arm("wall")
+        rules = deny_commands.load_rules(deny)
+        for tool, args in (("Bash", {"command": "git status"}), ("Edit", {"file_path": "src/a.py"})):
+            hit = deny_commands.hits(rules, {"tool_name": tool, "tool_input": args})
+            self.assertEqual([(r.id, "near its tokens budget" in r.message, "RESUME:" in r.message) for r in hit],
+                             [(dispatch_pause.RULE, True, True)])
+        for other in (PLAIN, {**REFUSED, "parent_tool_use_id": "agent1"}):
+            pause.feed(other)
+            self.assertEqual((pause.told, dispatch_pause.RULE in self.rules(deny)), (None, True))
+        pause.feed(REFUSED)
+        self.assertEqual((pause.told, pause.armed, dispatch_pause.RULE in self.rules(deny)), ("tokens", False, False))
+        self.assertIn("job-no-tag", self.rules(deny))
+
+    def test_a_report_job_is_never_told(self):
+        deny = self.root / "deny.json"
+        pause = dispatch_pause.Pause(self.cfg, job(report=True), deny)
+        pause.arm("wall")
+        self.assertEqual((pause.armed, deny.exists()), (False, False))
+
+    def run_job(self, events, budgets=(("max_tokens", 100.0),), hub=None):
+        self.cfg = make_config(self.root, state_dir=self.root / f"state{len(self.said)}", budgets=budgets)
+        self.said.append("run")
+        self.cfg.repo.mkdir(parents=True, exist_ok=True)
+
+        def git(args, **kw):
+            if "add" in args:
+                Path(args[args.index("add") + 3]).mkdir(parents=True, exist_ok=True)
+            return completed(HEAD + "\n" if "rev-parse" in args else "")
+        with mock.patch("tasks.dispatch_job.footer", return_value="You are dispatch1.\n\nTask: x"):
+            return dispatch_run.run_job(self.cfg, None, job(state="running"), hub or FakeHub(), self.notify, run=git,
+                                        popen=lambda *a, **k: FakeClient(events), fill=lambda: None)
+
+    def test_a_told_job_that_ends_on_a_resume_line_stops_on_that_budget_with_the_line_kept(self):
+        near = assistant("m1", 92, tool="Bash", args={"command": "make"}, call_id="c1")
+        out = self.run_job([near, REFUSED, assistant("m2", 3), ended(f"committed a\nRESUME: {LEFT}")])
+        self.assertEqual((out["state"], out["stop"], out["resume_note"], out["head"], out["pr"], out["denials"]),
+                         ("stopped", "tokens", LEFT, HEAD, None, 0))
+        self.assertIn(LEFT, out["note"])
+        self.assertEqual(dispatch_retry.paused([out]), [out])
+        rules = json.loads((self.cfg.state_dir / "job-files" / "x-0" / "deny.json").read_text(encoding="utf-8"))["rules"]
+        self.assertNotIn(dispatch_pause.RULE, [r["id"] for r in rules])
+
+    def test_what_ends_as_before(self):
+        near = assistant("m1", 92, tool="Bash", args={"command": "make"}, call_id="c1")
+        draft = FakeHub(raw_pull(draft=True))
+        cases = [
+            ("told, and it finished the task", [near, REFUSED, ended("opened the draft")], (("max_tokens", 100.0),), "draft"),
+            ("a resume line nobody asked for", [assistant("m1", 92), ended(f"RESUME: {LEFT}")], (), "draft"),
+            ("the line is not the last one", [near, REFUSED, ended(f"RESUME: {LEFT}\nand more")], (("max_tokens", 100.0),), "draft"),
+        ]
+        for name, events, budgets, state in cases:
+            with self.subTest(name):
+                out = self.run_job(events, budgets, draft)
+                self.assertEqual((out["state"], out.get("resume_note")), (state, None))
+
+
+class BudgetFix(Base):
+    def test_a_job_with_a_pull_request_stopped_at_its_budget_is_continued_once_as_a_fix_round(self):
+        cases = [
+            ("a fix round at its wall", job(kind="fix", round=1, state="stopped", stop="wall", pr=7, head=HEAD), None),
+            ("a task that opened its draft", job(state="stopped", stop="tokens", pr=7, head=HEAD), None),
+            ("a paused fix round", job(kind="fix", round=1, state="stopped", stop="wall", pr=7, head=HEAD, resume_note=LEFT), LEFT),
+        ]
+        for name, rec, note in cases:
+            with self.subTest(name):
+                self.cfg = make_config(self.root, state_dir=self.root / name.replace(" ", "-"))
+                self.popen.reset_mock()
+                hub = FakeHub(raw_pull(armed=True))
+                new = self.retry([{**rec, "worktree": str(self.tree)}], hub)[-1]
+                self.assertEqual((new["kind"], new["retry"], new["continued"], new["pr"], new["resume_note"], new["state"]),
+                                 ("fix", "reuse", rec["stop"], 7, note, "running"))
+                self.assertEqual(("disarm 7" in hub.calls, self.popen.call_count), (True, 1))
+
+    def test_which_budget_stops_with_a_pull_request_wait_for_a_person(self):
+        base = dict(kind="fix", round=1, state="stopped", stop="wall", pr=7, head=HEAD)
+        cases = [
+            ("a safety job", [job(**{**base, "safety": True})]),
+            ("a head someone pushed on top of", [job(**{**base, "adopted": ["b" * 40]})]),
+            ("a cost stop", [job(**{**base, "stop": "cost"})]),
+            ("a stall", [job(**{**base, "stop": "stall"})]),
+            ("an unfinished round with a pull request", [job(**{**base, "state": "unfinished", "stop": None, "fault": "lost"})]),
+            ("an item that had its continued round", [job(state="stopped", stop="wall", continued="wall"), job(**{**base, "round": 2})]),
+        ]
+        for name, records in cases:
+            with self.subTest(name):
+                self.cfg = make_config(self.root, state_dir=self.root / name.replace(" ", "-"))
+                self.popen.reset_mock()
+                recs = self.retry([{**r, "worktree": str(self.tree)} for r in records], FakeHub(raw_pull()))
+                self.assertEqual((len(recs), self.popen.call_count), (len(records), 0))
+
+    def test_the_continued_round_is_told_what_the_paused_one_left(self):
+        fix = job(kind="fix", pr=7, continued="wall", resume_note=LEFT, note="continued by the dispatcher after its wall budget")
+        self.assertEqual(dispatch_job.fix_lead(self.cfg, fix)[1],
+                         dispatch_job.CONTINUED.format(stop="wall") + " " + dispatch_job.LEFT.format(left=LEFT))
+        task = job(retry="reuse", continued="tokens", resume_note=LEFT, round=1)
+        with mock.patch("agent_tools.brief.build", side_effect=lambda proj, lane, task_file: Path(task_file).read_text(encoding="utf-8")), \
+                mock.patch.object(dispatch_job, "unwritten", return_value=[]):
+            text = dispatch_job.footer(None, self.cfg, task, "dispatch1", self.tree)
+        self.assertIn(f"said what is left: {LEFT}", text)
+
+    def test_a_continued_fix_round_moves_its_kept_tree_to_the_remote_head_when_it_can(self):
+        for kind, merge_fails, moved in (("fix", False, True), ("fix", True, True), ("task", False, False)):
+            with self.subTest(kind=kind, merge_fails=merge_fails):
+                calls = []
+
+                def git(cmd, calls=calls, fails=merge_fails, **kw):
+                    calls.append(cmd)
+                    return completed("", 1 if fails and "merge" in cmd else 0, "not a fast-forward")
+                rec = job(kind=kind, retry="reuse", prev_worktree=str(self.tree), pr=7 if kind == "fix" else None)
+                self.assertEqual(dispatch_job.make_worktree(self.cfg, rec, git), self.tree)
+                merged = [c for c in calls if c[:3] == ["git", "-C", str(self.tree)] and c[3:] == ["merge", "--ff-only", "origin/dispatch/x"]]
+                fetched = [c for c in calls if "fetch" in c and c[-1] == "dispatch/x"]
+                self.assertEqual((bool(merged), bool(fetched)), (moved, moved))
+
+
+class FixModel(Base):
+    def test_the_model_list_steps_one_up_and_is_checked(self):
+        cfg = make_config(self.root, fix_models=("haiku", "sonnet", "opus"))
+        for model, nxt in (("sonnet", "opus"), ("vendor-Sonnet-5", "opus"), ("haiku", "sonnet"), ("opus", "opus"), ("fable", "fable")):
+            self.assertEqual(cfg.stepped(model), nxt, model)
+        self.assertEqual(self.cfg.stepped("sonnet"), "sonnet")
+        self.assertEqual(dispatch_config._models(["sonnet", "opus"], "demo"), ("sonnet", "opus"))
+        self.assertEqual(dispatch_config._models(None, "demo"), ())
+        for bad in ("opus", ["opus"], ["sonnet", "sonnet"], ["sonnet", 5], ["Sonnet", "opus"], []):
+            with self.assertRaisesRegex(dispatch_config.DispatchError, "fix_models takes a list"):
+                dispatch_config._models(bad, "demo")
+
+    def fix(self, cfg, *earlier):
+        self.cfg = cfg
+        self.popen.reset_mock()
+        task = job(state="held", pr=7, head=HEAD)
+        records = self.keep(task, *earlier)
+        said = dispatch_run.start_fix(cfg, FakeHub(raw_pull()), records[-1], records, "red", self.notify, self.popen)
+        return said, self.disk()[-1]
+
+    def test_a_fix_round_after_the_first_runs_one_model_up(self):
+        first = job(kind="fix", round=1, state="held", pr=7, head=HEAD)
+        ladder = make_config(self.root, state_dir=self.root / "ladder", fix_models=("sonnet", "opus"))
+        said, new = self.fix(ladder)
+        self.assertEqual((new["kind"], new["model"], new["effort"], said), ("fix", "sonnet", "high", "fix job 1 for #7 started: red"))
+        said, new = self.fix(make_config(self.root, state_dir=self.root / "second", fix_models=("sonnet", "opus")), first)
+        self.assertEqual((new["round"], new["model"], new["effort"], said), (2, "opus", "xhigh", "fix job 2 for #7 started on opus: red"))
+        said, new = self.fix(make_config(self.root, state_dir=self.root / "none"), first)
+        self.assertEqual((new["model"], said), ("sonnet", "fix job 2 for #7 started: red"))
+
+
+class LostCause(Base):
+    def test_a_lost_record_says_where_its_stream_ended(self):
+        log = self.root / "x-0.stream.log"
+        build = assistant("m1", tool="Bash", args={"command": "cmake  --build\n build"}, call_id="c1")
+        done = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "c1"}]}}
+        progress = {"type": "tool_progress"}
+        cases = [
+            ("mid call", [build, progress], r"its runner died; its stream ends on tool_progress, pending: Bash cmake --build build, last touched \d{4}-\d\d-\d\dT"),
+            ("between calls", [build, done, {"type": "system", "subtype": "init"}], r"its runner died; its stream ends on system/init, last touched \d{4}-"),
+            ("an empty stream", [], r"its runner died$"),
+        ]
+        for name, events, note in cases:
+            with self.subTest(name):
+                log.write_text("".join(json.dumps(e) + "\n" for e in events) + "cut li", encoding="utf-8")
+                rec = job(state="running", runner_pid=99, log=str(log))
+                lost = dispatch_state.reap_lost(self.cfg.state_dir, [rec], lambda pid: False)
+                self.assertRegex(lost[0]["note"], note)
