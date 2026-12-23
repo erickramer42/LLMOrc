@@ -29,12 +29,10 @@
       "tools": ["shell"],
       "match": "(?<!\\|)\\|(?!\\|)[^;&\\n]*&&\\s*git\\b[^;&|\\n]*\\spush\\b",
       "unless": "pipefail",
-      "ask": true,
       "message": "a pipe before && pushes on a red gate (pipefail is off by default in Git Bash): run the gate, read its output, push in a separate call, or set -o pipefail first"
     },
     {
       "id": "script-in-shell-string",
-      "ask": true,
       "tools": ["shell"],
       "match": "\\bpython[\\d.]*(?:\\.exe)?(?:\\s[^\\n]*)?\\s-c\\s+\\\"[^\\\"\\n]*[\\\\`$]|\\bpython[\\d.]*(?:\\.exe)?\\b[^\\n]*<<",
       "message": "a script with a backslash, backtick, dollar sign or apostrophe breaks in a shell string or heredoc: write it to a scratch file with the Write tool and run the file"

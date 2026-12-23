@@ -106,12 +106,10 @@
       ],
       "match": "(?<!\\|)\\|(?!\\|)[^;&\\n]*&&\\s*git\\b[^;&|\\n]*\\spush\\b",
       "unless": "pipefail",
-      "ask": true,
       "message": "a pipe before && pushes on a red gate (pipefail is off by default in Git Bash): run the gate, read its output, push in a separate call, or set -o pipefail first"
     },
     {
       "id": "script-in-shell-string",
-      "ask": true,
       "tools": [
         "shell"
       ],

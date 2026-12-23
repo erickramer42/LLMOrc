@@ -409,18 +409,16 @@ class DenyFileTests(CoordCase):
         code, out, _ = self.call("Edit", file_path="/a/generated/x")
         self.assertEqual(code, 2)
 
-    def test_the_gate_and_script_rules_ask_in_every_shipped_set_and_the_others_deny(self):
+    def test_the_gate_and_script_rules_refuse_in_every_shipped_set(self):
         havne = ROOT / "profiles" / "havne" / "coordination-deny.json"
         for path in (EXAMPLE_DENY, havne):
             rules = {r.id: r for r in deny_commands.load_rules(path)}
             with self.subTest(path.name):
-                self.assertTrue(rules["gate-into-push"].ask and rules["script-in-shell-string"].ask)
-                self.assertFalse(rules["force-push"].ask or rules["no-verify"].ask or rules["sed-in-place"].ask)
+                self.assertFalse(rules["gate-into-push"].ask or rules["script-in-shell-string"].ask)
         self.write(json.loads(EXAMPLE_DENY.read_text(encoding="utf-8")))
         self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "deny_file": "deny.json"})
         for command in ("gate.sh | tail -3 && git push origin feat/x", "python - <<'EOF'\nprint(1)\nEOF"):
-            code, out, _ = self.call("Bash", command=command)
-            self.assertEqual((code, json.loads(out)["hookSpecificOutput"]["permissionDecision"]), (0, "ask"))
+            self.assertEqual(self.call("Bash", command=command)[0], 2)
 
     def test_an_ask_rule_asks_and_a_deny_rule_wins_over_it(self):
         self.write({"rules": [{"id": "a", "tools": ["shell"], "match": "rm", "message": "careful", "ask": True},
