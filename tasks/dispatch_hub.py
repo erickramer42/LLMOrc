@@ -11,7 +11,7 @@ from agent_tools import person_review
 from tasks import stop_writes
 from tasks.pr_github import TOKEN_VAR
 
-FIELDS = ("number,state,isDraft,headRefOid,headRefName,files,labels,body,autoMergeRequest,mergeable,"
+FIELDS = ("number,state,isDraft,headRefOid,headRefName,files,changedFiles,labels,body,autoMergeRequest,mergeable,"
           "reviewDecision,statusCheckRollup")
 FAILING = ("FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ERROR", "ACTION_REQUIRED")
 PASSING = ("SUCCESS", "SKIPPED", "NEUTRAL")
@@ -70,10 +70,17 @@ class Hub:
         return out.stdout or ""
 
     def view(self, number: int) -> Pull:
+        """The pull request; HubError when gh shows fewer changed files than it counts, since the safety globs read them all."""
         try:
-            return _pull(json.loads(self._gh("pr", "view", str(number), "--repo", self.repo, "--json", FIELDS)))
-        except (ValueError, KeyError) as exc:
+            raw = json.loads(self._gh("pr", "view", str(number), "--repo", self.repo, "--json", FIELDS))
+            pull = _pull(raw)
+        except (ValueError, KeyError, TypeError) as exc:
             raise HubError(f"gh pr view {number}: unreadable answer ({type(exc).__name__})") from None
+        count = raw.get("changedFiles")
+        if not isinstance(count, int) or len(pull["files"]) < count:
+            raise HubError(f"gh pr view {number}: {len(pull['files'])} of {count} changed files listed, so the safety globs "
+                           "cannot read them all: a person checks and arms it")
+        return pull
 
     def for_branch(self, branch: str) -> List[int]:
         """The numbers of the open pull requests whose head is the branch."""
