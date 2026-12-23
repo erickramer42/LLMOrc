@@ -128,8 +128,9 @@ def describe_plan(plan: dict) -> list[str]:
            f"index: {plan['index']}"]
     out += [f"note: {note}" for note in plan["notes"]]
     out.append("commit alone: the entry (Status, `Registered: pending`, Question, Sample, Measures, Prediction, Ship rule), "
-               "its index bullet and STATUS.md's In progress line; a second commit then replaces pending with the first "
-               "commit's 40-character sha. No sample before the first commit")
+               "its index bullet and STATUS.md's In progress line, landed on the trunk by itself; a second commit then "
+               "replaces pending with the 40-character sha of the trunk commit that holds the first (after a squash "
+               "merge, its squash commit, in a follow-up). No sample before the first commit")
     return out
 
 
@@ -263,8 +264,9 @@ def check(root: Path, ident: str) -> dict:
     sha = (REGISTERED.search(body) or [None, ""])[1]
     problems = _result(body, ident)
     if sha == PENDING:
-        problems.append(f"{ident} is `Registered: {PENDING}`: commit the entry alone, then replace pending with that "
-                        f"commit's 40-character sha")
+        problems.append(f"{ident} is `Registered: {PENDING}`: land the entry alone on the trunk, then replace pending "
+                        f"with the 40-character sha of the trunk commit that holds it (after a squash merge, its squash "
+                        f"commit)")
     elif not SHA.fullmatch(sha):
         problems.append(f"{ident} has no `Registered: <full sha>` line: add the 40-character sha of the commit that put "
                         f"its prediction in")

@@ -12,7 +12,7 @@ Python 3.11+, a Bash-style shell, and for model runs
 pip install .                                   # core: requests
 pip install ".[mcp]"                           # the MCP server; ".[otel]" adds traces, ".[web]" the web API
 python -m unittest discover -s tests; python -m unittest discover -s tests_mcp   # no model needed
-python scripts/adr_check.py [--staged]          # ADR numbers, Status lines, supersede links, measurement shas, the README index (ADR-0067); CI runs it; --staged (pre-commit) lets `Registered: pending` pass
+python scripts/adr_check.py [--staged] [--trunk REF]   # ADR numbers, Status lines, supersede links, measurement shas, the README index (ADR-0067); CI runs it; --staged (pre-commit) lets a `pending` sha pass; --trunk (CI into dev) also fails a cited sha a squash would drop
 python scripts/docs_size.py check|count           # Markdown file and line caps and ratchet (ADR-0066); count prints files, lines, files over 300
 python scripts/docs_map.py lint|check <base> <head>|gaps [write]   # a changed command-line file touches its doc (`Docs: none (<why>)` in the pull request body waives), and each command and script is named in a doc or listed in the baseline (ADR-0153); CI runs lint and gaps; the PR text workflow runs check and reruns on a body edit
 python scripts/docs_ref.py                      # prints every command's and subcommand's help from the parsers (ADR-0153)

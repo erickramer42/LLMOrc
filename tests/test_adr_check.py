@@ -204,6 +204,50 @@ class AdrCheckTests(unittest.TestCase):
             (root / MEAS).write_text(area(measurement("01", registered=side)), encoding="utf-8")
             self.assertEqual(adr_check.measurement_problems(root, True), [])
 
+    def test_a_cited_sha_must_be_on_the_squash_trunk_and_pending_passes_there(self):
+        root = self.tree({})
+        git = lambda *a: subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t",
+                                         *a], capture_output=True, text=True, check=True).stdout.strip()
+        git("init", "-q")
+        git("commit", "-q", "--allow-empty", "-m", "trunk")
+        git("branch", "trunk")
+        on_trunk = git("rev-parse", "HEAD")
+        git("commit", "-q", "--allow-empty", "-m", "branch")
+        on_branch = git("rev-parse", "HEAD")
+        squash = "a squash merge drops this branch's commits, so write `{}: pending` here"
+        cases = [
+            ("registered on the trunk", on_trunk, [], "trunk", []),
+            ("registered on the branch", on_branch, [], "trunk",
+             [f"registers {on_branch[:12]}, which isn't on trunk: " + squash.format("Registered")]),
+            ("registered on the branch, no trunk", on_branch, [], None, []),
+            ("pending with a trunk", "pending", [], "trunk", []),
+            ("amended on the trunk", on_trunk, [on_trunk], "trunk", []),
+            ("amended on the branch", on_trunk, [on_branch], "trunk",
+             [f"cites the amendment {on_branch[:12]}, which isn't on trunk: " + squash.format("Amended")]),
+            ("amended pending with a trunk", on_trunk, ["pending"], "trunk", []),
+            ("amended pending in CI", on_trunk, ["pending"], None,
+             ["is `Amended: pending`: fill in the amending commit's full sha before pushing"]),
+            ("amended with a short sha", on_trunk, [on_trunk[:12]], None, ["has `Amended: " + on_trunk[:12]]),
+            ("amended with no commit", on_trunk, [SHA], None, ["cites the amendment aaaaaaaaaaaa, which isn't a commit here"]),
+            ("a trunk that is not a ref", on_trunk, [], "gone", ["the trunk gone isn't a commit here: fetch it"]),
+        ]
+        for name, registered, amended, trunk, want in cases:
+            with self.subTest(name):
+                text = measurement("01", registered=registered).replace(
+                    "\n\nPrediction", "".join(f"\nAmended: {a}" for a in amended) + "\n\nPrediction")
+                (root / MEAS).write_text(area(text), encoding="utf-8")
+                got = adr_check.measurement_problems(root, False, trunk)
+                self.assertEqual(len(got), len(want), got)
+                for part in want:
+                    self.assertTrue(any(part in line for line in got), (part, got))
+
+        with self.subTest("main passes --trunk through"), contextlib.redirect_stdout(io.StringIO()) as out:
+            (root / MEAS).write_text(area(measurement("01", registered=on_branch)), encoding="utf-8")
+            (root / INDEX).write_text(section("measurements", "Title (M-01)"), encoding="utf-8")
+            self.assertEqual(adr_check.main([str(root)]), 0, out.getvalue())
+            self.assertEqual(adr_check.main([str(root), "--trunk", "trunk"]), 1)
+            self.assertIn("isn't on trunk", out.getvalue())
+
     def test_main_passes_staged_only_to_the_measurement_check(self):
         pending = {MEAS: area(measurement("01", registered="pending")), INDEX: section("measurements", "Title (M-01)")}
         no_status = {MEAS: area("## M-01: T\n\nRegistered: pending\n"), INDEX: section("measurements", "T (M-01)")}
@@ -289,7 +333,7 @@ class AdrCheckTests(unittest.TestCase):
                 self.assertIn(want, out.getvalue())
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            self.assertEqual(adr_check.main([str(ROOT)]), 0, out.getvalue())
+            self.assertEqual(adr_check.main([str(ROOT), "--staged"]), 0, out.getvalue())
 
 
 if __name__ == "__main__":
