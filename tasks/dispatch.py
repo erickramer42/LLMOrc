@@ -53,6 +53,8 @@ def add_parser(sub) -> None:
     d.add_argument("--since", default=dispatch_m68.SINCE, help="m68: the commit or ISO time the sample starts after")
     d.add_argument("--log", help=f"m68: the hand-step log, one JSON line per step (default: the file {dispatch_m68.LOG_ENV} names)")
     d.add_argument("--all", action="store_true", help="status: every job, not only the running ones")
+    d.add_argument("--scheduled", action="store_true",
+                   help="fill: the repeating task's run, which does nothing unless a queued item has a free slot")
     d.add_argument("--dry-run", action="store_true", help="fill: print the plan and the command lines, start nothing; drop: print the drop, write nothing")
 
 
@@ -82,11 +84,14 @@ def show_plan(cfg: Config, records: List[dict], say: Say, free: Optional[float],
 def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.Popen,
          run: Callable = subprocess.run, free: Callable = dispatch_job.free_gb, hub: Optional[Hub] = None,
          notify: Optional[dispatch_run.Notify] = None,
-         machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait) -> int:
-    """Starts a runner for each item that has a free slot; returns the number started."""
+         machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait, scheduled: bool = False) -> int:
+    """Starts a runner for each item that has a free slot; returns the number started. A scheduled run reads the queue and the
+    job records first and returns at once when no queued item has a free slot."""
     why = stop_writes.reason(project=cfg.project, repo=cfg.github)
     if why and not dry:
         say(f"fill starts nothing: {why}")
+        return 0
+    if scheduled and not slot_free(cfg):
         return 0
     with dispatch_state.start_lock(cfg.state_dir):
         records = dispatch_state.read_all(cfg.state_dir)
@@ -129,6 +134,14 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
             else:
                 say(f"{rec['item']} blocked: {rec['note']}")
         return started
+
+
+def slot_free(cfg: Config) -> bool:
+    """Whether a queued item has a job slot, an open-pull-request slot and a free area; the machine and memory gates are left to fill."""
+    items, _ = dispatch_queue.parse(lines_of(cfg))
+    entries, _ = dispatch_queue.plan(items, dispatch_state.read_all(cfg.state_dir), cfg.max_jobs, cfg.max_open, None, 0.0,
+                                     dispatch_state.live, None)
+    return any(e.blocker is None for e in entries)
 
 
 def _skip_stale(cfg: Config, records: List[dict], say: Say, notify, run: Callable, free: Callable, machine: Callable) -> None:
@@ -293,7 +306,7 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
             records = dispatch_state.read_all(cfg.state_dir)
             show_plan(cfg, records, say, dispatch_job.free_gb())
         elif args.action == "fill":
-            fill(cfg, say, args.dry_run, hub=Hub(cfg.github), notify=notifier(cfg))
+            fill(cfg, say, args.dry_run, hub=Hub(cfg.github), notify=notifier(cfg), scheduled=args.scheduled)
         elif args.action == "wait":
             hub, notify = Hub(cfg.github), notifier(cfg)
             dispatch_hold.wait(cfg, lambda: fill(cfg, say, hub=hub, notify=notify))

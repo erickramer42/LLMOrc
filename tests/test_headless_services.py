@@ -49,7 +49,7 @@ class Scheduler:
 
 class ServiceTasks(unittest.TestCase):
     def parse(self, name, **kw):
-        return ET.fromstring(services_install.definitions(PY, **kw)[name].replace('encoding="UTF-16"', ""))
+        return ET.fromstring(services_install.definitions(PY, **{"projects": ["havne"], **kw})[name].replace('encoding="UTF-16"', ""))
 
     def test_each_task_is_logon_repeating_one_instance_restarted_and_hidden(self):
         for name in ("llmorch lumo-keeper", "llmorch mcp-http"):
@@ -75,11 +75,29 @@ class ServiceTasks(unittest.TestCase):
         self.assertIn(f"{PY} ", keeper_args)
         self.assertTrue(self.parse("llmorch mcp-http").find("t:Actions/t:Exec/t:Arguments", NS).text.endswith("-m mcp_server --http"))
 
+    def test_a_dispatch_project_gets_one_fill_task_every_ten_minutes_one_instance_and_no_window(self):
+        defs = services_install.definitions(PY, projects=["havne", "other"])
+        self.assertEqual(list(defs), ["llmorch lumo-keeper", "llmorch mcp-http", "llmorch dispatch-fill havne", "llmorch dispatch-fill other"])
+        root = self.parse("llmorch dispatch-fill havne", projects=["havne"])
+        self.assertEqual(root.find("t:Triggers/t:LogonTrigger/t:Repetition/t:Interval", NS).text, "PT10M")
+        self.assertEqual(root.find("t:Settings/t:MultipleInstancesPolicy", NS).text, "IgnoreNew")
+        self.assertEqual(root.find("t:Actions/t:Exec/t:Command", NS).text, "conhost.exe")
+        self.assertTrue(root.find("t:Actions/t:Exec/t:Arguments", NS).text.endswith("run_tasks.py dispatch fill --project havne --scheduled"))
+
+    def test_the_projects_with_a_dispatch_block_are_read_from_the_projects_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "projects.json"
+            path.write_text(json.dumps({"projects": {"a": {"dispatch": {"worktree_root": "w"}}, "b": {}, "c": {"dispatch": {}}}}), encoding="utf-8")
+            self.assertEqual(services_install.dispatch_projects(path), ["a", "c"])
+            path.write_text("not json", encoding="utf-8")
+            self.assertEqual(services_install.dispatch_projects(path), [])
+            self.assertEqual(services_install.dispatch_projects(Path(tmp) / "none.json"), [])
+
     def test_dry_run_prints_and_apply_writes_utf16_xml_and_registers_each_task(self):
         run = mock.Mock(return_value=done(0, "SUCCESS: created"))
-        lines = services_install.install(False, PY, run=run)
+        lines = services_install.install(False, PY, run=run, projects=["havne"])
         run.assert_not_called()
-        self.assertEqual(len([line for line in lines if line.startswith("schtasks /Create /F /TN")]), 2)
+        self.assertEqual(len([line for line in lines if line.startswith("schtasks /Create /F /TN")]), 3)
         written = {}
 
         def read_xml(argv, **kw):
@@ -87,17 +105,17 @@ class ServiceTasks(unittest.TestCase):
             return done(0, "SUCCESS")
 
         with mock.patch.object(services_install, "WINDOWS", True):
-            services_install.install(True, PY, run=read_xml)
-        self.assertEqual(set(written), {"llmorch lumo-keeper", "llmorch mcp-http"})
+            services_install.install(True, PY, run=read_xml, projects=["havne"])
+        self.assertEqual(set(written), {"llmorch lumo-keeper", "llmorch mcp-http", "llmorch dispatch-fill havne"})
         self.assertIn("RestartOnFailure", written["llmorch mcp-http"])
 
     def test_a_failed_task_is_raised_after_the_other_ran_and_apply_is_windows_only(self):
         run = mock.Mock(side_effect=[done(1, err="Access is denied"), done(0, "ok")])
         with mock.patch.object(services_install, "WINDOWS", True), self.assertRaisesRegex(TaskError, "lumo-keeper: Access is denied"):
-            services_install.install(True, PY, run=run)
+            services_install.install(True, PY, run=run, projects=[])
         self.assertEqual(run.call_count, 2)
         with mock.patch.object(services_install, "WINDOWS", False), self.assertRaisesRegex(TaskError, "Windows only"):
-            services_install.install(True, PY)
+            services_install.install(True, PY, projects=[])
 
     def test_the_cli_prints_the_definitions_and_reports_an_apply_error_as_json(self):
         out = io.StringIO()

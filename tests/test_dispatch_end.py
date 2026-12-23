@@ -292,9 +292,31 @@ class Fill(unittest.TestCase):
         self.said = []
         self.popen = mock.Mock(side_effect=[SimpleNamespace(pid=101), SimpleNamespace(pid=102)])
 
-    def fill(self, dry=False, run=None, free=lambda: 64.0):
+    def fill(self, dry=False, run=None, free=lambda: 64.0, scheduled=False):
         return dispatch.fill(self.cfg, self.said.append, dry, popen=self.popen, run=run or (lambda *a, **k: completed()),
-                             free=free)
+                             free=free, scheduled=scheduled)
+
+    def test_a_scheduled_fill_reads_neither_git_nor_gh_until_a_queued_item_has_a_slot(self):
+        run = mock.Mock(side_effect=lambda *a, **k: completed())
+        self.assertEqual(self.fill(run=run, scheduled=True), 2)
+        self.assertEqual(self.popen.call_count, 2)
+        run.reset_mock()
+        self.said.clear()
+        with mock.patch("agent_tools.lane_status.alive", return_value=True):
+            self.assertEqual(self.fill(run=run, scheduled=True), 0)
+        run.assert_not_called()
+        self.assertEqual(self.said, [])
+        self.cfg = self.cfg._replace(state_dir=self.cfg.state_dir / "other")
+        with mock.patch("tasks.dispatch.lines_of", return_value=["- plain"]):
+            self.assertEqual(self.fill(run=run, scheduled=True), 0)
+        run.assert_not_called()
+        self.assertEqual(self.said, [])
+
+    def test_a_scheduled_fill_with_writes_stopped_says_so_and_starts_nothing(self):
+        with mock.patch("tasks.stop_writes.reason", return_value="STOP_WRITES is set"):
+            self.assertEqual(self.fill(scheduled=True), 0)
+        self.assertEqual(self.said, ["fill starts nothing: STOP_WRITES is set"])
+        self.popen.assert_not_called()
 
     def test_fill_starts_one_runner_per_free_slot_and_no_more(self):
         self.assertEqual(self.fill(), 2)

@@ -345,7 +345,7 @@ def _session_parsers(sub) -> None:
     lk.add_argument("--config", help="the keeper's JSON config (default lumo_keeper.json beside the repo)")
     lk.add_argument("--dry-run", action="store_true", help="decide and log, never act")
     lk.add_argument("--passes", type=int, help="with watch, stop after this many passes")
-    si = sub.add_parser("services-install", help="Print the scheduled tasks that run the Lumo keeper and the MCP HTTP server at logon, restarted on failure, one instance, no window (ADR-0089)")
+    si = sub.add_parser("services-install", help="Print the scheduled tasks that run the Lumo keeper, the MCP HTTP server and each dispatch project's fill, restarted on failure, one instance, no window (ADR-0089, ADR-0143)")
     si.add_argument("--config", help="the keeper's JSON config passed to its task")
     si.add_argument("--apply", action="store_true", help="register the tasks with schtasks (Windows)")
     vf = sub.add_parser("verify", help="Post a second model's check of each stored blocker")
