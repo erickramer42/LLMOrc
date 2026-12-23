@@ -111,6 +111,7 @@ The measurements from M-65: each prediction as registered, the result and the de
 - The Combined Local Reader on Corpus v2 (M-69)
 - Dispatcher Jobs That Finish Unattended After the Intervention Fixes (M-70)
 - Releasing a Hosted-Supported Blocker From the Hand Check, on M-54's Labels (M-71)
+- The Combined Local Reader With Flow Facts and a Comment-Tolerant Quote Match on Corpus v2 (M-72)
 
 ## Measurements
 
