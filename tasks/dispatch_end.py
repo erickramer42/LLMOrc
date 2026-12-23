@@ -1,6 +1,7 @@
 """What a job's pull request is after its client exits: the draft check, the safety check, arming and disarming, all read from GitHub."""
 
 import re
+import subprocess
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
@@ -189,7 +190,17 @@ def disarm_confirmed(hub: Hub, number: int) -> None:
         raise NotUnarmed(f"auto-merge on #{number} could not be confirmed off: {exc}") from None
 
 
-def open_safety(cfg: Config, hub: Hub, rec: dict) -> Optional[dict]:
+def _title(rec: dict, run: Callable) -> str:
+    """The branch's newest commit subject (the job's Conventional Commit), else the item id."""
+    try:
+        out = run(["git", "-C", str(rec["worktree"]), "log", "-1", "--format=%s", rec["branch"]], capture_output=True, text=True, check=False)
+        subject = (out.stdout or "").strip() if out.returncode == 0 else ""
+    except (OSError, subprocess.SubprocessError):
+        subject = ""
+    return (subject or rec["item"])[:100]
+
+
+def open_safety(cfg: Config, hub: Hub, rec: dict, run: Callable = subprocess.run) -> Optional[dict]:
     """A safety job's draft pull request opened by the runner with the label and the intent line first, read back; None when it is open or cannot be read, else the blocked change."""
     try:
         if hub.for_branch(rec["branch"]):
@@ -203,7 +214,7 @@ def open_safety(cfg: Config, hub: Hub, rec: dict) -> Optional[dict]:
         return {"state": "blocked", "note": f"safety job wrote no pull request body at {path}"}
     if not rec.get("intent") or not text:
         return {"state": "blocked", "note": "safety job has no Design intent or no body text"}
-    title = next((ln.strip("# ").strip() for ln in text.splitlines() if ln.strip("# ").strip()), rec["item"])[:100]
+    title = _title(rec, run)
     try:
         number = hub.create(rec["branch"], title, wanted_body(text, rec, None), cfg.trunk, [cfg.safety_label] if cfg.safety_label else [])
         pull = hub.view(number)

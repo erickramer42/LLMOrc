@@ -76,12 +76,12 @@ class Run(unittest.TestCase):
         self.assertIn("Design intent", text)
         self.assertNotIn(dispatch_job.LAND, text)
 
-    def finish(self, hub, rec, pushed="a" * 40, body="# Gate\n\nHow it keeps the intent."):
+    def finish(self, hub, rec, pushed="a" * 40, body="# Gate\n\nHow it keeps the intent.", **kw):
         tree = self.tree = Path(tempfile.mkdtemp(dir=self.root))
         if body is not None:
             (tree / dispatch_job.BODY_FILE).write_text(body, encoding="utf-8")
         rec["worktree"] = str(tree)
-        return dispatch_run._finish(self.cfg, hub, rec, pushed)
+        return dispatch_run._finish(self.cfg, hub, rec, pushed, **kw)
 
     def test_the_runner_opens_the_labeled_draft_with_the_intent_first_and_reads_it_back(self):
         hub = FakeHub()
@@ -93,6 +93,14 @@ class Run(unittest.TestCase):
         self.assertTrue(pull["body"].startswith(f"Design intent: {INTENT}\n"))
         self.assertIn("How it keeps the intent.", pull["body"])
         self.assertFalse((self.tree / dispatch_job.BODY_FILE).exists())
+
+    def test_the_draft_is_titled_from_the_newest_commit_subject_else_the_item_id(self):
+        subject = "fix(dispatch): keep the gate closed"
+        for name, out, want in (("a subject", completed(subject + "\n"), subject), ("git fails", completed("", code=128), "x")):
+            hub = FakeHub()
+            with self.subTest(name):
+                self.finish(hub, job(pr=None, state="running"), run=lambda *a, out=out, **k: out)
+                self.assertEqual(hub.titles, [want])
 
     def test_no_commits_a_missing_body_file_and_a_refused_create_are_blocked(self):
         cases = (("no commits", FakeHub(), {"pushed": None}, "no pull request"),
