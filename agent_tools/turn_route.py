@@ -165,11 +165,12 @@ def serve(proj, q: test_lock.Queue, plan: turn.Plan, mode: str, extra: list, top
           slot: build_lock.BuildLock, say=build_lock.say_stderr, popen=subprocess.Popen,
           run_process=precheck.run_process, paths=changed, scope=classify) -> turn.Run | None:
     """The routed run when the second slot served it; None when the run is the queue's own (no route, not opted in, other
-    arguments, a scope the second slot may not serve, or the queue's own slot free first, its place then held)."""
+    arguments, its own slot free at once so the second queue is never asked, a scope the second slot may not serve, or
+    the queue's own slot free first, its place then held)."""
     if mode != "split" or plan.route is None or env.get(ENV) != "1":
         return None
     cfg = parse(plan.route, plan.queue)
-    if list(extra) != cfg.args or slot.q.held is not None or slot.passes_through():
+    if list(extra) != cfg.args or slot.q.held is not None or slot.passes_through() or slot.free_now():
         return None
     files = paths(top, cfg.base)
     regex, why = ("", f"no merge base with {cfg.base}") if files is None else served(cfg, scope(cfg.scope, top, files))

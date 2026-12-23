@@ -262,6 +262,11 @@ class BuildLock:
         """The build's environment: the slot rule's env while it stands, and the marker of the place held."""
         return {**env, **self.rule.build_env(self.q.clock()), **({MARKER: self.marker} if self.marker else {})}
 
+    def free_now(self) -> bool:
+        """Whether a run would take a place at once: fewer live builds than places, and nobody in line."""
+        live = sum(1 for folder in self.q.locks() if self._alive(folder))
+        return live < self.q.places() and self.q.first_ticket() is None
+
     def what(self) -> str:
         note = self.rule.note(self.q.clock())
         return self.rule.label() + (f", {note}" if note else "")

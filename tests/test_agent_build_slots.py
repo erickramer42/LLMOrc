@@ -129,6 +129,18 @@ class NamedSlot(SlotCase):
                                        r"/w/other since \d\d:\d\d; wsl build lock: 1 in line, held by /w/linux since ")
         self.assertRegex((won.q.held / "nonce").read_text(encoding="utf-8"), r"^[0-9a-f]{32}\n$")
 
+    def test_a_slot_is_free_at_once_only_with_a_place_left_and_nobody_alive_in_line(self):
+        queue = self.root / "build.queue"
+        queue.mkdir()
+        for label, winpid, free in (("nobody", None, True), ("a dead ticket", DEAD, True), ("a live ticket", LIVE, False)):
+            with self.subTest(label):
+                if winpid:
+                    (queue / f"{time.time_ns()}-w{winpid}-{winpid}").write_text("/w/x\n", encoding="utf-8")
+                self.assertEqual(self.slot(None).free_now(), free)
+        shutil.rmtree(queue)
+        self.place(winpid=LIVE)
+        self.assertFalse(self.slot(None).free_now())
+
     def test_with_both_free_the_first_named_slot_serves_the_run(self):
         slots = [self.slot(None), self.slot(WSL)]
         self.assertIs(build_lock.first_free(slots, False, "ctest", self.said.append), slots[0])
@@ -377,13 +389,19 @@ class RoutedTurn(SlotCase, ProjectCase):
         self.assertEqual((run.rc, len(self.ran)), (3, 2))
         self.assertIn("the copy to the linux tree failed: out | last line", self.said[-1])
 
-    def test_with_its_own_slot_free_the_run_keeps_it_and_runs_the_queues_own_steps(self):
+    def test_with_its_own_slot_free_the_run_is_the_queues_own_and_the_second_queue_is_never_asked(self):
         run, slot = self.serve()
+        self.assertEqual((run, slot.q.held, self.scoped, self.ran, self.said), (None, None, [], [], []))
+
+    def test_a_run_whose_own_slot_frees_first_holds_that_place_for_the_queues_own_steps(self):
+        held = self.place(winpid=LIVE)
+        self.place("build-wsl.lock", tree="/w/linux", winpid=LIVE)
+        run, slot = self.serve(sleep=lambda _: shutil.rmtree(held))
         self.assertIsNone(run)
         self.assertEqual((slot.q.held.name, list(self.root.glob("*.queue/*")), self.ran), ("build.lock", [], [["wsl", "-lc", "true"]]))
         with slot.held(False, "b", self.said.append):
             self.assertEqual(slot.q.held.name, "build.lock")
-        self.assertEqual(self.said, [])
+        self.assertFalse((self.root / "build.lock").exists())
 
     def test_a_run_the_second_slot_may_not_serve_stays_in_its_own_line_and_says_why(self):
         cases = [({"plan": "full"}, "plan full is not one the linux queue serves"),
@@ -391,6 +409,7 @@ class RoutedTurn(SlotCase, ProjectCase):
                  ({"plan": "areas", "cross": "no", "regex": "^(CliLogTest)\\."}, "its tests include Cli, which the linux queue never serves"),
                  ({"plan": "areas", "cross": "no"}, "plan areas names no test"),
                  ({}, "plan unknown is not one")]
+        self.place(winpid=LIVE)
         for found, why in cases:
             with self.subTest(why):
                 self.said.clear()
@@ -404,6 +423,7 @@ class RoutedTurn(SlotCase, ProjectCase):
         self.assertIn("the linux queue is not ready (out | last line)", self.said[-1])
 
     def test_only_an_opted_in_run_with_exactly_the_routes_arguments_is_routed(self):
+        self.place(winpid=LIVE)
         for label, kwargs in (("not opted in", {"env": {}}), ("opted out", {"env": {turn_route.ENV: "0"}}),
                               ("other arguments", {"extra": ("--changed", "--no-devices")})):
             with self.subTest(label):
