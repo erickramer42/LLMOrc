@@ -25,6 +25,14 @@
       "message": "no push of main, tags or a deleted main: those are the owner's"
     },
     {
+      "id": "push-dispatch-branch",
+      "tools": [
+        "shell"
+      ],
+      "match": "\\bgit\\b[^;&|\\n]*\\spush\\b[^;&|\\n]*(?:^|[\\s:+]|refs/heads/)dispatch/",
+      "message": "a dispatch/* branch is the dispatcher's: post a review from the owner login on the pull request and the dispatcher's fix round takes it (#50, ADR-0143)"
+    },
+    {
       "id": "no-verify",
       "tools": [
         "shell"
