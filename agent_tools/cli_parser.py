@@ -322,9 +322,13 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     rc.add_argument("--commits", help="commit-subject: the git range to read (default: origin/main..HEAD)")
     rp = sub.add_parser("roadmap", help="The open-work list as data: list, take <id> --lane L, done <id> --sha S "
                                         "(a commit on the trunk), check (exit 1 on a vanished item, a reworded one "
-                                        "or a duplicate id or rank); add, intake, rank and snapshot are the coordinator's")
-    rp.add_argument("action", choices=("list", "take", "done", "check", "add", "intake", "rank", "snapshot"))
-    rp.add_argument("id", nargs="?", help="the item's id (take, done, add, rank; intake: default from the title)")
+                                        "or a duplicate id or rank); add, intake, rank, ready and snapshot are the "
+                                        "coordinator's")
+    rp.add_argument("action", choices=("list", "take", "done", "check", "add", "intake", "rank", "ready", "snapshot"))
+    rp.add_argument("id", nargs="?", help="the item's id (take, done, add, rank, ready; intake: default from the title)")
+    rp.add_argument("tag", nargs="?", help="ready: the dispatcher's tag, <model> <effort> [safety] [report] [area=..] "
+                                           "[slug=..] [after=..] [size=..]")
+    rp.add_argument("--clear", action="store_true", help="ready: take the item out of the dispatcher's queue")
     rp.add_argument("--lane", help="take: the lane taking the item")
     rp.add_argument("--sha", help="done: the landed commit, on the trunk")
     rp.add_argument("--state", choices=("open", "doing", "done", "all"), help="list: only items in this state")
@@ -334,7 +338,7 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     rp.add_argument("--size", help="add, intake: S, S-M, M, M-L or L")
     rp.add_argument("--tags", default="", help="add, intake: comma-separated tags")
     rp.add_argument("--detail", help="add, intake: the item's longer text")
-    rp.add_argument("--coordinator", action="store_true", help="the caller is the coordinator (add, intake, rank, snapshot)")
+    rp.add_argument("--coordinator", action="store_true", help="the caller is the coordinator (add, intake, rank, ready, snapshot)")
     rp.add_argument("--project", help="the projects.json project (default: the one with github)")
     ms = sub.add_parser("measure", help="The measurement playbook: next names the next M-NN, the file with room for its "
                                          "entry and the index section to add to; check M-NN verifies the registration "

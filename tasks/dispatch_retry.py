@@ -5,7 +5,15 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-from tasks import dispatch_done, dispatch_end, dispatch_gate, dispatch_job, dispatch_run, dispatch_state
+from tasks import (
+    dispatch_done,
+    dispatch_end,
+    dispatch_gate,
+    dispatch_job,
+    dispatch_run,
+    dispatch_source,
+    dispatch_state,
+)
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_job import JobError
@@ -386,13 +394,15 @@ def dispose(cfg: Config, rec: dict, state: str, notify, say: Say, run: Callable,
         except dispatch_job.JobError as exc:
             say(f"{rec['item']}: worktree kept: {exc}")
     rec.update(state=state, ended=rec["ended"] or dispatch_state.stamp())
+    owed = rec.pop("undisposed", None) and rec.get("settled")
+    said = owed or dispatch_source.settle(cfg, rec, state, run=run)
     if state == "merged" and not notify:
         rec["undisposed"] = True
-    else:
-        rec.pop("undisposed", None)
     dispatch_state.write(cfg.state_dir, rec)
+    if said:
+        say(f"{rec['item']}: {said}")
     if state == "merged" and notify:
-        notify(f"dispatch:{rec['item']}:landed", f"{rec['item']} #{rec['pr']} merged: drop its line from the roadmap")
+        notify(f"dispatch:{rec['item']}:landed", f"{rec['item']} #{rec['pr']} merged: {said or 'drop its line from the roadmap'}")
 
 
 def _settled(cfg: Config, hub: Hub, rec: dict, notify: dispatch_run.Notify, say: Say, run: Callable, records: List[dict]) -> bool:

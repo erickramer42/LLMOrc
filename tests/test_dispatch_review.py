@@ -252,6 +252,19 @@ class Sweep(Base):
         self.assertEqual([t for t in self.sent if "drop its line from the roadmap" in t], ["x #7 merged: drop its line from the roadmap"])
         self.assertNotIn("undisposed", rec)
 
+    def test_a_roadmap_item_swept_with_no_notify_is_settled_once_and_its_line_sent_later(self):
+        rec = job(state="armed", worktree=None)
+        hub = FakeHub(raw_pull(state="MERGED"))
+
+        def settle(cfg, record, state, **kw):
+            record["settled"] = "its roadmap item k is done at abc"
+            return record["settled"]
+        with mock.patch("tasks.dispatch_retry.dispatch_source.settle", side_effect=settle) as settled:
+            for notify in (None, self.notify, self.notify):
+                dispatch.sweep(self.cfg, [rec], hub, notify, self.said.append, lambda cmd, **kw: completed(""))
+        self.assertEqual(settled.call_count, 1)
+        self.assertEqual(self.sent, ["x #7 merged: its roadmap item k is done at abc"])
+
     def test_a_worktree_a_running_round_uses_is_not_removed_when_the_older_record_settles(self):
         tree = self.root / "shared"
         tree.mkdir()

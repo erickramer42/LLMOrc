@@ -82,6 +82,16 @@ class Hub:
                            "cannot read them all: a person checks and arms it")
         return pull
 
+    def merge_sha(self, number: int) -> str:
+        """The commit a merged pull request landed as."""
+        try:
+            sha = json.loads(self._gh("pr", "view", str(number), "--repo", self.repo, "--json", "mergeCommit"))["mergeCommit"]["oid"]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise HubError(f"gh pr view {number}: no merge commit in the answer ({type(exc).__name__})") from None
+        if not isinstance(sha, str) or not sha:
+            raise HubError(f"gh pr view {number}: no merge commit in the answer")
+        return sha
+
     def for_branch(self, branch: str) -> List[int]:
         """The numbers of the open pull requests whose head is the branch."""
         try:

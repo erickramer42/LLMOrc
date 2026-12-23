@@ -445,7 +445,7 @@ def report(rec: dict, cfg: Config) -> str:
     else:
         said = f"{state}: {rec['note']}"
     nxt = {"merge-ready": "arm it" if rec["safety"] else "merge it", "ready": "wait for its checks",
-           "done": "drop its roadmap line",
+           "done": rec.get("settled") or "drop its roadmap line",
            "question": f'dispatch answer {rec["item"]} --text "<answer>" --project {cfg.project}'}.get(
         state, "read the job log and decide")
     pr = f"#{rec['pr']}" if rec.get("pr") else "none"

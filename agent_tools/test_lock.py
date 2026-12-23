@@ -87,13 +87,34 @@ def _read_int(path: Path) -> int | None:
     return int(text) if text.isdigit() else None
 
 
+def write_start(folder: Path, pid: int, start_of=lane_status.start_time) -> None:
+    """The holder's `winstart` file, `<pid> <start time>` for the pid now in `winpid`; none when the start cannot be read."""
+    began = start_of(pid)
+    if began is None:
+        (folder / "winstart").unlink(missing_ok=True)
+        return
+    (folder / "winstart").write_text(f"{pid} {began}\n", encoding="utf-8")
+
+
+def _same_start(folder: Path, winpid: int, start_of) -> bool:
+    try:
+        pid, began = (folder / "winstart").read_text(encoding="utf-8").split()
+    except (OSError, ValueError):
+        return True
+    if pid != str(winpid):
+        return True
+    now = start_of(winpid)
+    return now is None or str(now) == began
+
+
 def holder_alive(folder: Path, me: Who, now: float, is_alive=lane_status.alive, windows: bool = WINDOWS,
-                 table=msys_table) -> bool:
-    """Whether the lock folder's holder runs: its `winpid` file first, whoever wrote it; only a holder with none is
-    judged by its pid, off Windows by the OS and on Windows by a fresh MSYS process table, never by `kill -0`."""
+                 table=msys_table, start_of=lane_status.start_time) -> bool:
+    """Whether the lock folder's holder runs: its `winpid` file first, whoever wrote it, and while `winstart` names that
+    pid, only at the start time written there, so a pid another process took is a gone holder; only a holder with no
+    `winpid` is judged by its pid, off Windows by the OS and on Windows by a fresh MSYS process table, never by `kill -0`."""
     winpid = _read_int(folder / "winpid")
     if winpid is not None:
-        return is_alive(winpid)
+        return is_alive(winpid) and _same_start(folder, winpid, start_of)
     pid = _read_int(folder / "pid")
     if pid is None:
         return _young(folder, me, now)
@@ -146,6 +167,7 @@ class Queue:
     held: Path | None = None
     said: list = field(default_factory=list)
     room: object = None
+    start_of: object = lane_status.start_time
 
     @property
     def lock(self) -> Path:
@@ -194,8 +216,11 @@ class Queue:
             path.unlink(missing_ok=True)
         return None
 
+    def alive(self, folder: Path) -> bool:
+        return holder_alive(folder, self.me, self.clock(), self.is_alive, self.windows, self.table, self.start_of)
+
     def _take(self, folder: Path, label: str) -> bool:
-        if folder.is_dir() and not holder_alive(folder, self.me, self.clock(), self.is_alive, self.windows, self.table):
+        if folder.is_dir() and not self.alive(folder):
             shutil.rmtree(folder, ignore_errors=True)
         try:
             folder.mkdir(parents=True)
@@ -203,6 +228,7 @@ class Queue:
             return False
         (folder / "pid").write_text(f"{self.me.pid}\n", encoding="utf-8")
         (folder / "winpid").write_text(f"{self.me.winpid}\n", encoding="utf-8")
+        write_start(folder, self.me.winpid, self.start_of)
         (folder / "tree").write_text(f"{self.me.tree}{label}\n", encoding="utf-8")
         return True
 
@@ -211,7 +237,7 @@ class Queue:
         line's folders, one past the places it has now counted."""
         places, live = self.places(), 0
         for folder in self.locks():
-            if holder_alive(folder, self.me, self.clock(), self.is_alive, self.windows, self.table):
+            if self.alive(folder):
                 live += 1
             else:
                 shutil.rmtree(folder, ignore_errors=True)
@@ -279,9 +305,10 @@ class Queue:
         return f"{tree}{' ' + command if command else ''} since {since}"
 
     def mark(self, pid: int | None) -> None:
-        """The running child's pid as the holder's winpid while it runs, ours again after."""
+        """The running child's pid as the holder's winpid while it runs, ours again after, each with its start time."""
         if self.held is not None:
             (self.held / "winpid").write_text(f"{pid or self.me.winpid}\n", encoding="utf-8")
+            write_start(self.held, pid or self.me.winpid, self.start_of)
 
     def drop_lock(self) -> None:
         if self.held is not None:

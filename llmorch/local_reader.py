@@ -4,8 +4,8 @@ import os
 
 ENV = "LLMORCH_LOCAL_READER_COMBINED"
 ENABLED = os.environ.get(ENV, "") == "1"
-PROMPT_SUFFIX_TEXT = "+combined2"
-PACK_FORMAT = "f8-diff-facts-lean-flow"
+PROMPT_SUFFIX_TEXT = "+combined3"
+PACK_FORMAT = "f9-diff-facts-lean-flow-code"
 CHECKLIST = """CLASS CHECKLIST:
 Ask these five questions of the changed code. Report a defect as a blocker only when added or kept code shows it, and quote that code; when the code does not show it, say nothing about the question. Questions 2, 4 and 5 apply only where a DIFF FACTS line names their pattern; with no such line, skip them.
 1. Scaling past a limit: where a value is scaled up (doubled, multiplied, stepped) and a limit is tested, is the test made before the scaling, so the scaled value can pass the limit for one step?

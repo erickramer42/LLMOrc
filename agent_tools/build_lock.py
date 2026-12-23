@@ -237,11 +237,11 @@ class BuildLock:
         rule = rule or build_slots.Rule()
         q = test_lock.Queue(tests.root, rule.line, tests.me, is_alive=tests.is_alive, clock=tests.clock,
                             sleep=tests.sleep, windows=tests.windows, table=tests.table,
-                            room=lambda: rule.room(tests.clock()))
+                            room=lambda: rule.room(tests.clock()), start_of=tests.start_of)
         return cls(q, min_free_gb, dict(os.environ) if environ is None else environ, rule=rule, **readers)
 
     def _alive(self, folder: Path) -> bool:
-        return test_lock.holder_alive(folder, self.q.me, self.q.clock(), self.q.is_alive, self.q.windows, self.q.table)
+        return self.q.alive(folder)
 
     def passes_through(self) -> bool:
         """Whether this run sits inside a command that holds a place in this slot: its marker holds the nonce written

@@ -107,10 +107,10 @@ def open_pull(cfg: Config, hub: Hub, batch: str, good: List[dict], notify: Optio
 
 
 def settle(cfg: Config, records: List[dict], items: list, hub: Optional[Hub], notify: Optional[Callable], say: Say,
-           waits: tuple = ()) -> None:
+           waits: tuple = (), landed: frozenset = frozenset()) -> None:
     """Each batch with no job at work: a member that did not end batched leaves it and goes on as a job of its own on its own
     branch, and a batch that closes gets its pull request for the members before that one."""
-    for verdict in dispatch_batch.review(records, items, cfg.batch_max, waits):
+    for verdict in dispatch_batch.review(records, items, cfg.batch_max, waits, landed=landed):
         for rec in verdict.left:
             rec.update(batch=None, left_batch=verdict.batch, left_from=verdict.good[-1].get("head") if verdict.good else None)
             dispatch_state.write(cfg.state_dir, rec)
