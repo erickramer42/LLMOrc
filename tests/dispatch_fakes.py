@@ -35,6 +35,7 @@ class FakeHub:
     def __init__(self, *pulls: dict, arm_works: bool = True, disarm_works: bool = True):
         self.pulls: Dict[int, dict] = {p["number"]: p for p in pulls}
         self.calls: List[str] = []
+        self.methods: List[str] = []
         self.arm_works, self.disarm_works = arm_works, disarm_works
         self.down = False
         self.commit_lists: Dict[int, list] = {}
@@ -70,8 +71,9 @@ class FakeHub:
             raise HubError("network down")
         return [n for n, p in self.pulls.items() if p["headRefName"] == branch and p["state"] == "OPEN"]
 
-    def arm(self, number: int) -> None:
+    def arm(self, number: int, method: str = "merge") -> None:
         self.calls.append(f"arm {number}")
+        self.methods.append(method)
         if self.arm_works:
             self.pulls[number]["autoMergeRequest"] = {"enabledBy": {"login": "x"}}
 

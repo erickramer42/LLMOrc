@@ -43,6 +43,12 @@ class Settle(unittest.TestCase):
         self.assertEqual(self.run_settle(hub)["state"], "armed")
         self.assertEqual(hub.calls[-2:], ["arm 7", "view 7"])
 
+    def test_the_project_merge_method_reaches_the_arm_call(self):
+        self.cfg = make_config(Path(self.tmp.name), merge_method="squash")
+        hub = FakeHub(raw_pull())
+        self.run_settle(hub)
+        self.assertEqual(hub.methods, ["squash"])
+
     def test_arming_refused_by_github_is_blocked_not_retried(self):
         hub = FakeHub(raw_pull(), arm_works=False)
         out = self.run_settle(hub)
@@ -155,6 +161,15 @@ class HubCommands(unittest.TestCase):
         with stopped, mock.patch("tasks.stop_writes._append"), self.assertRaises(OSError):
             hub.arm(7)
         run.assert_not_called()
+
+    def test_arm_passes_the_merge_method_flag(self):
+        for method in ("merge", "squash", "rebase"):
+            with self.subTest(method=method):
+                run = mock.Mock(return_value=completed("{}"))
+                hub = dispatch_hub.Hub("o/demo", run=run, token="t")
+                with mock.patch("tasks.stop_writes.reason", return_value=None):
+                    hub.arm(7, method)
+                self.assertEqual(run.call_args.args[0][-2:], ["--auto", f"--{method}"])
 
     def test_a_gh_failure_is_a_hub_error(self):
         hub = dispatch_hub.Hub("o/demo", run=mock.Mock(return_value=completed("", 1, "boom")), token="t")

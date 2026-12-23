@@ -1,7 +1,7 @@
 import clean_env  # noqa: F401  # isort: skip
 import unittest
 
-from plugin.hooks import deny_commands
+from plugin.hooks import deny_commands, shell_text
 from tests.coord_support import EXAMPLE_DENY, CoordCase, run_hook
 
 HEREDOC_COMMIT = "git commit -m \"$(cat <<'EOF'\ndon't use sed -i or git push -f\nEOF\n)\""
@@ -52,6 +52,14 @@ DENIED = [
     ("gh pr create --body 'see --body-file'", "pr-body-inline"),
     ("echo hi <<< x; git push -f", "force-push"),
     ("echo ok # c\ngit push -f", "force-push"),
+    ('"C:/Program Files/Git/cmd/git.exe" push --force origin feat/x', "force-push"),
+    ("echo 'git push --force origin feat/x' | sh", "force-push"),
+    ("printf '%s\\n' 'git push origin main' | bash", "push-main-or-tags"),
+    ("bash -c $'git push --force origin feat/x'", "force-push"),
+    ("eval \"$(echo 'git push --force origin feat/x')\"", "force-push"),
+    ("bash -c \"$(echo 'git push --force origin feat/x')\"", "force-push"),
+    ("eval $(echo 'git push --force origin feat/x')", "force-push"),
+    ("sh <<< 'git push --force origin feat/x'", "force-push"),
 ]
 DENIED_BASH = [
     ("echo it\\'s ; git push -f ; echo \\'", "force-push"),
@@ -98,6 +106,15 @@ class ShellTextTests(CoordCase):
             for command, rule in cases:
                 with self.subTest(command, tool=tool):
                     self.assertIn(rule, self.hit(tool, command))
+
+
+class TargetsStayLive(unittest.TestCase):
+
+    def test_a_quoted_word_with_a_space_after_wsl_stays_for_the_path_rules(self):
+        for command in ("wsl.exe -d Ubuntu -- ls '/mnt/e/my dir'", 'wsl ls "/mnt/e/my dir"'):
+            with self.subTest(command):
+                self.assertIn("/mnt/e/my dir", shell_text.live(command))
+        self.assertNotIn("a b", shell_text.live("git commit -m 'a b'"))
 
 
 class ReadOnlyTests(CoordCase):
