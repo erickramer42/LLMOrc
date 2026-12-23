@@ -22,9 +22,14 @@ def is_coordinator(rule: CoordinationRule, env: Dict[str, str], cwd: str = "") -
     return bool(cwd) and pipe_inbox.is_coordinator_checkout(Path(cwd))
 
 
-def line(data: dict, said: str = "") -> str:
+def lane_of(rule: CoordinationRule, env: Dict[str, str], cwd: str) -> str:
+    role = env.get(rule.role_env, "").strip() if rule.role_env else ""
+    return role or pipe_inbox.lane_name(Path(cwd)) or Path(cwd).name
+
+
+def line(data: dict, said: str = "", who: str = "") -> str:
     cwd = common.text(data.get("cwd")) or os.getcwd()
-    who = pipe_inbox.lane_name(Path(cwd)) or Path(cwd).name
+    who = who or pipe_inbox.lane_name(Path(cwd)) or Path(cwd).name
     said = " ".join((said or common.text(data.get("message"))).split()) or "a permission prompt"
     return f"{who} waits on a permission prompt (report it to the owner; never answer it): {said}"[:LINE_CHARS]
 
@@ -37,9 +42,10 @@ def notify(ns, data: dict, said: str = "", environ: Optional[Dict[str, str]] = N
     except (ProjectError, OSError) as exc:
         print(f"prompt_alert: not sent: {exc}", file=sys.stderr)
         return
-    if is_coordinator(rule, env, common.text(data.get("cwd")) or os.getcwd()):
+    cwd = common.text(data.get("cwd")) or os.getcwd()
+    if is_coordinator(rule, env, cwd):
         return
-    text = line(data, said)
+    text = line(data, said, lane_of(rule, env, cwd))
     common.desktop_notice(f"{ns.project}: a session waits", text)
     if where is None:
         return

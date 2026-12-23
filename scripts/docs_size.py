@@ -56,8 +56,25 @@ MARKERS = ("<<<<<<<", ">>>>>>>")
 
 def marker_lines(path, text):
     out = []
+    fence = ""
+    inside = False
     for number, line in enumerate(text.splitlines(), 1):
-        if line.startswith(MARKERS) or line.rstrip() == "=======":
+        stripped = line.lstrip()
+        if fence:
+            if stripped.startswith(fence):
+                fence = ""
+            continue
+        if stripped.startswith(("```", "~~~")):
+            fence = stripped[:3]
+            continue
+        hit = False
+        if line.startswith(MARKERS[0]):
+            hit, inside = True, True
+        elif line.startswith(MARKERS[1]):
+            hit, inside = True, False
+        elif inside and line.rstrip() == "=======":
+            hit = True
+        if hit:
             out.append(f"{path}:{number}: a merge conflict marker: delete the marker line and keep the side that is right")
     return out
 
