@@ -224,6 +224,17 @@ class State(unittest.TestCase):
                              {"a": "lost", "b": "running"})
             self.assertEqual(list((state / "jobs").glob("*.tmp")), [])
 
+    def test_a_running_record_with_no_runner_pid_is_lost_only_past_the_grace(self):
+        hour_ago = (datetime.now().astimezone() - timedelta(hours=1)).isoformat(timespec="seconds")
+        for name, started, state in (("an hour ago", hour_ago, "lost"), ("now", dispatch_state.stamp(), "running"),
+                                     ("unreadable", "not a time", "lost")):
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                rec = dict(dispatch_state.new_record("a", "task", "t", "sonnet", "low", False, None), started=started)
+                dispatch_state.write(Path(tmp), rec)
+                lost = dispatch_state.reap_lost(Path(tmp), dispatch_state.read_all(Path(tmp)), alive=lambda pid: True)
+                self.assertEqual([r["state"] for r in dispatch_state.read_all(Path(tmp))], [state])
+                self.assertEqual(len(lost), state == "lost")
+
     def test_a_stale_start_lock_is_taken_over_and_a_live_one_times_out(self):
         with tempfile.TemporaryDirectory() as tmp:
             state = Path(tmp)
