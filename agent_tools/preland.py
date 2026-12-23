@@ -30,6 +30,7 @@ class Config(NamedTuple):
     timeout: int
     skip: Tuple[str, ...]
     fail_patterns: Tuple[re.Pattern, ...] = ()
+    slot: Optional[str] = None
 
 
 def config(section) -> Optional[Config]:
@@ -62,8 +63,11 @@ def config(section) -> Optional[Config]:
     if unknown:
         raise PrecheckError(f"lanes.json preland names {{{unknown[0]}}}; the placeholders are "
                             f"{', '.join('{' + k + '}' for k in KNOWN)}")
+    slot = section.get("slot")
+    if slot is not None and not (isinstance(slot, str) and slot):
+        raise PrecheckError("lanes.json preland.slot is the name of the build slot the rebuild takes")
     return Config(list(section["build"]), list(section.get("target_args", [])), list(section.get("test", [])),
-                  dict(env), timeout, tuple(skip), patterns)
+                  dict(env), timeout, tuple(skip), patterns, slot)
 
 
 def _argv(value) -> bool:
@@ -280,7 +284,7 @@ def command(args, proj) -> int:
         results += check(repo, base, cfg, compile_db, test_paths=tuple(section.get("test_paths", ())),
                          generated=section.get("generated"), checks=section.get("checks"), ui_sources=lane_config.ui_sources(proj),
                          ui_flows=lane_config.ui_flows(proj),
-                         build=turn.project_build_lock(proj, repo),
+                         build=turn.project_build_lock(proj, repo, slot=cfg.slot if cfg else None),
                          extra=lambda r, spec: open_claims.precheck_results(r, spec, proj.github or r))
     status = 1 if precheck.failed(results) else 0
     if args.json:

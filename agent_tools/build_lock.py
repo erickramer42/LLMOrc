@@ -1,4 +1,4 @@
-"""The machine-wide build slot: one build at a time, first come first served, in the test lock's state folder."""
+"""The machine's build slots: each runs as many builds at once as its rule gives it, first come first served, in the test lock's state folder."""
 
 import os
 import posixpath
@@ -12,12 +12,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, NamedTuple
 
-from agent_tools import lane_status, test_lock
+from agent_tools import build_slots, lane_status, test_lock
 
 MARKER = "AGENT_TOOLS_BUILD_LOCK"
-NAME = "build"
+NAME = build_slots.DEFAULT
 TEST_NAME = "verify"
 MEMORY_MARK = "memory-wait"
+STARTED = "started"
+SETTLE_S = 60.0
 GIB = 1024 ** 3
 DEFAULT_MEMORY_WAIT_S = 600.0
 OLLAMA_ROW = re.compile(r"^(\S+)\s+\S+\s+(\d+(?:\.\d+)?)\s*(GB|MB)\b")
@@ -128,18 +130,38 @@ def normal(path: str) -> str:
 
 
 class Wait(NamedTuple):
-    """A run held back: `slot` queued in the build line behind the holder, `memory` holding the slot under the floor, `test` queued in the test line; `holder` says what it waits on."""
+    """A run held back: `slot` queued in a build line behind its holders, `memory` holding a place under the floor, `test` queued in the test line; `holder` says what it waits on."""
     kind: str
     holder: str
 
 
+class Held(NamedTuple):
+    """A live build: the slot it runs in, and its tree with the time it has held its place."""
+    slot: str
+    text: str
+
+
+def live_holders(root: Path, now: float, is_alive=lane_status.alive, windows: bool = os.name == "nt",
+                 table=test_lock.msys_table) -> list[Held]:
+    """Every build that holds a place in a slot now, the default slot's first; a place whose holder is gone holds nothing."""
+    me = test_lock.Who(0, 0, "")
+    found = []
+    for slot, _, folder in build_slots.lock_folders(root):
+        held = lane_status.build_holder(root, now, folder.name)
+        if held and test_lock.holder_alive(folder, me, now, is_alive, windows, table):
+            found.append(Held(slot, held))
+    return found
+
+
+def describe(found: list[Held]) -> str:
+    """The holders in one line, a named slot's marked with its name."""
+    return ", ".join(h.text if h.slot == NAME else f"{h.text} ({h.slot})" for h in found)
+
+
 def live_holder(root: Path, now: float, is_alive=lane_status.alive, windows: bool = os.name == "nt",
                 table=test_lock.msys_table) -> str:
-    """The tree holding the build slot and for how long, empty when the slot is free or its holder is gone."""
-    q = test_lock.Queue(root, NAME, test_lock.Who(0, 0, ""), is_alive=is_alive, clock=lambda: now, windows=windows,
-                        table=table)
-    held = lane_status.build_holder(root, now)
-    return held if held and test_lock.holder_alive(q.lock, q.me, now, is_alive, windows, table) else ""
+    """The trees holding a build slot and for how long, empty when every slot is free or its holder is gone."""
+    return describe(live_holders(root, now, is_alive, windows, table))
 
 
 def _queued(q: test_lock.Queue, tree: str, now: float, is_alive, windows: bool, table) -> bool:
@@ -154,25 +176,36 @@ def _queued(q: test_lock.Queue, tree: str, now: float, is_alive, windows: bool, 
 
 def waiting_on(root: Path, tree: str, now: float, is_alive=lane_status.alive, windows: bool = os.name == "nt",
                table=test_lock.msys_table) -> Wait | None:
-    """Whether a run for `tree` waits in a line right now, read from the state folder alone: a live ticket in the
-    build queue that names the tree is a wait for the slot, a live holder that is the tree with the memory mark is a
-    wait for the floor, and a live ticket in the test queue that names it is a wait for the tests. A dead run's ticket
-    or lock is no wait."""
+    """Whether a run for `tree` waits in a line right now, read from the state folder alone: a live ticket in a
+    build queue that names the tree is a wait for those slots, a live holder that is the tree with the memory mark is
+    a wait for the floor, and a live ticket in a test queue that names it is a wait for the tests. A dead run's
+    ticket or lock is no wait."""
     def line(name: str) -> test_lock.Queue:
         return test_lock.Queue(root, name, test_lock.Who(0, 0, tree), is_alive=is_alive, clock=lambda: now,
                                windows=windows, table=table)
 
-    q = line(NAME)
-    if _queued(q, tree, now, is_alive, windows, table):
-        return Wait("slot", live_holder(root, now, is_alive, windows, table) or "a holder that is gone")
-    note = test_lock.file_text(q.lock / MEMORY_MARK)
-    if note and normal(test_lock.file_text(q.lock / "tree")) == normal(tree) \
-            and test_lock.holder_alive(q.lock, q.me, now, is_alive, windows, table):
-        return Wait("memory", note)
-    if _queued(line(TEST_NAME), tree, now, is_alive, windows, table):
-        held = lane_status.lock_line(root, now)
-        return Wait("test", held.removeprefix("test lock: ") if held.startswith("test lock: ") else "a holder that is gone")
+    lines = [slot for slot in build_slots.lines(root)
+             if _queued(line(build_slots.Rule(slot).line), tree, now, is_alive, windows, table)]
+    if lines:
+        held = [h for h in live_holders(root, now, is_alive, windows, table) if h.slot in lines]
+        return Wait("slot", describe(held) or "a holder that is gone")
+    me = test_lock.Who(0, 0, tree)
+    for _, _, folder in build_slots.lock_folders(root):
+        note = test_lock.file_text(folder / MEMORY_MARK)
+        if note and normal(test_lock.file_text(folder / "tree")) == normal(tree) \
+                and test_lock.holder_alive(folder, me, now, is_alive, windows, table):
+            return Wait("memory", note)
+    for name in build_slots.test_lines(root, TEST_NAME):
+        if _queued(line(name), tree, now, is_alive, windows, table):
+            return Wait("test", lane_status.build_holder(root, now, f"{name}.lock") or "a holder that is gone")
     return None
+
+
+def _mtime(path: Path) -> float | None:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return None
 
 
 def _write_mark(path: Path, text: str) -> None:
@@ -184,7 +217,7 @@ def _write_mark(path: Path, text: str) -> None:
 
 @dataclass
 class BuildLock:
-    """One run's place in the build line: the queue named `build`, the free-memory floor and the env marker."""
+    """One run's place in a slot's build line: the slot's queue and rule, the free-memory floor and the env marker."""
     q: test_lock.Queue
     min_free_gb: float = 0.0
     environ: dict = field(default_factory=lambda: dict(os.environ))
@@ -194,45 +227,90 @@ class BuildLock:
     priority: bool = False
     max_wait_s: float = DEFAULT_MEMORY_WAIT_S
     marker: str = ""
+    rule: build_slots.Rule = field(default_factory=build_slots.Rule)
+    settle_s: float = SETTLE_S
 
     @classmethod
-    def of(cls, tests: test_lock.Queue, min_free_gb: float = 0.0, environ: dict | None = None, **readers):
-        """The build line beside a test queue: its folder, identity and fakes."""
-        q = test_lock.Queue(tests.root, NAME, tests.me, is_alive=tests.is_alive, clock=tests.clock,
-                            sleep=tests.sleep, windows=tests.windows, table=tests.table)
-        return cls(q, min_free_gb, dict(os.environ) if environ is None else environ, **readers)
+    def of(cls, tests: test_lock.Queue, min_free_gb: float = 0.0, environ: dict | None = None,
+           rule: build_slots.Rule | None = None, **readers):
+        """The slot's build line beside a test queue: its folder, identity and fakes; the default slot without a rule."""
+        rule = rule or build_slots.Rule()
+        q = test_lock.Queue(tests.root, rule.line, tests.me, is_alive=tests.is_alive, clock=tests.clock,
+                            sleep=tests.sleep, windows=tests.windows, table=tests.table,
+                            room=lambda: rule.room(tests.clock()))
+        return cls(q, min_free_gb, dict(os.environ) if environ is None else environ, rule=rule, **readers)
+
+    def _alive(self, folder: Path) -> bool:
+        return test_lock.holder_alive(folder, self.q.me, self.q.clock(), self.q.is_alive, self.q.windows, self.q.table)
 
     def passes_through(self) -> bool:
-        """Whether this run sits inside a command that holds the slot: its marker holds the nonce written in the
-        lock folder and names that folder, and the holder still runs. Any other marker is ignored."""
+        """Whether this run sits inside a command that holds a place in this slot: its marker holds the nonce written
+        in that lock folder and names the folder, and the holder still runs. Any other marker is ignored."""
         nonce, _, path = self.environ.get(MARKER, "").partition("@")
-        held = test_lock.file_text(self.q.lock / "nonce")
-        return bool(nonce and nonce == held and normal(path) == normal(str(self.q.lock))
-                    and test_lock.holder_alive(self.q.lock, self.q.me, self.q.clock(), self.q.is_alive,
-                                               self.q.windows, self.q.table))
+        folder = next((f for f in self.q.locks() if normal(str(f)) == normal(path)), None) if nonce else None
+        return bool(folder and nonce == test_lock.file_text(folder / "nonce") and self._alive(folder))
 
     def child_env(self, env: dict) -> dict:
-        return {**env, MARKER: self.marker} if self.marker else dict(env)
+        """The build's environment: the slot rule's env while it stands, and the marker of the place held."""
+        return {**env, **self.rule.build_env(self.q.clock()), **({MARKER: self.marker} if self.marker else {})}
+
+    def free_now(self) -> bool:
+        """Whether a run would take a place at once: fewer live builds than places, and nobody in line."""
+        live = sum(1 for folder in self.q.locks() if self._alive(folder))
+        return live < self.q.places() and self.q.first_ticket() is None
+
+    def what(self) -> str:
+        note = self.rule.note(self.q.clock())
+        return self.rule.label() + (f", {note}" if note else "")
 
     def take(self, priority: bool, command: str, say=print) -> None:
-        """Waits in line for the slot, then for the floor of free memory; a nested run takes nothing."""
+        """Waits in line for a place in the slot, then for the floor of free memory; a nested run and a run that
+        already holds its place take nothing."""
+        if self.q.held is not None:
+            return
         if self.passes_through():
             self.nested = True
             self.marker = self.environ[MARKER]
             return
         self.nested = False
-        self.q.take_lock(priority or self.priority, "", say, "build lock", command)
+        self.q.take_lock(priority or self.priority, "", say, self.what(), command)
+        self.claim(say, command)
+
+    def claim(self, say, command: str) -> None:
+        """The place just taken made this run's: the nonce and marker, the wait for memory, then the started mark."""
         nonce = uuid.uuid4().hex
-        (self.q.lock / "nonce").write_text(f"{nonce}\n", encoding="utf-8")
-        self.marker = f"{nonce}@{self.q.lock}"
+        (self.q.held / "nonce").write_text(f"{nonce}\n", encoding="utf-8")
+        self.marker = f"{nonce}@{self.q.held}"
         self._wait_for_memory(say, command)
+        _write_mark(self.q.held / STARTED, "\n")
+
+    def _settle(self, say) -> None:
+        """Before the floor is read: waits while a build in another place took its place first and has not started,
+        or started less than settle_s ago, so the memory that build takes is counted against the floor."""
+        mine = (_mtime(self.q.held / "tree") or 0.0, self.q.held.name)
+        while True:
+            left = 0.0
+            for _, _, folder in build_slots.lock_folders(self.q.root):
+                if folder == self.q.held or not self._alive(folder):
+                    continue
+                started = _mtime(folder / STARTED)
+                if started is not None:
+                    left = max(left, self.settle_s - (self.q.clock() - started))
+                elif (_mtime(folder / "tree") or 0.0, folder.name) < mine:
+                    left = max(left, test_lock.POLL_S)
+            if left <= 0:
+                return
+            self.q.say_once(say, "settle", "letting a build that just started take its memory before the floor is read")
+            (self.q.sleep or time.sleep)(min(test_lock.POLL_S, left))
 
     def _wait_for_memory(self, say, command: str) -> None:
         """Holds the slot, so the line behind waits too, until free memory reaches the floor: one resume line then.
         Past `max_wait_s` the run is refused, naming the biggest holder and the free memory."""
         started = self.q.clock()
         waited = False
-        mark = self.q.lock / MEMORY_MARK
+        mark = self.q.held / MEMORY_MARK
+        if self.min_free_gb > 0:
+            self._settle(say)
         try:
             while self.min_free_gb > 0:
                 free = self.free_gb()
@@ -264,3 +342,31 @@ class BuildLock:
             yield self
         finally:
             self.drop()
+
+
+def first_free(slots: list, priority: bool, command: str, say=print) -> BuildLock:
+    """Waits in each given slot's line at once and takes the first place that frees, the earlier slot's when two are
+    free; the run's tickets in the other lines go. A run nested in one of the slots, or holding a place, keeps it."""
+    for slot in slots:
+        if slot.q.held is not None or slot.passes_through():
+            slot.take(priority, command, say)
+            return slot
+    lead = slots[0].q
+    for slot in slots:
+        slot.q.enter(priority or slot.priority)
+    try:
+        while True:
+            won = next((s for s in slots if s.q.attempt(priority or s.priority, "", command)), None)
+            if won is not None:
+                break
+            text = "; ".join(f"{s.what()}: {s.q.waiting_text(True)}" for s in slots)
+            lead.say_once(say, f"slots {text}", f"waiting for the first free build slot ({text})")
+            (lead.sleep or time.sleep)(test_lock.POLL_S)
+    finally:
+        for slot in slots:
+            if slot.q.ticket is not None:
+                slot.q.ticket.unlink(missing_ok=True)
+                slot.q.ticket = None
+    won.nested = False
+    won.claim(say, command)
+    return won

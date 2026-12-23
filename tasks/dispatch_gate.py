@@ -1,10 +1,10 @@
-"""What holds a dispatch job back on this machine: the GPU, and the build line a running job's call waits in (ADR-0143)."""
+"""What holds a dispatch job back on this machine: the GPU, and the build line a running job's call waits in, with the status line of the build slots (ADR-0143, ADR-0168)."""
 
 import time
 from pathlib import Path
 from typing import Callable, Optional
 
-from agent_tools import build_lock, lane_config, lane_status
+from agent_tools import build_lock, lane_config, lane_status, turn
 from tasks.dispatch_config import Config
 from tasks.projects import ProjectError, load_project
 
@@ -56,6 +56,25 @@ def probe(proj, tree: Optional[str]) -> Callable[[], Optional[str]]:
 def gpu_holder() -> str:
     """The Ollama model loaded on the GPU now, as `ollama <name> <size>`, empty when none is."""
     return build_lock.loaded_model()
+
+
+def slots_line(cfg: Config, proj=None, now: Optional[float] = None) -> str:
+    """Each build slot's holders, or free, and a widened slot's count and fallback time; empty for one plain free slot
+    or no state folder."""
+    proj = proj or _project(cfg)
+    root = state_folder(proj)
+    if not root:
+        return ""
+    now = time.time() if now is None else now
+    found, rules = build_lock.live_holders(root, now), turn.slot_rules(proj)
+    if not found and len(rules) == 1 and not any(r.note(now) for r in rules.values()):
+        return ""
+    parts = []
+    for name in sorted(rules, key=lambda n: (n != build_lock.NAME, n)):
+        held = ", ".join(h.text for h in found if h.slot == name) or "free"
+        note = rules[name].note(now)
+        parts.append(f"{name}: {held}" + (f" ({note})" if note else ""))
+    return "build slots: " + "; ".join(parts)
 
 
 def machine_wait(cfg: Config, gpu: Callable[[], str] = gpu_holder) -> Optional[str]:
