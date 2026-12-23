@@ -228,24 +228,47 @@ class Runner(unittest.TestCase):
             return completed("")
         if "rev-parse" in args:
             return completed(HEAD + "\n")
-        if "worktree" in args:
+        if "worktree" in args and "add" in args:
             Path(args[args.index("add") + 3 if "-b" in args else args.index("add") + 3]).mkdir(parents=True, exist_ok=True)
         return completed()
 
-    def go(self, hub, code=0, result=True):
-        rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", False, None)
+    def go(self, hub, code=0, result=True, report=False, said=None, run=None):
+        rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", False, None, report=report)
         rec["lane"] = "dispatch1"
         created = []
 
         def popen(argv, **kw):
-            proc = FakeClient([result_event()] if result else [], code)
+            proc = FakeClient([{**result_event(), "result": said} if said is not None else result_event()] if result else [], code)
             created.extend([(argv, kw), proc.stdin])
             return proc
 
         with mock.patch("tasks.dispatch_job.footer", return_value="You are dispatch1.\n\nTask: x"):
             out = dispatch_run.run_job(self.cfg, mock.Mock(), rec, hub, lambda key, text: self.sent.append(text) or text,
-                                       run=self.git, popen=popen, fill=lambda: self.fills.append(1))
+                                       run=run or self.git, popen=popen, fill=lambda: self.fills.append(1))
         return out, created
+
+    def unpushed(self, args, **kw):
+        return completed("", 1) if "rev-parse" in args and any(str(a).startswith("origin/") for a in args) else self.git(args, **kw)
+
+    def test_a_report_job_ends_reported_with_no_pull_request_and_sends_its_message_cut_to_report_lines(self):
+        hub = FakeHub(raw_pull())
+        message = "\n".join(f"line {n}" for n in range(1, 9))
+        out, _ = self.go(hub, report=True, said=message, run=self.unpushed)
+        self.assertEqual((out["state"], out["pr"], hub.calls), ("reported", None, []))
+        path = Path(out["report_file"])
+        self.assertEqual(path.read_text(encoding="utf-8"), message + "\n")
+        lines = self.sent[0].splitlines()
+        self.assertEqual((len(lines), lines[0], lines[1], lines[-1]), (self.cfg.report_lines, "x report:", "line 1", f"(cut: {path})"))
+        self.assertEqual(self.fills, [1])
+
+    def test_a_report_job_that_says_nothing_or_pushed_its_branch_is_blocked_and_reports_nothing(self):
+        for name, said, run, note in (("nothing said", "", self.unpushed, "no final message"), ("pushed", "commands", self.git, "pushed its branch")):
+            with self.subTest(name):
+                self.sent.clear()
+                out, _ = self.go(FakeHub(raw_pull()), report=True, said=said, run=run)
+                self.assertEqual(out["state"], "blocked")
+                self.assertIn(note, out["note"])
+                self.assertNotIn("report_file", out)
 
     def test_a_job_runs_in_its_worktree_ends_at_a_draft_and_fills_last(self):
         hub = FakeHub(raw_pull(draft=True, branch="dispatch/x"))
@@ -292,9 +315,31 @@ class Fill(unittest.TestCase):
         self.said = []
         self.popen = mock.Mock(side_effect=[SimpleNamespace(pid=101), SimpleNamespace(pid=102)])
 
-    def fill(self, dry=False, run=None, free=lambda: 64.0):
+    def fill(self, dry=False, run=None, free=lambda: 64.0, scheduled=False):
         return dispatch.fill(self.cfg, self.said.append, dry, popen=self.popen, run=run or (lambda *a, **k: completed()),
-                             free=free)
+                             free=free, scheduled=scheduled)
+
+    def test_a_scheduled_fill_reads_neither_git_nor_gh_until_a_queued_item_has_a_slot(self):
+        run = mock.Mock(side_effect=lambda *a, **k: completed())
+        self.assertEqual(self.fill(run=run, scheduled=True), 2)
+        self.assertEqual(self.popen.call_count, 2)
+        run.reset_mock()
+        self.said.clear()
+        with mock.patch("agent_tools.lane_status.alive", return_value=True):
+            self.assertEqual(self.fill(run=run, scheduled=True), 0)
+        run.assert_not_called()
+        self.assertEqual(self.said, [])
+        self.cfg = self.cfg._replace(state_dir=self.cfg.state_dir / "other")
+        with mock.patch("tasks.dispatch.lines_of", return_value=["- plain"]):
+            self.assertEqual(self.fill(run=run, scheduled=True), 0)
+        run.assert_not_called()
+        self.assertEqual(self.said, [])
+
+    def test_a_scheduled_fill_with_writes_stopped_says_so_and_starts_nothing(self):
+        with mock.patch("tasks.stop_writes.reason", return_value="STOP_WRITES is set"):
+            self.assertEqual(self.fill(scheduled=True), 0)
+        self.assertEqual(self.said, ["fill starts nothing: STOP_WRITES is set"])
+        self.popen.assert_not_called()
 
     def test_fill_starts_one_runner_per_free_slot_and_no_more(self):
         self.assertEqual(self.fill(), 2)

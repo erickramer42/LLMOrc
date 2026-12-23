@@ -1,6 +1,7 @@
-"""Scheduled-task definitions for the services that run with no session: the Lumo keeper and the MCP HTTP server (ADR-0089)."""
+"""Scheduled-task definitions for the services that run with no session: the Lumo keeper, the MCP HTTP server and each dispatch project's fill (ADR-0089, ADR-0143)."""
 
 import getpass
+import json
 import os
 import subprocess
 import sys
@@ -10,11 +11,13 @@ from typing import Callable, Dict, List, Optional
 from xml.sax.saxutils import escape
 
 from tasks.board import TaskError
+from tasks.projects import projects_path
 
 REPO = Path(__file__).resolve().parent.parent
 RUN_TASKS = REPO / "scripts" / "run_tasks.py"
 WINDOWS = os.name == "nt"
 REPEAT = "PT5M"
+FILL_REPEAT = "PT10M"
 RESTART = "PT1M"
 RESTARTS = 999
 
@@ -56,28 +59,41 @@ def current_user() -> str:
     return "\\".join([domain, getpass.getuser()]) if domain else getpass.getuser()
 
 
-def task_xml(argv: List[str], folder: Path = REPO, user: Optional[str] = None) -> str:
+def task_xml(argv: List[str], folder: Path = REPO, user: Optional[str] = None, repeat: str = REPEAT) -> str:
     """One task: at logon of one user, repeating so a stopped or exited service starts again, one instance,
     restarted on failure, no window. A logon trigger with no user needs an administrator to register."""
     arguments = subprocess.list2cmdline(["--headless"] + argv)
-    return TEMPLATE.format(repeat=REPEAT, restart=RESTART, restarts=RESTARTS, arguments=escape(arguments),
+    return TEMPLATE.format(repeat=repeat, restart=RESTART, restarts=RESTARTS, arguments=escape(arguments),
                            folder=escape(str(folder)), user=escape(user or current_user()))
 
 
-def definitions(python: str = sys.executable, config: Optional[str] = None,
-                user: Optional[str] = None) -> Dict[str, str]:
-    """Task name to its XML."""
+def dispatch_projects(path: Optional[Path] = None) -> List[str]:
+    """The projects whose entry has a `dispatch` block, in file order; none when the projects file cannot be read."""
+    try:
+        entries = json.loads(Path(path or projects_path()).read_text(encoding="utf-8"))["projects"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    return [name for name, entry in entries.items() if isinstance(entry, dict) and entry.get("dispatch") is not None]
+
+
+def definitions(python: str = sys.executable, config: Optional[str] = None, user: Optional[str] = None,
+                projects: Optional[List[str]] = None) -> Dict[str, str]:
+    """Task name to its XML: the keeper, the MCP server and, for each project with a dispatch block, `dispatch fill` every 10 minutes."""
     keeper = [python, str(RUN_TASKS), "lumo-keeper", "watch"] + (["--config", config] if config else [])
-    return {"llmorch lumo-keeper": task_xml(keeper, user=user),
-            "llmorch mcp-http": task_xml([python, "-m", "mcp_server", "--http"], user=user)}
+    out = {"llmorch lumo-keeper": task_xml(keeper, user=user),
+           "llmorch mcp-http": task_xml([python, "-m", "mcp_server", "--http"], user=user)}
+    for name in dispatch_projects() if projects is None else projects:
+        fill = [python, str(RUN_TASKS), "dispatch", "fill", "--project", name, "--scheduled"]
+        out[f"llmorch dispatch-fill {name}"] = task_xml(fill, user=user, repeat=FILL_REPEAT)
+    return out
 
 
 def install(apply: bool, python: str = sys.executable, config: Optional[str] = None,
-            run: Callable = subprocess.run, folder: Optional[Path] = None) -> List[str]:
+            run: Callable = subprocess.run, folder: Optional[Path] = None, projects: Optional[List[str]] = None) -> List[str]:
     """The schtasks commands and each task's XML as lines; with apply, writes each XML (UTF-16) and runs its command, raising after the rest ran when one failed."""
     lines, failed = [], []
     with tempfile.TemporaryDirectory(dir=folder) as scratch:
-        for name, xml in definitions(python, config).items():
+        for name, xml in definitions(python, config, projects=projects).items():
             path = Path(scratch) / (name.replace(" ", "_") + ".xml")
             argv = ["schtasks", "/Create", "/F", "/TN", name, "/XML", str(path)]
             lines += [subprocess.list2cmdline(argv), xml]

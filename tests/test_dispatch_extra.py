@@ -172,7 +172,7 @@ class RoadmapVariable(unittest.TestCase):
                     (root / "state" / "roadmap.md").write_text("- [ready: sonnet low] x\n", encoding="utf-8")
                     cfg = make_config(root, state_env=(("DEMO_STATE_DIR", str(root / "state")),))
                     said, read = [], []
-                    args = SimpleNamespace(action=action, project="demo", dry_run=True)
+                    args = SimpleNamespace(action=action, project="demo", dry_run=True, scheduled=False)
                     with mock.patch.dict("os.environ", env, clear=True), \
                             mock.patch.object(dispatch.dispatch_config, "load", return_value=cfg), \
                             mock.patch.object(dispatch.followups, "load_config", return_value={"roadmap": "$DEMO_STATE_DIR/roadmap.md"}), \
