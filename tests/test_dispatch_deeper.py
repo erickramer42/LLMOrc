@@ -62,8 +62,10 @@ class NearBudget(Base):
     def test_the_pause_refuses_one_call_through_the_deny_file_and_then_lets_the_job_go_on(self):
         deny = self.root / "job" / "deny.json"
         pause = dispatch_pause.Pause(self.cfg, job(), deny)
+        pause.feed(assistant("m0", 1, tool="Bash", args={"command": "make"}, call_id="c1"))
         pause.feed(REFUSED)
         self.assertEqual((pause.told, deny.exists()), (None, False))
+        pause.feed(assistant("m1", 1, tool="Read", args={"file_path": "tasks/dispatch_budget.py"}, call_id="r1"))
         pause.arm("tokens")
         pause.arm("wall")
         rules = deny_commands.load_rules(deny)
@@ -71,7 +73,9 @@ class NearBudget(Base):
             hit = deny_commands.hits(rules, {"tool_name": tool, "tool_input": args})
             self.assertEqual([(r.id, "near its tokens budget" in r.message, "RESUME:" in r.message) for r in hit],
                              [(dispatch_pause.RULE, True, True)])
-        for other in (PLAIN, {**REFUSED, "parent_tool_use_id": "agent1"}):
+        read = {"type": "user", "message": {"content": [{**REFUSED["message"]["content"][0], "tool_use_id": "r1"}]}}
+        shown = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "c1", "content": "PAUSE_MARK = " + dispatch_pause.TOLD}]}}
+        for other in (PLAIN, {**REFUSED, "parent_tool_use_id": "agent1"}, read, shown):
             pause.feed(other)
             self.assertEqual((pause.told, dispatch_pause.RULE in self.rules(deny)), (None, True))
         pause.feed(REFUSED)
