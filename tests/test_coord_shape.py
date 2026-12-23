@@ -84,7 +84,8 @@ class ReportLengthTests(ShapeCase):
             (six, "lane1", 0),
             (six + "\nseven", "lane1", 2),
             (six + "\n\n\n", "lane1", 0),
-            ("x" * 1300, "lane1", 2),
+            ("x" * 1300, "lane1", 0),
+            ("\n".join("x" * 250 for _ in range(7)), "lane1", 2),
             (six + "\nseven", "lane-1", 2),
             (six + "\nseven", "lane3", 0),
         ]:
@@ -116,6 +117,13 @@ class LaneModelTests(ShapeCase):
             ("Model: sonnet.", 0),
             ("Effort: medium.", 2),
             ("Task: x", 0),
+            ("Sonnet, high effort.", 0),
+            ("High effort, Sonnet.", 0),
+            ("Sonnet, effort: high.", 0),
+            ("Effort: high, model: Sonnet.", 0),
+            ("Opus, high effort.", 2),
+            ("Sonnet, xhigh effort.", 2),
+            ("Sonnet, medium effort.", 2),
         ]:
             with self.subTest(message):
                 self.assertEqual(self.lane(message)[0], code)
@@ -170,7 +178,8 @@ class LaneModelTests(ShapeCase):
 
     def test_the_knob_requires_a_start_to_name_both(self):
         self.transcript("a", turn("m-sonnet", "high"))
-        for message, code in [("Model: sonnet, effort: high.", 0), ("Model: sonnet.", 2), ("Task: x", 2)]:
+        for message, code in [("Model: sonnet, effort: high.", 0), ("Sonnet, high effort.", 0), ("Model: sonnet.", 2),
+                              ("A high effort task.", 2), ("Task: x", 2)]:
             with self.subTest(message):
                 code_got, err = self.lane(message, require=True)
                 self.assertEqual(code_got, code)

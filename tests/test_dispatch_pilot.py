@@ -623,6 +623,22 @@ class ArmHold(unittest.TestCase):
         self.assertEqual(dispatch_config.parse(entry, proj, Path(self.tmp.name), Path(self.tmp.name)).arm, "hold")
 
 
+class MergeMethodConfig(unittest.TestCase):
+    def test_merge_method_takes_merge_squash_or_rebase_and_defaults_to_merge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = mock.Mock(github="o/demo", coordination=None)
+            proj.name = "demo"
+            base = {"client": "agent", "settings_flag": "--settings", "worktree_root": "t"}
+            parse = lambda extra: dispatch_config.parse({**base, **extra}, proj, Path(tmp), Path(tmp))
+            self.assertEqual(parse({}).merge_method, "merge")
+            for method in ("merge", "squash", "rebase"):
+                self.assertEqual(parse({"merge_method": method}).merge_method, method)
+            for bad in ("Squash", "ff", "", None):
+                with self.assertRaises(dispatch_config.DispatchError) as ctx:
+                    parse({"merge_method": bad})
+                self.assertIn("merge, squash or rebase", str(ctx.exception))
+
+
 class LeftoverFolder(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

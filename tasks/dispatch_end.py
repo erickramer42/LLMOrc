@@ -319,7 +319,7 @@ def settle(cfg: Config, hub: Hub, rec: dict, pull: Pull, others: List[Pull]) -> 
     if cfg.arm == HOLD:
         return {"state": "ready", "note": "arm held: check it, then arm it"}
     try:
-        hub.arm(pull["number"])
+        hub.arm(pull["number"], cfg.merge_method)
         if not hub.view(pull["number"])["armed"]:
             return {"state": "blocked", "note": "no auto-merge: GitHub did not report it armed"}
     except (HubError, WritesStopped) as exc:
