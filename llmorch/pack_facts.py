@@ -5,7 +5,7 @@ import re
 import subprocess
 from typing import Callable, Dict, List, Optional
 
-from llmorch import local_reader, pack_arith, pack_guards
+from llmorch import local_reader, pack_arith, pack_flow, pack_guards
 from llmorch.diff_reader import base_blobs, hunks
 
 LEAN = local_reader.ENABLED
@@ -40,12 +40,15 @@ def env_reader() -> Optional[BaseReader]:
 
 
 def diff_facts(code_diff: str, index: dict, read_base: Optional[BaseReader] = None,
-               siblings: Optional[bool] = None) -> List[str]:
+               siblings: Optional[bool] = None, flow: Optional[bool] = None) -> List[str]:
     """The fact lines for a diff, in file order, repeats dropped and capped
     at MAX_FACTS. Every fact needs the diff and the index only, except the
-    sibling check and base-file constants, which also need read_base. The
-    sibling check is left out when siblings is false (default: not LEAN)."""
+    sibling check, base-file constants and the running total, which also
+    need read_base. The sibling check is left out when siblings is false
+    (default: not LEAN); the order and total facts are in only when flow
+    is true (default: LEAN)."""
     siblings = not LEAN if siblings is None else siblings
+    flow = LEAN if flow is None else flow
     blobs = base_blobs(code_diff)
     by_file: Dict[str, list] = {}
     for hunk in hunks(code_diff):
@@ -56,8 +59,11 @@ def diff_facts(code_diff: str, index: dict, read_base: Optional[BaseReader] = No
         old_path = file_hunks[0].old_path
         blob = blobs.get(old_path)
         base = read_base(old_path, blob) if read_base and blob else None
-        for extractor in (lambda: pack_arith.facts(path, file_hunks, index, base or ""),  # noqa: B023
-                          lambda: pack_guards.facts(path, file_hunks, base, siblings)):  # noqa: B023
+        extractors = [lambda: pack_arith.facts(path, file_hunks, index, base or ""),  # noqa: B023
+                      lambda: pack_guards.facts(path, file_hunks, base, siblings)]  # noqa: B023
+        if flow:
+            extractors.append(lambda: pack_flow.facts(path, file_hunks, base))  # noqa: B023
+        for extractor in extractors:
             try:
                 found = extractor()
             except Exception:

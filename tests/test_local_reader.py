@@ -1,4 +1,4 @@
-"""Tests of the combined local-reader setting (M-69): off is byte-identical, on adds lean facts and the class checklist, and the checklist names classes in general words."""
+"""Tests of the combined local-reader setting (M-69, M-72): off is byte-identical, on adds lean facts, the class checklist and the comment-tolerant judge, and the checklist names classes in general words."""
 
 import clean_env  # noqa: F401  # isort: skip
 import json
@@ -15,22 +15,28 @@ ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "docs" / "fixtures"
 PROBE = """
 import json
-from llmorch import profiles, pack_facts, retrieval, reviewer_prompt
+from llmorch import adjudication, profiles, pack_facts, retrieval, reviewer_prompt
 p = profiles.load()
 print(json.dumps({"prompt": reviewer_prompt.PROMPT_VERSION, "pack": retrieval.PACK_FORMAT_VERSION,
+                  "judge": adjudication.JUDGE_VERSION,
                   "reviewer": p.reviewer_prompt(False), "bare": p.reviewer + p.impl_scope,
                   "header": p.reviewer_prompt(True), "bare_header": p.reviewer + p.header_scope,
                   "lean": pack_facts.LEAN,
-                  "siblings": len(pack_facts.diff_facts(DIFF, {}, lambda path, blob: BASE))}))
+                  "siblings": len(pack_facts.diff_facts(DIFF, {}, lambda path, blob: BASE)),
+                  "flow": len(pack_facts.diff_facts(FLOW_DIFF, {}))}))
 """
 SIBLING_BASE = ("int parse_query(const char* query, params* p)\n{\n"
                 "    if (p->poll_pid != 0 && p->rx_id == 0) {\n        return QT_ERR_NO_TRANSPORT;\n    }\n"
                 "    return QT_OK;\n}\n")
 SIBLING_DIFF = ("diff --git a/core/x.cpp b/core/x.cpp\nindex 1111111..2222222 100644\n--- a/core/x.cpp\n+++ b/core/x.cpp\n"
                 "@@ -1,5 +1,2 @@\n     use();\n-    if (sched_mode && t->rx_id == 0) {\n-        return QT_ERR_NO_TRANSPORT;\n-    }\n+    use(2);\n")
+FLOW_DIFF = ("diff --git a/core/x.cpp b/core/x.cpp\nindex 1111111..2222222 100644\n--- a/core/x.cpp\n+++ b/core/x.cpp\n"
+             "@@ -1,6 +1,8 @@\n     long rc = read(&msg, &num);\n-    if (rc != 0) {\n+    if (num == 0) {\n"
+             "+        if (rc != 0) {\n+            return 1;\n+        }\n         return 0;\n     }\n-    if (num == 0) {\n"
+             "     deliver(msg);\n")
 
 
-PROBE = "BASE = %r\nDIFF = %r\n" % (SIBLING_BASE, SIBLING_DIFF) + PROBE
+PROBE = "BASE = %r\nDIFF = %r\nFLOW_DIFF = %r\n" % (SIBLING_BASE, SIBLING_DIFF, FLOW_DIFF) + PROBE
 
 
 def probe(**env):
@@ -45,18 +51,20 @@ class SwitchTests(unittest.TestCase):
     def test_off_the_prompt_and_both_versions_are_the_shipped_ones(self):
         got = probe()
         self.assertEqual((got["reviewer"], got["header"]), (got["bare"], got["bare_header"]))
-        self.assertEqual((got["prompt"], got["pack"], got["lean"]), ("v11.3-design-intent", "f3-diff-authoritative", False))
+        self.assertEqual((got["prompt"], got["pack"], got["lean"], got["judge"]),
+                         ("v11.3-design-intent", "f3-diff-authoritative", False, "j15-addressed-never-decides"))
 
     def test_on_the_checklist_ends_the_prompt_and_the_versions_name_the_lean_pack(self):
         got = probe(LLMORCH_LOCAL_READER_COMBINED="1")
         self.assertEqual(got["reviewer"], got["bare"] + "\n\n" + local_reader.CHECKLIST)
         self.assertEqual(got["header"], got["bare_header"] + "\n\n" + local_reader.CHECKLIST)
-        self.assertEqual((got["prompt"], got["pack"], got["lean"]),
-                         ("v11.3-design-intent+combined1", "f7-diff-facts-lean", True))
+        self.assertEqual((got["prompt"], got["pack"], got["lean"], got["judge"]),
+                         ("v11.3-design-intent+combined2", "f8-diff-facts-lean-flow", True,
+                          "j16-comment-tolerant-quotes"))
 
     def test_on_wins_over_the_plain_facts_setting(self):
         got = probe(LLMORCH_LOCAL_READER_COMBINED="1", LLMORCH_PACK_FACTS="1")
-        self.assertEqual((got["prompt"], got["pack"]), ("v11.3-design-intent+combined1", "f7-diff-facts-lean"))
+        self.assertEqual((got["prompt"], got["pack"]), ("v11.3-design-intent+combined2", "f8-diff-facts-lean-flow"))
 
     def test_the_plain_facts_setting_keeps_its_own_versions_and_prompt(self):
         got = probe(LLMORCH_PACK_FACTS="1")
@@ -81,6 +89,8 @@ class LeanFactsTests(unittest.TestCase):
     def test_the_default_follows_the_setting(self):
         self.assertEqual((probe()["siblings"], probe(LLMORCH_PACK_FACTS="1")["siblings"],
                           probe(LLMORCH_LOCAL_READER_COMBINED="1")["siblings"]), (1, 1, 0))
+        self.assertEqual((probe()["flow"], probe(LLMORCH_PACK_FACTS="1")["flow"],
+                          probe(LLMORCH_LOCAL_READER_COMBINED="1")["flow"]), (0, 0, 1))
 
     def test_the_cap_and_length_lines_stay_when_siblings_is_off(self):
         manifest = json.loads((FIXTURES / "corpus_v2.json").read_text(encoding="utf-8"))
