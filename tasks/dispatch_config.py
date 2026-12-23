@@ -49,6 +49,7 @@ class Config(NamedTuple):
     merge_method: str = "merge"
     owner: Optional[str] = None
     cold_wait_min: int = 120
+    lean_after_min: Optional[int] = None
     state_env: Tuple[Tuple[str, str], ...] = ()
     wait_gpu: bool = False
     task_note: Optional[Tuple[str, datetime]] = None
@@ -155,7 +156,7 @@ def _note(value, name: str) -> Optional[Tuple[str, datetime]]:
 
 def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: Optional[Path] = None) -> Config:
     keys = ("client", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
-            "budgets", "prices", "fix_rounds", "max_open", "batch_max", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "wait_gpu", "task_note")
+            "budgets", "prices", "fix_rounds", "max_open", "batch_max", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "task_note")
     name = proj.name
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client", "settings_flag"} <= set(entry):
         raise DispatchError(f"project {name!r}: dispatch takes client, settings_flag, worktree_root and optional {', '.join(k for k in keys if k not in ('worktree_root', 'client', 'settings_flag'))}")
@@ -174,7 +175,8 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
     if method not in ("merge", "squash", "rebase"):
         raise DispatchError(f"project {name!r}: dispatch.merge_method takes merge, squash or rebase, whichever the repository allows")
     return Config(
-        project=name, arm=arm, merge_method=method, owner=proj.owner, cold_wait_min=_count(entry, "cold_wait_min", 120, name), repo=proj.root, github=proj.github, client=_client(entry, name),
+        project=name, arm=arm, merge_method=method, owner=proj.owner, cold_wait_min=_count(entry, "cold_wait_min", 120, name),
+        lean_after_min=_count(entry, "lean_after_min", 1, name) if "lean_after_min" in entry else None, repo=proj.root, github=proj.github, client=_client(entry, name),
         settings_flag=_flag(entry, "settings_flag", name),
         mcp_flag=_flag(entry, "mcp_flag", name, False) or None, coordinated=coord is not None,
         projects_file=projects_file or base / "projects.json",

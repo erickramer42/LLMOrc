@@ -135,6 +135,14 @@ def latest_per_pr(records: List[dict]) -> List[dict]:
     return list(found.values())
 
 
+CAP_SKIPS = ("folded", "held")
+
+
+def cap_skipped(records: List[dict]) -> set:
+    """The pull requests that a record of theirs marks folded or held for merge order: max_open does not count them."""
+    return {r["pr"] for r in records if r.get("pr") and r.get("cap_skip") in CAP_SKIPS}
+
+
 def carry(new: dict, rec: dict) -> dict:
     """A later round of the same job keeps its branch, its batch, the branch it was cut from, and the batch it left with the
     head of the earlier members' commits."""
@@ -166,10 +174,13 @@ def counts(records: List[dict]) -> str:
         if r.get("stop"):
             stops[r["stop"]] = stops.get(r["stop"], 0) + 1
     said = ", ".join(f"{k} {v}" for k, v in sorted(stops.items())) or "none"
+    leaned = sum(1 for r in records if r.get("by_lean"))
+    lean = f"answered on the lean {leaned}; " if leaned else ""
     return (f"lost {fault['lost']}, unverified {fault['unverified']}, failed {fault['failed']}; stops: {said}; "
             f"armed after a hand check {sum(1 for r in records if r.get('hand_armed'))}; "
             f"armed by the owner {sum(1 for r in records if r.get('owner_armed'))}; "
-            f"answered by a person {sum(1 for r in records if r.get('answer'))}; "
+            f"answered by a person {sum(1 for r in records if r.get('answer') and not r.get('by_lean'))}; "
+            f"{lean}"
             f"rechecks {sum(r.get('rechecks') or 0 for r in records)}")
 
 

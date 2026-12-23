@@ -1,6 +1,7 @@
 """`python -m tasks dispatch`: plan, fill, status, job, fix, stop and m68 for a project's queued roadmap items."""
 
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -19,6 +20,7 @@ from tasks import (
     dispatch_gate,
     dispatch_job,
     dispatch_m68,
+    dispatch_mark,
     dispatch_queue,
     dispatch_retry,
     dispatch_run,
@@ -33,7 +35,7 @@ from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_notify import notifier
 from tasks.projects import ProjectError, load_project
 
-ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "stop", "resume", "answer", "m68")
+ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "stop", "resume", "answer", "mark", "m68")
 Say = Callable[[str], None]
 WAIT_TEXT = {"slot": "on the build slot", "memory": "for memory", "test": "in the test line"}
 WAITING_NOW = {"slot": "the build slot, held by", "memory": "memory:", "test": "the test line, held by"}
@@ -57,6 +59,10 @@ def add_parser(sub) -> None:
     d.add_argument("--since", default=dispatch_m68.SINCE, help="m68: the commit or ISO time the sample starts after")
     d.add_argument("--log", help=f"m68: the hand-step log, one JSON line per step (default: the file {dispatch_m68.LOG_ENV} names)")
     d.add_argument("--all", action="store_true", help="status: every job, not only the running ones")
+    d.add_argument("--json", action="store_true", help="status: one JSON array of the records shown, nothing else on stdout")
+    d.add_argument("--as", dest="mark_as", choices=dispatch_state.CAP_SKIPS,
+                   help="mark: the job pull request is folded into another or held for merge order, and max_open does not count it")
+    d.add_argument("--clear", action="store_true", help="mark: remove the mark")
     d.add_argument("--scheduled", action="store_true",
                    help="fill: the repeating task's run, which does nothing unless a queued item has a free slot")
     d.add_argument("--dry-run", action="store_true", help="fill: print the plan and the command lines, start nothing; drop: print the drop, write nothing")
@@ -104,6 +110,7 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
         records = dispatch_state.read_all(cfg.state_dir)
         if not dry:
             _settle_records(cfg, records, hub, notify, say, run)
+            dispatch_retry.take_lean(cfg, records, notify or notifier(cfg), say)
             if dispatch_retry.start_queued(cfg, records, say, popen, run, free, machine):
                 say("fill starts no new item: a kept answer or resume waits for the start gate")
                 return 0
@@ -152,7 +159,7 @@ def slot_free(cfg: Config) -> bool:
     items, _ = dispatch_queue.parse(lines_of(cfg))
     records = dispatch_state.read_all(cfg.state_dir)
     entries, _ = dispatch_queue.plan(items, records, cfg.max_jobs, cfg.max_open, None, 0.0, dispatch_state.live, None, cfg.batch_max)
-    return (bool(dispatch_retry.queued(records)) or any(e.blocker is None for e in entries)
+    return (bool(dispatch_retry.queued(records)) or bool(dispatch_retry.lean_due(cfg, records)) or any(e.blocker is None for e in entries)
             or dispatch_batch.due(records, items, cfg.batch_max, _waits_retry(records), dispatch_state.live))
 
 
@@ -216,21 +223,31 @@ def _waits(rec: dict, waiting: Callable) -> str:
 
 
 def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, every: bool = False,
-           hub: Optional[Hub] = None, run: Callable = subprocess.run, waiting: Optional[Callable] = None) -> None:
+           hub: Optional[Hub] = None, run: Callable = subprocess.run, waiting: Optional[Callable] = None,
+           as_json: bool = False) -> None:
+    """The job lines; as_json prints one JSON array of the records those lines are about (each with age_min and restart) and
+    sends what the sweep says to stderr, so stdout parses."""
     records = dispatch_state.read_all(cfg.state_dir)
     dispatch_state.reap_lost(cfg.state_dir, records, alive)
     if hub:
-        sweep(cfg, records, hub, None, say, run)
+        sweep(cfg, records, hub, None, (lambda text: print(text, file=sys.stderr)) if as_json else say, run)
     now = datetime.now().astimezone()
     waiting = waiting or dispatch_gate.reader(cfg)
     stuck = {id(r) for r in records if r["state"] in ("blocked", "stopped", "question") and r is dispatch_state.latest(records, r["item"])}
     orphans = {id(r) for r in records if r.get("orphan") and Path(r["orphan"]).exists()}
-    for r in (r for r in records if every or r["state"] == "running" or id(r) in stuck or id(r) in orphans):
+    shown = [r for r in records if every or r["state"] == "running" or id(r) in stuck or id(r) in orphans]
+    if as_json:
+        say(json.dumps([{**r, "age_min": int((now - datetime.fromisoformat(r["started"])).total_seconds() // 60),
+                         "restart": dispatch_retry.restart_command(cfg, r) if id(r) in stuck else ""} for r in shown],
+                       indent=1, sort_keys=True))
+        return
+    for r in shown:
         age = now - datetime.fromisoformat(r["started"])
         restart = dispatch_retry.restart_command(cfg, r) if id(r) in stuck else ""
         say(f"{r['item']} {r['kind']}{r['round']} {r['state']} {'#' + str(r['pr']) if r.get('pr') else '-'} "
             f"{int(age.total_seconds() // 60)}m" + (f" denied {r['denials']}" if r.get("denials") else "")
             + _waits(r, waiting)
+            + (f"; {r['cap_skip']}: max_open does not count it" if r.get("cap_skip") and r.get("pr") else "")
             + (f"; orphan folder {r['orphan']}: check it, then delete it" if id(r) in orphans else "")
             + (f"; {dispatch_retry.reason(cfg, r)}" if id(r) in stuck and dispatch_retry.reason(cfg, r) else "")
             + (f"; restart: {restart}" if restart else ""))
@@ -368,7 +385,7 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
         elif args.action == "fill":
             fill(cfg, say, args.dry_run, hub=Hub(cfg.github), notify=notifier(cfg), scheduled=args.scheduled)
         elif args.action == "status":
-            status(cfg, say, every=args.all, hub=Hub(cfg.github))
+            status(cfg, say, every=args.all, hub=Hub(cfg.github), as_json=args.json)
         elif args.action == "fix":
             if args.only and not args.extra_round:
                 raise DispatchError("--only goes with --extra-round")
@@ -378,6 +395,8 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
             say(dispatch_retry.resume(cfg, args.target or "", dispatch_state.read_all(cfg.state_dir)))
         elif args.action == "answer":
             say(dispatch_retry.answer(cfg, args.target or "", args.text or "", dispatch_state.read_all(cfg.state_dir)))
+        elif args.action == "mark":
+            dispatch_mark.mark(cfg, args.target or "", args.mark_as, args.why or "", args.clear, say)
         elif args.action == "m68":
             dispatch_m68.report(cfg, say, args.since, args.log, Hub(cfg.github))
         elif args.action == "drop":
