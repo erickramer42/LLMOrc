@@ -7,6 +7,7 @@ from tasks.dispatch_config import Config, DispatchError
 from tasks.dispatch_hub import Hub, HubError
 
 DROPPABLE = ("blocked", "unfinished", "question", "stopped", "failed", "unverified", "lost")
+OPEN_PULL_DROPPABLE = DROPPABLE + ("draft", "ready", "held", "armed", "merge-ready")
 
 
 def _pull_open(hub: Optional[Hub], number: int) -> bool:
@@ -26,14 +27,26 @@ def drop(cfg: Config, item_id: str, why: str, say: Callable[[str], None], hub: O
         raise DispatchError(f"no job record for {item_id!r}")
     if rec["state"] == "running":
         raise DispatchError(f"{item_id} is running: stop it first (dispatch stop {item_id} --why <text>)")
-    if rec.get("pr") and _pull_open(hub, rec["pr"]):
-        raise DispatchError(f"{item_id} has pull request #{rec['pr']}: close or merge it, then its record settles")
-    if rec["state"] not in DROPPABLE:
-        raise DispatchError(f"{item_id} is {rec['state']}: only {', '.join(DROPPABLE)} can be dropped")
+    pr = rec.get("pr")
+    open_pull = bool(pr) and _pull_open(hub, pr)
+    if open_pull and rec.get("safety"):
+        raise DispatchError(f"{item_id} is a safety job with open pull request #{pr}: the owner closes it, then its record settles")
+    allowed = OPEN_PULL_DROPPABLE if open_pull else DROPPABLE
+    if rec["state"] not in allowed:
+        raise DispatchError(f"{item_id} is {rec['state']}: only {', '.join(allowed)} can be dropped")
     was = rec["state"]
     if dry_run:
-        say(f"{item_id} would be dropped (is {was}): {why.strip()}")
+        extra = f", closing pull request #{pr}" if open_pull else ""
+        say(f"{item_id} would be dropped (is {was}{extra}): {why.strip()}")
         return
+    if open_pull:
+        if hub is None:
+            raise DispatchError(f"{item_id} has pull request #{pr} and no GitHub access to close it")
+        try:
+            hub.close(pr, why.strip())
+        except HubError as exc:
+            raise DispatchError(f"{item_id}: pull request #{pr} not closed, record unchanged: {exc}") from None
+        say(f"pull request #{pr} closed with the reason as a comment")
     now = dispatch_state.stamp()
     rec.update(state="dropped", dropped_why=why.strip(), dropped=now, ended=rec.get("ended") or now)
     dispatch_state.write(cfg.state_dir, rec)
