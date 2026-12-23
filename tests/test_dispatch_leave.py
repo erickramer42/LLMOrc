@@ -44,6 +44,8 @@ class Rebase(unittest.TestCase):
         origin, self.tree = self.root / "origin.git", self.root / "work"
         git(self.root, "init", "-q", "--bare", "-b", "main", str(origin))
         git(self.root, "clone", "-q", str(origin), str(self.tree))
+        git(self.tree, "config", "user.name", "t")
+        git(self.tree, "config", "user.email", "t@example.com")
         git(self.tree, "checkout", "-q", "-b", "main")
         commit(self.tree, "base.txt")
         git(self.tree, "push", "-q", "origin", "main")
