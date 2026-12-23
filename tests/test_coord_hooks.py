@@ -341,6 +341,14 @@ class HavneDenyFileTests(unittest.TestCase):
             with self.subTest(tool=tool, **ti):
                 self.assertEqual(self.ids(tool, **ti), [])
 
+    def test_a_people_only_rule_skips_a_dispatcher_job_session(self):
+        push = {"command": "git push origin HEAD:refs/heads/dispatch/x"}
+        with mock.patch.dict(os.environ, {"LLMORCH_JOB_DENY_FILE": ""}):
+            self.assertEqual(self.ids("Bash", **push), ["push-dispatch-branch"])
+        with mock.patch.dict(os.environ, {"LLMORCH_JOB_DENY_FILE": "job-deny.json"}):
+            self.assertEqual(self.ids("Bash", **push), [])
+            self.assertEqual(self.ids("Bash", command="git push origin main"), ["push-main-or-tags"])
+
     def test_the_rules_folder_is_closed_to_a_lane_and_open_to_the_main_checkout(self):
         rules = {"file_path": "/work/repo" + CLIENT + "/rules/core.md"}
         self.assertEqual(self.ids("Edit", **rules), ["rules-folder-from-a-worktree"])
@@ -369,7 +377,8 @@ class DenyFileTests(CoordCase):
             ("an empty message", {"rules": [{**good, "message": " "}]}, "message takes the fix"),
             ("a bad regex", {"rules": [{**good, "match": "("}]}, "is not a regular expression"),
             ("a bad unless", {"rules": [{**good, "unless": "["}]}, "unless is not a regular expression"),
-            ("ask as text", {"rules": [{**good, "ask": "yes"}]}, "ask and unless_clean take true or false"),
+            ("ask as text", {"rules": [{**good, "ask": "yes"}]}, "ask, unless_clean and people_only take true or false"),
+            ("people_only as text", {"rules": [{**good, "people_only": "yes"}]}, "ask, unless_clean and people_only take true or false"),
             ("unless_clean on a deny rule", {"rules": [{**good, "unless_clean": True}]}, "unless_clean applies to an ask rule"),
         ]
         for label, body, fragment in cases:

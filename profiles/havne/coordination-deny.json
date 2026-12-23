@@ -30,6 +30,7 @@
         "shell"
       ],
       "match": "\\bgit\\b[^;&|\\n]*\\spush\\b[^;&|\\n]*(?:^|[\\s:+]|refs/heads/)dispatch/",
+      "people_only": true,
       "message": "a dispatch/* branch is the dispatcher's: post a review from the owner login on the pull request and the dispatcher's fix round takes it (#50, ADR-0143)"
     },
     {
