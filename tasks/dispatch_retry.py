@@ -73,16 +73,30 @@ def retried(records: List[dict], rec: dict) -> bool:
     return rec.get("retry") in ("fresh", "resume")
 
 
-def _ahead(cfg: Config, rec: dict, run: Callable) -> bool:
+def _ahead(cfg: Config, rec: dict, run: Callable) -> Optional[bool]:
+    """Whether the branch has commits past its base; None when git cannot count them."""
     out = run(["git", "-C", str(cfg.repo), "rev-list", "--count", f"origin/{rec.get('base') or cfg.trunk}..{rec['branch']}"],
               capture_output=True, text=True, encoding="utf-8", check=False)
-    return out.returncode == 0 and (out.stdout or "").strip().isdigit() and int(out.stdout) > 0
+    if out.returncode != 0 or not (out.stdout or "").strip().isdigit():
+        return None
+    return int(out.stdout) > 0
+
+
+def _no_branch(cfg: Config, rec: dict, run: Callable) -> bool:
+    out = run(["git", "-C", str(cfg.repo), "rev-parse", "--verify", "--quiet", f"refs/heads/{rec['branch']}"],
+              capture_output=True, text=True, encoding="utf-8", check=False)
+    return out.returncode == 1
 
 
 def how(cfg: Config, rec: dict, run: Callable) -> Tuple[str, str]:
     """(kind, mode) of the retry: a fix job through `brief --pr` when the branch has commits and a pull request, the task
-    resumed on its branch when it has commits only, else a fresh start."""
-    if not _ahead(cfg, rec, run):
+    resumed on its branch when it has commits only, else a fresh start; JobError when git cannot count the commits of a
+    branch that exists, since a fresh start would reset it."""
+    ahead = _ahead(cfg, rec, run)
+    if ahead is None and not _no_branch(cfg, rec, run):
+        raise JobError(f"{rec['item']}: git could not count the commits of {rec['branch']} in {cfg.repo}, so a fresh start "
+                       "could reset it: no retry; fix the repository, then run dispatch fill")
+    if not ahead:
         return "task", "fresh"
     return ("fix" if rec.get("pr") else "task"), "resume"
 
@@ -120,8 +134,8 @@ def start(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatc
         return _continue(cfg, hub, rec, records, notify, popen, run, due)
     if retried(records, rec):
         return block(cfg, rec, notify)
-    kind, mode = how(cfg, rec, run)
     why = held
+    kind, mode = ("task", "") if why else how(cfg, rec, run)
     if kept and Path(kept).exists() and not why:
         why = "has unpushed commits" if kind == "fix" and unpushed(rec, run) else ""
     if why:

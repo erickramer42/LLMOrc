@@ -364,6 +364,20 @@ class Recover(Base):
             with self.subTest(retry):
                 self.assertEqual(dispatch_retry.retried([], job(state="failed", retry=retry, pr=None)), blocked)
 
+    def test_a_retry_resets_no_branch_whose_commits_git_cannot_count(self):
+        cases = (("ahead", (0, "2\n"), 0, ("task", "resume")), ("level", (0, "0\n"), 0, ("task", "fresh")),
+                 ("no branch", (128, ""), 1, ("task", "fresh")), ("unreadable", (128, ""), 0, None))
+        for name, (code, out), branch, want in cases:
+            with self.subTest(name):
+                def run(cmd, code=code, out=out, branch=branch, **kw):
+                    return completed(out, code, "fatal: bad object") if "rev-list" in cmd else completed("", branch)
+                rec = job(state="failed", pr=None)
+                if want:
+                    self.assertEqual(dispatch_retry.how(self.cfg, rec, run), want)
+                else:
+                    with self.assertRaisesRegex(dispatch_job.JobError, "could not count the commits"):
+                        dispatch_retry.how(self.cfg, rec, run)
+
     def test_a_fix_job_that_fails_after_a_retried_task_still_gets_its_one_retry(self):
         recs = self.retry([job(round=0, retry="fresh", state="merged"), job(kind="fix", round=1, state="failed")], ahead=2)
         self.assertEqual(recs[-1]["retry"], "resume")
