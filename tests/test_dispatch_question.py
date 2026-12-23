@@ -52,7 +52,7 @@ class Pause(unittest.TestCase):
                 mock.patch("tasks.dispatch_budget.kill_tree", lambda p: None), \
                 mock.patch("tasks.dispatch_job.dirty", return_value=dirty), \
                 mock.patch("tasks.dispatch_run._pushed", return_value=HEAD if pushed else None):
-            return dispatch_run.run_job(cfg, mock.Mock(), rec, FakeHub(raw_pull(draft=True, branch="dispatch/x" if opened else "dispatch/other")),
+            return dispatch_run.run_job(cfg, mock.Mock(profile=None), rec, FakeHub(raw_pull(draft=True, branch="dispatch/x" if opened else "dispatch/other")),
                                         lambda key, text: self.sent.append(text) or text, run=self.git,
                                         popen=lambda *a, **k: FakeClient(events), fill=lambda: None)
 
@@ -93,8 +93,23 @@ class Pause(unittest.TestCase):
         self.assertIsNone(dispatch_job.asked(log))
         self.assertIsNone(dispatch_job.asked(self.root / "missing.log"))
 
+    def test_a_question_sent_to_report_to_ends_a_job_with_no_pull_request_as_a_question(self):
+        def sent(to, text):
+            block = {"type": "tool_use", "id": "m", "name": "SendMessage", "input": {"to": to, "message": text}}
+            return {"type": "assistant", "message": {"content": [block]}}
+        cases = [("lane1", f"Pushed.\nQUESTION: {ASKED}\nthanks", True, "question"),
+                 ("lane9", f"QUESTION: {ASKED}", True, "blocked"),
+                 ("lane1", "all pushed, no question", True, "blocked"),
+                 ("lane1", f"QUESTION: {ASKED}", False, "draft")]
+        for to, text, opened, want in cases:
+            with self.subTest(to=to, text=text, opened=not opened):
+                self.assertEqual(self.go([sent(to, text), finished("done")], opened=not opened)["state"], want)
+        out = self.go([sent("lane1", f"QUESTION: {ASKED}"), finished("done")], opened=False)
+        self.assertEqual(out["question"], ASKED)
+
     def test_a_task_brief_tells_the_job_when_to_ask_and_a_resumed_one_carries_the_answer(self):
         self.assertIn("QUESTION: X or Y? lean X", dispatch_job.task_with_land("do x"))
+        self.assertIn("only way to ask", dispatch_job.task_with_land("do x"))
         cfg = make_config(self.root)
         rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", False, None, 1)
         rec.update(retry="reuse", question=ASKED, answer="the lock first")
@@ -150,11 +165,50 @@ class Answer(unittest.TestCase):
         self.popen.assert_not_called()
         self.assertEqual(dispatch_state.read_all(self.cfg.state_dir), [])
 
-    def test_an_answer_waits_for_the_start_gate_like_a_resume(self):
-        with mock.patch.object(dispatch_run, "start_gate", return_value="all 2 job slots are in use"), \
-                self.assertRaises(JobError) as ctx:
-            dispatch_retry.answer(self.cfg, "x", "yes", [self.record()], self.popen)
-        self.assertIn("no answer: all 2 job slots are in use", str(ctx.exception))
+    def test_an_answer_or_resume_at_a_closed_start_gate_is_kept_on_the_record_for_fill(self):
+        for state, call, want in (("question", lambda r: dispatch_retry.answer(self.cfg, "x", " yes ", [r], self.popen), "answer"),
+                                  ("unfinished", lambda r: dispatch_retry.resume(self.cfg, "x", [r], self.popen), "resume")):
+            with self.subTest(state), mock.patch.object(dispatch_run, "start_gate", return_value="all 2 job slots are in use"):
+                rec = self.record(state)
+                said = call(rec)
+                self.assertIn(f"{want} kept, it waits: all 2 job slots are in use", said)
+                kept = dispatch_state.latest(dispatch_state.read_all(self.cfg.state_dir), "x")
+                self.assertEqual((kept["state"], kept["round"], kept["queued"]), (state, 1, {"verb": want, "text": "yes" if want == "answer" else None}))
+        self.popen.assert_not_called()
+
+    def fill(self, lines, gate=None, **kw):
+        said = []
+        with mock.patch("tasks.dispatch.lines_of", return_value=lines), mock.patch("tasks.stop_writes.reason", return_value=None), \
+                mock.patch.object(dispatch_run, "start_gate", return_value=gate), \
+                mock.patch("tasks.dispatch_state.runner_alive", return_value=True):
+            started = dispatch.fill(self.cfg, said.append, popen=self.popen, run=lambda cmd, **k: completed(), free=lambda: 64.0,
+                                    notify=lambda key, text: text, **kw)
+        return started, said
+
+    def test_fill_gives_the_slot_to_a_kept_answer_before_a_new_item_and_holds_new_items_while_it_waits(self):
+        queued = dict(self.record(), queued={"verb": "answer", "text": "the lock first"})
+        line = ["- Cache the index [ready: sonnet low slug=cache]"]
+        self.cfg = make_config(self.root, max_jobs=1)
+        dispatch_state.write(self.cfg.state_dir, queued)
+        started, said = self.fill(line, gate="the GPU holds a model")
+        self.assertEqual(started, 0)
+        self.assertIn("x: its answer waits: the GPU holds a model", "\n".join(said))
+        self.popen.assert_not_called()
+        started, said = self.fill(line)
+        by_item = {r["item"]: r for r in dispatch_state.read_all(self.cfg.state_dir) if r["state"] == "running"}
+        self.assertEqual((started, sorted(by_item)), (0, ["x"]))
+        self.assertIn("x answered as dispatch1", "\n".join(said))
+        self.assertEqual((by_item["x"]["round"], by_item["x"]["answer"], by_item["x"]["question"]), (2, "the lock first", ASKED))
+        self.assertEqual(self.popen.call_count, 1)
+
+    def test_a_scheduled_fill_with_a_kept_answer_does_not_return_early(self):
+        self.cfg = make_config(self.root, max_jobs=1)
+        dispatch_state.write(self.cfg.state_dir, dict(self.record(), queued={"verb": "answer", "text": "go"}))
+        with mock.patch("tasks.dispatch.lines_of", return_value=[]):
+            self.assertTrue(dispatch.slot_free(self.cfg))
+        dispatch_state.write(self.cfg.state_dir, dict(self.record(), queued=None))
+        with mock.patch("tasks.dispatch.lines_of", return_value=[]):
+            self.assertFalse(dispatch.slot_free(self.cfg))
 
     def test_status_offers_the_answer_command_and_a_person_s_answer_is_counted(self):
         dispatch_state.write(self.cfg.state_dir, self.record())

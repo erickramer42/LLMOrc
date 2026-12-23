@@ -92,7 +92,7 @@ approves: the verdict is derived from what remains.
 - **The plugin** installs the tribunal's skills, its projects.json entry
   and the MCP entry into another repository in one command, for each
   client's own config file
-  ([ADR-0119](decisions/repo-process.md#adr-0119-one-command-installs-llmorc-into-another-repository)).
+  ([ADR-0119](decisions/mcp-web-and-deploy.md#adr-0119-one-command-installs-llmorc-into-another-repository)).
 
 ## The layers
 

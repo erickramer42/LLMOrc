@@ -96,6 +96,9 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
         records = dispatch_state.read_all(cfg.state_dir)
         if not dry:
             _settle_records(cfg, records, hub, notify, say, run)
+            if dispatch_retry.start_queued(cfg, records, say, popen, run, free, machine):
+                say("fill starts no new item: a kept answer or resume waits for the start gate")
+                return 0
             dispatch_retry.retry_all(cfg, hub, records, notify or notifier(cfg), say, popen, run, free, machine)
             _skip_stale(cfg, records, say, notify, run, free, machine)
         entries = show_plan(cfg, records, say, free(), machine)
@@ -136,9 +139,9 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
 def slot_free(cfg: Config) -> bool:
     """Whether a queued item has a job slot, an open-pull-request slot and a free area; the machine and memory gates are left to fill."""
     items, _ = dispatch_queue.parse(lines_of(cfg))
-    entries, _ = dispatch_queue.plan(items, dispatch_state.read_all(cfg.state_dir), cfg.max_jobs, cfg.max_open, None, 0.0,
-                                     dispatch_state.live, None)
-    return any(e.blocker is None for e in entries)
+    records = dispatch_state.read_all(cfg.state_dir)
+    entries, _ = dispatch_queue.plan(items, records, cfg.max_jobs, cfg.max_open, None, 0.0, dispatch_state.live, None)
+    return bool(dispatch_retry.queued(records)) or any(e.blocker is None for e in entries)
 
 
 def _skip_stale(cfg: Config, records: List[dict], say: Say, notify, run: Callable, free: Callable, machine: Callable) -> None:

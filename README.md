@@ -32,7 +32,7 @@ my C++/Qt OBD-II scan tool, on one 12 GB GPU.
 - No-model tools for coding agents (session start, loop health, quality
   grades) and one command that wires them, the tribunal and a lane kit
   of hooks into another repository ([usage](docs/usage.md),
-  [ADR-0119](docs/decisions/repo-process.md#adr-0119-one-command-installs-llmorc-into-another-repository)).
+  [ADR-0119](docs/decisions/mcp-web-and-deploy.md#adr-0119-one-command-installs-llmorc-into-another-repository)).
 
 ## How it works
 

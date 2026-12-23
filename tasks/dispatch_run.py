@@ -237,8 +237,8 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
             changes.update(state="failed", note=f"the client exited {client.code} with no result")
         elif rec.get("report"):
             changes.update(_reported(cfg, rec, tree, log, run))
-        elif rec["kind"] == "task" and dispatch_job.asked(log) and not dispatch_end.end_check(hub, rec).get("pr"):
-            changes.update(_question(dispatch_job.asked(log), _pushed(tree, rec["branch"], run), tree))
+        elif rec["kind"] == "task" and dispatch_job.asked(log, cfg.report_to) and not dispatch_end.end_check(hub, rec).get("pr"):
+            changes.update(_question(dispatch_job.asked(log, cfg.report_to), _pushed(tree, rec["branch"], run), tree))
         else:
             changes.update(_finish(cfg, hub, rec, _pushed(tree, rec["branch"], run)))
         if tree and not (changes.get("pr") or rec.get("pr") or rec.get("report")) and dispatch_job.dirty(tree, run):

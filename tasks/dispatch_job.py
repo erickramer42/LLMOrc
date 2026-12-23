@@ -54,7 +54,8 @@ STRAYS = ("These uncommitted files are named in no tool call of this task's earl
 ASK = ("When the task, the code and the decisions on record leave a choice you cannot make, and a wrong guess costs more "
        "than a round trip, do not guess: commit and push the branch, open no pull request (this replaces the land step "
        "below), and end your final message with one line `QUESTION: X or Y? lean X`. A person answers and the next "
-       "round continues from your pushed work.")
+       "round continues from your pushed work. That final line is the only way to ask: a message to anyone else "
+       "does not pause the job.")
 ANSWERED = "A person answered your question ({question}): {answer}\n\nContinue from the committed work in this worktree."
 QUESTION_LINE = re.compile(r"^QUESTION:\s*(\S.*)$", re.M)
 QUESTION_CAP = 300
@@ -403,11 +404,47 @@ def final(log: Path) -> List[str]:
     return found
 
 
-def asked(log: Path) -> Optional[str]:
-    """The `QUESTION:` line that is the last line of the client's final message; None when it asked nothing or the stream ended in an error."""
+def asked(log: Path, report_to: Optional[str] = None) -> Optional[str]:
+    """The `QUESTION:` line that is the last line of the client's final message, else the last one in a message the client sent to `report_to`; None when it asked nothing or the stream ended in an error."""
     message = final(log)
     last = QUESTION_LINE.match(message[-1].strip()) if message else None
-    return last.group(1).strip()[:QUESTION_CAP] if last else None
+    if last:
+        return last.group(1).strip()[:QUESTION_CAP]
+    return _sent_question(log, report_to) if report_to and _clean_end(log) else None
+
+
+def _stream(log: Path) -> List[dict]:
+    try:
+        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    out = []
+    for line in lines:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict):
+            out.append(event)
+    return out
+
+
+def _clean_end(log: Path) -> bool:
+    ends = [e for e in _stream(log) if e.get("type") == "result"]
+    return bool(ends) and not ends[-1].get("is_error")
+
+
+def _sent_question(log: Path, report_to: str) -> Optional[str]:
+    found = None
+    for event in _stream(log):
+        content = (event.get("message") or {}).get("content")
+        for block in content if isinstance(content, list) else []:
+            if isinstance(block, dict) and block.get("type") == "tool_use" and block.get("name") == "SendMessage":
+                args = block.get("input") or {}
+                if args.get("to") == report_to:
+                    lines = QUESTION_LINE.findall(str(args.get("message") or ""))
+                    found = lines[-1].strip()[:QUESTION_CAP] if lines else found
+    return found
 
 
 DENIED = re.compile(r"permission|not allowed|denied", re.I)

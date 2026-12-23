@@ -189,7 +189,7 @@ class ResumeGate(unittest.TestCase):
         rec = record(state="unfinished", worktree=str(self.tree), lane="dispatch1", round=1)
         return dispatch_retry.resume(cfg, "x", [rec], self.popen)
 
-    def test_a_resume_waits_for_the_stop_switch_a_slot_and_memory(self):
+    def test_a_resume_is_kept_while_the_stop_switch_a_slot_or_memory_holds(self):
         busy = record(item="y", state="running", runner_pid=1)
         cases = (("stop-writes is on", {}, None, None), ("job slots", {"max_jobs": 1}, busy, None),
                  ("min_free_gb", {"min_free_gb": 8.0}, None, 2.0))
@@ -201,9 +201,9 @@ class ResumeGate(unittest.TestCase):
                 cfg = make_config(self.root, **kw)
                 if other:
                     dispatch_state.write(cfg.state_dir, other)
-                with self.assertRaises(JobError) as caught:
-                    self.resume(cfg)
-                self.assertIn(text, str(caught.exception))
+                said = self.resume(cfg)
+                self.assertIn("resume kept, it waits", said)
+                self.assertIn(text, said)
         self.popen.assert_not_called()
 
     def test_a_resume_that_passes_the_gate_starts_and_records_the_runner_start(self):
