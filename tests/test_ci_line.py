@@ -88,8 +88,12 @@ class RouteTests(unittest.TestCase):
             ("a closed unmerged pull request", "pull_request",
              {"action": "closed", "pull_request": {"number": 3, "merged": False}}, [(gh_webhook.FILL, None)]),
             ("a merged pull request", "pull_request",
-             {"action": "closed", "pull_request": {"number": 3, "merged": True, "title": "feat(x):  add\ty"}},
-             [(gh_webhook.WATCH, 3), (gh_webhook.MERGED_LINE, (3, "feat(x): add y")), (gh_webhook.FILL, None)]),
+             {"action": "closed", "pull_request": {"number": 3, "merged": True, "title": "feat(x):  add\ty",
+                                                 "merged_by": {"login": "owner"}}},
+             [(gh_webhook.WATCH, 3), (gh_webhook.MERGED_LINE, (3, "feat(x): add y", "owner")), (gh_webhook.FILL, None)]),
+            ("a merged pull request with no merger", "pull_request",
+             {"action": "closed", "pull_request": {"number": 3, "merged": True, "title": "t"}},
+             [(gh_webhook.WATCH, 3), (gh_webhook.MERGED_LINE, (3, "t", "")), (gh_webhook.FILL, None)]),
             ("an opened pull request", "pull_request",
              {"action": "opened", "pull_request": {"number": 3, "merged": False}}, []),
         ]
@@ -98,12 +102,13 @@ class RouteTests(unittest.TestCase):
                 self.assertEqual(gh_webhook.route(event, body, True), want)
 
     def test_the_merged_line_hook_tells_the_inbox_once_per_pull_request(self):
-        with mock.patch.object(gh_webhook.pr_notify, "note", return_value="noted: merged #3 feat") as note:
-            out = gh_webhook._hook(mock.Mock(), "demo", mock.Mock(), gh_webhook.MERGED_LINE, (3, "feat"))
-        self.assertEqual(out, ["noted: merged #3 feat"])
-        self.assertEqual(note.call_args.args[2:], ("merged-line pr 3", "merged #3 feat"))
+        for arg, text in (((3, "feat", "owner"), "merged #3 feat by owner"), ((3, "feat", ""), "merged #3 feat")):
+            with mock.patch.object(gh_webhook.pr_notify, "note", return_value="noted: " + text) as note:
+                out = gh_webhook._hook(mock.Mock(), "demo", mock.Mock(), gh_webhook.MERGED_LINE, arg)
+            self.assertEqual(out, ["noted: " + text])
+            self.assertEqual(note.call_args.args[2:], ("merged-line pr 3", text))
         with mock.patch.object(gh_webhook.pr_notify, "note", return_value=""):
-            self.assertEqual(gh_webhook._hook(mock.Mock(), "demo", mock.Mock(), gh_webhook.MERGED_LINE, (3, "")), [])
+            self.assertEqual(gh_webhook._hook(mock.Mock(), "demo", mock.Mock(), gh_webhook.MERGED_LINE, (3, "", "")), [])
 
     def test_a_project_without_the_flag_keeps_its_routes(self):
         self.assertEqual(gh_webhook.route("workflow_run", payload()), [(gh_webhook.PR_CI, None)])
