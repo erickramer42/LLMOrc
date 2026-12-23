@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from agent_tools import person_review, review
-from tasks import dispatch_cold, dispatch_state, pr_hand_check
+from tasks import dispatch_cold, dispatch_hold, dispatch_state, pr_hand_check
 from tasks.board import Board
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import Hub, HubError, Pull
@@ -21,7 +21,7 @@ FAULTS = ("lost", "failed", "unverified")
 ITEMS_QUOTED = 3
 CLAIM_CHARS = 90
 UNREAD = (review.ReviewError, OSError, ValueError, KeyError, TypeError)
-HOLD = "hold"
+HELD = "arm held: check it, then arm it"
 RED_RUNNING = "red: a check failed while others still run; the fix round waits for the run to end"
 REREAD = ("moved:", "no auto-merge")
 LIFTED = ("draft", "ready", "armed", "merge-ready", "merged", "closed")
@@ -312,14 +312,15 @@ def settle(cfg: Config, hub: Hub, rec: dict, pull: Pull, others: List[Pull]) -> 
         return _safety(cfg, hub, rec, pull, safety)
     if pull["armed"]:
         out = {"state": "merge-ready" if _clear(pull) else "armed", "note": "auto-merge armed"}
-        if cfg.arm == HOLD and rec["state"] == "ready":
+        if dispatch_hold.arm_held(cfg) and rec["state"] == "ready":
             out["hand_armed"] = True
         return out
     other = overlapping(pull, others)
     if other:
         return {"state": "held", "note": f"overlap: shares files with #{other}, held until it merges"}
-    if cfg.arm == HOLD:
-        return {"state": "ready", "note": "arm held: check it, then arm it"}
+    held = dispatch_hold.arm_held(cfg)
+    if held:
+        return {"state": "ready", "note": HELD if held == dispatch_hold.DEFAULT["arm"] else f"arming {held}; it is armed when the hold is lifted"}
     try:
         hub.arm(pull["number"], cfg.merge_method)
         if not hub.view(pull["number"])["armed"]:
@@ -346,19 +347,23 @@ def find_pull(cfg: Config, hub: Hub, rec: dict) -> bool:
     return True
 
 
-def adopt(cfg: Config, hub: Hub, rec: dict, pull: Pull) -> bool:
+def adopt(cfg: Config, hub: Hub, rec: dict, pull: Pull, rewrite: bool = False) -> bool:
     """A head the job did not push becomes the record's when the job's last push is still a commit of the pull request under
     it, so someone pushed on top of the job's work: the record keeps each such head in `adopted` and is written, and every
     check then runs at the new head. False when the head is the record's, or the job's push is gone from the pull request (a
-    rewrite), or the commits cannot be read."""
+    rewrite), or the commits cannot be read. With `rewrite`, a person's `dispatch fix`, a rewritten head is adopted too and
+    the record says so in `rewritten`."""
     if not rec.get("head") or pull["head"] == rec["head"]:
         return False
     try:
         shas = [sha for sha, _ in hub.commits(pull["number"])]
     except HubError:
         return False
-    if rec["head"] not in shas or pull["head"] not in shas[shas.index(rec["head"]) + 1:]:
+    on_top = rec["head"] in shas and pull["head"] in shas[shas.index(rec["head"]) + 1:]
+    if not on_top and not (rewrite and pull["head"] in shas):
         return False
+    if not on_top:
+        rec["rewritten"] = True
     rec.update(head=pull["head"], adopted=[*(rec.get("adopted") or []), pull["head"]])
     dispatch_state.write(cfg.state_dir, rec)
     return True
@@ -371,32 +376,29 @@ def rereadable(rec: dict) -> bool:
     return bool(rec.get("pr")) and (rec.get("stop") == "fix_rounds" or note.startswith(REREAD))
 
 
-def handle(cfg: Config, hub: Hub, rec: dict, others: List[Pull]) -> Dict[str, object]:
+def handle(cfg: Config, hub: Hub, rec: dict, others: List[Pull], rewrite: bool = False, look: bool = False) -> Dict[str, object]:
     """An event for a job's pull request: what changed in the record, or {} when nothing is due now. A head someone pushed on
-    top of the job's is adopted first, and the change then carries it."""
+    top of the job's is adopted first (a rewritten one too with `rewrite`), and the change then carries it. With `look`
+    only the trouble is read: nothing is labeled, written or armed, and {} means the pull request has none."""
     try:
         pull = hub.view(rec["pr"])
     except HubError as exc:
         return {"state": "unverified", "note": f"GitHub could not be read: {exc}"}
     if pull["state"] in ("MERGED", "CLOSED"):
         return {"state": pull["state"].lower(), "note": None}
-    took = adopt(cfg, hub, rec, pull)
-    out = _handle(cfg, hub, rec, pull, others)
+    took = adopt(cfg, hub, rec, pull, rewrite)
+    out = _trouble(cfg, hub, pull) or ({} if look else _draft(cfg, hub, rec, pull) if pull["draft"] else settle(cfg, hub, rec, pull, others))
     return {**out, "head": rec["head"], "adopted": rec["adopted"]} if took else out
 
 
-def _handle(cfg: Config, hub: Hub, rec: dict, pull: Pull, others: List[Pull]) -> Dict[str, object]:
+def _trouble(cfg: Config, hub: Hub, pull: Pull) -> Optional[Dict[str, object]]:
     if pull.checks == "red" and pull.running:
         return {"state": "held", "note": RED_RUNNING}
     try:
         problem = trouble_now(hub, pull) or held_problem(cfg, pull) or person_problem(cfg, hub, pull)
     except ReviewUnread as exc:
         return {"state": "held", "note": f"the review records could not be read, never armed: {exc}"}
-    if problem:
-        return {"state": "held", "note": problem, "trouble": problem}
-    if pull["draft"]:
-        return _draft(cfg, hub, rec, pull)
-    return settle(cfg, hub, rec, pull, others)
+    return {"state": "held", "note": problem, "trouble": problem} if problem else None
 
 
 def report(rec: dict, cfg: Config) -> str:

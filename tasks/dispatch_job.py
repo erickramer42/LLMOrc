@@ -63,6 +63,8 @@ ENDED = ("The last round of this task ended with no result ({how}), and this wor
          "the one continued round.")
 ENDS = {"lost": "its runner died", "failed": "its client exited with no result"}
 UNCOMMITTED = "has uncommitted work"
+LOCKED = "is locked"
+LOCK_REASON = "dispatch: unfinished work"
 DUE = {"red": "fix what each red job below shows",
        "conflict": "merge origin/{trunk} into the branch, resolve each conflict keeping what both sides mean, then build "
                    "and test the files that conflicted"}
@@ -236,6 +238,9 @@ def _retire(cfg: Config, rec: dict, before: str, run: Callable) -> Optional[Path
         return None
     restore_mutants(before)
     why = holds_work(cfg, before, run)
+    if why == LOCKED and rec["kind"] == "fix" and _lock_spent(cfg, rec, before, run):
+        release_worktree(cfg, Path(before), run)
+        why = ""
     if why:
         raise JobError(f"the earlier worktree {before} {why}: finish it there, nothing was removed")
     if rec["kind"] == "fix" and _warm(cfg, rec, Path(before), run):
@@ -337,8 +342,8 @@ def restore_mutants(tree) -> str:
     return line
 
 
-def locked(cfg: Config, tree: str, run: Callable = subprocess.run) -> bool:
-    """Whether git lists the worktree as locked."""
+def lock_reason(cfg: Config, tree: str, run: Callable = subprocess.run) -> Optional[str]:
+    """The reason git lists with the worktree's lock, empty when it has none; None when the worktree is not locked."""
     out = run(["git", "-C", str(cfg.repo), "worktree", "list", "--porcelain"], capture_output=True, text=True,
               encoding="utf-8", check=False)
     here = False
@@ -346,20 +351,37 @@ def locked(cfg: Config, tree: str, run: Callable = subprocess.run) -> bool:
         if line.startswith("worktree "):
             here = Path(line[9:]).resolve() == Path(tree).resolve()
         elif here and line.split(" ")[0] == "locked":
-            return True
-    return False
+            return line[7:].strip()
+    return None
+
+
+def locked(cfg: Config, tree: str, run: Callable = subprocess.run) -> bool:
+    """Whether git lists the worktree as locked."""
+    return lock_reason(cfg, tree, run) is not None
+
+
+def _lock_spent(cfg: Config, rec: dict, tree: str, run: Callable) -> bool:
+    """Whether a clean earlier worktree's lock is the dispatcher's own and the work it kept is on the branch's remote head:
+    the tree holds no commit the remote lacks, so someone finished and pushed it and a fix round may take the tree."""
+    if lock_reason(cfg, tree, run) != LOCK_REASON:
+        return False
+    try:
+        fetch(cfg, rec["branch"], run)
+        return _git(Path(tree), "rev-list", "--count", f"origin/{rec['branch']}..HEAD", run=run).strip() == "0"
+    except Transient:
+        return False
 
 
 def holds_work(cfg: Config, tree: str, run: Callable = subprocess.run) -> str:
     """Why an earlier worktree must stay (uncommitted work or a lock), or an empty string."""
     if dirty(Path(tree), run):
         return UNCOMMITTED
-    return "is locked" if locked(cfg, tree, run) else ""
+    return LOCKED if locked(cfg, tree, run) else ""
 
 
 def keep_worktree(cfg: Config, tree: Path, run: Callable = subprocess.run) -> None:
     """The worktree locked so prune skips it while its uncommitted work waits for a person."""
-    run(["git", "-C", str(cfg.repo), "worktree", "lock", "--reason", "dispatch: unfinished work", str(tree)],
+    run(["git", "-C", str(cfg.repo), "worktree", "lock", "--reason", LOCK_REASON, str(tree)],
         capture_output=True, text=True, check=False)
 
 
