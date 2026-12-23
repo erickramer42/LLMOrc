@@ -319,7 +319,8 @@ class EvidenceTests(unittest.TestCase):
 
     def test_the_comment_tolerant_match_reads_code_lines_only(self):
         source = {"core/x.cpp": ["int a = read_value(x);", "/* why a is read", "* before the test */",
-                                 "if (a > LIMIT) {", "return clamp(a);", "}"]}
+                                 "if (a > LIMIT) {", "return clamp(a);", "}", "int bytes = count_of(x)",
+                                 "* frame_size;", "/* sizes", "*/ int stale = 5;", "return stale;"]}
         cases = (
             ("a source comment left out", "int a = read_value(x);\nif (a > LIMIT) {", False, True),
             ("a comment of its own", "int a = read_value(x);\n/* the read */", False, True),
@@ -329,6 +330,11 @@ class EvidenceTests(unittest.TestCase):
             ("comments alone", "// a comment that is long enough", False, False),
             ("code too short without its comment", "}\n// a long comment line here", False, False),
             ("as written", "/* why a is read\n* before the test */\nif (a > LIMIT) {", True, True),
+            ("a wrong continuation line", "int bytes = count_of(x)\n* wrong_size;", False, False),
+            ("the right continuation line", "int bytes = count_of(x)\n* frame_size;", True, True),
+            ("wrong code after a comment's end", "/* sizes\n*/ int fresh = 5;\nreturn stale;", False, False),
+            ("a comment's first line left out before code after its end", "int bytes = count_of(x)\n"
+             "* frame_size;\n*/ int stale = 5;", False, True),
         )
         for name, quote, strict, tolerant in cases:
             ev = {"file": "core/x.cpp", "quote": quote}
@@ -338,12 +344,27 @@ class EvidenceTests(unittest.TestCase):
                                   adjudication.quote_location(ev, source, tolerant=True) is not None),
                                  (strict, strict, tolerant))
 
-    def test_comment_only_lines(self):
-        for line, want in (("// x", True), ("/* open", True), ("* more", True), ("*", True), ("*/", True),
-                           ("/* a */ call();", False), ("*got_frame = false;", False), ("return 0; // x", False),
-                           ("/* a */", True)):
-            with self.subTest(line):
-                self.assertEqual(adjudication.comment_only(line), want)
+    def test_comment_lines_carry_the_block_comment_state(self):
+        cases = [
+            (["// x"], [True]),
+            (["/* open", "* more", "*", "*/"], [True, True, True, True]),
+            (["/* a */ call();"], [False]),
+            (["*got_frame = false;"], [False]),
+            (["return 0; // x"], [False]),
+            (["/* a */"], [True]),
+            (["*/"], [True]),
+            (["* frame_size;"], [False]),
+            (["*/ int x = 5;"], [False]),
+            (["/* open", "*/ int x = 5;", "* frame_size;"], [True, False, False]),
+            (["/* open", "\x00", "* frame_size;"], [True, False, False]),
+            (["call(); /* open", "still a comment", "done */"], [False, True, True]),
+            (['s = "/*";', "int y = 1;"], [False, False]),
+            (["c = '/';", "* frame_size;"], [False, False]),
+            (["", "// x"], [False, True]),
+        ]
+        for lines, want in cases:
+            with self.subTest(lines):
+                self.assertEqual(adjudication.comment_lines(lines), want)
 
     def test_evidence_stays_aligned_when_placeholders_are_dropped(self):
         out, _ = normalize_agent_output(

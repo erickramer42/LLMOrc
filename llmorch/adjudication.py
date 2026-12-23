@@ -30,7 +30,7 @@ from llmorch.diff_reader import DEV_NULL, IDENT, code_like, read_diff
 JUDGE_VERSION = "j15-addressed-never-decides"
 COMMENT_TOLERANT = local_reader.ENABLED
 if COMMENT_TOLERANT:
-    JUDGE_VERSION = "j16-comment-tolerant-quotes"
+    JUDGE_VERSION = "j17-comment-state-quotes"
 
 
 # Verdicts
@@ -310,7 +310,6 @@ _HUNK_BREAK = "\x00"
 
 _ELLIPSIS = re.compile(r"\.\.\.|…")
 _LINE_SUFFIX = re.compile(r"(?::\d+(?:-\d+)?)+$")
-_COMMENT_LINE = re.compile(r"^(?://|/\*(?!.*\*/\s*\S)|\*/|\*(?:\s|$))")
 
 
 def _squash(text: str) -> str:
@@ -408,22 +407,58 @@ def _quote_line(line: str) -> str:
     return _squash(s)
 
 
-def comment_only(line: str) -> bool:
-    """Whether a collapsed line holds a comment and no code: it opens
-    with //, closes a block comment, continues one with '* ', or opens
-    one that no code follows on the line."""
-    return bool(_COMMENT_LINE.match(line))
+def _code_left(line: str, inside: bool) -> Tuple[str, bool]:
+    """The line with its comments taken out, and whether a block comment
+    is open at its end; a string or char literal is code and opens none."""
+    out, i, n = [], 0, len(line)
+    while i < n:
+        two = line[i:i + 2]
+        if inside:
+            inside = two != "*/"
+            i += 1 if inside else 2
+        elif two == "/*":
+            inside, i = True, i + 2
+        elif two == "//":
+            break
+        elif line[i] in "\"'":
+            j = i + 1
+            while j < n and line[j] != line[i]:
+                j += 2 if line[j] == "\\" else 1
+            out.append(line[i:j + 1])
+            i = j + 1
+        else:
+            out.append(line[i])
+            i += 1
+    return "".join(out), inside
+
+
+def comment_lines(lines: List[str]) -> List[bool]:
+    """Per collapsed line, whether it holds a comment and no code, with
+    the block-comment state carried from line to line: a line inside a
+    block comment or opening with // is a comment unless code follows the
+    comment's end; a line opening with */ closes a comment the lines
+    before it do not show; a hunk break starts outside any comment, and
+    outside one a line opening with '* ' is code."""
+    out, inside = [], False
+    for line in lines:
+        if line == _HUNK_BREAK:
+            out.append(False)
+            inside = False
+            continue
+        code, inside = _code_left(line, inside or line.startswith("*/"))
+        out.append(bool(line.strip()) and not code.strip())
+    return out
 
 
 def _code_fragments(quote: str) -> List[List[str]]:
     """The quote's code lines as fragments for the comment-tolerant match
-    (judge j16): a comment-only line ends a fragment as an ellipsis does,
+    (judge j17): a comment-only line ends a fragment as an ellipsis does,
     so a comment a reviewer wrote, changed or left out never decides the
     match."""
     fragments: List[List[str]] = [[]]
-    for line in quote.strip().strip("`'\"").split("\n"):
-        s = _quote_line(line)
-        if comment_only(s):
+    lines = [_quote_line(line) for line in quote.strip().strip("`'\"").split("\n")]
+    for s, comment in zip(lines, comment_lines(lines)):
+        if comment:
             fragments.append([])
             continue
         for k, piece in enumerate(_ELLIPSIS.split(s)):
@@ -437,7 +472,7 @@ def _code_fragments(quote: str) -> List[List[str]]:
 def _code_positions(fragment: List[str], source: List[str]) -> Optional[List[int]]:
     """_fragment_positions over the source's lines that are not
     comment-only, as positions in the whole source."""
-    keep = [i for i, s in enumerate(source) if not comment_only(s)]
+    keep = [i for i, comment in enumerate(comment_lines(source)) if not comment]
     spots = _fragment_positions(fragment, [source[i] for i in keep])
     return None if spots is None else [keep[i] for i in spots]
 
@@ -468,7 +503,7 @@ def quote_location(evidence: Optional[dict], sources: Dict[str, List[str]],
     """(source key, matched line positions) where the quote is found: in
     the file the evidence names, then in the sources any file name
     reaches; None when it is not found or is too short to check. With
-    tolerant (default COMMENT_TOLERANT, judge j16), a quote found nowhere
+    tolerant (default COMMENT_TOLERANT, judge j17), a quote found nowhere
     as written is matched once more on its code lines alone, against the
     sources' code lines alone."""
     if not evidence:
