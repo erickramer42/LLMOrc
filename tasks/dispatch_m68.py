@@ -159,8 +159,8 @@ def canon(kind) -> str:
     return text or "unknown"
 
 
-def read_log(path: Path, records: List[dict]) -> Entries:
-    """The hand-step log's lines as steps; a missing file is `found` false, a line that is not an object with a kind is counted."""
+def read_log(path: Path, records: List[dict], since: Optional[datetime] = None) -> Entries:
+    """The hand-step log's lines as steps; a missing file is `found` false, a line that is not an object with a kind is counted, with `since`, a line stamped before it or with no readable stamp is left out."""
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
     except OSError:
@@ -173,6 +173,9 @@ def read_log(path: Path, records: List[dict]) -> Entries:
             entry = None
         if not isinstance(entry, dict) or not entry.get("kind"):
             bad += 1
+            continue
+        made = when(entry["utc"]) if entry.get("utc") else None
+        if since is not None and (made is None or made < since):
             continue
         rec = dispatch_state.for_pr(records, entry["pr"]) if isinstance(entry.get("pr"), int) else None
         item = str(entry.get("item") or (rec["item"] if rec else ""))
