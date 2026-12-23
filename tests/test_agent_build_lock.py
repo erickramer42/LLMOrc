@@ -314,13 +314,21 @@ class MemoryTests(BuildCase):
                          self.said.append, build=slot)
         self.assertEqual((done.rc, seen), (0, [("waiting", False, True), ("run", True, True)]))
 
-    def test_no_floor_and_an_unreadable_memory_never_wait(self):
-        for floor, free in ((0.0, lambda: 0.1), (6.0, lambda: None)):
-            with self.subTest(floor=floor):
-                slot = self.build(floor=floor, free_gb=free)
-                slot.take(False, "c", self.said.append)
-                slot.drop()
+    def test_no_floor_never_waits_and_an_unreadable_memory_waits_then_is_refused(self):
+        slot = self.build(floor=0.0, free_gb=lambda: 0.1)
+        slot.take(False, "c", self.said.append)
+        slot.drop()
         self.assertEqual(self.said, [])
+        now = [1000.0]
+
+        def sleep(_):
+            now[0] += 300.0
+        slot = self.build(sleep=sleep, floor=6.0, clock=lambda: now[0], free_gb=lambda: None, biggest=lambda: "x")
+        slot.max_wait_s = 600.0
+        with self.assertRaisesRegex(build_lock.LowMemory, r"free memory unreadable, 6 needed.*0 where memory cannot be read"):
+            with slot.held(False, "c", self.said.append):
+                self.fail("the build must not start")
+        self.assertEqual(self.said, ["turn: waiting for memory (free memory unreadable, 6 needed; biggest holder: x)"])
 
     def test_the_biggest_holder_is_a_loaded_ollama_model_else_the_biggest_process(self):
         self.assertEqual(build_lock.ollama_model(OLLAMA), "ollama qwen3:14b 11 GB")
