@@ -48,8 +48,9 @@ def _record(board: Board, proj: Project, pull: dict):
 
 def step(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
     """The pass's suffix for a draft whose review at the head stands clean: one `gh pr ready` once the
-    writes switch is off and the light checks passed, recorded so it is never made twice."""
-    if not proj.draft_ready or not pull["draft"]:
+    writes switch is off and the light checks passed, recorded so it is never made twice; a project
+    that only reviews its drafts gets no suffix and no ready."""
+    if not proj.draft_readies or not pull["draft"]:
         return ""
     number, head = pull["number"], pull["head"]
     path, record = _record(board, proj, pull)

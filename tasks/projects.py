@@ -186,6 +186,7 @@ class Project:
     hand_check_blockers: bool = True
     hosted_release: Tuple[str, ...] = ()
     draft_ready: bool = False
+    draft_readies: bool = False
     light_checks: Tuple[Tuple[str, bool], ...] = ()
     owner: Optional[str] = None
     pr_labels: Tuple[Tuple[str, str], ...] = ()
@@ -482,6 +483,7 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                                              "hand_check_blockers", name),
                    hosted_release=_texts(entry.get("hosted_release", []), "hosted_release", name),
                    draft_ready=_drafts(entry, name),
+                   draft_readies=entry.get("drafts") == "review_then_ready",
                    light_checks=_light_checks(entry, name),
                    owner=_login(entry.get("owner"), name),
                    pr_labels=_pr_labels(entry.get("pr_labels"), name),
@@ -628,12 +630,13 @@ def _flag(value, key: str, name: str) -> bool:
 
 
 def _drafts(entry: dict, name: str) -> bool:
-    """Whether pull requests stay draft until a clean review (ADR-0135); it needs light_checks."""
+    """Whether pr-watch reviews draft pull requests (ADR-0135): review_then_ready also makes a clean
+    one ready, review_only never does; both need light_checks."""
     value = entry.get("drafts")
     if value is None:
         return False
-    if value != "review_then_ready":
-        raise ProjectError(f"project {name!r}: drafts takes \"review_then_ready\"")
+    if value not in ("review_then_ready", "review_only"):
+        raise ProjectError(f"project {name!r}: drafts takes \"review_then_ready\" or \"review_only\"")
     if not entry.get("light_checks"):
         raise ProjectError(f"project {name!r}: drafts needs light_checks, the checks a draft must pass")
     return True
