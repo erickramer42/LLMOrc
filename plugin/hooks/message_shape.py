@@ -21,10 +21,16 @@ LEVEL_PHRASE = rf"(?:(?:{LEVEL})\s+effort|effort\W{{0,3}}(?:{LEVEL}))"
 MODEL = re.compile(rf"\bmodel\b\W{{0,3}}({FAMILY})\b|\b({FAMILY})\b\W{{1,3}}{LEVEL_PHRASE}\b|\b{LEVEL_PHRASE}\W{{1,3}}({FAMILY})\b", re.I)
 EFFORT = re.compile(rf"\beffort\b\W{{0,3}}({LEVEL})\b|\b({LEVEL})\s+effort\b", re.I)
 NAMED = "`Model: <fable|opus|sonnet|haiku>, effort: <low|medium|high|xhigh|max>` (or `Sonnet, high effort`)"
+LINE_CHARS = 300
+REPORT_FIELDS = "branch@sha, done or blocked, verify counts, at most one question, the next step. Cut it and send it again."
 
 
 def report_lines(message: str) -> int:
     return sum(1 for line in message.splitlines() if line.strip())
+
+
+def report_chars(message: str) -> int:
+    return sum(len(line.strip()) for line in message.splitlines())
 
 
 def named(found: "re.Match[str]") -> str:
@@ -65,10 +71,13 @@ def decide(data: dict, rule: CoordinationRule, folders: List[str], project: str 
     name = common.start_name(message, rule)
     if name and name != rule.coordinator:
         return lane_check(name, message, rule, folders)
-    if common.text(given.get("to")).replace("-", "") == rule.coordinator and report_lines(message) > rule.report_lines:
+    to_coordinator = common.text(given.get("to")).replace("-", "") == rule.coordinator
+    if to_coordinator and report_lines(message) > rule.report_lines:
         return (f"denied: a message to {rule.coordinator} has at most {rule.report_lines} lines ({report_lines(message)} here; "
-                f"a blank line does not count): branch@sha, done or blocked, verify counts, "
-                "at most one question, the next step. Cut it and send it again.")
+                f"a blank line does not count): {REPORT_FIELDS}")
+    if to_coordinator and report_chars(message) > rule.report_lines * LINE_CHARS:
+        return (f"denied: a message to {rule.coordinator} has at most {rule.report_lines * LINE_CHARS} characters "
+                f"({report_chars(message)} here; {LINE_CHARS} for each of its {rule.report_lines} lines): {REPORT_FIELDS}")
     if rule.ask_first_to and common.text(given.get("to")).replace("-", "") == rule.ask_first_to.replace("-", ""):
         return self_serve.refusal(message, rule.ask_first_to, project)
     return None

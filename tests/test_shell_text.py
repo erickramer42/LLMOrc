@@ -1,4 +1,5 @@
 import clean_env  # noqa: F401  # isort: skip
+import time
 import unittest
 
 from plugin.hooks import deny_commands, shell_text
@@ -15,6 +16,10 @@ ALLOWED = [
     "echo done # git push --force",
     "gh pr create --title 'x' --body-file b.md",
     "echo 'taskkill /IM x.exe' \"pkill app\"",
+    "git commit -m 'a;b' -m 'never run git push -f'",
+    "git commit -m '' -m \"fix: git push -f is denied\"",
+    "grep -rn eval \"don't\" src",
+    "bash scripts/land.sh -c \"don't\"",
 ]
 ALLOWED_BASH = [
     "git commit -m \"say \\\"git push -f\\\" never\"",
@@ -26,6 +31,9 @@ ALLOWED_BASH = [
     HEREDOC_COMMIT + " && git push origin feat/x",
     "git log --format=%s | grep 'sed -i'",
     "echo $'it\\'s sed -i'",
+    "git log --oneline \\\n -n 3",
+    "git commit -m 'x' \\\n -m 'never git push -f'",
+    "echo $'a\\tb' && git status",
 ]
 DENIED = [
     ('git push "--force"', "force-push"),
@@ -60,6 +68,15 @@ DENIED = [
     ("bash -c \"$(echo 'git push --force origin feat/x')\"", "force-push"),
     ("eval $(echo 'git push --force origin feat/x')", "force-push"),
     ("sh <<< 'git push --force origin feat/x'", "force-push"),
+    ("git push --for''ce origin x", "force-push"),
+    ('git push --for""ce origin x', "force-push"),
+    ('git commit -m "fix;done" --no-verify', "no-verify"),
+    ("git commit -m 'a&b|c' --no-verify", "no-verify"),
+    ("echo 'git push -f' | /bin/bash", "force-push"),
+    ("echo 'git push -f' | sudo bash", "force-push"),
+    ("git push --forc origin x", "force-push"),
+    ("git commit -n -m x", "no-verify"),
+    ("git commit --no-veri -m x", "no-verify"),
 ]
 DENIED_BASH = [
     ("echo it\\'s ; git push -f ; echo \\'", "force-push"),
@@ -73,17 +90,41 @@ DENIED_BASH = [
     ("git commit -m \"$(cat <<'EOF'\nmsg\nEOF\n$(git push -f))\"", "force-push"),
     ("git commit -m 'x'\ncat <<EOF > a.txt\nbody\nEOF\ngit push -f", "force-push"),
     ("git commit -m \"it's\" && sed -i s/a/b/ f", "sed-in-place"),
+    ("git push \\\n -f origin x", "force-push"),
+    ("git commit \\\r\n --no-verify", "no-verify"),
+    ("git push origin \\\n HEAD:main", "push-main-or-tags"),
+    ("git pu\\\nsh -f origin x", "force-push"),
+    ("bash -c 'git push \\\n -f'", "force-push"),
+    ('git push "--for\\\nce" origin x', "force-push"),
+    ("git push --for\\ce origin x", "force-push"),
+    ("git commit -m x\\;y --no-verify", "no-verify"),
+    ("git push --for$'\\x63'e origin x", "force-push"),
+    ("git push --for$''ce origin x", "force-push"),
+    ("bash -c $'git push \\x2d\\x2dforce'", "force-push"),
+    ('git push origin $"main"', "push-main-or-tags"),
 ]
 DENIED_POWERSHELL = [
     ("pwsh -c \"git push --force\"", "force-push"),
     ("powershell -Command 'git push -f'", "force-push"),
     ("git commit -m 'x'; git push -f", "force-push"),
     ("Invoke-Expression 'git push --force'", "force-push"),
+    ("git push `\n -f origin x", "force-push"),
+    ("git push `\r\n -f origin x", "force-push"),
+    ("git push --for`ce origin x", "force-push"),
+    ('git push "--for`ce" origin x', "force-push"),
+    ("iex @'\ngit push -f\n'@", "force-push"),
 ]
 ALLOWED_POWERSHELL = [
     "git commit -m 'fix sed -i handling'",
     "Write-Output \"git push --force `\"quoted`\"\"",
+    "Write-Output @'\ndon't git push -f\n'@",
+    "<# don't git push -f #> git status",
 ]
+UNREAD = [("Bash", "echo 'x"), ("Bash", 'echo "x'), ("Bash", "eval $(echo x"), ("Bash", "echo $'x"), ("Bash", "eval `echo x"),
+          ("Bash", "git commit -m \"$(echo 'x)\""), ("PowerShell", "echo 'x"), ("PowerShell", "Write-Output @'\nx"),
+          ("PowerShell", "<# x")]
+LONG = [" ".join(["'a b'"] * 3000), "echo " + " ".join(['"ab"'] * 3000), "echo " + "''" * 3000 + "x",
+        "git commit -m " + " ".join(['"x y"'] * 3000), "cat <<A " * 2000 + "\n"]
 
 
 class ShellTextTests(CoordCase):
@@ -106,6 +147,20 @@ class ShellTextTests(CoordCase):
             for command, rule in cases:
                 with self.subTest(command, tool=tool):
                     self.assertIn(rule, self.hit(tool, command))
+
+    def test_a_command_left_open_is_refused_naming_the_fix(self):
+        for tool, command in UNREAD:
+            with self.subTest(command, tool=tool):
+                self.assertEqual(self.hit(tool, command)[-1], deny_commands.UNREAD.id)
+        self.assertIn("close it", deny_commands.UNREAD.message)
+        self.assertEqual(deny_commands.hits([], {"tool_name": "Bash", "tool_input": {"command": "echo 'x"}}), [])
+
+    def test_a_long_command_reads_in_linear_time(self):
+        for command in LONG:
+            with self.subTest(command[:20]):
+                start = time.perf_counter()
+                self.hit("Bash", command)
+                self.assertLess(time.perf_counter() - start, 1.0)
 
 
 class TargetsStayLive(unittest.TestCase):

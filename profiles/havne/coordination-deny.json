@@ -5,7 +5,7 @@
       "tools": [
         "shell"
       ],
-      "match": "(?:^|[;&|(]\\s*)(?:(?:bash|sh)\\s+)?(?:\\S*[/\\\\])?verify\\.sh\\b(?![^;&|\\n]*\\s(?:--help|-N|--show-only(?:=\\S*)?)(?=\\s|$))|(?:^|[;&|(]\\s*)(?:\\S*[/\\\\])?ctest(?:\\.exe)?\\b(?![^;&|\\n]*\\s(?:--help|-N|--show-only(?:=\\S*)?)(?=\\s|$))",
+      "match": "(?:^|[;&|({]\\s*)(?:(?:[A-Za-z_]\\w*=(?:\\\"[^\\\"\\n]*\\\"|'[^'\\n]*'|[^\\s;&|]*)|time|env|nice|timeout|command|exec|nohup|sudo|xargs|setsid|then|do|else|source|\\.|Start-Process)(?:\\s+-[^\\s;&|]+(?:\\s+[A-Z]+(?=\\s))?)*\\s+(?:\\d[^\\s;&|]*\\s+)?)*(?:(?:(?:bash|sh|zsh|dash|ksh)(?:\\.exe)?|wsl(?:\\.exe)?(?:\\s+-[^\\s;&|]+)*\\s+(?:bash|sh)|cmd(?:\\.exe)?\\s+/[ck])(?:\\s+-[^\\s;&|]+)*\\s+)?(?:[^\\s;&|]*[/\\\\])?verify\\.sh\\b(?![^;&|\\n]*\\s(?:--help|-N|--show-only(?:=\\S*)?)(?=\\s|$))|(?:^|[;&|({]\\s*)(?:(?:[A-Za-z_]\\w*=(?:\\\"[^\\\"\\n]*\\\"|'[^'\\n]*'|[^\\s;&|]*)|time|env|nice|timeout|command|exec|nohup|sudo|xargs|setsid|then|do|else|source|\\.|Start-Process)(?:\\s+-[^\\s;&|]+(?:\\s+[A-Z]+(?=\\s))?)*\\s+(?:\\d[^\\s;&|]*\\s+)?)*(?:[^\\s;&|]*[/\\\\])?ctest(?:\\.exe)?\\b(?![^;&|\\n]*\\s(?:--help|-N|--show-only(?:=\\S*)?)(?=\\s|$))",
       "message": "builds and tests go through scripts/verify-turn.sh (it takes the build slot): bash scripts/verify-turn.sh [--tests-only -R '^Suite[.]']"
     },
     {
@@ -13,7 +13,7 @@
       "tools": [
         "shell"
       ],
-      "match": "\\bgit\\b[^;&|\\n]*\\spush\\b[^;&|\\n]*(?:(?<![\\w-])(?:--force(?:-with-lease)?(?:=\\S*)?|-(?!-)[a-z]*f[a-z]*)(?![\\w-])|\\s\\+\\S)",
+      "match": "\\bgit\\b[^;&|\\n]*\\spush\\b[^;&|\\n]*(?:(?<![\\w-])(?:--for(?:c(?:e(?:-[\\w-]*)?)?)?(?:=\\S*)?|-(?!-)[a-z]*f[a-z]*)(?![\\w-])|\\s\\+\\S)",
       "message": "no force push; rebase or merge instead"
     },
     {
@@ -21,8 +21,8 @@
       "tools": [
         "shell"
       ],
-      "match": "\\bgit\\b[^;&|\\n]*\\spush\\b[^;&|\\n]*(?:(?:^|[\\s:+]|refs/heads/)main(?=[\\s;&|]|$)|--tags|--follow-tags|refs/tags|--delete\\s+(?:\\S+\\s+)?main\\b)",
-      "message": "no push of main, tags or a deleted main: those are the owner's"
+      "match": "\\bgit\\b[^;&|\\n]*\\spush\\b[^;&|\\n]*(?:(?:^|[\\s:+]|refs/heads/)main(?=[\\s;&|]|$)|--tags|--follow-tags|--mirror\\b|--all\\b|--prune\\b|refs/tags|--delete\\s+(?:\\S+\\s+)?main\\b)",
+      "message": "no push of main, tags, every branch (--all, --mirror) or a deletion (--delete main, --prune): those are the owner's"
     },
     {
       "id": "push-dispatch-branch",
@@ -38,7 +38,7 @@
       "tools": [
         "shell"
       ],
-      "match": "\\bgit\\b[^;&|\\n]*--no-verify\\b",
+      "match": "\\bgit\\b[^;&|\\n]*--no-veri(?:fy?)?\\b|\\bgit(?:\\s+-[Cc]\\s+\\S+|\\s+-\\S+)*\\s+commit\\b[^;&|\\n]*\\s-[a-zA-Z]*n[a-zA-Z]*(?![\\w-])",
       "message": "never --no-verify; fix what the hook refused"
     },
     {
@@ -46,7 +46,7 @@
       "tools": [
         "shell"
       ],
-      "match": "(?i)(?:Stop-Process|taskkill|pkill|killall)\\b[^;&|\\n]*\\bhavne(?:\\.exe)?(?![\\w-])",
+      "match": "(?i)(?:Stop-Process|spps|taskkill|pkill|killall|kill)\\b[^;&|\\n]*\\bhavne(?:\\.exe)?(?![\\w-])|\\bGet-Process\\b[^;&\\n]*\\bhavne(?:\\.exe)?(?![\\w-])[^;&\\n]*(?:\\bStop-Process\\b|\\bspps\\b|\\bkill\\b|\\.Kill\\()|\\bpgrep\\b[^;&|\\n]*\\bhavne(?:\\.exe)?(?![\\w-])(?=[\\s\\S]*\\bkill\\b)|\\bkill\\b[\\s\\S]*\\bpgrep\\b[^;&|\\n]*\\bhavne(?:\\.exe)?(?![\\w-])",
       "message": "stop Havne by PID (Get-CimInstance Win32_Process for the one you started), never by name: a copy in use may be running"
     },
     {
@@ -71,7 +71,7 @@
       "tools": [
         "shell"
       ],
-      "match": "\\bgh\\s+run\\s+watch\\b|\\bgh\\b[^;&|\\n]*--watch\\b|(?:^|[;&|(]\\s*)watch\\s",
+      "match": "\\bgh\\s+run\\s+watch\\b|\\bgh\\b[^;&|\\n]*--watch\\b|\\bgh\\b[^;&|\\n]*\\schecks\\b[^;&|\\n]*\\s-w\\b|(?:^|[;&|(]\\s*)watch\\s",
       "message": "watchers are banned: land.sh push registers a CI callback that messages you when the run ends; report to havne1 in one line and stop"
     },
     {
@@ -121,7 +121,7 @@
       "tools": [
         "shell"
       ],
-      "match": "\\bgit\\s+(?:(?:-[Cc]|--(?:git-dir|work-tree|namespace|exec-path))(?:\\s+|=)\\S+\\s+|--?[\\w-]+(?:=\\S+)?\\s+)*(?:checkout\\s+(?:[^;&|\\n]*\\s)?--\\s+\\S|restore\\s+(?!(?:--staged|-S)\\b)[^;&|\\n]*\\S)",
+      "match": "\\bgit\\s+(?:(?:-[Cc]|--(?:git-dir|work-tree|namespace|exec-path))(?:\\s+|=)\\S+\\s+|--?[\\w-]+(?:=\\S+)?\\s+)*(?:checkout\\s+(?:[^;&|\\n]*\\s)?--\\s+\\S|restore\\s+(?!(?:--staged|-S)\\b(?![^;&|\\n]*\\s(?:--worktree\\b|-[A-Za-z]*W)))[^;&|\\n]*\\S)",
       "message": "this discards uncommitted work: restore from your own backup copy of the file, or commit or stash first",
       "ask": true,
       "unless_clean": true
@@ -131,7 +131,7 @@
       "tools": [
         "shell"
       ],
-      "match": "\\bgh\\s+pr\\s+create\\b",
+      "match": "\\bgh(?:\\.exe)?[\\\"']?(?:\\s+(?:-R|--repo)(?:\\s+|=)\\S+)?\\s+pr\\s+create\\b",
       "unless": "--body-file\\b|\\s-F\\s",
       "message": "write the pull request text to a file and pass --body-file: an inline body breaks on quotes and backticks and can carry a default footer"
     },
@@ -140,7 +140,7 @@
       "tools": [
         "shell"
       ],
-      "match": "\\bgh\\s+pr\\s+merge\\b[^;&|\\n]*--auto\\b",
+      "match": "\\bgh(?:\\.exe)?[\\\"']?(?:\\s+(?:-R|--repo)(?:\\s+|=)\\S+)?\\s+pr\\s+merge\\b[^;&|\\n]*--auto\\b",
       "unless": "GH_TOKEN=\\$LLMORC_GH_TOKEN",
       "message": "a bare gh call runs as the owner, and the dispatcher reads the owner's arm as the owner's own: arm as LLMOrc: GH_TOKEN=$LLMORC_GH_TOKEN gh pr merge --auto ...; the owner arms a safety pull request from their own terminal"
     }

@@ -85,6 +85,8 @@ class ReportLengthTests(ShapeCase):
             (six + "\nseven", "lane1", 2),
             (six + "\n\n\n", "lane1", 0),
             ("x" * 1300, "lane1", 0),
+            ("x" * 5000, "lane1", 2),
+            ("\n".join("x" * 400 for _ in range(5)), "lane1", 2),
             ("\n".join("x" * 250 for _ in range(7)), "lane1", 2),
             (six + "\nseven", "lane-1", 2),
             (six + "\nseven", "lane3", 0),
@@ -98,6 +100,9 @@ class ReportLengthTests(ShapeCase):
         code, err = self.shape(send(text, "lane1"), report_lines=2)
         self.assertEqual(code, 2)
         self.assertIn("at most 2 lines (3 here", err)
+        code, err = self.shape(send("x" * 700, "lane1"), report_lines=2)
+        self.assertEqual(code, 2)
+        self.assertIn("at most 600 characters (700 here", err)
 
 
 class LaneModelTests(ShapeCase):

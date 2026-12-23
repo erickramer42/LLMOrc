@@ -3,19 +3,19 @@
     {
       "id": "force-push",
       "tools": ["shell"],
-      "match": "\\bgit\\b[^;&|\\n]*\\spush\\b[^;&|\\n]*(?:(?<![\\w-])(?:--force(?:-with-lease)?(?:=\\S*)?|-(?!-)[a-z]*f[a-z]*)(?![\\w-])|\\s\\+\\S)",
+      "match": "\\bgit\\b[^;&|\\n]*\\spush\\b[^;&|\\n]*(?:(?<![\\w-])(?:--for(?:c(?:e(?:-[\\w-]*)?)?)?(?:=\\S*)?|-(?!-)[a-z]*f[a-z]*)(?![\\w-])|\\s\\+\\S)",
       "message": "no force push; rebase or merge instead"
     },
     {
       "id": "push-main-or-tags",
       "tools": ["shell"],
-      "match": "\\bgit\\b[^;&|\\n]*\\spush\\b[^;&|\\n]*(?:(?:^|[\\s:+]|refs/heads/)main(?=[\\s;&|]|$)|--tags|--follow-tags|refs/tags|--delete\\s+(?:\\S+\\s+)?main\\b)",
-      "message": "no push of main, tags or a deleted main: those are the owner's"
+      "match": "\\bgit\\b[^;&|\\n]*\\spush\\b[^;&|\\n]*(?:(?:^|[\\s:+]|refs/heads/)main(?=[\\s;&|]|$)|--tags|--follow-tags|--mirror\\b|--all\\b|--prune\\b|refs/tags|--delete\\s+(?:\\S+\\s+)?main\\b)",
+      "message": "no push of main, tags, every branch (--all, --mirror) or a deletion (--delete main, --prune): those are the owner's"
     },
     {
       "id": "no-verify",
       "tools": ["shell"],
-      "match": "\\bgit\\b[^;&|\\n]*--no-verify\\b",
+      "match": "\\bgit\\b[^;&|\\n]*--no-veri(?:fy?)?\\b|\\bgit(?:\\s+-[Cc]\\s+\\S+|\\s+-\\S+)*\\s+commit\\b[^;&|\\n]*\\s-[a-zA-Z]*n[a-zA-Z]*(?![\\w-])",
       "message": "never --no-verify; fix what the hook refused"
     },
     {
@@ -46,7 +46,7 @@
     {
       "id": "watchers",
       "tools": ["shell"],
-      "match": "\\bgh\\s+run\\s+watch\\b|\\bgh\\b[^;&|\\n]*--watch\\b|(?:^|[;&|(]\\s*)watch\\s",
+      "match": "\\bgh\\s+run\\s+watch\\b|\\bgh\\b[^;&|\\n]*--watch\\b|\\bgh\\b[^;&|\\n]*\\schecks\\b[^;&|\\n]*\\s-w\\b|(?:^|[;&|(]\\s*)watch\\s",
       "message": "no watchers or polling loops: end the turn and wake on the CI callback or message"
     },
     {
@@ -58,7 +58,7 @@
     {
       "id": "restore-by-checkout",
       "tools": ["shell"],
-      "match": "\\bgit\\s+(?:(?:-[Cc]|--(?:git-dir|work-tree|namespace|exec-path))(?:\\s+|=)\\S+\\s+|--?[\\w-]+(?:=\\S+)?\\s+)*(?:checkout\\s+(?:[^;&|\\n]*\\s)?--\\s+\\S|restore\\s+(?!(?:--staged|-S)\\b)[^;&|\\n]*\\S)",
+      "match": "\\bgit\\s+(?:(?:-[Cc]|--(?:git-dir|work-tree|namespace|exec-path))(?:\\s+|=)\\S+\\s+|--?[\\w-]+(?:=\\S+)?\\s+)*(?:checkout\\s+(?:[^;&|\\n]*\\s)?--\\s+\\S|restore\\s+(?!(?:--staged|-S)\\b(?![^;&|\\n]*\\s(?:--worktree\\b|-[A-Za-z]*W)))[^;&|\\n]*\\S)",
       "message": "this discards uncommitted work: to see a test fail with a fix reverted, use `python -m agent_tools mutants`; otherwise restore from your own backup copy of the file, or commit or stash first",
       "ask": true,
       "unless_clean": true
@@ -66,7 +66,7 @@
     {
       "id": "pr-body-inline",
       "tools": ["shell"],
-      "match": "\\bgh\\s+pr\\s+create\\b",
+      "match": "\\bgh(?:\\.exe)?[\\\"']?(?:\\s+(?:-R|--repo)(?:\\s+|=)\\S+)?\\s+pr\\s+create\\b",
       "unless": "--body-file\\b|\\s-F\\s",
       "message": "write the pull request text to a file and pass --body-file: an inline body breaks on quotes and backticks and can carry a default footer"
     }
