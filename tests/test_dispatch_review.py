@@ -166,6 +166,32 @@ class Breakaway(Base):
             self.assertEqual(hidden_console.flags(new_group=True, breakaway=True), 0x09000200)
 
 
+class OverlapHold(Base):
+    def other(self, state, pr=8, **kw):
+        rec = dispatch_state.new_record("y", "task", "do y", "sonnet", "high", False, None, 0)
+        rec.update(pr=pr, state=state, head=HEAD, **kw)
+        dispatch_state.write(self.cfg.state_dir, rec)
+        return rec
+
+    def test_a_fix_job_exit_holds_a_pull_request_that_shares_files_with_another_open_job_pull_request(self):
+        for state in ("armed", "running", "blocked", "stopped", "unverified", "failed"):
+            with self.subTest(state):
+                self.other(state)
+                hub = FakeHub(raw_pull(), raw_pull(number=8, branch="dispatch/y"))
+                out = dispatch_run._finish(self.cfg, hub, job(kind="fix", state="running"), HEAD)
+                self.assertEqual(out["state"], "held")
+                self.assertIn("shares files with #8", out["note"])
+                self.assertNotIn("arm 7", hub.calls)
+
+    def test_a_merged_closed_or_dropped_job_and_a_closed_pull_request_hold_nothing(self):
+        for state, pull_state in (("merged", "OPEN"), ("closed", "OPEN"), ("dropped", "OPEN"), ("armed", "CLOSED")):
+            with self.subTest(f"{state} {pull_state}"):
+                self.other(state)
+                hub = FakeHub(raw_pull(), raw_pull(number=8, branch="dispatch/y", state=pull_state))
+                out = dispatch_run._finish(self.cfg, hub, job(kind="fix", state="running"), HEAD)
+                self.assertEqual(out["state"], "armed")
+
+
 class Sweep(Base):
     def test_a_blocked_stopped_or_failed_record_settles_when_its_pull_request_merges_and_a_dirty_tree_stays(self):
         tree = self.root / "tree"
@@ -192,6 +218,22 @@ class Sweep(Base):
                        else completed(""))
         self.assertEqual(rec["state"], "merged")
         self.assertEqual(self.said, [])
+
+
+    def test_a_record_the_end_check_marked_merged_is_disposed_once_by_the_next_sweep_with_no_pull_request_read(self):
+        tree = self.root / "tree"
+        tree.mkdir()
+        rec = job(state="armed", kind="fix", worktree=str(tree))
+        dispatch_end.update(self.cfg.state_dir, rec, {"state": "merged", "note": None})
+        calls = []
+        for _ in range(2):
+            dispatch.sweep(self.cfg, [rec], None, self.notify, self.said.append,
+                           lambda cmd, **kw: calls.append(cmd) or completed(""))
+        self.assertEqual(calls[-1][-3:], ["remove", "--force", str(tree)])
+        self.assertEqual(sum("remove" in c for c in calls), 1)
+        self.assertEqual((rec["state"], "undisposed" in rec), ("merged", False))
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("drop its line from the roadmap", self.sent[0])
 
 
 class Plan(Base):

@@ -15,6 +15,7 @@ FIELDS = ("number,state,isDraft,headRefOid,headRefName,files,labels,body,autoMer
           "reviewDecision,statusCheckRollup")
 FAILING = ("FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ERROR", "ACTION_REQUIRED")
 PASSING = ("SUCCESS", "SKIPPED", "NEUTRAL")
+STANDING = ("APPROVED", "CHANGES_REQUESTED", "DISMISSED")
 
 
 class HubError(OSError):
@@ -92,6 +93,15 @@ class Hub:
                 return []
             return person_review.at_head(reviews, json.loads(self._gh("api", "-X", "GET", f"{base}/comments?per_page=100") or "[]"),
                                          login, head)
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise HubError(f"gh api pulls/{number}/reviews: unreadable answer ({type(exc).__name__})") from None
+
+    def change_heads(self, number: int) -> List[str]:
+        """The head each reviewer's standing request for changes was made at: a reviewer's newest approval, request or dismissal decides, a comment does not."""
+        try:
+            reviews = json.loads(self._gh("api", "-X", "GET", f"repos/{self.repo}/pulls/{int(number)}/reviews?per_page=100") or "[]")
+            latest = {(r.get("user") or {}).get("login"): r for r in reviews if r.get("state") in STANDING}
+            return [r.get("commit_id") or "" for r in latest.values() if r["state"] == "CHANGES_REQUESTED"]
         except (ValueError, TypeError, AttributeError) as exc:
             raise HubError(f"gh api pulls/{number}/reviews: unreadable answer ({type(exc).__name__})") from None
 

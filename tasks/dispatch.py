@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 from datetime import datetime
+from pathlib import Path
 from typing import Callable, List, Optional
 
 from agent_tools import followups
@@ -20,6 +21,7 @@ from tasks import (
     dispatch_queue,
     dispatch_retry,
     dispatch_run,
+    dispatch_stale,
     dispatch_state,
     stop_writes,
 )
@@ -32,8 +34,8 @@ ACTIONS = ("plan", "fill", "status", "job", "wait", "fix", "drop", "resume", "an
 Say = Callable[[str], None]
 WAIT_TEXT = {"slot": "on the build slot", "memory": "for memory", "test": "in the test line"}
 WAITING_NOW = {"slot": "the build slot, held by", "memory": "memory:", "test": "the test line, held by"}
-ENDED = ("running", "merged", "closed", "dropped")
-PERSONS = ("blocked", "stopped", "failed", "lost", "unfinished", "question", "merged", "closed", "dropped")
+ENDED = ("running", "merged", "closed", "dropped", "stale")
+PERSONS = ("blocked", "stopped", "failed", "lost", "unfinished", "question", "merged", "closed", "dropped", "stale")
 
 
 def add_parser(sub) -> None:
@@ -91,6 +93,7 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
         if not dry:
             _settle_records(cfg, records, hub, notify, say, run)
             dispatch_retry.retry_all(cfg, hub, records, notify or notifier(cfg), say, popen, run, free, machine)
+            _skip_stale(cfg, records, say, notify, run, free, machine)
         entries = show_plan(cfg, records, say, free(), machine)
         ready = [e for e in entries if e.blocker is None]
         if not dry and dispatch_hold.start(cfg, entries, popen):
@@ -104,6 +107,10 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
             return 0
         if dry:
             for e in ready:
+                stale = dispatch_stale.reason(cfg, e.item, records, run)
+                if stale:
+                    say(f"would skip {e.item.id}: stale, {stale}")
+                    continue
                 rec = _new(cfg, e.item, records)
                 say(f"would run: {' '.join(dispatch_job.argv(cfg, rec, dispatch_env.paths(cfg, rec)))}")
             return 0
@@ -124,6 +131,18 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
         return started
 
 
+def _skip_stale(cfg: Config, records: List[dict], say: Say, notify, run: Callable, free: Callable, machine: Callable) -> None:
+    """Each item about to start that is stale is recorded as such and told once; the plan is read again after each, so its slot goes to the next item."""
+    while True:
+        items, _ = dispatch_queue.parse(lines_of(cfg))
+        entries, _ = dispatch_queue.plan(items, records, cfg.max_jobs, cfg.max_open, free(), cfg.min_free_gb, dispatch_state.live, machine(cfg))
+        hit = next(((e.item, why) for e in entries if e.blocker is None and (why := dispatch_stale.reason(cfg, e.item, records, run))), None)
+        if hit is None:
+            return
+        records.append(dispatch_stale.skip(cfg, hit[0], hit[1], notify or notifier(cfg)))
+        say(f"{hit[0].id} not started, stale: {hit[1]}")
+
+
 def _settle_records(cfg: Config, records: List[dict], hub: Optional[Hub], notify, say: Say, run: Callable) -> None:
     for lost in dispatch_state.reap_lost(cfg.state_dir, records):
         say(f"{lost['item']} lost: its runner died; the worktree and branch are kept")
@@ -140,11 +159,12 @@ def _new(cfg: Config, item: dispatch_queue.Item, records: List[dict]) -> dict:
 
 def sweep(cfg: Config, records: List[dict], hub: Optional[Hub], notify: Optional[dispatch_run.Notify], say: Say,
           run: Callable = subprocess.run) -> None:
-    """A merged or closed pull request lets its worktree go and is reported as landed; no branch is deleted."""
-    if hub is None:
-        return
+    """A merged or closed pull request lets its worktree go and is reported as landed, also one a job's own check or an event
+    marked merged or closed; no branch is deleted."""
     for rec in records:
-        if rec["state"] not in ENDED and rec.get("pr"):
+        if rec.get("undisposed") and rec["state"] in ("merged", "closed") and notify:
+            dispatch_retry.dispose(cfg, rec, rec["state"], notify, say, run)
+        elif hub is not None and rec["state"] not in ENDED and rec.get("pr"):
             try:
                 pull = hub.view(rec["pr"])
             except HubError:
@@ -171,12 +191,14 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
     now = datetime.now().astimezone()
     waiting = waiting or dispatch_gate.reader(cfg)
     stuck = {id(r) for r in records if r["state"] in ("blocked", "stopped", "question") and r is dispatch_state.latest(records, r["item"])}
-    for r in (r for r in records if every or r["state"] == "running" or id(r) in stuck):
+    orphans = {id(r) for r in records if r.get("orphan") and Path(r["orphan"]).exists()}
+    for r in (r for r in records if every or r["state"] == "running" or id(r) in stuck or id(r) in orphans):
         age = now - datetime.fromisoformat(r["started"])
         restart = dispatch_retry.restart_command(cfg, r) if id(r) in stuck else ""
         say(f"{r['item']} {r['kind']}{r['round']} {r['state']} {'#' + str(r['pr']) if r.get('pr') else '-'} "
             f"{int(age.total_seconds() // 60)}m" + (f" denied {r['denials']}" if r.get("denials") else "")
             + _waits(r, waiting)
+            + (f"; orphan folder {r['orphan']}: check it, then delete it" if id(r) in orphans else "")
             + (f"; {dispatch_retry.reason(cfg, r)}" if id(r) in stuck and dispatch_retry.reason(cfg, r) else "")
             + (f"; restart: {restart}" if restart else ""))
     say(("counts: " + dispatch_state.counts(records)) if records else "no jobs")
@@ -203,7 +225,7 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
         say(f"#{number}: {rec['state']}: a person or the retry decides, no fix job")
         return 0
     extra = _with_blocker(rec, extra)
-    others = _others(hub, records, rec)
+    others = dispatch_end.others(hub, records, rec)
     if rec["state"] == "unverified":
         say(dispatch_run.recheck(cfg, hub, rec, records, others, notify, popen))
         return 0
@@ -261,17 +283,6 @@ def _unverified_task(hub: Hub, records: List[dict], number: int) -> Optional[dic
             except HubError:
                 continue
     return None
-
-
-def _others(hub: Hub, records: List[dict], rec: dict) -> list:
-    out = []
-    for other in dispatch_state.latest_per_pr(records):
-        if other["item"] != rec["item"] and other["state"] in ("draft", "ready", "held", "armed", "merge-ready"):
-            try:
-                out.append(hub.view(other["pr"]))
-            except HubError:
-                continue
-    return out
 
 
 def command(args: argparse.Namespace, say: Say = print) -> int:
