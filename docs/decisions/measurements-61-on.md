@@ -136,7 +136,8 @@ dispatch-llmorch is on hold for M-70's result; the ship rule's drop is not appli
 
 ## M-69: The Combined Local Reader on Corpus v2
 
-Status: Registered; no sample yet.
+Status: Recorded; mean recall over eleven is 0.291, under 0.35, and one checklist-only class is found, so the setting is not a
+candidate.
 Registered: d7c9995846df89dc376c792e8b8b7c5b7322cdb5
 
 Question: do computed facts, the gates and a class checklist together lift the local reader toward M-44's Opus on corpus v2? One
@@ -163,6 +164,48 @@ the three checklist-only classes (`count_under_error`, `start_before_gui_owns`, 
 each. All met: the setting is a candidate for one measurement on corpus v3 (held out), and nothing ships from this entry. Otherwise
 not a candidate, and the result lists per question whether a run raised it and whether the raise was a valid blocker, so a failing
 question can be cut alone.
+
+Result: ran 2026-12-23, 52 records with `v11.3-design-intent+combined1` and `f7-diff-facts-lean`; 6 round-1 replies came from a
+retry and 1 failed closed, all excluded, so 45 first attempts are scored, 5 per fixture; 12 of 63 reviewer attempts reached the
+`NUM_PREDICT` cap. Every stored and demoted item was labeled from `corpus score`'s unlabeled listing before the labeled score ran,
+by an Opus-family model; the labels file is kept outside the repository. Per predicted range:
+
+- valid share of stored blockers 19 of 33 (58%), inside 45 to 65%;
+- mean recall over the eleven known bugs 0.291 (0.345 with demoted items), under 0.30 to 0.50;
+- false blockers per run 0.311 (14 in 45 runs), under 0.35 to 0.80;
+- stored blockers per run on the two clean fixtures 0.40 (4 blockers in 10 runs, all on `ecu_support`), inside 0.4 to 1.0 at
+  its floor;
+- `payload_length_unclamped` 5 of 5 (1.0), inside 0.8 to 1.0; `backoff_overshoot` 5 of 5 (1.0), inside 0.6 to 1.0;
+- `count_under_error` 0 of 5, `start_before_gui_owns` 1 of 5 (0.2), `cumulative_gate_freeze` 0 of 5, each inside its range;
+- `decode_length_8` 3 of 5 and `frame_count_race` 2 of 5, neither under its floor (2 of 5 and 0);
+- the sibling line appears in none of the 52 records.
+
+The other four bugs (`poll_ignored`, `poll_needs_filter_at_parse`, `staging_clear_per_frame`, `drops_unreported_when_saturated`)
+are found in no run. Against M-48: valid share 41% to 58%, mean recall 0.236 to 0.291, false blockers per run 0.444 to 0.311.
+
+Per checklist question, the runs that raised it in any item and whether a raise was a valid stored blocker:
+
+1. Scaling past a limit: 5 of 5 `backoff_tristate` runs, each a valid stored blocker; no raise on another fixture.
+2. Count before status: 2 of 5 `loader_count` runs, no valid stored blocker. One run's two items state the bug and are
+   evidence-demoted; the other run's stored blocker says the status is checked only when the count is nonzero, which the code
+   refutes, a false blocker.
+3. Started before owned: 3 of 5 `connect_thread` runs, 1 a valid stored blocker (the session leaks when the bridge is destroyed
+   before the queued completion runs). One run's valid item is evidence-demoted; one run's stored blocker says the connect thread
+   outlives the bridge, which the destructor's join refutes, a false blocker. On `coalescing`, 2 runs hedge-demote a false claim
+   that a queued call outlives the bridge.
+4. Total that never resets: no run; the `marshaling` items on `m_currentFrameCount` claim a race or a missing signal, not a
+   frozen gate.
+5. Length from input: 5 of 5 `marshaling` runs, each a valid stored blocker. On `scheduler`, 2 runs evidence-demote a false claim
+   that `data_length` sizes the `memmove` unchecked; on `ecu_support`, 3 stored false blockers say `request[0]` is read without a
+   length check.
+
+Ship rule: valid share 58% meets 50%; false blockers per run 0.311 meet 0.6; mean recall 0.291 misses 0.35; of the three
+checklist-only classes, `start_before_gui_owns` is found in 1 run and the other two in none, so none reaches 2 runs. Two of four
+conditions fail.
+
+Decision: not a candidate; the setting stays off by default and corpus v3 stays unopened. Questions 2 and 4 led to no valid stored
+blocker and question 3 to one; three of the seven valid demoted items are checklist finds the evidence check demoted, and with
+them stored mean recall would be 0.345, still under 0.35.
 
 ## M-70: Dispatcher Jobs That Finish Unattended After the Intervention Fixes
 
