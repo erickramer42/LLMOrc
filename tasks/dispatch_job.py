@@ -48,6 +48,10 @@ TOOL_RULES = ("Tool rules; each of these is denied and costs a turn: write a fil
               "only through the project's verify script, never by calling cmake or another build tool directly.")
 STATE_NOTE = ("The coordination state folder is {path}, already set as ${name} in your environment: read it from there "
               "and never run `find` from a drive or filesystem root to look for it.")
+CI_NOTE = ("No CI line can reach this session: it has no inbox. When a step above says to wait for a CI callback or to register a "
+           "CI waiter, run `python {root}/scripts/run_tasks.py ci-wait --project {project} --branch {branch} --sha <the pushed "
+           "commit, 40 characters> --block` in the foreground instead: it prints the result and exits 0 on green, 1 on red, 2 "
+           "when nothing finished in time.")
 AVOID_NOTE = ("The last run of this task stopped on a call that hung past the tool limit: do not run it again, or an "
               "equal one: {call}")
 RESUMED = "This worktree holds uncommitted work from the last round: read it, finish it and commit it."
@@ -64,8 +68,11 @@ ASK = ("When the task, the code and the decisions on record leave a choice you c
        "round continues from your pushed work. That final line is the only way to ask: a message to anyone else "
        "does not pause the job.")
 ANSWERED = "A person answered your question ({question}): {answer}\n\nContinue from the committed work in this worktree."
+LEANED = ("No one answered your question ({question}) in time, so go on with your lean: {answer}\n\nContinue from the "
+          "committed work in this worktree.")
 QUESTION_LINE = re.compile(r"^QUESTION:\s*(\S.*)$", re.M)
 QUESTION_CAP = 300
+LEAN = re.compile(r".*\blean\s+(\S.*?)[\s.]*$", re.I)
 LOG_CAP = 2_000_000
 WAIT_S = 30.0
 WAIT_POLL_S = 5.0
@@ -96,15 +103,24 @@ def lane_of(cfg: Config, number: int) -> str:
     return f"{cfg.lane_name}{number}"
 
 
-def prompt(footer: str, state_env: Tuple[Tuple[str, str], ...] = (), avoid: Optional[str] = None) -> str:
+def prompt(footer: str, state_env: Tuple[Tuple[str, str], ...] = (), avoid: Optional[str] = None, ci_wait: str = "") -> str:
     """The brief with the silent-terminal rule on its first line: the brief's own when it opens with one, else the plugin's;
     the foreground, tool and state-folder rules follow, and a call a retry must not repeat."""
     first = next((ln for ln in footer.splitlines() if ln.strip()), "")
     head = footer if SILENT_FIRST.search(first) else f"{SILENT}\n\n{footer}"
     parts = [head, FOREGROUND, TOOL_RULES, *(STATE_NOTE.format(path=v, name=k) for k, v in state_env)]
+    if ci_wait:
+        parts.append(ci_wait)
     if avoid:
         parts.append(AVOID_NOTE.format(call=avoid))
     return "\n\n".join(parts)
+
+
+def ci_note(cfg: Config, rec: dict) -> str:
+    """The job's note on waiting for CI itself; none for a report job, which pushes nothing."""
+    if rec.get("report"):
+        return ""
+    return CI_NOTE.format(root=dispatch_env.REPO_ROOT.as_posix(), project=cfg.project, branch=rec["branch"])
 
 
 def task_with_land(text: str, safety_body: Optional[Path] = None, report: bool = False, note: str = "",
@@ -399,7 +415,8 @@ def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int
                           "\n\n".join(part for part in (batch_note(rec), gate) if part),
                           tree / BODY_FILE if rec.get("batch") else None)
     if rec.get("answer"):
-        text = f"{text}\n\n{ANSWERED.format(question=rec.get('question'), answer=rec['answer'])}"
+        said = LEANED if rec.get("by_lean") else ANSWERED
+        text = f"{text}\n\n{said.format(question=rec.get('question'), answer=rec['answer'])}"
     elif rec.get("continued"):
         text = f"{text}\n\n{CONTINUED.format(stop=rec['continued'])}"
     elif rec.get("retry") == "reuse":
@@ -454,6 +471,12 @@ def asked(log: Path, report_to: Optional[str] = None) -> Optional[str]:
     if last:
         return last.group(1).strip()[:QUESTION_CAP]
     return _sent_question(log, report_to) if report_to and _clean_end(log) else None
+
+
+def lean_of(question: Optional[str]) -> Optional[str]:
+    """What follows the last `lean` in the question line, else None."""
+    found = LEAN.match(question or "")
+    return found.group(1) if found else None
 
 
 def _stream(log: Path) -> List[dict]:

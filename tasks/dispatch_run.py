@@ -140,7 +140,7 @@ def report_text(rec: dict, cfg: Config) -> str:
 
 def _question(line: str, pushed: Optional[str], tree: Path) -> dict:
     """A job that ended on a question: the line as the note, the pushed head kept, no pull request and no arming."""
-    return {"state": "question", "question": line, "head": pushed,
+    return {"state": "question", "question": line, "lean": dispatch_job.lean_of(line), "asked": dispatch_state.stamp(), "head": pushed,
             "note": line if pushed else f"{line} (nothing was pushed: the work is in {tree})"}
 
 
@@ -228,7 +228,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
             dispatch_state.hand_over(cfg.state_dir, dispatch_state.read_all(cfg.state_dir), str(tree), rec)
         text = dispatch_job.prompt(dispatch_job.footer(proj, cfg, rec, rec["lane"], tree,
                                                        rec["pr"] if rec["kind"] == "fix" else None),
-                                     cfg.state_env, rec.get("avoid_call"))
+                                     cfg.state_env, rec.get("avoid_call"), dispatch_job.ci_note(cfg, rec))
         client = dispatch_job.run_client(cfg, rec, rec["lane"], tree, text, log, files, popen, contain=contain,
                                          on_start=lambda pid: rec.update(client_pid=pid),
                                          waiting=dispatch_gate.probe(proj, str(tree)))

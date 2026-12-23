@@ -109,7 +109,8 @@ def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, f
          machine: Optional[str] = None, batch_max: int = 1) -> Tuple[List[Entry], List[str]]:
     """Each item not yet run with what blocks it now (None when it can start) and the batch it starts in, and the ids that
     have a job record. A pull request counts against max_open from its job's start, and a batch counts as one from its first
-    job's start; an item that joins a batch needs a job slot only, and its `after` is met by a member of that batch."""
+    job's start, except a pull request marked folded or held for merge order (`dispatch mark`); an item that joins a batch
+    needs a job slot only, and its `after` is met by a member of that batch."""
     have = {r["item"] for r in records}
     merged = {r["item"] for r in records if r["state"] == "merged"}
     known = have | {i.id for i in items}
@@ -120,7 +121,8 @@ def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, f
     alone = [r for r in dispatch_state.latest_per_item(records) if id(r) not in inside]
     coming = sum(1 for r in alone if r["state"] == "running" and live(r) and r.get("kind", "task") == "task"
                  and not r.get("pr") and not r.get("report"))
-    opens = sum(1 for r in dispatch_state.latest_per_pr(records) if r["state"] in OPEN_STATES) + len(forming) + coming
+    skipped = dispatch_state.cap_skipped(records)
+    opens = sum(1 for r in dispatch_state.latest_per_pr(records) if r["state"] in OPEN_STATES and r["pr"] not in skipped) + len(forming) + coming
     areas = {r.get("area") for r in alone if r["state"] in OPEN_STATES and r.get("area") and (r["state"] != "running" or live(r))}
     out, taken, started, opened = [], set(), 0, 0
     for item in items:

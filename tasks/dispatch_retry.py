@@ -1,6 +1,7 @@
 """The one automatic retry of a lost, failed or build-lock-stopped job, and the block after a second fault (ADR-0143)."""
 
 import subprocess
+from datetime import datetime
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
@@ -183,7 +184,8 @@ def _answer_args(item: str, text: str, records: List[dict]) -> Tuple[dict, str, 
     kept = rec.get("worktree")
     if not kept or not Path(kept).is_dir():
         raise JobError(f"{item}: its worktree {kept} is gone: drop it and re-queue, the branch has the pushed work")
-    return rec, f"answer to: {rec.get('question')}", {"question": rec.get("question"), "answer": text.strip()}
+    fields = {"question": rec.get("question"), "answer": text.strip(), **({"by_lean": True} if rec.get("lean_taken") else {})}
+    return rec, f"answer to: {rec.get('question')}", fields
 
 
 def resume(cfg: Config, item: str, records: List[dict], popen: Callable = subprocess.Popen,
@@ -231,6 +233,34 @@ def queued(records: List[dict]) -> List[dict]:
     """The latest record of each item that holds an answer or a resume kept for the start gate."""
     return [r for r in dispatch_state.latest_per_item(records)
             if (r.get("queued") or {}).get("verb") and r["state"] in QUEUED_STATES.get(r["queued"]["verb"], ())]
+
+
+def lean_due(cfg: Config, records: List[dict], now: Optional[datetime] = None) -> List[dict]:
+    """The latest record of each non-safety item that asked a question with a lean no one answered within lean_after_min;
+    none while the key is unset, and a safety item never."""
+    if not cfg.lean_after_min:
+        return []
+    now = now or datetime.now().astimezone()
+    out = []
+    for rec in dispatch_state.latest_per_item(records):
+        try:
+            waited = (now - datetime.fromisoformat(str(rec.get("asked")))).total_seconds() / 60
+        except ValueError:
+            continue
+        if (rec["state"] == "question" and not rec["safety"] and rec.get("lean") and not rec.get("queued")
+                and not rec.get("lean_taken") and waited >= cfg.lean_after_min):
+            out.append(rec)
+    return out
+
+
+def take_lean(cfg: Config, records: List[dict], notify: dispatch_run.Notify, say: Say) -> None:
+    """Keeps the lean of each due question as its answer, for start_queued to start; the caller holds the start lock."""
+    for rec in lean_due(cfg, records):
+        rec.update(lean_taken=True, queued={"verb": "answer", "text": rec["lean"]})
+        dispatch_state.write(cfg.state_dir, rec)
+        line = f"{rec['item']} asked {rec['question']!r} and no one answered in {cfg.lean_after_min} min: it proceeds on its lean, {rec['lean']}"
+        say(line)
+        notify(f"dispatch:{rec['item']}:{rec['round']}:lean", line)
 
 
 def start_queued(cfg: Config, records: List[dict], say: Say, popen: Callable, run: Callable,
