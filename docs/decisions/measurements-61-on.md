@@ -170,7 +170,7 @@ Status: Registered 2026-12-22 and amended 2026-12-23, before any sample; the sam
 started after both the dispatcher bug fixes (arm method, denial guard, auto-resume) and the fix-round inputs (hand-check comment,
 review body, failing check log) are live in the main checkout. A fix that lands mid-sample is named in the result with its commit.
 Registered: 5574c38adb38d1b79b611a00b3146ac432a3d313
-Amended: the sha of the amending commit is cited here once it lands.
+Amended: 0043e782f92e946dae65d687c0d27f24a7169259
 
 Question: with the causes of [M-68](#m-68-dispatcher-jobs-that-finish-unattended-after-the-self-recovery-fixes)'s first ten items
 fixed in the dispatcher, do Havne's dispatch jobs reach a mergeable pull request with no person stepping in, often enough to turn
