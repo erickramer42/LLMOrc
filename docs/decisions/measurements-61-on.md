@@ -187,20 +187,24 @@ Retries, resumes and fix rounds the dispatcher starts itself are not interventio
 
 Excluded outcomes (closed list, fixed before any sample): an item leaves the counted denominator only when it ends in one of these,
 each a person's call that no dispatcher change could have prevented: (a) a scope question whose answer is a person's decision, and
-the job did not take its own lean as the answer; (b) a change closed by a hand check on its quality; (c) a lane or a person takes
-the branch or the item while the job runs; (d) a policy question the brief could not have answered. An outcome the dispatcher could
-have caught stays counted: a dropped or blocked item, a lost job, an arm failure, a no-change finish, a wait on another item, a
-question about where a named input lives. A batch of items that share one cause counts once, in the denominator and in the faults.
+the job did not take its own lean as the answer; (b) a lane or a person takes the branch or the item while the job runs, and the job
+had no fault on record at that point (no red check, held item, stall or budget stop); (c) a policy question the brief could not
+have answered. An outcome the dispatcher could have caught stays counted: a change closed by a hand check on its quality, a
+takeover of a stuck or failing job, a dropped or blocked item, a lost job, an arm failure, a no-change finish, a wait on another
+item, a question about where a named input lives. A batch of items that share one cause counts once, in the denominator and in the faults.
 
 Measures: both shares; the dispatcher fault count (counted items that ended in a fault the dispatcher owns, a shared cause counted
 once); interventions by kind and by cause; blocked, lost and unverified counts; for each cause M-68's first
 ten items showed (a person's review never in a fix brief, a fix round on a run still in progress, a fix round's cold build, a
 retry started beside a live round, a wall stop with no resume), whether it recurs.
 
-Prediction (2026-12-23, before any sample): counted share 40 to 85%, central 64% (9 of 14 counted); dispatcher fault count 0 to 2,
-central 1; the M-68 rule share lower, 30 to 60% of 20. Basis: replaying M-68's first 20 items with every fix gives 6 certain and 11
-at best unattended; the closed list moves about five of the seven items that end in a person's call or a settled state out of the
-denominator, leaving 13 to 15 counted; the most common intervention is a push by a person after a hand check.
+Prediction (2026-12-23, before any sample): counted share 35 to 65%, central 50% (9 of 18 counted); dispatcher fault count 0 to 2,
+central 1; the M-68 rule share 30 to 60% of 20, within a few points of the counted share. Basis: replaying M-68's first 20 items
+with every fix gives 6 certain and 11 at best unattended; of M-68's seven items that ended in a person's call or a settled
+state, the closed list moves out one or two (core-tidies' scope question; plugin-howto-data's policy question if the brief could
+not have answered it), while the quality close (test-only-observers), the takeover of a failing job (phone-slice), the wall stop
+(boot-triage) and the three settled states stay counted, leaving 18 or 19 counted; the most common intervention is a push by a
+person after a hand check.
 
 Ship rule: 20 items; a counted share of 70% or more with a fault count of 0 or 1 turns on the dispatcher for this repository
 (roadmap item dispatch-llmorch). Below 70%, or with 2 or more faults, the dispatcher stays Havne-only and the result lists each
