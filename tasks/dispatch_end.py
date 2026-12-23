@@ -90,6 +90,19 @@ def trouble(pull: Pull) -> Optional[str]:
     return None
 
 
+def trouble_now(hub: Hub, pull: Pull) -> Optional[str]:
+    """trouble(pull), except that a request for changes made at an earlier head is not trouble: the fix round pushed past it, so
+    only a new review lifts it and a model round has nothing to fix; unread or unknown heads leave it as trouble."""
+    problem = trouble(pull)
+    if problem != "held" or pull["mergeable"] == "CONFLICTING":
+        return problem
+    try:
+        heads = hub.change_heads(pull["number"])
+    except HubError:
+        return problem
+    return None if heads and pull["head"] not in heads else problem
+
+
 def _hand_blockers(cfg: Config, pull: Pull) -> List[str]:
     try:
         found = pr_hand_check.open_blockers(Board(), cfg.github, pull["number"], pull["head"])
@@ -145,6 +158,20 @@ def overlapping(pull: Pull, others: List[Pull]) -> Optional[int]:
     """The number of another open job pull request that changes one of the same files."""
     mine = set(pull["files"])
     return next((o["number"] for o in others if o["number"] != pull["number"] and mine & set(o["files"])), None)
+
+
+def others(hub: Hub, records: List[dict], rec: dict) -> List[Pull]:
+    """The open pull requests of the other items' jobs, whatever state their records are in, as GitHub shows them."""
+    out = []
+    for other in dispatch_state.latest_per_pr(records):
+        if other["item"] != rec["item"] and other["state"] not in ("merged", "closed", "dropped"):
+            try:
+                pull = hub.view(other["pr"])
+            except HubError:
+                continue
+            if pull["state"] == "OPEN":
+                out.append(pull)
+    return out
 
 
 def disarm_confirmed(hub: Hub, number: int) -> None:
@@ -311,7 +338,7 @@ def handle(cfg: Config, hub: Hub, rec: dict, others: List[Pull]) -> Dict[str, ob
     if pull.checks == "red" and pull.running:
         return {"state": "held", "note": RED_RUNNING}
     try:
-        problem = trouble(pull) or held_problem(cfg, pull) or person_problem(cfg, hub, pull)
+        problem = trouble_now(hub, pull) or held_problem(cfg, pull) or person_problem(cfg, hub, pull)
     except ReviewUnread as exc:
         return {"state": "held", "note": f"the review records could not be read, never armed: {exc}"}
     if problem:
@@ -344,6 +371,8 @@ def report(rec: dict, cfg: Config) -> str:
 
 def update(state_dir, rec: dict, changes: dict) -> dict:
     rec.update({k: v for k, v in changes.items() if k not in ("trouble", "cold_wait")})
+    if changes.get("state") in ("merged", "closed"):
+        rec["undisposed"] = True
     if rec["state"] in FAULTS:
         rec["fault"] = rec["state"]
     dispatch_state.write(state_dir, rec)

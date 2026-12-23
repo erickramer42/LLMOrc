@@ -99,6 +99,14 @@ class Holds(unittest.TestCase):
         got, _ = self.blockers([rec("r1", state="question", pr=1, pid=None), rec("r2", state="draft", pr=2)], max_open=2)
         self.assertIn("max_open 2", got["three"])
 
+    def test_an_answered_round_no_longer_holds_its_area(self):
+        old = dict(rec("old", state="question", area="x", pid=None), round=0)
+        new = dict(rec("old", state="merged", pr=4, area="x"), round=1)
+        got, _ = self.blockers([old, new])
+        self.assertIsNone(got["one"])
+        got, _ = self.blockers([old, dict(new, state="running")])
+        self.assertIn("area x", got["one"])
+
     def test_slots_open_prs_and_memory(self):
         got, _ = self.blockers([rec("r1"), rec("r2")], live=lambda r: True)
         self.assertIsNone(got["one"])
