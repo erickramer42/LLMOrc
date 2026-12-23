@@ -65,7 +65,7 @@ def launch(cfg: Config, rec: dict, popen: Callable = subprocess.Popen) -> bool:
 
 def start_gate(cfg: Config, records: List[dict], free: Optional[Callable[[], Optional[float]]] = None,
                machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait) -> Optional[str]:
-    """Why a start waits (the stop-writes switch, no free job slot, memory under min_free_gb, the build slot held, the GPU loaded), or None."""
+    """Why a start waits (the stop-writes switch, no free job slot, memory under min_free_gb, the GPU loaded), or None."""
     why = stop_writes.reason(project=cfg.project, repo=cfg.github)
     if why:
         return why
@@ -102,6 +102,37 @@ def _finish(cfg: Config, hub: Hub, rec: dict, pushed: Optional[str]) -> dict:
     return {"note": None, **(dispatch_end.handle(cfg, hub, rec, open_others) or {"state": "draft"})}
 
 
+def _reported(cfg: Config, rec: dict, tree: Path, log: Path, run: Callable) -> dict:
+    """A report job's end: its final message kept whole in the state folder and the worktree removed; blocked when it said nothing or pushed its branch."""
+    message = dispatch_job.final(log)
+    if not message:
+        return {"state": "blocked", "note": "the report job ended with no final message"}
+    pushed = _pushed(tree, rec["branch"], run)
+    if pushed:
+        return {"state": "blocked", "head": pushed, "note": "a report job pushed its branch: nothing was reported"}
+    path = cfg.state_dir / "reports" / f"{rec['item']}-{rec['round']}.txt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(message) + "\n", encoding="utf-8")
+    note = f"report in {path}"
+    try:
+        dispatch_job.remove_worktree(cfg, rec, run)
+    except JobError as exc:
+        note += f" (worktree kept: {exc})"
+    return {"state": "reported", "note": note, "report_file": str(path)}
+
+
+def report_text(rec: dict, cfg: Config) -> str:
+    """The report job's message for the coordinator, at most report_lines lines: its own lines, then a pointer to the whole file when they are cut."""
+    try:
+        message = Path(rec["report_file"]).read_text(encoding="utf-8").splitlines()
+    except (KeyError, OSError):
+        return f"{rec['item']} reported: {rec['note']}"
+    lines = [f"{rec['item']} report:", *message]
+    if len(lines) > cfg.report_lines:
+        lines = [*lines[:cfg.report_lines - 1], f"(cut: {rec['report_file']})"]
+    return "\n".join(lines)
+
+
 def _question(line: str, pushed: Optional[str], tree: Path) -> dict:
     """A job that ended on a question: the line as the note, the pushed head kept, no pull request and no arming."""
     return {"state": "question", "question": line, "head": pushed,
@@ -131,6 +162,8 @@ def notice(cfg: Config, rec: dict, notify: Notify) -> None:
     key = f"dispatch:{rec['item']}:{rec['round']}:{rec['state']}"
     if rec["state"] in REPORTED:
         text = dispatch_end.report(rec, cfg)
+    elif rec["state"] == "reported":
+        text = report_text(rec, cfg)
     elif rec["state"] == "draft":
         text = f"{rec['item']} #{rec['pr']} draft"
     elif rec["state"] == "ready" and cfg.arm == dispatch_end.HOLD:
@@ -202,11 +235,13 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
             changes.update(_stopped(hub, rec, dispatch_budget.Trip("cost", "cost: the client stopped at its own max_cost_usd")))
         elif client.code != 0 and not done:
             changes.update(state="failed", note=f"the client exited {client.code} with no result")
-        elif rec["kind"] == "task" and dispatch_job.asked(log) and not dispatch_end.end_check(hub, rec).get("pr"):
-            changes.update(_question(dispatch_job.asked(log), _pushed(tree, rec["branch"], run), tree))
+        elif rec.get("report"):
+            changes.update(_reported(cfg, rec, tree, log, run))
+        elif rec["kind"] == "task" and dispatch_job.asked(log, cfg.report_to) and not dispatch_end.end_check(hub, rec).get("pr"):
+            changes.update(_question(dispatch_job.asked(log, cfg.report_to), _pushed(tree, rec["branch"], run), tree))
         else:
             changes.update(_finish(cfg, hub, rec, _pushed(tree, rec["branch"], run)))
-        if tree and not (changes.get("pr") or rec.get("pr")) and dispatch_job.dirty(tree, run):
+        if tree and not (changes.get("pr") or rec.get("pr") or rec.get("report")) and dispatch_job.dirty(tree, run):
             was = f"{changes['state']} ({changes['stop']})" if changes.get("stop") else changes["state"]
             was = f"question ({changes['note']})" if changes["state"] == "question" else was
             dispatch_job.keep_worktree(cfg, tree, run)

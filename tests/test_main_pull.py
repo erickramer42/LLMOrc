@@ -17,6 +17,8 @@ main_pull = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(main_pull)
 from tasks import pr_service  # noqa: E402
 
+REAL_LIVE_RUNNERS = main_pull.live_runners
+
 HEAD, TARGET = "a" * 40, "b" * 40
 GREEN = [{"databaseId": 7, "status": "completed", "conclusion": "success", "headSha": TARGET}]
 SERVER_IMPORTS = """
@@ -98,6 +100,51 @@ class RunTimeoutTests(unittest.TestCase):
 
 
 class MainPullTests(unittest.TestCase):
+    def setUp(self):
+        patch = mock.patch.object(main_pull, "live_runners", return_value=[])
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_a_live_dispatch_runner_refuses_a_pull_and_defers_a_when_green(self):
+        live = lambda: ["fix-3 of havne (runner pid 4242)", "doc-1 of toy (runner pid 77)"]  # noqa: E731
+        run = FakeRun()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = main_pull.main([], run, FakeHold(run), runners=live)
+        self.assertEqual(code, 1)
+        self.assertEqual(out.getvalue().count("\n"), 1)
+        self.assertIn("refused: dispatch job fix-3 of havne (runner pid 4242), doc-1 of toy (runner pid 77) is running", out.getvalue())
+        self.assertEqual(run.ran("git", "merge", "--ff-only"), [])
+        run = FakeRun()
+        run.replies[("gh", "run", "watch")] = (0, "")
+        with mock.patch.dict(os.environ, {"LLMORC_MAIN_PULL": "1"}):
+            line = main_pull.when_green(run, FakeHold(run), runners=live)
+        self.assertTrue(line.startswith("deferred: dispatch job fix-3 of havne (runner pid 4242)"), line)
+        self.assertEqual(run.ran("git", "merge", "--ff-only"), [])
+        run = FakeRun()
+        run.replies[("git", "rev-parse", "origin/dev")] = (0, HEAD)
+        self.assertEqual(main_pull.pull(run, FakeHold(run), runners=live), f"up to date at {HEAD[:12]}")
+
+    def test_live_runners_names_a_running_job_whose_runner_is_alive(self):
+        from tasks import dispatch_state
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            entry = {"root": str(root), "github": "o/r", "dispatch": {"client": "agent", "settings_flag": "--settings",
+                                                                        "worktree_root": str(root / "trees")}}
+            projects = root / "projects.json"
+            projects.write_text(json.dumps({"projects": {"havne": entry, "toy": {"root": str(root)}}}), encoding="utf-8")
+            state = root / "dispatch" / "havne"
+            for item, rnd, pid, status in (("fix-3", 0, os.getpid(), "running"), ("old-1", 0, 2 ** 22 + 7, "running"),
+                                           ("done-2", 0, os.getpid(), "merged")):
+                rec = dispatch_state.new_record(item, "fix", "t", "m", "e", False, None, rnd)
+                rec.update(runner_pid=pid, state=status)
+                dispatch_state.write(state, rec)
+            with mock.patch.dict(os.environ, {"LLMORCH_PROJECTS_FILE": str(projects), "LLMORCH_RECORDS_DIR": tmp}):
+                self.assertEqual(REAL_LIVE_RUNNERS(), [f"fix-3 of havne (runner pid {os.getpid()})"])
+                projects.write_text("{", encoding="utf-8")
+                with self.assertRaisesRegex(main_pull.Refused, "projects.json could not be read for its dispatch runners"):
+                    REAL_LIVE_RUNNERS()
+
     def test_pulls_only_when_safe(self):
         mcp_change = (0, "mcp_server/task_tools.py\nllmorch/debate.py\nREADME.md")
         board_change = (0, "tasks/board.py")

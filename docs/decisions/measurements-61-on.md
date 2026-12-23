@@ -197,7 +197,7 @@ in a changed file and an unhedged reason, unless a veto keeps the hand check (a 
 passing repro, a missing or failed row); it only turns "waiting: hand check" into a REQUEST_CHANGES.
 [M-54](measurements-48-59.md#m-54-the-hosted-blocker-check-on-pull-request-reads-live) scores the check, not this set.
 
-Design: a second score over M-54's blind labels at M-54's stop, as [M-63](measurements-63-64.md#m-63-a-written-repro-of-a-stored-havne-blocker-run-at-its-head-on-m-54s-labels)
+Design: a second score over M-54's blind labels at M-54's stop, as [M-63](measurements-61-64.md#m-63-a-written-repro-of-a-stored-havne-blocker-run-at-its-head-on-m-54s-labels)
 rides on them: no new sample, label, model call or GPU; the release reads stored rows and files, so a replay equals the live decision.
 
 Sample: M-54's arm A blockers at its stop (80, or what 2026-12-28 gives; about 48 supported and 18 on pull requests with no

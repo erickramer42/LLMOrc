@@ -95,7 +95,7 @@ def start(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatc
         except dispatch_end.NotUnarmed as exc:
             return f"no retry for {rec['item']}: {exc}"
     new = dispatch_state.new_record(rec["item"], kind, rec["text"], rec["model"], rec["effort"], rec["safety"],
-                                    rec["area"], rec["round"] + 1, rec.get("intent"))
+                                    rec["area"], rec["round"] + 1, rec.get("intent"), rec.get("report", False))
     new.update(pr=rec.get("pr"), head=rec.get("head"), lane=f"{cfg.lane_name}{dispatch_state.lane_number(records)}",
                retry=mode, prev_worktree=rec.get("worktree"), note=f"retry after {rec['state']}",
                avoid_call=rec.get("stop_call") if rec.get("stop") == "tool" else None)
@@ -111,7 +111,7 @@ def _continue(cfg: Config, rec: dict, records: List[dict], notify: dispatch_run.
     if rec["state"] == "stopped" and not _ahead(cfg, rec, run):
         return f"{rec['item']}: not continued after its {rec['stop']} budget: its branch has no commit"
     new = dispatch_state.new_record(rec["item"], "task", rec["text"], rec["model"], rec["effort"], rec["safety"],
-                                    rec["area"], rec["round"] + 1, rec.get("intent"))
+                                    rec["area"], rec["round"] + 1, rec.get("intent"), rec.get("report", False))
     new.update(lane=f"{cfg.lane_name}{dispatch_state.lane_number(records)}", retry="reuse", prev_worktree=rec["worktree"],
                continued=rec["stop"], note=f"continued by the dispatcher after its {rec['stop']} budget")
     records.append(new)
@@ -160,9 +160,7 @@ def restart_command(cfg: Config, rec: dict, run: Callable = subprocess.run) -> s
     return base % f"drop {rec['item']} --why <reason>" if rec["state"] in ("blocked", "stopped") else ""
 
 
-def resume(cfg: Config, item: str, records: List[dict], popen: Callable = subprocess.Popen,
-           run: Callable = subprocess.run) -> str:
-    """A new round of an unfinished item, or of a stopped one with unpushed commits, in its own worktree; refused for any other state."""
+def _resume_args(cfg: Config, item: str, records: List[dict], run: Callable) -> Tuple[dict, str, dict]:
     rec = dispatch_state.latest(records, item)
     if rec is None or rec["state"] not in ("unfinished", "stopped"):
         raise JobError(f"{item}: resume takes an unfinished or stopped job, not {rec['state'] if rec else 'none'}")
@@ -171,11 +169,10 @@ def resume(cfg: Config, item: str, records: List[dict], popen: Callable = subpro
         raise JobError(f"{item}: its worktree {kept} is gone: nothing to resume")
     if rec["state"] == "stopped" and not unpushed(rec, run):
         raise JobError(f"{item}: stopped with no unpushed commits in {kept}: nothing to resume")
-    return _new_round(cfg, rec, popen, f"resume after {rec['state']}", "resume")
+    return rec, f"resume after {rec['state']}", {}
 
 
-def answer(cfg: Config, item: str, text: str, records: List[dict], popen: Callable = subprocess.Popen) -> str:
-    """A new round of an item that ended on a question, in its own worktree with the person's answer in the brief."""
+def _answer_args(item: str, text: str, records: List[dict]) -> Tuple[dict, str, dict]:
     rec = dispatch_state.latest(records, item)
     if rec is None or rec["state"] != "question":
         raise JobError(f"{item}: answer takes a job that asked a question, not {rec['state'] if rec else 'none'}")
@@ -184,25 +181,77 @@ def answer(cfg: Config, item: str, text: str, records: List[dict], popen: Callab
     kept = rec.get("worktree")
     if not kept or not Path(kept).is_dir():
         raise JobError(f"{item}: its worktree {kept} is gone: drop it and re-queue, the branch has the pushed work")
-    return _new_round(cfg, rec, popen, f"answer to: {rec.get('question')}", "answer",
-                      question=rec.get("question"), answer=text.strip())
+    return rec, f"answer to: {rec.get('question')}", {"question": rec.get("question"), "answer": text.strip()}
+
+
+def resume(cfg: Config, item: str, records: List[dict], popen: Callable = subprocess.Popen,
+           run: Callable = subprocess.run) -> str:
+    """A new round of an unfinished item, or of a stopped one with unpushed commits, in its own worktree; refused for any other state. At a closed start gate the resume is kept on the record and `fill` starts it first."""
+    rec, note, fields = _resume_args(cfg, item, records, run)
+    return _new_round(cfg, rec, popen, note, "resume", **fields)
+
+
+def answer(cfg: Config, item: str, text: str, records: List[dict], popen: Callable = subprocess.Popen) -> str:
+    """A new round of an item that ended on a question, in its own worktree with the person's answer in the brief. At a closed start gate the answer is kept on the record and `fill` starts it first."""
+    rec, note, fields = _answer_args(item, text, records)
+    return _new_round(cfg, rec, popen, note, "answer", **fields)
 
 
 def _new_round(cfg: Config, rec: dict, popen: Callable, note: str, verb: str, **fields) -> str:
-    """The next round of a task in the kept worktree, started under the start lock when the gate is open."""
-    kept = rec["worktree"]
+    """The next round of a task in the kept worktree, started under the start lock when the gate is open, else kept on the record."""
     with dispatch_state.start_lock(cfg.state_dir):
         disk = dispatch_state.read_all(cfg.state_dir)
         waits = dispatch_run.start_gate(cfg, disk)
         if waits:
-            raise JobError(f"{rec['item']}: no {verb}: {waits}")
-        new = dispatch_state.new_record(rec["item"], "task", rec["text"], rec["model"], rec["effort"], rec["safety"],
-                                        rec["area"], rec["round"] + 1, rec.get("intent"))
-        new.update(lane=f"{cfg.lane_name}{dispatch_state.lane_number(disk)}", retry="reuse", prev_worktree=kept,
-                   note=note, **fields)
-        if not dispatch_run.launch(cfg, new, popen):
-            raise JobError(f"{rec['item']}: {new['note']}")
+            rec["queued"] = {"verb": verb, "text": fields.get("answer")}
+            dispatch_state.write(cfg.state_dir, rec)
+            return f"{rec['item']}: {verb} kept, it waits: {waits}; fill starts it before any new item"
+        return _round(cfg, rec, popen, note, verb, disk, **fields)
+
+
+def _round(cfg: Config, rec: dict, popen: Callable, note: str, verb: str, disk: List[dict], **fields) -> str:
+    """The next round of a task in the kept worktree; the caller holds the start lock and has passed the start gate."""
+    kept = rec["worktree"]
+    new = dispatch_state.new_record(rec["item"], "task", rec["text"], rec["model"], rec["effort"], rec["safety"],
+                                    rec["area"], rec["round"] + 1, rec.get("intent"), rec.get("report", False))
+    new.update(lane=f"{cfg.lane_name}{dispatch_state.lane_number(disk)}", retry="reuse", prev_worktree=kept,
+               note=note, **fields)
+    if not dispatch_run.launch(cfg, new, popen):
+        raise JobError(f"{rec['item']}: {new['note']}")
     return f"{rec['item']} {verb}{'d' if verb.endswith('e') else 'ed'} as {new['lane']} in {kept}"
+
+
+QUEUED_STATES = {"answer": ("question",), "resume": ("unfinished", "stopped")}
+
+
+def queued(records: List[dict]) -> List[dict]:
+    """The latest record of each item that holds an answer or a resume kept for the start gate."""
+    return [r for r in dispatch_state.latest_per_item(records)
+            if (r.get("queued") or {}).get("verb") and r["state"] in QUEUED_STATES.get(r["queued"]["verb"], ())]
+
+
+def start_queued(cfg: Config, records: List[dict], say: Say, popen: Callable, run: Callable,
+                 free: Callable, machine: Callable) -> bool:
+    """Starts each kept answer or resume while the start gate is open, before any new item; True when one still waits.
+    The caller holds the start lock."""
+    waiting = False
+    for rec in queued(records):
+        verb, text = rec["queued"]["verb"], rec["queued"].get("text")
+        waits = dispatch_run.start_gate(cfg, records, free, machine)
+        if waits:
+            say(f"{rec['item']}: its {verb} waits: {waits}")
+            waiting = True
+            continue
+        try:
+            note, fields = (_answer_args(rec["item"], text or "", records)[1:] if verb == "answer"
+                            else _resume_args(cfg, rec["item"], records, run)[1:])
+            say(_round(cfg, rec, popen, note, verb, records, **fields))
+        except (JobError, OSError) as exc:
+            say(f"{rec['item']}: its {verb} is dropped: {exc}")
+            rec.pop("queued", None)
+            dispatch_state.write(cfg.state_dir, rec)
+        records[:] = dispatch_state.read_all(cfg.state_dir)
+    return waiting
 
 
 def dispose(cfg: Config, rec: dict, state: str, notify, say: Say, run: Callable) -> None:
@@ -234,7 +283,7 @@ def retry_all(cfg: Config, hub: Optional[Hub], records: List[dict], notify: disp
               popen: Callable = subprocess.Popen, run: Callable = subprocess.run,
               free: Callable = dispatch_job.free_gb,
               machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait) -> None:
-    """Retries each faulted item once while a slot is free and the machine gate (build slot, GPU) is open; a second fault is blocked and reported; a faulted job whose pull request is merged or closed is settled, not retried."""
+    """Retries each faulted item once while a slot is free and the machine gate (the GPU) is open; a second fault is blocked and reported; a faulted job whose pull request is merged or closed is settled, not retried."""
     hub = hub or Hub(cfg.github)
     for rec in [*faulted(records), *paused(records)]:
         if rec.get("pr") and _settled(cfg, hub, rec, notify, say, run):

@@ -1,4 +1,4 @@
-"""Queued items that need no job: the branch is already on the remote and the dispatcher did not push it, or a merged job did this text."""
+"""Queued items that need no job: the branch is already on the remote and the dispatcher did not push it, or a merged job (a report job for a report item) did this text."""
 
 import subprocess
 from typing import Callable, List, Optional
@@ -18,9 +18,11 @@ def _remote_branch(cfg: Config, branch: str, run: Callable) -> bool:
 
 def reason(cfg: Config, item: dispatch_queue.Item, records: List[dict], run: Callable = subprocess.run) -> Optional[str]:
     """Why the item must not start, or None. An item with a job record never reaches here, so a branch of its name on the remote was pushed by someone else."""
-    twin = next((r for r in records if r["state"] == "merged" and r["item"] != item.id and r["text"] == item.text), None)
+    done = "reported" if item.report else "merged"
+    twin = next((r for r in records if r["state"] == done and bool(r.get("report")) == item.report and r["item"] != item.id
+                 and r["text"] == item.text), None)
     if twin:
-        return f"same text as {twin['item']}, which merged as #{twin.get('pr')}"
+        return f"same text as {twin['item']}, which {'reported' if item.report else 'merged as #' + str(twin.get('pr'))}"
     if _remote_branch(cfg, f"dispatch/{item.id}", run):
         return f"branch dispatch/{item.id} is on the remote and the dispatcher did not push it"
     return None
@@ -28,7 +30,7 @@ def reason(cfg: Config, item: dispatch_queue.Item, records: List[dict], run: Cal
 
 def skip(cfg: Config, item: dispatch_queue.Item, why: str, notify: Callable[[str, str], str]) -> dict:
     """The item's record written as stale with the reason, and report_to told in one line."""
-    rec = dispatch_state.new_record(item.id, "task", item.text, item.model, item.effort, item.safety, item.area, intent=item.intent)
+    rec = dispatch_state.new_record(item.id, "task", item.text, item.model, item.effort, item.safety, item.area, intent=item.intent, report=item.report)
     rec.update(state=STATE, note=why, ended=dispatch_state.stamp())
     dispatch_state.write(cfg.state_dir, rec)
     notify(f"dispatch:{item.id}:stale", f"{item.id} not started, stale: {why}; drop its line from the roadmap")

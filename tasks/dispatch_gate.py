@@ -1,4 +1,4 @@
-"""What holds a dispatch job back on this machine: the build slots, the GPU, and the build line a running job's call waits in (ADR-0143, ADR-0168)."""
+"""What holds a dispatch job back on this machine: the GPU, and the build line a running job's call waits in, with the status line of the build slots (ADR-0143, ADR-0168)."""
 
 import time
 from pathlib import Path
@@ -7,8 +7,6 @@ from typing import Callable, Optional
 from agent_tools import build_lock, lane_config, lane_status, turn
 from tasks.dispatch_config import Config
 from tasks.projects import ProjectError, load_project
-
-SLOT_HELD = "the build slot is held by "
 
 
 def _project(cfg: Config):
@@ -60,18 +58,6 @@ def gpu_holder() -> str:
     return build_lock.loaded_model()
 
 
-def slot_holder(cfg: Config, proj=None, now: Optional[float] = None) -> str:
-    """The trees holding the build slots and for how long, with a widened slot's fallback time, when every slot runs as
-    many builds as it has places; empty while one has room or none is configured."""
-    proj = proj or _project(cfg)
-    root = state_folder(proj)
-    if not root:
-        return ""
-    now = time.time() if now is None else now
-    found, rules = build_lock.live_holders(root, now), turn.slot_rules(proj)
-    return build_lock.describe(found, rules, now) if build_lock.full(found, rules, now) else ""
-
-
 def slots_line(cfg: Config, proj=None, now: Optional[float] = None) -> str:
     """Each build slot's holders, or free, and a widened slot's count and fallback time; empty for one plain free slot
     or no state folder."""
@@ -91,15 +77,7 @@ def slots_line(cfg: Config, proj=None, now: Optional[float] = None) -> str:
     return "build slots: " + "; ".join(parts)
 
 
-def slot_blocked(reason: Optional[str]) -> bool:
-    """Whether a start's blocker is the held build slot."""
-    return bool(reason) and reason.startswith(SLOT_HELD)
-
-
-def machine_wait(cfg: Config, proj=None, now: Optional[float] = None, gpu: Callable[[], str] = gpu_holder) -> Optional[str]:
-    """Why a start waits for the machine (every build slot full, the GPU loaded), or None; memory is the caller's own check."""
-    held = slot_holder(cfg, proj, now)
-    if held:
-        return f"{SLOT_HELD}{held}"
+def machine_wait(cfg: Config, gpu: Callable[[], str] = gpu_holder) -> Optional[str]:
+    """Why a start waits for the machine (the GPU loaded), or None; a held build slot holds no start, the job waits at its first build, and memory is the caller's own check."""
     loaded = gpu() if cfg.wait_gpu else ""
     return f"the GPU holds {loaded}" if loaded else None

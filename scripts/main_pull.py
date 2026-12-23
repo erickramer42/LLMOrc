@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tasks import pool_budget, pr_notify, pr_service  # noqa: E402
+from tasks import dispatch_config, dispatch_state, pool_budget, pr_notify, pr_service  # noqa: E402
 from tasks.board import Board  # noqa: E402
 from tasks.projects import projects_path  # noqa: E402
 
@@ -40,6 +40,7 @@ RESTART_FILES = ("llmorch/__init__.py", "llmorch/adjudication.py", "llmorch/agen
                  "llmorch/local_reader.py", "llmorch/thread_roles.py", "llmorch/ui_copy_prompt.py")
 Run = Callable[[List[str], Optional[dict]], subprocess.CompletedProcess]
 Hold = Callable[[], ContextManager[None]]
+Runners = Callable[[], List[str]]
 
 
 class Refused(Exception):
@@ -134,6 +135,24 @@ def hold_pools():
         yield
 
 
+def live_runners() -> List[str]:
+    """Each live dispatch job of every project with a dispatch block, as `item of project (runner pid N)`."""
+    path = projects_path()
+    try:
+        projects = json.loads(path.read_text(encoding="utf-8"))["projects"] if path.is_file() else {}
+        names = [n for n, entry in projects.items() if isinstance(entry, dict) and "dispatch" in entry]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise Refused(f"{path.name} could not be read for its dispatch runners: {exc}") from None
+    found = []
+    for name in names:
+        try:
+            records = dispatch_state.read_all(dispatch_config.load(name, path).state_dir)
+        except (dispatch_config.DispatchError, OSError) as exc:
+            raise Refused(f"the dispatch records of {name} could not be read: {exc}") from None
+        found += [f"{r['item']} of {name} (runner pid {r['runner_pid']})" for r in records if dispatch_state.live(r)]
+    return found
+
+
 def _summary(head: str, target: str, run_id: int, changed: List[str],
              restart: List[str], board: List[str], held: List[str]) -> str:
     parts = [f"pulled {head[:12]}..{target[:12]} ({len(changed)} files, CI run {run_id} passed)",
@@ -149,9 +168,10 @@ def _summary(head: str, target: str, run_id: int, changed: List[str],
     return "; ".join(parts)
 
 
-def pull(run: Run = _run, hold: Hold = hold_pools, idle: bool = False) -> str:
-    """Pulls, or raises Refused; returns the summary line. With idle, any
-    claimed task refuses it."""
+def pull(run: Run = _run, hold: Hold = hold_pools, idle: bool = False, runners: Optional[Runners] = None) -> str:
+    """Pulls, or raises Refused; returns the summary line. A live dispatch
+    runner refuses it, since the files under its job change on the merge;
+    with idle, any claimed task refuses it too."""
     branch = _out(run, ["git", "symbolic-ref", "--short", "HEAD"])
     if branch != BRANCH:
         raise Refused(f"the checkout is on {branch}, not {BRANCH}")
@@ -169,6 +189,10 @@ def pull(run: Run = _run, hold: Hold = hold_pools, idle: bool = False) -> str:
     changed = _out(run, ["git", "diff", "--no-renames", "--name-only", head, target]).splitlines()
     restart = [p for p in changed if p in RESTART_FILES]
     board = [p for p in changed if p in BOARD_CODE]
+    running = (runners or live_runners)()
+    if running:
+        raise Refused(f"dispatch job {', '.join(running)} is running, and its runner and client read this "
+                      "checkout's files: pull once it ends")
     with hold() if board else contextlib.nullcontext():
         held = claimed(run) if idle or restart or board else []
         if idle and held:
@@ -177,9 +201,9 @@ def pull(run: Run = _run, hold: Hold = hold_pools, idle: bool = False) -> str:
     return _summary(head, target, run_id, changed, restart, board, held)
 
 
-def when_green(run: Run = _run, hold: Hold = hold_pools) -> str:
+def when_green(run: Run = _run, hold: Hold = hold_pools, runners: Optional[Runners] = None) -> str:
     """Waits once on origin/dev's newest push run of CI, then pulls when it
-    passed and no task is claimed; returns a line led by pulled, red or deferred."""
+    passed and no task is claimed or dispatch job runs; returns a line led by pulled, red or deferred."""
     if os.environ.get("LLMORC_MAIN_PULL") != "1":
         return "deferred: LLMORC_MAIN_PULL=1 is not set, so this run may not move the checkout"
     try:
@@ -197,7 +221,7 @@ def when_green(run: Run = _run, hold: Hold = hold_pools) -> str:
         if latest.get("conclusion") != "success":
             return (f"red: CI run {latest['databaseId']} for {target[:12]} "
                     f"concluded {latest.get('conclusion')}")
-        return f"pulled: {pull(run, hold, idle=True)}"
+        return f"pulled: {pull(run, hold, idle=True, runners=runners)}"
     except Refused as exc:
         return f"deferred: {exc}"
 
@@ -215,12 +239,12 @@ def tell(inbox: Path, text: str) -> str:
 
 
 def main(argv: Optional[List[str]] = None, run: Run = _run, hold: Hold = hold_pools,
-         send: Callable[[Path, str], str] = tell) -> int:
+         send: Callable[[Path, str], str] = tell, runners: Optional[Runners] = None) -> int:
     parser = argparse.ArgumentParser(
         description=f"Fast-forward this checkout's {BRANCH} to origin/{BRANCH} once that "
-                    "commit's push CI run passed; refuses a change to the board's code while "
-                    "a worker-pool pass runs, and names the tasks claimed through the MCP "
-                    "servers. Prints one line.")
+                    "commit's push CI run passed; refuses while a dispatch job's runner is live, "
+                    "refuses a change to the board's code while a worker-pool pass runs, and names "
+                    "the tasks claimed through the MCP servers. Prints one line.")
     parser.add_argument("--when-green", action="store_true",
                         help="wait once on the newest CI run, pull only when it passed and no "
                              "task is claimed, and send the line to --session (ADR-0043)")
@@ -230,14 +254,14 @@ def main(argv: Optional[List[str]] = None, run: Run = _run, hold: Hold = hold_po
     if args.when_green != (args.session is not None):
         parser.error("--when-green and --session go together")
     if args.when_green:
-        line = when_green(run, hold)
+        line = when_green(run, hold, runners)
         print(line, flush=True)
         why = send(args.session, line)
         if why:
             print(f"not sent: {why}", flush=True)
         return 0 if line.startswith("pulled") and not why else 1
     try:
-        print(pull(run, hold), flush=True)
+        print(pull(run, hold, runners=runners), flush=True)
     except Refused as exc:
         print(f"refused: {exc}", flush=True)
         return 1

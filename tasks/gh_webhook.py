@@ -36,6 +36,8 @@ PORT = 8775
 Action = Tuple[str, Optional[object]]
 MAIN_CI, PR_CI, PRECHECK, WATCH, REGISTER = "main_ci", "pr_ci", "precheck", "watch", "register"
 CI_LINE = "ci_line"
+MERGED_LINE = "merged_line"
+TITLE_CAP = 120
 FILL = "fill"
 BRANCH_REF = "refs/heads/"
 REVIEW_ACTIONS = {"submitted", "edited", "dismissed"}
@@ -101,7 +103,8 @@ def route(event: str, payload: dict, line_only: bool = False) -> List[Action]:
             if payload.get("action") != "closed":
                 return []
             merged = pull.get("merged") is True and isinstance(number, int)
-            return ([(WATCH, number)] if merged else []) + [(FILL, None)]
+            title = " ".join(str(pull.get("title") or "").split())[:TITLE_CAP]
+            return ([(WATCH, number), (MERGED_LINE, (number, title))] if merged else []) + [(FILL, None)]
         run = ci_line.run_of(payload) if event == "workflow_run" else None
         return [(CI_LINE, run)] if run else []
     action = str(payload.get("action") or "")
@@ -151,6 +154,9 @@ def _hook(board: Board, project: str, github: Callable[[], GitHub], name: str, a
         return _register(board, project, github, *arg)
     if name == FILL:
         return dispatch_event.start_fill(board, project)
+    if name == MERGED_LINE:
+        got = pr_notify.note(board, project, f"merged-line pr {arg[0]}", f"merged #{arg[0]} {arg[1]}".rstrip())
+        return [got] if got else []
     if name == CI_LINE:
         return (ci_line.announce(board, project, github, arg) + land_event.fire(board, project, github, arg)
                 + dispatch_event.fire(board, project, arg[1], ci_line.held(board, project, arg)))

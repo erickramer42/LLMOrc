@@ -197,18 +197,15 @@ class MemoryAcrossSlots(SlotCase):
 
 
 class StatusNamesEachHolder(SlotCase):
-    def test_the_holders_are_named_by_slot_with_the_fallback_time_and_full_means_no_place_left(self):
-        rules = {"build": WIDE, "wsl": WSL}
-        now = UNTIL - 60
+    def test_the_live_holders_are_named_by_slot_and_a_gone_one_is_left_out(self):
         alive = {"is_alive": lambda pid: pid != DEAD, "windows": False, "table": lambda: None}
         self.place(tree="/w/a", winpid=LIVE)
         self.place("build-wsl.lock", tree="/w/linux", winpid=LIVE)
         self.place("build.2.lock", tree="/w/gone", winpid=DEAD)
         found = build_lock.live_holders(self.root, time.time(), **alive)
         self.assertEqual([(h.slot, h.text.split()[0]) for h in found], [("build", "a"), ("wsl", "linux")])
-        self.assertRegex(build_lock.describe(found, rules, now), r"^a \S+, linux \S+ \(wsl\); build runs 2 at once until 12-25 02:00$")
-        self.assertEqual((build_lock.full(found, rules, now), build_lock.full(found, rules, UNTIL)), (False, True))
-        self.assertEqual(build_lock.describe([], rules, now), "")
+        self.assertRegex(build_lock.describe(found), r"^a \S+, linux \S+ \(wsl\)$")
+        self.assertEqual((build_lock.describe([]), build_lock.live_holder(self.root / "nowhere", time.time())), ("", ""))
 
     def test_a_run_ticketed_in_two_lines_waits_on_the_holders_of_both(self):
         self.place(tree="/w/a", winpid=LIVE)
@@ -235,7 +232,7 @@ class StatusNamesEachHolder(SlotCase):
         self.place("build-wsl.lock", tree="/w/job", winpid=LIVE)
         self.assertRegex(lane_status.verify_line(self.root, "/w/job", time.time()), r"^verify: wsl build lock \S+$")
 
-    def test_a_start_waits_only_while_every_slot_is_full_and_the_status_line_names_each_slot(self):
+    def test_the_status_line_names_each_slots_holders_and_a_widened_slots_fallback_time(self):
         cfg, proj, now = make_config(self.root), object(), UNTIL - 60
         rules = {"build": WIDE, "wsl": WSL}
 
@@ -248,13 +245,11 @@ class StatusNamesEachHolder(SlotCase):
         mine = os.getpid()
         self.place(tree="/w/a", winpid=mine)
         self.place("build-wsl.lock", tree="/w/linux", winpid=mine)
-        self.assertEqual(read(dispatch_gate.slot_holder), "")
-        self.assertIsNone(read(dispatch_gate.machine_wait))
         self.place("build.2.lock", tree="/w/b", winpid=mine)
-        self.assertRegex(read(dispatch_gate.machine_wait), r"^the build slot is held by a \S+, b \S+, linux \S+ \(wsl\); "
-                                                           r"build runs 2 at once until 12-25 02:00$")
         self.assertRegex(read(dispatch_gate.slots_line), r"^build slots: build: a \S+, b \S+ \(2 at once until 12-25 02:00\); "
                                                          r"wsl: linux \S+$")
+        now = UNTIL
+        self.assertRegex(read(dispatch_gate.slots_line), r"^build slots: build: a \S+, b \S+; wsl: linux \S+$")
 
 
     def test_dispatch_status_prints_the_slots_line_before_the_counts(self):

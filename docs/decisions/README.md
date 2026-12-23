@@ -4,7 +4,7 @@
 
 ## [Repo Process](repo-process.md)
 
-How this repository records decisions, checks its comments and Markdown (size, command-to-doc map, gaps), lints its Python, pulls main when green, guards the main checkout's refs, stops every outward write with one switch, describes another codebase as a profile, installs into another repository (with its coordination hooks), scores a codebase's legibility to agents and runs queued roadmap items as headless jobs.
+How this repository records decisions, checks its comments and Markdown (size, command-to-doc map, gaps), lints its Python, pulls main when green, guards the main checkout's refs, stops every outward write with one switch, describes another codebase as a profile, scores a codebase's legibility to agents and runs queued roadmap items as headless jobs.
 
 - ADRs Are Entries in Area Files, and One Check Accepts Both Forms (0067)
 - ADR Size Cap (0018)
@@ -17,8 +17,6 @@ How this repository records decisions, checks its comments and Markdown (size, c
 - Ruff Lints the Python in CI (0099)
 - One Switch Stops Every Outward Write (0103)
 - A Codebase's Legibility to Agents in Seven Pass or Fail Metrics (0109)
-- One Command Installs LLMOrc Into Another Repository (0119)
-- The Plugin Installs a Project's Coordination Hooks Into Its Client Settings (0138)
 - A Dispatcher Runs Queued Roadmap Items as Headless Jobs, Each Ending Merge-Ready (0143)
 - A Recorded Hand Check Lands Its Branch When CI Is Green, With No Model (0144)
 - A Session's Fixed Context Is Counted From Its Sources, With No Model (0145)
@@ -90,11 +88,13 @@ The MCP server itself: package boundary, transports, tokens, audit log, durable 
 
 ## [MCP Deployment and Web API](mcp-web-and-deploy.md)
 
-How the MCP server is packaged and probed, the web API and dashboard it serves beside the MCP endpoint, and the job leases that let several servers share one store.
+How the MCP server is packaged and probed, the web API and dashboard it serves beside the MCP endpoint, the job leases that let several servers share one store, and how one command installs LLMOrc into another repository with its coordination hooks.
 
 - Containers, Probes and Example Deployment (0014)
 - A Web API and Dashboard Beside the MCP Endpoint (0015)
 - Job Leases so Several Servers Share One Job Store (0073)
+- One Command Installs LLMOrc Into Another Repository (0119)
+- The Plugin Installs a Project's Coordination Hooks Into Its Client Settings (0138)
 
 ## [Task Board](task-board.md)
 
@@ -189,9 +189,6 @@ The `agent_tools` commands that read a pull request's CI, its open review items,
 - A Push Goes Out Only When What CI Checks First Passed Locally: Suites With Coverage, the Diff-Coverage Judge, the Mutation Gate (0142)
 - A Project's Repeated Mistakes Are Mined From Its Own Records, Each as a Proposed Check (0147)
 - A Pull Request's CI Cost on One Read (0148)
-- A Check That Fails the Same Way Again and Again Prints a Prompt to Test the Premise, With No Model (0151)
-- A Start, a Brief and a Report Are Checked for Their Shape, and a Lane's Model Against the Start, With No Model (0159)
-- A UI Flow Has a Word Budget, and Contract Phrasing in Its Strings Is Flagged (0163)
 - One Command Lands a Lane's Branch on dev (0164)
 
 ## [Agent Tools: Merges, Fixes and Releases](agent-tools-fixes.md)
@@ -224,13 +221,16 @@ The `agent_tools` commands that dry-run a merge, plan and apply a pull request's
 
 ## [Review Pipeline](review-pipeline.md)
 
-The two local agents, their models, and the deterministic adjudication over their replies: the judge rules, the input checks, the golden suite routing, the runaway diagnostic and how model calls reach a server and overlap.
+The two local agents, their models, and the deterministic adjudication over their replies: the judge rules, the input checks, the golden suite routing, the runaway diagnostic, how model calls reach a server and overlap, the prompt to test the premise after a repeated failure, the shape check on a start, a brief and a report, and a UI flow's word budget.
 
 - Agent Tribunal Model Selection (0001)
 - Rule-Based Adjudication and False-Positive Remediation (0002)
 - Provider Adapter: Ollama and the OpenAI Chat Completions API (0008)
 - Concurrent Agent Calls (0017)
 - A Live-Model Run Waits for a Quiet GPU by Day and Unloads Its Models When It Ends (0088)
+- A Check That Fails the Same Way Again and Again Prints a Prompt to Test the Premise, With No Model (0151)
+- A Start, a Brief and a Report Are Checked for Their Shape, and a Lane's Model Against the Start, With No Model (0159)
+- A UI Flow Has a Word Budget, and Contract Phrasing in Its Strings Is Flagged (0163)
 
 ## [Review Pipeline Checks](review-pipeline-checks.md)
 

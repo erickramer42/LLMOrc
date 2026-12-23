@@ -153,23 +153,15 @@ def live_holders(root: Path, now: float, is_alive=lane_status.alive, windows: bo
     return found
 
 
-def describe(found: list[Held], rules: dict | None = None, now: float = 0.0) -> str:
-    """The holders in one line, a named slot's marked with its name, then each widened slot's count and the time it falls back."""
-    if not found:
-        return ""
-    notes = [f"; {rule.name} runs {rule.note(now)}" for rule in (rules or {}).values() if rule.note(now)]
-    return ", ".join(h.text if h.slot == NAME else f"{h.text} ({h.slot})" for h in found) + "".join(notes)
+def describe(found: list[Held]) -> str:
+    """The holders in one line, a named slot's marked with its name."""
+    return ", ".join(h.text if h.slot == NAME else f"{h.text} ({h.slot})" for h in found)
 
 
 def live_holder(root: Path, now: float, is_alive=lane_status.alive, windows: bool = os.name == "nt",
                 table=test_lock.msys_table) -> str:
     """The trees holding a build slot and for how long, empty when every slot is free or its holder is gone."""
     return describe(live_holders(root, now, is_alive, windows, table))
-
-
-def full(found: list[Held], rules: dict, now: float) -> bool:
-    """Whether every slot runs as many builds as it has places now, so a new build could only wait."""
-    return all(sum(1 for h in found if h.slot == rule.name) >= rule.room(now) for rule in rules.values())
 
 
 def _queued(q: test_lock.Queue, tree: str, now: float, is_alive, windows: bool, table) -> bool:

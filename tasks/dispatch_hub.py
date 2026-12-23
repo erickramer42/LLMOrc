@@ -113,9 +113,9 @@ class Hub:
         except (ValueError, KeyError, TypeError) as exc:
             raise HubError(f"gh pr view {number}: unreadable answer ({type(exc).__name__})") from None
 
-    def arm(self, number: int) -> None:
+    def arm(self, number: int, method: str = "merge") -> None:
         stop_writes.check("dispatch arm", repo=self.repo)
-        self._gh("pr", "merge", str(number), "--repo", self.repo, "--auto", "--merge")
+        self._gh("pr", "merge", str(number), "--repo", self.repo, "--auto", f"--{method}")
 
     def disarm(self, number: int) -> None:
         stop_writes.check("dispatch disarm", repo=self.repo)

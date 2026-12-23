@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import BinaryIO, Callable, List, NamedTuple, Optional, Tuple
 
@@ -26,9 +27,13 @@ SAFETY_LAND = ("Land step for this run, replacing any land step above: this is a
                "above true and say in the body how the change keeps it. Push the branch, write the pull request body "
                "to {body} (untracked), and stop. The runner opens the draft pull request; do not open one, do not mark "
                "it ready, do not arm auto-merge, and do not wait for CI or review.")
+REPORT_LAND = ("Land step for this run, replacing any land step above: this is a report-only job. Push nothing, open no pull "
+               "request, tag nothing and change no tracked file. Put the report the task asks for in your final message, "
+               "commands included, one per line; the runner sends it to the coordinator.")
 BODY_FILE = ".dispatch-body.md"
 DISALLOWED = ("Bash(gh pr merge:*)", "Bash(gh pr ready:*)", "Bash(gh api graphql:*)")
 SAFETY_DISALLOWED = ("Bash(gh pr create:*)",)
+REPORT_DISALLOWED = ("Bash(gh pr create:*)", "Bash(git push:*)", "Bash(git tag:*)")
 FOREGROUND = ("Run every build and test in the foreground and wait for it in the same tool call; never run one in the "
               "background and never end your turn to wait for a result: under this run ending your turn ends the job.")
 TOOL_RULES = ("Tool rules; each of these is denied and costs a turn: write a file with the Write tool, never a heredoc whose "
@@ -49,7 +54,8 @@ STRAYS = ("These uncommitted files are named in no tool call of this task's earl
 ASK = ("When the task, the code and the decisions on record leave a choice you cannot make, and a wrong guess costs more "
        "than a round trip, do not guess: commit and push the branch, open no pull request (this replaces the land step "
        "below), and end your final message with one line `QUESTION: X or Y? lean X`. A person answers and the next "
-       "round continues from your pushed work.")
+       "round continues from your pushed work. That final line is the only way to ask: a message to anyone else "
+       "does not pause the job.")
 ANSWERED = "A person answered your question ({question}): {answer}\n\nContinue from the committed work in this worktree."
 QUESTION_LINE = re.compile(r"^QUESTION:\s*(\S.*)$", re.M)
 QUESTION_CAP = 300
@@ -94,8 +100,17 @@ def prompt(footer: str, state_env: Tuple[Tuple[str, str], ...] = (), avoid: Opti
     return "\n\n".join(parts)
 
 
-def task_with_land(text: str, safety_body: Optional[Path] = None) -> str:
-    return f"{text}\n\n{ASK}\n\n{SAFETY_LAND.format(body=safety_body) if safety_body else LAND}"
+def task_with_land(text: str, safety_body: Optional[Path] = None, report: bool = False, note: str = "") -> str:
+    land = REPORT_LAND if report else SAFETY_LAND.format(body=safety_body) if safety_body else LAND
+    return "\n\n".join(part for part in (text, note, "" if report else ASK, land) if part)
+
+
+def gate_note(cfg: Config, now: Optional[datetime] = None) -> str:
+    """The project's task note while its until time has not passed, else empty: a temporary change to the brief that ends by itself."""
+    if not cfg.task_note:
+        return ""
+    text, until = cfg.task_note
+    return text if (now or datetime.now().astimezone()) < until else ""
 
 
 def argv(cfg: Config, rec: dict, files: Files) -> List[str]:
@@ -107,7 +122,8 @@ def argv(cfg: Config, rec: dict, files: Files) -> List[str]:
         out += [cfg.mcp_flag, str(files.mcp)]
     if cfg.allowed_tools:
         out += ["--allowed-tools", *cfg.allowed_tools]
-    out += ["--disallowed-tools", *DISALLOWED, *(SAFETY_DISALLOWED if rec.get("safety") else ())]
+    out += ["--disallowed-tools", *DISALLOWED, *(SAFETY_DISALLOWED if rec.get("safety") else ()),
+            *(REPORT_DISALLOWED if rec.get("report") else ())]
     cost = cfg.budget("max_cost_usd")
     return out + (["--max-budget-usd", f"{cost:g}"] if cost else [])
 
@@ -331,13 +347,15 @@ def _strays(cfg: Config, rec: dict, tree: Path, run: Callable) -> str:
 
 
 def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int] = None,
-           run: Callable = subprocess.run) -> str:
-    """The brief rendered for the lane: from the item's text for a task, from the pull request for a fix."""
+           run: Callable = subprocess.run, now: Optional[datetime] = None) -> str:
+    """The brief rendered for the lane: from the item's text for a task, from the pull request for a fix; the project's task note is in both while it lasts."""
+    gate = gate_note(cfg, now)
     if pr is not None:
-        return brief.build(proj, lane, pr=pr, only=rec.get("only") or None, note=rec.get("owner_note") or "")
+        return brief.build(proj, lane, pr=pr, only=rec.get("only") or None,
+                           note="\n\n".join(part for part in (rec.get("owner_note") or "", gate) if part))
     task = cfg.state_dir / "tasks" / f"{rec['item']}-{rec['round']}.txt"
     task.parent.mkdir(parents=True, exist_ok=True)
-    text = task_with_land(rec["text"], tree / BODY_FILE if rec["safety"] else None)
+    text = task_with_land(rec["text"], tree / BODY_FILE if rec["safety"] else None, bool(rec.get("report")), gate)
     if rec.get("answer"):
         text = f"{text}\n\n{ANSWERED.format(question=rec.get('question'), answer=rec['answer'])}"
     elif rec.get("continued"):
@@ -370,22 +388,63 @@ def usage(log: Path) -> Tuple[int, int, float, bool]:
     return tokens, cache, cost, done
 
 
-def asked(log: Path) -> Optional[str]:
-    """The `QUESTION:` line that is the last line of the client's final message, from the stream log's result; None when it asked nothing or the stream ended in an error."""
+def final(log: Path) -> List[str]:
+    """The lines of the client's final message, from the stream log's last result; empty when there is none or the stream ended in an error."""
     try:
         lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
-        return None
-    found = None
+        return []
+    found: List[str] = []
     for line in lines:
         try:
             event = json.loads(line)
         except ValueError:
             continue
         if isinstance(event, dict) and event.get("type") == "result":
-            message = str(event.get("result") or "").strip().splitlines()
-            last = QUESTION_LINE.match(message[-1].strip()) if message else None
-            found = None if event.get("is_error") or not last else last.group(1).strip()[:QUESTION_CAP]
+            found = [] if event.get("is_error") else str(event.get("result") or "").strip().splitlines()
+    return found
+
+
+def asked(log: Path, report_to: Optional[str] = None) -> Optional[str]:
+    """The `QUESTION:` line that is the last line of the client's final message, else the last one in a message the client sent to `report_to`; None when it asked nothing or the stream ended in an error."""
+    message = final(log)
+    last = QUESTION_LINE.match(message[-1].strip()) if message else None
+    if last:
+        return last.group(1).strip()[:QUESTION_CAP]
+    return _sent_question(log, report_to) if report_to and _clean_end(log) else None
+
+
+def _stream(log: Path) -> List[dict]:
+    try:
+        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    out = []
+    for line in lines:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict):
+            out.append(event)
+    return out
+
+
+def _clean_end(log: Path) -> bool:
+    ends = [e for e in _stream(log) if e.get("type") == "result"]
+    return bool(ends) and not ends[-1].get("is_error")
+
+
+def _sent_question(log: Path, report_to: str) -> Optional[str]:
+    found = None
+    for event in _stream(log):
+        content = (event.get("message") or {}).get("content")
+        for block in content if isinstance(content, list) else []:
+            if isinstance(block, dict) and block.get("type") == "tool_use" and block.get("name") == "SendMessage":
+                args = block.get("input") or {}
+                if args.get("to") == report_to:
+                    lines = QUESTION_LINE.findall(str(args.get("message") or ""))
+                    found = lines[-1].strip()[:QUESTION_CAP] if lines else found
     return found
 
 
