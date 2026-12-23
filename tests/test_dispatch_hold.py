@@ -112,6 +112,18 @@ class ArmHold(Base):
         self.handle(hub)
         self.assertEqual((self.disk()["x"]["state"], "arm 7" in hub.calls), ("ready", False))
 
+    def test_a_write_that_a_reader_blocks_once_is_tried_again(self):
+        real, tries = os.replace, []
+
+        def replace(src, dst):
+            tries.append(src)
+            if len(tries) == 1:
+                raise PermissionError("in use")
+            real(src, dst)
+        with mock.patch("tasks.dispatch_hold.os.replace", side_effect=replace), mock.patch("tasks.dispatch_hold.time.sleep"):
+            self.hold("arm", "on", "release")
+        self.assertEqual((len(tries), bool(dispatch_hold.arm_held(self.cfg))), (2, True))
+
     def test_the_command_refuses_what_it_cannot_take(self):
         for words, why, said in ((("hold-arm", "on"), None, 'hold-arm on needs --why "<text>"'), (("hold-fill", "pause"), "x", "hold-fill takes on, off or status"),
                                  (("hold-arm",), "x", "hold-arm takes on, off or status")):

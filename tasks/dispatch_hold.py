@@ -2,6 +2,7 @@
 
 import json
 import os
+import time
 from pathlib import Path
 from typing import Callable, List, Optional
 
@@ -53,7 +54,15 @@ def _write(cfg: Config, holds: dict) -> None:
         return
     tmp = target.with_suffix(f".{os.getpid()}.tmp")
     tmp.write_text(json.dumps(holds, indent=1, sort_keys=True), encoding="utf-8")
-    os.replace(tmp, target)
+    for attempt in range(dispatch_state.REPLACE_TRIES):
+        try:
+            os.replace(tmp, target)
+            return
+        except PermissionError:
+            if attempt == dispatch_state.REPLACE_TRIES - 1:
+                tmp.unlink(missing_ok=True)
+                raise
+            time.sleep(dispatch_state.REPLACE_WAIT_S)
 
 
 def _said(hold: dict) -> str:
