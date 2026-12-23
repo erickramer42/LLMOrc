@@ -42,26 +42,55 @@ class DropCase(unittest.TestCase):
         self.assertEqual(round_orphans.job_lines(dispatch_state.read_all(self.cfg.state_dir)), [])
         self.assertTrue(any("git worktree unlock" in line and "/w/x" in line for line in self.out))
 
-    def test_a_running_or_pull_request_backed_record_is_refused(self):
-        for state, extra, word in (("running", {}, "running"), ("failed", {"pr": 5}, "#5")):
-            self.put(state, **extra)
-            with self.assertRaises(DispatchError) as ctx:
-                dispatch_drop.drop(self.cfg, "x", "why", self.out.append)
-            self.assertIn(word, str(ctx.exception))
-            self.assertEqual(self.newest()["state"], state)
+    def test_a_running_record_is_refused(self):
+        self.put("running")
+        with self.assertRaises(DispatchError) as ctx:
+            dispatch_drop.drop(self.cfg, "x", "why", self.out.append)
+        self.assertIn("running", str(ctx.exception))
+        self.assertEqual(self.newest()["state"], "running")
 
-    def test_a_blocked_record_of_a_merged_or_closed_pull_request_is_dropped_and_an_open_one_refused(self):
-        for state, dropped in (("MERGED", True), ("CLOSED", True), ("OPEN", False)):
+    def test_an_open_pull_request_is_closed_with_the_reason_then_the_record_is_dropped(self):
+        for state in ("blocked", "ready", "armed"):
+            with self.subTest(state):
+                self.put(state, pr=5)
+                hub = FakeHub(raw_pull(5))
+                dispatch_drop.drop(self.cfg, "x", "obsolete", self.out.append, hub)
+                self.assertIn("close 5: obsolete", hub.calls)
+                self.assertEqual(self.newest()["state"], "dropped")
+
+    def test_a_safety_job_with_an_open_pull_request_is_refused_and_nothing_is_closed(self):
+        self.put("blocked", pr=5, safety=True)
+        hub = FakeHub(raw_pull(5))
+        with self.assertRaises(DispatchError) as ctx:
+            dispatch_drop.drop(self.cfg, "x", "why", self.out.append, hub)
+        self.assertIn("owner", str(ctx.exception))
+        self.assertFalse([c for c in hub.calls if c.startswith("close")])
+        self.assertEqual(self.newest()["state"], "blocked")
+
+    def test_a_pull_request_that_will_not_close_leaves_the_record_as_it_was(self):
+        self.put("blocked", pr=5)
+        hub = FakeHub(raw_pull(5))
+        hub.close_fails = True
+        with self.assertRaises(DispatchError):
+            dispatch_drop.drop(self.cfg, "x", "why", self.out.append, hub)
+        self.assertEqual(self.newest()["state"], "blocked")
+
+    def test_a_dry_run_closes_no_pull_request(self):
+        self.put("blocked", pr=5)
+        hub = FakeHub(raw_pull(5))
+        dispatch_drop.drop(self.cfg, "x", "why", self.out.append, hub, dry_run=True)
+        self.assertFalse([c for c in hub.calls if c.startswith("close")])
+        self.assertIn("closing pull request #5", self.out[0])
+
+    def test_a_blocked_record_of_a_merged_or_closed_pull_request_is_dropped_without_a_close(self):
+        for state, dropped in (("MERGED", True), ("CLOSED", True)):
             with self.subTest(state):
                 self.put("blocked", pr=5)
                 hub = FakeHub(raw_pull(5, state=state))
                 if dropped:
                     dispatch_drop.drop(self.cfg, "x", "landed", self.out.append, hub)
                     self.assertEqual(self.newest()["state"], "dropped")
-                else:
-                    with self.assertRaises(DispatchError):
-                        dispatch_drop.drop(self.cfg, "x", "landed", self.out.append, hub)
-                    self.assertEqual(self.newest()["state"], "blocked")
+                    self.assertFalse([c for c in hub.calls if c.startswith("close")])
 
     def test_dry_run_prints_the_drop_and_writes_nothing(self):
         self.put("blocked")

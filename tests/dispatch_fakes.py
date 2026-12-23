@@ -38,6 +38,7 @@ class FakeHub:
         self.methods: List[str] = []
         self.arm_works, self.disarm_works = arm_works, disarm_works
         self.down = False
+        self.close_fails = False
         self.commit_lists: Dict[int, list] = {}
         self.create_fails, self.label_works, self.head = False, True, "a" * 40
         self.person: Dict[int, List[dict]] = {}
@@ -79,6 +80,12 @@ class FakeHub:
         if self.down:
             raise HubError("network down")
         return [n for n, p in self.pulls.items() if p["headRefName"] == branch and p["state"] == "OPEN"]
+
+    def close(self, number: int, comment: str) -> None:
+        self.calls.append(f"close {number}: {comment}")
+        if self.close_fails:
+            raise HubError("gh pr close failed: refused")
+        self.pulls[number]["state"] = "CLOSED"
 
     def arm(self, number: int, method: str = "merge") -> None:
         self.calls.append(f"arm {number}")

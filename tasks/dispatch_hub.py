@@ -149,6 +149,10 @@ class Hub:
             raise HubError(f"gh pr create: no pull request number in the answer: {out.strip()[:200]}")
         return int(found.group(1))
 
+    def close(self, number: int, comment: str) -> None:
+        stop_writes.check("dispatch close", repo=self.repo)
+        self._gh("pr", "close", str(number), "--repo", self.repo, "--comment", comment)
+
     def label(self, number: int, name: str) -> None:
         stop_writes.check("dispatch label", repo=self.repo)
         self._gh("pr", "edit", str(number), "--repo", self.repo, "--add-label", name)
