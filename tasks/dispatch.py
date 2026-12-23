@@ -25,6 +25,7 @@ from tasks import (
     dispatch_stale,
     dispatch_state,
     dispatch_stop,
+    dispatch_suggest,
     stop_writes,
 )
 from tasks.dispatch_config import Config, DispatchError
@@ -75,6 +76,9 @@ def show_plan(cfg: Config, records: List[dict], say: Say, free: Optional[float],
         tags = " ".join(w for w in ("safety" if e.item.safety else "", f"area={e.item.area}" if e.item.area else "",
                                            f"after={e.item.after}" if e.item.after else "") if w)
         say(f"{e.item.id}: {e.item.model} {e.item.effort} {tags}".rstrip() + (f" -> blocked: {e.blocker}" if e.blocker else " -> starts" + (f" in batch {e.batch}" if e.batch else "")))
+        hint = dispatch_suggest.suggest(e.item, records)
+        if hint:
+            say(f"  suggestion (the tag stands): {hint}")
     for p in problems:
         say(f"not queued: item {p.line} ({p.text}): {p.fix}")
     if have:
