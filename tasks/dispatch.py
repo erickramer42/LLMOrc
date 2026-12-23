@@ -1,4 +1,4 @@
-"""`python -m tasks dispatch`: plan, fill, status, job, fix, stop and m68 for a project's queued roadmap items."""
+"""`python -m tasks dispatch`: plan, fill, status, job, fix, stop, m68 and nightly for a project's queued roadmap items."""
 
 import argparse
 import json
@@ -21,6 +21,7 @@ from tasks import (
     dispatch_job,
     dispatch_m68,
     dispatch_mark,
+    dispatch_nightly,
     dispatch_queue,
     dispatch_retry,
     dispatch_run,
@@ -35,7 +36,7 @@ from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_notify import notifier
 from tasks.projects import ProjectError, load_project
 
-ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "stop", "resume", "answer", "mark", "m68")
+ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "stop", "resume", "answer", "mark", "m68", "nightly")
 Say = Callable[[str], None]
 WAIT_TEXT = {"slot": "on the build slot", "memory": "for memory", "test": "in the test line"}
 WAITING_NOW = {"slot": "the build slot, held by", "memory": "memory:", "test": "the test line, held by"}
@@ -58,6 +59,8 @@ def add_parser(sub) -> None:
     d.add_argument("--text", help="answer: the answer to the job's question, put in the next round's brief")
     d.add_argument("--since", default=dispatch_m68.SINCE, help="m68: the commit or ISO time the sample starts after")
     d.add_argument("--log", help=f"m68: the hand-step log, one JSON line per step (default: the file {dispatch_m68.LOG_ENV} names)")
+    d.add_argument("--hours", type=int, default=dispatch_nightly.HOURS, help="nightly: how far back a job counts as touched")
+    d.add_argument("--send", action="store_true", help="nightly: also send the report to report_to's inbox")
     d.add_argument("--all", action="store_true", help="status: every job, not only the running ones")
     d.add_argument("--json", action="store_true", help="status: one JSON array of the records shown, nothing else on stdout")
     d.add_argument("--as", dest="mark_as", choices=dispatch_state.CAP_SKIPS,
@@ -399,6 +402,8 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
             dispatch_mark.mark(cfg, args.target or "", args.mark_as, args.why or "", args.clear, say)
         elif args.action == "m68":
             dispatch_m68.report(cfg, say, args.since, args.log, Hub(cfg.github))
+        elif args.action == "nightly":
+            dispatch_nightly.report(cfg, say, notifier(cfg) if args.send else None, args.hours, Hub(cfg.github), args.log)
         elif args.action == "drop":
             dispatch_drop.drop(cfg, args.target or "", args.why or "", say, Hub(cfg.github), args.dry_run)
         elif args.action == "stop":

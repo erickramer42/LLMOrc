@@ -1,0 +1,92 @@
+"""`dispatch nightly`: each job a person touched in the last day with its cause from the job record, sent to report_to, with no model."""
+
+import os
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Callable, List, Optional, Tuple
+
+from tasks import dispatch_m68, dispatch_state
+from tasks.dispatch_config import Config
+from tasks.dispatch_hub import HubError
+from tasks.dispatch_m68 import Step
+
+HOURS = 24
+SHORT = 160
+Say = Callable[[str], None]
+Notify = Callable[[str, str], str]
+
+
+def touched(rec: dict, since: datetime) -> bool:
+    return any((got := dispatch_m68.when(rec.get(k))) is not None and got >= since for k in ("started", "ended"))
+
+
+def cause(rec: dict) -> str:
+    """Why the job's latest round ended where it did, from its record: state, stop reason, fault, then the first of why, note and question."""
+    said = [rec["state"]]
+    if rec.get("stop"):
+        said.append(f"stop {rec['stop']}")
+    if rec.get("fault"):
+        said.append(f"fault {rec['fault']}")
+    for key, label in (("stopped_why", "why"), ("dropped_why", "why"), ("note", "note"), ("question", "asked")):
+        if rec.get(key):
+            said.append(f"{label} {' '.join(str(rec[key]).split())[:SHORT]}")
+            break
+    return ", ".join(said)
+
+
+def line(item: str, rounds: List[dict], steps: List[Step]) -> str:
+    number = next((r["pr"] for r in reversed(rounds) if r.get("pr")), None)
+    return f"{item} {'#' + str(number) if number else '-'} {'; '.join(s.text() for s in steps)} | cause: {cause(rounds[-1])}"
+
+
+def recent_commits(hub, number: int, since: datetime) -> List[Tuple[str, str]]:
+    return [(sha, date) for sha, date in hub.commits(number) if (dispatch_m68.when(date) or since) >= since]
+
+
+def lines_of(cfg: Config, since: datetime, now: datetime, hub=None, log: str = "") -> Tuple[List[str], List[str]]:
+    """The job lines and the notes: a job is listed when a round started or ended in the window and a hand step is found for it."""
+    records = [r for r in dispatch_state.read_all(cfg.state_dir) if r["state"] != "stale" and not r.get("report")]
+    groups = dispatch_m68.groups_of(records)
+    retag = dispatch_m68.retag_steps(groups)
+    entries = dispatch_m68.read_log(Path(log), records, since) if log else dispatch_m68.Entries([], 0, False)
+    out, notes = [], []
+    for item in sorted(groups, key=lambda i: dispatch_m68.began(groups[i])):
+        rounds = groups[item]
+        recent = [r for r in rounds if touched(r, since)]
+        if not recent:
+            continue
+        steps: List[Step] = []
+        for step in [*dispatch_m68.record_steps(item, recent), *(retag.get(item, []) if touched(rounds[0], since) else [])]:
+            dispatch_m68.add(steps, step)
+        number = next((r["pr"] for r in reversed(rounds) if r.get("pr")), None)
+        if number and hub is not None:
+            try:
+                found = dispatch_m68.push_steps(item, rounds, recent_commits(hub, number, since), now)
+            except HubError as exc:
+                notes.append(f"github unread for {item} #{number}, its pushes unchecked: {exc}")
+                found = []
+            for step in found:
+                dispatch_m68.add(steps, step)
+        for step in entries.steps:
+            if step.item == item:
+                dispatch_m68.add(steps, step)
+        if steps:
+            out.append(line(item, rounds, steps))
+    out.extend(f"{s.item or 'no item'} {s.kind} (log{': ' + s.why if s.why else ''}) | cause: no job record in the window"
+               for s in entries.steps if s.item not in groups or not any(touched(r, since) for r in groups[s.item]))
+    return out, notes
+
+
+def report(cfg: Config, say: Say, notify: Optional[Notify] = None, hours: int = HOURS, hub=None, log: Optional[str] = None,
+           now: Optional[datetime] = None) -> None:
+    """The jobs a person touched in the last `hours`, said and, with a notifier, sent to report_to; writes no record."""
+    now = now or datetime.now().astimezone()
+    jobs, notes = lines_of(cfg, now - timedelta(hours=hours), now, hub, log or os.environ.get(dispatch_m68.LOG_ENV) or "")
+    head = f"dispatch nightly {cfg.project}, {now.date().isoformat()}, last {hours} h: "
+    text = "\n".join([head + (f"{len(jobs)} jobs a person touched" if jobs else "no job a person touched"), *jobs, *notes])
+    for row in text.splitlines():
+        say(row)
+    if notify is not None:
+        got = notify(f"nightly-{cfg.project}-{now.date().isoformat()}", text)
+        if got.startswith("notify:"):
+            say(got)

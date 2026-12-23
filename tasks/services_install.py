@@ -1,4 +1,4 @@
-"""Scheduled-task definitions for the services that run with no session: the Lumo keeper, the MCP HTTP server and each dispatch project's fill (ADR-0089, ADR-0143)."""
+"""Scheduled-task definitions for the services that run with no session: the Lumo keeper, the MCP HTTP server and each dispatch project's fill and nightly report (ADR-0089, ADR-0143)."""
 
 import getpass
 import json
@@ -20,15 +20,25 @@ REPEAT = "PT5M"
 FILL_REPEAT = "PT10M"
 RESTART = "PT1M"
 RESTARTS = 999
+NIGHTLY_AT = "06:00"
+NIGHTLY_RESTARTS = 3
+
+LOGON_TRIGGER = """    <LogonTrigger>
+      <UserId>{user}</UserId>
+      <Repetition><Interval>{repeat}</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition>
+      <Enabled>true</Enabled>
+    </LogonTrigger>"""
+
+DAILY_TRIGGER = """    <CalendarTrigger>
+      <StartBoundary>2026-01-01T{at}:00</StartBoundary>
+      <ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>
+      <Enabled>true</Enabled>
+    </CalendarTrigger>"""
 
 TEMPLATE = """<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <Triggers>
-    <LogonTrigger>
-      <UserId>{user}</UserId>
-      <Repetition><Interval>{repeat}</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition>
-      <Enabled>true</Enabled>
-    </LogonTrigger>
+{trigger}
   </Triggers>
   <Principals>
     <Principal id="Author"><UserId>{user}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal>
@@ -59,12 +69,16 @@ def current_user() -> str:
     return "\\".join([domain, getpass.getuser()]) if domain else getpass.getuser()
 
 
-def task_xml(argv: List[str], folder: Path = REPO, user: Optional[str] = None, repeat: str = REPEAT) -> str:
+def task_xml(argv: List[str], folder: Path = REPO, user: Optional[str] = None, repeat: str = REPEAT,
+             daily_at: Optional[str] = None) -> str:
     """One task: at logon of one user, repeating so a stopped or exited service starts again, one instance,
-    restarted on failure, no window. A logon trigger with no user needs an administrator to register."""
+    restarted on failure, no window; with `daily_at`, once a day at that time and restarted three times at most.
+    A logon trigger with no user needs an administrator to register."""
     arguments = subprocess.list2cmdline(["--headless"] + argv)
-    return TEMPLATE.format(repeat=repeat, restart=RESTART, restarts=RESTARTS, arguments=escape(arguments),
-                           folder=escape(str(folder)), user=escape(user or current_user()))
+    who = escape(user or current_user())
+    trigger = DAILY_TRIGGER.format(at=daily_at) if daily_at else LOGON_TRIGGER.format(user=who, repeat=repeat)
+    return TEMPLATE.format(trigger=trigger, restart=RESTART, restarts=NIGHTLY_RESTARTS if daily_at else RESTARTS,
+                           arguments=escape(arguments), folder=escape(str(folder)), user=who)
 
 
 def dispatch_projects(path: Optional[Path] = None) -> List[str]:
@@ -78,13 +92,15 @@ def dispatch_projects(path: Optional[Path] = None) -> List[str]:
 
 def definitions(python: str = sys.executable, config: Optional[str] = None, user: Optional[str] = None,
                 projects: Optional[List[str]] = None) -> Dict[str, str]:
-    """Task name to its XML: the keeper, the MCP server and, for each project with a dispatch block, `dispatch fill` every 10 minutes."""
+    """Task name to its XML: the keeper, the MCP server and, for each project with a dispatch block, `dispatch fill` every 10 minutes and `dispatch nightly` at 06:00."""
     keeper = [python, str(RUN_TASKS), "lumo-keeper", "watch"] + (["--config", config] if config else [])
     out = {"llmorch lumo-keeper": task_xml(keeper, user=user),
            "llmorch mcp-http": task_xml([python, "-m", "mcp_server", "--http"], user=user)}
     for name in dispatch_projects() if projects is None else projects:
         fill = [python, str(RUN_TASKS), "dispatch", "fill", "--project", name, "--scheduled"]
         out[f"llmorch dispatch-fill {name}"] = task_xml(fill, user=user, repeat=FILL_REPEAT)
+        nightly = [python, str(RUN_TASKS), "dispatch", "nightly", "--project", name, "--send"]
+        out[f"llmorch dispatch-nightly {name}"] = task_xml(nightly, user=user, daily_at=NIGHTLY_AT)
     return out
 
 

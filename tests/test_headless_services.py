@@ -77,12 +77,22 @@ class ServiceTasks(unittest.TestCase):
 
     def test_a_dispatch_project_gets_one_fill_task_every_ten_minutes_one_instance_and_no_window(self):
         defs = services_install.definitions(PY, projects=["havne", "other"])
-        self.assertEqual(list(defs), ["llmorch lumo-keeper", "llmorch mcp-http", "llmorch dispatch-fill havne", "llmorch dispatch-fill other"])
+        self.assertEqual(list(defs), ["llmorch lumo-keeper", "llmorch mcp-http", "llmorch dispatch-fill havne", "llmorch dispatch-nightly havne",
+                                      "llmorch dispatch-fill other", "llmorch dispatch-nightly other"])
         root = self.parse("llmorch dispatch-fill havne", projects=["havne"])
         self.assertEqual(root.find("t:Triggers/t:LogonTrigger/t:Repetition/t:Interval", NS).text, "PT10M")
         self.assertEqual(root.find("t:Settings/t:MultipleInstancesPolicy", NS).text, "IgnoreNew")
         self.assertEqual(root.find("t:Actions/t:Exec/t:Command", NS).text, "conhost.exe")
         self.assertTrue(root.find("t:Actions/t:Exec/t:Arguments", NS).text.endswith("run_tasks.py dispatch fill --project havne --scheduled"))
+
+    def test_a_dispatch_project_gets_a_daily_nightly_report_task_restarted_three_times_at_most(self):
+        root = self.parse("llmorch dispatch-nightly havne")
+        self.assertIsNone(root.find("t:Triggers/t:LogonTrigger", NS))
+        self.assertEqual(root.find("t:Triggers/t:CalendarTrigger/t:StartBoundary", NS).text, "2026-01-01T06:00:00")
+        self.assertEqual(root.find("t:Triggers/t:CalendarTrigger/t:ScheduleByDay/t:DaysInterval", NS).text, "1")
+        self.assertEqual(root.find("t:Settings/t:MultipleInstancesPolicy", NS).text, "IgnoreNew")
+        self.assertEqual(root.find("t:Settings/t:RestartOnFailure/t:Count", NS).text, "3")
+        self.assertTrue(root.find("t:Actions/t:Exec/t:Arguments", NS).text.endswith("run_tasks.py dispatch nightly --project havne --send"))
 
     def test_the_projects_with_a_dispatch_block_are_read_from_the_projects_file(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -97,7 +107,7 @@ class ServiceTasks(unittest.TestCase):
         run = mock.Mock(return_value=done(0, "SUCCESS: created"))
         lines = services_install.install(False, PY, run=run, projects=["havne"])
         run.assert_not_called()
-        self.assertEqual(len([line for line in lines if line.startswith("schtasks /Create /F /TN")]), 3)
+        self.assertEqual(len([line for line in lines if line.startswith("schtasks /Create /F /TN")]), 4)
         written = {}
 
         def read_xml(argv, **kw):
@@ -106,7 +116,8 @@ class ServiceTasks(unittest.TestCase):
 
         with mock.patch.object(services_install, "WINDOWS", True):
             services_install.install(True, PY, run=read_xml, projects=["havne"])
-        self.assertEqual(set(written), {"llmorch lumo-keeper", "llmorch mcp-http", "llmorch dispatch-fill havne"})
+        self.assertEqual(set(written), {"llmorch lumo-keeper", "llmorch mcp-http", "llmorch dispatch-fill havne",
+                                   "llmorch dispatch-nightly havne"})
         self.assertIn("RestartOnFailure", written["llmorch mcp-http"])
 
     def test_a_failed_task_is_raised_after_the_other_ran_and_apply_is_windows_only(self):
