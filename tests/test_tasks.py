@@ -19,6 +19,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+import git_template  # noqa: E402
 from llmorch import adjudication  # noqa: E402
 from tasks import __main__ as cli  # noqa: E402
 from tasks import board_records  # noqa: E402
@@ -36,10 +37,24 @@ def _git(cwd, *args):
                           capture_output=True, text=True).stdout.strip()
 
 
+TEMPLATE = {}
+
+
 def make_project(tmp: Path):
     """A repository whose rules and denylist are git-ignored, a worktree at
     a second commit, and a projects.json naming it. (projects file, base
-    commit, work commit, worktree path)"""
+    commit, work commit, worktree path). The repository is built once per
+    process and copied."""
+    folder, (base, head) = git_template.build_once(TEMPLATE, "project", _build_project)
+    git_template.copy_into(folder, tmp)
+    projects = tmp / "projects.json"
+    projects.write_text(json.dumps({"projects": {"demo": {
+        "root": str(tmp / "proj"), "rules": "rules", "always": ["README.md"],
+        "denylist": "local/deny.txt", "never": ["local/"]}}}), encoding="utf-8")
+    return projects, base, head, tmp / "wt"
+
+
+def _build_project(tmp: Path):
     root = tmp / "proj"
     (root / "core").mkdir(parents=True)
     (root / "rules").mkdir()
@@ -57,12 +72,7 @@ def make_project(tmp: Path):
     _git(root, "worktree", "add", "-q", "-b", "feat/x", str(work))
     (work / "core" / "a.cpp").write_text(CHANGED, encoding="utf-8")
     _git(work, "commit", "-q", "-am", "bound the counter")
-    head = _git(work, "rev-parse", "HEAD")
-    projects = tmp / "projects.json"
-    projects.write_text(json.dumps({"projects": {"demo": {
-        "root": str(root), "rules": "rules", "always": ["README.md"],
-        "denylist": "local/deny.txt", "never": ["local/"]}}}), encoding="utf-8")
-    return projects, base, head, work
+    return base, _git(work, "rev-parse", "HEAD")
 
 
 FINDING = {"claim": "tick() increments count with no bound", "file": "core/a.cpp"}

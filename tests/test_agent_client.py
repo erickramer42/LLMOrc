@@ -67,8 +67,7 @@ class AgentClientTests(NoSleep):
         self.assertEqual(out["blockers"], [])
         self.assertEqual([c["attempt"] for c in calls], [0, 1, 2])
         self.assertEqual([c["temperature"] for c in calls],
-                         [0.7, agent_client.TEMPERATURE_RETRY,
-                          agent_client.TEMPERATURE_RETRY])
+                         [0.7, 0.7, agent_client.TEMPERATURE_RETRY])
         timeout, schema, ok = calls
         self.assertIsNone(timeout["prompt_eval_count"])
         self.assertTrue(timeout["outcome"].startswith("timeout"))

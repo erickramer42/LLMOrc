@@ -77,7 +77,7 @@ The main checkout runs the scheduled pr-watch and serves the board, so its branc
 Status: Accepted
 Date: 2026-12-05
 
-The serving checkout is pulled by `scripts/main_pull.py`, which refuses while CI is still running. `python scripts/main_pull.py --when-green --session INBOX_FILE` is meant to run detached, and ADR-0022's pull rules stand for the plain run.
+The serving checkout is pulled by `scripts/main_pull.py`, which refuses while CI is still running and while any project's dispatch runner is live (a running job record whose runner pid is alive, one line naming the job and the pid; `--when-green` defers like a claimed task). A runner imports its modules at start, so the pull cannot break one of its imports, but its client and the processes it starts read the checkout's files, and a pull under them lost a job. `python scripts/main_pull.py --when-green --session INBOX_FILE` is meant to run detached, and ADR-0022's pull rules stand for the plain run.
 
 - It fetches origin/dev, finds that commit's newest push run of CI and, while it runs, waits on it once with `gh run watch` (no loop of its own, since the watch blocks until the run ends). It then reads the run again.
 - **It pulls only when the run passed and no task is claimed.** Any claimed task defers the pull, not only those under changed server or board code: nobody is at hand to restart a server or tell a worker to claim again, and the line would arrive after the fact. The claim check runs inside the pool locks, as in a plain run.
