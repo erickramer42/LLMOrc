@@ -4,6 +4,7 @@ import re
 from typing import Callable, List, NamedTuple, Optional, Tuple
 
 from tasks import dispatch_batch, dispatch_done, dispatch_state
+from tasks.dispatch_config import SIZES
 
 TAG = re.compile(r"\[ready:([^\]]*)\]")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -14,6 +15,7 @@ ID_WORDS = 6
 INTENT = re.compile(r"Design intent:\s*(.+?)(?=\s+[A-Z][A-Za-z ]{0,30}:\s|$)")
 OPEN_STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "unverified", "question", "batched")
 COUNTED_STATES = (*OPEN_STATES, "blocked")
+NO_MERGE = ("dropped", "closed", "done", "stale", "reported")
 
 
 class Item(NamedTuple):
@@ -27,6 +29,7 @@ class Item(NamedTuple):
     after: Optional[str] = None
     intent: Optional[str] = None
     report: bool = False
+    size: Optional[str] = None
 
 
 class Problem(NamedTuple):
@@ -44,7 +47,7 @@ def _fields(body: str) -> Tuple[Optional[dict], str]:
         return None, f"unknown model {model!r}: use one of {', '.join(MODELS)} or a full model id"
     if effort not in EFFORTS:
         return None, f"unknown effort {effort!r}: use one of {', '.join(EFFORTS)}"
-    found = {"model": model, "effort": effort, "safety": False, "area": None, "slug": None, "after": None, "report": False}
+    found = {"model": model, "effort": effort, "safety": False, "area": None, "slug": None, "after": None, "report": False, "size": None}
     for word in rest:
         key, eq, value = word.partition("=")
         if word == "safety" and not found["safety"]:
@@ -53,8 +56,11 @@ def _fields(body: str) -> Tuple[Optional[dict], str]:
             found["report"] = True
         elif eq and key in ("area", "slug", "after") and found[key] is None and WORD.fullmatch(value):
             found[key] = value
+        elif key == "size" and found["size"] is None and value.upper() in SIZES:
+            found["size"] = value.upper()
         else:
-            return None, f"cannot read {word!r} in the tag: the options are safety, report, area=<word>, slug=<word>, after=<slug>, each once"
+            return None, (f"cannot read {word!r} in the tag: the options are safety, report, area=<word>, slug=<word>, after=<slug>, "
+                          f"size=<{'|'.join(SIZES)}>, each once")
     if found["report"] and found["safety"]:
         return None, "a report line has no pull request, so it cannot be a safety line: drop one of report and safety"
     return found, ""
@@ -81,7 +87,7 @@ def parse_line(number: int, raw: str) -> Tuple[Optional[Item], Optional[Problem]
     if fields["safety"] and not intent:
         return None, Problem(number, raw[:60], "a safety line carries 'Design intent: <what the change must keep true, and why>' in its text")
     return Item(fields["slug"] or slug_of(text), text, fields["model"], fields["effort"], fields["safety"],
-                fields["area"], number, fields["after"], intent, fields["report"]), None
+                fields["area"], number, fields["after"], intent, fields["report"], fields["size"]), None
 
 
 def parse(lines: List[str]) -> Tuple[List[Item], List[Problem]]:
@@ -105,15 +111,25 @@ class Entry(NamedTuple):
     batch: Optional[str] = None
 
 
+def _wait(slug: str, ended: dict, said: str, fix: str) -> str:
+    """What an item waiting for another says: the plain wait, or that the other ended in a state that never merges, with the fix."""
+    if slug in ended:
+        return f"waits for {slug}, which ended {ended[slug]} and will not merge: {said}requeue {slug} under a new slug or {fix}"
+    return f"waits for {slug}: {said}no merged pull request for it yet"
+
+
 def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, free_gb: Optional[float] = None,
          min_free_gb: float = 0.0, live: Callable[[dict], bool] = lambda rec: True,
-         machine: Optional[str] = None, batch_max: int = 1) -> Tuple[List[Entry], List[str]]:
+         machine: Optional[str] = None, batch_max: int = 1,
+         admit: Optional[Callable[[Item], Optional[str]]] = None) -> Tuple[List[Entry], List[str]]:
     """Each item not yet run with what blocks it now (None when it can start) and the batch it starts in, and the ids that
     have a job record. A pull request counts against max_open from its job's start, and a batch counts as one from its first
     job's start, except a pull request marked folded or held for merge order (`dispatch mark`); an item that joins a batch
-    needs a job slot only, and its `after` is met by a member of that batch."""
+    needs a job slot only, and its `after` is met by a member of that batch. An item with nothing else in its way is asked of
+    `admit`, and an answer holds it."""
     have = {r["item"] for r in records}
     merged = {r["item"] for r in records if r["state"] == "merged"}
+    ended = {r["item"]: r["state"] for r in dispatch_state.latest_per_item(records) if r["state"] in NO_MERGE}
     known = have | {i.id for i in items}
     busy = [r for r in records if r["state"] == "running" and live(r)]
     forming = dispatch_batch.forming(records)
@@ -138,9 +154,9 @@ def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, f
         if item.after and item.after not in known:
             blocker = f"plan error: after={item.after} names no item in the queue or the job records"
         elif item.after and item.after not in merged and item.after not in together:
-            blocker = f"waits for {item.after}: no merged pull request for it yet"
+            blocker = _wait(item.after, ended, "", f"take after={item.after} out of the tag")
         elif not item.after and (need := dispatch_done.needs(item.text, item.id, known, merged, together)):
-            blocker = f"waits for {need}: its line says it needs {need}, no merged pull request for it yet"
+            blocker = _wait(need, ended, f"its line says it needs {need}, ", "reword the line")
         elif free_gb is not None and free_gb < min_free_gb:
             blocker = f"free memory {free_gb:.1f} GB is under min_free_gb {min_free_gb:g}"
         elif machine:
@@ -153,6 +169,8 @@ def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, f
             blocker = f"area {item.area} has a job running or an open pull request"
         elif found and not join:
             blocker = f"area {item.area}: batch {found[0]} has a job running or gets its pull request at the next fill"
+        elif admit:
+            blocker = admit(item)
         batch = None
         if blocker is None:
             started += 1

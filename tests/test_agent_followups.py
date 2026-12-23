@@ -157,6 +157,13 @@ class FollowupsTest(unittest.TestCase):
         cache.write_bytes(b"not a cache")
         self.assertEqual(followups.history(str(self.work), new, since, cache), second)
 
+    def test_a_changed_line_that_holds_the_record_separator_stays_in_its_commit(self):
+        sha = commit(self.work, {"sep.cpp": "rest.find('\x1e');\nsplit_marker();\n", "tail.h": "tail\n"},
+                     "fix: split on the separator (#401)", "2026-12-14")
+        got = followups.history(str(self.work), sha, date(2026, 12, 14))
+        self.assertEqual([(c.pr, c.files) for c in got], [(401, ["sep.cpp", "tail.h"])])
+        self.assertIn("split_marker", got[0].changed)
+
     def test_a_pull_request_after_which_the_work_waits_is_named_not_counted(self):
         answer = self.build("## Follow-ups\n- J2534 on Linux 12-09 after #265 and #296: the items.\n")
         row = answer["rows"][0]
