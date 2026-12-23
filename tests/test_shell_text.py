@@ -28,6 +28,15 @@ ALLOWED_BASH = [
     "echo $'it\\'s sed -i'",
 ]
 DENIED = [
+    ('git push "--force"', "force-push"),
+    ("git push origin '+main'", "force-push"),
+    ("git push origin '+main'", "push-main-or-tags"),
+    ('git push origin "main"', "push-main-or-tags"),
+    ("git push --'force'", "force-push"),
+    ('git push origin ma"in"', "push-main-or-tags"),
+    ('git commit -m "x" "--no-verify"', "no-verify"),
+    ("git commit -m 'x' --no-ver'ify'", "no-verify"),
+    ("git commit -m \"fix sed -i handling\" \"--no-verify\"", "no-verify"),
     ("git commit -m x && git push -f", "force-push"),
     ("echo 'a' ; git push --force", "force-push"),
     ("bash -c 'git push --force'", "force-push"),
@@ -40,7 +49,7 @@ DENIED = [
     ("echo $(git push --force)", "force-push"),
     ("git commit -m 'x' --no-verify", "no-verify"),
     ("git push -f 'x", "force-push"),
-    ("gh pr create --body '--body-file'", "pr-body-inline"),
+    ("gh pr create --body 'see --body-file'", "pr-body-inline"),
     ("echo hi <<< x; git push -f", "force-push"),
     ("echo ok # c\ngit push -f", "force-push"),
 ]

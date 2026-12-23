@@ -241,7 +241,7 @@ def _reads(words: List[str]) -> bool:
 
 def read_only(command: str, powershell: bool = False) -> bool:
     """Whether every command in the line only reads: git status, log, diff or show, cat, ls, head and grep, with no redirect to a file."""
-    text = QUIET_REDIRECT.sub(" ", shell_text.live(command, powershell))
+    text = QUIET_REDIRECT.sub(" ", shell_text.live(command, powershell, targets=True))
     if WRITES.search(text):
         return False
     steps = [w for w in (seg.split() for seg in re.split(r"[;&|\n()`]+", text)) if w]

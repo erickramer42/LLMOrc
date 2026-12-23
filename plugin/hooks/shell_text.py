@@ -1,4 +1,4 @@
-"""The text of a shell command that runs, with quoted strings, heredoc bodies fed to a non-shell command and trailing comments blanked; code in `$(...)`, backticks, `bash -c` strings, `eval` strings and shell heredocs stays."""
+"""The text of a shell command that runs, with quoted text that holds whitespace, heredoc bodies fed to a non-shell command and trailing comments blanked; quoted words, `$(...)`, backticks, `bash -c` and `eval` strings and shell heredocs stay."""
 
 import re
 from typing import List, Optional, Tuple
@@ -151,13 +151,18 @@ class _Scan:
             return
         inner = s[i + 1:end]
         if self.string_is_code():
-            inner = "\n" + self.sub(inner) + "\n"
+            self.out.append("'\n" + self.sub(inner) + "\n'")
         elif self.string_is_target():
-            pass
+            self.out.append("'" + inner + "'")
         else:
-            inner = _blank(inner)
-        self.out.append("'" + inner + "'")
+            self.out.append(self.argument("'", inner, _blank(inner)))
         self.i = end + 1
+
+    def argument(self, quote: str, inner: str, blanked: str) -> str:
+        """A quoted word without whitespace is an argument the shell passes on, so its text stays; a message or pattern is blanked."""
+        if self.targets or not inner or any(c.isspace() for c in inner):
+            return quote + blanked + quote
+        return quote + inner + quote if KEEP & set(inner) else inner
 
     def double(self) -> None:
         s, i = self.s, self.i
@@ -173,7 +178,8 @@ class _Scan:
             self.out.append(s[i:end + 1])
             self.i = end + 1
         else:
-            self.out.append('"' + self.blanked(s[i + 1:end]) + '"')
+            inner = s[i + 1:end]
+            self.out.append(self.argument('"', inner, self.blanked(inner)))
             self.i = end + 1
 
     def blanked(self, text: str) -> str:
