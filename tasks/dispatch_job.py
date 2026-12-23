@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from typing import BinaryIO, Callable, List, NamedTuple, Optional, Tuple
 
-from agent_tools import brief
+from agent_tools import brief, mutants
 from tasks import dispatch_budget, dispatch_env, dispatch_state
 from tasks.dispatch_config import Config
 from tasks.dispatch_env import Files
@@ -149,11 +149,13 @@ def make_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Pat
         kept = Path(rec.get("prev_worktree") or "")
         if not kept.is_dir():
             raise JobError(f"the worktree {kept} of the unfinished round is gone: nothing to resume")
+        restore_mutants(kept)
         return kept
     path = cfg.worktree_root / f"{cfg.lane_name}-{rec['item']}-{rec['round']}"
     cfg.worktree_root.mkdir(parents=True, exist_ok=True)
     before = rec.get("prev_worktree")
     if before and Path(before).exists() and Path(before) != path:
+        restore_mutants(before)
         why = holds_work(cfg, before, run)
         if why:
             raise JobError(f"the earlier worktree {before} {why}: finish it there, nothing was removed")
@@ -193,6 +195,22 @@ def dirty(tree: Path, run: Callable = subprocess.run) -> bool:
     out = run(["git", "-C", str(tree), "status", "--porcelain", "--untracked-files=all"], capture_output=True, text=True,
               encoding="utf-8", check=False)
     return out.returncode == 0 and bool((out.stdout or "").strip())
+
+
+def restore_mutants(tree) -> str:
+    """The file a killed mutant run left planted in the worktree put back from its journal, one line said on stderr and
+    returned; an empty string when nothing was journaled, the failure in a line when the file cannot be put back."""
+    if not tree or not Path(tree).is_dir():
+        return ""
+    try:
+        line = mutants.restore_pending(tree)
+    except mutants.PlanError:
+        return ""
+    except (mutants.RestoreError, OSError, ValueError) as exc:
+        line = f"mutant journal in {tree} not restored: {exc}"
+    if line:
+        print(f"dispatch: {line}", file=sys.stderr)
+    return line
 
 
 def locked(cfg: Config, tree: str, run: Callable = subprocess.run) -> bool:

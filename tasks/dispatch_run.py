@@ -187,6 +187,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
         client = dispatch_job.run_client(cfg, rec, rec["lane"], tree, text, log, files, popen, contain=contain,
                                          on_start=lambda pid: rec.update(client_pid=pid),
                                          waiting=dispatch_gate.probe(proj, str(tree)))
+        dispatch_job.restore_mutants(tree)
         tokens, cache, cost, done = dispatch_job.usage(log)
         changes = {"tokens": max(tokens, client.tokens), "cache_read_tokens": max(cache, client.cache_read), "cost": cost}
         changes["denials"], changes["first_denial"] = dispatch_job.denials(log)

@@ -80,6 +80,7 @@ def start(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatc
     kind, mode = how(cfg, rec, run)
     why = ""
     if kept and Path(kept).exists():
+        dispatch_job.restore_mutants(kept)
         why = dispatch_job.holds_work(cfg, kept, run) or ("has unpushed commits" if kind == "fix" and unpushed(rec, run) else "")
     if why:
         dispatch_job.keep_worktree(cfg, Path(kept), run)
