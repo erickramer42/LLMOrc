@@ -1,5 +1,6 @@
 """`dispatch nightly`: the jobs a person touched in the last day with their causes, from fake records, a fake hub and a log file."""
 
+import clean_env  # noqa: F401  # isort: skip
 import argparse
 import json
 import sys
