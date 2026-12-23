@@ -16,6 +16,7 @@ for p in (REPO_ROOT, REPO_ROOT / "tests"):
 
 from eval_harness import common, corpus  # noqa: E402
 from llmorch import debate, profiles  # noqa: E402
+from plugin.hooks import deny_commands  # noqa: E402
 
 FOLDER = REPO_ROOT / "profiles" / "llmorch"
 MANIFEST = REPO_ROOT / "docs" / "fixtures" / "corpus_llmorc.json"
@@ -118,6 +119,44 @@ class CorpusProfileOptionTests(unittest.TestCase):
         with self.assertRaises(SystemExit) as raised, contextlib.redirect_stderr(io.StringIO()):
             corpus.main(["--manifest", str(MANIFEST), "--profile", str(REPO_ROOT / "docs"), "list"])
         self.assertEqual(raised.exception.code, 2)
+
+
+class DispatchDenyNoVerifyTests(unittest.TestCase):
+    """A dispatcher job can never skip the commit hooks under a spelling git accepts."""
+
+    RULE = "job-no-no-verify"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.rules = deny_commands.load_rules(FOLDER / "dispatch-deny.json")
+
+    def hit(self, tool, command):
+        return self.RULE in [r.id for r in deny_commands.hits(self.rules, {"tool_name": tool, "tool_input": {"command": command}})]
+
+    def test_every_spelling_of_the_hook_skip_is_denied(self):
+        for command in [
+            "git commit --no-verify -m x", "git commit --no-verif -m x", "git commit --no-veri -m x",
+            "git commit --no-ver -m x", "git commit --no-ve -m x", "git commit --no-v -m x",
+            "git push --no-verify origin dispatch/x", "git push --no-v origin dispatch/x",
+            "git merge --no-ve topic", "git commit -m x --no-veri",
+            "git commit -n -m x", "git commit -nm x", "git commit -m x -n", "git commit -an -m x",
+            "git commit -anm x", "git commit --amend -n --no-edit",
+            "git -C ../w commit -n -m x", "git -c user.name=a commit -n -m x", "git --no-pager commit -n -m x",
+            "cd w && git commit -n -m x", "git add . && git commit --no-v -m x",
+        ]:
+            for tool in ("Bash", "PowerShell"):
+                with self.subTest(command=command, tool=tool):
+                    self.assertTrue(self.hit(tool, command))
+
+    def test_ordinary_git_commands_pass(self):
+        for command in [
+            "git commit -m x", "git commit -am x", "git commit --amend --no-edit", "git commit --no-gpg-sign -m x",
+            "git commit --no-signoff -m x", "git commit -m 'no-verify is banned'", "git commit -m 'why --no-verify fails'",
+            "git push -n origin dispatch/x", "git push --dry-run origin dispatch/x", "git log -n 3", "git log --no-merges",
+            "git diff --no-index a b", "git status\necho --no-verify", "git status; git log -n 2", "echo -n hi",
+        ]:
+            with self.subTest(command=command):
+                self.assertFalse(self.hit("Bash", command))
 
 
 if __name__ == "__main__":
