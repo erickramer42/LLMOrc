@@ -21,8 +21,10 @@ def _lines(tree: Path, run: Callable, *args: str) -> List[str]:
 
 def no_change(cfg: Config, rec: dict, changes: dict, pushed: Optional[str], tree: Path, log: Path, run: Callable = subprocess.run) -> Optional[str]:
     """The note of a task that ended with a result and no change at all: no pull request, nothing pushed, no commit ahead of the
-    trunk, a clean tree and a final message; None for every other end. The message is the note, never the verdict."""
+    trunk, a clean tree, no denied tool and a final message; None for every other end. The message is the note, never the verdict."""
     if rec["kind"] != "task" or rec.get("batch") or rec.get("report") or changes.get("state") != "blocked" or changes.get("note") != NO_PULL:
+        return None
+    if changes.get("denials") != 0:
         return None
     message = dispatch_job.final(log)
     if not message or pushed or dispatch_job.dirty(tree, run):
