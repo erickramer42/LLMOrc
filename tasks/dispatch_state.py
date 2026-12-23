@@ -102,6 +102,15 @@ def latest(records: List[dict], item_id: str) -> Optional[dict]:
     return max(found, key=lambda r: r["round"]) if found else None
 
 
+def latest_per_item(records: List[dict]) -> List[dict]:
+    """The highest-round record of each item: a round an answer or a fix round replaced is not its state."""
+    found: dict = {}
+    for r in records:
+        if r["item"] not in found or r["round"] >= found[r["item"]]["round"]:
+            found[r["item"]] = r
+    return list(found.values())
+
+
 def for_pr(records: List[dict], number: int) -> Optional[dict]:
     found = [r for r in records if r.get("pr") == number]
     return max(found, key=lambda r: r["round"]) if found else None
