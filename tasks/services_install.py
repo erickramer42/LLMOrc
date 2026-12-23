@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from datetime import datetime
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 from xml.sax.saxutils import escape
@@ -29,7 +30,13 @@ LOGON_TRIGGER = """    <LogonTrigger>
       <Enabled>true</Enabled>
     </LogonTrigger>"""
 
-DAILY_TRIGGER = """    <CalendarTrigger>
+TIME_TRIGGER = """    <TimeTrigger>
+      <StartBoundary>{start}</StartBoundary>
+      <Repetition><Interval>{repeat}</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition>
+      <Enabled>true</Enabled>
+    </TimeTrigger>"""
+
+DAILY_TRIGGER ="""    <CalendarTrigger>
       <StartBoundary>2026-01-01T{at}:00</StartBoundary>
       <ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>
       <Enabled>true</Enabled>
@@ -69,14 +76,24 @@ def current_user() -> str:
     return "\\".join([domain, getpass.getuser()]) if domain else getpass.getuser()
 
 
+def start_boundary(now: Optional[datetime] = None) -> str:
+    """The local time a time trigger starts, to the second, in the task XML's form."""
+    return (now or datetime.now()).replace(microsecond=0).isoformat()
+
+
 def task_xml(argv: List[str], folder: Path = REPO, user: Optional[str] = None, repeat: str = REPEAT,
-             daily_at: Optional[str] = None) -> str:
-    """One task: at logon of one user, repeating so a stopped or exited service starts again, one instance,
-    restarted on failure, no window; with `daily_at`, once a day at that time and restarted three times at most.
-    A logon trigger with no user needs an administrator to register."""
+             daily_at: Optional[str] = None, start: Optional[str] = None) -> str:
+    """One task: at logon of one user and from `start` (the install time), both repeating with no end so a stopped
+    or exited service starts again even when the task is installed after logon (a logon trigger alone never fires
+    then), one instance, restarted on failure, no window; with `daily_at`, once a day at that time and restarted
+    three times at most. A logon trigger with no user needs an administrator to register."""
     arguments = subprocess.list2cmdline(["--headless"] + argv)
     who = escape(user or current_user())
-    trigger = DAILY_TRIGGER.format(at=daily_at) if daily_at else LOGON_TRIGGER.format(user=who, repeat=repeat)
+    if daily_at:
+        trigger = DAILY_TRIGGER.format(at=daily_at)
+    else:
+        trigger = "\n".join([LOGON_TRIGGER.format(user=who, repeat=repeat),
+                             TIME_TRIGGER.format(start=start or start_boundary(), repeat=repeat)])
     return TEMPLATE.format(trigger=trigger, restart=RESTART, restarts=NIGHTLY_RESTARTS if daily_at else RESTARTS,
                            arguments=escape(arguments), folder=escape(str(folder)), user=who)
 
@@ -91,14 +108,15 @@ def dispatch_projects(path: Optional[Path] = None) -> List[str]:
 
 
 def definitions(python: str = sys.executable, config: Optional[str] = None, user: Optional[str] = None,
-                projects: Optional[List[str]] = None) -> Dict[str, str]:
-    """Task name to its XML: the keeper, the MCP server and, for each project with a dispatch block, `dispatch fill` every 10 minutes and `dispatch nightly` at 06:00."""
+                projects: Optional[List[str]] = None, start: Optional[str] = None) -> Dict[str, str]:
+    """Task name to its XML: the keeper, the MCP server and, for each project with a dispatch block, `dispatch fill` every 10 minutes and `dispatch nightly` at 06:00; the repeating tasks start at `start` (default now)."""
+    start = start or start_boundary()
     keeper = [python, str(RUN_TASKS), "lumo-keeper", "watch"] + (["--config", config] if config else [])
-    out = {"llmorch lumo-keeper": task_xml(keeper, user=user),
-           "llmorch mcp-http": task_xml([python, "-m", "mcp_server", "--http"], user=user)}
+    out = {"llmorch lumo-keeper": task_xml(keeper, user=user, start=start),
+           "llmorch mcp-http": task_xml([python, "-m", "mcp_server", "--http"], user=user, start=start)}
     for name in dispatch_projects() if projects is None else projects:
         fill = [python, str(RUN_TASKS), "dispatch", "fill", "--project", name, "--scheduled"]
-        out[f"llmorch dispatch-fill {name}"] = task_xml(fill, user=user, repeat=FILL_REPEAT)
+        out[f"llmorch dispatch-fill {name}"] = task_xml(fill, user=user, repeat=FILL_REPEAT, start=start)
         nightly = [python, str(RUN_TASKS), "dispatch", "nightly", "--project", name, "--send"]
         out[f"llmorch dispatch-nightly {name}"] = task_xml(nightly, user=user, daily_at=NIGHTLY_AT)
     return out
