@@ -27,6 +27,7 @@
       "shadow_readers": [],
       "approval_rule": "docs/approval-rules/example-project.md",
       "hand_check_blockers": true,
+      "hosted_release": [],
       "owner": "owner-login",
       "pr_labels": {"reread": "llmorc:reread", "reread_full": "llmorc:reread-full", "hold": "llmorc:hold", "release": "llmorc:release"},
       "pr_modes": {"check": "llmorc:check", "threads_only": "llmorc:threads-only", "drive": "llmorc:drive"},

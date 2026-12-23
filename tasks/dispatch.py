@@ -1,4 +1,4 @@
-"""`python -m tasks dispatch`: plan, fill, status, job, wait, fix and m68 for a project's queued roadmap items."""
+"""`python -m tasks dispatch`: plan, fill, status, job, fix and m68 for a project's queued roadmap items."""
 
 import argparse
 import os
@@ -15,7 +15,6 @@ from tasks import (
     dispatch_end,
     dispatch_env,
     dispatch_gate,
-    dispatch_hold,
     dispatch_job,
     dispatch_m68,
     dispatch_queue,
@@ -30,11 +29,11 @@ from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_notify import notifier
 from tasks.projects import ProjectError, load_project
 
-ACTIONS = ("plan", "fill", "status", "job", "wait", "fix", "drop", "resume", "answer", "m68")
+ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "resume", "answer", "m68")
 Say = Callable[[str], None]
 WAIT_TEXT = {"slot": "on the build slot", "memory": "for memory", "test": "in the test line"}
 WAITING_NOW = {"slot": "the build slot, held by", "memory": "memory:", "test": "the test line, held by"}
-ENDED = ("running", "merged", "closed", "dropped", "stale")
+ENDED = ("running", "merged", "closed", "dropped", "stale", "reported")
 PERSONS = ("blocked", "stopped", "failed", "lost", "unfinished", "question", "merged", "closed", "dropped", "stale")
 
 
@@ -53,6 +52,8 @@ def add_parser(sub) -> None:
     d.add_argument("--since", default=dispatch_m68.SINCE, help="m68: the commit or ISO time the sample starts after")
     d.add_argument("--log", help=f"m68: the hand-step log, one JSON line per step (default: the file {dispatch_m68.LOG_ENV} names)")
     d.add_argument("--all", action="store_true", help="status: every job, not only the running ones")
+    d.add_argument("--scheduled", action="store_true",
+                   help="fill: the repeating task's run, which does nothing unless a queued item has a free slot")
     d.add_argument("--dry-run", action="store_true", help="fill: print the plan and the command lines, start nothing; drop: print the drop, write nothing")
 
 
@@ -82,11 +83,14 @@ def show_plan(cfg: Config, records: List[dict], say: Say, free: Optional[float],
 def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.Popen,
          run: Callable = subprocess.run, free: Callable = dispatch_job.free_gb, hub: Optional[Hub] = None,
          notify: Optional[dispatch_run.Notify] = None,
-         machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait) -> int:
-    """Starts a runner for each item that has a free slot; returns the number started."""
+         machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait, scheduled: bool = False) -> int:
+    """Starts a runner for each item that has a free slot; returns the number started. A scheduled run reads the queue and the
+    job records first and returns at once when no queued item has a free slot."""
     why = stop_writes.reason(project=cfg.project, repo=cfg.github)
     if why and not dry:
         say(f"fill starts nothing: {why}")
+        return 0
+    if scheduled and not slot_free(cfg):
         return 0
     with dispatch_state.start_lock(cfg.state_dir):
         records = dispatch_state.read_all(cfg.state_dir)
@@ -96,8 +100,6 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
             _skip_stale(cfg, records, say, notify, run, free, machine)
         entries = show_plan(cfg, records, say, free(), machine)
         ready = [e for e in entries if e.blocker is None]
-        if not dry and dispatch_hold.start(cfg, entries, popen):
-            say("a start is held for the build slot: a waiter runs fill when it frees")
         if not ready:
             return 0
         try:
@@ -131,6 +133,14 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
         return started
 
 
+def slot_free(cfg: Config) -> bool:
+    """Whether a queued item has a job slot, an open-pull-request slot and a free area; the machine and memory gates are left to fill."""
+    items, _ = dispatch_queue.parse(lines_of(cfg))
+    entries, _ = dispatch_queue.plan(items, dispatch_state.read_all(cfg.state_dir), cfg.max_jobs, cfg.max_open, None, 0.0,
+                                     dispatch_state.live, None)
+    return any(e.blocker is None for e in entries)
+
+
 def _skip_stale(cfg: Config, records: List[dict], say: Say, notify, run: Callable, free: Callable, machine: Callable) -> None:
     """Each item about to start that is stale is recorded as such and told once; the plan is read again after each, so its slot goes to the next item."""
     while True:
@@ -152,7 +162,7 @@ def _settle_records(cfg: Config, records: List[dict], hub: Optional[Hub], notify
 
 
 def _new(cfg: Config, item: dispatch_queue.Item, records: List[dict]) -> dict:
-    rec = dispatch_state.new_record(item.id, "task", item.text, item.model, item.effort, item.safety, item.area, intent=item.intent)
+    rec = dispatch_state.new_record(item.id, "task", item.text, item.model, item.effort, item.safety, item.area, intent=item.intent, report=item.report)
     rec["lane"] = f"{cfg.lane_name}{dispatch_state.lane_number(records)}"
     return rec
 
@@ -293,10 +303,7 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
             records = dispatch_state.read_all(cfg.state_dir)
             show_plan(cfg, records, say, dispatch_job.free_gb())
         elif args.action == "fill":
-            fill(cfg, say, args.dry_run, hub=Hub(cfg.github), notify=notifier(cfg))
-        elif args.action == "wait":
-            hub, notify = Hub(cfg.github), notifier(cfg)
-            dispatch_hold.wait(cfg, lambda: fill(cfg, say, hub=hub, notify=notify))
+            fill(cfg, say, args.dry_run, hub=Hub(cfg.github), notify=notifier(cfg), scheduled=args.scheduled)
         elif args.action == "status":
             status(cfg, say, every=args.all, hub=Hub(cfg.github))
         elif args.action == "fix":

@@ -1,4 +1,4 @@
-"""The dispatcher's machine gate: a start waits for the build slot and the GPU, and time a job's call spends in the build line counts toward no budget."""
+"""The dispatcher's machine gate: a start waits for the GPU and not for the build slot, and time a job's call spends in the build line counts toward no budget."""
 
 import clean_env  # noqa: F401  # isort: skip
 import itertools
@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
@@ -20,6 +21,7 @@ from tasks import (  # noqa: E402
     dispatch,
     dispatch_budget,
     dispatch_config,
+    dispatch_deny,
     dispatch_env,
     dispatch_gate,
     dispatch_job,
@@ -150,15 +152,11 @@ class StartGate(unittest.TestCase):
         (lock / "tree").write_text(f"/e/src/{name}\n", encoding="utf-8")
 
     def wait(self, cfg=None, gpu=lambda: ""):
-        with mock.patch("tasks.dispatch_gate.lane_status.verify_dir", return_value=self.root):
-            return dispatch_gate.machine_wait(cfg or make_config(self.root), self.proj, gpu=gpu)
+        with mock.patch("tasks.dispatch_gate.lane_status.verify_dir", return_value=self.root), \
+                mock.patch("tasks.dispatch_gate._project", return_value=self.proj):
+            return dispatch_gate.machine_wait(cfg or make_config(self.root), gpu=gpu)
 
-    def test_a_start_waits_while_the_build_slot_is_held_and_names_the_holder(self):
-        self.assertIsNone(self.wait())
-        self.hold()
-        self.assertRegex(self.wait(), r"^the build slot is held by other-tree ")
-
-    def test_a_build_lock_whose_holder_is_gone_holds_no_start_and_no_tool_stop_names_it(self):
+    def test_a_held_build_slot_holds_no_start_but_a_tool_stop_still_names_the_holder(self):
         ended = subprocess.Popen([sys.executable, "-c", "pass"])
         ended.wait()
         for winpid, held in ((os.getpid(), True), (ended.pid, False)):
@@ -167,7 +165,7 @@ class StartGate(unittest.TestCase):
                 (self.root / "build.lock" / "winpid").write_text(f"{winpid}\n", encoding="utf-8")
                 with mock.patch("tasks.dispatch_run.lane_status.verify_dir", return_value=self.root):
                     named = dispatch_run._holder(self.proj)
-                self.assertEqual((bool(self.wait()), bool(named)), (held, held))
+                self.assertEqual((self.wait(), bool(named)), (None, held))
 
     def test_a_start_waits_while_a_model_is_on_the_gpu_unless_the_project_opts_out(self):
         loaded = lambda: "ollama qwen3:14b 11 GB"  # noqa: E731
@@ -178,8 +176,8 @@ class StartGate(unittest.TestCase):
     def test_every_start_path_stops_at_the_machine_gate(self):
         cfg = make_config(self.root)
         with mock.patch("tasks.dispatch_run.stop_writes.reason", return_value=None):
-            self.assertEqual(dispatch_run.start_gate(cfg, [], machine=lambda c: "the build slot is held by t 1m"),
-                             "the build slot is held by t 1m")
+            self.assertEqual(dispatch_run.start_gate(cfg, [], machine=lambda c: "the GPU holds x 1 GB"),
+                             "the GPU holds x 1 GB")
             self.assertIsNone(dispatch_run.start_gate(cfg, [], machine=lambda c: None))
 
     def test_the_plan_blocks_each_item_while_the_machine_is_held(self):
@@ -188,6 +186,22 @@ class StartGate(unittest.TestCase):
             with self.subTest(held):
                 entries, _ = dispatch_queue.plan([item], [], 2, 4, machine=held)
                 self.assertEqual(entries[0].blocker, want)
+
+    def test_the_config_takes_a_task_note_with_text_and_an_until_time_and_refuses_the_rest(self):
+        proj = mock.Mock(github="o/r", coordination=None, owner=None)
+        proj.name = "demo"
+        base = {"client": "agent", "settings_flag": "--settings", "worktree_root": "trees"}
+        self.assertIsNone(dispatch_config.parse(base, proj, self.root, self.root).task_note)
+        text, until = dispatch_config.parse({**base, "task_note": {"text": " gate ", "until": "2026-12-25T02:00"}}, proj, self.root, self.root).task_note
+        self.assertEqual((text, until.tzinfo is not None, until.replace(tzinfo=None)), ("gate", True, datetime(2026, 12, 25, 2, 0)))
+        for bad in ({"text": "x"}, {"text": "", "until": "2026-12-25T02:00"}, {"text": "x", "until": "soon"}, "gate"):
+            with self.subTest(bad=bad), self.assertRaisesRegex(dispatch_config.DispatchError, "task_note takes"):
+                dispatch_config.parse({**base, "task_note": bad}, proj, self.root, self.root)
+
+    def test_the_report_jobs_deny_rules_add_no_push_and_no_pull_request_create(self):
+        ids = lambda **kw: {r["id"] for r in dispatch_deny.merged(make_config(self.root), **kw)["rules"]}  # noqa: E731
+        self.assertFalse({"job-report-no-push", "job-report-no-pr-create"} & ids())
+        self.assertTrue({"job-report-no-push", "job-report-no-pr-create"} <= ids(report=True))
 
     def test_the_config_takes_wait_gpu_as_a_flag_defaulting_to_off(self):
         proj = mock.Mock(github="o/r", coordination=None, owner=None)

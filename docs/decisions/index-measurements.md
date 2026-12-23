@@ -98,15 +98,21 @@ The pool's measurements M-61 and M-62: each prediction as registered, the result
 - Prompt Cache Ordering of the Pool's Reads, Cost per Read (M-61)
 - A Written Repro of a Stated Blocker, on This Repository's Own Bugs, Pilot (M-62)
 
-## [Measurements 63 and after](measurements-61-on.md)
+## [Measurements 63 and 64](measurements-63-64.md)
 
-The measurements from M-63: each prediction as registered, the result and the decision.
+The measurements M-63 and M-64: each prediction as registered, the result and the decision.
 
 - A Written Repro of a Stored Havne Blocker, Run at Its Head, on M-54's Labels (M-63)
 - A Leaner Base Context for Lanes and the Coordinator, Tokens per Task (M-64)
+
+## [Measurements 65 and after](measurements-61-on.md)
+
+The measurements from M-65: each prediction as registered, the result and the decision.
+
 - The Dispatcher's Headless Jobs on Mid-Size Roadmap Items, Merge-Ready Rate and Tokens per Item (M-65)
 - Do Concerns Demoted After the First Posted Review Hold? (M-66)
 - A Reviewer Prompt That Flags Repeated Warnings and Legal Boilerplate in UI Copy (M-67)
 - Dispatcher Jobs That Finish Unattended After the Self-Recovery Fixes (M-68)
 - The Combined Local Reader on Corpus v2 (M-69)
 - Dispatcher Jobs That Finish Unattended After the Intervention Fixes (M-70)
+- Releasing a Hosted-Supported Blocker From the Hand Check, on M-54's Labels (M-71)
