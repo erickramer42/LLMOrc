@@ -21,7 +21,7 @@ SLACK_S = 60
 SINCE = "cc5d704"
 LOG_ENV = "LLMORCH_M68_LOG"
 REACHED = ("merge-ready", "armed", "merged")
-OPEN = ("running", "draft", "ready", "held")
+OPEN = ("running", "draft", "ready", "held", "batched")
 KINDS = ("fix", "resume", "drop", "answer", "slug re-tag", "push")
 NAMES = (("slug re-tag", r"\bslug|re ?tag|\btag"), ("fix", r"\bfix"), ("resume", r"\bresum"), ("drop", r"\bdrop"),
          ("answer", r"\banswer"), ("push", r"\bpush"), ("arm", r"\barm"))

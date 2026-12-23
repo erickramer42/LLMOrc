@@ -25,7 +25,7 @@ def drop(cfg: Config, item_id: str, why: str, say: Callable[[str], None], hub: O
     if rec is None:
         raise DispatchError(f"no job record for {item_id!r}")
     if rec["state"] == "running":
-        raise DispatchError(f"{item_id} is running: stop its runner first")
+        raise DispatchError(f"{item_id} is running: stop it first (dispatch stop {item_id} --why <text>)")
     if rec.get("pr") and _pull_open(hub, rec["pr"]):
         raise DispatchError(f"{item_id} has pull request #{rec['pr']}: close or merge it, then its record settles")
     if rec["state"] not in DROPPABLE:

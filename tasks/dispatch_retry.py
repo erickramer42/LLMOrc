@@ -43,7 +43,7 @@ def retried(records: List[dict], rec: dict) -> bool:
 
 
 def _ahead(cfg: Config, rec: dict, run: Callable) -> bool:
-    out = run(["git", "-C", str(cfg.repo), "rev-list", "--count", f"origin/{cfg.trunk}..{rec['branch']}"],
+    out = run(["git", "-C", str(cfg.repo), "rev-list", "--count", f"origin/{rec.get('base') or cfg.trunk}..{rec['branch']}"],
               capture_output=True, text=True, encoding="utf-8", check=False)
     return out.returncode == 0 and (out.stdout or "").strip().isdigit() and int(out.stdout) > 0
 
@@ -96,6 +96,7 @@ def start(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatc
             return f"no retry for {rec['item']}: {exc}"
     new = dispatch_state.new_record(rec["item"], kind, rec["text"], rec["model"], rec["effort"], rec["safety"],
                                     rec["area"], rec["round"] + 1, rec.get("intent"), rec.get("report", False))
+    dispatch_state.carry(new, rec)
     new.update(pr=rec.get("pr"), head=rec.get("head"), lane=f"{cfg.lane_name}{dispatch_state.lane_number(records)}",
                retry=mode, prev_worktree=rec.get("worktree"), note=f"retry after {rec['state']}",
                avoid_call=rec.get("stop_call") if rec.get("stop") == "tool" else None)
@@ -112,6 +113,7 @@ def _continue(cfg: Config, rec: dict, records: List[dict], notify: dispatch_run.
         return f"{rec['item']}: not continued after its {rec['stop']} budget: its branch has no commit"
     new = dispatch_state.new_record(rec["item"], "task", rec["text"], rec["model"], rec["effort"], rec["safety"],
                                     rec["area"], rec["round"] + 1, rec.get("intent"), rec.get("report", False))
+    dispatch_state.carry(new, rec)
     new.update(lane=f"{cfg.lane_name}{dispatch_state.lane_number(records)}", retry="reuse", prev_worktree=rec["worktree"],
                continued=rec["stop"], note=f"continued by the dispatcher after its {rec['stop']} budget")
     records.append(new)
@@ -214,6 +216,7 @@ def _round(cfg: Config, rec: dict, popen: Callable, note: str, verb: str, disk: 
     kept = rec["worktree"]
     new = dispatch_state.new_record(rec["item"], "task", rec["text"], rec["model"], rec["effort"], rec["safety"],
                                     rec["area"], rec["round"] + 1, rec.get("intent"), rec.get("report", False))
+    dispatch_state.carry(new, rec)
     new.update(lane=f"{cfg.lane_name}{dispatch_state.lane_number(disk)}", retry="reuse", prev_worktree=kept,
                note=note, **fields)
     if not dispatch_run.launch(cfg, new, popen):

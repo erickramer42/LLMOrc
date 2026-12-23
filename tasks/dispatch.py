@@ -1,4 +1,4 @@
-"""`python -m tasks dispatch`: plan, fill, status, job, fix and m68 for a project's queued roadmap items."""
+"""`python -m tasks dispatch`: plan, fill, status, job, fix, stop and m68 for a project's queued roadmap items."""
 
 import argparse
 import os
@@ -10,6 +10,8 @@ from typing import Callable, List, Optional
 
 from agent_tools import followups
 from tasks import (
+    dispatch_batch,
+    dispatch_batch_run,
     dispatch_config,
     dispatch_drop,
     dispatch_end,
@@ -22,6 +24,7 @@ from tasks import (
     dispatch_run,
     dispatch_stale,
     dispatch_state,
+    dispatch_stop,
     stop_writes,
 )
 from tasks.dispatch_config import Config, DispatchError
@@ -29,7 +32,7 @@ from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_notify import notifier
 from tasks.projects import ProjectError, load_project
 
-ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "resume", "answer", "m68")
+ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "stop", "resume", "answer", "m68")
 Say = Callable[[str], None]
 WAIT_TEXT = {"slot": "on the build slot", "memory": "for memory", "test": "in the test line"}
 WAITING_NOW = {"slot": "the build slot, held by", "memory": "memory:", "test": "the test line, held by"}
@@ -40,14 +43,14 @@ PERSONS = ("blocked", "stopped", "failed", "lost", "unfinished", "question", "me
 def add_parser(sub) -> None:
     d = sub.add_parser("dispatch", help="Run queued roadmap items as headless jobs, each ending merge-ready (ADR-0143)")
     d.add_argument("action", choices=ACTIONS)
-    d.add_argument("target", nargs="?", help="job, resume, drop: the item id; fix: the pull request number")
+    d.add_argument("target", nargs="?", help="job, resume, drop, stop: the item id; fix: the pull request number")
     d.add_argument("--project", required=True)
     d.add_argument("--extra-round", action="store_true",
                    help="fix: one round past fix_rounds, a person's call, counted in the record")
     d.add_argument("--only", action="append", default=[], metavar="FILE:LINE",
                    help="fix --extra-round: fix only this held item (repeat for more)")
     d.add_argument("--note", help="fix --extra-round: text added to the brief")
-    d.add_argument("--why", help="drop: the reason, kept in the record")
+    d.add_argument("--why", help="drop, stop: the reason, kept in the record")
     d.add_argument("--text", help="answer: the answer to the job's question, put in the next round's brief")
     d.add_argument("--since", default=dispatch_m68.SINCE, help="m68: the commit or ISO time the sample starts after")
     d.add_argument("--log", help=f"m68: the hand-step log, one JSON line per step (default: the file {dispatch_m68.LOG_ENV} names)")
@@ -66,11 +69,11 @@ def show_plan(cfg: Config, records: List[dict], say: Say, free: Optional[float],
               machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait) -> List[dispatch_queue.Entry]:
     items, problems = dispatch_queue.parse(lines_of(cfg))
     entries, have = dispatch_queue.plan(items, records, cfg.max_jobs, cfg.max_open, free, cfg.min_free_gb,
-                                        dispatch_state.live, machine(cfg))
+                                        dispatch_state.live, machine(cfg), cfg.batch_max)
     for e in entries:
         tags = " ".join(w for w in ("safety" if e.item.safety else "", f"area={e.item.area}" if e.item.area else "",
                                            f"after={e.item.after}" if e.item.after else "") if w)
-        say(f"{e.item.id}: {e.item.model} {e.item.effort} {tags}".rstrip() + (f" -> blocked: {e.blocker}" if e.blocker else " -> starts"))
+        say(f"{e.item.id}: {e.item.model} {e.item.effort} {tags}".rstrip() + (f" -> blocked: {e.blocker}" if e.blocker else " -> starts" + (f" in batch {e.batch}" if e.batch else "")))
     for p in problems:
         say(f"not queued: item {p.line} ({p.text}): {p.fix}")
     if have:
@@ -100,13 +103,15 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
                 say("fill starts no new item: a kept answer or resume waits for the start gate")
                 return 0
             dispatch_retry.retry_all(cfg, hub, records, notify or notifier(cfg), say, popen, run, free, machine)
+            dispatch_batch_run.settle(cfg, records, dispatch_queue.parse(lines_of(cfg))[0], hub, notify or notifier(cfg), say,
+                                      _waits_retry(records))
             _skip_stale(cfg, records, say, notify, run, free, machine)
         entries = show_plan(cfg, records, say, free(), machine)
         ready = [e for e in entries if e.blocker is None]
         if not ready:
             return 0
         try:
-            dispatch_env.check(cfg, _new(cfg, ready[0].item, records), run)
+            dispatch_env.check(cfg, _new(cfg, ready[0].item, records, ready[0].batch), run)
         except dispatch_env.EnvError as exc:
             say(f"fill starts nothing: {exc}")
             return 0
@@ -116,7 +121,7 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
                 if stale:
                     say(f"would skip {e.item.id}: stale, {stale}")
                     continue
-                rec = _new(cfg, e.item, records)
+                rec = _new(cfg, e.item, records, e.batch)
                 say(f"would run: {' '.join(dispatch_job.argv(cfg, rec, dispatch_env.paths(cfg, rec)))}")
             return 0
         try:
@@ -126,7 +131,7 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
             return 0
         started = 0
         for e in ready:
-            rec = _new(cfg, e.item, records)
+            rec = _new(cfg, e.item, records, e.batch)
             records.append(rec)
             if dispatch_run.launch(cfg, rec, popen):
                 started += 1
@@ -137,18 +142,26 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
 
 
 def slot_free(cfg: Config) -> bool:
-    """Whether a queued item has a job slot, an open-pull-request slot and a free area; the machine and memory gates are left to fill."""
+    """Whether a queued item has a job slot, an open-pull-request slot and a free area, or a batch has a member to take out
+    or a pull request to open; the machine and memory gates are left to fill."""
     items, _ = dispatch_queue.parse(lines_of(cfg))
     records = dispatch_state.read_all(cfg.state_dir)
-    entries, _ = dispatch_queue.plan(items, records, cfg.max_jobs, cfg.max_open, None, 0.0, dispatch_state.live, None)
-    return bool(dispatch_retry.queued(records)) or any(e.blocker is None for e in entries)
+    entries, _ = dispatch_queue.plan(items, records, cfg.max_jobs, cfg.max_open, None, 0.0, dispatch_state.live, None, cfg.batch_max)
+    return (bool(dispatch_retry.queued(records)) or any(e.blocker is None for e in entries)
+            or dispatch_batch.due(records, items, cfg.batch_max, _waits_retry(records), dispatch_state.live))
+
+
+def _waits_retry(records: List[dict]) -> tuple:
+    """The records whose automatic retry or continued round is still due: a batch waits for them."""
+    return (*dispatch_retry.faulted(records), *dispatch_retry.paused(records))
 
 
 def _skip_stale(cfg: Config, records: List[dict], say: Say, notify, run: Callable, free: Callable, machine: Callable) -> None:
     """Each item about to start that is stale is recorded as such and told once; the plan is read again after each, so its slot goes to the next item."""
     while True:
         items, _ = dispatch_queue.parse(lines_of(cfg))
-        entries, _ = dispatch_queue.plan(items, records, cfg.max_jobs, cfg.max_open, free(), cfg.min_free_gb, dispatch_state.live, machine(cfg))
+        entries, _ = dispatch_queue.plan(items, records, cfg.max_jobs, cfg.max_open, free(), cfg.min_free_gb, dispatch_state.live,
+                                         machine(cfg), cfg.batch_max)
         hit = next(((e.item, why) for e in entries if e.blocker is None and (why := dispatch_stale.reason(cfg, e.item, records, run))), None)
         if hit is None:
             return
@@ -164,26 +177,28 @@ def _settle_records(cfg: Config, records: List[dict], hub: Optional[Hub], notify
     sweep(cfg, records, hub, notify, say, run)
 
 
-def _new(cfg: Config, item: dispatch_queue.Item, records: List[dict]) -> dict:
+def _new(cfg: Config, item: dispatch_queue.Item, records: List[dict], batch: Optional[str] = None) -> dict:
     rec = dispatch_state.new_record(item.id, "task", item.text, item.model, item.effort, item.safety, item.area, intent=item.intent, report=item.report)
     rec["lane"] = f"{cfg.lane_name}{dispatch_state.lane_number(records)}"
-    return rec
+    return dispatch_batch.enter(rec, batch or "", records)
 
 
 def sweep(cfg: Config, records: List[dict], hub: Optional[Hub], notify: Optional[dispatch_run.Notify], say: Say,
           run: Callable = subprocess.run) -> None:
     """A merged or closed pull request lets its worktree go and is reported as landed, also one a job's own check or an event
-    marked merged or closed; no branch is deleted."""
+    marked merged or closed; a pull request is read once however many records share it, and no branch is deleted."""
+    seen: dict = {}
     for rec in records:
         if rec.get("undisposed") and rec["state"] in ("merged", "closed") and notify:
             dispatch_retry.dispose(cfg, rec, rec["state"], notify, say, run)
         elif hub is not None and rec["state"] not in ENDED and rec.get("pr"):
-            try:
-                pull = hub.view(rec["pr"])
-            except HubError:
-                continue
-            if pull["state"] in ("MERGED", "CLOSED"):
-                dispatch_retry.dispose(cfg, rec, pull["state"].lower(), notify, say, run)
+            if rec["pr"] not in seen:
+                try:
+                    seen[rec["pr"]] = hub.view(rec["pr"])["state"]
+                except HubError:
+                    seen[rec["pr"]] = None
+            if seen[rec["pr"]] in ("MERGED", "CLOSED"):
+                dispatch_retry.dispose(cfg, rec, seen[rec["pr"]].lower(), notify, say, run)
 
 
 def _waits(rec: dict, waiting: Callable) -> str:
@@ -214,6 +229,8 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
             + (f"; orphan folder {r['orphan']}: check it, then delete it" if id(r) in orphans else "")
             + (f"; {dispatch_retry.reason(cfg, r)}" if id(r) in stuck and dispatch_retry.reason(cfg, r) else "")
             + (f"; restart: {restart}" if restart else ""))
+    for line in dispatch_batch.lines(records, cfg.batch_max):
+        say(line)
     slots = dispatch_gate.slots_line(cfg)
     if slots:
         say(slots)
@@ -325,6 +342,8 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
             dispatch_m68.report(cfg, say, args.since, args.log, Hub(cfg.github))
         elif args.action == "drop":
             dispatch_drop.drop(cfg, args.target or "", args.why or "", say, Hub(cfg.github), args.dry_run)
+        elif args.action == "stop":
+            dispatch_stop.stop(cfg, args.target or "", args.why or "", say)
         else:
             return _runner(cfg, args.target)
     except (DispatchError, ProjectError, followups.FollowupsError, dispatch_job.JobError, HubError, OSError,

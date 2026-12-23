@@ -9,6 +9,7 @@ from typing import Callable, List, Optional
 
 from agent_tools import build_lock, lane_config, lane_status
 from tasks import (
+    dispatch_batch_run,
     dispatch_budget,
     dispatch_end,
     dispatch_env,
@@ -84,8 +85,11 @@ def _pushed(tree: Path, branch: str, run: Callable) -> Optional[str]:
     return (out.stdout or "").strip() or None if out.returncode == 0 else None
 
 
-def _finish(cfg: Config, hub: Hub, rec: dict, pushed: Optional[str]) -> dict:
-    """The record's change at the client's exit: a task ends at a draft pull request, a fix at the pull request as the project leaves it."""
+def _finish(cfg: Config, hub: Hub, rec: dict, pushed: Optional[str], run: Callable = subprocess.run) -> dict:
+    """The record's change at the client's exit: a task ends at a draft pull request (a batch member at the batch branch, with
+    no pull request of its own), a fix at the pull request as the project leaves it."""
+    if rec["kind"] == "task" and rec.get("batch"):
+        return dispatch_batch_run.finish(cfg, rec, pushed, run, _pushed)
     if rec["kind"] == "task":
         blocked = dispatch_end.open_safety(cfg, hub, rec) if rec["safety"] and pushed else None
         if blocked:
@@ -215,6 +219,8 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
         tree = dispatch_job.make_worktree(cfg, rec, run)
         rec.update(worktree=str(tree), log=str(log))
         dispatch_state.write(cfg.state_dir, rec)
+        if rec.get("batch") and rec.get("base"):
+            dispatch_state.hand_over(cfg.state_dir, dispatch_state.read_all(cfg.state_dir), str(tree), rec)
         text = dispatch_job.prompt(dispatch_job.footer(proj, cfg, rec, rec["lane"], tree,
                                                        rec["pr"] if rec["kind"] == "fix" else None),
                                      cfg.state_env, rec.get("avoid_call"))
@@ -240,7 +246,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
         elif rec["kind"] == "task" and dispatch_job.asked(log, cfg.report_to) and not dispatch_end.end_check(hub, rec).get("pr"):
             changes.update(_question(dispatch_job.asked(log, cfg.report_to), _pushed(tree, rec["branch"], run), tree))
         else:
-            changes.update(_finish(cfg, hub, rec, _pushed(tree, rec["branch"], run)))
+            changes.update(_finish(cfg, hub, rec, _pushed(tree, rec["branch"], run), run))
         if tree and not (changes.get("pr") or rec.get("pr") or rec.get("report")) and dispatch_job.dirty(tree, run):
             was = f"{changes['state']} ({changes['stop']})" if changes.get("stop") else changes["state"]
             was = f"question ({changes['note']})" if changes["state"] == "question" else was
@@ -363,6 +369,7 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     rnd = len(fixes) + 1
     new = dispatch_state.new_record(rec["item"], "fix", rec["text"], rec["model"], _raised(rec["effort"], rnd),
                                     False, rec["area"], rec["round"] + 1, rec.get("intent"))
+    dispatch_state.carry(new, rec)
     new.update(pr=rec["pr"], head=rec["head"], lane=rec["lane"], note=problem, prev_worktree=rec.get("worktree"), **scope)
     if not launch(cfg, new, popen):
         return f"no fix job for #{rec['pr']}: {new['note']}"

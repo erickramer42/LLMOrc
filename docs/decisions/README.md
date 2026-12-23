@@ -22,6 +22,7 @@ How this repository records decisions, checks its comments and Markdown (size, c
 - A Session's Fixed Context Is Counted From Its Sources, With No Model (0145)
 - A Lane Is Told What Became of a Push Whose Client Died During the Precheck, and the Parity Build Is Capped (0149)
 - A Changed Command-Line File Must Touch Its Doc, Known Gaps Are a Baseline, and the Command Reference Prints on Demand (0153)
+- The Jobs of One Area Share a Batch Branch and One Pull Request (0169)
 
 ## [Pull Request Reviews](pr-reviews.md)
 

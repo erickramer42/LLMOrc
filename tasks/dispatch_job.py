@@ -30,6 +30,13 @@ SAFETY_LAND = ("Land step for this run, replacing any land step above: this is a
 REPORT_LAND = ("Land step for this run, replacing any land step above: this is a report-only job. Push nothing, open no pull "
                "request, tag nothing and change no tracked file. Put the report the task asks for in your final message, "
                "commands included, one per line; the runner sends it to the coordinator.")
+BATCH_LAND = ("Land step for this run, replacing any land step above: this job is one of a batch of jobs that share one "
+              "pull request. Push the branch, write this item's part of the pull request body to {body} (untracked), its "
+              "first line the title the item would have as a pull request of its own, and stop. The runner opens the one "
+              "draft pull request for the batch; do not open one, do not mark it ready, do not arm auto-merge, and do not "
+              "wait for CI or review.")
+BATCH_BASE = ("This branch starts from {base}, which holds the commits of the earlier items of this batch: {items}. Build on "
+              "them; do not redo, revert or rewrite them.")
 BODY_FILE = ".dispatch-body.md"
 DISALLOWED = ("Bash(gh pr merge:*)", "Bash(gh pr ready:*)", "Bash(gh api graphql:*)")
 SAFETY_DISALLOWED = ("Bash(gh pr create:*)",)
@@ -100,9 +107,18 @@ def prompt(footer: str, state_env: Tuple[Tuple[str, str], ...] = (), avoid: Opti
     return "\n\n".join(parts)
 
 
-def task_with_land(text: str, safety_body: Optional[Path] = None, report: bool = False, note: str = "") -> str:
+def task_with_land(text: str, safety_body: Optional[Path] = None, report: bool = False, note: str = "",
+                   batch_body: Optional[Path] = None) -> str:
     land = REPORT_LAND if report else SAFETY_LAND.format(body=safety_body) if safety_body else LAND
+    land = BATCH_LAND.format(body=batch_body) if batch_body else land
     return "\n\n".join(part for part in (text, note, "" if report else ASK, land) if part)
+
+
+def batch_note(rec: dict) -> str:
+    """What a batch member that starts from the batch branch is told of the items before it; empty for any other job."""
+    if not (rec.get("batch") and rec.get("base")):
+        return ""
+    return BATCH_BASE.format(base=rec["base"], items=", ".join(rec.get("batch_with") or []) or "see its log")
 
 
 def gate_note(cfg: Config, now: Optional[datetime] = None) -> str:
@@ -122,7 +138,7 @@ def argv(cfg: Config, rec: dict, files: Files) -> List[str]:
         out += [cfg.mcp_flag, str(files.mcp)]
     if cfg.allowed_tools:
         out += ["--allowed-tools", *cfg.allowed_tools]
-    out += ["--disallowed-tools", *DISALLOWED, *(SAFETY_DISALLOWED if rec.get("safety") else ()),
+    out += ["--disallowed-tools", *DISALLOWED, *(SAFETY_DISALLOWED if rec.get("safety") or rec.get("batch") else ()),
             *(REPORT_DISALLOWED if rec.get("report") else ())]
     cost = cfg.budget("max_cost_usd")
     return out + (["--max-budget-usd", f"{cost:g}"] if cost else [])
@@ -155,7 +171,9 @@ def _warm(cfg: Config, rec: dict, tree: Path, run: Callable) -> bool:
     fetch(cfg, rec["branch"], run)
     try:
         if _git(tree, "rev-parse", "--abbrev-ref", "HEAD", run=run).strip() != rec["branch"]:
-            return False
+            if not rec.get("batch"):
+                return False
+            _git(tree, "checkout", "-B", rec["branch"], f"origin/{rec['branch']}", run=run)
         _git(tree, "merge", "--ff-only", f"origin/{rec['branch']}", run=run)
     except Transient:
         return False
@@ -202,8 +220,23 @@ def _retire(cfg: Config, rec: dict, before: str, run: Callable) -> Optional[Path
     return None
 
 
+def _joined(cfg: Config, rec: dict, tree: Path, run: Callable) -> bool:
+    """Whether the earlier batch member's worktree, clean, unlocked and at the batch branch's remote head, now stands on this
+    job's new branch with its build files kept; False leaves it as it is and a fresh one is made."""
+    try:
+        if not tree.is_dir() or leftover(tree, run) or holds_work(cfg, str(tree), run):
+            return False
+        if _git(tree, "rev-parse", "HEAD", run=run).strip() != _git(tree, "rev-parse", f"origin/{rec['base']}", run=run).strip():
+            return False
+        _git(tree, "checkout", "-b", rec["branch"], run=run)
+    except Transient:
+        return False
+    return True
+
+
 def make_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Path:
-    """A fresh worktree on dispatch/<id> from the trunk's remote head, or on the existing branch for a fix or a resumed retry;
+    """A fresh worktree on dispatch/<id> from the trunk's remote head (a later batch member's from the batch branch's, or the
+    member before it's clean worktree taken at that head), or on the existing branch for a fix or a resumed retry;
     a fix round takes the earlier round's clean worktree with its build files when it can be moved to the remote head, and any
     other worktree an earlier round kept is removed first, since a branch is checked out once."""
     if rec.get("retry") == "reuse":
@@ -215,6 +248,13 @@ def make_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Pat
     path = cfg.worktree_root / f"{cfg.lane_name}-{rec['item']}-{rec['round']}"
     cfg.worktree_root.mkdir(parents=True, exist_ok=True)
     before = rec.get("prev_worktree")
+    start = f"origin/{rec.get('base') or cfg.trunk}"
+    if rec.get("base") and rec["kind"] == "task" and not rec.get("retry"):
+        fetch(cfg, rec["base"], run)
+        if before and _joined(cfg, rec, Path(before), run):
+            return Path(before)
+        _git(cfg.repo, "worktree", "add", "-b", rec["branch"], str(path), start, run=run)
+        return path
     if before and Path(before).exists() and Path(before) != path:
         warm = _retire(cfg, rec, before, run)
         if warm:
@@ -225,11 +265,11 @@ def make_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Pat
     elif rec.get("retry") == "resume":
         _git(cfg.repo, "worktree", "add", "-B", rec["branch"], str(path), rec["branch"], run=run)
     elif rec.get("retry") == "fresh":
-        fetch(cfg, run=run)
-        _git(cfg.repo, "worktree", "add", "-B", rec["branch"], str(path), f"origin/{cfg.trunk}", run=run)
+        fetch(cfg, rec.get("base"), run)
+        _git(cfg.repo, "worktree", "add", "-B", rec["branch"], str(path), start, run=run)
     else:
         fetch(cfg, run=run)
-        _git(cfg.repo, "worktree", "add", "-b", rec["branch"], str(path), f"origin/{cfg.trunk}", run=run)
+        _git(cfg.repo, "worktree", "add", "-b", rec["branch"], str(path), start, run=run)
     return path
 
 
@@ -355,7 +395,9 @@ def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int
                            note="\n\n".join(part for part in (rec.get("owner_note") or "", gate) if part))
     task = cfg.state_dir / "tasks" / f"{rec['item']}-{rec['round']}.txt"
     task.parent.mkdir(parents=True, exist_ok=True)
-    text = task_with_land(rec["text"], tree / BODY_FILE if rec["safety"] else None, bool(rec.get("report")), gate)
+    text = task_with_land(rec["text"], tree / BODY_FILE if rec["safety"] else None, bool(rec.get("report")),
+                          "\n\n".join(part for part in (batch_note(rec), gate) if part),
+                          tree / BODY_FILE if rec.get("batch") else None)
     if rec.get("answer"):
         text = f"{text}\n\n{ANSWERED.format(question=rec.get('question'), answer=rec['answer'])}"
     elif rec.get("continued"):

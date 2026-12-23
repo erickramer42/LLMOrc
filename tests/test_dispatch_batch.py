@@ -1,0 +1,408 @@
+"""Batches: the jobs of one area on one batch branch, the one pull request at the batch's close, and what never batches."""
+
+import clean_env  # noqa: F401  # isort: skip
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from tasks import (  # noqa: E402
+    dispatch,
+    dispatch_batch,
+    dispatch_batch_run,
+    dispatch_config,
+    dispatch_deny,
+    dispatch_job,
+    dispatch_m68,
+    dispatch_queue,
+    dispatch_retry,
+    dispatch_run,
+    dispatch_state,
+)
+from tests.dispatch_fakes import FakeHub, completed, make_config, raw_pull  # noqa: E402
+
+HEAD, OTHER = "a" * 40, "b" * 40
+BRANCH = "dispatch/batch-x-1"
+QUEUE = ["- one [ready: sonnet low area=x]", "- two [ready: sonnet low area=x]", "- three [ready: sonnet low]",
+         "- four [ready: sonnet low area=x safety slug=four] Design intent: keep it", "- five [ready: sonnet low area=x after=one]"]
+
+
+def member(item, state="batched", minute=0, batch="x-1", area="x", **kw):
+    rec = dispatch_state.new_record(item, kw.pop("kind", "task"), f"do {item}", "sonnet", "high", False, area, kw.pop("round", 0))
+    rec.update(state=state, batch=batch, started=f"2026-12-22T10:{minute:02d}:00+00:00", lane="dispatch1", head=HEAD, **kw)
+    return rec
+
+
+def queue(*ids):
+    return [i for i in dispatch_queue.parse(QUEUE)[0] if not ids or i.id in ids]
+
+
+class Plan(unittest.TestCase):
+    def plan(self, records, ids=(), **kw):
+        args = dict(max_jobs=3, max_open=4, batch_max=3)
+        args.update(kw)
+        entries, _ = dispatch_queue.plan(queue(*ids), records, **args)
+        return {e.item.id: (e.blocker, e.batch) for e in entries}
+
+    def test_the_first_job_of_an_area_starts_a_batch_and_the_rest_of_the_area_waits(self):
+        got = self.plan([])
+        self.assertEqual((got["one"], got["three"]), ((None, "x-1"), (None, None)))
+        for held in ("two", "four"):
+            self.assertIn("area x has a job running", got[held][0])
+        self.assertIn("waits for one", got["five"][0])
+        self.assertEqual(self.plan([], batch_max=1)["one"], (None, None))
+
+    def test_a_job_joins_a_batch_whose_members_all_ended_batched(self):
+        cases = [
+            ("joins", [member("a")], {}, "two", (None, "x-1")),
+            ("joins past max_open", [member("a")], {"max_open": 1}, "two", (None, "x-1")),
+            ("its after is met by a member", [member("one")], {}, "five", (None, "x-1")),
+            ("a member is running", [member("a", "running", runner_pid=1)], {}, "two", "batch x-1 has a job running"),
+            ("a member waits to leave", [member("a"), member("b", "question", 1)], {}, "two", "batch x-1"),
+            ("the batch is full", [member("a"), member("b", minute=1)], {"batch_max": 2}, "two", "batch x-1"),
+            ("a safety line never joins", [member("a")], {}, "four", "batch x-1"),
+            ("the batch has its pull request", [member("a", pr=9)], {}, "two", "area x has a job running or an open pull request"),
+        ]
+        for name, records, kw, item, want in cases:
+            with self.subTest(name):
+                got = self.plan(records, (item,), **kw)[item]
+                if isinstance(want, tuple):
+                    self.assertEqual(got, want)
+                else:
+                    self.assertIn(want, got[0])
+                    self.assertIsNone(got[1])
+
+    def test_max_open_counts_a_batch_as_one_and_a_job_from_its_start(self):
+        solo = dict(member("r1", "running", batch=None, area=None), runner_pid=1)
+        cases = [
+            ("a batch with no pull request", [member("a"), member("b", minute=1)], 1, True),
+            ("a batch with its pull request", [member("a", pr=9), member("b", "draft", 1, pr=9)], 1, True),
+            ("a running job with no pull request yet", [solo], 1, True),
+            ("a batch and a running job", [member("a"), solo], 2, True),
+            ("room for one more", [member("a"), member("b", minute=1)], 2, False),
+        ]
+        for name, records, cap, full in cases:
+            with self.subTest(name):
+                blocker = self.plan(records, ("three",), max_open=cap)["three"][0]
+                self.assertEqual(bool(blocker and f"max_open {cap}" in blocker), full)
+        self.assertIn("max_open 1", self.plan([], ("one", "three"), max_open=1)["three"][0])
+
+    def test_a_new_batch_takes_a_number_no_batch_of_the_area_had(self):
+        records = [member("a", "merged", pr=3), dict(member("b", "blocked", 1, batch=None), left_batch="x-2")]
+        self.assertEqual(self.plan(records, ("one",))["one"], (None, "x-3"))
+
+    def test_a_joining_record_starts_from_the_batch_branch_and_is_offered_the_newest_tree(self):
+        records = [member("a", worktree="/t/a"), member("b", minute=1, worktree="/t/b")]
+        new = dispatch_batch.enter(member("c", "running", 2, batch=None), "x-1", records)
+        self.assertEqual((new["batch"], new["base"], new["batch_with"], new["prev_worktree"]), ("x-1", BRANCH, ["a", "b"], "/t/b"))
+        first = dispatch_batch.enter(member("c", "running", batch=None), "y-1", records)
+        self.assertEqual((first["batch"], first["base"], first["prev_worktree"]), ("y-1", None, None))
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.cfg = make_config(self.root, batch_max=3)
+        self.said, self.sent = [], []
+        stop = mock.patch("tasks.stop_writes.reason", return_value=None)
+        self.stopped = stop.start()
+        self.addCleanup(stop.stop)
+
+    def notify(self, key, text):
+        self.sent.append(text)
+        return text
+
+    def disk(self):
+        return {r["item"]: r for r in dispatch_state.read_all(self.cfg.state_dir)}
+
+
+class Close(Base):
+    def settle(self, records, hub, ids=("none",), waits=(), batch_max=3):
+        self.cfg = self.cfg._replace(batch_max=batch_max)
+        dispatch_batch_run.settle(self.cfg, records, queue(*ids), hub, self.notify, self.said.append, waits)
+
+    def test_one_draft_pull_request_opens_for_the_members_when_the_batch_closes(self):
+        records = [member("a", body="feat(x): first thing\n\nWhat a did."), member("b", minute=1, base=BRANCH)]
+        hub = FakeHub()
+        self.settle(records, hub)
+        self.assertEqual(hub.calls, [f"branch {BRANCH}", f"create {BRANCH}"])
+        pull = hub.pulls[1]
+        self.assertEqual((pull["isDraft"], pull["headRefName"]), (True, BRANCH))
+        self.assertEqual(pull["body"], "## a\n\nfeat(x): first thing\n\nWhat a did.\n\n## b\n\ndo b\n")
+        a, b = self.disk()["a"], self.disk()["b"]
+        self.assertEqual((a["state"], a["pr"], a["branch"]), ("batched", 1, "dispatch/a"))
+        self.assertEqual((b["state"], b["pr"], b["branch"], b["member_branch"], b["base"]), ("draft", 1, BRANCH, "dispatch/b", None))
+        self.assertEqual(self.sent, ["batch x-1 #1 draft: a, b"])
+        self.assertEqual(dispatch_batch_run.title(records), "feat(x): first thing (+1 more)")
+        self.assertIs(dispatch_state.for_pr(records, 1), records[1])
+
+    def test_a_batch_stays_open_only_while_a_queued_item_of_its_area_can_join_or_a_job_is_at_work(self):
+        lost = member("b", "lost", 1)
+        cases = [
+            ("a queued item can join", "batched", ("two",), 3, False),
+            ("the batch is full", "batched", ("two",), 2, True),
+            ("only a safety line is queued", "batched", ("four",), 3, True),
+            ("the queued item waits on an item outside", "batched", ("five",), 3, True),
+            ("the queued item waits on a member", "batched", ("five",), 3, False),
+            ("a member is running", "running", ("none",), 3, False),
+            ("a member waits for its retry", lost, ("none",), 3, False),
+        ]
+        for name, second, ids, cap, opens in cases:
+            with self.subTest(name):
+                first = "one" if name == "the queued item waits on a member" else "a"
+                records = [member(first), second if second is lost else member("b", second, 1)]
+                waits = (lost,) if second is lost else ()
+                self.assertEqual(dispatch_batch.due(records, queue(*ids), cap, waits, lambda r: True), opens)
+                hub = FakeHub()
+                self.settle(records, hub, ids, waits, cap)
+                self.assertEqual(any(c.startswith("create") for c in hub.calls), opens)
+
+    def test_a_member_that_ends_another_way_leaves_and_the_batch_closes_with_the_members_before_it(self):
+        for state in ("question", "blocked", "stopped", "unfinished"):
+            with self.subTest(state):
+                records = [member("a"), member("b", state, 1)]
+                hub = FakeHub()
+                self.assertTrue(dispatch_batch.due(records, queue("two"), 3, (), lambda r: True))
+                self.settle(records, hub, ("two",))
+                b = self.disk()["b"]
+                self.assertEqual((b["state"], b["batch"], b["left_batch"], b["pr"], b["branch"]), (state, None, "x-1", None, "dispatch/b"))
+                self.assertEqual((records[0]["state"], records[0]["pr"]), ("draft", 1))
+                self.assertIn("## a", hub.pulls[1]["body"])
+                self.assertNotIn("## b", hub.pulls[1]["body"])
+        alone = [member("a", "blocked")]
+        hub = FakeHub()
+        self.settle(alone, hub)
+        self.assertEqual((hub.calls, alone[0]["batch"], alone[0]["left_batch"]), ([], None, "x-1"))
+
+    def test_a_pull_request_that_cannot_open_changes_nothing_and_an_open_one_of_the_branch_is_taken(self):
+        records = [member("a")]
+        hub = FakeHub()
+        hub.create_fails = True
+        self.settle(records, hub)
+        self.assertEqual((records[0]["state"], records[0]["pr"], self.sent), ("batched", None, []))
+        self.assertIn("not open yet", self.said[0])
+        hub = FakeHub(raw_pull(number=12, draft=True, branch=BRANCH))
+        self.settle(records, hub)
+        self.assertEqual((records[0]["state"], records[0]["pr"], hub.calls), ("draft", 12, [f"branch {BRANCH}"]))
+
+
+class Finish(Base):
+    def finish(self, pushed=HEAD, dirty="", count="2", push=(0, ""), back=HEAD, base=BRANCH, body="fix(x): b\n"):
+        tree = self.root / "tree"
+        tree.mkdir(exist_ok=True)
+        if body:
+            (tree / dispatch_job.BODY_FILE).write_text(body, encoding="utf-8")
+        self.calls = []
+
+        def run(cmd, **kw):
+            self.calls.append(cmd)
+            if "status" in cmd:
+                return completed(dirty)
+            if "rev-list" in cmd:
+                return completed(count)
+            return completed("", *push) if "push" in cmd else completed()
+
+        rec = member("b", "running", worktree=str(tree), base=base)
+        out = dispatch_run._finish(self.cfg, None, rec, pushed, run)
+        self.assertFalse((tree / dispatch_job.BODY_FILE).exists())
+        return out
+
+    def pushes(self):
+        return [c for c in self.calls if "push" in c]
+
+    def test_a_member_ends_batched_once_the_batch_branch_fast_forwards_to_its_push(self):
+        with mock.patch.object(dispatch_run, "_pushed", return_value=HEAD):
+            out = self.finish()
+        self.assertEqual((out["state"], out["head"], out["body"]), ("batched", HEAD, "fix(x): b"))
+        self.assertEqual(self.pushes()[0][-3:], ["push", "origin", f"{HEAD}:refs/heads/{BRANCH}"])
+        self.assertFalse(any("force" in part or part.startswith("+") for part in self.pushes()[0]))
+        self.assertIn(f"origin/{BRANCH}..{HEAD}", next(c for c in self.calls if "rev-list" in c))
+        with mock.patch.object(dispatch_run, "_pushed", return_value=HEAD):
+            first = self.finish(base=None, body="")
+        self.assertEqual(first["body"], "do b")
+        self.assertIn(f"origin/main..{HEAD}", next(c for c in self.calls if "rev-list" in c))
+
+    def test_the_batch_branch_is_not_moved_when_the_member_did_not_end_well(self):
+        cases = [
+            ("nothing pushed", dict(pushed=None), "pushed no branch", None, 0),
+            ("uncommitted work", dict(dirty=" M a.py"), "was not moved", None, 0),
+            ("no commit of its own", dict(count="0"), "no commit of its own", None, 0),
+            ("writes are stopped", dict(), "STOP_WRITES", None, 0),
+            ("not a fast-forward", dict(push=(1, "! [rejected] a -> b (non-fast-forward)")), "did not fast-forward", False, 1),
+            ("the network is down", dict(push=(128, "could not resolve host")), "did not fast-forward", True, 1),
+            ("the branch reads back elsewhere", dict(back=OTHER), "moved:", None, 1),
+        ]
+        for name, kw, word, transient, pushes in cases:
+            with self.subTest(name):
+                self.stopped.return_value = "STOP_WRITES is set" if name == "writes are stopped" else None
+                with mock.patch.object(dispatch_run, "_pushed", return_value=kw.pop("back", HEAD)):
+                    out = self.finish(**kw)
+                self.assertEqual((out["state"], out.get("transient")), ("blocked", transient))
+                self.assertIn(word, out["note"])
+                self.assertEqual(len(self.pushes()), pushes)
+
+
+class Records(Base):
+    def test_the_newest_record_of_a_shared_pull_request_is_its_record_not_the_highest_round(self):
+        early = [member("a", "batched", minute=n, round=n, pr=5) for n in range(3)]
+        lead = member("b", "draft", 10, pr=5)
+        self.assertIs(dispatch_state.for_pr([lead, *early], 5), lead)
+        self.assertEqual(dispatch_state.latest_per_pr([lead, *early]), [lead])
+        fix = member("b", "running", 20, kind="fix", round=1, pr=5)
+        self.assertIs(dispatch_state.for_pr([fix, lead, *early], 5), fix)
+
+    def test_a_fix_round_and_a_retry_stay_on_the_branch_and_in_the_batch(self):
+        popen = mock.Mock(return_value=SimpleNamespace(pid=4242))
+        lead = member("b", "held", pr=7, branch=BRANCH, member_branch="dispatch/b", base=BRANCH)
+        out = dispatch_run.start_fix(self.cfg, FakeHub(raw_pull(branch=BRANCH)), lead, [lead], "red", self.notify, popen)
+        self.assertIn("fix job 1 for #7 started", out)
+        fix = next(r for r in dispatch_state.read_all(self.cfg.state_dir) if r["kind"] == "fix")
+        self.assertEqual((fix["branch"], fix["batch"], fix["item"]), (BRANCH, "x-1", "b"))
+        lost = member("c", "lost", fault="lost", base=BRANCH)
+        calls = []
+        said = dispatch_retry.start(self.cfg, FakeHub(), lost, [lost], self.notify, popen,
+                                    lambda cmd, **kw: calls.append(cmd) or completed("0"))
+        self.assertIn("(task, fresh)", said)
+        self.assertEqual(calls[0][-1], f"origin/{BRANCH}..dispatch/c")
+        again = dispatch_state.latest(dispatch_state.read_all(self.cfg.state_dir), "c")
+        self.assertEqual((again["round"], again["batch"], again["base"], again["branch"]), (1, "x-1", BRANCH, "dispatch/c"))
+
+    def test_a_taken_worktree_belongs_to_the_new_member_only(self):
+        a, b = member("a", worktree="/t/a"), member("b", "running", 1, worktree="/t/a")
+        dispatch_state.hand_over(self.cfg.state_dir, [a, b], "/t/a", b)
+        self.assertEqual((self.disk()["a"]["worktree"], b["worktree"]), (None, "/t/a"))
+
+    def test_a_merged_batch_settles_every_member_with_one_read(self):
+        records = [member("a", pr=5), member("b", "draft", 1, pr=5, branch=BRANCH)]
+        hub = FakeHub(raw_pull(number=5, state="MERGED", branch=BRANCH))
+        dispatch.sweep(self.cfg, records, hub, self.notify, self.said.append, run=lambda *a, **k: completed())
+        self.assertEqual([r["state"] for r in records], ["merged", "merged"])
+        self.assertEqual(hub.calls, ["view 5"])
+        self.assertEqual(self.sent, ["a #5 merged: drop its line from the roadmap", "b #5 merged: drop its line from the roadmap"])
+
+    def test_the_config_key_and_the_status_line(self):
+        self.assertEqual(make_config(self.root).batch_max, 1)
+        self.assertIn("batch_max", dispatch_config.parse.__code__.co_consts)
+        self.assertEqual(dispatch_batch.lines([member("a"), member("b", "running", 1)], 3),
+                         ["batch x-1: 2 of 3 jobs, no pull request yet: a batched, b running"])
+        self.assertEqual(dispatch_m68.Row("a", None, "batched", [], False).line(), "a - batched open")
+
+    def test_the_runner_ends_a_member_batched_in_the_tree_it_took_and_tells_no_one(self):
+        tree = self.root / "tree"
+        before = member("a", worktree=str(tree))
+        dispatch_state.write(self.cfg.state_dir, before)
+        rec = member("b", "running", 1, base=BRANCH, prev_worktree=str(tree))
+        filled = []
+        with mock.patch("tasks.dispatch_run.dispatch_env.build", return_value=mock.Mock()), \
+                mock.patch("tasks.dispatch_run.dispatch_job.make_worktree", return_value=tree), \
+                mock.patch("tasks.dispatch_run.dispatch_job.footer", return_value="You are dispatch1."), \
+                mock.patch("tasks.dispatch_run.dispatch_job.run_client", return_value=dispatch_job.Client(0, None, 5)), \
+                mock.patch("tasks.dispatch_run.dispatch_job.dirty", return_value=False), \
+                mock.patch("tasks.dispatch_run.dispatch_job.free_gb", return_value=None), \
+                mock.patch.object(dispatch_run, "_pushed", return_value=HEAD):
+            out = dispatch_run.run_job(self.cfg, mock.Mock(), rec, mock.Mock(), self.notify, run=lambda cmd, **kw: completed("1"),
+                                       fill=lambda: filled.append(1))
+        self.assertEqual((out["state"], out["head"], out["pr"], out["body"]), ("batched", HEAD, None, "do b"))
+        self.assertEqual((self.disk()["a"]["worktree"], self.disk()["b"]["worktree"]), (None, str(tree)))
+        self.assertEqual((self.sent, filled), ([], [1]))
+
+
+class Job(Base):
+    def test_a_batch_job_is_told_to_push_and_write_its_body_part_and_cannot_open_a_pull_request(self):
+        rec = member("b", "running", base=BRANCH, batch_with=["a"])
+        text = dispatch_job.task_with_land("do b", note=dispatch_job.batch_note(rec), batch_body=Path("/t/b") / dispatch_job.BODY_FILE)
+        self.assertTrue(text.endswith(dispatch_job.BATCH_LAND.format(body=Path("/t/b") / dispatch_job.BODY_FILE)))
+        self.assertIn(f"starts from {BRANCH}", text)
+        self.assertIn("earlier items of this batch: a.", text)
+        self.assertIn("QUESTION: X or Y? lean X", text)
+        self.assertEqual(dispatch_job.batch_note(member("a", "running")), "")
+        files = SimpleNamespace(settings="s.json", mcp=None, deny="d.json")
+        self.assertIn("Bash(gh pr create:*)", dispatch_job.argv(self.cfg, rec, files))
+        self.assertNotIn("Bash(gh pr create:*)", dispatch_job.argv(self.cfg, dict(rec, batch=None), files))
+        ids = lambda **kw: {r["id"] for r in dispatch_deny.merged(self.cfg, **kw)["rules"]}  # noqa: E731
+        self.assertEqual(ids(batch=True) - ids(), {"job-no-pr-create"})
+
+    def worktree(self, rec, heads=(HEAD, HEAD), dirty=""):
+        self.calls = []
+
+        def run(cmd, **kw):
+            self.calls.append(cmd)
+            if "status" in cmd:
+                return completed(dirty)
+            if cmd[-2:] == ["rev-parse", "HEAD"]:
+                return completed(heads[0])
+            return completed(heads[1]) if cmd[-1] == f"origin/{BRANCH}" and "rev-parse" in cmd else completed()
+
+        return dispatch_job.make_worktree(self.cfg, rec, run)
+
+    def test_a_later_member_is_cut_from_the_batch_branch_and_takes_the_clean_tree_at_its_head(self):
+        old = self.root / "old"
+        old.mkdir()
+        new = self.cfg.worktree_root / "dispatch-b-0"
+        cases = [
+            ("the tree at the batch head is taken", str(old), (HEAD, HEAD), "", old),
+            ("a tree at another head is left", str(old), (OTHER, HEAD), "", new),
+            ("a tree with work is left", str(old), (HEAD, HEAD), " M a.py", new),
+            ("no earlier tree", None, (HEAD, HEAD), "", new),
+        ]
+        for name, before, heads, dirty, want in cases:
+            with self.subTest(name):
+                rec = member("b", "running", base=BRANCH, prev_worktree=before)
+                self.assertEqual(self.worktree(rec, heads, dirty), want)
+                self.assertFalse(any("remove" in c for c in self.calls))
+                self.assertIn(["fetch", "--quiet", "origin", BRANCH], [c[-4:] for c in self.calls])
+                last = self.calls[-1]
+                if want == old:
+                    self.assertEqual(last[-3:], ["checkout", "-b", "dispatch/b"])
+                else:
+                    self.assertEqual(last[-5:], ["add", "-b", "dispatch/b", str(new), f"origin/{BRANCH}"])
+        retry = member("b", "running", base=BRANCH, retry="fresh", round=1)
+        self.worktree(retry)
+        self.assertEqual(self.calls[-1][-1], f"origin/{BRANCH}")
+        fix = member("b", "running", kind="fix", round=1, branch=BRANCH, prev_worktree=str(old))
+        self.assertEqual(self.worktree(fix), old)
+        self.assertIn(["checkout", "-B", BRANCH, f"origin/{BRANCH}"], [c[-4:] for c in self.calls])
+        self.assertEqual(self.worktree(dict(fix, batch=None)), self.cfg.worktree_root / "dispatch-b-1")
+
+
+class Fill(Base):
+    def fill(self, hub, scheduled=False):
+        with mock.patch("tasks.dispatch.lines_of", return_value=QUEUE[:2]), \
+                mock.patch("tasks.dispatch_state.runner_alive", return_value=True):
+            return dispatch.fill(self.cfg, self.said.append, popen=self.popen, run=lambda *a, **k: completed(), free=lambda: 64.0,
+                                 hub=hub, notify=self.notify, scheduled=scheduled)
+
+    def end(self, item, tree):
+        rec = self.disk()[item]
+        rec.update(state="batched", head=HEAD, worktree=tree, ended=dispatch_state.stamp())
+        dispatch_state.write(self.cfg.state_dir, rec)
+
+    def test_two_jobs_of_an_area_run_one_after_the_other_and_open_one_pull_request(self):
+        self.cfg = self.cfg._replace(batch_max=2, max_jobs=2, max_open=1)
+        self.popen = mock.Mock(side_effect=lambda *a, **k: SimpleNamespace(pid=101))
+        hub = FakeHub()
+        self.assertEqual(self.fill(hub), 1)
+        one = self.disk()["one"]
+        self.assertEqual((one["batch"], one["base"], one["branch"], set(self.disk())), ("x-1", None, "dispatch/one", {"one"}))
+        self.assertIn("one: sonnet low area=x -> starts in batch x-1", self.said)
+        self.end("one", "/t/one")
+        self.assertEqual(self.fill(hub), 1)
+        two = self.disk()["two"]
+        self.assertEqual((two["batch"], two["base"], two["prev_worktree"], two["batch_with"]), ("x-1", BRANCH, "/t/one", ["one"]))
+        self.assertEqual(hub.calls, [])
+        self.end("two", "/t/one")
+        self.assertEqual(self.fill(hub, scheduled=True), 0)
+        self.assertEqual(hub.calls, [f"branch {BRANCH}", f"create {BRANCH}"])
+        self.assertEqual([(r["state"], r["pr"]) for r in (self.disk()["one"], self.disk()["two"])], [("batched", 1), ("draft", 1)])
+
+
+if __name__ == "__main__":
+    unittest.main()
