@@ -183,6 +183,7 @@ The `agent_tools` commands that read a pull request's CI, its open review items,
 - A Project Can Get One Inbox Line for Each Finished Workflow Run of Its Repository, From the Webhook (0134)
 - A Project's Pull Requests Stay Draft Until a Review at the Head Holds Nothing (0135)
 - One Machine-Wide Build Slot Keeps Builds From Running Beside Each Other (0139)
+- Build Slots Have Places and Names, and a Scoped Turn Takes the First Free Slot That Can Serve It (0168)
 - A Range That Deletes a Test Case or Loosens an Assertion Is a Warning in Precheck (0140)
 - A Range That Touches a Generated File's Inputs Runs the Project's Own Check for It in Precheck (0141)
 - A Push Goes Out Only When What CI Checks First Passed Locally: Suites With Coverage, the Diff-Coverage Judge, the Mutation Gate (0142)

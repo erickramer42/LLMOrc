@@ -9,7 +9,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from agent_tools import VERSION, build_lock, lane_status, mutants, test_lock
+from agent_tools import VERSION, build_lock, build_slots, lane_config, lane_status, mutants, test_lock
 
 KEYS = ("build", "test", "whole", "before_test")
 PLACE = re.compile(r"\{(\w+)\}")
@@ -30,6 +30,9 @@ class Plan:
     stale_hours: float = 6.0
     min_free_gb: float = 0.0
     min_free_wait_s: float = build_lock.DEFAULT_MEMORY_WAIT_S
+    rule: build_slots.Rule = field(default_factory=build_slots.Rule)
+    rules: dict = field(default_factory=dict)
+    route: dict | None = None
 
 
 def load(proj, queue: str | None) -> tuple[Path, Plan]:
@@ -76,10 +79,23 @@ def load(proj, queue: str | None) -> tuple[Path, Plan]:
     if isinstance(wait, bool) or not isinstance(wait, (int, float)) or wait < 0:
         raise TurnError("turn.min_free_wait_s is a number of seconds, 0 or more: how long a build waits for "
                         "free memory before the build is refused")
+    try:
+        rules = build_slots.parse(section.get("slots"), queues)
+    except build_slots.SlotError as exc:
+        raise TurnError(str(exc)) from None
     root = lane_status.configured_dir(proj, "verify_dir")
     if root is None:
         raise TurnError("lanes.json has no status.verify_dir: set the state folder the lock lives in")
-    return root, Plan(name, commands, None if passes is None else tuple(passes), dict(env), float(stale), float(floor), float(wait))
+    return root, Plan(name, commands, None if passes is None else tuple(passes), dict(env), float(stale), float(floor),
+                      float(wait), rules[entry.get("slot", build_slots.DEFAULT)], rules, entry.get("route"))
+
+
+def slot_rules(proj) -> dict:
+    """Each build slot's rule by name, the one default slot when the project's turn section cannot be read."""
+    try:
+        return load(proj, None)[1].rules
+    except (TurnError, lane_config.LaneConfigError, AttributeError):
+        return {build_slots.DEFAULT: build_slots.Rule()}
 
 
 def _argv(value) -> bool:
@@ -152,11 +168,11 @@ def turn(q: test_lock.Queue, plan: Plan, mode: str, extra: list[str], cwd: str, 
          with_build: bool = False) -> Run:
     """The mode's steps: split (build in the build slot, then the test command locked), whole (the slot and its
     memory wait first, then the test lock), build, tests, run (with_build: the slot first too) or build-lock (extra
-    alone in the build slot). The build slot is always taken before the test lock."""
+    alone in the build slot). The slot is the queue's own, and it is always taken before the test lock."""
     cmd = plan.commands
     run = Run(mode)
     prio = _priority(q, branch, env)
-    slot = build or build_lock.BuildLock.of(q, plan.min_free_gb, env, max_wait_s=plan.min_free_wait_s)
+    slot = build or build_lock.BuildLock.of(q, plan.min_free_gb, env, plan.rule, max_wait_s=plan.min_free_wait_s)
     if prio:
         say(f"turn: priority ({branch})")
 
@@ -232,22 +248,26 @@ def main_tree(cwd: str) -> str:
     return next((ln[len("worktree "):] for ln in listed.splitlines() if ln.startswith("worktree ")), cwd)
 
 
-def project_build_lock(proj, tree: str, branch: str | None = None, environ: dict | None = None):
-    """The project's build slot with the priority its branch earns, None when lanes.json has no turn section or
-    state folder: a run that is not a turn (a pre-land rebuild, a repro's build) takes the slot through it."""
+def project_build_lock(proj, tree: str, branch: str | None = None, environ: dict | None = None, slot: str | None = None):
+    """The project's build slot (the default one, or the one named) with the priority its branch earns, None when
+    lanes.json has no turn section or state folder: a run that is not a turn (a pre-land rebuild, a repro's build)
+    takes the slot through it."""
     try:
         root, plan = load(proj, None)
     except TurnError:
         return None
+    if slot and slot not in plan.rules:
+        raise TurnError(f"no build slot {slot!r}: the slots lanes.json's turn queues name are {', '.join(sorted(plan.rules))}")
     env = dict(os.environ) if environ is None else environ
     q = test_lock.Queue(root, plan.queue, test_lock.who(tree, plan.stale_hours))
     found = _git(tree, "rev-parse", "--abbrev-ref", "HEAD") if branch is None else branch
-    return build_lock.BuildLock.of(q, plan.min_free_gb, env, priority=_priority(q, found, env),
-                                   max_wait_s=plan.min_free_wait_s)
+    return build_lock.BuildLock.of(q, plan.min_free_gb, env, plan.rules[slot or build_slots.DEFAULT],
+                                   priority=_priority(q, found, env), max_wait_s=plan.min_free_wait_s)
 
 
-def command(args, proj) -> int:
-    """Exit: the last command's status; 2 when the config or the checkout cannot be used; 130 when interrupted."""
+def command(args, proj, route=None) -> int:
+    """Exit: the last command's status; 2 when the config or the checkout cannot be used; 130 when interrupted. `route`
+    may serve the run from another queue's slot and return its Run, or None for the queue's own steps."""
     root, plan = load(proj, args.queue)
     cwd = str(Path(args.repo or ".").resolve())
     top = _git(cwd, "rev-parse", "--show-toplevel")
@@ -263,12 +283,13 @@ def command(args, proj) -> int:
     env = {**os.environ, **{k: expand(v, where) for k, v in plan.env.items()}}
     branch = _git(top, "rev-parse", "--abbrev-ref", "HEAD")
     q = test_lock.Queue(root, plan.queue, test_lock.who(top, plan.stale_hours))
-    slot = build_lock.BuildLock.of(q, plan.min_free_gb, env, max_wait_s=plan.min_free_wait_s)
+    slot = build_lock.BuildLock.of(q, plan.min_free_gb, env, plan.rule, max_wait_s=plan.min_free_wait_s)
     if args.result:
         Path(args.result).unlink(missing_ok=True)
     run = Run(mode)
     try:
-        run = turn(q, plan, mode, extra, top, branch, env, say=build_lock.say_stderr, build=slot)
+        routed = route(proj, q, plan, mode, extra, top, branch, env, slot) if route else None
+        run = routed or turn(q, plan, mode, extra, top, branch, env, say=build_lock.say_stderr, build=slot)
     except KeyboardInterrupt:
         run.rc = 130
     except Exception:

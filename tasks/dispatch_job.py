@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from typing import BinaryIO, Callable, List, NamedTuple, Optional, Tuple
 
-from agent_tools import brief, mutants
+from agent_tools import brief, mutants, turn_route
 from tasks import dispatch_budget, dispatch_env, dispatch_state
 from tasks.dispatch_config import Config
 from tasks.dispatch_env import Files
@@ -117,6 +117,7 @@ def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None) -> di
     if cfg.role_env:
         out[cfg.role_env] = lane
     out[DENY_ENV] = str(files.deny)
+    out.setdefault(turn_route.ENV, "1")
     return out
 
 

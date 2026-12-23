@@ -1,10 +1,10 @@
-"""What holds a dispatch job back on this machine: the build slot, the GPU, and the build line a running job's call waits in (ADR-0143)."""
+"""What holds a dispatch job back on this machine: the build slots, the GPU, and the build line a running job's call waits in (ADR-0143, ADR-0168)."""
 
 import time
 from pathlib import Path
 from typing import Callable, Optional
 
-from agent_tools import build_lock, lane_config, lane_status
+from agent_tools import build_lock, lane_config, lane_status, turn
 from tasks.dispatch_config import Config
 from tasks.projects import ProjectError, load_project
 
@@ -61,9 +61,34 @@ def gpu_holder() -> str:
 
 
 def slot_holder(cfg: Config, proj=None, now: Optional[float] = None) -> str:
-    """The tree holding the build slot and for how long, empty when it is free or not configured."""
-    root = state_folder(proj or _project(cfg))
-    return build_lock.live_holder(root, time.time() if now is None else now) if root else ""
+    """The trees holding the build slots and for how long, with a widened slot's fallback time, when every slot runs as
+    many builds as it has places; empty while one has room or none is configured."""
+    proj = proj or _project(cfg)
+    root = state_folder(proj)
+    if not root:
+        return ""
+    now = time.time() if now is None else now
+    found, rules = build_lock.live_holders(root, now), turn.slot_rules(proj)
+    return build_lock.describe(found, rules, now) if build_lock.full(found, rules, now) else ""
+
+
+def slots_line(cfg: Config, proj=None, now: Optional[float] = None) -> str:
+    """Each build slot's holders, or free, and a widened slot's count and fallback time; empty for one plain free slot
+    or no state folder."""
+    proj = proj or _project(cfg)
+    root = state_folder(proj)
+    if not root:
+        return ""
+    now = time.time() if now is None else now
+    found, rules = build_lock.live_holders(root, now), turn.slot_rules(proj)
+    if not found and len(rules) == 1 and not any(r.note(now) for r in rules.values()):
+        return ""
+    parts = []
+    for name in sorted(rules, key=lambda n: (n != build_lock.NAME, n)):
+        held = ", ".join(h.text for h in found if h.slot == name) or "free"
+        note = rules[name].note(now)
+        parts.append(f"{name}: {held}" + (f" ({note})" if note else ""))
+    return "build slots: " + "; ".join(parts)
 
 
 def slot_blocked(reason: Optional[str]) -> bool:
@@ -72,7 +97,7 @@ def slot_blocked(reason: Optional[str]) -> bool:
 
 
 def machine_wait(cfg: Config, proj=None, now: Optional[float] = None, gpu: Callable[[], str] = gpu_holder) -> Optional[str]:
-    """Why a start waits for the machine (the build slot held, the GPU loaded), or None; memory is the caller's own check."""
+    """Why a start waits for the machine (every build slot full, the GPU loaded), or None; memory is the caller's own check."""
     held = slot_holder(cfg, proj, now)
     if held:
         return f"{SLOT_HELD}{held}"

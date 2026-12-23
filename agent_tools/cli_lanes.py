@@ -25,6 +25,7 @@ from agent_tools import (
     start,
     tidy,
     turn,
+    turn_route,
     ui_run,
 )
 from tasks.board import records_dir
@@ -182,7 +183,7 @@ def tidy_command(args) -> int:
 
 def turn_command(args) -> int:
     try:
-        return turn.command(args, _lane_project(args.project))
+        return turn_route.command(args, _lane_project(args.project))
     except (turn.TurnError, lane_config.LaneConfigError, OSError) as exc:
         print(f"cannot take a turn: {exc}", file=sys.stderr)
         return 2

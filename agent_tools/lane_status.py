@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from agent_tools import board_rows, bounded, lane_config, owner
+from agent_tools import board_rows, bounded, build_slots, lane_config, owner
 
 MARKER = "agent_tools-precheck.json"
 LANE_FILE = "agent_tools-lane"
@@ -269,9 +269,9 @@ def lock_line(verify_dir: Path | None, now: float) -> str:
     return f"test lock: {Path(lock[0]).name} {age(now - lock[1])}" if lock and lock[0] else "test lock free"
 
 
-def build_holder(verify_dir: Path | None, now: float) -> str:
-    """The tree that holds the build lock and for how long, empty when it is free or not configured."""
-    build = _holder(verify_dir / "build.lock" / "tree") if verify_dir else None
+def build_holder(verify_dir: Path | None, now: float, folder: str = "build.lock") -> str:
+    """The tree that holds a build lock folder and for how long, empty when it is free or not configured."""
+    build = _holder(verify_dir / folder / "tree") if verify_dir else None
     return f"{Path(build[0]).name} {age(now - build[1])}" if build and build[0] else ""
 
 
@@ -284,9 +284,10 @@ def verify_line(verify_dir: Path | None, tree_path: str, now: float, name_lock: 
     held = []
     if lock and native(lock[0]) == mine:
         held.append(f"test lock {age(now - lock[1])}")
-    build = _holder(verify_dir / "build.lock" / "tree")
-    if build and native(build[0]) == mine:
-        held.append(f"build lock {age(now - build[1])}")
+    for slot, _, folder in build_slots.lock_folders(verify_dir):
+        build = _holder(folder / "tree")
+        if build and native(build[0]) == mine:
+            held.append(f"{build_slots.Rule(slot).label()} {age(now - build[1])}")
     queued = place(verify_dir, tree_path)
     if queued is not None:
         held.append(f"queued {queued} of {len(waiting(verify_dir))}")

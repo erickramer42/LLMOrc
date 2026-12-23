@@ -201,6 +201,9 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
             + (f"; orphan folder {r['orphan']}: check it, then delete it" if id(r) in orphans else "")
             + (f"; {dispatch_retry.reason(cfg, r)}" if id(r) in stuck and dispatch_retry.reason(cfg, r) else "")
             + (f"; restart: {restart}" if restart else ""))
+    slots = dispatch_gate.slots_line(cfg)
+    if slots:
+        say(slots)
     say(("counts: " + dispatch_state.counts(records)) if records else "no jobs")
 
 
