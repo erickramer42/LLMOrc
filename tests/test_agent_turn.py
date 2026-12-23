@@ -144,6 +144,15 @@ class LockTests(LockCase):
         self.assertEqual(test_lock.parse_table(listing), {290396: 26616, 5: 77})
         self.assertIsNone(test_lock.parse_table(""))
 
+    def test_a_listing_no_row_of_which_parses_keeps_a_young_shell_script_holder_alive(self):
+        folder = self.holder(pid=4242)
+        me = test_lock.who("/w/a", env={}, windows=False)
+        for listing in ("garbage", "PID PPID\nnot a row\n"):
+            with self.subTest(listing):
+                self.assertIsNone(test_lock.parse_table(listing))
+                table = test_lock.parse_table(listing)
+                self.assertTrue(test_lock.holder_alive(folder, me, time.time(), lambda pid: False, True, lambda table=table: table))
+
     def test_a_live_holder_makes_a_run_wait_and_it_takes_the_lock_once_released(self):
         held = self.holder(winpid=LIVE)
         waits = []
