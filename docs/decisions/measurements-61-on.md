@@ -166,9 +166,11 @@ question can be cut alone.
 
 ## M-70: Dispatcher Jobs That Finish Unattended After the Intervention Fixes
 
-Status: Registered 2026-12-22; the sample starts with the first Havne dispatch item started after the pull request that carries
-this entry is on dev and the main checkout runs it.
+Status: Registered 2026-12-22 and amended 2026-12-23, before any sample; the sample starts with the first Havne dispatch item
+started after both the dispatcher bug fixes (arm method, denial guard, auto-resume) and the fix-round inputs (hand-check comment,
+review body, failing check log) are live in the main checkout. A fix that lands mid-sample is named in the result with its commit.
 Registered: 5574c38adb38d1b79b611a00b3146ac432a3d313
+Amended: the sha of the amending commit is cited here once it lands.
 
 Question: with the causes of [M-68](#m-68-dispatcher-jobs-that-finish-unattended-after-the-self-recovery-fixes)'s first ten items
 fixed in the dispatcher, do Havne's dispatch jobs reach a mergeable pull request with no person stepping in, often enough to turn
@@ -180,20 +182,33 @@ its sample is closed.
 
 Counts: as M-68. An item is unattended when its pull request reaches merge-ready with no manual `dispatch fix`, `resume`, `drop`,
 `answer`, slug re-tag, push or close by a person; the hold-arm hand check, and the review that posts its findings, are not interventions.
-Retries, resumes and fix rounds the dispatcher starts itself are not interventions.
+Retries, resumes and fix rounds the dispatcher starts itself are not interventions. Two shares are reported: the M-68 rule share
+(unattended over all items) and the counted share (unattended over counted items).
 
-Measures: unattended share; interventions by kind and by cause; blocked, lost and unverified counts; for each cause M-68's first
+Excluded outcomes (closed list, fixed before any sample): an item leaves the counted denominator only when it ends in one of these,
+each a person's call that no dispatcher change could have prevented: (a) a scope question whose answer is a person's decision, and
+the job did not take its own lean as the answer; (b) a lane or a person takes the branch or the item while the job runs, and the job
+had no fault on record at that point (no red check, held item, stall or budget stop); (c) a policy question the brief could not
+have answered. An outcome the dispatcher could have caught stays counted: a change closed by a hand check on its quality, a
+takeover of a stuck or failing job, a dropped or blocked item, a lost job, an arm failure, a no-change finish, a wait on another
+item, a question about where a named input lives. A batch of items that share one cause counts once, in the denominator and in the faults.
+
+Measures: both shares; the dispatcher fault count (counted items that ended in a fault the dispatcher owns, a shared cause counted
+once); interventions by kind and by cause; blocked, lost and unverified counts; for each cause M-68's first
 ten items showed (a person's review never in a fix brief, a fix round on a run still in progress, a fix round's cold build, a
 retry started beside a live round, a wall stop with no resume), whether it recurs.
 
-Prediction (2026-12-22, before any sample and before the fixes are written): 8 to 13 of 20 unattended (40 to 65%), under the ship
-line; the most common intervention is a push by a person after a hand check, and the next a person's answer to a job's question.
-Basis: of M-68's first ten items one was unattended; the fixes reach the cause of four more (the fix round that died on a cold
-build, the round on a red run still in progress, the two wall stops), three depend on a person recording a hand check instead of
-pushing, and a question, a rejected change and a visual check stay a person's.
+Prediction (2026-12-23, before any sample): counted share 35 to 65%, central 50% (9 of 18 counted); dispatcher fault count 0 to 2,
+central 1; the M-68 rule share 30 to 60% of 20, within a few points of the counted share. Basis: replaying M-68's first 20 items
+with every fix gives 6 certain and 11 at best unattended; of M-68's seven items that ended in a person's call or a settled
+state, the closed list moves out one or two (core-tidies' scope question; plugin-howto-data's policy question if the brief could
+not have answered it), while the quality close (test-only-observers), the takeover of a failing job (phone-slice), the wall stop
+(boot-triage) and the three settled states stay counted, leaving 18 or 19 counted; the most common intervention is a push by a
+person after a hand check.
 
-Ship rule: 70% or more unattended turns on the dispatcher for this repository (roadmap item dispatch-llmorch); below 70% the
-dispatcher stays Havne-only and the result lists each intervention with its cause.
+Ship rule: 20 items; a counted share of 70% or more with a fault count of 0 or 1 turns on the dispatcher for this repository
+(roadmap item dispatch-llmorch). Below 70%, or with 2 or more faults, the dispatcher stays Havne-only and the result lists each
+intervention and fault with its cause.
 
 ## M-71: Releasing a Hosted-Supported Blocker From the Hand Check, on M-54's Labels
 
