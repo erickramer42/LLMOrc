@@ -23,6 +23,8 @@ AUTO_RETRIES = ("fresh", "resume")
 ACCESS_DENIED = 5
 BEAT_S = 60.0
 BEAT_FRESH_S = 300.0
+SAID_CHARS = 200
+LOST = "its runner died"
 
 
 def alive_pid(pid: int) -> bool:
@@ -219,12 +221,25 @@ def live(rec: dict, alive: Callable[[int], bool] = alive_pid) -> bool:
     return rec["state"] == "running" and bool(rec.get("runner_pid")) and runner_alive(rec, alive)
 
 
+def runner_said(state_dir: Path, rec: dict) -> str:
+    """The last line the job's runner wrote to its log, cut to SAID_CHARS: an exception's own line when it crashed; empty when
+    the log is empty or gone."""
+    log = state_dir / "logs" / f"{rec['item']}-{rec['round']}.runner.log"
+    try:
+        lines = [x.strip() for x in log.read_text(encoding="utf-8", errors="replace").splitlines() if x.strip()]
+    except OSError:
+        return ""
+    return lines[-1][:SAID_CHARS] if lines else ""
+
+
 def reap_lost(state_dir: Path, records: List[dict], alive: Callable[[int], bool] = alive_pid) -> List[dict]:
-    """Records that say running with a dead runner become lost (read once, through the OS); returns those."""
+    """Records that say running with a dead runner become lost (read once, through the OS), the runner log's last line in
+    the note; returns those."""
     lost = []
     for rec in records:
         if rec["state"] == "running" and rec.get("runner_pid") and not runner_alive(rec, alive):
-            rec.update(state="lost", fault="lost", note="its runner died", ended=stamp())
+            said = runner_said(state_dir, rec)
+            rec.update(state="lost", fault="lost", note=LOST + (f"; its log ends: {said}" if said else ""), ended=stamp())
             write(state_dir, rec)
             lost.append(rec)
     return lost

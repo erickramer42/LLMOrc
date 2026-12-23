@@ -108,13 +108,15 @@ def record_steps(item: str, rounds: List[dict]) -> List[Step]:
     out = []
     for rec in rounds:
         if rec["kind"] == "fix" and "owner_note" in rec:
-            out.append(Step(item, "fix", ["records"], f"round {rec['round']}, extra round"))
+            out.append(Step(item, "fix", ["records"], f"round {rec['round']}, {'extra round' if rec.get('extra_round') else 'a round on a note'}"))
         if rec.get("retry") == "reuse" and not rec.get("continued"):
             out.append(Step(item, "answer" if rec.get("answer") else "resume", ["records"], f"round {rec['round']}"))
         if rec["state"] == "dropped":
             out.append(Step(item, "drop", ["records"], str(rec.get("dropped_why") or "")))
         if str(rec.get("note") or "").startswith("moved:"):
             out.append(Step(item, "push", ["records"], f"round {rec['round']}, {rec['note']}"))
+        elif rec.get("adopted"):
+            out.append(Step(item, "push", ["records"], f"round {rec['round']}, adopted {', '.join(s[:7] for s in rec['adopted'])}"))
     return out
 
 
@@ -133,7 +135,7 @@ def retag_steps(groups: Dict[str, List[dict]]) -> Dict[str, List[Step]]:
 def push_steps(item: str, rounds: List[dict], commits: List[Tuple[str, str]], now: datetime) -> List[Step]:
     """Runs of pull request commits that are not job-pushed: not a recorded head, and made outside every round's start to end."""
     slack = timedelta(seconds=SLACK_S)
-    heads = {r.get("head") for r in rounds}
+    heads = {r.get("head") for r in rounds} - {sha for r in rounds for sha in r.get("adopted") or []}
     spans = [(t - slack, (when(r.get("ended")) or now) + slack) for r in rounds if (t := when(r.get("started")))]
     runs: List[List[str]] = []
     current: List[str] = []

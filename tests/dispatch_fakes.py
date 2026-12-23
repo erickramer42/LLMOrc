@@ -57,6 +57,8 @@ class FakeHub:
         self.calls.append(f"view {number}")
         if self.down:
             raise HubError("network down")
+        if number not in self.pulls:
+            raise HubError(f"gh pr view failed: no pull request #{number}")
         return _pull(self.pulls[number])
 
     def commits(self, number: int) -> list:

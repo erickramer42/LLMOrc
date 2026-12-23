@@ -46,6 +46,7 @@ from tests.dispatch_fakes import (  # noqa: E402
 from tests.dispatch_fakes import result as result_event  # noqa: E402
 
 HEAD = "a" * 40
+OTHER = "dispatch/other"
 MIN = 60.0
 
 
@@ -284,8 +285,8 @@ class Retry(unittest.TestCase):
     def retry(self, records, ahead=0, hub=None):
         for r in records:
             dispatch_state.write(self.cfg.state_dir, r)
-        dispatch_retry.retry_all(self.cfg, hub or FakeHub(raw_pull()), records, self.notify, self.said.append, self.popen,
-                                 self.run_git(ahead))
+        dispatch_retry.retry_all(self.cfg, hub or FakeHub(raw_pull(branch=OTHER)), records, self.notify, self.said.append,
+                                 self.popen, self.run_git(ahead))
         return dispatch_state.read_all(self.cfg.state_dir)
 
     def test_a_faulted_job_whose_pull_request_is_merged_or_closed_is_settled_not_retried(self):
@@ -304,8 +305,8 @@ class Retry(unittest.TestCase):
                 self.said.clear()
                 lost = job(state="lost", fault="lost", pr=None, head=None)
                 dispatch_state.write(self.cfg.state_dir, lost)
-                dispatch_retry.retry_all(self.cfg, FakeHub(raw_pull()), [lost], self.notify, self.said.append, self.popen,
-                                         self.run_git(0), machine=lambda cfg, why=held: why)
+                dispatch_retry.retry_all(self.cfg, FakeHub(raw_pull(branch=OTHER)), [lost], self.notify, self.said.append,
+                                         self.popen, self.run_git(0), machine=lambda cfg, why=held: why)
                 self.assertEqual(self.popen.called, held is None)
                 if held:
                     self.assertEqual(self.said, [f"x: its retry waits: {held}"])
@@ -407,16 +408,17 @@ class Retry(unittest.TestCase):
         dispatch_job.remove_worktree(self.cfg, {"worktree": str(tree)}, lambda c, **k: calls.append(c) or completed())
         self.assertEqual(calls[-1][-3:], ["remove", "--force", str(tree)])
 
-    def test_a_retry_of_a_faulted_job_whose_tree_has_work_is_unfinished_and_locked(self):
+    def test_a_retry_of_a_faulted_job_whose_tree_has_work_and_had_its_continued_round_is_unfinished_and_locked(self):
         tree = self.root / "kept"
         tree.mkdir()
-        rec = job(state="failed", pr=None, worktree=str(tree), round=0)
+        rec = job(state="failed", pr=None, worktree=str(tree), round=1)
         calls, told = [], []
 
         def run(cmd, **kw):
             calls.append(cmd)
             return completed(" M a.py") if "status" in cmd else completed()
-        out = dispatch_retry.start(self.cfg, FakeHub(), rec, [rec], lambda k, t: told.append(t) or t, mock.Mock(), run)
+        before = job(state="stopped", stop="wall", pr=None, continued="wall", round=0)
+        out = dispatch_retry.start(self.cfg, FakeHub(), rec, [before, rec], lambda k, t: told.append(t) or t, mock.Mock(), run)
         self.assertEqual(rec["state"], "unfinished")
         self.assertIn("no retry", out)
         self.assertTrue(any("lock" in c for c in calls))
