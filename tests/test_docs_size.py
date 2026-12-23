@@ -70,11 +70,16 @@ class DocsSizeTests(unittest.TestCase):
             with contextlib.redirect_stdout(out):
                 self.assertEqual(docs_size.main(["check", tmp]), 1)
 
-    def test_a_setext_heading_and_a_fenced_example_are_not_conflict_markers(self):
-        text = "Summary\n=======\n\n```\n<<<<<<< HEAD\na\n=======\nb\n>>>>>>> main\n```\n"
-        self.assertEqual(docs_size.marker_lines("a.md", text), [])
-        after = "```\nx\n```\n<<<<<<< HEAD\n=======\n>>>>>>> main\n"
-        self.assertEqual([m.split(":")[1] for m in docs_size.marker_lines("a.md", after)], ["4", "5", "6"])
+    def test_a_setext_heading_and_a_bare_fenced_example_are_not_conflict_markers(self):
+        cases = (
+            ("a heading and a bare example", "Summary\n=======\n\n```\n<<<<<<<\na\n=======\nb\n>>>>>>>\n```\n", []),
+            ("after a closed fence", "```\nx\n```\n<<<<<<< HEAD\n=======\n>>>>>>> main\n", ["4", "5", "6"]),
+            ("git's markers inside a fence", "```\n<<<<<<< HEAD\na\n=======\nb\n>>>>>>> main\n```\n", ["2", "4", "6"]),
+            ("after an unclosed fence", "```\nx\n<<<<<<< HEAD\n=======\n>>>>>>> 1a2b3c4\n", ["3", "4", "5"]),
+        )
+        for name, text, want in cases:
+            with self.subTest(name):
+                self.assertEqual([m.split(":")[1] for m in docs_size.marker_lines("a.md", text)], want)
 
     def test_the_repository_passes_and_a_bad_command_exits_2(self):
         out, err = io.StringIO(), io.StringIO()
