@@ -78,6 +78,9 @@ holds their history).
 - **#23** Fence the proposal, the context pack and round 2's quotes
   (the 39th's option A, measured and not shipped; j11 covers text
   inside the diff that its detector flags) (ADR-0011).
+- **#37** M-72 cites its squash commit, which also holds the
+  M-69 fixes, so `measure check M-72` reports 13 problems; the
+  prediction's own commit is off dev (ADR-0067, squash trunk).
 - **#2** Split a finding's severity from whether it is resolved.
 - **#6** Re-submit a debate's unresolved questions as a fresh debate (after #2).
 - **#7** More corpus fixtures, one with a check enforced in an unchanged function.

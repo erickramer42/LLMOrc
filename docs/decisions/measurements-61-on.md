@@ -210,20 +210,22 @@ them stored mean recall would be 0.345, still under 0.35.
 
 ## M-70: Dispatcher Jobs That Finish Unattended After the Intervention Fixes
 
-Status: Registered 2026-12-22 and amended twice on 2026-12-23, before any sample; the sample starts with the first Havne dispatch item
-started after both the dispatcher bug fixes (arm method, denial guard, auto-resume) and the fix-round inputs (hand-check comment,
-review body, failing check log) are live in the main checkout. A fix that lands mid-sample is named in the result with its commit.
+Status: Registered 2026-12-22 and amended three times on 2026-12-23, before any sample; the sample starts with the first Havne
+dispatch item started after both the dispatcher bug fixes (arm method, denial guard, auto-resume) and the fix-round inputs (hand-
+check comment, review body, failing check log) are live in the main checkout. A fix that lands mid-sample is named in the result
+with its commit.
 Registered: 5574c38adb38d1b79b611a00b3146ac432a3d313
 Amended: 0043e782f92e946dae65d687c0d27f24a7169259
 Amended: 42525ef5e786b7b09022808fd25c36c23bc4c95f
 
 Question: with the causes of [M-68](#m-68-dispatcher-jobs-that-finish-unattended-after-the-self-recovery-fixes)'s first ten items
-fixed in the dispatcher, do Havne's dispatch jobs reach a mergeable pull request with no person stepping in, often enough to turn
+fixed in the dispatcher, do Havne's dispatch jobs reach a mergeable pull request with no person stepping in, often enough to keep
 the dispatcher on for this repository?
 
 Sample: Havne dispatch items (ADR-0143) started after the fixes land, the first 20, or every item started within 14 days if fewer
 than 20 start; fix, retry and resume rounds count toward their item. Absolute only, no lane baseline. M-68 is recorded and
-its sample is closed.
+its sample is closed. LLMOrchestrator's own dispatch items, running since 2026-12-23, are not in the sample;
+`python -m tasks dispatch m68 --project llmorch` reports them on their own lines with no ship rule.
 
 Counts: as M-68. An item is unattended when its pull request reaches merge-ready with no manual `dispatch fix`, `resume`, `drop`,
 `answer`, slug re-tag, push or close by a person; the hold-arm hand check, and the review that posts its findings, are not interventions.
@@ -251,10 +253,9 @@ not have answered it), while the quality close (test-only-observers), the takeov
 (boot-triage) and the three settled states stay counted, leaving 18 or 19 counted; the most common intervention is a push by a
 person after a hand check.
 
-Ship rule: 20 items; a counted share of 70% or more with a fault count of 0 or 1 turns on the dispatcher for this repository
-(roadmap item dispatch-llmorch). Below 70%, or with 2 or more faults, means another round of dispatcher fixes from the causes the
-result lists (each intervention and fault with its cause), with a successor measurement registered before those fixes land;
-dispatch-llmorch stays on hold, and the dispatcher stays Havne-only until a measurement meets this rule.
+Ship rule: 20 items; a counted share of 70% or more with a fault count of 0 or 1 keeps the dispatcher on for this repository
+(roadmap item dispatch-llmorch). Below 70%, or with 2 or more faults, dispatch-llmorch goes back on hold, the result lists each
+intervention and fault with its cause, and a successor measurement is registered before another round of fixes lands.
 
 ## M-71: Releasing a Hosted-Supported Blocker From the Hand Check, on M-54's Labels
 

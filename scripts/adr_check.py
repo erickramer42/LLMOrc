@@ -12,7 +12,8 @@ HEAD_LINES = 12
 SUPERSEDES = re.compile(r"^Supersedes: (ADR-\d{4}(?:, ADR-\d{4})*)\s*$", re.MULTILINE)
 SUPERSEDED = re.compile(r"^Status: Superseded by (ADR-\d{4}\b.*)$", re.MULTILINE)
 STATUS = re.compile(r"^Status: (.+?)\s*$", re.MULTILINE)
-REGISTERED = re.compile(r"^Registered: (\S+)\s*$", re.MULTILINE)
+CITED = re.compile(r"^(Registered|Amended): (\S+)\s*$", re.MULTILINE)
+NOUN = {"Registered": ("registration", "registers"), "Amended": ("amending", "cites the amendment")}
 SHA = re.compile(r"[0-9a-f]{40}")
 PENDING = "pending"
 ENTRY = re.compile(r"^## (ADR-\d{4}|M-\d{2,}): .+$", re.MULTILINE)
@@ -121,24 +122,47 @@ def tips(root: Path) -> list:
     return ["HEAD", "MERGE_HEAD"] if merging else ["HEAD"]
 
 
-def measurement_problems(root: Path, staged: bool = False) -> list:
+def cited(text: str) -> list:
+    found = [(m.group(1), m.group(2)) for m in CITED.finditer(text)]
+    return found if any(kind == "Registered" for kind, _ in found) else [("Registered", ""), *found]
+
+
+def is_ancestor(root: Path, sha: str, tip: str) -> bool:
+    return git_status(root, "merge-base", "--is-ancestor", sha, tip) == 0
+
+
+def sha_problem(root: Path, where: str, kind: str, sha: str, pending_ok: bool, trunk) -> str:
+    noun, verb = NOUN[kind]
+    if sha == PENDING:
+        return "" if pending_ok else f"{where} is `{kind}: {PENDING}`: fill in the {noun} commit's full sha before pushing"
+    if not SHA.fullmatch(sha):
+        if kind == "Amended":
+            return (f"{where} has `Amended: {sha}`, not a full sha: write the 40-character sha of the commit that "
+                    f"amended it, or `Amended: {PENDING}` until that commit lands")
+        return (f"{where} has no `Registered: <full sha>` line: add the 40-character "
+                f"sha of the commit that put its prediction in before the first sample")
+    if git_status(root, "cat-file", "-e", f"{sha}^{{commit}}") != 0:
+        return f"{where} {verb} {sha[:12]}, which isn't a commit here: fix the sha, or fetch full history (git fetch --unshallow)"
+    if not any(is_ancestor(root, sha, tip) for tip in tips(root)):
+        return (f"{where} {verb} {sha[:12]}, which isn't an ancestor of HEAD: "
+                f"register the prediction on this branch before its first sample")
+    if trunk and not is_ancestor(root, sha, trunk):
+        return (f"{where} {verb} {sha[:12]}, which isn't on {trunk}: a squash merge drops this branch's commits, so "
+                f"write `{kind}: {PENDING}` here and, once the pull request lands, cite its squash commit on {trunk} "
+                f"in a follow-up")
+    return ""
+
+
+def measurement_problems(root: Path, staged: bool = False, trunk=None) -> list:
     out = []
+    if trunk is not None and git_status(root, "rev-parse", "-q", "--verify", f"{trunk}^{{commit}}") != 0:
+        out.append(f"the trunk {trunk or '(empty)'} isn't a commit here: fetch it (git fetch origin), or drop --trunk")
+        trunk = None
     for ident, name, text in measurements(root):
-        found = REGISTERED.search(text)
-        sha = found.group(1) if found else ""
-        if sha == PENDING:
-            if not staged:
-                out.append(f"{ident} in {name} is `Registered: {PENDING}`: fill in the registration "
-                           f"commit's full sha before pushing")
-        elif not SHA.fullmatch(sha):
-            out.append(f"{ident} in {name} has no `Registered: <full sha>` line: add the 40-character "
-                       f"sha of the commit that put its prediction in before the first sample")
-        elif git_status(root, "cat-file", "-e", f"{sha}^{{commit}}") != 0:
-            out.append(f"{ident} in {name} registers {sha[:12]}, which isn't a commit here: "
-                       f"fix the sha, or fetch full history (git fetch --unshallow)")
-        elif not any(git_status(root, "merge-base", "--is-ancestor", sha, tip) == 0 for tip in tips(root)):
-            out.append(f"{ident} in {name} registers {sha[:12]}, which isn't an ancestor of HEAD: "
-                       f"register the prediction on this branch before its first sample")
+        for kind, sha in cited(text):
+            problem = sha_problem(root, f"{ident} in {name}", kind, sha, staged or trunk is not None, trunk)
+            if problem:
+                out.append(problem)
     return out
 
 
@@ -219,8 +243,13 @@ def main(argv=None) -> int:
     args = sys.argv[1:] if argv is None else argv
     staged = "--staged" in args
     args = [a for a in args if a != "--staged"]
+    trunk = None
+    if "--trunk" in args:
+        at = args.index("--trunk")
+        trunk = args[at + 1] if at + 1 < len(args) else ""
+        del args[at:at + 2]
     root = Path(args[0]) if args else Path(__file__).resolve().parent.parent
-    problems = [p for check in CHECKS for p in check(root)] + measurement_problems(root, staged)
+    problems = [p for check in CHECKS for p in check(root)] + measurement_problems(root, staged, trunk)
     for problem in problems:
         print(problem)
     if problems:
