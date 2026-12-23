@@ -15,6 +15,7 @@ from tasks import (
     dispatch_env,
     dispatch_gate,
     dispatch_job,
+    dispatch_leave,
     dispatch_state,
     hidden_console,
     stop_writes,
@@ -219,6 +220,10 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
         tree = dispatch_job.make_worktree(cfg, rec, run)
         rec.update(worktree=str(tree), log=str(log))
         dispatch_state.write(cfg.state_dir, rec)
+        said = dispatch_leave.rebase(cfg, rec, tree, dispatch_state.read_all(cfg.state_dir), run)
+        if said:
+            dispatch_state.write(cfg.state_dir, rec)
+            print(f"dispatch: {said}", file=sys.stderr)
         if rec.get("batch") and rec.get("base"):
             dispatch_state.hand_over(cfg.state_dir, dispatch_state.read_all(cfg.state_dir), str(tree), rec)
         text = dispatch_job.prompt(dispatch_job.footer(proj, cfg, rec, rec["lane"], tree,

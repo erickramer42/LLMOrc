@@ -174,13 +174,14 @@ class Close(Base):
                 self.settle(records, hub, ("two",))
                 b = self.disk()["b"]
                 self.assertEqual((b["state"], b["batch"], b["left_batch"], b["pr"], b["branch"]), (state, None, "x-1", None, "dispatch/b"))
+                self.assertEqual(b["left_from"], HEAD)
                 self.assertEqual((records[0]["state"], records[0]["pr"]), ("draft", 1))
                 self.assertIn("## a", hub.pulls[1]["body"])
                 self.assertNotIn("## b", hub.pulls[1]["body"])
         alone = [member("a", "blocked")]
         hub = FakeHub()
         self.settle(alone, hub)
-        self.assertEqual((hub.calls, alone[0]["batch"], alone[0]["left_batch"]), ([], None, "x-1"))
+        self.assertEqual((hub.calls, alone[0]["batch"], alone[0]["left_batch"], alone[0]["left_from"]), ([], None, "x-1", None))
 
     def test_a_pull_request_that_cannot_open_changes_nothing_and_an_open_one_of_the_branch_is_taken(self):
         records = [member("a")]
