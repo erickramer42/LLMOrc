@@ -115,6 +115,17 @@ class RepairV13Tests(NoSleep):
         self.assertIn(f"<<<BEGIN DATA {fence}>>>\n{REPAIR_DIFF}", user)
         self.assertTrue(user.endswith(v13[v13.index("\nFINDINGS TO QUOTE"):]))
 
+    def test_the_v13_2_request_sends_no_empty_code_context(self):
+        setup, offered = self.offer()
+        v13_1 = repair.repair_request_v13(setup, REPAIR_DIFF, offered, repair.REPAIR_V13_1_VERSION)
+        user = repair.repair_request_v13(setup, REPAIR_DIFF, offered, repair.REPAIR_V13_2_VERSION)
+        self.assertIn("(none provided)", v13_1)
+        for gone in ("CODE CONTEXT", "(none provided)", setup.layer_note, "material under review"):
+            self.assertNotIn(gone, user)
+        fence = debate.text_sha256(f"{REPAIR_DIFF}\x00")[:16]
+        self.assertIn(f"CODE DIFF:\n<<<BEGIN DATA {fence}>>>\n{REPAIR_DIFF}\n<<<END DATA {fence}>>>\n", user)
+        self.assertTrue(user.endswith(v13_1[v13_1.index("\nFINDINGS TO QUOTE"):]))
+
     def test_the_v12_request_is_unchanged_without_a_diff(self):
         setup, offered = self.offer()
         transcript = debate._render_transcript("p", setup, 1)
@@ -304,7 +315,7 @@ class RepairCallTests(NoSleep):
         # a template edit changes it.
         self.assertEqual({v: repair.repair_fingerprint(v) for v in repair.VARIANTS},
                          {"v12": "42661b01253e5b13", "v13": "09a782e33e7aa6d6",
-                          "v13.1": "71b3eb178777e3af"})
+                          "v13.1": "71b3eb178777e3af", "v13.2": "2d82f937eb44c194"})
         with mock.patch.object(repair, "REPAIR_TEMPLATE", repair.REPAIR_TEMPLATE + " "):
             self.assertNotEqual(repair.repair_fingerprint("v12"), "42661b01253e5b13")
 
