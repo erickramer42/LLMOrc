@@ -182,7 +182,7 @@ def step(record: dict, blockers: List[dict], save: Callable[[], None], lumo: Lum
     under the record's shadow entry. Never raises: an error is kept as the
     entry's error, and nothing else in the record changes."""
     routes = config.SHADOW_CHECKERS if routes is None else routes
-    seen = {i["finding"] for i in (record.get("hosted") or {}).get("items", [])}
+    seen = {i["finding"] for i in (record.get("hosted") or {}).get("items", []) if not i.get("standing")}
     todo = [b for b in blockers if b["finding"] in seen]
     if LUMO not in routes or not todo:
         return
@@ -196,7 +196,7 @@ def after_post(record: dict, source, save: Callable[[], None], lumo: Optional[Lu
     checks its hosted rows' blockers on the local model. Never raises, and
     changes nothing in the record but its shadow entry."""
     routes = config.SHADOW_CHECKERS if routes is None else routes
-    items = (record.get("hosted") or {}).get("items", [])
+    items = [i for i in (record.get("hosted") or {}).get("items", []) if not i.get("standing")]
     if not record.get("review") or not routes or not items:
         return
     entry = record.setdefault("shadow", {"version": SHADOW_VERSION, "items": []})
