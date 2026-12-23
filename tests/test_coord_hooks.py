@@ -272,6 +272,95 @@ class RestoreCleanPathsTests(unittest.TestCase):
                 self.assertEqual(self.asks(command.format(other=self.other.as_posix())), [asks] * len(self.rule_sets))
 
 
+class RestoreCleanTrackedTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        base = Path(self.tmp.name)
+        self.here, self.tree = base / "here", base / "tree"
+        for repo in (self.here, self.tree):
+            repo.mkdir()
+            self.git(repo, "init", "-q", "-b", "main")
+            self.git(repo, "config", "user.email", "a@b")
+            self.git(repo, "config", "user.name", "n")
+            for name in ("a.txt", "b.txt", "c.txt"):
+                (repo / name).write_text("x\n", encoding="utf-8")
+            self.git(repo, "add", ".")
+            self.git(repo, "commit", "-qm", "c")
+        root = Path(__file__).resolve().parent.parent
+        files = [root / "profiles" / "havne" / "coordination-deny.json", root / "plugin" / "hooks" / "deny.example.json"]
+        self.rule_sets = [deny_commands.load_rules(f) for f in files]
+
+    @staticmethod
+    def git(repo, *args, check=True):
+        return subprocess.run(["git", *args], cwd=repo, check=check, capture_output=True, text=True)
+
+    def asks(self, command, cwd=None):
+        data = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(cwd or self.here)}
+        got = [bool(deny_commands.hits(rules, data)) for rules in self.rule_sets]
+        self.assertEqual(got[0], got[1], command)
+        return got[0]
+
+    def conflict(self, rebase):
+        self.git(self.tree, "checkout", "-qb", "side")
+        for name in ("a.txt", "b.txt"):
+            (self.tree / name).write_text(f"side{int(rebase)}\n", encoding="utf-8")
+        self.git(self.tree, "commit", "-qam", "side")
+        self.git(self.tree, "checkout", "-q", "main")
+        for name in ("a.txt", "b.txt"):
+            (self.tree / name).write_text(f"main{int(rebase)}\n", encoding="utf-8")
+        self.git(self.tree, "commit", "-qam", "main")
+        if rebase:
+            self.git(self.tree, "checkout", "-q", "side")
+            self.git(self.tree, "rebase", "main", check=False)
+        else:
+            self.git(self.tree, "merge", "side", check=False)
+        self.assertIn("UU", self.git(self.tree, "status", "--porcelain").stdout)
+
+    def test_a_branch_checkout_in_another_tree_does_not_ask(self):
+        tree = self.tree.as_posix()
+        (self.here / "a.log").write_text("x\n", encoding="utf-8")
+        for command in (f"cd {tree} && git checkout -q --detach HEAD && git log --oneline -1",
+                        f"cd {tree} && git checkout -q main && git log --oneline -1"):
+            with self.subTest(command):
+                self.assertFalse(self.asks(command))
+        (self.tree / "a.txt").write_text("y\n", encoding="utf-8")
+        self.assertFalse(self.asks(f"cd {tree} && git checkout -q --detach HEAD"))
+
+    def test_an_untracked_file_does_not_make_a_restore_ask(self):
+        tree = self.tree.as_posix()
+        (self.tree / "new.log").write_text("x\n", encoding="utf-8")
+        (self.tree / "c.txt").unlink()
+        self.git(self.tree, "checkout", "--", "c.txt")
+        for command, asks in [(f"cd {tree} && git restore .", False),
+                              (f"cd {tree} && git checkout HEAD -- .", False),
+                              (f"cd {tree} && git restore new.log", False),
+                              (f"cd {tree} && git checkout HEAD -- a.txt new.log", False)]:
+            with self.subTest(command):
+                self.assertEqual(self.asks(command), asks)
+        (self.tree / "b.txt").write_text("y\n", encoding="utf-8")
+        for command in (f"cd {tree} && git restore .", f"cd {tree} && git checkout HEAD -- b.txt new.log"):
+            with self.subTest(command):
+                self.assertTrue(self.asks(command))
+
+    def test_a_conflicted_path_in_a_merge_or_rebase_does_not_ask(self):
+        for rebase in (False, True):
+            with self.subTest(rebase=rebase):
+                self.conflict(rebase)
+                tree = self.tree.as_posix()
+                for command in (f"cd {tree} && git checkout --ours -- a.txt b.txt", f"cd {tree} && git checkout --theirs -- a.txt",
+                                f"cd {tree} && git restore --ours a.txt", f"cd {tree} && git restore --theirs b.txt",
+                                f"cd {tree} && git restore -m a.txt"):
+                    self.assertFalse(self.asks(command), command)
+                (self.tree / "c.txt").write_text("y\n", encoding="utf-8")
+                self.assertTrue(self.asks(f"cd {tree} && git checkout -- c.txt"))
+                self.assertTrue(self.asks(f"cd {tree} && git checkout --ours -- a.txt c.txt"))
+                self.git(self.tree, "rebase" if rebase else "merge", "--abort")
+                self.git(self.tree, "checkout", "-q", "main")
+                self.git(self.tree, "reset", "-q", "--hard")
+                self.git(self.tree, "branch", "-qD", "side")
+
+
 class HavneDenyFileTests(unittest.TestCase):
     ROOT = "/work/repo"
     WT = ROOT + CLIENT + "/worktrees/x"
