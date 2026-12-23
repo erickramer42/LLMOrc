@@ -129,7 +129,7 @@ class Lean(unittest.TestCase):
         hub = mock.Mock()
         hub.view.return_value = {"state": "MERGED"}
         err = io.StringIO()
-        with redirect_stderr(err), mock.patch("tasks.dispatch_retry.dispose", side_effect=lambda cfg, rec, st, n, say, run: say("worktree kept: busy")):
+        with redirect_stderr(err), mock.patch("tasks.dispatch_retry.dispose", side_effect=lambda cfg, rec, st, n, say, run, records: say("worktree kept: busy")):
             got = self._status(as_json=True, hub=hub)
         self.assertEqual(json.loads(got[0]), [])
         self.assertIn("worktree kept: busy", err.getvalue())

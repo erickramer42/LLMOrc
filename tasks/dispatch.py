@@ -214,7 +214,7 @@ def sweep(cfg: Config, records: List[dict], hub: Optional[Hub], notify: Optional
     seen: dict = {}
     for rec in records:
         if rec.get("undisposed") and rec["state"] in ("merged", "closed") and notify:
-            dispatch_retry.dispose(cfg, rec, rec["state"], notify, say, run)
+            dispatch_retry.dispose(cfg, rec, rec["state"], notify, say, run, records)
         elif hub is not None and rec["state"] not in ENDED and rec.get("pr"):
             if rec["pr"] not in seen:
                 try:
@@ -222,7 +222,7 @@ def sweep(cfg: Config, records: List[dict], hub: Optional[Hub], notify: Optional
                 except HubError:
                     seen[rec["pr"]] = None
             if seen[rec["pr"]] in ("MERGED", "CLOSED"):
-                dispatch_retry.dispose(cfg, rec, seen[rec["pr"]].lower(), notify, say, run)
+                dispatch_retry.dispose(cfg, rec, seen[rec["pr"]].lower(), notify, say, run, records)
 
 
 def _waits(rec: dict, waiting: Callable) -> str:

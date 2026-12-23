@@ -353,27 +353,40 @@ def start_queued(cfg: Config, records: List[dict], say: Say, popen: Callable, ru
     return waiting
 
 
-def dispose(cfg: Config, rec: dict, state: str, notify, say: Say, run: Callable) -> None:
-    """A job whose pull request is merged or closed: its worktree goes and its record settles."""
-    try:
-        dispatch_job.remove_worktree(cfg, rec, run)
-    except dispatch_job.JobError as exc:
-        say(f"{rec['item']}: worktree kept: {exc}")
+def _in_use(rec: dict, records: List[dict]) -> bool:
+    """Whether another record running now has this record's worktree, as a fix round reuses it."""
+    tree = rec.get("worktree")
+    return bool(tree) and any(r is not rec and r["state"] == "running" and r.get("worktree") == tree for r in records)
+
+
+def dispose(cfg: Config, rec: dict, state: str, notify, say: Say, run: Callable, records: List[dict] = ()) -> None:
+    """A job whose pull request is merged or closed: its worktree goes, unless a running round uses it, and its record
+    settles; a merged record swept with no notify keeps `undisposed`, so the next notifying sweep sends the landed line."""
+    if _in_use(rec, records):
+        say(f"{rec['item']}: worktree kept: a running round uses {rec['worktree']}")
+    else:
+        try:
+            dispatch_job.remove_worktree(cfg, rec, run)
+        except dispatch_job.JobError as exc:
+            say(f"{rec['item']}: worktree kept: {exc}")
     rec.update(state=state, ended=rec["ended"] or dispatch_state.stamp())
-    rec.pop("undisposed", None)
+    if state == "merged" and not notify:
+        rec["undisposed"] = True
+    else:
+        rec.pop("undisposed", None)
     dispatch_state.write(cfg.state_dir, rec)
     if state == "merged" and notify:
         notify(f"dispatch:{rec['item']}:landed", f"{rec['item']} #{rec['pr']} merged: drop its line from the roadmap")
 
 
-def _settled(cfg: Config, hub: Hub, rec: dict, notify: dispatch_run.Notify, say: Say, run: Callable) -> bool:
+def _settled(cfg: Config, hub: Hub, rec: dict, notify: dispatch_run.Notify, say: Say, run: Callable, records: List[dict]) -> bool:
     try:
         state = hub.view(rec["pr"])["state"]
     except HubError:
         return False
     if state not in ("MERGED", "CLOSED"):
         return False
-    dispose(cfg, rec, state.lower(), notify, say, run)
+    dispose(cfg, rec, state.lower(), notify, say, run, records)
     say(f"{rec['item']}: #{rec['pr']} is {state.lower()}: no retry")
     return True
 
@@ -387,7 +400,7 @@ def retry_all(cfg: Config, hub: Optional[Hub], records: List[dict], notify: disp
     for rec in [*faulted(records), *paused(records)]:
         if rec["state"] in ENDS and dispatch_end.find_pull(cfg, hub, rec):
             say(f"{rec['item']}: its branch has pull request #{rec['pr']}, taken as the job's")
-        if rec.get("pr") and _settled(cfg, hub, rec, notify, say, run):
+        if rec.get("pr") and _settled(cfg, hub, rec, notify, say, run, records):
             continue
         starts = bool(pause(rec)) or not retried(records, rec)
         if starts and sum(1 for r in records if dispatch_state.live(r)) >= cfg.max_jobs:

@@ -225,6 +225,28 @@ class Sweep(Base):
         self.assertTrue(all("remove" not in c for c in calls))
         self.assertIn("uncommitted work", self.said[-1])
 
+    def test_a_merged_record_swept_with_no_notify_sends_its_landed_line_once_at_the_next_notifying_sweep(self):
+        rec = job(state="armed", worktree=None)
+        hub = FakeHub(raw_pull(state="MERGED"))
+        for notify in (None, self.notify, self.notify):
+            dispatch.sweep(self.cfg, [rec], hub, notify, self.said.append, lambda cmd, **kw: completed(""))
+        self.assertEqual(rec["state"], "merged")
+        self.assertEqual([t for t in self.sent if "drop its line from the roadmap" in t], ["x #7 merged: drop its line from the roadmap"])
+        self.assertNotIn("undisposed", rec)
+
+    def test_a_worktree_a_running_round_uses_is_not_removed_when_the_older_record_settles(self):
+        tree = self.root / "shared"
+        tree.mkdir()
+        for name, newer, removed in (("running", "running", False), ("ended", "blocked", True)):
+            with self.subTest(name):
+                calls = []
+                old = job(state="blocked", worktree=str(tree), round=0)
+                records = [old, job(kind="fix", state=newer, worktree=str(tree), round=1, pr=8)]
+                dispatch.sweep(self.cfg, records, FakeHub(raw_pull(state="CLOSED"), raw_pull(number=8)), self.notify,
+                               self.said.append, lambda cmd, calls=calls, **kw: calls.append(cmd) or completed(""))
+                self.assertEqual(old["state"], "closed")
+                self.assertEqual(any("remove" in c for c in calls), removed)
+
     def test_a_worktree_git_no_longer_knows_counts_as_removed(self):
         tree = self.root / "tree"
         tree.mkdir()
