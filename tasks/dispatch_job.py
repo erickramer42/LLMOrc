@@ -42,6 +42,10 @@ RESUMED = "This worktree holds uncommitted work from the last round: read it, fi
 CONTINUED = ("The last round of this task stopped at its {stop} budget, and this worktree holds what it did: its commits and "
              "any uncommitted files. Read its commits and the changed files first, do only what is left, and do not redo a "
              "build or a check the last round passed unless a file under it changed. This is the one continued round.")
+STRAY_CAP = 20
+STRAYS = ("These uncommitted files are named in no tool call of this task's earlier rounds, so something else wrote them: "
+          "{files}. Read each before you build on it, and put back any that is not part of this task (git restore for a "
+          "tracked file, delete an untracked one).")
 ASK = ("When the task, the code and the decisions on record leave a choice you cannot make, and a wrong guess costs more "
        "than a round trip, do not guess: commit and push the branch, open no pull request (this replaces the land step "
        "below), and end your final message with one line `QUESTION: X or Y? lean X`. A person answers and the next "
@@ -141,6 +145,31 @@ def _warm(cfg: Config, rec: dict, tree: Path, run: Callable) -> bool:
     return True
 
 
+def leftover(tree: Path, run: Callable = subprocess.run) -> bool:
+    """Whether the folder is no worktree of its own: git no longer lists it, so a status read there is another checkout's."""
+    out = run(["git", "-C", str(tree), "rev-parse", "--show-toplevel"], capture_output=True, text=True, encoding="utf-8", check=False)
+    top = (out.stdout or "").strip()
+    if out.returncode == 0:
+        return Path(top).is_absolute() and Path(top).resolve() != Path(tree).resolve()
+    return "not a git repository" in (out.stderr or "")
+
+
+def _retire(cfg: Config, rec: dict, before: str, run: Callable) -> Optional[Path]:
+    """The earlier round's worktree taken for this round (a fix round's clean one moved to the remote head) or removed; a folder
+    git no longer lists is deleted without a read for work, and JobError when the worktree holds work."""
+    if leftover(Path(before), run):
+        shutil.rmtree(before, ignore_errors=True)
+        return None
+    restore_mutants(before)
+    why = holds_work(cfg, before, run)
+    if why:
+        raise JobError(f"the earlier worktree {before} {why}: finish it there, nothing was removed")
+    if rec["kind"] == "fix" and _warm(cfg, rec, Path(before), run):
+        return Path(before)
+    _git(cfg.repo, "worktree", "remove", "--force", before, run=run)
+    return None
+
+
 def make_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Path:
     """A fresh worktree on dispatch/<id> from the trunk's remote head, or on the existing branch for a fix or a resumed retry;
     a fix round takes the earlier round's clean worktree with its build files when it can be moved to the remote head, and any
@@ -155,13 +184,9 @@ def make_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Pat
     cfg.worktree_root.mkdir(parents=True, exist_ok=True)
     before = rec.get("prev_worktree")
     if before and Path(before).exists() and Path(before) != path:
-        restore_mutants(before)
-        why = holds_work(cfg, before, run)
-        if why:
-            raise JobError(f"the earlier worktree {before} {why}: finish it there, nothing was removed")
-        if rec["kind"] == "fix" and _warm(cfg, rec, Path(before), run):
-            return Path(before)
-        _git(cfg.repo, "worktree", "remove", "--force", before, run=run)
+        warm = _retire(cfg, rec, before, run)
+        if warm:
+            return warm
     if rec["kind"] == "fix":
         fetch(cfg, rec["branch"], run)
         _git(cfg.repo, "worktree", "add", "-B", rec["branch"], str(path), f"origin/{rec['branch']}", run=run)
@@ -180,6 +205,13 @@ def remove_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> N
     """The worktree of a merged or closed pull request, kept with JobError when it has uncommitted work; one git no longer knows counts as removed; the branch is never deleted."""
     tree = rec.get("worktree")
     if not tree or not Path(tree).exists():
+        return
+    if leftover(Path(tree), run):
+        try:
+            shutil.rmtree(tree)
+        except OSError as exc:
+            raise JobError(f"{tree} is a folder git no longer lists and it could not be deleted ({exc}): close what holds "
+                           "a file in it and delete it") from None
         return
     if dirty(Path(tree), run):
         raise JobError(f"{tree} has uncommitted work: finish it there, nothing was removed")
@@ -244,7 +276,50 @@ def release_worktree(cfg: Config, tree: Path, run: Callable = subprocess.run) ->
     run(["git", "-C", str(cfg.repo), "worktree", "unlock", str(tree)], capture_output=True, text=True, check=False)
 
 
-def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int] = None) -> str:
+def _named(cfg: Config, rec: dict) -> str:
+    """The tool calls of the item's earlier rounds as one text with forward slashes, from their stream logs."""
+    pattern = re.compile(rf"{re.escape(rec['item'])}-\d+\.stream\.log")
+    calls: List[str] = []
+    for log in sorted((cfg.state_dir / "logs").glob(f"{rec['item']}-*.stream.log")):
+        if not pattern.fullmatch(log.name) or log.name == f"{rec['item']}-{rec['round']}.stream.log":
+            continue
+        try:
+            lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            event = _event(line.encode("utf-8"))
+            content = (event.get("message") or {}).get("content") if isinstance(event, dict) else None
+            for block in content if isinstance(content, list) else []:
+                if isinstance(block, dict) and block.get("type") == "tool_use":
+                    calls.append(json.dumps(block.get("input"), ensure_ascii=False))
+    return "\n".join(calls).replace("\\\\", "/").replace("\\", "/")
+
+
+def unwritten(cfg: Config, rec: dict, tree: Path, run: Callable = subprocess.run) -> List[str]:
+    """The changed and untracked paths of the worktree that no tool call of the item's earlier rounds names."""
+    found = set()
+    for args in (("diff", "--name-only", "HEAD"), ("ls-files", "--others", "--exclude-standard")):
+        out = run(["git", "-c", "core.quotepath=off", "-C", str(tree), *args], capture_output=True, text=True,
+                  encoding="utf-8", check=False)
+        if out.returncode == 0:
+            found.update(x for x in (out.stdout or "").splitlines() if x and x != BODY_FILE)
+    if not found:
+        return []
+    named = _named(cfg, rec)
+    return sorted(x for x in found if x not in named)
+
+
+def _strays(cfg: Config, rec: dict, tree: Path, run: Callable) -> str:
+    files = unwritten(cfg, rec, tree, run)
+    if not files:
+        return ""
+    shown = ", ".join(files[:STRAY_CAP]) + (f" and {len(files) - STRAY_CAP} more" if len(files) > STRAY_CAP else "")
+    return STRAYS.format(files=shown)
+
+
+def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int] = None,
+           run: Callable = subprocess.run) -> str:
     """The brief rendered for the lane: from the item's text for a task, from the pull request for a fix."""
     if pr is not None:
         return brief.build(proj, lane, pr=pr, only=rec.get("only") or None, note=rec.get("owner_note") or "")
@@ -257,6 +332,8 @@ def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int
         text = f"{text}\n\n{CONTINUED.format(stop=rec['continued'])}"
     elif rec.get("retry") == "reuse":
         text = f"{text}\n\n{RESUMED}"
+    if rec.get("retry") == "reuse" and not rec.get("answer"):
+        text = "\n\n".join(x for x in (text, _strays(cfg, rec, tree, run)) if x)
     task.write_text(text, encoding="utf-8")
     return brief.build(proj, lane, task_file=str(task))
 
@@ -282,7 +359,7 @@ def usage(log: Path) -> Tuple[int, int, float, bool]:
 
 
 def asked(log: Path) -> Optional[str]:
-    """The `QUESTION:` line the client ended its final message with, from the stream log's result; None when it asked nothing or the stream ended in an error."""
+    """The `QUESTION:` line that is the last line of the client's final message, from the stream log's result; None when it asked nothing or the stream ended in an error."""
     try:
         lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
@@ -294,8 +371,9 @@ def asked(log: Path) -> Optional[str]:
         except ValueError:
             continue
         if isinstance(event, dict) and event.get("type") == "result":
-            lasts = QUESTION_LINE.findall(str(event.get("result") or ""))
-            found = None if event.get("is_error") or not lasts else lasts[-1].strip()[:QUESTION_CAP]
+            message = str(event.get("result") or "").strip().splitlines()
+            last = QUESTION_LINE.match(message[-1].strip()) if message else None
+            found = None if event.get("is_error") or not last else last.group(1).strip()[:QUESTION_CAP]
     return found
 
 

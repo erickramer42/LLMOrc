@@ -3,6 +3,7 @@
 import clean_env  # noqa: F401  # isort: skip
 import itertools
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -618,6 +619,53 @@ class ArmHold(unittest.TestCase):
         self.assertIn("auto", str(ctx.exception))
         entry["arm"] = "hold"
         self.assertEqual(dispatch_config.parse(entry, proj, Path(self.tmp.name), Path(self.tmp.name)).arm, "hold")
+
+
+class LeftoverFolder(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.main = self.root / "repo"
+        self.main.mkdir()
+        self.cfg = make_config(self.root, repo=self.main, worktree_root=self.main / "trees")
+        git = ["git", "-C", str(self.main), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        (self.main / "a.py").write_text("a = 1\n", encoding="utf-8")
+        for args in (["init", "-q"], ["add", "."], ["commit", "-q", "-m", "base"]):
+            subprocess.run(git + args, check=True, capture_output=True)
+        (self.main / "a.py").write_text("a = 2\n", encoding="utf-8")
+        self.left = self.main / "trees" / "dispatch-x-0"
+        self.left.mkdir(parents=True)
+        (self.left / "build.log").write_text("held open\n", encoding="utf-8")
+
+    def test_a_folder_git_no_longer_lists_is_deleted_not_read_as_the_main_checkouts_uncommitted_work(self):
+        self.assertTrue(dispatch_job.leftover(self.left))
+        dispatch_job.remove_worktree(self.cfg, {"worktree": str(self.left)})
+        self.assertFalse(self.left.exists())
+        self.assertEqual((self.main / "a.py").read_text(encoding="utf-8"), "a = 2\n")
+
+    def test_a_folder_that_cannot_be_deleted_is_named_a_leftover(self):
+        with mock.patch("tasks.dispatch_job.shutil.rmtree", side_effect=PermissionError("in use")):
+            with self.assertRaises(JobError) as ctx:
+                dispatch_job.remove_worktree(self.cfg, {"worktree": str(self.left)})
+        self.assertIn("a folder git no longer lists", str(ctx.exception))
+        self.assertTrue(self.left.exists())
+
+    def test_the_next_round_deletes_the_earlier_leftover_instead_of_refusing_on_the_main_checkouts_status(self):
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append(cmd)
+            return subprocess.run(cmd, **kw) if "rev-parse" in cmd or "status" in cmd else completed()
+        rec = job(kind="task", retry="fresh", prev_worktree=str(self.left), round=1)
+        dispatch_job.make_worktree(self.cfg, rec, run)
+        self.assertFalse(self.left.exists())
+        self.assertTrue(any("add" in c for c in calls))
+
+    def test_a_real_worktree_is_not_a_leftover(self):
+        tree = self.main / "trees" / "real"
+        subprocess.run(["git", "-C", str(self.main), "worktree", "add", "-q", "-b", "wt", str(tree)], check=True, capture_output=True)
+        self.assertFalse(dispatch_job.leftover(tree))
 
 
 if __name__ == "__main__":

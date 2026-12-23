@@ -147,6 +147,20 @@ def overlapping(pull: Pull, others: List[Pull]) -> Optional[int]:
     return next((o["number"] for o in others if o["number"] != pull["number"] and mine & set(o["files"])), None)
 
 
+def others(hub: Hub, records: List[dict], rec: dict) -> List[Pull]:
+    """The open pull requests of the other items' jobs, whatever state their records are in, as GitHub shows them."""
+    out = []
+    for other in dispatch_state.latest_per_pr(records):
+        if other["item"] != rec["item"] and other["state"] not in ("merged", "closed", "dropped"):
+            try:
+                pull = hub.view(other["pr"])
+            except HubError:
+                continue
+            if pull["state"] == "OPEN":
+                out.append(pull)
+    return out
+
+
 def disarm_confirmed(hub: Hub, number: int) -> None:
     """Auto-merge off and read back as off; NotUnarmed when it cannot be confirmed."""
     try:
@@ -344,6 +358,8 @@ def report(rec: dict, cfg: Config) -> str:
 
 def update(state_dir, rec: dict, changes: dict) -> dict:
     rec.update({k: v for k, v in changes.items() if k not in ("trouble", "cold_wait")})
+    if changes.get("state") in ("merged", "closed"):
+        rec["undisposed"] = True
     if rec["state"] in FAULTS:
         rec["fault"] = rec["state"]
     dispatch_state.write(state_dir, rec)

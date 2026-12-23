@@ -212,6 +212,7 @@ def dispose(cfg: Config, rec: dict, state: str, notify, say: Say, run: Callable)
     except dispatch_job.JobError as exc:
         say(f"{rec['item']}: worktree kept: {exc}")
     rec.update(state=state, ended=rec["ended"] or dispatch_state.stamp())
+    rec.pop("undisposed", None)
     dispatch_state.write(cfg.state_dir, rec)
     if state == "merged" and notify:
         notify(f"dispatch:{rec['item']}:landed", f"{rec['item']} #{rec['pr']} merged: drop its line from the roadmap")

@@ -98,7 +98,8 @@ def _finish(cfg: Config, hub: Hub, rec: dict, pushed: Optional[str]) -> dict:
             found["head"] = pushed
         return found
     rec["head"] = pushed or rec["head"]
-    return {"note": None, **(dispatch_end.handle(cfg, hub, rec, []) or {"state": "draft"})}
+    open_others = dispatch_end.others(hub, dispatch_state.read_all(cfg.state_dir), rec)
+    return {"note": None, **(dispatch_end.handle(cfg, hub, rec, open_others) or {"state": "draft"})}
 
 
 def _question(line: str, pushed: Optional[str], tree: Path) -> dict:
@@ -201,7 +202,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
             changes.update(_stopped(hub, rec, dispatch_budget.Trip("cost", "cost: the client stopped at its own max_cost_usd")))
         elif client.code != 0 and not done:
             changes.update(state="failed", note=f"the client exited {client.code} with no result")
-        elif rec["kind"] == "task" and dispatch_job.asked(log):
+        elif rec["kind"] == "task" and dispatch_job.asked(log) and not dispatch_end.end_check(hub, rec).get("pr"):
             changes.update(_question(dispatch_job.asked(log), _pushed(tree, rec["branch"], run), tree))
         else:
             changes.update(_finish(cfg, hub, rec, _pushed(tree, rec["branch"], run)))

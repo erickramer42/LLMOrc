@@ -140,11 +140,12 @@ def _new(cfg: Config, item: dispatch_queue.Item, records: List[dict]) -> dict:
 
 def sweep(cfg: Config, records: List[dict], hub: Optional[Hub], notify: Optional[dispatch_run.Notify], say: Say,
           run: Callable = subprocess.run) -> None:
-    """A merged or closed pull request lets its worktree go and is reported as landed; no branch is deleted."""
-    if hub is None:
-        return
+    """A merged or closed pull request lets its worktree go and is reported as landed, also one a job's own check or an event
+    marked merged or closed; no branch is deleted."""
     for rec in records:
-        if rec["state"] not in ENDED and rec.get("pr"):
+        if rec.get("undisposed") and rec["state"] in ("merged", "closed") and notify:
+            dispatch_retry.dispose(cfg, rec, rec["state"], notify, say, run)
+        elif hub is not None and rec["state"] not in ENDED and rec.get("pr"):
             try:
                 pull = hub.view(rec["pr"])
             except HubError:
@@ -203,7 +204,7 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
         say(f"#{number}: {rec['state']}: a person or the retry decides, no fix job")
         return 0
     extra = _with_blocker(rec, extra)
-    others = _others(hub, records, rec)
+    others = dispatch_end.others(hub, records, rec)
     if rec["state"] == "unverified":
         say(dispatch_run.recheck(cfg, hub, rec, records, others, notify, popen))
         return 0
@@ -261,17 +262,6 @@ def _unverified_task(hub: Hub, records: List[dict], number: int) -> Optional[dic
             except HubError:
                 continue
     return None
-
-
-def _others(hub: Hub, records: List[dict], rec: dict) -> list:
-    out = []
-    for other in dispatch_state.latest_per_pr(records):
-        if other["item"] != rec["item"] and other["state"] in ("draft", "ready", "held", "armed", "merge-ready"):
-            try:
-                out.append(hub.view(other["pr"]))
-            except HubError:
-                continue
-    return out
 
 
 def command(args: argparse.Namespace, say: Say = print) -> int:

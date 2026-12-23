@@ -3,6 +3,7 @@
 import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
+import json
 import subprocess
 import sys
 import tempfile
@@ -118,6 +119,47 @@ class AtEachReuse(Planted):
                                        fill=lambda: None)
         self.assertEqual(out["state"], "failed")
         self.assert_restored()
+
+
+class StrayFilesInTheBrief(Planted):
+    def setUp(self):
+        super().setUp()
+        with contextlib.redirect_stderr(io.StringIO()):
+            dispatch_job.restore_mutants(self.tree)
+        (self.tree / "mine.py").write_text("a = 1\n", encoding="utf-8")
+        (self.tree / "theirs.py").write_text("b = 2\n", encoding="utf-8")
+        self.source.write_bytes(SOURCE.replace(b"x < 10", b"x > 10"))
+        (self.cfg.state_dir / "logs").mkdir(parents=True)
+        call = {"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": "Write", "input": {"file_path": str(self.tree / "mine.py").replace("/", "\\")}},
+            {"type": "tool_use", "name": "Bash", "input": {"command": "sed -n 1,5p calc.py"}}]}}
+        (self.cfg.state_dir / "logs" / "x-1.stream.log").write_text(json.dumps(call) + "\nnot json\n", encoding="utf-8")
+
+    def brief(self, **kw):
+        rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", False, None, 2)
+        rec.update(retry="reuse", **kw)
+        with mock.patch("tasks.dispatch_job.brief.build", lambda proj, lane, task_file=None: Path(task_file).read_text(encoding="utf-8")):
+            return dispatch_job.footer(mock.Mock(), self.cfg, rec, "dispatch1", self.tree)
+
+    def test_a_continued_round_lists_the_uncommitted_files_no_earlier_tool_call_names(self):
+        text = self.brief(continued="wall")
+        self.assertIn(dispatch_job.CONTINUED.format(stop="wall"), text)
+        self.assertIn(": theirs.py. Read each", text)
+
+    def test_a_round_whose_files_all_have_a_writer_has_no_such_line(self):
+        (self.tree / "theirs.py").unlink()
+        self.assertNotIn("named in no tool call", self.brief(continued="wall"))
+
+    def test_a_round_that_is_not_a_reuse_lists_nothing(self):
+        rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", False, None, 2)
+        with mock.patch("tasks.dispatch_job.brief.build", lambda proj, lane, task_file=None: Path(task_file).read_text(encoding="utf-8")):
+            text = dispatch_job.footer(mock.Mock(), self.cfg, rec, "dispatch1", self.tree)
+        self.assertNotIn("named in no tool call", text)
+
+    def test_the_list_is_capped(self):
+        for i in range(dispatch_job.STRAY_CAP + 3):
+            (self.tree / f"extra{i:02d}.py").write_text("c = 3\n", encoding="utf-8")
+        self.assertIn("and 4 more", self.brief(continued="wall"))
 
 
 if __name__ == "__main__":
