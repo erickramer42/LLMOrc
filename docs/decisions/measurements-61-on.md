@@ -210,15 +210,16 @@ them stored mean recall would be 0.345, still under 0.35.
 
 ## M-70: Dispatcher Jobs That Finish Unattended After the Intervention Fixes
 
-Status: Registered 2026-12-22 and amended three times on 2026-12-23, before any sample; the sample starts with the first Havne dispatch item
-started after both the dispatcher bug fixes (arm method, denial guard, auto-resume) and the fix-round inputs (hand-check comment,
-review body, failing check log) are live in the main checkout. A fix that lands mid-sample is named in the result with its commit.
+Status: Registered 2026-12-22 and amended three times on 2026-12-23, before any sample; the sample starts with the first
+Havne dispatch item started after both the dispatcher bug fixes (arm method, denial guard, auto-resume) and the fix-round inputs
+(hand-check comment, review body, failing check log) are live in the main checkout. A fix that lands mid-sample is named in the result with its
+commit.
 Registered: 5574c38adb38d1b79b611a00b3146ac432a3d313
 Amended: 0043e782f92e946dae65d687c0d27f24a7169259
 Amended: 42525ef5e786b7b09022808fd25c36c23bc4c95f
 
 Question: with the causes of [M-68](#m-68-dispatcher-jobs-that-finish-unattended-after-the-self-recovery-fixes)'s first ten items
-fixed in the dispatcher, do Havne's dispatch jobs reach a mergeable pull request with no person stepping in, often enough to turn
+fixed in the dispatcher, do Havne's dispatch jobs reach a mergeable pull request with no person stepping in, often enough to keep
 the dispatcher on for this repository?
 
 Sample: Havne dispatch items (ADR-0143) started after the fixes land, the first 20, or every item started within 14 days if fewer
