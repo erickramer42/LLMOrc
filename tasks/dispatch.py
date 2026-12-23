@@ -28,6 +28,7 @@ from tasks import (
     dispatch_queue,
     dispatch_retry,
     dispatch_run,
+    dispatch_source,
     dispatch_stale,
     dispatch_state,
     dispatch_stop,
@@ -78,12 +79,20 @@ def lines_of(cfg: Config) -> List[str]:
     return followups.items(followups.roadmap_text(fcfg), fcfg)
 
 
+def queue_of(cfg: Config) -> dispatch_source.Queue:
+    """The queued items: the ready-tagged open items of the roadmap file with followups source roadmap, else the tagged lines."""
+    if dispatch_source.from_roadmap(cfg.project):
+        return dispatch_source.read(cfg.project)
+    return dispatch_source.Queue(*dispatch_queue.parse(lines_of(cfg)))
+
+
 def show_plan(cfg: Config, records: List[dict], say: Say, free: Optional[float],
               machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait,
               admit: Optional[Callable] = None) -> List[dispatch_queue.Entry]:
-    items, problems = dispatch_queue.parse(lines_of(cfg))
+    queue = queue_of(cfg)
+    items, problems = queue.items, queue.problems
     entries, have = dispatch_queue.plan(items, records, cfg.max_jobs, cfg.max_open, free, cfg.min_free_gb,
-                                        dispatch_state.live, machine(cfg), cfg.batch_max, admit)
+                                        dispatch_state.live, machine(cfg), cfg.batch_max, admit, queue.known, queue.landed)
     for e in entries:
         tags = " ".join(w for w in ("safety" if e.item.safety else "", f"area={e.item.area}" if e.item.area else "",
                                            f"after={e.item.after}" if e.item.after else "", f"size={e.item.size}" if e.item.size else "") if w)
@@ -96,7 +105,8 @@ def show_plan(cfg: Config, records: List[dict], say: Say, free: Optional[float],
     if have:
         say("has a job: " + ", ".join(have))
     if not entries and not problems:
-        say("nothing queued: tag a follow-up line [ready: <model> <effort>]")
+        say("nothing queued: " + ("tag an open roadmap item with roadmap ready <id> \"<model> <effort>\"" if queue.roadmap
+                                  else "tag a follow-up line [ready: <model> <effort>]"))
     return entries
 
 
@@ -123,8 +133,9 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
                 say("fill starts no new item: a kept answer or resume waits for the start gate")
                 return 0
             dispatch_retry.retry_all(cfg, hub, records, notify or notifier(cfg), say, popen, run, free, machine)
-            dispatch_batch_run.settle(cfg, records, dispatch_queue.parse(lines_of(cfg))[0], hub, notify or notifier(cfg), say,
-                                      _waits_retry(records))
+            queue = queue_of(cfg)
+            dispatch_batch_run.settle(cfg, records, queue.items, hub, notify or notifier(cfg), say, _waits_retry(records),
+                                      queue.landed)
             _skip_stale(cfg, records, say, notify, run, free, machine, admission)
         entries = show_plan(cfg, records, say, free(), machine, admission.hold)
         ready = [e for e in entries if e.blocker is None]
@@ -152,6 +163,10 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
         started = 0
         for e in ready:
             rec = _new(cfg, e.item, records, e.batch)
+            refused = dispatch_source.take(cfg, rec)
+            if refused:
+                say(f"{rec['item']} not started: {refused}")
+                continue
             records.append(rec)
             if dispatch_run.launch(cfg, rec, popen):
                 started += 1
@@ -164,12 +179,13 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
 def slot_free(cfg: Config) -> bool:
     """Whether a queued item has a job slot, an open-pull-request slot, a free area and what admission asks of its line, or a
     batch has a member to take out or a pull request to open; the machine and memory gates and admission's reads are left to fill."""
-    items, _ = dispatch_queue.parse(lines_of(cfg))
+    queue = queue_of(cfg)
+    items = queue.items
     records = dispatch_state.read_all(cfg.state_dir)
     entries, _ = dispatch_queue.plan(items, records, cfg.max_jobs, cfg.max_open, None, 0.0, dispatch_state.live, None, cfg.batch_max,
-                                     dispatch_admit.Admission(cfg).hold)
+                                     dispatch_admit.Admission(cfg).hold, queue.known, queue.landed)
     return (bool(dispatch_retry.queued(records)) or bool(dispatch_retry.lean_due(cfg, records)) or any(e.blocker is None for e in entries)
-            or dispatch_batch.due(records, items, cfg.batch_max, _waits_retry(records), dispatch_state.live))
+            or dispatch_batch.due(records, items, cfg.batch_max, _waits_retry(records), dispatch_state.live, queue.landed))
 
 
 def _waits_retry(records: List[dict]) -> tuple:
@@ -182,9 +198,9 @@ def _skip_stale(cfg: Config, records: List[dict], say: Say, notify, run: Callabl
     """Each item about to start that is stale, or that the trunk took since its line's date, is recorded stale and told once; the
     plan is read again after each, so its slot goes to the next item."""
     while True:
-        items, _ = dispatch_queue.parse(lines_of(cfg))
-        entries, _ = dispatch_queue.plan(items, records, cfg.max_jobs, cfg.max_open, free(), cfg.min_free_gb, dispatch_state.live,
-                                         machine(cfg), cfg.batch_max, admission.hold)
+        queue = queue_of(cfg)
+        entries, _ = dispatch_queue.plan(queue.items, records, cfg.max_jobs, cfg.max_open, free(), cfg.min_free_gb, dispatch_state.live,
+                                         machine(cfg), cfg.batch_max, admission.hold, queue.known, queue.landed)
         hit = next(((e.item, why) for e in entries if e.blocker is None
                     and (why := dispatch_stale.reason(cfg, e.item, records, run) or admission.landed(e.item))), None)
         if hit is None:
@@ -204,6 +220,8 @@ def _settle_records(cfg: Config, records: List[dict], hub: Optional[Hub], notify
 def _new(cfg: Config, item: dispatch_queue.Item, records: List[dict], batch: Optional[str] = None) -> dict:
     rec = dispatch_state.new_record(item.id, "task", item.text, item.model, item.effort, item.safety, item.area, intent=item.intent, report=item.report)
     rec["lane"] = f"{cfg.lane_name}{dispatch_state.lane_number(records)}"
+    if item.key:
+        rec["roadmap"] = item.key
     return dispatch_batch.enter(rec, batch or "", records)
 
 
@@ -443,6 +461,7 @@ def _runner(cfg: Config, item_id: Optional[str]) -> int:
     rec = dispatch_state.latest(records, item_id or "")
     if rec is None or rec["state"] != "running":
         raise DispatchError(f"no running job record for {item_id!r}: `job` is started by `fill`, not by hand")
+    dispatch_stop.honor(cfg, rec)
     contain = (lambda proc: None)
     if sys.platform == "win32":
         from tasks.job_object import KillOnClose

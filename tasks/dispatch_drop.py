@@ -2,7 +2,7 @@
 
 from typing import Callable, Optional
 
-from tasks import dispatch_state
+from tasks import dispatch_source, dispatch_state
 from tasks.dispatch_config import Config, DispatchError
 from tasks.dispatch_hub import Hub, HubError
 
@@ -49,7 +49,10 @@ def drop(cfg: Config, item_id: str, why: str, say: Callable[[str], None], hub: O
         say(f"pull request #{pr} closed with the reason as a comment")
     now = dispatch_state.stamp()
     rec.update(state="dropped", dropped_why=why.strip(), dropped=now, ended=rec.get("ended") or now)
+    said = dispatch_source.settle(cfg, rec, "dropped")
     dispatch_state.write(cfg.state_dir, rec)
     say(f"{item_id} dropped (was {was}): {why.strip()}")
+    if said:
+        say(f"{item_id}: {said}")
     if was in ("unfinished", "question") and rec.get("worktree"):
         say(f"the worktree {rec['worktree']} stays locked: git worktree unlock it, then remove it or finish the work")
