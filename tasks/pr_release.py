@@ -11,6 +11,8 @@ from tasks import pr_hand_check, pr_hosted
 from tasks.projects import worker_matches
 
 RELEASE_VERSION = "rl2"
+RL1 = "rl1"
+RELEASES = (RL1, RELEASE_VERSION)
 GATES = ("thread", "claim")
 VERSIONS = (hosted_check.HOSTED_CHECK_VERSION, hosted_check.HOSTED_CHECK_VERSION + SUFFIX)
 PASSES = "passes"
@@ -66,8 +68,16 @@ def place(quote: str, blocker: dict, texts: Dict[str, str]) -> Optional[Tuple[st
     return where if claim_identifiers(blocker["claim"]) & set(IDENT.findall(quote)) else None
 
 
-def _reason_held(reason, quote) -> Optional[str]:
-    """Why the row's reason or quote cannot stand in a posted review, else None."""
+def _spot(quote: str, blocker: dict, texts: Dict[str, str], version: str) -> Optional[Tuple[str, int]]:
+    return locate(quote, texts, blocker["file"]) if version == RL1 else place(quote, blocker, texts)
+
+
+def _reason_held(reason, quote, version: str) -> Optional[str]:
+    """Why the row's reason or quote cannot stand in a posted review, else None; rl1 asks only
+    for a reason that is not empty and does not hedge."""
+    if version == RL1:
+        reason = str(reason or "")
+        return "the hosted reason is empty or hedges" if not reason.strip() or HEDGE_PATTERNS.search(reason) else None
     if not isinstance(reason, str) or not isinstance(quote, str):
         return "the hosted reason or quote is not text"
     if not reason.strip() or HEDGE_PATTERNS.search(reason):
@@ -87,7 +97,8 @@ def _gate(blocker: dict, facts: Facts) -> Optional[str]:
                                       "quote": blocker["quote"]}, ctx)
 
 
-def _held(row: Optional[dict], blocker: dict, patterns: Tuple[str, ...], facts: Facts) -> Optional[str]:
+def _held(row: Optional[dict], blocker: dict, patterns: Tuple[str, ...], facts: Facts,
+          version: str = RELEASE_VERSION) -> Optional[str]:
     """Why the hand check stays, else None; the first veto in order."""
     if facts.worker is None or not any(worker_matches(facts.worker, p) for p in patterns):
         return f"the worker {facts.worker} is not named"
@@ -99,12 +110,13 @@ def _held(row: Optional[dict], blocker: dict, patterns: Tuple[str, ...], facts: 
         return f"the hosted row is {row.get('version')}, not {hosted_check.HOSTED_CHECK_VERSION}"
     if row.get("verdict") != hosted_check.SUPPORTED:
         return f"the hosted row is {row.get('verdict')}"
-    why = _reason_held(row.get("reason"), row.get("quote"))
+    quote = str(row.get("quote") or "") if version == RL1 else row.get("quote")
+    why = _reason_held(row.get("reason"), quote, version)
     if why:
         return why
-    if locate(row["quote"], facts.texts, blocker["file"]) is None:
+    if locate(quote, facts.texts, blocker["file"]) is None:
         return "the hosted quote is not in a changed file at the head"
-    if place(row["quote"], blocker, facts.texts) is None:
+    if _spot(quote, blocker, facts.texts, version) is None:
         return (f"the hosted quote is not within {NEAR_LINES} lines of the blocker's quote "
                 "and names no identifier of its claim")
     if addressed_text(facts.diff) or addressed_text(facts.checked):
@@ -116,27 +128,30 @@ def _held(row: Optional[dict], blocker: dict, patterns: Tuple[str, ...], facts: 
 
 
 def judge(blocker: dict, row: Optional[dict], patterns: Tuple[str, ...], facts_of: Callable[[dict], Facts],
-          safety: bool) -> dict:
-    """One blocker's rl2 item: released with the placed file, line, quote and reason, or the
-    reason it stays held; a failure of any step is a hold."""
+          safety: bool, version: str = RELEASE_VERSION) -> dict:
+    """One blocker's item under the release version: released with the placed file, line, quote
+    and reason, or the reason it stays held; a failure of any step is a hold."""
+    if version not in RELEASES:
+        raise ValueError(f"no release version {version}; versions: {', '.join(RELEASES)}")
     out = {"finding": blocker["finding"], "version": (row or {}).get("version"), "released": False}
     try:
         why = ("a safety or abi pull request" if safety
-               else _held(row, blocker, patterns, facts_of(blocker)))
+               else _held(row, blocker, patterns, facts_of(blocker), version))
         if why is None:
-            file, line = place(row["quote"], blocker, facts_of(blocker).texts)
+            file, line = _spot(row["quote"], blocker, facts_of(blocker).texts, version)
             return {**out, "released": True, "file": file, "line": line, "quote": row["quote"],
-                    "reason": row["reason"].strip()}
+                    "reason": row["reason"] if version == RL1 else row["reason"].strip()}
         return {**out, "held": why}
     except Exception as exc:  # noqa: BLE001
         return {**out, "held": f"a step failed: {type(exc).__name__}: {str(exc)[:120]}"}
 
 
 def decide(record: dict, blockers: List[dict], patterns: Tuple[str, ...], facts_of: Callable[[dict], Facts],
-           safety: bool) -> List[dict]:
-    """The rl2 items of the blockers that wait for a hand check, read from the head's stored hosted rows."""
+           safety: bool, version: str = RELEASE_VERSION) -> List[dict]:
+    """The items of the blockers that wait for a hand check, read from the head's stored hosted
+    rows; a replay passes rl1 to score the rule before the quote's tie and the reason's shape."""
     rows = {i["finding"]: i for i in (record.get("hosted") or {}).get("items", [])}
-    return [judge(b, rows.get(b["finding"]), patterns, facts_of, safety) for b in blockers]
+    return [judge(b, rows.get(b["finding"]), patterns, facts_of, safety, version) for b in blockers]
 
 
 def freed(items: List[dict]) -> Set[int]:

@@ -160,7 +160,10 @@ def raiser(board: Board, proj: Project, record: dict, blocker: dict) -> Optional
     return None
 
 
-def _facts(board: Board, proj: Project, record: dict) -> Callable[[dict], pr_release.Facts]:
+def _facts(board: Board, proj: Project, record: dict,
+           version: str = pr_release.RELEASE_VERSION) -> Callable[[dict], pr_release.Facts]:
+    """Each blocker's release facts; under rl1 a standing blocker reads the read at this head, as
+    rl1 did, and no second diff."""
     reads: Dict[str, Tuple[str, Dict[str, str]]] = {}
 
     def read(task_id: str) -> Tuple[str, Dict[str, str]]:
@@ -177,13 +180,14 @@ def _facts(board: Board, proj: Project, record: dict) -> Callable[[dict], pr_rel
 
     def facts_of(blocker: dict) -> pr_release.Facts:
         task_id, number = _source(record, blocker["finding"])
-        raised = raiser(board, proj, record, blocker)
+        raised = (task_id, number) if version == pr_release.RL1 else raiser(board, proj, record, blocker)
         if raised is None:
             raise LookupError("no one read at an earlier head raised the blocker")
         source, at = board.source(*raised)
         repro = next((r["status"] for r in (record.get("repro") or {}).get("items", [])
                       if r["task_id"] == task_id and r["finding"] == number), None)
-        return pr_release.Facts(finder(_task(board, source), at)[0], *read(raised[0]), repro, read(task_id)[0])
+        checked = "" if version == pr_release.RL1 else read(task_id)[0]
+        return pr_release.Facts(finder(_task(board, source), at)[0], *read(raised[0]), repro, checked)
     return facts_of
 
 

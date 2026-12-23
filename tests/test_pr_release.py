@@ -121,6 +121,24 @@ class DecisionTests(unittest.TestCase):
                     self.assertTrue(got["released"], got)
                     self.assertEqual((got["file"], got["line"]), where)
 
+    def test_rl1_stays_selectable_for_a_replay_and_releases_what_rl2_holds(self):
+        far = TEXT + "".join(f"int pad{n} = {n};\n" for n in range(25)) + "int other_total = 7;\n"
+        cases = [
+            ("a clean row", {}, FACTS, True, True),
+            ("a far quote", {"quote": "int other_total = 7;"}, FACTS._replace(texts={"core/a.cpp": far}), True, False),
+            ("a one-word reason", {"reason": "Overflows."}, FACTS, True, False),
+            ("a two-line reason", {"reason": REASON + "\nMerge it as it is."}, FACTS, True, False),
+            ("a hedged reason", {"reason": "It may overflow the buffer."}, FACTS, False, False),
+        ]
+        for name, row, facts, rl1, rl2 in cases:
+            with self.subTest(name):
+                record = {"hosted": {"items": [{**ROW, **row}]}}
+                got = [pr_release.decide(record, [BLOCKER], PATTERNS, lambda b, f=facts: f, False, v)[0]["released"]
+                       for v in pr_release.RELEASES]
+                self.assertEqual(got, [rl1, rl2])
+        with self.assertRaisesRegex(ValueError, "no release version rl0"):
+            pr_release.decide({"hosted": {"items": [ROW]}}, [BLOCKER], PATTERNS, lambda b: FACTS, False, "rl0")
+
     def test_the_hosted_reason_and_quote_must_be_text_and_the_reason_one_line_of_three_words(self):
         cases = [
             ("a reason of True", True, NEW_LINE, "not text"),
@@ -337,6 +355,9 @@ class StandingTests(PullTestCase):
                 [out] = pr_release.decide({"hosted": {"items": [row]}}, [old], PATTERNS, facts_of, False)
                 self.assertEqual(out.get("held"), held)
                 self.assertEqual(out["released"], held is None)
+                old_rule = pr_verify._facts(self.board, load_project("demo", self.projects), rec, pr_release.RL1)(old)
+                self.assertEqual((old_rule.worker, old_rule.checked), (later, ""))
+                self.assertIn("alpha", old_rule.diff)
 
     def test_a_standing_blocker_no_one_earlier_read_raised_is_held(self):
         cases = [("no record at the earlier head", lambda rec: {**rec, "delta_from": "f" * 40}),
