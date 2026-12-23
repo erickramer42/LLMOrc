@@ -100,7 +100,31 @@ class Report(unittest.TestCase):
         said = self.go(FakeHub(raw_pull(number=1)), log=str(self.log))
         self.assertIn("hand #1 fix (log: havne1: typo) | cause: merged", said)
         self.assertNotIn("drop", said)
-        self.assertIn("quiet slug re-tag (log: havne1) | cause: no job record in the window", said)
+        self.assertIn("quiet #2 slug re-tag (log: havne1) | cause: merged", said)
+
+    def test_a_step_with_no_readable_stamp_is_never_repeated_in_a_window(self):
+        self.put(rec("hand", ago=3, pr=1))
+        self.log.write_text("\n".join([
+            json.dumps({"item": "hand", "kind": "fix", "by": "no stamp"}),
+            json.dumps({"utc": "yesterday", "item": "hand", "kind": "drop", "by": "bad stamp"}),
+        ]), encoding="utf-8")
+        hub = FakeHub(raw_pull(number=1))
+        hub.commit_lists = {1: [("u" * 40, "not a date"), self.commit("k", 1)]}
+        said = self.go(hub, log=str(self.log))
+        self.assertIn("hand #1 push (github: 1 commit no job pushed, from kkkkkkk) | cause: merged", said)
+        for left in ("no stamp", "bad stamp", "uuuuuuu"):
+            self.assertNotIn(left, said)
+
+    def test_a_push_or_log_step_on_a_job_whose_rounds_all_ended_before_the_window_is_listed(self):
+        self.put(rec("late", ago=40, pr=1, state="merge-ready"), rec("shut", ago=40, pr=2))
+        hub = FakeHub(raw_pull(number=1), raw_pull(number=2))
+        hub.commit_lists = {1: [self.commit("p", 2)], 2: [self.commit("q", 2)]}
+        self.log.write_text(json.dumps({"utc": "2026-12-23T08:00Z", "item": "shut", "kind": "fix", "by": "havne1"}), encoding="utf-8")
+        said = self.go(hub, log=str(self.log))
+        self.assertIn("late #1 push (github: 1 commit no job pushed, from ppppppp) | cause: merge-ready", said)
+        self.assertIn("shut #2 fix (log: havne1) | cause: merged", said)
+        self.assertNotIn("qqqqqqq", said)
+        self.assertNotIn("commits 2", hub.calls)
 
     def test_a_quiet_day_says_so_and_an_unread_pull_request_is_a_note(self):
         self.assertIn("no job a person touched", self.go())

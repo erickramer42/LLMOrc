@@ -12,6 +12,7 @@ from tasks.dispatch_m68 import Step
 
 HOURS = 24
 SHORT = 160
+SETTLED = ("merged", "closed", "dropped")
 Say = Callable[[str], None]
 Notify = Callable[[str, str], str]
 
@@ -40,11 +41,11 @@ def line(item: str, rounds: List[dict], steps: List[Step]) -> str:
 
 
 def recent_commits(hub, number: int, since: datetime) -> List[Tuple[str, str]]:
-    return [(sha, date) for sha, date in hub.commits(number) if (dispatch_m68.when(date) or since) >= since]
+    return [(sha, date) for sha, date in hub.commits(number) if (made := dispatch_m68.when(date)) is not None and made >= since]
 
 
 def lines_of(cfg: Config, since: datetime, now: datetime, hub=None, log: str = "") -> Tuple[List[str], List[str]]:
-    """The job lines and the notes: a job is listed when a round started or ended in the window and a hand step is found for it."""
+    """The job lines and the notes: a job is listed when a hand step in the window is found for it; the record steps come from its rounds that started or ended in the window."""
     records = [r for r in dispatch_state.read_all(cfg.state_dir) if r["state"] != "stale" and not r.get("report")]
     groups = dispatch_m68.groups_of(records)
     retag = dispatch_m68.retag_steps(groups)
@@ -53,13 +54,11 @@ def lines_of(cfg: Config, since: datetime, now: datetime, hub=None, log: str = "
     for item in sorted(groups, key=lambda i: dispatch_m68.began(groups[i])):
         rounds = groups[item]
         recent = [r for r in rounds if touched(r, since)]
-        if not recent:
-            continue
         steps: List[Step] = []
         for step in [*dispatch_m68.record_steps(item, recent), *(retag.get(item, []) if touched(rounds[0], since) else [])]:
             dispatch_m68.add(steps, step)
         number = next((r["pr"] for r in reversed(rounds) if r.get("pr")), None)
-        if number and hub is not None:
+        if number and hub is not None and (recent or rounds[-1]["state"] not in SETTLED):
             try:
                 found = dispatch_m68.push_steps(item, rounds, recent_commits(hub, number, since), now)
             except HubError as exc:
@@ -73,7 +72,7 @@ def lines_of(cfg: Config, since: datetime, now: datetime, hub=None, log: str = "
         if steps:
             out.append(line(item, rounds, steps))
     out.extend(f"{s.item or 'no item'} {s.kind} (log{': ' + s.why if s.why else ''}) | cause: no job record in the window"
-               for s in entries.steps if s.item not in groups or not any(touched(r, since) for r in groups[s.item]))
+               for s in entries.steps if s.item not in groups)
     return out, notes
 
 
