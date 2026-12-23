@@ -213,8 +213,8 @@ def answer(found: List[Rule], data: Optional[dict] = None, ns=None, environ=None
         return 2
     if found:
         if ns is not None:
-            what = subject(data.get("tool_name", ""), common.tool_input(data))
-            prompt_alert.notify(ns, data, "; ".join(r.message for r in found) + f" [{what}]", environ)
+            call = (common.text(data.get("tool_name")), common.tool_input(data))
+            prompt_alert.notify(ns, data, "; ".join(r.message for r in found), environ, call)
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask",
                                                  "permissionDecisionReason": "; ".join(r.message for r in found)}}))
     return 0
