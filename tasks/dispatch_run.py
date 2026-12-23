@@ -292,7 +292,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
 
 
 def _raised(effort: str, rnd: int) -> str:
-    """The second fix round's effort, one level higher."""
+    """A fix round's effort from the item's first round: one level higher from the second fix round on, never more."""
     index = EFFORTS.index(effort) if effort in EFFORTS else len(EFFORTS) - 1
     return EFFORTS[min(index + (rnd >= 2), len(EFFORTS) - 1)]
 
@@ -395,7 +395,8 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
         return f"no fix job for #{rec['pr']}: {exc}"
     rnd = len(fixes) + 1
     model = cfg.stepped(rec["model"]) if rnd >= 2 else rec["model"]
-    new = dispatch_state.new_record(rec["item"], "fix", rec["text"], model, _raised(rec["effort"], rnd),
+    first = min((r for r in known if r["item"] == rec["item"]), key=lambda r: r["round"], default=rec)
+    new = dispatch_state.new_record(rec["item"], "fix", rec["text"], model, _raised(first["effort"], rnd),
                                     False, rec["area"], rec["round"] + 1, rec.get("intent"))
     dispatch_state.carry(new, rec)
     new.update(pr=rec["pr"], head=rec["head"], lane=rec["lane"], note=problem, prev_worktree=rec.get("worktree"), **scope)

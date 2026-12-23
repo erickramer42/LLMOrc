@@ -199,6 +199,15 @@ class FixModel(Base):
         said = dispatch_run.start_fix(cfg, FakeHub(raw_pull()), records[-1], records, "red", self.notify, self.popen)
         return said, self.disk()[-1]
 
+    def test_each_fix_round_after_the_first_raises_effort_one_level_from_the_first_round(self):
+        first = job(kind="fix", round=1, state="held", pr=7, head=HEAD)
+        second = job(kind="fix", round=2, state="held", pr=7, head=HEAD, effort="xhigh")
+        for name, earlier, want in (("second", (first,), "xhigh"), ("third", (first, second), "xhigh")):
+            with self.subTest(name):
+                cfg = make_config(self.root, state_dir=self.root / name, fix_rounds=3)
+                said, new = self.fix(cfg, *earlier)
+                self.assertEqual((new["round"], new["effort"]), (len(earlier) + 1, want))
+
     def test_a_fix_round_after_the_first_runs_one_model_up(self):
         first = job(kind="fix", round=1, state="held", pr=7, head=HEAD)
         ladder = make_config(self.root, state_dir=self.root / "ladder", fix_models=("sonnet", "opus"))
