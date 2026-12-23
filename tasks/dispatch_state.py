@@ -14,7 +14,7 @@ from typing import Callable, Iterator, List, Optional
 from agent_tools import lane_status
 
 STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "blocked", "unfinished", "question", "stopped", "lost", "failed",
-          "unverified", "merged", "closed", "dropped", "stale", "reported")
+          "unverified", "merged", "closed", "dropped", "stale", "reported", "batched")
 LOCK_WAIT_S = 30.0
 LOCK_STALE_S = 1800.0
 REPLACE_TRIES = 20
@@ -49,7 +49,8 @@ def new_record(item_id: str, kind: str, text: str, model: str, effort: str, safe
             "started": stamp(), "ended": None, "state": "running", "tokens": 0, "cache_read_tokens": 0, "cost": 0.0, "cost_est": False, "wall_min": 0.0,
             "pr": None, "head": None, "lane": None, "log": None, "reported": None, "note": None, "stop": None, "denials": 0, "first_denial": None,
             "fault": None, "holder": None, "retry": None, "prev_worktree": None, "hand_armed": False, "rechecks": 0, "recheck_told": False,
-            "waits": {}, "wait_min": 0.0, "intent": intent, "owner_armed": False, "question": None, "answer": None, "cold_wait_told": False, "cold_wait_since": None, "report": report}
+            "waits": {}, "wait_min": 0.0, "intent": intent, "owner_armed": False, "question": None, "answer": None, "cold_wait_told": False, "cold_wait_since": None, "report": report,
+            "batch": None, "base": None}
 
 
 def write(state_dir: Path, rec: dict, sleep: Callable[[float], None] = time.sleep) -> None:
@@ -111,18 +112,39 @@ def latest_per_item(records: List[dict]) -> List[dict]:
     return list(found.values())
 
 
+def newest(rec: dict) -> tuple:
+    """The order of the records of one pull request: by start, then by round. A batch's members share a pull request and
+    each counts rounds from 0, so the round alone does not order them."""
+    return (rec.get("started") or "", rec["round"])
+
+
 def for_pr(records: List[dict], number: int) -> Optional[dict]:
+    """The pull request's newest record: its last fix round, else the task that opened it or the batch member that pushed last."""
     found = [r for r in records if r.get("pr") == number]
-    return max(found, key=lambda r: r["round"]) if found else None
+    return max(found, key=newest) if found else None
 
 
 def latest_per_pr(records: List[dict]) -> List[dict]:
-    """The highest-round record of each pull request, so a task round and its fix rounds count once."""
+    """The newest record of each pull request, so a task round, its fix rounds and a batch's members count once."""
     found: dict = {}
     for r in records:
-        if r.get("pr") and (r["pr"] not in found or r["round"] >= found[r["pr"]]["round"]):
+        if r.get("pr") and (r["pr"] not in found or newest(r) >= newest(found[r["pr"]])):
             found[r["pr"]] = r
     return list(found.values())
+
+
+def carry(new: dict, rec: dict) -> dict:
+    """A later round of the same job keeps its branch, its batch and the branch it was cut from."""
+    new.update(branch=rec["branch"], batch=rec.get("batch"), base=rec.get("base"))
+    return new
+
+
+def hand_over(state_dir: Path, records: List[dict], tree: str, rec: dict) -> None:
+    """The worktree a batch member took from the member before it belongs to the new record only."""
+    for other in records:
+        if other.get("worktree") == tree and other["item"] != rec["item"]:
+            other["worktree"] = None
+            write(state_dir, other)
 
 
 def lane_number(records: List[dict]) -> int:

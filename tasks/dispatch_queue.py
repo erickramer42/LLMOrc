@@ -3,7 +3,7 @@
 import re
 from typing import Callable, List, NamedTuple, Optional, Tuple
 
-from tasks import dispatch_state
+from tasks import dispatch_batch, dispatch_state
 
 TAG = re.compile(r"\[ready:([^\]]*)\]")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -12,7 +12,7 @@ MODEL_ID = re.compile(r"[a-z][a-z0-9]*-[a-z0-9][a-z0-9.-]*")
 WORD = re.compile(r"[a-z0-9][a-z0-9_-]*")
 ID_WORDS = 6
 INTENT = re.compile(r"Design intent:\s*(.+?)(?=\s+[A-Z][A-Za-z ]{0,30}:\s|$)")
-OPEN_STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "unverified", "question")
+OPEN_STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "unverified", "question", "batched")
 
 
 class Item(NamedTuple):
@@ -101,26 +101,40 @@ def parse(lines: List[str]) -> Tuple[List[Item], List[Problem]]:
 class Entry(NamedTuple):
     item: Item
     blocker: Optional[str]
+    batch: Optional[str] = None
 
 
 def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, free_gb: Optional[float] = None,
          min_free_gb: float = 0.0, live: Callable[[dict], bool] = lambda rec: True,
-         machine: Optional[str] = None) -> Tuple[List[Entry], List[str]]:
-    """Each item not yet run with what blocks it now (None when it can start), and the ids that have a job record."""
+         machine: Optional[str] = None, batch_max: int = 1) -> Tuple[List[Entry], List[str]]:
+    """Each item not yet run with what blocks it now (None when it can start) and the batch it starts in, and the ids that
+    have a job record. A pull request counts against max_open from its job's start, and a batch counts as one from its first
+    job's start; an item that joins a batch needs a job slot only, and its `after` is met by a member of that batch."""
     have = {r["item"] for r in records}
     merged = {r["item"] for r in records if r["state"] == "merged"}
     known = have | {i.id for i in items}
     busy = [r for r in records if r["state"] == "running" and live(r)]
-    open_prs = [r for r in dispatch_state.latest_per_pr(records) if r["state"] in OPEN_STATES]
-    areas = {r.get("area") for r in dispatch_state.latest_per_item(records) if r["state"] in OPEN_STATES and r.get("area") and (r["state"] != "running" or live(r))}
-    out, taken, started = [], set(), 0
+    forming = dispatch_batch.forming(records)
+    inside = {id(r) for rows in forming.values() for r in rows}
+    by_area = {rows[0].get("area"): (batch, rows) for batch, rows in forming.items()}
+    alone = [r for r in dispatch_state.latest_per_item(records) if id(r) not in inside]
+    coming = sum(1 for r in alone if r["state"] == "running" and live(r) and r.get("kind", "task") == "task"
+                 and not r.get("pr") and not r.get("report"))
+    opens = sum(1 for r in dispatch_state.latest_per_pr(records) if r["state"] in OPEN_STATES) + len(forming) + coming
+    areas = {r.get("area") for r in alone if r["state"] in OPEN_STATES and r.get("area") and (r["state"] != "running" or live(r))}
+    out, taken, started, opened = [], set(), 0, 0
     for item in items:
         if item.id in have:
             continue
+        batched = dispatch_batch.joins(item, batch_max)
+        found = by_area.get(item.area) if item.area else None
+        held = bool(item.area) and (item.area in areas or item.area in taken)
+        join = bool(batched and found and not held and dispatch_batch.joinable(found[1], batch_max))
+        together = {r["item"] for r in found[1]} if join else set()
         blocker = None
         if item.after and item.after not in known:
             blocker = f"plan error: after={item.after} names no item in the queue or the job records"
-        elif item.after and item.after not in merged:
+        elif item.after and item.after not in merged and item.after not in together:
             blocker = f"waits for {item.after}: no merged pull request for it yet"
         elif free_gb is not None and free_gb < min_free_gb:
             blocker = f"free memory {free_gb:.1f} GB is under min_free_gb {min_free_gb:g}"
@@ -128,13 +142,18 @@ def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, f
             blocker = machine
         elif len(busy) + started >= max_jobs:
             blocker = f"all {max_jobs} job slots are in use"
-        elif len(open_prs) >= max_open:
-            blocker = f"{len(open_prs)} job pull requests are open (max_open {max_open})"
-        elif item.area and (item.area in areas or item.area in taken):
+        elif not join and opens + opened >= max_open:
+            blocker = f"{opens + opened} job pull requests are open or on the way (max_open {max_open})"
+        elif held:
             blocker = f"area {item.area} has a job running or an open pull request"
+        elif found and not join:
+            blocker = f"area {item.area}: batch {found[0]} has a job running or gets its pull request at the next fill"
+        batch = None
         if blocker is None:
             started += 1
+            opened += 0 if join or item.report else 1
             if item.area:
                 taken.add(item.area)
-        out.append(Entry(item, blocker))
+            batch = found[0] if join else dispatch_batch.next_id(records, item.area) if batched else None
+        out.append(Entry(item, blocker, batch))
     return out, sorted(have)
