@@ -39,7 +39,7 @@ ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "stop", "resume", "an
 Say = Callable[[str], None]
 WAIT_TEXT = {"slot": "on the build slot", "memory": "for memory", "test": "in the test line"}
 WAITING_NOW = {"slot": "the build slot, held by", "memory": "memory:", "test": "the test line, held by"}
-ENDED = ("running", "merged", "closed", "dropped", "stale", "reported")
+ENDED = ("running", "merged", "closed", "dropped", "stale", "reported", "done")
 PERSONS = ("blocked", "stopped", "failed", "lost", "unfinished", "question", "merged", "closed", "dropped", "stale")
 FINDS = ("blocked", "stopped", "failed", "lost", "unfinished")
 

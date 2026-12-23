@@ -3,7 +3,7 @@
 import re
 from typing import Callable, List, NamedTuple, Optional, Tuple
 
-from tasks import dispatch_batch, dispatch_state
+from tasks import dispatch_batch, dispatch_done, dispatch_state
 
 TAG = re.compile(r"\[ready:([^\]]*)\]")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -138,6 +138,8 @@ def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, f
             blocker = f"plan error: after={item.after} names no item in the queue or the job records"
         elif item.after and item.after not in merged and item.after not in together:
             blocker = f"waits for {item.after}: no merged pull request for it yet"
+        elif not item.after and (need := dispatch_done.needs(item.text, item.id, known, merged, together)):
+            blocker = f"waits for {need}: its line says it needs {need}, no merged pull request for it yet"
         elif free_gb is not None and free_gb < min_free_gb:
             blocker = f"free memory {free_gb:.1f} GB is under min_free_gb {min_free_gb:g}"
         elif machine:

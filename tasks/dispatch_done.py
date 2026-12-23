@@ -1,0 +1,55 @@
+"""The ends of a job that are settled states, not a pull request: done with no change, and a kept tree whose files the trunk changed since (ADR-0143)."""
+
+import re
+import subprocess
+from pathlib import Path
+from typing import Callable, List, Optional
+
+from tasks import dispatch_job
+from tasks.dispatch_config import Config
+
+NO_PULL = "no pull request for the branch"
+NOTE_CHARS = 200
+FILE_CAP = 60
+NEEDS = re.compile(r"\bneeds\s+([a-z0-9][a-z0-9-]*)", re.I)
+
+
+def _lines(tree: Path, run: Callable, *args: str) -> List[str]:
+    out = run(["git", "-C", str(tree), *args], capture_output=True, text=True, encoding="utf-8", check=False)
+    return [x for x in (out.stdout or "").splitlines() if x.strip()] if out.returncode == 0 else []
+
+
+def no_change(cfg: Config, rec: dict, changes: dict, pushed: Optional[str], tree: Path, log: Path, run: Callable = subprocess.run) -> Optional[str]:
+    """The note of a task that ended with a result and no change at all: no pull request, nothing pushed, no commit ahead of the
+    trunk, a clean tree and a final message; None for every other end. The message is the note, never the verdict."""
+    if rec["kind"] != "task" or rec.get("batch") or rec.get("report") or changes.get("state") != "blocked" or changes.get("note") != NO_PULL:
+        return None
+    message = dispatch_job.final(log)
+    if not message or pushed or dispatch_job.dirty(tree, run):
+        return None
+    ahead = run(["git", "-C", str(tree), "rev-list", "--count", f"origin/{cfg.trunk}..HEAD"], capture_output=True, text=True, check=False)
+    if ahead.returncode != 0 or (ahead.stdout or "").strip() != "0":
+        return None
+    return f"no change: {message[0].strip()[:NOTE_CHARS]}"
+
+
+def trunk_changed(cfg: Config, rec: dict, run: Callable = subprocess.run) -> List[str]:
+    """The short shas of trunk commits since the job's worktree branched that touch a file the job changed or left uncommitted; empty
+    when the worktree is gone, the trunk cannot be read or no file overlaps."""
+    tree = rec.get("worktree")
+    if not tree or not Path(tree).is_dir():
+        return []
+    try:
+        dispatch_job.fetch(cfg, run=run)
+    except dispatch_job.JobError:
+        return []
+    files = {*_lines(Path(tree), run, "diff", "--name-only", f"origin/{cfg.trunk}...HEAD"),
+             *(line[3:].strip().strip('"') for line in _lines(Path(tree), run, "status", "--porcelain", "--untracked-files=all"))}
+    if not files:
+        return []
+    return _lines(Path(tree), run, "log", "--format=%h", f"HEAD..origin/{cfg.trunk}", "--", *sorted(files)[:FILE_CAP])
+
+
+def needs(text: str, own: str, known: set, merged: set, together: set) -> Optional[str]:
+    """The item a line says it `needs` that exists and has no merged pull request yet; the first one, else None."""
+    return next((w for w in (m.lower() for m in NEEDS.findall(text)) if w != own and w in known and w not in merged and w not in together), None)

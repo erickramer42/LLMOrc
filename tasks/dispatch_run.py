@@ -11,6 +11,7 @@ from agent_tools import build_lock, lane_config, lane_status
 from tasks import (
     dispatch_batch_run,
     dispatch_budget,
+    dispatch_done,
     dispatch_end,
     dispatch_env,
     dispatch_gate,
@@ -27,7 +28,7 @@ from tasks.projects import Project
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
-REPORTED = ("merge-ready", "blocked", "stopped", "unfinished", "question")
+REPORTED = ("merge-ready", "blocked", "stopped", "unfinished", "question", "done")
 Notify = Callable[[str, str], str]
 
 
@@ -144,6 +145,16 @@ def _question(line: str, pushed: Optional[str], tree: Path) -> dict:
             "note": line if pushed else f"{line} (nothing was pushed: the work is in {tree})"}
 
 
+def _cleared(cfg: Config, rec: dict, tree: Path, note: str, run: Callable) -> str:
+    """The note of a done job after its clean worktree is let go: unlocked first, and the reason said when git keeps it."""
+    dispatch_job.release_worktree(cfg, tree, run)
+    try:
+        dispatch_job.remove_worktree(cfg, rec, run)
+    except JobError as exc:
+        return f"{note} (worktree kept: {exc})"
+    return note
+
+
 def _holder(proj: Optional[Project]) -> Optional[str]:
     """The tree holding the build lock now and for how long, or None."""
     try:
@@ -251,7 +262,11 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
         elif rec["kind"] == "task" and dispatch_job.asked(log, cfg.report_to) and not dispatch_end.end_check(hub, rec).get("pr"):
             changes.update(_question(dispatch_job.asked(log, cfg.report_to), _pushed(tree, rec["branch"], run), tree))
         else:
-            changes.update(_finish(cfg, hub, rec, _pushed(tree, rec["branch"], run), run))
+            pushed = _pushed(tree, rec["branch"], run)
+            changes.update(_finish(cfg, hub, rec, pushed, run))
+            said = dispatch_done.no_change(cfg, rec, changes, pushed, tree, log, run)
+            if said:
+                changes.update(state="done", note=_cleared(cfg, rec, tree, said, run))
         if tree and not (changes.get("pr") or rec.get("pr") or rec.get("report")) and dispatch_job.dirty(tree, run):
             was = f"{changes['state']} ({changes['stop']})" if changes.get("stop") else changes["state"]
             was = f"question ({changes['note']})" if changes["state"] == "question" else was

@@ -5,7 +5,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-from tasks import dispatch_end, dispatch_gate, dispatch_job, dispatch_run, dispatch_state
+from tasks import dispatch_done, dispatch_end, dispatch_gate, dispatch_job, dispatch_run, dispatch_state
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_job import JobError
@@ -31,6 +31,8 @@ def faulted(records: List[dict]) -> List[dict]:
 def pause(rec: dict) -> Optional[str]:
     """What the record's continued round would answer: a wall or token stop, or uncommitted work kept after a tool stop or
     after a lost or failed round; None for any other end."""
+    if rec.get("trunk_moved"):
+        return None
     if rec["state"] in ("stopped", "unfinished") and rec.get("stop") in PAUSES:
         return rec["stop"]
     if rec["state"] != "unfinished":
@@ -146,6 +148,14 @@ def _continue(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dis
     after = AFTER.get(stop, f"its {stop} budget")
     if rec["state"] == "stopped" and stop in PAUSES and not _ahead(cfg, rec, run):
         return f"{rec['item']}: not continued after {after}: its branch has no commit"
+    moved = [] if rec.get("pr") else dispatch_done.trunk_changed(cfg, rec, run)
+    if moved:
+        dispatch_job.keep_worktree(cfg, Path(rec["worktree"]), run)
+        rec.update(state="unfinished", trunk_moved=moved[:5], note=f"{rec['state']} ({stop}); the trunk changed its files since ({', '.join(moved[:5])}): "
+                   f"check the item still holds, then `dispatch resume {rec['item']} --project {cfg.project}` continues it in {rec['worktree']}")
+        dispatch_run.notice(cfg, rec, notify)
+        dispatch_state.write(cfg.state_dir, rec)
+        return f"{rec['item']}: not continued after {after}: the trunk changed its files ({', '.join(moved[:5])})"
     if rec.get("pr"):
         try:
             dispatch_end.disarm_confirmed(hub, rec["pr"])
