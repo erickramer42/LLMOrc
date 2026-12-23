@@ -103,14 +103,16 @@ def subject(tool: str, tool_input: dict) -> str:
     return common.text(tool_input.get("file_path") or tool_input.get("notebook_path")).replace("\\", "/")
 
 
-SEGMENT = re.compile(r"[;&|\n]+")
+SEPARATED = re.compile(r"(&&|\|\||(?<![<>])&(?!>)|[;|\n])")
 VALUE_OPTIONS = {"-s", "--source", "--pathspec-from-file"}
-REDIRECTING = ("--git-dir", "--work-tree")
+REDIRECTING = ("--git-dir", "--work-tree", "--config-env")
 UNMERGED = {"DD", "AU", "UD", "UA", "DU", "AA", "UU"}
 GIT_VALUE_OPTIONS = {"-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"}
 MOVES = {"cd", "pushd", "popd"}
 MOVE_WORD = re.compile(r"(?<![\w./-])(?:cd|pushd|popd)(?![\w./-])")
 GIT_VARIABLE = re.compile(r"GIT_\w*=")
+GIT_WORD = re.compile(r"(?<![\w.-])git(?![\w.-])")
+OTHER_MOVE = re.compile(r"(?i)(?<![\w./-])(?:set-location|sl|chdir|push-location|pop-location)(?![\w./-])")
 
 
 def _in(base: str, directory: str) -> Optional[str]:
@@ -158,17 +160,47 @@ def _restored(words: List[str], base: str) -> Optional[Tuple[str, List[str]]]:
 
 def _unfollowed(words: List[str]) -> bool:
     """A command whose directory or repository the check cannot follow: a cd that does not open it, a group, subshell,
-    substitution or compound body, a GIT_ variable set, or any word ahead of git."""
+    substitution or compound body, a GIT_ variable set, git inside a quoted string, or any word ahead of git."""
     if MOVES & set(words[1:]) or any(c in w for w in words for c in "(){}`") or any(GIT_VARIABLE.match(w) for w in words):
         return True
+    if any(w != "git" and any(c.isspace() for c in w) and GIT_WORD.search(w) for w in words):
+        return True
     return "git" in words and words.index("git") != 0 and words[0] not in MOVES
+
+
+def _steps(command: str) -> Optional[List[str]]:
+    """The commands of a line; None when a cd may not hold for a command after it: a line with a cd and a pipe, a
+    background job or an ||, a cd an && makes depend on a command before it, or a PowerShell location command."""
+    if OTHER_MOVE.search(command):
+        return None
+    parts = SEPARATED.split(command)
+    if MOVE_WORD.search(command) and any(s in ("|", "||", "&") for s in parts[1::2]):
+        return None
+    steps: List[str] = []
+    between: List[str] = []
+    last_move = False
+    for k, part in enumerate(parts):
+        if k % 2:
+            between.append(part)
+            continue
+        if not part.strip():
+            continue
+        move = part.split()[0] in MOVES
+        if move and "&&" in between and not last_move:
+            return None
+        steps.append(part)
+        between, last_move = [], move
+    return steps
 
 
 def paths_clean(command: str, cwd: str) -> bool:
     """Whether every path a git checkout or restore in the command names has no uncommitted change to a tracked file, read where the command runs; an untracked file does not count, nor does a path a merge, rebase or cherry-pick left unmerged."""
     here: Optional[str] = cwd if cwd and os.path.isdir(cwd) else None
     checks: List[Tuple[str, List[str]]] = []
-    for segment in SEGMENT.split(command):
+    steps = _steps(command)
+    if steps is None:
+        return False
+    for segment in steps:
         if "git" not in segment and not MOVE_WORD.search(segment) and not re.search(r"[(){}`]|GIT_", segment):
             continue
         if "\\" in segment:

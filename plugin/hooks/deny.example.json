@@ -3,7 +3,7 @@
     {
       "id": "force-push",
       "tools": ["shell"],
-      "match": "\\bgit\\b[^;&|\\n]*\\spush\\b[^;&|\\n]*(?:(?<![\\w-])(?:--force(?:-with-lease)?(?:=\\S*)?|-(?!-)[a-z]*f[a-z]*)(?![\\w-])|\\s\\+\\S)",
+      "match": "\\bgit\\b[^;&|\\n]*\\spush\\b[^;&|\\n]*(?:(?<![\\w-])(?:--for(?:c(?:e(?:-[\\w-]*)?)?)?(?:=\\S*)?|-(?!-)[a-z]*f[a-z]*)(?![\\w-])|\\s\\+\\S)",
       "message": "no force push; rebase or merge instead"
     },
     {
@@ -15,7 +15,7 @@
     {
       "id": "no-verify",
       "tools": ["shell"],
-      "match": "\\bgit\\b[^;&|\\n]*--no-verify\\b",
+      "match": "\\bgit\\b[^;&|\\n]*--no-veri(?:fy?)?\\b|\\bgit(?:\\s+-[Cc]\\s+\\S+|\\s+-\\S+)*\\s+commit\\b[^;&|\\n]*\\s-[a-zA-Z]*n[a-zA-Z]*(?![\\w-])",
       "message": "never --no-verify; fix what the hook refused"
     },
     {
@@ -66,7 +66,7 @@
     {
       "id": "pr-body-inline",
       "tools": ["shell"],
-      "match": "\\bgh(?:\\.exe)?\\s+pr\\s+create\\b",
+      "match": "\\bgh(?:\\.exe)?[\\\"']?(?:\\s+(?:-R|--repo)(?:\\s+|=)\\S+)?\\s+pr\\s+create\\b",
       "unless": "--body-file\\b|\\s-F\\s",
       "message": "write the pull request text to a file and pass --body-file: an inline body breaks on quotes and backticks and can carry a default footer"
     }

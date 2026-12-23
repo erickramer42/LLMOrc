@@ -18,6 +18,8 @@ ALLOWED = [
     "echo 'taskkill /IM x.exe' \"pkill app\"",
     "git commit -m 'a;b' -m 'never run git push -f'",
     "git commit -m '' -m \"fix: git push -f is denied\"",
+    "grep -rn eval \"don't\" src",
+    "bash scripts/land.sh -c \"don't\"",
 ]
 ALLOWED_BASH = [
     "git commit -m \"say \\\"git push -f\\\" never\"",
@@ -70,6 +72,11 @@ DENIED = [
     ('git push --for""ce origin x', "force-push"),
     ('git commit -m "fix;done" --no-verify', "no-verify"),
     ("git commit -m 'a&b|c' --no-verify", "no-verify"),
+    ("echo 'git push -f' | /bin/bash", "force-push"),
+    ("echo 'git push -f' | sudo bash", "force-push"),
+    ("git push --forc origin x", "force-push"),
+    ("git commit -n -m x", "no-verify"),
+    ("git commit --no-veri -m x", "no-verify"),
 ]
 DENIED_BASH = [
     ("echo it\\'s ; git push -f ; echo \\'", "force-push"),
@@ -94,6 +101,7 @@ DENIED_BASH = [
     ("git push --for$'\\x63'e origin x", "force-push"),
     ("git push --for$''ce origin x", "force-push"),
     ("bash -c $'git push \\x2d\\x2dforce'", "force-push"),
+    ('git push origin $"main"', "push-main-or-tags"),
 ]
 DENIED_POWERSHELL = [
     ("pwsh -c \"git push --force\"", "force-push"),
@@ -116,7 +124,7 @@ UNREAD = [("Bash", "echo 'x"), ("Bash", 'echo "x'), ("Bash", "eval $(echo x"), (
           ("Bash", "git commit -m \"$(echo 'x)\""), ("PowerShell", "echo 'x"), ("PowerShell", "Write-Output @'\nx"),
           ("PowerShell", "<# x")]
 LONG = [" ".join(["'a b'"] * 3000), "echo " + " ".join(['"ab"'] * 3000), "echo " + "''" * 3000 + "x",
-        "git commit -m " + " ".join(['"x y"'] * 3000)]
+        "git commit -m " + " ".join(['"x y"'] * 3000), "cat <<A " * 2000 + "\n"]
 
 
 class ShellTextTests(CoordCase):

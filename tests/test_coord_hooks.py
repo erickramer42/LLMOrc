@@ -280,6 +280,14 @@ class RestoreCleanPathsTests(unittest.TestCase):
             ("GIT_DIR={other}/.git GIT_WORK_TREE={other} git restore a.txt", True),
             ("export GIT_WORK_TREE={other}; git restore a.txt", True),
             ("git -c core.worktree={other} restore a.txt", True),
+            ("cd {other} & git restore b.txt", True),
+            ("cd {other} | git restore b.txt", True),
+            ("false && cd {other}; git restore b.txt", True),
+            ("true || cd {other}; git restore b.txt", True),
+            ("Set-Location {other}; git restore a.txt", True),
+            ("git restore a.txt && bash -c 'git restore b.txt'", True),
+            ("git --config-env=core.worktree=X restore a.txt", True),
+            ("cd {other} && git restore c.txt 2>&1", False),
         ]:
             with self.subTest(command):
                 self.assertEqual(self.asks(command.format(other=self.other.as_posix())), [asks] * len(self.rule_sets))
@@ -439,6 +447,20 @@ class HavneDenyFileTests(unittest.TestCase):
             ("Bash", {"command": "git push --mirror origin"}, "push-main-or-tags"),
             ("Bash", {"command": "git push --all origin"}, "push-main-or-tags"),
             ("Bash", {"command": "git push --prune origin"}, "push-main-or-tags"),
+            ("Bash", {"command": '"C:/Program Files/GitHub CLI/gh.exe" pr merge 5 --auto'}, "arm-auto-merge"),
+            ("Bash", {"command": "gh -R o/r pr merge 5 --auto"}, "arm-auto-merge"),
+            ("Bash", {"command": "sudo ctest"}, "verify-and-ctest"),
+            ("Bash", {"command": "ls | xargs ctest"}, "verify-and-ctest"),
+            ("Bash", {"command": "{ ctest; }"}, "verify-and-ctest"),
+            ("Bash", {"command": "if true; then ctest; fi"}, "verify-and-ctest"),
+            ("Bash", {"command": "timeout -s KILL 5 ctest"}, "verify-and-ctest"),
+            ("Bash", {"command": 'FOO="a b" bash scripts/verify.sh'}, "verify-and-ctest"),
+            ("Bash", {"command": "zsh scripts/verify.sh"}, "verify-and-ctest"),
+            ("Bash", {"command": "wsl bash scripts/verify.sh"}, "verify-and-ctest"),
+            ("Bash", {"command": "cmd /c verify.sh"}, "verify-and-ctest"),
+            ("PowerShell", {"command": "Start-Process ctest"}, "verify-and-ctest"),
+            ("PowerShell", {"command": "Get-Process havne | kill"}, "stop-havne-by-name"),
+            ("PowerShell", {"command": "spps -n havne"}, "stop-havne-by-name"),
         ]:
             with self.subTest(tool=tool, **ti):
                 self.assertIn(rule, self.ids(tool, **ti))

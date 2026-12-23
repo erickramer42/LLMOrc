@@ -12,7 +12,8 @@ WSL_NAME = r"wsl(?:\.exe)?"
 SHELL_WORD = re.compile(r"(?<![\w.-])(?:[\w.-]*[/\\])?" + SHELL_NAME + r"(?![\w.-])", re.I)
 EVAL_WORD = re.compile(r"(?<![\w.-])" + EVAL_NAME + r"(?![\w.-])", re.I)
 SHELL_OR_EVAL = re.compile(SHELL_WORD.pattern + "|" + EVAL_WORD.pattern, re.I)
-PIPE_INTO_SHELL = re.compile(r"(?<!\|)\|(?!\|)\s*(?:" + SHELL_OR_EVAL.pattern + ")", re.I)
+PIPE_INTO_SHELL = re.compile(r"(?<!\|)\|(?!\|)\s*(?:(?:sudo|env|exec|command|nohup|xargs)(?:\s+-[^\s;&|]+|\s+\w+=[^\s;&|]*)*\s+)*"
+                             r"(?:[\w.:-]*[/\\])*(?:" + SHELL_NAME + "|" + EVAL_NAME + r")(?![\w.-])", re.I)
 STOPS = re.compile(r"[;&\n]")
 LETTERS = re.compile(r"[a-z]*", re.I)
 HEREDOC = re.compile(r"""<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|(\\?)([\w.-]+))""")
@@ -229,7 +230,9 @@ class _Scan:
         self.open = False
         self.pending: List[Tuple[str, bool, bool, bool]] = []
         self.pipes: Optional[List[Tuple[int, int]]] = None
+        self.shells: Optional[List[Tuple[int, int]]] = None
         self.stops: List[int] = []
+        self.lines: List[int] = []
 
     def emit(self, piece: str) -> None:
         self.out.append(piece)
@@ -242,10 +245,9 @@ class _Scan:
         self.i = len(self.s)
 
     def sub(self, text: str, expand: bool = False, everything: bool = False) -> str:
-        scan = _Scan(text, self.ps, self.targets, expand or self.expand_live, everything, self.unescape)
-        out = scan.run()
-        self.open = self.open or scan.open
-        return out
+        """The live text of code inside the command; a quote it leaves open keeps its rest as written but does not mark the
+        command open, since a quoted string is read as code by its words alone."""
+        return _Scan(text, self.ps, self.targets, expand or self.expand_live, everything, self.unescape).run()
 
     def pipe_after(self, i: int) -> bool:
         """Whether the text from i to the next `;`, `&` or newline pipes into a shell."""
@@ -421,10 +423,19 @@ class _Scan:
         end = self.s.find("\n", self.i)
         self.i = len(self.s) if end < 0 else end
 
+    def shell_ahead(self, i: int) -> bool:
+        """Whether a shell or eval word follows i on its line."""
+        if self.shells is None:
+            self.shells = [(m.start(), m.end()) for m in SHELL_OR_EVAL.finditer(self.s)]
+            self.lines = [m.start() for m in re.finditer("\n", self.s)]
+        k = bisect.bisect_left(self.shells, (i, -1))
+        if k == len(self.shells):
+            return False
+        j = bisect.bisect_left(self.lines, i)
+        return self.shells[k][1] <= (self.lines[j] if j < len(self.lines) else len(self.s))
+
     def heredoc(self, match: "re.Match[str]") -> None:
-        line_end = self.s.find("\n", match.end())
-        rest = self.s[match.end():len(self.s) if line_end < 0 else line_end]
-        shell = self.seen.has("shell") or self.seen.has("eval") or bool(SHELL_OR_EVAL.search(rest))
+        shell = self.seen.has("shell") or self.seen.has("eval") or self.shell_ahead(match.end())
         self.pending.append((*_delimiter(match), shell))
         self.emit("<<" + " " * (match.end() - match.start() - 2))
         self.i = match.end()
@@ -467,6 +478,8 @@ class _Scan:
             self.i += 3
         elif c == "$" and s.startswith("$'", self.i) and not self.ps:
             self.ansi()
+        elif c == "$" and s.startswith('$"', self.i) and not self.ps:
+            self.i += 1
         elif (s.startswith("$(", self.i) or c == "`" and not self.ps) and self.code_expansion():
             self.code_substitution()
         elif c == "#" and self.comment_start():
