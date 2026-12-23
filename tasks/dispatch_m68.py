@@ -312,7 +312,7 @@ def report(cfg: Config, say: Say, since: str = SINCE, log: Optional[str] = None,
     log = log or os.environ.get(LOG_ENV) or ""
     start = cutoff(since, root, run)
     records = dispatch_state.read_all(cfg.state_dir)
-    groups = groups_of([r for r in records if r["state"] != "stale"])
+    groups = groups_of([r for r in records if r["state"] != "stale" and not r.get("report")])
     sample = pick(groups, start, now)
     entries = read_log(Path(log), records) if log else Entries([], 0, False)
     steps, notes = gather(groups, sample, hub, entries, now)

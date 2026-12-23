@@ -95,7 +95,7 @@ def start(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatc
         except dispatch_end.NotUnarmed as exc:
             return f"no retry for {rec['item']}: {exc}"
     new = dispatch_state.new_record(rec["item"], kind, rec["text"], rec["model"], rec["effort"], rec["safety"],
-                                    rec["area"], rec["round"] + 1, rec.get("intent"))
+                                    rec["area"], rec["round"] + 1, rec.get("intent"), rec.get("report", False))
     new.update(pr=rec.get("pr"), head=rec.get("head"), lane=f"{cfg.lane_name}{dispatch_state.lane_number(records)}",
                retry=mode, prev_worktree=rec.get("worktree"), note=f"retry after {rec['state']}",
                avoid_call=rec.get("stop_call") if rec.get("stop") == "tool" else None)
@@ -111,7 +111,7 @@ def _continue(cfg: Config, rec: dict, records: List[dict], notify: dispatch_run.
     if rec["state"] == "stopped" and not _ahead(cfg, rec, run):
         return f"{rec['item']}: not continued after its {rec['stop']} budget: its branch has no commit"
     new = dispatch_state.new_record(rec["item"], "task", rec["text"], rec["model"], rec["effort"], rec["safety"],
-                                    rec["area"], rec["round"] + 1, rec.get("intent"))
+                                    rec["area"], rec["round"] + 1, rec.get("intent"), rec.get("report", False))
     new.update(lane=f"{cfg.lane_name}{dispatch_state.lane_number(records)}", retry="reuse", prev_worktree=rec["worktree"],
                continued=rec["stop"], note=f"continued by the dispatcher after its {rec['stop']} budget")
     records.append(new)
@@ -197,7 +197,7 @@ def _new_round(cfg: Config, rec: dict, popen: Callable, note: str, verb: str, **
         if waits:
             raise JobError(f"{rec['item']}: no {verb}: {waits}")
         new = dispatch_state.new_record(rec["item"], "task", rec["text"], rec["model"], rec["effort"], rec["safety"],
-                                        rec["area"], rec["round"] + 1, rec.get("intent"))
+                                        rec["area"], rec["round"] + 1, rec.get("intent"), rec.get("report", False))
         new.update(lane=f"{cfg.lane_name}{dispatch_state.lane_number(disk)}", retry="reuse", prev_worktree=kept,
                    note=note, **fields)
         if not dispatch_run.launch(cfg, new, popen):
@@ -234,7 +234,7 @@ def retry_all(cfg: Config, hub: Optional[Hub], records: List[dict], notify: disp
               popen: Callable = subprocess.Popen, run: Callable = subprocess.run,
               free: Callable = dispatch_job.free_gb,
               machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait) -> None:
-    """Retries each faulted item once while a slot is free and the machine gate (build slot, GPU) is open; a second fault is blocked and reported; a faulted job whose pull request is merged or closed is settled, not retried."""
+    """Retries each faulted item once while a slot is free and the machine gate (the GPU) is open; a second fault is blocked and reported; a faulted job whose pull request is merged or closed is settled, not retried."""
     hub = hub or Hub(cfg.github)
     for rec in [*faulted(records), *paused(records)]:
         if rec.get("pr") and _settled(cfg, hub, rec, notify, say, run):

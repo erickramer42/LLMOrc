@@ -228,24 +228,47 @@ class Runner(unittest.TestCase):
             return completed("")
         if "rev-parse" in args:
             return completed(HEAD + "\n")
-        if "worktree" in args:
+        if "worktree" in args and "add" in args:
             Path(args[args.index("add") + 3 if "-b" in args else args.index("add") + 3]).mkdir(parents=True, exist_ok=True)
         return completed()
 
-    def go(self, hub, code=0, result=True):
-        rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", False, None)
+    def go(self, hub, code=0, result=True, report=False, said=None, run=None):
+        rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", False, None, report=report)
         rec["lane"] = "dispatch1"
         created = []
 
         def popen(argv, **kw):
-            proc = FakeClient([result_event()] if result else [], code)
+            proc = FakeClient([{**result_event(), "result": said} if said is not None else result_event()] if result else [], code)
             created.extend([(argv, kw), proc.stdin])
             return proc
 
         with mock.patch("tasks.dispatch_job.footer", return_value="You are dispatch1.\n\nTask: x"):
             out = dispatch_run.run_job(self.cfg, mock.Mock(), rec, hub, lambda key, text: self.sent.append(text) or text,
-                                       run=self.git, popen=popen, fill=lambda: self.fills.append(1))
+                                       run=run or self.git, popen=popen, fill=lambda: self.fills.append(1))
         return out, created
+
+    def unpushed(self, args, **kw):
+        return completed("", 1) if "rev-parse" in args and any(str(a).startswith("origin/") for a in args) else self.git(args, **kw)
+
+    def test_a_report_job_ends_reported_with_no_pull_request_and_sends_its_message_cut_to_report_lines(self):
+        hub = FakeHub(raw_pull())
+        message = "\n".join(f"line {n}" for n in range(1, 9))
+        out, _ = self.go(hub, report=True, said=message, run=self.unpushed)
+        self.assertEqual((out["state"], out["pr"], hub.calls), ("reported", None, []))
+        path = Path(out["report_file"])
+        self.assertEqual(path.read_text(encoding="utf-8"), message + "\n")
+        lines = self.sent[0].splitlines()
+        self.assertEqual((len(lines), lines[0], lines[1], lines[-1]), (self.cfg.report_lines, "x report:", "line 1", f"(cut: {path})"))
+        self.assertEqual(self.fills, [1])
+
+    def test_a_report_job_that_says_nothing_or_pushed_its_branch_is_blocked_and_reports_nothing(self):
+        for name, said, run, note in (("nothing said", "", self.unpushed, "no final message"), ("pushed", "commands", self.git, "pushed its branch")):
+            with self.subTest(name):
+                self.sent.clear()
+                out, _ = self.go(FakeHub(raw_pull()), report=True, said=said, run=run)
+                self.assertEqual(out["state"], "blocked")
+                self.assertIn(note, out["note"])
+                self.assertNotIn("report_file", out)
 
     def test_a_job_runs_in_its_worktree_ends_at_a_draft_and_fills_last(self):
         hub = FakeHub(raw_pull(draft=True, branch="dispatch/x"))

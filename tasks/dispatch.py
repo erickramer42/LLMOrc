@@ -1,4 +1,4 @@
-"""`python -m tasks dispatch`: plan, fill, status, job, wait, fix and m68 for a project's queued roadmap items."""
+"""`python -m tasks dispatch`: plan, fill, status, job, fix and m68 for a project's queued roadmap items."""
 
 import argparse
 import os
@@ -15,7 +15,6 @@ from tasks import (
     dispatch_end,
     dispatch_env,
     dispatch_gate,
-    dispatch_hold,
     dispatch_job,
     dispatch_m68,
     dispatch_queue,
@@ -30,11 +29,11 @@ from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_notify import notifier
 from tasks.projects import ProjectError, load_project
 
-ACTIONS = ("plan", "fill", "status", "job", "wait", "fix", "drop", "resume", "answer", "m68")
+ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "resume", "answer", "m68")
 Say = Callable[[str], None]
 WAIT_TEXT = {"slot": "on the build slot", "memory": "for memory", "test": "in the test line"}
 WAITING_NOW = {"slot": "the build slot, held by", "memory": "memory:", "test": "the test line, held by"}
-ENDED = ("running", "merged", "closed", "dropped", "stale")
+ENDED = ("running", "merged", "closed", "dropped", "stale", "reported")
 PERSONS = ("blocked", "stopped", "failed", "lost", "unfinished", "question", "merged", "closed", "dropped", "stale")
 
 
@@ -101,8 +100,6 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
             _skip_stale(cfg, records, say, notify, run, free, machine)
         entries = show_plan(cfg, records, say, free(), machine)
         ready = [e for e in entries if e.blocker is None]
-        if not dry and dispatch_hold.start(cfg, entries, popen):
-            say("a start is held for the build slot: a waiter runs fill when it frees")
         if not ready:
             return 0
         try:
@@ -165,7 +162,7 @@ def _settle_records(cfg: Config, records: List[dict], hub: Optional[Hub], notify
 
 
 def _new(cfg: Config, item: dispatch_queue.Item, records: List[dict]) -> dict:
-    rec = dispatch_state.new_record(item.id, "task", item.text, item.model, item.effort, item.safety, item.area, intent=item.intent)
+    rec = dispatch_state.new_record(item.id, "task", item.text, item.model, item.effort, item.safety, item.area, intent=item.intent, report=item.report)
     rec["lane"] = f"{cfg.lane_name}{dispatch_state.lane_number(records)}"
     return rec
 
@@ -307,9 +304,6 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
             show_plan(cfg, records, say, dispatch_job.free_gb())
         elif args.action == "fill":
             fill(cfg, say, args.dry_run, hub=Hub(cfg.github), notify=notifier(cfg), scheduled=args.scheduled)
-        elif args.action == "wait":
-            hub, notify = Hub(cfg.github), notifier(cfg)
-            dispatch_hold.wait(cfg, lambda: fill(cfg, say, hub=hub, notify=notify))
         elif args.action == "status":
             status(cfg, say, every=args.all, hub=Hub(cfg.github))
         elif args.action == "fix":
