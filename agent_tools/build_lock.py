@@ -237,11 +237,11 @@ class BuildLock:
         rule = rule or build_slots.Rule()
         q = test_lock.Queue(tests.root, rule.line, tests.me, is_alive=tests.is_alive, clock=tests.clock,
                             sleep=tests.sleep, windows=tests.windows, table=tests.table,
-                            room=lambda: rule.room(tests.clock()))
+                            room=lambda: rule.room(tests.clock()), start_of=tests.start_of)
         return cls(q, min_free_gb, dict(os.environ) if environ is None else environ, rule=rule, **readers)
 
     def _alive(self, folder: Path) -> bool:
-        return test_lock.holder_alive(folder, self.q.me, self.q.clock(), self.q.is_alive, self.q.windows, self.q.table)
+        return self.q.alive(folder)
 
     def passes_through(self) -> bool:
         """Whether this run sits inside a command that holds a place in this slot: its marker holds the nonce written
@@ -314,16 +314,16 @@ class BuildLock:
         try:
             while self.min_free_gb > 0:
                 free = self.free_gb()
-                if free is None or free >= self.min_free_gb:
+                if free is not None and free >= self.min_free_gb:
                     if waited:
-                        shown = "memory unreadable" if free is None else f"{free:.1f} GB free"
-                        say(f"turn: memory freed after {self.q.clock() - started:.0f} s ({shown}); resuming: {command}")
+                        say(f"turn: memory freed after {self.q.clock() - started:.0f} s ({free:.1f} GB free); resuming: {command}")
                     return
                 holder = self.biggest()
-                need = f"{free:.1f} GB free, {self.min_free_gb:g} needed; biggest holder: {holder}"
+                shown = "free memory unreadable" if free is None else f"{free:.1f} GB free"
+                need = f"{shown}, {self.min_free_gb:g} needed; biggest holder: {holder}"
                 if self.q.clock() - started >= self.max_wait_s:
                     raise LowMemory(f"memory still low after {self.max_wait_s:g} s ({need}): free memory or stop the "
-                                    f"holder, then rerun, or lower turn.min_free_gb")
+                                    f"holder, then rerun, or lower turn.min_free_gb (0 where memory cannot be read)")
                 waited = True
                 _write_mark(mark, f"{need}\n")
                 self.q.say_once(say, f"memory {holder}", f"waiting for memory ({need})")

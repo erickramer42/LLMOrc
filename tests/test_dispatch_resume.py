@@ -147,7 +147,9 @@ class Resume(unittest.TestCase):
     def test_an_unfinished_job_restarts_as_a_new_round_in_its_own_tree(self):
         tree = self.root / "trees" / "dispatch-x-1"
         tree.mkdir(parents=True)
-        said = dispatch_retry.resume(self.cfg, "x", [self.record("unfinished", tree)], self.popen)
+        rec = self.record("unfinished", tree)
+        dispatch_state.write(self.cfg.state_dir, rec)
+        said = dispatch_retry.resume(self.cfg, "x", [rec], self.popen)
         new = dispatch_state.latest(dispatch_state.read_all(self.cfg.state_dir), "x")
         self.assertEqual((new["round"], new["kind"], new["retry"], new["prev_worktree"], new["state"]),
                          (2, "task", "reuse", str(tree), "running"))
@@ -159,6 +161,7 @@ class Resume(unittest.TestCase):
         tree = self.root / "trees" / "dispatch-x-1"
         tree.mkdir(parents=True)
         rec = self.record("stopped", tree)
+        dispatch_state.write(self.cfg.state_dir, rec)
         with mock.patch.object(dispatch_retry, "unpushed", return_value=True):
             said = dispatch_retry.resume(self.cfg, "x", [rec], self.popen)
             self.assertEqual(dispatch_retry.restart_command(self.cfg, rec), "python -m tasks dispatch resume x --project demo")

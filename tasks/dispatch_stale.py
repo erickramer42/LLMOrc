@@ -3,7 +3,7 @@
 import subprocess
 from typing import Callable, List, Optional
 
-from tasks import dispatch_queue, dispatch_state
+from tasks import dispatch_queue, dispatch_source, dispatch_state
 from tasks.dispatch_config import Config
 
 STATE = "stale"
@@ -31,7 +31,10 @@ def reason(cfg: Config, item: dispatch_queue.Item, records: List[dict], run: Cal
 def skip(cfg: Config, item: dispatch_queue.Item, why: str, notify: Callable[[str, str], str]) -> dict:
     """The item's record written as stale with the reason, and report_to told in one line."""
     rec = dispatch_state.new_record(item.id, "task", item.text, item.model, item.effort, item.safety, item.area, intent=item.intent, report=item.report)
+    if item.key:
+        rec["roadmap"] = item.key
     rec.update(state=STATE, note=why, ended=dispatch_state.stamp())
+    said = dispatch_source.settle(cfg, rec, STATE)
     dispatch_state.write(cfg.state_dir, rec)
-    notify(f"dispatch:{item.id}:stale", f"{item.id} not started, stale: {why}; drop its line from the roadmap")
+    notify(f"dispatch:{item.id}:stale", f"{item.id} not started, stale: {why}; {said or 'drop its line from the roadmap'}")
     return rec

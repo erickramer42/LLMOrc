@@ -338,6 +338,23 @@ class DeepBrief(Base):
                                             "  checked by hand:", "  row two"])
         self.assertFalse(any("superseded" in ln or "reader" in ln or "owner1 asks" in ln for ln in lines))
 
+    def test_reviews_and_comments_are_read_page_by_page_to_a_short_page(self):
+        asked = []
+
+        def paged(args, **kw):
+            path = args[4]
+            asked.append(path.split("/")[-1])
+            late = {"id": 200, "user": {"login": "owner1"}, "commit_id": HEAD, "state": "CHANGES_REQUESTED", "body": "the late ask"}
+            rows = [late, late, late] if path.endswith("page=2") else [{"id": n, "user": {"login": "x"}} for n in range(100)]
+            return SimpleNamespace(returncode=0, stdout=json.dumps(rows).encode(), stderr=b"")
+        reviews, comments = brief_deep._reviews(self.proj, self.answer, paged)
+        self.assertEqual((len(reviews), len(comments)), (103, 103))
+        self.assertEqual(asked, ["reviews?per_page=100&page=1", "reviews?per_page=100&page=2",
+                                 "comments?per_page=100&page=1", "comments?per_page=100&page=2"])
+        self.assertIn("the late ask", "\n".join(brief_pr.person_lines(self.proj, self.answer, paged)))
+        with self.assertRaisesRegex(ci.CiError, "more than 1 pages"):
+            ci.Gh("o/demo", paged).pages("pulls/7/reviews", 1)
+
     def test_a_part_that_cannot_be_read_says_so(self):
         def down(args, **kw):
             return SimpleNamespace(returncode=1, stdout=b"", stderr=b"HTTP 502")

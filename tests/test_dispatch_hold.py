@@ -84,7 +84,8 @@ class ArmHold(Base):
     def armed(self, **kw):
         hub = FakeHub(raw_pull(armed=True), raw_pull(number=8, armed=True, branch="dispatch/y", files=("src/b.py",)),
                       raw_pull(number=9, armed="owner1", branch="dispatch/z", files=("src/safe/c.py",), labels=("safety",)),
-                      raw_pull(number=10, armed=True, state="MERGED", branch="dispatch/w", files=("src/d.py",)), **kw)
+                      raw_pull(number=10, armed=True, state="MERGED", branch="dispatch/w", files=("src/d.py",)),
+                      raw_pull(number=11, draft=True, branch="dispatch/v", files=("src/e.py",)), **kw)
         for rec in (job(state="armed"), job("y", 8, state="merge-ready"), job("z", 9, safety=True, state="armed", owner_armed=True),
                     job("w", 10, state="armed"), job("v", 11, state="draft")):
             dispatch_state.write(self.cfg.state_dir, rec)

@@ -1,6 +1,7 @@
 """The dispatcher's end check, safety check, arming and disarming, fix route, runner and fill, with GitHub, git and the client faked."""
 
 import clean_env  # noqa: F401  # isort: skip
+import json
 import shutil
 import sys
 import tempfile
@@ -170,6 +171,19 @@ class HubCommands(unittest.TestCase):
                 with mock.patch("tasks.stop_writes.reason", return_value=None):
                     hub.arm(7, method)
                 self.assertEqual(run.call_args.args[0][-2:], ["--auto", f"--{method}"])
+
+    def test_a_view_that_lists_fewer_files_than_it_counts_is_unreadable(self):
+        files = [{"path": f"src/f{i}.py"} for i in range(100)]
+        for name, count, ok in (("all listed", 100, True), ("cut at 100", 101, False), ("no count", None, False)):
+            with self.subTest(name):
+                raw = {**raw_pull(), "files": files, **({"changedFiles": count} if count is not None else {})}
+                hub = dispatch_hub.Hub("o/demo", run=mock.Mock(return_value=completed(json.dumps(raw))), token="t")
+                if ok:
+                    self.assertEqual(len(hub.view(7)["files"]), 100)
+                else:
+                    with self.assertRaisesRegex(dispatch_hub.HubError, "safety globs cannot read them all"):
+                        hub.view(7)
+        self.assertIn("changedFiles", dispatch_hub.FIELDS)
 
     def test_a_gh_failure_is_a_hub_error(self):
         hub = dispatch_hub.Hub("o/demo", run=mock.Mock(return_value=completed("", 1, "boom")), token="t")

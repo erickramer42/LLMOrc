@@ -12,6 +12,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from plugin.hooks import deny_commands  # noqa: E402
 from tasks import (  # noqa: E402
+    dispatch,
     dispatch_budget,
     dispatch_config,
     dispatch_job,
@@ -61,8 +62,10 @@ class NearBudget(Base):
     def test_the_pause_refuses_one_call_through_the_deny_file_and_then_lets_the_job_go_on(self):
         deny = self.root / "job" / "deny.json"
         pause = dispatch_pause.Pause(self.cfg, job(), deny)
+        pause.feed(assistant("m0", 1, tool="Bash", args={"command": "make"}, call_id="c1"))
         pause.feed(REFUSED)
         self.assertEqual((pause.told, deny.exists()), (None, False))
+        pause.feed(assistant("m1", 1, tool="Read", args={"file_path": "tasks/dispatch_budget.py"}, call_id="r1"))
         pause.arm("tokens")
         pause.arm("wall")
         rules = deny_commands.load_rules(deny)
@@ -70,7 +73,9 @@ class NearBudget(Base):
             hit = deny_commands.hits(rules, {"tool_name": tool, "tool_input": args})
             self.assertEqual([(r.id, "near its tokens budget" in r.message, "RESUME:" in r.message) for r in hit],
                              [(dispatch_pause.RULE, True, True)])
-        for other in (PLAIN, {**REFUSED, "parent_tool_use_id": "agent1"}):
+        read = {"type": "user", "message": {"content": [{**REFUSED["message"]["content"][0], "tool_use_id": "r1"}]}}
+        shown = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "c1", "content": "PAUSE_MARK = " + dispatch_pause.TOLD}]}}
+        for other in (PLAIN, {**REFUSED, "parent_tool_use_id": "agent1"}, read, shown):
             pause.feed(other)
             self.assertEqual((pause.told, dispatch_pause.RULE in self.rules(deny)), (None, True))
         pause.feed(REFUSED)
@@ -198,6 +203,32 @@ class FixModel(Base):
         records = self.keep(task, *earlier)
         said = dispatch_run.start_fix(cfg, FakeHub(raw_pull()), records[-1], records, "red", self.notify, self.popen)
         return said, self.disk()[-1]
+
+    def test_each_fix_round_after_the_first_raises_effort_one_level_from_the_first_round(self):
+        first = job(kind="fix", round=1, state="held", pr=7, head=HEAD)
+        second = job(kind="fix", round=2, state="held", pr=7, head=HEAD, effort="xhigh")
+        for name, earlier, want in (("second", (first,), "xhigh"), ("third", (first, second), "xhigh")):
+            with self.subTest(name):
+                cfg = make_config(self.root, state_dir=self.root / name, fix_rounds=3)
+                said, new = self.fix(cfg, *earlier)
+                self.assertEqual((new["round"], new["effort"]), (len(earlier) + 1, want))
+
+    def test_a_fix_round_the_start_gate_refused_is_kept_and_the_next_fill_starts_it(self):
+        task = self.keep(job(state="held", pr=7, head=HEAD))[0]
+        hub = FakeHub(raw_pull())
+        with mock.patch.object(dispatch_run, "start_gate", return_value="all 2 job slots are in use"):
+            said = dispatch_run.start_fix(self.cfg, hub, task, [task], "red", self.notify, self.popen)
+            self.assertIn("kept, fill starts it when the gate opens", said)
+            dispatch_retry.retry_all(self.cfg, hub, self.disk(), self.notify, self.said.append, self.popen)
+        self.popen.assert_not_called()
+        self.assertEqual([r.get("fix_due") for r in self.disk()], ["red"])
+        with mock.patch("tasks.dispatch.lines_of", return_value=[]):
+            self.assertTrue(dispatch.slot_free(self.cfg))
+        with mock.patch.object(dispatch_run, "start_gate", return_value=None):
+            dispatch_retry.retry_all(self.cfg, hub, self.disk(), self.notify, self.said.append, self.popen)
+            dispatch_retry.retry_all(self.cfg, hub, self.disk(), self.notify, self.said.append, self.popen)
+        self.popen.assert_called_once()
+        self.assertEqual([(r["kind"], r["state"], r.get("fix_due")) for r in self.disk()], [("task", "held", None), ("fix", "running", None)])
 
     def test_a_fix_round_after_the_first_runs_one_model_up(self):
         first = job(kind="fix", round=1, state="held", pr=7, head=HEAD)

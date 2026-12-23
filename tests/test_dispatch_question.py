@@ -41,8 +41,13 @@ class Pause(unittest.TestCase):
             Path(args[args.index("add") + 3]).mkdir(parents=True, exist_ok=True)
         return completed()
 
-    def go(self, events, kind="task", dirty=False, pushed=True, opened=True):
+    def go(self, events, kind="task", dirty=False, pushed=True, opened=True, draft=True, down=False):
         cfg = make_config(self.root)
+        hub = FakeHub(raw_pull(draft=draft, branch="dispatch/x" if opened else "dispatch/other"))
+
+        def popen(*a, **k):
+            hub.down = down
+            return FakeClient(events)
         cfg.repo.mkdir(parents=True, exist_ok=True)
         rec = dispatch_state.new_record("x", kind, "do x", "sonnet", "high", False, None)
         rec["lane"] = "dispatch1"
@@ -52,9 +57,9 @@ class Pause(unittest.TestCase):
                 mock.patch("tasks.dispatch_budget.kill_tree", lambda p: None), \
                 mock.patch("tasks.dispatch_job.dirty", return_value=dirty), \
                 mock.patch("tasks.dispatch_run._pushed", return_value=HEAD if pushed else None):
-            return dispatch_run.run_job(cfg, mock.Mock(profile=None), rec, FakeHub(raw_pull(draft=True, branch="dispatch/x" if opened else "dispatch/other")),
+            return dispatch_run.run_job(cfg, mock.Mock(profile=None), rec, hub,
                                         lambda key, text: self.sent.append(text) or text, run=self.git,
-                                        popen=lambda *a, **k: FakeClient(events), fill=lambda: None)
+                                        popen=popen, fill=lambda: None)
 
     def test_a_job_that_ends_on_a_question_pauses_with_its_work_pushed_and_the_question_reported(self):
         out = self.go([finished(f"Pushed the lock.\nQUESTION: {ASKED}")], opened=False)
@@ -82,6 +87,12 @@ class Pause(unittest.TestCase):
         out = self.go([finished(f"Opened the draft.\nQUESTION: {ASKED}")])
         self.assertEqual((out["state"], out["pr"]), ("draft", 7))
         self.assertEqual(self.sent, ["x #7 draft"])
+
+    def test_a_question_line_is_no_question_when_github_is_down_or_the_pull_request_is_not_a_draft(self):
+        for name, kw, state in (("down", {"down": True}, "unverified"), ("not a draft", {"draft": False}, "blocked")):
+            with self.subTest(name):
+                out = self.go([finished(f"Opened it.\nQUESTION: {ASKED}")], **kw)
+                self.assertEqual(out["state"], state)
 
     def test_only_the_last_line_of_the_final_message_can_be_the_question(self):
         log = self.root / "stream.log"
@@ -146,12 +157,31 @@ class Answer(unittest.TestCase):
         return rec
 
     def test_an_answer_starts_a_new_round_in_the_same_tree_with_the_answer_in_the_record(self):
-        said = dispatch_retry.answer(self.cfg, "x", "  the lock first  ", [self.record()], self.popen)
+        rec = self.record()
+        dispatch_state.write(self.cfg.state_dir, rec)
+        said = dispatch_retry.answer(self.cfg, "x", "  the lock first  ", [rec], self.popen)
         new = dispatch_state.latest(dispatch_state.read_all(self.cfg.state_dir), "x")
         self.assertEqual((new["round"], new["kind"], new["retry"], new["prev_worktree"], new["state"]),
                          (2, "task", "reuse", str(self.tree), "running"))
         self.assertEqual((new["question"], new["answer"], new["model"], new["effort"]), (ASKED, "the lock first", "opus", "medium"))
         self.assertIn("answered", said)
+
+    def test_a_second_answer_or_resume_on_a_stale_record_list_starts_no_second_runner(self):
+        for state, call in (("question", lambda r: dispatch_retry.answer(self.cfg, "x", "yes", r, self.popen)),
+                            ("unfinished", lambda r: dispatch_retry.resume(self.cfg, "x", r, self.popen))):
+            with self.subTest(state):
+                self.popen.reset_mock()
+                self.cfg = make_config(self.root / state)
+                rec = self.record(state)
+                dispatch_state.write(self.cfg.state_dir, rec)
+                stale = [dict(rec)]
+                call(stale)
+                with self.assertRaisesRegex(JobError, "moved to round 2 running meanwhile"):
+                    call(stale)
+                self.assertEqual(self.popen.call_count, 1)
+                self.assertEqual(len(dispatch_state.read_all(self.cfg.state_dir)), 2)
+        with self.assertRaisesRegex(JobError, "no record"):
+            dispatch_retry.answer(make_config(self.root / "empty"), "x", "yes", [self.record()], self.popen)
 
     def test_an_answer_needs_a_question_some_text_and_the_tree(self):
         for state in ("draft", "unfinished", "blocked", "running", "merged"):
@@ -170,6 +200,7 @@ class Answer(unittest.TestCase):
                                   ("unfinished", lambda r: dispatch_retry.resume(self.cfg, "x", [r], self.popen), "resume")):
             with self.subTest(state), mock.patch.object(dispatch_run, "start_gate", return_value="all 2 job slots are in use"):
                 rec = self.record(state)
+                dispatch_state.write(self.cfg.state_dir, rec)
                 said = call(rec)
                 self.assertIn(f"{want} kept, it waits: all 2 job slots are in use", said)
                 kept = dispatch_state.latest(dispatch_state.read_all(self.cfg.state_dir), "x")
