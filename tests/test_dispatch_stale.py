@@ -66,6 +66,21 @@ class Stale(unittest.TestCase):
         self.assertEqual([r["item"] for r in stale], ["review-docs-r2"])
         self.assertIn("same text as review-docs, which merged as #5", stale[0]["note"])
 
+    def test_a_report_item_is_stale_only_against_a_report_of_its_text_and_a_task_only_against_a_merged_one(self):
+        text = "Review the docs"
+        done = dict(merged("old", text), state="reported", report=True, pr=None)
+        task_twin = merged("old", text)
+        cases = [(True, done, "same text as old, which reported"), (True, task_twin, None), (False, done, None),
+                 (False, task_twin, "same text as old, which merged as #5"), (True, dict(done, text="Another"), None)]
+        for report, twin, want in cases:
+            with self.subTest(report=report, twin=twin["state"], text=twin["text"]):
+                item = dispatch.dispatch_queue.Item("new", text, "sonnet", "low", False, None, 1, report=report)
+                self.assertEqual(dispatch_stale.reason(self.cfg, item, [twin], self.run_git()), want)
+
+    def test_a_skipped_report_item_keeps_its_report_mark(self):
+        item = dispatch.dispatch_queue.Item("new", "Review", "sonnet", "low", False, None, 1, report=True)
+        self.assertTrue(dispatch_stale.skip(self.cfg, item, "why", lambda k, t: t)["report"])
+
     def test_a_dry_run_names_the_skip_and_writes_nothing(self):
         self.fill(dry=True, branches=["dispatch/boot-triage"])
         self.assertIn("would skip boot-triage: stale", "\n".join(self.said))
