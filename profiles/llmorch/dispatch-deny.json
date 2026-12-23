@@ -27,8 +27,8 @@
     {
       "id": "job-no-no-verify",
       "tools": ["shell"],
-      "match": "(?i)\\bgit\\b[^\\n;&|]*--no-verify\\b",
-      "message": "never --no-verify: fix what the hook refused"
+      "match": "(?i)\\bgit\\b[^\\n;&|]*--no-v(?:e(?:r(?:i(?:fy?)?)?)?)?(?![\\w-])|\\bgit(?:\\s+-[Cc]\\s+\\S+|\\s+-\\S+)*\\s+commit\\b[^\\n;&|]*\\s-(?-i:[a-zA-Z]*n[a-zA-Z]*)(?![\\w-])",
+      "message": "never --no-verify, any abbreviation of it, or git commit -n: fix what the hook refused"
     },
     {
       "id": "job-no-live-model-orchestrator",
