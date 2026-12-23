@@ -1,4 +1,4 @@
-"""A lane's running model and effort, read from its session transcripts (ADR-0159)."""
+"""A lane's running model and effort (ADR-0159) and a session's name and open tool call (ADR-0138), read from session transcripts."""
 
 import glob
 import json
@@ -13,6 +13,7 @@ SET_MODEL = re.compile(r"Set model to `?([A-Za-z0-9 .\-]+)")
 SET_EFFORT = re.compile(r"Set effort level to (\w+)")
 FILES_READ = 60
 HEAD_ROWS = 30
+TAIL_BYTES = 262144
 
 
 def family(text: str) -> Optional[str]:
@@ -43,14 +44,74 @@ def rows(path: Path):
         return
 
 
-def named(path: Path, lane: str) -> bool:
+def _name(row: dict) -> str:
+    found = row.get("agentName") or row.get("customTitle")
+    return found if row.get("type") in ("agent-name", "custom-title") and isinstance(found, str) else ""
+
+
+def head_name(path: Path) -> str:
     for n, (_, row) in enumerate(rows(path)):
-        found = row.get("agentName") or row.get("customTitle")
-        if row.get("type") in ("agent-name", "custom-title") and isinstance(found, str):
-            return found.replace("-", "") == lane
+        if _name(row):
+            return _name(row)
         if n > HEAD_ROWS:
             break
-    return False
+    return ""
+
+
+def named(path: Path, lane: str) -> bool:
+    found = head_name(path)
+    return bool(found) and found.replace("-", "") == lane
+
+
+def tail_rows(path: Path) -> List[dict]:
+    """The main thread's rows in the transcript's last TAIL_BYTES; a row the window cuts is dropped."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            start = max(0, f.tell() - TAIL_BYTES)
+            f.seek(start)
+            lines = f.read().decode("utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    found = []
+    for line in lines[1:] if start else lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and not row.get("isSidechain"):
+            found.append(row)
+    return found
+
+
+def session_name(path: Path) -> str:
+    """The session's name: its last agent-name or custom-title row near the transcript's end, else the first near its head, else ""."""
+    late = [_name(row) for row in tail_rows(path) if _name(row)]
+    return " ".join((late[-1] if late else head_name(path)).split())
+
+
+def _blocks(row: dict) -> List[dict]:
+    message = row.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+
+
+def open_call(path: Path) -> Optional[Tuple[str, dict]]:
+    """(tool, input) of the first tool call near the transcript's end with no result yet, the one a permission prompt holds; None when a later message closes it or none is open."""
+    waiting: dict = {}
+    for row in tail_rows(path):
+        if row.get("type") == "assistant":
+            waiting.update({b["id"]: b for b in _blocks(row) if b.get("type") == "tool_use" and "id" in b})
+        elif row.get("type") == "user":
+            done = [b.get("tool_use_id") for b in _blocks(row) if b.get("type") == "tool_result"]
+            if not done:
+                waiting = {}
+            for key in done:
+                waiting.pop(key, None)
+    for block in waiting.values():
+        given = block.get("input")
+        return str(block.get("name") or ""), given if isinstance(given, dict) else {}
+    return None
 
 
 def _content(row: dict) -> str:

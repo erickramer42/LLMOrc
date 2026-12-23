@@ -430,7 +430,7 @@ class DenyFileTests(CoordCase):
         self.assertEqual((code, out, err), (2, "", "denied: never\n"))
 
     def test_an_ask_reaches_the_shared_inbox_at_once_and_the_coordinators_own_does_not(self):
-        self.write({"rules": [{"id": "a", "tools": ["shell"], "match": "rm", "message": "careful", "ask": True}]})
+        self.write({"rules": [{"id": "a", "tools": ["shell"], "match": "rm", "message": "careful " * 40, "ask": True}]})
         self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "deny_file": "deny.json",
                         "role_env": "LANE_ROLE", "role_value": "lane1"}, notify={"inbox_file": str(self.tmp / "box.json")})
         data = {"tool_name": "Bash", "tool_input": {"command": "rm x"}, "cwd": "wt/lane3"}
@@ -442,7 +442,7 @@ class DenyFileTests(CoordCase):
                     text = send.call_args.args[1][0]
                     self.assertIn("lane3 waits on a permission prompt", text)
                     self.assertIn("careful", text)
-                    self.assertIn("rm x", text)
+                    self.assertTrue(text.endswith(" [rm x]"), text)
 
     def test_a_dispatcher_jobs_extra_rules_hold_with_or_without_the_projects_own(self):
         job = self.tmp / "job-deny.json"
