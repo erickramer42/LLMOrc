@@ -18,6 +18,7 @@ from tasks import (
     dispatch_hold,
     dispatch_job,
     dispatch_leave,
+    dispatch_pause,
     dispatch_prepare,
     dispatch_state,
     hidden_console,
@@ -243,9 +244,10 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
         text = dispatch_job.prompt(dispatch_job.footer(proj, cfg, rec, rec["lane"], tree,
                                                        rec["pr"] if rec["kind"] == "fix" else None),
                                      cfg.state_env, rec.get("avoid_call"), dispatch_job.ci_note(cfg, rec))
+        pause = dispatch_pause.Pause(cfg, rec, files.deny)
         client = dispatch_job.run_client(cfg, rec, rec["lane"], tree, text, log, files, popen, contain=contain,
                                          on_start=lambda pid: rec.update(client_pid=pid),
-                                         waiting=dispatch_gate.probe(proj, str(tree)))
+                                         waiting=dispatch_gate.probe(proj, str(tree)), pause=pause)
         dispatch_job.restore_mutants(tree)
         tokens, cache, cost, done = dispatch_job.usage(log)
         changes = {"tokens": max(tokens, client.tokens), "cache_read_tokens": max(cache, client.cache_read), "cost": cost}
@@ -260,6 +262,8 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
             changes.update(_stopped(hub, rec, dispatch_budget.Trip("cost", "cost: the client stopped at its own max_cost_usd")))
         elif client.code != 0 and not done:
             changes.update(state="failed", fault="failed", note=f"the client exited {client.code} with no result")
+        elif pause.told and dispatch_pause.left(log):
+            changes.update(dispatch_pause.ended(hub, rec, pause.told, dispatch_pause.left(log), _pushed(tree, rec["branch"], run)))
         elif rec.get("report"):
             changes.update(_reported(cfg, rec, tree, log, run))
         elif rec["kind"] == "task" and dispatch_job.asked(log, cfg.report_to) and not dispatch_end.end_check(hub, rec).get("pr"):
@@ -390,10 +394,12 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     except dispatch_end.NotUnarmed as exc:
         return f"no fix job for #{rec['pr']}: {exc}"
     rnd = len(fixes) + 1
-    new = dispatch_state.new_record(rec["item"], "fix", rec["text"], rec["model"], _raised(rec["effort"], rnd),
+    model = cfg.stepped(rec["model"]) if rnd >= 2 else rec["model"]
+    new = dispatch_state.new_record(rec["item"], "fix", rec["text"], model, _raised(rec["effort"], rnd),
                                     False, rec["area"], rec["round"] + 1, rec.get("intent"))
     dispatch_state.carry(new, rec)
     new.update(pr=rec["pr"], head=rec["head"], lane=rec["lane"], note=problem, prev_worktree=rec.get("worktree"), **scope)
     if not launch(cfg, new, popen):
         return f"no fix job for #{rec['pr']}: {new['note']}"
-    return f"fix job {rnd} for #{rec['pr']} started{' as the extra round' if scope.get('extra_round') else ''}: {problem}"
+    on = f" on {model}" if model != rec["model"] else ""
+    return f"fix job {rnd} for #{rec['pr']} started{on}{' as the extra round' if scope.get('extra_round') else ''}: {problem}"

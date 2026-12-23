@@ -62,6 +62,7 @@ ENDED = ("The last round of this task ended with no result ({how}), and this wor
          "any uncommitted files. Read its commits and the changed files first, finish what is left and commit it. This is "
          "the one continued round.")
 ENDS = {"lost": "its runner died", "failed": "its client exited with no result"}
+LEFT = "Before it ended, the last round said what is left: {left}"
 UNCOMMITTED = "has uncommitted work"
 LOCKED = "is locked"
 LOCK_REASON = "dispatch: unfinished work"
@@ -206,6 +207,14 @@ def _warm(cfg: Config, rec: dict, tree: Path, run: Callable) -> bool:
     return True
 
 
+def _forward(cfg: Config, rec: dict, tree: Path, run: Callable) -> None:
+    """A continued fix round's kept worktree moved to its branch's remote head when that is a fast-forward, so a push made on
+    top of the job's work is under the round; a tree that cannot move is left as it is."""
+    with contextlib.suppress(Transient):
+        fetch(cfg, rec["branch"], run)
+        _git(tree, "merge", "--ff-only", f"origin/{rec['branch']}", run=run)
+
+
 def leftover(tree: Path, run: Callable = subprocess.run) -> bool:
     """Whether the folder is no worktree of its own: git no longer lists it, so a status read there is another checkout's."""
     out = run(["git", "-C", str(tree), "rev-parse", "--show-toplevel"], capture_output=True, text=True, encoding="utf-8", check=False)
@@ -273,6 +282,8 @@ def make_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Pat
         if not kept.is_dir():
             raise JobError(f"the worktree {kept} of the unfinished round is gone: nothing to resume")
         restore_mutants(kept)
+        if rec["kind"] == "fix":
+            _forward(cfg, rec, kept, run)
         return kept
     path = cfg.worktree_root / f"{cfg.lane_name}-{rec['item']}-{rec['round']}"
     cfg.worktree_root.mkdir(parents=True, exist_ok=True)
@@ -438,9 +449,11 @@ def _strays(cfg: Config, rec: dict, tree: Path, run: Callable) -> str:
 
 
 def continued_note(rec: dict) -> str:
-    """What a continued round is told of the round before it: the budget it stopped at, or that it ended with no result."""
+    """What a continued round is told of the round before it: the budget it stopped at, or that it ended with no result, and
+    what that round said is left when it ended on a `RESUME:` line."""
     stop = rec["continued"]
-    return ENDED.format(how=ENDS[stop]) if stop in ENDS else CONTINUED.format(stop=stop)
+    text = ENDED.format(how=ENDS[stop]) if stop in ENDS else CONTINUED.format(stop=stop)
+    return f"{text} {LEFT.format(left=rec['resume_note'])}" if rec.get("resume_note") else text
 
 
 def fix_lead(cfg: Config, rec: dict) -> Tuple[str, ...]:
@@ -572,13 +585,14 @@ def _first(tool: str, args: object) -> str:
 
 
 def denials(log: Path) -> Tuple[int, Optional[str]]:
-    """The count of tools the client was denied and the first one with its input, from the result's permission_denials and the denied tool_result errors."""
+    """The count of tools the client was denied and the first one with its input, from the result's permission_denials and the denied tool_result errors; the one call the budget pause refused is not counted."""
     try:
         lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return 0, None
     calls: dict = {}
     seen: dict = {}
+    paused = set()
     for line in lines:
         try:
             event = json.loads(line)
@@ -589,12 +603,14 @@ def denials(log: Path) -> Tuple[int, Optional[str]]:
         for block in blocks(event):
             if block.get("type") == "tool_use":
                 calls[block.get("id")] = (block.get("name"), block.get("input"))
+            elif block.get("type") == "tool_result" and dispatch_budget.PAUSE_MARK in str(block.get("content")):
+                paused.add(block.get("tool_use_id"))
             elif block.get("type") == "tool_result" and block.get("is_error") and DENIED.search(str(block.get("content"))):
                 name, args = calls.get(block.get("tool_use_id"), ("?", {}))
                 seen.setdefault(block.get("tool_use_id") or len(seen), _first(str(name), args))
         if event.get("type") == "result":
             for denied in event.get("permission_denials") or []:
-                if isinstance(denied, dict):
+                if isinstance(denied, dict) and denied.get("tool_use_id") not in paused:
                     seen.setdefault(denied.get("tool_use_id") or len(seen), _first(str(denied.get("tool_name")), denied.get("tool_input")))
     return len(seen), next(iter(seen.values()), None)
 
@@ -644,8 +660,8 @@ def _event(line: bytes) -> object:
 def _watch(proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.Monitor, clock: Callable[[], float],
            kill: Callable, poll_s: float, on_push: Callable[[], object] = lambda: None,
            waiting: Callable[[], Optional[str]] = lambda: None,
-           beat: Callable[[], object] = lambda: None) -> Optional[dispatch_budget.Trip]:
-    """Each stream line into the log and the monitor until the stream ends or a budget trips; a trip ends the client's tree; the branch is pushed once shortly before the wall budget; `beat` runs every BEAT_S while it watches."""
+           beat: Callable[[], object] = lambda: None, pause=None) -> Optional[dispatch_budget.Trip]:
+    """Each stream line into the log and the monitor until the stream ends or a budget trips; a trip ends the client's tree; the branch is pushed once shortly before the wall budget; `beat` runs every BEAT_S while it watches; `pause` is armed once when the job is near its wall or token budget and fed each event."""
     gone = 0
     checked = None
     beaten = None
@@ -664,6 +680,8 @@ def _watch(proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.M
             out.write(line)
             out.flush()
             monitor.feed(_event(line), clock())
+            if pause:
+                pause.feed(_event(line))
         now = clock()
         if beaten is None or now - beaten >= dispatch_state.BEAT_S:
             beat()
@@ -677,6 +695,9 @@ def _watch(proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.M
         if trip:
             kill(proc)
             return trip
+        near = monitor.pause_due(clock()) if pause else None
+        if near:
+            pause.arm(near)
 
 
 def touch(log: Path) -> None:
@@ -706,10 +727,11 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
                popen: Callable = subprocess.Popen, on_start: Callable[[int], None] = lambda pid: None,
                contain: Callable = lambda proc: None, clock: Callable[[], float] = time.monotonic,
                kill: Callable = dispatch_budget.kill_tree, poll_s: float = 1.0, run: Callable = subprocess.run,
-               waiting: Callable[[], Optional[str]] = lambda: None) -> Client:
+               waiting: Callable[[], Optional[str]] = lambda: None, pause=None) -> Client:
     """Starts the client in the worktree with the prompt on stdin, its stream into the log and the budget monitor, and waits
     for it; its exit code, the budget that stopped it (None when none), the tokens the stream showed and the minutes a pending
-    call waited on the build slot or the memory floor (`waiting` names which, None when it does not; that time counts toward no budget)."""
+    call waited on the build slot or the memory floor (`waiting` names which, None when it does not; that time counts toward no budget).
+    `pause` (tasks/dispatch_pause.py) tells the job once when it is near its wall or token budget."""
     log.parent.mkdir(parents=True, exist_ok=True)
     command = argv(cfg, rec, files)
     command[0] = shutil.which(command[0]) or command[0]
@@ -727,7 +749,7 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
         threading.Thread(target=_pump, args=(proc.stdout, lines), daemon=True).start()
         threading.Thread(target=_feed, args=(proc.stdin, text.encode("utf-8")), daemon=True).start()
         trip = _watch(proc, lines, out, monitor, clock, kill, poll_s, lambda: push_branch(tree, rec["branch"], run), waiting,
-                      lambda: touch(log))
+                      lambda: touch(log), pause)
     keep_tail(log)
     try:
         proc.wait(timeout=WAIT_S)

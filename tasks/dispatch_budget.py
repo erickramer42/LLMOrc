@@ -8,6 +8,9 @@ from typing import Dict, NamedTuple, Optional
 
 REPEAT = 8
 PUSH_LEAD_MIN = 3.0
+PAUSE_SHARE = 0.9
+PAUSE_LEAD_MIN = 5.0
+PAUSE_MARK = "budget pause:"
 SUBAGENT_TOOLS = ("Task", "Agent")
 USAGE = ("input_tokens", "output_tokens", "cache_creation_input_tokens")
 CACHE_READ = "cache_read_input_tokens"
@@ -56,6 +59,7 @@ class Monitor:
         self.signature: Optional[str] = None
         self.repeats = 0
         self.pushed = False
+        self.paused = False
 
     def observe(self, now: float, kind: Optional[str]) -> None:
         """What the job's pending call waits on at this time: `slot`, `memory`, `test` or None; the time spent in either is kept apart from work."""
@@ -141,6 +145,20 @@ class Monitor:
             return False
         self.pushed = True
         return True
+
+    def pause_due(self, now: float) -> Optional[str]:
+        """`tokens` or `wall`, once: the budget the job is in the last tenth of (for the wall PAUSE_LEAD_MIN at least, half the
+        budget at most), which is when it is told to wind up; None before that and after the one telling."""
+        if self.paused:
+            return None
+        tokens, wall = self.budgets.get("max_tokens"), self.budgets.get("max_wall_min")
+        kind = None
+        if tokens and self.tokens >= tokens * PAUSE_SHARE:
+            kind = "tokens"
+        elif wall and self.worked_min(now) >= wall - min(max(wall * (1 - PAUSE_SHARE), PAUSE_LEAD_MIN), wall / 2):
+            kind = "wall"
+        self.paused = kind is not None
+        return kind
 
     def tripped(self, now: float) -> Optional[Trip]:
         """The first budget the stream has passed at this time, or None; the stall timer is idle while a tool call is pending or a background task the client started runs."""
