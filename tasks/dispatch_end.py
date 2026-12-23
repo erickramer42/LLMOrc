@@ -157,19 +157,21 @@ def person_problem(cfg: Config, hub: Hub, pull: Pull) -> Optional[str]:
 
 
 def overlapping(pull: Pull, others: List[Pull]) -> Optional[int]:
-    """The number of another open job pull request that changes one of the same files."""
+    """The number of another open job pull request that changes one of the same files, or that could not be read."""
     mine = set(pull["files"])
-    return next((o["number"] for o in others if o["number"] != pull["number"] and mine & set(o["files"])), None)
+    return next((o["number"] for o in others if o["number"] != pull["number"] and (o.get("unread") or mine & set(o["files"]))), None)
 
 
 def others(hub: Hub, records: List[dict], rec: dict) -> List[Pull]:
-    """The open pull requests of the other items' jobs, whatever state their records are in, as GitHub shows them."""
+    """The open pull requests of the other items' jobs, whatever state their records are in, as GitHub shows them; one
+    GitHub cannot read is kept as `unread`, so the overlap hold counts it."""
     out = []
     for other in dispatch_state.latest_per_pr(records):
         if other["item"] != rec["item"] and other["state"] not in ("merged", "closed", "dropped"):
             try:
                 pull = hub.view(other["pr"])
             except HubError:
+                out.append(Pull(number=other["pr"], state="OPEN", files=[], unread=True))
                 continue
             if pull["state"] == "OPEN":
                 out.append(pull)
@@ -316,6 +318,8 @@ def settle(cfg: Config, hub: Hub, rec: dict, pull: Pull, others: List[Pull]) -> 
             out["hand_armed"] = True
         return out
     other = overlapping(pull, others)
+    if other and any(o["number"] == other and o.get("unread") for o in others):
+        return {"state": "held", "note": f"overlap: #{other} could not be read, held until it can"}
     if other:
         return {"state": "held", "note": f"overlap: shares files with #{other}, held until it merges"}
     held = dispatch_hold.arm_held(cfg)

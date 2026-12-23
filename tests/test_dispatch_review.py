@@ -199,6 +199,13 @@ class OverlapHold(Base):
                 self.assertIn("shares files with #8", out["note"])
                 self.assertNotIn("arm 7", hub.calls)
 
+    def test_another_job_pull_request_github_cannot_read_holds_it_unarmed(self):
+        self.other("armed")
+        hub = FakeHub(raw_pull())
+        out = dispatch_run._finish(self.cfg, hub, job(kind="fix", state="running"), HEAD)
+        self.assertEqual((out["state"], out["note"]), ("held", "overlap: #8 could not be read, held until it can"))
+        self.assertNotIn("arm 7", hub.calls)
+
     def test_a_merged_closed_or_dropped_job_and_a_closed_pull_request_hold_nothing(self):
         for state, pull_state in (("merged", "OPEN"), ("closed", "OPEN"), ("dropped", "OPEN"), ("armed", "CLOSED")):
             with self.subTest(f"{state} {pull_state}"):
