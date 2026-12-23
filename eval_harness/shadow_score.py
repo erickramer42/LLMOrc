@@ -33,10 +33,13 @@ def load(folder: Path) -> List[dict]:
 
 def join(records: List[dict], board: Optional[Board] = None) -> Dict[str, Dict[str, dict]]:
     """Each blocker's row by route; a pending Lumo row takes its task's
-    answer when a board is given."""
+    answer when a board is given. A standing hosted row (ADR-0167) is
+    read by the release alone and is not scored."""
     out: Dict[str, Dict[str, dict]] = {}
     for record in records:
         for item in record["hosted"]["items"]:
+            if item.get("standing"):
+                continue
             out.setdefault(key(record, item["finding"]), {})[HOSTED] = item
         for item in (record.get("shadow") or {}).get("items", []):
             if item["verdict"] == PENDING and board is not None and item.get("task_id"):

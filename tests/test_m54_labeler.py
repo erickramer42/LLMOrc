@@ -15,7 +15,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from eval_harness import m54_items, m54_labeler  # noqa: E402
+from eval_harness import m54_items, m54_labeler, shadow_score  # noqa: E402
 
 HEAD1, HEAD2 = "a" * 40, "b" * 40
 LINE = "    if (len >= 4 && pdu[0] == 0x31) {"
@@ -90,7 +90,18 @@ class ExtractTests(Fixture):
         self.assertEqual(out["counts"]["arm_a"], 3)
         keys = sorted(o["key"] for m in out["map"].values() for o in m["occurrences"] if o["arm"] == "A")
         self.assertEqual(keys, [f"pr5_{HEAD1[:12]}#0", f"pr5_{HEAD1[:12]}#1", f"pr5_{HEAD2[:12]}#1"])
-        self.assertEqual(out["counts"]["left_out_a"], {"not_final": 2, "repeats": 1, "unparsed": 0})
+        self.assertEqual(out["counts"]["left_out_a"], {"not_final": 2, "repeats": 1, "unparsed": 0, "standing": 0})
+
+    def test_a_standing_row_is_scored_by_neither_arm_a_nor_the_shadow_score(self):
+        key = f"pr5_{HEAD2[:12]}#2"
+        for standing in (True, False):
+            records = self.records()
+            records[1]["hosted"]["items"].append(row(2, "claim f", **({"standing": True} if standing else {})))
+            found, left, _ = m54_items.arm_a(records)
+            for name, keys in (("arm A", [o["key"] for o in found]), ("shadow score", list(shadow_score.join(records)))):
+                with self.subTest(name, standing=standing):
+                    self.assertEqual(key in keys, not standing)
+            self.assertEqual(left.get("standing", 0), int(standing))
 
     def test_the_limit_stops_arm_a_and_arm_b_follows_the_heads_reached(self):
         out = m54_items.extract(self.records(), self.tasks, show, limit=1)
