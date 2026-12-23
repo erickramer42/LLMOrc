@@ -316,7 +316,7 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
     if not problem and extra and extra["note"] and not extra["only"]:
         problem = "held: an extra round on the note, no item holds"
     if problem:
-        say(dispatch_run.start_fix(cfg, hub, rec, records, str(problem), notify, popen, extra))
+        say(dispatch_run.start_fix(cfg, hub, rec, records, str(problem), notify, popen, extra, asked))
         return 0
     if extra:
         say(f"#{number}: nothing to fix, no extra round started")

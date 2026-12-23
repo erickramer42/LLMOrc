@@ -122,6 +122,8 @@ class Steps(unittest.TestCase):
             ("the dispatcher's resumed retry", {"retry": "resume"}, []),
             ("a person's resume", {"retry": "reuse"}, ["resume"]),
             ("a person's answer", {"retry": "reuse", "answer": "yes", "question": "which?"}, ["answer"]),
+            ("the round on a lean no one answered", {"retry": "reuse", "answer": "a", "question": "a or b?", "by_lean": True}, []),
+            ("a fix round a person's dispatch fix started", {"kind": "fix", "fix_asked": True}, ["fix"]),
             ("a drop", {"state": "dropped", "dropped_why": "obsolete"}, ["drop"]),
             ("an arm by the owner is not an intervention", {"owner_armed": True}, []),
             ("the hold-arm hand check", {"hand_armed": True}, []),

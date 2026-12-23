@@ -104,12 +104,15 @@ def state_of(rec: dict, alive: Callable[[int], bool]) -> str:
 
 
 def record_steps(item: str, rounds: List[dict]) -> List[Step]:
-    """The hand steps the records show; a `retry` of fresh or resume and a continued round are the dispatcher's, any other `reuse` a person's."""
+    """The hand steps the records show; a `retry` of fresh or resume, a continued round and a round on a lean no one
+    answered are the dispatcher's, any other `reuse` a person's, as is a fix round a person's `dispatch fix` started."""
     out = []
     for rec in rounds:
         if rec["kind"] == "fix" and "owner_note" in rec:
             out.append(Step(item, "fix", ["records"], f"round {rec['round']}, {'extra round' if rec.get('extra_round') else 'a round on a note'}"))
-        if rec.get("retry") == "reuse" and not rec.get("continued"):
+        elif rec["kind"] == "fix" and rec.get("fix_asked"):
+            out.append(Step(item, "fix", ["records"], f"round {rec['round']}, started by a person's dispatch fix"))
+        if rec.get("retry") == "reuse" and not rec.get("continued") and not rec.get("by_lean"):
             out.append(Step(item, "answer" if rec.get("answer") else "resume", ["records"], f"round {rec['round']}"))
         if rec.get("taken"):
             out.append(Step(item, "fix", ["records"], f"round {rec['round']}, its pull request taken by a person's dispatch fix"))

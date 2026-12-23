@@ -18,6 +18,7 @@ from tasks import (  # noqa: E402
     dispatch,
     dispatch_end,
     dispatch_job,
+    dispatch_m68,
     dispatch_queue,
     dispatch_retry,
     dispatch_run,
@@ -114,6 +115,16 @@ class EventGates(Base):
         self.popen.assert_called_once()
         self.assertEqual(self.disk()[-1]["kind"], "fix")
         self.assertIn("started", self.said[-1])
+
+    def test_a_fix_round_a_person_starts_is_marked_and_m68_counts_it_and_an_event_s_is_not(self):
+        for name, asked, steps in (("dispatch fix", True, ["fix"]), ("an event", False, [])):
+            with self.subTest(name):
+                self.cfg = make_config(self.root / name)
+                dispatch_state.write(self.cfg.state_dir, job(state="draft"))
+                dispatch.handle_pull(self.cfg, 7, self.said.append, FakeHub(raw_pull(rollup=RED)), self.notify, self.popen, asked=asked)
+                new = self.disk()[-1]
+                self.assertEqual((new["kind"], bool(new.get("fix_asked"))), ("fix", asked))
+                self.assertEqual([s.kind for s in dispatch_m68.record_steps("x", self.disk())], steps)
 
     def test_dispatch_fix_leaves_a_stopped_job_whose_pull_request_needs_nothing_stopped(self):
         dispatch_state.write(self.cfg.state_dir, job(state="stopped", stop="person"))

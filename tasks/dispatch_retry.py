@@ -254,7 +254,7 @@ def _answer_args(item: str, text: str, records: List[dict]) -> Tuple[dict, str, 
     kept = rec.get("worktree")
     if not kept or not Path(kept).is_dir():
         raise JobError(f"{item}: its worktree {kept} is gone: drop it and re-queue, the branch has the pushed work")
-    fields = {"question": rec.get("question"), "answer": text.strip(), **({"by_lean": True} if rec.get("lean_taken") else {})}
+    fields = {"question": rec.get("question"), "answer": text.strip()}
     return rec, f"answer to: {rec.get('question')}", fields
 
 
@@ -336,7 +336,7 @@ def lean_due(cfg: Config, records: List[dict], now: Optional[datetime] = None) -
 def take_lean(cfg: Config, records: List[dict], notify: dispatch_run.Notify, say: Say) -> None:
     """Keeps the lean of each due question as its answer, for start_queued to start; the caller holds the start lock."""
     for rec in lean_due(cfg, records):
-        rec.update(lean_taken=True, queued={"verb": "answer", "text": rec["lean"]})
+        rec.update(lean_taken=True, queued={"verb": "answer", "text": rec["lean"], "by_lean": True})
         dispatch_state.write(cfg.state_dir, rec)
         line = f"{rec['item']} asked {rec['question']!r} and no one answered in {cfg.lean_after_min} min: it proceeds on its lean, {rec['lean']}"
         say(line)
@@ -358,6 +358,8 @@ def start_queued(cfg: Config, records: List[dict], say: Say, popen: Callable, ru
         try:
             note, fields = (_answer_args(rec["item"], text or "", records)[1:] if verb == "answer"
                             else _resume_args(cfg, rec["item"], records, run)[1:])
+            if rec["queued"].get("by_lean"):
+                fields["by_lean"] = True
             say(_round(cfg, rec, popen, note, verb, records, **fields))
         except (JobError, OSError) as exc:
             say(f"{rec['item']}: its {verb} is dropped: {exc}")
