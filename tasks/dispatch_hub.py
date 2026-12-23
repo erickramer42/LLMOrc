@@ -16,6 +16,9 @@ FIELDS = ("number,state,isDraft,headRefOid,headRefName,files,changedFiles,labels
 FAILING = ("FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ERROR", "ACTION_REQUIRED")
 PASSING = ("SUCCESS", "SKIPPED", "NEUTRAL")
 STANDING = ("APPROVED", "CHANGES_REQUESTED", "DISMISSED")
+PER_PAGE = 100
+MAX_PAGES = 10
+OPEN_LIMIT = 100
 
 
 class HubError(OSError):
@@ -42,6 +45,13 @@ class Pull(dict):
 def _armed_by(request: Optional[dict]) -> Optional[str]:
     who = (request or {}).get("enabledBy")
     return who.get("login") if isinstance(who, dict) else who
+
+
+def _number(entry: dict) -> int:
+    number = entry["number"]
+    if not isinstance(number, int) or isinstance(number, bool):
+        raise TypeError("number")
+    return number
 
 
 def _pull(raw: dict) -> Pull:
@@ -92,45 +102,74 @@ class Hub:
             raise HubError(f"gh pr view {number}: no merge commit in the answer")
         return sha
 
+    def _listed(self, what: str, *args: str) -> List[dict]:
+        """gh's answer as a list of objects; HubError for an empty answer, other JSON or an entry that is not an object, since
+        each would read as no entry at all."""
+        try:
+            listed = json.loads(self._gh(*args))
+        except ValueError:
+            listed = None
+        if not isinstance(listed, list) or not all(isinstance(e, dict) for e in listed):
+            raise HubError(f"{what}: unreadable answer (not a list of objects): a person checks it")
+        return listed
+
+    def _pages(self, what: str, path: str) -> List[dict]:
+        """Every entry of a paged REST list, page by page until a short page; HubError past MAX_PAGES, where the newest would be cut."""
+        found: List[dict] = []
+        for page in range(1, MAX_PAGES + 1):
+            listed = self._listed(what, "api", "-X", "GET", f"{path}?per_page={PER_PAGE}&page={page}")
+            found.extend(listed)
+            if len(listed) < PER_PAGE:
+                return found
+        raise HubError(f"{what}: more than {MAX_PAGES * PER_PAGE} entries, so the newest may be unread: a person checks it")
+
     def for_branch(self, branch: str) -> List[int]:
         """The numbers of the open pull requests whose head is the branch."""
+        listed = self._listed("gh pr list", "pr", "list", "--repo", self.repo, "--head", branch, "--state", "open", "--json", "number")
         try:
-            listed = json.loads(self._gh("pr", "list", "--repo", self.repo, "--head", branch, "--state", "open",
-                                         "--json", "number") or "[]")
-            return [p["number"] for p in listed]
-        except (ValueError, KeyError, TypeError) as exc:
+            return [_number(p) for p in listed]
+        except (KeyError, TypeError) as exc:
             raise HubError(f"gh pr list: unreadable answer ({type(exc).__name__})") from None
 
     def open_pulls(self) -> List[dict]:
-        """Every open pull request as its number, branch and changed files."""
+        """Every open pull request as its number, branch and changed files; HubError when the list reaches its limit, since the
+        rest would read as none."""
+        listed = self._listed("gh pr list", "pr", "list", "--repo", self.repo, "--state", "open", "--limit", str(OPEN_LIMIT),
+                              "--json", "number,headRefName,files")
+        if len(listed) >= OPEN_LIMIT:
+            raise HubError(f"gh pr list: {len(listed)} open pull requests reach the limit {OPEN_LIMIT}, so some may be unread: "
+                           "close some or a person checks")
         try:
-            listed = json.loads(self._gh("pr", "list", "--repo", self.repo, "--state", "open", "--limit", "100",
-                                         "--json", "number,headRefName,files") or "[]")
-            return [{"number": p["number"], "branch": p.get("headRefName") or "", "files": [f["path"] for f in p.get("files") or []]}
+            return [{"number": _number(p), "branch": p.get("headRefName") or "", "files": [f["path"] for f in p.get("files") or []]}
                     for p in listed]
-        except (ValueError, KeyError, TypeError) as exc:
+        except (KeyError, TypeError) as exc:
             raise HubError(f"gh pr list: unreadable answer ({type(exc).__name__})") from None
 
     def person_reviews(self, number: int, login: str, head: str) -> List[dict]:
         """The login's reviews at the head that comment or ask for changes, each with its inline comments."""
         base = f"repos/{self.repo}/pulls/{int(number)}"
-        try:
-            reviews = json.loads(self._gh("api", "-X", "GET", f"{base}/reviews?per_page=100") or "[]")
-            if not person_review.at_head(reviews, [], login, head):
-                return []
-            return person_review.at_head(reviews, json.loads(self._gh("api", "-X", "GET", f"{base}/comments?per_page=100") or "[]"),
-                                         login, head)
-        except (ValueError, TypeError, AttributeError) as exc:
-            raise HubError(f"gh api pulls/{number}/reviews: unreadable answer ({type(exc).__name__})") from None
+        reviews = self._pages(f"gh api pulls/{number}/reviews", f"{base}/reviews")
+        if not person_review.at_head(reviews, [], login, head):
+            return []
+        return person_review.at_head(reviews, self._pages(f"gh api pulls/{number}/comments", f"{base}/comments"), login, head)
 
     def change_heads(self, number: int) -> List[str]:
-        """The head each reviewer's standing request for changes was made at: a reviewer's newest approval, request or dismissal decides, a comment does not."""
-        try:
-            reviews = json.loads(self._gh("api", "-X", "GET", f"repos/{self.repo}/pulls/{int(number)}/reviews?per_page=100") or "[]")
-            latest = {(r.get("user") or {}).get("login"): r for r in reviews if r.get("state") in STANDING}
-            return [r.get("commit_id") or "" for r in latest.values() if r["state"] == "CHANGES_REQUESTED"]
-        except (ValueError, TypeError, AttributeError) as exc:
-            raise HubError(f"gh api pulls/{number}/reviews: unreadable answer ({type(exc).__name__})") from None
+        """The head each reviewer's standing request for changes was made at: a reviewer's newest approval, request or dismissal
+        decides, a comment does not. HubError for a standing review with no reviewer login or a request with no head, since either
+        would read as no request at the head."""
+        what = f"gh api pulls/{number}/reviews"
+        latest = {}
+        for r in self._pages(what, f"repos/{self.repo}/pulls/{int(number)}/reviews"):
+            if r.get("state") not in STANDING:
+                continue
+            who = (r.get("user") if isinstance(r.get("user"), dict) else {}).get("login")
+            if not isinstance(who, str) or not who:
+                raise HubError(f"{what}: a {r['state']} review names no reviewer login: a person checks it")
+            latest[who] = r
+        heads = [r.get("commit_id") for r in latest.values() if r["state"] == "CHANGES_REQUESTED"]
+        if not all(isinstance(h, str) and h for h in heads):
+            raise HubError(f"{what}: a request for changes names no head commit: a person checks it")
+        return heads
 
     def commits(self, number: int) -> List[Tuple[str, str]]:
         """The pull request's commits as (sha, committed date), oldest first."""

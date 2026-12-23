@@ -1,5 +1,6 @@
 """What holds a dispatch job back on this machine: the GPU, and the build line a running job's call waits in, with the status line of the build slots (ADR-0143, ADR-0168)."""
 
+import subprocess
 import time
 from pathlib import Path
 from typing import Callable, Optional
@@ -7,6 +8,8 @@ from typing import Callable, Optional
 from agent_tools import build_lock, lane_config, lane_status, turn
 from tasks.dispatch_config import Config
 from tasks.projects import ProjectError, load_project
+
+NO_SERVER = "could not connect"
 
 
 def _project(cfg: Config):
@@ -53,9 +56,26 @@ def probe(proj, tree: Optional[str]) -> Callable[[], Optional[str]]:
     return kind
 
 
-def gpu_holder() -> str:
-    """The Ollama model loaded on the GPU now, as `ollama <name> <size>`, empty when none is."""
-    return build_lock.loaded_model()
+class GpuUnread(OSError):
+    """`ollama ps` gave no answer the gate can read; the message says what it gave."""
+
+
+def gpu_holder(run: Callable = subprocess.run) -> str:
+    """The Ollama model loaded on the GPU now, as `ollama <name> <size>`, empty when none is or no Ollama server runs to hold
+    one; GpuUnread when `ollama ps` cannot run, times out, fails another way or answers with no table."""
+    try:
+        out = run(["ollama", "ps"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
+                  timeout=build_lock.READ_TIMEOUT_S)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise GpuUnread(f"`ollama ps` could not run ({type(exc).__name__})") from None
+    said = " ".join((out.stderr or "").split())
+    if out.returncode != 0:
+        if NO_SERVER in said.lower():
+            return ""
+        raise GpuUnread(f"`ollama ps` exited {out.returncode}: {said[:200] or 'no message'}")
+    if not (out.stdout or "").lstrip().upper().startswith("NAME"):
+        raise GpuUnread("`ollama ps` answered with no table")
+    return build_lock.ollama_model(out.stdout)
 
 
 def slots_line(cfg: Config, proj=None, now: Optional[float] = None) -> str:
@@ -78,6 +98,11 @@ def slots_line(cfg: Config, proj=None, now: Optional[float] = None) -> str:
 
 
 def machine_wait(cfg: Config, gpu: Callable[[], str] = gpu_holder) -> Optional[str]:
-    """Why a start waits for the machine (the GPU loaded), or None; a held build slot holds no start, the job waits at its first build, and memory is the caller's own check."""
-    loaded = gpu() if cfg.wait_gpu else ""
+    """Why a start waits for the machine (the GPU loaded, or unreadable), or None; a held build slot holds no start, the job waits at its first build, and memory is the caller's own check."""
+    if not cfg.wait_gpu:
+        return None
+    try:
+        loaded = gpu()
+    except OSError as exc:
+        return f"the GPU cannot be read, so wait_gpu holds the start: {exc}; fix Ollama or set dispatch.wait_gpu to false"
     return f"the GPU holds {loaded}" if loaded else None
