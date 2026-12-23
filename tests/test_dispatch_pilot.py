@@ -1,6 +1,8 @@
 """The dispatcher's pilot parts: budget stops, the one retry, CI lines and pr-watch for job pull requests, report_to routing and the arm switch."""
 
 import clean_env  # noqa: F401  # isort: skip
+import contextlib
+import io
 import itertools
 import shutil
 import subprocess
@@ -638,28 +640,47 @@ class LeftoverFolder(unittest.TestCase):
         self.left.mkdir(parents=True)
         (self.left / "build.log").write_text("held open\n", encoding="utf-8")
 
-    def test_a_folder_git_no_longer_lists_is_deleted_not_read_as_the_main_checkouts_uncommitted_work(self):
+    def test_a_folder_git_no_longer_lists_is_moved_aside_not_read_as_the_main_checkouts_uncommitted_work(self):
         self.assertTrue(dispatch_job.leftover(self.left))
-        dispatch_job.remove_worktree(self.cfg, {"worktree": str(self.left)})
-        self.assertFalse(self.left.exists())
+        rec = {"worktree": str(self.left), "round": 0}
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            dispatch_job.remove_worktree(self.cfg, rec)
+        moved = self.left.with_name("dispatch-x-0-orphan-0")
+        self.assertEqual((self.left.exists(), (moved / "build.log").read_text(encoding="utf-8")), (False, "held open\n"))
+        self.assertEqual(rec["orphan"], str(moved))
+        self.assertIn("moved aside", err.getvalue())
         self.assertEqual((self.main / "a.py").read_text(encoding="utf-8"), "a = 2\n")
 
-    def test_a_folder_that_cannot_be_deleted_is_named_a_leftover(self):
-        with mock.patch("tasks.dispatch_job.shutil.rmtree", side_effect=PermissionError("in use")):
+    def test_a_folder_that_cannot_be_moved_aside_keeps_its_files_and_raises(self):
+        with mock.patch.object(Path, "rename", side_effect=PermissionError("in use")):
             with self.assertRaises(JobError) as ctx:
-                dispatch_job.remove_worktree(self.cfg, {"worktree": str(self.left)})
+                dispatch_job.remove_worktree(self.cfg, {"worktree": str(self.left), "round": 0})
         self.assertIn("a folder git no longer lists", str(ctx.exception))
-        self.assertTrue(self.left.exists())
+        self.assertTrue((self.left / "build.log").exists())
 
-    def test_the_next_round_deletes_the_earlier_leftover_instead_of_refusing_on_the_main_checkouts_status(self):
+    def test_status_names_an_orphan_folder_until_it_is_gone(self):
+        rec = job(state="merged", worktree=str(self.left), round=0)
+        with contextlib.redirect_stderr(io.StringIO()):
+            dispatch_job.remove_worktree(self.cfg, rec)
+        lines = []
+        with mock.patch("tasks.dispatch_state.read_all", return_value=[rec]), mock.patch("tasks.dispatch_state.reap_lost"):
+            dispatch.status(self.cfg, lines.append, waiting=lambda r: None)
+            shutil.rmtree(rec["orphan"])
+            dispatch.status(self.cfg, lines.append, waiting=lambda r: None)
+        self.assertIn("orphan folder", lines[0])
+        self.assertNotIn("orphan folder", lines[1])
+
+    def test_the_next_round_moves_the_earlier_leftover_aside_instead_of_refusing_on_the_main_checkouts_status(self):
         calls = []
 
         def run(cmd, **kw):
             calls.append(cmd)
             return subprocess.run(cmd, **kw) if "rev-parse" in cmd or "status" in cmd else completed()
         rec = job(kind="task", retry="fresh", prev_worktree=str(self.left), round=1)
-        dispatch_job.make_worktree(self.cfg, rec, run)
+        with contextlib.redirect_stderr(io.StringIO()):
+            dispatch_job.make_worktree(self.cfg, rec, run)
         self.assertFalse(self.left.exists())
+        self.assertTrue(Path(rec["orphan"]).is_dir())
         self.assertTrue(any("add" in c for c in calls))
 
     def test_a_real_worktree_is_not_a_leftover(self):

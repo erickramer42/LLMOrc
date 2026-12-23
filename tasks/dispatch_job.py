@@ -154,11 +154,26 @@ def leftover(tree: Path, run: Callable = subprocess.run) -> bool:
     return "not a git repository" in (out.stderr or "")
 
 
+def aside(cfg: Config, rec: dict, tree: str) -> Path:
+    """A folder git no longer lists renamed to <name>-orphan-<round> beside it, never deleted, since it can still hold a job's
+    files; one line on stderr and the record's `orphan`; JobError when the rename fails."""
+    old = Path(tree)
+    new = old.with_name(f"{old.name}-orphan-{rec.get('round', 0)}")
+    try:
+        old.rename(new)
+    except OSError as exc:
+        raise JobError(f"{tree} is a folder git no longer lists and it could not be moved aside ({exc}): close what holds "
+                       "a file in it and move it by hand") from None
+    rec["orphan"] = str(new)
+    print(f"dispatch: {tree} is not a worktree git lists: moved aside to {new}", file=sys.stderr)
+    return new
+
+
 def _retire(cfg: Config, rec: dict, before: str, run: Callable) -> Optional[Path]:
     """The earlier round's worktree taken for this round (a fix round's clean one moved to the remote head) or removed; a folder
-    git no longer lists is deleted without a read for work, and JobError when the worktree holds work."""
+    git no longer lists is moved aside without a read for work, and JobError when the worktree holds work."""
     if leftover(Path(before), run):
-        shutil.rmtree(before, ignore_errors=True)
+        aside(cfg, rec, before)
         return None
     restore_mutants(before)
     why = holds_work(cfg, before, run)
@@ -207,11 +222,7 @@ def remove_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> N
     if not tree or not Path(tree).exists():
         return
     if leftover(Path(tree), run):
-        try:
-            shutil.rmtree(tree)
-        except OSError as exc:
-            raise JobError(f"{tree} is a folder git no longer lists and it could not be deleted ({exc}): close what holds "
-                           "a file in it and delete it") from None
+        aside(cfg, rec, tree)
         return
     if dirty(Path(tree), run):
         raise JobError(f"{tree} has uncommitted work: finish it there, nothing was removed")

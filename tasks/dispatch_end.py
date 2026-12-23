@@ -90,6 +90,19 @@ def trouble(pull: Pull) -> Optional[str]:
     return None
 
 
+def trouble_now(hub: Hub, pull: Pull) -> Optional[str]:
+    """trouble(pull), except that a request for changes made at an earlier head is not trouble: the fix round pushed past it, so
+    only a new review lifts it and a model round has nothing to fix; unread or unknown heads leave it as trouble."""
+    problem = trouble(pull)
+    if problem != "held" or pull["mergeable"] == "CONFLICTING":
+        return problem
+    try:
+        heads = hub.change_heads(pull["number"])
+    except HubError:
+        return problem
+    return None if heads and pull["head"] not in heads else problem
+
+
 def _hand_blockers(cfg: Config, pull: Pull) -> List[str]:
     try:
         found = pr_hand_check.open_blockers(Board(), cfg.github, pull["number"], pull["head"])
@@ -325,7 +338,7 @@ def handle(cfg: Config, hub: Hub, rec: dict, others: List[Pull]) -> Dict[str, ob
     if pull.checks == "red" and pull.running:
         return {"state": "held", "note": RED_RUNNING}
     try:
-        problem = trouble(pull) or held_problem(cfg, pull) or person_problem(cfg, hub, pull)
+        problem = trouble_now(hub, pull) or held_problem(cfg, pull) or person_problem(cfg, hub, pull)
     except ReviewUnread as exc:
         return {"state": "held", "note": f"the review records could not be read, never armed: {exc}"}
     if problem:

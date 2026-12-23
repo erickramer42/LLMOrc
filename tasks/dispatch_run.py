@@ -293,7 +293,7 @@ def _unneeded(cfg: Config, hub: Hub, rec: dict, problem: str) -> Optional[dict]:
         pull = hub.view(rec["pr"])
         if pull["state"] in ("MERGED", "CLOSED"):
             return {"state": pull["state"].lower(), "note": None}
-        if not problem.startswith("held") or pull["head"] != rec["head"] or dispatch_end.trouble(pull) or dispatch_end.held_items(cfg, pull):
+        if not problem.startswith("held") or pull["head"] != rec["head"] or dispatch_end.trouble_now(hub, pull) or dispatch_end.held_items(cfg, pull):
             return None
     except (HubError, dispatch_end.ReviewUnread):
         return None
