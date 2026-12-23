@@ -169,6 +169,12 @@ class DenyRulesTests(unittest.TestCase):
             ("git checkout -- f.txt", "restore-by-checkout"),
             ("git restore f.txt", "restore-by-checkout"),
             ("gh pr create --title t --body text", "pr-body-inline"),
+            ("gh.exe pr create --title t --body text", "pr-body-inline"),
+            ("git restore --staged --worktree f.txt", "restore-by-checkout"),
+            ("gh pr checks 3 -w", "watchers"),
+            ("git push --mirror origin", "push-main-or-tags"),
+            ("git push --all origin", "push-main-or-tags"),
+            ("git push --prune origin", "push-main-or-tags"),
         ]:
             for tool in ("Bash", "PowerShell"):
                 with self.subTest(command, tool=tool):
@@ -267,6 +273,13 @@ class RestoreCleanPathsTests(unittest.TestCase):
             ("git --work-tree={other} checkout HEAD -- a.txt", True),
             ("git -C {other} checkout origin/main -- c.txt", False),
             ("git restore --staged b.txt", False),
+            ("(cd {other} && git checkout HEAD -- a.txt)", True),
+            ("{{ cd {other}; git restore a.txt; }}", True),
+            ("if true; then cd {other}; git restore a.txt; fi", True),
+            ("echo x && $(cd {other} && git restore a.txt)", True),
+            ("GIT_DIR={other}/.git GIT_WORK_TREE={other} git restore a.txt", True),
+            ("export GIT_WORK_TREE={other}; git restore a.txt", True),
+            ("git -c core.worktree={other} restore a.txt", True),
         ]:
             with self.subTest(command):
                 self.assertEqual(self.asks(command.format(other=self.other.as_posix())), [asks] * len(self.rule_sets))
@@ -409,6 +422,23 @@ class HavneDenyFileTests(unittest.TestCase):
             ("Bash", {"command": "watch -n 30 gh pr view 5"}, "watchers"),
             ("Edit", {"file_path": "/work/repo" + CLIENT + "/rules/core.md"}, "rules-folder-from-a-worktree"),
             ("Bash", {"command": "gh pr merge 5 --auto --merge"}, "arm-auto-merge"),
+            ("Bash", {"command": "git restore --staged --worktree b.txt"}, "restore-by-checkout"),
+            ("Bash", {"command": "git restore -S -W b.txt"}, "restore-by-checkout"),
+            ("PowerShell", {"command": "Get-Process havne | Stop-Process"}, "stop-havne-by-name"),
+            ("PowerShell", {"command": "(Get-Process -Name havne).Kill()"}, "stop-havne-by-name"),
+            ("Bash", {"command": "kill $(pgrep havne)"}, "stop-havne-by-name"),
+            ("Bash", {"command": "pgrep -f havne | xargs kill -9"}, "stop-havne-by-name"),
+            ("Bash", {"command": "gh.exe pr merge 3 --auto"}, "arm-auto-merge"),
+            ("Bash", {"command": "timeout 600 ctest -j4"}, "verify-and-ctest"),
+            ("Bash", {"command": "env ctest"}, "verify-and-ctest"),
+            ("Bash", {"command": "CTEST_OUTPUT_ON_FAILURE=1 nice -n 5 ctest -R Foo"}, "verify-and-ctest"),
+            ("Bash", {"command": "bash -x scripts/verify.sh"}, "verify-and-ctest"),
+            ("Bash", {"command": "time ./scripts/verify.sh"}, "verify-and-ctest"),
+            ("Bash", {"command": "bash scripts\\verify.sh"}, "verify-and-ctest"),
+            ("Bash", {"command": "gh pr checks 3 -w"}, "watchers"),
+            ("Bash", {"command": "git push --mirror origin"}, "push-main-or-tags"),
+            ("Bash", {"command": "git push --all origin"}, "push-main-or-tags"),
+            ("Bash", {"command": "git push --prune origin"}, "push-main-or-tags"),
         ]:
             with self.subTest(tool=tool, **ti):
                 self.assertIn(rule, self.ids(tool, **ti))
@@ -433,6 +463,10 @@ class HavneDenyFileTests(unittest.TestCase):
             ("Edit", {"file_path": "/work/repo/core/src/dtc_titles.cpp"}),
             ("Bash", {"command": "grep -n watch notes.md"}), ("Bash", {"command": "gh run view 123 --log-failed"}),
             ("Bash", {"command": "GH_TOKEN=$LLMORC_GH_TOKEN gh pr merge 5 --auto --merge"}),
+            ("Bash", {"command": "git restore --staged b.txt"}), ("Bash", {"command": "pgrep -f havne"}),
+            ("PowerShell", {"command": "Get-Process havne | Select-Object Id"}), ("Bash", {"command": ".\\verify.sh --help"}),
+            ("Bash", {"command": "timeout 600 ctest --help"}), ("Bash", {"command": "gh pr checks 3"}),
+            ("Bash", {"command": "git push origin feat/all"}),
         ]:
             with self.subTest(tool=tool, **ti):
                 self.assertEqual(self.ids(tool, **ti), [])

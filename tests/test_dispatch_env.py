@@ -36,8 +36,16 @@ HIT = [
     ("git push origin --delete dispatch/x", "job-no-trunk-or-tag-push"),
     ("git push origin :dispatch/x", "job-no-trunk-or-tag-push"),
     ("GIT_SSH=x git push origin main && echo done", "job-no-trunk-or-tag-push"),
+    ("gh pr mer''ge 7", "job-no-pr-merge-or-ready"),
+    ("git push --all origin", "job-no-trunk-or-tag-push"),
+    ("git push --prune origin", "job-no-trunk-or-tag-push"),
     ("git tag v1.0", "job-no-tag"),
     ("& git.exe tag -a v1 -m x", "job-no-tag"),
+]
+HIT_BASH = [
+    ("gh pr \\\n merge 3", "job-no-pr-merge-or-ready"),
+    ("git push origin \\\n HEAD:main", "job-no-trunk-or-tag-push"),
+    ("gh pr mer\\ge 3", "job-no-pr-merge-or-ready"),
 ]
 PASS = ["git push origin dispatch/x", "git push -u origin dispatch/main-fix", "git push", "git push origin dispatch/x; echo main",
         "gh pr view 7", "gh pr create --draft", "gh api repos/o/r/pulls/7/comments", "git tag -l", "git tag --list 'v*'",
@@ -66,8 +74,8 @@ class DenyRules(unittest.TestCase):
 
     def test_each_rule_hits_its_forms_in_bash_and_powershell(self):
         _, rules = self.rules()
-        for command, rule in HIT:
-            for tool in ("Bash", "PowerShell"):
+        for command, rule, tools in [(c, r, ("Bash", "PowerShell")) for c, r in HIT] + [(c, r, ("Bash",)) for c, r in HIT_BASH]:
+            for tool in tools:
                 with self.subTest(command=command, tool=tool):
                     self.assertIn(rule, self.ids(rules, tool, command))
 

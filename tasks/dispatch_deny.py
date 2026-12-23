@@ -23,7 +23,7 @@ def builtin(trunk: str) -> List[dict]:
          "message": f"no gh graphql call (it is how a pull request is readied or armed): {STOP}"},
         {"id": "job-no-trunk-or-tag-push", "tools": ["shell"],
          "match": r"(?i)\bgit\b[^\n;&|]*\bpush\b[^\n;&|]*(?:(?:^|[\s:+])(?:refs/heads/)?(?:origin/)?(?:" + names
-                  + r")(?=\s|$|[;&|])|--tags\b|--follow-tags\b|--mirror\b|--delete\b|\s-d\b|refs/tags/|\s:\S)",
+                  + r")(?=\s|$|[;&|])|--tags\b|--follow-tags\b|--mirror\b|--all\b|--prune\b|--delete\b|\s-d\b|refs/tags/|\s:\S)",
          "message": "no push of the trunk, a tag or a deletion: push only your dispatch branch"},
         {"id": "job-no-tag", "tools": ["shell"], "match": r"(?i)\bgit\b[^\n;&|]*\btag\b",
          "unless": r"(?i)\bgit\b[^\n;&|]*\btag\s+(?:-l|--list|-n)\b",
