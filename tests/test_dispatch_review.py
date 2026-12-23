@@ -106,6 +106,22 @@ class EventGates(Base):
                 self.popen.assert_not_called()
                 self.assertIn("no fix job", self.said[-1])
 
+    def test_dispatch_fix_starts_a_fix_job_for_a_stopped_job_with_a_pull_request_as_status_offers(self):
+        stopped = job(state="stopped", stop="person")
+        dispatch_state.write(self.cfg.state_dir, stopped)
+        self.assertIn("fix 7", dispatch_retry.restart_command(self.cfg, stopped))
+        dispatch.handle_pull(self.cfg, 7, self.said.append, FakeHub(raw_pull(rollup=RED)), self.notify, self.popen, asked=True)
+        self.popen.assert_called_once()
+        self.assertEqual(self.disk()[-1]["kind"], "fix")
+        self.assertIn("started", self.said[-1])
+
+    def test_dispatch_fix_leaves_a_stopped_job_whose_pull_request_needs_nothing_stopped(self):
+        dispatch_state.write(self.cfg.state_dir, job(state="stopped", stop="person"))
+        dispatch.handle_pull(self.cfg, 7, self.said.append, FakeHub(raw_pull()), self.notify, self.popen, asked=True)
+        self.popen.assert_not_called()
+        self.assertEqual(self.disk()[-1]["state"], "stopped")
+        self.assertIn("nothing to fix", self.said[-1])
+
     def test_a_running_fix_job_for_the_pull_request_is_not_started_twice(self):
         dispatch_state.write(self.cfg.state_dir, job(kind="fix", round=1, state="running", runner_pid=99))
         stale = job(state="armed")

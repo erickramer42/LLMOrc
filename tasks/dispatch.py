@@ -239,9 +239,10 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
 
 
 def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, notify=None, popen=subprocess.Popen,
-                extra: Optional[dict] = None) -> int:
+                extra: Optional[dict] = None, asked: bool = False) -> int:
     """The event handler for a job pull request: settle it, or start its fix job; 1 when it is not a job's.
-    extra (only, note) is a person's one round past fix_rounds."""
+    extra (only, note) is a person's one round past fix_rounds. asked is `dispatch fix` itself: a stopped job with a pull
+    request, which status offers the command for, takes a fix job there and never from an event."""
     hub = hub or Hub(cfg.github)
     notify = notify or notifier(cfg)
     records = dispatch_state.read_all(cfg.state_dir)
@@ -256,7 +257,8 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
     if any(r is rec for r in dispatch_retry.faulted(records)):
         return _recover(cfg, hub, number, say, notify, popen)
     reread = rec["state"] == "blocked" and not extra and dispatch_end.rereadable(rec)
-    if rec["state"] in PERSONS and not (extra and rec["state"] == "blocked") and not reread:
+    revive = asked and rec["state"] == "stopped" and bool(rec.get("pr"))
+    if rec["state"] in PERSONS and not (extra and rec["state"] == "blocked") and not reread and not revive:
         say(f"#{number}: {rec['state']}: a person or the retry decides, no fix job")
         return 0
     extra = _with_blocker(rec, extra)
@@ -275,6 +277,9 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
         return 0
     if extra:
         say(f"#{number}: nothing to fix, no extra round started")
+        return 0
+    if revive and changes.get("state") not in ("merged", "closed"):
+        say(f"#{number}: nothing to fix, the stopped job stays stopped")
         return 0
     if changes:
         before = rec["state"]
@@ -364,7 +369,7 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
             if args.only and not args.extra_round:
                 raise DispatchError("--only goes with --extra-round")
             extra = {"only": args.only, "note": (args.note or "").strip()} if args.extra_round or (args.note or "").strip() else None
-            return handle_pull(cfg, int(args.target), say, extra=extra)
+            return handle_pull(cfg, int(args.target), say, extra=extra, asked=True)
         elif args.action == "resume":
             say(dispatch_retry.resume(cfg, args.target or "", dispatch_state.read_all(cfg.state_dir)))
         elif args.action == "answer":

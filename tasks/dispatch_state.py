@@ -136,8 +136,11 @@ def latest_per_pr(records: List[dict]) -> List[dict]:
 
 
 def carry(new: dict, rec: dict) -> dict:
-    """A later round of the same job keeps its branch, its batch and the branch it was cut from."""
+    """A later round of the same job keeps its branch, its batch, the branch it was cut from, and the batch it left with the
+    head of the earlier members' commits."""
     new.update(branch=rec["branch"], batch=rec.get("batch"), base=rec.get("base"))
+    if rec.get("left_batch"):
+        new.update(left_batch=rec["left_batch"], left_from=rec.get("left_from"))
     return new
 
 

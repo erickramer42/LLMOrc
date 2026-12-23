@@ -112,7 +112,7 @@ def settle(cfg: Config, records: List[dict], items: list, hub: Optional[Hub], no
     branch, and a batch that closes gets its pull request for the members before that one."""
     for verdict in dispatch_batch.review(records, items, cfg.batch_max, waits):
         for rec in verdict.left:
-            rec.update(batch=None, left_batch=verdict.batch)
+            rec.update(batch=None, left_batch=verdict.batch, left_from=verdict.good[-1].get("head") if verdict.good else None)
             dispatch_state.write(cfg.state_dir, rec)
             say(f"{rec['item']} left batch {verdict.batch} ({rec['state']}): it goes on as a job of its own on {rec['branch']}")
         if verdict.close and verdict.good and hub is not None:
