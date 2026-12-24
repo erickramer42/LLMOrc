@@ -31,7 +31,10 @@ def history(*states):
 
 class Hub:
     def __init__(self, files=("src/a.cpp",)):
-        self.repo, self.files, self.reruns, self.lost = "o/r", list(files), [], False
+        self.repo, self.files, self.reruns, self.lost, self.head = "o/r", list(files), [], False, "a" * 40
+
+    def branch_head(self, branch):
+        return self.head
 
     def red_jobs(self, run_id):
         return [{"id": 1, "name": "win-coverage", "conclusion": "failure"}]
@@ -138,6 +141,12 @@ class FlakeRerunTests(unittest.TestCase):
                 mock.patch.object(ci_line, "_reran", return_value=self.reran):
             self.assertTrue(ci_line.rerun(mock.Mock(), "demo", lambda: self.hub,
                                           (11, "feat/x", "a" * 40, "failure", 1, "CI")))
+        self.hub.head = "b" * 40
+        self.reran.clear()
+        with mock.patch.object(ci_line.flake_rerun, "for_project", return_value=self.flake()), \
+                mock.patch.object(ci_line, "_reran", return_value=self.reran):
+            self.assertFalse(ci_line.rerun(mock.Mock(), "demo", lambda: self.hub,
+                                           (11, "feat/x", "a" * 40, "failure", 1, "CI")))
 
 
 if __name__ == "__main__":
