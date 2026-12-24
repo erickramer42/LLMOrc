@@ -234,6 +234,22 @@ class DecisionTests(unittest.TestCase):
                 self.assertFalse(got["released"], got)
                 self.assertIn(held, got["held"])
 
+    def test_a_plain_cpp_reason_and_an_unset_value_claim_release_under_rl5(self):
+        for reason in ("Bridge::tick copies count bytes into buf with no bound.",
+                       "std::min is absent, so tick copies count bytes into buf.",
+                       "tick writes buf[8] past count with no bound.", "tick writes frame->data[i] past count.",
+                       "m_count_ is read by tick on the worker thread.", "tick passes &count to the queued lambda.",
+                       "count * 2 bytes are copied by tick into buf.", "tick divides total / count at zero count.",
+                       "tick() raises count 100% of the time without the lock.",
+                       "The cast (uint8_t*)count in tick drops const.", "The format %s in tick reads count unbounded.",
+                       "tick runs on the GUI thread #include order aside, and count is freed first."):
+            with self.subTest(reason):
+                got = decided({"reason": reason})
+                self.assertTrue(got["released"], got)
+        unset = blocker(claim="The result of tick() is undefined when count is 0.")
+        got = decided({"blocker": pr_hosted.text_of(unset)}, item=unset)
+        self.assertTrue(got["released"], got)
+
     def test_the_hosted_reason_and_quote_must_be_text_and_the_reason_one_line_of_three_words(self):
         cases = [
             ("a reason of True", True, NEW_LINE, "not text"),

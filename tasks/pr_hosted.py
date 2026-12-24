@@ -37,6 +37,58 @@ def current(row: dict) -> bool:
     return hosted_check.is_current(row.get("version"))
 
 
+def stale_demotions(record: dict) -> Tuple[Set[str], bool]:
+    """The blockers (text_of) a hosted answer demoted under a check version before hc5 (a stored
+    row of an older version marked demoted), and whether the record cannot say where a concern
+    came from: a hosted entry or row not shaped as stored, or a row with no flag for its demotion
+    or no blocker text. A row checked again under hc5 keeps an old demotion, or an old row that
+    cannot say, as was_demoted, which counts as the demotion."""
+    entry = record.get("hosted")
+    if entry is None:
+        return set(), False
+    items = entry.get("items") if isinstance(entry, dict) else None
+    if not isinstance(items, list):
+        return set(), True
+    found, unknown = set(), False
+    for item in items:
+        if not isinstance(item, dict) or item.get("demoted") not in (True, False):
+            unknown = True
+        elif (item["demoted"] or item.get("was_demoted")) and isinstance(item.get("blocker"), str):
+            found.add(item["blocker"])
+        elif item["demoted"] or item.get("was_demoted"):
+            unknown = True
+    return found, unknown
+
+
+def _demoted(item, found: Set[str]) -> bool:
+    try:
+        return item["severity"] == "concern" and text_of(item) in found
+    except (KeyError, TypeError):
+        return False
+
+
+def restored(record: dict) -> dict:
+    """The record with each standing concern a pre-hc5 hosted answer demoted a blocker again
+    (stale_demotions), so no stored answer keeps a blocker demoted; the record itself when none is."""
+    found, _ = stale_demotions(record)
+    standing = record.get("standing")
+    if not found or not isinstance(standing, list) or not any(_demoted(f, found) for f in standing):
+        return record
+    return {**record, "standing": [{**f, "severity": "blocker"} if _demoted(f, found) else f
+                                   for f in standing]}
+
+
+def needs_review(record: dict) -> bool:
+    """Whether the head's posted review, not a REQUEST_CHANGES and not itself such a second review,
+    stands on a stored pre-hc5 hosted demotion of a blocker, or on hosted rows that cannot say where
+    a concern came from; such a head is reviewed again, never reported as it was posted."""
+    review = record.get("review")
+    if not review or review.get("event") == "REQUEST_CHANGES" or "hosted_restored" in review:
+        return False
+    found, unknown = stale_demotions(record)
+    return unknown or bool(found)
+
+
 def entry_version(items: List[dict]) -> str:
     """The check version the entry's rows were checked under: this one once every row is current,
     else the oldest version a row still holds."""
@@ -101,6 +153,9 @@ def step(record: dict, blockers: List[dict], source: Callable[[dict], Tuple[str,
             for k in ("calls", "cost_usd", "secs"):
                 row[k] = round(prior.get(k, 0) + row[k], 6)
         item = {"finding": b["finding"], **row, "attempts": tries + (not capped)}
+        if prior is not None and (prior.get("was_demoted") or prior.get("demoted") is not False
+                                  and not current(prior)):
+            item["was_demoted"] = prior.get("was_demoted") or str(prior.get("version"))
         if b["finding"] in (standing or ()):
             item.update(standing=True, demoted=False)
         if prior is None:

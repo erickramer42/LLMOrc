@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from agent_tools import prose_tells
+from llmorch import hosted_check
 from tasks import (
     kinds,
     pr_answers,
@@ -16,6 +17,7 @@ from tasks import (
     pr_escalate,
     pr_groups,
     pr_hand_check,
+    pr_hosted,
     pr_intent,
     pr_moves,
     pr_pair,
@@ -69,8 +71,8 @@ def decide(view: dict, confirmed: Iterable[int] = ()) -> Tuple[Optional[str], st
     if result["blockers"]:
         return REQUEST_CHANGES, ""
     if set(result.get("unchecked") or []) - set(confirmed):
-        return COMMENT, ("A second model's check of a blocker gave no verdict, so it is kept "
-                         "as a concern and this is not an approval.")
+        return COMMENT, ("A second model's check of a blocker gave no verdict, so this is not "
+                         "an approval.")
     if {u["finding"] for u in result["unverified"]} - set(confirmed):
         return COMMENT, ("Not every quote could be checked against the code, "
                          "so this is not an approval.")
@@ -300,11 +302,15 @@ def _save(path: Path, record: dict) -> None:
     path.write_text(json.dumps(record, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
-def _post(gh: GitHub, proj: Project, number: int, head: str, event: str, body: str) -> dict:
+def _post(gh: GitHub, proj: Project, number: int, head: str, event: str, body: str,
+          restored: bool = False) -> dict:
+    """Posts the review; with restored, the review that replaces one standing on a pre-hc5 hosted
+    demotion, it is marked hosted_restored, so the head is not reviewed again for it."""
     if any(p.search(body) for p in proj.deny_patterns()):
         raise TaskError(f"the review matches {proj.name}'s denylist; nothing was posted")
     review_id = gh.post_review(number, head, event, body)
-    posted = {"event": event, "id": review_id, "posted_utc": _now(), "body": body}
+    posted = {"event": event, "id": review_id, "posted_utc": _now(), "body": body,
+              **({"hosted_restored": hosted_check.HOSTED_CHECK_VERSION} if restored else {})}
     slop = [{"line": f.line, "rule": f.rule, "text": f.text} for f in prose_tells.check_review(body)]
     if slop:
         posted["slop"] = slop
@@ -724,15 +730,14 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
            reread: Optional[Tuple[str, List[Tuple[dict, dict]]]] = None,
            read_by_hand: Optional[Tuple[List[str], str]] = None, full_read: bool = False,
            hand_gate: bool = False) -> dict:
-    """Posts the review of the pull request's head once its task is answered;
-    before that, returns the task's state. Confirmed findings replace a
-    COMMENT posted for them; refuted findings replace a COMMENT or a
-    REQUEST_CHANGES, and those refuted earlier at the head stay refuted; a
-    REQUEST_CHANGES stays posted unless a blocker was refuted. A blocker a
-    hand check at the head refuted (pr_hand_check) is a concern; with
-    hand_gate, a blocker with no hand check there posts nothing and the
-    record comes back with it in hand_waiting. A re-read, its task and each
-    (concern, refuting item), replaces either whatever the outcome (pr_reread).
+    """Posts the review of the pull request's head once its task is answered; before that,
+    returns the task's state. Confirmed findings replace a COMMENT posted for them; refuted
+    findings replace a COMMENT or a REQUEST_CHANGES, and those refuted earlier at the head stay
+    refuted; a REQUEST_CHANGES stays posted unless a blocker was refuted. A review standing on a
+    pre-hc5 hosted demotion (pr_hosted.needs_review) is replaced by any event. A blocker a hand
+    check at the head refuted (pr_hand_check) is a concern; with hand_gate, a blocker with no hand
+    check there posts nothing and the record comes back with it in hand_waiting. A re-read, its
+    task and each (concern, refuting item), replaces either whatever the outcome (pr_reread).
     A full read by hand, (files or ["all"], how), kept at the head (pr_rules.hand_read), or
     with full_read the answer of the full read (pr_full_read), replaces the COMMENT of a
     safety or abi read in part; one by hand also lifts that of files the note left unnamed
@@ -748,9 +753,10 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     pull, path, record = _at_head(board, proj, gh, number)
     head = pull["head"]
     confirmed, refuted = confirmed or {}, refuted or {}
-    if record["review"] and not (confirmed or refuted or reread or read_by_hand or full_read):
+    again = pr_hosted.needs_review(record)
+    if record["review"] and not (confirmed or refuted or reread or read_by_hand or full_read or again):
         return record
-    _check_replaces(record, number, head, bool(refuted or reread))
+    _check_replaces(record, number, head, bool(refuted or reread), again)
     if wait:
         pr_pair.wait(board, record, wait)
     raw = pr_pair.view(board, proj, record, board.get)
@@ -789,7 +795,7 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     extra = _extra_lines(board, proj, number, rows, show, hand, view, why) + carried
     record["review"] = _post(gh, proj, number, head, event,
                              render(view, event, why, show, checked, gone, extra, reread, kept,
-                                    moved=pr_moves.lines(record)))
+                                    moved=pr_moves.lines(record)), again)
     pr_rules.keep_refuted(record, in_part, gone, reread, hand, kept)
     pr_rules.keep(board, record, view, rows, gone + dropped)
     pr_pair.settle(board, record, view)
@@ -798,9 +804,11 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     return record
 
 
-def _check_replaces(record: dict, number: int, head: str, replaces_changes: bool) -> None:
+def _check_replaces(record: dict, number: int, head: str, replaces_changes: bool, restored: bool) -> None:
+    """Raises when a posted review may not be replaced; one that stands on a stored pre-hc5 hosted
+    demotion (restored, pr_hosted.needs_review) any event replaces."""
     replaces = (COMMENT, REQUEST_CHANGES) if replaces_changes else (COMMENT,)
-    if record["review"] and record["review"]["event"] not in replaces:
+    if record["review"] and record["review"]["event"] not in replaces and not restored:
         raise TaskError(f"#{number} at {head[:12]} already has a {record['review']['event']} review")
 
 
@@ -834,7 +842,7 @@ def _at_head(board: Board, proj: Project, gh: GitHub, number: int) -> Tuple[dict
     path = record_path(board, proj.github, number, pull["head"])
     if not path.is_file():
         raise TaskError(f"no read of #{number} at its head {pull['head'][:12]}: run pr-submit")
-    return pull, path, json.loads(path.read_text(encoding="utf-8"))
+    return pull, path, pr_hosted.restored(json.loads(path.read_text(encoding="utf-8")))
 
 
 def draft_clean(review: Optional[dict]) -> bool:

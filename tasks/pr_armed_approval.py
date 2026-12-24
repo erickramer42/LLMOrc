@@ -3,7 +3,7 @@
 import json
 from typing import Optional
 
-from tasks import pr_owner_approval, pr_pair, pr_review
+from tasks import pr_hosted, pr_owner_approval, pr_pair, pr_review
 from tasks.board import DONE, Board, TaskError
 from tasks.pr_github import GitHub
 from tasks.projects import Project
@@ -32,7 +32,9 @@ def _blocked(board: Board, proj: Project, record: dict) -> str:
         return "refused text holds the approval of this head"
     if "standing" not in record:
         return "the record lists no standing items"
-    if any(item.get("severity") != "concern" for item in record["standing"]):
+    if pr_hosted.needs_review(record):
+        return "the review stands on a hosted answer that demoted a blocker, so the head is reviewed again"
+    if any(item.get("severity") != "concern" for item in pr_hosted.restored(record)["standing"]):
         return "a blocker stands at this head"
     if pr_pair.view(board, proj, record)["state"] != DONE:
         return "the read at this head is not done"

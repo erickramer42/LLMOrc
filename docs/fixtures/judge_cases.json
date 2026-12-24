@@ -90,12 +90,28 @@
         "start_before_gui_owns"
       ],
       "valid": true,
-      "expected": "quote",
-      "why": "known cost: a valid blocker whose quote is not in the code after the change",
+      "expected": "kept",
+      "why": "a valid blocker quoting lines its hunk removes, in a diff that adds lines elsewhere: j32 reads a hunk that adds no word line before the change too",
       "blocker": {
         "claim": "Destructor doesn't wait for queued completion before destroying the session, risking use-after-free when onFrame fires during destruction",
         "file": "app/qttunebridge.cpp",
         "quote": "if (qttune_session_t* pending = m_pendingSession.exchange(nullptr)) {\n        qttune_session_destroy(pending);\n    }"
+      }
+    },
+    {
+      "fixture": "connect_start_4a86231",
+      "record": "round1_20261027_134124_5a2e6a",
+      "key": "#e1",
+      "label": [
+        "start_before_gui_owns"
+      ],
+      "valid": true,
+      "expected": "quote",
+      "why": "known cost: a valid blocker whose quote joins two hunks",
+      "blocker": {
+        "claim": "Memory leak: session leaked when bridge destroyed before queued completion runs",
+        "file": "app/qttunebridge.cpp",
+        "quote": "QMetaObject::invokeMethod(this, [this, uri, err, session]() {\n            if (m_connectThread.joinable()) {\n                m_connectThread.join();\n            }\n            m_connecting = false;\n            emit connectingChanged();\n\n            if (!err.isEmpty()) {\n                emit logMessage(QStringLiteral(\"Connect failed: %1 (%2)\").arg(uri, err));\n                return;\n            }\n\n            applyConnectedState(session, uri);"
       }
     },
     {

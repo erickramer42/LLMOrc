@@ -116,6 +116,24 @@ class TribunalWorkerTests(BoardTestCase, NoSleep):
         self.assertEqual({k: sent[k] for k in ("claim", "file", "quote", "cause_file", "cause")},
                          {**BLOCKER, "cause_file": "core/a.cpp", "cause": NEW_LINE})
 
+    def test_a_blocker_quoting_the_guard_a_hunk_removes_reaches_the_board_as_a_blocker(self):
+        guard = "if (count >= limit_of(dev)) return;"
+        before = "#include <dev.h>\nint count = 0;\nvoid tick(struct dev *dev) {\n    " + guard + "\n    count++;\n}\n"
+        (self.work / "core" / "a.cpp").write_text(before, encoding="utf-8")
+        _git(self.work, "commit", "-q", "-am", "with a guard")
+        base = _git(self.work, "rev-parse", "HEAD")
+        (self.work / "core" / "a.cpp").write_text(before.replace("    " + guard + "\n", ""), encoding="utf-8")
+        _git(self.work, "commit", "-q", "-am", "drop the guard")
+        head = _git(self.work, "rev-parse", "HEAD")
+        task_id = self.board.submit(kinds.LARGE_DIFF_READ, "demo", head, {"base": base},
+                                    workers=["tribunal*"])["task_id"]
+        gone = {"claim": "The diff removes the limit_of guard, so count passes the limit of dev.",
+                "file": "core/a.cpp", "quote": guard}
+        out, _ = self.run_once(*[reviewer(gone), ENGINEER_CLEAN] * debate.MAX_DEBATE_ROUNDS)
+        self.assertEqual((out["read"]["outcome"], out["read"].get("rejected")), ("done", None), out)
+        result = self.record(task_id)["result"]
+        self.assertEqual(([b["quote"] for b in result["blockers"]], result["unverified"]), ([guard], []))
+
     def test_a_blocker_s_repro_goes_to_the_board_and_changes_nothing_the_debate_decides(self):
         repro = {"command": "python tick.py might", "cwd": "core"}
         sent = {}

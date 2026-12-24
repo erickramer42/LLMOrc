@@ -58,7 +58,7 @@ class SwitchTests(unittest.TestCase):
         got = probe()
         self.assertEqual((got["reviewer"], got["header"]), (got["bare"], got["bare_header"]))
         self.assertEqual((got["prompt"], got["pack"], got["lean"], got["judge"]),
-                         ("v11.4-marked-intent", "f3-diff-authoritative", False, "j30-hosted-never-releases"))
+                         ("v11.4-marked-intent", "f3-diff-authoritative", False, "j32-hunk-sides-short-lines"))
         self.assertEqual(got["pinned"], "142ac5d0268352f7aaa02d1c6904a8b96fa73e132aa48e9f9a083555d922e867")
 
     def test_on_the_checklist_ends_the_prompt_and_the_versions_name_the_lean_pack(self):
@@ -67,7 +67,7 @@ class SwitchTests(unittest.TestCase):
         self.assertEqual(got["header"], got["bare_header"] + "\n\n" + local_reader.CHECKLIST)
         self.assertEqual((got["prompt"], got["pack"], got["lean"], got["judge"]),
                          ("v11.4-marked-intent+combined4", "f10-diff-facts-lean-flow-hunk-lines", True,
-                          "j31-comment-state-hosted-never-releases"))
+                          "j33-comment-state-hunk-sides"))
 
     def test_on_wins_over_the_plain_facts_setting(self):
         got = probe(LLMORCH_LOCAL_READER_COMBINED="1", LLMORCH_PACK_FACTS="1")

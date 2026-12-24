@@ -13,6 +13,7 @@ from tasks import (
     pr_armed_approval,
     pr_dismiss,
     pr_full_read,
+    pr_hosted,
     pr_labels,
     pr_lane,
     pr_merged,
@@ -270,8 +271,8 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> st
             return (f"fetch: {head[:12]} is not in the clone "
                     f"(git fetch origin pull/{number}/head)")
         return _new_head(board, proj, gh, number, head)
-    record = json.loads(path.read_text(encoding="utf-8"))
-    if record["review"]:
+    record = pr_hosted.restored(json.loads(path.read_text(encoding="utf-8")))
+    if record["review"] and not pr_hosted.needs_review(record):
         dismissed = pr_dismiss.step(board, proj, gh, number, path, record)
         return (_reviewed(board, proj, gh, number, head, path, record) + dismissed
                 + _blocked(board, proj, number, head, record))

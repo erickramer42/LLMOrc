@@ -55,6 +55,8 @@ class _Sources:
         files = {path: text}
         outcome = adjudication.judge_file_finding(finding, adjudication.file_sources(files),
                                                   adjudication.file_hunk_spans(self.diff, files))
+        if outcome == adjudication.QUOTE:
+            outcome = self._removed(finding, path)
         if outcome == adjudication.HEDGE and target["hedge_ok"]:
             return None
         return {adjudication.KEPT: None,
@@ -63,6 +65,17 @@ class _Sources:
                 adjudication.LINK: f"the {target['field']} names only code outside the "
                                    f"changed part the {what} is from",
                 }.get(outcome, "the item has no checkable content")
+
+    def _removed(self, finding: dict, path: str) -> str:
+        """judge_finding against the diff's own evidence for the file, so a quote of the lines a
+        hunk removes, which the debate's evidence check reads (judge j32), is read here too and not
+        rejected for missing from the file at the commit (board b31); QUOTE when it is not there."""
+        sources = {path: adjudication.evidence_sources(self.diff).get(path, [])}
+        where = adjudication.quote_location(finding, sources)
+        if where is None or not adjudication.before_side(sources[path], where[1]):
+            return adjudication.QUOTE
+        return adjudication.judge_finding(finding, sources, adjudication.hunk_identifiers(self.diff),
+                                          frozenset())
 
 
 def _index_context(proj: Project, commit: str, diff_text: str,

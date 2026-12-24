@@ -6,12 +6,12 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from llmorch.diff_reader import IDENT, code_like
-from tasks import kinds, pr_split_claims
+from tasks import kinds, pr_hosted, pr_split_claims
 from tasks.board import DONE, Board, TaskError
 from tasks.projects import Project, ProjectError, _glob
 from tasks.quotes import quote_lines
 
-REVIEW_RULES = "r18"
+REVIEW_RULES = "r19"
 AFTER_FIRST = "a concern after the first posted review does not hold this one"
 SIDE_B = 2 * kinds.MAX_FINDINGS
 SCOPED = 2 * SIDE_B
@@ -90,7 +90,10 @@ def plan(proj: Project, records: List[dict], head: str, state_of: Callable[[dict
     the findings that stood after it; full when that head is not an ancestor,
     the commits since it hold a merge or change nothing, it kept no standing
     list, or the changed lines since the last done and reviewed full read pass
-    FULL_LINES or half of the pull request's pr_lines."""
+    FULL_LINES or half of the pull request's pr_lines. The findings are read
+    with every pre-hc5 hosted demotion undone (pr_hosted.restored), and a
+    last read whose hosted rows cannot say where a concern came from
+    (pr_hosted.needs_review) gives a full read."""
     reads = [r for r in records if r.get("task_id") and r["head"] != head]
     number = len(reads) + 1
     full = {"read": "full", "round": number}
@@ -100,7 +103,9 @@ def plan(proj: Project, records: List[dict], head: str, state_of: Callable[[dict
     kept = [r for r in done if "standing" in r]
     if not kept:
         return full
-    last = max(kept, key=_latest)
+    last = pr_hosted.restored(max(kept, key=_latest))
+    if pr_hosted.stale_demotions(last)[1]:
+        return full
     try:
         if (proj.git("merge-base", last["head"], head).strip() != last["head"]
                 or proj.git("rev-list", "--merges", f"{last['head']}..{head}").strip()
@@ -132,6 +137,17 @@ def _grown(proj: Project, done: List[dict], head: str, pr_lines: int) -> bool:
         return True
     lines = proj.diff(max(fulls, key=_latest)["head"], head)[2]
     return lines > FULL_LINES or 2 * lines > pr_lines > 0
+
+
+QUOTE_UNREAD = re.compile(r"^the \w+ is not in |^'.*' is not one of the task's |could not be read: |"
+                          r"changed since the claim; its quotes cannot be checked$")
+
+
+def unread_blocker(item: Optional[dict], why: str) -> bool:
+    """Whether an unverified finding is a blocker the board left unverified only because its quote
+    could not be read at the commit (r19), which holds the review as an unchecked quote does; a
+    hedge or a claim naming code outside its hunk releases it."""
+    return item is not None and item.get("severity") == "blocker" and bool(QUOTE_UNREAD.search(why))
 
 
 def is_new(finding: int) -> bool:
@@ -325,12 +341,14 @@ def _earlier(record: dict, result: dict) -> Tuple[List[dict], List[dict]]:
 
 
 def pr_records(board: Board, repo: str, number: Optional[int] = None) -> List[Tuple[Path, dict]]:
-    """The records of one pull request, or of every one, with their paths."""
+    """The records of one pull request, or of every one, with their paths, each read with its
+    pre-hc5 hosted demotions undone (pr_hosted.restored)."""
     folder = board.dir.parent / "pr_reviews"
     pr = str(number) if number is not None else r"\d+"
     name = re.compile(rf"{re.escape(repo.replace('/', '__'))}_pr{pr}_[0-9a-f]{{12}}[.]json")
     paths = sorted(folder.iterdir()) if folder.is_dir() else []
-    return [(p, json.loads(p.read_text(encoding="utf-8"))) for p in paths if name.fullmatch(p.name)]
+    return [(p, pr_hosted.restored(json.loads(p.read_text(encoding="utf-8"))))
+            for p in paths if name.fullmatch(p.name)]
 
 
 def posted_before(board: Board, record: dict) -> bool:
@@ -364,7 +382,10 @@ def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
           confirmed) -> Tuple[dict, dict]:
     """The view whose result holds only what holds the review under r3, and
     the rows: follow-ups (new findings that do not hold, unverified ones
-    not confirmed) and earlier findings dropped."""
+    not confirmed) and earlier findings dropped. A new blocker unverified
+    only for its quote (unread_blocker) is no follow-up: it stays in the
+    result's unverified, so the review is no approval (r19), and the rows
+    list it under unread_quotes."""
     if view["state"] != DONE:
         return view, {"followups": [], "dropped": []}
     result = view["result"]
@@ -388,9 +409,12 @@ def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
                                     "why": note})
             why = why or (AFTER_FIRST if later and key == "concerns" else None)
             (followups.append({**item, "why": why}) if why else held[key].append(item))
+    unread = []
     for u in result.get("unverified") or []:
         item = sent(board, view, u)
-        if is_new(u["finding"]) and u["finding"] not in confirmed and item:
+        if is_new(u["finding"]) and unread_blocker(item, u["why"]):
+            unread.append({**item, "why": u["why"]})
+        elif is_new(u["finding"]) and u["finding"] not in confirmed and item:
             followups.append({**item, "why": f"unverified: {u['why']}"})
     stand, dropped = _earlier(record, result)
     held["blockers"] += [f for f in stand if f["severity"] == "blocker"]
@@ -400,10 +424,12 @@ def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
                 followups.append({**f, "why": AFTER_FIRST})
         elif f["severity"] == "concern":
             held["concerns"].append(f)
-    kept = [u for u in result.get("unverified") or [] if u["finding"] in confirmed]
+    held_quotes = {u["finding"] for u in unread}
+    kept = [u for u in result.get("unverified") or [] if u["finding"] in set(confirmed) | held_quotes]
     return ({**view, "result": {**result, **held, "unverified": kept}},
             {"followups": followups, "dropped": dropped, **({"split_notes": split_notes}
-                                                            if split_notes else {})})
+                                                            if split_notes else {}),
+             **({"unread_quotes": unread} if unread else {})})
 
 
 def after_first(board: Board, record: dict, view: dict, rows: dict) -> Tuple[dict, dict]:
@@ -479,6 +505,10 @@ def body_lines(rows: dict, line_of) -> List[str]:
     if len(new) < len(rows["followups"]):
         out += ["", f"Follow-ups found again from the last review: "
                     f"{len(rows['followups']) - len(new)}, listed at {link}"]
+    if rows.get("unread_quotes"):
+        out += ["", "Blockers whose quote the board could not read at this head (each holds this "
+                    "review):", ""]
+        out += [f"- `{f['file']}`: {f['claim']} ({f['why']})" for f in rows["unread_quotes"]]
     if rows["dropped"]:
         out += ["", "Earlier findings this push fixed or refuted:", ""]
         out += [f"- `{_where(f, line_of)}`: {f['claim']} {f['by']['verdict'].capitalize()}: "

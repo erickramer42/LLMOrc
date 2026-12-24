@@ -38,6 +38,14 @@ UNSET_VALUE = re.compile(r"\b(?:un-?initiali[sz]\w*|never initiali[sz]\w*|not in
                          r"undefined (?:values?|results?|contents?)|"
                          r"undefined (?:until|unless|when\w*|before|after|if)|unset|"
                          r"(?:never|not yet|not) (?:set|assigned|written))\b", re.I)
+
+
+def defined_shape(claim: str) -> bool:
+    """Whether a claim says a name is undefined or not a member, the shape G2's DEFINED reads: an
+    UNDEFINED phrase that is no UNSET_VALUE one (a value undefined until set, when, if)."""
+    return bool(UNDEFINED.search(claim)) and not UNSET_VALUE.search(claim)
+
+
 OVERRUN = re.compile(r"\b(?:overflows?|out[- ]of[- ]bounds|overruns?|over-?reads?|"
                      r"past the end|beyond the (?:end|bounds))\b", re.I)
 CLAMP = re.compile(r"\b(?:std::)?(?:min|qMin|qBound|clamp)\s*\(")
@@ -281,7 +289,7 @@ def claim_gate(evidence: dict, ctx: GateContext) -> Optional[str]:
     erase or free) quotes a file the diff removes no line of (judge j30:
     a claim on a removal may quote the line beside it)."""
     claim = evidence.get("assertion", "")
-    if UNDEFINED.search(claim) and not UNSET_VALUE.search(claim):
+    if defined_shape(claim):
         names = claim_identifiers(claim) | set(MEMBER.findall(claim))
         if names and all(_defined(n, ctx) for n in names):
             return DEFINED

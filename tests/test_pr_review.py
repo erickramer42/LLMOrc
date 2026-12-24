@@ -220,10 +220,22 @@ class FlowTests(PullTestCase):
         pr_review.review(self.board, "demo", 5, self.gh)
         self.assertEqual(len(self.fake.posted), 1)
 
-    def test_an_unverified_item_is_a_follow_up_row_and_alone_never_holds(self):
+    def test_an_unverified_concern_is_a_follow_up_row_and_an_unread_blocker_quote_holds(self):
         self.fake.pull["labels"] = [{"name": "safety"}]
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
         missing = blocker(quote="tick(42);", claim="tick() is never called.")
+        self.answer(rec["task_id"], [missing])
+        self.board.submit_result(rec["task_id"], "lumo", [missing], "Read core/a.cpp (full).")
+        out = pr_review.review(self.board, "demo", 5, self.gh)
+        self.assertEqual((out["review"]["event"], out["review"]["followups"]), (COMMENT, []))
+        self.assertIn("Not every quote could be checked against the code, so this is not an approval.",
+                      out["review"]["body"])
+        self.assertIn("Blockers whose quote the board could not read at this head (each holds this review):"
+                      "\n\n- `core/a.cpp`: tick() is never called. (the quote is not in core/a.cpp at ",
+                      out["review"]["body"])
+        self.fake.pull["head"]["sha"] = self.head = self.commit_on(self.head, "core/a.cpp", "int f = 1;\n")
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        missing = dict(missing, severity="concern")
         self.answer(rec["task_id"], [missing])
         self.board.submit_result(rec["task_id"], "lumo", [missing], "Read core/a.cpp (full).")
         out = pr_review.review(self.board, "demo", 5, self.gh)
@@ -237,8 +249,8 @@ class FlowTests(PullTestCase):
                          ["tick() is never called."])
 
     def test_a_later_review_lists_only_the_follow_ups_the_last_review_did_not(self):
-        seen = blocker(quote="tick(42);", claim="tick() is never called.")
-        fresh = blocker(finding=1, quote="tock(7);", claim="tock() is never called.")
+        seen = blocker(severity="concern", quote="tick(42);", claim="tick() is never called.")
+        fresh = blocker(finding=1, severity="concern", quote="tock(7);", claim="tock() is never called.")
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
         self.answer(rec["task_id"], [seen])
         self.board.submit_result(rec["task_id"], "lumo", [seen], "Read core/a.cpp (full).")

@@ -30,9 +30,11 @@ NEAR_LINES = 20
 MIN_REASON_WORDS = hosted_check.MIN_REASON_WORDS
 MARKUP = re.compile(r"(?<![\w.])@[A-Za-z0-9]|<[A-Za-z!/?]")
 MARKUP4 = re.compile(r"@\w|https?:|www\.|\]\(|!\[|#\d|&#?\w+;|```|<[A-Za-z!/?]", re.I)
-POSTABLE = re.compile(r"[A-Za-z0-9_ ,.;:'\"()=+<>!?-]+")
-AUTOLINK = re.compile(r"(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])|\bGH-\d|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,}\b|"
-                      r"\b[A-Za-z][A-Za-z0-9+.-]*:(?=\S)|:[a-z0-9_+-]+:|<[A-Za-z!/?]", re.I)
+POSTABLE = re.compile(r"[A-Za-z0-9_ ,.;:'\"()=+<>!?\[\]{}&*/%#-]+")
+AUTOLINK = re.compile(r"(?<![A-Za-z0-9])_(?=\S).*(?<=\S)_(?![A-Za-z0-9])|\*(?=\S).*(?<=\S)\*|^\s*#|\]\s*\[|"
+                      r"[A-Za-z0-9]/[A-Za-z0-9]|"
+                      r"\bGH-\d|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,}\b|"
+                      r"(?<![:\w])[A-Za-z][A-Za-z0-9+.-]*:(?=[^\s:])|:[a-z0-9_+-]+:|<[A-Za-z!/?]", re.I)
 
 
 class Facts(NamedTuple):
@@ -141,8 +143,12 @@ def _reason_held_rl4(reason: str) -> Optional[str]:
 
 
 def _reason_held_rl5(reason: str) -> Optional[str]:
-    """rl5 posts a reason made only of POSTABLE characters (letters, digits, spaces and plain
-    punctuation, so no markup, mention, path or fence can form) with no AUTOLINK shape."""
+    """rl5 posts a reason made only of POSTABLE characters (letters, digits, spaces, plain
+    punctuation and what C++ names, subscripts, operators and format specifiers use: [] {} & * / %
+    #, so no mention, fence or HTML can form) with no AUTOLINK shape (a pair of _ or * that could
+    open and close emphasis, a leading # heading, a reference link, a slash between two words, as a
+    path or owner/repo has, a GH- number, a hex sha, a scheme with no second colon after it, an
+    emoji code, a tag); rl4's MARKUP4 holds links, images, entities and issue numbers first."""
     if not POSTABLE.fullmatch(reason.strip()) or AUTOLINK.search(reason):
         return "the hosted reason has a character or a shape the review would not post as plain text"
     return None
@@ -159,7 +165,7 @@ def _shape_held(row: dict, blocker: dict, facts: Facts) -> Optional[str]:
         return "the hosted row carries an error or a demotion"
     if not facts.diff.strip() or not facts.checked.strip() or not facts.texts.get(blocker["file"], "").strip():
         return "the read's diff, the diff at this head or the blocker's own file is empty"
-    if blocker_gates.UNDEFINED.search(blocker["claim"]):
+    if blocker_gates.defined_shape(blocker["claim"]):
         return "a claim that a name is undefined or not a member waits for a hand check"
     if not re.search(r"\w", code_part(row["quote"])):
         return "the hosted quote holds no code"
