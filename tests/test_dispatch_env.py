@@ -187,10 +187,14 @@ class DenyRules(unittest.TestCase):
         rules = deny_commands.load_rules(dispatch_deny.write(cfg, self.root / "deny.json", branch="dispatch/r2-tools-a"))
         other = ["git push -q -u origin HEAD:refs/heads/dispatch/r2-tools-a-fix 2>&1 | tail -3",
                  "git -C X:/trees/r2 push origin HEAD:dispatch/r2-tools-a-fix", "git push -u origin dispatch/other",
-                 "git push origin refs/heads/feature-x", "git push origin HEAD:fix/r2", 'git push origin "HEAD:dispatch/r2-tools-ab"']
+                 "git push origin refs/heads/feature-x", "git push origin HEAD:fix/r2", 'git push origin "HEAD:dispatch/r2-tools-ab"',
+                 "git push origin v9.9.9", "git push origin HEAD:v9.9.9", "git push -u origin HEAD v9",
+                 "git push origin dispatch/r2-tools-a v9"]
         own = ["git push -u origin HEAD", "git push", "git -C X:/trees/r2 push -u origin HEAD:refs/heads/dispatch/r2-tools-a",
                "git push origin dispatch/r2-tools-a", "git push origin HEAD:dispatch/r2-tools-a 2>&1 | tail -3",
-               "git push https://github.com/o/r HEAD", "git -C X:/trees/r2 status"]
+               "git push https://github.com/o/r HEAD", "git -C X:/trees/r2 status", "git push origin +HEAD:dispatch/r2-tools-a",
+               "git push --force-with-lease origin HEAD:refs/heads/dispatch/r2-tools-a",
+               "git push -q origin HEAD:dispatch/r2-tools-a 2>&1"]
         for command in other:
             for tool in ("Bash", "PowerShell"):
                 with self.subTest(command=command, tool=tool):

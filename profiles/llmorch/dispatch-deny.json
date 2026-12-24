@@ -51,7 +51,7 @@
     {
       "id": "job-no-live-model-orchestrator",
       "tools": ["shell"],
-      "match": "(?i)(?:\\b(?:python[\\d.]*|py|uv[ \\t]+run)(?:\\.exe)?\\b[^\\n;&|]*?|(?:^|[;&|(])[ \\t]*)(?<![\\w-])(?:[^\\s;&|<>'\"]*[/\\\\.])?orchestrator(?:\\.py)?\\b(?!\\.(?!py\\b))(?![^\\n;&|<>`$()]*?[ \\t]--no-llm(?=[\\s;&|]|$))",
+      "match": "(?i)(?:\\b(?:python[\\w.]*|py|pypy[\\w.]*|uv[ \\t]+run)(?:\\.exe)?\\b(?![ \\t]+-m[ \\t]+(?:py_compile|compileall|pyflakes|ruff|black)\\b)[^\\n;&|]*?|(?:^|[;&|(])[ \\t]*(?:(?:cmd(?:\\.exe)?[ \\t]+/[cCkK]|start|call|exec|nohup|timeout[ \\t]+\\d+|&)[ \\t]+)*[\\\"']?)(?<![\\w-])(?:[^\\s;&|<>'\"]*[/\\\\.])?orchestrator(?:\\.py)?\\b(?!\\.(?!py\\b))(?![^\\n;&|<>`$()]*?[ \\t]--no-llm(?=[\\s;&|]|$))|\\borchestrator\\.py\\b[^\\n;&]*\\|[ \\t]*(?:python[\\w.]*|py|pypy[\\w.]*)(?:\\.exe)?\\b",
       "message": "a dispatcher job never runs a live model (it holds the GPU): use --no-llm or the unit tests, and leave model runs to an interactive lane"
     },
     {

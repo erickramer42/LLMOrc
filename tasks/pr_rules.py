@@ -645,7 +645,8 @@ def followups_path(board: Board, repo: str) -> Path:
 def keep(board: Board, record: dict, view: dict, rows: dict, gone: List[Tuple[dict, str]]) -> None:
     """Keeps the rules, the follow-ups, the blockers' checks and what stands
     on the posted review's record (a blocker whose quote could not be read
-    included, so a later delta read carries it), and appends each follow-up for the hand
+    included, so a later delta read carries it, and a blocker only a settled comment
+    refuted, kept a blocker, ADR-0094), and appends each follow-up for the hand
     labels (ADR-0002, Thirty-Third Measurement)."""
     record["review"]["review_rules"] = REVIEW_RULES
     if rows.get("checks"):
@@ -660,7 +661,8 @@ def keep(board: Board, record: dict, view: dict, rows: dict, gone: List[Tuple[di
     refuted = {i["finding"] for i, _ in gone}
     result = view.get("result") or {}
     record["standing"] = [{k: f[k] for k in STANDING_KEYS}
-                          for f in (result.get("blockers") or []) + (result.get("concerns") or [])
+                          for f in (result.get("blockers") or []) + (result.get("settled_only") or [])
+                          + (result.get("concerns") or [])
                           + (rows.get("unread_quotes") or []) if f["finding"] not in refuted]
     if not rows["followups"]:
         return

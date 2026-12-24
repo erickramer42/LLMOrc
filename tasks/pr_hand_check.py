@@ -202,9 +202,9 @@ def gate(board: Board, repo: str, record: dict, view: dict, checks: dict, on: bo
             for b in result["blockers"] if b["finding"] in done]
     if not hand:
         return view, checks, waiting
-    demoted = [{**b, "severity": "concern"} for b in result["blockers"] if b not in blockers]
+    settled = [b for b in result["blockers"] if b not in blockers and done[b["finding"]].get("source") == SETTLED]
+    demoted = [{**b, "severity": "concern"} for b in result["blockers"] if b not in blockers + settled]
     concerns = sorted(list(result["concerns"]) + demoted, key=lambda i: i["finding"])
-    settled = [b["finding"] for b in demoted if done[b["finding"]].get("source") == SETTLED]
     return ({**view, "result": {**result, "blockers": blockers, "concerns": concerns,
                                 **({"settled_only": settled} if settled else {})}},
             {**checks, "hand": hand}, waiting)
@@ -270,7 +270,7 @@ def _fenced(text: str) -> str:
 
 def line(check: dict) -> str:
     said = ("holds: confirmed by hand" if check["verdict"] == CONFIRMED
-            else "kept as a concern: settled by comment" if "settled" in check
+            else "stands until a hand check: settled by comment only" if "settled" in check
             else "kept as a concern: refuted by hand")
     out = f"{said} from `{check['by_file']}`: {check['reason']}"
     return f"{out}\n\n{_fenced(check['by_quote'])}" if check["by_quote"].strip() else out

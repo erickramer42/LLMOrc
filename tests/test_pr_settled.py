@@ -10,7 +10,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import pr_dismiss, pr_hand_check, pr_review, pr_settled  # noqa: E402
+from tasks import pr_armed_approval, pr_dismiss, pr_hand_check, pr_review, pr_settled  # noqa: E402
 from tasks.pr_review import APPROVE, COMMENT, REQUEST_CHANGES  # noqa: E402
 from tasks.projects import ProjectError, load_project  # noqa: E402
 from test_pr_review import NEW_LINE, PullTestCase, blocker, view  # noqa: E402
@@ -18,7 +18,7 @@ from test_tasks import _git  # noqa: E402
 
 OWNER = "the-owner"
 BOTH = "Read core/a.cpp (full), core/b.cpp (full)."
-HOLD = "kept as a concern: settled by comment"
+HOLD = "stands until a hand check: settled by comment only"
 
 
 def comment(n: int, body: str, who: str = "dev-a") -> dict:
@@ -219,6 +219,8 @@ class SettleFlowTests(SettledCase):
         self.assertIn("settled by a comment only", self.fake.posted[0]["body"])
         record = json.loads(pr_review.record_path(self.board, "owner/demo", 5, self.head).read_text(encoding="utf-8"))
         self.assertFalse(pr_dismiss._read_clear(self.board, self.proj, record))
+        self.assertEqual([s["severity"] for s in record["standing"]], ["blocker"])
+        self.assertEqual(pr_armed_approval._blocked(self.board, self.proj, record), "a blocker stands at this head")
         self.assertEqual([r["status"] for r in self.settled_rows()], ["unverified", "settled"])
         self.assertEqual(read["head"], self.head)
         pr_hand_check.check_blocker(self.board, self.proj, 5, self.head, 0, pr_hand_check.REFUTED,
@@ -227,6 +229,18 @@ class SettleFlowTests(SettledCase):
         self.assertEqual(out["review"]["event"], APPROVE)
         later = self.commit(self.head, {"core/b.cpp": "int z;\n"})
         self.assertEqual([s["by_hand"] for s in self.read_at(later, [blocker()], BOTH)["settled_before"]], [False])
+
+    def test_a_blocker_only_a_settled_line_refutes_is_carried_by_the_next_heads_silent_delta_read(self):
+        self.read_at(self.head, [blocker()])
+        self.assertEqual(pr_review.review(self.board, "demo", 5, self.gh)["review"]["event"], REQUEST_CHANGES)
+        self.say(comment(1, "settled core/a.cpp:2: rule rules/core.md#core"))
+        events = []
+        for name in ("core/b.cpp", "core/c.cpp"):
+            self.head = self.commit(self.head, {name: "int z;\n"})
+            self.read_at(self.head, [], f"Read {name} (full).")
+            events.append(pr_review.review(self.board, "demo", 5, self.gh)["review"]["event"])
+        self.assertEqual(events, [COMMENT, REQUEST_CHANGES])
+        self.assertEqual(self.fake.dismissed, [])
 
     def test_the_owners_accepted_line_is_context_too_and_only_a_hand_check_approves(self):
         self.say(comment(1, "settled core/a.cpp:2: accepted", OWNER))
