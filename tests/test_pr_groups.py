@@ -163,8 +163,17 @@ class GroupPlanTests(GroupCase):
 
     def test_a_group_whose_diff_differs_from_the_cut_is_not_read(self):
         head = self.head()
-        with mock.patch.object(pr_groups, "_sections", side_effect=[{"src/m0.cpp": 1}, {}]):
+        real, calls = pr_groups._sections, []
+
+        def altered(text):
+            calls.append(1)
+            got = real(text)
+            return got if len(calls) != 2 else {p: ("not the cut's header", hunks) for p, (_, hunks) in got.items()}
+        with mock.patch.object(pr_groups, "_sections", side_effect=altered):
             self.assertIsNone(pr_groups.plan(self.proj, self.base, head))
+        self.assertGreaterEqual(len(calls), 2)
+        with mock.patch.object(pr_groups, "_sections", side_effect=real):
+            self.assertIsNotNone(pr_groups.plan(self.proj, self.base, head))
 
 
 def replace_moves_off(proj):

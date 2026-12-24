@@ -179,6 +179,12 @@ class DispatchTests(LineCase):
         self.assertEqual(len(self.sent), 2)
         self.assertTrue(self.sent[1].endswith(": green"))
 
+    def test_a_red_second_attempt_nobody_infra_reran_is_not_called_an_infra_rerun(self):
+        self.gh.jobs[12] = [job(1, "tests")]
+        self.deliver(payload(rid=12, attempt=2))
+        self.assertEqual(self.sent, [f"CI 12 feat/x@{A[:12]}: red (failure): tests, step Run ./fuzz.sh"])
+        self.assertNotIn("infra rerun", self.sent[0])
+
     def test_a_run_red_on_infrastructure_alone_is_rerun_once_and_told_only_when_the_rerun_is_red(self):
         self.gh.jobs, self.gh.logs = {11: [job(1, "tests")]}, {1: INFRA_LOG}
         self.deliver(payload())

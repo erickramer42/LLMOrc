@@ -21,7 +21,9 @@ class CiTriggers(unittest.TestCase):
 
     def test_pr_text_runs_on_pull_requests_only(self):
         text = (WORKFLOWS / "pr-text.yml").read_text(encoding="utf-8")
-        self.assertNotIn("push:", text)
+        block = re.search(r"^on:\r?\n((?:[ \t]+.*\n|\r?\n)+)", text, re.M)
+        self.assertIsNotNone(block, "pr-text.yml needs a block-form on: so its trigger keys can be read")
+        self.assertEqual(re.findall(r"^  (\w+):", block.group(1), re.M), ["pull_request"])
 
 
 if __name__ == "__main__":

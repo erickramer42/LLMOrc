@@ -138,7 +138,7 @@ class WriteSites(Switch):
     def refused(self, call, calls):
         with self.assertRaises(stop_writes.WritesStopped):
             call()
-        self.assertEqual(calls, [])
+        self.assertEqual(calls() if callable(calls) else calls, [])
 
     def test_github_writes(self):
         run = Recorder()
@@ -164,8 +164,8 @@ class WriteSites(Switch):
         self.assertEqual(len(run.calls), 1)
 
     def test_a_session_message(self):
-        with mock.patch("builtins.open") as opened, mock.patch("socket.socket") as sock:
-            self.refused(lambda: pr_notify.send("pipe", b"x"), opened.mock_calls + sock.mock_calls)
+        with mock.patch.object(pr_notify, "open", create=True) as opened, mock.patch("socket.socket") as sock:
+            self.refused(lambda: pr_notify.send("pipe", b"x"), lambda: opened.mock_calls + sock.mock_calls)
 
     def test_a_push_of_fix_pr(self):
         run = Recorder()
@@ -184,7 +184,7 @@ class WriteSites(Switch):
         proj.name = "widgets"
         with mock.patch.object(main_conflicts, "_bytes") as raw:
             self.refused(lambda: main_conflicts._push(proj, Path("."), {"branch": "b", "head": "h"}, "c"),
-                         raw.mock_calls + proj.git.mock_calls)
+                         lambda: raw.mock_calls + proj.git.mock_calls)
 
     def test_the_keeper_types_and_clicks_nothing(self):
         cfg = mock.Mock(page_url_part="", input_selector="i", new_chat_selector="n", new_chat_url="u")
