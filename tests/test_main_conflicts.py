@@ -181,6 +181,27 @@ class MainConflicts(unittest.TestCase):
         self.assertEqual(len(self.sent), 1)
         self.assertIn("fix-pr 9", self.sent[0])
 
+    def test_a_push_is_refused_when_the_branch_moved_before_it_or_did_not_land_after_it(self):
+        head, onto = self.repo.fork({"CHANGELOG.md": log(A)}, {"CHANGELOG.md": log(A, B)},
+                                    {"CHANGELOG.md": log(A, C)})
+
+        def moves(repo, main):
+            git(self.repo.origin, "update-ref", "refs/heads/pr", onto)
+            return []
+        lines, settled = self.handle(head, onto, check=moves)
+        self.assertFalse(settled)
+        self.assertTrue(any(f"pr moved since {head[:8]}" in x for x in lines), lines)
+        self.assertEqual(self.repo.remote(), onto)
+        self.setUp()
+        head, onto = self.repo.fork({"CHANGELOG.md": log(A)}, {"CHANGELOG.md": log(A, B)},
+                                    {"CHANGELOG.md": log(A, C)})
+        hook = self.repo.origin / "hooks" / "post-receive"
+        hook.write_text(f"#!/bin/sh\ngit update-ref refs/heads/pr {head}\n", encoding="utf-8", newline="\n")
+        hook.chmod(0o755)
+        lines, settled = self.handle(head, onto)
+        self.assertFalse(settled)
+        self.assertTrue(any("did not land on pr" in x for x in lines), lines)
+
 
 if __name__ == "__main__":
     unittest.main()

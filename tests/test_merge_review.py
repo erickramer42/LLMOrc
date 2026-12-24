@@ -145,6 +145,7 @@ class MergeReviewTests(PullTestCase):
         self.assertEqual([self.board.peek(m["task_id"])["state"] for m in out["merges"]],
                          ["withdrawn"] * 2)
         rows = self.ledger()
+        self.assertEqual(len(rows), 2)
         self.assertTrue(all(e["estimated"] and e["cost_usd"] > 0 for e in rows))
         self.assertIsNone(self.record(self.squash))
         self.assertNotIn("merge-review-", _git(self.root, "worktree", "list"))

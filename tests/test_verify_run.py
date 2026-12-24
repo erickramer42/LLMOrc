@@ -31,6 +31,15 @@ if mode == "slow":
 if mode == "garbage":
     print("not json")
     sys.exit(2)
+errors = {"error_result": (True, "error_max_turns"), "error_flag": (True, "success"),
+          "error_subtype": (False, "error_during_execution")}
+if mode in errors:
+    os.makedirs("tests", exist_ok=True)
+    with open("tests/test_verify_probe.py", "w", encoding="utf-8") as f:
+        f.write("import unittest\\n")
+    flag, subtype = errors[mode]
+    print(json.dumps({"is_error": flag, "subtype": subtype, "result": "stopped"}))
+    sys.exit(0)
 if mode == "write":
     os.makedirs("tests", exist_ok=True)
     with open("tests/test_verify_probe.py", "w", encoding="utf-8") as f:
@@ -199,6 +208,12 @@ class CliWorkerTests(unittest.TestCase):
                 got = self.work(mode, **kw)
                 self.assertTrue(got["error"].startswith(start), got)
                 self.assertIsNone(got["probe"])
+        for mode, start in (("error_result", "cli error_max_turns"), ("error_flag", "cli success"),
+                            ("error_subtype", "cli error_during_execution")):
+            with self.subTest(mode):
+                got = self.work(mode)
+                self.assertTrue(got["error"].startswith(start), got)
+                self.assertEqual(got["probe"], PROBE_TEXT)
         self.assertEqual(self.trees(), 1)
 
 

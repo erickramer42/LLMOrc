@@ -104,6 +104,24 @@ class ModeTests(PullTestCase):
         self.fake.pull["draft"] = True
         self.assertEqual(self.watch(), ["#5 check: would do nothing, a draft; nothing posted"])
 
+    def test_check_and_threads_only_leave_a_held_pull_request_a_draft_and_a_withdrawn_read_alone(self):
+        pr_watch.hold(self.board, "demo", 5, "lane D lands first")
+        self.label("m:check")
+        self.assertEqual(self.watch(), ["#5 check: would do nothing, held (lane D lands first); "
+                                        "nothing posted"])
+        self.label("m:threads")
+        self.assertEqual(self.watch(), ["#5 held: lane D lands first"])
+        pr_watch.hold(self.board, "demo", 5, None)
+        self.fake.pull["draft"] = True
+        self.assertEqual(self.watch(), ["#5 skipped: a draft"])
+        self.fake.pull["draft"] = False
+        self.label("m:check")
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.board.withdraw(rec["task_id"], "the worker stopped")
+        self.assertEqual(self.watch(), [f"#5 check: would replace or stop the read {rec['task_id']} "
+                                        "(withdrawn); nothing posted"])
+        self.assertEqual((self.fake.posted, self.record()["review"]), ([], None))
+
     def test_check_counts_the_replies_a_drive_pass_would_answer(self):
         self.commented()
         self.label("safety", "m:check")
