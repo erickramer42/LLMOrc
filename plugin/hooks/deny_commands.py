@@ -123,6 +123,16 @@ def _full(base: str, directory: str) -> Optional[str]:
     return os.path.normpath(os.path.join(base, directory))
 
 
+def _git_word(word: str) -> str:
+    """A word that runs git, path-qualified or as git.exe in any case, read as git."""
+    return "git" if re.fullmatch(r"(?i)(?:.*[\\/])?git(?:\.exe)?", word) else word
+
+
+def _expands(path: str) -> bool:
+    """A path the shell rewrites before git sees it (a variable or a ~), which git status would read as written."""
+    return path.startswith("~") or "$" in path
+
+
 def _fresh(path: str, fresh: Set[str]) -> bool:
     """Whether the path is in a tree a git worktree add earlier in the command makes."""
     key = os.path.normcase(path)
@@ -207,25 +217,64 @@ def _unfollowed(words: List[str]) -> bool:
     return "git" in words and words.index("git") != 0 and words[0] not in MOVES
 
 
+def _split(command: str) -> Optional[List[str]]:
+    """The command's parts and the separators between them, as SEPARATED.split gives them, but read the way the shell
+    reads them: a separator inside quotes or after an escape does not split, and a comment is dropped to its line's end.
+    None for a quote left open, a substitution or a heredoc, whose text the split cannot follow."""
+    if "$(" in command or "`" in command or "<<" in command:
+        return None
+    parts: List[str] = []
+    current: List[str] = []
+    i, word_start = 0, True
+    while i < len(command):
+        c = command[i]
+        found = None if c in "\\'\"#" else SEPARATED.match(command, i)
+        if c == "\\":
+            current.append(command[i:i + 2])
+            i, word_start = i + 2, False
+        elif c in "'\"":
+            end = i + 1
+            while end < len(command) and command[end] != c:
+                end += 2 if c == '"' and command[end] == "\\" else 1
+            if end >= len(command):
+                return None
+            current.append(command[i:end + 1])
+            i, word_start = end + 1, False
+        elif c == "#" and word_start:
+            end = command.find("\n", i)
+            i = len(command) if end < 0 else end
+        elif found:
+            parts += ["".join(current), found.group()]
+            current, i, word_start = [], found.end(), True
+        else:
+            current.append(c)
+            i, word_start = i + 1, c.isspace()
+    return parts + ["".join(current)]
+
+
 def _steps(command: str) -> Optional[List[Tuple[str, bool]]]:
-    """The commands of a line, each with whether only && follows it, so that none after it runs if it fails; None when
-    a cd may not hold for a command after it: a line with a cd and a pipe, a background job or an ||, a cd an && makes
-    depend on a command before it with a command after it that runs either way, or a PowerShell location command."""
+    """The commands of a line, each with whether it surely runs before the next and only && follows it, so that none after
+    it runs if it fails or was skipped; None when a cd may not hold for a command after it: a line with a cd and a pipe,
+    a background job or an ||, a cd an && makes depend on a command before it with a command after it that runs either
+    way, or a PowerShell location command; or when the line cannot be split as the shell splits it."""
     if OTHER_MOVE.search(command):
         return None
-    parts = SEPARATED.split(command.strip())
+    parts = _split(command.strip())
+    if parts is None:
+        return None
     if MOVE_WORD.search(command) and any(s in ("|", "||", "&") for s in parts[1::2]):
         return None
     steps: List[Tuple[str, bool]] = []
     between: List[str] = []
-    last_move = False
+    last_move = ored = False
     for k, part in enumerate(parts):
         if k % 2:
             between.append(part)
+            ored = part == "||" or ored and part not in (";", "\n", "&")
             continue
         if not part.strip():
             continue
-        anded = all(s == "&&" for s in parts[k + 1::2])
+        anded = not ored and all(s == "&&" for s in parts[k + 1::2])
         move = part.split()[0] in MOVES
         if move and "&&" in between and not last_move and not anded:
             return None
@@ -255,13 +304,13 @@ def paths_clean(command: str, cwd: str) -> bool:
     if steps is None:
         return False
     for segment, anded in steps:
-        if "git" not in segment and not MOVE_WORD.search(segment) and not re.search(r"[(){}`]|GIT_", segment):
+        if "git" not in segment.lower() and not MOVE_WORD.search(segment) and not re.search(r"[(){}`]|GIT_", segment):
             fresh.clear()
             continue
         if "\\" in segment:
             return False
         try:
-            words = shlex.split(segment)
+            words = [_git_word(w) for w in shlex.split(segment)]
         except ValueError:
             return False
         if not words:
@@ -287,7 +336,7 @@ def paths_clean(command: str, cwd: str) -> bool:
             if not {"checkout", "restore"} & set(git):
                 continue
             found = _restored(git, here, fresh)
-            if found is None:
+            if found is None or any(_expands(p) for p in found[1]):
                 return False
             restores += 1
             if not _fresh(found[0], fresh):
