@@ -102,11 +102,36 @@ def _text_held(board: Board, proj: Project, pull: dict, held: post_text.TextHeld
     return f"held: {why}"
 
 
+def note_held(board: Board, held: post_text.TextHeld) -> str:
+    """The hold of a review held outside a pass (post_text.keep), as _text_held writes it."""
+    project, number, head = held.at
+    return _text_held(board, pr_review.github_project(board, project), {"number": number, "head": head}, held)
+
+
 def _guarded_step(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int, str], drafts: bool) -> str:
     """One pull request's step with the text a person released passing check; a text hold stays at a new head, so
-    only a person's release lifts it, never a job's push."""
-    with post_text.released(board.dir.parent, proj.name, pull["number"], pull["head"]):
-        return _step(board, proj, gh, pull, held, drafts)
+    only a person's release lifts it, never a job's push. A review held in the step, saved in its record as the
+    posted one is (pr_review._post), holds the pull request, also when the step then fails."""
+    with post_text.collecting() as kept:
+        try:
+            with post_text.released(board.dir.parent, proj.name, pull["number"], pull["head"],
+                                    _posted_body(board, proj, pull)):
+                line = _step(board, proj, gh, pull, held, drafts)
+        except BaseException:
+            if kept:
+                _text_held(board, proj, pull, kept[0])
+            raise
+    return _text_held(board, proj, pull, kept[0]) if kept else line
+
+
+def _posted_body(board: Board, proj: Project, pull: dict) -> Optional[str]:
+    """The body of the review posted at the head, None when none is or its record cannot be read."""
+    path = pr_review.record_path(board, proj.github, pull["number"], pull["head"])
+    try:
+        review = json.loads(path.read_text(encoding="utf-8")).get("review") if path.is_file() else None
+    except (OSError, ValueError):
+        return None
+    return review.get("body") if isinstance(review, dict) and not review.get("text_held") else None
 
 
 def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
@@ -315,7 +340,9 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> st
                     f"(git fetch origin pull/{number}/head)")
         return _new_head(board, proj, gh, number, head)
     record = json.loads(path.read_text(encoding="utf-8"))
-    if record["review"] and not pr_review.text_held(record):
+    if pr_review.text_held(record):
+        return pr_review.post_released(gh, proj, number, head, path, record)
+    if record["review"]:
         dismissed = pr_dismiss.step(board, proj, gh, number, path, record)
         return (_reviewed(board, proj, gh, number, head, path, record) + dismissed
                 + _blocked(board, proj, number, head, record))

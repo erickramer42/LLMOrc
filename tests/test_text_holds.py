@@ -1,6 +1,7 @@
 """A text the text check holds, as pr-watch and the dispatcher keep it held, release it and take back an approval."""
 
 import clean_env  # noqa: F401  # isort: skip
+import itertools
 import json
 import sys
 import unittest
@@ -25,6 +26,8 @@ REFUSED = ["Generated with"]
 ATTRIBUTED = "Generated " + "with an AI tool"
 TORN = [("cut", b"{\"demo\": {\"5\": {\"head\""), ("a list", b"[]"), ("a number for a project", b"{\"demo\": 3}"),
         ("bad bytes", b"\xff\xfe{}"), ("empty", b"")]
+FIXED_ITEM = {"earlier": 0, "verdict": "fixed", "file": "core/a.cpp", "quote": "int fixed = 1;",
+              "reason": "fixed bounds every tick."}
 
 
 def held_error(text="A robust fix."):
@@ -73,7 +76,7 @@ class HeldTexts(PullTestCase):
                 for number in (5, 6):
                     with self.assertRaisesRegex(ValueError, "text_holds.json.bad keeps held texts"):
                         post_text.holding(records, "demo", number, self.head)
-        self.assertEqual(self.posted(), [(REQUEST_CHANGES, post_text.fixed(5))] * len(TORN))
+        self.assertEqual(self.posted(), [(REQUEST_CHANGES, post_text.fixed(5))])
 
     def test_a_held_request_for_changes_posts_fixed_words_and_a_release_holds_until_the_review_posts(self):
         line = self.held_blocker()
@@ -94,6 +97,18 @@ class HeldTexts(PullTestCase):
                          (None, None))
         with post_text.released(records, "demo", 5, self.head), self.assertRaises(post_text.TextHeld):
             post_text.check("another text", "A robust other text.")
+
+    def test_a_released_hold_whose_clear_fails_as_its_review_posts_clears_on_the_next_pass(self):
+        self.held_blocker()
+        pr_watch.hold(self.board, "demo", 5, None)
+        with mock.patch.object(post_text, "_write", side_effect=PermissionError(13, "in use")):
+            self.assertIn("posted: REQUEST_CHANGES", self.watch()[0])
+        records = self.board.dir.parent
+        self.assertIn("released", post_text.holding(records, "demo", 5, self.head))
+        self.watch()
+        self.assertEqual((post_text.entry(records, "demo", 5), post_text.holding(records, "demo", 5, self.head)),
+                         (None, None))
+        self.assertEqual([e for e, _ in self.posted()], [REQUEST_CHANGES, REQUEST_CHANGES])
 
     def test_a_text_hold_stays_at_a_new_head_and_a_release_keeps_the_hand_reason(self):
         self.held_blocker()
@@ -197,14 +212,49 @@ class HeldTexts(PullTestCase):
         self.assertEqual({k: saved["review"][k] for k in ("event", "id", "body", "text_held")},
                          {"event": REQUEST_CHANGES, "id": fixed_id, "body": post_text.fixed(5), "text_held": True})
 
-    def test_the_fixed_words_review_is_dismissed_once_a_later_head_reads_clean(self):
+    def held_then_pushed(self):
+        clock = (f"2026-12-24T00:{i // 60 % 60:02d}:{i % 60:02d}Z" for i in itertools.count())
+        self.enterContext(mock.patch.object(pr_review, "_now", side_effect=clock))
         self.held_blocker()
         fixed_id = self.fake.threads["pulls/5/reviews"][-1]["id"]
         self.push(self.commit_on(self.head, "core/a.cpp", "int fixed = 1;\n"))
         self.watch()
         pr_watch.hold(self.board, "demo", 5, None)
         line, = self.watch()
-        self.answer(line.split()[3], [], note="Read core/a.cpp (full).")
+        self.assertIn("submitted: read", line)
+        return fixed_id, line.split()[3]
+
+    def test_a_blocker_held_at_one_head_carries_into_the_delta_read_of_the_next(self):
+        _, task = self.held_then_pushed()
+        saved = json.loads(pr_review.record_path(self.board, "owner/demo", 5, self.fake.pull["head"]["sha"])
+                           .read_text(encoding="utf-8"))
+        self.assertEqual((saved["read"], [f["claim"] for f in saved["earlier_findings"]]), ("delta", [WORDY]))
+        self.answer(task, [], note="Read core/a.cpp (full).")
+        self.assertIn("held: text check: the REQUEST_CHANGES review", self.watch()[0])
+        self.assertEqual(self.posted(), [(REQUEST_CHANGES, post_text.fixed(5))] * 2)
+        self.assertEqual(self.fake.dismissed, [])
+
+    def test_a_released_request_for_changes_and_its_fixed_words_are_both_dismissed_by_a_later_clean_head(self):
+        clock = (f"2026-12-24T00:{i // 60 % 60:02d}:{i % 60:02d}Z" for i in itertools.count())
+        self.enterContext(mock.patch.object(pr_review, "_now", side_effect=clock))
+        self.held_blocker()
+        pr_watch.hold(self.board, "demo", 5, None)
+        self.watch()
+        self.push(self.commit_on(self.head, "core/a.cpp", "int fixed = 1;\n"))
+        line, = self.watch()
+        self.answer(line.split()[3], [FIXED_ITEM], note="Read core/a.cpp (full).")
+        self.watch()
+        pr_watch.hold(self.board, "demo", 5, None)
+        self.assertIn("posted: APPROVE", self.watch()[0])
+        self.assertIn("(dismissed 7, 8)", self.watch()[0])
+        self.assertEqual([e for e, _ in self.posted()], [REQUEST_CHANGES, REQUEST_CHANGES, APPROVE])
+        self.assertEqual((self.posted()[0][1], "a robust counter" in self.posted()[1][1]), (post_text.fixed(5), True))
+
+    def test_the_fixed_words_review_is_dismissed_once_a_later_head_reads_clean(self):
+        fixed_id, task = self.held_then_pushed()
+        self.answer(task, [FIXED_ITEM], note="Read core/a.cpp (full).")
+        self.assertIn("held: text check: the APPROVE review", self.watch()[0])
+        pr_watch.hold(self.board, "demo", 5, None)
         self.assertIn("posted: APPROVE", self.watch()[0])
         self.assertIn(f"(dismissed {fixed_id})", self.watch()[0])
         self.assertEqual([d[0] for d in self.fake.dismissed], [fixed_id])

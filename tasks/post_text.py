@@ -17,6 +17,7 @@ TEXT = "text check: "
 FIXED = "Pull request #{number}: a review is held for a person; see the project's text holds."
 _RELEASED: contextvars.ContextVar = contextvars.ContextVar("released_texts", default=frozenset())
 _POSTED: contextvars.ContextVar = contextvars.ContextVar("posted_reviews", default=None)
+_KEPT: contextvars.ContextVar = contextvars.ContextVar("kept_holds", default=None)
 
 
 class TextHeld(Exception):
@@ -26,6 +27,7 @@ class TextHeld(Exception):
     def __init__(self, what: str, text: str, findings: List[Finding]):
         self.what, self.text, self.findings = what, text, list(findings)
         self.standing: Optional[dict] = None
+        self.at: Optional[Tuple[str, int, str]] = None
         first = self.findings[0]
         super().__init__(f"{what} held for a person, nothing posted: {len(self.findings)} text findings, "
                          f"line {first.line} {first.rule}")
@@ -49,6 +51,26 @@ def sent(text: str, review: bool = False) -> None:
     posted = _POSTED.get()
     if posted is not None:
         posted.append((digest(text), review))
+
+
+@contextlib.contextmanager
+def collecting() -> Iterator[List[TextHeld]]:
+    """Gathers the reviews held while the block runs (keep), each saved in its record as the posted one is."""
+    found: List[TextHeld] = []
+    token = _KEPT.set(found)
+    try:
+        yield found
+    finally:
+        _KEPT.reset(token)
+
+
+def keep(held: TextHeld, project: str, number: int, head: str) -> None:
+    """Notes a review held at the head, its record saved as the posted one is, for the hold that collecting's caller
+    records; with no caller it is the next pr-watch pass, whose post of the held text the text check holds again."""
+    held.at = (project, int(number), head)
+    found = _KEPT.get()
+    if found is not None:
+        found.append(held)
 
 
 def fixed(number: int) -> str:
@@ -132,13 +154,15 @@ def clear(records: Path, project: str, number: int) -> None:
 
 
 @contextlib.contextmanager
-def released(records: Path, project: str, number: int, head: str) -> Iterator[None]:
+def released(records: Path, project: str, number: int, head: str, shown: Optional[str] = None) -> Iterator[None]:
     """While the block runs, the text a person released for the pull request at this head passes check; a release at
     another head lets nothing through and is cleared, the person having released it. A released hold clears when the
-    block posted (sent) the text it held, or a review, and ends without an error."""
+    block posted (sent) the text it held, or a review, and ends without an error, or when the head's record already
+    shows the held text posted (shown, the review body there), a clear that failed in the pass that posted it."""
     found = entry(records, project, number) or {}
-    if found.get("released") and found.get("head") != head:
-        _clear_quietly(records, project, number)
+    already = shown is not None and digest(shown) == found.get("released")
+    if found.get("released") and (found.get("head") != head or already):
+        clear_quietly(records, project, number)
         found = {}
     ok = {found["released"]} if found.get("released") else set()
     posted: List[Tuple[str, bool]] = []
@@ -151,10 +175,10 @@ def released(records: Path, project: str, number: int, head: str) -> Iterator[No
         _RELEASED.reset(tokens[0])
         _POSTED.reset(tokens[1])
     if done and ok and any(review or text in ok for text, review in posted):
-        _clear_quietly(records, project, number)
+        clear_quietly(records, project, number)
 
 
-def _clear_quietly(records: Path, project: str, number: int) -> None:
+def clear_quietly(records: Path, project: str, number: int) -> None:
     try:
         clear(records, project, number)
     except (OSError, ValueError):

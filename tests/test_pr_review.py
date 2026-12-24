@@ -767,14 +767,21 @@ class FlowTests(PullTestCase):
         plain = pr_review._post(self.gh, proj, 5, self.head, COMMENT, "Checked the diff.\n")
         body = "A robust fix.\n```\nrobust()\n```\nThe colour is wrong " + chr(0x2014) + " fix it.\n"
         for event in (COMMENT, REQUEST_CHANGES, APPROVE):
-            with self.assertRaises(post_text.TextHeld) as held:
-                pr_review._post(self.gh, proj, 5, self.head, event, body)
-            self.assertEqual([(f.line, f.rule) for f in held.exception.findings],
+            with post_text.collecting() as kept:
+                saved = pr_review._post(self.gh, proj, 5, self.head, event, body)
+            held, = kept
+            self.assertEqual([(f.line, f.rule) for f in held.findings],
                              [(1, "marketing or generated-prose word"), (5, "em dash")])
-            self.assertNotIsInstance(held.exception, TaskError)
-            self.assertEqual(bool(held.exception.standing), event == REQUEST_CHANGES)
+            fixed = event == REQUEST_CHANGES
+            self.assertEqual({k: saved[k] for k in ("event", "body", "text_held", "held_body")},
+                             {"event": event, "body": post_text.fixed(5) if fixed else "", "text_held": True,
+                              "held_body": body})
+            self.assertEqual((bool(saved["id"]), bool(held.standing), held.at), (fixed, fixed, ("demo", 5, self.head)))
+            with self.assertRaises(post_text.TextHeld) as raised:
+                pr_review._post(self.gh, proj, 5, self.head, event, body, kept=False)
+            self.assertNotIsInstance(raised.exception, TaskError)
         self.assertEqual((plain["event"], [(p["event"], p["body"]) for p in self.fake.posted]),
-                         (COMMENT, [(COMMENT, "Checked the diff.\n"), (REQUEST_CHANGES, post_text.fixed(5))]))
+                         (COMMENT, [(COMMENT, "Checked the diff.\n")] + [(REQUEST_CHANGES, post_text.fixed(5))] * 2))
 
     def test_the_token_goes_to_gh_alone_and_is_required(self):
         with mock.patch.dict("os.environ", {"GITHUB_TOKEN": "other"}):

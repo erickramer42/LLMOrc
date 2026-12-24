@@ -707,8 +707,13 @@ def main(argv=None) -> int:
     if args.command in REPORTS:
         return _report(board, args)
     try:
-        out = _board_command(board, args)
+        with post_text.collecting() as kept:
+            out = _board_command(board, args)
+        if kept:
+            raise kept[0]
     except post_text.TextHeld as exc:
+        if exc.at:
+            pr_watch.note_held(board, exc)
         print(json.dumps({"error": str(exc), "held": [f._asdict() for f in exc.findings]}, indent=2, ensure_ascii=False))
         return 1
     except (TaskError, ProjectError, OSError, json.JSONDecodeError) as exc:
