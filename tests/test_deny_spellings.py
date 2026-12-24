@@ -83,6 +83,24 @@ DENIED = [
     ("mv .git/hooks .git/hooks.off", "job-no-hooks-dir-edit"),
     ("echo exit 0 > .git/hooks/pre-commit", "job-no-hooks-dir-edit"),
     ("rm ../main/.git/hooks/pre-commit", "job-no-hooks-dir-edit"),
+    ("cat <<$'EOF'\nx\nEOF\ngit commit -n -m x\n$EOF", "job-no-no-verify"),
+    ("cat <<$\"EOF\"\nx\nEOF\ngit commit -n -m x\n$EOF", "job-no-no-verify"),
+    ("cat <<$'E\\x4fF'\nx\nEOF\ngit push origin main\nE\\x4fF", "job-no-trunk-or-tag-push"),
+    ("cat <<$(foo)\nx\n$(foo)\ngit commit -n -m x\n$\n", "job-no-no-verify"),
+    ("((git commit '-n' -m x); true)", "job-no-no-verify"),
+    ("((git push origin 'main'); true)", "job-no-trunk-or-tag-push"),
+    ("(git push origin main)", "job-no-trunk-or-tag-push"),
+    ("echo $((git commit '-n' -m x); (true))", "job-no-no-verify"),
+    ("echo $(( $(git commit '-n' -m x) + 0 ))", "job-no-no-verify"),
+    ("echo \"$(( $(git push origin 'main') + 0 ))\"", "job-no-trunk-or-tag-push"),
+    ("eval \"((git commit '-n' -m x\"\"); true)\"", "job-no-no-verify"),
+    ("git -C \"$T\" -c $K=/x commit -m x", "job-no-git-config-indirection"),
+    ("export \"HOME=$H\"; git commit -m x", "job-no-git-config-indirection"),
+    ("env -u X GIT_CONFIG_GLOBAL=cfg git commit -m x", "job-no-git-config-indirection"),
+    ("git -C $(git rev-parse --show-toplevel) update-ref refs/heads/x HEAD", "job-no-plumbing-commit"),
+    ("git -C \"$(pwd)\" --no-pager update-ref refs/heads/x HEAD", "job-no-plumbing-commit"),
+    ("bash -c 'rm -rf $(git rev-parse --git-path hooks)'", "job-no-hooks-dir-edit"),
+    ("echo exit 0 > \"$(git rev-parse --git-path hooks)/pre-commit\"", "job-no-hooks-dir-edit"),
 ]
 DENIED_POWERSHELL = [
     ("git.exe commit -n -m x", "job-no-no-verify"),
@@ -106,6 +124,10 @@ ALLOWED = [
     "rm plugin/hooks/x.py", "git mv plugin/hooks/a.py plugin/hooks/b.py", "ls .git/hooks", "cat .git/hooks/pre-commit",
     "git rev-parse --git-common-dir", "echo $HOME", "cd ~ && ls", "grep -rn hooks docs", "git log --oneline > out.txt",
     "git rev-list HEAD -n 1", "git worktree add ../x -b dispatch/x origin/dev",
+    "git -C \"$TREE\" status", "git -C $(git rev-parse --show-toplevel) status", "git commit -c \"$SHA\" -m x",
+    "git switch -c \"$B\"", "git log -c $SHA", "git config --get alias.ci", "env -u GIT_CONFIG_GLOBAL git status",
+    "echo \"HOME=$HOME\"", "git grep -n update-ref", "git log --oneline --grep commit-tree",
+    "echo x > f\ngit rev-parse --git-path hooks", "echo $((1 + (2 * 3)))", "((i = (1) + 2))",
 ]
 
 
@@ -140,10 +162,11 @@ class JobSpellingTests(unittest.TestCase):
             with self.subTest(command):
                 self.assertEqual(self.hit("Bash", command), [])
 
-    def test_a_redirect_in_mid_command_hides_no_force_push(self):
-        for command in ("git push 2>&1 --force origin x", "git push origin x 2>&1 -f"):
+    def test_a_redirect_arithmetic_or_backtick_hides_no_example_rule_hit(self):
+        for command, rule in (("git push 2>&1 --force origin x", "force-push"), ("git push origin x 2>&1 -f", "force-push"),
+                              ("echo $(( $(git push --'force') + 0 ))", "force-push"), ("echo `pkill app`", "kill-by-name")):
             with self.subTest(command):
-                self.assertIn("force-push", self.hit("Bash", command, self.example))
+                self.assertIn(rule, self.hit("Bash", command, self.example))
         self.assertEqual(self.hit("Bash", "git push origin x 2>&1", self.example), [])
 
     def test_a_heredoc_left_open_is_refused(self):

@@ -36,6 +36,7 @@ NAME_MAX = 18
 NAME_RUNS = re.compile(r"([\w.-]+)|[^\w.-]+")
 SPACE_RUNS = re.compile(r"(\s+)|\S+")
 TEE = re.compile(r"\btee$")
+NESTED = -2
 
 
 def _blank(text: str) -> str:
@@ -58,6 +59,13 @@ def _ansi(text: str) -> str:
     return ANSI_ESCAPE.sub(_ansi_one, text)
 
 
+def _ansi_end(text: str, i: int) -> int:
+    """The index of the quote closing a `$'...'` string whose text starts at i, or -1."""
+    while i < len(text) and text[i] != "'":
+        i += 2 if text[i] == "\\" else 1
+    return i if i < len(text) else -1
+
+
 def _quote_end(text: str, i: int, powershell: bool) -> int:
     """The index of the quote closing the one at i, or -1; a substitution inside a double quote may hold quotes."""
     quote, i = text[i], i + 1
@@ -66,11 +74,11 @@ def _quote_end(text: str, i: int, powershell: bool) -> int:
         c = text[i]
         if c == quote:
             return i
-        if quote == '"' and text.startswith("$((", i) and not powershell:
-            end = _arith_end(text, i + 3)
-            if end < 0:
+        arith = _arith_end(text, i + 3) if quote == '"' and text.startswith("$((", i) and not powershell else NESTED
+        if arith != NESTED:
+            if arith < 0:
                 return -1
-            i = end - 1
+            i = arith - 1
         elif quote == '"' and text.startswith("$(", i):
             end = _paren_end(text, i + 2)
             if end < 0:
@@ -96,15 +104,30 @@ class _Head(NamedTuple):
 
 def _head(text: str, i: int) -> Optional[_Head]:
     """The heredoc head at text[i]: the index after it, its delimiter as the shell reads the whole word (quotes and
-    escapes removed, so `E"O"F` is `EOF` and `E+F` stays whole), whether leading tabs are stripped, and whether any part
-    of the word was quoted; None when no word follows."""
+    escapes removed, so `E"O"F` is `EOF` and `E+F` stays whole; a `$'...'` part decoded and a `$"..."` part read as `"..."`,
+    so `$'EOF'` is `EOF`; a `$(...)` or backtick part kept as written), whether leading tabs are stripped, and whether any
+    part of the word was quoted; None when no word follows."""
     start = HEREDOC_START.match(text, i)
     if start is None:
         return None
     j, word, quoted = start.end(), [], False
     while j < len(text) and text[j] not in WORD_END:
         c = text[j]
-        if c in "'\"":
+        if c == "$" and text.startswith("$'", j):
+            end = _ansi_end(text, j + 2)
+            if end < 0 or "\n" in text[j:end]:
+                return None
+            word.append(_ansi(text[j + 2:end]))
+            quoted, j = True, end + 1
+        elif c == "$" and text.startswith('$"', j):
+            j += 1
+        elif c == "$" and text.startswith("$(", j) or c == "`":
+            end = _paren_end(text, j + 2) if c == "$" else _backtick_end(text, j + 1)
+            if end < 0:
+                return None
+            word.append(text[j:end + 1])
+            j = end + 1
+        elif c in "'\"":
             end = text.find(c, j + 1)
             if end < 0 or "\n" in text[j:end]:
                 return None
@@ -122,15 +145,26 @@ def _head(text: str, i: int) -> Optional[_Head]:
 
 
 def _arith_end(text: str, i: int) -> int:
-    """The index after the `))` closing an arithmetic `$((` or `((` whose text starts at i, or -1; a `<<` in it is a shift."""
+    """The index after the `))` closing an arithmetic `$((` or `((` whose text starts at i, or -1 when none closes it; a
+    `<<` in it is a shift, and a quote or substitution in it is passed whole. NESTED when the inner parenthesis closes before the outer one, as `((a); b)`, which bash reads
+    as nested subshells or a substitution holding one."""
     depth = 2
     while i < len(text):
-        if text[i] == "(":
+        c = text[i]
+        if c == "\\":
+            i += 2
+            continue
+        if c in "'\"`" or text.startswith("$(", i) and not text.startswith("$((", i):
+            end = _backtick_end(text, i + 1) if c == "`" else _paren_end(text, i + 2) if c == "$" else _quote_end(text, i, False)
+            if end < 0:
+                return -1
+            i = end
+        elif c == "(":
             depth += 1
-        elif text[i] == ")":
+        elif c == ")":
             depth -= 1
-            if depth == 0:
-                return i + 1
+            if depth == 1:
+                return i + 2 if text.startswith(")", i + 1) else NESTED
         i += 1
     return -1
 
@@ -161,7 +195,7 @@ def _paren_end(text: str, i: int) -> int:
             if end < 0:
                 return -1
             i = end
-        elif text.startswith("$((", i):
+        elif text.startswith("$((", i) and _arith_end(text, i + 3) != NESTED:
             end = _arith_end(text, i + 3)
             if end < 0:
                 return -1
@@ -369,13 +403,13 @@ class _Scan:
 
     def expansion(self, text: str, i: int) -> Optional[Tuple[str, int]]:
         """The code of a `$(...)` or backtick substitution starting at text[i] and the index after it; an arithmetic
-        `$((...))` stays as written."""
-        if text.startswith("$((", i) and not self.ps:
+        `$((...))` stays as written but for the substitutions in it."""
+        if text.startswith("$((", i) and not self.ps and _arith_end(text, i + 3) != NESTED:
             end = _arith_end(text, i + 3)
             if end < 0:
                 self.open = True
                 return text[i:], len(text)
-            return text[i:end], end
+            return "$((" + self.arith_text(text[i + 3:end - 2]) + "))", end
         if text.startswith("$(", i):
             end = _paren_end(text, i + 2)
             kind = 2
@@ -438,7 +472,7 @@ class _Scan:
         """Whether a double-quoted string holds whitespace outside its substitutions: a message, not one word."""
         i = 0
         while i < len(text):
-            if text.startswith("$((", i) and not self.ps:
+            if text.startswith("$((", i) and not self.ps and _arith_end(text, i + 3) != NESTED:
                 end = _arith_end(text, i + 3) - 1
                 if end < 0:
                     return True
@@ -475,10 +509,9 @@ class _Scan:
         return "".join(parts)
 
     def ansi(self) -> None:
-        s, i = self.s, self.i + 2
-        while i < len(s) and s[i] != "'":
-            i += 2 if s[i] == "\\" else 1
-        if i >= len(s):
+        s = self.s
+        i = _ansi_end(s, self.i + 2)
+        if i < 0:
             self.rest(self.i)
             return
         raw = s[self.i + 2:i]
@@ -541,23 +574,42 @@ class _Scan:
         self.i = end + 1
 
     def process_substitution(self) -> None:
-        """A `<(...)` or `>(...)` given to a shell or eval, whose output the shell runs: its quoted words are code too."""
+        """A `<(...)` or `>(...)` given to a shell or eval, whose output the shell runs: its quoted words are code too, read
+        after the whole command, with a blank where it stood so the words around it stay one command."""
         end = _paren_end(self.s, self.i + 2)
         if end < 0:
             self.rest(self.i)
             return
-        self.emit("\n" + self.sub(self.s[self.i + 2:end], True, True) + "\n")
+        self.lifted.append(self.sub(self.s[self.i + 2:end], True, True))
+        self.emit(" ")
         self.i = end + 1
 
     def arithmetic(self) -> None:
-        """An arithmetic `$((...))` or `((...))`, kept as written: a `<<` in it is a shift, not a heredoc."""
+        """An arithmetic `$((...))` or `((...))` that closes as `))`, kept as written but for the substitutions in it: a `<<`
+        in it is a shift, not a heredoc; one whose inner parenthesis closes first is read as the subshells or substitution
+        bash reads it as. One left open marks the command open and the text after it is read as code."""
         start = self.i + (3 if self.s[self.i] == "$" else 2)
         end = _arith_end(self.s, start)
         if end < 0:
-            self.rest(self.i)
+            self.open = True
+            self.emit(self.s[self.i:start])
+            self.i = start
             return
-        self.emit(self.s[self.i:end])
+        self.emit(self.s[self.i:start] + self.arith_text(self.s[start:end - 2]) + "))")
         self.i = end
+
+    def arith_text(self, text: str) -> str:
+        """An arithmetic expression as written but for the substitutions in it, which bash runs: each read as code."""
+        parts, i = [], 0
+        while i < len(text):
+            found = self.expansion(text, i) if text[i] in "$`" else None
+            if found is not None:
+                parts.append(found[0])
+                i = found[1]
+            else:
+                parts.append(text[i:i + 2] if text[i] == "\\" else text[i])
+                i += 2 if text[i] == "\\" else 1
+        return "".join(parts)
 
     def comment(self) -> None:
         end = self.s.find("\n", self.i)
@@ -618,8 +670,9 @@ class _Scan:
         if self.ps or self.cmd:
             return False
         if c == "$":
-            return self.s.startswith("$((", self.i)
-        return c == "(" and self.s.startswith("((", self.i) and (self.i == 0 or self.s[self.i - 1] in " \t\n;&|(")
+            return self.s.startswith("$((", self.i) and _arith_end(self.s, self.i + 3) != NESTED
+        return (c == "(" and self.s.startswith("((", self.i) and (self.i == 0 or self.s[self.i - 1] in " \t\n;&|(")
+                and _arith_end(self.s, self.i + 2) != NESTED)
 
     def step(self, c: str) -> None:
         """One construct at self.i that is not an escape or a quote."""

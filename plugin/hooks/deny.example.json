@@ -52,7 +52,7 @@
     {
       "id": "kill-by-name",
       "tools": ["shell"],
-      "match": "(?i)(?:^|[;&|(]\\s*)(?:taskkill\\b[^;&|\\n]*/im\\b|pkill\\b|killall\\b|Stop-Process\\b[^;&|\\n]*-Name\\b)",
+      "match": "(?i)(?:^|[;&|(`]\\s*)(?:taskkill\\b[^;&|\\n]*/im\\b|pkill\\b|killall\\b|Stop-Process\\b[^;&|\\n]*-Name\\b)",
       "message": "stop a process you started by its PID (Get-CimInstance Win32_Process shows the command line), never by name: another session may run the same program"
     },
     {
