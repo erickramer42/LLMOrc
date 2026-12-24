@@ -8,7 +8,7 @@ from typing import Callable, ContextManager, Optional
 from agent_tools import build_lock, turn
 from tasks import dispatch_docs
 from tasks.dispatch_config import Config
-from tasks.dispatch_env import main_root
+from tasks.dispatch_env import main_root, process_env
 from tasks.dispatch_job import JobError
 
 TAIL_CHARS = 600
@@ -45,7 +45,7 @@ def prepare(cfg: Config, proj, rec: dict, tree: Path, run: Callable = subprocess
     with _slot(proj, tree, rec):
         try:
             done = run(words, cwd=str(tree), capture_output=True, text=True, encoding="utf-8", errors="replace",
-                       timeout=cfg.prepare.timeout_min * 60)
+                       timeout=cfg.prepare.timeout_min * 60, env=process_env(cfg))
         except subprocess.TimeoutExpired:
             raise JobError(f"dispatch.prepare ({words[0]}) ran over {cfg.prepare.timeout_min} min in {tree}: raise timeout_min or fix the command") from None
         except (OSError, subprocess.SubprocessError) as exc:
