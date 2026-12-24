@@ -26,7 +26,7 @@ from llmorch.agent_client import failure_result  # noqa: E402
 from llmorch.golden_tests import score_fixture  # noqa: E402
 from support import ENGINEER_CLEAN, GATE_LINE, REPLAY_DIFF, REVIEWER_CLEAN, ROUND1_DIFF, FakeResp, fake_ollama  # noqa: E402
 
-REPRO_PROMPT_GROWTH = 780
+REPRO_PROMPT_GROWTH = 807
 
 # Eval scoring
 
@@ -659,7 +659,7 @@ class RunawayTests(unittest.TestCase):
             self.skipTest("record not present")
         record = json.loads(path.read_text(encoding="utf-8"))
         record["metadata"].update(prompt_version=debate.PROMPT_VERSION,
-                                  prompt_fingerprint="1b471637a32f88eb")
+                                  prompt_fingerprint="f37872e446c5a8f8")
         for call in record["outputs"]["round_history"][0]["telemetry"]["reviewer"]:
             call["prompt_chars"] += REPRO_PROMPT_GROWTH
         loop = "Let me re-read the diff. " * 40
