@@ -25,8 +25,16 @@ def _git(run: precheck.Runner, repo: str, args: List[str]) -> str:
     return out.strip()
 
 
-def where(repo: str, lines: List[str], run: precheck.Runner = precheck.run_process) -> Optional[Path]:
-    """The pass file of these pushed refs from this checkout's HEAD and base, None unless precheck checks every one."""
+def scope(project: str, section: dict, compile_db: str, tool_root: str) -> dict:
+    """What does the checking: the project, a sha256 of its precheck section and compile database, the tool's root."""
+    config = json.dumps({"precheck": section, "compile_db": compile_db}, sort_keys=True, default=str)
+    return {"project": project, "config": hashlib.sha256(config.encode("utf-8")).hexdigest(),
+            "tool": os.path.normcase(str(Path(tool_root).resolve()))}
+
+
+def where(repo: str, lines: List[str], run: precheck.Runner = precheck.run_process,
+          checker: Optional[dict] = None) -> Optional[Path]:
+    """The pass file of these refs at this checkout's HEAD and base under this checker; None unless all are checked."""
     refs = [precheck_hook.parse(line) for line in lines if line.strip()]
     try:
         head = _git(run, repo, ["rev-parse", "--verify", "HEAD^{commit}"])
@@ -39,7 +47,7 @@ def where(repo: str, lines: List[str], run: precheck.Runner = precheck.run_proce
         return None
     if checked != head:
         return None
-    key = {"refs": [ref[:3] for ref in refs], "head": head, "top": top, "base": base}
+    key = {"refs": [ref[:3] for ref in refs], "head": head, "top": top, "base": base, "checker": checker or {}}
     digest = hashlib.sha256(json.dumps(key, sort_keys=True).encode("utf-8")).hexdigest()
     return Path(common) / FOLDER / digest
 
@@ -57,17 +65,18 @@ def fresh(path: Path, now: float, window: int = WINDOW) -> bool:
     return when is not None and 0 <= now - when <= window
 
 
-def reuse(repo: str, lines: List[str], run: precheck.Runner = precheck.run_process, clock: Clock = time.time) -> bool:
-    path = where(repo, lines, run)
+def reuse(repo: str, lines: List[str], run: precheck.Runner = precheck.run_process, clock: Clock = time.time,
+          scope: Optional[dict] = None) -> bool:
+    path = where(repo, lines, run, scope)
     return path is not None and fresh(path, clock())
 
 
 def guarded(repo: str, lines: List[str], pre_push: PrePush, run: precheck.Runner = precheck.run_process,
-            clock: Clock = time.time) -> Tuple[int, List[str]]:
+            clock: Clock = time.time, scope: Optional[dict] = None) -> Tuple[int, List[str]]:
     """pre_push's (status, output), storing a pass only when it passed every pushed ref with HEAD and base unchanged."""
-    before = where(repo, lines, run)
+    before = where(repo, lines, run, scope)
     status, output = pre_push(lines)
-    after = where(repo, lines, run)
+    after = where(repo, lines, run, scope)
     whole = not any(word in line for line in output for word in UNCHECKED)
     if status == 0 and whole and before is not None and before == after:
         _keep(after, clock())

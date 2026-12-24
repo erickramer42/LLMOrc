@@ -26,10 +26,11 @@ def precheck_command(args) -> int:
         repo = args.repo or precheck.checkout_here(proj.root, proj.github or "")
         if args.install_hook:
             return _install_hook(args, repo, proj.name)
-        if args.pre_push and args.reuse_only:
-            return _reuse(repo)
         section = lane_config.precheck(proj) if proj else {}
         compile_db = args.compile_db or section.get("compile_db", "")
+        scope = precheck_pass.scope(proj.name if proj else "", section, compile_db, precheck_hook.own_root())
+        if args.pre_push and args.reuse_only:
+            return _reuse(repo, scope)
         test_paths = tuple(section.get("test_paths", ()))
         shown = Path(repo).resolve().as_posix()
         parity_section = section.get("parity")
@@ -54,7 +55,7 @@ def precheck_command(args) -> int:
                                               screens=section.get("screens"))
 
             with lane_status.marked(repo, "push", ""):
-                status, lines = precheck_pass.guarded(repo, precheck_hook.main_stdin(), checked)
+                status, lines = precheck_pass.guarded(repo, precheck_hook.main_stdin(), checked, scope=scope)
             push_notice.after(proj.name, repo, status, lines, client)
             return _print_unless_closed("\n".join([f"repo: {shown}"] + lines), status)
         spec, trunk_notes = trunk.range_spec(precheck.run_process, repo, args.range)
@@ -76,8 +77,8 @@ def precheck_command(args) -> int:
     return status
 
 
-def _reuse(repo: str) -> int:
-    if not precheck_pass.reuse(repo, precheck_hook.main_stdin()):
+def _reuse(repo: str, scope: dict) -> int:
+    if not precheck_pass.reuse(repo, precheck_hook.main_stdin(), scope=scope):
         return 1
     shown = Path(repo).resolve().as_posix()
     return _print_unless_closed(f"repo: {shown}\nprecheck: these refs passed at this HEAD and base in the last "

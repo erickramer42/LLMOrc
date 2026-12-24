@@ -81,6 +81,24 @@ class Store(unittest.TestCase):
                 self.assertEqual(self.reused(second, NOW + later), want)
                 self.assertEqual(stand.calls, 1)
 
+    def test_a_pass_stored_under_another_project_config_or_tool_is_not_reused(self):
+        checks = {"checks": [{"name": "nobad", "run": "python nobad.py"}]}
+        real = precheck_pass.scope("havne", checks, "", str(REPO_ROOT))
+        cases = [("the same checker", real, True),
+                 ("another project with no checks", precheck_pass.scope("rvweak", {}, "", str(REPO_ROOT)), False),
+                 ("the same name, no checks", precheck_pass.scope("havne", {}, "", str(REPO_ROOT)), False),
+                 ("another compile database", precheck_pass.scope("havne", checks, "b/compile_commands.json",
+                                                                  str(REPO_ROOT)), False),
+                 ("another tool root", precheck_pass.scope("havne", checks, "", self.dir.name), False),
+                 ("no checker named", None, False)]
+        for name, stored, want in cases:
+            with self.subTest(name):
+                precheck_pass.guarded(self.repo, [self.line()], Stand(), clock=lambda: NOW, scope=stored)
+                self.assertEqual(precheck_pass.reuse(self.repo, [self.line()], clock=lambda: NOW, scope=real),
+                                 want)
+                for path in precheck_pass.where(self.repo, [self.line()], checker=stored).parent.iterdir():
+                    path.unlink()
+
     def test_a_failing_first_run_stores_nothing_and_removes_an_older_pass(self):
         self.run_push([self.line()], Stand())
         self.assertTrue(self.reused([self.line()]))
