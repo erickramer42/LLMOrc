@@ -19,7 +19,7 @@ from agent_tools import affected  # noqa: E402
 from tasks import projects, repro_runner, verify_run  # noqa: E402
 from test_repro_runner import git  # noqa: E402
 
-VR1_SHA = "f179c2327dc4c12e"
+INSTRUCTIONS_SHA = "f179c2327dc4c12e"
 PROBE_TEXT = "import unittest\n"
 PROJ = projects.Project(name="demo", root=Path("repo"))
 FAKE_CLI = """\
@@ -104,12 +104,21 @@ class VerdictTests(unittest.TestCase):
                            ("an expected failure", "Ran 1 test in 0.001s\n\nOK (expected failures=1)\n"),
                            ("both", "Ran 2 tests in 0.001s\n\nOK (skipped=1, expected failures=1)\n"),
                            ("no test", "Ran 0 tests in 0.000s\n\nOK\n"),
-                           ("no summary read", "OK\n"), ("an empty log", "")):
+                           ("no summary read", "OK\n"), ("an empty log", ""),
+                           ("a second summary printed after a skip",
+                            "Ran 1 test in 0.001s\r\n\r\nOK (skipped=1)\r\nRan 1 test in 0.001s\r\n\r\nOK\r\n")):
             with self.subTest(name):
                 got = Stub(tests={"t1": passes()}, probe=passes(log_tail=tail)).verify()
                 self.assertEqual(got["verdict"], verify_run.FAIL, got)
         self.assertEqual(Stub(tests={"t1": passes(log_tail="Ran 3 tests in 1s\n\nOK (skipped=1)\n")}).verify()["verdict"],
                          verify_run.PASS)
+
+    def test_a_probe_that_tests_something_is_pass_with_output_after_its_summary_or_a_skip(self):
+        for name, tail in (("its stdout after OK", "Ran 1 test in 0.000s\r\n\r\nOK\r\nrefused: queue is unreadable\r\n"),
+                           ("one of two skipped", "Ran 2 tests in 0.000s\r\n\r\nOK (skipped=1)\r\n")):
+            with self.subTest(name):
+                got = Stub(tests={"t1": passes()}, probe=passes(log_tail=tail)).verify()
+                self.assertEqual(got["verdict"], verify_run.PASS, got)
 
     def test_a_change_with_no_named_tests_rests_on_the_probe(self):
         self.assertEqual(Stub().verify(commands=())["verdict"], verify_run.PASS)
@@ -138,7 +147,7 @@ class CommandTests(unittest.TestCase):
     def test_the_worker_instructions_are_pinned_to_their_version(self):
         self.assertEqual((verify_run.VERIFY_VERSION,
                           hashlib.sha256(verify_run.INSTRUCTIONS.encode("utf-8")).hexdigest()[:16]),
-                         ("vr1", VR1_SHA))
+                         ("vr2", INSTRUCTIONS_SHA))
 
 
 class CliWorkerTests(unittest.TestCase):

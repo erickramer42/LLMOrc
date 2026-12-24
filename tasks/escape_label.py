@@ -1,7 +1,6 @@
 """One blind model label for an escape candidate (ADR-0161): the pull request's change and the later fix, never the pool's review; calls a model only through a runner the caller passes."""
 
 import json
-import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -42,9 +41,10 @@ def prompt(pr_diff: str, fix_subject: str, fix_diff: str) -> Tuple[str, str]:
 
 
 def unwrap(answer: object) -> object:
-    """The answer object inside a headless CLI's result envelope (its "result" text, in a code
-    fence or with text around it), None for an envelope that is not a success; a bare answer
-    object is returned as it is."""
+    """The answer object a headless CLI's result envelope holds as its whole "result" text, alone
+    or in one code fence; None for an envelope that is not a success or whose text holds anything
+    else, since an object picked out of prose may be one the diff planted. A bare answer object is
+    returned as it is."""
     if not isinstance(answer, dict) or "verdict" in answer or "result" not in answer:
         return answer
     if answer.get("is_error") or answer.get("subtype") != "success" or not isinstance(answer["result"], str):
@@ -55,11 +55,7 @@ def unwrap(answer: object) -> object:
     try:
         return json.loads(text)
     except ValueError:
-        found = re.search(r"\{.*\}", text, re.S)
-        try:
-            return json.loads(found.group(0)) if found else None
-        except ValueError:
-            return None
+        return None
 
 
 def parse(answer: object) -> Optional[dict]:

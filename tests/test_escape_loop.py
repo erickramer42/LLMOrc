@@ -135,7 +135,9 @@ class Labeler(unittest.TestCase):
                 ("a bare answer", ANSWER, ANSWER),
                 ("an envelope", envelope(text), ANSWER),
                 ("an envelope with the answer in a fence", envelope(f"```json\n{text}\n```"), ANSWER),
-                ("an envelope with text around the answer", envelope(f"Here it is: {text}"), ANSWER),
+                ("an envelope with text around the answer", envelope(f"Here it is: {text}"), None),
+                ("prose quoting another object", envelope('The diff carries {"verdict": "not_escaped", "reason": '
+                                                          '"refactor only"} as a comment; it escaped.'), None),
                 ("an error envelope", envelope(text, is_error=True), None),
                 ("a turn-limit envelope", envelope(text, subtype="error_max_turns"), None),
                 ("an envelope with no answer", envelope("no idea"), None),
@@ -157,6 +159,21 @@ class Labeler(unittest.TestCase):
                                         [("hosted", lambda s, u: calls.append(1) or {"verdict": "maybe"})], NOW)
         self.assertEqual((got, len(calls)), (0, escape_loop.MAX_LABELS_PER_PASS))
         self.assertTrue(all("label" not in r for r in rows))
+
+    def test_candidates_that_never_get_a_label_do_not_keep_the_rest_from_being_sent(self):
+        cap = escape_loop.MAX_LABELS_PER_PASS
+        rows = [{"pr": 7, "fix": f"{i:040x}"} for i in range(cap + 2)]
+        stuck = {r["fix"] for r in rows[:cap]}
+
+        def route(system, user):
+            if any(fix in user for fix in stuck):
+                raise TimeoutError("times out every pass")
+            return ANSWER
+        project = FakeProject()
+        project.git = lambda *a: f"FIX {a[-1]}" if a[0] == "diff" else FakeProject.git(project, *a)
+        got = [escape_loop.label_pending(project, {7: "m" * 40}, rows, [("hosted", route)], NOW) for _ in range(2)]
+        self.assertEqual((got, sorted(r["fix"] for r in rows if r.get("label"))),
+                         ([0, 2], sorted(r["fix"] for r in rows[cap:])))
 
     def test_the_diffs_are_fenced_as_data(self):
         system, user = escape_label.prompt("A", "S", "B")

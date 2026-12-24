@@ -123,13 +123,19 @@ def routes_of(cfg: dict, hosted_command: List[str]) -> List[Tuple[str, escape_la
     return [(r, escape_label.command_runner(have[r])) for r in cfg["routes"] if have[r]]
 
 
+def _tries(row: dict) -> int:
+    tries = row.get("tries")
+    return tries if isinstance(tries, int) and not isinstance(tries, bool) and tries > 0 else 0
+
+
 def label_pending(proj, merge_of: Dict[int, str], rows: List[dict],
                   routes: List[Tuple[str, escape_label.Runner]], now: str) -> int:
     """Labels unlabeled candidates in place, sending at most MAX_LABELS_PER_PASS of them to the
     routes whether or not a label comes back, so a route that answers badly is not paid for every
-    candidate each pass; how many got a label."""
+    candidate each pass; how many got a label. Each row counts its sends in tries and the fewest
+    tries go first, so candidates that never get a label do not keep the rest from being sent."""
     done = tried = 0
-    for r in rows:
+    for r in sorted(rows, key=_tries):
         if r.get("label") or tried >= MAX_LABELS_PER_PASS or r["pr"] not in merge_of:
             continue
         try:
@@ -139,6 +145,7 @@ def label_pending(proj, merge_of: Dict[int, str], rows: List[dict],
         except ProjectError:
             continue
         tried += 1
+        r["tries"] = _tries(r) + 1
         got = escape_label.label(routes, *escape_label.prompt(pr_diff, subject, fix_diff))
         if got:
             r["label"] = {**got, "labeled_utc": now}

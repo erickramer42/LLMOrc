@@ -392,8 +392,8 @@ class RefusalTests(LandCase):
 
 class HookTests(LandCase):
 
-    def run_of(self, branch="feat/a", sha=A, conclusion="success", name="CI"):
-        return (5, branch, sha, conclusion, 1, name)
+    def run_of(self, branch="feat/a", sha=A, conclusion="success", name="CI", path=land_event.WORKFLOW_PATH):
+        return (5, branch, sha, conclusion, 1, name, (), path)
 
     def log(self):
         where = land_queue.log_path(self.board, "demo")
@@ -423,19 +423,23 @@ class HookTests(LandCase):
         self.assertEqual(calls[0][1], land_queue.log_path(self.board, "demo"))
         self.assertEqual(started.method_calls, [])
 
-    def test_a_run_of_another_workflow_starts_nothing_and_never_lands_the_head(self):
+    def test_a_run_of_another_workflow_file_starts_nothing_and_never_lands_the_head(self):
         self.check()
         calls = []
+        other = ".github/workflows/pr-text.yml"
         for conclusion in ("success", "failure"):
-            with self.subTest(conclusion):
-                got = land_event.fire(self.board, "demo", lambda: mock.Mock(red_jobs=lambda _: []),
-                                      self.run_of(conclusion=conclusion, name="PR text"), lambda *a: calls.append(a))
-                self.assertEqual((got, calls), ([], []))
+            for name, run in (("another file named CI", self.run_of(conclusion=conclusion, path=other)),
+                              ("a run with no file path", self.run_of(conclusion=conclusion)[:6])):
+                with self.subTest(name, conclusion=conclusion):
+                    got = land_event.fire(self.board, "demo", lambda: mock.Mock(red_jobs=lambda _: []), run,
+                                          lambda *a: calls.append(a))
+                    self.assertEqual((got, calls), ([], []))
         self.assertEqual((self.git.pushes(), [r["stage"] for r in self.queue()]), ([], [land_queue.CI]))
         self.projects_with(ci_workflow="Tests")
-        land_event.fire(self.board, "demo", None, self.run_of(), lambda *a: calls.append(a))
+        land_event.fire(self.board, "demo", None, self.run_of(name="Tests", path=other), lambda *a: calls.append(a))
         land_event.fire(self.board, "demo", None, self.run_of(name="Tests"), lambda *a: calls.append(a))
         self.assertEqual([c[0][-2:] for c in calls], [["feat/a", A]])
+        self.assertEqual(land_event.WORKFLOW_FILE, land.main_pull.WORKFLOW)
 
     def projects_with(self, **notify):
         projects = self.tmp / "projects.json"
@@ -467,11 +471,11 @@ class HookTests(LandCase):
         self.check()
         reran = infra_rerun.Reran(pr_ci._file(self.board, "demo", "reran.json"))
         self.assertTrue(reran.claim([{"id": 5, "run_attempt": 1}]))
-        calls = []
+        calls, path = [], land_event.WORKFLOW_PATH
         cases = [("the red attempt being rerun", self.run_of(conclusion="failure"), 0),
-                 ("its red attempt after the rerun", (5, "feat/a", A, "failure", 2, "CI"), 1),
-                 ("its green attempt after the rerun", (5, "feat/a", A, "success", 2, "CI"), 1),
-                 ("a red run no rerun was started for", (6, "feat/a", A, "failure", 1, "CI"), 1)]
+                 ("its red attempt after the rerun", (5, "feat/a", A, "failure", 2, "CI", (), path), 1),
+                 ("its green attempt after the rerun", (5, "feat/a", A, "success", 2, "CI", (), path), 1),
+                 ("a red run no rerun was started for", (6, "feat/a", A, "failure", 1, "CI", (), path), 1)]
         for name, run, starts in cases:
             with self.subTest(name):
                 calls.clear()

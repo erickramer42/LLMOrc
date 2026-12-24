@@ -16,11 +16,12 @@ from tasks import repro_runner
 from tasks.projects import Project, ReproRule
 
 VERIFY_RUN = "verify_run"
-VERIFY_VERSION = "vr1"
+VERIFY_VERSION = "vr2"
 PASS, FAIL = "PASS", "FAIL"
 PROBE = "tests/test_verify_probe.py"
 PROBE_COMMAND = "python -m unittest discover -s tests -p test_verify_probe.py"
 RAN = re.compile(r"^Ran (\d+) tests? in ", re.M)
+SUMMARY = re.compile(r"OK(?: \(skipped=(\d+)\))?")
 RULE = ReproRule(allow=(("python", "-m", "unittest", "discover"),), timeout_s=600)
 WORKER_TIMEOUT_S = 1_200
 MAX_PROBE_CHARS = 60_000
@@ -151,12 +152,16 @@ def cli_worker(proj: Project, head: str, subject: str, diff: str, *,
 
 
 def probe_tested(result: dict) -> bool:
-    """True when the probe's unittest summary in its log tail says it ran at least one test and
-    ended a bare OK: a skip, an expected failure, no test or no summary read tests nothing."""
+    """True when the log tail holds one unittest summary, its Ran line and then OK or OK with skips,
+    and a test it ran was not skipped; output after the summary is not read. An expected failure,
+    no test, no summary or a second Ran line tests nothing."""
     tail = str(result.get("log_tail") or "")
-    ran = RAN.findall(tail)
-    lines = tail.strip().splitlines()
-    return bool(ran) and int(ran[-1]) > 0 and bool(lines) and lines[-1].strip() == "OK"
+    ran = list(RAN.finditer(tail))
+    if len(ran) != 1:
+        return False
+    after = [line.strip() for line in tail[ran[0].end():].splitlines()[1:] if line.strip()]
+    ok = SUMMARY.fullmatch(after[0]) if after else None
+    return bool(ok) and int(ran[0].group(1)) - int(ok.group(1) or 0) > 0
 
 
 def verdict(row: dict) -> str:

@@ -21,8 +21,9 @@ def _pulls(run: dict) -> Tuple[int, ...]:
 
 
 def run_of(payload: dict) -> Optional[Run]:
-    """(run id, branch, sha, conclusion, attempt, workflow name, pull request numbers) of a completed
-    run worth a line, else None; a Run built elsewhere may stop after the workflow name."""
+    """(run id, branch, sha, conclusion, attempt, workflow name, pull request numbers, workflow file
+    path) of a completed run worth a line, else None; a Run built elsewhere may stop after the
+    workflow name."""
     run = payload.get("workflow_run") or {}
     number, sha = run.get("id"), str(run.get("head_sha") or "")
     conclusion = str(run.get("conclusion") or "")
@@ -32,7 +33,7 @@ def run_of(payload: dict) -> Optional[Run]:
         return None
     attempt = run.get("run_attempt")
     return (number, str(run.get("head_branch") or "?"), sha, conclusion, attempt if isinstance(attempt, int) else 1,
-            str(run.get("name") or ""), _pulls(run))
+            str(run.get("name") or ""), _pulls(run), str(run.get("path") or ""))
 
 
 def key(run: Run) -> str:

@@ -32,11 +32,14 @@ from test_main_ci import run as main_run  # noqa: E402
 REPO = "o/demo"
 
 
+CI_PATH = ".github/workflows/ci.yml"
+
+
 def payload(rid=11, conclusion="failure", branch="feat/x", sha=A, attempt=1, action="completed", repo=REPO,
             name="CI"):
     return {"action": action, "repository": {"full_name": repo},
             "workflow_run": {"id": rid, "head_branch": branch, "head_sha": sha, "conclusion": conclusion,
-                             "run_attempt": attempt, "event": "push", "name": name}}
+                             "run_attempt": attempt, "event": "push", "name": name, "path": CI_PATH}}
 
 
 class LineCase(MainCiTestCase):
@@ -78,12 +81,13 @@ class RouteTests(unittest.TestCase):
 
     def test_a_finished_run_asks_for_a_line_and_the_rest_for_nothing(self):
         cases = [
-            ("a red run", "workflow_run", payload(), [(gh_webhook.CI_LINE, (11, "feat/x", A, "failure", 1, "CI", ()))]),
+            ("a red run", "workflow_run", payload(),
+             [(gh_webhook.CI_LINE, (11, "feat/x", A, "failure", 1, "CI", (), CI_PATH))]),
             ("a green run on main", "workflow_run", payload(conclusion="success", branch="main"),
-             [(gh_webhook.CI_LINE, (11, "main", A, "success", 1, "CI", ()))]),
+             [(gh_webhook.CI_LINE, (11, "main", A, "success", 1, "CI", (), CI_PATH))]),
             ("a pull request's run", "workflow_run",
              {**payload(), "workflow_run": {**payload()["workflow_run"], "pull_requests": [{"number": 7}, {"x": 1}]}},
-             [(gh_webhook.CI_LINE, (11, "feat/x", A, "failure", 1, "CI", (7,)))]),
+             [(gh_webhook.CI_LINE, (11, "feat/x", A, "failure", 1, "CI", (7,), CI_PATH))]),
             ("a cancelled run", "workflow_run", payload(conclusion="cancelled"), []),
             ("a run still going", "workflow_run", payload(action="in_progress", conclusion=None), []),
             ("a run with no commit", "workflow_run", payload(sha="x"), []),
