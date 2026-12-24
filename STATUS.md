@@ -114,3 +114,6 @@ holds their history).
   owner-armed approval rests on it: a rewritten record with well-formed lines can make the dispatcher's arm read as the
   owner's. The job deny rules cannot hold against a job running as that user; the structural fix keeps the record
   where only the dispatcher's account can write it.
+- **#43** With `dispatch.per_area` above 1, the named-file wait reads open pull requests only, so two queued lines of
+  one area that name the same file can start in one fill, or while the first job has no pull request yet. The fix
+  reads the files of running jobs and of items started in the same fill (ADR-0143).

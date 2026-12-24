@@ -130,6 +130,27 @@ class Claimed(Base):
         self.assertIn("bound: sonnet low -> blocked: waits for #9 (lane/bound): it changes core/src/a.cpp, which the line names", self.said)
         self.assertIn("cache: sonnet low -> starts", self.said)
 
+    def test_the_file_overlap_wait_still_holds_an_item_whose_area_has_room(self):
+        hub = FakeHub(raw_pull(9, files=("core/src/a.cpp",), branch="lane/other"))
+        mine = dispatch_queue.parse(["- Bound the read in parse_frame (core/src/a.cpp:10), seen 12-20 [ready: sonnet low area=x slug=bound]",
+                                     "- Cache the index [ready: sonnet low area=x slug=cache]"])[0]
+        open_job = {"item": "old", "state": "armed", "pr": 9, "area": "x", "runner_pid": None, "round": 0}
+        for per_area, want in ((1, ["area x has a job running or an open pull request"] * 2),
+                               (2, ["waits for #9 (lane/other): it changes core/src/a.cpp, which the line names", None])):
+            with self.subTest(per_area=per_area):
+                entries, _ = dispatch_queue.plan(mine, [open_job], 4, 4, admit=self.admission(hub).hold, per_area=per_area)
+                self.assertEqual([e.blocker for e in entries], want)
+
+    def test_the_config_takes_per_area_as_a_whole_number(self):
+        proj = mock.Mock(github="o/r", coordination=None, owner=None)
+        proj.name = "demo"
+        base, root = {"client": "agent", "settings_flag": "--settings", "worktree_root": "trees"}, Path(self.tmp.name)
+        self.assertEqual(dispatch_config.parse(base, proj, root, root).per_area, 1)
+        self.assertEqual(dispatch_config.parse({**base, "per_area": 2}, proj, root, root).per_area, 2)
+        for bad in (0, "2", True):
+            with self.subTest(bad=bad), self.assertRaisesRegex(dispatch_config.DispatchError, "dispatch.per_area takes a whole number"):
+                dispatch_config.parse({**base, "per_area": bad}, proj, root, root)
+
     def test_what_counts_as_a_claim(self):
         bare = "- Bound the read in a.cpp [ready: sonnet low slug=bound]"
         cases = [(BOUND, raw_pull(9, files=("core/src/a.cpp",), branch="lane/x"), "waits for #9 (lane/x)"),
