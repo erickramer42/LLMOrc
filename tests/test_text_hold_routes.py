@@ -1,4 +1,4 @@
-"""Each review route run once clean and once held then released: the same records and the same posts after release."""
+"""Each review route run once clean and once held then released: the held pass changes no record but the fixed-words stand-in, the release ends as the clean route."""
 
 import clean_env  # noqa: F401  # isort: skip
 import itertools
@@ -22,7 +22,6 @@ from tasks import post_text, pr_github, pr_review, pr_watch  # noqa: E402
 from test_pr_labels import NAMES, LabelGh  # noqa: E402
 from test_pr_review import NEW_LINE, TOKEN, PullTestCase, blocker  # noqa: E402
 
-HELD = {"id", "body", "text_held", "held_body"}
 RELEASED = {"id", "fixed"}
 FIXED_ITEM = {"earlier": 0, "verdict": "fixed", "file": "core/a.cpp", "quote": "int fixed = 1;",
               "reason": "fixed bounds every tick."}
@@ -134,11 +133,15 @@ class Routes(PullTestCase):
 
     def run_route(self, route, held):
         route()
-        before = self.writes()
+        before, pre = self.writes(), self.records()
         self.hitting = held
         self.watch()
         at_hold, kept = self.records(), self.writes()
         if held:
+            if (at_hold["labels"] or {}).get("demo"):
+                self.assertEqual(at_hold["labels"]["demo"]["5:reread"]["commented"], False)
+                at_hold["labels"] = pre["labels"]
+            self.assertEqual(self.without_stand_in(at_hold), self.without_stand_in(pre))
             self.assertEqual([w for w in self.writes(before) if w[:3] != ("review", "REQUEST_CHANGES",
                                                                            post_text.fixed(5))], [])
             self.assertTrue(post_text.TEXT in pr_watch.holds(self.board, "demo").get(5, ""))
@@ -147,7 +150,7 @@ class Routes(PullTestCase):
             self.assertIsNone(post_text.entry(self.board.dir.parent, "demo", 5))
         self.hitting = False
         self.watch()
-        return at_hold, self.records(), self.writes(kept if held else before)
+        return self.records(), self.writes(kept if held else before)
 
     def test_each_route_held_then_released_saves_and_posts_what_the_clean_route_does(self):
         for name in ("first", "delta", "reread", "decided", "label", "reapproval"):
@@ -157,20 +160,25 @@ class Routes(PullTestCase):
                     self.doCleanups()
                     self.setUp()
                     runs.append(self.run_route(getattr(self, name), held))
-                (clean, clean_after, clean_writes), (at_hold, after, writes) = runs
+                (clean_after, clean_writes), (after, writes) = runs
                 self.assertTrue(clean_writes)
                 self.assertEqual(self.plain(writes), self.plain(clean_writes))
-                self.assertEqual(self.without(after, RELEASED), self.without(clean_after, RELEASED))
-                if name == "label":
-                    self.assertEqual(at_hold["labels"]["demo"]["5:reread"]["commented"], False)
-                    at_hold["labels"], clean["labels"] = None, None
-                else:
-                    self.assertTrue(any((r or {}).get("review", {}).get("text_held") for r in at_hold.values()))
-                self.assertEqual(self.without(at_hold, HELD), self.without(clean, HELD))
+                self.assertEqual(self.without(after), self.without(clean_after))
 
-    def without(self, records, keys):
-        return {name: {**record, "review": {k: v for k, v in record["review"].items() if k not in keys}}
+    def without(self, records):
+        return {name: {**record, "review": {k: v for k, v in record["review"].items() if k not in RELEASED}}
                 if (record or {}).get("review") else record for name, record in records.items()}
+
+    def without_stand_in(self, records):
+        out = {}
+        for name, record in records.items():
+            review = (record or {}).get("review") if name != "labels" else None
+            if review and review.get("text_held"):
+                record = {**record, "review": None}
+            elif review:
+                record = {**record, "review": {k: v for k, v in review.items() if k != "fixed"}}
+            out[name] = record
+        return out
 
 
 if __name__ == "__main__":

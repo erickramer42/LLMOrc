@@ -107,9 +107,7 @@ class WatchTests(PullTestCase):
         self.assertEqual(self.watch(), [f"#5 held: {why}"])
         repo = pr_review.github_project(self.board, "demo").github
         record = json.loads(pr_review.record_path(self.board, repo, 5, self.head).read_text(encoding="utf-8"))
-        self.assertEqual(({k: record["review"][k] for k in ("event", "id", "body", "text_held")}, self.fake.posted),
-                         ({"event": "APPROVE", "id": None, "body": "", "text_held": True}, []))
-        self.assertEqual(record["review"]["held_body"], kept["text"])
+        self.assertEqual((record["review"], self.fake.posted), (None, []))
 
     def test_a_covered_pull_request_is_read_twice_and_side_a_alone_posts(self):
         with self.assertRaisesRegex(TaskError, "no pair rule"):

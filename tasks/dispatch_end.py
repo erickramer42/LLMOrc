@@ -124,7 +124,7 @@ def held_items(cfg: Config, pull: Pull) -> List[str]:
 
 def _text_hold(cfg: Config, pull: Pull) -> List[str]:
     """A review or comment the text check held at the head never posted, so GitHub's review state does not show it:
-    the hold's text, or the head's record still keeping its review held for its text."""
+    the hold's text, unless the head's record shows the released text posted."""
     try:
         records = records_dir()
         path = pr_review.record_path(Board(records / "tasks"), cfg.github, pull["number"], pull["head"])

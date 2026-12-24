@@ -59,8 +59,8 @@ def hold(board: Board, project: str, number: int, reason: Optional[str]) -> Dict
     """Holds a pull request with a reason, or releases it when the reason is None. A release of a text hold releases
     the held text, so that the head's step may post that same text once, and keeps a hand or label reason in front of
     it, which a second release lifts; a held-texts file that cannot be read keeps the hold. A release with no hold set
-    ends a text hold a person released already and drops its held text (text_release.end). A reason given over a text
-    hold replaces the hand part and keeps the text part."""
+    ends a text hold a person released already. A reason given over a text hold replaces the hand part and keeps the
+    text part."""
     if reason is not None and not reason.strip():
         raise TaskError("say why the pull request is held")
     was = holds(board, project).get(number, "")
@@ -74,7 +74,7 @@ def hold(board: Board, project: str, number: int, reason: Optional[str]) -> Dict
         reason = post_text.joined(reason, was[was.find(post_text.TEXT):])
     elif reason is None and not was:
         try:
-            text_release.end(board, project, number)
+            post_text.end_released(board.dir.parent, project, number)
         except (OSError, ValueError) as exc:
             raise TaskError(f"the hold stays: {exc}; read the file, then remove it") from None
     return _set_hold(board, project, number, reason)
@@ -96,49 +96,56 @@ def _set_hold(board: Board, project: str, number: int, reason: Optional[str]) ->
 def _text_held(board: Board, proj: Project, pull: dict, held: post_text.TextHeld) -> str:
     """A post the text check held: its text recorded and the pull request held for a person, so later passes
     post nothing until the hold is released; the step's text. The hold is written first and keeps a hand or label
-    reason in front, and a held-texts file that cannot be read or written never stops it."""
+    reason in front, and a held-texts file that cannot be read or written never stops it. Nothing of the held post
+    reaches the head record but the fixed-words REQUEST_CHANGES a held one posted (_stand_in)."""
     number = pull["number"]
     why = post_text.reason(held)
     if held.standing:
         why += f"; a REQUEST_CHANGES in fixed words is posted in its place (review {held.standing['id']})"
     _set_hold(board, proj.name, number, post_text.joined(holds(board, proj.name).get(number), why))
     try:
+        shown = (_head_record(board, proj, pull) or {}).get("review") or {}
+        held.over = None if shown.get("text_held") else shown.get("id")
         why += post_text.record(board.dir.parent, proj.name, number, pull["head"], held)
-    except OSError as exc:
+        _stand_in(board, proj, pull, held.standing)
+    except (OSError, ValueError) as exc:
         why += f"; {post_text.FILE} not written: {exc}"
     return f"held: {why}"
 
 
+def _stand_in(board: Board, proj: Project, pull: dict, standing: Optional[dict]) -> None:
+    """Keeps the fixed-words REQUEST_CHANGES posted for a held one in the head record, so the records know every
+    review GitHub shows and its dismissal finds it: as the record's review, marked text_held, when no review stands,
+    so the review route runs again; else as the standing review's fixed, that review and the route that replaces it
+    left as they are. A record that knows it already is left as it is."""
+    path = pr_review.record_path(board, proj.github, pull["number"], pull["head"])
+    if not standing or not path.is_file():
+        return
+    record = json.loads(path.read_text(encoding="utf-8"))
+    kept = [record.get("review") or {}, (record.get("attribution_hold") or {}).get("fixed") or {}]
+    kept += list(record.get("earlier") or []) + list(record.get("attribution_reviews") or [])
+    if standing["id"] in {r.get("id") for r in kept + [r["fixed"] for r in kept if r.get("fixed")]}:
+        return
+    if record.get("review"):
+        record["review"]["fixed"] = standing
+    else:
+        record["review"] = {**standing, "text_held": True}
+    pr_review._save(path, record)
+
+
 def note_held(board: Board, held: post_text.TextHeld) -> str:
-    """The hold of a review held outside a pass (post_text.keep), as _text_held writes it."""
+    """The hold of a review held outside a pass, as _text_held writes it."""
     project, number, head = held.at
-    proj, pull = pr_review.github_project(board, project), {"number": number, "head": head}
-    _before(held, text_release.pre_post(board.dir.parent, project, number, _head_record(board, proj, pull)))
-    return _text_held(board, proj, pull, held)
-
-
-def _before(held: post_text.TextHeld, record: Optional[dict]) -> post_text.TextHeld:
-    held.before, held.before_known = record, True
-    return held
+    return _text_held(board, pr_review.github_project(board, project), {"number": number, "head": head}, held)
 
 
 def _guarded_step(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int, str], drafts: bool) -> str:
     """One pull request's step with the text a person released passing check; a text hold stays at a new head, so
-    only a person's release lifts it, never a job's push. A review held in the step, saved in its record as the
-    posted one is (pr_review._post), holds the pull request, also when the step then fails, and keeps the head
-    record as it was before the step (text_release.pre_post), which a release runs the step again from."""
-    shown = _head_record(board, proj, pull)
-    pre = text_release.pre_post(board.dir.parent, proj.name, pull["number"], shown)
-    with post_text.collecting() as kept:
-        try:
-            with post_text.released(board.dir.parent, proj.name, pull["number"], pull["head"], shown):
-                line = _step(board, proj, gh, pull, held, drafts)
-        except BaseException:
-            if kept:
-                _text_held(board, proj, pull, _before(kept[0], pre))
-            raise
-    if kept:
-        return _text_held(board, proj, pull, _before(kept[0], pre))
+    only a person's release lifts it, never a job's push. A post the text check holds raises TextHeld, which the
+    pass records (_text_held), the head record left as the step saved it before that post."""
+    with post_text.released(board.dir.parent, proj.name, pull["number"], pull["head"],
+                            _head_record(board, proj, pull)):
+        line = _step(board, proj, gh, pull, held, drafts)
     return line + text_release.unrouted(board, proj, pull, line)
 
 
@@ -358,9 +365,7 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> st
                     f"(git fetch origin pull/{number}/head)")
         return _new_head(board, proj, gh, number, head)
     record = json.loads(path.read_text(encoding="utf-8"))
-    if pr_review.text_held(record):
-        return text_release.step(board, proj, gh, number, head, path, record)
-    if record["review"]:
+    if record["review"] and not pr_review.text_held(record):
         dismissed = pr_dismiss.step(board, proj, gh, number, path, record)
         return (_reviewed(board, proj, gh, number, head, path, record) + dismissed
                 + _blocked(board, proj, number, head, record))

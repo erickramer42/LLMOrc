@@ -118,16 +118,16 @@ class LinesTest(Run):
             "#9 b2b2b2b2 move: owner BLOCKED | red 0 | 1 pending | review APPROVE at the head"])
 
     def test_a_review_held_for_its_text_reads_as_held_and_not_posted_with_its_text_hold(self):
-        record(self.records, 9, HEAD9, "APPROVE", text_held=True, held_body="A robust fix.")
-        (self.records / "text_holds.json").write_text(json.dumps({"app": {"7": {
-            "head": HEAD7, "what": "the comment", "digest": "d", "released": "d", "waits": "checks failed"}}}),
-            encoding="utf-8")
+        record(self.records, 9, HEAD9, "REQUEST_CHANGES", text_held=True, id=4)
+        (self.records / "text_holds.json").write_text(json.dumps({"app": {
+            "7": {"head": HEAD7, "what": "the comment", "digest": "d", "released": "d", "waits": "checks failed"},
+            "9": {"head": HEAD9, "what": "the REQUEST_CHANGES review", "digest": "e"}}}), encoding="utf-8")
         _, out, _, _ = self.run_prs("--project", "app")
         seven, nine = out.splitlines()[1:]
         self.assertIn("| hold: text check: the comment held for a person at a1a1a1a1a1a1", seven)
         self.assertIn("move: reviewer", nine)
-        self.assertIn("review APPROVE held for its text at the head, not posted | hold: text check: the APPROVE",
-                      nine)
+        self.assertIn("review REQUEST_CHANGES held for its text at the head, not posted | hold: text check: the "
+                      "REQUEST_CHA", nine)
 
     def test_the_project_excuses_its_unrun_cancels_and_a_bare_repo_excuses_none(self):
         _, out, _, _ = self.run_prs("--project", "app")

@@ -707,10 +707,7 @@ def main(argv=None) -> int:
     if args.command in REPORTS:
         return _report(board, args)
     try:
-        with post_text.collecting() as kept:
-            out = _board_command(board, args)
-        if kept:
-            raise kept[0]
+        out = _board_command(board, args)
     except post_text.TextHeld as exc:
         if exc.at:
             pr_watch.note_held(board, exc)

@@ -307,15 +307,15 @@ class ApproveAtGreenTests(PullTestCase):
         self.called_back("held for a person")
         self.assertIn("pr-hold --project demo --pr 5 --release", self.sent[0][1])
         self.assertIn("text check: the APPROVE review", pr_watch.holds(self.board, "demo")[5])
-        self.assertTrue(pr_review.text_held(self.record(self.head)))
+        self.assertFalse(pr_review.record_path(self.board, "owner/demo", 5, self.head).is_file())
         pr_watch.hold(self.board, "demo", 5, None)
         self.configure(approval_rule=None)
-        self.assertIn("waits, as a first post would: demo names no approval_rule",
-                      pr_watch.watch_once(self.board, "demo", self.gh)[0])
-        self.assertEqual(self.fake.posted, [])
+        self.assertEqual((self.go(), self.fake.posted), (1, []))
+        self.assertIn("names no approval_rule", self.sent[-1][1])
         self.configure(approval_rule=RULE)
-        self.assertIn(f"approved #5 at {self.head[:12]}", pr_watch.watch_once(self.board, "demo", self.gh)[0])
+        self.assertEqual(self.go(), 0)
         self.assertEqual([(p["event"], p["body"]) for p in self.fake.posted], [(APPROVE, wordy)])
+        self.assertIsNone(post_text.entry(self.board.dir.parent, "demo", 5))
 
     def test_a_clean_approval_over_a_held_comment_clears_that_hold_once_released(self):
         self.fake.pull["labels"] = [{"name": "safety"}]

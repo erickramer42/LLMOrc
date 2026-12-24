@@ -158,8 +158,9 @@ def settle(gh: GitHub, proj: Project, number: int, checked: str,
 def post(board: Board, proj: Project, gh: GitHub, pull: dict, got: Checks, body: str) -> str:
     """Approves the head with the hand check's body, under the standing rule,
     and records the review; returns the line. A body the text check holds posts
-    nothing: the pull request is held for a person, the record keeps the held
-    APPROVE for pr-watch to post once released, and CallBack says so."""
+    nothing and changes no record: the pull request is held for a person, and
+    CallBack says so; once released, the same run posts it, as the text a person
+    released at the head passes the check (post_text.released)."""
     number, head = pull["number"], pull["head"]
     note = check_attribution(gh, proj, number)
     path = record_path(board, proj.github, number, head)
@@ -179,17 +180,18 @@ def post(board: Board, proj: Project, gh: GitHub, pull: dict, got: Checks, body:
     rule = standing_rule(proj)
     if prior:
         record.setdefault("earlier", []).append(prior)
-    with post_text.collecting() as kept:
-        record["review"] = _post(gh, proj, number, head, APPROVE, body)
-    why = pr_watch.note_held(board, kept[0]) if kept else ""
+    try:
+        with post_text.released(board.dir.parent, proj.name, number, head, record):
+            record["review"] = _post(gh, proj, number, head, APPROVE, body)
+    except post_text.TextHeld as held:
+        why = pr_watch.note_held(board, held)
+        raise CallBack(f"not approved, {why}. Nothing is posted: a person reads the held text in "
+                       f"{post_text.FILE} and releases it with `python -m tasks pr-hold --project "
+                       f"{proj.name} --pr {number} --release`, and this script run again posts it") from None
     record["approved_at_green"] = {"checked_head": head, "rule_commit": rule,
                                    "checks": got.passed_text()}
     _note(record, note)
     _save(path, record)
-    if why:
-        raise CallBack(f"not approved, {why}. Nothing is posted: a person reads the held text in "
-                       f"{post_text.FILE} and releases it with `python -m tasks pr-hold --project "
-                       f"{proj.name} --pr {number} --release`, and the next pr-watch pass posts it")
     return f"approved #{number} at {head[:12]}"
 
 

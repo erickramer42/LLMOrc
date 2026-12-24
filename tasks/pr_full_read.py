@@ -122,7 +122,7 @@ def _refuse(proj: Project, gh: pr_github.GitHub, number: int, path: Path, record
     the author is not left waiting for it and pr-watch does not try it again."""
     body = (f"The full read of this change cannot run: {why}. Split the change, or read it "
             "in full by hand.")
-    posted = pr_review._post(gh, proj, number, record["head"], pr_review.COMMENT, body, kept=False)
+    posted = pr_review._post(gh, proj, number, record["head"], pr_review.COMMENT, body)
     record["full_read_error"] = {"why": why, "review": posted}
     pr_review._save(path, record)
     return f"posted: COMMENT at {record['head'][:12]}, the full read cannot run: {why}"

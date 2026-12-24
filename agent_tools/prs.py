@@ -174,8 +174,8 @@ def report(gh: Gh, proj, records: Path | None = None) -> Report:
 
 
 def _hold(records: Path, proj, holds: dict, number: int, head: str, record: dict | None) -> str | None:
-    """The board hold, else the text hold post_text.holding reads (a released text not yet posted, a head record
-    keeping its review held), a held-texts file that cannot be read counted as one."""
+    """The board hold, else the text hold post_text.holding reads (a held text, or a released one not yet posted), a
+    held-texts file that cannot be read counted as one."""
     if holds.get(number) or not proj:
         return holds.get(number)
     try:
