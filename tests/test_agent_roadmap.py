@@ -448,15 +448,13 @@ class CoordinatorTests(RoadmapCase):
 
 
 class ConfigTests(RoadmapCase):
-    def test_a_project_without_a_roadmap_block_is_refused_with_the_fix(self):
-        status, _, err = call("roadmap", "list", "--project", "bare")
-        self.assertEqual(status, 2)
-        self.assertIn('needs a roadmap block in projects.json: {"file"', err)
-
-    def test_an_empty_trunk_is_refused(self):
-        status, _, err = call("roadmap", "list", "--project", "badtrunk")
-        self.assertEqual(status, 2)
-        self.assertIn('"trunk": "<optional ref', err)
+    def test_a_project_with_no_roadmap_block_or_an_empty_trunk_is_refused_with_the_fix(self):
+        for project, want in (("bare", 'needs a roadmap block in projects.json: {"file"'),
+                              ("badtrunk", '"trunk": "<optional ref')):
+            with self.subTest(project):
+                status, _, err = call("roadmap", "list", "--project", project)
+                self.assertEqual(status, 2)
+                self.assertIn(want, err)
 
     def test_a_missing_or_broken_file(self):
         cases = [("missing", None, "no roadmap.json"), ("not json", "{", "is not JSON"),

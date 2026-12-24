@@ -1,6 +1,8 @@
 """agent_tools land with git, the checks and the services faked: each step's order, each stop, and the guards."""
 
 import clean_env  # noqa: F401  # isort: skip
+import contextlib
+import io
 import json
 import os
 import sys
@@ -125,6 +127,9 @@ class LandCase(unittest.TestCase):
         self.assertEqual([c.args[0] for c in guard.call_args_list], ["land push", "land delete"])
         done.assert_called_once()
         self.assertEqual(done.call_args.args[1:], ("x", SHA))
+        removes = [t for t in fake.texts() if t.startswith("worktree remove")]
+        self.assertEqual(removes, [f"worktree remove {self.root.parent}/lane"])
+        self.assertNotIn(str(self.tree), "".join(removes))
         pull = next(c for c in fake.calls if c[0][:2] == ["git", "pull"])
         self.assertEqual((pull[1], pull[2]["LLMORC_MAIN_PULL"]), (str(self.root), "1"))
         self.assertEqual(len(self.out), 7)
@@ -359,6 +364,21 @@ class LandCase(unittest.TestCase):
                     self.assertTrue(any("match the branch feat/x: pass --item" in line for line in self.out))
                 else:
                     self.assertEqual(done.call_args.args[1], want)
+
+    def test_main_exits_zero_for_a_landing_or_a_dry_run_and_one_when_nothing_landed(self):
+        cases = (("stopped", Fake([]), True, 1), ("dry run", Fake(["tasks/a.py"]), False, 0),
+                 ("landed", Fake(["tasks/a.py"], trees=self.trees()), True, 0))
+        for label, fake, apply, want in cases:
+            with self.subTest(label):
+                args = SimpleNamespace(project="llmorch", branch="feat/x", item="", apply=apply)
+                with mock.patch.object(land.review, "project", return_value=self.proj), \
+                        mock.patch.object(land, "config", return_value=self.cfg), \
+                        mock.patch.object(stop_writes, "check"), \
+                        mock.patch.object(roadmap, "config", return_value=SimpleNamespace(file="f")), \
+                        mock.patch.object(roadmap, "read", return_value=[]), mock.patch.object(roadmap, "done"), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    status = land.main(args, run=fake, find_affected=lambda repo, spec: SimpleNamespace(pytest=[]))
+                self.assertEqual(status, want)
 
     def test_config_reads_the_land_block(self):
         with tempfile.TemporaryDirectory() as tmp:

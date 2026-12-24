@@ -240,13 +240,11 @@ class TurnTests(LockCase):
         _, seen = self.run_turn("split", plan, ["--no-devices", "--suite", "x"])
         self.assertEqual(seen[0][0], ["b", "--no-devices"])
 
-    def test_a_failed_build_skips_the_tests_and_its_exit_is_the_turns(self):
-        done, seen = self.run_turn("split", self.plan(), rcs={"b": 3})
-        self.assertEqual((done.rc, [s[0] for s in seen]), (3, [["b"]]))
-
-    def test_a_failed_seed_skips_the_test_command(self):
-        done, seen = self.run_turn("tests", self.plan(), rcs={"seed": 4})
-        self.assertEqual((done.rc, [s[0] for s in seen]), (4, [["seed"]]))
+    def test_a_failed_build_or_seed_skips_the_tests_and_its_exit_is_the_turns(self):
+        for mode, failing, rc in (("split", "b", 3), ("tests", "seed", 4)):
+            with self.subTest(mode):
+                done, seen = self.run_turn(mode, self.plan(), rcs={failing: rc})
+                self.assertEqual((done.rc, [s[0] for s in seen]), (rc, [[failing]]))
 
     def test_each_mode_runs_its_commands(self):
         cases = [("whole", self.plan(test=["t"], whole=["w"]), [], [["w"]]),
