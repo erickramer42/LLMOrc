@@ -169,12 +169,14 @@ hooks at once, with no model and no change to what each hook decides; the `ci-wa
   so (`signed: false`) when it starts. A body over 5 MiB is a 413, one with no JSON object or no `X-GitHub-Event` or
   `X-GitHub-Delivery` header a 400, a repository other than the project's `github` is ignored.
 - **Dedupe** is by `X-GitHub-Delivery`: a delivery id queued, worked or among the last 500 kept in `<name>.webhook.json`
-  is answered 200 and not run. A hook that failed is logged, not retried; the poll covers it.
+  is answered 200 and not run, unless a line it sent was unsent (`pr_notify.unsent`): that delivery's id is not kept, so
+  a redelivery runs its hooks again. A hook that failed is logged, not retried; the poll covers it.
 - **Routing** (`route`) turns an event into hooks: `workflow_run` or `check_suite` on `main` (a push run) into
   `main_ci.poll`, on another branch and `completed` into `pr_ci.poll`; `pull_request_review` submitted, edited or
   dismissed into `pr_watch.watch_pull` (that pull request's step, then the withdrawals for ended ones, under the pr-watch
   lock); `pull_request` closed into `watch_pull` and, when merged, one line `#<number> merged at <merge commit>` (keyed
-  by the number, so a second delivery sends nothing) to the inbox of the lane whose worktree holds the head branch, else
+  `#<number> <merge commit> merged`, the key of pr-watch's own merged line, so a second delivery or that pass sends
+  nothing more; the lane's copy has the key and ` lane`) to the inbox of the lane whose worktree holds the head branch, else
   the project's `notify.inbox_file`, then `main_ci.poll`; `pull_request` synchronize, or a payload
   whose `mergeable_state` is `dirty`, on an open pull request based on main into `main_ci.precheck` with the payload's base
   commit, which runs `main_precheck.run` under the main lock with `main_conflicts.handle` as its conflict hook (ADR-0078,

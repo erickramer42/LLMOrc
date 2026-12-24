@@ -45,24 +45,39 @@ def area(path: str) -> str:
     return AREA.sub("-", top.lower()).strip("-_") or "root"
 
 
-def _flat(text: str) -> str:
-    return re.sub(r"\s+", " ", (text or "").replace("[ready:", "(ready:")).strip()
+CLAIM_CAP, WHY_CAP = 300, 200
+INERT = ((re.compile(r"\[ready:", re.I), "(ready:"), (re.compile(r"\bDone when:", re.I), "Done when -"),
+         (re.compile(r"\bDesign intent:", re.I), "Design intent -"), (re.compile(r"\bneeds(?=\s+[a-z0-9])", re.I), "needs:"))
+LINED = re.compile(r":\d+$")
+
+
+def _flat(text: str, cap: int) -> str:
+    """The model's text on one line, cut to cap characters, with each word the dispatcher reads from a queued line
+    (the ready tag, `Done when:`, `Design intent:`, `needs <id>`) made inert: the text is a reviewer model's, and
+    nobody reads it between the review and the job it becomes."""
+    out = re.sub(r"\s+", " ", text or "").strip()
+    for pattern, plain in INERT:
+        out = pattern.sub(plain, out)
+    return out if len(out) <= cap else out[:cap - 3].rstrip() + "..."
 
 
 def bullet(f: dict, where: str, number: int, merge: str, mode: str) -> str:
     """One Follow-ups bullet: the place, the claim, where it came from and, tagged, the ready tag with a slug by
-    pull request and place, so two follow-ups never share a dispatcher id."""
-    why = f"; {_flat(f['why'])}" if f.get("why") else ""
-    line = f"- `{where}`: {_flat(f.get('claim'))} (review follow-up of #{number} at {merge[:8]}{why})"
+    pull request and place (and claim, for a file alone), so two follow-ups never share a dispatcher id."""
+    why = f"; {_flat(f['why'], WHY_CAP)}" if f.get("why") else ""
+    claim = _flat(f.get("claim"), CLAIM_CAP)
+    line = f"- `{where}`: {claim} (review follow-up of #{number} at {merge[:8]}{why})"
     if mode != TAGGED:
         return line
-    slug = f"rf{number}-{zlib.crc32(where.encode('utf-8')):08x}"
+    own = where if LINED.search(where) else f"{where}\0{claim}"
+    slug = f"rf{number}-{zlib.crc32(own.encode('utf-8')):08x}"
     return f"{line} [ready: {MODEL} {EFFORT} area={area(f['file'])} slug={slug}]"
 
 
 def _named(where: str) -> re.Pattern:
-    end = r"(?!\d)" if re.search(r":\d+$", where) else r"(?![\w/-]|:\d|\.\w)"
-    return re.compile(r"(?<![\w/.-])" + re.escape(where) + end)
+    """An item that opens with the place, as bullet writes it (backticks and a list marker optional)."""
+    end = r"(?!\d)" if LINED.search(where) else r"(?![\w/-]|:\d|\.\w)"
+    return re.compile(r"^(?:[-*+]|\d+[.)])?\s*`?" + re.escape(where) + end)
 
 
 def _section(lines: List[str], head: re.Pattern) -> Tuple[int, int]:
@@ -78,17 +93,21 @@ def _section(lines: List[str], head: re.Pattern) -> Tuple[int, int]:
     raise Retry(f"the roadmap has no section matching {head.pattern}")
 
 
-def insert(text: str, cfg: dict, new: List[Tuple[str, str]]) -> Tuple[str, List[str]]:
-    """The roadmap text with each (place, bullet) whose place no open bullet names appended to the section, and the
-    bullets added."""
-    open_items = followups.items(text, cfg)
-    added, places = [], []
-    for where, line in new:
+def insert(text: str, cfg: dict, new: List[Tuple[str, str, str]]) -> Tuple[str, List[str]]:
+    """The roadmap text with each (place, bullet, claim) appended to the section unless an open bullet, or one added
+    just now, opens with its place: at a file:line that is enough; at a file alone the bullet must also hold the
+    claim, since any claim about the file shares the place. The bullets added. Raises Retry when the roadmap has no
+    such section."""
+    try:
+        open_items = followups.items(text, cfg)
+    except followups.FollowupsError as exc:
+        raise Retry(str(exc)) from None
+    added = []
+    for where, line, claim in new:
         named = _named(where)
-        if any(named.search(i) for i in open_items + places):
+        if any(named.search(i) and (LINED.search(where) or claim in i) for i in open_items + added):
             continue
         added.append(line)
-        places.append(where)
     if not added:
         return text, []
     eol = "\r\n" if "\r\n" in text else "\n"
@@ -140,9 +159,10 @@ def places(proj: Project, found: List[dict], merge: str, head: str) -> Tuple[Lis
         if not proj.tracked(merge, f["file"]):
             gone.append(f["file"])
             continue
-        line = pr_review.line_of(proj.show(merge, f["file"]), f.get("quote") or "")
-        if line is None and proj.tracked(head, f["file"]):
-            line = pr_review.line_of(proj.show(head, f["file"]), f.get("quote") or "")
+        quote = f.get("quote") or ""
+        line = pr_review.line_of(proj.show(merge, f["file"]), quote) if quote else None
+        if line is None and quote and proj.tracked(head, f["file"]):
+            line = pr_review.line_of(proj.show(head, f["file"]), quote)
         out.append((f, f"{f['file']}:{line}" if line else f["file"]))
     return out, gone
 
@@ -175,7 +195,8 @@ def step(board: Board, project: str, pull: dict, number: int,
     except followups.FollowupsError as exc:
         raise Retry(str(exc)) from None
     path = _path(cfg)
-    new = [(at, bullet(f, at, number, merge, proj.review_followups)) for f, at in located]
+    new = [(at, bullet(f, at, number, merge, proj.review_followups), _flat(f.get("claim"), CLAIM_CAP))
+           for f, at in located]
     try:
         with roadmap.locked(path):
             try:

@@ -49,12 +49,14 @@ def step(board: Board, project: str, gh: GitHub, open_now: Set[int]) -> List[str
         if not pull["merged"]:
             continue
         said = f"merged: #{number} at {(pull['merge_sha'] or pull['head'])[:8]}"
-        got = pr_notify.note(board, project, f"#{number} {pull['merge_sha'] or pull['head']} merged", said)
+        mark = pr_notify.merged_key(number, pull["merge_sha"] or pull["head"])
+        got = pr_notify.note(board, project, mark, said)
         if got.startswith("notify:"):
             keep.add(number)
         elif got:
             for waiter in pr_ci.lane_waiters(board, project, pull.get("branch") or "")[:1]:
                 pr_ci.send_texts(Path(waiter["session"]), [said])
+                pr_notify.tell(board, project, mark + pr_notify.LANE_COPY)
         if got:
             lines.append(f"#{number} {got}")
         lines += _followups(board, project, pull, number, keep)

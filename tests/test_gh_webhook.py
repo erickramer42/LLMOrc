@@ -296,6 +296,18 @@ class HooksTests(ReceiverCase):
         self.assertEqual(lines, [f"noted: {text}"] * 2)
         self.assertEqual(self.merged_at((256, MAIN_SHA, "feat/x"), lane), ([], []))
 
+    def test_a_merge_pr_watch_told_is_not_told_again_by_the_webhook_and_the_other_way_round(self):
+        lane = self.tmp / "lane.inbox.json"
+        pr_notify.write_inbox(lane, {pr_notify.SOCKET_VAR: "pipe-lane", pr_notify.TOKEN_VAR: "tok"}, T0)
+        mark = pr_notify.merged_key(256, MAIN_SHA)
+        pr_notify.tell(self.board, "demo", mark)
+        pr_notify.tell(self.board, "demo", mark + pr_notify.LANE_COPY)
+        self.assertEqual(self.merged_at((256, MAIN_SHA, "feat/x"), lane), ([], []))
+        lines, told = self.merged_at((257, MAIN_SHA, "feat/x"), lane)
+        self.assertEqual(len(told), 2)
+        self.assertTrue(pr_notify.told(self.board, "demo", pr_notify.merged_key(257, MAIN_SHA)))
+        self.assertEqual(pr_notify.note(self.board, "demo", pr_notify.merged_key(257, MAIN_SHA), "again"), "")
+
     def test_the_merged_at_line_goes_to_the_lane_holding_the_branch_else_the_project_inbox(self):
         text = f"#257 merged at {MAIN_SHA[:12]}"
         for what, lane, number in [("a lane without a file", self.tmp / "missing.json", 257), ("no lane", None, 258)]:
