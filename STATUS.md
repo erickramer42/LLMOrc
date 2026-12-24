@@ -104,7 +104,9 @@ holds their history).
   `deny_commands` and exits 2 on any import failure.
 - **#40** A dispatcher job runs as the same user, so it can write a pre-push pass for its own key under
   `precheck-verdicts` and push that HEAD unchecked; the job deny rules refuse the folder's name only. A job can also
-  push with `LLMORC_DIR` at a missing folder, which lets the push through unchecked. The structural fix keeps the pass
+  push with `LLMORC_DIR` at a missing folder, which lets the push through unchecked. A job can also write a batch
+  pass by calling `precheck_pass.keep` from `python -c`, which `job-no-batch-apply` does not see, and its own
+  `turn` then reuses it. The structural fix keeps the pass
   and the hook's checkout out of the job's reach, for example signed by a service account the job cannot read.
 - **#41** A dispatcher job runs as the same user, so the review token in the user registry stays readable to it: the
   job deny rules refuse the known spellings (`reg`, `HKCU:`, `winreg`, `GetEnvironmentVariables(1)`, `env -i`), but
@@ -118,3 +120,8 @@ holds their history).
   is refused), so a stop or a hard kill of the step ends it. The job cannot allow breakaway: Git Bash then starts
   every native child outside the job, and the step's tree escapes. A fix starts the runner from outside the job, by
   WMI `Win32_Process.Create` or a parent-process attribute naming a process outside it.
+- **#44** `agent_tools batch` names a single-member half on one red run, with no confirming rerun, so one flaky red names a passing pull request.
+- **#45** `agent_tools batch` leaves out only a member that changes a verify script's folder; one changing `CMakeLists.txt`, `CMakePresets.json` or `tests/data` can still mask another member's failure.
+- **#46** `job-no-batch-apply` does not see `--$A` with `A=pply`, so a job's shell variable can still spell `--apply`.
+- **#47** `agent_tools batch` reads member files with `git diff --name-only`, which quotes a non-ASCII path, so such a path under a guarded folder passes the guard; read them with `-z`.
+- **#48** The batch-pass check's kill timer in `turn` ends only its direct child, so a `git.exe` shim's own child outlives the timer.
