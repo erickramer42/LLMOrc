@@ -17,7 +17,20 @@ NAME_ARG = re.compile(r"&?\s*((?:\w+::)*[A-Za-z_]\w*)\s*(?=[,)])")
 CALL = re.compile(r"(?<![\w:.>])(?:(?:\w+::)*|(?:\w+\s*(?:->|\.)\s*))?([A-Za-z_]\w*)\s*\(")
 NAME = re.compile(r"(?<![\w$])[A-Za-z_]\w*")
 THREAD_BASES = frozenset({"QThread", "QRunnable"})
-QT_CLASS = re.compile(r"Q[A-Z]\w*\Z")
+GUI_CLASSES = frozenset({
+    "QWidget", "QMainWindow", "QDialog", "QFrame", "QLabel", "QAbstractButton", "QPushButton",
+    "QToolButton", "QCheckBox", "QRadioButton", "QLineEdit", "QTextEdit", "QPlainTextEdit",
+    "QComboBox", "QAbstractSpinBox", "QSpinBox", "QDoubleSpinBox", "QAbstractSlider", "QSlider",
+    "QDial", "QScrollBar", "QProgressBar", "QGroupBox", "QTabWidget", "QTabBar", "QStackedWidget",
+    "QScrollArea", "QAbstractScrollArea", "QAbstractItemView", "QListView", "QTreeView",
+    "QTableView", "QListWidget", "QTreeWidget", "QTableWidget", "QHeaderView", "QGraphicsView",
+    "QOpenGLWidget", "QMenu", "QMenuBar", "QToolBar", "QStatusBar", "QDockWidget", "QSplitter",
+    "QMessageBox", "QFileDialog", "QInputDialog", "QWizard", "QWizardPage", "QCalendarWidget",
+    "QApplication", "QGuiApplication"})
+QT_BASES: Dict[str, Tuple[str, ...]] = {"QObject": (), "QRunnable": (), "QThread": ("QObject",),
+                                        **{c: () for c in GUI_CLASSES}}
+QNAME = re.compile(r"(?:::)?(?:\w+::)*\w+")
+NAMESPACE = re.compile(r"\bnamespace\s+((?:\w+\s*::\s*)*\w+)\s*\{")
 CLASS = re.compile(r"\b(?:class|struct)\s+(?:\w+\s+)*?(\w+)\s*(?:final\s*)?(?::(?!:)([^{};()]*))?\{")
 MOVES = re.compile(r"\bmoveToThread\s*\(")
 RECEIVER = re.compile(r"(?:\b(\w+)\s*(?:\[[^\[\]]*\]|\(\s*\))*\s*)?(?:->|\.)\s*\Z")
@@ -34,13 +47,15 @@ Region = Tuple[int, int, str]
 
 class Unread(NamedTuple):
     """What the files give of the threads no rule can place: each declared
-    class's bases, the type names of the objects passed to moveToThread,
-    whether one such object's type is not given, and the names passed to
-    QtConcurrent::run."""
+    class's bases by its name with its namespaces and outer classes, the
+    type names of the objects passed to moveToThread, whether one such
+    object's type is not given, the names passed to QtConcurrent::run, and
+    the qualified names of each short class name."""
     bases: Dict[str, Set[str]]
     moved: Set[str]
     every: bool
     names: Set[str]
+    short: Dict[str, Set[str]]
 
 
 def _short(name: str) -> str:
@@ -72,7 +87,8 @@ def _open_paren(text: str, at: int) -> int:
 def lambdas(blanked: str) -> List[Region]:
     """(opening brace, closing brace, role) of each lambda body whose role
     its call fixes: GUI when posted through invokeMethod, singleShot,
-    connect or postEvent, worker when it starts a thread."""
+    connect or postEvent (file_roles drops it when posted from a body whose
+    thread is unknown), worker when it starts a thread."""
     out = []
     for m in LAMBDA.finditer(blanked):
         start = m.end() - 1
@@ -102,75 +118,132 @@ def _calls(blanked: str, start: int, end: int, skip: List[Region]) -> Set[str]:
             if not any(s < m.start() < e for s, e, _ in skip)}
 
 
-def _classes(blanked: str) -> List[Tuple[int, int, str, Set[str]]]:
+Cls = Tuple[int, int, str, Set[str]]
+Scope = Tuple[int, int, str]
+
+
+def _around(at: int, scopes: List[Scope]) -> List[str]:
+    return [n for s, e, n in sorted(scopes) if s < at < e]
+
+
+def _layout(blanked: str) -> Tuple[List[Cls], List[Scope]]:
     """(opening brace, closing brace, name, base names) of each class or
-    struct body the text declares."""
+    struct body the text declares, the name with the namespaces and
+    classes around it and each base name as written; and (opening brace,
+    closing brace, name) of each named namespace and class body."""
+    found = [(m, _closing(blanked, m.end() - 1, "{}")) for m in CLASS.finditer(blanked)]
+    scopes = [(m.end() - 1, _closing(blanked, m.end() - 1, "{}"), re.sub(r"\s+", "", m.group(1)))
+              for m in NAMESPACE.finditer(blanked)] + [(m.end() - 1, e, m.group(1)) for m, e in found]
     out = []
-    for m in CLASS.finditer(blanked):
+    for m, end in found:
         bases = set()
         for part in re.sub(r"<[^<>]*>", "", m.group(2) or "").split(","):
-            words = [w for w in NAME.findall(part) if w not in NO_TYPE]
-            bases |= set(words[-1:])
-        out.append((m.end() - 1, _closing(blanked, m.end() - 1, "{}"), m.group(1), bases))
-    return out
+            words = [w for w in QNAME.findall(re.sub(r"\s*::\s*", "::", part)) if w not in NO_TYPE]
+            bases |= {w.lstrip(":") for w in words[-1:]}
+        out.append((m.end() - 1, end, "::".join(_around(m.end() - 1, scopes) + [m.group(1)]), bases))
+    return out, scopes
 
 
-def _class_of(name: str, start: int, classes: List[Tuple[int, int, str, Set[str]]]) -> str:
-    """The class of the function body opening at start: its name's
-    qualifier, else the innermost class body holding it, else ""."""
+def _class_of(name: str, start: int, classes: List[Cls], scopes: List[Scope]) -> str:
+    """The class of the function body opening at start, with its
+    namespaces: its name's qualifier inside the namespaces and classes
+    around the body, else the innermost class body holding it, else ""."""
     owner = name.rpartition("::")[0]
+    if owner.startswith("::"):
+        return owner.lstrip(":")
     if owner:
-        return _short(owner)
+        return "::".join(_around(start, scopes) + [owner])
     inside = [c for c in classes if c[0] < start < c[1]]
     return max(inside)[2] if inside else ""
 
 
-def _derives(cls: str, targets: Iterable[str], bases: Dict[str, Set[str]],
+def _matches(ref: str, unread: Unread) -> List[str]:
+    """The declared classes a class name as written may name: the same
+    name, or one with more namespaces or outer classes before it."""
+    ref = ref.lstrip(":")
+    return sorted(q for q in unread.short.get(_short(ref), ()) if q == ref or q.endswith("::" + ref))
+
+
+def _derives(cls: str, targets: Iterable[str], unread: Unread,
              seen: FrozenSet[str] = frozenset()) -> bool:
     """Whether cls is one of targets or may derive from one: through the
-    bases the files declare, and a class no file declares may derive from
-    anything, but a Qt class."""
-    if cls in targets:
+    bases of every class the files declare that it may name, and a class
+    no file declares may derive from anything, but QObject, QRunnable,
+    QThread and the known widget classes, whose bases are given."""
+    if _short(cls) in targets:
         return True
-    if cls in seen:
-        return False
-    if cls not in bases:
-        return not QT_CLASS.match(cls)
-    return any(_derives(b, targets, bases, seen | {cls}) for b in bases[cls])
+    found = _matches(cls, unread)
+    if not found:
+        known = QT_BASES.get(cls.lstrip(":"))
+        return known is None or any(_derives(b, targets, unread, seen) for b in known)
+    return any(_derives(b, targets, unread, seen | {q})
+               for q in found if q not in seen for b in unread.bases[q])
+
+
+def _members(text: str, open_at: int, close: int, bodies: List[Tuple[str, int, int]],
+             classes: List[Cls]) -> str:
+    """A class body's text without the function and class bodies inside it."""
+    cut = sorted([(s, e) for _, s, e in bodies if open_at < s < close]
+                 + [(c[0], c[1]) for c in classes if open_at < c[0] < close])
+    out, pos = [], open_at + 1
+    for s, e in cut:
+        if s >= pos:
+            out.append(text[pos:s])
+        pos = max(pos, e + 1)
+    return " ; ".join(out + [text[pos:close]])
 
 
 def unread_threads(texts: List[str]) -> Unread:
     """What the C and C++ texts give of the threads no rule can place. A
-    moveToThread outside every function body is a declaration, not a call;
-    one with no object moves the object of its function's class."""
+    moveToThread outside every function body the index reads (a
+    declaration, a macro, a body it does not list) leaves every function
+    unknown; one with no object moves the object of its function's class."""
     blanked = [index_symbols.blank(t) for t in texts]
+    read = [(index_symbols.function_bodies(raw),) + _layout(text) for raw, text in zip(texts, blanked)]
     bases: Dict[str, Set[str]] = {}
-    moved: Set[str] = set()
+    short: Dict[str, Set[str]] = {}
+    members: Dict[str, List[str]] = {}
     names: Set[str] = set()
-    every = False
-    for text in blanked:
-        for _, _, cls, found in _classes(text):
+    for text, (bodies, classes, _) in zip(blanked, read):
+        for open_at, close, cls, found in classes:
             bases.setdefault(cls, set()).update(found)
+            short.setdefault(_short(cls), set()).add(cls)
+            members.setdefault(cls, []).append(_members(text, open_at, close, bodies, classes))
         for m in CONCURRENT.finditer(text):
             close = _closing(text, m.end() - 1)
             names |= {_short(a.group(1)) for a in NAME_ARG.finditer(text, m.end(), close + 1)}
-    for raw, text in zip(texts, blanked):
-        bodies = index_symbols.function_bodies(raw)
-        classes = _classes(text)
+    unread = Unread(bases, set(), False, names, short)
+    moved: Set[str] = set()
+    every = False
+    for text, (bodies, classes, scopes) in zip(blanked, read):
         for m in MOVES.finditer(text):
-            inside = [(s, n) for n, s, e in bodies if s < m.start() < e]
-            if not inside:
-                continue
-            receiver = RECEIVER.search(text, max(0, m.start() - 200), m.start())
-            name = receiver.group(1) if receiver else "this"
-            if name == "this":
-                start, func = max(inside)
-                types = {_class_of(func, start, classes)} - {""}
-            else:
-                types = _types_of(name, blanked) if name else set()
+            types = _moved(text, m.start(), (bodies, classes, scopes), unread, members)
             moved |= types
             every = every or not types
-    return Unread(bases, moved, every, names)
+    return unread._replace(moved=moved, every=every)
+
+
+def _moved(text: str, at: int, read: Tuple[List[Tuple[str, int, int]], List[Cls], List[Scope]],
+           unread: Unread, members: Dict[str, List[str]]) -> Set[str]:
+    """The type names of the object the moveToThread call at offset at
+    moves: its function's class for this, else what a declaration of the
+    object gives in its function before the call or among its class's
+    members; none outside every function body."""
+    bodies, classes, scopes = read
+    inside = [(s, n) for n, s, e in bodies if s < at < e]
+    if not inside:
+        return set()
+    start, func = max(inside)
+    cls = _class_of(func, start, classes, scopes)
+    receiver = RECEIVER.search(text, max(0, at - 200), at)
+    name = receiver.group(1) if receiver else "this"
+    if name == "this":
+        return {_short(cls)} - {""}
+    if not name:
+        return set()
+    head = max(text.rfind(c, 0, start) for c in ";{}") + 1
+    scope = [text[head:at]] + [t for q in (_matches(cls, unread) if cls else []) for t in members[q]]
+    return _types_of(name, scope)
 
 
 def _types_of(name: str, blanked: List[str]) -> Set[str]:
@@ -201,6 +274,26 @@ def _reach(names: Iterable[str], bodies: List[Tuple[str, int, int]], blanked: st
     return found
 
 
+def _poster(at: int, bodies: List[Tuple[str, int, int]]) -> str:
+    inside = [(s, n) for n, s, e in bodies if s < at < e]
+    return _short(max(inside)[1]) if inside else ""
+
+
+def _posted(regions: List[Region], unknown: Set[str], bodies: List[Tuple[str, int, int]],
+            blanked: str, roles: Dict[str, Set[str]]) -> Tuple[List[Region], Set[str]]:
+    """The GUI lambdas no body whose thread is unknown posts, and the
+    functions whose thread is unknown: those of unknown, and what their
+    bodies and the lambdas they post call, and so on (a lambda posted from
+    an unknown thread runs on its object's thread)."""
+    gui = [r for r in regions if r[2] == GUI]
+    while True:
+        gone = _reach(unknown, bodies, blanked, gui, roles)
+        kept = [r for r in gui if _poster(r[0], bodies) not in gone]
+        if len(kept) == len(gui):
+            return gui, gone
+        gui = kept
+
+
 def file_roles(text: str, unread: Optional[Unread] = None,
                ) -> Tuple[List[Tuple[str, int, int]], Dict[str, Set[str]], List[Region]]:
     """A file's function bodies, each function's roles and its lambda
@@ -209,10 +302,11 @@ def file_roles(text: str, unread: Optional[Unread] = None,
     GUI) also on a worker. A function of another file gets no role but
     worker from these rules, and neither does one whose thread unread
     (that of the text alone when not given) leaves unknown, nor a function
-    such a body calls outside a lambda posted back: a run of a class that
-    may derive from QThread or QRunnable, a function of a class that may
-    be one passed to moveToThread, every function when such an object's
-    type is not given, and a name passed to QtConcurrent::run."""
+    such a body calls outside a lambda posted back, nor a lambda such a
+    body posts: a run of a class that may derive from QThread or
+    QRunnable, a function of a class that may be one passed to
+    moveToThread, every function when such an object's type is not given,
+    and a name passed to QtConcurrent::run."""
     blanked = index_symbols.blank(text)
     bodies = index_symbols.function_bodies(text)
     regions = lambdas(blanked)
@@ -220,30 +314,30 @@ def file_roles(text: str, unread: Optional[Unread] = None,
     default = {GUI} if QT_FILE.search(text) else set()
     roles = {_short(n): set(default) for n, _, _ in bodies}
     worker_lambdas = [r for r in regions if r[2] == WORKER]
-    gui_lambdas = [r for r in regions if r[2] == GUI]
-    classes = _classes(blanked)
-    unknown = {_short(n) for n, s, _ in bodies if _unknown(n, s, classes, unread)}
-    for name in _reach(unknown, bodies, blanked, gui_lambdas, roles):
+    classes, scopes = _layout(blanked)
+    unknown = {_short(n) for n, s, _ in bodies if _unknown(n, s, classes, scopes, unread)}
+    gui_lambdas, gone = _posted(regions, unknown, bodies, blanked, roles)
+    for name in gone:
         roles[name].discard(GUI)
     workers = entry_points(blanked) & set(roles)
     for s, e, _ in worker_lambdas:
         workers |= _calls(blanked, s, e, gui_lambdas) & set(roles)
     for name in _reach(workers, bodies, blanked, gui_lambdas, roles):
         roles[name].add(WORKER)
-    return bodies, roles, regions
+    return bodies, roles, [r for r in regions if r[2] == WORKER or r in gui_lambdas]
 
 
-def _unknown(name: str, start: int, classes: List[Tuple[int, int, str, Set[str]]],
+def _unknown(name: str, start: int, classes: List[Cls], scopes: List[Scope],
              unread: Unread) -> bool:
     """Whether no rule can place the thread of the function body opening
     at start (file_roles)."""
-    cls, short = _class_of(name, start, classes), _short(name)
+    cls, short = _class_of(name, start, classes, scopes), _short(name)
     if unread.every or short in unread.names:
         return True
     if not cls:
         return False
-    return (bool(unread.moved) and _derives(cls, unread.moved, unread.bases)
-            or short == "run" and _derives(cls, THREAD_BASES, unread.bases))
+    return (bool(unread.moved) and _derives(cls, unread.moved, unread)
+            or short == "run" and _derives(cls, THREAD_BASES, unread))
 
 
 def access_roles(files: Dict[str, str]) -> Dict[str, Set[str]]:

@@ -59,12 +59,12 @@ class SwitchTests(unittest.TestCase):
         self.assertEqual(got["reviewer"], got["bare"] + "\n\n" + local_reader.CHECKLIST)
         self.assertEqual(got["header"], got["bare_header"] + "\n\n" + local_reader.CHECKLIST)
         self.assertEqual((got["prompt"], got["pack"], got["lean"], got["judge"]),
-                         ("v11.4-marked-intent+combined3", "f9-diff-facts-lean-flow-code", True,
+                         ("v11.4-marked-intent+combined4", "f10-diff-facts-lean-flow-hunk-lines", True,
                           "j25-comment-state-hunk-lines"))
 
     def test_on_wins_over_the_plain_facts_setting(self):
         got = probe(LLMORCH_LOCAL_READER_COMBINED="1", LLMORCH_PACK_FACTS="1")
-        self.assertEqual((got["prompt"], got["pack"]), ("v11.4-marked-intent+combined3", "f9-diff-facts-lean-flow-code"))
+        self.assertEqual((got["prompt"], got["pack"]), ("v11.4-marked-intent+combined4", "f10-diff-facts-lean-flow-hunk-lines"))
 
     def test_the_plain_facts_setting_keeps_its_own_versions_and_prompt(self):
         got = probe(LLMORCH_PACK_FACTS="1")

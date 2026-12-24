@@ -67,6 +67,7 @@ class GateContext(NamedTuple):
     symbols: FrozenSet[str]
     gates: Tuple[str, ...]
     vote: Tuple[int, int] = (2, 5)
+    unread: FrozenSet[str] = frozenset()
 
 
 def enabled_gates(value: Optional[str] = None) -> Tuple[str, ...]:
@@ -128,7 +129,15 @@ def gate_context(code_diff: str, index: dict, read_blob: Optional[BlobReader],
     names."""
     files = post_files(code_diff, read_blob)
     return GateContext(files, thread_roles.access_roles(files), evidence_sources(code_diff),
-                       removed_lines(code_diff), index_names(index), gates, vote)
+                       removed_lines(code_diff), index_names(index), gates, vote,
+                       unread_paths(code_diff, files))
+
+
+def unread_paths(code_diff: str, files: Dict[str, str]) -> FrozenSet[str]:
+    """The diff's changed C and C++ files (QML among them) that post_files
+    left out."""
+    return frozenset(h.path for h in hunks(code_diff)
+                     if h.path not in files and index_symbols.language_of(h.path) == "c")
 
 
 def index_names(index: dict) -> FrozenSet[str]:
@@ -186,8 +195,10 @@ def _state(names: Set[str], ctx: GateContext) -> Set[str]:
 def thread_gate(evidence: dict, ctx: GateContext) -> bool:
     """G1: a race or concurrent-access claim whose named state (the
     members and variables of the changed files the claim or quote names,
-    but constants and atomics) is used only on the GUI thread."""
-    if not RACE.search(evidence.get("assertion", "")):
+    but constants and atomics) is used only on the GUI thread, when every
+    changed C and C++ file was read (an unread one can hold the other
+    thread)."""
+    if ctx.unread or not RACE.search(evidence.get("assertion", "")):
         return False
     names = set(IDENT.findall(evidence.get("assertion", "") + "\n" + evidence.get("quote", "")))
     state = _state(names, ctx)

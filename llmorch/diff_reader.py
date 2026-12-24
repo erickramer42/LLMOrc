@@ -96,13 +96,15 @@ def _place(bare: List[str], pos: int, old: List[str], start: Optional[int]) -> O
     the header's line when they are there, else at their only match. None
     when they are missing or, off the header's line, match more than once,
     and for a hunk with no before-side lines when its header names no line
-    of what is left (but a base read to its end takes it there)."""
+    of what is left (but a base read to its end takes it there). The empty
+    text after a final newline is no line."""
+    size = len(bare) - (1 if bare and bare[-1] == "" else 0)
     at = None if start is None else start - 1
-    if at is not None and pos <= at <= len(bare) - len(old) and bare[at:at + len(old)] == old:
+    if at is not None and pos <= at <= size - len(old) and bare[at:at + len(old)] == old:
         return at
     if not old:
         return pos if pos == len(bare) else None
-    found = [j for j in range(pos, len(bare) - len(old) + 1) if bare[j:j + len(old)] == old]
+    found = [j for j in range(pos, size - len(old) + 1) if bare[j:j + len(old)] == old]
     return found[0] if len(found) == 1 else None
 
 

@@ -184,6 +184,93 @@ class ThreadGateTests(unittest.TestCase):
                 self.assertEqual(sorted(c.files), sorted(files))
                 self.assertEqual(bg.thread_gate(ev(claim, quote, list(files)[-1]), c), gated)
 
+    def test_a_posted_lambda_a_q_name_a_type_or_a_class_the_files_do_not_give_gates_nothing(self):
+        process = "void Worker::process() { m_done += 1; }"
+        done_race = "Data race on m_done: it is written on the worker thread and read in done() on the GUI thread"
+        timer_run = ("void Worker::run() { QTimer t; connect(&t, &QTimer::timeout, [this]() { m_count += 1; });"
+                     " t.start(5); exec(); }")
+        posted = "void Worker::process() { QTimer::singleShot(10, this, [this]() { m_done += 1; }); }"
+        invoked = ("void Worker::process() { QMetaObject::invokeMethod(this, [this]() { m_done += 1; },"
+                   " Qt::QueuedConnection); }")
+        reset = "void Panel::reset() { QTimer::singleShot(0, this, [this]() { m_shown = 0; }); }"
+        start = "void Panel::start() { m_worker = new Worker; m_worker->moveToThread(&m_thread); }"
+        port = ("#include <QSerialPort>\nclass Port : public QSerialPort {\npublic:\n    void poll();\n"
+                "    int m_rx = 0;\n};\nclass View : public QWidget {\npublic:\n    void add(QObject *obj);\n"
+                "    int rx() const;\n    Port *m_port;\n    QThread m_thread;\n};\n"
+                "void Port::poll() { m_rx += 1; }\n"
+                "void View::add(QObject *obj) { obj->moveToThread(&m_thread); }\n"
+                "int View::rx() const { return m_port->m_rx; }\n")
+        q_run = "void QAsyncReader::run() { while (true) { m_count += 1; } }"
+        ns_run = "void core::Worker::run() { while (true) { m_count += 1; } }"
+        race = "Data race on m_count between run() and count()"
+        cases = [("a lambda connected inside a QThread run",
+                  {WORKER_PATH: WORKER_CLASS + timer_run + "\n" + WORKER_COUNT}, race, timer_run, False),
+                 ("a lambda a moved class posts with singleShot", {PATH: PANEL.replace(process, posted)},
+                  done_race, posted, False),
+                 ("a lambda a moved class posts with invokeMethod", {PATH: PANEL.replace(process, invoked)},
+                  done_race, invoked, False),
+                 ("a lambda posted when every function is unknown",
+                  {PATH: PANEL.replace("m_worker = new Worker; m_worker->", "makeWorker()->").replace(
+                      "void Panel::reset() { m_shown = 0; }", reset)}, "Data race on m_shown", reset, False),
+                 ("a run of a Q-named class no file declares",
+                  {WORKER_PATH: "#include <QObject>\nint m_count = 0;\n" + q_run
+                   + "\nint QAsyncReader::count() const { return m_count; }\n"}, race, q_run, False),
+                 ("a run of a class on a Q-named base no file declares",
+                  {WORKER_PATH: WORKER_CLASS.replace("public QThread", "public QAsyncThread") + WORKER_RUN
+                   + WORKER_COUNT}, race, WORKER_RUN.strip(), False),
+                 ("a moved QObject and a class on an undeclared Qt base", {PATH: port},
+                  "Data race on m_rx: poll() writes it on the port thread and rx() reads it on the GUI thread",
+                  "void Port::poll() { m_rx += 1; }", False),
+                 ("a moved object a parameter of another function declares",
+                  {PATH: PANEL.replace(start, "void Panel::start() { worker->moveToThread(&m_thread); }\n"
+                                       "void Panel::log(const QString &worker) { show(worker); }")},
+                  done_race, process, False),
+                 ("a moved object a product elsewhere reads as a declaration",
+                  {PATH: PANEL.replace(start, "void Panel::start() { w->moveToThread(&m_thread); }\n"
+                                       "int Panel::area(int h) const { return scale(h * w); }")},
+                  done_race, process, False),
+                 ("a moved object's type from its class's members",
+                  {PATH: PANEL.replace("m_worker = new Worker; ", "")}, "Data race on m_shown",
+                  "void Panel::reset() { m_shown = 0; }", True),
+                 ("a moveToThread in a body the index does not list",
+                  {PATH: PANEL.replace(start, "Panel &Panel::operator<<(Worker *w) { m_worker = w;"
+                                       " m_worker->moveToThread(&m_thread); return *this; }")},
+                  done_race, process, False),
+                 ("a run of a class another namespace's widget shares a name with",
+                  {"ui/worker.h": "#include <QWidget>\nnamespace ui {\nclass Worker : public QWidget {\npublic:\n"
+                                  "    int m_count = 0;\n};\n}\n",
+                   WORKER_PATH: "#include <QDebug>\n" + ns_run
+                   + "\nint core::Worker::count() const { return m_count; }\n"}, race, ns_run, False),
+                 ("a run of the widget its namespace declares",
+                  {"ui/dialog.h": "#include <QDialog>\nnamespace ui {\nclass Dialog : public QDialog {\npublic:\n"
+                                  "    int m_x = 0;\n};\n}\n",
+                   PATH: "#include <QDebug>\nvoid ui::Dialog::run() { m_x = 1; }\n"},
+                  "Data race on m_x", "void ui::Dialog::run() { m_x = 1; }", True)]
+        for name, files, claim, quote, gated in cases:
+            with self.subTest(name):
+                c = ctx("".join(added(path, text) for path, text in files.items()))
+                self.assertEqual(bg.thread_gate(ev(claim, quote, list(files)[-1]), c), gated)
+
+    def test_a_changed_file_left_unread_gates_no_race(self):
+        view = ("#include <QWidget>\nclass View : public QWidget {\npublic:\n    int shown() const;\n};\n"
+                "int g_total = 0;\nint View::shown() const { return g_total; }\n")
+        pump = ("#include <thread>\nvoid pump() {\n    step();\n}\nvoid spin() {\n    step();\n}\n"
+                "void begin() { std::thread t(pump); t.detach(); }\n")
+        claim = ev("Data race on g_total: pump() adds to it on the worker thread while shown() reads it",
+                   "    g_total += 1;", "core/pump.cpp")
+        head = "index 1111111..2222222\n--- a/core/pump.cpp\n+++ b/core/pump.cpp\n"
+        context = "     step();\n+    g_total += 1;\n }\n"
+        for name, body, read in (("its header at its lines", "@@ -3,2 +3,3 @@\n" + context, True),
+                                 ("a stale header whose lines match twice", "@@ -13,2 +13,3 @@\n" + context, False),
+                                 ("no header and lines that match twice", context, False),
+                                 ("no header and an insertion only",
+                                  "+void more() { std::thread t([]{ g_total += 1; }); }\n", False)):
+            with self.subTest(name):
+                c = bg.gate_context(added("app/view.cpp", view) + head + body, {}, lambda path, blob: pump,
+                                    bg.ALL_GATES)
+                self.assertEqual("core/pump.cpp" in c.files, read)
+                self.assertFalse(bg.thread_gate(claim, c))
+
     def test_without_the_changed_files_nothing_is_gated(self):
         diff = BRIDGE_DIFF.replace("--- /dev/null\n", "index 1111111..2222222\n--- a/x\n", 1)
         c = bg.gate_context(diff, {}, None, bg.ALL_GATES)
@@ -317,6 +404,13 @@ class SettingTests(unittest.TestCase):
         for name, body, want in cases:
             with self.subTest(name):
                 self.assertEqual(post_image(base, hunks(head + body)), want)
+        ten = "".join(f"line{i}\n" for i in range(1, 11))
+        for name, body, want in (("an insertion after the last line", "@@ -10,0 +11 @@\n+x\n", ten + "x\n"),
+                                 ("an insertion after a line past the final newline", "@@ -11,0 +12 @@\n+x\n", None),
+                                 ("blank context past the final newline", "@@ -11 +11,2 @@\n \n+x\n", None),
+                                 ("blank context only the final newline matches", "@@ -40 +40,2 @@\n \n+x\n", None)):
+            with self.subTest(name):
+                self.assertEqual(post_image(ten, hunks(head + body)), want)
         diff = added("f.cpp", "int a;\nint b;\n")
         self.assertEqual([h.old_start for h in hunks(diff)], [1])
         self.assertEqual(post_image("", hunks(diff)), "int a;\nint b;")
