@@ -19,7 +19,7 @@ if str(REPO_ROOT) not in sys.path:
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from agent_tools import __main__ as cli  # noqa: E402
-from agent_tools import tidy  # noqa: E402
+from agent_tools import reap_table, tidy  # noqa: E402
 from tasks import stop_writes  # noqa: E402
 from test_agent_prune import Case, git, pull  # noqa: E402
 
@@ -332,6 +332,34 @@ class CommandTests(TidyCase):
         patch = mock.patch("agent_tools.tidy.live_session", return_value=None)
         patch.start()
         self.addCleanup(patch.stop)
+        self.table = []
+        self.stopped = []
+        for patch in (mock.patch("agent_tools.reap.read_table", lambda: self.table),
+                      mock.patch("agent_tools.reap.read_msys", return_value={}),
+                      mock.patch("agent_tools.reap.stop_pid", self.stopped.append)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def orphan(self):
+        stamp = int((time.time() - 3000) * 1000)
+        self.table = [{"ProcessId": 30, "ParentProcessId": 9999, "Name": "bash.exe", "CommandLine": "bash -c x",
+                       "CreationDate": f"/Date({stamp})/", "WorkingSetSize": 0}]
+
+    def test_the_reap_section_is_listed_and_stops_only_with_apply_and_reap(self):
+        self.orphan()
+        for argv, stopped in [((), []), (("--apply",), []), (("--apply", "--reap"), [30])]:
+            with self.subTest(argv):
+                self.stopped.clear()
+                status, out, _ = self.call(*argv)
+                self.assertEqual((status, self.stopped), (0, stopped))
+                self.assertIn("reap: 1 orphaned trees (1 processes, 0 MB)", out)
+                self.assertIn("reap 30 bash.exe 0 MB 50 min", out)
+
+    def test_a_process_table_that_cannot_be_read_is_one_line_and_tidy_goes_on(self):
+        with mock.patch("agent_tools.reap.read_table", side_effect=reap_table.ReapError("the process table is empty")):
+            status, out, _ = self.call()
+        self.assertEqual(status, 0)
+        self.assertIn("reap: skipped, the process table is empty", out)
 
     def call(self, *argv):
         out, err = io.StringIO(), io.StringIO()
