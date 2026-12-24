@@ -173,7 +173,9 @@ hooks at once, with no model and no change to what each hook decides; the `ci-wa
 - **Routing** (`route`) turns an event into hooks: `workflow_run` or `check_suite` on `main` (a push run) into
   `main_ci.poll`, on another branch and `completed` into `pr_ci.poll`; `pull_request_review` submitted, edited or
   dismissed into `pr_watch.watch_pull` (that pull request's step, then the withdrawals for ended ones, under the pr-watch
-  lock); `pull_request` closed into `watch_pull` and, when merged, `main_ci.poll`; `pull_request` synchronize, or a payload
+  lock); `pull_request` closed into `watch_pull` and, when merged, one line `#<number> merged at <merge commit>` (keyed
+  by the number, so a second delivery sends nothing) to the inbox of the lane whose worktree holds the head branch, else
+  the project's `notify.inbox_file`, then `main_ci.poll`; `pull_request` synchronize, or a payload
   whose `mergeable_state` is `dirty`, on an open pull request based on main into `main_ci.precheck` with the payload's base
   commit, which runs `main_precheck.run` under the main lock with `main_conflicts.handle` as its conflict hook (ADR-0078,
   ADR-0084). A `push` to a branch other than `main` (not a delete or a tag) asks for a CI registration: when an open

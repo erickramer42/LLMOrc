@@ -6,6 +6,7 @@ import hmac
 import json
 import socket
 import sys
+import tempfile
 import threading
 import unittest
 import urllib.error
@@ -62,7 +63,8 @@ class RouteTests(unittest.TestCase):
             ("a branch check suite", "check_suite_branch_completed", [(ci, None)]),
             ("a review submitted", "pull_request_review_submitted", [(watch, 256)]),
             ("a review dismissed", "pull_request_review_dismissed", [(watch, 256)]),
-            ("a merge", "pull_request_closed_merged", [(watch, 256), (main, None), (fill, None)]),
+            ("a merge", "pull_request_closed_merged",
+             [(watch, 256), (gh_webhook.MERGED_AT, (256, "", "feat/x")), (main, None), (fill, None)]),
             ("a close without a merge", "pull_request_closed_unmerged", [(watch, 257), (fill, None)]),
             ("a new head", "pull_request_synchronize", [(pre, MAIN_SHA)]),
             ("a pull request GitHub calls dirty", "pull_request_dirty", [(pre, MAIN_SHA)]),
@@ -80,6 +82,32 @@ class RouteTests(unittest.TestCase):
                 payload = fixture("pull_request_synchronize")
                 edit(payload["pull_request"])
                 self.assertEqual(gh_webhook.route("pull_request", payload), [])
+
+    def test_a_merge_asks_for_one_line_naming_its_merge_commit_and_its_branch(self):
+        payload = fixture("pull_request_closed_merged")
+        payload["pull_request"]["merge_commit_sha"] = MAIN_SHA
+        got = gh_webhook.route("pull_request", payload)
+        self.assertIn((gh_webhook.MERGED_AT, (256, MAIN_SHA, "feat/x")), got)
+        self.assertNotIn(gh_webhook.MERGED_AT, [n for n, _ in gh_webhook.route("pull_request", fixture("pull_request_closed_unmerged"))])
+
+    def test_the_merged_at_line_goes_to_the_lane_holding_the_branch_else_the_project_inbox(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lane, project_inbox = Path(tmp) / "lane.json", Path(tmp) / "project.json"
+            lane.write_text("{}", encoding="utf-8")
+            holds = {"feat/x": lane, "gone/y": Path(tmp) / "missing.json"}
+            for what, arg, where, text in [
+                    ("a lane holds it", (256, MAIN_SHA, "feat/x"), lane, f"#256 merged at {MAIN_SHA[:12]}"),
+                    ("its lane has no inbox file", (257, MAIN_SHA, "gone/y"), project_inbox, f"#257 merged at {MAIN_SHA[:12]}"),
+                    ("no lane holds it", (258, MAIN_SHA, "other"), project_inbox, f"#258 merged at {MAIN_SHA[:12]}"),
+                    ("no merge commit came", (259, "", ""), project_inbox, "#259 merged")]:
+                with self.subTest(what), \
+                        mock.patch.object(gh_webhook.lane_route, "inbox_of", return_value=holds.get), \
+                        mock.patch.object(pr_notify, "inbox_file", return_value=project_inbox), \
+                        mock.patch.object(pr_notify, "note", return_value="noted: " + text) as note:
+                    out = gh_webhook._hook(mock.Mock(), "demo", mock.Mock(), gh_webhook.MERGED_AT, arg)
+                    self.assertEqual(out, ["noted: " + text])
+                    self.assertEqual(note.call_args.args[2:], (f"merged-line pr {arg[0]}", text))
+                    self.assertEqual(note.call_args.kwargs["to"](mock.Mock(), "demo"), where)
 
     def test_an_event_no_hook_reads_asks_for_nothing(self):
         self.assertEqual(gh_webhook.route("ping", {"zen": "x"}), [])
@@ -207,16 +235,19 @@ class DispatchTests(ReceiverCase):
                 if arg:
                     self.assertEqual(hooked.call_args.args[arg[0]], arg[1])
 
-    def test_a_merge_steps_the_pull_request_and_polls_main(self):
+    def test_a_merge_steps_the_pull_request_tells_its_merge_and_polls_main(self):
         with mock.patch.object(pr_watch, "watch_pull", return_value=["#256 merged"]) as watch, \
+                mock.patch.object(pr_notify, "note", return_value="noted: #256 merged") as note, \
                 mock.patch.object(main_ci, "poll", return_value=["polled"]) as poll:
             _, lines = self.run_event("pull_request_closed_merged")
-        self.assertEqual(lines, ["#256 merged", "polled"])
+        self.assertEqual(lines, ["#256 merged", "noted: #256 merged", "polled"])
         self.assertEqual(watch.call_args.args[2], 256)
+        self.assertEqual(note.call_args.args[1:], ("demo", "merged-line pr 256", "#256 merged"))
         poll.assert_called_once()
 
     def test_a_hook_another_pass_holds_is_one_line_and_the_rest_still_run(self):
         with mock.patch.object(pr_watch, "watch_pull", side_effect=pr_service.Busy("another pass holds x.lock")), \
+                mock.patch.object(pr_notify, "note", return_value=""), \
                 mock.patch.object(main_ci, "poll", return_value=["polled"]):
             _, lines = self.run_event("pull_request_closed_merged")
         self.assertEqual(lines, ["skipped: watch 256, another pass holds x.lock", "polled"])

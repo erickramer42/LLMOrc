@@ -37,6 +37,8 @@ Action = Tuple[str, Optional[object]]
 MAIN_CI, PR_CI, PRECHECK, WATCH, REGISTER = "main_ci", "pr_ci", "precheck", "watch", "register"
 CI_LINE = "ci_line"
 MERGED_LINE = "merged_line"
+MERGED_AT = "merged_at"
+MERGED_KEY = "merged-line pr {}"
 TITLE_CAP = 120
 FILL = "fill"
 BRANCH_REF = "refs/heads/"
@@ -76,7 +78,10 @@ def _pull_actions(action: str, payload: dict) -> List[Action]:
     if not isinstance(number, int):
         return []
     if action == "closed":
-        return [(WATCH, number)] + ([(MAIN_CI, None)] if pull.get("merged") else []) + [(FILL, None)]
+        merged = pull.get("merged") is True
+        sha = str(pull.get("merge_commit_sha") or "")
+        told = (number, sha if pr_ci.SHA.match(sha) else "", str((pull.get("head") or {}).get("ref") or ""))
+        return [(WATCH, number)] + ([(MERGED_AT, told), (MAIN_CI, None)] if merged else []) + [(FILL, None)]
     base = pull.get("base") or {}
     conflicting = pull.get("mergeable_state") == "dirty" or pull.get("mergeable") is False
     if (action == "synchronize" or conflicting) and pull.get("state", "open") == "open" \
@@ -144,6 +149,17 @@ def _register(board: Board, project: str, github: Callable[[], GitHub], branch: 
     return [f"registered: CI of {branch}@{sha[:12]}"]
 
 
+def _merged_at(board: Board, project: str, number: int, sha: str, branch: str) -> List[str]:
+    """Tells one line per merge, '#N merged at <merge sha>', to the inbox of the lane whose worktree holds
+    the branch, else the project's inbox; nothing when neither is set or the line was sent before."""
+    def to(b: Board, p: str) -> Optional[Path]:
+        lane = lane_route.inbox_of(b, p)(branch) if branch else None
+        return lane if lane and lane.is_file() else pr_notify.inbox_file(b, p)
+    text = f"#{number} merged at {sha[:12]}" if sha else f"#{number} merged"
+    got = pr_notify.note(board, project, MERGED_KEY.format(number), text, to=to)
+    return [got] if got else []
+
+
 def _hook(board: Board, project: str, github: Callable[[], GitHub], name: str, arg) -> List[str]:
     if name == MAIN_CI:
         return main_ci.poll(board, project, github)
@@ -157,8 +173,10 @@ def _hook(board: Board, project: str, github: Callable[[], GitHub], name: str, a
         return dispatch_event.start_fill(board, project)
     if name == MERGED_LINE:
         text = " ".join(x for x in (f"merged #{arg[0]}", arg[1], f"by {arg[2]}" if arg[2] else "") if x)
-        got = pr_notify.note(board, project, f"merged-line pr {arg[0]}", text)
+        got = pr_notify.note(board, project, MERGED_KEY.format(arg[0]), text)
         return [got] if got else []
+    if name == MERGED_AT:
+        return _merged_at(board, project, *arg)
     if name == CI_LINE:
         return (ci_line.announce(board, project, github, arg) + land_event.fire(board, project, github, arg)
                 + dispatch_event.fire(board, project, arg[1], ci_line.held(board, project, arg)))
