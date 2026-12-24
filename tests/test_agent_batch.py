@@ -1,6 +1,8 @@
-"""agent_tools batch: which changes one integration verify holds, the pass each member gets on green and who reuses it, the member a red batch names, and the member a conflict drops; git fixtures, no network, no real build."""
+"""agent_tools batch: which changes one integration verify holds, the pass each member gets on green and who reuses it, the members a red batch names, and the member a conflict drops; git fixtures, no network, no real build."""
 
 import clean_env  # noqa: F401  # isort: skip
+import contextlib
+import io
 import subprocess
 import sys
 import tempfile
@@ -12,12 +14,13 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from agent_tools import batch_pick, batch_run, precheck_pass, turn  # noqa: E402
+from agent_tools import batch_pick, batch_run, cli_batch, cli_parser, precheck_pass, turn  # noqa: E402
 from agent_tools.batch_pick import Member  # noqa: E402
 from agent_tools.cli_lanes import _lane_project  # noqa: E402
 from tests import test_agent_lanes, test_agent_turn  # noqa: E402
 
 NOW = 1_800_000_000.0
+PASS, FAIL, ERROR = batch_run.PASS, batch_run.FAIL, batch_run.ERROR
 
 
 def git(repo, *args):
@@ -25,37 +28,37 @@ def git(repo, *args):
                           check=True, capture_output=True, text=True).stdout.strip()
 
 
-def row(number, files, draft=False, approved_at=None):
-    head = f"{number:040x}"
-    reviews = [{"state": "APPROVED", "commit": {"oid": approved_at or head}}]
-    return {"number": number, "headRefOid": head, "headRefName": f"feat/{number}", "isDraft": draft,
-            "files": [{"path": f} for f in files], "latestReviews": reviews}
+def row(number, files, draft=False):
+    return {"number": number, "headRefOid": f"{number:040x}", "headRefName": f"feat/{number}", "isDraft": draft,
+            "files": [{"path": f} for f in files], "latestReviews": []}
 
 
 def member(name, *files, top="", head=None):
     return Member(name, "pr", head or "a" * 40, f"b/{name}", tuple(files), batch_pick.areas_of(files), top)
 
 
+def approval(event, head):
+    return {"head": head, "review": {"event": event}}
+
+
 class Selection(unittest.TestCase):
-    def candidates(self, rows, red=(), tags=None):
+    def candidates(self, rows, red=(), tags=None, unready=()):
         def green(head):
             return "CI is not green" if head in red else ""
 
         def approved(number, head, latest):
-            return any(r["commit"]["oid"] == head for r in latest)
+            return "not approved" if number in unready else ""
 
         return [batch_pick.pr_candidate(r, green, approved, (tags or {}).get(r["number"], ""), {}) for r in rows]
 
     def test_a_dry_run_takes_green_approved_pull_requests_on_disjoint_areas_and_says_why_it_leaves_the_rest(self):
         rows = [row(1, ["core/a.cpp"]), row(2, ["app/x.qml"], draft=True), row(3, ["cli/m.cpp"]),
-                row(4, ["core/b.cpp"]), row(5, ["app/y.qml"]), row(6, ["python/p.py"], approved_at="f" * 40),
+                row(4, ["core/b.cpp"]), row(5, ["app/y.qml"]), row(6, ["python/p.py"]),
                 row(7, ["docs/d.md"]), row(8, ["schema/s.json"]), row(9, ["tools/t.py"])]
-        found = batch_pick.pick(self.candidates(rows, red={f"{3:040x}"}))
+        found = batch_pick.pick(self.candidates(rows, red={f"{3:040x}"}, unready={6}))
         self.assertEqual([m.name for m in found.chosen], ["#1", "#5", "#7", "#8"])
-        self.assertEqual(found.left, [("#2", "a draft"), ("#3", "CI is not green"),
-                                      ("#4", "shares core with #1"),
-                                      ("#6", f"not approved or hand-checked at {f'{6:040x}'[:12]}"),
-                                      ("#9", "the batch holds 4 already")])
+        self.assertEqual(found.left, [("#2", "a draft"), ("#3", "CI is not green"), ("#4", "shares core with #1"),
+                                      ("#6", "not approved"), ("#9", "the batch holds 4 already")])
 
     def test_a_dispatch_area_tag_is_the_area_and_named_pull_requests_go_in_their_order(self):
         rows = [row(1, ["core/a.cpp"]), row(2, ["core/b.cpp"]), row(3, ["app/c.qml"])]
@@ -66,6 +69,37 @@ class Selection(unittest.TestCase):
         self.assertEqual([m.name for m in found.chosen], ["#4", "#3"])
         self.assertEqual(found.left, [("#99", "not an open pull request or a lane the project lists"),
                                       ("#1", "shares core/a.cpp with #4")])
+
+    def test_only_the_review_accounts_approval_or_a_hand_check_at_the_head_is_ready_and_any_hold_is_not(self):
+        head, old = "h" * 40, "o" * 40
+        github_ok = [{"state": "APPROVED", "commit": {"oid": head}}]
+        cases = [("a GitHub approval alone", github_ok, [], False, [], "not approved by the review account"),
+                 ("the review account's approval at an older head", [], [approval("APPROVE", old)], False, [],
+                  "not approved by the review account"),
+                 ("the review account's approval at the head", [], [approval("APPROVE", head)], False, [], ""),
+                 ("a hand check at the head", [], [], True, [], ""),
+                 ("changes requested by anyone", [{"state": "CHANGES_REQUESTED"}], [approval("APPROVE", head)], True,
+                  [], "changes requested on GitHub"),
+                 ("the review account asking for changes last", [],
+                  [approval("APPROVE", head), approval("REQUEST_CHANGES", head)], True, [], "asks for changes"),
+                 ("an open hand-check blocker", [], [approval("APPROVE", head)], True, ["b1"], "1 open blocker")]
+        for name, latest, posted, checked, blockers, want in cases:
+            with self.subTest(name):
+                got = batch_pick.readiness(latest, posted, checked, blockers, head)
+                if want:
+                    self.assertIn(want, got)
+                else:
+                    self.assertEqual(got, "")
+
+    def test_a_member_that_changes_what_the_verify_runs_is_left_out(self):
+        paths = batch_pick.verify_paths([["bash", "scripts/verify.sh", "--build-only"],
+                                         ["python3", "-I", "run_checks.py"], ["bash", "{main}/x/linux.sh", "build"]])
+        self.assertEqual(paths, ("run_checks.py", "scripts/"))
+        found = batch_pick.guard([(member("#1", "scripts/verify_scope.py"), ""), (member("#2", "run_checks.py"), ""),
+                                  (member("#3", "core/a.cpp"), ""), (member("#4", "scripts/x.sh"), "a draft")], paths)
+        self.assertEqual([why for _, why in found], ["changes scripts/verify_scope.py, under what the verify runs",
+                                                     "changes run_checks.py, under what the verify runs", "",
+                                                     "a draft"])
 
     def test_a_lane_is_taken_only_when_queued_clean_unpushed_and_changed(self):
         queued = {batch_pick.lane_status.native("/w/h2")}
@@ -80,23 +114,63 @@ class Selection(unittest.TestCase):
                 self.assertEqual((got[1], got[0].areas), (why, batch_pick.areas_of(files)))
 
 
+class Command(unittest.TestCase):
+    def test_lanes_are_a_dry_run_only_and_no_flag_is_taken_by_its_prefix(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            status = cli_batch.batch_command(cli_parser.build_parser()[0].parse_args(["batch", "--lanes", "--apply"]))
+        self.assertEqual(status, 2)
+        self.assertIn("--lanes is a dry run only", err.getvalue())
+        parser = cli_parser.build_parser()[0]
+        for argv in (["batch", "--app"], ["batch", "--a"], ["precheck", "--pre"], ["precheck", "--pre-push", "--reuse"]):
+            with self.subTest(argv), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                parser.parse_args(argv)
+
+
+class Script:
+    """A stand-in for the integration's verify: each call answers the next state the script names for its members."""
+
+    def __init__(self, answer):
+        self.answer, self.asked = answer, []
+
+    def verify(self, members):
+        names = [m.name for m in members]
+        self.asked.append(names)
+        return batch_run.Result(self.answer(names, len(self.asked)), list(members), [], "batch-1")
+
+
 class Bisect(unittest.TestCase):
-    def test_halves_name_the_breaking_member_and_reuse_a_members_known_result(self):
-        members = [member(f"#{n}") for n in range(1, 5)]
-        asked = []
+    def run_red(self, answer, count=4):
+        script = Script(answer)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            status = cli_batch.red(script, [member(f"#{n}") for n in range(1, count + 1)])
+        return status, script.asked, [line for line in out.getvalue().splitlines() if line.startswith("batch red")]
 
-        def verify(part):
-            asked.append([m.name for m in part])
-            return "#3" not in asked[-1]
+    def test_both_halves_are_bisected_and_only_a_member_red_on_its_own_run_is_named(self):
+        status, asked, said = self.run_red(lambda names, _: FAIL if {"#1", "#4"} & set(names) else PASS)
+        self.assertEqual(status, 1)
+        self.assertEqual(asked, [["#1", "#2", "#3", "#4"], ["#1", "#2"], ["#3", "#4"], ["#1"], ["#2"], ["#3"], ["#4"]])
+        self.assertEqual([s.split(";")[0] for s in said], ["batch red: #1 fails the verify on its own",
+                                                           "batch red: #4 fails the verify on its own"])
 
-        broken, why = batch_run.bisect(members, verify, lambda m: False if m.name == "#3" else None)
-        self.assertEqual(([m.name for m in broken], why), (["#3"], "#3 fails the verify"))
-        self.assertEqual(asked, [["#1", "#2"], ["#3", "#4"]])
+    def test_a_red_batch_green_on_its_rerun_names_nobody(self):
+        status, asked, said = self.run_red(lambda names, n: PASS)
+        self.assertEqual((status, asked), (1, [["#1", "#2", "#3", "#4"]]))
+        self.assertIn("flaky", said[0])
 
-    def test_members_that_pass_apart_and_fail_together_are_both_named(self):
-        members = [member("#1"), member("#2")]
-        broken, why = batch_run.bisect(members, lambda part: len(part) == 1)
-        self.assertEqual(([m.name for m in broken], why), (["#1", "#2"], "#1 and #2 pass apart and fail together"))
+    def test_a_step_that_could_not_run_names_nobody(self):
+        status, asked, said = self.run_red(lambda names, n: ERROR if n == 3 else FAIL)
+        self.assertEqual(status, 2)
+        self.assertEqual(said, ["batch red, and the bisect stopped: a verify of #3, #4 could not run; no member is named"])
+
+    def test_members_that_pass_apart_and_fail_together_are_named_together(self):
+        status, _, said = self.run_red(lambda names, _: FAIL if len(names) == 2 else PASS, count=2)
+        self.assertEqual((status, said[0].split(";")[0]), (1, "batch red: #1 and #2 pass apart and fail together"))
+
+    def test_a_turn_exit_that_means_it_could_not_run_is_no_failure(self):
+        self.assertEqual([batch_run.state_of(rc) for rc in (0, 1, 3, 2, 124, 127, 130)],
+                         [PASS, FAIL, FAIL, ERROR, ERROR, ERROR, ERROR])
 
 
 class Repo(unittest.TestCase):
@@ -120,7 +194,7 @@ class Repo(unittest.TestCase):
         tree = self.dir / name
         git(self.root, "worktree", "add", "-q", "-b", f"feat/{name}", str(tree), self.trunk)
         head = self.commit(file, text, tree)
-        return Member(name, "lane", head, f"feat/{name}", (file,), batch_pick.areas_of([file]), str(tree), lane=name)
+        return Member(name, "pr", head, f"feat/{name}", (file,), batch_pick.areas_of([file]), str(tree))
 
 
 class Integration(Repo):
@@ -136,10 +210,10 @@ class Integration(Repo):
         state = self.dir / "state"
         state.mkdir()
         found = batch_run.Integration(str(self.root), state, self.trunk, fake_turn).verify([a, b, c])
-        self.assertTrue(found.ok)
-        self.assertEqual([m.name for m in found.merged], ["a", "c"])
+        self.assertEqual((found.state, [m.name for m in found.merged]), (PASS, ["a", "c"]))
         self.assertEqual(found.lines[0], "b: dropped, its merge conflicts with a; verify it on its own")
         self.assertEqual([(t[1], t[2]) for t in trees], [(["f", "g"], "a\n")])
+        self.assertEqual(found.batch, Path(trees[0][0]).name)
         self.assertFalse(Path(trees[0][0]).exists())
         self.assertEqual(git(self.root, "rev-parse", "origin/main"), self.trunk)
 
@@ -147,6 +221,9 @@ class Integration(Repo):
 class Passes(Repo):
     def plan(self):
         return turn.Plan("verify", {"build": ["b"], "test": ["t"]}, env={"SRC": "$HOME/src/{tree}"})
+
+    def scope(self, extra=()):
+        return turn.batch_scope("p", self.plan(), "split", list(extra))
 
     def write(self, m, extra=()):
         pushes = []
@@ -156,11 +233,10 @@ class Passes(Repo):
             line = batch_run.push_line(member_)
             return precheck_pass.guarded(member_.top, [line], lambda lines: (0, []), clock=lambda: NOW)
 
-        scope = turn.batch_scope("p", self.plan(), "split", list(extra))
-        return batch_run.record([m], scope, pre_push, clock=lambda: NOW), pushes
+        return batch_run.record([m], self.scope(extra), pre_push, "batch-9", self.trunk, clock=lambda: NOW), pushes
 
-    def held(self, m, extra, later=60, plan=None):
-        return turn.batch_skip("p", plan or self.plan(), "split", list(extra), m.top, clock=lambda: NOW + later)()
+    def held(self, m, extra, later=60, plan=None, mode="split"):
+        return turn.batch_skip("p", plan or self.plan(), mode, list(extra), m.top, clock=lambda: NOW + later)()
 
     def test_a_batch_pass_holds_that_exact_head_only_for_the_turn_and_the_pre_push_precheck(self):
         m = self.branch("a", "x", "x\n")
@@ -175,20 +251,38 @@ class Passes(Repo):
             with self.subTest(name):
                 self.assertEqual(bool(self.held(m, extra, later, plan)), want)
         Path(m.top, "x").write_text("dirty\n", encoding="utf-8")
-        self.assertEqual(self.held(m, []), "")
+        self.assertEqual(self.held(m, []), {})
         git(m.top, "commit", "-q", "-a", "--amend", "-m", "amended")
-        self.assertEqual(self.held(m, []), "")
-        amended = Member("a", "lane", git(m.top, "rev-parse", "HEAD"), m.branch, m.files, m.areas, m.top)
+        self.assertEqual(self.held(m, []), {})
+        amended = Member("a", "pr", git(m.top, "rev-parse", "HEAD"), m.branch, m.files, m.areas, m.top)
         self.assertFalse(precheck_pass.reuse(m.top, [batch_run.push_line(amended)], clock=lambda: NOW + 60))
+
+    def test_the_held_pass_names_its_batch_trunk_members_and_end_and_no_whole_run_takes_it(self):
+        m = self.branch("a", "x", "x\n")
+        self.write(m)
+        got = self.held(m, [])
+        self.assertEqual({k: got[k] for k in turn.BATCH_KEYS},
+                         {"source": "batch", "batch": "batch-9", "trunk": self.trunk, "members": f"a@{m.head[:12]}",
+                          "until": int(NOW + precheck_pass.WINDOW)})
+        self.assertEqual(got["text"], f"batch batch-9 passed {m.head[:12]} merged onto trunk {self.trunk[:12]} 60 s ago")
+        self.assertIsNone(turn.batch_skip("p", self.plan(), "whole", [], m.top))
 
     def test_a_changed_run_pass_does_not_hold_a_full_run_and_a_moved_worktree_gets_none(self):
         m = self.branch("a", "x", "x\n")
         self.write(m, ["--changed"])
-        self.assertEqual((bool(self.held(m, ["--changed"])), self.held(m, [])), (True, ""))
-        moved = Member("b", "lane", self.trunk, "feat/a", m.files, m.areas, m.top)
+        self.assertEqual((bool(self.held(m, ["--changed"])), self.held(m, [])), (True, {}))
+        moved = Member("b", "pr", self.trunk, "feat/a", m.files, m.areas, m.top)
         lines, pushes = self.write(moved)
         self.assertEqual(pushes, [])
         self.assertIn("is not at", lines[0])
+
+    def test_a_red_batch_removes_a_members_earlier_pass_and_a_pass_without_its_batch_holds_nothing(self):
+        m = self.branch("a", "x", "x\n")
+        self.write(m)
+        self.assertEqual(batch_run.forget([m], self.scope()), [f"a: its earlier batch pass at {m.head[:12]} is removed"])
+        self.assertEqual(self.held(m, []), {})
+        precheck_pass.keep(precheck_pass.verified(m.top, self.scope(), m.head), NOW)
+        self.assertEqual(self.held(m, []), {})
 
 
 class TurnSkip(test_agent_turn.LockCase):
@@ -202,14 +296,14 @@ class TurnSkip(test_agent_turn.LockCase):
         q = self.queue()
         plan = turn.Plan("verify", {"build": ["b"], "test": ["t"], "before_test": ["seed"]})
         done = turn.turn(q, plan, "split", ["--changed"], ".", "feat/x", {}, popen, self.said.append,
-                         skip=lambda: "a batch verify passed")
+                         skip=lambda: {"text": "a batch passed"})
         q.release()
         self.assertEqual((done.rc, seen), (0, []))
-        self.assertEqual(done.steps, ["b --changed not run: a batch verify passed"])
+        self.assertEqual(done.steps, ["b --changed not run: a batch passed"])
 
 
 class TurnCommand(test_agent_lanes.ProjectCase):
-    def test_a_turn_at_a_batch_passed_head_writes_a_passing_result_without_running_and_an_amend_runs_it(self):
+    def test_a_turn_at_a_batch_passed_head_writes_a_batch_result_without_running_and_an_amend_runs_it(self):
         state, out = self.dir / "state-dir", self.dir / "ran.txt"
         probe = [sys.executable, "-c", "import pathlib,sys; pathlib.Path(sys.argv[1]).write_text('ran')", str(out)]
         self.write_lanes(test_agent_lanes.LANES | {"turn": {"queues": {"verify": {"test": probe}}},
@@ -219,17 +313,23 @@ class TurnCommand(test_agent_lanes.ProjectCase):
         head = git(self.root, "rev-parse", "HEAD")
         _, plan = turn.load(_lane_project("havne", github=False), None)
         scope = turn.batch_scope("havne", plan, "split", [])
-        precheck_pass.keep(precheck_pass.verified(str(self.root), scope, head), time.time())
+        now = time.time()
+        precheck_pass.keep(precheck_pass.verified(str(self.root), scope, head), now,
+                           {"batch": "batch-7", "trunk": "t" * 40, "members": [f"#1@{head[:12]}", "#2@abc"]})
         result = self.dir / "r" / "verify-result"
         status, printed, _ = test_agent_lanes.call("turn", "--project", "havne", "--repo", str(self.root),
                                                    "--result", str(result), "--", "--changed")
-        self.assertEqual((status, printed.strip(), out.exists()), (0, "turn: verify split, exit 0", False))
+        self.assertEqual((status, printed.strip(), out.exists()), (0, "turn: verify batch, exit 0", False))
         lines = result.read_text(encoding="utf-8").splitlines()
-        self.assertEqual(lines[4], "status=ok")
-        self.assertTrue(lines[-1].startswith(f"step=not run: a batch verify passed {head[:12]}"))
+        self.assertEqual(lines[3:11], ["mode=batch", "status=ok", "rc=0", "source=batch", "batch=batch-7",
+                                       f"trunk={'t' * 40}", f"members=#1@{head[:12]},#2@abc",
+                                       f"until={int(int(now) + precheck_pass.WINDOW)}"])
+        self.assertTrue(lines[-1].startswith(f"step=not run: batch batch-7 passed {head[:12]} merged onto trunk tttt"))
         git(self.root, "commit", "-q", "--amend", "-m", "amended")
-        test_agent_lanes.call("turn", "--project", "havne", "--repo", str(self.root), "--", "--changed")
+        test_agent_lanes.call("turn", "--project", "havne", "--repo", str(self.root), "--result", str(result),
+                              "--", "--changed")
         self.assertTrue(out.exists())
+        self.assertIn("mode=split", result.read_text(encoding="utf-8").splitlines())
 
 
 if __name__ == "__main__":

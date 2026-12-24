@@ -48,7 +48,7 @@ def builtin(trunk: str) -> List[dict]:
          "message": VERDICT_TOLD},
         {"id": "job-no-verdict-store-edit", "tools": ["edit"], "match": VERDICT_STORE,
          "message": VERDICT_TOLD},
-        {"id": "job-no-batch-apply", "tools": ["shell"], "match": r"(?i)\bagent_tools\b[^\n]*\bbatch\b[^\n;&|]*--apply\b",
+        {"id": "job-no-batch-apply", "tools": ["shell"], "match": r"(?is)^(?=.*\bagent_tools\b.*\bbatch\b)(?=.*(?:^|[\s\"'=])--a)",
          "message": "never run agent_tools batch --apply: its passes skip a later verify and precheck; a job verifies "
                     "its own tree with the project's verify"},
         {"id": "job-no-git-config-indirection", "tools": ["shell"], "match": CONFIG_INDIRECTION,

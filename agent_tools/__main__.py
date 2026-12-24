@@ -16,6 +16,7 @@ sys.path.insert(0, str(_PACKAGE.parent))
 from agent_tools import (  # noqa: E402
     VERSION,
     affected,
+    backup_remote,
     build_log,
     ci,
     ci_cost,
@@ -823,7 +824,7 @@ def dispatch(args) -> int:
             "fuzz": fuzz_command, "usage": usage_command, "run": run_command,
             "review": review_command,
             "affected": affected_command, "moves": moves_command, "unslop": unslop_command,
-            "prose-check": prose_check_command, "pr-create": pr_create_command, "weekly-cleanup": weekly_cleanup_command,
+            "prose-check": prose_check_command, "pr-create": pr_create_command, "weekly-cleanup": weekly_cleanup_command, "backup-remote": backup_remote.main,
             "conflicts": conflicts_command, "prs": prs_command,
             "release": release_command, "fix-pr": fix_pr_command,
             "flake-history": flake_history_command, "restack": restack_command, "land": land.main,

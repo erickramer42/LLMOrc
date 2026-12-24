@@ -1,4 +1,4 @@
-"""A batch's one integration verify: its members merged onto the trunk in a throwaway local worktree under the project's state folder, the project's verify run through `turn`, a pass for each member on green and the breaking member found by halves on red; it never pushes and arms nothing."""
+"""A batch's one integration verify: its members merged onto the trunk in a throwaway local worktree under the project's state folder, the project's verify run through `turn`, a pass for each member on green and the breaking members found by halves on red; it never pushes and arms nothing."""
 
 import subprocess
 import sys
@@ -11,6 +11,8 @@ from agent_tools import precheck, precheck_hook, precheck_pass
 from agent_tools.batch_pick import MIN, Member
 
 IDENT = ["-c", "user.name=agent_tools batch", "-c", "user.email=batch@localhost"]
+PASS, FAIL, ERROR = "pass", "fail", "could not run"
+CANNOT_RUN = (2, 124, 127, 130)
 Git = Callable[[str, List[str]], Tuple[int, str]]
 Turn = Callable[[str, Path], int]
 
@@ -21,9 +23,14 @@ class RunError(Exception):
 
 @dataclass
 class Result:
-    ok: bool
+    state: str
     merged: List[Member] = field(default_factory=list)
     lines: List[str] = field(default_factory=list)
+    batch: str = ""
+
+    @property
+    def ok(self) -> bool:
+        return self.state == PASS
 
 
 def git(repo: str, args: List[str]) -> Tuple[int, str]:
@@ -59,6 +66,11 @@ def fetch(root: str, members: List[Member], run: Git = git) -> List[str]:
     return lines
 
 
+def state_of(rc: int) -> str:
+    """A turn's exit as a verify state: 0 passes, an exit that means the turn could not run is no member's failure."""
+    return PASS if rc == 0 else ERROR if rc in CANNOT_RUN else FAIL
+
+
 @dataclass
 class Integration:
     """Where and onto what a batch is merged, and how its verify runs."""
@@ -70,8 +82,8 @@ class Integration:
     count: int = 0
 
     def verify(self, members: List[Member]) -> Result:
-        """The members merged onto the trunk in a new worktree and the verify run there once when at least MIN
-        merge (or the one member a bisect step asks for); the worktree removed after."""
+        """The members merged onto the trunk in a new worktree and the verify run there once when every member
+        merges (at least MIN for a whole batch); the worktree removed after."""
         self.count += 1
         tree = self.state / f"batch-{int(time.time())}-{self.count}"
         code, out = self.run(self.root, ["worktree", "add", "--detach", str(tree), self.trunk])
@@ -80,27 +92,34 @@ class Integration:
         try:
             merged, lines = merge(str(tree), members, self.run)
             if len(merged) < min(MIN, len(members)) or not merged:
-                return Result(False, merged, lines + ["too few members merge onto the trunk to verify them together"])
+                return Result(ERROR, merged, lines + ["too few members merge onto the trunk to verify them together"])
             names = ", ".join(m.name for m in merged)
             rc = self.turn(str(tree), self.state / f"{tree.name}.result")
-            return Result(rc == 0, merged, lines + [f"verify of {names} on {self.trunk}: exit {rc}"])
+            return Result(state_of(rc), merged, lines + [f"verify of {names} on {self.trunk[:12]}: exit {rc}"], tree.name)
         finally:
             self.run(self.root, ["worktree", "remove", "--force", str(tree)])
 
 
-def bisect(members: List[Member], verify: Callable[[List[Member]], bool],
-           known: Callable[[Member], Optional[bool]] = lambda m: None) -> Tuple[List[Member], str]:
-    """The members that break a red batch: each half verified in turn (a single member's known result reused), the
-    first red half searched; when both halves pass alone, the members fail only together."""
-    if len(members) == 1:
-        return members, f"{members[0].name} fails the verify"
-    half = len(members) // 2
-    for part in (members[:half], members[half:]):
-        found = known(part[0]) if len(part) == 1 else None
-        if not (found if found is not None else verify(part)):
-            return bisect(part, verify, known)
-    names = " and ".join(m.name for m in members)
-    return members, f"{names} pass apart and fail together"
+class CannotRun(Exception):
+    """A bisect step's verify could not run, so no member can be named."""
+
+
+def bisect(members: List[Member], verify: Callable[[List[Member]], str]) -> List[Tuple[List[Member], str]]:
+    """What breaks a red batch: both halves verified, each red half searched in turn, so a member is named only by a
+    red run of its own; members whose halves pass apart are named together. A step that could not run raises
+    CannotRun."""
+    found: List[Tuple[List[Member], str]] = []
+    halves = [members[:len(members) // 2], members[len(members) // 2:]]
+    states = [verify(half) for half in halves]
+    if ERROR in states:
+        raise CannotRun(f"a verify of {', '.join(m.name for m in halves[states.index(ERROR)])} could not run")
+    for half, state in zip(halves, states):
+        if state != FAIL:
+            continue
+        found += [(half, f"{half[0].name} fails the verify on its own")] if len(half) == 1 else bisect(half, verify)
+    if not found:
+        found.append((members, f"{' and '.join(m.name for m in members)} pass apart and fail together"))
+    return found
 
 
 def turn_runner(project: str, extra: List[str], env: Optional[dict] = None) -> Turn:
@@ -113,19 +132,23 @@ def turn_runner(project: str, extra: List[str], env: Optional[dict] = None) -> T
     return run
 
 
-def known_pass(scope: dict, window: float, clock=time.time) -> Callable[[Member], Optional[bool]]:
-    """A member's own result when a fresh batch pass holds its worktree at its head: green, else unknown."""
-    def known(member: Member) -> Optional[bool]:
-        path = precheck_pass.verified(member.top, scope, member.head) if member.top else None
-        return True if path is not None and precheck_pass.fresh(path, clock(), int(window)) else None
-    return known
-
-
-def record(members: List[Member], scope: dict, pre_push: Callable[[Member], Tuple[int, List[str]]],
-           clock=time.time) -> List[str]:
-    """A batch pass for each member whose worktree still holds its head with a clean tree, then its pre-push
-    precheck, which stores its own pass on success; a line for each."""
+def forget(members: List[Member], scope: dict) -> List[str]:
+    """Each member's earlier batch pass at its head removed, since a red batch holds it; a line for each removed."""
     lines = []
+    for m in members:
+        path = precheck_pass.verified(m.top, scope, m.head) if m.top else None
+        if path is not None and path.exists():
+            precheck_pass.drop(path)
+            lines.append(f"{m.name}: its earlier batch pass at {m.head[:12]} is removed")
+    return lines
+
+
+def record(members: List[Member], scope: dict, pre_push: Callable[[Member], Tuple[int, List[str]]], batch: str,
+           trunk: str, clock=time.time) -> List[str]:
+    """A batch pass naming the batch, the trunk sha and the members for each member whose worktree still holds its
+    head with a clean tree, then its pre-push precheck, which stores its own pass on success; a line for each."""
+    lines = []
+    detail = {"batch": batch, "trunk": trunk, "members": [f"{m.name}@{m.head[:12]}" for m in members]}
     for m in members:
         path = precheck_pass.verified(m.top, scope, m.head) if m.top else None
         if path is None:
@@ -133,7 +156,7 @@ def record(members: List[Member], scope: dict, pre_push: Callable[[Member], Tupl
                 f"no local worktree holds {m.head[:12]}"
             lines.append(f"{m.name}: no batch pass, {where}; its own verify runs in full")
             continue
-        precheck_pass.keep(path, clock())
+        precheck_pass.keep(path, clock(), detail)
         status, out = pre_push(m) if m.branch else (1, ["no branch to push"])
         said = "its pre-push precheck passed too" if status == 0 else \
             f"its pre-push precheck did not pass, so its push checks again ({(out or [''])[-1][:120]})"

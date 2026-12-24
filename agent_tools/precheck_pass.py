@@ -81,18 +81,40 @@ def verify_scope(project: str, queue: str, mode: str, extra: List[str], config: 
             "tool": os.path.normcase(str(Path(tool_root).resolve()))}
 
 
-def keep(path: Path, now: float) -> None:
-    """Stores a pass at the path and prunes its folder of passes older than a day."""
-    _keep(path, now)
+def keep(path: Path, now: float, detail: Optional[dict] = None) -> None:
+    """Stores a pass at the path, `detail` as one JSON line under it, and prunes its folder of passes older than a day."""
+    _keep(path, now, detail)
     _prune(path.parent, now)
 
 
-def stamp(path: Path) -> Optional[float]:
+def drop(path: Optional[Path]) -> None:
+    if path is not None:
+        _drop(path)
+
+
+def _lines(path: Path) -> List[str]:
     try:
-        word, _, when = path.read_text(encoding="utf-8").strip().partition(" ")
+        return path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+
+
+def stamp(path: Path) -> Optional[float]:
+    word, _, when = ((_lines(path) or [""])[0]).strip().partition(" ")
+    try:
         return float(when) if word == "pass" else None
-    except (OSError, ValueError):
+    except ValueError:
         return None
+
+
+def detail(path: Path) -> dict:
+    """The JSON line a batch pass keeps under its first line; empty when there is none or it does not parse."""
+    found = _lines(path)[1:2]
+    try:
+        value = json.loads(found[0]) if found else {}
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
 
 
 def fresh(path: Path, now: float, window: int = WINDOW) -> bool:
@@ -123,12 +145,12 @@ def guarded(repo: str, lines: List[str], pre_push: PrePush, run: precheck.Runner
     return status, output
 
 
-def _keep(path: Path, now: float) -> None:
+def _keep(path: Path, now: float, detail: Optional[dict] = None) -> None:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         handle, temp = tempfile.mkstemp(dir=path.parent, prefix=".tmp.")
         with os.fdopen(handle, "w", encoding="utf-8") as out:
-            out.write(f"pass {int(now)}\n")
+            out.write(f"pass {int(now)}\n" + (json.dumps(detail, sort_keys=True) + "\n" if detail else ""))
         os.replace(temp, path)
     except OSError:
         _drop(path)

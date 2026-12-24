@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess
 import time
 from dataclasses import dataclass, field
@@ -69,10 +70,10 @@ def pick(candidates: List[Tuple[Member, str]], wanted: Optional[List[str]] = Non
     return out
 
 
-def pr_candidate(row: dict, green: Callable[[str], str], approved: Callable[[int, str, list], bool], tag: str,
+def pr_candidate(row: dict, green: Callable[[str], str], approved: Callable[[int, str, list], str], tag: str,
                  tops: Dict[str, str]) -> Tuple[Member, str]:
     """One open pull request as a member, with why it cannot be batched ("" when it can): a draft, a head whose CI is
-    not green, or one neither approved nor hand-checked at that head."""
+    not green, or why `approved` says it is not ready at that head."""
     number, head = int(row["number"]), row["headRefOid"]
     files = tuple(sorted(f["path"] for f in row.get("files") or []))
     member = Member(f"#{number}", "pr", head, row.get("headRefName") or "", files, areas_of(files, tag),
@@ -82,9 +83,28 @@ def pr_candidate(row: dict, green: Callable[[str], str], approved: Callable[[int
     red = green(head)
     if red:
         return member, red
-    if not approved(number, head, row.get("latestReviews") or []):
-        return member, f"not approved or hand-checked at {head[:12]}"
-    return member, ""
+    return member, approved(number, head, row.get("latestReviews") or [])
+
+
+def verify_paths(commands: Iterable[List[str]]) -> Tuple[str, ...]:
+    """The repository folders (a root file itself) of each relative script path the verify commands name: a member
+    that changes one changes what verifies it."""
+    found = set()
+    for word in (w for argv in commands for w in argv):
+        if "{" in word or "$" in word or Path(word).is_absolute() or not re.search(r"[\w-]\.(sh|py|ps1|cmd|bat)$|/", word):
+            continue
+        folder = word.replace("\\", "/").lstrip("./").rpartition("/")[0]
+        found.add(f"{folder}/" if folder else word)
+    return tuple(sorted(found))
+
+
+def guard(candidates: List[Tuple[Member, str]], paths: Tuple[str, ...]) -> List[Tuple[Member, str]]:
+    """Each candidate left as it is, or with why when it changes a file under a path the verify runs."""
+    out = []
+    for member, why in candidates:
+        hit = next((f for f in member.files if any(f == p or (p.endswith("/") and f.startswith(p)) for p in paths)), "")
+        out.append((member, why or (f"changes {hit}, under what the verify runs" if hit else "")))
+    return out
 
 
 def lane_candidate(lane: str, path: str, head: str, branch: str, queued: set, dirty: bool, unpushed: bool,
@@ -128,14 +148,27 @@ def _ci(gh: prs.Gh, cancels) -> Callable[[str], str]:
     return red
 
 
-def _approval(github: str, board: Board, folder: Path) -> Callable[[int, str, list], bool]:
-    def approved(number: int, head: str, latest: list) -> bool:
-        if any(r.get("state") == "APPROVED" and (r.get("commit") or {}).get("oid") == head for r in latest):
-            return True
-        if any(r.get("head") == head and r["review"]["event"] == "APPROVE" for r in review.posted(github, number, folder)):
-            return True
-        return pr_hand_check.read(board, github, number, head) is not None and \
-            not pr_hand_check.open_blockers(board, github, number, head)
+def readiness(latest: list, posted: list, checked: bool, blockers: list, head: str) -> str:
+    """Why a pull request is not ready at its head, "" when it is: any changes requested on GitHub, the review
+    account's last review there asking for changes, or a hand check's open blocker there, else neither the review
+    account's approval nor a hand check at that head."""
+    if any(r.get("state") == "CHANGES_REQUESTED" for r in latest):
+        return "changes requested on GitHub"
+    last = [r for r in posted if r.get("head") == head][-1:]
+    if last and last[0]["review"]["event"] == "REQUEST_CHANGES":
+        return f"the review account asks for changes at {head[:12]}"
+    if blockers:
+        return f"a hand check at {head[:12]} holds {len(blockers)} open blocker(s)"
+    if (last and last[0]["review"]["event"] == "APPROVE") or checked:
+        return ""
+    return f"not approved by the review account or hand-checked at {head[:12]}"
+
+
+def _approval(github: str, board: Board, folder: Path) -> Callable[[int, str, list], str]:
+    def approved(number: int, head: str, latest: list) -> str:
+        return readiness(latest, review.posted(github, number, folder),
+                         pr_hand_check.read(board, github, number, head) is not None,
+                         pr_hand_check.open_blockers(board, github, number, head), head)
     return approved
 
 

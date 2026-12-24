@@ -15,6 +15,7 @@ from typing import Optional
 from agent_tools import (
     VERSION,
     build_lock,
+    build_paths,
     build_slots,
     lane_config,
     lane_status,
@@ -31,6 +32,7 @@ PLACE = re.compile(r"\{(\w+)\}")
 DEFAULTED = re.compile(r"\$\{(\w+):-([^}]*)\}")
 KNOWN = ("main", "tree", "tmp")
 STEP_CHARS = 100
+SKIPPABLE = ("split", "build")
 WATCH_S = 0.25
 LENT_WATCH_S = 0.02
 
@@ -50,6 +52,7 @@ class Plan:
     rule: build_slots.Rule = field(default_factory=build_slots.Rule)
     rules: dict = field(default_factory=dict)
     route: dict | None = None
+    build_paths: tuple | None = None
     pass_s: float = float(precheck_pass.WINDOW)
 
 
@@ -99,7 +102,8 @@ def load(proj, queue: str | None) -> tuple[Path, Plan]:
                         "free memory before the build is refused")
     try:
         rules = build_slots.parse(section.get("slots"), queues)
-    except build_slots.SlotError as exc:
+        globs = build_paths.parse(section.get("build_paths"))
+    except (build_slots.SlotError, build_paths.PathsError) as exc:
         raise TurnError(str(exc)) from None
     kept = section.get("batch_pass_s", precheck_pass.WINDOW)
     if isinstance(kept, bool) or not isinstance(kept, (int, float)) or kept <= 0:
@@ -108,7 +112,7 @@ def load(proj, queue: str | None) -> tuple[Path, Plan]:
     if root is None:
         raise TurnError("lanes.json has no status.verify_dir: set the state folder the lock lives in")
     return root, Plan(name, commands, None if passes is None else tuple(passes), dict(env), float(stale), float(floor),
-                      float(wait), rules[entry.get("slot", build_slots.DEFAULT)], rules, entry.get("route"), float(kept))
+                      float(wait), rules[entry.get("slot", build_slots.DEFAULT)], rules, entry.get("route"), globs, float(kept))
 
 
 def slot_rules(proj) -> dict:
@@ -149,7 +153,7 @@ class Run:
     steps: list = field(default_factory=list)
     rc: int = 0
     skip: object = None
-    reused: str = ""
+    batch: dict = field(default_factory=dict)
 
 
 def build_args(extra: list[str], passes: tuple | None) -> list[str]:
@@ -194,9 +198,9 @@ def execute(q: test_lock.Queue, argv: list[str], cwd: str, env: dict, run: Run, 
     (an interrupt, a stop signal, this process ending) ends the command's whole tree, a wsl.exe script's Linux
     processes too (`proc_tree`). A run whose `skip` finds a batch verify's pass for the tree runs no command from then on."""
     if run.skip is not None:
-        run.reused = run.reused or run.skip()
-        if run.reused:
-            run.steps.append(f"{' '.join(argv)[:STEP_CHARS]} not run: {run.reused}")
+        run.batch = run.batch or run.skip()
+        if run.batch:
+            run.steps.append(f"{' '.join(argv)[:STEP_CHARS]} not run: {run.batch['text']}")
             return 0
     try:
         tree = proc_tree.start(mutants.with_git_bash(argv), cwd, env, popen)
@@ -309,7 +313,7 @@ def turn(q: test_lock.Queue, plan: Plan, mode: str, extra: list[str], cwd: str, 
         run.rc = locked(cmd["test"] + extra)
     else:
         built = slotted(cmd["build"] + build_args(extra, plan.build_passes)) if "build" in cmd else 0
-        run.rc = built or (0 if run.reused else locked(cmd["test"] + extra))
+        run.rc = built or (0 if run.batch else locked(cmd["test"] + extra))
     return run
 
 
@@ -332,7 +336,8 @@ def write_result(path: str, cwd: str, run: Run) -> None:
     status = _try_git(cwd, "status", "--porcelain", "-uno")
     dirty = "unknown" if status is None else "1" if status else "0"
     lines = [f"sha={_git(cwd, 'rev-parse', 'HEAD')}", f"tree={_git(cwd, 'write-tree')}", f"dirty={dirty}",
-             f"mode={run.mode}", f"status={'ok' if run.rc == 0 else 'fail'}", f"rc={run.rc}"]
+             f"mode={'batch' if run.batch else run.mode}", f"status={'ok' if run.rc == 0 else 'fail'}", f"rc={run.rc}"]
+    lines += [f"{key}={run.batch[key]}" for key in BATCH_KEYS if run.batch]
     lines += [f"step={s}" for s in run.steps]
     target = Path(path)
     tmp = target.with_name(target.name + ".tmp")
@@ -365,7 +370,19 @@ def project_build_lock(proj, tree: str, branch: str | None = None, environ: dict
     return slot_lock(q, plan, env, plan.rules[slot or build_slots.DEFAULT], priority=_priority(q, found, env))
 
 
-BATCH_MODES = ("split", "whole")
+def unbuilt(q: test_lock.Queue, plan: Plan, mode: str, extra: list[str], cwd: str, branch: str, env: dict,
+            slot: build_lock.BuildLock, popen=proc_tree.popen, skip=None) -> Run:
+    """A split or build-only turn whose diff needs no build (`build_paths.skip_line`): the build step and its slot left
+    out, and a split turn's test command run under the test lock alone."""
+    run = turn(q, plan, "tests", extra, cwd, branch, env, popen, build_lock.say_stderr, slot, skip=skip) \
+        if mode == "split" else Run(mode)
+    run.mode = mode
+    run.steps.insert(0, build_paths.STEP)
+    return run
+
+
+BATCH_MODES = ("split",)
+BATCH_KEYS = ("source", "batch", "trunk", "members", "until")
 
 
 def batch_scope(project: str, plan: Plan, mode: str, extra: list[str]) -> dict:
@@ -376,20 +393,25 @@ def batch_scope(project: str, plan: Plan, mode: str, extra: list[str]) -> dict:
 
 
 def batch_skip(project: str, plan: Plan, mode: str, extra: list[str], top: str, clock=time.time):
-    """A check that names the fresh batch verify pass holding the tree's HEAD under this run's scope (a full run's
-    holds a `--changed` run too), or says ""; None for a mode that verifies nothing a batch ran."""
+    """A check that finds the fresh batch verify pass holding the tree's HEAD under this run's scope (a full run's
+    holds a `--changed` run too): its batch, trunk, members and end of hold as the result file's keys, with a `text`;
+    an empty dict when none holds; None for a mode no batch runs."""
     if mode not in BATCH_MODES:
         return None
     scopes = [batch_scope(project, plan, mode, given) for given in ([extra, []] if extra == ["--changed"] else [extra])]
 
-    def held() -> str:
+    def held() -> dict:
         head = _git(top, "rev-parse", "HEAD")
         for scope in scopes:
             path = precheck_pass.verified(top, scope, head) if head else None
             when = precheck_pass.stamp(path) if path is not None else None
-            if when is not None and precheck_pass.fresh(path, clock(), int(plan.pass_s)):
-                return f"a batch verify passed {head[:12]} at this base {int(clock() - when)} s ago"
-        return ""
+            got = precheck_pass.detail(path) if when is not None else {}
+            if got.get("batch") and got.get("trunk") and precheck_pass.fresh(path, clock(), int(plan.pass_s)):
+                return {"source": "batch", "batch": got["batch"], "trunk": got["trunk"],
+                        "members": ",".join(got.get("members") or []), "until": int(when + plan.pass_s),
+                        "text": f"batch {got['batch']} passed {head[:12]} merged onto trunk {got['trunk'][:12]} "
+                                f"{int(clock() - when)} s ago"}
+        return {}
 
     return held
 
@@ -407,7 +429,7 @@ def command(args, proj, route=None) -> int:
     extra = extra[1:] if extra[:1] == ["--"] else extra
     if mode in ("run", "build-lock") and not extra:
         raise TurnError(f"--{'run' if mode == 'run' else 'build-lock'} needs a command after --")
-    skip = batch_skip(getattr(proj, "name", ""), plan, mode, extra, top)
+    batch = batch_skip(getattr(proj, "name", ""), plan, mode, extra, top)
     where = places(top, main_tree(top), tempfile.gettempdir())
     plan.commands = {k: [expand(w, where) for w in v] for k, v in plan.commands.items()}
     env = {**os.environ, **{k: expand(v, where) for k, v in plan.env.items()}}
@@ -417,14 +439,18 @@ def command(args, proj, route=None) -> int:
     if args.result:
         Path(args.result).unlink(missing_ok=True)
     run = Run(mode)
+    skip = build_paths.skip_line(top, plan.build_paths) if mode in SKIPPABLE and "build" in plan.commands else ""
     try:
-        run.reused = skip() if skip else ""
-        if run.reused:
-            run.steps.append(f"not run: {run.reused}")
+        found = batch() if batch else {}
+        if found:
+            run = Run(mode, steps=[f"not run: {found['text']}"], batch=found)
+        elif skip:
+            build_lock.say_stderr(skip)
+            run = unbuilt(q, plan, mode, extra, top, branch, env, slot, skip=batch)
         else:
             routed = route(proj, q, plan, mode, extra, top, branch, env, slot) if route else None
             run = routed or turn(q, plan, mode, extra, top, branch, env, say=build_lock.say_stderr, build=slot,
-                                 skip=skip)
+                                 skip=batch)
     except KeyboardInterrupt:
         run.rc = 130
     except Exception:
@@ -435,9 +461,10 @@ def command(args, proj, route=None) -> int:
         slot.drop()
         if args.result:
             write_result(args.result, top, run)
+    shown = "batch" if run.batch else run.mode
     if args.json:
-        print(json.dumps({"queue": plan.queue, "mode": run.mode, "rc": run.rc, "steps": run.steps,
-                          "version": VERSION}, indent=1))
+        print(json.dumps({"queue": plan.queue, "mode": shown, "rc": run.rc, "steps": run.steps, "version": VERSION}
+                         | {key: run.batch[key] for key in BATCH_KEYS if run.batch}, indent=1))
     else:
-        print(f"turn: {plan.queue} {run.mode}, exit {run.rc}")
+        print(f"turn: {plan.queue} {shown}, exit {run.rc}")
     return run.rc

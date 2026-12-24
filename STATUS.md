@@ -104,7 +104,9 @@ holds their history).
   `deny_commands` and exits 2 on any import failure.
 - **#40** A dispatcher job runs as the same user, so it can write a pre-push pass for its own key under
   `precheck-verdicts` and push that HEAD unchecked; the job deny rules refuse the folder's name only. A job can also
-  push with `LLMORC_DIR` at a missing folder, which lets the push through unchecked. The structural fix keeps the pass
+  push with `LLMORC_DIR` at a missing folder, which lets the push through unchecked. A job can also write a batch
+  pass by calling `precheck_pass.keep` from `python -c`, which `job-no-batch-apply` does not see, and its own
+  `turn` then reuses it. The structural fix keeps the pass
   and the hook's checkout out of the job's reach, for example signed by a service account the job cannot read.
 - **#41** A dispatcher job runs as the same user, so the review token in the user registry stays readable to it: the
   job deny rules refuse the known spellings (`reg`, `HKCU:`, `winreg`, `GetEnvironmentVariables(1)`, `env -i`), but
