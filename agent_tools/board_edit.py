@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from agent_tools import board_check, board_rows
+from agent_tools import board_check, board_rows, stale_lock
 
 FILLER = "-"
 LOCK_WAIT_S = 10.0
@@ -161,11 +161,9 @@ def locked(path: Path, wait: float = LOCK_WAIT_S, stale: float = LOCK_STALE_S):
         except FileNotFoundError:
             yield
             return
-        except FileExistsError:
-            with contextlib.suppress(OSError):
-                if time.time() - lock.stat().st_mtime > stale:
-                    lock.unlink()
-                    continue
+        except (FileExistsError, PermissionError):
+            if stale_lock.break_stale(lock, stale):
+                continue
             if time.monotonic() >= end:
                 raise BlockingIOError(f"{lock.name} is held by another edit") from None
             time.sleep(0.05)

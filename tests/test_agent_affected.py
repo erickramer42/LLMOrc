@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -210,6 +211,14 @@ class AffectedTest(RepoCase):
         self.assertEqual(json.loads(out)["stale_pins"][0]["path"], "tests/linux/test_vcan.cpp")
         quiet = commit(self.root, {"README.md": "# x\n"})
         self.assertEqual(self.affected(f"{head}..{quiet}").stale.hits, [])
+
+    def test_a_range_the_pin_finder_cannot_read_says_not_read_not_none(self):
+        head = commit(self.root, touched({"app/relay.cpp": BASE["app/relay.cpp"]}))
+        with mock.patch.object(affected.stale_pins, "find", return_value=affected.stale_pins.UNREAD):
+            lines, _ = affected.describe(self.affected(f"{head}~1..{head}"))
+            _, out, _ = call("affected", f"{head}~1..{head}", "--repo", str(self.root), "--json")
+        self.assertIn(affected.stale_pins.NOT_READ, lines)
+        self.assertEqual((json.loads(out)["stale_pins"], json.loads(out)["stale_pins_unread"]), ([], True))
 
     def test_exit_0_when_every_file_names_a_test(self):
         head = commit(self.root, touched({"app/relay.cpp": BASE["app/relay.cpp"]}))
