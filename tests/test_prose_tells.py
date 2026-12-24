@@ -126,6 +126,16 @@ class MessageTest(unittest.TestCase):
                     self.assertIn(rule, [f.rule for f in t.check_review(bad)])
                     self.assertNotIn(rule, [f.rule for f in t.check_review(good)])
 
+    def test_a_quoted_example_in_a_code_span_is_not_narration_owner_wording_or_voice(self):
+        t = prose_tells
+        for text in ("The list `I think`, `we added` is banned.", "Quote `the owner merges` as is.",
+                     "Quote `as an AI model` as is."):
+            with self.subTest(text):
+                self.assertEqual(t.check_message(text, subject=False, git_comments=False), [])
+                self.assertEqual(t.check_review(text), [])
+        found = t.check_message("The tag `llmorc2` and `.claude/x`.", subject=False, git_comments=False)
+        self.assertEqual({f.rule for f in found}, {t.SESSION_NAME, t.LOCAL_PATH})
+
     def test_a_subject_text_starting_with_a_capital_word_is_a_finding(self):
         t = prose_tells
         self.assertEqual(rules(t.check_message("fix(x): Add a thing\n")), [(1, t.LOWER_NAME)])
