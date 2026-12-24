@@ -7,8 +7,8 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from agent_tools import person_review, review
-from tasks import dispatch_cold, dispatch_hold, dispatch_state, pr_hand_check
-from tasks.board import Board
+from tasks import dispatch_cold, dispatch_hold, dispatch_state, post_text, pr_hand_check
+from tasks.board import Board, records_dir
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import Hub, HubError, Pull
 from tasks.dispatch_job import BODY_FILE
@@ -115,9 +115,18 @@ def _hand_blockers(cfg: Config, pull: Pull) -> List[str]:
 
 
 def held_items(cfg: Config, pull: Pull) -> List[str]:
-    """The items that hold at the pull request's head, one line each, blockers first: those of the latest posted review at that head and the blockers its hand check left open; ReviewUnread when the records, the project or the head cannot be read."""
-    items = [*_review_items(cfg, pull), *_hand_blockers(cfg, pull)]
+    """The items that hold at the pull request's head, one line each, blockers first: a text the text check held at that head (post_text), those of the latest posted review at that head and the blockers its hand check left open; ReviewUnread when the records, the project or the head cannot be read."""
+    items = [*_text_hold(cfg, pull), *_review_items(cfg, pull), *_hand_blockers(cfg, pull)]
     return sorted(items, key=lambda line: not line.startswith("blocker"))
+
+
+def _text_hold(cfg: Config, pull: Pull) -> List[str]:
+    """A review or comment the text check held at the head never posted, so GitHub's review state does not show it."""
+    try:
+        why = post_text.holding(records_dir(), cfg.project, pull["number"], pull["head"])
+    except UNREAD as exc:
+        raise ReviewUnread(f"the held texts: {exc}") from None
+    return [f"blocker {why[:CLAIM_CHARS]}"] if why else []
 
 
 def _review_items(cfg: Config, pull: Pull) -> List[str]:

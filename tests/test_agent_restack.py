@@ -162,6 +162,16 @@ class RestackTest(unittest.TestCase):
             self.assertIn(line, out)
         self.assertEqual(self.refs(), before)
 
+    def test_open_pull_refuses_text_the_message_rules_hit_and_runs_no_gh(self):
+        run = mock.Mock()
+        for name, old in (("a title", {"number": 3, "title": "A robust fix", "body": "Keeps it."}),
+                          ("a body", {"number": 3, "title": "fix: keep it", "body": "Generated " + "with an AI tool"})):
+            plan = SimpleNamespace(old=old, onto="dev", name="x-2")
+            with self.subTest(name), mock.patch.object(restack.stop_writes, "check"), \
+                    self.assertRaisesRegex(restack.RestackError, "refused, nothing opened: .*fix the text of #3"):
+                restack.open_pull("o/r", plan, run)
+        run.assert_not_called()
+
     def test_apply_pushes_a_fresh_branch_and_opens_the_pull_request_with_the_old_text(self):
         self.stack()
         self.squash()

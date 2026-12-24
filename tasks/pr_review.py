@@ -155,6 +155,21 @@ def post_attribution(gh: GitHub, proj: Project, number: int, head: str,
     lines += [f"- {where}: {_code(line)}" for where, line in matches]
     return _post(gh, proj, number, head, event, MENTION.sub("&#64;", "\n".join(lines)))
 
+
+def _retract(gh: GitHub, proj: Project, number: int, head: str, matches: List[Tuple[str, str]]) -> dict:
+    """The REQUEST_CHANGES that takes back an approval over refused text: the one quoting each line, or, when the text
+    check holds a quoted line, one in fixed words naming only where each is, so the approval never stands."""
+    try:
+        return post_attribution(gh, proj, number, head, matches, REQUEST_CHANGES)
+    except post_text.TextHeld:
+        places = ", ".join(where for where, _ in matches)
+        body = (f"Not approved: this pull request carries text that {proj.name} refuses in a pull request "
+                f"(attribution), in {places}. The lines are not quoted, since quoting them breaks the review text "
+                "rules. Remove each; the title and body can be edited without a push, a commit message needs a new "
+                "commit. The approval is checked again on the next pass, with no new read.")
+        return _post(gh, proj, number, head, REQUEST_CHANGES, MENTION.sub("&#64;", body))
+
+
 def attribution_digest(matches: List[Tuple[str, str]]) -> str:
     return hashlib.sha256(json.dumps(matches).encode("utf-8")).hexdigest()
 
@@ -176,7 +191,7 @@ def recheck(gh: GitHub, proj: Project, number: int, head: str, path: Path,
         digest = attribution_digest(matches)
         if hold and hold["digest"] == digest:
             return f"blocked: refused text in {where}; the REQUEST_CHANGES naming it is posted"
-        posted = post_attribution(gh, proj, number, head, matches, REQUEST_CHANGES)
+        posted = _retract(gh, proj, number, head, matches)
         record["attribution_hold"] = {"digest": digest, "matches": [list(m) for m in matches]}
         record.setdefault("attribution_reviews", []).append(posted)
         _save(path, record)

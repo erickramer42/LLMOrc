@@ -122,7 +122,7 @@ class MessageTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertIn(rule, [f.rule for f in t.check_message(bad, subject=False, git_comments=False)])
                 self.assertNotIn(rule, [f.rule for f in t.check_message(good, subject=False, git_comments=False)])
-                if name not in ("versioned model name in a code span", "local path"):
+                if name not in ("versioned model name in a code span", "local path", "review label id"):
                     self.assertIn(rule, [f.rule for f in t.check_review(bad)])
                     self.assertNotIn(rule, [f.rule for f in t.check_review(good)])
 
@@ -156,6 +156,42 @@ class ReviewTest(unittest.TestCase):
         text = f"A robust fix and `robust` code.\n> robust\n```\nrobust {DASH}\n```\nIt was renamed {DASH} see finding 3.\n"
         self.assertEqual(rules(prose_tells.check_review(text)), [(1, "marketing or generated-prose word"),
                                                                    (6, "em dash")])
+
+    def test_a_review_reads_the_reviewed_projects_paths_spelling_and_ids_as_its_own(self):
+        t = prose_tells
+        cases = [
+            ("its own CLAUDE.md", "The rule in CLAUDE.md, line 4, says so.", {t.MODEL_NAME, t.LOCAL_PATH}, set()),
+            ("its .claude folder", "Per .claude/rules/docs.md (the check) it runs.", {t.MODEL_NAME, t.LOCAL_PATH}, set()),
+            ("a path segment", "See src/claude/client.py for the call.", {t.MODEL_NAME}, set()),
+            ("spelling and an id", "The behaviour of F190 is kept.", {"British spelling", t.LABEL_ID}, set()),
+            ("a model in prose", "Claude wrote this, see CLAUDE.md.", {t.MODEL_NAME, t.LOCAL_PATH}, {t.MODEL_NAME}),
+            ("a versioned name", "Read by Opus 5.5 in docs/a.md.", {t.MODEL_NAME, t.VERSIONED_NAME},
+             {t.MODEL_NAME, t.VERSIONED_NAME}),
+            ("attribution", "Generated with Claude Code", {t.MODEL_NAME, "attribution line"},
+             {t.MODEL_NAME, "attribution line"}),
+        ]
+        for name, text, message, review in cases:
+            with self.subTest(name):
+                self.assertEqual({f.rule for f in t.check_message(text, subject=False, git_comments=False)}, message)
+                self.assertEqual({f.rule for f in t.check_review(text)}, review)
+
+    def test_a_code_span_is_any_run_of_backticks_closed_by_the_same_run(self):
+        t = prose_tells
+        for text in ("The value ``claude`` is set.", "The value `` `claude` `` is set.", "Set `claude` and ``sonnet``."):
+            with self.subTest(text):
+                self.assertEqual(t.check_message(text, subject=False, git_comments=False), [])
+                self.assertEqual(t.check_review(text), [])
+        self.assertEqual(rules(t.check_review("A `` robust ` claim.")), [(1, "marketing or generated-prose word")])
+
+    def test_a_quoted_fence_line_neither_opens_nor_closes_the_body_fence(self):
+        cases = [("one quoted fence line", "- `a.md`: claim\n\n  ````\n  ```sh\n  ````\n- A robust fix.\n",
+                  [(6, "marketing or generated-prose word")]),
+                 ("a quoted fenced block", "- `a.md`: claim\n\n  ````\n  ```sh\n  robust.py\n  ```\n  ````\nPlain.\n", []),
+                 ("a tilde line in a backtick fence", "```\n~~~\nrobust\n```\nA robust fix.\n",
+                  [(5, "marketing or generated-prose word")])]
+        for name, text, found in cases:
+            with self.subTest(name):
+                self.assertEqual(rules(prose_tells.check_review(text)), found)
 
 
 class ExtraTest(unittest.TestCase):

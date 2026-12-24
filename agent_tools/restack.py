@@ -4,7 +4,7 @@ import os
 import subprocess
 from dataclasses import dataclass, field
 
-from agent_tools import ci, conflicts
+from agent_tools import ci, conflicts, prose_tells
 from agent_tools.logtext import shorten
 from tasks import stop_writes
 
@@ -278,8 +278,14 @@ def push(repo: str, plan: Plan, remote: str, github: str | None = None) -> str:
 
 
 def open_pull(github: str, plan: Plan, run=None) -> str:
-    stop_writes.check("restack open-pull", repo=github)
     title, body = pr_text(plan)
+    found = [("title", f) for f in prose_tells.check_message(title, subject=False, git_comments=False)]
+    found += [("body", f) for f in prose_tells.check_message(body, subject=False, git_comments=False)]
+    if found:
+        shown = "; ".join(f"{where} line {f.line} {f.rule}: {f.text.strip()[:80]}" for where, f in found[:3])
+        raise RestackError(f"the pull request text is refused, nothing opened: {shown}; fix the text of "
+                           f"#{(plan.old or {}).get('number')} and run again")
+    stop_writes.check("restack open-pull", repo=github)
     out = (run or subprocess.run)(["gh", "pr", "create", "--repo", github, "--head", plan.name, "--base", plan.onto,
                "--title", title, "--body-file", "-"], input=body.encode("utf-8"), capture_output=True, check=False)
     if out.returncode != 0:

@@ -44,7 +44,7 @@ READY = "; " + pr_actions.READY
 
 
 def holds_path(board: Board) -> Path:
-    return board.dir.parent / "pr_holds.json"
+    return board.dir.parent / post_text.HOLDS
 
 
 def holds(board: Board, project: str) -> Dict[int, str]:
@@ -55,9 +55,16 @@ def holds(board: Board, project: str) -> Dict[int, str]:
 
 
 def hold(board: Board, project: str, number: int, reason: Optional[str]) -> Dict[int, str]:
-    """Holds a pull request with a reason, or releases it when the reason is None."""
+    """Holds a pull request with a reason, or releases it when the reason is None; a release of a text hold releases
+    the held text, so that same text posts once at its head."""
     if reason is not None and not reason.strip():
         raise TaskError("say why the pull request is held")
+    if reason is None and post_text.TEXT in holds(board, project).get(number, ""):
+        post_text.release(board.dir.parent, project, number)
+    return _set_hold(board, project, number, reason)
+
+
+def _set_hold(board: Board, project: str, number: int, reason: Optional[str]) -> Dict[int, str]:
     path = holds_path(board)
     data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     entries = data.setdefault(project, {})
@@ -72,11 +79,36 @@ def hold(board: Board, project: str, number: int, reason: Optional[str]) -> Dict
 
 def _text_held(board: Board, proj: Project, pull: dict, held: post_text.TextHeld) -> str:
     """A post the text check held: its text recorded and the pull request held for a person, so later passes
-    post nothing until the hold is released; the step's text."""
-    post_text.record(board.dir.parent, proj.name, pull["number"], pull["head"], held)
+    post nothing until the hold is released; the step's text. The hold is written first and keeps a hand or label
+    reason in front, and a held-texts file that cannot be read or written never stops it."""
+    number = pull["number"]
     why = post_text.reason(held)
-    hold(board, proj.name, pull["number"], why)
+    _set_hold(board, proj.name, number, post_text.joined(holds(board, proj.name).get(number), why))
+    try:
+        why += post_text.record(board.dir.parent, proj.name, number, pull["head"], held)
+    except OSError as exc:
+        why += f"; {post_text.FILE} not written: {exc}"
     return f"held: {why}"
+
+
+def _fresh_head(board: Board, proj: Project, pull: dict, held: Dict[int, str]) -> str:
+    """A text hold made at another head is lifted, keeping a hand or label reason, so a new head starts fresh; the
+    pass's suffix saying so, or "". With no held text to read the hold stays."""
+    number = pull["number"]
+    was = held.get(number, "")
+    found = post_text.entry(board.dir.parent, proj.name, number) if post_text.TEXT in was else None
+    if not found or found.get("head") in (pull["head"], None):
+        return ""
+    hand = post_text.hand_part(was)
+    held.pop(number, None)
+    held.update(_set_hold(board, proj.name, number, hand or None))
+    return f"; text hold at {str(found['head'])[:12]} lifted, a new head"
+
+
+def _guarded_step(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int, str], drafts: bool) -> str:
+    with post_text.released(board.dir.parent, proj.name, pull["number"], pull["head"]):
+        lifted = _fresh_head(board, proj, pull, held)
+        return _step(board, proj, gh, pull, held, drafts) + lifted
 
 
 def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
@@ -101,7 +133,7 @@ def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
     add(pr_review.fetch(proj, pulls) if fetch else [])
     for pull in pulls:
         try:
-            step = _step(board, proj, gh, pull, held, drafts)
+            step = _guarded_step(board, proj, gh, pull, held, drafts)
         except post_text.TextHeld as exc:
             step = _text_held(board, proj, pull, exc)
         except (TaskError, ProjectError) as exc:
@@ -185,7 +217,7 @@ def watch_pull(board: Board, project: str, number: int, gh: Optional[GitHub] = N
     lines = pr_review.fetch(proj, mine) if mine else []
     for pull in mine:
         try:
-            step = _step(board, proj, gh, pull, held, drafts)
+            step = _guarded_step(board, proj, gh, pull, held, drafts)
         except post_text.TextHeld as exc:
             step = _text_held(board, proj, pull, exc)
         except (TaskError, ProjectError) as exc:

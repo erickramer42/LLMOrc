@@ -770,7 +770,7 @@ class FlowTests(PullTestCase):
             with self.assertRaises(post_text.TextHeld) as held:
                 pr_review._post(self.gh, proj, 5, self.head, event, body)
             self.assertEqual([(f.line, f.rule) for f in held.exception.findings],
-                             [(1, "marketing or generated-prose word"), (5, "British spelling"), (5, "em dash")])
+                             [(1, "marketing or generated-prose word"), (5, "em dash")])
             self.assertNotIsInstance(held.exception, TaskError)
         self.assertEqual((plain["event"], [p["body"] for p in self.fake.posted]), (COMMENT, ["Checked the diff.\n"]))
 

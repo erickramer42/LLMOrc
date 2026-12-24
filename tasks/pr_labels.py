@@ -108,6 +108,9 @@ def handle(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int, 
     here stops a read asked in the same pass), commented on and taken off; with no reads,
     a read label is refused with that reason."""
     names = dict(proj.pr_labels)
+    waiting = [n for n in names.values() if n in pull["labels"]]
+    if waiting and post_text.TEXT in held.get(pull["number"], ""):
+        return f"; labels {', '.join(waiting)} wait: a held text holds every comment until a person releases it"
     out = []
     for action in PR_LABEL_ACTIONS:
         name = names.get(action)
