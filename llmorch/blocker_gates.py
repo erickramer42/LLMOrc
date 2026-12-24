@@ -28,13 +28,22 @@ RACE = re.compile(r"\b(?:races?|racy|data[- ]race|thread[- ]?(?:safe|safety|unsa
                   r"concurren\w+|unsynchroni[sz]\w*|synchroni[sz]\w*|multiple threads|"
                   r"across threads|(?:another|other|both|two|different) threads?|toctou|"
                   r"non-?atomic\w*)\b", re.I)
-UNDEFINED = re.compile(r"\b(?:undefined(?!\s+behaviou?r)|undeclared|not (?:declared|defined)|"
+UNDEFINED = re.compile(r"\b(?:undefined(?!\s+(?:behaviou?r|values?|results?|contents?))|undeclared|"
+                       r"not (?:declared|defined)|"
                        r"never (?:declared|defined)|does(?:n't| not) exist|no (?:such )?member|"
                        r"not a member|missing (?:definition|declaration))\b", re.I)
+UNSET_VALUE = re.compile(r"\b(?:un-?initiali[sz]\w*|never initiali[sz]\w*|not initiali[sz]\w*|"
+                         r"(?:value|result|contents?) (?:is |are |was |were )?undefined|"
+                         r"undefined (?:values?|results?|contents?))\b", re.I)
 OVERRUN = re.compile(r"\b(?:overflows?|out[- ]of[- ]bounds|overruns?|over-?reads?|"
                      r"past the end|beyond the (?:end|bounds))\b", re.I)
-CLAMP = re.compile(r"\bsizeof\b|\b(?:std::)?min\s*\(|\bqMin\b|\bqBound\b|\bclamp\b")
-REMOVAL = re.compile(r"\b(?:removed|removes|removal|deleted|deletes|no longer)\b", re.I)
+CLAMP = re.compile(r"\b(?:std::)?min\s*\(|\bqMin\b|\bqBound\b|\bclamp\b")
+SIZED_COPY = re.compile(r"\b(?:strncpy|wcsncpy|strlcpy|snprintf|vsnprintf)\s*\(\s*([^,()]+?)\s*,"
+                        r".*\bsizeof\s*\(\s*\1\s*\)\s*-\s*1\b")
+REMOVAL = re.compile(r"\b(?:diff|change|patch|commit|pr|pull request)\s+(?:now\s+|also\s+)?"
+                     r"(?:removes|removed|deletes|deleted|drops|dropped)\b|"
+                     r"\b(?:was|were|has been|have been) removed\b|"
+                     r"\b(?:removal|no longer)\b", re.I)
 MEMBER = re.compile(r"(?<=\w)(?:->|\.)([A-Za-z_]\w*)")
 NOT_RACY = re.compile(r"\b(?:const|constexpr|atomic\w*|QAtomic\w+)\b")
 
@@ -184,16 +193,20 @@ def _defined(name: str, ctx: GateContext) -> bool:
 
 def claim_gate(evidence: dict, ctx: GateContext) -> Optional[str]:
     """G2: DEFINED when a claim that a name is undefined or not a member
-    names only names the index or a changed file defines; CLAMPED when an
-    overrun claim (not a race claim) quotes a line that clamps; NOT_REMOVED
-    when a removal claim's quote is no removed line of its file."""
+    (not that a value is undefined or uninitialized) names only names the
+    index or a changed file defines; CLAMPED when an overrun claim (not a
+    race claim) quotes a line that clamps (a min or bound call, or a
+    bounded copy of sizeof its destination less one; a bare sizeof is no
+    clamp); NOT_REMOVED when a claim that the diff removed something
+    quotes no removed line of its file."""
     claim = evidence.get("assertion", "")
-    if UNDEFINED.search(claim):
+    if UNDEFINED.search(claim) and not UNSET_VALUE.search(claim):
         names = claim_identifiers(claim) | set(MEMBER.findall(claim))
         if names and all(_defined(n, ctx) for n in names):
             return DEFINED
     if OVERRUN.search(claim) and not RACE.search(claim):
-        if any(CLAMP.search(line) for line in _quoted_lines(evidence, ctx)):
+        if any(CLAMP.search(line) or SIZED_COPY.search(line)
+               for line in _quoted_lines(evidence, ctx)):
             return CLAMPED
     if REMOVAL.search(claim):
         where = quote_location(evidence, ctx.sources)
