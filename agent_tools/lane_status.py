@@ -297,7 +297,7 @@ def lock_line(verify_dir: Path | None, now: float) -> str:
 def build_holder(verify_dir: Path | None, now: float, folder: str = "build.lock") -> str:
     """The tree that holds a build lock folder and for how long, empty when it is free or not configured."""
     build = _holder(verify_dir / folder / "tree") if verify_dir else None
-    return f"{Path(build[0]).name} {age(now - build[1])}" if build and build[0] else ""
+    return f"{Path(build[0]).name or build[0]} {age(now - build[1])}" if build and build[0] else ""
 
 
 def verify_line(verify_dir: Path | None, tree_path: str, now: float, name_lock: bool = True) -> str:

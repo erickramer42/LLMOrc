@@ -176,7 +176,7 @@ def report(github: str, number: int, pr_state: str, repo: Repo, folder=None) -> 
     cleared = review_cleared.load(github, number)
     for item in items:
         row = decided.get((item.file, item.quote))
-        if row and item.state == HOLDS:
+        if row:
             item.state, item.decision = DECIDED, row["id"]
         row = cleared.get((item.file, item.quote))
         if row and item.state == HOLDS and row["head"] == repo.commit:

@@ -23,6 +23,8 @@ TABLE_TTL_S = 2.0
 REMOVE_TRIES = 50
 REMOVE_PAUSE_S = 0.02
 WRITE_S = 2.0
+TICKET_GRACE_S = 2.0
+FILETIME_EPOCH = 116444736000000000
 LAST = ("nonce", "turnpid")
 MARKER = "AGENT_TOOLS_TEST_LOCK"
 _memo: list = [0.0, None]
@@ -196,11 +198,25 @@ def _young(path: Path, me: Who, now: float) -> bool:
         return False
 
 
+def reused(name: str, pid: int, start_of) -> bool:
+    """Whether the Windows pid a ticket names is another process now: one that started more than TICKET_GRACE_S after
+    the ticket was written, so the run that wrote it is gone and its pid was given out again; False when the start
+    cannot be read or no reader is given."""
+    parsed = TICKET.match(name)
+    began = start_of(pid) if parsed and start_of else None
+    if began is None:
+        return False
+    return began > int(parsed.group(2)) // 100 + FILETIME_EPOCH + int(TICKET_GRACE_S * 10 ** 7)
+
+
 def ticket_alive(path: Path, me: Who, now: float, is_alive=lane_status.alive, windows: bool = WINDOWS,
-                 table=msys_table) -> bool:
+                 table=msys_table, start_of=None) -> bool:
+    """Whether the run that wrote a ticket still waits: by the Windows pid in its name, on Windows only while that pid
+    is still the process that wrote it (`reused`), else by the shell pid as the shell scripts check it."""
     found = WINPID.search(path.name)
     if found:
-        return is_alive(int(found.group(1)))
+        pid = int(found.group(1))
+        return is_alive(pid) and not (windows and reused(path.name, pid, start_of))
     parsed = TICKET.match(path.name)
     if parsed and not windows:
         return is_alive(int(parsed.group(3)))
@@ -228,6 +244,7 @@ class Queue:
     said: list = field(default_factory=list)
     room: object = None
     start_of: object = lane_status.start_time
+    gone: list = field(default_factory=list)
 
     @property
     def lock(self) -> Path:
@@ -286,16 +303,32 @@ class Queue:
         for name in self.listed(self.yields):
             if self.ticket is None or name != self.ticket.name:
                 path = self.yields / name
-                if not ticket_alive(path, self.me, now, self.is_alive, self.windows, self.table):
+                if not self.ticket_alive(path, now):
                     discard(path)
         for name in names:
             path = self.queue / name
             if path == self.ticket:
                 return path
-            if ticket_alive(path, self.me, now, self.is_alive, self.windows, self.table):
+            if self.ticket_alive(path, now):
                 return path
             discard(path)
         return None
+
+    def ticket_alive(self, path: Path, now: float) -> bool:
+        """Whether a ticket's run still waits; a ticket whose Windows pid is another process now is noted in `gone`,
+        so a waiter says it took the line over from it."""
+        if ticket_alive(path, self.me, now, self.is_alive, self.windows, self.table, self.start_of):
+            return True
+        found = WINPID.search(path.name)
+        if found and self.is_alive(int(found.group(1))):
+            self.gone.append(f"took the {self.name} line over from {file_text(path) or path.name}: its ticket names "
+                             f"pid {found.group(1)}, another process since, so the run that wrote it is gone")
+        return False
+
+    def say_gone(self, say) -> None:
+        """Each ticket this run removed because its pid is another process now, said once."""
+        for note in self.gone:
+            self.say_once(say, note, note)
 
     def let_pass(self, on: bool) -> None:
         """This run's ticket out of the line into `.yield`, its name kept, so every run behind it goes by, a shell
@@ -432,7 +465,9 @@ class Queue:
         command is recorded with the holder and named in the waiting line, which repeats when the line changes."""
         self.enter(priority)
         while True:
-            if self.attempt(priority, label, command):
+            taken = self.attempt(priority, label, command)
+            self.say_gone(say)
+            if taken:
                 return
             if self.held_back(priority):
                 self.say_once(say, "hold", f"held for a priority run ({file_text(self.hold)})")
@@ -556,6 +591,7 @@ class Lent(Queue):
         """The lock taken again for the holder at its place, waiting in the test line alone."""
         self.ticket = self.place()
         while not self.attempt(False):
+            self.say_gone(say)
             self.say_once(say, "reclaim", f"taking the test lock back for {self.me.tree} ({self.waiting_text(True)})")
             (self.sleep or time.sleep)(POLL_S)
 

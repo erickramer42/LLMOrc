@@ -20,7 +20,7 @@ def _holder_builds(q: test_lock.Queue, tests: test_lock.Queue) -> bool:
     now = q.clock()
     return bool(trees) and any(
         path != q.ticket and build_lock.normal(test_lock.file_text(path)) in trees
-        and test_lock.ticket_alive(path, q.me, now, q.is_alive, q.windows, q.table)
+        and test_lock.ticket_alive(path, q.me, now, q.is_alive, q.windows, q.table, q.start_of)
         for path in (q.queue / name for name in q.listed(q.queue)))
 
 
@@ -51,7 +51,7 @@ def _keep_head(q: test_lock.Queue, tests: test_lock.Queue) -> bool:
     if lines[0] != "-":
         other = tests.queue / lines[0]
         if lines[0] in present and test_lock.ticket_alive(other, tests.me, tests.clock(), tests.is_alive,
-                                                          tests.windows, tests.table):
+                                                          tests.windows, tests.table, tests.start_of):
             return False
         lines = ["-", *_held_back(q, tests, lines[0])]
         test_lock.write_file(mark, "\n".join(lines) + "\n")
@@ -128,6 +128,8 @@ def take_both(slot: build_lock.BuildLock, tests: test_lock.Queue, priority: bool
                     return
                 slot.give_back()
                 gave += 1
+            q.say_gone(say)
+            tests.say_gone(say)
             text = f"{slot.what()}: {q.waiting_text(True)}; test lock: {tests.waiting_text(True)}"
             tests.say_once(say, f"both {text}", f"waiting for the build slot and the test lock together ({text})")
             (tests.sleep or time.sleep)(test_lock.POLL_S)
