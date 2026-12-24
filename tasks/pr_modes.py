@@ -75,8 +75,8 @@ def check(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int, s
 def threads(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int, str],
             drafts: bool) -> str:
     """The step of a pull request in threads-only mode: the author's replies to a standing
-    COMMENT or REQUEST_CHANGES answered as drive does, and no read of a head, no dismissal
-    and no other post."""
+    COMMENT or REQUEST_CHANGES answered as drive does, a held review a person released posted as
+    drive posts it, and no read of a head, no dismissal and no other post."""
     number, head = pull["number"], pull["head"]
     if number in held:
         return f"held: {held[number]}"
@@ -86,5 +86,10 @@ def threads(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int,
     record: Optional[dict] = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
     if not record or not record["review"]:
         return f"threads-only: no review stands at {head[:12]}, so no thread to answer"
+    if pr_review.text_held(record):
+        try:
+            return pr_review.post_released(gh, proj, number, head, path, record)
+        except pr_review.Attributed as exc:
+            return f"threads-only: the released review is not posted: {exc}"
     return pr_reread.step(board, proj, gh, number, path, record) or (
         f"threads-only: no new reply at {head[:12]}")

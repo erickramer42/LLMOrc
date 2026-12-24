@@ -268,6 +268,37 @@ class HeldTexts(PullTestCase):
                          {5: "wait for the merge; " + why})
         self.assertEqual(pr_watch.hold(self.board, "demo", 5, None), {5: "wait for the merge"})
 
+    def test_a_released_approval_runs_the_refused_text_check_a_first_approval_runs(self):
+        self.configure(refuse_pr_text=REFUSED)
+        first, = self.watch()
+        self.answer(first.split()[3], [blocker(severity="concern", claim=WORDY)])
+        self.assertIn("held: text check: the APPROVE review", self.watch()[0])
+        self.fake.pull["title"] = "Count ticks, " + ATTRIBUTED
+        pr_watch.hold(self.board, "demo", 5, None)
+        self.assertIn("blocked: refused text in title", self.watch()[0])
+        self.assertIn("held: text check: the APPROVE review", self.watch()[0])
+        self.fake.pull["title"] = "Count ticks"
+        self.assertIn("held: text check: the APPROVE review", self.watch()[0])
+        self.assertNotIn(APPROVE, [e for e, _ in self.posted()])
+        records = self.board.dir.parent
+        pr_watch.hold(self.board, "demo", 5, None)
+        self.assertIn("posted: APPROVE", self.watch()[0])
+        self.assertEqual(([e for e, _ in self.posted()][-1], post_text.holding(records, "demo", 5, self.head)),
+                         (APPROVE, None))
+
+    def test_a_released_review_posts_under_the_threads_only_mode_and_its_hold_clears(self):
+        self.configure(pr_modes={"check": "m:check", "threads_only": "m:threads", "drive": "m:drive"})
+        self.held_blocker()
+        self.fake.pull["labels"] = [{"name": "m:threads"}]
+        pr_watch.hold(self.board, "demo", 5, None)
+        self.assertIn("posted: REQUEST_CHANGES", self.watch()[0])
+        self.assertIn("threads-only: no new reply", self.watch()[0])
+        self.assertEqual([e for e, _ in self.posted()], [REQUEST_CHANGES, REQUEST_CHANGES])
+        self.assertIn("a robust counter", self.posted()[1][1])
+        records = self.board.dir.parent
+        self.assertEqual((post_text.entry(records, "demo", 5), post_text.holding(records, "demo", 5, self.head)),
+                         (None, None))
+
 
 class LabelHolds(PullTestCase):
     def setUp(self):

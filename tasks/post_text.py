@@ -14,6 +14,7 @@ from agent_tools.prose_tells import Finding
 FILE = "text_holds.json"
 HOLDS = "pr_holds.json"
 TEXT = "text check: "
+RANK = {"COMMENT": 0, "REQUEST_CHANGES": 1, "APPROVE": 1}
 FIXED = "Pull request #{number}: a review is held for a person; see the project's text holds."
 _RELEASED: contextvars.ContextVar = contextvars.ContextVar("released_texts", default=frozenset())
 _POSTED: contextvars.ContextVar = contextvars.ContextVar("posted_reviews", default=None)
@@ -153,14 +154,29 @@ def clear(records: Path, project: str, number: int) -> None:
         _write(records, {k: v for k, v in data.items() if v})
 
 
+def superseded(shown: Optional[dict], released_digest: Optional[str]) -> bool:
+    """Whether the head's record (shown) has a posted review that the released text no longer needs to post: the
+    held text itself, a clear that failed in the pass that posted it, or a later review of the same kind or stronger
+    posted over the held one the record keeps under earlier."""
+    review = (shown or {}).get("review")
+    if not released_digest or not isinstance(review, dict) or review.get("text_held"):
+        return False
+    if digest(str(review.get("body") or "")) == released_digest:
+        return True
+    rank = RANK.get(str(review.get("event")), -1)
+    earlier = shown.get("earlier") if isinstance(shown.get("earlier"), list) else []
+    return any(isinstance(e, dict) and e.get("text_held") and digest(str(e.get("held_body") or "")) == released_digest
+               and RANK.get(str(e.get("event")), len(RANK)) <= rank for e in earlier)
+
+
 @contextlib.contextmanager
-def released(records: Path, project: str, number: int, head: str, shown: Optional[str] = None) -> Iterator[None]:
+def released(records: Path, project: str, number: int, head: str, shown: Optional[dict] = None) -> Iterator[None]:
     """While the block runs, the text a person released for the pull request at this head passes check; a release at
     another head lets nothing through and is cleared, the person having released it. A released hold clears when the
-    block posted (sent) the text it held, or a review, and ends without an error, or when the head's record already
-    shows the held text posted (shown, the review body there), a clear that failed in the pass that posted it."""
+    block posted (sent) the text it held, or a review, and ends without an error, or when the head's record (shown)
+    has a posted review that supersedes it (superseded)."""
     found = entry(records, project, number) or {}
-    already = shown is not None and digest(shown) == found.get("released")
+    already = superseded(shown, found.get("released"))
     if found.get("released") and (found.get("head") != head or already):
         clear_quietly(records, project, number)
         found = {}

@@ -307,8 +307,7 @@ def _post(gh: GitHub, proj: Project, number: int, head: str, event: str, body: s
     held body, so every reader of the records sees what it would see had the review posted; post_released posts
     the held body once a person releases it. A review kept nowhere as a record's review (kept False) raises
     TextHeld instead, its route run again once released."""
-    if any(p.search(body) for p in proj.deny_patterns()):
-        raise TaskError(f"the review matches {proj.name}'s denylist; nothing was posted")
+    _denied(proj, body)
     try:
         post_text.check(f"the {event} review at {head[:12]}", body)
     except post_text.TextHeld as held:
@@ -327,14 +326,18 @@ def _post(gh: GitHub, proj: Project, number: int, head: str, event: str, body: s
 def post_released(gh: GitHub, proj: Project, number: int, head: str, path: Path, record: dict) -> str:
     """Posts the held body of the record's review once a person released it, the review the held route would have
     posted, and saves the record as that review's: the fixed-words REQUEST_CHANGES kept under fixed for dismissal.
-    TextHeld while it is not released."""
+    The denylist and, for an APPROVE, the refused-text check run as on a first post, raising before anything posts:
+    the review pr-watch posts naming refused text ends the release, so the next pass holds the text again. TextHeld
+    while it is not released."""
     review = record["review"]
     event, body = review["event"], review["held_body"]
+    _denied(proj, body)
     try:
         post_text.check(f"the {event} review at {head[:12]}", body)
     except post_text.TextHeld as held:
         held.standing = {k: review[k] for k in ("event", "id", "posted_utc", "body")} if review.get("id") else None
         raise
+    note = check_attribution(gh, proj, number) if event == APPROVE else ""
     posted = {**{k: v for k, v in review.items() if k not in ("text_held", "held_body")},
               "id": gh.post_review(number, head, event, body), "body": body}
     post_text.sent(body, review=True)
@@ -342,8 +345,15 @@ def post_released(gh: GitHub, proj: Project, number: int, head: str, path: Path,
         posted["fixed"] = {"event": REQUEST_CHANGES, "id": review["id"], "posted_utc": review["posted_utc"],
                            "body": review["body"]}
     record["review"] = posted
+    if event == APPROVE:
+        _note(record, note)
     _save(path, record)
     return f"posted: {event} at {head[:12]}, the text a person released"
+
+
+def _denied(proj: Project, body: str) -> None:
+    if any(p.search(body) for p in proj.deny_patterns()):
+        raise TaskError(f"the review matches {proj.name}'s denylist; nothing was posted")
 
 
 def _post_fixed(gh: GitHub, number: int, head: str) -> dict:

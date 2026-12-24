@@ -18,10 +18,10 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import pr_hand_check, pr_review  # noqa: E402
+from tasks import post_text, pr_hand_check, pr_review, pr_watch  # noqa: E402
 from tasks.__main__ import main as tasks_main  # noqa: E402
 from tasks.pr_review import APPROVE, COMMENT, REQUEST_CHANGES  # noqa: E402
-from test_pr_review import PullTestCase  # noqa: E402
+from test_pr_review import PullTestCase, blocker  # noqa: E402
 from test_tasks import _git  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location(
@@ -302,6 +302,32 @@ class ApproveAtGreenTests(PullTestCase):
         self.assertEqual(record["task_id"], "task_x")
         self.assertEqual(record["earlier"], [{"event": COMMENT, "id": 3}])
         self.assertEqual(record["review"]["event"], APPROVE)
+
+    def test_a_body_the_text_check_holds_calls_back_held_and_posts_once_a_person_releases_it(self):
+        wordy = "Hand-checked: a robust change that only moves lines."
+        self.body.write_text(wordy + "\n", encoding="utf-8")
+        pr_hand_check.record(self.board, "owner/demo", 5, self.head, wordy, [])
+        self.called_back("held for a person")
+        self.assertIn("pr-hold --project demo --pr 5 --release", self.sent[0][1])
+        self.assertIn("text check: the APPROVE review", pr_watch.holds(self.board, "demo")[5])
+        self.assertTrue(pr_review.text_held(self.record(self.head)))
+        pr_watch.hold(self.board, "demo", 5, None)
+        self.assertIn("posted: APPROVE", pr_watch.watch_once(self.board, "demo", self.gh)[0])
+        self.assertEqual([(p["event"], p["body"]) for p in self.fake.posted], [(APPROVE, wordy)])
+
+    def test_a_clean_approval_over_a_held_comment_clears_that_hold_once_released(self):
+        self.fake.pull["labels"] = [{"name": "safety"}]
+        first, = pr_watch.watch_once(self.board, "demo", self.gh)
+        self.answer(first.split()[3], [blocker(severity="concern", claim="A robust counter.")])
+        self.assertIn("held: text check: the COMMENT review", pr_watch.watch_once(self.board, "demo", self.gh)[0])
+        self.assertEqual(self.go(), 0)
+        pr_watch.hold(self.board, "demo", 5, None)
+        records = self.board.dir.parent
+        self.assertIn("released", post_text.holding(records, "demo", 5, self.head))
+        self.assertIn("reviewed: APPROVE", pr_watch.watch_once(self.board, "demo", self.gh)[0])
+        self.assertEqual((post_text.entry(records, "demo", 5), post_text.holding(records, "demo", 5, self.head)),
+                         (None, None))
+        self.assertEqual([p["event"] for p in self.fake.posted], [APPROVE])
 
 
 if __name__ == "__main__":

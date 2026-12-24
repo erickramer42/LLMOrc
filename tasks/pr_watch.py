@@ -115,7 +115,7 @@ def _guarded_step(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dic
     with post_text.collecting() as kept:
         try:
             with post_text.released(board.dir.parent, proj.name, pull["number"], pull["head"],
-                                    _posted_body(board, proj, pull)):
+                                    _head_record(board, proj, pull)):
                 line = _step(board, proj, gh, pull, held, drafts)
         except BaseException:
             if kept:
@@ -124,14 +124,14 @@ def _guarded_step(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dic
     return _text_held(board, proj, pull, kept[0]) if kept else line
 
 
-def _posted_body(board: Board, proj: Project, pull: dict) -> Optional[str]:
-    """The body of the review posted at the head, None when none is or its record cannot be read."""
+def _head_record(board: Board, proj: Project, pull: dict) -> Optional[dict]:
+    """The review record at the head, None when there is none or it cannot be read."""
     path = pr_review.record_path(board, proj.github, pull["number"], pull["head"])
     try:
-        review = json.loads(path.read_text(encoding="utf-8")).get("review") if path.is_file() else None
+        record = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
     except (OSError, ValueError):
         return None
-    return review.get("body") if isinstance(review, dict) and not review.get("text_held") else None
+    return record if isinstance(record, dict) else None
 
 
 def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
