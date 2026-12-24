@@ -43,12 +43,37 @@ def _slot(proj, tree: Path, rec: dict) -> ContextManager:
     return contextlib.nullcontext() if lock is None else lock.held(False, f"dispatch prepare {rec['item']}", build_lock.say_stderr)
 
 
+class Stale(JobError):
+    """The command's {tree}/ file is missing from a branch's tree that the trunk holds: the job's fault, never the block's."""
+
+
+def stale(cfg: Config, rec: dict, tree: Path, run: Callable = subprocess.run) -> Optional[str]:
+    """For a job on an existing branch (a resumed round or a fix), the line saying that a {tree}/ file of the prepare command
+    (its program, or a shell's script) is missing from the tree because the branch's base predates it, with the way out; None
+    when every one is there, the job's tree came from the trunk's head, or the trunk lacks it too (`problem` finds that: the block's fault)."""
+    if rec.get("retry") not in ("reuse", "resume") and rec["kind"] != "fix":
+        return None
+    command = list(cfg.prepare.command)
+    gone = next((w for i in _files(command) if (w := command[i]).startswith("{tree}/") and not (tree / w.split("/", 1)[1]).is_file()), None)
+    if gone is None or problem(cfg, run):
+        return None
+    ref = f"origin/{cfg.trunk}"
+    out = run(["git", "-C", str(tree), "merge-base", "HEAD", ref], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+    base = (out.stdout or "").strip()[:9] if out.returncode == 0 and (out.stdout or "").strip() else "unknown"
+    return (f"prepare-stale: {gone.split('/', 1)[1]} is not in the tree, branch {rec['branch']} is based on {base}, before {ref} had it; "
+            f"fix: merge {ref} into the branch in {tree}, then resume, or drop and requeue")
+
+
 def prepare(cfg: Config, proj, rec: dict, tree: Path, run: Callable = subprocess.run) -> Optional[str]:
     """Runs dispatch.prepare in the worktree, inside the project's build slot, unless the tree already holds a named build path;
     the line to say, or None when nothing is configured, the tree is reused or the job is a docs job (it builds nothing). A command that fails, times out or cannot start
-    is a JobError carrying the end of its output, so no client starts on an unbuilt tree."""
+    is a JobError carrying the end of its output, so no client starts on an unbuilt tree; a job's branch that lacks the command's own
+    file is Stale, found before the command runs, so it never holds the fill."""
     if cfg.prepare is None or present(cfg, tree) or dispatch_docs.active(cfg, rec):
         return None
+    said = stale(cfg, rec, tree, run)
+    if said:
+        raise Stale(said)
     return _run(cfg, proj, rec, tree, run)
 
 

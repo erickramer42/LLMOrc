@@ -375,5 +375,97 @@ class NotRun(unittest.TestCase):
         self.assertIsNone(dispatch_prepare.barred(cfg))
 
 
+class StaleTree(unittest.TestCase):
+    """A resumed job whose branch predates the prepare script is the job's fault: it is told apart from the block's, and holds no fill."""
+
+    BASE = "b" * 40
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.tree = self.root / "tree"
+        self.tree.mkdir()
+        self.trunk = FakeTrunk({"scripts/seed.sh": "100644"})
+        self.ran = []
+        self.cfg = make_config(self.root, prepare=Prepare(("bash", "{tree}/scripts/seed.sh"), ("build",), 5))
+        self.cfg.repo.mkdir(parents=True, exist_ok=True)
+        for name, kw in (("tasks.dispatch_prepare.turn.project_build_lock", {"return_value": None}),
+                         ("tasks.dispatch_prepare.main_root", {"return_value": self.root}),
+                         ("tasks.dispatch_prepare.shutil.which", {"return_value": "/bin/bash"})):
+            patcher = mock.patch(name, **kw)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def run_git(self, args, **kw):
+        if args[0] == "bash":
+            self.ran.append(args)
+            return completed("", 127, "bash: not found")
+        if "merge-base" in args:
+            return completed(self.BASE + "\n")
+        return self.trunk(args, **kw)
+
+    def record(self, **kw):
+        rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", False, None)
+        rec.update(branch="dispatch/x", **kw)
+        return rec
+
+    def prepare(self, rec):
+        return dispatch_prepare.prepare(self.cfg, None, rec, self.tree, self.run_git)
+
+    def test_a_resumed_tree_without_the_script_is_stale_names_the_base_and_runs_nothing_and_holds_nothing(self):
+        for retry in ("reuse", "resume"):
+            with self.subTest(retry):
+                with self.assertRaises(dispatch_prepare.Stale) as ctx:
+                    self.prepare(self.record(retry=retry))
+                said = str(ctx.exception)
+                self.assertIn("scripts/seed.sh is not in the tree", said)
+                self.assertIn("dispatch/x is based on " + self.BASE[:9], said)
+                self.assertIn("merge origin/main into the branch", said)
+                self.assertIn("requeue", said)
+        self.assertEqual(self.ran, [])
+        self.assertIsNone(dispatch_prepare.barred(self.cfg))
+        self.assertFalse(dispatch_prepare.proof_path(self.cfg).exists())
+
+    def test_a_fix_round_on_an_old_branch_is_stale_too(self):
+        with self.assertRaises(dispatch_prepare.Stale):
+            self.prepare(self.record(kind="fix"))
+
+    def test_the_command_runs_when_the_tree_has_the_script_or_the_tree_is_fresh_or_the_trunk_lacks_it_too(self):
+        (self.tree / "scripts").mkdir()
+        (self.tree / "scripts" / "seed.sh").write_text("")
+        with self.assertRaises(dispatch_job.JobError) as ctx:
+            self.prepare(self.record(retry="reuse"))
+        self.assertNotIsInstance(ctx.exception, dispatch_prepare.Stale)
+        (self.tree / "scripts" / "seed.sh").unlink()
+        with self.assertRaises(dispatch_job.JobError) as ctx:
+            self.prepare(self.record())
+        self.assertNotIsInstance(ctx.exception, dispatch_prepare.Stale)
+        self.trunk.files.clear()
+        with self.assertRaises(dispatch_job.JobError) as ctx:
+            self.prepare(self.record(retry="reuse"))
+        self.assertNotIsInstance(ctx.exception, dispatch_prepare.Stale)
+        self.assertEqual(len(self.ran), 3)
+        self.assertIn("exited 127", dispatch_prepare.barred(self.cfg))
+
+    def test_a_resumed_job_ends_unfinished_with_its_worktree_kept_and_status_names_the_fix_while_the_fill_goes_on(self):
+        rec = self.record(retry="reuse", prev_worktree=str(self.tree), lane="dispatch1")
+        started = []
+        with mock.patch("tasks.dispatch_job.footer", return_value="You are dispatch1."), \
+                mock.patch("tasks.dispatch_leave.rebase", return_value=None):
+            out = dispatch_run.run_job(self.cfg, mock.Mock(), rec, FakeHub(), lambda key, text: text, run=self.run_git,
+                                       popen=lambda *a, **k: started.append(1), fill=lambda: None)
+        self.assertEqual((out["state"], out["prepare_stale"], started, self.ran), ("unfinished", True, [], []))
+        self.assertTrue(any("worktree" in c and "lock" in c for c in self.trunk.calls))
+        self.assertIsNone(dispatch_prepare.check(self.cfg, self.run_git))
+        lines = []
+        dispatch.status(self.cfg, lines.append, run=self.run_git)
+        line = next((s for s in lines if s.startswith("x task0 unfinished")), None)
+        self.assertIsNotNone(line, lines)
+        self.assertIn("is based on " + self.BASE[:9], line)
+        self.assertIn("restart: python -m tasks dispatch resume x", line)
+        self.assertFalse(any(s.startswith("fills held") for s in lines))
+
+
 if __name__ == "__main__":
     unittest.main()
