@@ -275,7 +275,8 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
         sweep(cfg, records, hub, None, (lambda text: print(text, file=sys.stderr)) if as_json else say, run)
     now = datetime.now().astimezone()
     waiting = waiting or dispatch_gate.reader(cfg)
-    stuck = {id(r) for r in records if r["state"] in ("blocked", "stopped", "question") and r is dispatch_state.latest(records, r["item"])}
+    stuck = {id(r) for r in records if (r["state"] in ("blocked", "stopped", "question") or (r["state"] == "unfinished" and r.get("prepare_stale")))
+             and r is dispatch_state.latest(records, r["item"])}
     orphans = {id(r) for r in records if r.get("orphan") and Path(r["orphan"]).exists()}
     shown = [r for r in records if every or r["state"] == "running" or id(r) in stuck or id(r) in orphans]
     if as_json:
