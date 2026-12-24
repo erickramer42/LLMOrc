@@ -150,6 +150,23 @@ class VerifyTests(SettledCase):
                 self.assertEqual((hit, bool(evidence)), (True, why == "fixed at"))
                 self.assertIn(why, evidence.get("reason") or reason)
 
+    def test_a_fix_settles_nothing_while_the_board_still_admits_the_quote(self):
+        text = self.proj.show(self.head, "core/a.cpp")
+        commented = self.commit(self.head, {"core/a.cpp": text.replace(NEW_LINE, NEW_LINE + " // ok")})
+        moved = self.commit(self.head, {"core/a.cpp": "int count = 0;\n",
+                                        "vendor/core/a.cpp": text})
+        cases = [("the line only gains a trailing comment", commented, "still at"),
+                 ("the file is gone but a path ending with its name holds the quote", moved,
+                  "still at")]
+        for name, fix, why in cases:
+            with self.subTest(name):
+                row = {"comment": "c1", "author": "dev-a", "file": "core/a.cpp", "line": 2,
+                       "form": "fixed", "arg": fix}
+                hit, evidence, reason = pr_settled.verify(
+                    self.proj, {"base": self.base, "head": fix}, row, blocker())
+                self.assertEqual((hit, evidence), (True, {}))
+                self.assertIn(why, reason)
+
 
 class Unreadable:
 
@@ -213,6 +230,19 @@ class SettleFlowTests(SettledCase):
         [row] = self.settled_rows(back)
         self.assertEqual(row["status"], "unverified")
         self.assertIn("back at the head", row["why"])
+
+    def test_a_fix_that_only_adds_a_trailing_comment_settles_nothing_and_the_blocker_stands(self):
+        text = self.proj.show(self.head, "core/a.cpp")
+        self.read_at(self.head, [blocker()])
+        pr_review.review(self.board, "demo", 5, self.gh)
+        edited = self.commit(self.head, {"core/a.cpp": text.replace(NEW_LINE, NEW_LINE + " // ok")})
+        self.say(comment(1, f"settled core/a.cpp:2: fixed {edited}"))
+        self.read_at(edited, [blocker()])
+        out = pr_review.review(self.board, "demo", 5, self.gh)
+        self.assertEqual(out["review"]["event"], REQUEST_CHANGES)
+        [row] = self.settled_rows(edited)
+        self.assertEqual(row["status"], "unverified")
+        self.assertIn("still at", row["why"])
 
     def test_a_hand_check_that_confirmed_a_blocker_stands_over_a_settled_comment(self):
         self.read_at(self.head, [blocker()])
