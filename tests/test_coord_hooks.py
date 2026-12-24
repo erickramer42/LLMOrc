@@ -102,6 +102,38 @@ class StartGateTests(CoordCase):
         self.assertEqual(code, 2)
         self.assertIn("no table column named 'Status'", err)
 
+    def test_a_row_that_carries_the_slug_passes_a_start_naming_it_and_refuses_one_that_does_not(self):
+        self.configure()
+        self.board(("lane2", "cleared; next: fix-gate"), ("lane3", "started: fix-gate"), ("lane4", "working on fix-gate"),
+                   ("lane5", "not cleared; next: fix-gate"), ("lane6", "started: other-job"), ("lane7", "cleared"))
+        for text, code in [
+            ("You are lane2. Task: fix-gate in the hook", 0),
+            ("You are lane2. Task: fix-gates", 2),
+            ("You are lane2. Task: something else", 2),
+            ("You are lane3. Task: Fix-Gate", 0),
+            ("You are lane3. Task: other-job", 2),
+            ("You are lane4. Task: fix-gate", 2),
+            ("You are lane5. Task: fix-gate", 2),
+            ("You are lane6. Task: fix-gate", 2),
+            ("You are lane6. Task: other-job", 0),
+            ("You are lane7. Task: anything", 0),
+        ]:
+            with self.subTest(text):
+                self.assertEqual(self.gate(text)[0], code)
+        code, err = self.gate("You are lane2. Task: something else")
+        self.assertIn("'fix-gate'", err)
+        self.assertIn("does not name it", err)
+
+    def test_a_slug_in_a_row_without_a_status_column_is_read_the_same_way(self):
+        task = "\n".join(["| Session | Model | Task |", "|---|---|---|", "| lane2 | Opus | cleared (owner); next: fix-gate |",
+                          "| lane3 | Opus | started: fix-gate; #5 |", "| lane4 | Opus | not cleared; next: fix-gate |", ""])
+        self.configure()
+        (self.state / "coordination.md").write_text(task, encoding="utf-8")
+        for text, code in [("You are lane2. fix-gate", 0), ("You are lane2. other", 2), ("You are lane3. fix-gate", 0),
+                           ("You are lane3. other", 2), ("You are lane4. fix-gate", 2)]:
+            with self.subTest(text):
+                self.assertEqual(self.gate(text)[0], code)
+
     def test_the_refusal_names_the_lane_the_board_file_and_the_fix(self):
         self.configure()
         self.board(("lane3", "working"))
