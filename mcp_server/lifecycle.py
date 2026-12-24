@@ -14,6 +14,10 @@ ENV = "LLMORCH_MCP_PID_FILE"
 WINDOWS = os.name == "nt"
 
 
+class Unreadable(Exception):
+    """A process's command line could not be read, which is not the same as there being no such process."""
+
+
 def pid_path(records_dir: Optional[Path] = None) -> Path:
     """The pid file: $LLMORCH_MCP_PID_FILE, else mcp_http.pid in the records directory."""
     if os.environ.get(ENV):
@@ -29,8 +33,13 @@ def write(path: Path, port: int, pid: Optional[int] = None,
     """Record this server's pid and port; False (and the server still runs) when the file cannot be written or
     names another running server, which a second start that fails to bind must not displace."""
     other = read(path)
-    if other and other != (pid or os.getpid()) and MARKER in (cmdline(other) or ""):
-        return False
+    if other and other != (pid or os.getpid()):
+        try:
+            line = cmdline(other)
+        except Unreadable:
+            return False
+        if MARKER in (line or ""):
+            return False
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"pid": pid or os.getpid(), "port": port}), encoding="utf-8")
@@ -56,16 +65,24 @@ def clear(path: Path, pid: Optional[int] = None) -> None:
 
 
 def command_line(pid: int) -> Optional[str]:
-    """The command line of a running process; None when no such process or it cannot be read."""
+    """The command line of a running process; None when there is no such process; raises Unreadable when the
+    read itself failed (PowerShell missing, failed or timed out, /proc unreadable)."""
     if WINDOWS:
-        got = subprocess.run(["powershell.exe", "-NoProfile", "-Command",
-                              f"(Get-CimInstance Win32_Process -Filter 'ProcessId={int(pid)}').CommandLine"],
-                             capture_output=True, text=True)
-        return got.stdout.strip() or None if got.returncode == 0 else None
+        try:
+            got = subprocess.run(["powershell.exe", "-NoProfile", "-Command",
+                                  f"(Get-CimInstance Win32_Process -Filter 'ProcessId={int(pid)}').CommandLine"],
+                                 capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise Unreadable(f"cannot read the command line of pid {pid}: {exc}") from exc
+        if got.returncode:
+            raise Unreadable(f"cannot read the command line of pid {pid}: powershell exit {got.returncode}")
+        return got.stdout.strip() or None
     try:
         return Path(f"/proc/{int(pid)}/cmdline").read_text(encoding="utf-8").replace("\0", " ").strip() or None
-    except OSError:
+    except FileNotFoundError:
         return None
+    except OSError as exc:
+        raise Unreadable(f"cannot read the command line of pid {pid}: {exc}") from exc
 
 
 def kill(pid: int) -> bool:
@@ -86,7 +103,10 @@ def stop(path: Path, cmdline: Callable[[int], Optional[str]] = lambda pid: comma
     pid = read(path)
     if pid is None:
         return 0, f"no server to stop (no pid file at {path})"
-    line = cmdline(pid)
+    try:
+        line = cmdline(pid)
+    except Unreadable as exc:
+        return 1, f"{exc}; kept the pid file, the server may still be running"
     if not line or MARKER not in line:
         path.unlink(missing_ok=True)
         return 0, f"no server to stop (pid {pid} is not running mcp_server); removed the stale pid file"

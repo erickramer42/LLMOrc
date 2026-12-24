@@ -78,6 +78,39 @@ class Lifecycle(unittest.TestCase):
         self.assertEqual((code, self.path.exists()), (1, True))
         self.assertIn("could not end", said)
 
+    def test_an_unreadable_command_line_is_not_a_missing_process(self):
+        def unreadable(pid):
+            raise lifecycle.Unreadable("powershell exit 1")
+
+        lifecycle.write(self.path, 8765, pid=4242, cmdline=lambda pid: None)
+        code, said = lifecycle.stop(self.path, cmdline=unreadable, end=self.end)
+        self.assertEqual((code, self.ended, self.path.exists()), (1, [], True))
+        self.assertIn("powershell exit 1", said)
+        run = mock.Mock()
+        with mock.patch.object(lifecycle, "WINDOWS", True):
+            self.assertEqual(lifecycle.restart(self.path, run=run, cmdline=unreadable, end=self.end)[0], 1)
+        run.assert_not_called()
+        self.assertFalse(lifecycle.write(self.path, 8765, pid=7, cmdline=unreadable))
+        self.assertEqual(lifecycle.read(self.path), 4242)
+
+    def test_command_line_raises_on_a_failed_read_and_returns_none_for_no_process(self):
+        with mock.patch.object(lifecycle, "WINDOWS", True):
+            with mock.patch.object(lifecycle.subprocess, "run", return_value=done(1, err="denied")):
+                self.assertRaises(lifecycle.Unreadable, lifecycle.command_line, 4242)
+            with mock.patch.object(lifecycle.subprocess, "run", side_effect=subprocess.TimeoutExpired("p", 30)):
+                self.assertRaises(lifecycle.Unreadable, lifecycle.command_line, 4242)
+            with mock.patch.object(lifecycle.subprocess, "run", side_effect=FileNotFoundError("powershell.exe")):
+                self.assertRaises(lifecycle.Unreadable, lifecycle.command_line, 4242)
+            with mock.patch.object(lifecycle.subprocess, "run", return_value=done(0, "")):
+                self.assertIsNone(lifecycle.command_line(4242))
+            with mock.patch.object(lifecycle.subprocess, "run", return_value=done(0, LINE + "\n")):
+                self.assertEqual(lifecycle.command_line(4242), LINE)
+        with mock.patch.object(lifecycle, "WINDOWS", False):
+            with mock.patch.object(Path, "read_text", side_effect=FileNotFoundError()):
+                self.assertIsNone(lifecycle.command_line(4242))
+            with mock.patch.object(Path, "read_text", side_effect=PermissionError()):
+                self.assertRaises(lifecycle.Unreadable, lifecycle.command_line, 4242)
+
     def test_restart_stops_then_runs_the_task_and_reports_each_failure(self):
         lifecycle.write(self.path, 8765, pid=4242, cmdline=lambda pid: None)
         run = mock.Mock(return_value=done(0, "SUCCESS"))
