@@ -2,7 +2,7 @@
 
 import re
 from datetime import date, timedelta
-from typing import Callable, List, Optional, Tuple
+from typing import Callable, List, Optional, Sequence, Tuple
 
 from agent_tools import followups
 from tasks.dispatch_config import SIZES, Config
@@ -57,15 +57,23 @@ class Admission:
                 self._limits = {}
         return self._limits
 
-    def hold(self, item: Item) -> Optional[str]:
-        """Why the item waits: what its line lacks, or the open pull request that changes a file the line names."""
-        return shape(self.cfg, item) or self.claimed(item)
+    def hold(self, item: Item, peers: Sequence[Tuple[str, str]] = ()) -> Optional[str]:
+        """Why the item waits: what its line lacks, or the open pull request or peer job that changes a file the line names."""
+        return shape(self.cfg, item) or self.claimed(item, peers)
 
-    def claimed(self, item: Item) -> Optional[str]:
-        """The open pull request, other than one on the item's own branch, that changes a file the line names; GitHub is read
-        once, only for a line that names a file, and an unreadable answer holds the item."""
+    def named(self, text: str) -> List[str]:
         ignore = self.limits().get("ignore_files", [])
-        files = [f for f in followups.extract(item.text, self.today).files if f.rsplit("/", 1)[-1] not in ignore]
+        return [f for f in followups.extract(text, self.today).files if f.rsplit("/", 1)[-1] not in ignore]
+
+    def claimed(self, item: Item, peers: Sequence[Tuple[str, str]] = ()) -> Optional[str]:
+        """The peer job (running, or started earlier in this fill) or the open pull request, other than one on the item's own
+        branch, that holds a file the line names; GitHub is read once, only for a line that names a file, and an unreadable
+        answer holds the item."""
+        files = self.named(item.text)
+        for peer, text in peers if files else ():
+            hit = next((f for f in files for g in self.named(text) if _names(f, g) or _names(g, f)), None)
+            if hit:
+                return f"waits for {peer}, which runs or starts in this fill: its line names {hit}, which this line names"
         if self.hub is None or not files:
             return None
         if self._pulls is None and not self._down:
