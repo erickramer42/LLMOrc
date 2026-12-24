@@ -292,6 +292,12 @@ class Control(unittest.TestCase):
         argv, env = ran.call_args.args[0], ran.call_args.kwargs["env"]
         self.assertEqual((argv[-1], "--changed" in argv, env[turn.ALWAYS_BUILD]), ("--", False, "1"))
 
+    def test_every_batch_run_always_builds(self):
+        with mock.patch.object(batch_run.subprocess, "run") as ran:
+            ran.return_value.returncode = 0
+            batch_run.turn_runner("havne", ["--changed"])("/w/t", Path("/w/r"))
+        self.assertEqual((ran.call_args.args[0][-1], ran.call_args.kwargs["env"][turn.ALWAYS_BUILD]), ("--changed", "1"))
+
     def test_apply_gives_the_integration_its_control(self):
         made = {}
 

@@ -121,18 +121,20 @@ def bisect(members: List[Member], verify: Callable[[List[Member]], str]) -> List
 
 def turn_runner(project: str, extra: List[str], env: Optional[dict] = None) -> Turn:
     """The project's verify through `agent_tools turn` in the tree, so it takes the build slot, the memory floor and
-    the test lock as any verify does."""
+    the test lock as any verify does; the build always runs, since every batch tree is fresh and build_paths would
+    skip it for a change set that names no build file, its tests then run unbuilt."""
     def run(tree: str, result: Path) -> int:
         argv = [sys.executable, "-m", "agent_tools", "turn", "--project", project, "--repo", tree,
                 "--result", str(result), "--", *extra]
-        return subprocess.run(argv, cwd=precheck_hook.own_root(), env=env, check=False).returncode
+        child = {**(os.environ if env is None else env), turn.ALWAYS_BUILD: "1"}
+        return subprocess.run(argv, cwd=precheck_hook.own_root(), env=child, check=False).returncode
     return run
 
 
 def control_runner(project: str) -> Turn:
-    """The trunk-alone control: a full verify, never `--changed` (an empty change runs nothing), with the build always
-    run, since build_paths would skip it on a tree with no change and its tests would run unbuilt."""
-    return turn_runner(project, [], {**os.environ, turn.ALWAYS_BUILD: "1"})
+    """The trunk-alone control: a full verify, never `--changed`, since a scoped verify of an empty change runs
+    nothing."""
+    return turn_runner(project, [])
 
 
 def forget(members: List[Member], scope: dict) -> List[str]:
