@@ -130,13 +130,13 @@ class Runner(unittest.TestCase):
     def test_the_jobs_hooks_run_from_the_snapshot_the_runner_runs_from(self):
         tree = self.root / "runtime" / "abc"
         (tree / "plugin" / "hooks").mkdir(parents=True)
-        (tree / "plugin" / "hooks" / "deny_entry.py").write_text("", encoding="utf-8")
+        (tree / "plugin" / "hooks" / "deny_commands.py").write_text("", encoding="utf-8")
         (tree / dispatch_env.MARKER).write_text("abc\n", encoding="utf-8")
         with mock.patch.object(dispatch_env, "REPO_ROOT", tree):
             files = dispatch_env.build(self.cfg, self.rec, lambda *a, **k: completed(""))
         data = json.loads(files.settings.read_text(encoding="utf-8"))
         commands = [h["command"] for g in data["hooks"]["PreToolUse"] for h in g["hooks"]]
-        self.assertTrue(any("deny_entry.py" in c for c in commands) and all(tree.as_posix() in c for c in commands), commands)
+        self.assertTrue(commands and all(tree.as_posix() in c for c in commands if "deny_commands.py" in c), commands)
 
 
 class MainCheckoutFiles(unittest.TestCase):

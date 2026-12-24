@@ -16,7 +16,7 @@ for p in (REPO_ROOT, REPO_ROOT / "tests"):
 
 from eval_harness import common, corpus  # noqa: E402
 from llmorch import debate, profiles  # noqa: E402
-from plugin.hooks import deny_commands  # noqa: E402
+from plugin.hooks import deny_rules  # noqa: E402
 
 FOLDER = REPO_ROOT / "profiles" / "llmorch"
 MANIFEST = REPO_ROOT / "docs" / "fixtures" / "corpus_llmorc.json"
@@ -128,10 +128,10 @@ class DispatchDenyNoVerifyTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.rules = deny_commands.load_rules(FOLDER / "dispatch-deny.json")
+        cls.rules = deny_rules.load_rules(FOLDER / "dispatch-deny.json")
 
     def hit(self, tool, command):
-        return self.RULE in [r.id for r in deny_commands.hits(self.rules, {"tool_name": tool, "tool_input": {"command": command}})]
+        return self.RULE in [r.id for r in deny_rules.hits(self.rules, {"tool_name": tool, "tool_input": {"command": command}})]
 
     def test_every_spelling_of_the_hook_skip_is_denied(self):
         for command in [
@@ -166,10 +166,10 @@ class DispatchDenyHooksPathTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.rules = deny_commands.load_rules(FOLDER / "dispatch-deny.json")
+        cls.rules = deny_rules.load_rules(FOLDER / "dispatch-deny.json")
 
     def hit(self, tool, command):
-        return self.RULE in [r.id for r in deny_commands.hits(self.rules, {"tool_name": tool, "tool_input": {"command": command}})]
+        return self.RULE in [r.id for r in deny_rules.hits(self.rules, {"tool_name": tool, "tool_input": {"command": command}})]
 
     def test_every_spelling_of_a_hooks_path_override_is_denied(self):
         for command in [

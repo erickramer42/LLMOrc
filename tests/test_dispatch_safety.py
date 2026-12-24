@@ -13,7 +13,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from plugin.hooks import deny_commands  # noqa: E402
+from plugin.hooks import deny_rules  # noqa: E402
 from tasks import (  # noqa: E402
     dispatch_acts,
     dispatch_cold,
@@ -68,7 +68,7 @@ class Run(unittest.TestCase):
             argv = dispatch_job.argv(self.cfg, {"model": "sonnet", "effort": "high", "safety": safety}, files)
             self.assertEqual("Bash(gh pr create:*)" in argv, safety)
             path = dispatch_deny.write(self.cfg, self.root / f"d{safety}.json", safety)
-            hit = deny_commands.hits(deny_commands.load_rules(path), {"tool_name": "Bash", "tool_input": {"command": "gh pr create --draft"}})
+            hit = deny_rules.hits(deny_rules.load_rules(path), {"tool_name": "Bash", "tool_input": {"command": "gh pr create --draft"}})
             self.assertEqual(bool(hit), safety)
 
     def test_the_safety_land_line_names_the_body_file_and_the_intent(self):

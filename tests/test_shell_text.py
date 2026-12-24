@@ -2,7 +2,7 @@ import clean_env  # noqa: F401  # isort: skip
 import time
 import unittest
 
-from plugin.hooks import deny_commands, shell_text
+from plugin.hooks import deny_rules, shell_text
 from tests.coord_support import EXAMPLE_DENY, CoordCase, run_hook
 
 HEREDOC_COMMIT = "git commit -m \"$(cat <<'EOF'\ndon't use sed -i or git push -f\nEOF\n)\""
@@ -43,6 +43,11 @@ ALLOWED_BASH = [
     "echo 'a # b' \"c#d\" # git push --force",
     "curl https://example.com/a#b # git push --force",
     "(cd x && ls) # git push --force",
+    "python -c \"print('hello world')\"",
+    "awk '{print $1}' f.txt",
+    "env FOO=1 git status",
+    "git -c alias.st=status st",
+    "echo ${x:-$(date)} # git push --force",
 ]
 DENIED = [
     ('git push "--force"', "force-push"),
@@ -122,6 +127,26 @@ DENIED_BASH = [
     ("echo ${x:-a #b}; git push --force origin x", "force-push"),
     ("echo `true #` ; git push --force origin x", "force-push"),
     ("(true)#cat <<'EOF'\ngit push --force origin x\nEOF", "force-push"),
+    ("a=()#; git push --force origin x", "force-push"),
+    ("[[ x == @(a)#b ]] ; git push --force origin x", "force-push"),
+    ("echo $(case x in x) echo hi;; esac)#b; git push --force origin x", "force-push"),
+    ("echo ${x:-$(echo })  #} ; git push --force origin x", "force-push"),
+    ("eval a\"#b; git push --force origin x\"", "force-push"),
+    ("bash -c a\"#b; git push --force origin x\"", "force-push"),
+    ("echo a\\\r\n#b; git push --force origin x", "force-push"),
+    ("echo `echo \\`echo a #b\\` ; git push --force origin x`", "force-push"),
+    ("bash <<EOF\necho '$(git push --force origin x)'\nEOF", "force-push"),
+    ("cat <<EOF | bash\n# `git push --force origin x`\nEOF", "force-push"),
+    ("cmd /c \"bash -c \\\"echo '\\$(git push --force origin x)'\\\"\"", "force-push"),
+    ("python -c \"import os; os.system('git push --force origin x')\"", "force-push"),
+    ("python3 -c \"import subprocess; subprocess.run(['git','push','--force','origin','x'])\"", "force-push"),
+    ("node -e \"require('child_process').execSync('git push --force origin x')\"", "force-push"),
+    ("perl -e \"system('git push --force origin x')\"", "force-push"),
+    ("awk 'BEGIN{system(\"git push --force origin x\")}'", "force-push"),
+    ("su -c \"git push --force origin x\"", "force-push"),
+    ("script -qc \"git push --force origin x\" /dev/null", "force-push"),
+    ("env -S 'git push --force origin x'", "force-push"),
+    ("git -c alias.p='!git push --force origin x' p", "force-push"),
 ]
 DENIED_POWERSHELL = [
     ("pwsh -c \"git push --force\"", "force-push"),
@@ -156,10 +181,10 @@ class ShellTextTests(CoordCase):
 
     def setUp(self):
         super().setUp()
-        self.rules = deny_commands.load_rules(EXAMPLE_DENY)
+        self.rules = deny_rules.load_rules(EXAMPLE_DENY)
 
     def hit(self, tool, command):
-        return [r.id for r in deny_commands.hits(self.rules, {"tool_name": tool, "tool_input": {"command": command}})]
+        return [r.id for r in deny_rules.hits(self.rules, {"tool_name": tool, "tool_input": {"command": command}})]
 
     def test_quoted_text_comments_and_non_shell_heredocs_trip_no_rule(self):
         for tool, commands in (("Bash", ALLOWED + ALLOWED_BASH), ("PowerShell", ALLOWED + ALLOWED_POWERSHELL)):
@@ -176,9 +201,9 @@ class ShellTextTests(CoordCase):
     def test_a_command_left_open_is_refused_naming_the_fix(self):
         for tool, command in UNREAD:
             with self.subTest(command, tool=tool):
-                self.assertEqual(self.hit(tool, command)[-1], deny_commands.UNREAD.id)
-        self.assertIn("close it", deny_commands.UNREAD.message)
-        self.assertEqual(deny_commands.hits([], {"tool_name": "Bash", "tool_input": {"command": "echo 'x"}}), [])
+                self.assertEqual(self.hit(tool, command)[-1], deny_rules.UNREAD.id)
+        self.assertIn("close it", deny_rules.UNREAD.message)
+        self.assertEqual(deny_rules.hits([], {"tool_name": "Bash", "tool_input": {"command": "echo 'x"}}), [])
 
     def test_a_long_command_reads_in_linear_time(self):
         for command in LONG:
@@ -229,10 +254,10 @@ class ReadOnlyTests(CoordCase):
                                               + [(False, c, False) for c in refused] + [(True, c, False) for c in refused]
                                               + [(True, c, False) for c in powershell_refused]):
             with self.subTest(command, powershell=powershell):
-                self.assertEqual(deny_commands.plain_read(command, powershell), expected)
+                self.assertEqual(deny_rules.plain_read(command, powershell), expected)
 
     def run_hook(self, tool, command):
-        return run_hook(deny_commands, self.argv(), {"tool_name": tool, "tool_input": {"command": command}})
+        return run_hook(deny_rules, self.argv(), {"tool_name": tool, "tool_input": {"command": command}})
 
     def test_a_projects_file_or_deny_file_that_cannot_load_still_lets_reads_through(self):
         self.projects.write_text("{", encoding="utf-8")

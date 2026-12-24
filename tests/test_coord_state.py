@@ -429,7 +429,7 @@ class ImportTests(CoordCase):
                "tasks.router", "tasks.pipe_inbox", "plugin.coord_text", "tasks.root_files", "plugin.hooks.lane_session",
                "tasks.skills_config", "tasks.hidden_console", "tasks.lane_docs",
                "tasks.projects_ask", "tasks.projects_coordination", "plugin.hooks.self_serve", "plugin.hooks.prompt_alert", "plugin.hooks.shell_text", "plugin.hooks.last_good",
-               "plugin.hooks.deny_entry", "plugin.hooks.deny_commands"}
+               "plugin.hooks.deny_rules", "plugin.hooks.deny_commands"}
 
     def test_each_hook_script_runs_under_isolated_mode_importing_only_the_standard_library_and_the_light_modules(self):
         self.configure(notify={"inbox_file": str(self.tmp / "box.json")})
@@ -442,7 +442,7 @@ class ImportTests(CoordCase):
         self.assertEqual(started.returncode, 0, started.stderr)
         baseline = set(json.loads(started.stdout.splitlines()[-1]))
         for script in ("start_gate", "deny_commands", "state_check", "ci_inbox", "premise_loop", "root_clutter", "where_hint",
-                       "message_shape", "prompt_alert", "deny_entry"):
+                       "message_shape", "prompt_alert"):
             with self.subTest(script):
                 path = Path(__file__).resolve().parent.parent / "plugin" / "hooks" / f"{script}.py"
                 done = subprocess.run([sys.executable, "-I", "-c", self.PROBE, str(path), *self.argv()], input="{}",

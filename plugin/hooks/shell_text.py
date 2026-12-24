@@ -388,10 +388,12 @@ class _Seen:
 
 class _Scan:
     def __init__(self, text: str, powershell: bool, targets: bool, expand_live: bool = False, all_live: bool = False,
-                 unescape: bool = False, lift: bool = False, cmd: bool = False, joined: bool = False):
+                 unescape: bool = False, lift: bool = False, cmd: bool = False, joined: bool = False,
+                 paren_comment: bool = False, glued: bool = False):
         self.s, self.ps, self.targets, self.unescape = text, powershell, targets, unescape
         self.expand_live, self.all_live = expand_live or all_live, all_live
         self.lift, self.cmd, self.joined = lift, cmd, joined
+        self.paren_comment, self.glued = paren_comment, glued
         self.lifted: List[str] = []
         self.substituted = self.coded = False
         self.out: List[str] = []
@@ -403,10 +405,9 @@ class _Scan:
         self.shells: Optional[List[Tuple[int, int]]] = None
         self.stops: List[int] = []
         self.lines: List[int] = []
-        self.braces = 0
+        self.braces: List[int] = []
         self.tick = False
-        self.parens: List[bool] = []
-        self.group_end = -1
+        self.depth = 0
 
     def emit(self, piece: str, word: bool = False) -> None:
         """Write piece; a word (an arithmetic, a code string or a substitution) is one word of the current command, so
@@ -420,13 +421,13 @@ class _Scan:
         self.emit(self.s[start:])
         self.i = len(self.s)
 
-    def sub(self, text: str, expand: bool = False, everything: bool = False, mode: str = "") -> str:
+    def sub(self, text: str, expand: bool = False, everything: bool = False, mode: str = "", glued: bool = False) -> str:
         """The live text of code inside the command, read as the shell of mode reads it ("ps", "cmd" or "sh"; "" for this
         one); a quote it leaves open keeps its rest as written but does not mark the command open, since a quoted string
-        is read as code by its words alone."""
+        is read as code by its words alone. glued: the text continues a word, so a `#` that starts it starts no comment."""
         ps, cmd = (mode == "ps", mode == "cmd") if mode else (self.ps, self.cmd)
         scan = _Scan(text, ps, self.targets, expand or self.expand_live, everything, self.unescape, self.lift, cmd,
-                     self.joined)
+                     self.joined, self.paren_comment, glued)
         if self.joined:
             scan.walk()
             found = "".join(scan.out)
@@ -439,25 +440,26 @@ class _Scan:
             self.open = self.heredoc_open = True
         return found
 
-    def code(self, text: str, ps_quoted: bool = False) -> str:
+    def code(self, text: str, ps_quoted: bool = False, glued: bool = False) -> str:
         """A string the shell runs, read with the escapes and quotes of the shell that receives it; a PowerShell
         double-quoted one given to bash, sh or cmd is read after PowerShell applies its backtick escapes."""
         mode = "" if self.all_live or self.seen.has("eval") else self.seen.shell_mode()
         if ps_quoted and mode in ("sh", "cmd"):
             text = _ps_unescape(text)
-        return self.sub(text, True, mode=mode)
+        return self.sub(text, True, mode=mode, glued=glued)
 
     def code_string(self, quote: str, text: str, close: str, ps_quoted: bool = False) -> None:
         """A string the shell runs, its code between newlines, or with joined its code alone, as eval joins the parts of a
         word into one string; an empty or separator-only one stays as its text, so a word it ends keeps the boundary the
-        shell reads."""
+        shell reads; one that continues a word (as `a"#b"`) starts no comment."""
         self.coded = True
+        glued = self.i > 0 and self.s[self.i - 1] not in WORD_END
         if SEPARATOR_ONLY.fullmatch(text):
             self.emit(text, word=True)
         elif self.joined:
-            self.emit(self.code(text, ps_quoted), word=True)
+            self.emit(self.code(text, ps_quoted, glued), word=True)
         else:
-            self.emit(quote + "\n" + self.code(text, ps_quoted) + "\n" + close, word=True)
+            self.emit(quote + "\n" + self.code(text, ps_quoted, glued) + "\n" + close, word=True)
 
     def substitution(self, code: str, mark: str) -> str:
         """The text a substitution's code leaves in place: the code between newlines, or with lift a blank where it stood
@@ -712,13 +714,11 @@ class _Scan:
         return "".join(parts)
 
     def comment(self) -> None:
-        """A comment, to the end of its line, or inside an open backtick to the backtick that closes it."""
+        """A comment, to the end of its line, or inside an open backtick to the next backtick, escaped or not."""
         end = self.s.find("\n", self.i)
         end = len(self.s) if end < 0 else end
-        if self.tick:
-            tick = _backtick_end(self.s[:end], self.i)
-            end = end if tick < 0 else tick
-        self.i = end
+        tick = self.s.find("`", self.i, end) if self.tick else -1
+        self.i = end if tick < 0 else tick
 
     def shell_ahead(self, i: int) -> bool:
         """Whether a shell or eval word follows i on its line."""
@@ -750,16 +750,17 @@ class _Scan:
             body = s[self.i:end]
             if shell or end == len(s):
                 self.emit(self.sub(body) + "\n")
-            elif not quoted:
+            if shell and not quoted:
+                self.emit(self.blanked_body(body) + "\n")
+            elif not quoted and end < len(s):
                 self.emit(self.blanked_body(body) + "\n")
             self.i = after
         self.pending = []
 
     def outer_substitutions(self, inner: str) -> None:
         """The substitutions of a double-quoted string the shell runs, which this shell runs before it passes the string on,
-        whatever quotes or heredoc they sit in there; cmd runs none."""
-        if not self.cmd:
-            self.emit(self.blanked_body(inner), word=True)
+        whatever quotes or heredoc they sit in there; read under cmd too, which only widens."""
+        self.emit(self.blanked_body(inner), word=True)
 
     def blanked_body(self, body: str) -> str:
         found = []
@@ -776,14 +777,17 @@ class _Scan:
 
     def comment_start(self) -> bool:
         """A `#` that starts a comment, which it does only at the start of a word: after a blank or an operator that is not
-        escaped, or a `)` that closes a subshell or group (one closing a `$(` leaves the word open), and never inside
-        `${...}`; cmd has none."""
+        escaped (a backslash before a CRLF escapes it), never inside `${...}`, and after a `)` only with paren_comment,
+        since bash keeps the word open after `a=()` or `@(a)`; cmd has none."""
         i = self.i
         if self.cmd or self.braces:
             return False
-        if i == 0 or i - 1 == self.group_end:
+        if i == 0:
+            return not self.glued
+        k = i - 1 if self.s[i - 1] != "\n" or not self.s.startswith("\r", i - 2) else i - 2
+        if self.paren_comment and self.s[i - 1] == ")":
             return True
-        return self.s[i - 1] in " \t\n;&|(" and not self.escaped(i - 1)
+        return self.s[i - 1] in " \t\n;&|(" and not self.escaped(k)
 
     def escaped(self, k: int) -> bool:
         escape, n = "`" if self.ps else "\\", 0
@@ -792,15 +796,16 @@ class _Scan:
         return n % 2 == 1
 
     def plain(self, piece: str) -> None:
-        """Track the text the comment reading needs: open `${`, an open backtick, and the subshells and groups."""
-        if piece == "}" and self.braces:
-            self.braces -= 1
+        """Track the text the comment reading needs: each open `${` (closed by a `}` outside the parentheses opened in it)
+        and an open backtick."""
+        if piece == "}" and self.braces and self.braces[-1] == self.depth:
+            self.braces.pop()
         elif piece == "`" and not self.ps and not self.cmd:
             self.tick = not self.tick
         elif piece == "(":
-            self.parens.append(self.i > 0 and self.s[self.i - 1] in "$<>")
-        elif piece == ")" and not (self.parens.pop() if self.parens else False):
-            self.group_end = self.i
+            self.depth += 1
+        elif piece == ")":
+            self.depth = max(self.depth - 1, 0)
 
     def arithmetic_ahead(self, c: str) -> bool:
         if self.ps or self.cmd:
@@ -826,7 +831,7 @@ class _Scan:
         elif c == "$" and s.startswith('$"', self.i) and not self.ps and not self.cmd:
             self.i += 1
         elif c == "$" and s.startswith("${", self.i) and not self.cmd:
-            self.braces += 1
+            self.braces.append(self.depth)
             self.emit("${")
             self.i += 2
         elif (s.startswith("$(", self.i) or c == "`" and not self.ps) and self.code_expansion():
@@ -900,6 +905,31 @@ GIT_VALUE_GLOBALS = frozenset(["-c", "-C", "--git-dir", "--work-tree", "--namesp
                                "--attr-source"])
 GIT_SKIP = re.compile(r"""[ \t]+(?:(?:\d+|&)?(?:>>?|<)[&|]?[ \t]*(?:\\.|'[^']*'|"(?:\\.|[^"\\])*"|[^\s;&|'"\\()<>])+"""
                       r"""|\$\([^()\n]*\)|`[^`\n]*`)(?=\s)""")
+WORDS = r"(?:[ \t]+[^\s;&|]+)*?[ \t]+"
+WRAPPER = re.compile(r"(?i)(?<![\w.-])(?:[\w.:-]*[/\\])?(?:(?:python[\d.]*|py|pypy3?|node|deno|bun|perl|ruby|php)(?:\.exe)?"
+                     + WORDS + r"-[a-z]*[ce]|[gmn]?awk(?:\.exe)?(?![\w.-])|su" + WORDS + r"-[a-z]*c|script" + WORDS
+                     + r"(?:-[a-z]*c|--command)|env" + WORDS + r"(?:-[a-z]*S|--split-string)|git\b[^\n;&|]*?alias\.[^\s=]*=)")
+WRAPPER_MARKS = re.compile(r"[\"'`()\[\]{},\\]")
+ARGUMENT_START = re.compile(r"[^'\"\n;&|]*")
+
+
+def wrapped(command: str, live: str) -> Optional[str]:
+    """A command whose live text hands code to a program the reading does not parse (`python -c`, `node -e`, `perl -e`,
+    awk, `su -c`, `script -c`, `env -S`, a git alias), with its quotes, brackets, commas and backslashes blanked, so a
+    rule's key words anywhere in that code match; None for any other command, so a wrapper named only in a quoted message
+    or a heredoc body fed to a non-shell command adds nothing. Each wrapper's text runs to the end of the first quoted
+    argument after it on its line, so the rest of the command adds nothing either."""
+    if not WRAPPER.search(live):
+        return None
+    parts = []
+    for found in WRAPPER.finditer(command):
+        start = ARGUMENT_START.match(command, found.end()).end()
+        end = start
+        if command.startswith(("'", '"'), start):
+            end = command.find("'", start + 1) if command[start] == "'" else _quote_end(command, start, False)
+            end = len(command) if end < 0 else end + 1
+        parts.append(command[found.start():end])
+    return WRAPPER_MARKS.sub(" ", "\n".join(parts))
 
 
 def bare(text: str) -> str:
@@ -941,7 +971,8 @@ def read(command: str, powershell: bool = False) -> Reading:
     backslashes) and with each one read as the shell reads it; when a quoted word holds a substitution, each again with
     the substitution's code moved after the command, so the words around it stay one command; when a string is code, each
     again with each such string's code joined to the words around it, as eval joins them; and each of these with its
-    `&` or `|` redirects blanked, and each with its git calls spelled `git <subcommand>`. A rule hit in any text counts, so a
+    `&` or `|` redirects blanked, and each with its git calls spelled `git <subcommand>`; with a `)#`, again with that
+    `#` read as a comment, as bash reads it after a subshell; and a wrapper's text (wrapped). A rule hit in any text counts, so a
     text added here only widens what is read. closed is False when a quote, heredoc, here-string, block comment or
     substitution is left open, a command the shell does not run as written."""
     scans = [_Scan(command, powershell, False), _Scan(command, powershell, False, unescape=True)]
@@ -952,6 +983,9 @@ def read(command: str, powershell: bool = False) -> Reading:
         lifts = (False, True) if any(scan.substituted for scan in scans) else (False,)
         texts += [_Scan(command, powershell, False, unescape=unescape, lift=lift, joined=True).run()
                   for unescape in (False, True) for lift in lifts]
+    if ")#" in command:
+        texts += [_Scan(command, powershell, False, unescape=unescape, paren_comment=True).run() for unescape in (False, True)]
+    texts += [text for text in (wrapped(command, texts[0]),) if text is not None]
     widened = [bare(text) for text in texts]
     texts += widened + [git_calls(text) for text in dict.fromkeys(texts + widened)]
     return Reading(tuple(dict.fromkeys(texts)), not any(scan.open for scan in scans))

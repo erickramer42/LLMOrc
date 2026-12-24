@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from plugin.hooks import deny_commands, deny_entry, last_good
+from plugin.hooks import deny_commands, deny_rules, last_good
 from tests.coord_support import CoordCase, run_hook
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -29,7 +29,7 @@ RULE_WITH = '{"rules": [{"id": "a", "tools": ["shell"], "match": "%s", "message"
 class FallbackTests(CoordCase):
 
     def call(self, tool, **ti):
-        return run_hook(deny_commands, self.argv(), {"tool_name": tool, "tool_input": ti})
+        return run_hook(deny_rules, self.argv(), {"tool_name": tool, "tool_input": ti})
 
     def loaded(self, rules=RULES):
         (self.tmp / "deny.json").write_text(json.dumps({"rules": rules}), encoding="utf-8")
@@ -54,7 +54,7 @@ class FallbackTests(CoordCase):
                                           ("Edit", {"file_path": str(self.tmp / "guard.txt")}, "guarded file"),
                                           ("Edit", {"file_path": str(self.tmp / "deny.json")}, "guarded file"),
                                           ("Edit", {"file_path": str(self.projects)}, "guarded file")):
-                    code, _, err = run_hook(deny_commands, self.argv(), {"tool_name": tool, "tool_input": ti})
+                    code, _, err = run_hook(deny_rules, self.argv(), {"tool_name": tool, "tool_input": ti})
                     self.assertEqual(code, 2, (tool, ti))
                     self.assertIn(message, err)
 
@@ -69,7 +69,7 @@ class FallbackTests(CoordCase):
                                ("Edit", {"file_path": str(self.tmp / "deny2.json")}, 2),
                                ("Edit", {"file_path": str(self.tmp / "deny.json")}, 0), ("Edit", {"file_path": str(self.projects)}, 0)):
             with self.subTest(ti):
-                found, _, err = run_hook(deny_commands, self.argv(), {"tool_name": tool, "tool_input": ti})
+                found, _, err = run_hook(deny_rules, self.argv(), {"tool_name": tool, "tool_input": ti})
                 self.assertEqual(found, code, err)
                 self.assertIn("the last config that loaded named" if code else "", err)
         (self.tmp / "deny.json").rename(self.tmp / "deny.bak")
@@ -78,7 +78,7 @@ class FallbackTests(CoordCase):
                                ("Edit", {"file_path": str(self.projects)}, 0),
                                ("Edit", {"file_path": str(self.tmp / "deny2.json")}, 2)):
             with self.subTest("gone", ti=ti):
-                found, _, err = run_hook(deny_commands, self.argv(), {"tool_name": tool, "tool_input": ti})
+                found, _, err = run_hook(deny_rules, self.argv(), {"tool_name": tool, "tool_input": ti})
                 self.assertEqual(found, code, err)
                 self.assertIn("so restore or fix it" if code else "", err)
 
@@ -98,7 +98,7 @@ class FallbackTests(CoordCase):
                                ("Write", {"file_path": str(self.tmp / "deny.json")}, 0),
                                ("Edit", {"file_path": str(self.tmp / "other.py")}, 2)):
             with self.subTest(ti):
-                found, _, err = run_hook(deny_commands, self.argv(), {"tool_name": tool, "tool_input": ti})
+                found, _, err = run_hook(deny_rules, self.argv(), {"tool_name": tool, "tool_input": ti})
                 self.assertEqual(found, code, err)
                 self.assertIn("is gone: put the key back" if code else "", err)
         self.assertEqual(self.record_of().deny_file, (self.tmp / "deny.json").resolve())
@@ -114,7 +114,7 @@ class FallbackTests(CoordCase):
         job = self.tmp / "job.json"
         for label, body, env in (("deep JSON", "[" * 100000, {}), ("huge repeat", RULE_WITH % "a{99999999999999999999}", {}),
                                  ("deep groups", RULE_WITH % ("(" * 3000 + "a" + ")" * 3000), {}),
-                                 ("deep job JSON", "[" * 100000, {deny_commands.JOB_ENV: str(job)})):
+                                 ("deep job JSON", "[" * 100000, {deny_rules.JOB_ENV: str(job)})):
             self.loaded()
             fixed = job if env else self.tmp / "deny.json"
             fixed.write_text(body, encoding="utf-8")
@@ -123,7 +123,7 @@ class FallbackTests(CoordCase):
                                        ("Bash", {"command": "cat deny.json"}, 0), ("Edit", {"file_path": str(fixed)}, 0),
                                        ("Edit", {"file_path": str(self.projects)}, 0),
                                        ("Edit", {"file_path": str(self.tmp / "other.py")}, 2)):
-                    found, _, err = run_hook(deny_commands, self.argv(), {"tool_name": tool, "tool_input": ti})
+                    found, _, err = run_hook(deny_rules, self.argv(), {"tool_name": tool, "tool_input": ti})
                     self.assertEqual(found, code, (ti, err))
                     self.assertIn("cannot read its rules" if code else "", err)
                 job.unlink(missing_ok=True)
@@ -160,7 +160,7 @@ class FallbackTests(CoordCase):
             with self.subTest(raw):
                 err = io.StringIO()
                 with mock.patch("sys.stdin", io.StringIO(raw)), contextlib.redirect_stderr(err):
-                    code = deny_commands.main(self.argv())
+                    code = deny_rules.main(self.argv())
                 self.assertEqual(code, 2)
                 self.assertIn("cannot read the call on stdin", err.getvalue())
 
@@ -185,10 +185,10 @@ class RecordNameTests(CoordCase):
         for project, code in (("demo", 0), ("Demo", 2)):
             with self.subTest(project):
                 old.write_text(json.dumps({"project": project, "deny_file": str(self.tmp / "deny.json")}), encoding="utf-8")
-                self.assertEqual(run_hook(deny_commands, argv, make)[0], code)
+                self.assertEqual(run_hook(deny_rules, argv, make)[0], code)
         old.write_text(json.dumps({"project": "demo", "deny_file": str(self.tmp / "deny.json")}), encoding="utf-8")
         self.record("demo").write_text(json.dumps({"project": "demo", "deny_file": 7}), encoding="utf-8")
-        self.assertEqual(run_hook(deny_commands, argv, make)[0], 2)
+        self.assertEqual(run_hook(deny_rules, argv, make)[0], 2)
 
     def test_writing_the_record_removes_the_one_under_the_older_name_only_for_this_project(self):
         old = self.tmp / "projects.json.last-good.demo"
@@ -202,7 +202,9 @@ class RecordNameTests(CoordCase):
 
 class ImportTests(unittest.TestCase):
 
-    PLANTS = (("plugin/hooks/deny_commands.py", lambda b: b"<<<<<<< HEAD\n" + b, "SyntaxError"),
+    PLANTS = (("plugin/hooks/deny_rules.py", lambda b: b"<<<<<<< HEAD\n" + b, "SyntaxError"),
+              ("plugin/__init__.py", lambda b: b"<<<<<<< HEAD\n" + b, "SyntaxError"),
+              ("plugin/hooks/__init__.py", lambda b: b"<<<<<<< HEAD\n" + b, "SyntaxError"),
               ("plugin/hooks/shell_text.py", lambda b: b"<<<<<<< HEAD\n" + b, "SyntaxError"),
               ("plugin/hooks/last_good.py", lambda b: b + b"\n\x00\n", "SyntaxError"),
               ("tasks/router.py", lambda b: b + b"\nBROKEN = undefined_name_here\n", "NameError"),
@@ -211,9 +213,9 @@ class ImportTests(unittest.TestCase):
               ("tasks/router.py", lambda b: b + b"\nfrom os import nothing_here\n", "ImportError"),
               ("tasks/router.py", lambda b: b + b"\nopen('gone/x.txt')\n", "FileNotFoundError"))
 
-    def hook(self, copy, tool, ti, entry="deny_entry"):
+    def hook(self, copy, tool, ti):
         env = {k: v for k, v in os.environ.items() if not k.startswith("LLMORCH_")}
-        return subprocess.run([sys.executable, "-I", str(copy / "plugin" / "hooks" / f"{entry}.py"), "--project", "demo"],
+        return subprocess.run([sys.executable, "-I", str(copy / "plugin" / "hooks" / "deny_commands.py"), "--project", "demo"],
                               input=json.dumps({"tool_name": tool, "tool_input": ti}), capture_output=True, text=True,
                               cwd=str(copy), env=env, timeout=120)
 
@@ -242,10 +244,6 @@ class ImportTests(unittest.TestCase):
                             self.assertIn(f"cannot import its code ({kind}", done.stderr)
                             self.assertIn(f"edit {broken}", done.stderr)
                             self.assertIn("git merge --abort in a terminal outside the agent", done.stderr)
-                if not rel.endswith("deny_commands.py"):
-                    with self.subTest(rel, kind=kind, entry="deny_commands"):
-                        got = [self.hook(copy, "Bash", {"command": c}, "deny_commands").returncode for c in ("rm -rf x", "git status")]
-                        self.assertEqual(got, [2, 0])
                 broken.write_bytes(keep)
                 for cache in copy.rglob("__pycache__"):
                     shutil.rmtree(cache, ignore_errors=True)
@@ -255,17 +253,17 @@ class ImportTests(unittest.TestCase):
         error = ImportError(f"cannot import name 'shell_text' from 'plugin.hooks' ({hooks / '__init__.py'})",
                             name="plugin.hooks", path=str(hooks / "__init__.py"))
         self.assertIsNone(getattr(error, "name_from", None))
-        self.assertEqual(deny_entry._named_file(error), (hooks / "shell_text.py").resolve())
+        self.assertEqual(deny_commands._named_file(error), (hooks / "shell_text.py").resolve())
 
     def test_the_hook_modules_are_the_repository_modules_the_hook_imports(self):
         probe = ("import sys; from pathlib import Path; root = Path.cwd().resolve(); sys.argv = ['x']; "
-                 "sys.path.insert(0, str(root)); import plugin.hooks.deny_commands; "
+                 "sys.path.insert(0, str(root)); import plugin.hooks.deny_rules; "
                  "print('\\n'.join(sorted(Path(m.__file__).resolve().relative_to(root).as_posix() for m in list(sys.modules.values()) "
                  "if getattr(m, '__file__', None) and Path(m.__file__).resolve().is_relative_to(root))))")
         done = subprocess.run([sys.executable, "-I", "-c", probe], capture_output=True, text=True, cwd=str(ROOT), timeout=120)
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(sorted(deny_entry.HOOK_MODULES), done.stdout.split(),
-                         "set deny_entry.HOOK_MODULES to the modules the hook imports, so an edit of each passes an import error")
+        self.assertEqual(sorted(deny_commands.HOOK_MODULES), done.stdout.split(),
+                         "set deny_commands.HOOK_MODULES to the modules the hook imports, so an edit of each passes an import error")
 
 
 if __name__ == "__main__":

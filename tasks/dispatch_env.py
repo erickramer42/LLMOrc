@@ -113,7 +113,7 @@ def resolve(cfg: Config, run: Callable = subprocess.run) -> Path:
         raise EnvError(f"project {cfg.project!r} has no coordination block: a job runs under its hooks, so add the block "
                        "(lane_prefix, coordinator, state_dir) to projects.json")
     root = REPO_ROOT if (REPO_ROOT / MARKER).is_file() else main_root(REPO_ROOT, run)
-    if not (root / "plugin" / "hooks" / "deny_entry.py").is_file():
+    if not (root / "plugin" / "hooks" / "deny_commands.py").is_file():
         raise EnvError(f"the hook scripts are not under {root}: run the dispatcher from the orchestrator's checkout")
     return root
 

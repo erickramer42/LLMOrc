@@ -115,7 +115,7 @@ class ConfigCheckTests(unittest.TestCase):
         self.assertIn("no coordination block, though the last config that loaded had one", out)
 
     def install(self, project="demo"):
-        command = (f'python -I "X:/llmorch/plugin/hooks/deny_entry.py" --project {project} '
+        command = (f'python -I "X:/llmorch/plugin/hooks/deny_commands.py" --project {project} '
                    f'--projects-file "{self.projects.as_posix()}"')
         (self.tmp / ".claude").mkdir(exist_ok=True)
         (self.tmp / ".claude" / "settings.json").write_text(json.dumps(

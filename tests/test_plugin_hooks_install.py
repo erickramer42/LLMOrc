@@ -61,7 +61,7 @@ class HooksInstallTests(unittest.TestCase):
             ("PostToolUse", "Edit|Write", "state_check.py"),
             ("PostToolUseFailure", "Bash|PowerShell", "premise_loop.py"),
             ("PreToolUse", "Bash|PowerShell", "where_hint.py"),
-            ("PreToolUse", "Bash|PowerShell|Edit|Write|NotebookEdit|MultiEdit", "deny_entry.py"),
+            ("PreToolUse", "Bash|PowerShell|Edit|Write|NotebookEdit|MultiEdit", "deny_commands.py"),
             ("PreToolUse", "SendMessage", "start_gate.py"),
             ("PreToolUse", "SendMessage|Agent|Task", "message_shape.py"),
             ("PreToolUse", "Write|Bash|PowerShell", "root_clutter.py"),
@@ -89,17 +89,6 @@ class HooksInstallTests(unittest.TestCase):
         again = self.hooks(apply=True)
         self.assertEqual((again["result"], again["next"], self.settings.read_bytes()), ("unchanged", "nothing to change", before))
         self.assertEqual({h["state"] for h in again["hooks"]}, {"unchanged"})
-
-    def test_a_rerun_moves_a_deny_hook_on_deny_commands_to_its_entry_in_place(self):
-        self.hooks(apply=True)
-        self.settings.write_text(self.settings.read_text(encoding="utf-8").replace("deny_entry.py", "deny_commands.py"),
-                                 encoding="utf-8")
-        again = self.hooks(apply=True)
-        self.assertEqual([h["state"] for h in again["hooks"] if h["hook"] == "deny_commands"], ["updated"])
-        text = self.settings.read_text(encoding="utf-8")
-        self.assertEqual((text.count("deny_entry.py"), text.count("deny_commands.py")), (1, 0))
-        removed = self.hooks(apply=True, uninstall=True)
-        self.assertIn("deny_commands", [h["hook"] for h in removed["hooks"]])
 
     def test_the_deny_hook_needs_a_deny_file_and_the_inbox_hook_a_notify_entry(self):
         self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state"})

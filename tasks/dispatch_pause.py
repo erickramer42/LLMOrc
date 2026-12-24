@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from plugin.hooks.deny_commands import GROUPS
+from plugin.hooks.deny_rules import GROUPS
 from tasks import dispatch_deny, dispatch_end, dispatch_job
 from tasks.dispatch_budget import PAUSE_MARK
 from tasks.dispatch_config import Config

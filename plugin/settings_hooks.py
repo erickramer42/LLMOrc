@@ -7,8 +7,7 @@ from pathlib import Path
 from typing import List, NamedTuple, Optional, Tuple
 
 SCRIPTS = ("start_gate", "deny_commands", "state_check", "ci_inbox", "premise_loop", "root_clutter", "where_hint", "message_shape", "prompt_alert")
-ENTRIES = {"deny_commands": "deny_entry"}
-OURS = re.compile(r"plugin/hooks/(" + "|".join(SCRIPTS + tuple(ENTRIES.values())) + r")\.py\b")
+OURS = re.compile(r"plugin/hooks/(" + "|".join(SCRIPTS) + r")\.py\b")
 EDITS = "Bash|PowerShell|Edit|Write|NotebookEdit|MultiEdit"
 SHELLS = "Bash|PowerShell"
 MAIN_ROOT = '$(git -C "$CLAUDE_PROJECT_DIR" rev-parse --path-format=absolute --git-common-dir)/..'
@@ -29,7 +28,7 @@ def wanted(llmorch: str, args: str, deny: bool, inbox: bool) -> List[Hook]:
     base = llmorch if re.match(r"(/|[A-Za-z]:)", llmorch) else f"{MAIN_ROOT}/{llmorch}"
 
     def command(script: str, extra: str = "") -> str:
-        return f'python -I "{base}/plugin/hooks/{ENTRIES.get(script, script)}.py" {args}{extra}'
+        return f'python -I "{base}/plugin/hooks/{script}.py" {args}{extra}'
 
     out = [Hook("PreToolUse", "SendMessage", "start_gate", command("start_gate")),
            Hook("PreToolUse", "SendMessage|Agent|Task", "message_shape", command("message_shape")),
@@ -71,14 +70,9 @@ def _groups(data: dict, event: str) -> List[dict]:
     return groups
 
 
-def _script(found: "re.Match[str]") -> str:
-    """The hook a matched command runs: deny_commands for its entry, deny_entry, so a reinstall updates the older command."""
-    return next((script for script, entry in ENTRIES.items() if entry == found.group(1)), found.group(1))
-
-
 def _ours(hook, script: Optional[str] = None) -> bool:
     found = OURS.search(hook.get("command") or "") if isinstance(hook, dict) else None
-    return bool(found) and script in (None, _script(found))
+    return bool(found) and script in (None, found.group(1))
 
 
 def _find(groups: List[dict], script: str) -> Optional[Tuple[dict, dict]]:
@@ -128,7 +122,7 @@ def remove(data: dict, replaces: Optional[List[str]] = None) -> Tuple[dict, List
         for group in _groups(out, event):
             mine = [h for h in group.get("hooks", []) if drop(h)]
             report += [{"event": event, "state": "removed" if replaces is None else "replaced",
-                        "hook": _script(OURS.search(h["command"])) if replaces is None else h["command"]}
+                        "hook": OURS.search(h["command"]).group(1) if replaces is None else h["command"]}
                        for h in mine]
             group["hooks"] = [h for h in group.get("hooks", []) if not drop(h)]
             if group["hooks"] or not mine:
