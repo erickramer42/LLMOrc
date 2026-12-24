@@ -39,16 +39,21 @@ record; with no token the step refuses. In the dispatcher and pr-watch the accou
 pushes, readies, arms or merges, and pr-watch takes a pull request out of draft and removes a label under the user's own
 login (a label's answer comment stays the account's, as review text). The dispatcher never gives `gh` or a job's agent
 that token (`LLMORC_GH_TOKEN` is dropped from their environments, and `GH_TOKEN` or `GITHUB_TOKEN` when either holds the
-same value; its own process drops it before a prepare or docs command), so job pull requests are opened, edited, armed
+value of that variable or of the stored one; its own process drops it before a prepare or docs command), so job pull requests are opened, edited, armed
 and closed under the user's own login. Inside a job no token is read from the stored user environment, `ci-wait --block`
-runs as the user's login, and the job's built-in deny rules refuse a command naming the token's variable, a read of the
-stored user environment, `gh pr review` and a `gh api` call on a pull request's reviews. Because GitHub names the user's
-login for those actions, the dispatcher records each arm, disarm, open, edit, label and close, and pr-watch each ready,
-with the pull request, head and time, in `own-actions.jsonl` in the dispatcher's state folder (`tasks/dispatch_acts.py`);
-an arm whose newest arm or disarm on that record is an arm is the dispatcher's, never the owner's, so it posts no
-owner-armed approval and a safety pull request it arms is disarmed, and a ready event within five minutes of a recorded
-ready is not a person's. An arm or ready by the owner's login with no matching record stays a person's; a record that
-cannot be read refuses. A known gap: the Havne lanes' coordination deny rules still have a lane arm with
+runs as the user's login, and the job's built-in deny rules refuse a command naming the token's variable (one grep inside
+the worktree passes), a read of the user registry, `env -i`, `gh pr review`, a `gh api` write on a pull request's reviews
+or one built from variables, a web request carrying `gh auth token`, and any touch of the action record. Because GitHub
+names the user's login for those actions, the dispatcher records each arm, disarm, open, edit, label and close, and
+pr-watch each ready, with the pull request, head and time, under a lock, in `own-actions.jsonl` in the dispatcher's
+state folder (`tasks/dispatch_acts.py`), which begins with a begin line. An arm is recorded before `gh` runs and
+recorded void when `gh` refuses it. GitHub's arm time decides whose an arm is: a live arm on record within five minutes
+of it is the dispatcher's, never the owner's, so it posts no owner-armed approval and a safety pull request it arms is
+disarmed; an arm by hand later than that, after a failed arm or a disarm in the web page, is the owner's; an arm from
+before the record began is unknown. With no arm time, the newest arm or disarm decides, and a disarm counts only when it
+names the recorded arm it ends. A ready event within five minutes of a recorded ready is not a person's. A missing
+record, or a line that is not a record and may be the pull request's, refuses that pull request's owner-armed approval
+and leaves its end check unverified; other pull requests read on. A known gap: the Havne lanes' coordination deny rules still have a lane arm with
 `GH_TOKEN=$LLMORC_GH_TOKEN gh pr merge --auto`, the one place the account arms; that file is Havne's to change. `tasks/pr_review.py`
 joins the network exceptions through `gh` only; the head and base must already be in the project's clone.
 

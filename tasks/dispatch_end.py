@@ -27,6 +27,10 @@ RED_RUNNING = "red: a check failed while others still run; the fix round waits f
 REREAD = ("moved:", "no auto-merge")
 LIFTED = ("draft", "ready", "armed", "merge-ready", "merged", "closed")
 
+class BadRecord(HubError):
+    """The dispatcher's action record has an unreadable line that may be the pull request's."""
+
+
 class ReviewUnread(RuntimeError):
     """The posted review's records or the head could not be read, so nothing may be armed past them."""
 
@@ -239,6 +243,10 @@ def readied_by_people(hub: Hub, pull: Pull) -> List[str]:
     if not author:
         return []
     own = hub.own()
+    if own.unreadable(number):
+        raise BadRecord(f"#{number}: the dispatcher's action record has a line that is not a record and may be this pull "
+                        f"request's, so its ready cannot be told from a person's: fix or remove the line in "
+                        f"{dispatch_acts.FILE}")
     ours = dispatch_acts.opened(own, number)
     return [who for who, at in hub.readied_by(number)
             if not dispatch_acts.readied(own, number, at) and (ours or who != author)]
@@ -256,6 +264,8 @@ def end_check(hub: Hub, rec: dict) -> dict:
     if not pull["draft"]:
         try:
             people = readied_by_people(hub, pull)
+        except BadRecord as exc:
+            return {"state": "unverified", "note": str(exc)}
         except HubError as exc:
             return {"state": "unverified", "note": f"GitHub could not be read: {exc}"}
         if people:
@@ -306,10 +316,13 @@ def _safety(cfg: Config, hub: Hub, rec: dict, pull: Pull, safety: bool) -> dict:
         return _disarmed(hub, pull, {"state": "ready" if verdict.waiting else "blocked", "note": f"safety pull request: {verdict.gap}"})
     cold = {"cold_read": verdict.reader}
     try:
-        ours = pull["armed"] and dispatch_acts.armed(hub.own(), pull["number"])
+        who = dispatch_acts.who_armed(hub.own(), pull["number"], pull.get("armed_at")) if pull["armed"] else ""
     except HubError as exc:
         return {"state": "blocked", "note": f"safety: who armed it cannot be told: {exc}", **cold}
-    if ours:
+    if who == dispatch_acts.UNKNOWN:
+        return {"state": "blocked", "note": "safety: who armed it cannot be told: the dispatcher's action record has an "
+                "unreadable line for it or began after the arm; a person checks it", **cold}
+    if who == dispatch_acts.OURS:
         return _disarmed(hub, pull, {"state": "held", "note": "safety: armed by the dispatcher, not the owner; disarmed", **cold})
     if pull["armed"] and pull["armed_by"] and pull["armed_by"] == cfg.owner:
         return {"state": "merge-ready" if _clear(pull) else "armed", "note": "armed by the owner", "owner_armed": True, **cold}

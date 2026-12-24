@@ -1,55 +1,123 @@
 """The pull request actions the dispatcher and pr-watch take under the user's own login, so a reader tells them from a person's."""
 
+import contextlib
 import json
+import re
+import secrets
+import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Optional
+from typing import Iterable, Iterator, List, Optional
 
-from tasks import dispatch_config
+from tasks import dispatch_config, pool_live
 from tasks.dispatch_config import NoDispatch
 
 FILE = "own-actions.jsonl"
-ARM, DISARM, READY, CREATE, LABEL, CLOSE, EDIT = "arm", "disarm", "ready", "create", "label", "close", "edit"
-ACTIONS = (ARM, DISARM, READY, CREATE, LABEL, CLOSE, EDIT)
+LOCK = "own-actions.lock"
+ARM, DISARM, VOID, READY, CREATE, LABEL, CLOSE, EDIT = "arm", "disarm", "void", "ready", "create", "label", "close", "edit"
+BEGIN = "begin"
+ACTIONS = (ARM, DISARM, VOID, READY, CREATE, LABEL, CLOSE, EDIT, BEGIN)
 SKEW_S = 300.0
+LOCK_WAIT_S = 10.0
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
+OURS, UNKNOWN = "dispatcher", "unknown"
+PR_FIELD = re.compile(r'"pr"\s*:\s*(\d+)')
+
+
+class Acts(list):
+    """The readable records, oldest first; bad holds the pull requests an unreadable line names, and bad_any says a line
+    names none, so it could be any pull request's. since is when the record began: an arm before it is not covered."""
+
+    def __init__(self, records: Iterable[dict] = (), bad: Iterable[int] = (), bad_any: bool = False,
+                 since: Optional[datetime] = None):
+        super().__init__(records)
+        self.bad, self.bad_any, self.since = set(bad), bad_any, since
+
+    def unreadable(self, number: int) -> bool:
+        return self.bad_any or number in self.bad
 
 
 def path(state_dir: Path) -> Path:
     return Path(state_dir) / FILE
 
 
-def record(state_dir: Path, number: int, head: Optional[str], action: str, now: Optional[datetime] = None) -> None:
-    """Appends the action with its pull request, head and time; an OSError propagates, so the caller does not take an
+@contextlib.contextmanager
+def _locked(state_dir: Path) -> Iterator[None]:
+    deadline = time.monotonic() + LOCK_WAIT_S
+    Path(state_dir).mkdir(parents=True, exist_ok=True)
+    with open(Path(state_dir) / LOCK, "a+", encoding="utf-8") as handle:
+        while True:
+            try:
+                pool_live.flock(handle, True)
+                break
+            except OSError:
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.05)
+        try:
+            yield
+        finally:
+            pool_live.flock(handle, False)
+
+
+def _line(number: int, head: Optional[str], action: str, when: datetime, ref: Optional[str]) -> dict:
+    entry = {"pr": int(number), "head": head, "action": action, "utc": when.astimezone(timezone.utc).strftime(STAMP),
+             "id": secrets.token_hex(8)}
+    if ref is not None:
+        entry["ref"] = ref
+    return entry
+
+
+def record(state_dir: Path, number: int, head: Optional[str], action: str, now: Optional[datetime] = None,
+           ref: Optional[str] = None) -> str:
+    """Appends the action with its pull request, head and time under the record's lock, a begin line first when the record
+    is new; the line's id, which a disarm or void names as ref. An OSError propagates, so the caller does not take an
     action it could not record."""
-    when = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).strftime(STAMP)
-    target = path(state_dir)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with open(target, "a", encoding="utf-8", newline="\n") as out:
-        out.write(json.dumps({"pr": int(number), "head": head, "action": action, "utc": when}) + "\n")
+    when = now or datetime.now(timezone.utc)
+    entry = _line(number, head, action, when, ref)
+    with _locked(state_dir):
+        target = path(state_dir)
+        lines = [] if target.is_file() else [_line(0, None, BEGIN, when, None)]
+        with open(target, "a", encoding="utf-8", newline="\n") as out:
+            out.write("".join(json.dumps(e) + "\n" for e in [*lines, entry]))
+    return entry["id"]
 
 
-def read(state_dir: Path) -> List[dict]:
-    """Every recorded action, oldest first; none for a missing file. ValueError for a line that is not a record, since a
-    lost line would read an action of the dispatcher's as a person's."""
-    where = path(state_dir)
+def begin(state_dir: Path) -> None:
+    """Starts the record with a begin line when it does not exist, so a missing one reads as unknown, never as empty."""
+    with _locked(state_dir):
+        if not path(state_dir).is_file():
+            with open(path(state_dir), "a", encoding="utf-8", newline="\n") as out:
+                out.write(json.dumps(_line(0, None, BEGIN, datetime.now(timezone.utc), None)) + "\n")
+
+
+def _entry(line: str) -> Optional[dict]:
     try:
-        text = where.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return []
-    out = []
-    for n, line in enumerate(text.splitlines(), 1):
+        entry = json.loads(line)
+    except ValueError:
+        return None
+    ok = (isinstance(entry, dict) and isinstance(entry.get("pr"), int) and not isinstance(entry.get("pr"), bool)
+          and entry.get("action") in ACTIONS and isinstance(entry.get("utc"), str) and _at(entry["utc"]) is not None)
+    return entry if ok else None
+
+
+def read(state_dir: Path) -> Acts:
+    """Every readable action, oldest first. A line that is not a record is skipped and counted against the pull request it
+    names, or against every one when it names none. FileNotFoundError for a missing record, which reads as unknown."""
+    text = path(state_dir).read_text(encoding="utf-8")
+    good, bad, bad_any = [], set(), False
+    for line in text.splitlines():
         if not line.strip():
             continue
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            entry = None
-        if (not isinstance(entry, dict) or not isinstance(entry.get("pr"), int) or entry.get("action") not in ACTIONS
-                or not isinstance(entry.get("utc"), str)):
-            raise ValueError(f"{where} line {n} is not an action record: fix or remove the line")
-        out.append(entry)
-    return out
+        entry = _entry(line)
+        if entry is not None:
+            good.append(entry)
+            continue
+        named = PR_FIELD.findall(line)
+        bad.update(int(n) for n in named)
+        bad_any = bad_any or not named
+    starts = [_at(e["utc"]) for e in good if e["action"] == BEGIN] or [_at(e["utc"]) for e in good[:1]]
+    return Acts([e for e in good if e["action"] != BEGIN], bad, bad_any, starts[-1] if starts else None)
 
 
 def state_dir(project: str, projects_file: Optional[Path]) -> Optional[Path]:
@@ -68,11 +136,43 @@ def _at(text: object) -> Optional[datetime]:
         return None
 
 
-def armed(records: List[dict], number: int) -> bool:
-    """Whether the auto-merge on the pull request is the dispatcher's own: its newest arm or confirmed disarm on record is an
-    arm. GitHub keeps one arm across pushes and names no time for it, so neither the head nor the time decides."""
-    moves = [r for r in records if r["pr"] == number and r["action"] in (ARM, DISARM)]
-    return bool(moves) and moves[-1]["action"] == ARM
+def live_arms(acts: List[dict], number: int) -> List[dict]:
+    """The pull request's recorded arms that no void names, oldest first."""
+    voided = {r.get("ref") for r in acts if r["pr"] == number and r["action"] == VOID}
+    return [r for r in acts if r["pr"] == number and r["action"] == ARM and r.get("id") not in voided]
+
+
+def _moved_last(acts: List[dict], number: int) -> bool:
+    """With no arm time from GitHub: whether the newest of the live arms and the disarms that name the arm before them, at
+    its head, is an arm. A disarm line naming no recorded arm does not count, so a written line cannot unmark an arm."""
+    live = {r.get("id") for r in live_arms(acts, number)}
+    last = None
+    for r in acts:
+        if r["pr"] != number:
+            continue
+        if r["action"] == ARM and r.get("id") in live:
+            last = r
+        elif r["action"] == DISARM and last is not None and r.get("ref") == last.get("id") and r.get("head") == last.get("head"):
+            last = None
+    return last is not None
+
+
+def who_armed(acts: Acts, number: int, enabled_at: Optional[str] = None) -> str:
+    """OURS when the pull request's auto-merge is the dispatcher's own arm, UNKNOWN when the record cannot say, "" when it
+    is not the dispatcher's. With GitHub's arm time, a live arm on record within SKEW_S of it is the dispatcher's, and an
+    arm from before the record began is unknown; disarms do not decide, so an arm by hand after a disarm or a failed arm
+    is never the dispatcher's. With no arm time, the newest recorded move decides."""
+    if acts.unreadable(number):
+        return UNKNOWN
+    when = _at(enabled_at) if enabled_at else None
+    if when is None:
+        return OURS if _moved_last(acts, number) else ""
+    for r in live_arms(acts, number):
+        if abs((_at(r["utc"]) - when).total_seconds()) <= SKEW_S:
+            return OURS
+    if acts.since is None or (acts.since - when).total_seconds() > SKEW_S:
+        return UNKNOWN
+    return ""
 
 
 def readied(records: List[dict], number: int, at: Optional[str]) -> bool:
@@ -82,7 +182,7 @@ def readied(records: List[dict], number: int, at: Optional[str]) -> bool:
     when = _at(at) if at else None
     if when is None:
         return bool(mine)
-    return any(t is None or abs((t - when).total_seconds()) <= SKEW_S for t in mine)
+    return any(t is not None and abs((t - when).total_seconds()) <= SKEW_S for t in mine)
 
 
 def opened(records: List[dict], number: int) -> bool:

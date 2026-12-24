@@ -1,5 +1,6 @@
 """The dispatcher's reads and writes of GitHub through the gh command line; each write checks the stop-writes switch first."""
 
+import contextlib
 import json
 import os
 import re
@@ -63,7 +64,8 @@ def _pull(raw: dict) -> Pull:
     return Pull(number=raw["number"], state=raw["state"], draft=bool(raw.get("isDraft")), head=raw.get("headRefOid"),
                 branch=raw.get("headRefName"), files=[f["path"] for f in raw.get("files") or []],
                 labels=[lab["name"] for lab in raw.get("labels") or []], body=raw.get("body") or "",
-                armed=bool(raw.get("autoMergeRequest")), armed_by=_armed_by(raw.get("autoMergeRequest")), mergeable=raw.get("mergeable"),
+                armed=bool(raw.get("autoMergeRequest")), armed_by=_armed_by(raw.get("autoMergeRequest")),
+                armed_at=(raw.get("autoMergeRequest") or {}).get("enabledAt"), mergeable=raw.get("mergeable"),
                 review=raw.get("reviewDecision") or "", rollup=raw.get("statusCheckRollup") or [], author=_login(raw.get("author")))
 
 
@@ -74,6 +76,9 @@ class Hub:
         self.repo, self._run, self.acts = repo, run, acts
         # trap: the review account's token never reaches gh here, so every pull request write is the user's own login
         self._env = {k: v for k, v in os.environ.items() if k not in dispatch_env.GH_TOKEN_VARS}
+        if acts is not None:
+            with contextlib.suppress(OSError):
+                dispatch_acts.begin(acts)
 
     def _gh(self, *args: str) -> str:
         try:
@@ -162,17 +167,20 @@ class Hub:
             raise HubError("no dispatcher state folder is set, so its own pull request actions cannot be told from a person's")
         try:
             return dispatch_acts.read(self.acts)
-        except (OSError, ValueError) as exc:
+        except FileNotFoundError:
+            raise HubError(f"the dispatcher's action record {dispatch_acts.path(self.acts)} is missing, so its own pull request "
+                           "actions cannot be told from a person's") from None
+        except OSError as exc:
             raise HubError(f"the dispatcher's action record: {exc}") from None
 
     def _can_note(self, action: str) -> None:
         if self.acts is None:
             raise HubError(f"dispatch {action}: no dispatcher state folder is set to record it in, so it is not taken")
 
-    def _note(self, number: int, action: str, head: Optional[str] = None) -> None:
+    def _note(self, number: int, action: str, head: Optional[str] = None, ref: Optional[str] = None) -> str:
         self._can_note(action)
         try:
-            dispatch_acts.record(self.acts, number, head, action)
+            return dispatch_acts.record(self.acts, number, head, action, ref=ref)
         except OSError as exc:
             raise HubError(f"dispatch {action} on #{number}: the dispatcher's action record could not be written: {exc}") from None
 
@@ -226,17 +234,32 @@ class Hub:
             raise HubError(f"gh pr view {number}: unreadable answer ({type(exc).__name__})") from None
 
     def arm(self, number: int, method: str = "merge", head: Optional[str] = None) -> None:
-        """Arms auto-merge, recorded first, so an arm that lands while its record is lost cannot happen."""
+        """Arms auto-merge, recorded first, so an arm that lands while its record is lost cannot happen; an arm gh refuses is
+        recorded void, so it never stands for a later arm by hand."""
         stop_writes.check("dispatch arm", repo=self.repo)
-        self._note(number, dispatch_acts.ARM, head)
-        self._gh("pr", "merge", str(number), "--repo", self.repo, "--auto", f"--{method}")
+        mark = self._note(number, dispatch_acts.ARM, head)
+        try:
+            self._gh("pr", "merge", str(number), "--repo", self.repo, "--auto", f"--{method}")
+        except HubError:
+            with contextlib.suppress(HubError):
+                self._note(number, dispatch_acts.VOID, head, mark)
+            raise
+
+    def _last_arm(self, number: int) -> Tuple[Optional[str], Optional[str]]:
+        try:
+            arms = dispatch_acts.live_arms(self.own(), number)
+        except HubError:
+            return None, None
+        return (arms[-1].get("id"), arms[-1].get("head")) if arms else (None, None)
 
     def disarm(self, number: int) -> None:
-        """Turns auto-merge off, recorded once gh says it did, so a failed disarm leaves the arm on record as the dispatcher's."""
+        """Turns auto-merge off, recorded once gh says it did and naming the recorded arm it ends, so a failed disarm leaves the
+        arm on record as the dispatcher's and a disarm line naming no arm ends none."""
         stop_writes.check("dispatch disarm", repo=self.repo)
         self._can_note(dispatch_acts.DISARM)
+        ref, head = self._last_arm(number)
         self._gh("pr", "merge", str(number), "--repo", self.repo, "--disable-auto")
-        self._note(number, dispatch_acts.DISARM)
+        self._note(number, dispatch_acts.DISARM, head, ref)
 
     def _with_body(self, text: str, *args: str) -> str:
         with tempfile.TemporaryDirectory() as folder:

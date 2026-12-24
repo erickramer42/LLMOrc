@@ -8,14 +8,24 @@ from typing import List
 from tasks.dispatch_config import Config
 from tasks.pr_github import JOB_VAR, TOKEN_VAR
 
+REPO_FLAG = r"""(?:\s+(?:-R(?:=|\s*)|--repo(?:=|\s+))[^\s;&|]+)*"""
+WRITE_FLAG = (r"""\s(?:-[A-Za-z]*[fF]|--(?:field|raw-field|input)\b|-[A-Za-z]*X\s*=?\s*(?![\s=]|["']?GET\b)"""
+              r"""|--method(?:=|\s+)(?![\s=]|["']?GET\b))""")
+OUTSIDE = r"""[|;&<>`$~\n\r]|\.\.|[\s"'][/\\]|[\s"'][A-Za-z]:|--pre\b|\s-O|--open-files"""
+GREP_ONLY = r"""(?is)^\s*(?:git\s+grep|[ef]?grep|rg)\s(?:(?!""" + OUTSIDE + r""").)*$"""
 STOP = "a dispatcher job opens a draft pull request and stops; the dispatcher arms and readies it after its checks"
+
+
+def pr_verb(verbs: str) -> str:
+    """A gh pr subcommand among the verbs, with any -R or --repo options between pr and the verb."""
+    return r"(?i)\bpr" + REPO_FLAG + r"\s+(?:" + verbs + r")\b"
 
 
 def builtin(trunk: str) -> List[dict]:
     """The always-on rules over shell and PowerShell commands, searched anywhere in a command so env prefixes, chains and call operators hit."""
     names = "|".join(dict.fromkeys(["main", "master", re.escape(trunk)]))
     return [
-        {"id": "job-no-pr-merge-or-ready", "tools": ["shell"], "match": r"(?i)\bpr\s+(?:merge|ready)\b",
+        {"id": "job-no-pr-merge-or-ready", "tools": ["shell"], "match": pr_verb("merge|ready"),
          "message": f"no pull request merge or ready move: {STOP}"},
         {"id": "job-no-api-merge-or-ready", "tools": ["shell"],
          "match": r"(?i)\bgh(?:\.exe)?\b[^\n]*\bapi\b[^\n]*(?:merge|ready)",
@@ -30,6 +40,7 @@ def builtin(trunk: str) -> List[dict]:
          "unless": r"(?i)\bgit\b[^\n;&|]*\btag\s+(?:-l|--list|-n)\b",
          "message": "no tag: a job never tags"},
         *review_token_rules(),
+        *record_rules(),
         {"id": "job-no-git-config-indirection", "tools": ["shell"], "match": CONFIG_INDIRECTION,
          "message": "never set a git alias, include a config file, set a push refspec or push.default, set GIT_CONFIG_*, HOME, "
                     "USERPROFILE or XDG_CONFIG_HOME, or build a git config key from a variable: each carries a hook skip or a "
@@ -44,18 +55,43 @@ def review_token_rules() -> List[dict]:
     """The rules that keep the review account's token and its review writes out of a job: no command naming the token's
     variable or the job marker, no read of the stored user environment, no review through gh."""
     return [
-        {"id": "job-no-review-token-name", "tools": ["shell"], "match": rf"(?i){TOKEN_VAR}|{JOB_VAR}",
-         "message": f"no command naming {TOKEN_VAR} or {JOB_VAR}: {REVIEW_ONLY}"},
+        {"id": "job-no-review-token-name", "tools": ["shell"], "match": rf"(?i){TOKEN_VAR}|{JOB_VAR}", "unless": GREP_ONLY,
+         "message": f"no command naming {TOKEN_VAR} or {JOB_VAR} but one grep inside the worktree: {REVIEW_ONLY}"},
         {"id": "job-no-user-environment-read", "tools": ["shell"],
          "match": r"(?i)\b(?:HKCU|HKEY_CURRENT_USER)(?::|\\|/)+Environment\b"
                   r"|GetEnvironmentVariables?\b[^\n]*\bUser\b|EnvironmentVariableTarget\]?::User\b",
          "message": f"no read of the stored user environment (reg query, reg export, Get-ItemProperty or "
                     f"GetEnvironmentVariable for User): {REVIEW_ONLY}"},
-        {"id": "job-no-pr-review", "tools": ["shell"], "match": r"(?i)\bpr\s+review\b",
+        {"id": "job-no-pr-review", "tools": ["shell"], "match": pr_verb("review"),
          "message": f"no gh pr review: {REVIEW_ONLY}"},
         {"id": "job-no-api-reviews", "tools": ["shell"], "match": r"(?i)\bgh(?:\.exe)?\b[^\n]*\bapi\b[^\n]*/reviews\b",
-         "message": f"no gh api call on a pull request's reviews: {REVIEW_ONLY}"},
+         "unless": r"(?is)^(?!.*" + WRITE_FLAG + r")",
+         "message": f"no gh api write on a pull request's reviews (a read with no -X, -f, -F or --input passes): {REVIEW_ONLY}"},
+        {"id": "job-no-api-built-write", "tools": ["shell"],
+         "match": r"(?is)\bgh(?:\.exe)?\b[^\n]*\bapi\b(?=[^\n]*[$`%])(?=[^\n]*" + WRITE_FLAG + ")",
+         "message": f"no gh api write whose path or fields are built from variables (it may post a review): {REVIEW_ONLY}"},
+        {"id": "job-no-user-token-request", "tools": ["shell"],
+         "match": r"(?is)(?=.*\bgh(?:\.exe)?\s+auth\s+token\b)(?=.*(?:\bcurl\b|\bwget\b|Invoke-(?:WebRequest|RestMethod)|\birm\b|\biwr\b|authorization))",
+         "message": f"no web request carrying the token gh auth token prints: {REVIEW_ONLY}"},
+        {"id": "job-no-registry-read", "tools": ["shell"],
+         "match": r"(?i)\b(?:HKCU|HKEY_CURRENT_USER|HKEY_USERS|HKU)\b|\bwinreg\b|Microsoft\.Win32|\bRegistry\]?::"
+                  r"|\bOpenSubKey\b|GetEnvironmentVariables?\b[^\n]*?[(,]\s*['\"]?(?:1|User)['\"]?\s*\)",
+         "message": f"no read of the user registry (reg, Get-ItemProperty, winreg, GetEnvironmentVariables(1)): {REVIEW_ONLY}"},
+        {"id": "job-no-cleared-environment", "tools": ["shell"],
+         "match": r"(?i)\benv(?:\.exe)?\s+(?:-[^\s;&|]*\s+)*?(?:-i\b|--ignore-environment\b|-(?=\s))",
+         "message": f"no env -i: a cleared environment drops the job marker: {REVIEW_ONLY}"},
     ]
+
+
+ACTS_NAME = r"(?i)own-actions\.(?:jsonl|lock)\b"
+
+
+def record_rules() -> List[dict]:
+    """The rules that keep a job off the dispatcher's action record (dispatch_acts): a line written there would read an arm
+    of the dispatcher's as a person's."""
+    message = "never touch the dispatcher's action record own-actions.jsonl: only the dispatcher writes it"
+    return [{"id": "job-no-action-record-shell", "tools": ["shell"], "match": ACTS_NAME, "message": message},
+            {"id": "job-no-action-record-edit", "tools": ["edit"], "match": ACTS_NAME, "message": message}]
 
 
 CONFIG_READ = r"(?:--get(?:-all|-regexp|-urlmatch|-color|-colorbool)?|--list|-l|get|list)(?![\w-])"

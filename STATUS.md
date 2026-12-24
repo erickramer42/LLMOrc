@@ -93,3 +93,7 @@ holds their history).
 - **#20** Say what the engineer does with a correctness violation.
 - **#21** The bridge fixture's proposal contradicts its diff.
 - **#25** Function signatures in the Python index (a pack-format change).
+- **#38** A dispatcher job runs as the same user, so the review token in the user registry stays readable to it: the
+  job deny rules refuse the known spellings (`reg`, `HKCU:`, `winreg`, `GetEnvironmentVariables(1)`, `env -i`), but
+  code inside a quoted string and other spellings pass. The structural fix keeps the review token out of the user
+  registry, for example in a file only the pr-watch service's account can read.

@@ -15,7 +15,16 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import review  # noqa: E402
-from tasks import dispatch, dispatch_cold, dispatch_end, dispatch_hub, dispatch_job, dispatch_run, dispatch_state  # noqa: E402
+from tasks import (  # noqa: E402
+    dispatch,
+    dispatch_acts,
+    dispatch_cold,
+    dispatch_end,
+    dispatch_hub,
+    dispatch_job,
+    dispatch_run,
+    dispatch_state,
+)
 from tests.dispatch_fakes import FakeClient, FakeHub, completed, good_evidence, make_config, raw_pull  # noqa: E402
 from tests.dispatch_fakes import result as result_event  # noqa: E402
 
@@ -157,6 +166,19 @@ class EndCheck(unittest.TestCase):
         down = FakeHub(raw_pull(draft=False, branch="dispatch/x", author="owner1"))
         down.own = mock.Mock(side_effect=dispatch_hub.HubError("unreadable"))
         self.assertEqual(dispatch_end.end_check(down, {"branch": "dispatch/x"})["state"], "unverified")
+
+    def test_an_unreadable_record_line_leaves_only_its_pull_request_unverified_under_its_own_message(self):
+        for bad, state in (([7], "unverified"), ([8], "done")):
+            with self.subTest(bad=bad):
+                hub = FakeHub(raw_pull(draft=False, branch="dispatch/x", author="job"))
+                hub.bad = bad
+                hub.readied[7] = [("ann", "2026-12-24T10:00:00Z")]
+                out = dispatch_end.end_check(hub, {"branch": "dispatch/x"})
+                self.assertEqual(out["state"], state)
+                self.assertEqual("line that is not a record" in str(out.get("note")), state == "unverified")
+                self.assertNotIn("GitHub could not be read", str(out.get("note")))
+        mine = [{"pr": 7, "action": "ready", "utc": "not a time"}]
+        self.assertFalse(dispatch_acts.readied(mine, 7, "2026-12-24T10:00:00Z"))
 
     def test_a_ready_pull_request_with_an_unreadable_ready_event_or_no_author_is_not_done(self):
         down = FakeHub(raw_pull(draft=False, branch="dispatch/x"))

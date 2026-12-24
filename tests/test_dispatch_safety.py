@@ -15,6 +15,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from plugin.hooks import deny_commands  # noqa: E402
 from tasks import (  # noqa: E402
+    dispatch_acts,
     dispatch_cold,
     dispatch_deny,
     dispatch_end,
@@ -301,6 +302,23 @@ class OwnerArm(unittest.TestCase):
         out = self.settle(again, good_evidence())
         self.assertEqual(out["state"], "blocked")
         self.assertNotIn("disarm 7", again.calls)
+
+    def test_by_githubs_arm_time_an_owner_arm_after_the_dispatchers_stands_and_one_the_record_cannot_cover_is_held(self):
+        cases = (("the dispatcher's arm", "2026-12-24T00:01:00Z", [], "held"),
+                 ("the owner's arm two hours later", "2026-12-24T02:00:00Z", [], "merge-ready"),
+                 ("an arm from before the record began", "2026-12-23T20:00:00Z", [], "blocked"),
+                 ("an unreadable line that may be this one", "2026-12-24T02:00:00Z", [7], "blocked"),
+                 ("an unreadable line of another", "2026-12-24T02:00:00Z", [8], "merge-ready"))
+        for name, at, bad, state in cases:
+            with self.subTest(name):
+                hub = FakeHub(raw_pull(files=SAFE, labels=("safety",), body=f"Design intent: {INTENT}", armed="owner1"))
+                hub.pulls[7]["autoMergeRequest"]["enabledAt"] = at
+                hub._note(7, "arm")
+                hub.bad = bad
+                hub.own = lambda h=hub: dispatch_acts.Acts(h.acts, h.bad, since=dispatch_acts._at("2026-12-24T00:00:00Z"))
+                out = self.settle(hub, good_evidence())
+                self.assertEqual(out["state"], state)
+                self.assertEqual("disarm 7" in hub.calls, state == "held")
 
     def test_a_bot_login_arm_of_a_safety_pull_request_is_disarmed_and_held(self):
         hub = FakeHub(raw_pull(files=SAFE, labels=("safety",), body=f"Design intent: {INTENT}", armed="bot-login"))

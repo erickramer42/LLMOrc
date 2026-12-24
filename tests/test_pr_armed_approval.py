@@ -4,6 +4,7 @@ import clean_env  # noqa: F401  # isort: skip
 import json
 import sys
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -108,23 +109,64 @@ class DispatcherArmTests(ArmedCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def test_the_dispatchers_own_arm_under_the_owners_login_never_approves_and_a_hand_arm_after_its_disarm_does(self):
+    def arm_at(self, when):
+        patcher = mock.patch.object(self.gh, "armed_at", return_value=when)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_dispatchers_own_arm_never_approves_and_a_disarm_line_naming_no_recorded_arm_does_not_end_it(self):
         self.commented()
-        dispatch_acts.record(self.state, 5, self.head, dispatch_acts.ARM)
+        mark = dispatch_acts.record(self.state, 5, self.head, dispatch_acts.ARM)
         self.refused("the dispatcher armed auto-merge under the owner's login, which is not a person's arm")
         dispatch_acts.record(self.state, 5, None, dispatch_acts.DISARM)
+        dispatch_acts.record(self.state, 5, self.head, dispatch_acts.DISARM, ref="other")
+        self.refused("the dispatcher armed auto-merge under the owner's login, which is not a person's arm")
+        dispatch_acts.record(self.state, 5, self.head, dispatch_acts.DISARM, ref=mark)
         self.assertIn("approval posted", self.step())
+
+    def test_an_owner_arm_after_a_failed_or_undone_dispatcher_arm_approves_and_the_dispatchers_live_arm_does_not(self):
+        self.commented()
+        at = datetime(2026, 12, 24, 10, 0, tzinfo=timezone.utc)
+        dispatch_acts.record(self.state, 5, self.head, dispatch_acts.ARM, now=at)
+        self.arm_at("2026-12-24T10:00:20Z")
+        self.refused("the dispatcher armed auto-merge under the owner's login, which is not a person's arm")
+        self.arm_at("2026-12-24T12:00:00Z")
+        self.assertIn("approval posted", self.step())
+
+    def test_an_arm_older_than_the_record_or_an_arm_time_github_cannot_give_approves_nothing(self):
+        self.commented()
+        dispatch_acts.record(self.state, 6, self.head, dispatch_acts.ARM, now=datetime(2026, 12, 24, 10, 0, tzinfo=timezone.utc))
+        self.arm_at("2026-12-24T08:00:00Z")
+        self.refused("the dispatcher's action record cannot say who armed it")
+        with mock.patch.object(self.gh, "armed_at", side_effect=TaskError("graphql down")):
+            self.refused("GitHub could not be read: graphql down")
+
+    def test_the_arm_time_is_githubs_enabled_at_and_none_when_it_names_no_arm(self):
+        for answer, want in (({"data": {"repository": {"pullRequest": {"autoMergeRequest": {"enabledAt": "2026-12-24T10:00:00Z"}}}}},
+                              "2026-12-24T10:00:00Z"),
+                             ({"data": {"repository": {"pullRequest": {"autoMergeRequest": None}}}}, None)):
+            run = mock.Mock(return_value=mock.Mock(returncode=0, stdout=json.dumps(answer).encode(), stderr=b""))
+            gh = type(self.gh)("owner/demo", token="t", run=run)
+            self.assertEqual(gh.armed_at(5), want)
+            self.assertIn("n=5", run.call_args.args[0])
 
     def test_an_arm_on_record_for_another_pull_request_still_lets_the_owners_arm_approve(self):
         self.commented()
         dispatch_acts.record(self.state, 6, self.head, dispatch_acts.ARM)
         self.assertIn("approval posted", self.step())
 
-    def test_an_unreadable_action_record_approves_nothing(self):
+    def test_a_missing_record_approves_nothing_and_an_unreadable_line_refuses_only_the_pull_request_it_may_be(self):
         self.commented()
-        self.state.mkdir(parents=True)
-        dispatch_acts.path(self.state).write_text("not json\n", encoding="utf-8")
-        self.refused("the dispatcher's action record cannot be read")
+        self.refused("the dispatcher's action record is missing")
+        dispatch_acts.record(self.state, 6, self.head, dispatch_acts.CREATE)
+        for line, refused in (("not json", True), ('{"pr": 5, "action": "arm"', True),
+                              ('{"pr": 7, "action": "arm", "utc": "not a time"}', False)):
+            with self.subTest(line):
+                dispatch_acts.path(self.state).write_text(line + "\n", encoding="utf-8")
+                if refused:
+                    self.refused("the dispatcher's action record cannot say who armed it (a line that is not a record")
+                else:
+                    self.assertIn("approval posted", self.step())
 
 
 class RefusalTests(ArmedCase):

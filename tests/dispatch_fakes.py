@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 from typing import Dict, List
 
+from tasks import dispatch_acts
 from tasks.dispatch_cold import Evidence
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import HubError, _pull
@@ -47,13 +48,16 @@ class FakeHub:
         self.readied: Dict[int, list] = {}
         self.acts: List[dict] = []
 
-    def own(self) -> List[dict]:
+        self.bad: List[int] = []
+
+    def own(self) -> dispatch_acts.Acts:
         if self.down:
             raise HubError("network down")
-        return self.acts
+        return dispatch_acts.Acts(self.acts, self.bad)
 
-    def _note(self, number: int, action: str) -> None:
-        self.acts.append({"pr": number, "head": None, "action": action, "utc": "2026-12-24T00:00:00Z"})
+    def _note(self, number: int, action: str, ref=None) -> None:
+        self.acts.append({"pr": number, "head": None, "action": action, "utc": "2026-12-24T00:00:00Z",
+                          "id": f"{action}-{len(self.acts)}", "ref": ref})
 
     def readied_by(self, number: int) -> list:
         if self.down:
@@ -133,7 +137,8 @@ class FakeHub:
         self.calls.append(f"disarm {number}")
         if self.disarm_works:
             self.pulls[number]["autoMergeRequest"] = None
-            self._note(number, "disarm")
+            arms = dispatch_acts.live_arms(self.acts, number)
+            self._note(number, "disarm", arms[-1]["id"] if arms else None)
 
 
 class Sink:

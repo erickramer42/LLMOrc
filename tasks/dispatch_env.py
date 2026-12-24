@@ -11,8 +11,12 @@ from tasks import dispatch_deny
 from tasks.dispatch_config import Config
 from tasks.pr_github import TOKEN_VAR, USER_DROPS
 
+if os.name == "nt":
+    import winreg
+
 GH_TOKEN_VARS = USER_DROPS
 REPO_ROOT = Path(__file__).resolve().parent.parent
+MACHINE_ENV = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
 GIT_TIMEOUT_S = 20
 CLIENT_TOOL_CEILING_MIN = 24 * 60
 MARKER = ".dispatch-runtime"
@@ -53,13 +57,29 @@ def windows_names(env: dict) -> dict:
     return out
 
 
-def process_env(cfg: Config, base: Optional[dict] = None) -> dict:
+def stored_review_token() -> str:
+    """The review account's token in the stored user or machine environment, where setx puts it; "" off Windows or when
+    none is stored."""
+    if os.name != "nt":
+        return ""
+    for hive, key in ((winreg.HKEY_CURRENT_USER, "Environment"), (winreg.HKEY_LOCAL_MACHINE, MACHINE_ENV)):
+        try:
+            with winreg.OpenKey(hive, key) as opened:
+                value = str(winreg.QueryValueEx(opened, TOKEN_VAR)[0]).strip()
+        except OSError:
+            continue
+        if value:
+            return value
+    return ""
+
+
+def process_env(cfg: Config, base: Optional[dict] = None, stored: Callable[[], str] = stored_review_token) -> dict:
     """The environment of a runner, its prepare command and its client: the process's own without the review account's
-    token, under its own name or as GH_TOKEN or GITHUB_TOKEN holding the same value, with Windows' mixed-case names restored
-    on Windows and the project's state variable set when it is unset or empty."""
+    token, under its own name or as GH_TOKEN or GITHUB_TOKEN holding the value of the variable or of the stored one, with
+    Windows' mixed-case names restored on Windows and the project's state variable set when it is unset or empty."""
     src = os.environ if base is None else base
-    review = src.get(TOKEN_VAR, "").strip()
-    out = {k: v for k, v in src.items() if k != TOKEN_VAR and not (review and k in GH_TOKEN_VARS and v.strip() == review)}
+    review = {v for v in (src.get(TOKEN_VAR, "").strip(), stored().strip()) if v}
+    out = {k: v for k, v in src.items() if k != TOKEN_VAR and not (k in GH_TOKEN_VARS and v.strip() in review)}
     if WINDOWS:
         out = windows_names(out)
     for key, value in cfg.state_env:

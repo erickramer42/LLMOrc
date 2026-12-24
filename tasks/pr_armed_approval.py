@@ -22,15 +22,24 @@ def _armer(pull: dict, owner: str) -> str:
     return ""
 
 
-def _dispatchers(board: Board, proj: Project, number: int) -> str:
-    """Why the arming is the dispatcher's own under the owner's login, or ""; the dispatcher's action record decides
-    (dispatch_acts), and one that cannot be read refuses."""
+def _dispatchers(board: Board, proj: Project, gh: GitHub, number: int) -> str:
+    """Why the arming is the dispatcher's own under the owner's login, or may be, or ""; the dispatcher's action record and
+    GitHub's arm time decide (dispatch_acts). With a dispatch block, a missing record or an unreadable line that may be
+    this pull request's refuses."""
     try:
         where = dispatch_acts.state_dir(proj.name, board.projects_file)
-        own = dispatch_acts.read(where) if where else []
-    except (DispatchError, OSError, ValueError) as exc:
+        if where is None:
+            return ""
+        own = dispatch_acts.read(where)
+    except FileNotFoundError:
+        return "the dispatcher's action record is missing, so its arm cannot be told from a person's"
+    except (DispatchError, OSError) as exc:
         return f"the dispatcher's action record cannot be read, so its arm cannot be told from a person's: {exc}"
-    if dispatch_acts.armed(own, number):
+    who = dispatch_acts.who_armed(own, number, gh.armed_at(number))
+    if who == dispatch_acts.UNKNOWN:
+        return ("the dispatcher's action record cannot say who armed it (a line that is not a record may be this pull "
+                "request's, or the arm is older than the record)")
+    if who == dispatch_acts.OURS:
         return "the dispatcher armed auto-merge under the owner's login, which is not a person's arm"
     return ""
 
@@ -56,7 +65,7 @@ def _blocked(board: Board, proj: Project, record: dict) -> str:
 def _refusal(board: Board, proj: Project, gh: GitHub, pull: dict, record: dict) -> str:
     """Why the arming does not approve this head, or "" when it does; the head is
     read again last, so a push after the checks is caught."""
-    why = _armer(pull, proj.owner) or _dispatchers(board, proj, pull["number"]) or _blocked(board, proj, record)
+    why = _armer(pull, proj.owner) or _dispatchers(board, proj, gh, pull["number"]) or _blocked(board, proj, record)
     if why:
         return why
     got = gh.checks(pull["head"], proj.unrun_cancels)
@@ -65,7 +74,7 @@ def _refusal(board: Board, proj: Project, gh: GitHub, pull: dict, record: dict) 
     now = gh.pull(pull["number"])
     if now["head"] != pull["head"]:
         return f"the head moved to {now['head'][:12]}"
-    return _armer(now, proj.owner) or _dispatchers(board, proj, pull["number"])
+    return _armer(now, proj.owner) or _dispatchers(board, proj, gh, pull["number"])
 
 
 def _earlier(gh: GitHub, number: int, head: str, review: dict) -> Optional[dict]:

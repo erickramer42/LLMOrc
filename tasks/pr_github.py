@@ -430,6 +430,20 @@ class GitHub:
         if marked.get("isDraft") is not False:
             raise TaskError(f"GitHub did not take #{number} out of draft")
 
+    def armed_at(self, number: int) -> Optional[str]:
+        """When GitHub says the pull request's standing auto-merge was enabled, or None when it names no time or no arm."""
+        owner, _, name = self.repo.partition("/")
+        query = ("query($owner: String!, $name: String!, $n: Int!) { repository(owner: $owner, name: $name) "
+                 "{ pullRequest(number: $n) { autoMergeRequest { enabledAt } } } }")
+        out = self._gh(["graphql", "-f", f"query={query}", "-f", f"owner={owner}", "-f", f"name={name}",
+                        "-F", f"n={int(number)}"], f"graphql #{number} arm time")
+        try:
+            data = json.loads(out.decode("utf-8") or "null") or {}
+            at = data["data"]["repository"]["pullRequest"]["autoMergeRequest"]["enabledAt"]
+        except (ValueError, KeyError, TypeError):
+            return None
+        return at if isinstance(at, str) else None
+
     def reviews(self, number: int) -> List[dict]:
         """Every review on the pull request, as GitHub lists them."""
         out, page = [], 1
