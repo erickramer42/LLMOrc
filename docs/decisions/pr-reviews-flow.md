@@ -186,7 +186,10 @@ whose review is not a REQUEST_CHANGES and rests on a done read at that head nami
 dismisses each REQUEST_CHANGES the records hold posted before the head's review and still CHANGES_REQUESTED on GitHub
 by the same account, with the message "Superseded by review N (EVENT) at <head>, a later review that found no blocker
 standing." A dismissal never approves. A failed read, a re-approval with no read and a read leaving a file unnamed
-dismiss nothing, nor does an `attribution_reviews` block. A failed dismissal is retried next pass.
+dismiss nothing, nor does a read that, after its checks, hand checks and kept refutations, still holds a blocker or a
+blocker whose second-model check gave no verdict (kept as a concern, never cleared), nor does an `attribution_reviews` block. A failed dismissal is retried next pass.
+That read is weighed under the safety or abi labels the record holds and those the posted review read under, so a
+label added after the read keeps the blockers it holds.
 
 **The watch.** `pr-watch --project <name> [--once]` takes the next safe step per open pull request and prints one line
 each. It skips drafts unless `--drafts`, and the pull requests held with `pr-hold`. Steps: a head with no record gets its
@@ -253,7 +256,7 @@ sent once as `#<n> <head8> | merge-ready: approved and green | <pass line>`. A p
   waiter stays. A `gh` failure keeps the waiter and exits 1. Each result its own session took is also copied to the
   project's inbox, and a copy no pipe takes is retried (ADR-0082).
 
-**Versions.** `review_rules` `r16`; blocker checks `bc1`; `second_read` `sr4`; `large_diff_read` `ld14` (ADR-0117,
+**Versions.** `review_rules` `r16`; blocker checks `bc1`; `second_read` `sr4`; `large_diff_read` `ld15` (ADR-0117,
 ADR-0137; the board keeps earlier instructions for reads in flight); the pool's prompt `wp9`. No rule here changes
 `JUDGE_VERSION`.
 

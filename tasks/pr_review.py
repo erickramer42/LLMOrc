@@ -793,7 +793,7 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     pr_rules.keep_refuted(record, in_part, gone, reread, hand, kept)
     pr_rules.keep(board, record, view, rows, gone + dropped)
     pr_pair.settle(board, record, view)
-    _note(record, note, escalated, owner)
+    _note(record, note, escalated, owner, labels)
     _save(path, record)
     return record
 
@@ -882,7 +882,9 @@ def _known_readers(proj: Project, number: int, view: dict) -> None:
 
 
 def _note(record: dict, note: str, escalated: Optional[List[str]] = None,
-          owner: Sequence[int] = ()) -> None:
+          owner: Sequence[int] = (), labels: Sequence[str] = ()) -> None:
+    if labels:
+        record["review"]["labels"] = list(labels)
     if escalated is not None:
         record["review"]["escalated"] = {"rounds": escalated}
     if owner:

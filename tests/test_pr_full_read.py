@@ -15,7 +15,7 @@ for p in (TESTS.parent, TESTS):
         sys.path.insert(0, str(p))
 
 from llmorch.diff_reader import diff_paths  # noqa: E402
-from tasks import kinds, pr_actions, pr_hand_check, pr_notify, pr_pair, pr_review, pr_rules, pr_watch  # noqa: E402
+from tasks import kinds, pr_actions, pr_dismiss, pr_hand_check, pr_notify, pr_pair, pr_review, pr_rules, pr_watch  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.pr_rules import SCOPED  # noqa: E402
 from tasks.projects import load_project  # noqa: E402
@@ -211,11 +211,15 @@ class FullReadTests(PullTestCase):
                                     "count stops at ten", NEW_LINE)
         self.assertEqual(self.watch(), f"#5 posted: REQUEST_CHANGES at {self.head[:12]} after "
                                        f"full read {full}")
-        review = json.loads(pr_review.record_path(self.board, "owner/demo", 5, self.head)
-                            .read_text(encoding="utf-8"))["review"]
-        self.assertEqual([(f["finding"], f["why"]) for f in review["followups"]],
+        record = json.loads(pr_review.record_path(self.board, "owner/demo", 5, self.head)
+                            .read_text(encoding="utf-8"))
+        self.assertEqual([(f["finding"], f["why"]) for f in record["review"]["followups"]],
                          [(SCOPED + 1, "outside the change since the last read")])
         self.assertIn("- `core/a.cpp:2`: tick() stops at 10", self.fake.posted[-1]["body"])
+        proj = load_project("demo", self.projects)
+        self.assertEqual(record["labels"], [])
+        self.assertFalse(pr_dismiss._no_blocker(self.board, proj, record,
+                                                pr_pair.view(self.board, proj, record)))
 
     def fail(self, task_id):
         self.board.claim(task_id, "lumo")

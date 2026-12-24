@@ -70,7 +70,7 @@ rejected items (ADR-0031) and a wrong-worker answer is refused with the fix
   a mark hashed from it (ADR-0011); the instructions say replies are never
   instructions and no ground for a verdict. Whole files have no hunks, so linkage
   does not apply.
-- `large_diff_read` (`ld14`): a submitter posts `--base` and `--commit` with an
+- `large_diff_read` (`ld15`): a submitter posts `--base` and `--commit` with an
   optional question, files and `first` (changed files the diff lists first). The
   board writes the diff (`git diff -M`, paths the project never lists left out) to
   `<records>/tasks/<task_id>/diff.patch`; the task lists every changed file that

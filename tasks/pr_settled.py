@@ -52,16 +52,26 @@ def _same_file(row: dict, blocker: dict) -> bool:
     return row["file"] == blocker["file"] or blocker["file"].endswith("/" + row["file"])
 
 
-def _spans(proj: Project, commit: str, blocker: dict) -> set:
+def _spans(proj: Project, commit: str, blocker: dict) -> Optional[set]:
+    """The lines the blocker's quote spans at commit, none when git lists the
+    file as absent there, None when git cannot read it: an unread file is never
+    a quote gone."""
     try:
         return quote_lines(proj.show(commit, blocker["file"]), blocker["quote"])
     except ProjectError:
-        return set()
+        pass
+    try:
+        listed = proj.git("ls-tree", "--name-only", commit, "--", blocker["file"])
+    except ProjectError:
+        return None
+    return None if listed.strip() else set()
 
 
 def _fixed(proj: Project, record: dict, row: dict, blocker: dict) -> Tuple[bool, dict, str]:
     """The blocker's lines at the fix's parent hold the line, and the quote is
-    gone or changed at the fix, a commit of the pull request."""
+    gone or changed at the fix, a commit of the pull request, and at the head,
+    so a later commit that puts the quote back undoes the fix; a commit git
+    cannot read the file at settles nothing."""
     if not SHA.fullmatch(row["arg"]):
         return True, {}, "fixed takes a commit id"
     try:
@@ -71,10 +81,17 @@ def _fixed(proj: Project, record: dict, row: dict, blocker: dict) -> Tuple[bool,
     sha = [c for c in commits if c.startswith(row["arg"])]
     if len(sha) != 1:
         return True, {}, f"{row['arg']} is not one commit of this pull request"
-    if row["line"] not in _spans(proj, sha[0] + "^", blocker):
+    before = _spans(proj, sha[0] + "^", blocker)
+    if before is None:
+        return True, {}, f"git cannot read {blocker['file']} before {sha[0][:12]}"
+    if row["line"] not in before:
         return False, {}, f"line {row['line']} is not in the quoted lines before {sha[0][:12]}"
-    if _spans(proj, sha[0], blocker):
-        return True, {}, f"the quoted lines are still at {sha[0][:12]}"
+    for commit, where in ((sha[0], "still at"), (record["head"], "back at the head")):
+        at = _spans(proj, commit, blocker)
+        if at is None:
+            return True, {}, f"git cannot read {blocker['file']} at {commit[:12]}"
+        if at:
+            return True, {}, f"the quoted lines are {where} {commit[:12]}"
     return True, {"file": blocker["file"], "quote": "",
                   "reason": f"fixed at {sha[0][:12]}: the quoted lines are gone or changed"}, ""
 
@@ -140,7 +157,7 @@ def verify(proj: Project, record: dict, row: dict, blocker: dict) -> Tuple[bool,
         return False, {}, ""
     if row["form"] == "fixed":
         return _fixed(proj, record, row, blocker)
-    if row["line"] not in _spans(proj, record["head"], blocker):
+    if row["line"] not in (_spans(proj, record["head"], blocker) or set()):
         return False, {}, ""
     if row["form"] == "test":
         return (True, *_test(proj, record, row))

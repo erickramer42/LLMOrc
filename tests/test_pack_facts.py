@@ -256,8 +256,8 @@ class Wiring(unittest.TestCase):
 
     def test_versions_follow_the_flag(self):
         code = "from llmorch import retrieval, reviewer_prompt; print(retrieval.PACK_FORMAT_VERSION, reviewer_prompt.PROMPT_VERSION)"
-        for flag, expected in (("", "f3-diff-authoritative v11.3-design-intent"),
-                               ("1", "f6-diff-facts v11.3-design-intent+diff-facts2")):
+        for flag, expected in (("", "f3-diff-authoritative v11.4-marked-intent"),
+                               ("1", "f6-diff-facts v11.4-marked-intent+diff-facts2")):
             with self.subTest(flag):
                 env = {**os.environ, "LLMORCH_PACK_FACTS": flag}
                 out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, text=True, check=True)
