@@ -176,8 +176,26 @@ def live_holder(root: Path, now: float, is_alive=lane_status.alive, windows: boo
 def _queued(q: test_lock.Queue, tree: str, now: float, is_alive, windows: bool, table) -> bool:
     mine = normal(tree)
     tickets = [folder / name for folder in (q.queue, q.yields) for name in q.listed(folder)]
-    return any(normal(test_lock.file_text(p)) == mine and test_lock.ticket_alive(p, q.me, now, is_alive, windows, table)
-               for p in tickets)
+    return any(normal(test_lock.file_text(p)) == mine
+               and test_lock.ticket_alive(p, q.me, now, is_alive, windows, table, q.start_of) for p in tickets)
+
+
+def _test_holder(q: test_lock.Queue, tree: str, now: float, is_alive, windows: bool, table) -> str:
+    """What a run in the test line waits behind: the lock's holder, else the first live ticket ahead of it in line (a
+    holder whose lock is lent to a build nested in its command, or a run that keeps the head through its memory floor,
+    stands there with no lock folder), else nobody: the lock is free and the run takes it at its next poll."""
+    held = lane_status.build_holder(q.root, now, f"{q.name}.lock")
+    if held:
+        return held
+    for name in q.listed(q.queue):
+        path = q.queue / name
+        ahead = test_lock.file_text(path)
+        if normal(ahead) == normal(tree):
+            break
+        if test_lock.ticket_alive(path, q.me, now, is_alive, windows, table, q.start_of):
+            lent = ", its lock lent to a build nested in its command" if (q.lent_to / name).is_file() else ""
+            return f"{Path(ahead).name or ahead}, first in line{lent}"
+    return "nobody, the lock is free"
 
 
 def waiting_on(root: Path, tree: str, now: float, is_alive=lane_status.alive, windows: bool = os.name == "nt",
@@ -203,7 +221,7 @@ def waiting_on(root: Path, tree: str, now: float, is_alive=lane_status.alive, wi
             return Wait("memory", note)
     for name in build_slots.test_lines(root, TEST_NAME):
         if _queued(line(name), tree, now, is_alive, windows, table):
-            return Wait("test", lane_status.build_holder(root, now, f"{name}.lock") or "a holder that is gone")
+            return Wait("test", _test_holder(line(name), tree, now, is_alive, windows, table))
     return None
 
 
