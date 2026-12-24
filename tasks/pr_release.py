@@ -10,6 +10,7 @@ from llmorch.adjudication import (
     addressed_text,
     claim_identifiers,
     code_only,
+    code_part,
     evidence_sources,
 )
 from llmorch.decisions import SUFFIX
@@ -17,9 +18,9 @@ from llmorch.diff_reader import IDENT
 from tasks import pr_hand_check, pr_hosted
 from tasks.projects import worker_matches
 
-RELEASE_VERSION = "rl3"
-RL1, RL2 = "rl1", "rl2"
-RELEASES = (RL1, RL2, RELEASE_VERSION)
+RELEASE_VERSION = "rl4"
+RL1, RL2, RL3 = "rl1", "rl2", "rl3"
+RELEASES = (RL1, RL2, RL3, RELEASE_VERSION)
 GATES = ("thread", "claim")
 SUPPORTED_ALIKE = (*hosted_check.OLDER_VERSIONS, hosted_check.HOSTED_CHECK_VERSION)
 VERSIONS = tuple(v + s for v in SUPPORTED_ALIKE for s in ("", SUFFIX))
@@ -27,6 +28,7 @@ PASSES = "passes"
 NEAR_LINES = 20
 MIN_REASON_WORDS = hosted_check.MIN_REASON_WORDS
 MARKUP = re.compile(r"(?<![\w.])@[A-Za-z0-9]|<[A-Za-z!/?]")
+MARKUP4 = re.compile(r"@\w|https?:|www\.|\]\(|!\[|#\d|&#?\w+;|```|<[A-Za-z!/?]", re.I)
 
 
 class Facts(NamedTuple):
@@ -65,10 +67,13 @@ def tied(quote: str, blocker: dict, version: str = RELEASE_VERSION) -> bool:
     """Whether a far hosted quote names a code identifier of the blocker's claim: under rl2 any
     code-like name of the claim anywhere in the quote; from rl3 no capitals-only name, since no
     index says one is code here, and only in the quote's code, not its comments, so a prose word
-    (NULL, TODO, GitHub) or a comment line ties nothing."""
+    (NULL, TODO, GitHub) or a comment line ties nothing; from rl4 the quote's code is
+    adjudication.code_part's, so a '#' or '*' comment line, a comment's tail or a string literal
+    ties nothing either."""
     if version == RL2:
         return bool(claim_identifiers(blocker["claim"]) & set(IDENT.findall(quote)))
-    return bool(claim_identifiers(blocker["claim"], frozenset()) & set(IDENT.findall(code_only(quote))))
+    code = code_only(quote) if version == RL3 else code_part(quote)
+    return bool(claim_identifiers(blocker["claim"], frozenset()) & set(IDENT.findall(code)))
 
 
 def place(quote: str, blocker: dict, texts: Dict[str, str],
@@ -96,12 +101,15 @@ def _reason_held(reason, quote, version: str) -> Optional[str]:
     """Why the row's reason or quote cannot stand in a posted review, else None; rl1 asks only
     for a reason that is not empty and does not hedge; rl3 also holds the hosted check's own
     hedges (hosted_check.hedge_in) and a reason with an @ mention or HTML (MARKUP), since the
-    reason is posted as written."""
+    reason is posted as written; rl4 holds a reason hosted_check.reason_unsound holds and one
+    with a mention, a link, an image, an issue number, an entity or a fence (MARKUP4)."""
     if version == RL1:
         reason = str(reason or "")
         return "the hosted reason is empty or hedges" if not reason.strip() or HEDGE_PATTERNS.search(reason) else None
     if not isinstance(reason, str) or not isinstance(quote, str):
         return "the hosted reason or quote is not text"
+    if version not in (RL2, RL3):
+        return _reason_held_rl4(reason)
     hedged = HEDGE_PATTERNS.search(reason) if version == RL2 else hosted_check.hedge_in(reason)
     if not reason.strip() or hedged:
         return "the hosted reason is empty or hedges"
@@ -114,6 +122,30 @@ def _reason_held(reason, quote, version: str) -> Optional[str]:
     return None
 
 
+def _reason_held_rl4(reason: str) -> Optional[str]:
+    if not reason.strip() or hosted_check.hedge_in(reason):
+        return "the hosted reason is empty or hedges"
+    if len(reason.strip().splitlines()) > 1:
+        return "the hosted reason takes more than one line"
+    why = hosted_check.reason_unsound(reason)
+    if why:
+        return f"the hosted reason is held: {why}"
+    if MARKUP4.search(reason):
+        return "the hosted reason carries a mention, a link, an image, an issue number or markup"
+    return None
+
+
+def _stale(row: dict, blocker: dict, facts: Facts) -> Optional[str]:
+    """Why a row of an older check version fails the current hosted rules (hosted_check.unsound
+    over the read's diff at this head and the changed files at the head as the pack), else None."""
+    if hosted_check.is_current(row.get("version")):
+        return None
+    pack = "".join(f"=== {p} ===\n{t}\n" for p, t in sorted(facts.texts.items()))
+    why = hosted_check.unsound(row, hosted_check.material(facts.checked or facts.diff, pack),
+                               pr_hosted.text_of(blocker))
+    return f"the hosted row is {row.get('version')}, stale under {hosted_check.HOSTED_CHECK_VERSION}: {why}" if why else None
+
+
 def _gate(blocker: dict, facts: Facts) -> Optional[str]:
     ctx = blocker_gates.GateContext(facts.texts, thread_roles.access_roles(facts.texts),
                                     evidence_sources(facts.diff), blocker_gates.removed_lines(facts.diff),
@@ -124,7 +156,9 @@ def _gate(blocker: dict, facts: Facts) -> Optional[str]:
 
 def _held(row: Optional[dict], blocker: dict, patterns: Tuple[str, ...], facts: Facts,
           version: str = RELEASE_VERSION) -> Optional[str]:
-    """Why the hand check stays, else None; the first veto in order."""
+    """Why the hand check stays, else None; the first veto in order. From rl4 a blocker whose own
+    file is not read at the head stays (no gate could clear it), and so does a row of an older
+    check version that fails the current hosted rules (_stale)."""
     if facts.worker is None or not any(worker_matches(facts.worker, p) for p in patterns):
         return f"the worker {facts.worker} is not named"
     if row is None:
@@ -146,6 +180,12 @@ def _held(row: Optional[dict], blocker: dict, patterns: Tuple[str, ...], facts: 
                 "and names no identifier of its claim")
     if addressed_text(facts.diff) or addressed_text(facts.checked):
         return "the read's diff carries addressed text"
+    if version not in (RL1, RL2, RL3):
+        if blocker["file"] not in facts.texts:
+            return "the blocker's own file is not read at the head, so no gate can read it"
+        stale = _stale(row, blocker, facts)
+        if stale:
+            return stale
     gated = _gate(blocker, facts)
     if gated:
         return f"gate {gated} holds the blocker"

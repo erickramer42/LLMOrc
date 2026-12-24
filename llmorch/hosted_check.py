@@ -10,17 +10,29 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from llmorch import config, step_journal
-from llmorch.adjudication import HEDGE_PATTERNS, MIN_QUOTE_CHARS
+from llmorch.adjudication import HEDGE_PATTERNS, MIN_QUOTE_CHARS, after_lines, claim_identifiers, code_part
 from llmorch.agent_client import note_request
 from llmorch.decisions import SUFFIX as DECISIONS_SUFFIX
 from llmorch.diff_reader import IDENT
 
-HOSTED_CHECK_VERSION = "hc3"
-OLDER_VERSIONS = ("hc1", "hc2")
+HOSTED_CHECK_VERSION = "hc4"
+OLDER_VERSIONS = ("hc1", "hc2", "hc3")
 MIN_REASON_WORDS = 3
+REAL_WORD = re.compile(r"[A-Za-z]{2,}")
 MORE_HEDGES = re.compile(
-    r"\b(probably|perhaps|presumably|maybe|apparently|arguably|supposedly|"
-    r"i guess|i think|i believe|i suppose|i assume|not sure|unsure|unclear)\b", re.I)
+    r"\b(probabl\w*|perhaps|presumabl\w*|maybe|apparent\w*|arguabl\w*|supposed\w*|"
+    r"i guess|i think|i believe|i suppose|i assume|not sure|unsure|unclear|uncertain|not certain|"
+    r"should|seems?|seemingly|appears?|looks? like|looks? (?:ok|okay|fine|safe|right|correct|good)|"
+    r"i suspect|as far as i can (?:tell|see)|unlikely|"
+    r"did(?:n['\u2019]?t| not) (?:check|verify|confirm|read|look|see)|"
+    r"(?:can['\u2019]?t|cannot|can not|could(?:n['\u2019]?t| not)) (?:tell|confirm|verify|say|see|be sure)|"
+    r"my guess|guess\w*|in theory|theoretical\w*|ought to|hard to (?:say|tell)|"
+    r"normally|usually|typically|chances are|assuming|i doubt|doubtful|possibl\w*|"
+    r"conceivabl\w*|roughly|in some cases|potentially)\b", re.I)
+_PATH_TOKEN = re.compile(r"\S*/\S*|\b[\w-]+\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx|py|js|ts|qml|json|txt|md|cmake)\b")
+_FIELD = re.compile(r"(?:^|; )([A-Za-z_]+): ")
+_PATH_FIELDS = ("file", "path", "line", "lines", "cause_file")
+_NOT_CODE = ("=== ", "--- ", "[", "/***", "Also modified")
 UNTIED = frozenset((
     "if else for while do switch case break continue return goto int char void long short "
     "unsigned signed float double bool auto const static extern inline struct class union "
@@ -28,7 +40,6 @@ UNTIED = frozenset((
     "override final new delete this sizeof true false nullptr null include define ifdef "
     "ifndef endif pragma def self none and not elif import from pass lambda var let "
     "function std the claim file quote assertion").split())
-_PACK_HEADER = re.compile(r"^=== .* ===$")
 SUPPORTED, REFUTED, UNCLEAR = "supported", "refuted", "unclear"
 UNVERIFIED, FAILED, SKIPPED = "unverified", "failed", "skipped"
 ANSWERS = (SUPPORTED, REFUTED, UNCLEAR)
@@ -79,13 +90,52 @@ def squash(s: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
+def pack_code(pack: str) -> List[str]:
+    """The pack's runs of code lines, each whitespace collapsed (hc4): a
+    line that is no code ends a run and is left out, so no quote spans it.
+    No code are a '=== path ===' file header, a '--- title ---' line, an
+    index line ('[path] (role): ...', a fact or call-site line), the
+    context banner, the build-file list and a last line that a PACK_CHARS
+    cut leaves as part of a header."""
+    runs: List[List[str]] = [[]]
+    lines = pack.split("\n")
+    for n, line in enumerate(lines):
+        s = line.strip()
+        cut = n == len(lines) - 1 and s and any(h.startswith(s) for h in _NOT_CODE)
+        if s.startswith(_NOT_CODE) or cut:
+            runs.append([])
+        else:
+            runs[-1].append(line)
+    return [squash("\n".join(r)) for r in runs if squash("\n".join(r))]
+
+
 def material(diff: str, pack: str) -> str:
-    """The diff's added and unchanged lines and the pack without its
-    '=== path ===' file headers (hc3), whitespace collapsed."""
-    lines = [ln[1:] for ln in diff.splitlines()
-             if (ln.startswith("+") and not ln.startswith("+++")) or ln.startswith(" ")]
-    code = [ln for ln in pack.splitlines() if not _PACK_HEADER.match(ln.strip())]
-    return squash("\n".join(lines)) + "\n" + squash("\n".join(code))
+    """What a deciding quote must be in, one run of text per line (hc4):
+    each file of the diff as it reads after the change, inside its hunks
+    alone (adjudication.after_lines: no stat line, signature or line of
+    the next patch), and the pack's runs of code (pack_code)."""
+    files: Dict[int, List[str]] = {}
+    for section, _, text in after_lines(diff):
+        files.setdefault(section, []).append(text)
+    return "\n".join([squash("\n".join(v)) for v in files.values()] + pack_code(pack))
+
+
+def _word(c: str) -> bool:
+    return c.isalnum() or c == "_"
+
+
+def found(quote: str, mat: str) -> bool:
+    """Whether the quote, whitespace collapsed, is in the material at token
+    edges: it neither starts nor ends inside an identifier there."""
+    q = squash(quote)
+    at = mat.find(q) if q else -1
+    while at >= 0:
+        end = at + len(q)
+        if not (_word(q[0]) and at and _word(mat[at - 1])) and not (
+                _word(q[-1]) and end < len(mat) and _word(mat[end])):
+            return True
+        at = mat.find(q, at + 1)
+    return False
 
 
 def hedge_in(reason: str) -> Optional[str]:
@@ -94,34 +144,62 @@ def hedge_in(reason: str) -> Optional[str]:
     return hedge.group(0) if hedge else None
 
 
+def reason_unsound(reason: str) -> Optional[str]:
+    """Why a deciding reason cannot stand, else None (hc4): it must hold
+    MIN_REASON_WORDS different words of two or more letters, no letter
+    outside ASCII (a look-alike letter hides a hedge) and no hedge."""
+    if len({w.lower() for w in REAL_WORD.findall(reason)}) < MIN_REASON_WORDS:
+        return f"the reason has fewer than {MIN_REASON_WORDS} different words"
+    if any(c.isalpha() and not c.isascii() for c in reason):
+        return "the reason has a letter outside ASCII"
+    hedge = hedge_in(reason)
+    return f"the reason hedges: {hedge!r}" if hedge else None
+
+
 def tie_names(text: str) -> set:
-    """The identifiers of a text that can tie a quote to a finding: three
-    or more characters and not in UNTIED, case folded."""
-    return {n.lower() for n in IDENT.findall(text) if len(n) >= 3 and n.lower() not in UNTIED}
+    """The identifiers in a quote's code (adjudication.code_part: no
+    comment or string literal) that can tie it to a finding: three or
+    more characters and not in UNTIED."""
+    return {n for n in IDENT.findall(code_part(text)) if len(n) >= 3 and n.lower() not in UNTIED}
+
+
+def finding_names(finding: str) -> set:
+    """The identifiers a finding's text ties on (hc4): every tie name of
+    its quote field, and the code-like names of its other fields but
+    file, path and line ones; no field name and no path. A text with no
+    field is all claim."""
+    marks = list(_FIELD.finditer(finding))
+    fields = ([(m.group(1).lower(), finding[m.end():marks[i + 1].start() if i + 1 < len(marks) else None])
+               for i, m in enumerate(marks)] if marks and marks[0].start() == 0 else [("claim", finding)])
+    names = set()
+    for key, value in fields:
+        if key == "quote":
+            names |= tie_names(value)
+        elif key not in _PATH_FIELDS:
+            names |= claim_identifiers(_PATH_TOKEN.sub(" ", value), frozenset())
+    return names
 
 
 def unsound(ans: dict, mat: str, finding: Optional[str] = None) -> Optional[str]:
     """Why a supported or refuted answer cannot stand, else None: either
     one decides the blocker, so it must quote code that is there and give
     an unhedged reason (hc2; hc1 checked supported only, so a refuted
-    label alone demoted). hc3 also asks for a reason of MIN_REASON_WORDS
-    words or more, holds MORE_HEDGES, reads no pack file header as code
-    and, given the finding, asks the quote to share an identifier with it
-    (tie_names). An unclear answer settles nothing and is not held to a
-    quote."""
+    label alone demoted). hc4 finds the quote at token edges in the code
+    of the material alone, asks it, given the finding, to name an
+    identifier of the finding's claim or quote in its own code
+    (finding_names, tie_names) and asks for a reason of real words with
+    no hedge (reason_unsound). An unclear answer settles nothing and is
+    not held to a quote."""
     if ans.get("verdict") not in (SUPPORTED, REFUTED):
         return None
     quote, reason = str(ans.get("quote") or ""), str(ans.get("reason") or "")
     if len(re.sub(r"\s", "", quote)) < MIN_QUOTE_CHARS:
         return "the quote has fewer than 8 characters that are not spaces"
-    if squash(quote) not in mat:
+    if not found(quote, mat):
         return "the quote is not in the diff's added or unchanged lines or in the context"
-    if finding is not None and not tie_names(quote) & tie_names(finding):
+    if finding is not None and not tie_names(quote) & finding_names(finding):
         return "the quote shares no identifier with the finding"
-    if len(reason.split()) < MIN_REASON_WORDS:
-        return f"the reason has fewer than {MIN_REASON_WORDS} words"
-    hedge = hedge_in(reason)
-    return f"the reason hedges: {hedge!r}" if hedge else None
+    return reason_unsound(reason)
 
 
 def parse(text: str) -> dict:

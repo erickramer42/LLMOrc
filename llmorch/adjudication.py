@@ -27,10 +27,10 @@ from llmorch.diff_reader import DEV_NULL, IDENT, code_like, read_diff
 # also demotes a blocker whose claim names code identifiers, none of
 # which occurs in the hunk its quote comes from (claim-quote linkage;
 # ADR-0002, sixteenth measurement).
-JUDGE_VERSION = "j26-quotable-input-hc3"
+JUDGE_VERSION = "j28-code-input-hc4"
 COMMENT_TOLERANT = local_reader.ENABLED
 if COMMENT_TOLERANT:
-    JUDGE_VERSION = "j27-comment-state-quotable-input-hc3"
+    JUDGE_VERSION = "j29-comment-state-code-input-hc4"
 
 
 # Verdicts
@@ -366,22 +366,77 @@ def evidence_sources(code_diff: str, code_context: str = "") -> Dict[str, List[s
     return sources
 
 
-def quotable_code(code_diff: str) -> bool:
-    """Whether a blocker quote could pass the evidence check on this diff
-    (judge j26): some hunk of a file's lines after the change (context and
-    added; removed lines are never evidence) holds MIN_QUOTE_CHARS or more
-    non-space characters, as many as a quote reflowed onto one line can
-    reach. Lines under no file header count only in a diff with no file at
-    all (no 'diff --git' line and no file header), so a format-patch's
-    message, stat lines or signature are no code."""
-    filed = (any(tag in ("---", "+++") for tag, _ in read_diff(code_diff))
-             or any(line.startswith("diff --git ") for line in code_diff.split("\n")))
-    for path, lines in _side_lines(code_diff, "-").items():
-        if filed and path == UNFILED_SOURCE:
+_DIFF_START = re.compile(r"^diff (--git|--cc|--combined) ")
+_COUNTED_HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@")
+_FILE_LINE = re.compile(r"^(?:---|\+\+\+) \S")
+_SUBMODULE = re.compile(r"^Subproject commit [0-9a-f]{7,64}(?:-dirty)?$")
+_LFS_POINTER = "version https://git-lfs.github.com/spec/"
+_STAT_LINE = re.compile(r"^\s*\S+\s+\|\s+(?:\d+|Bin)\b|^\s*\d+ files? changed\b")
+_CODE_MARK = re.compile(r"[;{}()=\[\]<>]")
+
+
+def after_lines(code_diff: str) -> List[Tuple[int, str, str]]:
+    """The diff's lines as they read after the change (context and added),
+    each as (file section, tag, text): inside a hunk, counted by its
+    header's lengths, or between a file header and the next other line (a
+    hand-written diff with no hunk header), where only added lines are
+    read. A line after a file's last hunk is no line of it (a format-patch
+    signature, the next patch's message and stat lines), and neither is a
+    combined diff's or one before the first file. In a diff that names no
+    file at all, every context and added line is read, under section 0."""
+    lines = [ln[:-1] if ln.endswith("\r") else ln for ln in code_diff.split("\n")]
+    loose = "none" if any(_DIFF_START.match(ln) or _FILE_LINE.match(ln) for ln in lines) else "loose"
+    out: List[Tuple[int, str, str]] = []
+    section, mode, old_left, new_left = 0, loose, 0, 0
+    for line in lines:
+        tag = line[:1]
+        if old_left > 0 or new_left > 0:
+            if tag == "\\":
+                continue
+            if tag in (" ", "", "-", "+"):
+                old_left -= tag != "+"
+                new_left -= tag != "-"
+                if tag != "-":
+                    out.append((section, tag or " ", line[1:]))
+                continue
+            old_left = new_left = 0
+            mode = loose
+        start, hunk = _DIFF_START.match(line), _COUNTED_HUNK.match(line)
+        if start:
+            section, mode = section + 1, "none" if start.group(1) == "--git" else "combined"
+        elif mode == "combined":
             continue
-        for hunk in "\n".join(lines).split(_HUNK_BREAK):
-            if len(re.sub(r"\s", "", hunk)) >= MIN_QUOTE_CHARS:
-                return True
+        elif line.startswith("@@@"):
+            mode = "combined"
+        elif hunk and (section or loose == "loose"):
+            old_left, new_left, mode = int(hunk.group(1) or 1), int(hunk.group(2) or 1), loose
+        elif _FILE_LINE.match(line):
+            section, mode = section + 1, "headers"
+        elif mode == "loose" and tag in (" ", "+") or mode == "headers" and tag == "+":
+            out.append((section, tag, line[1:]))
+        elif mode == "headers" and tag not in ("-", "\\"):
+            mode = "none"
+    return out
+
+
+def code_input(code_diff: str) -> bool:
+    """Whether the diff holds a line of code to review (judge j28; a code
+    context never counts): an after_lines line with a letter, digit or
+    underscore (a lone brace or a whitespace line is none), that is not a
+    submodule's 'Subproject commit' line and not in a file section holding
+    an LFS pointer. In a diff that names no file, a line must also carry a
+    code mark (one of ;{}()=[]<>), must not end as a sentence does and must
+    not be a stat line, so headerless prose is no code."""
+    lines = after_lines(code_diff)
+    lfs = {s for s, _, text in lines if text.strip().startswith(_LFS_POINTER)}
+    for section, _, text in lines:
+        body = text.strip()
+        if section in lfs or not re.search(r"\w", body) or _SUBMODULE.match(body):
+            continue
+        if section == 0 and (not _CODE_MARK.search(body) or body[-1] in ".!?"
+                             or _STAT_LINE.match(text)):
+            continue
+        return True
     return False
 
 
@@ -459,6 +514,25 @@ def code_only(text: str) -> str:
         code, inside = _code_left(line, inside)
         out.append(code)
     return "\n".join(out)
+
+
+_OTHER_COMMENT = re.compile(r"^\s*(?:#|\*(?:\s|/|$))")
+_LITERAL = re.compile(r"\"(?:\\.|[^\"\\\n])*\"?|'(?:\\.|[^'\\\n])*'?")
+
+
+def code_part(text: str) -> str:
+    """The text's code alone: code_only's, less every string and char
+    literal, every line that opens with '#' (a script comment or a
+    directive) or with '*' and a space (a block comment's middle line),
+    and a line's text before a '*/' it does not open (a block comment's
+    tail)."""
+    kept = []
+    for line in text.split("\n"):
+        close, open_ = line.find("*/"), line.find("/*")
+        if close >= 0 and not 0 <= open_ < close:
+            line = line[close + 2:]
+        kept.append("" if _OTHER_COMMENT.match(line) else line)
+    return "\n".join(_LITERAL.sub(" ", ln) for ln in code_only("\n".join(kept)).split("\n"))
 
 
 def comment_lines(lines: List[str]) -> List[bool]:

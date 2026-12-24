@@ -9,6 +9,7 @@ from llmorch import index_symbols, thread_roles
 from llmorch.adjudication import (
     HEDGE_PATTERNS,
     claim_identifiers,
+    code_part,
     demote_unverified_blockers,
     evidence_sources,
     quote_location,
@@ -40,6 +41,9 @@ UNSET_VALUE = re.compile(r"\b(?:un-?initiali[sz]\w*|never initiali[sz]\w*|not in
 OVERRUN = re.compile(r"\b(?:overflows?|out[- ]of[- ]bounds|overruns?|over-?reads?|"
                      r"past the end|beyond the (?:end|bounds))\b", re.I)
 CLAMP = re.compile(r"\b(?:std::)?min\s*\(|\bqMin\b|\bqBound\b|\bclamp\b")
+UNTERMINATED = re.compile(r"\b(?:un-?terminated|non-?terminated|not (?:nul|null|zero)?[- ]?terminated|"
+                          r"(?:no|without (?:a |its )?|missing (?:a |its |the )?)(?:nul|null|zero)?[- ]?"
+                          r"terminat(?:or|ion)|terminat(?:or|ion) is (?:missing|lost|dropped))\b", re.I)
 SIZED_COPY = re.compile(r"\bv?snprintf\s*\(\s*(?P<a>[^,()]+?)\s*,\s*"
                         r"sizeof\s*(?:\(\s*(?P=a)\s*\)|\s+(?P=a)\b)\s*[,)]|"
                         r"\bstrlcpy\s*\(\s*(?P<b>[^,()]+?)\s*,[^,]+,\s*"
@@ -213,6 +217,19 @@ def _defined(name: str, ctx: GateContext) -> bool:
                for p, t in ctx.files.items())
 
 
+def _clamps(line: str, unterminated: bool) -> bool:
+    """Whether the quoted line's code (adjudication.code_part: never a
+    comment or a string) clamps: for a claim that a copy leaves its
+    destination unterminated, only an snprintf or strlcpy bounded by
+    sizeof its destination, which always terminates; else CLAMP or
+    SIZED_COPY."""
+    code = code_part(line)
+    sized = SIZED_COPY.search(code)
+    if unterminated:
+        return bool(sized) and sized.group("c") is None
+    return bool(CLAMP.search(code) or sized)
+
+
 def claim_gate(evidence: dict, ctx: GateContext) -> Optional[str]:
     """G2: DEFINED when a claim that a name is undefined or not a member
     (not that a value is undefined, unset or uninitialized) names only
@@ -220,16 +237,17 @@ def claim_gate(evidence: dict, ctx: GateContext) -> Optional[str]:
     claim (not a race claim) quotes a line that clamps (a min or bound
     call, an snprintf or strlcpy bounded by sizeof its destination, or a
     strncpy bounded by exactly sizeof its destination less one; a bare
-    sizeof is no clamp); NOT_REMOVED when a claim that the diff removed
-    something (not a run-time delete, erase or free) quotes no removed
-    line of its file."""
+    sizeof is no clamp, a comment never clamps, and an unterminated-copy
+    claim is clamped by a terminating copy alone, _clamps); NOT_REMOVED
+    when a claim that the diff removed something (not a run-time delete,
+    erase or free) quotes no removed line of its file."""
     claim = evidence.get("assertion", "")
     if UNDEFINED.search(claim) and not UNSET_VALUE.search(claim):
         names = claim_identifiers(claim) | set(MEMBER.findall(claim))
         if names and all(_defined(n, ctx) for n in names):
             return DEFINED
     if OVERRUN.search(claim) and not RACE.search(claim):
-        if any(CLAMP.search(line) or SIZED_COPY.search(line)
+        if any(_clamps(line, bool(UNTERMINATED.search(claim)))
                for line in _quoted_lines(evidence, ctx)):
             return CLAMPED
     if REMOVAL.search(claim) and not RUN_TIME_REMOVAL.search(claim):

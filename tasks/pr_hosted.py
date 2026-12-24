@@ -32,9 +32,17 @@ def material(board, proj: Project, task: dict) -> Tuple[str, str]:
 
 
 def current(row: dict) -> bool:
-    """A row made under this check version; an older row (hc1, hc2) decides nothing and is
+    """A row made under this check version; an older row (OLDER_VERSIONS) decides nothing and is
     checked again."""
     return hosted_check.is_current(row.get("version"))
+
+
+def entry_version(items: List[dict]) -> str:
+    """The check version the entry's rows were checked under: this one once every row is current,
+    else the oldest version a row still holds."""
+    old = [v for v in hosted_check.OLDER_VERSIONS
+           if any(str(i.get("version") or "").startswith(v) and not current(i) for i in items)]
+    return old[0] if old else hosted_check.HOSTED_CHECK_VERSION
 
 
 def retryable(row: dict, entry: dict) -> bool:
@@ -100,6 +108,7 @@ def step(record: dict, blockers: List[dict], source: Callable[[dict], Tuple[str,
         else:
             entry["items"][entry["items"].index(prior)] = item
         rows[b["finding"]] = item
+        entry["version"] = entry_version(entry["items"])
         entry["spent_usd"] = round(checker.spent, 6)
         entry["summary"] = hosted_check.summarize(entry["items"], checker.spent, checker.cap)
         save()

@@ -193,7 +193,7 @@ class RetryTests(unittest.TestCase):
 
     def test_a_stored_row_of_an_older_version_decides_nothing_and_is_checked_again(self):
         b = blocker()
-        for version in ("hc1", "hc2", "hc2" + decisions.SUFFIX):
+        for version in ("hc1", "hc2", "hc2" + decisions.SUFFIX, "hc3"):
             with self.subTest(version):
                 old = {"finding": b["finding"], "version": version, "blocker": pr_hosted.text_of(b),
                        "verdict": "refuted", "demoted": True, "quote": "not in the diff",
@@ -209,6 +209,7 @@ class RetryTests(unittest.TestCase):
                 item = record["hosted"]["items"][0]
                 self.assertEqual((len(runner.calls), item["version"], item["verdict"], item["attempts"], left),
                                  (1, hosted_check.HOSTED_CHECK_VERSION, "supported", 1, []))
+                self.assertEqual(record["hosted"]["version"], hosted_check.HOSTED_CHECK_VERSION)
                 got, _ = pr_hosted.apply(record, view, {})
                 self.assertEqual(len(got["result"]["blockers"]), 1)
 

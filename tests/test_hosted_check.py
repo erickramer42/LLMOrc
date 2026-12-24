@@ -84,10 +84,21 @@ CASES = [
      "unverified", False, 2),
     ("a refuted answer with no reason, then a sound one", [cli("refuted", reason=""), cli("refuted")],
      "refuted", True, 2),
+    ("a refuted reason of dots twice", [cli("refuted", reason=". . .")] * 2, "unverified", False, 2),
+    ("a refuted reason of one word three times twice", [cli("refuted", reason="n/a n/a n/a")] * 2,
+     "unverified", False, 2),
+    ("a refuted reason with a look-alike letter twice", [cli("refuted", reason="It m\u0430y overflow buf.")] * 2,
+     "unverified", False, 2),
+    *[(f"a refuted reason hedged with {r!r} twice", [cli("refuted", reason=r)] * 2, "unverified", False, 2)
+      for r in ("This should be fine in practice.", "It seems bounded by the caller.", "It looks like the bound holds.",
+                "I suspect the caller checks it.", "As far as I can tell it is bounded.", "It is unlikely to overflow buf.",
+                "I didn't check the caller, but buf is fine.")],
 ]
 
-UNRELATED_DIFF = f"+++ b/core/src/x.cpp\n@@ -0,0 +1,2 @@\n+#include <string.h>\n+{QUOTE}\n"
 PACK = "=== core/src/x.cpp ===\nstatic int unrelated_total = 0;\n"
+TIE_DIFF = ("+++ b/core/src/x.cpp\n@@ -0,0 +1,7 @@\n+#include <string.h>\n+#include \"core/src/log.h\"\n"
+            "+// memcpy into buf when idle\n+static const char *kTag = \"memcpy of buf\";\n"
+            f"+rememcpy(buf_table);\n+{QUOTE}\n+int line = 0;\n core/src/x.cpp | 6 ++++++\n")
 
 
 class CheckerTests(unittest.TestCase):
@@ -102,21 +113,39 @@ class CheckerTests(unittest.TestCase):
                 self.assertEqual(len(runner.calls), calls)
 
     def test_a_refuting_quote_must_be_code_tied_to_the_finding(self):
+        index = "[core/src/x.cpp] (bridge): memcpy copies each msg into buf.\n"
+        two_files = "=== core/src/a.cpp ===\nmemcpy(buf, n);\n=== core/src/b.cpp ===\nfree(buf);\n"
+        fields = "line: 4; rule: buffer; issue: memcpy overflows; file: core/src/x.cpp; quote: " + QUOTE
         cases = [
-            ("a diff line that shares no name with the finding", "#include <string.h>", "unverified"),
-            ("a pack file header", "=== core/src/x.cpp ===", "unverified"),
-            ("a pack line that shares no name with the finding", "static int unrelated_total = 0;", "unverified"),
-            ("the finding's own line", QUOTE, "refuted"),
+            ("a diff line that shares no name with the finding", "#include <string.h>", PACK, BLOCKER, "unverified"),
+            ("a pack file header", "=== core/src/x.cpp ===", PACK, BLOCKER, "unverified"),
+            ("a pack line that shares no name with the finding", "static int unrelated_total = 0;", PACK, BLOCKER,
+             "unverified"),
+            ("the finding's own line", QUOTE, PACK, BLOCKER, "refuted"),
+            ("a comment naming the finding's names", "// memcpy into buf when idle", PACK, BLOCKER, "unverified"),
+            ("an include tied by the finding's path", '#include "core/src/log.h"', PACK, BLOCKER, "unverified"),
+            ("a quote that starts inside an identifier", "memcpy(buf_table);", PACK, BLOCKER, "unverified"),
+            ("names in a string literal", 'static const char *kTag = "memcpy of buf";', PACK, BLOCKER, "unverified"),
+            ("a stat line after the hunk", "core/src/x.cpp | 6 ++++++", PACK, BLOCKER, "unverified"),
+            ("an index summary line", index.strip(), index, BLOCKER, "unverified"),
+            ("a header a PACK_CHARS cut leaves", "=== core/src/memcpy_buf.cpp", "=== core/src/memcpy_buf.cpp",
+             BLOCKER, "unverified"),
+            ("a quote across two pack files", "memcpy(buf, n); free(buf);", two_files, BLOCKER, "unverified"),
+            ("a pack line tied by name", "memcpy(buf, n);", two_files, BLOCKER, "refuted"),
+            ("a field name of an object finding", "int line = 0;", PACK, fields, "unverified"),
         ]
-        for name, quote, verdict in cases:
+        for name, quote, pack, finding, verdict in cases:
             with self.subTest(name):
                 runner = Runner(*[cli("refuted", quote=quote)] * 2)
-                row = hosted_check.Checker(runner=runner).check(BLOCKER, UNRELATED_DIFF, PACK)
+                row = hosted_check.Checker(runner=runner).check(finding, TIE_DIFF, pack)
                 self.assertEqual((row["verdict"], row["demoted"]), (verdict, verdict == "refuted"))
 
     def test_the_tie_ignores_keywords_short_names_and_the_finding_s_field_names(self):
-        self.assertEqual(hosted_check.tie_names("claim: x is NULL; file: a.c; quote: if (p) return n;"), set())
+        self.assertEqual(hosted_check.finding_names("claim: x is NULL; file: a.c; quote: if (p) return n;"), set())
+        self.assertEqual(hosted_check.finding_names("claim: m_len is off; file: core/src/x_y.cpp; quote: // memcpy"),
+                         {"m_len"})
         self.assertEqual(hosted_check.tie_names("memcpy(buf, n)"), {"memcpy", "buf"})
+        self.assertEqual(hosted_check.tie_names('log("memcpy buf"); /* buf */ x_len++;'), {"log", "x_len"})
 
     def test_a_row_records_its_cost_and_time_and_the_checker_its_spend(self):
         checker = hosted_check.Checker(runner=Runner(GARBLED, cli("supported", cost=0.05)))
