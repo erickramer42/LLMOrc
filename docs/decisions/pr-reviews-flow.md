@@ -274,3 +274,11 @@ A posted review's item can hold a pull request after a hand check shows the clai
 - **Not a watcher blocker.** An item of severity blocker is refused with a pointer to `pr-hand-check-blocker`; only the holds pr-watch did not post as blockers clear this way.
 - **Safety stays the owner's.** A pull request carrying the project's `coordination.safety_label`, or changing a file that matches its `safety_globs` (the test dispatch uses), is refused, and a pull request that cannot be read clears nothing, so this command never makes a safety pull request mergeable; the loop lands the others and leaves those to the owner.
 - **Versions.** No prompt, judge or evidence check changes; `PROMPT_VERSION` and `JUDGE_VERSION` stay.
+
+## Shadow Copies in Health and Their Age
+
+Follows the shadow copies of [ADR-0056](pr-reviews.md). The health digest lists shadow copies apart from the
+reads (count, oldest, the stdio route's hourly cap state) and never warns for one or names the pool
+fix: a copy is no stale read the pool may take. An open copy older than the project's
+`shadow_minutes` (default 360) is withdrawn by pr-watch with its age as the reason, so a route held
+at its cap cannot queue copies without end; a claimed copy stays with its reader.
