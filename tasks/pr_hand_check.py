@@ -10,6 +10,7 @@ from tasks.projects import Project, ProjectError
 
 FULL_SHA = re.compile(r"[0-9a-f]{40}")
 CONFIRMED, REFUTED = "confirmed", "refuted"
+HAND, SETTLED = "hand", "settled"
 WAITING = "waiting: hand check of "
 HELD_KEYS = ("finding", "file", "quote", "claim")
 NOTE = "split_note"
@@ -152,7 +153,7 @@ def settle(board: Board, repo: str, record: dict, blocker: dict, row: dict) -> N
     check["held"] = sorted(held.values(), key=lambda b: b["finding"])
     check["findings"] = [r for r in check.get("findings") or []
                          if r["finding"] != blocker["finding"]] + [
-        {"finding": blocker["finding"], "verdict": REFUTED, "recorded_utc": _now(), **row}]
+        {"finding": blocker["finding"], "verdict": REFUTED, "recorded_utc": _now(), **row, "source": SETTLED}]
     check.setdefault("held_utc", _now())
     _write(board, check)
 
@@ -187,8 +188,7 @@ def gate(board: Board, repo: str, record: dict, view: dict, checks: dict, on: bo
     hand = [{"finding": b["finding"], "file": b["file"], "quote": b["quote"],
              **{k: done[b["finding"]][k] for k in ("verdict", "reason")},
              "by_file": done[b["finding"]]["file"], "by_quote": done[b["finding"]]["quote"],
-             **({"settled": done[b["finding"]]["settled"]} if "settled" in done[b["finding"]]
-                else {})}
+             **{k: done[b["finding"]][k] for k in ("settled", "source") if k in done[b["finding"]]}}
             for b in result["blockers"] if b["finding"] in done]
     if not hand:
         return view, checks, waiting
@@ -228,7 +228,7 @@ def check_blocker(board: Board, proj: Project, number: int, head: str, finding: 
     if not quote.strip() or quote not in text:
         raise TaskError(f"the quote is not verbatim in {file} at {head[:12]}")
     row = {"finding": finding, "verdict": verdict, "reason": reason, "file": file,
-           "quote": quote, "recorded_utc": _now()}
+           "quote": quote, "recorded_utc": _now(), "source": HAND}
     check["findings"] = [r for r in check.get("findings") or [] if r["finding"] != finding]
     check["findings"].append(row)
     _write(board, check)

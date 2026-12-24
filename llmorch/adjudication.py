@@ -590,17 +590,18 @@ def _fragment_positions(fragment: List[str], source: List[str]) -> Optional[List
 
 def _whole_positions(fragment: List[str], source: List[str]) -> Optional[List[int]]:
     """The positions of consecutive source lines the fragment's lines equal
-    whole, each a line a hunk adds or removes (ChangedLine), or None; a
-    short quote matches only so (judge j32), any line of it that holds a
-    character other than whitespace, as a changed line does (code_input),
-    a lone brace or operator included, and never a context line or a
-    supplied context, where `}` or `i++;` would stand for any claim."""
+    whole, at least one of them a line a hunk adds or removes
+    (ChangedLine), or None; a short quote matches only so (judge j32), any
+    line of it that holds a character other than whitespace, as a changed
+    line does (code_input), a lone brace or operator included, and never
+    context lines alone or a supplied context, where `}` or `i++;` would
+    stand for any claim."""
     if not fragment or any(not q.strip() or q in (_HUNK_BREAK, _SIDE_BREAK) for q in fragment):
         return None
     k = len(fragment)
     return next((list(range(j, j + k)) for j in range(len(source) - k + 1)
                  if source[j:j + k] == fragment
-                 and all(isinstance(s, ChangedLine) for s in source[j:j + k])), None)
+                 and any(isinstance(s, ChangedLine) for s in source[j:j + k])), None)
 
 
 def short_quote(quote: str) -> bool:

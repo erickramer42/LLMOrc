@@ -1,6 +1,7 @@
 """Tests of the hosted check of a pull request read's blockers (ADR-0091): supported, refuted, unclear, a failed call and the setting off, through pr-watch; no model."""
 
 import clean_env  # noqa: F401  # isort: skip
+import itertools
 import json
 import sys
 import unittest
@@ -170,16 +171,32 @@ class HostedCheckTests(PullTestCase):
         self.assertEqual(pr_armed_approval._blocked(self.board, proj, record), "")
 
     def test_a_review_replacing_a_restored_one_is_marked_so_it_posts_once(self):
-        self.blocked_read()
-        self.watch(cli("supported", quote=NEW_LINE))
-        self.old_demotion()
-        self.watch(cli("supported", quote=NEW_LINE))
-        out = pr_review.review(self.board, "demo", 5, self.gh, refuted={0: "the cap is the spec"})
-        self.assertEqual((out["review"]["event"], out["review"].get("hosted_restored")),
-                         (pr_review.APPROVE, hosted_check.HOSTED_CHECK_VERSION))
-        self.assertEqual(self.watch(cli("supported", quote=NEW_LINE)),
-                         f"#5 reviewed: {pr_review.APPROVE} at {self.head[:12]}")
+        stamps = (f"2026-12-24T12:{n // 60:02d}:{n % 60:02d}Z" for n in itertools.count())
+        with mock.patch.object(pr_review, "_now", side_effect=stamps):
+            self.blocked_read()
+            self.watch(cli("supported", quote=NEW_LINE))
+            self.old_demotion()
+            self.watch(cli("supported", quote=NEW_LINE))
+            out = pr_review.review(self.board, "demo", 5, self.gh, refuted={0: "the cap is the spec"})
+            self.assertEqual((out["review"]["event"], out["review"].get("hosted_restored")),
+                             (pr_review.APPROVE, hosted_check.HOSTED_CHECK_VERSION))
+            self.assertRegex(self.watch(cli("supported", quote=NEW_LINE)),
+                             rf"^#5 reviewed: {pr_review.APPROVE} at {self.head[:12]} \(dismissed \d+\)$")
         self.assertEqual([p["event"] for p in self.fake.posted], [REQUEST_CHANGES] * 2 + [pr_review.APPROVE])
+        self.assertEqual(pr_hosted.decided(self.record()), {0})
+
+    def test_only_a_persons_refutation_of_that_finding_keeps_an_old_demotion_undone(self):
+        text = {n: pr_hosted.text_of(dict(blocker(), claim=f"claim {n}")) for n in range(6)}
+        record = {"review": {"event": pr_review.APPROVE, "hand_checks": [
+                      {"finding": 0, "verdict": "refuted", "source": "hand"},
+                      {"finding": 1, "verdict": "refuted", "source": "settled"},
+                      {"finding": 2, "verdict": "refuted"}, {"finding": 5, "verdict": "confirmed", "source": "hand"}],
+                  "refuted": [{"finding": 3, "source": "hand"}, {"finding": 4, "by": "task_x", "source": "hand"}]},
+                  "hosted": {"items": [{"finding": n, "blocker": text[n], "demoted": True} for n in range(6)]},
+                  "standing": [dict(blocker(), claim=f"claim {n}", severity="concern") for n in range(6)]}
+        self.assertEqual(pr_hosted.decided(record), {0, 3})
+        self.assertEqual([s["severity"] for s in pr_hosted.restored(record)["standing"]],
+                         ["concern", "blocker", "blocker", "concern", "blocker", "blocker"])
 
     def test_hosted_rows_that_cannot_say_where_a_concern_came_from_get_the_head_reviewed_again(self):
         for name, record in (("no demoted flag", {"hosted": {"items": [{"finding": 0, "version": "hc2"}]}}),

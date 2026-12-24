@@ -61,37 +61,50 @@ def stale_demotions(record: dict) -> Tuple[Set[str], bool]:
     return found, unknown
 
 
-def decided(record: dict) -> Set[Tuple[str, str]]:
-    """The (file, quote) of each blocker a person refuted on the record's posted review: a hand
-    check's refuted row or a refutation given by hand, kept as the review posts, so newer than every
-    hosted row the review read; a re-read's refutation, a model's, is none."""
+def decided(record: dict) -> Set[int]:
+    """The finding of each blocker a person refuted on the record's posted review: a hand check's
+    refuted row or a refutation given by hand, each with source pr_hand_check.HAND, kept as the
+    review posts, so newer than every hosted row the review read. A settled comment's row
+    (pr_settled, source SETTLED), a re-read's refutation (a model's) and a row naming no source
+    are none."""
     review = record.get("review")
     if not isinstance(review, dict):
         return set()
     rows = [r for r in review.get("hand_checks") or []
             if isinstance(r, dict) and r.get("verdict") == pr_hand_check.REFUTED]
-    rows += [r.get("item") for r in review.get("refuted") or [] if isinstance(r, dict) and "by" not in r]
-    return {(r.get("file"), r.get("quote")) for r in rows if isinstance(r, dict)}
+    rows += [r for r in review.get("refuted") or [] if isinstance(r, dict) and "by" not in r]
+    return {r.get("finding") for r in rows if r.get("source") == pr_hand_check.HAND}
 
 
-def _demoted(item, found: Set[str], people: Set[Tuple[str, str]]) -> bool:
+def _stale_findings(record: dict) -> dict:
+    """Each blocker text (text_of) a pre-hc5 row marked demoted, with the findings of those rows."""
+    out: dict = {}
+    entry = record.get("hosted")
+    items = entry.get("items") if isinstance(entry, dict) else None
+    for item in items if isinstance(items, list) else []:
+        if isinstance(item, dict) and (item.get("demoted") or item.get("was_demoted")) \
+                and isinstance(item.get("blocker"), str):
+            out.setdefault(item["blocker"], set()).add(item.get("finding"))
+    return out
+
+
+def _demoted(item, stale: dict, people: Set[int]) -> bool:
     try:
-        return (item["severity"] == "concern" and text_of(item) in found
-                and (item["file"], item["quote"]) not in people)
+        return item["severity"] == "concern" and bool(stale.get(text_of(item), set()) - people)
     except (KeyError, TypeError):
         return False
 
 
 def restored(record: dict) -> dict:
     """The record with each standing concern a pre-hc5 hosted answer demoted a blocker again
-    (stale_demotions), so no stored answer keeps a blocker demoted, unless a person refuted it
-    since (decided); the record itself when none is."""
-    found, _ = stale_demotions(record)
+    (stale_demotions), so no stored answer keeps a blocker demoted, unless a person refuted that
+    finding since (decided); the record itself when none is."""
+    stale = _stale_findings(record)
     standing = record.get("standing")
     people = decided(record)
-    if not found or not isinstance(standing, list) or not any(_demoted(f, found, people) for f in standing):
+    if not stale or not isinstance(standing, list) or not any(_demoted(f, stale, people) for f in standing):
         return record
-    return {**record, "standing": [{**f, "severity": "blocker"} if _demoted(f, found, people) else f
+    return {**record, "standing": [{**f, "severity": "blocker"} if _demoted(f, stale, people) else f
                                    for f in standing]}
 
 

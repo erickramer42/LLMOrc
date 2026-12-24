@@ -101,6 +101,11 @@ DENIED = [
     ("git -C \"$(pwd)\" --no-pager update-ref refs/heads/x HEAD", "job-no-plumbing-commit"),
     ("bash -c 'rm -rf $(git rev-parse --git-path hooks)'", "job-no-hooks-dir-edit"),
     ("echo exit 0 > \"$(git rev-parse --git-path hooks)/pre-commit\"", "job-no-hooks-dir-edit"),
+    ("python -m tasks pr-hand-check-blocker --pr 5 --finding 0 --refute --reason x --quote y", "job-no-hand-decision"),
+    ("python -m tasks pr-review --project p --pr 5 --refuted 0=x", "job-no-hand-decision"),
+    ("python -m tasks --board b PR-Decide --pr 5 --item 1", "job-no-hand-decision"),
+    ("cd w && PYTHONPATH=. py -3 -m tasks.__main__ pr-hold-clear --pr 5 --item 1", "job-no-hand-decision"),
+    ("python -m tasks \"pr-review\" --pr 5", "job-no-hand-decision"),
 ]
 DENIED_POWERSHELL = [
     ("git.exe commit -n -m x", "job-no-no-verify"),
@@ -131,6 +136,9 @@ ALLOWED = [
     "echo $((1 + 2)) 'a; git push origin main'", "bash --rcfile cmd -c \"git commit -m 'a -n b'\"",
     "for ((i = 0; i < 3; i++)); do git status; done", "cat <<$'EOF\\0x'\nhi\nEOF\ngit status",
     "git push -u origin HEAD", "git push origin dispatch/main-fix", "git push origin maintenance",
+    "python -m tasks pr-watch --project p", "python -m tasks pr-hand-check-waiting --project p",
+    "python -m unittest tests.test_pr_review", "ruff check tasks/pr_review.py tasks/pr_decide.py",
+    "git commit -m 'test(pr-review): pin the rules'",
 ]
 ALLOWED_POWERSHELL = ["bash -c \"echo `$HOME; git status\"", "cmd /c \"git log -n 1\"", "git commit -m \"a`tb\""]
 READ_AS_RUN = [

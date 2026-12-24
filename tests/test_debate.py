@@ -348,7 +348,8 @@ class DebateTests(NoSleep):
                 "@@ -10,3 +10,3 @@\n }\n-n = 0;\n+n = 1;\n i++;\n")
         sources = adjudication.evidence_sources(diff)
         self.assertEqual([adjudication.quote_location({"file": "core/x.cpp", "quote": q}, sources)
-                          for q in ("n = 1;", "}", "i++;")], [("core/x.cpp", [2]), None, None])
+                          for q in ("n = 1;", "}", "i++;", "n = 1;\ni++;", "}\nn = 1;")],
+                         [("core/x.cpp", [2]), None, None, ("core/x.cpp", [2, 3]), ("core/x.cpp", [1, 2])])
 
     def test_a_diff_with_no_real_changed_line_is_refused(self):
         binary = BINARY

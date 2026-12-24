@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from llmorch.diff_reader import IDENT, code_like
-from tasks import kinds, pr_hosted, pr_split_claims
+from tasks import kinds, pr_hand_check, pr_hosted, pr_split_claims
 from tasks.board import DONE, Board, TaskError
 from tasks.projects import Project, ProjectError, _glob
 from tasks.quotes import quote_lines
@@ -534,18 +534,28 @@ def _brief(item: dict) -> dict:
     return {k: item[k] for k in STANDING_KEYS}
 
 
+def _source(prior: Optional[dict]) -> dict:
+    """A refutation's source: by hand (pr_hand_check.HAND) when given at this review, else the
+    source of the row the review before it kept, none when that row names none."""
+    if prior is None:
+        return {"source": pr_hand_check.HAND}
+    return {"source": prior["source"]} if "source" in prior else {}
+
+
 def keep_refuted(record: dict, in_part: List[str], gone: List[Tuple[dict, str]],
                  reread: Optional[Tuple[str, List[Tuple[dict, dict]]]],
                  hand: Optional[dict] = None, earlier: Sequence[Tuple[dict, dict]] = ()) -> None:
     """Keeps on the posted review the files read in part, the full read by
-    hand, and each refuted finding with how and its standing keys as item, a
+    hand, and each refuted finding with how, its source (_source) and its standing keys as item, a
     re-read's with its task, quote and reason, those of earlier re-reads at
     the head included; marks the re-read posted."""
     if in_part:
         record["review"]["read_in_part"] = in_part
     if hand:
         record["review"]["read_by_hand"] = hand
-    rows = [{"finding": i["finding"], "how": how, "item": _brief(i)} for i, how in gone]
+    before = {r["finding"]: r for r in ((record.get("earlier") or [{}])[-1].get("refuted") or []) if "by" not in r}
+    rows = [{"finding": i["finding"], "how": how, "item": _brief(i), **_source(before.get(i["finding"]))}
+            for i, how in gone]
     rows += [{**r, "item": _brief(c)} for c, r in earlier]
     if reread:
         rows += [{"finding": c["finding"], "how": f"re-read {reread[0]}: {r['reason']}",
