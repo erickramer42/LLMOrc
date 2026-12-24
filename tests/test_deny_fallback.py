@@ -128,7 +128,7 @@ class FallbackTests(CoordCase):
                     self.assertIn("cannot read its rules" if code else "", err)
                 job.unlink(missing_ok=True)
 
-    def test_an_ask_under_the_fallback_is_answered_with_the_note_whatever_breaks_the_config(self):
+    def test_a_rule_marked_ask_under_the_fallback_refuses_with_the_note_whatever_breaks_the_config(self):
         for label in ("always", "root", "list"):
             with self.subTest(label):
                 self.loaded()
@@ -138,10 +138,9 @@ class FallbackTests(CoordCase):
                     body = {"root": 7} if label == "root" else {"root": ".", "always": 7}
                     self.projects.write_text(json.dumps({"projects": {"demo": {**body, "coordination": COORD}}}), encoding="utf-8")
                 code, out, err = self.call("Bash", command="git commit -m x")
-                self.assertEqual(code, 0, err)
-                reason = json.loads(out)["hookSpecificOutput"]["permissionDecisionReason"]
-                self.assertIn("ask first", reason)
-                self.assertIn("does not load", reason)
+                self.assertEqual((code, out), (2, ""), err)
+                self.assertIn("denied: ask first", err)
+                self.assertIn("does not load", err)
 
     def test_a_rule_whose_tools_hold_a_list_or_an_object_is_a_deny_file_error_so_its_fix_goes_through(self):
         for tools in ([["shell"]], [{}]):

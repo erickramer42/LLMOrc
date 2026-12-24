@@ -125,7 +125,7 @@ def _detail(proj, row: Row, run, now: float, is_alive, refs, halted: threading.E
     except lane_status.LaneStatusError:
         halted.set()
         raise
-    row.queued = lane_status.place(lane_status.verify_dir(proj), path)
+    row.queued = lane_status.place(lane_status.verify_dir(proj), path, is_alive)
     folder = lane_status.configured_dir(proj, "log_dir", KEY_CHARS.sub("_", path))
     row.log_dir = folder.as_posix() if folder else ""
     row.logs = recent_logs(folder, now)
@@ -197,7 +197,7 @@ def read(proj, run=None, pulls=None, now: float | None = None, is_alive=lane_sta
     for row in answer.rows:
         row.pr = _pull_of(row.status, by_branch, by_number, row.primary)
     vdir = lane_status.verify_dir(proj)
-    answer.waiting = lane_status.waiting(vdir)
+    answer.waiting = lane_status.waiting(vdir, is_alive, now)
     answer.lock = lane_status.lock_line(vdir, now)
     answer.seconds = time.monotonic() - started
     return answer

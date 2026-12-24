@@ -12,7 +12,8 @@ OPEN, CLAIMED, DONE, FAILED, WITHDRAWN = "open", "claimed", "done", "failed", "w
 FINISHED = (DONE, FAILED, WITHDRAWN)
 CLAIM_WORKTREE = "board-claim-{head}"
 POSTED_BY_PR = re.compile(r"pr-(\d+)")
-STAMP = "%Y-%m-%dT%H:%M:%SZ"
+SHADOW_CALLER = re.compile(r"shadow-pr-\d+|pr-\d+-shadow|pr-shadow-\d+")
+STAMP ="%Y-%m-%dT%H:%M:%SZ"
 AGING_MINUTES = 240
 RETRY = ("Fix or drop each rejected item and call submit_result again with those items only; "
          "items that passed stand.")

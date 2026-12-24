@@ -57,7 +57,7 @@ DENIED = [
     ("echo $(git push --force)", "force-push"),
     ("git commit -m 'x' --no-verify", "no-verify"),
     ("git push -f 'x", "force-push"),
-    ("gh pr create --body 'see --body-file'", "pr-body-inline"),
+    ("gh pr create --body 'see `x` --body-file'", "pr-body-inline"),
     ("echo hi <<< x; git push -f", "force-push"),
     ("echo ok # c\ngit push -f", "force-push"),
     ('"C:/Program Files/Git/cmd/git.exe" push --force origin feat/x', "force-push"),

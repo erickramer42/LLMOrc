@@ -99,6 +99,7 @@ class ServiceTests(PullTestCase):
         self.assertEqual((failed["last_pass"]["result"], failed["last_pass"]["errors"]),
                          ("error", ["error: finished tasks: disk",
                                     "error: ended pull requests' board work: disk",
+                                    "error: old shadow copies: disk",
                                     "error: waiting reads: disk"]))
         with board_at(3):
             named = self.run_pass()["last_pass"]["finished_tasks"]

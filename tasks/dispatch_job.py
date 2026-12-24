@@ -51,13 +51,13 @@ RULE_GIT_C = ("run git as git -C <your worktree> and every other command from th
 RULE_BRANCH = ("push only the branch this job started on, with git push -u origin HEAD, never under another name: the runner "
                "finds the pull request by that name alone")
 RULE_NO_VERIFY = "never git commit or git push with --no-verify: fix what the hook refused"
-TOOL_RULES = ("Tool rules; each of these is denied and costs a turn: write a file with the Write tool, never a heredoc whose "
-              f"text holds a dollar sign or a backslash; {RULE_EDIT}; {RULE_REPORT}; {RULE_GIT_C}; {RULE_BRANCH}; "
+TOOL_RULES = ("Tool rules; each of these is denied and costs a turn: write a file with the Write tool, or quote a heredoc's "
+              f"delimiter (<<'EOF') when its text holds a dollar sign or a backslash; {RULE_EDIT}; {RULE_REPORT}; {RULE_GIT_C}; {RULE_BRANCH}; "
               f"{RULE_NO_VERIFY}; build and test only through the verify command the brief names (a wrapper it names, "
               "not the script under it), never by calling cmake or another build tool directly. To show a "
               "test fails without your fix, commit the fix first, then check the test against the parent in a second "
               "worktree (git worktree add) or with git stash push -u -m <tag> and git stash apply; never git checkout "
-              "or git restore over uncommitted work, which stops the job on a question no one answers.")
+              "or git restore over uncommitted work, which is refused.")
 STATE_NOTE = ("The coordination state folder is {path}, already set as ${name} in your environment: read it from there "
               "and never run `find` from a drive or filesystem root to look for it.")
 CI_NOTE = ("No CI line can reach this session: it has no inbox. When a step above says to wait for a CI callback or to register a "
@@ -365,7 +365,7 @@ def make_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Pat
         if rec["kind"] == "fix":
             _forward(cfg, rec, kept, run)
         return kept
-    path = cfg.worktree_root / f"{cfg.lane_name}-{rec['item']}-{rec['round']}"
+    path = cfg.worktree_root / f"{cfg.lane_name}-{dispatch_state.tree_stem(rec)}-{rec['round']}"
     cfg.worktree_root.mkdir(parents=True, exist_ok=True)
     before = rec.get("prev_worktree")
     start = f"origin/{rec.get('base') or cfg.trunk}"
