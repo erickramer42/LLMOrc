@@ -144,6 +144,25 @@ class DocsCapTest(unittest.TestCase):
         with self.assertRaises(open_claims.ClaimsError):
             open_claims.cap_rule(str(self.repo))
 
+    def test_cap_function_gives_a_guide_its_own_cap(self):
+        (self.repo / "scripts" / "docs_size.py").write_text(
+            'LINES = 300\nGUIDE_LINES = 500\nEXEMPT = ()\nRATCHET = {}\n\n\n'
+            'def cap(path):\n    return GUIDE_LINES if path.startswith("docs/guides/") else LINES\n', encoding="utf-8")
+        guide, plain = "docs/guides/setup.md", "docs/plain.md"
+        rule = open_claims.cap_rule(str(self.repo), (guide, plain))
+        self.assertEqual((rule.limit(guide), rule.limit(plain), rule.limit("docs/other.md")), (500, 300, 300))
+        edits = [{"filename": p, "additions": 1, "deletions": 0} for p in (guide, plain)]
+        other = open_claims.Pull(9, "t", "other", "9" * 40, edits)
+        for path in (guide, plain):
+            self.doc(path, 400)
+        found = open_claims.cap_collisions(str(self.repo), [guide, plain], [other], rule, (HEAD, "mine"))
+        self.assertEqual([line.split(":")[0] for line in found], [plain])
+        self.assertIn("the cap is 300", found[0])
+        (self.repo / "scripts" / "docs_size.py").write_text("LINES = 300\ndef cap(path):\n    raise OSError('x')\n",
+                                                            encoding="utf-8")
+        with self.assertRaises(open_claims.ClaimsError):
+            open_claims.cap_rule(str(self.repo), (guide,))
+
     def test_a_doc_near_its_cap_that_another_open_pull_request_edits_warns(self):
         rule = open_claims.cap_rule(str(self.repo))
         p265, p278 = self.pulls
