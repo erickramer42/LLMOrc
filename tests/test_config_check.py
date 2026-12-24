@@ -75,6 +75,45 @@ class ConfigCheckTests(unittest.TestCase):
         self.assertEqual(self.check("bad")[0], 1)
         self.assertEqual(self.check("missing")[0], 1)
 
+    def test_a_config_the_loader_takes_but_the_hooks_cannot_use_is_a_finding_naming_the_key(self):
+        coord = {"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "deny_file": "deny.json"}
+        (self.tmp / "deny.json").write_text(json.dumps({"rules": []}), encoding="utf-8")
+        (self.tmp / "bad-deny.json").write_text("{", encoding="utf-8")
+        demo = {"root": ".", "coordination": coord}
+        cases = [
+            ("a top-level key other than projects", {"Projects": {"demo": demo}}, "top-level key 'Projects'"),
+            ("no projects", {}, "no projects key"),
+            ("projects as a list", {"projects": []}, "projects = []"),
+            ("no project", {"projects": {}}, "projects is empty"),
+            ("a file that is a list", [], "takes an object"),
+            ("deny_file at the entry's top level", {"projects": {"demo": {"root": ".", "deny_file": "deny.json",
+                                                                          "coordination": {**coord, "deny_file": None}}}},
+             "deny_file = \"deny.json\" is a coordination key at the entry's top level"),
+            ("a deny file that does not exist", {"projects": {"demo": {**demo, "coordination": {**coord, "deny_file": "no.json"}}}},
+             "coordination.deny_file 'no.json' does not load"),
+            ("a deny file that does not parse", {"projects": {"demo": {**demo, "coordination": {**coord, "deny_file": "bad-deny.json"}}}},
+             "coordination.deny_file 'bad-deny.json' does not load"),
+            ("a top-level key with a dot", {"projects": {"demo": {**demo, "a.b": 1, "coordination": {**coord, "later": 1}}}},
+             "coordination.later"),
+            ("root as a number", {"projects": {"demo": {**demo, "root": 7}}}, "root = 7"),
+            ("a value of the wrong type", {"projects": {"demo": {**demo, "always": 7}}}, "value the loader rejects: always = 7"),
+        ]
+        for label, body, fragment in cases:
+            with self.subTest(label):
+                self.projects.write_text(json.dumps(body), encoding="utf-8")
+                code, out, err = self.check()
+                self.assertEqual(code, 1, out + err)
+                self.assertIn(fragment, out)
+
+    def test_a_coordination_block_gone_since_the_last_config_that_loaded_is_a_finding(self):
+        self.write(demo={"root": "."})
+        self.assertEqual(self.check()[0], 0)
+        (self.tmp / "projects.json.last-good.demo").write_text(json.dumps({"project": "demo", "deny_file": None}),
+                                                               encoding="utf-8")
+        code, out, _ = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("no coordination block, though the last config that loaded had one", out)
+
     def test_a_projects_file_that_does_not_parse_cannot_be_checked(self):
         self.projects.write_text("{", encoding="utf-8")
         code, _, err = self.check()

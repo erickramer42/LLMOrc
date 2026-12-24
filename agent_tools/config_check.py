@@ -65,6 +65,7 @@ def lines(found: List[dict], where: Path) -> List[str]:
         if item["unread"]:
             out.append(f"{name}: no code in {where} reads: {', '.join(item['unread'])}: the key does nothing until its "
                        "change is pulled, or it is misspelled")
+        out.extend(f"{name}: {problem}" for problem in item.get("problems", []))
     return out
 
 
@@ -77,7 +78,7 @@ def main(args) -> int:
     except ConfigCheckError as exc:
         print(f"cannot check the config: {exc}", file=sys.stderr)
         return 2
-    findings = [i for i in found if i["error"] or i["unread"]]
+    findings = [i for i in found if i["error"] or i["unread"] or i.get("problems")]
     if getattr(args, "json", False):
         print(json.dumps({"main": str(where), "projects": found}, indent=1))
     elif findings:

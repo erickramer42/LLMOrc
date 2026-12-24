@@ -435,23 +435,61 @@ def _reading(data: dict) -> bool:
     return tool in SHELL_TOOLS and read_only(subject(tool, common.tool_input(data)), tool == "PowerShell")
 
 
-def _deny_file(ns, files: List[Path]) -> Tuple[Optional[Path], str]:
-    """The project's deny file and a note for the answer. A config that loads is recorded beside projects.json; one that
+def _named_now(ns) -> Optional[Path]:
+    """The deny file a projects.json that does not load still names, read as plain JSON (the project's
+    coordination.deny_file, resolved as the loader resolves it), or None when the file does not parse or names none."""
+    try:
+        path = common.projects_file(ns)
+        named = json.loads(path.read_text(encoding="utf-8"))["projects"][ns.project]["coordination"]["deny_file"]
+        return (path.parent / Path(named).expanduser()).resolve() if isinstance(named, str) and named.strip() else None
+    except Exception:  # trap: any shape of a broken file only means it names no deny file the hook can read
+        return None
+
+
+def _fallback(kept: Optional[Path], named: Optional[Path]) -> List[Path]:
+    """Both the recorded and the named deny file, so the fallback has every rule either holds; when one of the two does
+    not exist (renamed in the edit that broke the config) the other alone, since a missing file holds no rule."""
+    found = [p for p in dict.fromkeys((kept, named)) if p is not None]
+    there = [p for p in found if p.exists()]
+    return there if len(found) == 2 and there else found
+
+
+def _deny_files(ns) -> Tuple[List[Path], str]:
+    """The project's deny files and a note for the answer. A config that loads is recorded beside projects.json; one that
     does not (an edit broke it, or a key only a change not yet pulled knows) gives the deny file of the last one that
-    did, for the deny rules alone, so the fallback never drops a rule the loadable config had and the other hooks keep
-    their own answers. Raises ProjectError when there is no record."""
+    did and the one the broken file still names, for the deny rules alone, so the fallback never has fewer rules than
+    either config and the other hooks keep their own answers. Raises ProjectError, naming projects.json as the fault,
+    when neither is known."""
     try:
         rule = common.load(ns)
     except Exception as exc:  # trap: a malformed value can raise more than ProjectError, and a crashed hook lets the call through unread
-        kept = last_good.recall(ns)
-        if kept is None:
-            raise exc if isinstance(exc, ProjectError) else ProjectError(f"{type(exc).__name__}: {exc}") from None
-        if kept.deny_file is not None:
-            files.append(kept.deny_file)
-        return kept.deny_file, (f"{common.projects_file(ns).name} does not load ({exc}); these deny rules come from the "
-                                "last config that loaded, so run agent_tools config-check and fix the config")
+        name = common.projects_file(ns).name
+        kept, named = last_good.recall(ns), _named_now(ns)
+        why = str(exc) if isinstance(exc, ProjectError) else f"{type(exc).__name__}: {exc}"
+        if kept is None and named is None:
+            raise ProjectError(f"{why} [{name} does not load, names no deny file and no config that loaded is on "
+                               f"record, so run agent_tools config-check and fix {name}]") from None
+        found = _fallback(kept.deny_file if kept is not None else None, named)
+        return found, (f"{name} does not load ({why}); these deny rules come from the deny files the last config that "
+                       f"loaded and the broken one name, so run agent_tools config-check and fix {name}")
     last_good.remember(ns, rule.deny_file)
-    return rule.deny_file, ""
+    return [rule.deny_file] if rule.deny_file is not None else [], ""
+
+
+def _decide(ns, data: dict, environ) -> int:
+    files = [common.projects_file(ns)]
+    note = ""
+    try:
+        deny, note = _deny_files(ns)
+        files.extend(deny)
+        rules = list(dict.fromkeys(r for path in deny for r in load_rules(path)))
+        return answer(hits(rules + job_rules(), data), data, ns, environ, note)
+    except (ProjectError, DenyFileError) as exc:
+        if _fixing(data, files) or _reading(data):
+            return 0
+        tail = f" [{note}]" if note else ""
+        print(f"denied: the deny hook cannot read its rules, so nothing runs until they are fixed: {exc}{tail}", file=sys.stderr)
+        return 2
 
 
 def main(argv=None, environ=None) -> int:
@@ -459,18 +497,10 @@ def main(argv=None, environ=None) -> int:
     data = common.stdin_json()
     if data.get("tool_name") not in SHELL_TOOLS + EDIT_TOOLS:
         return 0
-    files = [common.projects_file(ns)]
     try:
-        deny, note = _deny_file(ns, files)
-        rules = []
-        if deny is not None:
-            files.append(deny)
-            rules = load_rules(deny)
-        return answer(hits(rules + job_rules(), data), data, ns, environ, note)
-    except (ProjectError, DenyFileError) as exc:
-        if _fixing(data, files) or _reading(data):
-            return 0
-        print(f"denied: the deny hook cannot read its rules, so nothing runs until they are fixed: {exc}", file=sys.stderr)
+        return _decide(ns, data, environ)
+    except Exception as exc:  # trap: a hook that crashes exits 1 and the call runs unread, so an unexpected error refuses it
+        print(f"denied: the deny hook failed ({type(exc).__name__}: {exc}), so nothing runs until it is fixed", file=sys.stderr)
         return 2
 
 

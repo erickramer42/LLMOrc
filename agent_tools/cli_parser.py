@@ -383,7 +383,8 @@ def _add_project_commands(sub) -> None:
     dc.add_argument("--project", help="the projects.json project (default: the one whose root is this directory)")
     dc.add_argument("--root", help="check this checkout (a worktree) instead of the project's root")
     cc = sub.add_parser("config-check", help="Every project of projects.json loaded with the main checkout's own loader, no model: "
-                                             "the error it gives, the key it does not know and any key no code there reads; "
+                                             "the error it gives, the key it does not know, any key no code there reads "
+                                             "and what it takes but the hooks cannot use; "
                                              "run it after editing projects.json; exit 1 on any finding, 2 when it could not run")
     cc.add_argument("project", nargs="*", help="only these projects (default: every one)")
     cc.add_argument("--projects-file", metavar="FILE", help="the projects.json to check (default: the checkout's)")

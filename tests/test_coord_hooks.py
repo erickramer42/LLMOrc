@@ -720,27 +720,92 @@ class LastGoodTests(CoordCase):
         self.break_config()
         self.assertEqual(self.call("Bash", command="make")[0], 2)
 
-    def test_a_config_that_named_no_deny_file_falls_back_to_no_rules(self):
+    def test_a_config_that_named_no_deny_file_falls_back_to_no_rules_and_the_one_the_broken_config_names_holds(self):
         self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state"})
         self.assertEqual(self.call("Bash", command="make")[0], 0)
         self.write({"rules": [self.RULE]})
-        self.break_config()
+        self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "later_key": 1})
         self.assertEqual(self.call("Bash", command="git push --force")[0], 0)
-
-    def test_without_a_record_or_with_a_corrupt_one_a_broken_config_still_refuses(self):
-        self.write({"rules": [self.RULE]})
         self.break_config()
+        self.assertEqual(self.call("Bash", command="git push --force")[0], 2)
+
+    def test_the_fallback_applies_the_rules_of_both_the_recorded_and_the_named_deny_file(self):
+        self.loaded()
+        (self.tmp / "deny2.json").write_text(json.dumps({"rules": [{"id": "b", "tools": ["shell"], "match": "rm -rf",
+                                                                    "message": "no rm -rf"}]}), encoding="utf-8")
+        self.configure({**self.COORD, "deny_file": "deny2.json", "later_key": 1})
+        for command, message in (("rm -rf build", "no rm -rf"), ("git push --force origin x", "no force push")):
+            with self.subTest(command):
+                code, _, err = self.call("Bash", command=command)
+                self.assertEqual(code, 2)
+                self.assertIn(message, err)
+                self.assertIn("last config that loaded", err)
+        self.assertEqual(self.call("Bash", command="make")[0], 0)
+
+    def test_a_deny_file_renamed_in_the_edit_that_broke_the_config_is_read_under_its_new_name(self):
+        self.loaded()
+        os.replace(self.tmp / "deny.json", self.tmp / "deny-new.json")
+        self.configure({**self.COORD, "deny_file": "deny-new.json", "later_key": 1})
+        self.assertEqual(self.call("Bash", command="make")[0], 0)
+        self.assertEqual(self.call("Bash", command="git push --force origin x")[0], 2)
+        (self.tmp / "deny-new.json").unlink()
         code, _, err = self.call("Bash", command="make")
         self.assertEqual(code, 2)
         self.assertIn("cannot read its rules", err)
+        self.assertIn("projects.json does not load", err)
+        self.assertIn("config-check", err)
+
+    def test_without_a_record_or_a_named_deny_file_a_broken_config_still_refuses_naming_projects_json(self):
+        self.write({"rules": [self.RULE]})
+        self.break_config("syntax")
+        code, _, err = self.call("Bash", command="make")
+        self.assertEqual(code, 2)
+        self.assertIn("cannot read its rules", err)
+        self.assertIn("projects.json does not load", err)
+        self.assertIn("config-check", err)
+        self.break_config()
+        self.assertEqual(self.call("Bash", command="git push --force origin x")[0], 2)
+        self.assertEqual(self.call("Bash", command="make")[0], 0)
         self.loaded()
         record = self.tmp / "projects.json.last-good.demo"
         for body in ("{", json.dumps({"project": "other", "deny_file": None}), json.dumps({"project": "demo"}),
                      json.dumps({"project": "demo", "deny_file": 7})):
             with self.subTest(body):
                 record.write_text(body, encoding="utf-8")
-                self.break_config()
+                self.break_config("syntax")
                 self.assertEqual(self.call("Bash", command="make")[0], 2)
+
+    def test_a_record_or_project_name_the_disk_rejects_never_crashes_the_hook(self):
+        self.loaded()
+        record = self.tmp / "projects.json.last-good.demo"
+        record.write_bytes(b"\xff")
+        self.break_config("syntax")
+        self.assertEqual(self.call("Bash", command="make")[0], 2)
+        record.write_bytes(b"\xff")
+        self.configure(self.COORD)
+        self.assertEqual(self.call("Bash", command="git push --force origin x")[0], 2)
+        self.assertEqual(self.call("Bash", command="make")[0], 0)
+        self.assertIn(b"deny.json", record.read_bytes())
+        for name in ("a/b", "a\\b", "a:b"):
+            with self.subTest(name):
+                self.projects.write_text(json.dumps({"projects": {name: {"root": ".", "coordination": self.COORD}}}),
+                                         encoding="utf-8")
+                argv = ["--project", name, "--projects-file", str(self.projects)]
+                data = {"tool_name": "Bash", "tool_input": {"command": "git push --force origin x"}}
+                self.assertEqual(run_hook(deny_commands, argv, data)[0], 2)
+                self.assertEqual(run_hook(deny_commands, argv, {**data, "tool_input": {"command": "make"}})[0], 0)
+
+    def test_a_record_that_cannot_be_replaced_leaves_no_scratch_file(self):
+        with mock.patch("os.replace", side_effect=PermissionError("held")):
+            self.loaded()
+        self.assertEqual(sorted(p.name for p in self.tmp.iterdir() if p.name.endswith(".tmp")), [])
+
+    def test_an_unexpected_error_in_the_hook_refuses_the_call_with_the_error(self):
+        self.loaded()
+        with mock.patch.object(deny_commands, "hits", side_effect=RuntimeError("boom")):
+            code, _, err = self.call("Bash", command="make")
+        self.assertEqual(code, 2)
+        self.assertIn("boom", err)
 
     def test_a_broken_deny_file_still_refuses_under_the_fallback_and_its_edit_goes_through(self):
         self.loaded()
