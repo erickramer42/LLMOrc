@@ -446,6 +446,9 @@ def _add_board_commands(sub) -> None:
     pc.add_argument("--apply", action="store_true", help="write the hook")
     pc.add_argument("--pre-push", action="store_true",
                     help="what the hook runs: read git's pushed refs on stdin; clang-tidy that cannot run is skipped")
+    pc.add_argument("--reuse-only", action="store_true",
+                    help="with --pre-push: exit 0 when a pass from the last 15 minutes holds these refs at this HEAD "
+                         "and base, else 1; checks nothing")
     pc.add_argument("--parity-report", action="store_true",
                     help="each logged local parity result beside CI's for the same sha, and how many agree")
 

@@ -102,3 +102,7 @@ holds their history).
   `plugin/hooks/deny_commands.py` itself exits 1, so every call runs
   unread; the fix is a small stdlib-only wrapper hook that imports
   `deny_commands` and exits 2 on any import failure.
+- **#40** A dispatcher job runs as the same user, so it can write a pre-push pass for its own key under
+  `precheck-verdicts` and push that HEAD unchecked; the job deny rules refuse the folder's name only. A job can also
+  push with `LLMORC_DIR` at a missing folder, which lets the push through unchecked. The structural fix keeps the pass
+  and the hook's checkout out of the job's reach, for example signed by a service account the job cannot read.
