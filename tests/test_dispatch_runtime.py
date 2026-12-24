@@ -128,5 +128,75 @@ class Runner(unittest.TestCase):
         self.assertTrue(commands and all(tree.as_posix() in c for c in commands if "deny_commands.py" in c), commands)
 
 
+class MainCheckoutFiles(unittest.TestCase):
+    """A snapshot holds HEAD's tracked files only; every relative path projects.json names, and each profile file, still
+    resolves in the main checkout that holds projects.json, gitignored and untracked files there included."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.main = Path(self.tmp.name, "main").resolve()
+        self.snap = Path(self.tmp.name, "runtime", "abc").resolve()
+        self.snap.mkdir(parents=True)
+        self.main.mkdir()
+        entry = {
+            "root": ".", "rules": ".agent/rules", "denylist": "deny.txt", "profile": "profiles/p",
+            "roadmap": {"file": ".agent/roadmap.json", "trunk": "origin/dev"},
+            "rules_map": {"agent_doc": "AGENTS.md", "map": ".agent/rules/rules-map.json"},
+            "rule_checks": "profiles/p/rule_checks.py",
+            "decisions": {"source": "state/coordination.md"},
+            "coordination": {"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state",
+                             "deny_file": "profiles/p/coordination-deny.json"},
+            "github": "o/p",
+            "dispatch": {"client": "agent", "settings_flag": "--settings", "worktree_root": "wt",
+                         "state_dir": "dispatch-state", "deny_file": "profiles/p/dispatch-deny.json"},
+        }
+        self.projects = self.main / "projects.json"
+        self.projects.write_text(json.dumps({"projects": {"p": entry}}), encoding="utf-8")
+        env = mock.patch.dict("os.environ", {"LLMORCH_PROJECTS_FILE": str(self.projects)})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def in_main(self, path):
+        path = Path(path).resolve()
+        self.assertTrue(path.is_relative_to(self.main) and not path.is_relative_to(self.snap), path)
+        return path.relative_to(self.main).as_posix()
+
+    def test_every_relative_path_in_projects_json_resolves_in_the_main_checkout(self):
+        from agent_tools import roadmap, rule_checks, rules_map
+        from tasks import dispatch_config, projects
+        with mock.patch.object(projects, "REPO_ROOT", self.snap), mock.patch.object(dispatch_env, "REPO_ROOT", self.snap):
+            proj = projects.load_project("p")
+            cfg = dispatch_config.load("p")
+            got = {
+                "root": self.in_main(proj.root),
+                "rules": self.in_main(proj.root / proj.rules),
+                "denylist": self.in_main(proj.root / proj.denylist),
+                "profile": self.in_main(proj.profile),
+                "roadmap.file": self.in_main(roadmap.config(proj).file),
+                "rules_map.map": self.in_main(rules_map.config(proj).map_path),
+                "decisions.source": self.in_main(proj.decisions.source),
+                "coordination.state_dir": self.in_main(proj.coordination.state_dir),
+                "coordination.deny_file": self.in_main(proj.coordination.deny_file),
+                "dispatch.state_dir": self.in_main(cfg.state_dir),
+                "dispatch.worktree_root": self.in_main(cfg.worktree_root),
+                "dispatch.deny_file": self.in_main(cfg.deny_file),
+                "projects_file": self.in_main(cfg.projects_file),
+            }
+            with mock.patch.object(rule_checks, "checks_of", side_effect=lambda path: path):
+                got["rule_checks"] = self.in_main(rule_checks.project_checks(mock.Mock(project="p"), self.snap))
+        self.assertEqual(got["roadmap.file"], ".agent/roadmap.json")
+        self.assertEqual(got["coordination.deny_file"], "profiles/p/coordination-deny.json")
+        self.assertEqual(got["rule_checks"], "profiles/p/rule_checks.py")
+
+    def test_each_profile_file_is_read_from_the_main_checkouts_profile_not_the_snapshots(self):
+        from agent_tools import fix_pr, followups, release
+        from tasks import projects
+        with mock.patch.object(projects, "REPO_ROOT", self.snap):
+            got = [self.in_main(m.config_path("p")) for m in (followups, release, fix_pr)]
+            self.assertEqual(got, ["profiles/p/followups.json", "profiles/p/release.json", "profiles/p/fix_pr.json"])
+            self.assertEqual(projects.profile_dir("other"), self.snap / "profiles" / "other")
+
+
 if __name__ == "__main__":
     unittest.main()

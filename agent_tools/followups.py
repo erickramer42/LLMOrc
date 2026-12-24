@@ -12,7 +12,7 @@ from pathlib import Path
 
 from agent_tools import roadmap
 from agent_tools.logtext import shorten
-from tasks.projects import ProjectError, load_project
+from tasks.projects import ProjectError, load_project, profile_dir
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 REQUIRED = ("roadmap", "section", "item", "trunk", "default_days", "max_days", "common", "ignore_files")
@@ -98,7 +98,7 @@ class Row:
 
 
 def config_path(project: str, given: str | None = None) -> Path:
-    return Path(given) if given else REPO_ROOT / "profiles" / project / "followups.json"
+    return Path(given) if given else profile_dir(project) / "followups.json"
 
 
 def load_config(project: str, given: str | None = None) -> dict:

@@ -9,6 +9,7 @@ from pathlib import Path
 from agent_tools import affected, ci, conflicts, review, where
 from tasks import pr_actions
 from tasks.board import Board
+from tasks.projects import profile_dir
 
 KEYS = {"trunk": str, "append_only": list, "generated": dict, "format": dict, "flakes": str,
         "autofix": list, "gate": dict}
@@ -50,7 +51,7 @@ class Facts:
 
 
 def config_path(project: str, given: str | None = None) -> Path:
-    return Path(given) if given else Path(__file__).resolve().parent.parent / "profiles" / project / "fix_pr.json"
+    return Path(given) if given else profile_dir(project) / "fix_pr.json"
 
 
 def load_config(project: str, given: str | None = None) -> dict:
