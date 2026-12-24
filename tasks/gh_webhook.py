@@ -151,13 +151,24 @@ def _register(board: Board, project: str, github: Callable[[], GitHub], branch: 
 
 def _merged_at(board: Board, project: str, number: int, sha: str, branch: str) -> List[str]:
     """Tells one line per merge, '#N merged at <merge sha>', to the inbox of the lane whose worktree holds
-    the branch, else the project's inbox; nothing when neither is set or the line was sent before."""
-    def to(b: Board, p: str) -> Optional[Path]:
-        lane = lane_route.inbox_of(b, p)(branch) if branch else None
-        return lane if lane and lane.is_file() else pr_notify.inbox_file(b, p)
+    the branch, else the project's inbox; a lane that got it (or whose inbox cannot be read) is not the only
+    one told: the project's inbox, the coordinator's, hears it once too, so the session that orders merges
+    always knows, even when the lane is cleared or gone. Nothing for an inbox not set or a line sent before."""
+    lane = lane_route.inbox_of(board, project)(branch) if branch else None
+    lane = lane if lane and lane.is_file() else None
     text = f"#{number} merged at {sha[:12]}" if sha else f"#{number} merged"
-    got = pr_notify.note(board, project, MERGED_KEY.format(number), text, to=to)
-    return [got] if got else []
+    key = MERGED_KEY.format(number)
+    if lane is None:
+        got = [pr_notify.note(board, project, key, text)]
+    else:
+        got = [pr_notify.note(board, project, key, text, to=lambda b, p: lane)]
+        try:
+            where = pr_notify.inbox_file(board, project)
+        except ProjectError as exc:
+            return [x for x in got if x] + [f"notify: {exc}"]
+        if where is not None and where != lane:
+            got.append(pr_notify.note(board, project, f"{key} inbox", text))
+    return [x for x in got if x]
 
 
 def _hook(board: Board, project: str, github: Callable[[], GitHub], name: str, arg) -> List[str]:

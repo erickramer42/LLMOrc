@@ -6,7 +6,6 @@ import hmac
 import json
 import socket
 import sys
-import tempfile
 import threading
 import unittest
 import urllib.error
@@ -23,7 +22,7 @@ from tasks import __main__ as cli  # noqa: E402
 from tasks import gh_webhook, main_ci, main_conflicts, main_precheck, pr_ci, pr_notify, pr_review, pr_service, pr_watch  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.pr_github import GitHub  # noqa: E402
-from test_main_ci import A, B, C, MainCiTestCase, run  # noqa: E402
+from test_main_ci import T0, A, B, C, MainCiTestCase, run  # noqa: E402
 
 FIXTURES = TESTS.parent / "docs" / "fixtures" / "webhook"
 EVENT_OF = {"workflow_run": "workflow_run", "check_suite": "check_suite",
@@ -89,25 +88,6 @@ class RouteTests(unittest.TestCase):
         got = gh_webhook.route("pull_request", payload)
         self.assertIn((gh_webhook.MERGED_AT, (256, MAIN_SHA, "feat/x")), got)
         self.assertNotIn(gh_webhook.MERGED_AT, [n for n, _ in gh_webhook.route("pull_request", fixture("pull_request_closed_unmerged"))])
-
-    def test_the_merged_at_line_goes_to_the_lane_holding_the_branch_else_the_project_inbox(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            lane, project_inbox = Path(tmp) / "lane.json", Path(tmp) / "project.json"
-            lane.write_text("{}", encoding="utf-8")
-            holds = {"feat/x": lane, "gone/y": Path(tmp) / "missing.json"}
-            for what, arg, where, text in [
-                    ("a lane holds it", (256, MAIN_SHA, "feat/x"), lane, f"#256 merged at {MAIN_SHA[:12]}"),
-                    ("its lane has no inbox file", (257, MAIN_SHA, "gone/y"), project_inbox, f"#257 merged at {MAIN_SHA[:12]}"),
-                    ("no lane holds it", (258, MAIN_SHA, "other"), project_inbox, f"#258 merged at {MAIN_SHA[:12]}"),
-                    ("no merge commit came", (259, "", ""), project_inbox, "#259 merged")]:
-                with self.subTest(what), \
-                        mock.patch.object(gh_webhook.lane_route, "inbox_of", return_value=holds.get), \
-                        mock.patch.object(pr_notify, "inbox_file", return_value=project_inbox), \
-                        mock.patch.object(pr_notify, "note", return_value="noted: " + text) as note:
-                    out = gh_webhook._hook(mock.Mock(), "demo", mock.Mock(), gh_webhook.MERGED_AT, arg)
-                    self.assertEqual(out, ["noted: " + text])
-                    self.assertEqual(note.call_args.args[2:], (f"merged-line pr {arg[0]}", text))
-                    self.assertEqual(note.call_args.kwargs["to"](mock.Mock(), "demo"), where)
 
     def test_an_event_no_hook_reads_asks_for_nothing(self):
         self.assertEqual(gh_webhook.route("ping", {"zen": "x"}), [])
@@ -298,6 +278,49 @@ class HooksTests(ReceiverCase):
         self.assertEqual([c.args[3]["number"] for c in step.call_args_list], [256])
         self.assertEqual(ended.call_args.args[3], {255, 256})
         self.assertEqual(fetched.call_args.args[1], [pulls[1]])
+
+    def merged_at(self, arg, lane):
+        """Runs the merged-at hook with the lane inbox given (None: no lane holds the branch); returns the lines and (address, text) sent."""
+        told = []
+        with mock.patch.object(gh_webhook.lane_route, "inbox_of", return_value=lambda branch: lane), \
+                mock.patch.object(pr_notify, "send",
+                                  side_effect=lambda a, d: told.append((a, json.loads(d.splitlines()[1])["message"]["content"]))):
+            return gh_webhook._hook(self.board, "demo", self.github, gh_webhook.MERGED_AT, arg), told
+
+    def test_the_merged_at_line_goes_to_the_lane_and_once_to_the_project_inbox(self):
+        lane = self.tmp / "lane.inbox.json"
+        pr_notify.write_inbox(lane, {pr_notify.SOCKET_VAR: "pipe-lane", pr_notify.TOKEN_VAR: "tok"}, T0)
+        text = f"#256 merged at {MAIN_SHA[:12]}"
+        lines, told = self.merged_at((256, MAIN_SHA, "feat/x"), lane)
+        self.assertEqual(told, [("pipe-lane", text), ("pipe-havne1", text)])
+        self.assertEqual(lines, [f"noted: {text}"] * 2)
+        self.assertEqual(self.merged_at((256, MAIN_SHA, "feat/x"), lane), ([], []))
+
+    def test_a_lane_with_no_inbox_file_or_none_holding_the_branch_leaves_one_line_to_the_project_inbox(self):
+        text = f"#257 merged at {MAIN_SHA[:12]}"
+        for what, lane, number in [("a lane without a file", self.tmp / "missing.json", 257), ("no lane", None, 258)]:
+            with self.subTest(what):
+                lines, told = self.merged_at((number, MAIN_SHA, "gone/y"), lane)
+                self.assertEqual(told, [("pipe-havne1", text.replace("257", str(number)))])
+                self.assertEqual(self.merged_at((number, MAIN_SHA, "gone/y"), lane), ([], []))
+
+    def test_a_lane_that_cannot_be_written_does_not_keep_the_coordinator_from_hearing(self):
+        lane = self.tmp / "lane.inbox.json"
+        pr_notify.write_inbox(lane, {pr_notify.SOCKET_VAR: "pipe-lane", pr_notify.TOKEN_VAR: "tok"}, T0)
+        text = f"#256 merged at {MAIN_SHA[:12]}"
+        told = []
+
+        def send(address, data):
+            if address == "pipe-lane":
+                raise FileNotFoundError(2, "gone")
+            told.append(address)
+        with mock.patch.object(gh_webhook.lane_route, "inbox_of", return_value=lambda branch: lane), \
+                mock.patch.object(pr_notify, "send", side_effect=send):
+            lines = gh_webhook._hook(self.board, "demo", self.github, gh_webhook.MERGED_AT, (256, MAIN_SHA, "feat/x"))
+        self.assertEqual(told, ["pipe-havne1"])
+        self.assertEqual(len(lines), 2)
+        self.assertIn("unsent", lines[0])
+        self.assertEqual(lines[1], f"noted: {text}")
 
     def test_watch_pull_of_a_pull_request_no_longer_open_only_withdraws(self):
         fake = mock.Mock(pulls=mock.Mock(return_value=[]))
