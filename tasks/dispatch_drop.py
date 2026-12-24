@@ -10,8 +10,8 @@ DROPPABLE = ("blocked", "unfinished", "question", "stopped", "failed", "unverifi
 OPEN_PULL_DROPPABLE = DROPPABLE + ("draft", "ready", "held", "armed", "merge-ready")
 
 
-def _pull_open(cfg: Config, hub: Optional[Hub], item_id: str, rec: dict) -> bool:
-    """False when GitHub says the pull request is merged or closed; a refusal when it cannot be read or the open one is safety."""
+def _pull_open(cfg: Config, hub: Optional[Hub], item_id: str, rec: dict, close: bool = False) -> bool:
+    """False when GitHub says the pull request is merged or closed; a refusal when it cannot be read or, to close it, the open one is safety."""
     pr = rec["pr"]
     if hub is None:
         raise DispatchError(f"{item_id} has pull request #{pr} and no GitHub access to read it: run drop where gh reaches the repo")
@@ -21,13 +21,13 @@ def _pull_open(cfg: Config, hub: Optional[Hub], item_id: str, rec: dict) -> bool
         raise DispatchError(f"{item_id}: pull request #{pr} could not be read, record unchanged: {exc}") from None
     if pull["state"] in ("MERGED", "CLOSED"):
         return False
-    if rec.get("safety") or dispatch_end.is_safety(cfg, pull):
+    if close and (rec.get("safety") or dispatch_end.is_safety(cfg, pull)):
         raise DispatchError(f"{item_id} is a safety job with open pull request #{pr}: the owner closes it, then its record settles")
     return True
 
 
 def drop(cfg: Config, item_id: str, why: str, say: Callable[[str], None], hub: Optional[Hub] = None,
-         dry_run: bool = False) -> None:
+         dry_run: bool = False, close: bool = False) -> None:
     if not why.strip():
         raise DispatchError('drop needs --why "<text>"')
     rec = dispatch_state.latest(dispatch_state.read_all(cfg.state_dir), item_id)
@@ -36,16 +36,20 @@ def drop(cfg: Config, item_id: str, why: str, say: Callable[[str], None], hub: O
     if rec["state"] == "running":
         raise DispatchError(f"{item_id} is running: stop it first (dispatch stop {item_id} --why <text>)")
     pr = rec.get("pr")
-    open_pull = bool(pr) and _pull_open(cfg, hub, item_id, rec)
+    open_pull = bool(pr) and _pull_open(cfg, hub, item_id, rec, close)
     allowed = OPEN_PULL_DROPPABLE if open_pull else DROPPABLE
     if rec["state"] not in allowed:
         raise DispatchError(f"{item_id} is {rec['state']}: only {', '.join(allowed)} can be dropped")
     was = rec["state"]
     if dry_run:
-        extra = f", closing pull request #{pr}" if open_pull else ""
+        extra = ""
+        if open_pull:
+            extra = f", closing pull request #{pr}" if close else f", leaving pull request #{pr} open"
         say(f"{item_id} would be dropped (is {was}{extra}): {why.strip()}")
         return
-    if open_pull and hub:
+    if open_pull and not close:
+        say(f"pull request #{pr} stays open (drop --close closes it)")
+    if open_pull and close and hub:
         try:
             hub.close(pr, why.strip())
         except HubError as exc:
