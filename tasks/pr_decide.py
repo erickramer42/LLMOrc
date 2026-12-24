@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from agent_tools import review, review_decided
+from llmorch import decisions
 from tasks.board import TaskError
 
 CLAIM_CHARS = 220
@@ -23,8 +24,8 @@ def _text(number: int, item: "review.Item", line: Optional[int], why: str) -> st
 def decide(project: str, number: int, item: int, why: str, head: Optional[str] = None,
            folder=None, today: Optional[str] = None) -> dict:
     """Records the decision on review item `item` (its number in agent_tools review) of the pull request:
-    a row in the pr-decide record, and the item marked decided so it stops holding. The board's Owner
-    section is the owner's own, so nothing is written there."""
+    a row in the pr-decide record and a section in the project's decisions log (so the readers get it),
+    and the item marked decided so it stops holding. A board is never written: a board source needs a log."""
     if not why.strip():
         raise DecideError("say why: --why \"<the decision>\"")
     try:
@@ -37,8 +38,16 @@ def decide(project: str, number: int, item: int, why: str, head: Optional[str] =
         if found.decision:
             raise DecideError(f"item {item} is already decided: {found.decision}")
         line = found.line
-        digest = hashlib.sha256(_text(number, found, line, why).encode("utf-8")).hexdigest()[:4]
-        ident = f"{today or datetime.now().strftime('%m-%d')}-{digest}"
+        rule = proj.decisions
+        if rule is not None and rule.kind == "board" and rule.log is None:
+            raise DecideError(f"project {proj.name!r}: decisions.source is a board and has no decisions.log: "
+                              "add a log (a file path) to projects.json first; a board is never written")
+        text = _text(number, found, line, why)
+        if rule is None:
+            digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:4]
+            ident = f"{today or datetime.now().strftime('%m-%d')}-{digest}"
+        else:
+            ident = decisions.add(rule, text, today or datetime.now().strftime("%m-%d"))
         review_decided.save(proj.github, number, {
             "file": found.file, "quote": found.quote, "id": ident, "line": line, "claim": found.claim,
             "why": why.strip(), "utc": datetime.now(timezone.utc).isoformat(timespec="seconds")}, folder)

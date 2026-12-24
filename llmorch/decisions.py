@@ -42,6 +42,7 @@ class Rule(NamedTuple):
     kind: str = "file"
     max_bytes: int = DEFAULT_MAX_BYTES
     section: str = BOARD_SECTION
+    log: Optional[Path] = None
 
 
 class Decision(NamedTuple):
@@ -134,6 +135,13 @@ def load(rule: Optional[Rule]) -> Decisions:
     except (OSError, UnicodeDecodeError) as exc:
         return Decisions("", {**report, "error": f"unreadable: {exc}"[:300]})
     found = parse_board(text, rule.section) if rule.kind == "board" else parse_file(text)
+    if rule.log is not None:
+        report["log"] = str(rule.log)
+        try:
+            if rule.log.exists():
+                found = parse_file(rule.log.read_text(encoding="utf-8")) + found
+        except (OSError, UnicodeDecodeError) as exc:
+            return Decisions("", {**report, "error": f"log unreadable: {exc}"[:300]})
     body, shown = render(found, rule.max_bytes)
     if not shown:
         why = "no decisions found" if not found else f"max_bytes {rule.max_bytes} holds no decision"
@@ -145,42 +153,28 @@ def load(rule: Optional[Rule]) -> Decisions:
                                "sha256": hashlib.sha256(body.encode("utf-8")).hexdigest()})
 
 
-def _board_with(src: str, section: str, line: str) -> str:
-    lines, inside, at = src.split("\n"), False, None
-    for n, ln in enumerate(lines):
-        head = HEADING.match(ln.rstrip("\r"))
-        if head:
-            if inside:
-                break
-            inside = head[1].lower() == section.lower()
-            at = n + 1 if inside else at
-        elif inside and re.match(r"^\s*[-*]\s", ln):
-            at = n
-            break
-    if at is None:
-        raise ValueError(f"no section {section!r} in the board")
-    lines.insert(at, line + ("\r" if "\r\n" in src else ""))
-    return "\n".join(lines)
-
-
 def add(rule: Rule, text: str, date: str) -> str:
-    """Writes one decision at the top of the rule's source and returns the id a read shows for it;
-    ValueError when a board has no section to put it in."""
+    """Writes one decision at the top of the rule's log, else of its file source, and returns the id a
+    read shows for it; ValueError when the source is a board with no log (a board is never written)."""
     text = _squash(text)
-    src = rule.source.read_bytes().decode("utf-8")
-    if rule.kind == "board":
-        body = _squash(f"Decided {date}: {text}")
-        out, ident = _board_with(src, rule.section, f"- {body}"), _ident(date, body)
-    elif any(ln.startswith("## ") for ln in src.splitlines()):
-        ident = _ident("d", text)
+    ident = _ident("d", text)
+    if rule.log is not None:
+        target = rule.log
+        src = target.read_bytes().decode("utf-8") if target.exists() else ""
         out = f"## {ident}\n{text}\n\n{src}"
+    elif rule.kind == "board":
+        raise ValueError("the decisions source is a board and has no decisions.log: add a log (a file path) to keep decisions")
     else:
-        ident = _ident("d", text)
-        lines = src.split("\n")
-        at = next((n for n, ln in enumerate(lines) if ln.strip() and not ln.lstrip().startswith("#")), len(lines))
-        lines.insert(at, f"- {text}")
-        out = "\n".join(lines)
-    tmp = rule.source.with_name(rule.source.name + f".{os.getpid()}.tmp")
+        target = rule.source
+        src = target.read_bytes().decode("utf-8")
+        if any(ln.startswith("## ") for ln in src.splitlines()):
+            out = f"## {ident}\n{text}\n\n{src}"
+        else:
+            lines = src.split("\n")
+            at = next((n for n, ln in enumerate(lines) if ln.strip() and not ln.lstrip().startswith("#")), len(lines))
+            lines.insert(at, f"- {text}")
+            out = "\n".join(lines)
+    tmp = target.with_name(target.name + f".{os.getpid()}.tmp")
     tmp.write_bytes(out.encode("utf-8"))
-    os.replace(tmp, rule.source)
+    os.replace(tmp, target)
     return ident

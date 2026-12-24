@@ -133,7 +133,7 @@ def _pr_parsers(sub) -> None:
     pa = sub.add_parser("pr-reapprove", help="Approve fix commits that touch only an approval's concern files, "
                         "or a head the approval carries to across a merge of main")
     pd = sub.add_parser("pr-decide", help="Record an owner decision on a review item (ADR-0158): it joins the "
-                        "pr-decide record and stops holding; nothing is written to the board or posted to GitHub")
+                        "pr-decide record and the decisions log and stops holding; nothing is written to the board or posted to GitHub")
     pd.add_argument("--item", type=int, required=True, help="the item's number in agent_tools review")
     pd.add_argument("--why", required=True, help="the decision, in one or two sentences")
     pc = sub.add_parser("pr-hold-clear", help="Clear a review item the coordinator refuted by hand at the head (ADR-0165); "
