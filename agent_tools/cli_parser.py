@@ -443,8 +443,8 @@ def _add_board_commands(sub) -> None:
     ba.add_argument("--section", required=True, help="the section's name, such as Owner or ## Owner")
     for p in (bc, bs, br, ba):
         p.add_argument("--project", help="the projects.json project (default: the one with github)")
-    pc = sub.add_parser("precheck", help="A project's cheap CI checks run locally on a git range, "
-                                         "and clang-tidy on its changed C++")
+    pc = sub.add_parser("precheck", allow_abbrev=False, help="A project's cheap CI checks run locally on a git range, "
+                                                             "and clang-tidy on its changed C++")
     pc.add_argument("range", nargs="?", default=None,
                     help="base..head; head is the checkout's HEAD (default: the trunk to HEAD, origin/main, "
                          "else the local main or master when there is no origin)")
@@ -525,6 +525,20 @@ def _add_verify_commands(sub) -> None:
     ur.add_argument("extra", nargs=argparse.REMAINDER, help="-- then havne-cli arguments, run on the offline transport")
 
 
+def _add_batch_command(sub) -> None:
+    ba = sub.add_parser("batch", allow_abbrev=False,
+                        help="One local integration verify for several ready changes on disjoint areas: a dry run "
+                             "names what it would batch and why; --apply merges pull requests onto the trunk in a "
+                             "local worktree, verifies once through turn, and never pushes or arms")
+    ba.add_argument("--project", help="the projects.json project (default: the one with github)")
+    src = ba.add_mutually_exclusive_group()
+    src.add_argument("--prs", help="the pull requests, N,M (default: 2 to 4 picked from the open ones)")
+    src.add_argument("--lanes", action="store_true",
+                     help="lanes waiting in the verify or build queue with committed, unpushed work (a dry run only)")
+    ba.add_argument("--changed", action="store_true", help="verify with --changed over the union (default: full)")
+    ba.add_argument("--apply", action="store_true", help="merge and verify (default: a dry run)")
+
+
 def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     """The command line's parser and its subcommands' names."""
     parser = argparse.ArgumentParser(prog="python -m agent_tools",
@@ -540,5 +554,6 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     _add_project_commands(sub)
     _add_board_commands(sub)
     _add_verify_commands(sub)
+    _add_batch_command(sub)
     _add_common(sub)
     return parser, tuple(sub.choices)

@@ -62,6 +62,7 @@ from agent_tools import (  # noqa: E402
     where,
     why,
 )
+from agent_tools.cli_batch import batch_command  # noqa: E402
 from agent_tools.cli_lanes import (  # noqa: E402
     _json,
     _lane_project,
@@ -503,7 +504,7 @@ def review_command(args) -> int:
     except (review.ReviewError, OSError, ValueError, KeyError, TypeError) as exc:
         print(f"cannot list review items: {exc}", file=sys.stderr)
         return 2
-    status = 1 if any(i.state == review.HOLDS for i in rep.items) else 0
+    status = 1 if any(i.state in review.UNSETTLED for i in rep.items) else 0
     running = args.pr in prs.fixing(proj)
     if args.json:
         return _json(review.as_json(rep) | {"fix_running": running, "digest": review.describe(rep)}, status)
@@ -834,7 +835,7 @@ def dispatch(args) -> int:
             "lane-status": lane_status_command, "lanes": lanes_command, "prune": prune_command, "tidy": tidy_command,
             "round": round_command, "turn": turn_command, "ui-run": ui_run_command, "health": health_command, "health-digest": health_digest_command,
             "rules-map": rules_map.main, "context-cost": context_cost.main, "rule-check": rule_checks.main, "roadmap": roadmap.main, "measure": measure.main, "task-tokens": task_tokens.main, "mistakes": mistakes.main, "grades": grades.main, "router": router.main, "doc-check": doc_check.main, "config-check": config_check.main, "features": features.main,
-            "reap": reap.main, "start": start_command}[args.command](args)
+            "reap": reap.main, "start": start_command, "batch": batch_command}[args.command](args)
 
 
 def main(argv=None) -> int:
