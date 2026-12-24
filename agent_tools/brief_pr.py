@@ -16,7 +16,8 @@ JOBS_SHOWN = 4
 CLAIM_CHARS = 90
 ERROR_CHARS = 150
 FIX_CHARS = 230
-NOTE_CHARS = 400
+NOTE_LIMIT = 3000
+NOTE_CHARS = NOTE_LIMIT + 1000
 SAID_LINES = 4
 SAID_WIDTH = 150
 COMMENT_LINES = 3
@@ -152,6 +153,17 @@ def ci_lines(proj, answer: owner.Answer, run=None) -> list[str]:
         return [f"ci: not read ({_why(exc)})"]
 
 
+def note_lines(note: str) -> list[str]:
+    """A person's note whole with its lines kept (an item a line); blank lines and runs of spaces drop. NOTE_CHARS is the
+    room for the note and the project's task note together; `dispatch fix --note` refuses a note over NOTE_LIMIT."""
+    rows = [" ".join(row.split()) for row in note.splitlines()]
+    rows = [row for row in rows if row]
+    if not rows:
+        return []
+    text = shorten("\n".join([f"note: {rows[0]}", *(f"  {row}" for row in rows[1:])]), NOTE_CHARS)
+    return text.split("\n")
+
+
 def task(proj, number: int, run=None, only: list[str] | None = None, note: str = "", deep=None) -> str:
     """The pull request's facts as a task for the lane that fixes it; a part that cannot be read says so. `deep`
     (brief_deep.Deep) is a dispatcher fix round's brief: its lead lines, what was written in full and each red job's lines."""
@@ -166,7 +178,7 @@ def task(proj, number: int, run=None, only: list[str] | None = None, note: str =
     if any(h.how == "branch" for h in answer.holders) and not answer.cross_repo:
         head.append(f"fix: {shorten(owner.fix(answer), FIX_CHARS)}")
     if note:
-        head.append(f"note: {shorten(' '.join(note.split()), NOTE_CHARS)}")
+        head += note_lines(note)
     if only:
         head.append("scope: fix only the review items below; leave every other item and check alone")
     if deep is not None:

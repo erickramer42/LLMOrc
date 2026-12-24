@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, List, Optional
 
-from agent_tools import followups
+from agent_tools import brief_pr, followups
 from tasks import (
     dispatch_admit,
     dispatch_batch,
@@ -58,7 +58,7 @@ def add_parser(sub) -> None:
                    help="fix: one round past fix_rounds, a person's call, counted in the record")
     d.add_argument("--only", action="append", default=[], metavar="FILE:LINE",
                    help="fix --extra-round: fix only this held item (repeat for more)")
-    d.add_argument("--note", help="fix: text added to the brief; it starts a round by itself, the one past fix_rounds included")
+    d.add_argument("--note", help="fix: text added to the brief; it starts a round by itself, the one past fix_rounds included; at most 3000 characters, carried whole")
     d.add_argument("--why", help="drop, stop: the reason, kept in the record; hold-arm on, hold-fill on: why the project holds")
     d.add_argument("--text", help="answer: the answer to the job's question, put in the next round's brief")
     d.add_argument("--since", default=dispatch_m68.SINCE, help="m68: the commit or ISO time the sample starts after")
@@ -431,6 +431,9 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
         elif args.action == "fix":
             if args.only and not args.extra_round:
                 raise DispatchError("--only goes with --extra-round")
+            if len((args.note or "").strip()) > brief_pr.NOTE_LIMIT:
+                raise DispatchError(f"--note is {len(args.note.strip())} characters, over the limit of {brief_pr.NOTE_LIMIT}: "
+                                    "shorten it, or put the rest in a pull request comment")
             extra = {"only": args.only, "note": (args.note or "").strip()} if args.extra_round or (args.note or "").strip() else None
             return handle_pull(cfg, int(args.target), say, extra=extra, asked=True)
         elif args.action == "resume":
