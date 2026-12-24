@@ -221,6 +221,9 @@
           "HAVNE_BUILD_JOBS": "{jobs}",
           "_CL_": "-MP{jobs}"
         }
+      },
+      "wsl": {
+        "counts_in": "build"
       }
     },
     "queues": {

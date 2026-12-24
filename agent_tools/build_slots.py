@@ -8,7 +8,7 @@ from pathlib import Path
 DEFAULT = "build"
 NAME = re.compile(r"^[a-z][a-z0-9]*$")
 FOLDER = re.compile(r"^build(?:-([a-z][a-z0-9]*))?(?:\.(\d+))?\.(lock|queue)$")
-KEYS = ("count", "until", "jobs", "env")
+KEYS = ("count", "until", "jobs", "env", "counts_in")
 JOBS = "{jobs}"
 
 
@@ -18,12 +18,14 @@ class SlotError(ValueError):
 
 @dataclass(frozen=True)
 class Rule:
-    """One slot: `count` builds at once and `env` on each build until `until` (always, without one); one build and no env after."""
+    """One slot: `count` builds at once and `env` on each build until `until` (always, without one); one build and no env after.
+    With `counts_in`, each of its builds also takes a place in that slot, the pool, or waits for one."""
     name: str = DEFAULT
     count: int = 1
     until: float | None = None
     jobs: int | None = None
     env: dict = field(default_factory=dict)
+    counts_in: str | None = None
 
     @property
     def line(self) -> str:
@@ -108,7 +110,7 @@ def parse(section, queues: dict) -> dict:
     if section is None:
         section = {}
     if not isinstance(section, dict):
-        raise SlotError("turn.slots is an object: a slot name, then count, jobs, env and until")
+        raise SlotError("turn.slots is an object: a slot name, then count, jobs, env, until and counts_in")
     named = {DEFAULT}
     for queue, entry in queues.items():
         slot = entry.get("slot", DEFAULT) if isinstance(entry, dict) else DEFAULT
@@ -121,7 +123,21 @@ def parse(section, queues: dict) -> dict:
         if name not in named:
             raise SlotError(f"turn.slots.{name} is no slot a queue names: the slots are {', '.join(sorted(named))}")
         rules[name] = _rule(name, entry)
+    for rule in rules.values():
+        _check_pool(rule, rules)
     return rules
+
+
+def _check_pool(rule: Rule, rules: dict) -> None:
+    pool = rule.counts_in
+    if pool is None:
+        return
+    if pool == rule.name or pool not in rules:
+        raise SlotError(f"turn.slots.{rule.name}.counts_in names another slot whose places its builds also take: "
+                        f"the slots are {', '.join(sorted(set(rules) - {rule.name}))}")
+    if rules[pool].counts_in is not None:
+        raise SlotError(f"turn.slots.{rule.name}.counts_in names {pool}, which counts in {rules[pool].counts_in}: "
+                        f"name a slot that counts in no other")
 
 
 def _rule(name: str, entry) -> Rule:
@@ -145,4 +161,8 @@ def _rule(name: str, entry) -> Rule:
         if until is None:
             raise SlotError(f"turn.slots.{name}.until is a local time like 2026-01-31T02:00: when the slot goes back "
                             f"to one build and drops its env")
-    return Rule(name, entry.get("count", 1), until, entry.get("jobs"), dict(env))
+    pool = entry.get("counts_in")
+    if pool is not None and not (isinstance(pool, str) and NAME.match(pool)):
+        raise SlotError(f"turn.slots.{name}.counts_in is a slot name in lowercase letters and digits: the slot whose "
+                        f"places this slot's builds also take")
+    return Rule(name, entry.get("count", 1), until, entry.get("jobs"), dict(env), pool)

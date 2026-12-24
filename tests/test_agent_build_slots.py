@@ -417,6 +417,14 @@ class RoutedTurn(SlotCase, ProjectCase):
         self.assertIsNone(run)
         self.assertIn("the linux queue is not ready (out | last line)", self.said[-1])
 
+    def test_a_second_slot_that_counts_in_the_queues_own_never_serves_the_run(self):
+        self.write_lanes(LANES | {"turn": {"queues": QUEUES, "slots": {"wsl": {"counts_in": "build"}}},
+                                  "status": {"verify_dir": str(self.root)}})
+        self.place(winpid=LIVE)
+        run, slot = self.serve(sleep=waited)
+        self.assertEqual((run, slot.q.held, self.ran), (None, None, []))
+        self.assertIn("turn: this run stays on the build lock: the wsl build lock counts in it", self.said[-1])
+
     def test_only_an_opted_in_run_with_exactly_the_routes_arguments_is_routed(self):
         self.place(winpid=LIVE)
         for label, kwargs in (("not opted in", {"env": {}}), ("opted out", {"env": {turn_route.ENV: "0"}}),

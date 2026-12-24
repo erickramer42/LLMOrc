@@ -15,6 +15,7 @@ from typing import Callable, NamedTuple
 from agent_tools import build_slots, lane_status, test_lock
 
 MARKER = "AGENT_TOOLS_BUILD_LOCK"
+MARKER_SEP = "|"
 NAME = build_slots.DEFAULT
 TEST_NAME = "verify"
 MEMORY_MARK = "memory-wait"
@@ -234,16 +235,20 @@ class BuildLock:
     marker: str = ""
     rule: build_slots.Rule = field(default_factory=build_slots.Rule)
     settle_s: float = SETTLE_S
+    pool: "BuildLock | None" = None
 
     @classmethod
     def of(cls, tests: test_lock.Queue, min_free_gb: float = 0.0, environ: dict | None = None,
-           rule: build_slots.Rule | None = None, **readers):
-        """The slot's build line beside a test queue: its folder, identity and fakes; the default slot without a rule."""
+           rule: build_slots.Rule | None = None, pool_rule: build_slots.Rule | None = None, **readers):
+        """The slot's build line beside a test queue: its folder, identity and fakes; the default slot without a rule.
+        A rule that counts in a pool gets that pool's line too, given as `pool_rule`, with no memory floor of its own."""
         rule = rule or build_slots.Rule()
+        environ = dict(os.environ) if environ is None else environ
         q = test_lock.Queue(tests.root, rule.line, tests.me, is_alive=tests.is_alive, clock=tests.clock,
                             sleep=tests.sleep, windows=tests.windows, table=tests.table,
                             room=lambda: rule.room(tests.clock()), start_of=tests.start_of)
-        return cls(q, min_free_gb, dict(os.environ) if environ is None else environ, rule=rule, **readers)
+        pool = cls.of(tests, 0.0, environ, pool_rule, **readers) if rule.counts_in and pool_rule else None
+        return cls(q, min_free_gb, environ, rule=rule, pool=pool, **readers)
 
     def _alive(self, folder: Path) -> bool:
         return self.q.alive(folder)
@@ -251,13 +256,26 @@ class BuildLock:
     def passes_through(self) -> bool:
         """Whether this run sits inside a command that holds a place in this slot: its marker holds the nonce written
         in that lock folder and names the folder, and the holder still runs. Any other marker is ignored."""
-        nonce, _, path = self.environ.get(MARKER, "").partition("@")
+        return any(self._passes(part) for part in self.environ.get(MARKER, "").split(MARKER_SEP))
+
+    def _passes(self, marker: str) -> bool:
+        nonce, _, path = marker.partition("@")
         folder = next((f for f in self.q.locks() if normal(str(f)) == normal(path)), None) if nonce else None
         return bool(folder and nonce == test_lock.file_text(folder / "nonce") and self._alive(folder))
 
+    def markers(self) -> str:
+        """The markers of the places this run holds or passes through, its pool's too, joined by MARKER_SEP."""
+        parts = [p for m in (self.marker, self.pool.markers() if self.pool else "") for p in m.split(MARKER_SEP) if p]
+        return MARKER_SEP.join(dict.fromkeys(parts))
+
     def child_env(self, env: dict) -> dict:
-        """The build's environment: the slot rule's env while it stands, and the marker of the place held."""
-        return {**env, **self.rule.build_env(self.q.clock()), **({MARKER: self.marker} if self.marker else {})}
+        """The build's environment: the slot rule's env while it stands, and the markers of the places held."""
+        marker = self.markers()
+        return {**env, **self.rule.build_env(self.q.clock()), **({MARKER: marker} if marker else {})}
+
+    def pool_queues(self) -> tuple:
+        """The pool's line while this run holds a place in it, so its holder file names the running command too."""
+        return (self.pool.q,) if self.pool is not None and self.pool.q.held is not None else ()
 
     def free_now(self) -> bool:
         """Whether a run would take a place at once: fewer live builds than places, and nobody in line."""
@@ -272,9 +290,13 @@ class BuildLock:
         """Waits in line for a place in the slot, then for the floor of free memory; a nested run and a run that
         already holds its place take nothing. Inside a command that holds the test lock, a run that would wait at
         all, for a place, the settle wait or the floor, gives that lock back to the test line before it waits and
-        takes it again with the place (ADR-0170)."""
+        takes it again with the place (ADR-0170). A slot that counts in a pool takes the pool's place first, the same
+        way, then its own (ADR-0168)."""
         if self.q.held is not None:
             return
+        if self.pool is not None:
+            self.pool.environ = self.environ
+            self.pool.take(priority, command, say)
         if self.passes_through():
             self.nested = True
             self.marker = self.environ[MARKER]
@@ -323,10 +345,11 @@ class BuildLock:
         """Before the floor is read: waits while a build in another place took its place first and has not started,
         or started less than settle_s ago, so the memory that build takes is counted against the floor."""
         mine = (_mtime(self.q.held / "tree") or 0.0, self.q.held.name)
+        own = {self.q.held, *(q.held for q in self.pool_queues())}
         while True:
             left = 0.0
             for _, _, folder in build_slots.lock_folders(self.q.root):
-                if folder == self.q.held or not self._alive(folder):
+                if folder in own or not self._alive(folder):
                     continue
                 started = _mtime(folder / STARTED)
                 if started is not None:
@@ -371,6 +394,8 @@ class BuildLock:
     def drop(self) -> None:
         self.q.release()
         self.marker = ""
+        if self.pool is not None:
+            self.pool.drop()
 
     def give_back(self) -> None:
         """The place handed to the next in line, and this run's ticket back where it stood."""

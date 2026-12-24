@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
-from agent_tools import generated_files, mutants, precheck_checks, stale_pins, ui_screens, weakened_tests
+from agent_tools import generated_files, mutants, precheck_checks, proc_tree, stale_pins, ui_screens, weakened_tests
 
 WORKFLOW = ".github/workflows/ci.yml"
 NOT_READ = "not read: git diff failed"
@@ -48,11 +48,11 @@ class Result(NamedTuple):
 
 
 def run_process(argv: List[str], cwd: str, env: Optional[dict] = None) -> Tuple[int, str]:
-    """Exit status (127 when the program is missing, 124 on a timeout) and stdout and stderr together."""
+    """Exit status (127 when the program is missing, 124 on a timeout) and stdout and stderr together; a timeout, an
+    interrupt or a stop signal ends the command's whole tree, a wsl.exe script's Linux processes too."""
     full = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", **(env or {})}
     try:
-        done = subprocess.run(mutants.with_git_bash(argv), cwd=cwd, env=full, stdin=subprocess.DEVNULL, capture_output=True,
-                              timeout=TIMEOUT, check=False)
+        done = proc_tree.run(mutants.with_git_bash(argv), cwd, full, TIMEOUT)
     except FileNotFoundError:
         return 127, f"{argv[0]}: not found"
     except mutants.PlanError as exc:
