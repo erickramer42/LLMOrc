@@ -23,6 +23,7 @@ from tasks import (
     pr_rules,
     pr_settled,
     pr_verify,
+    text_stand_in,
 )
 from tasks.board import CLAIMED, DONE, FAILED, OPEN, WITHDRAWN, Board, TaskError, _now
 from tasks.pr_github import Checks, GitHub, NotGreen
@@ -317,25 +318,28 @@ def record_path(board: Board, repo: str, number: int, head: str) -> Path:
 
 
 def _save(path: Path, record: dict) -> None:
+    """Writes the record, dropping a stand-in for a held review that a review posted since supersedes
+    (text_stand_in.settle)."""
+    text_stand_in.settle(record)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(record, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
 def _post(gh: GitHub, proj: Project, number: int, head: str, event: str, body: str) -> dict:
-    """The posted review. One the text check holds posts nothing and raises TextHeld before its route saves
-    anything of it, a held REQUEST_CHANGES posting fixed words in its place (standing); the hold lives in the held
-    texts, and once a person releases it the route runs again from the record as the pass left it, the text check
-    letting that very body through."""
+    """The posted review. One the text check holds posts nothing and raises TextHeld (its event named) before its
+    route saves anything of it, a held REQUEST_CHANGES posting fixed words in its place (standing); pr-watch keeps
+    its stand-in in the head record (text_stand_in), and once a person releases it the route runs again from the
+    record, the text check letting that very body through."""
     _denied(proj, body)
     try:
         post_text.check(f"the {event} review at {head[:12]}", body)
     except post_text.TextHeld as held:
         if event == REQUEST_CHANGES:
             held.standing = _post_fixed(gh, number, head)
-        held.at = (proj.name, int(number), head)
+        held.at, held.event = (proj.name, int(number), head), event
         raise
     review_id = gh.post_review(number, head, event, body)
-    post_text.sent(body, review=True)
+    post_text.sent(body, event)
     return {"event": event, "id": review_id, "posted_utc": _now(), "body": body}
 
 
@@ -346,13 +350,18 @@ def _denied(proj: Project, body: str) -> None:
 
 def _post_fixed(gh: GitHub, number: int, head: str) -> dict:
     """A held REQUEST_CHANGES still asks for changes on GitHub, in fixed words with no model or project text, so no
-    approval stands and the pull request stays blocked while a person reads the held text; the one standing at the
-    head already, which a held route run again finds on GitHub, is kept rather than posted twice."""
+    approval stands and the pull request stays blocked while a person reads the held text. The one this hold posted
+    (post_text.standing_id) is kept rather than posted twice while GitHub still lists it at the head in those words
+    as requesting changes, with no later review by its account; any other is never taken for it."""
     body = post_text.fixed(number)
-    standing = next((r for r in gh.reviews(number) if r.get("commit_id") == head and r.get("body") == body
-                     and r.get("state") == "CHANGES_REQUESTED"), None)
-    if standing:
-        return {"event": REQUEST_CHANGES, "id": standing["id"], "posted_utc": _now(), "body": body}
+    standing = post_text.standing_id()
+    listed = gh.reviews(number) if standing is not None else []
+    at = next((k for k, r in enumerate(listed) if r.get("id") == standing), None)
+    if at is not None:
+        mine, login = listed[at], (listed[at].get("user") or {}).get("login")
+        if ((mine.get("commit_id"), mine.get("body"), mine.get("state")) == (head, body, "CHANGES_REQUESTED")
+                and login and not any((r.get("user") or {}).get("login") == login for r in listed[at + 1:])):
+            return {"event": REQUEST_CHANGES, "id": standing, "posted_utc": _now(), "body": body}
     post_text.check(f"the fixed REQUEST_CHANGES at {head[:12]}", body)
     return {"event": REQUEST_CHANGES, "id": gh.post_review(number, head, REQUEST_CHANGES, body),
             "posted_utc": _now(), "body": body}
@@ -804,8 +813,7 @@ def _review(board: Board, project: str, number: int, gh: GitHub,
     pull, path, record = _at_head(board, proj, gh, number)
     head = pull["head"]
     confirmed, refuted = confirmed or {}, refuted or {}
-    if record["review"] and not text_held(record) and not (confirmed or refuted or reread or read_by_hand
-                                                            or full_read):
+    if _review_posted(record) and not (confirmed or refuted or reread or read_by_hand or full_read):
         return record
     _check_replaces(record, number, head, bool(refuted or reread))
     if wait:
@@ -840,12 +848,14 @@ def _review(board: Board, project: str, number: int, gh: GitHub,
     _known_readers(proj, number, view)
     note, why = _approval_note(gh, proj, number, head, event, why, until, require_checks)
     show = _shower(proj, head)
-    stand_in = _set_aside(record)
+    if record["review"] and not text_stand_in.unposted(record):
+        record.setdefault("earlier", []).append(record["review"])
     record["worker"] = view.get("worker")
     extra = _extra_lines(board, proj, number, rows, show, hand, view, why) + carried
-    record["review"] = {**_post(gh, proj, number, head, event,
-                                render(view, event, why, show, checked, gone, extra, reread, kept,
-                                       moved=pr_moves.lines(record))), **({"fixed": stand_in} if stand_in else {})}
+    record["review"] = _post(gh, proj, number, head, event,
+                             render(view, event, why, show, checked, gone, extra, reread, kept,
+                                    moved=pr_moves.lines(record)))
+    text_stand_in.replaced(record)
     pr_rules.keep_refuted(record, in_part, gone, reread, hand, kept)
     pr_rules.keep(board, record, view, rows, gone + dropped)
     pr_pair.settle(board, record, view)
@@ -854,28 +864,16 @@ def _review(board: Board, project: str, number: int, gh: GitHub,
     return record
 
 
-def text_held(record: Optional[dict]) -> bool:
-    """Whether the record's review at its head is the fixed-words REQUEST_CHANGES standing in for one the text check
-    held (pr_watch keeps it there), the held review itself never posted."""
-    return bool(((record or {}).get("review") or {}).get("text_held"))
-
-
-def _set_aside(record: dict) -> Optional[dict]:
-    """Moves the head's review under earlier before a new one posts; the fixed-words stand-in for a held review comes
-    back instead, for the new review to keep (fixed), where its dismissal finds it."""
-    review = record["review"]
-    if review and review.get("text_held"):
-        return {k: v for k, v in review.items() if k != "text_held"}
-    if review:
-        record.setdefault("earlier", []).append(review)
-    return None
+def _review_posted(record: dict) -> bool:
+    """Whether the record has a posted review, a stand-in for one that never posted (text_stand_in) being none."""
+    return bool(record["review"]) and not text_stand_in.unposted(record)
 
 
 def _check_replaces(record: dict, number: int, head: str, replaces_changes: bool) -> None:
-    """Refuses to replace a posted review the call may not replace; a review that never posted, a held one's
-    fixed-words stand-in, is no refusal."""
+    """Refuses to replace a posted review the call may not replace; a stand-in for a review that never posted
+    (text_stand_in) is no refusal."""
     replaces = (COMMENT, REQUEST_CHANGES) if replaces_changes else (COMMENT,)
-    if record["review"] and not text_held(record) and record["review"]["event"] not in replaces:
+    if record["review"] and not text_stand_in.unposted(record) and record["review"]["event"] not in replaces:
         raise TaskError(f"#{number} at {head[:12]} already has a {record['review']['event']} review")
 
 

@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tasks import post_text, pr_hand_check, pr_notify, pr_owner_approval, pr_watch, stop_writes  # noqa: E402
+from tasks import post_text, pr_hand_check, pr_notify, pr_owner_approval, pr_watch, stop_writes, text_stand_in  # noqa: E402
 from tasks.board import Board, _now  # noqa: E402
 from tasks.pr_github import TOKEN_VAR, Checks, GitHub  # noqa: E402
 from tasks.pr_review import (  # noqa: E402
@@ -174,6 +174,9 @@ def post(board: Board, proj: Project, gh: GitHub, pull: dict, got: Checks, body:
     prior = record.get("review")
     if prior and prior["event"] != COMMENT:
         raise CallBack(f"#{number} at {head[:12]} already has a {prior['event']} review")
+    unposted = text_stand_in.refusal(record)
+    if unposted:
+        raise CallBack(f"#{number} is not approved: {unposted}")
     now = _open_pull(gh, number)["head"]
     if now != head:
         raise CallBack(moved(head, now))

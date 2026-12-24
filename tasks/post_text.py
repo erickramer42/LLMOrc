@@ -19,6 +19,7 @@ RANK = {"COMMENT": 0, "REQUEST_CHANGES": 1, "APPROVE": 1}
 FIXED = "Pull request #{number}: a review is held for a person; see the project's text holds."
 _RELEASED: contextvars.ContextVar = contextvars.ContextVar("released_texts", default=frozenset())
 _POSTED: contextvars.ContextVar = contextvars.ContextVar("posted_reviews", default=None)
+_STANDING: contextvars.ContextVar = contextvars.ContextVar("standing_fixed", default=None)
 
 
 class TextHeld(Exception):
@@ -30,6 +31,7 @@ class TextHeld(Exception):
         self.standing: Optional[dict] = None
         self.at: Optional[Tuple[str, int, str]] = None
         self.over: Optional[int] = None
+        self.event: Optional[str] = None
         first = self.findings[0]
         super().__init__(f"{what} held for a person, nothing posted: {len(self.findings)} text findings, "
                          f"line {first.line} {first.rule}")
@@ -57,12 +59,24 @@ def in_pass() -> bool:
     return _POSTED.get() is not None
 
 
-def sent(text: str, review: bool = False) -> None:
+def sent(text: str, event: Optional[str] = None) -> None:
     """Counts a checked text that has posted, so a released hold clears (released) once the text it held posts, whatever
-    kind, or a `review` posts at its head."""
+    kind, or a review (its event) at its head that supersedes the held one (stronger)."""
     posted = _POSTED.get()
     if posted is not None:
-        posted.append((digest(text), review))
+        posted.append((digest(text), event))
+
+
+def standing_id() -> Optional[int]:
+    """The id of the fixed-words REQUEST_CHANGES the hold at this head posted, as the block (released) read it."""
+    return _STANDING.get()
+
+
+def stronger(event: Optional[str], what: object) -> bool:
+    """Whether a posted review of the event is at least as strong as the review the hold's what names (RANK), so
+    the held one no longer needs to post; a hold of anything but a review is never superseded so."""
+    held = re.match(r"the (COMMENT|REQUEST_CHANGES|APPROVE) review at ", str(what or ""))
+    return bool(held) and RANK.get(str(event), -1) >= RANK[held.group(1)]
 
 
 def fixed(number: int) -> str:
@@ -172,31 +186,37 @@ def clear(records: Path, project: str, number: int) -> None:
 def superseded(shown: Optional[dict], found: dict) -> bool:
     """Whether the head's record (shown) has a posted review that the released held text (found) no longer needs to
     post: the held text itself, a clear that failed in the pass that posted it, or a review posted since the hold
-    (another than the one that stood when it was held, over) of the same kind or stronger than a held review."""
+    (another than the one that stood when it was held, over) of the same kind or stronger than a held review. Never
+    while the record still keeps the held review's stand-in (held), whose blockers no review has posted."""
     review, released = (shown or {}).get("review"), found.get("released")
     if not released or not isinstance(review, dict) or review.get("text_held"):
         return False
     if digest(str(review.get("body") or "")) == released:
         return True
-    held = re.match(r"the (COMMENT|REQUEST_CHANGES|APPROVE) review at ", str(found.get("what") or ""))
-    return bool(held) and review.get("id") != found.get("over") and (
-        RANK.get(str(review.get("event")), -1) >= RANK[held.group(1)])
+    return (not (shown or {}).get("held") and review.get("id") is not None and review.get("id") != found.get("over")
+            and stronger(review.get("event"), found.get("what")))
 
 
 @contextlib.contextmanager
 def released(records: Path, project: str, number: int, head: str, shown: Optional[dict] = None) -> Iterator[None]:
     """While the block runs, the text a person released for the pull request at this head passes check; a release at
     another head lets nothing through and is cleared, the person having released it. A released hold clears when the
-    block posted (sent) the text it held, or a review, and ends without an error, or when the head's record (shown)
-    has a posted review that supersedes it (superseded)."""
+    block posted (sent) the text it held, or a review at least as strong as the held one (stronger), and ends without
+    an error, or when the head's record (shown) has a posted review that supersedes it (superseded). The block reads
+    the fixed-words review a hold posted at this head (standing_id), the held text's or else the one the head's
+    record keeps with its stand-in, as they stood when it started."""
     found = entry(records, project, number) or {}
     already = superseded(shown, found)
     if found.get("released") and (found.get("head") != head or already):
         clear_quietly(records, project, number)
         found = {}
     ok = {found["released"]} if found.get("released") else set()
-    posted: List[Tuple[str, bool]] = []
-    tokens = _RELEASED.set(frozenset(ok)), _POSTED.set(posted)
+    stand = (shown or {}).get("held") if (shown or {}).get("head") == head else None
+    standing = (found.get("standing") or {}).get("id") if found.get("head") == head else None
+    if standing is None and isinstance(stand, dict):
+        standing = (stand.get("fixed") or {}).get("id")
+    posted: List[Tuple[str, Optional[str]]] = []
+    tokens = _RELEASED.set(frozenset(ok)), _POSTED.set(posted), _STANDING.set(standing)
     done = False
     try:
         yield
@@ -204,7 +224,8 @@ def released(records: Path, project: str, number: int, head: str, shown: Optiona
     finally:
         _RELEASED.reset(tokens[0])
         _POSTED.reset(tokens[1])
-    if done and ok and any(review or text in ok for text, review in posted):
+        _STANDING.reset(tokens[2])
+    if done and ok and any(text in ok or stronger(event, found.get("what")) for text, event in posted):
         clear_quietly(records, project, number)
 
 

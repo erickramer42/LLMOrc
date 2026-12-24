@@ -138,9 +138,12 @@ class Routes(PullTestCase):
         self.watch()
         at_hold, kept = self.records(), self.writes()
         if held:
+            stand_in = any((r or {}).get("held") for name, r in at_hold.items() if name != "labels")
             if (at_hold["labels"] or {}).get("demo"):
-                self.assertEqual(at_hold["labels"]["demo"]["5:reread"]["commented"], False)
+                self.assertEqual((at_hold["labels"]["demo"]["5:reread"]["commented"], stand_in), (False, False))
                 at_hold["labels"] = pre["labels"]
+            elif route.__name__ != "reapproval":
+                self.assertTrue(stand_in)
             self.assertEqual(self.without_stand_in(at_hold), self.without_stand_in(pre))
             self.assertEqual([w for w in self.writes(before) if w[:3] != ("review", "REQUEST_CHANGES",
                                                                            post_text.fixed(5))], [])
@@ -173,6 +176,8 @@ class Routes(PullTestCase):
         out = {}
         for name, record in records.items():
             review = (record or {}).get("review") if name != "labels" else None
+            if name != "labels" and record:
+                record = {k: v for k, v in record.items() if k != "held"}
             if review and review.get("text_held"):
                 record = {**record, "review": None}
             elif review:

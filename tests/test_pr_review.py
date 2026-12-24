@@ -776,9 +776,10 @@ class FlowTests(PullTestCase):
                              [(1, "marketing or generated-prose word"), (5, "em dash")])
             self.assertEqual((bool(held.standing), held.at), (event == REQUEST_CHANGES, ("demo", 5, self.head)))
             standing += [(held.standing["id"], held.standing["body"])] if held.standing else []
-        self.assertEqual(standing, [(standing[0][0], post_text.fixed(5))] * 2)
+        self.assertEqual([b for _, b in standing], [post_text.fixed(5)] * 2)
+        self.assertNotEqual(standing[0][0], standing[1][0])
         self.assertEqual((plain["event"], [(p["event"], p["body"]) for p in self.fake.posted]),
-                         (COMMENT, [(COMMENT, "Checked the diff.\n"), (REQUEST_CHANGES, post_text.fixed(5))]))
+                         (COMMENT, [(COMMENT, "Checked the diff.\n")] + [(REQUEST_CHANGES, post_text.fixed(5))] * 2))
 
     def test_the_token_goes_to_gh_alone_and_is_required(self):
         with mock.patch.dict("os.environ", {"GITHUB_TOKEN": "other"}):

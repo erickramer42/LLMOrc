@@ -1,0 +1,77 @@
+"""A review the text check held, kept as a stand-in the approve, carry, rebase and dismissal paths read as posted."""
+
+import clean_env  # noqa: F401  # isort: skip
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+TESTS = Path(__file__).resolve().parent
+for p in (TESTS.parent, TESTS):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+from tasks import post_text, pr_dismiss, pr_patch_id, pr_reapprove, pr_review, pr_watch  # noqa: E402
+from tasks.pr_review import APPROVE, COMMENT, REQUEST_CHANGES  # noqa: E402
+from test_pr_review import PullTestCase, blocker  # noqa: E402
+
+WORDY = "tick() stops at 10, a robust counter would report the dropped ticks."
+H0, HA, H2 = "0" * 40, "a" * 40, "2" * 40
+
+
+class StandIns(PullTestCase):
+    def save(self, head, **fields):
+        record = {"repo": "owner/demo", "pr": 5, "head": head, "base": "b" * 40, "review": None, **fields}
+        pr_review._save(pr_review.record_path(self.board, "owner/demo", 5, head), record)
+
+    def held(self, event, standing=None):
+        text = "A robust review."
+        held = post_text.TextHeld(f"the {event} review at {HA[:12]}", text, post_text.prose_tells.check_review(text))
+        held.event, held.standing = event, standing
+        return held
+
+    def test_an_older_approval_never_carries_past_a_head_whose_comment_is_held(self):
+        self.save(H0, review={"event": APPROVE, "id": 1, "posted_utc": "2026-12-24T00:00:00Z", "body": "ok"})
+        self.save(HA)
+        pr_watch._text_held(self.board, pr_review.github_project(self.board, "demo"), {"number": 5, "head": HA},
+                            self.held(COMMENT))
+        counts = {H0: "2", HA: "1"}
+        proj = mock.Mock(git=lambda *a: a[1] if a[0] == "merge-base" else counts[a[-1].split("..")[0]])
+        with self.assertRaisesRegex(pr_reapprove.NotEligible, "is a COMMENT"):
+            pr_reapprove._fix_base(proj, pr_reapprove._posted(self.board, "owner/demo", 5), H2)
+
+    def test_a_rebase_never_carries_a_review_held_for_its_text(self):
+        self.save(HA, review={"event": COMMENT, "id": 3, "posted_utc": "2026-12-24T00:00:00Z", "body": "c"})
+        pr_watch._text_held(self.board, pr_review.github_project(self.board, "demo"), {"number": 5, "head": HA},
+                            self.held(REQUEST_CHANGES, {"event": REQUEST_CHANGES, "id": 9, "posted_utc": "x",
+                                                        "body": post_text.fixed(5)}))
+        proj = mock.Mock(git=lambda *a: "m", patch_id=lambda base, head: ("p", 1))
+        self.assertIsNone(pr_patch_id.match(self.board, proj, "owner/demo", 5, H2, "main"))
+
+    def test_the_dismissal_finds_every_nested_fixed_words_review(self):
+        nested = {"event": REQUEST_CHANGES, "id": 8, "posted_utc": "2026-12-24T00:00:02Z",
+                  "fixed": {"event": REQUEST_CHANGES, "id": 7, "posted_utc": "2026-12-24T00:00:01Z"}}
+        self.save(HA, review={"event": COMMENT, "id": 9, "posted_utc": "2026-12-24T00:00:03Z", "fixed": nested})
+        self.assertEqual(sorted(pr_dismiss._stale(self.board, "owner/demo", 5,
+                                                  {"review": {"posted_utc": "9999"}})), [7, 8])
+
+    def test_a_fixed_words_review_another_account_left_is_never_taken_for_the_held_ones(self):
+        first, = pr_watch.watch_once(self.board, "demo", self.gh)
+        self.answer(first.split()[3], [blocker(claim=WORDY)])
+        self.fake.threads["pulls/5/reviews"].append(
+            {"id": 900, "user": {"login": "someone-else"}, "body": post_text.fixed(5),
+             "state": "CHANGES_REQUESTED", "submitted_at": "2099-02-01T00:00:00Z", "commit_id": self.head})
+        self.assertIn("held: text check: the REQUEST_CHANGES review", pr_watch.watch_once(self.board, "demo", self.gh)[0])
+        self.assertEqual([p["event"] for p in self.fake.posted], [REQUEST_CHANGES])
+
+    def test_a_released_hold_stays_when_only_a_weaker_review_posts(self):
+        records = self.board.dir.parent
+        post_text.record(records, "demo", 5, self.head, self.held(APPROVE))
+        post_text.release(records, "demo", 5)
+        with post_text.released(records, "demo", 5, self.head):
+            post_text.sent("another comment", COMMENT)
+        self.assertIsNotNone(post_text.entry(records, "demo", 5))
+
+
+if __name__ == "__main__":
+    unittest.main()

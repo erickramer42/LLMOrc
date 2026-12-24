@@ -8,11 +8,11 @@ from pathlib import Path
 from agent_tools import review
 from agent_tools.logtext import shorten
 from agent_tools.runlog import fit
-from tasks import dispatch_config, dispatch_state, post_text, pr_escalate, pr_pair, pr_watch
+from tasks import dispatch_config, dispatch_state, post_text, pr_escalate, pr_pair, pr_watch, text_stand_in
 from tasks.board import FAILED, Board, TaskError, records_dir
 from tasks.pr_actions import AUTHOR, CHECKS, OWNER, REVIEWER
 from tasks.pr_github import Checks, GitHub
-from tasks.pr_review import APPROVE, COMMENT, REQUEST_CHANGES
+from tasks.pr_review import APPROVE, COMMENT, REQUEST_CHANGES, record_path
 from tasks.projects import ProjectError, load_project, projects_path
 
 MAX_PULLS = 100
@@ -152,6 +152,17 @@ def _failed_read(board: Board, record: dict | None) -> bool:
         return False
 
 
+def _held_at(board: Board, repo: str, number: int, head: str) -> dict | None:
+    """The head's record with the review held for its text read in place of the posted one (text_stand_in), or
+    None when the head keeps no such review."""
+    path = record_path(board, repo, number, head)
+    try:
+        here = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+    except (OSError, ValueError):
+        return None
+    return text_stand_in.as_posted(here) if text_stand_in.held(here) else None
+
+
 def report(gh: Gh, proj, records: Path | None = None) -> Report:
     records = records or records_dir()
     board = Board(records / "tasks")
@@ -162,7 +173,7 @@ def report(gh: Gh, proj, records: Path | None = None) -> Report:
     for row in gh.open_pulls():
         number, head = int(row["number"]), row["headRefOid"]
         posted = review.posted(gh.repo, number, records / "pr_reviews")
-        record = posted[-1] if posted else None
+        record = _held_at(board, gh.repo, number, head) or (posted[-1] if posted else None)
         pull = Pull(number, head, bool(row.get("isDraft")), row.get("mergeStateStatus") or "UNKNOWN",
                     gh.checks(head, cancels), record, _hold(records, proj, holds, number, head, record))
         pull.failed_read = pull.at_head and _failed_read(board, record)

@@ -317,19 +317,35 @@ class ApproveAtGreenTests(PullTestCase):
         self.assertEqual([(p["event"], p["body"]) for p in self.fake.posted], [(APPROVE, wordy)])
         self.assertIsNone(post_text.entry(self.board.dir.parent, "demo", 5))
 
-    def test_a_clean_approval_over_a_held_comment_clears_that_hold_once_released(self):
+    def test_a_request_for_changes_held_over_a_posted_comment_stops_the_approval(self):
+        self.fake.pull["labels"] = [{"name": "safety"}]
+        first, = pr_watch.watch_once(self.board, "demo", self.gh)
+        self.answer(first.split()[3], [blocker(severity="concern")])
+        self.assertIn("posted: COMMENT", pr_watch.watch_once(self.board, "demo", self.gh)[0])
+        text = "A robust blocker."
+        held = post_text.TextHeld(f"the REQUEST_CHANGES review at {self.head[:12]}", text,
+                                  post_text.prose_tells.check_review(text))
+        held.event, held.standing = REQUEST_CHANGES, {"event": REQUEST_CHANGES, "id": 99, "posted_utc": "x",
+                                                      "body": post_text.fixed(5)}
+        pr_watch._text_held(self.board, pr_review.github_project(self.board, "demo"),
+                            {"number": 5, "head": self.head}, held)
+        self.assertEqual((self.go(), [p["event"] for p in self.fake.posted]), (1, [COMMENT]))
+        self.assertIn("REQUEST_CHANGES review at", self.sent[-1][1])
+
+    def test_a_head_whose_comment_is_held_is_not_approved_until_that_comment_posts(self):
         self.fake.pull["labels"] = [{"name": "safety"}]
         first, = pr_watch.watch_once(self.board, "demo", self.gh)
         self.answer(first.split()[3], [blocker(severity="concern", claim="A robust counter.")])
         self.assertIn("held: text check: the COMMENT review", pr_watch.watch_once(self.board, "demo", self.gh)[0])
-        self.assertEqual(self.go(), 0)
+        self.assertEqual((self.go(), self.fake.posted), (1, []))
+        self.assertIn(f"the COMMENT review at {self.head[:12]} is held for its text", self.sent[-1][1])
         pr_watch.hold(self.board, "demo", 5, None)
         records = self.board.dir.parent
-        self.assertIn("released", post_text.holding(records, "demo", 5, self.head))
-        self.assertIn("reviewed: APPROVE", pr_watch.watch_once(self.board, "demo", self.gh)[0])
+        self.assertIn("posted: COMMENT", pr_watch.watch_once(self.board, "demo", self.gh)[0])
+        self.assertEqual(self.go(), 0)
         self.assertEqual((post_text.entry(records, "demo", 5), post_text.holding(records, "demo", 5, self.head)),
                          (None, None))
-        self.assertEqual([p["event"] for p in self.fake.posted], [APPROVE])
+        self.assertEqual([p["event"] for p in self.fake.posted], [COMMENT, APPROVE])
 
 
 if __name__ == "__main__":

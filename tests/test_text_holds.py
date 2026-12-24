@@ -283,11 +283,9 @@ class HeldTexts(PullTestCase):
         pr_watch.hold(self.board, "demo", 5, None)
         self.assertIn("blocked: refused text in title", self.watch()[0])
         self.assertIn("blocked: refused text in title", self.watch()[0])
-        self.fake.pull["title"] = "Count ticks"
-        self.assertIn("held: text check: the APPROVE review", self.watch()[0])
         self.assertNotIn(APPROVE, [e for e, _ in self.posted()])
+        self.fake.pull["title"] = "Count ticks"
         records = self.board.dir.parent
-        pr_watch.hold(self.board, "demo", 5, None)
         self.assertIn("posted: APPROVE", self.watch()[0])
         self.assertEqual(([e for e, _ in self.posted()][-1], post_text.holding(records, "demo", 5, self.head)),
                          (APPROVE, None))
@@ -329,7 +327,7 @@ class HeldTexts(PullTestCase):
         self.assertIn("released, not posted, the step at this head said: ", said)
         self.assertIn("pr-hold --project demo --pr 5 --release` again, once no hand or label reason is left, ends",
                       said)
-        self.assertIsNone(self.record()["review"])
+        self.assertEqual((self.record()["review"], self.record()["held"]["event"]), (None, APPROVE))
         self.assertEqual((self.dispatch()[0]["state"], self.posted()), ("held", []))
         self.fake.status = green
         self.assertIn("posted: APPROVE", self.watch()[0])
@@ -348,8 +346,8 @@ class HeldTexts(PullTestCase):
                 line, = pr_watch.watch_once(self.board, "demo", self.gh, drafts=True)
                 self.assertIn("held: text check: the COMMENT review", line)
                 self.assertEqual(self.posted(), [])
-                self.assertEqual((self.record()["review"], post_text.entry(self.board.dir.parent, "demo", 5)
-                                  .get("released")), (None, None))
+                self.assertEqual((self.record()["held"]["event"], post_text.entry(self.board.dir.parent, "demo", 5)
+                                  .get("released")), (COMMENT, None))
 
     def test_a_released_approval_whose_blocker_a_hand_check_then_confirms_is_not_posted(self):
         self.configure(hand_check_blockers=True)
@@ -418,7 +416,8 @@ class HeldTexts(PullTestCase):
         self.fake.status = RED
         self.assertIn("checks failed, the approval is not posted", self.watch()[0])
         self.assertEqual(pr_watch.hold(self.board, "demo", 5, None), {})
-        self.assertEqual((post_text.entry(self.board.dir.parent, "demo", 5), self.record()["review"]), (None, None))
+        self.assertEqual((post_text.entry(self.board.dir.parent, "demo", 5), self.record()["held"]["event"]),
+                         (None, APPROVE))
         self.fake.status = {"statuses": [{"context": "ci-result", "state": "success"}]}
         self.assertIn("held: text check: the APPROVE review", self.watch()[0])
         self.assertEqual(self.posted(), [])
@@ -489,7 +488,7 @@ class HeldTexts(PullTestCase):
         self.configure(workers=["someone-else"])
         pr_watch.hold(self.board, "demo", 5, None)
         self.assertIn("error: #5 was read by lumo, not one of demo's workers", self.watch()[0])
-        self.assertEqual((self.posted(), self.record()["review"]), ([], None))
+        self.assertEqual((self.posted(), self.record()["held"]["event"]), ([], APPROVE))
 
 
 class LabelHolds(PullTestCase):

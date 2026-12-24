@@ -38,7 +38,9 @@ class FakeGitHub:
 class HubWrites(unittest.TestCase):
     def setUp(self):
         self.run = mock.Mock(return_value=completed("https://github.com/o/r/pull/7\n"))
-        self.hub = Hub("o/r", run=self.run, token="t")
+        acts = tempfile.TemporaryDirectory()
+        self.addCleanup(acts.cleanup)
+        self.hub = Hub("o/r", run=self.run, acts=Path(acts.name))
         patch = mock.patch("tasks.dispatch_hub.stop_writes.check")
         patch.start()
         self.addCleanup(patch.stop)

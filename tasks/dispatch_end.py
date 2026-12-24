@@ -8,7 +8,16 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from agent_tools import person_review, review
-from tasks import dispatch_acts, dispatch_cold, dispatch_hold, dispatch_state, post_text, pr_hand_check, pr_review
+from tasks import (
+    dispatch_acts,
+    dispatch_cold,
+    dispatch_hold,
+    dispatch_state,
+    post_text,
+    pr_hand_check,
+    pr_review,
+    text_stand_in,
+)
 from tasks.board import Board, records_dir
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import Hub, HubError, Pull
@@ -128,13 +137,16 @@ def held_items(cfg: Config, pull: Pull) -> List[str]:
 
 def _text_hold(cfg: Config, pull: Pull) -> List[str]:
     """A review or comment the text check held at the head never posted, so GitHub's review state does not show it:
-    the hold's text, unless the head's record shows the released text posted."""
+    the hold's text, unless the head's record shows the released text posted, else a COMMENT or REQUEST_CHANGES the
+    head's record keeps held (text_stand_in), which no review has posted since."""
     try:
         records = records_dir()
         path = pr_review.record_path(Board(records / "tasks"), cfg.github, pull["number"], pull["head"])
         shown = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
-        why = post_text.holding(records, cfg.project, pull["number"], pull["head"],
-                                shown if isinstance(shown, dict) else None)
+        shown = shown if isinstance(shown, dict) else None
+        unposted = text_stand_in.refusal(shown)
+        why = post_text.holding(records, cfg.project, pull["number"], pull["head"], shown) or (
+            f"{post_text.TEXT}{unposted}" if unposted else None)
     except UNREAD as exc:
         raise ReviewUnread(f"the held texts: {exc}") from None
     return [f"blocker {why[:CLAIM_CHARS]}"] if why else []
