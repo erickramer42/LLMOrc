@@ -209,6 +209,17 @@ class JobFiles(unittest.TestCase):
             pr_github.GitHub("o/demo", token="review", run=run).reviews(7)
         self.assertEqual(run.call_args.kwargs["env"]["GH_TOKEN"], "review")
 
+    def test_on_windows_a_runner_and_its_prepare_get_programfiles_x86_under_the_name_git_bash_reads(self):
+        cfg = make_config(self.root)
+        base = {"PROGRAMFILES(X86)": "C:\\Program Files (x86)", "PROGRAMFILES": "C:\\Program Files", "WINDIR": "C:\\Windows",
+                "PATH": "C:\\bin", "HAVNE_VS_DIR": "D:\\vs"}
+        with mock.patch.object(dispatch_env, "WINDOWS", True):
+            out = dispatch_env.process_env(cfg, base)
+        self.assertEqual(out, {"ProgramFiles(x86)": "C:\\Program Files (x86)", "ProgramFiles": "C:\\Program Files",
+                               "windir": "C:\\Windows", "PATH": "C:\\bin", "HAVNE_VS_DIR": "D:\\vs"})
+        with mock.patch.object(dispatch_env, "WINDOWS", False):
+            self.assertEqual(dispatch_env.process_env(cfg, base), base)
+
     def test_the_client_bash_timeout_is_a_ceiling_past_the_tool_budget_so_a_wait_in_the_build_line_is_not_cut_off(self):
         ceiling = str(dispatch_env.CLIENT_TOOL_CEILING_MIN * 60_000)
         self.assertGreater(dispatch_env.CLIENT_TOOL_CEILING_MIN, 8 * 60)
