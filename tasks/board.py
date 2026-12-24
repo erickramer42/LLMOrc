@@ -26,6 +26,7 @@ import json
 import os
 import re
 import secrets
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -70,6 +71,7 @@ ID_TRIES = 8
 MAX_ATTEMPTS = 2   # the answer, then one retry of its rejected items
 LOCK_WAIT_S = 5.0
 LOCK_STALE_S = 30.0
+LOCK_BEAT_S = 5.0
 SIDES = ("A", "B")
 
 
@@ -562,35 +564,45 @@ class Board:
         return None
 
     def _claim_locked(self, task_id: str, worker: str) -> dict:
+        """A read another worker split since claim resolved its part claims
+        the part open to this worker (_split_part), once the read's lock is
+        released."""
         with self._locked(task_id) as task:
-            if self._lapse(task):
-                self._write(task)
-            if task["state"] in FINISHED:
-                raise TaskError(f"task {task_id} is {task['state']}")
-            if not _may_claim(task, worker) and self._stale_for(task, worker, _utc()):
-                pool = self._project(task["project"]).pool_workers + "*"
-                task["workers"] = [pool]
-                task.setdefault("fallbacks", []).append({
-                    "worker": None, "pool": pool, "held_utc": _now(),
-                    "stale_minutes": self._project(task["project"]).pool_stale_minutes})
-            if not _may_claim(task, worker):
-                raise TaskError(f"task {task_id} is held for workers matching "
-                                f"{', '.join(task['workers'])}")
-            if task["state"] == CLAIMED and task["claim"]["worker"] != worker:
-                raise TaskError(f"task {task_id} is claimed by another worker")
-            if task["state"] == CLAIMED and task["claim"].get("code") != LOADED_CODE:
-                task["claim"]["superseded_utc"] = _now()
-                _release(task, "superseded_claims")
-            if task["state"] == OPEN:
-                self._refuse_moved_rules(task)
-                first = board_split.split(self, task, worker, POSTED_BY_PR, _now())
-                if first:
-                    return self._claim_locked(first, worker)
-                task["claim"] = self._claim(task, worker)
-                task["state"] = CLAIMED
-            bundle = _bundle(task, self.dir)
-            task["cost"]["claim_chars"] += _chars(bundle)
+            if task["state"] != SPLIT:
+                return self._claim_held(task, worker)
+        return self._claim_locked(self._split_part(task_id, worker), worker)
+
+    def _claim_held(self, task: dict, worker: str) -> dict:
+        """The claim of a task whose lock is held: _claim_locked's body."""
+        task_id = task["task_id"]
+        if self._lapse(task):
             self._write(task)
+        if task["state"] in FINISHED:
+            raise TaskError(f"task {task_id} is {task['state']}")
+        if not _may_claim(task, worker) and self._stale_for(task, worker, _utc()):
+            pool = self._project(task["project"]).pool_workers + "*"
+            task["workers"] = [pool]
+            task.setdefault("fallbacks", []).append({
+                "worker": None, "pool": pool, "held_utc": _now(),
+                "stale_minutes": self._project(task["project"]).pool_stale_minutes})
+        if not _may_claim(task, worker):
+            raise TaskError(f"task {task_id} is held for workers matching "
+                            f"{', '.join(task['workers'])}")
+        if task["state"] == CLAIMED and task["claim"]["worker"] != worker:
+            raise TaskError(f"task {task_id} is claimed by another worker")
+        if task["state"] == CLAIMED and task["claim"].get("code") != LOADED_CODE:
+            task["claim"]["superseded_utc"] = _now()
+            _release(task, "superseded_claims")
+        if task["state"] == OPEN:
+            self._refuse_moved_rules(task)
+            first = board_split.split(self, task, worker, POSTED_BY_PR, _now())
+            if first:
+                return self._claim_locked(first, worker)
+            task["claim"] = self._claim(task, worker)
+            task["state"] = CLAIMED
+        bundle = _bundle(task, self.dir)
+        task["cost"]["claim_chars"] += _chars(bundle)
+        self._write(task)
         return bundle
 
     def _refuse_moved_rules(self, task: dict) -> None:
@@ -803,13 +815,18 @@ def _expired_claim(task: dict, worker: str) -> Optional[dict]:
 
 @contextlib.contextmanager
 def _lock_file(lock: Path, busy: str):
-    """Holds a lock file, created exclusively; one older than LOCK_STALE_S is
-    taken over, and one held past LOCK_WAIT_S refuses with busy."""
+    """Holds a lock file, created exclusively and holding the holder's nonce;
+    one older than LOCK_STALE_S is a dead holder's and is taken over, and one
+    held past LOCK_WAIT_S refuses with busy. A live holder refreshes the
+    file's time every LOCK_BEAT_S, so a long hold (a git worktree add, a
+    split's submits) never reads as stale, and it deletes the file only while
+    it holds its own nonce, so a holder that was taken over never deletes the
+    newcomer's lock."""
+    nonce = secrets.token_hex(8)
     deadline = time.monotonic() + LOCK_WAIT_S
     while True:
         try:
-            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
-            break
+            handle = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
         except FileExistsError:
             try:
                 if time.time() - lock.stat().st_mtime > LOCK_STALE_S:
@@ -820,10 +837,40 @@ def _lock_file(lock: Path, busy: str):
             if time.monotonic() > deadline:
                 raise TaskError(busy) from None
             time.sleep(0.05)
+            continue
+        try:
+            os.write(handle, nonce.encode("ascii"))
+        finally:
+            os.close(handle)
+        break
+    stop = threading.Event()
+    beat = threading.Thread(target=_beat, args=(lock, nonce, stop), daemon=True)
+    beat.start()
     try:
         yield
     finally:
-        lock.unlink(missing_ok=True)
+        stop.set()
+        beat.join()
+        if _holds(lock, nonce):
+            lock.unlink(missing_ok=True)
+
+
+def _holds(lock: Path, nonce: str) -> bool:
+    try:
+        return lock.read_text(encoding="ascii") == nonce
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def _beat(lock: Path, nonce: str, stop: threading.Event) -> None:
+    """Refreshes the lock's time while its holder holds it."""
+    while not stop.wait(LOCK_BEAT_S):
+        if not _holds(lock, nonce):
+            return
+        try:
+            os.utime(lock)
+        except OSError:
+            return
 
 
 def _claim_checkout(proj: Project, commit: str, tracked: List[str]) -> Tuple[Path, bool]:

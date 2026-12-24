@@ -5,7 +5,9 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
+import unittest
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -28,6 +30,7 @@ from tasks import (  # noqa: E402
     pr_service,
     worker_pool,
 )
+from tasks.board import TaskError  # noqa: E402
 from tasks.projects import ProjectError  # noqa: E402
 from test_pr_review import NEW_LINE, PullTestCase, blocker  # noqa: E402
 from test_tasks import at  # noqa: E402
@@ -265,6 +268,23 @@ class PoolTests(PullTestCase):
         self.assertEqual(pool_replay.prune(self.board, "demo"), 1)
         self.assertTrue(pool_replay.journal_of(self.board, "demo", open_id).path.exists())
         self.assertFalse(pool_replay.journal_of(self.board, "demo", gone_id).path.exists())
+
+    def test_a_journal_is_kept_while_its_task_is_busy_and_pruned_once_it_is_gone(self):
+        task_id = self.post(6)
+        pool_replay.keep(pool_replay.journal_of(self.board, "demo", task_id), "k", "r", {})
+        stray = pool_replay.journal_of(self.board, "demo", "task_20200101_000000_abcdef")
+        pool_replay.keep(stray, "k", "r", {})
+        real = self.board.peek
+
+        def peek(tid):
+            if tid == task_id:
+                raise TaskError(f"task {task_id} is busy; try again")
+            return real(tid)
+
+        with mock.patch.object(self.board, "peek", side_effect=peek):
+            self.assertEqual(pool_replay.prune(self.board, "demo"), 1)
+        self.assertTrue(pool_replay.journal_of(self.board, "demo", task_id).path.exists())
+        self.assertFalse(stray.path.exists())
 
     def test_a_reply_is_read_for_its_one_object_whether_bare_fenced_or_among_prose(self):
         answer = json.dumps({"items": [blocker()], "note": NOTE})
@@ -590,3 +610,29 @@ class PoolTests(PullTestCase):
         health = self.run_pool(FakeCli(*[{"items": [], "note": NOTE}] * 2))
         self.assertEqual(sorted(r["task_id"] for r in health["last_pass"]["reads"]), sorted(tasks))
         self.assertNotIn("sample", health)
+
+
+class LedgerCostTests(unittest.TestCase):
+    """A ledger cost that is not a spend fails closed (an unreadable ledger claims nothing)."""
+
+    def test_a_nan_infinite_or_negative_ledger_cost_raises_and_the_cap_holds(self):
+        when = datetime.now().astimezone()
+        day = pool_budget.day_of(when)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        ledger = Path(tmp.name) / "ledger.jsonl"
+        for name, bad in (("NaN", "NaN"), ("infinity", "Infinity"), ("minus infinity", "-Infinity"),
+                          ("negative", "-25.0")):
+            with self.subTest(name):
+                ledger.write_text(json.dumps({"day": day, "cost_usd": 30.0}) + "\n"
+                                  + '{"day": "' + day + '", "cost_usd": ' + bad + "}\n", encoding="utf-8")
+                with self.assertRaisesRegex(TaskError, "line 2 is not a ledger entry"):
+                    pool_budget.entries(ledger)
+                with self.assertRaises(TaskError):
+                    pool_budget.today(ledger, when, pool_budget.Limits(10.0, 5.0))
+
+    def test_a_reported_cost_that_is_not_a_spend_is_no_cost(self):
+        for bad in (float("nan"), float("inf"), float("-inf"), -1.0, True):
+            with self.subTest(bad):
+                self.assertIsNone(worker_pool._cost({"total_cost_usd": bad}))
+        self.assertEqual(worker_pool._cost({"total_cost_usd": 0.25}), 0.25)

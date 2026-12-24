@@ -1,6 +1,7 @@
 """The worker pool's entry in projects.json, its cost ledger and the stage of a local day's spend (ADR-0006); files only, no network."""
 
 import json
+import math
 import re
 from datetime import date, datetime
 from pathlib import Path
@@ -35,7 +36,9 @@ class Limits(NamedTuple):
 
 
 def _dollars(v) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool)
+    """A finite number, never a bool: NaN and the infinities fail every cap's
+    comparison, so they would read as room under it."""
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
 
 def limits(project: str, entry: dict) -> Limits:
@@ -402,9 +405,16 @@ def append(path: Path, entries: List[dict]) -> None:
         f.writelines(json.dumps(e, ensure_ascii=False) + "\n" for e in entries)
 
 
+def spend(value) -> bool:
+    """Whether a value is a spend: a finite number of zero or more (_dollars);
+    a negative would read as room under a cap."""
+    return _dollars(value) and value >= 0
+
+
 def entries(path: Path) -> List[dict]:
     """Every ledger entry, cost as a float; raises TaskError on a line that
-    is not a ledger entry, so an unreadable ledger claims nothing."""
+    is not a ledger entry or whose cost is not a spend, so an
+    unreadable ledger claims nothing."""
     rows = []
     if not path.is_file():
         return rows
@@ -412,9 +422,9 @@ def entries(path: Path) -> List[dict]:
         try:
             item = json.loads(text)
             item["cost_usd"] = float(item["cost_usd"])
-            if not isinstance(item["day"], str):
+            if not isinstance(item["day"], str) or not spend(item["cost_usd"]):
                 raise TypeError
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError, OverflowError):
             raise TaskError(f"{path.name} line {n} is not a ledger entry") from None
         rows.append(item)
     return rows

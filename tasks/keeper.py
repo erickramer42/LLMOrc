@@ -90,13 +90,16 @@ def _utc() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def process_running(name: str) -> bool:
+def process_running(name: str) -> Optional[bool]:
+    """Whether the process list holds the name; None when tasklist cannot run, times out or fails, so an unread list is never read as no app."""
     try:
-        out = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {name}", "/FO", "CSV", "/NH"],
-                             capture_output=True, text=True, timeout=20).stdout
+        done = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {name}", "/FO", "CSV", "/NH"],
+                              capture_output=True, text=True, timeout=20)
     except (OSError, subprocess.SubprocessError):
-        return False
-    return name.lower() in out.lower()
+        return None
+    if done.returncode != 0:
+        return None
+    return name.lower() in (done.stdout or "").lower()
 
 
 def free_port() -> int:
@@ -244,7 +247,7 @@ class Driver:
 @dataclass
 class Deps:
     now: Callable[[], datetime] = _utc
-    process_running: Callable[[str], bool] = process_running
+    process_running: Callable[[str], Optional[bool]] = process_running
     free_port: Callable[[], int] = free_port
     launch: Callable[[Config, int], int] = launch
     version: Callable[[int], Optional[dict]] = keeper_cdp.version
@@ -263,7 +266,10 @@ class Keeper:
         port = state.get("port")
         if port and self.deps.version(port):
             return keeper_policy.RUNNING
-        return keeper_policy.NO_PORT if self.deps.process_running(self.cfg.process_name) else keeper_policy.GONE
+        running = self.deps.process_running(self.cfg.process_name)
+        if running is None:
+            return keeper_policy.UNKNOWN
+        return keeper_policy.NO_PORT if running else keeper_policy.GONE
 
     def _killed(self) -> bool:
         stop = _path(self.cfg.kill_switch).is_file() if self.cfg.kill_switch else (self.store.dir / "STOP").is_file()
@@ -435,6 +441,8 @@ class Keeper:
             return {"started": False, "why": "already running with a debug port", "port": state["port"]}
         if app == keeper_policy.NO_PORT:
             return {"started": False, "why": "the app is running without a debug port; close it, then run launch again"}
+        if app == keeper_policy.UNKNOWN:
+            return {"started": False, "why": "the process list could not be read; run launch again"}
         port = self.deps.free_port()
         state.update(port=port, pid=self.deps.launch(self.cfg, port))
         self.store.save(state)

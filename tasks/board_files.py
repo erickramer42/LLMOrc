@@ -1,6 +1,5 @@
 """A task's files as the board reads them: the posted diff, the denylist and quote sources."""
 
-import json
 from typing import TYPE_CHECKING, Dict, List, Optional
 
 from llmorch import adjudication
@@ -76,10 +75,25 @@ def _index_context(proj: Project, commit: str, diff_text: str,
     return {"files": found, "names": names}
 
 
+def _texts(value):
+    """Every string of a value as written: each key and string leaf of its
+    dicts and lists, never JSON-escaped, so a pattern with a backslash, a
+    quote or a newline matches the text the owner listed."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            yield from _texts(key)
+            yield from _texts(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from _texts(item)
+
+
 def _deny(proj: Project, value, what: str) -> None:
-    text = json.dumps(value, ensure_ascii=False)
+    texts = list(_texts(value))
     for pattern in proj.deny_patterns():
-        if pattern.search(text):
+        if any(pattern.search(text) for text in texts):
             raise TaskError(f"{what} matches {proj.name}'s denylist; nothing was sent")
 
 

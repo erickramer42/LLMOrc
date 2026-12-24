@@ -50,7 +50,9 @@ def keep(journal: step_journal.Journal, key: str, reply: str, usage: dict) -> No
 
 
 def prune(board: Board, project: str) -> int:
-    """Deletes the journals of tasks that are no longer open or claimed; the count."""
+    """Deletes the journals of tasks that are gone or no longer open or
+    claimed; the count. A task that is there but cannot be read now (its lock
+    busy) keeps its journal, so a restart still replays its paid calls."""
     where, gone = folder(board, project), 0
     if not where.is_dir():
         return 0
@@ -58,8 +60,18 @@ def prune(board: Board, project: str) -> int:
         try:
             state = board.peek(path.stem)["state"]
         except TaskError:
+            if _stored(board, path.stem):
+                continue
             state = None
         if state not in (OPEN, CLAIMED):
             step_journal.Journal(path).remove()
             gone += 1
     return gone
+
+
+def _stored(board: Board, task_id: str) -> bool:
+    """Whether the board has a record for the id; a name that is no task id has none."""
+    try:
+        return board._path(task_id).is_file()
+    except TaskError:
+        return False

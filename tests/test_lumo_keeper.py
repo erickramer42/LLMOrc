@@ -3,12 +3,14 @@
 import clean_env  # noqa: F401  # isort: skip
 import json
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 TESTS = Path(__file__).resolve().parent
 for p in (TESTS.parent, TESTS):
@@ -90,6 +92,7 @@ class PolicyTest(unittest.TestCase):
             ("kill switch wins over a gone app", snap(killed=True, app=pol.GONE), pol.HOLD, "kill-switch"),
             ("app gone relaunches", snap(app=pol.GONE), pol.RELAUNCH, "app-gone"),
             ("app without a debug port is left alone", snap(app=pol.NO_PORT), pol.HOLD, "app-without-debug-port"),
+            ("an unreadable process list holds", snap(app=pol.UNKNOWN), pol.HOLD, "app-unknown"),
             ("a reply streaming holds", snap(generating=True), pol.HOLD, "generating"),
             ("no notification after the last tool call holds when the page cannot say",
              snap(events=[ev(1, keeper_log.NOTIFY, ""), ev(2)]), pol.HOLD, "reply-not-finished"),
@@ -583,6 +586,30 @@ class KeeperPassTest(unittest.TestCase):
         self.assertEqual(k2.run_once().reason, "app-without-debug-port")
         self.assertEqual(self.calls, [])
         self.assertFalse(k2.start_app()["started"])
+
+    def test_an_unreadable_process_list_holds_and_keeps_the_port(self):
+        self.app.update(alive=False, process=None)
+        k, store = self.make(FakeBoard(self.folder), [])
+        d = k.run_once()
+        self.assertEqual((d.action, d.reason), (pol.HOLD, "app-unknown"))
+        self.assertEqual((self.calls, store.load()["port"]), ([], 4321))
+        self.assertFalse(k.start_app()["started"])
+        self.assertEqual(self.calls, [])
+
+    def test_process_running_is_none_when_tasklist_fails_or_times_out(self):
+        failed = subprocess.CompletedProcess([], 1, stdout="", stderr="ERROR")
+        with mock.patch.object(keeper.subprocess, "run", return_value=failed):
+            self.assertIsNone(keeper.process_running("Lumo.exe"))
+        with mock.patch.object(keeper.subprocess, "run", side_effect=subprocess.TimeoutExpired("tasklist", 20)):
+            self.assertIsNone(keeper.process_running("Lumo.exe"))
+        with mock.patch.object(keeper.subprocess, "run", side_effect=OSError("no tasklist")):
+            self.assertIsNone(keeper.process_running("Lumo.exe"))
+        found = subprocess.CompletedProcess([], 0, stdout='"Lumo.exe","12"\n', stderr="")
+        with mock.patch.object(keeper.subprocess, "run", return_value=found):
+            self.assertTrue(keeper.process_running("Lumo.exe"))
+        none = subprocess.CompletedProcess([], 0, stdout="INFO: No tasks are running.\n", stderr="")
+        with mock.patch.object(keeper.subprocess, "run", return_value=none):
+            self.assertFalse(keeper.process_running("Lumo.exe"))
 
     def test_kill_switch_file_stops_every_action_and_dry_run_acts_on_nothing(self):
         k, store = self.make(FakeBoard(self.folder), [(30, "invoke_tool connector=filesystem tool=fs_read"), (29, "notify")])

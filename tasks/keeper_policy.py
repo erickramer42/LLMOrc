@@ -8,7 +8,7 @@ from typing import Dict, List, Optional, Set, Tuple
 from tasks import keeper_log
 
 HOLD, RELAUNCH, START_WORKER, CONTINUE, NEW_CHAT, RETRY = "hold", "relaunch", "start_worker", "continue", "new_chat", "retry"
-RUNNING, NO_PORT, GONE = "running", "no_debug_port", "gone"
+RUNNING, NO_PORT, GONE, UNKNOWN = "running", "no_debug_port", "gone", "unknown"
 IDLE = "idle"
 LIMITED = "limited"
 
@@ -156,6 +156,8 @@ def decide(s: Snapshot, p: Policy) -> Decision:
         return Decision(RELAUNCH, "app-gone")
     if s.app == NO_PORT:
         return _hold("app-without-debug-port")
+    if s.app == UNKNOWN:
+        return _hold("app-unknown")
     if s.generating:
         return _hold("generating")
     backoff = limit_state(s, p)
