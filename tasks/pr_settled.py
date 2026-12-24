@@ -61,7 +61,8 @@ def _spans(proj: Project, commit: str, blocker: dict) -> set:
 
 def _fixed(proj: Project, record: dict, row: dict, blocker: dict) -> Tuple[bool, dict, str]:
     """The blocker's lines at the fix's parent hold the line, and the quote is
-    gone or changed at the fix, a commit of the pull request."""
+    gone or changed at the fix, a commit of the pull request, and at the head,
+    so a later commit that puts the quote back undoes the fix."""
     if not SHA.fullmatch(row["arg"]):
         return True, {}, "fixed takes a commit id"
     try:
@@ -75,6 +76,8 @@ def _fixed(proj: Project, record: dict, row: dict, blocker: dict) -> Tuple[bool,
         return False, {}, f"line {row['line']} is not in the quoted lines before {sha[0][:12]}"
     if _spans(proj, sha[0], blocker):
         return True, {}, f"the quoted lines are still at {sha[0][:12]}"
+    if _spans(proj, record["head"], blocker):
+        return True, {}, f"the quoted lines are back at the head {record['head'][:12]}"
     return True, {"file": blocker["file"], "quote": "",
                   "reason": f"fixed at {sha[0][:12]}: the quoted lines are gone or changed"}, ""
 

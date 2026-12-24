@@ -161,6 +161,18 @@ class SettleFlowTests(SettledCase):
         self.assertEqual([r["status"] for r in self.settled_rows()], ["unverified", "settled"])
         self.assertEqual(read["head"], self.head)
 
+    def test_a_fix_a_later_commit_undid_settles_nothing_and_the_blocker_stands(self):
+        undone = "int count = 0;\n"
+        removed = self.commit(self.head, {"core/a.cpp": undone})
+        back = self.commit(removed, {"core/a.cpp": undone + NEW_LINE + "\n"})
+        self.say(comment(1, f"settled core/a.cpp:2: fixed {removed}"))
+        self.read_at(back, [blocker()])
+        out = pr_review.review(self.board, "demo", 5, self.gh)
+        self.assertEqual(out["review"]["event"], REQUEST_CHANGES)
+        [row] = self.settled_rows(back)
+        self.assertEqual(row["status"], "unverified")
+        self.assertIn("back at the head", row["why"])
+
     def test_a_hand_check_that_confirmed_a_blocker_stands_over_a_settled_comment(self):
         self.read_at(self.head, [blocker()])
         pr_review.review(self.board, "demo", 5, self.gh, hand_gate=True)
