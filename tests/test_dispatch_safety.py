@@ -15,6 +15,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from plugin.hooks import deny_commands  # noqa: E402
 from tasks import (  # noqa: E402
+    dispatch_acts,
     dispatch_cold,
     dispatch_deny,
     dispatch_end,
@@ -135,7 +136,7 @@ class Run(unittest.TestCase):
 
     def test_nothing_is_created_under_the_stop_writes_switch(self):
         ran = []
-        hub = dispatch_hub.Hub("o/demo", run=lambda *a, **k: ran.append(a) or completed("[]"), token="t")
+        hub = dispatch_hub.Hub("o/demo", run=lambda *a, **k: ran.append(a) or completed("[]"))
         rec = job(pr=None, state="running")
         (self.root / dispatch_job.BODY_FILE).write_text("body", encoding="utf-8")
         rec["worktree"] = str(self.root)
@@ -153,7 +154,9 @@ class HubWrites(unittest.TestCase):
             calls.append(argv)
             return completed("https://github.com/o/demo/pull/41\n")
 
-        hub = dispatch_hub.Hub("o/demo", run=run, token="t")
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        hub = dispatch_hub.Hub("o/demo", run=run, acts=Path(tmp.name))
         self.assertEqual(hub.create("dispatch/x", "t", "body", "main", ["safety"]), 41)
         hub.label(41, "safety")
         hub.edit_body(41, "new")
@@ -286,6 +289,44 @@ class OwnerArm(unittest.TestCase):
         out = self.settle(hub, good_evidence())
         self.assertEqual(out["state"], "held")
         self.assertIn("disarm 7", hub.calls)
+
+    def test_the_dispatchers_own_arm_under_the_owners_login_is_disarmed_and_held_never_read_as_the_owners(self):
+        hub = FakeHub(raw_pull(files=SAFE, labels=("safety",), body=f"Design intent: {INTENT}", armed="owner1"))
+        hub._note(7, "arm")
+        out = self.settle(hub, good_evidence())
+        self.assertEqual((out["state"], out.get("owner_armed")), ("held", None))
+        self.assertIn("armed by the dispatcher", out["note"])
+        self.assertIn("disarm 7", hub.calls)
+        again = FakeHub(raw_pull(files=SAFE, labels=("safety",), body=f"Design intent: {INTENT}", armed="owner1"))
+        again.own = mock.Mock(side_effect=dispatch_hub.HubError("unreadable"))
+        out = self.settle(again, good_evidence())
+        self.assertEqual(out["state"], "blocked")
+        self.assertNotIn("disarm 7", again.calls)
+
+    def test_by_githubs_arm_time_an_owner_arm_after_the_dispatchers_stands_and_one_the_record_cannot_cover_is_held(self):
+        ours = "2026-12-24T00:01:00Z"
+        cases = (("the dispatcher's arm", ours, ours, False, [], "held"),
+                 ("the dispatcher's arm GitHub stamps 301 s after its line", "2026-12-24T00:06:01Z", "2026-12-24T00:06:01Z",
+                  False, [], "held"),
+                 ("the owner's arm two hours after the dispatcher's disarm", ours, "2026-12-24T02:00:00Z", True, [], "merge-ready"),
+                 ("an arm time unlike a standing dispatcher arm's", ours, "2026-12-24T02:00:00Z", False, [], "blocked"),
+                 ("an owner arm after a live arm with no read-back time", None, "2026-12-24T02:00:00Z", False, [], "blocked"),
+                 ("an arm from before the record began", ours, "2026-12-23T20:00:00Z", True, [], "blocked"),
+                 ("an unreadable line that may be this one", ours, "2026-12-24T02:00:00Z", True, [7], "blocked"),
+                 ("an unreadable line of another", ours, "2026-12-24T02:00:00Z", True, [8], "merge-ready"))
+        for name, confirm, at, ended, bad, state in cases:
+            with self.subTest(name):
+                hub = FakeHub(raw_pull(files=SAFE, labels=("safety",), body=f"Design intent: {INTENT}", armed="owner1"))
+                hub.pulls[7]["autoMergeRequest"]["enabledAt"] = confirm
+                hub._note(7, "arm")
+                if ended:
+                    hub._note(7, "disarm", hub.acts[0]["id"])
+                hub.pulls[7]["autoMergeRequest"]["enabledAt"] = at
+                hub.bad = bad
+                hub.own = lambda h=hub: dispatch_acts.Acts(h.acts, h.bad, since=dispatch_acts._at("2026-12-24T00:00:00Z"))
+                out = self.settle(hub, good_evidence())
+                self.assertEqual(out["state"], state)
+                self.assertEqual("disarm 7" in hub.calls, state == "held")
 
     def test_a_bot_login_arm_of_a_safety_pull_request_is_disarmed_and_held(self):
         hub = FakeHub(raw_pull(files=SAFE, labels=("safety",), body=f"Design intent: {INTENT}", armed="bot-login"))

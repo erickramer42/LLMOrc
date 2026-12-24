@@ -231,6 +231,27 @@ class ReadTests(HealthCase):
                 self.task("task_20261216_080000_aaaaaa", 100, ["tribunal*"], caller)
                 self.assertEqual(self.found(), found)
 
+    def test_a_shadow_copy_held_for_a_route_never_warns_and_is_listed_apart_with_the_routes_cap(self):
+        put(self.records / "keeper" / "STOP", "owner: Lumo off")
+        for i, caller in enumerate(("pr-488-shadow", "shadow-pr-5", "pr-shadow-6")):
+            self.task(f"task_20261216_0{i}0000_aaaaaa", 319 + i, ["stdio*"], caller)
+        put(self.records / "keeper" / "state.json", {"actions": [ago(m) for m in range(5, 65, 5)]})
+        report = self.report()
+        self.assertEqual(self.found(), {("WARN", "lumo-keeper")})
+        text = "\n".join(health_report.describe(report))
+        self.assertNotIn("pool.stale_minutes", text)
+        self.assertIn("reads waiting: 0, 0 past", text)
+        info = health_report.as_json(report)["shadows"]
+        self.assertEqual((info["count"], info["oldest_minutes"]), (3, 321))
+        self.assertEqual(info["route"]["route"], "stdio*")
+        self.assertEqual(report.shadow_cap["used"], 11)
+        self.assertIn("shadow copies waiting: 3, oldest", text)
+
+    def test_the_routes_cap_state_counts_only_the_last_hour(self):
+        put(self.records / "keeper" / "state.json", {"actions": [ago(m) for m in (1, 2, 90)]})
+        cap = self.report().shadow_cap
+        self.assertEqual((cap["used"], cap["at_cap"]), (2, False))
+
     def test_a_demand_driven_service_is_idle_not_stale_with_nothing_waiting(self):
         os.utime(self.records / "tribunal" / "decision_debate_1.json", (0, 0))
         rows = {r.service: r for r in self.report().rows}

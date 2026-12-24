@@ -81,11 +81,11 @@ class Basics(unittest.TestCase):
     def test_the_hub_reads_a_pull_requests_commits_and_a_bad_answer_is_a_hub_error(self):
         answer = json.dumps({"commits": [{"oid": "a" * 40, "committedDate": "2026-12-21T19:05:24Z", "authors": []}]})
         run = mock.Mock(return_value=completed(answer))
-        self.assertEqual(dispatch_hub.Hub("o/demo", run=run, token="t").commits(9), [("a" * 40, "2026-12-21T19:05:24Z")])
+        self.assertEqual(dispatch_hub.Hub("o/demo", run=run).commits(9), [("a" * 40, "2026-12-21T19:05:24Z")])
         self.assertEqual(run.call_args.args[0], ["gh", "pr", "view", "9", "--repo", "o/demo", "--json", "commits"])
         for bad in ("[]", "not json", '{"commits": [{}]}'):
             with self.subTest(bad=bad), self.assertRaises(dispatch_hub.HubError):
-                dispatch_hub.Hub("o/demo", run=mock.Mock(return_value=completed(bad)), token="t").commits(9)
+                dispatch_hub.Hub("o/demo", run=mock.Mock(return_value=completed(bad))).commits(9)
 
 
 class Sampling(unittest.TestCase):

@@ -3,11 +3,13 @@
 import json
 import re
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 from llmorch import config
 from tasks import (
+    board_records,
     dispatch_event,
     job_guard,
     pr_actions,
@@ -40,6 +42,7 @@ from tasks.pr_review import Attributed
 from tasks.projects import Project, ProjectError
 
 SHADOW_BY_PR = re.compile(r"shadow-pr-(\d+)")
+SHADOW_CALLER = board_records.SHADOW_CALLER
 NAMES_PR = re.compile(r"(?<![\w])pr-(\d+)(?!\d)")
 READY = "; " + pr_actions.READY
 
@@ -105,6 +108,7 @@ def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
         if steps is not None:
             steps[pull["number"]] = {"head": pull["head"], "draft": pull["draft"], "step": step}
     add(_withdraw_ended(board, proj, gh, {pull["number"] for pull in pulls}))
+    add(_withdraw_old_shadows(board, proj))
     add(_merged_told(board, proj, gh, {pull["number"] for pull in pulls}))
     add(_closed_labels(board, proj, gh))
     shadows(board, proj, pulls)
@@ -491,6 +495,30 @@ def _copy_ids(board: Board, proj: Project, number: int) -> set:
     """The task ids of the shadow copies the pull request's records list."""
     return {c["task_id"] for _, record in pr_review.pr_records(board, proj.github, number)
             for c in record.get("shadow_copies") or [] if c.get("task_id")}
+
+
+def _withdraw_old_shadows(board: Board, proj: Project, now: Optional[datetime] = None) -> List[str]:
+    """Withdraws each open shadow copy posted proj.shadow_minutes or more ago,
+    with its age as the reason, so a route held at its cap cannot queue copies
+    without end (ADR-0056); a claimed copy is being answered and stays."""
+    now = now or datetime.now(timezone.utc)
+    try:
+        rows = board.list(OPEN, limit=1_000_000, poster="*shadow*")
+    except (TaskError, OSError, json.JSONDecodeError) as exc:
+        return [f"error: old shadow copies: {exc}"]
+    gone = []
+    for row in rows:
+        if (row["project"] != proj.name or not SHADOW_CALLER.fullmatch(row["poster"])
+                or not board_records._aged(row["created_utc"], now, proj.shadow_minutes)):
+            continue
+        try:
+            board.withdraw(row["task_id"], f"shadow copy unanswered for {proj.shadow_minutes} min "
+                           f"(shadow_minutes); posted {row['created_utc']}")
+            gone.append(row["task_id"])
+        except TaskError:
+            continue
+    return [f"withdrew {len(gone)} shadow {'copy' if len(gone) == 1 else 'copies'} "
+            f"older than {proj.shadow_minutes} min ({', '.join(gone)})"] if gone else []
 
 
 def _withdraw_ended(board: Board, proj: Project, gh: GitHub, live: set) -> List[str]:

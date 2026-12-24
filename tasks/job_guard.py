@@ -4,8 +4,9 @@ import os
 from typing import Dict, Optional, Tuple
 
 from tasks.board import TaskError
+from tasks.pr_github import JOB_VAR
 
-ENV = "LLMORCH_JOB_DENY_FILE"
+ENV = JOB_VAR
 HAND_COMMANDS = ("pr-hand-check", "pr-hand-check-blocker", "pr-decide", "pr-hold-clear")
 
 

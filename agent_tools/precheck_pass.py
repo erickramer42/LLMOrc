@@ -1,0 +1,125 @@
+"""The pre-push pass a push's other URLs reuse: precheck stores one only when it checked every pushed ref, keyed by what it checked."""
+
+import hashlib
+import json
+import os
+import tempfile
+import time
+from pathlib import Path
+from typing import Callable, List, Optional, Tuple
+
+from . import precheck, precheck_hook
+
+FOLDER = "precheck-verdicts"
+WINDOW = 900
+KEEP = 86400
+UNCHECKED = ("not checked", "not prechecked", "cannot read the pushed ref line")
+Clock = Callable[[], float]
+PrePush = Callable[[List[str]], Tuple[int, List[str]]]
+
+
+def _git(run: precheck.Runner, repo: str, args: List[str]) -> str:
+    code, out = run(["git", "--no-optional-locks", "-C", repo, *args], repo, None)
+    if code != 0:
+        raise precheck.PrecheckError(f"git {args[0]} failed in {repo}")
+    return out.strip()
+
+
+def scope(project: str, section: dict, compile_db: str, tool_root: str) -> dict:
+    """What does the checking: the project, a sha256 of its precheck section and compile database, the tool's root."""
+    config = json.dumps({"precheck": section, "compile_db": compile_db}, sort_keys=True, default=str)
+    return {"project": project, "config": hashlib.sha256(config.encode("utf-8")).hexdigest(),
+            "tool": os.path.normcase(str(Path(tool_root).resolve()))}
+
+
+def where(repo: str, lines: List[str], run: precheck.Runner = precheck.run_process,
+          checker: Optional[dict] = None) -> Optional[Path]:
+    """The pass file of these refs at this checkout's HEAD and base under this checker; None unless all are checked."""
+    refs = [precheck_hook.parse(line) for line in lines if line.strip()]
+    try:
+        head = _git(run, repo, ["rev-parse", "--verify", "HEAD^{commit}"])
+        if not refs or any(ref is None or ref[1] != head for ref in refs):
+            return None
+        if _git(run, repo, ["status", "--porcelain", "--untracked-files=normal"]):
+            return None
+        top = os.path.normcase(str(Path(_git(run, repo, ["rev-parse", "--show-toplevel"])).resolve()))
+        common = _git(run, repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        base, checked, _ = precheck.resolve_range(run, repo, f"{precheck_hook.DEFAULT_BASE}..{head}")
+    except precheck.PrecheckError:
+        return None
+    if checked != head:
+        return None
+    key = {"refs": [ref[:3] for ref in refs], "head": head, "top": top, "base": base, "checker": checker or {}}
+    digest = hashlib.sha256(json.dumps(key, sort_keys=True).encode("utf-8")).hexdigest()
+    return Path(common) / FOLDER / digest
+
+
+def stamp(path: Path) -> Optional[float]:
+    try:
+        word, _, when = path.read_text(encoding="utf-8").strip().partition(" ")
+        return float(when) if word == "pass" else None
+    except (OSError, ValueError):
+        return None
+
+
+def fresh(path: Path, now: float, window: int = WINDOW) -> bool:
+    when = stamp(path)
+    return when is not None and 0 <= now - when <= window
+
+
+def reuse(repo: str, lines: List[str], run: precheck.Runner = precheck.run_process, clock: Clock = time.time,
+          scope: Optional[dict] = None) -> bool:
+    path = where(repo, lines, run, scope)
+    return path is not None and fresh(path, clock())
+
+
+def guarded(repo: str, lines: List[str], pre_push: PrePush, run: precheck.Runner = precheck.run_process,
+            clock: Clock = time.time, scope: Optional[dict] = None) -> Tuple[int, List[str]]:
+    """pre_push's (status, output), storing a pass only when it passed every pushed ref with HEAD and base unchanged."""
+    before = where(repo, lines, run, scope)
+    status, output = pre_push(lines)
+    after = where(repo, lines, run, scope)
+    whole = not any(word in line for line in output for word in UNCHECKED)
+    if status == 0 and whole and before is not None and before == after:
+        _keep(after, clock())
+    else:
+        for path in {before, after} - {None}:
+            _drop(path)
+    for path in {before, after} - {None}:
+        _prune(path.parent, clock())
+    return status, output
+
+
+def _keep(path: Path, now: float) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handle, temp = tempfile.mkstemp(dir=path.parent, prefix=".tmp.")
+        with os.fdopen(handle, "w", encoding="utf-8") as out:
+            out.write(f"pass {int(now)}\n")
+        os.replace(temp, path)
+    except OSError:
+        _drop(path)
+
+
+def _drop(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _prune(folder: Path, now: float) -> None:
+    try:
+        names = list(folder.iterdir())
+    except OSError:
+        return
+    for path in names:
+        if path.name.startswith("."):
+            try:
+                stale = not 0 <= now - path.stat().st_mtime <= KEEP
+            except OSError:
+                continue
+        else:
+            stale = not fresh(path, now, KEEP)
+        if stale:
+            _drop(path)
