@@ -316,13 +316,13 @@ def _safety(cfg: Config, hub: Hub, rec: dict, pull: Pull, safety: bool) -> dict:
         return _disarmed(hub, pull, {"state": "ready" if verdict.waiting else "blocked", "note": f"safety pull request: {verdict.gap}"})
     cold = {"cold_read": verdict.reader}
     try:
-        who = dispatch_acts.who_armed(hub.own(), pull["number"], pull.get("armed_at")) if pull["armed"] else ""
+        own = hub.own() if pull["armed"] else dispatch_acts.Acts()
     except HubError as exc:
         return {"state": "blocked", "note": f"safety: who armed it cannot be told: {exc}", **cold}
+    who = dispatch_acts.who_armed(own, pull["number"], pull.get("armed_at")) if pull["armed"] else ""
     if who == dispatch_acts.UNKNOWN:
-        return {"state": "blocked", "note": "safety: who armed it cannot be told: the dispatcher's action record has an "
-                "unreadable line for it, began after the arm, or has a dispatcher arm with no arm time read back, or "
-                "GitHub gives no arm time; a person checks it", **cold}
+        why = dispatch_acts.why_unknown(own, pull["number"], pull.get("armed_at"))
+        return {"state": "blocked", "note": f"safety: who armed it cannot be told: {why}; a person checks it", **cold}
     if who == dispatch_acts.OURS:
         return _disarmed(hub, pull, {"state": "held", "note": "safety: armed by the dispatcher, not the owner; disarmed", **cold})
     if pull["armed"] and pull["armed_by"] and pull["armed_by"] == cfg.owner:

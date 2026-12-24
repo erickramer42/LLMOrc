@@ -7,7 +7,7 @@ import secrets
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, Iterable, Iterator, List, Optional
+from typing import Dict, Iterable, Iterator, List, Optional, Tuple
 
 from tasks import dispatch_config, pool_live
 from tasks.dispatch_config import NoDispatch
@@ -19,6 +19,7 @@ BEGIN, CONFIRM = "begin", "confirm"
 ACTIONS = (ARM, DISARM, VOID, READY, CREATE, LABEL, CLOSE, EDIT, BEGIN, CONFIRM)
 SKEW_S = 300.0
 LOCK_WAIT_S = 10.0
+ARM_LOCK_WAIT_S = 30.0
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
 OURS, UNKNOWN = "dispatcher", "unknown"
 PR_FIELD = re.compile(r'"pr"\s*:\s*(\d+)')
@@ -43,10 +44,10 @@ def path(state_dir: Path) -> Path:
 
 
 @contextlib.contextmanager
-def _locked(state_dir: Path) -> Iterator[None]:
-    deadline = time.monotonic() + LOCK_WAIT_S
+def _locked(state_dir: Path, name: str = LOCK, wait: float = LOCK_WAIT_S) -> Iterator[None]:
+    deadline = time.monotonic() + wait
     Path(state_dir).mkdir(parents=True, exist_ok=True)
-    with open(Path(state_dir) / LOCK, "a+", encoding="utf-8") as handle:
+    with open(Path(state_dir) / name, "a+", encoding="utf-8") as handle:
         while True:
             try:
                 pool_live.flock(handle, True)
@@ -155,36 +156,77 @@ def live_arms(acts: List[dict], number: int) -> List[dict]:
     return [r for r in acts if r["pr"] == number and r["action"] == ARM and r.get("id") not in voided]
 
 
-def confirmed(acts: List[dict], number: int) -> Optional[Dict[str, datetime]]:
-    """GitHub's arm time read back after each of the pull request's recorded arms that has one, by arm id; None when the
-    confirms disagree with the record: one naming no recorded arm of the pull request, two times for one arm, or a
-    confirmed arm also recorded void. A stale read-back leaves its arm unconfirmed: a time more than SKEW_S before the
-    arm's line, or one an earlier arm was confirmed at with a disarm between them."""
-    mine = [r for r in acts if r["pr"] == number]
-    arms = {r.get("id"): i for i, r in enumerate(mine) if r["action"] == ARM}
+def _confirms(mine: List[dict]) -> Optional[Tuple[Dict[str, datetime], Dict[str, int]]]:
+    arms = {r.get("id") for r in mine if r["action"] == ARM}
     voided = {r.get("ref") for r in mine if r["action"] == VOID}
     times: Dict[str, datetime] = {}
-    for r in mine:
+    lines: Dict[str, int] = {}
+    for i, r in enumerate(mine):
         if r["action"] != CONFIRM:
             continue
         at = _at(r["at"])
         if r["ref"] not in arms or r["ref"] in voided or times.setdefault(r["ref"], at) != at:
             return None
+        lines.setdefault(r["ref"], i)
+    return times, lines
+
+
+def confirmed(acts: List[dict], number: int) -> Optional[Dict[str, datetime]]:
+    """GitHub's arm time read back after each of the pull request's recorded arms that has one, by arm id; None when the
+    confirms disagree with the record: one naming no recorded arm of the pull request, two times for one arm, or a
+    confirmed arm also recorded void. A stale read-back leaves its arm unconfirmed: a time more than SKEW_S before the
+    arm's line, or one an earlier arm was confirmed at with a disarm between the two confirm lines."""
+    mine = [r for r in acts if r["pr"] == number]
+    found = _confirms(mine)
+    if found is None:
+        return None
+    times, lines = found
+    arms = {r.get("id"): i for i, r in enumerate(mine) if r["action"] == ARM}
     disarms = [i for i, r in enumerate(mine) if r["action"] == DISARM]
     good: Dict[str, datetime] = {}
     for ref in sorted(times, key=arms.get):
         at, place = times[ref], arms[ref]
-        repeated = any(t == at and any(arms[earlier] < d < place for d in disarms) for earlier, t in good.items())
+        repeated = any(t == at and any(lines[earlier] < d < lines[ref] for d in disarms) for earlier, t in good.items())
         if (_at(mine[place]["utc"]) - at).total_seconds() <= SKEW_S and not repeated:
             good[ref] = at
     return good
 
 
 def _standing(acts: List[dict], number: int, times: Dict[str, datetime]) -> bool:
-    """Whether a confirmed arm of the pull request has no disarm or void line of it after it, so it may still stand."""
+    """Whether a confirmed arm of the pull request has no disarm or void line after its confirm line, so it may still
+    stand: a disarm written while the arm call ran does not end it."""
     mine = [r for r in acts if r["pr"] == number]
+    found = _confirms(mine)
+    lines = found[1] if found else {}
     ends = [i for i, r in enumerate(mine) if r["action"] in (DISARM, VOID)]
-    return any(r["action"] == ARM and r.get("id") in times and not any(e > i for e in ends) for i, r in enumerate(mine))
+    return any(not any(e > lines[ref] for e in ends) for ref in times)
+
+
+def _judge(acts: Acts, number: int, enabled_at: Optional[str]) -> Tuple[str, str]:
+    if acts.unreadable(number):
+        return UNKNOWN, "a line that is not a record may be this pull request's"
+    when = _at(enabled_at) if isinstance(enabled_at, str) and enabled_at else None
+    times = confirmed(acts, number)
+    if when is None:
+        return UNKNOWN, "GitHub gives no arm time"
+    if times is None:
+        return UNKNOWN, "a confirm line disagrees with the record"
+    if when in times.values():
+        return OURS, ""
+    if acts.since is None or (when - acts.since).total_seconds() <= SKEW_S:
+        return UNKNOWN, "the record is too young: it began less than five minutes before the arm, or after it"
+    if _standing(acts, number, times):
+        return UNKNOWN, "a confirmed dispatcher arm with no disarm after it may still stand"
+    live = {r.get("id") for r in live_arms(acts, number)}
+    for r in acts:
+        if r["pr"] != number or r["action"] != ARM or r.get("id") in times:
+            continue
+        if r.get("id") in live:
+            return UNKNOWN, "a live dispatcher arm has no confirmed arm time"
+        marks = [r] + [v for v in acts if v["pr"] == number and v["action"] == VOID and v.get("ref") == r.get("id")]
+        if any(abs((_at(m["utc"]) - when).total_seconds()) <= SKEW_S for m in marks):
+            return UNKNOWN, "the arm is within five minutes of a void dispatcher arm"
+    return "", ""
 
 
 def who_armed(acts: Acts, number: int, enabled_at: Optional[str] = None) -> str:
@@ -195,26 +237,23 @@ def who_armed(acts: Acts, number: int, enabled_at: Optional[str] = None) -> str:
     live arm that has no read-back time (gh failed or timed out and so did the read-back, or the read-back was stale), and
     within SKEW_S of a voided arm with none, measured from the arm line and from its void line; so an arm by hand within
     SKEW_S of a failed dispatcher arm, or at any time after an unconfirmed live one, is unknown, never the owner's. An arm
-    time unlike that of a confirmed arm with no disarm or void after it is unknown too, so an owner's re-arm over a
-    standing dispatcher arm fails closed."""
-    if acts.unreadable(number):
-        return UNKNOWN
-    when = _at(enabled_at) if enabled_at else None
-    times = confirmed(acts, number)
-    if when is None or times is None:
-        return UNKNOWN
-    if when in times.values():
-        return OURS
-    if acts.since is None or (when - acts.since).total_seconds() <= SKEW_S or _standing(acts, number, times):
-        return UNKNOWN
-    live = {r.get("id") for r in live_arms(acts, number)}
-    for r in acts:
-        if r["pr"] != number or r["action"] != ARM or r.get("id") in times:
-            continue
-        marks = [r] + [v for v in acts if v["pr"] == number and v["action"] == VOID and v.get("ref") == r.get("id")]
-        if r.get("id") in live or any(abs((_at(m["utc"]) - when).total_seconds()) <= SKEW_S for m in marks):
-            return UNKNOWN
-    return ""
+    time unlike that of a confirmed arm with no disarm or void after its confirm line is unknown too, so an owner's re-arm
+    over a standing dispatcher arm fails closed."""
+    return _judge(acts, number, enabled_at)[0]
+
+
+def why_unknown(acts: Acts, number: int, enabled_at: Optional[str] = None) -> str:
+    """Why who_armed reads UNKNOWN, or "" when it does not."""
+    who, why = _judge(acts, number, enabled_at)
+    return why if who == UNKNOWN else ""
+
+
+@contextlib.contextmanager
+def arm_lock(state_dir: Path, number: int) -> Iterator[None]:
+    """The pull request's own lock beside the record, held across an arm or disarm and its read-back, so two dispatcher
+    processes cannot interleave on one pull request; OSError when it cannot be taken within ARM_LOCK_WAIT_S."""
+    with _locked(state_dir, f"own-actions-{int(number)}.lock", ARM_LOCK_WAIT_S):
+        yield
 
 
 def readied(records: List[dict], number: int, at: Optional[str]) -> bool:

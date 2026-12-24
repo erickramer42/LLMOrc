@@ -46,16 +46,18 @@ the worktree passes), a read of the user registry, `env -i`, `gh pr review`, a `
 or one built from variables, a web request carrying `gh auth token`, and any touch of the action record. Because GitHub
 names the user's login for those actions, the dispatcher records each arm, disarm, open, edit, label and close, and
 pr-watch each ready, with the pull request, head and time, under a lock, in `own-actions.jsonl` in the dispatcher's
-state folder (`tasks/dispatch_acts.py`), which begins with one begin line. An arm is recorded before `gh` runs; after
-`gh` the dispatcher reads GitHub's arm time back onto a confirm line naming the arm. When `gh` fails or times out, the
+state folder (`tasks/dispatch_acts.py`), which begins with one begin line. An arm or disarm and its read-back run under
+a lock per pull request beside the record, so two dispatcher processes cannot interleave on one pull request; a lock not
+taken within 30 seconds means no arm, reported. An arm is recorded before `gh` runs; after `gh` the dispatcher reads GitHub's arm time back onto a confirm line naming the arm. When `gh` fails or times out, the
 read-back decides: no arm on GitHub is recorded void, an arm is confirmed, and a failed read leaves the arm live and
 unconfirmed. A stale read-back leaves its arm unconfirmed: an arm time more than five minutes before the arm's line, or
-one an earlier arm was confirmed at with a disarm between them. Reading an arm as a person's needs positive, consistent
+one an earlier arm was confirmed at with a disarm between the two confirm lines. An unknown read names its reason:
+the record is too young, a live arm has no confirmed time, the void window, or a confirmed arm may still stand. Reading an arm as a person's needs positive, consistent
 evidence, and any gap reads as unknown: an arm time equal to a confirmed one is the dispatcher's, so it posts no
 owner-armed approval and a safety pull request it arms is disarmed; an arm is unknown with no arm time from GitHub,
 within five minutes of when the record began or before it, after any live arm with no confirmed time, within five
 minutes of a void arm with none (from its arm line or its void line), with an arm time unlike that of a confirmed arm
-with no disarm or void after it, or with a confirm that names no recorded arm, a void one or a second time. So an owner
+with no disarm or void after its confirm line (a disarm written while the arm call ran does not end it), or with a confirm that names no recorded arm, a void one or a second time. So an owner
 who disarms a standing dispatcher arm in the web page and arms it again reads as unknown, which fails closed. An arm by hand within five minutes of a failed dispatcher arm is unknown,
 not the owner's; only an arm time unlike every confirmed one, with every arm accounted for and every confirmed arm
 disarmed, is the owner's. A ready event within five minutes of a recorded ready is not a person's. A missing record, a record whose

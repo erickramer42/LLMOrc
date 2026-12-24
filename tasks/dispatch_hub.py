@@ -7,7 +7,7 @@ import re
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Callable, List, Optional, Tuple
+from typing import Callable, Iterator, List, Optional, Tuple
 
 from agent_tools import person_review
 from tasks import dispatch_acts, dispatch_env, stop_writes
@@ -259,18 +259,32 @@ class Hub:
         decides: not armed is recorded void, armed is confirmed, and an unreadable state leaves the arm live and
         unconfirmed, which reads as unknown."""
         stop_writes.check("dispatch arm", repo=self.repo)
-        mark = self._note(number, dispatch_acts.ARM, head)
-        try:
-            self._gh("pr", "merge", str(number), "--repo", self.repo, "--auto", f"--{method}")
-        except HubError:
+        with self._pr_lock(number, dispatch_acts.ARM):
+            mark = self._note(number, dispatch_acts.ARM, head)
+            try:
+                self._gh("pr", "merge", str(number), "--repo", self.repo, "--auto", f"--{method}")
+            except HubError:
+                with contextlib.suppress(HubError):
+                    armed, at = self._auto(number)
+                    self._note(number, dispatch_acts.CONFIRM if armed else dispatch_acts.VOID, head, mark, at)
+                raise
             with contextlib.suppress(HubError):
                 armed, at = self._auto(number)
-                self._note(number, dispatch_acts.CONFIRM if armed else dispatch_acts.VOID, head, mark, at)
-            raise
-        with contextlib.suppress(HubError):
-            armed, at = self._auto(number)
-            if armed:
-                self._note(number, dispatch_acts.CONFIRM, head, mark, at)
+                if armed:
+                    self._note(number, dispatch_acts.CONFIRM, head, mark, at)
+
+    @contextlib.contextmanager
+    def _pr_lock(self, number: int, action: str) -> Iterator[None]:
+        """The pull request's lock across an arm or disarm and its read-back; HubError, and no action, when another
+        dispatcher process holds it past dispatch_acts.ARM_LOCK_WAIT_S."""
+        self._can_note(action)
+        with contextlib.ExitStack() as stack:
+            try:
+                stack.enter_context(dispatch_acts.arm_lock(self.acts, number))
+            except OSError as exc:
+                raise HubError(f"dispatch {action} on #{number}: its pull request lock was not taken within "
+                               f"{dispatch_acts.ARM_LOCK_WAIT_S:.0f} s, so it is not taken: {exc}") from None
+            yield
 
     def _last_arm(self, number: int) -> Tuple[Optional[str], Optional[str]]:
         try:
@@ -283,10 +297,10 @@ class Hub:
         """Turns auto-merge off, recorded once gh says it did and naming the recorded arm it ends, so a failed disarm leaves the
         arm on record as the dispatcher's and a disarm line naming no arm ends none."""
         stop_writes.check("dispatch disarm", repo=self.repo)
-        self._can_note(dispatch_acts.DISARM)
-        ref, head = self._last_arm(number)
-        self._gh("pr", "merge", str(number), "--repo", self.repo, "--disable-auto")
-        self._note(number, dispatch_acts.DISARM, head, ref)
+        with self._pr_lock(number, dispatch_acts.DISARM):
+            ref, head = self._last_arm(number)
+            self._gh("pr", "merge", str(number), "--repo", self.repo, "--disable-auto")
+            self._note(number, dispatch_acts.DISARM, head, ref)
 
     def _with_body(self, text: str, *args: str) -> str:
         with tempfile.TemporaryDirectory() as folder:

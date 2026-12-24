@@ -337,9 +337,21 @@ class JobFiles(unittest.TestCase):
                 [*restamped[:2], ("disarm", "a", "10:10:00", None)], "12:00:00", ""),
             "b4 an arm time 1 s after a standing confirmed arm's": (restamped[:2], "10:00:01", dispatch_acts.UNKNOWN),
             "an arm time hours after a standing confirmed arm's": (restamped[:2], "16:00:00", dispatch_acts.UNKNOWN),
+            "R1 a disarm inside the arm call after an owner arm, read back stale": (
+                [("arm", "a", "10:00:02", None), ("disarm", "a", "10:00:02", None), ("confirm", "a", "10:00:02", "10:00:00")],
+                "10:00:02", dispatch_acts.UNKNOWN),
+            "R1 a disarm inside the arm call after a dispatcher arm, read back stale": (
+                [*restamped[:2], ("arm", "b", "10:00:02", None), ("disarm", "b", "10:00:02", None),
+                 ("confirm", "b", "10:00:02", "10:00:00")], "10:00:02", dispatch_acts.UNKNOWN),
+            "R1 then a later disarm and an arm hours on: the stale read-back never confirmed b": (
+                [*restamped[:2], ("arm", "b", "10:00:02", None), ("disarm", "b", "10:00:02", None),
+                 ("confirm", "b", "10:00:02", "10:00:00"), ("disarm", "b", "10:00:30", None)], "12:00:00", dispatch_acts.UNKNOWN),
+            "young: an arm three minutes after the record began": ([], "09:03:00", dispatch_acts.UNKNOWN),
             "c3 an owner arm 30 s after a confirmed arm's disarm": (
                 [*restamped[:2], ("disarm", "a", "10:01:00", None)], "10:01:30", ""),
         }
+        reasons = {"b4": "may still stand", "d4": "void dispatcher arm", "b1": "a live dispatcher arm has no confirmed arm time",
+                   "c1": "a live dispatcher arm has no confirmed arm time", "yo": "the record is too young"}
         for number, (name, (lines, enabled, want)) in enumerate(cases.items()):
             with self.subTest(name):
                 state = self.root / f"stale-{number}"
@@ -349,7 +361,24 @@ class JobFiles(unittest.TestCase):
                     ref = None if action == "arm" else marks[arm]
                     mark = dispatch_acts.record(state, 9, "h", action, now=at(clock), ref=ref, at=back and stamp(back))
                     marks.setdefault(arm, mark)
-                self.assertEqual(dispatch_acts.who_armed(dispatch_acts.read(state), 9, stamp(enabled)), want)
+                acts = dispatch_acts.read(state)
+                self.assertEqual(dispatch_acts.who_armed(acts, 9, stamp(enabled)), want)
+                why = dispatch_acts.why_unknown(acts, 9, stamp(enabled))
+                self.assertEqual(bool(why), want == dispatch_acts.UNKNOWN)
+                self.assertIn(reasons.get(name[:2], ""), why)
+
+    def test_an_arm_or_disarm_whose_pull_request_lock_is_held_is_not_taken_and_says_so(self):
+        run = mock.Mock(return_value=completed(""))
+        state = self.root / "state"
+        with mock.patch("tasks.stop_writes.reason", return_value=None), mock.patch.object(dispatch_acts, "ARM_LOCK_WAIT_S", 0.2):
+            hub = dispatch_hub.Hub("o/demo", run=run, acts=state)
+            with dispatch_acts.arm_lock(state, 9):
+                for write in (lambda: hub.arm(9, "merge", "h"), lambda: hub.disarm(9)):
+                    with self.assertRaisesRegex(dispatch_hub.HubError, "lock was not taken"):
+                        write()
+                hub.arm(8, "merge", "h")
+        self.assertEqual([c.args[0][:4] for c in run.call_args_list], [["gh", "pr", "merge", "8"], ["gh", "pr", "view", "8"]])
+        self.assertEqual([(a["pr"], a["action"]) for a in dispatch_acts.read(state)], [(8, "arm")])
 
     def test_a_gh_call_has_a_timeout_and_one_that_runs_out_is_a_hub_error(self):
         run = mock.Mock(side_effect=subprocess.TimeoutExpired(["gh"], dispatch_hub.GH_TIMEOUT_S))

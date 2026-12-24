@@ -35,11 +35,10 @@ def _dispatchers(board: Board, proj: Project, gh: GitHub, number: int) -> str:
         return "the dispatcher's action record is missing, so its arm cannot be told from a person's"
     except (DispatchError, OSError) as exc:
         return f"the dispatcher's action record cannot be read, so its arm cannot be told from a person's: {exc}"
-    who = dispatch_acts.who_armed(own, number, gh.armed_at(number))
+    enabled = gh.armed_at(number)
+    who = dispatch_acts.who_armed(own, number, enabled)
     if who == dispatch_acts.UNKNOWN:
-        return ("the dispatcher's action record cannot say who armed it (a line that is not a record may be this pull "
-                "request's, GitHub gives no arm time, a dispatcher arm has no arm time read back, or the arm is older "
-                "than the record)")
+        return f"the dispatcher's action record cannot say who armed it ({dispatch_acts.why_unknown(own, number, enabled)})"
     if who == dispatch_acts.OURS:
         return "the dispatcher armed auto-merge under the owner's login, which is not a person's arm"
     return ""
