@@ -95,3 +95,5 @@ holds their history).
 - **#25** Function signatures in the Python index (a pack-format change).
 - **#38** The shell reading misses a substitution the outer shell runs inside a double-quoted `-c` string, under single
   quotes or in a quoted heredoc body there, so `bash -c "echo '$(git push --force origin x)'"` passes the deny rules.
+  Its comment reading also differs from the shell's after an escaped space, inside `${...}` or backticks and after
+  `)`, so `echo \ # ; git push --force origin x` passes.
