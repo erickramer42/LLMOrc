@@ -104,7 +104,9 @@ holds their history).
   `deny_commands` and exits 2 on any import failure.
 - **#40** A dispatcher job runs as the same user, so it can write a pre-push pass for its own key under
   `precheck-verdicts` and push that HEAD unchecked; the job deny rules refuse the folder's name only. A job can also
-  push with `LLMORC_DIR` at a missing folder, which lets the push through unchecked. The structural fix keeps the pass
+  push with `LLMORC_DIR` at a missing folder, which lets the push through unchecked. A job can also write a batch
+  pass by calling `precheck_pass.keep` from `python -c`, which `job-no-batch-apply` does not see, and its own
+  `turn` then reuses it. The structural fix keeps the pass
   and the hook's checkout out of the job's reach, for example signed by a service account the job cannot read.
 - **#41** A dispatcher job runs as the same user, so the review token in the user registry stays readable to it: the
   job deny rules refuse the known spellings (`reg`, `HKCU:`, `winreg`, `GetEnvironmentVariables(1)`, `env -i`), but
@@ -118,10 +120,23 @@ holds their history).
   is refused), so a stop or a hard kill of the step ends it. The job cannot allow breakaway: Git Bash then starts
   every native child outside the job, and the step's tree escapes. A fix starts the runner from outside the job, by
   WMI `Win32_Process.Create` or a parent-process attribute naming a process outside it.
-- **#44** The hand-check records (`pr_reviews/*.hand_check.json`) are writable by jobs, which run as the same user:
+- **#44** `agent_tools batch` names a single-member half on one red run, with no confirming rerun, so one flaky red names a passing pull request.
+- **#45** `agent_tools batch` leaves out only a member that changes a verify script's folder; one changing `CMakeLists.txt`, `CMakePresets.json` or `tests/data` can still mask another member's failure.
+- **#46** `job-no-batch-apply` does not see `--$A` with `A=pply`, so a job's shell variable can still spell `--apply`.
+- **#47** `agent_tools batch` reads member files with `git diff --name-only`, which quotes a non-ASCII path, so such a path under a guarded folder passes the guard; read them with `-z`.
+- **#48** The batch-pass check's kill timer in `turn` ends only its direct child, so a `git.exe` shim's own child outlives the timer.
+- **#49** The hand-check records (`pr_reviews/*.hand_check.json`) are writable by jobs, which run as the same user:
   the writers refuse a job (`job_guard`), but a job that copies or redirects a file there writes a person's row, and
   a refuted row with source `hand` frees its blocker. It is the same gap as the dispatcher's writable action record
   (#42); the job deny rules cannot hold against a job running as that user, and the structural fix is a separate
   dispatcher account or a sandbox around the job. The guard on `LLMORCH_JOB_DENY_FILE` is a fence, not a boundary:
   a job that edits its own environment passes it (`unset ${!LLMORCH_JOB_@}`, an `os.environ.pop` in Python), the same
   power as writing the files.
+- **#50** The job deny rules miss some tag and trunk pushes: `git push` option abbreviations (`--tag`,
+  `--follow-tag`, `--mir`, `--al`), `-c push.followTags=true`, `checkout -B dev` and then `push origin HEAD`, a
+  `push =` refspec written into `.git/config`, a refspec in a shell variable (`$a`), `git send-pack`,
+  `gh release create`, and `gh api` writes to git refs, `--method=PATCH` included (the llmorch profile's rule reads
+  only `--method PATCH`).
+- **#51** A pull request's standing is carried only on a delta read (ADR-0024): a full read after a merge commit, a
+  head that does not descend from the last read, or a push past the size line drops an earlier blocker, so a reader
+  that finds nothing approves the head.
