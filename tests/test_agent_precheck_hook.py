@@ -184,25 +184,36 @@ class RunsUnderSh(unittest.TestCase):
     def verdicts(self, repo):
         return Path(repo) / ".git" / "precheck-verdicts"
 
-    def test_every_push_url_of_the_same_refs_gets_the_first_run_s_verdict(self):
+    def test_a_pass_is_shared_between_push_urls_and_a_failure_is_checked_again_on_each(self):
         github = "git@github.com:o/havne.git"
         backup = "backup@backup.example:git/havne.git"
         orders = [("github then backup", (github, backup)), ("backup then github", (backup, github)),
                   ("github twice in two spellings", (github, "https://github.com/o/havne"))]
+        runs = [("pass then no rerun", 0, 5, 0, (1, 1), True), ("fail then fail again", 5, 5, 5, (2, 2), False),
+                ("fail then pass", 5, 0, 0, (2, 2), True)]
         for name, urls in orders:
-            for tool, want, again in ((5, 5, 1), (0, 0, 0)):
-                with self.subTest(name, tool=tool):
+            for what, first_tool, second_tool, want, counts, stored in runs:
+                with self.subTest(name, what=what):
                     repo = self.repo()
                     for leftover in self.hooks.glob("pre-push.local.*"):
                         leftover.unlink()
                     (self.tool / "__main__.py.calls").unlink(missing_ok=True)
-                    first = self.run_hook(0, tool, args=("origin", urls[0]), cwd=repo)
-                    self.assertEqual(first.returncode, want, first.stderr)
-                    second = self.run_hook(0, 5 - tool, args=("origin", urls[1]), cwd=repo)
-                    self.assertEqual(second.returncode, again, second.stderr)
-                    self.assertEqual(self.calls(), (1, 1))
-                    if again:
-                        self.assertIn("failed the checks a moment ago", second.stderr)
+                    first = self.run_hook(0, first_tool, args=("origin", urls[0]), cwd=repo)
+                    self.assertEqual(first.returncode, first_tool, first.stderr)
+                    second = self.run_hook(0, second_tool, args=("origin", urls[1]), cwd=repo)
+                    self.assertEqual(second.returncode, want, second.stderr)
+                    self.assertEqual(self.calls(), counts)
+                    self.assertEqual(len([p for p in self.verdicts(repo).iterdir() if not p.name.startswith(".")]),
+                                     int(stored))
+
+    def test_a_failing_run_removes_the_stored_pass_of_its_refs(self):
+        repo = self.repo()
+        self.assertEqual(self.run_hook(0, 0, cwd=repo).returncode, 0)
+        [stored] = list(self.verdicts(repo).iterdir())
+        then = time.time() - 16 * 60
+        os.utime(stored, (then, then))
+        self.assertEqual(self.run_hook(0, 5, cwd=repo).returncode, 5)
+        self.assertFalse(stored.exists())
 
     def test_a_changed_local_sha_or_an_old_verdict_runs_the_checks_again(self):
         line = "refs/heads/x {} refs/heads/x {}\n"
