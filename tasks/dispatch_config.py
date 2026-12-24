@@ -7,6 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple, Optional, Tuple
 
+from tasks import profile_pin
 from tasks.board import records_dir
 from tasks.projects import Project, ProjectError, load_project, projects_path
 
@@ -322,7 +323,7 @@ def load(name: str, path: Optional[Path] = None) -> Config:
     path = Path(path or projects_path())
     try:
         proj = load_project(name, path)
-        entry = json.loads(path.read_text(encoding="utf-8"))["projects"][name].get("dispatch")
+        entry = json.loads(profile_pin.read_path(path).read_text(encoding="utf-8"))["projects"][name].get("dispatch")
     except (ProjectError, OSError, ValueError, KeyError) as exc:
         raise DispatchError(str(exc)) from None
     if entry is None:

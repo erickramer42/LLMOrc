@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 from typing import List
 
+from tasks import profile_pin
 from tasks.dispatch_config import Config
 from tasks.pr_github import JOB_VAR, TOKEN_VAR
 
@@ -151,7 +152,7 @@ def merged(cfg: Config, safety: bool = False, report: bool = False, batch: bool 
                    "message": "a report job opens no pull request: put the report in the final message"}]
     if cfg.deny_file:
         try:
-            extra = json.loads(cfg.deny_file.read_text(encoding="utf-8")).get("rules")
+            extra = json.loads(profile_pin.read_path(cfg.deny_file).read_text(encoding="utf-8")).get("rules")
         except (OSError, ValueError, AttributeError) as exc:
             raise ValueError(f"cannot read the job deny file {cfg.deny_file}: {exc}; fix the JSON") from None
         if not isinstance(extra, list) or not all(isinstance(r, dict) for r in extra):

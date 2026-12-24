@@ -78,8 +78,8 @@ def plain_read(command: str, powershell: bool = False) -> bool:
 
 HOOK_MODULES = ("plugin/__init__.py", "plugin/hooks/__init__.py", "plugin/hooks/common.py", "plugin/hooks/deny_commands.py",
                 "plugin/hooks/last_good.py", "plugin/hooks/shell_text.py", "tasks/__init__.py", "tasks/lane_docs.py",
-                "tasks/projects.py", "tasks/projects_ask.py", "tasks/projects_coordination.py", "tasks/route_rules.py",
-                "tasks/router.py", "tasks/skills_config.py")
+                "tasks/profile_pin.py", "tasks/projects.py", "tasks/projects_ask.py", "tasks/projects_coordination.py",
+                "tasks/route_rules.py", "tasks/router.py", "tasks/skills_config.py")
 
 
 def _module_paths() -> List[Path]:
@@ -162,6 +162,7 @@ def _unimported(error: BaseException) -> None:
 
 try:
     from plugin.hooks import common, last_good, shell_text
+    from tasks import profile_pin
     from tasks.projects import ProjectError
 except Exception as _exc:  # trap: a module that does not import (a conflict marker) exits 1 and the call runs unread
     _unimported(_exc)
@@ -235,7 +236,7 @@ def _rule(raw, index: int, seen: set) -> Rule:
 def load_rules(path: Path) -> List[Rule]:
     """The rules of a deny file; raises DenyFileError naming the fix."""
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(profile_pin.read_path(path).read_text(encoding="utf-8"))
     except FileNotFoundError:
         raise DenyFileError(f"{path} does not exist: copy plugin/hooks/deny.example.json there and edit it") from None
     except Exception as exc:  # trap: JSON nested deep enough raises RecursionError, and a crashed load refuses the fix too
@@ -580,7 +581,7 @@ def _named_now(ns) -> Optional[Path]:
     coordination.deny_file, resolved as the loader resolves it), or None when the file does not parse or names none."""
     try:
         path = common.projects_file(ns)
-        named = json.loads(path.read_text(encoding="utf-8"))["projects"][ns.project]["coordination"]["deny_file"]
+        named = json.loads(profile_pin.read_path(path).read_text(encoding="utf-8"))["projects"][ns.project]["coordination"]["deny_file"]
         return (path.parent / Path(named).expanduser()).resolve() if isinstance(named, str) and named.strip() else None
     except Exception:  # trap: any shape of a broken file only means it names no deny file the hook can read
         return None

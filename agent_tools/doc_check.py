@@ -8,6 +8,7 @@ from pathlib import Path
 from agent_tools import VERSION
 from agent_tools.doc_claims import Ctx, Finding, check_adrs, check_links, check_paths, doc_lines, matches
 from agent_tools.doc_sources import check_commands, check_counts, check_symbols, check_versions
+from tasks import profile_pin
 from tasks.projects import ProjectError, load_project, projects_path
 
 KEYS = {"docs", "records", "adrs", "versions", "counts", "constants"}
@@ -33,7 +34,7 @@ def _count_ok(entry) -> bool:
 
 def config(name: str) -> dict:
     try:
-        entry = json.loads(projects_path().read_text(encoding="utf-8"))["projects"][name]
+        entry = json.loads(profile_pin.read_path(projects_path()).read_text(encoding="utf-8"))["projects"][name]
     except (OSError, ValueError, KeyError):
         raise DocCheckError(f"cannot read {name}'s entry in projects.json") from None
     block = entry.get("doc_check", {})
@@ -105,7 +106,7 @@ def resolve(args):
             proj = load_project(args.project)
         else:
             here = Path(args.root).resolve() if args.root else Path.cwd().resolve()
-            entries = json.loads(projects_path().read_text(encoding="utf-8")).get("projects", {})
+            entries = json.loads(profile_pin.read_path(projects_path()).read_text(encoding="utf-8")).get("projects", {})
             names = [n for n, e in entries.items() if isinstance(e, dict) and e.get("root") and load_project(n).root == here]
             if len(names) != 1:
                 raise DocCheckError("no project's root is this directory: pass --project")

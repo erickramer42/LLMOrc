@@ -11,6 +11,7 @@ sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _HERE]
 sys.path.insert(0, str(_HERE.parents[1]))
 
 from plugin.hooks import common, lane_session, self_serve  # noqa: E402
+from tasks import profile_pin  # noqa: E402
 from tasks.projects import CoordinationRule, ProjectError  # noqa: E402
 
 SILENT = re.compile(r"silent[- ]terminal", re.I)
@@ -85,7 +86,7 @@ def decide(data: dict, rule: CoordinationRule, folders: List[str], project: str 
 
 def transcript_folders(ns) -> List[str]:
     try:
-        entry = json.loads(common.projects_file(ns).read_text(encoding="utf-8"))["projects"][ns.project]
+        entry = json.loads(profile_pin.read_path(common.projects_file(ns)).read_text(encoding="utf-8"))["projects"][ns.project]
         found = entry["task_tokens"]["transcripts"]
     except (OSError, ValueError, KeyError, TypeError):
         return []

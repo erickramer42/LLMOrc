@@ -9,7 +9,7 @@ from pathlib import Path
 
 from agent_tools import board_rows, ci, lane_config, owner, prompt_wait, prs, prune, review, round_orphans
 from agent_tools.logtext import shorten
-from tasks import pr_actions, pr_service
+from tasks import pr_actions, pr_service, profile_pin
 from tasks.board import Board, TaskError
 from tasks.projects import projects_path
 
@@ -315,7 +315,7 @@ def _lanes(ctx: Context) -> None:
 
 
 def prompt_lines(ctx: Context) -> list[str]:
-    entry = json.loads(projects_path().read_text(encoding="utf-8"))["projects"][ctx.proj.name]
+    entry = json.loads(profile_pin.read_path(projects_path()).read_text(encoding="utf-8"))["projects"][ctx.proj.name]
     block = entry.get("task_tokens")
     if not isinstance(block, dict) or not isinstance(block.get("transcripts"), list):
         return []

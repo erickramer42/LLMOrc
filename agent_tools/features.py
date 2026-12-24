@@ -8,6 +8,7 @@ from pathlib import Path
 
 from agent_tools import VERSION, review
 from agent_tools.feature_sources import Layout, build
+from tasks import profile_pin
 from tasks.board import records_dir
 from tasks.projects import ProjectError, load_project, projects_path
 
@@ -77,7 +78,7 @@ class GitTree:
 
 def layout_of(name: str) -> Layout:
     try:
-        entry = json.loads(projects_path().read_text(encoding="utf-8"))["projects"][name]
+        entry = json.loads(profile_pin.read_path(projects_path()).read_text(encoding="utf-8"))["projects"][name]
     except (OSError, ValueError, KeyError):
         raise FeaturesError(f"cannot read {name}'s entry in projects.json") from None
     block = entry.get("features", {})

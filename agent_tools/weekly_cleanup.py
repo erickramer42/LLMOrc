@@ -20,7 +20,7 @@ from agent_tools import (
     unslop,
 )
 from agent_tools.doc_claims import Ctx, Finding
-from tasks import stop_writes
+from tasks import profile_pin, stop_writes
 from tasks.projects import Project, ProjectError, _glob, load_project, projects_path
 
 KEYS = {"trunk", "days", "branch", "exclude", "max_files", "compile_db", "compile_cmd"}
@@ -84,7 +84,7 @@ class Result(NamedTuple):
 def config(proj: Project, days: int = 0) -> Config:
     """The project's weekly_cleanup block (trunk required, days and branch optional) and its worktrees folder."""
     try:
-        entry = json.loads(projects_path().read_text(encoding="utf-8"))["projects"][proj.name]
+        entry = json.loads(profile_pin.read_path(projects_path()).read_text(encoding="utf-8"))["projects"][proj.name]
     except (OSError, ValueError, KeyError):
         raise CleanupError(f"cannot read {proj.name}'s entry in projects.json") from None
     block = entry.get("weekly_cleanup")
