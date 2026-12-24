@@ -268,6 +268,12 @@ def _add_lane_commands(sub) -> None:
     td.add_argument("--branch", help="with --prune: only this branch")
     td.add_argument("--remote", action="store_true", help="with --prune: also delete the origin branch of each branch no pull request names whose tip the trunk holds")
     td.add_argument("--install", action="store_true", help="with --prune: print the nightly scheduled task and the land hook line; registers nothing")
+    td.add_argument("--reap", action="store_true", help="with --apply: also stop the processes the reap section lists")
+    rp = sub.add_parser("reap", help="Processes a dead session left behind: parentless trees with no coding-agent client, live "
+                                     "dispatch job, lock or listed service in them, past the grace; a dry run by default")
+    rp.add_argument("--project", help="the projects.json project whose lanes.json reap section applies (default: the one with github)")
+    rp.add_argument("--apply", action="store_true", help="stop each listed process by its pid, logged under the records")
+    rp.add_argument("--verbose", action="store_true", help="also list each kept parentless tree and why")
     rd = sub.add_parser("round", help="One digest of a coordinator round: the coordination file, the action "
                                       "queue, each open pull request, main's CI and the file's drift")
     rd.add_argument("--project", help="the projects.json project (default: the one with github)")

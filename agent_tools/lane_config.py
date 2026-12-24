@@ -113,6 +113,12 @@ def tidy(proj) -> dict:
     return _paths(proj, "tidy", numbers=("days", "out_days"), lists=("out_dirs",))
 
 
+def reap(proj) -> dict:
+    """The project's optional reap section: keep, more command line patterns of long-lived services that stay; names, the
+    process names reap may stop in place of its own list; grace_min, how old a parentless process is before it goes."""
+    return _paths(proj, "reap", numbers=("grace_min",), lists=("keep", "names"))
+
+
 def prune(proj) -> dict:
     """The project's optional prune section: archive_dir, where prune saves a dirty worktree's changes (a relative folder is read from the profile folder), branch_days, the age in days past which a branch with no pull request is archived and deleted, and active_hours, how long after its newest change a worktree stays (6)."""
     return _paths(proj, "prune", "archive_dir", numbers=("branch_days", "active_hours"))
