@@ -17,7 +17,10 @@ no client registration per project and no machine paths in committed files.
 **The board.** The `tasks` package keeps one JSON record per task under
 `<records>/tasks/` (git-ignored). A task is `open`, `claimed`, `split`, `done`,
 `failed` or `withdrawn`. Every change holds the task's exclusively created lock
-file, so of two workers claiming at once exactly one gets it; every process that
+file, so of two workers claiming at once exactly one gets it. The file holds its
+holder's nonce and the holder refreshes its time every 5 seconds, so only a dead
+holder's lock reads as stale after 30 seconds, and a holder deletes the file only
+while it holds its own nonce. Every process that
 names the same directory shares the board. Submitters use `python -m tasks`; workers
 with MCP use `list_tasks`, `claim_task`, `submit_result`, `new_worker_name` and
 `rules_for_paths`. The core package never imports `mcp`. `claim_task` and
@@ -96,7 +99,8 @@ rejected items (ADR-0031) and a wrong-worker answer is refused with the fix
 **What leaves the machine.** Lumo reads the project directly, unmasked: Proton
 states zero-access encryption and no logging, and it is a private route. The task's
 text at submission and the result before the submitter sees it are matched against
-the project's denylist (one case-insensitive regex per line); a match refuses the
+the project's denylist (one case-insensitive regex per line, matched against each
+string as written, never its JSON escape); a match refuses the
 task or fails it without a result. A configured denylist that is missing refuses
 every task.
 

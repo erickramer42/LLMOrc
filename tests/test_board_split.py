@@ -237,6 +237,14 @@ class SplitTests(SplitTestCase):
         self.assertEqual((view["state"], [p["worker"] for p in view["parts"]]),
                          ("done", [first, second]))
 
+    def test_a_claim_that_finds_the_read_split_meanwhile_gets_the_next_part(self):
+        first, second = "stdio-0123456789abcdef", "stdio-fedcba9876543210"
+        read, _, parts = self.split(worker=first)
+        bundle = self.board._claim_locked(read, second)
+        self.assertEqual((bundle["task_id"], bundle["part"]["number"]), (parts[1], 2))
+        with self.assertRaisesRegex(TaskError, "none is open for you"):
+            self.board._claim_locked(read, "stdio-00000000000000ff")
+
     def test_a_refused_part_leaves_the_read_whole(self):
         read, real, calls = self.post_read(), Board._submit, []
 
