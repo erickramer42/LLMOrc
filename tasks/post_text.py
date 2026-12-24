@@ -51,6 +51,12 @@ def passes(text: str) -> bool:
     return not prose_tells.check_review(text) or digest(text) in _RELEASED.get()
 
 
+def from_release(text: str) -> bool:
+    """Whether the text is the one a person released at this head, as the pass's snapshot (released) took it when
+    the step started, whatever the held-texts file says since."""
+    return digest(text) in _RELEASED.get()
+
+
 def sent(text: str, review: bool = False) -> None:
     """Counts a checked text that has posted, so a released hold clears (released) once the text it held posts, whatever
     kind, or a `review` posts at its head."""
@@ -153,29 +159,26 @@ def release(records: Path, project: str, number: int) -> None:
         _write(records, data)
 
 
-def released_at(records: Path, project: str, number: int, head: str) -> bool:
-    """Whether the pull request's held text is released by a person at this head; False when the file cannot be read."""
-    found = entry(records, project, number) or {}
-    return bool(found.get("released")) and found.get("head") == head
-
-
-def waits(records: Path, project: str, number: int, why: Optional[str]) -> None:
-    """Keeps on a released hold why no step posts its text now (holding says it), or drops that with why None."""
+def waits(records: Path, project: str, number: int, why: Optional[str], ends: bool = False) -> None:
+    """Keeps on a released hold why no step posts its text now (holding says it), or drops that with why None; ends
+    when no step at the head posts the text at all, so a second release ends the hold (end_released)."""
     data = load(records)
     found = data.get(project, {}).get(str(number))
-    if found and found.get("released") and found.get("waits") != why:
-        if why:
-            found["waits"] = why
-        else:
-            found.pop("waits", None)
+    if not found or not found.get("released"):
+        return
+    kept = {k: v for k, v in found.items() if k not in ("waits", "ends")}
+    new = {**kept, **({"waits": why} if why else {}), **({"ends": True} if why and ends else {})}
+    if new != found:
+        data[project][str(number)] = new
         _write(records, data)
 
 
 def end_released(records: Path, project: str, number: int) -> bool:
-    """Clears the pull request's hold when a person released it already, which a second release asks; whether it did.
-    Nothing posts unchecked after it: a step whose text a rule hits holds it again."""
+    """Clears the pull request's hold when a person released it already and no step at its head posts the text (waits
+    with ends), which a second release asks; whether it did. A release a step waits on stands until its text posts or
+    the head moves."""
     found = load(records).get(project, {}).get(str(number))
-    if not found or not found.get("released"):
+    if not found or not found.get("released") or not found.get("ends"):
         return False
     clear(records, project, number)
     return True
@@ -253,10 +256,11 @@ def joined(was: Optional[str], why: str) -> str:
     return f"{hand}; {why}" if hand else why
 
 
-def holding(records: Path, project: str, number: int, head: str) -> Optional[str]:
+def holding(records: Path, project: str, number: int, head: str, shown: Optional[dict] = None) -> Optional[str]:
     """Why a text hold stands on the pull request, or None: the text part of its pr-watch hold, else a held text not
-    yet cleared (a release keeps it until its review posts, whatever the head). ValueError or OSError when a file
-    cannot be read or a held-texts file was moved aside, which a caller treats as held."""
+    yet cleared (a release keeps it until its review posts, whatever the head), else a review the head's record
+    (shown) keeps held for its text, not yet posted. ValueError or OSError when a file cannot be read or a
+    held-texts file was moved aside, which a caller treats as held."""
     holds = records / HOLDS
     data = json.loads(holds.read_bytes().decode("utf-8")) if holds.is_file() else {}
     if not isinstance(data, dict) or not isinstance(data.get(project, {}), dict):
@@ -269,9 +273,19 @@ def holding(records: Path, project: str, number: int, head: str) -> Optional[str
         raise ValueError(f"{bad[0].name} keeps held texts no pass can read: read it, then remove it")
     found = load(records).get(project, {}).get(str(number))
     if not found:
-        return None
+        return _record_held(shown, head)
     pending = "; released, held until that review posts" if found.get("released") else ""
-    if found.get("released") and found.get("waits"):
-        pending = (f"; released, not posted while {found['waits']}: it posts once that passes, or "
+    if found.get("released") and found.get("waits") and found.get("ends"):
+        pending = (f"; released, not posted while {found['waits']}: "
                    f"`python -m tasks pr-hold --project {project} --pr {number} --release` again ends the hold")
+    elif found.get("released") and found.get("waits"):
+        pending = (f"; released, not posted while {found['waits']}: it posts once that passes, and the release "
+                   "stands until then or until the head moves")
     return f"{TEXT}{found.get('what')} held for a person at {str(found.get('head'))[:12]}{pending}"
+
+
+def _record_held(shown: Optional[dict], head: str) -> Optional[str]:
+    review = (shown or {}).get("review")
+    if not isinstance(review, dict) or not review.get("text_held") or (shown or {}).get("head") != head:
+        return None
+    return f"{TEXT}the {review.get('event')} review at {head[:12]} is held for its text and not yet posted"

@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import Optional, Tuple
 
-from tasks import post_text, pr_armed_approval, pr_review
+from tasks import post_text, pr_armed_approval, pr_carry, pr_pair, pr_review
 from tasks.board import Board, TaskError
 from tasks.pr_github import GitHub
 from tasks.pr_review import APPROVE, FULL_READ_LABELS, REQUEST_CHANGES, _denied, _note, _save
@@ -14,22 +14,26 @@ LABEL_ANSWER = "the comment answering label "
 
 
 def step(board: Board, proj: Project, gh: GitHub, number: int, head: str, path: Path, record: dict) -> str:
-    """A pass's step for a head whose review the text check held: once released, an APPROVE posts only when the
-    decision a first post takes at this head passes now (refusal), and otherwise nothing posts, the release stays
-    pending and its hold says why; any other review posts as post_released does."""
-    records = board.dir.parent
-    if record["review"]["event"] == APPROVE and post_text.released_at(records, proj.name, number, head):
+    """A pass's step for a head whose review the text check held: an APPROVE whose body passes the check, the text
+    a person released as the pass's snapshot took it at the step's start (post_text.from_release) included, posts
+    only when the decision a first post takes at this head passes now (refusal), and otherwise nothing posts, the
+    release stays pending and its hold says why; any other review posts as post_released does."""
+    review = record["review"]
+    if review["event"] == APPROVE and post_text.passes(review["held_body"]):
         why = refusal(board, proj, gh, number, head, record)
-        post_text.waits(records, proj.name, number, why or None)
+        released = post_text.from_release(review["held_body"])
+        if released:
+            post_text.waits(board.dir.parent, proj.name, number, why or None)
         if why:
-            return f"not posted: the released APPROVE at {head[:12]} waits, as a first post would: {why}"
+            return (f"not posted: the {'released' if released else 'held'} APPROVE at {head[:12]} waits, "
+                    f"as a first post would: {why}")
     return post_released(gh, proj, number, head, path, record)
 
 
 def refusal(board: Board, proj: Project, gh: GitHub, number: int, head: str, record: dict) -> str:
     """Why a first post would not approve the head now, or "": the head moved, a draft, an owner-armed approval
     the arming no longer approves (pr_armed_approval), checks not all passed, an approval at green whose hand check or
-    signed rule no longer stands, or a read's approval on a pull request labeled since for a full read."""
+    signed rule no longer stands, or for a read's or a re-approval's APPROVE what _read_refusal names."""
     pull = gh.pull(number)
     if pull["head"] != head:
         return f"the head moved to {pull['head'][:12]}"
@@ -46,10 +50,30 @@ def refusal(board: Board, proj: Project, gh: GitHub, number: int, head: str, rec
         return got.why(head)
     if record.get("approved_at_green"):
         return _rule_refusal(board, proj, number, head, review["held_body"])
-    if record.get("reapproved_from"):
+    return _read_refusal(board, proj, gh, pull, record)
+
+
+def _read_refusal(board: Board, proj: Project, gh: GitHub, pull: dict, record: dict) -> str:
+    """For a re-approval: a full-read label on the pull request with no carry, where a first post reads the head, or
+    GitHub's reviews at the approved head contesting a carry (pr_carry.refusal); for a read's approval: a full-read
+    label added since the read, or a reader no longer one of the project's workers (pr_review._known_readers)."""
+    number, review = pull["number"], record["review"]
+    labels = sorted(FULL_READ_LABELS.intersection(pull.get("labels") or []))
+    old = record.get("reapproved_from")
+    if old:
+        if labels and not record.get("carried"):
+            return f"labeled {', '.join(labels)}, where a first post at this head reads it, not re-approves it"
+        return (pr_carry.refusal(board, gh, proj.github, number, old) or "") if record.get("carried") else ""
+    added = sorted(set(labels) - set(review.get("labels") or []))
+    if added:
+        return f"labeled {', '.join(added)} since the read, which the approval did not pass under"
+    if not record.get("task_id"):
         return ""
-    added = sorted(FULL_READ_LABELS.intersection(pull.get("labels") or []) - set(review.get("labels") or []))
-    return f"labeled {', '.join(added)} since the read, which the approval did not pass under" if added else ""
+    try:
+        pr_review._known_readers(proj, number, pr_pair.view(board, proj, record))
+    except TaskError as exc:
+        return str(exc)
+    return ""
 
 
 def _rule_refusal(board: Board, proj: Project, number: int, head: str, body: str) -> str:
@@ -104,7 +128,7 @@ def unrouted(board: Board, proj: Project, pull: dict) -> str:
             post_text.clear(records, proj.name, number)
             return f"; the released {found.get('what')} is no longer posted ({why}), so its hold is cleared"
         if why:
-            post_text.waits(records, proj.name, number, why)
+            post_text.waits(records, proj.name, number, why, ends=True)
             return f"; {post_text.holding(records, proj.name, number, pull['head'])}"
     except (OSError, ValueError, TaskError) as exc:
         return f"; the released hold is kept, unread: {exc}"

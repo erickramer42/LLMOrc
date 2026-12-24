@@ -19,10 +19,12 @@ from tasks import (  # noqa: E402
     dispatch_state,
     post_text,
     pr_armed_approval,
+    pr_carry,
     pr_github,
     pr_labels,
     pr_review,
     pr_watch,
+    text_release,
 )
 from tasks.pr_review import APPROVE, COMMENT, REQUEST_CHANGES  # noqa: E402
 from test_pr_labels import NAMES, LabelGh  # noqa: E402
@@ -33,6 +35,7 @@ from tests.dispatch_fakes import FakeHub, make_config, raw_pull  # noqa: E402
 WORDY = "tick() stops at 10, a robust counter would report the dropped ticks."
 REFUSED = ["Generated with"]
 ATTRIBUTED = "Generated " + "with an AI tool"
+RED = {"statuses": [{"context": "ci-result", "state": "failure"}]}
 TORN = [("cut", b"{\"demo\": {\"5\": {\"head\""), ("a list", b"[]"), ("a number for a project", b"{\"demo\": 3}"),
         ("bad bytes", b"\xff\xfe{}"), ("empty", b"")]
 FIXED_ITEM = {"earlier": 0, "verdict": "fixed", "file": "core/a.cpp", "quote": "int fixed = 1;",
@@ -333,7 +336,11 @@ class HeldTexts(PullTestCase):
                 self.assertNotIn("ready", line)
                 said = post_text.holding(records, "demo", 5, self.head)
                 self.assertIn(why, said)
-                self.assertIn("pr-hold --project demo --pr 5 --release` again ends the hold", said)
+                self.assertIn("it posts once that passes, and the release stands until then or until the head moves",
+                              said)
+                self.assertEqual(pr_watch.hold(self.board, "demo", 5, None), {})
+                self.assertEqual(post_text.holding(records, "demo", 5, self.head), said)
+                self.assertEqual(self.dispatch()[0]["state"], "held")
                 self.assertEqual(self.posted(), [])
         self.fake.pull["labels"] = []
         self.assertIn("posted: APPROVE", self.watch()[0])
@@ -386,6 +393,55 @@ class HeldTexts(PullTestCase):
         self.assertEqual(pr_watch.hold(self.board, "demo", 5, None), {})
         self.assertEqual((post_text.holding(records, "demo", 5, self.head), [e for e, _ in self.posted()]),
                          (None, [APPROVE]))
+
+    def test_a_released_approval_takes_the_first_post_decision_from_the_snapshot_the_pass_took_at_its_start(self):
+        self.held_approve()
+        pr_watch.hold(self.board, "demo", 5, None)
+        self.fake.status = RED
+        records, real = self.board.dir.parent, pr_labels.handle
+
+        def cleared(board, *args, **kw):
+            post_text.clear(records, "demo", 5)
+            return real(board, *args, **kw)
+        with mock.patch.object(pr_labels, "handle", side_effect=cleared):
+            line, = self.watch()
+        self.assertIn("waits, as a first post would: the checks", line)
+        self.assertEqual(self.posted(), [])
+
+    def test_a_released_approval_waits_once_its_reader_is_no_longer_one_of_the_projects_workers(self):
+        self.held_approve()
+        self.configure(workers=["someone-else"])
+        pr_watch.hold(self.board, "demo", 5, None)
+        self.assertIn("waits, as a first post would: #5 was read by lumo, not one of demo's workers", self.watch()[0])
+        self.assertEqual(self.posted(), [])
+
+    def test_a_released_reapproval_waits_on_a_label_with_no_carry_and_on_reviews_contesting_its_carry(self):
+        self.held_approve()
+        proj, old = pr_review.github_project(self.board, "demo"), "f" * 40
+        contested = "review 9 requests changes at ffffffffffff"
+        cases = [("labeled, no carry", ["safety"], None, None, "labeled safety, where a first post at this head reads"),
+                 ("labeled, carried, contested", ["safety"], {"rule": "merges"}, contested, contested),
+                 ("carried, contested", [], {"rule": "merges"}, contested, contested),
+                 ("labeled, carried", ["safety"], {"rule": "merges"}, None, ""),
+                 ("no label, no carry", [], None, None, "")]
+        for name, labels, carried, refused, want in cases:
+            with self.subTest(name):
+                self.fake.pull["labels"] = [{"name": n} for n in labels]
+                record = {"reapproved_from": old, "task_id": None, "review": {"event": APPROVE, "held_body": "x"},
+                          **({"carried": carried} if carried else {})}
+                with mock.patch.object(pr_carry, "refusal", return_value=refused) as carry:
+                    got = text_release.refusal(self.board, proj, self.gh, 5, self.head, record)
+                self.assertTrue(want in got if want else got == "", got)
+                self.assertEqual(carry.call_args[0][-1] if carry.called else None, old if carried else None)
+
+    def test_the_dispatcher_holds_a_head_whose_record_keeps_its_review_held_with_no_held_text_left(self):
+        self.held_approve()
+        pr_watch._set_hold(self.board, "demo", 5, None)
+        post_text.clear(self.board.dir.parent, "demo", 5)
+        out, calls = self.dispatch(armed=True)
+        self.assertEqual(out["state"], "held")
+        self.assertIn("the APPROVE review at", out["note"])
+        self.assertNotIn("arm 5", calls)
 
 
 class LabelHolds(PullTestCase):

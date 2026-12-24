@@ -59,7 +59,8 @@ def hold(board: Board, project: str, number: int, reason: Optional[str]) -> Dict
     """Holds a pull request with a reason, or releases it when the reason is None. A release of a text hold releases
     the held text, so that same text posts once at its head, and keeps a hand or label reason in front of it, which a
     second release lifts; a held-texts file that cannot be read keeps the hold. A release with no hold set ends a text
-    hold a person released already, so a release no step posts ends there. A reason given over a text hold
+    hold a person released already that no step at its head posts; a release a step waits on stands until its text
+    posts or the head moves. A reason given over a text hold
     replaces the hand part and keeps the text part."""
     if reason is not None and not reason.strip():
         raise TaskError("say why the pull request is held")

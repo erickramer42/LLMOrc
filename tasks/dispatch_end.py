@@ -1,5 +1,6 @@
 """What a job's pull request is after its client exits: the draft check, the safety check, arming and disarming, all read from GitHub."""
 
+import json
 import re
 import subprocess
 from datetime import datetime
@@ -7,7 +8,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from agent_tools import person_review, review
-from tasks import dispatch_cold, dispatch_hold, dispatch_state, post_text, pr_hand_check
+from tasks import dispatch_cold, dispatch_hold, dispatch_state, post_text, pr_hand_check, pr_review
 from tasks.board import Board, records_dir
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import Hub, HubError, Pull
@@ -122,9 +123,14 @@ def held_items(cfg: Config, pull: Pull) -> List[str]:
 
 
 def _text_hold(cfg: Config, pull: Pull) -> List[str]:
-    """A review or comment the text check held at the head never posted, so GitHub's review state does not show it."""
+    """A review or comment the text check held at the head never posted, so GitHub's review state does not show it:
+    the hold's text, or the head's record still keeping its review held for its text."""
     try:
-        why = post_text.holding(records_dir(), cfg.project, pull["number"], pull["head"])
+        records = records_dir()
+        path = pr_review.record_path(Board(records / "tasks"), cfg.github, pull["number"], pull["head"])
+        shown = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+        why = post_text.holding(records, cfg.project, pull["number"], pull["head"],
+                                shown if isinstance(shown, dict) else None)
     except UNREAD as exc:
         raise ReviewUnread(f"the held texts: {exc}") from None
     return [f"blocker {why[:CLAIM_CHARS]}"] if why else []
