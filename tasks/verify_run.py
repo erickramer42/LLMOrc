@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -19,6 +20,7 @@ VERIFY_VERSION = "vr1"
 PASS, FAIL = "PASS", "FAIL"
 PROBE = "tests/test_verify_probe.py"
 PROBE_COMMAND = "python -m unittest discover -s tests -p test_verify_probe.py"
+RAN = re.compile(r"^Ran (\d+) tests? in ", re.M)
 RULE = ReproRule(allow=(("python", "-m", "unittest", "discover"),), timeout_s=600)
 WORKER_TIMEOUT_S = 1_200
 MAX_PROBE_CHARS = 60_000
@@ -148,11 +150,21 @@ def cli_worker(proj: Project, head: str, subject: str, diff: str, *,
     return out
 
 
+def probe_tested(result: dict) -> bool:
+    """True when the probe's unittest summary in its log tail says it ran at least one test and
+    ended a bare OK: a skip, an expected failure, no test or no summary read tests nothing."""
+    tail = str(result.get("log_tail") or "")
+    ran = RAN.findall(tail)
+    lines = tail.strip().splitlines()
+    return bool(ran) and int(ran[-1]) > 0 and bool(lines) and lines[-1].strip() == "OK"
+
+
 def verdict(row: dict) -> str:
-    """PASS only when the change's tests and the probe ran and passed and nothing failed to run."""
+    """PASS only when the change's tests and the probe ran and passed, the probe tested something
+    (probe_tested), and nothing failed to run."""
     runs = [*row["tests"], *([row["probe_run"]] if row["probe_run"] else [])]
     ok = (row["probe_run"] is not None and not row["infra"]
-          and all(r["status"] == repro_runner.PASSES for r in runs))
+          and all(r["status"] == repro_runner.PASSES for r in runs) and probe_tested(row["probe_run"]))
     return PASS if ok else FAIL
 
 

@@ -18,15 +18,26 @@ def folder(board: Board, project: str) -> Path:
     return board.dir.parent / "pr_watch" / f"{project}.land"
 
 
+class QueueError(ValueError):
+    """The queue file is there but cannot be read or does not hold a queue."""
+
+
 def read(where: Path) -> dict:
-    """{"queue": rows, "lanes": lane name to inbox file}; empty when the file is missing or unreadable."""
+    """{"queue": rows, "lanes": lane name to inbox file}; empty only when the file is missing.
+    A file that cannot be read or parsed, or holds a row without its fields, raises QueueError,
+    so no caller writes an empty queue over the checks it holds."""
+    path = where / "queue.json"
     try:
-        got = json.loads((where / "queue.json").read_text(encoding="utf-8"))
+        got = json.loads(path.read_text(encoding="utf-8"))
         rows, lanes = got["queue"], got["lanes"]
-    except (OSError, ValueError, KeyError, TypeError):
+    except FileNotFoundError:
         return {"queue": [], "lanes": {}}
-    rows = [r for r in rows if isinstance(r, dict) and {"branch", "sha", "want", "stage"} <= set(r)]
-    return {"queue": rows, "lanes": lanes if isinstance(lanes, dict) else {}}
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise QueueError(f"{path} is unreadable ({type(exc).__name__}: {exc}); left as it is") from exc
+    if not isinstance(rows, list) or not isinstance(lanes, dict) \
+            or not all(isinstance(r, dict) and {"branch", "sha", "want", "stage"} <= set(r) for r in rows):
+        raise QueueError(f"{path} does not hold a queue; left as it is")
+    return {"queue": rows, "lanes": lanes}
 
 
 def write(where: Path, state: dict) -> None:
@@ -58,7 +69,11 @@ def waits_for(head: dict, branch: str, sha: str) -> bool:
 
 
 def waiting(board: Board, project: str) -> bool:
-    return bool(read(folder(board, project))["queue"])
+    """Whether the queue has an entry; True for an unreadable queue, so the land step runs and says why it refuses."""
+    try:
+        return bool(read(folder(board, project))["queue"])
+    except QueueError:
+        return True
 
 
 def log_path(board: Board, project: str) -> Path:

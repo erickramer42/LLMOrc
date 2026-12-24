@@ -125,10 +125,12 @@ def routes_of(cfg: dict, hosted_command: List[str]) -> List[Tuple[str, escape_la
 
 def label_pending(proj, merge_of: Dict[int, str], rows: List[dict],
                   routes: List[Tuple[str, escape_label.Runner]], now: str) -> int:
-    """Labels up to MAX_LABELS_PER_PASS unlabeled candidates in place; how many got a label."""
-    done = 0
+    """Labels unlabeled candidates in place, sending at most MAX_LABELS_PER_PASS of them to the
+    routes whether or not a label comes back, so a route that answers badly is not paid for every
+    candidate each pass; how many got a label."""
+    done = tried = 0
     for r in rows:
-        if r.get("label") or done >= MAX_LABELS_PER_PASS or r["pr"] not in merge_of:
+        if r.get("label") or tried >= MAX_LABELS_PER_PASS or r["pr"] not in merge_of:
             continue
         try:
             pr_diff = proj.diff(f"{merge_of[r['pr']]}^1", merge_of[r["pr"]])[0]
@@ -136,6 +138,7 @@ def label_pending(proj, merge_of: Dict[int, str], rows: List[dict],
             subject = proj.git("log", "-1", "--format=%s", r["fix"]).strip()
         except ProjectError:
             continue
+        tried += 1
         got = escape_label.label(routes, *escape_label.prompt(pr_diff, subject, fix_diff))
         if got:
             r["label"] = {**got, "labeled_utc": now}

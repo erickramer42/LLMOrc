@@ -11,12 +11,18 @@ from tasks.projects import ProjectError
 
 SKIPPED = {"cancelled", "stale"}
 TRUNKS = {"main", "dev"}
-Run = Tuple[int, str, str, str, int, str]
+Run = Tuple
 TEST_WORKFLOW = "CI"
 
 
+def _pulls(run: dict) -> Tuple[int, ...]:
+    return tuple(p["number"] for p in run.get("pull_requests") or []
+                 if isinstance(p, dict) and isinstance(p.get("number"), int))
+
+
 def run_of(payload: dict) -> Optional[Run]:
-    """(run id, branch, sha, conclusion, attempt, workflow name) of a completed run worth a line, else None."""
+    """(run id, branch, sha, conclusion, attempt, workflow name, pull request numbers) of a completed
+    run worth a line, else None; a Run built elsewhere may stop after the workflow name."""
     run = payload.get("workflow_run") or {}
     number, sha = run.get("id"), str(run.get("head_sha") or "")
     conclusion = str(run.get("conclusion") or "")
@@ -25,7 +31,8 @@ def run_of(payload: dict) -> Optional[Run]:
     if not conclusion or conclusion in SKIPPED:
         return None
     attempt = run.get("run_attempt")
-    return number, str(run.get("head_branch") or "?"), sha, conclusion, attempt if isinstance(attempt, int) else 1, str(run.get("name") or "")
+    return (number, str(run.get("head_branch") or "?"), sha, conclusion, attempt if isinstance(attempt, int) else 1,
+            str(run.get("name") or ""), _pulls(run))
 
 
 def key(run: Run) -> str:
@@ -59,7 +66,11 @@ def _reran(board: Board, project: str) -> infra_rerun.Reran:
 
 
 def _runs(run: Run) -> List[dict]:
-    return [{"id": run[0], "conclusion": run[3], "run_attempt": run[4]}]
+    """The run as the rerun policies read it: with its commit, branch and pull requests, so the
+    flaky-case rerun can list the files it changed (ADR-0082)."""
+    pulls = run[6] if len(run) > 6 else ()
+    return [{"id": run[0], "conclusion": run[3], "run_attempt": run[4], "head_sha": run[2],
+             "head_branch": run[1], "pull_requests": [{"number": n} for n in pulls]}]
 
 
 def held(board: Board, project: str, run: Run) -> bool:

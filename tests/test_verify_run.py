@@ -46,7 +46,7 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "nu
 
 
 def passes(**kw):
-    return {"status": repro_runner.PASSES, "exit": 0, "log_tail": "OK", **kw}
+    return {"status": repro_runner.PASSES, "exit": 0, "log_tail": "-" * 70 + "\r\nRan 1 test in 0.003s\r\n\r\nOK\r\n", **kw}
 
 
 def fails(**kw):
@@ -98,6 +98,18 @@ class VerdictTests(unittest.TestCase):
                 got = stub.verify()
                 self.assertEqual((got["verdict"], stub.worked, len(got["infra"])), (verify_run.FAIL, worked, infra),
                                  got)
+
+    def test_a_probe_that_exits_0_without_testing_anything_is_fail(self):
+        for name, tail in (("a skip", "Ran 1 test in 0.001s\n\nOK (skipped=1)\n"),
+                           ("an expected failure", "Ran 1 test in 0.001s\n\nOK (expected failures=1)\n"),
+                           ("both", "Ran 2 tests in 0.001s\n\nOK (skipped=1, expected failures=1)\n"),
+                           ("no test", "Ran 0 tests in 0.000s\n\nOK\n"),
+                           ("no summary read", "OK\n"), ("an empty log", "")):
+            with self.subTest(name):
+                got = Stub(tests={"t1": passes()}, probe=passes(log_tail=tail)).verify()
+                self.assertEqual(got["verdict"], verify_run.FAIL, got)
+        self.assertEqual(Stub(tests={"t1": passes(log_tail="Ran 3 tests in 1s\n\nOK (skipped=1)\n")}).verify()["verdict"],
+                         verify_run.PASS)
 
     def test_a_change_with_no_named_tests_rests_on_the_probe(self):
         self.assertEqual(Stub().verify(commands=())["verdict"], verify_run.PASS)
