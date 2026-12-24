@@ -158,17 +158,26 @@ def live_arms(acts: List[dict], number: int) -> List[dict]:
 def confirmed(acts: List[dict], number: int) -> Optional[Dict[str, datetime]]:
     """GitHub's arm time read back after each of the pull request's recorded arms that has one, by arm id; None when the
     confirms disagree with the record: one naming no recorded arm of the pull request, two times for one arm, or a
-    confirmed arm also recorded void."""
-    arms = {r.get("id") for r in acts if r["pr"] == number and r["action"] == ARM}
-    voided = {r.get("ref") for r in acts if r["pr"] == number and r["action"] == VOID}
+    confirmed arm also recorded void. A stale read-back leaves its arm unconfirmed: a time more than SKEW_S before the
+    arm's line, or one an earlier arm was confirmed at with a disarm between them."""
+    mine = [r for r in acts if r["pr"] == number]
+    arms = {r.get("id"): i for i, r in enumerate(mine) if r["action"] == ARM}
+    voided = {r.get("ref") for r in mine if r["action"] == VOID}
     times: Dict[str, datetime] = {}
-    for r in acts:
-        if r["pr"] != number or r["action"] != CONFIRM:
+    for r in mine:
+        if r["action"] != CONFIRM:
             continue
         at = _at(r["at"])
         if r["ref"] not in arms or r["ref"] in voided or times.setdefault(r["ref"], at) != at:
             return None
-    return times
+    disarms = [i for i, r in enumerate(mine) if r["action"] == DISARM]
+    good: Dict[str, datetime] = {}
+    for ref in sorted(times, key=arms.get):
+        at, place = times[ref], arms[ref]
+        repeated = any(t == at and any(arms[earlier] < d < place for d in disarms) for earlier, t in good.items())
+        if (_at(mine[place]["utc"]) - at).total_seconds() <= SKEW_S and not repeated:
+            good[ref] = at
+    return good
 
 
 def who_armed(acts: Acts, number: int, enabled_at: Optional[str] = None) -> str:
@@ -176,9 +185,9 @@ def who_armed(acts: Acts, number: int, enabled_at: Optional[str] = None) -> str:
     is a person's. Only positive, consistent evidence reads as a person's: GitHub's arm time, a record begun more than
     SKEW_S before it, and every recorded arm of the pull request accounted for. An arm time equal to one read back after
     a recorded arm is the dispatcher's. It is unknown with no arm time, with confirms that disagree with the record, with a
-    live arm that has no read-back time (gh failed or timed out and so did the read-back), and within SKEW_S of a voided
-    arm with none; so an arm by hand within SKEW_S of a failed dispatcher arm, or at any time after an unconfirmed live
-    one, is unknown, never the owner's."""
+    live arm that has no read-back time (gh failed or timed out and so did the read-back, or the read-back was stale), and
+    within SKEW_S of a voided arm with none, measured from the arm line and from its void line; so an arm by hand within
+    SKEW_S of a failed dispatcher arm, or at any time after an unconfirmed live one, is unknown, never the owner's."""
     if acts.unreadable(number):
         return UNKNOWN
     when = _at(enabled_at) if enabled_at else None
@@ -193,7 +202,8 @@ def who_armed(acts: Acts, number: int, enabled_at: Optional[str] = None) -> str:
     for r in acts:
         if r["pr"] != number or r["action"] != ARM or r.get("id") in times:
             continue
-        if r.get("id") in live or abs((_at(r["utc"]) - when).total_seconds()) <= SKEW_S:
+        marks = [r] + [v for v in acts if v["pr"] == number and v["action"] == VOID and v.get("ref") == r.get("id")]
+        if r.get("id") in live or any(abs((_at(m["utc"]) - when).total_seconds()) <= SKEW_S for m in marks):
             return UNKNOWN
     return ""
 

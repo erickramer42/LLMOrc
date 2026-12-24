@@ -273,7 +273,7 @@ class JobFiles(unittest.TestCase):
         self.assertEqual([a["action"] for a in dispatch_acts.read(self.root / "state")], [])
 
     def test_an_arm_records_githubs_arm_time_read_back_and_a_failed_gh_is_voided_only_when_github_shows_no_arm(self):
-        at = "2026-12-24T10:00:07Z"
+        at = datetime.now(timezone.utc).strftime(dispatch_acts.STAMP)
         later = (datetime.now(timezone.utc) + timedelta(days=1)).strftime(dispatch_acts.STAMP)
         shown = {"armed": json.dumps({"autoMergeRequest": {"enabledAt": at}}), "none": json.dumps({"autoMergeRequest": None}),
                  "no time": json.dumps({"autoMergeRequest": {"enabledAt": None}}), "unread": None}
@@ -302,6 +302,50 @@ class JobFiles(unittest.TestCase):
                     else:
                         self.assertEqual(dispatch_acts.who_armed(acts, 9, later),
                                          dispatch_acts.UNKNOWN if want == ["arm"] else "")
+
+    def test_a_stale_read_back_leaves_its_arm_unconfirmed_and_a_void_window_runs_from_the_void_line_too(self):
+        def at(clock):
+            return datetime.fromisoformat(f"2026-12-24T{clock}+00:00")
+
+        def stamp(clock):
+            return at(clock).strftime(dispatch_acts.STAMP)
+
+        restamped = [("arm", "a", "10:00:00", None), ("confirm", "a", "10:00:00", "10:00:00"),
+                     ("arm", "b", "10:20:00", None)]
+        cases = {
+            "b1 a disarm, then a re-arm read back at the first arm's time": (
+                [*restamped[:2], ("disarm", "a", "10:10:00", None), restamped[2], ("confirm", "b", "10:20:00", "10:00:00")],
+                "10:20:00", dispatch_acts.UNKNOWN),
+            "b2 a re-arm GitHub restamps, read back at the old time": (
+                [*restamped, ("confirm", "b", "10:20:00", "10:00:00")], "10:20:00", dispatch_acts.UNKNOWN),
+            "b3 a first arm read back at an owner arm since gone": (
+                [("arm", "a", "10:00:00", None), ("confirm", "a", "10:00:00", "09:30:00")], "10:00:00", dispatch_acts.UNKNOWN),
+            "c1 an arm over a standing owner arm GitHub keeps": (
+                [("arm", "a", "10:00:00", None), ("confirm", "a", "10:00:00", "09:50:00")], "09:50:00", dispatch_acts.UNKNOWN),
+            "c2 a failed arm on a standing owner arm, read back armed": (
+                [("arm", "a", "10:00:00", None), ("confirm", "a", "10:02:00", "09:50:00")], "09:50:00", dispatch_acts.UNKNOWN),
+            "a read-back repeating an earlier arm's time across a disarm, within the window": (
+                [*restamped[:2], ("disarm", "a", "10:01:00", None), ("arm", "b", "10:02:00", None),
+                 ("confirm", "b", "10:02:00", "10:00:00")], "10:02:30", dispatch_acts.UNKNOWN),
+            "d4 a void line after a 120 s timeout and a slow clock": (
+                [("arm", "a", "10:00:00", None), ("void", "a", "10:02:00", None)], "10:05:01", dispatch_acts.UNKNOWN),
+            "a void arm more than the window from both lines": (
+                [("arm", "a", "10:00:00", None), ("void", "a", "10:02:00", None)], "10:07:01", ""),
+            "a re-arm over a standing arm, read back fresh": (
+                [*restamped, ("confirm", "b", "10:20:00", "10:20:00")], "10:20:00", dispatch_acts.OURS),
+            "an owner arm after a confirmed arm and its disarm": (
+                [*restamped[:2], ("disarm", "a", "10:10:00", None)], "12:00:00", ""),
+        }
+        for number, (name, (lines, enabled, want)) in enumerate(cases.items()):
+            with self.subTest(name):
+                state = self.root / f"stale-{number}"
+                dispatch_acts.record(state, 1, None, dispatch_acts.CREATE, now=at("09:00:00"))
+                marks = {}
+                for action, arm, clock, back in lines:
+                    ref = None if action == "arm" else marks[arm]
+                    mark = dispatch_acts.record(state, 9, "h", action, now=at(clock), ref=ref, at=back and stamp(back))
+                    marks.setdefault(arm, mark)
+                self.assertEqual(dispatch_acts.who_armed(dispatch_acts.read(state), 9, stamp(enabled)), want)
 
     def test_a_gh_call_has_a_timeout_and_one_that_runs_out_is_a_hub_error(self):
         run = mock.Mock(side_effect=subprocess.TimeoutExpired(["gh"], dispatch_hub.GH_TIMEOUT_S))

@@ -49,16 +49,20 @@ pr-watch each ready, with the pull request, head and time, under a lock, in `own
 state folder (`tasks/dispatch_acts.py`), which begins with one begin line. An arm is recorded before `gh` runs; after
 `gh` the dispatcher reads GitHub's arm time back onto a confirm line naming the arm. When `gh` fails or times out, the
 read-back decides: no arm on GitHub is recorded void, an arm is confirmed, and a failed read leaves the arm live and
-unconfirmed. Reading an arm as a person's needs positive, consistent evidence, and any gap reads as unknown: an arm time
-equal to a confirmed one is the dispatcher's, so it posts no owner-armed approval and a safety pull request it arms is
-disarmed; an arm is unknown with no arm time from GitHub, within five minutes of when the record began or before it,
-after any live arm with no confirmed time, within five minutes of a void arm with none, or with a confirm that names no
-recorded arm, a void one or a second time. So an arm by hand within five minutes of a failed dispatcher arm is unknown,
+unconfirmed. A stale read-back leaves its arm unconfirmed: an arm time more than five minutes before the arm's line, or
+one an earlier arm was confirmed at with a disarm between them. Reading an arm as a person's needs positive, consistent
+evidence, and any gap reads as unknown: an arm time equal to a confirmed one is the dispatcher's, so it posts no
+owner-armed approval and a safety pull request it arms is disarmed; an arm is unknown with no arm time from GitHub,
+within five minutes of when the record began or before it, after any live arm with no confirmed time, within five
+minutes of a void arm with none (from its arm line or its void line), or with a confirm that names no recorded arm, a
+void one or a second time. So an arm by hand within five minutes of a failed dispatcher arm is unknown,
 not the owner's; only an arm time unlike every confirmed one, with every arm accounted for, is the owner's. Disarms do
 not decide. A ready event within five minutes of a recorded ready is not a person's. A missing record, a record whose
 first line is not its only begin line, or a line that is not a record (malformed, not UTF-8, or with an id that is not
 the record's) and may be the pull request's refuses that pull request's owner-armed approval and leaves its end check
-unverified; other pull requests read on. Jobs can write the record, so the owner-armed approval rests on it. A known gap: the Havne lanes' coordination deny rules still have a lane arm with
+unverified; other pull requests read on. Jobs can write the record, so the owner-armed approval rests on it. A dispatch runner whose code predates
+the record arms with no record line, and that arm reads as the owner's once the record is five minutes old, so the
+record's code is merged only while no dispatch runner is in flight and the project's dispatch block holds `arm: hold`. A known gap: the Havne lanes' coordination deny rules still have a lane arm with
 `GH_TOKEN=$LLMORC_GH_TOKEN gh pr merge --auto`, the one place the account arms; that file is Havne's to change. `tasks/pr_review.py`
 joins the network exceptions through `gh` only; the head and base must already be in the project's clone.
 
