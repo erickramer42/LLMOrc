@@ -104,18 +104,18 @@ class StartGateTests(CoordCase):
 
     def test_a_row_that_carries_the_slug_passes_a_start_naming_it_and_refuses_one_that_does_not(self):
         self.configure()
-        self.board(("lane2", "cleared; next: fix-gate"), ("lane3", "started: fix-gate"), ("lane4", "working on fix-gate"),
+        self.board(("lane2", "cleared; next: fix-gate"), ("lane3", "CLEARED; Next: Fix-Gate"), ("lane4", "working on fix-gate"),
                    ("lane5", "not cleared; next: fix-gate"), ("lane6", "started: other-job"), ("lane7", "cleared"))
         for text, code in [
             ("You are lane2. Task: fix-gate in the hook", 0),
             ("You are lane2. Task: fix-gates", 2),
             ("You are lane2. Task: something else", 2),
-            ("You are lane3. Task: Fix-Gate", 0),
+            ("You are lane3. Task: fix-gate", 0),
             ("You are lane3. Task: other-job", 2),
             ("You are lane4. Task: fix-gate", 2),
             ("You are lane5. Task: fix-gate", 2),
             ("You are lane6. Task: fix-gate", 2),
-            ("You are lane6. Task: other-job", 0),
+            ("You are lane6. Task: other-job", 2),
             ("You are lane7. Task: anything", 0),
         ]:
             with self.subTest(text):
@@ -129,7 +129,7 @@ class StartGateTests(CoordCase):
                           "| lane3 | Opus | started: fix-gate; #5 |", "| lane4 | Opus | not cleared; next: fix-gate |", ""])
         self.configure()
         (self.state / "coordination.md").write_text(task, encoding="utf-8")
-        for text, code in [("You are lane2. fix-gate", 0), ("You are lane2. other", 2), ("You are lane3. fix-gate", 0),
+        for text, code in [("You are lane2. fix-gate", 0), ("You are lane2. other", 2), ("You are lane3. fix-gate", 2),
                            ("You are lane3. other", 2), ("You are lane4. fix-gate", 2)]:
             with self.subTest(text):
                 self.assertEqual(self.gate(text)[0], code)
