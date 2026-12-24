@@ -96,6 +96,47 @@ class MessageTest(unittest.TestCase):
         self.assertEqual(rules(prose_tells.check_message(text, subject=False, git_comments=False)),
                          [(2, "marketing or generated-prose word"), (2, "em dash")])
 
+    def test_public_text_rules_hit_in_a_message_and_in_a_review_and_their_near_misses_do_not(self):
+        t = prose_tells
+        cases = [
+            ("versioned model name", t.VERSIONED_NAME, "Reviewed by Fable 5.2 today.", "The id `claude-opus-5-5` is set."),
+            ("versioned model name in a code span", t.VERSIONED_NAME, "Set `Opus 5.5` here.", "Opus scores 86%."),
+            ("local path", t.LOCAL_PATH, "See `.claude/rules/docs.md`.", "See the claude-code docs."),
+            ("session name", t.SESSION_NAME, "llmorc2 wrote it.", "The havne.ts file and llmorchestrator-core."),
+            ("session name, havne", t.SESSION_NAME, "Dispatched by havne1.", "Havne 1.2 is out."),
+            ("owner verb", t.OWNER_NAME, "The owner merges this.", "The owner field is unset."),
+            ("owner note", t.OWNER_NAME, "accepted (owner, 2026-12-13)", "(ownership of the lane)"),
+            ("owner heading", t.OWNER_HEADING, "## For the owner", "Fixes it for the owner field."),
+            ("assistant voice", t.AI_VOICE, "As an AI language model, I cannot.", "It is as an alias."),
+            ("narration, I", t.NARRATION, "I changed the parser.", "The CI changed the parser."),
+            ("narration, we", t.NARRATION, "We fixed the race and we added a test.", "We need a lock."),
+            ("narration, contraction", t.NARRATION, "I'm sure it holds.", "It is I/O bound."),
+            ("email", t.EMAIL, "Mail eric@example.com for it.", "Clone git@github.com:a/b.git and pin pkg@1.2.3."),
+            ("review label id", t.LABEL_ID, "Fixes F-12 and X20.", "The F1 score and the x86 build."),
+            ("attribution trailer", "attribution line", "Co-authored-by: Claude <a@b.co>", "Co-authored-by: Ada <a@b.co>"),
+            ("a human co-author's email", t.EMAIL, "Mail a@b.co.", "Co-authored-by: Ada <a@b.co>"),
+            ("session url", "attribution line", "https://x.test/code/session_1", "The session ends."),
+            ("session trailer", "attribution line", "Lane-Session: abc", "the multi-session: case"),
+        ]
+        for name, rule, bad, good in cases:
+            with self.subTest(name):
+                self.assertIn(rule, [f.rule for f in t.check_message(bad, subject=False, git_comments=False)])
+                self.assertNotIn(rule, [f.rule for f in t.check_message(good, subject=False, git_comments=False)])
+                if name not in ("versioned model name in a code span", "local path"):
+                    self.assertIn(rule, [f.rule for f in t.check_review(bad)])
+                    self.assertNotIn(rule, [f.rule for f in t.check_review(good)])
+
+    def test_a_subject_text_starting_with_a_capital_word_is_a_finding(self):
+        t = prose_tells
+        self.assertEqual(rules(t.check_message("fix(x): Add a thing\n")), [(1, t.LOWER_NAME)])
+        for text in ("fix(x): add a thing\n", "fix(x): HTTP client retries\n", "fix(x): PullTestCase runs clean\n"):
+            with self.subTest(text):
+                self.assertEqual(rules(t.check_message(text)), [])
+
+    def test_the_docs_keep_naming_measured_models_and_the_owner(self):
+        text = "Opus 5.5 reviewed it. The owner merges. llmorc2 ran. F-12 and Fable 5.2.\n"
+        self.assertEqual(rules(prose_tells.check_markdown(text, "docs/usage.md")), [])
+
     def test_history_is_not_a_message_rule(self):
         self.assertEqual(prose_tells.check_message("fix(x): restore a field that was removed\n"), [])
 
