@@ -212,6 +212,12 @@ window from its post (the Fiftieth Measurement's 24 hours). A fresh read at the 
 copy already posted and retries a pattern with none. "Never part of the review" holds for each copy,
 and the pool's shadow-only mode counts a head as copied by a tribunal pattern's copy only.
 
+**Shadow copies in health and their age.** The health digest lists shadow copies apart from the
+reads (count, oldest, the stdio route's hourly cap state) and never warns for one or names the pool
+fix: a copy is no stale read the pool may take. An open copy older than the project's
+`shadow_minutes` (default 360) is withdrawn by pr-watch with its age as the reason, so a route held
+at its cap cannot queue copies without end; a claimed copy stays with its reader.
+
 **Failures.** An error while posting a copy is logged, kept as the entry's
 `error`, named on pr-watch's line, and never stops the real read. The copies'
 answers stay unscored until a measurement is registered.
