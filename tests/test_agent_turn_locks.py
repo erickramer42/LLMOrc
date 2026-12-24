@@ -643,7 +643,7 @@ class LostLendTests(TogetherCase):
                 killed.append(1)
 
         with mock.patch.object(turn, "WATCH_S", 0.01, create=True), \
-                mock.patch.object(turn, "stop", lambda child: child.kill(), create=True), \
+                mock.patch.object(turn.proc_tree.Tree, "stop", lambda tree: tree.child.kill()), \
                 self.assertRaisesRegex(turn.TurnError, r"the turn stopped the command"):
             turn.turn(q, turn.Plan("verify", {"test": ["t"]}), "tests", [], ".", "f", {},
                       lambda argv, cwd, env: Command(env), self.said.append)
@@ -690,7 +690,7 @@ class LostLendTests(TogetherCase):
             def kill(self):
                 killed.append(1)
 
-        with mock.patch.object(turn, "WATCH_S", 0.01), mock.patch.object(turn, "stop", lambda child: child.kill()), \
+        with mock.patch.object(turn, "WATCH_S", 0.01), mock.patch.object(turn.proc_tree.Tree, "stop", lambda tree: tree.child.kill()), \
                 self.assertRaisesRegex(turn.TurnError, r"lent to a build nested in `t` that never took it back"):
             turn.turn(q, turn.Plan("verify", {"test": ["t"]}), "tests", [], ".", "f", {},
                       lambda argv, cwd, env: Command(env), self.said.append)

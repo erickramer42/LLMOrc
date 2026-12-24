@@ -86,10 +86,15 @@ def take_both(slot: build_lock.BuildLock, tests: test_lock.Queue, priority: bool
     waits on a build of its own tree, which then goes by; and while it holds a build place its test ticket stays in
     line through the settle wait and the memory floor, so no tests-only run passes it there, as long as no other run
     does so too or has held back tests-only runs that have not gone through yet (`_keep_head`). A run that is not
-    urgent, or not the one, lets the test line by through those waits."""
+    urgent, or not the one, lets the test line by through those waits. A slot that counts in a pool takes its place in
+    the pool first, as a build does, and holds it through this wait: every run takes a pool place before a place in
+    the slot, so two such runs never wait on each other."""
     bound = BOUND_POLLS * test_lock.POLL_S if bound_s is None else bound_s
     build_prio = priority or slot.priority
     q = slot.q
+    if slot.pool is not None:
+        slot.pool.environ = slot.environ
+        slot.pool.take(build_prio, command, say)
     if tests.ticket is None:
         tests.enter(priority)
     if q.held is not None:
@@ -162,7 +167,7 @@ def inside(slot: build_lock.BuildLock, building: bool, priority: bool, command: 
         return run(env, ())
     try:
         slot.take(priority, command, say)
-        return run(slot.child_env(env), () if slot.nested else (slot.q,))
+        return run(slot.child_env(env), (() if slot.nested else (slot.q,)) + slot.pool_queues())
     finally:
         slot.drop()
 
