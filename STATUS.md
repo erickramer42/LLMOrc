@@ -114,7 +114,11 @@ holds their history).
   owner-armed approval rests on it: a rewritten record with well-formed lines can make the dispatcher's arm read as the
   owner's. The job deny rules cannot hold against a job running as that user; the structural fix keeps the record
   where only the dispatcher's account can write it.
-- **#43** The hand-check records (`pr_reviews/*.hand_check.json`) are writable by jobs, which run as the same user:
+- **#43** A detached dispatch runner started inside a turn step falls back into the step's job object (its breakaway
+  is refused), so a stop or a hard kill of the step ends it. The job cannot allow breakaway: Git Bash then starts
+  every native child outside the job, and the step's tree escapes. A fix starts the runner from outside the job, by
+  WMI `Win32_Process.Create` or a parent-process attribute naming a process outside it.
+- **#44** The hand-check records (`pr_reviews/*.hand_check.json`) are writable by jobs, which run as the same user:
   the writers refuse a job (`job_guard`), but a job that copies or redirects a file there writes a person's row, and
   a refuted row with source `hand` frees its blocker. It is the same gap as the dispatcher's writable action record
   (#42); the job deny rules cannot hold against a job running as that user, and the structural fix is a separate
