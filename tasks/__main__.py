@@ -16,6 +16,7 @@ from tasks import (
     escape_loop,
     gh_webhook,
     gh_webhook_service,
+    job_guard,
     keeper,
     main_ci,
     merge_review,
@@ -595,6 +596,7 @@ def _hand_check(board: Board, args) -> dict:
 
 
 def _board_command(board: Board, args) -> dict:
+    job_guard.refuse_command(args.command, getattr(args, "refuted", None))
     if args.command == "submit":
         payload = {"files": args.files, "question": args.question}
         if args.findings:

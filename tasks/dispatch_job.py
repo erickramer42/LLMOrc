@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import BinaryIO, Callable, List, NamedTuple, Optional, Tuple
 
 from agent_tools import brief, brief_deep, mutants, turn_route
-from tasks import dispatch_budget, dispatch_docs, dispatch_env, dispatch_state
+from tasks import dispatch_budget, dispatch_docs, dispatch_env, dispatch_state, job_guard
 from tasks.dispatch_config import Config
 from tasks.dispatch_env import Files
 
@@ -103,7 +103,7 @@ WAIT_POLL_S = 5.0
 PUSH_S = 120.0
 EXIT_POLLS = 2
 SILENT_FIRST = re.compile(r"silent|terminal", re.I)
-DENY_ENV = "LLMORCH_JOB_DENY_FILE"
+DENY_ENV = job_guard.ENV
 
 
 class JobError(RuntimeError):

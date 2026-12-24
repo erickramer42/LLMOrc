@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from llmorch.diff_reader import IDENT, code_like
-from tasks import kinds, pr_hand_check, pr_hosted, pr_split_claims
+from tasks import job_guard, kinds, pr_hand_check, pr_hosted, pr_split_claims
 from tasks.board import DONE, Board, TaskError
 from tasks.projects import Project, ProjectError, _glob
 from tasks.quotes import quote_lines
@@ -453,7 +453,9 @@ def refutations(board: Board, view: dict, record: dict, refuted: Dict[int, str],
     that holds it refuted by hand at the head with how: those given, and
     those the posted review kept by hand; and each concern that holds it a
     re-read dropped at the head, with the posted review's row. A blocker
-    drops only by hand or as fixed."""
+    drops only by hand or as fixed. A refutation given under a dispatcher job is refused (job_guard)."""
+    if refuted:
+        job_guard.refuse("a refutation by hand")
     rows = (record.get("review") or {}).get("refuted") or []
     kept = {r["finding"]: r["how"] for r in rows if "by" not in r}
     refuted = {**kept, **refuted}

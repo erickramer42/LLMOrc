@@ -7,8 +7,8 @@ from typing import List
 
 from tasks.dispatch_config import Config
 
-HAND_VERBS = (r"(?i)\btasks\b[^\n;&|]*?(?<![\w-])pr-(?:hand-check-blocker|hold-clear|decide|review)"
-              r"(?![\w-])")
+HAND_VERBS = (r"(?i)(?:(?:\b|(?<=-m))tasks\b|__main__\.py\b)[^\n;&|]*?(?<![\w-])"
+              r"pr-(?:hand-check(?:-blocker)?|hold-clear|decide|review)(?![\w-])")
 STOP = "a dispatcher job opens a draft pull request and stops; the dispatcher arms and readies it after its checks"
 
 
@@ -31,8 +31,10 @@ def builtin(trunk: str) -> List[dict]:
          "unless": r"(?i)\bgit\b[^\n;&|]*\btag\s+(?:-l|--list|-n)\b",
          "message": "no tag: a job never tags"},
         {"id": "job-no-hand-decision", "tools": ["shell"], "match": HAND_VERBS,
-         "message": "no pr-hand-check-blocker, pr-hold-clear, pr-decide or pr-review: a hand check, a hold clear, "
-                    "a decision and a refutation by hand are a person's, never a job's"},
+         "message": "no pr-hand-check, pr-hand-check-blocker, pr-hold-clear, pr-decide or pr-review: a hand check, "
+                    "a hold clear, a decision and a refutation by hand are a person's, never a job's"},
+        {"id": "job-no-job-marker", "tools": ["shell"], "match": r"(?i)\bLLMORCH_JOB_DENY_FILE\b",
+         "message": "never name LLMORCH_JOB_DENY_FILE: the job marker is how a person's records refuse a job"},
         {"id": "job-no-git-config-indirection", "tools": ["shell"], "match": CONFIG_INDIRECTION,
          "message": "never set a git alias, include a config file, set a push refspec or push.default, set GIT_CONFIG_*, HOME, "
                     "USERPROFILE or XDG_CONFIG_HOME, or build a git config key from a variable: each carries a hook skip or a "

@@ -93,3 +93,9 @@ holds their history).
 - **#20** Say what the engineer does with a correctness violation.
 - **#21** The bridge fixture's proposal contradicts its diff.
 - **#25** Function signatures in the Python index (a pack-format change).
+- **#39** The dispatcher's action record (`own-actions.jsonl`) is writable by jobs, which run as the same user, so the
+  owner-armed approval rests on it: a rewritten record with well-formed lines can make the dispatcher's arm read as the
+  owner's. The hand-check records (`pr_reviews/*.hand_check.json`) are the same gap: the writers refuse a job
+  (`job_guard`), but a job that copies or redirects a file there writes a person's row. The job
+  deny rules cannot hold against a job running as that user; the structural fix keeps the records where only the
+  dispatcher's account (or a sandbox around the job) can write them.

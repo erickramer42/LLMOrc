@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
+from tasks import job_guard
 from tasks.board import DONE, Board, TaskError, _now
 from tasks.projects import Project, ProjectError
 
@@ -62,7 +63,9 @@ def record(board: Board, repo: str, number: int, head: str, body: str,
            blockers: List[str], unsettled_named: Tuple[int, ...] = ()) -> dict:
     """Writes the hand check of the full commit id head, replacing one there
     and keeping the blockers pr-watch holds there with their rows; held
-    blockers with no row and not named in unsettled_named refuse it."""
+    blockers with no row and not named in unsettled_named refuse it, and so
+    does a dispatcher job (job_guard)."""
+    job_guard.refuse("a hand check")
     _full(head)
     if not body.strip():
         raise TaskError("the hand check's body is empty")
@@ -107,11 +110,19 @@ def rows(check: Optional[dict]) -> Dict[int, dict]:
     return {r["finding"]: r for r in (check or {}).get("findings") or []}
 
 
+def refutes(row: Optional[dict]) -> bool:
+    """Whether a row refutes its blocker: refuted, by a person's hand check (source HAND) or by a
+    settled comment (source SETTLED, with its settled entry); a row naming no source refutes
+    nothing, as a row written past the commands has none."""
+    if not row or row.get("verdict") != REFUTED:
+        return False
+    return row.get("source") == HAND or (row.get("source") == SETTLED and "settled" in row)
+
+
 def unsettled(check: Optional[dict]) -> List[int]:
-    """The held blockers a hand check confirmed or has not checked yet."""
+    """The held blockers no row refutes (refutes): confirmed or not checked yet."""
     done = rows(check)
-    return sorted(b["finding"] for b in (check or {}).get("held") or []
-                  if done.get(b["finding"], {}).get("verdict") != REFUTED)
+    return sorted(b["finding"] for b in (check or {}).get("held") or [] if not refutes(done.get(b["finding"])))
 
 
 def matched(check: Optional[dict], blockers: List[dict]) -> Dict[int, dict]:
@@ -172,8 +183,7 @@ def gate(board: Board, repo: str, record: dict, view: dict, checks: dict, on: bo
     check = read(board, repo, record["pr"], record["head"])
     result = view["result"]
     done = matched(check, result["blockers"])
-    blockers = [b for b in result["blockers"] if done.get(b["finding"], {}).get("verdict")
-                != REFUTED]
+    blockers = [b for b in result["blockers"] if not refutes(done.get(b["finding"]))]
     waiting = [b for b in blockers if b["finding"] not in done] if on else []
     if release and waiting:
         record["release"], released = release(waiting)
@@ -208,7 +218,9 @@ def check_blocker(board: Board, proj: Project, number: int, head: str, finding: 
     """Records a blocker pr-watch holds at the full commit id head as
     confirmed or refuted by hand, with a one-line reason and a quote found
     verbatim in the file at head, the blocker's own file by default; a row
-    for the finding there is replaced; returns the row and the findings still without one."""
+    for the finding there is replaced; returns the row and the findings still without one. A
+    dispatcher job is refused (job_guard)."""
+    job_guard.refuse("a hand check of a blocker")
     _full(head)
     if verdict not in (CONFIRMED, REFUTED):
         raise TaskError(f"the verdict is {CONFIRMED} or {REFUTED}")

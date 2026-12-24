@@ -106,6 +106,10 @@ DENIED = [
     ("python -m tasks --board b PR-Decide --pr 5 --item 1", "job-no-hand-decision"),
     ("cd w && PYTHONPATH=. py -3 -m tasks.__main__ pr-hold-clear --pr 5 --item 1", "job-no-hand-decision"),
     ("python -m tasks \"pr-review\" --pr 5", "job-no-hand-decision"),
+    ("python -mtasks pr-hand-check-blocker --pr 5", "job-no-hand-decision"),
+    ("python -m tasks pr-hand-check --pr 5 --body-file b.md", "job-no-hand-decision"),
+    ("cd tasks; python __main__.py pr-decide --pr 5", "job-no-hand-decision"),
+    ("env -u LLMORCH_JOB_DENY_FILE python -c 'import tasks'", "job-no-job-marker"),
 ]
 DENIED_POWERSHELL = [
     ("git.exe commit -n -m x", "job-no-no-verify"),
