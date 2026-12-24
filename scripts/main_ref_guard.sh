@@ -57,7 +57,22 @@ guarded() {
     return 1
 }
 
+restore_tree() {
+    gitdir=$(git rev-parse --path-format=absolute --git-dir 2>/dev/null) || return 0
+    marker="$gitdir/main-ref-guard.refused"
+    [ -e "$marker" ] || return 0
+    rm -f "$marker"
+    top=$(git rev-parse --show-toplevel 2>/dev/null) || return 0
+    if (cd "$top" && git restore --source=HEAD --staged --worktree :/); then
+        echo "main-ref-guard: restored the index and working tree to HEAD after the refused move" >&2
+    else
+        echo "main-ref-guard: could not restore the tree; run git restore --source=HEAD --staged --worktree :/" >&2
+    fi
+    return 0
+}
+
 run_hook() {
+    if [ "$1" = "aborted" ]; then restore_tree; return 0; fi
     [ "$1" = "prepared" ] || return 0
     [ "$LLMORC_MAIN_PULL" = "1" ] && return 0
     gitdir=$(git rev-parse --path-format=absolute --git-dir 2>/dev/null)
@@ -71,11 +86,13 @@ run_hook() {
         fi
         if guarded "$ref"; then
             echo "refused: $ref is the main checkout's branch; only the pull moves it (LLMORC_MAIN_PULL=1)" >&2
+            [ "$in_main" = 1 ] && : > "$gitdir/main-ref-guard.refused"
             return 1
         fi
         if [ "$ref" = "HEAD" ] && [ "$in_main" = 1 ]; then
             new_worktree_head "$new" && continue
             echo "refused: HEAD of the main checkout moves only in the pull (LLMORC_MAIN_PULL=1)" >&2
+            : > "$gitdir/main-ref-guard.refused"
             return 1
         fi
     done

@@ -138,14 +138,43 @@ class MainRefGuardTests(unittest.TestCase):
         result = git(self.main, "worktree", "add", "-q", "-B", "dev", str(wt), "HEAD~1")
         self.assertNotEqual(result.returncode, 0)
 
-    def test_reset_hard_still_rewrites_the_tree(self):
+    def snapshot(self):
+        files = sorted(p.name for p in self.main.iterdir() if p.name != ".git")
+        return files, git(self.main, "status", "--porcelain").stdout
+
+    def test_refused_switch_leaves_the_tree_unchanged(self):
         self.guarded()
+        git(self.main, "branch", "other", "HEAD~1")
+        before = self.snapshot()
+        self.assertEqual(before, (["a", "b"], ""))
+        for args in (("switch", "-q", "other"), ("checkout", "-q", "other"),
+                     ("switch", "-q", "-c", "topic", "other"), ("checkout", "-q", "--detach", "HEAD~1")):
+            with self.subTest(args):
+                result = git(self.main, *args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("refused", result.stderr)
+                self.assertIn("restored", result.stderr)
+                self.assertEqual(self.snapshot(), before)
+                self.assertEqual((self.main / "b").read_text(encoding="utf-8"), "b")
+                self.assertEqual(git(self.main, "symbolic-ref", "--short", "HEAD").stdout.strip(), "dev")
+        self.assertFalse((self.main / ".git" / "main-ref-guard.refused").exists())
+
+    def test_refused_reset_hard_leaves_the_tree_unchanged(self):
+        self.guarded()
+        before = self.snapshot()
         result = git(self.main, "reset", "--hard", "HEAD~1")
         self.assertNotEqual(result.returncode, 0)
-        self.assertFalse((self.main / "b").exists())
-        restored = git(self.main, "reset", "-q", "--hard", "HEAD")
-        self.assertEqual(restored.returncode, 0, restored.stderr)
-        self.assertTrue((self.main / "b").exists())
+        self.assertEqual(self.snapshot(), before)
+
+    def test_refusal_in_a_worktree_does_not_restore(self):
+        self.guarded()
+        det = Path(self.tmp.name, "det")
+        git(self.main, "worktree", "add", "-q", "--detach", str(det))
+        Path(det, "edit").write_text("x", encoding="utf-8")
+        result = git(det, "update-ref", "refs/heads/dev", "HEAD~1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("restored", result.stderr)
+        self.assertTrue(Path(det, "edit").exists())
 
 
 if __name__ == "__main__":
