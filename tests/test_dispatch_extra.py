@@ -123,6 +123,32 @@ class ExtraRound(unittest.TestCase):
                 mock.patch("sys.stderr"):
             self.assertEqual(dispatch.command(args, self.said.append), 1)
 
+    def test_a_note_over_the_limit_is_refused_at_the_command_naming_the_limit(self):
+        limit = brief_pr.NOTE_LIMIT
+        for note, code in (("x" * limit, 0), ("x" * (limit + 1), 1)):
+            args = SimpleNamespace(action="fix", target="7", project="demo", only=None, note=note, extra_round=False)
+            with mock.patch.object(dispatch.dispatch_config, "load", return_value=self.cfg), \
+                    mock.patch.object(dispatch, "handle_pull", return_value=0) as handle, \
+                    mock.patch("sys.stderr") as err:
+                self.assertEqual(dispatch.command(args, self.said.append), code)
+            self.assertEqual(handle.called, code == 0)
+            if code:
+                self.assertIn(f"limit of {limit}", "".join(str(c.args[0]) for c in err.write.call_args_list))
+
+    def test_a_long_note_reaches_the_brief_whole_with_its_lines(self):
+        note = "\n".join(f"{n}. item {n} " + "w" * 150 for n in range(1, 13))
+        answer = SimpleNamespace(pr=7, state="open", head="a" * 40, title="t", branch="dispatch/x", holders=[],
+                                 cross_repo=False)
+        with mock.patch.object(review, "report", return_value=SimpleNamespace(items=[])), \
+                mock.patch.object(review, "repo_at"), mock.patch.object(owner, "find", return_value=answer), \
+                mock.patch.object(owner, "where", return_value="tree"), \
+                mock.patch.object(brief_pr, "ci_lines", return_value=[]):
+            text = brief_pr.task(SimpleNamespace(github="o/demo"), 7, None, None, note)
+        self.assertLess(len(note), brief_pr.NOTE_LIMIT)
+        for n in range(1, 13):
+            self.assertIn(f"item {n} " + "w" * 150, text)
+        self.assertNotIn("...", text)
+
 
 class HandBlocker(unittest.TestCase):
     def setUp(self):

@@ -1,12 +1,17 @@
 """A coordination board's row set or added and its one-time replace, trimmed to fit and refused past its limits."""
 
+import contextlib
 import os
+import tempfile
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from agent_tools import board_check, board_rows
 
 FILLER = "-"
+LOCK_WAIT_S = 10.0
+LOCK_STALE_S = 60.0
 
 
 class BoardEditError(ValueError):
@@ -132,13 +137,55 @@ def read(path: Path) -> tuple[str, str]:
 
 
 def write(path: Path, text: str, eol: str) -> None:
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_bytes(text.replace("\n", eol).encode("utf-8"))
-    os.replace(tmp, path)
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(text.replace("\n", eol).encode("utf-8"))
+        os.replace(name, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(name)
+        raise
+
+
+@contextlib.contextmanager
+def locked(path: Path, wait: float = LOCK_WAIT_S, stale: float = LOCK_STALE_S):
+    """Hold the board's lock file (created exclusively beside it) for the read-edit-write; a lock older than
+    `stale` seconds is a crashed edit's and is broken; BlockingIOError when it stays held past `wait`."""
+    lock = path.with_name(path.name + ".lock")
+    end = time.monotonic() + wait
+    while True:
+        try:
+            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            break
+        except FileNotFoundError:
+            yield
+            return
+        except FileExistsError:
+            with contextlib.suppress(OSError):
+                if time.time() - lock.stat().st_mtime > stale:
+                    lock.unlink()
+                    continue
+            if time.monotonic() >= end:
+                raise BlockingIOError(f"{lock.name} is held by another edit") from None
+            time.sleep(0.05)
+    try:
+        yield
+    finally:
+        with contextlib.suppress(OSError):
+            lock.unlink()
 
 
 def apply(path: Path, r: board_check.Rules, edit) -> Outcome:
     """The edit written when it adds no broken limit after trimming; the file is untouched otherwise."""
+    try:
+        with locked(path):
+            return _apply(path, r, edit)
+    except BlockingIOError as exc:
+        return Outcome(1, [f"refused: {exc}: retry"])
+
+
+def _apply(path: Path, r: board_check.Rules, edit) -> Outcome:
     try:
         text, eol = read(path)
     except OSError:

@@ -100,6 +100,30 @@ class DenyRules(unittest.TestCase):
         self.assertIn("job-no-trunk-or-tag-push", self.ids(rules, "Bash", "git push origin dev"))
         self.assertEqual(self.ids(rules, "Bash", "git push origin dispatch/dev-x"), [])
 
+    def test_a_push_to_a_branch_other_than_the_jobs_own_is_refused_naming_the_right_one(self):
+        cfg = make_config(self.root, trunk="dev")
+        rules = deny_commands.load_rules(dispatch_deny.write(cfg, self.root / "deny.json", branch="dispatch/r2-tools-a"))
+        other = ["git push -q -u origin HEAD:refs/heads/dispatch/r2-tools-a-fix 2>&1 | tail -3",
+                 "git -C X:/trees/r2 push origin HEAD:dispatch/r2-tools-a-fix", "git push -u origin dispatch/other",
+                 "git push origin refs/heads/feature-x", "git push origin HEAD:fix/r2", 'git push origin "HEAD:dispatch/r2-tools-ab"']
+        own = ["git push -u origin HEAD", "git push", "git -C X:/trees/r2 push -u origin HEAD:refs/heads/dispatch/r2-tools-a",
+               "git push origin dispatch/r2-tools-a", "git push origin HEAD:dispatch/r2-tools-a 2>&1 | tail -3",
+               "git push https://github.com/o/r HEAD", "git -C X:/trees/r2 status"]
+        for command in other:
+            for tool in ("Bash", "PowerShell"):
+                with self.subTest(command=command, tool=tool):
+                    self.assertIn("job-own-branch", self.ids(rules, tool, command))
+        for command in own:
+            with self.subTest(command=command):
+                self.assertNotIn("job-own-branch", self.ids(rules, "Bash", command))
+        message = next(r.message for r in rules if r.id == "job-own-branch")
+        self.assertIn("HEAD:refs/heads/dispatch/r2-tools-a;", message)
+
+    def test_a_report_job_or_one_with_no_branch_gets_no_own_branch_rule(self):
+        cfg = make_config(self.root)
+        self.assertNotIn("job-own-branch", {r["id"] for r in dispatch_deny.merged(cfg)["rules"]})
+        self.assertNotIn("job-own-branch", {r["id"] for r in dispatch_deny.merged(cfg, report=True, branch="dispatch/x")["rules"]})
+
     def test_the_projects_job_rules_are_merged_and_a_clashing_id_is_refused(self):
         extra = self.root / "job-extra.json"
         extra.write_text(json.dumps({"rules": [{"id": "hw", "tools": ["shell"], "match": "j2534://", "message": "no hardware"}]}),
@@ -132,7 +156,9 @@ class JobFiles(unittest.TestCase):
         self.assertTrue(any("deny_commands.py" in c and "--project demo" in c and "--projects-file" in c for c in commands))
         self.assertEqual(data["hooks"].get("SessionStart", [{}])[0]["hooks"][0]["command"].count("ci_inbox"), 0)
         self.assertEqual(files.mcp, None)
-        self.assertIn("job-no-pr-merge-or-ready", [r["id"] for r in json.loads(files.deny.read_text(encoding="utf-8"))["rules"]])
+        rules = {r["id"]: r for r in json.loads(files.deny.read_text(encoding="utf-8"))["rules"]}
+        self.assertIn("job-no-pr-merge-or-ready", rules)
+        self.assertIn(self.rec["branch"], rules["job-own-branch"]["message"])
 
     def test_a_runner_and_its_client_get_the_projects_state_variable_unless_the_process_has_it(self):
         cfg = make_config(self.root, state_env=(("DEMO_STATE_DIR", "/state"),))

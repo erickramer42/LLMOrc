@@ -192,6 +192,16 @@ class JobDigestTest(unittest.TestCase):
                 if steps is not None:
                     job["steps"] = steps
                 self.assertEqual(ci.read_kind(job, None, []), kind)
+                self.assertEqual(ci.digest_job(job, None, []).kind, kind)
+
+    def test_a_failed_job_whose_log_is_missing_is_other_never_infra_to_rerun(self):
+        job = {"name": "j", "id": 1, "status": "completed", "conclusion": "failure",
+               "steps": [{"name": "Run ctest", "conclusion": "failure"}]}
+        for text in (None, ""):
+            with self.subTest(text=text):
+                got = ci.digest_job(job, text, [])
+                self.assertEqual((got.kind, got.line.startswith(ci.NO_LOGS)), ("other", True))
+        self.assertEqual(ci.digest_job({**job, "conclusion": "cancelled"}, None, []).kind, "infra")
 
 
 class ReportTest(unittest.TestCase):
@@ -228,7 +238,7 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn("CI: failure, run 47475688241 at 4c112b27", out)
         self.assertIn("[real] core-and-tests: tests/test_session_recovery_image.cpp:257:", out)
-        self.assertIn("[infra] macos-build (1/2): no logs (job failure)", out)
+        self.assertIn("[other] macos-build (1/2): no logs (job failure)", out)
 
     def test_a_red_run_is_read_while_the_run_that_supersedes_it_is_running(self):
         runs = [dict(r) for r in self.runs["workflow_runs"]]
@@ -427,7 +437,7 @@ class CallShapeTest(unittest.TestCase):
                               out)
                 self.assertIn("    > Expected equality of these values:\n    > c.status\n    > Which is: 7\n"
                               "    > ECUIO_ERR_BAD_URI\n    > Which is: 12\n", out)
-                self.assertIn("[infra] core-sanitizers (2/2): no logs (job failure)", out)
+                self.assertIn("[other] core-sanitizers (2/2): no logs (job failure)", out)
 
     def test_json_names_the_commit_not_a_pull_request(self):
         status, out, _ = self.call({"owner/name": self.main_answers()}, MAIN_SHA[:8], "--repo",

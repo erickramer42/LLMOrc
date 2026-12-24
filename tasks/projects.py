@@ -154,6 +154,16 @@ def projects_path() -> Path:
     return here
 
 
+def profile_dir(project: str) -> Path:
+    """The project's profile folder: its profile in projects.json, resolved against that file, so a dispatch job that runs
+    from a pinned snapshot reads the main checkout's profile files, untracked ones too; else profiles/<project> here."""
+    try:
+        found = load_project(project).profile
+    except (ProjectError, OSError, ValueError):
+        found = None
+    return found or REPO_ROOT / "profiles" / project
+
+
 @dataclass(frozen=True)
 class Project:
     name: str
@@ -198,6 +208,7 @@ class Project:
     decisions: Optional["decided.Rule"] = None
     skills: Tuple[Tuple[str, Tuple[Tuple[str, str], ...]], ...] = ()
     lane_docs: Optional[lane_docs_rule.LaneDocs] = None
+    review_followups: str = "off"
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
 
     def lease(self, worker: str) -> int:
@@ -494,7 +505,15 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    coordination=_coordination_rule(entry.get("coordination"), name, path.parent),
                    decisions=_decisions_rule(entry.get("decisions"), name, path.parent),
                    skills=_skills(entry.get("skills"), name),
-                   lane_docs=_lane_docs(entry.get("lane_docs"), name))
+                   lane_docs=_lane_docs(entry.get("lane_docs"), name),
+                   review_followups=_review_followups(entry.get("review_followups", "off"), name))
+
+
+def _review_followups(value, name: str) -> str:
+    """off, tagged or untagged: whether a merge's review follow-ups become Follow-ups bullets, with a ready tag or not."""
+    if value not in ("off", "tagged", "untagged"):
+        raise ProjectError(f"{name}: review_followups is off, tagged or untagged")
+    return value
 
 
 def _lane_docs(entry, name: str):

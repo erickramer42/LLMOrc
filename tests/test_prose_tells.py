@@ -51,6 +51,8 @@ class MarkdownTest(unittest.TestCase):
         text = "robust\n```\nrobust\n```\nrobust\n"
         self.assertEqual(rules(prose_tells.check_markdown(text, lines={5})), [(5, "marketing or generated-prose word")])
         self.assertEqual(rules(prose_tells.check_markdown(text, lines={3})), [])
+        after = "```\nrobust\n```\nrobust\n"
+        self.assertEqual(rules(prose_tells.check_markdown(after, lines={4})), [(4, "marketing or generated-prose word")])
 
     def test_a_record_keeps_its_history_and_its_quoted_dashes_and_loses_the_slop_words(self):
         text = f"It was renamed and is robust.\nA \"quoted {DASH} text\" here.\nA bare {DASH} dash.\n"
@@ -58,7 +60,8 @@ class MarkdownTest(unittest.TestCase):
         self.assertEqual(rules(prose_tells.check_markdown("It was renamed.\n", "docs/usage.md")), [(1, "history")])
 
     def test_amended_lines_may_state_history(self):
-        self.assertEqual(prose_tells.check_markdown("Amended 12-01: it was renamed.\n", "docs/decisions/a.md"), [])
+        self.assertEqual(prose_tells.check_markdown("Amended 12-01: it was renamed.\n", "docs/usage.md"), [])
+        self.assertEqual(rules(prose_tells.check_markdown("It was renamed.\n", "docs/usage.md")), [(1, "history")])
 
     def test_evidence_and_a_license_are_never_read(self):
         for path in ("docs/fixtures/a.md", "profiles/p.md", "LICENSE.md"):
