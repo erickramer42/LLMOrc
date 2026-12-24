@@ -105,6 +105,17 @@ class UnslopTest(unittest.TestCase):
         self.assertEqual(unslop.find(str(self.root), spec).hits[0].rule, prose_tells.SUBJECT_NAME)
         self.assertEqual(unslop.find(str(self.root), spec, messages=False).hits, [])
 
+    def test_docs_only_skips_the_messages_and_still_reads_the_added_markdown(self):
+        head = commit(self.root, {"README.md": "A robust readme.\nIt used to be slow.\n"}, "added readme")
+        status, out, _ = call("prose-check", "--lines", f"{self.base}..{head}", "--docs-only", "--repo", str(self.root))
+        self.assertEqual(status, 1)
+        self.assertIn("README.md:2:", out)
+        self.assertNotIn("commit ", out)
+        head = commit(self.root, {"NOTES.md": "Plain.\n"}, "added notes")
+        status, out, _ = call("prose-check", "--lines", f"{head}~1..{head}", "--docs-only", "--repo", str(self.root))
+        self.assertEqual((status, out.splitlines()[0].endswith("0 hits")), (0, True))
+        self.assertEqual(call("prose-check", "--lines", f"{head}~1..{head}", "--repo", str(self.root))[0], 1)
+
     def test_an_unreadable_range_exits_2(self):
         status, _, err = call("unslop", "nope..alsonope", "--repo", str(self.root))
         self.assertEqual(status, 2)
