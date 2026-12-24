@@ -363,7 +363,10 @@ def _watch(board: Board, args) -> int:
     """Prints each pass's lines; with --once, exits 1 when a line is an error."""
     while True:
         try:
-            lines = pr_watch.watch_once(board, args.project, drafts=args.drafts)
+            with pr_service.lock(pr_service.paths(board, args.project).lock):
+                lines = pr_watch.watch_once(board, args.project, drafts=args.drafts)
+        except pr_service.Busy as exc:
+            lines = [f"busy: {exc}; nothing posted"]
         except (TaskError, OSError, json.JSONDecodeError) as exc:
             lines = [f"error: {exc}"]
         print("\n".join(lines), flush=True)

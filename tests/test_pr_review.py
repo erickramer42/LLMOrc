@@ -103,8 +103,12 @@ class FakeGh:
             page = int(path.rpartition("page=")[2])
             answer = self.threads[thread][(page - 1) * 100:page * 100]
             return SimpleNamespace(returncode=0, stdout=json.dumps(answer).encode(), stderr=b"")
-        answer = (self.status if path.endswith("/status") else
-                  self.commits if "/commits?" in path else
+        if path.partition("?")[0].endswith("/status"):
+            page = int(path.rpartition("page=")[2]) if "page=" in path else 1
+            listed = self.status["statuses"]
+            answer = {"total_count": len(listed), "statuses": listed[(page - 1) * 100:page * 100]}
+            return SimpleNamespace(returncode=0, stdout=json.dumps(answer).encode(), stderr=b"")
+        answer = (self.commits if "/commits?" in path else
                   [self.pull] if "pulls?state=open" in path else self.pull)
         return SimpleNamespace(returncode=0, stdout=json.dumps(answer).encode(), stderr=b"")
 
@@ -438,6 +442,19 @@ class FlowTests(PullTestCase):
         self.board.submit_result(rec["task_id"], "lumo", [missing], "Read core/a.cpp (full).")
         out = pr_review.review(self.board, "demo", 5, self.gh, confirmed={0: "read it"})
         self.assertEqual((out["review"]["event"], out["review"].get("for_owner")), (COMMENT, [0]))
+
+    def test_a_failing_status_past_the_first_page_is_not_green(self):
+        passing = [{"context": f"ci-{n}", "state": "success"} for n in range(100)]
+        late = {"context": "ci-late", "state": "failure"}
+        with mock.patch.dict(self.fake.status, statuses=[*passing, late]):
+            got = self.gh.checks(self.head)
+        self.assertFalse(got.green)
+        self.assertEqual(got.failed, ["ci-late=failure"])
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.answer(rec["task_id"], [blocker(severity="concern")])
+        with mock.patch.dict(self.fake.status, statuses=[*passing, late]), \
+                self.assertRaisesRegex(pr_github.NotGreen, "failed ci-late=failure"):
+            pr_review.review(self.board, "demo", 5, self.gh, require_checks=True)
 
     def test_an_unverified_blocker_cannot_be_confirmed_by_hand(self):
         rec = pr_review.submit(self.board, "demo", 5, self.gh)

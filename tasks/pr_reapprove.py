@@ -300,7 +300,10 @@ def _unposted(path: Path) -> Optional[dict]:
 
 
 def _retire(board: Board, stale: dict, number: int, head: str) -> None:
-    for task_id in (stale.get("task_id"), stale.get("pair_task")):
+    ids = [stale.get("task_id"), stale.get("pair_task"), *(stale.get("group_tasks") or []),
+           (stale.get("full_read") or {}).get("task_id"),
+           *(c["task_id"] for c in (stale.get("checks") or {}).get("items", []))]
+    for task_id in ids:
         if task_id:
             with contextlib.suppress(TaskError):
                 board.withdraw(task_id, f"#{number} at {head[:12]} carries an approval: re-approved with no read")

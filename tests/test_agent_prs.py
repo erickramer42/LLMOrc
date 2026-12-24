@@ -53,7 +53,7 @@ class FakeGh:
         if args[1:3] == ["pr", "list"]:
             return self._ok(self.pulls)
         path = args[4].split(f"repos/{GITHUB}/", 1)[1]
-        if path.endswith("/status"):
+        if path.partition("?")[0].endswith("/status"):
             return self._ok({"statuses": []})
         if "/check-runs?" in path:
             runs = RUNS.get(path.split("/")[1], [])
