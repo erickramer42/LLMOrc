@@ -9,6 +9,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -125,6 +126,17 @@ class Command(unittest.TestCase):
         for argv in (["batch", "--app"], ["batch", "--a"], ["precheck", "--pre"], ["precheck", "--pre-push", "--reuse"]):
             with self.subTest(argv), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 parser.parse_args(argv)
+
+
+    def test_the_dry_run_leaves_out_a_member_that_changes_the_verify_script(self):
+        found = [(member("#1", "scripts/verify.sh"), ""), (member("#2", "core/a.cpp"), ""), (member("#3", "app/b.qml"), "")]
+        out = io.StringIO()
+        with mock.patch.object(cli_batch, "_lane_project"), mock.patch.object(cli_batch, "trunk_ref", return_value="origin/main"), \
+                mock.patch.object(batch_pick, "read_prs", return_value=found), \
+                mock.patch.object(cli_batch, "verify_paths", return_value=("scripts/",)), contextlib.redirect_stdout(out):
+            status = cli_batch.batch_command(cli_parser.build_parser()[0].parse_args(["batch"]))
+        self.assertEqual(status, 0)
+        self.assertIn("  leave #1: changes scripts/verify.sh, under what the verify runs", out.getvalue().splitlines())
 
 
 class Script:
