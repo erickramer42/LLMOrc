@@ -45,7 +45,10 @@ FOREGROUND = ("Run every build and test in the foreground and wait for it in the
               "background and never end your turn to wait for a result: under this run ending your turn ends the job.")
 TOOL_RULES = ("Tool rules; each of these is denied and costs a turn: write a file with the Write tool, never a heredoc whose "
               "text holds a dollar sign or a backslash; change files with the Edit tool, never sed -i; build and test "
-              "only through the project's verify script, never by calling cmake or another build tool directly.")
+              "only through the project's verify script, never by calling cmake or another build tool directly. To show a "
+              "test fails without your fix, commit the fix first, then check the test against the parent in a second "
+              "worktree (git worktree add) or with git stash push -u -m <tag> and git stash apply; never git checkout "
+              "or git restore over uncommitted work, which stops the job on a question no one answers.")
 STATE_NOTE = ("The coordination state folder is {path}, already set as ${name} in your environment: read it from there "
               "and never run `find` from a drive or filesystem root to look for it.")
 CI_NOTE = ("No CI line can reach this session: it has no inbox. When a step above says to wait for a CI callback or to register a "

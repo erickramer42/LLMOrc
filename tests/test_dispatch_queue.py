@@ -142,7 +142,7 @@ class Prompt(unittest.TestCase):
 
     def test_the_tool_rules_the_state_folder_and_an_avoided_call_follow_the_brief(self):
         text = dispatch_job.prompt("Task: x", (("HAVNE_STATE_DIR", "/s/state"),), "Bash find / -name a")
-        for part in ("heredoc", "sed -i", "cmake", "/s/state", "$HAVNE_STATE_DIR", "find / -name a"):
+        for part in ("heredoc", "sed -i", "cmake", "commit the fix first", "second worktree", "never git checkout", "/s/state", "$HAVNE_STATE_DIR", "find / -name a"):
             with self.subTest(part=part):
                 self.assertIn(part, text)
         plain = dispatch_job.prompt("Task: x")
