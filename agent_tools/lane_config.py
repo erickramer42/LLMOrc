@@ -123,9 +123,14 @@ def _paths(proj, name: str, *keys: str, numbers: tuple = (), lists: tuple = (), 
     if path is None or not path.is_file():
         return {}
     try:
-        section = json.loads(path.read_text(encoding="utf-8")).get(name, {})
-    except (OSError, ValueError, AttributeError):
-        return {}
+        config = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise LaneConfigError(f"{path.name} cannot be read: {exc}") from None
+    except ValueError as exc:
+        raise LaneConfigError(f"{path.name} is not JSON: {exc}") from None
+    if not isinstance(config, dict):
+        raise LaneConfigError(f"{path.name} is an object with a template and a board")
+    section = config.get(name, {})
     if not isinstance(section, dict) or not all(k in raw or _valid(k, v, numbers, lists) for k, v in section.items()):
         raise LaneConfigError(f"{path.name}: {name} is an object of non-empty strings ({', '.join(keys)})"
                               + "".join(f" and a number above 0 ({n})" for n in numbers)

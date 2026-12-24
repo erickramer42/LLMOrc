@@ -33,12 +33,17 @@ def _hits(names: Set[str], module: str) -> bool:
 
 def _uses(tree: ast.AST, module: str) -> bool:
     bound: Set[str] = set()
+    named: Set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             bound.update(a.asname or a.name for a in node.names if a.name == module)
         elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
             bound.update(a.asname or a.name for a in node.names if f"{node.module}.{a.name}" == module)
+            if node.module == module:
+                named.update(a.asname or a.name for a in node.names if a.name != "*")
     for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in named:
+            return True
         if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.strip().startswith(module + "."):
             return True
         if isinstance(node, ast.Attribute) and ast.unparse(node.value) in bound:
@@ -47,7 +52,7 @@ def _uses(tree: ast.AST, module: str) -> bool:
 
 
 def importing_capped(tree: str, changed: Iterable[str], dirs: Iterable[str], cap: int = CAP) -> Tuple[List[str], int]:
-    """The importing files and how many were skipped: past cap, only files that use the module (a patch target or an attribute of its import) stay."""
+    """The importing files and how many were skipped: past cap, only files that use the module (a patch target, an attribute of its import or a name taken from it) stay."""
     modules = [module_name(p) for p in changed if p.endswith(".py")]
     if not modules:
         return [], 0

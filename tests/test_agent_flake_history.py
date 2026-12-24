@@ -155,6 +155,21 @@ class CaseHistoryTest(unittest.TestCase):
         fake = FakeGh(missing=("actions/jobs/149665684036/logs",))
         self.assertEqual(states(history(CASE, fake=fake))["81aef797"], "unknown")
 
+    def test_a_case_in_a_failed_job_past_the_read_cap_is_unknown_not_a_pass(self):
+        total = ci.MAX_JOBS + 1
+        jobs = {"jobs": [{"id": n, "name": f"j{n}", "status": "completed", "conclusion": "failure",
+                          "steps": [{"name": "Run ctest", "conclusion": "failure"}]} for n in range(total)]}
+
+        def gh_run(args, **_):
+            path = args[4]
+            if path.endswith("/jobs?per_page=100"):
+                return subprocess.CompletedProcess(args, 0, json.dumps(jobs).encode(), b"")
+            return subprocess.CompletedProcess(args, 0, b"2026-12-10T01:00:00.0000000Z ##[error]Process completed with exit code 1.", b"")
+
+        run = {"id": 7, "conclusion": "failure", "head_sha": "a" * 40, "created_at": "2026-12-10T00:00:00Z"}
+        (point,) = fh.case_points(ci.Gh("owner/name", run=gh_run), [run], CASE)
+        self.assertEqual(point.state, "unknown")
+
     def test_two_cases_failing_in_one_run_are_told_apart(self):
         other = "CliConnectTest.AConnectPastItsDeadlineEnds"
         self.assertEqual(states(history(other))["cce7e5bd"], "fail")

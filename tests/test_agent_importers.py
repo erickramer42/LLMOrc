@@ -51,6 +51,9 @@ class ImportersTest(unittest.TestCase):
             ("import pkg.mod\npkg.mod.thing()", True),
             ("from pkg import mod\nx = mock.patch('pkg.mod.thing')", True),
             ("from pkg.mod import thing", False),
+            ("from pkg.mod import thing\nthing()", True),
+            ("from pkg.mod import thing as t\nt()", True),
+            ("from pkg.mod import thing\nthing = 1", False),
             ("from pkg import mod", False),
         ]
         for source, kept in cases:

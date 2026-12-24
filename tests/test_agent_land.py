@@ -155,6 +155,20 @@ class LandCase(unittest.TestCase):
         self.assertLess(max(kills), min(starts))
         self.assertFalse(fake.has("taskkill /PID 9999"))
 
+    def test_an_unreadable_process_list_restarts_nothing_and_says_so(self):
+        fake = Fake(["tasks/a.py"], fail=("powershell",))
+        self.run_land(fake)
+        self.assertFalse(fake.has("schtasks"))
+        self.assertFalse(fake.has("taskkill"))
+        self.assertIn("process list unreadable: restart it by hand", "; ".join(self.out))
+        self.assertNotIn("stopped 0, started", "; ".join(self.out))
+
+    def test_a_refused_taskkill_is_not_counted_as_stopped_and_starts_nothing(self):
+        fake = Fake(["tasks/a.py"], fail=("taskkill",))
+        self.run_land(fake)
+        self.assertFalse(fake.has("schtasks"))
+        self.assertIn("taskkill refused for 1 of 1 processes: restart it by hand", "; ".join(self.out))
+
     def test_restart_waits_for_main_to_hold_the_pushed_sha(self):
         fake = Fake(["tasks/a.py"], main_head="b" * 40)
         last, _, _ = self.run_land(fake)
