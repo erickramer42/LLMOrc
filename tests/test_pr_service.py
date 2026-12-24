@@ -257,6 +257,24 @@ class ServiceTests(PullTestCase):
         self.assertFalse(self.where.log.exists())
         self.assertEqual(self.run_pass()["last_pass"]["result"], "ok")
 
+    def test_the_pr_watch_command_takes_the_same_lock_as_the_service_and_posts_nothing_when_busy(self):
+        env = {"LLMORCH_RECORDS_DIR": str(self.board.dir.parent),
+               "LLMORCH_PROJECTS_FILE": str(self.projects)}
+        out = io.StringIO()
+        with pr_service.lock(self.where.lock), mock.patch.dict(os.environ, env), \
+                mock.patch.object(pr_service.pr_watch, "watch_once") as watched, \
+                contextlib.redirect_stdout(out):
+            code = main(["pr-watch", "--project", "demo", "--once"])
+        watched.assert_not_called()
+        self.assertEqual(code, 0)
+        self.assertIn("busy: another pass holds", out.getvalue())
+        self.assertIn("nothing posted", out.getvalue())
+        with mock.patch.dict(os.environ, env), \
+                mock.patch.object(pr_service.pr_watch, "watch_once", return_value=["#5 ok"]) as watched, \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(main(["pr-watch", "--project", "demo", "--once"]), 0)
+        watched.assert_called_once()
+
     def test_the_log_rotates_and_keeps_a_fixed_number_of_old_files(self):
         for n in range(5):
             pr_service.append_log(self.where.log, [f"line {n}", "x" * 10], max_bytes=10, keep=2)

@@ -310,7 +310,7 @@ class GitHub:
         Actions run whose name starts with one of unrun_cancels is excused when
         its job had no runner and ran no step."""
         out = Checks([], [], [], [])
-        for st in (self._api(f"commits/{commit}/status") or {}).get("statuses", []):
+        for st in self._listed(f"commits/{commit}/status?", "statuses", f"statuses of {commit[:12]}"):
             kind = {"success": out.passed, "pending": out.pending}.get(st["state"], out.failed)
             kind.append(f"{st['context']}={st['state']}")
         for run in self._check_runs(commit):

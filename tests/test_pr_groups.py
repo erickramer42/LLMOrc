@@ -13,7 +13,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import board_moves, kinds, pr_groups, pr_moves, pr_review  # noqa: E402
+from tasks import board_moves, kinds, pr_groups, pr_moves, pr_reapprove, pr_review, pr_watch  # noqa: E402
 from tasks.projects import Project  # noqa: E402
 from test_pr_moves import BoardCase, git, text, write  # noqa: E402
 
@@ -217,6 +217,24 @@ class GroupBoardTests(BoardCase):
         second = self.record(rec["group_tasks"][0])
         self.assertEqual(second["payload"]["whole"], [f"src/m{n}.cpp" for n in range(3)])
         self.assertNotIn("deleted", second["payload"])
+
+    def test_a_push_withdraws_the_open_groups_after_the_first_is_done(self):
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        ids = [rec["task_id"], *rec["group_tasks"]]
+        self.reply(ids[0], "lumo")
+        proj = pr_review.github_project(self.board, "demo")
+        out = pr_watch._withdraw_superseded(self.board, proj, 5, "f" * 40)
+        self.assertEqual(sorted(out), sorted(ids[1:]))
+        self.assertEqual([self.board.peek(t)["state"] for t in ids],
+                         ["done", "withdrawn", "withdrawn", "withdrawn"])
+
+    def test_a_carried_re_approval_withdraws_every_open_task_of_the_replaced_read(self):
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        ids = [rec["task_id"], *rec["group_tasks"]]
+        self.reply(ids[0], "lumo")
+        pr_reapprove._retire(self.board, rec, 5, "f" * 40)
+        self.assertEqual([self.board.peek(t)["state"] for t in ids],
+                         ["done", "withdrawn", "withdrawn", "withdrawn"])
 
     def test_the_view_is_done_once_every_group_has_answered(self):
         rec = pr_review.submit(self.board, "demo", 5, self.gh)

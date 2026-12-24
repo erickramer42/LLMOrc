@@ -41,7 +41,7 @@ class DraftGh(FakeGh):
                 "pullRequest": {"isDraft": self.pull["draft"]}}}}
             return SimpleNamespace(returncode=0, stdout=json.dumps(body).encode(), stderr=b"")
         out = super().__call__(args, input, capture_output, env, check)
-        if self.move_to and args[-1].endswith("/status"):
+        if self.move_to and args[-1].partition("?")[0].endswith("/status"):
             self.pull["head"]["sha"] = self.move_to
         return out
 
