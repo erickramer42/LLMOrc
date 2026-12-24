@@ -3,7 +3,7 @@
 import copy
 from typing import Optional, Tuple
 
-from tasks import pr_route
+from tasks import pr_route, text_stand_in
 from tasks.board import Board, _now
 from tasks.pr_github import GitHub
 from tasks.pr_review import (
@@ -27,19 +27,20 @@ def match(board: Board, proj: Project, repo: str, number: int, head: str, main: 
     """The latest record of this pull request with a posted review whose head
     changes the same files with the same git patch-id --stable as head, each
     over its own merge base with the base branch, with that patch-id; None
-    on any doubt."""
+    on any doubt, and None when that record keeps a review held for its text
+    (text_stand_in), which no rebase carries: the new head runs its own route."""
     try:
         want = proj.patch_id(proj.git("merge-base", main, head).strip(), head)
     except ProjectError:
         return None
-    posted = sorted((r for _, r in pr_records(board, repo, number)
-                     if r.get("review") and r.get("base") and r["head"] != head),
+    shown = (text_stand_in.as_posted(r) for _, r in pr_records(board, repo, number))
+    posted = sorted((r for r in shown if r.get("review") and r.get("base") and r["head"] != head),
                     key=lambda r: r["review"]["posted_utc"], reverse=True)
     for record in posted:
         try:
             proj.git("merge-base", "--is-ancestor", record["base"], record["head"])
             if proj.patch_id(record["base"], record["head"]) == want:
-                return record, want[0]
+                return (record, want[0]) if not text_stand_in.held(record) else None
         except ProjectError:
             continue
     return None

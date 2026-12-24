@@ -124,8 +124,14 @@ PUBLIC = [
     (r"^(?!\s*co-authored-by\s*:).*(?<![\w.+/-])(?!git@)[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b", EMAIL),
 ]
 SPAN_EXEMPT = {MODEL_NAME, OWNER_NAME, AI_VOICE, NARRATION}
+PATH_EXEMPT = {MODEL_NAME, LOCAL_PATH}
+NOT_PATH = r"[^\s`'\"()<>\[\],;]"
+FILE_EXT = ("py|pyi|md|txt|json|jsonl|toml|yaml|yml|cfg|ini|lock|log|csv|xml|html|css|js|ts|tsx|jsx|sh|ps1|bat|cmd"
+            "|c|cc|cpp|cxx|h|hh|hpp|hxx|qml|ui|qrc|cmake|rs|go|java|kt|swift|m|mm|rb|sql|patch|diff")
+PATH_WORD = re.compile(r"(?<!" + NOT_PATH + r")(?:(?:\.[/\\]|\.claude[/\\])" + NOT_PATH + "*|" + NOT_PATH
+                       + r"*\.(?:" + FILE_EXT + r")(?=[.:]?(?!" + NOT_PATH + r")))", re.IGNORECASE)
 MESSAGE_RULES = SLOP + REVIEW_LABELS + LABELS + ATTRIBUTION + MODEL_NAMES + PUBLIC
-REVIEW_RULES = SLOP + LABELS + ATTRIBUTION + MODEL_NAMES + PUBLIC
+REVIEW_RULES = SLOP + ATTRIBUTION + MODEL_NAMES + PUBLIC
 LOWER_NAME = "text after the subject colon starts with a capital letter"
 SUBJECT_NAME = f"subject is not type(scope): verb ... (types: {CC_TYPES.replace('|', ', ')})"
 NOUN_NAME = "subject starts with a noun phrase, not a verb"
@@ -153,7 +159,8 @@ FIX: Dict[str, str] = {
     NOUN_NAME: "start the text after the colon with a verb",
 }
 FENCE = re.compile(r"^\s*(```|~~~)")
-CODE_SPAN = re.compile(r"`[^`\n]*`")
+FENCE_RUN = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
 
 
 class ProseError(Exception):
@@ -219,20 +226,28 @@ def char_label(c: str) -> str:
     return f"'{shown}' {name} -> {options}"
 
 
+def _read_as(prose: str, name: str, review: bool) -> str:
+    plain = CODE_SPAN.sub("", prose) if name in SPAN_EXEMPT and not review else prose
+    return PATH_WORD.sub(" ", plain) if review and name in PATH_EXEMPT else plain
+
+
 def line_checks(prose: str, raw: str, rules: List[Tuple["re.Pattern", str]], skip_history: bool = False,
-                dash_in: Optional[str] = None, allow: Iterable[str] = ()) -> List[Tuple[str, str]]:
+                dash_in: Optional[str] = None, allow: Iterable[str] = (), review: bool = False) -> List[Tuple[str, str]]:
     """(rule, text) for one line: the rules on its prose, British spellings, the em dash in dash_in (the raw line when
-    None, nothing when empty) and the characters a US keyboard cannot type."""
+    None, nothing when empty) and the characters a US keyboard cannot type. A review's line (`review`) quotes the
+    reviewed project's own words: its code spans are already cut by the caller, the model-name and local-path rules
+    skip a file name with an extension and a word starting ./ or .claude/, and its spelling is not read."""
     out: List[Tuple[str, str]] = []
     seen: Set[str] = set()
     for rx, name in rules:
         if skip_history and name.startswith("history"):
             continue
-        if name not in seen and rx.search(CODE_SPAN.sub("", prose) if name in SPAN_EXEMPT else prose):
+        if name not in seen and rx.search(_read_as(prose, name, review)):
             seen.add(name)
             out.append((name, raw))
     ok = BRITISH_OK | set(allow)
-    out += [("British spelling", m.group(0)) for m in BRITISH_RE.finditer(prose) if m.group(0).lower() not in ok]
+    out += [] if review else [("British spelling", m.group(0)) for m in BRITISH_RE.finditer(prose)
+                              if m.group(0).lower() not in ok]
     if EM_DASH in (raw if dash_in is None else dash_in):
         out.append(("em dash", raw))
     out += [("non-keyboard character", char_label(c) + ": " + raw.strip()) for c in non_keyboard(prose)]
@@ -349,16 +364,59 @@ def check_message(text: str, subject: bool = True, git_comments: bool = True, ex
     return out
 
 
+def fence_step(raw: str, opened: Optional[str]) -> Tuple[bool, Optional[str]]:
+    """Whether the line is a fence, and the fence open after it: a fence closes only on a run of its own character at
+    least as long with nothing after it, so a shorter run or one with an info string inside it is code. As GitHub
+    reads it, a line indented over 3 spaces is no fence and a backtick opener with a backtick in its info string opens
+    none."""
+    m = FENCE_RUN.match(raw)
+    if not m:
+        return False, opened
+    run, rest = m.group(1), m.group(2)
+    if opened is None:
+        return ("`" not in rest if run[0] == "`" else True), (None if run[0] == "`" and "`" in rest else run)
+    if run[0] == opened[0] and len(run) >= len(opened) and not rest.strip():
+        return True, None
+    return False, opened
+
+
+def spans_cut(raw: str) -> Optional[str]:
+    """The line without its code spans as GitHub reads them (a backslash before a backtick makes it no delimiter), or
+    None when a backtick run finds no closer on the line, since GitHub can close it on a later line."""
+    out: List[str] = []
+    i = 0
+    while i < len(raw):
+        if raw.startswith("\\`", i):
+            out.append(raw[i:i + 2])
+            i += 2
+            continue
+        if raw[i] != "`":
+            out.append(raw[i])
+            i += 1
+            continue
+        run = re.match(r"`+", raw[i:]).group(0)
+        close = re.compile(r"(?<!`)" + run + r"(?!`)").search(raw, i + len(run))
+        if not close:
+            return None
+        i = close.end()
+    return "".join(out)
+
+
 def check_review(text: str, extra: Extra = NO_EXTRA) -> List[Finding]:
-    """The review rules over a posted review body, skipping fences, quotes and code spans."""
+    """The review rules over a posted review body, skipping fences (matched by length), quotes and code spans; from a
+    line with a backtick run left open to the paragraph's end no span is cut (spans_cut)."""
     chosen = compiled(REVIEW_RULES) + list(extra.rules)
     out: List[Finding] = []
-    fenced = False
+    opened: Optional[str] = None
+    loose = False
     for number, raw in enumerate(text.splitlines(), 1):
-        if FENCE.match(raw):
-            fenced = not fenced
-        elif not fenced and not raw.lstrip().startswith(">"):
-            plain = CODE_SPAN.sub("", raw)
-            found = line_checks(plain, raw, chosen, dash_in=plain, allow=extra.allow)
+        fence, after = fence_step(raw, opened)
+        inside, opened = opened is not None, after
+        loose = loose and bool(raw.strip()) and not fence
+        if not fence and not inside and not raw.lstrip().startswith(">"):
+            cut = None if loose else spans_cut(raw)
+            loose = cut is None
+            plain = raw if cut is None else cut
+            found = line_checks(plain, raw, chosen, dash_in=plain, allow=extra.allow, review=True)
             out += [_finding(extra, number, rule, shown) for rule, shown in _unique(found)]
     return out

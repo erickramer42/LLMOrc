@@ -20,6 +20,7 @@ from plugin.hooks import deny_commands  # noqa: E402
 from tasks import (  # noqa: E402
     dispatch_job,
     job_guard,
+    post_text,
     pr_decide,
     pr_hand_check,
     pr_hold_clear,
@@ -61,6 +62,13 @@ class JobGuardTests(PullTestCase):
                 ["pr-review", *common, "--read-in-full", "all", "--how", "read both whole"],
                 ["pr-hold", *common, "--release"],
                 ["pr-hold", *common, "--reason", "label x"]]
+
+    def test_a_job_releases_no_held_text(self):
+        pr_watch.hold(self.board, "demo", 7, post_text.TEXT + "the review")
+        with mock.patch.object(post_text, "release") as release, mock.patch.dict(os.environ, self.job):
+            with self.assertRaisesRegex(job_guard.JobRefused, REFUSED):
+                pr_watch.hold(self.board, "demo", 7, None)
+        release.assert_not_called()
 
     def test_every_route_to_a_persons_record_refuses_a_job_and_writes_nothing(self):
         proj = load_project("demo", self.projects)

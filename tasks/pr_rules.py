@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from llmorch.diff_reader import IDENT, code_like
-from tasks import job_guard, kinds, pr_hand_check, pr_hosted, pr_split_claims
+from tasks import job_guard, kinds, pr_hand_check, pr_hosted, pr_split_claims, text_stand_in
 from tasks.board import DONE, Board, TaskError
 from tasks.projects import Project, ProjectError, _glob
 from tasks.quotes import quote_lines
@@ -96,7 +96,7 @@ def plan(proj: Project, records: List[dict], head: str, state_of: Callable[[dict
     last read whose posted review stands on such a demotion, or whose hosted
     rows cannot say where a concern came from (pr_hosted.needs_review),
     or whose review predates review rules r19 (stale_rules), gives a full read."""
-    reads = [r for r in records if r.get("task_id") and r["head"] != head]
+    reads = [text_stand_in.as_posted(r) for r in records if r.get("task_id") and r["head"] != head]
     number = len(reads) + 1
     full = {"read": "full", "round": number}
     if number == 1 or labeled:
@@ -651,6 +651,16 @@ def followups_path(board: Board, repo: str) -> Path:
     return board.dir.parent / "pr_reviews" / f"{repo.replace('/', '__')}.followups.jsonl"
 
 
+def standing_items(view: dict, gone: List[Tuple[dict, str]], unread: Sequence[dict] = ()) -> List[dict]:
+    """The blockers and concerns that stand after the review, the refuted ones (gone) left out, as a record keeps
+    them (standing) for the next head's delta read: a blocker only a settled comment refuted (settled_only, ADR-0094)
+    and a blocker whose quote could not be read (unread) included."""
+    refuted = {i["finding"] for i, _ in gone}
+    result = view.get("result") or {}
+    found = (result.get("blockers") or []) + (result.get("settled_only") or []) + (result.get("concerns") or [])
+    return [{k: f[k] for k in STANDING_KEYS} for f in found + list(unread) if f["finding"] not in refuted]
+
+
 def keep(board: Board, record: dict, view: dict, rows: dict, gone: List[Tuple[dict, str]]) -> None:
     """Keeps the rules, the follow-ups, the blockers' checks and what stands
     on the posted review's record (a blocker whose quote could not be read
@@ -667,12 +677,7 @@ def keep(board: Board, record: dict, view: dict, rows: dict, gone: List[Tuple[di
     record["review"]["followups"] = [{k: f.get(k) for k in ("finding", "severity", "file",
                                                             "quote", "claim", "why")}
                                      for f in rows["followups"]]
-    refuted = {i["finding"] for i, _ in gone}
-    result = view.get("result") or {}
-    record["standing"] = [{k: f[k] for k in STANDING_KEYS}
-                          for f in (result.get("blockers") or []) + (result.get("settled_only") or [])
-                          + (result.get("concerns") or [])
-                          + (rows.get("unread_quotes") or []) if f["finding"] not in refuted]
+    record["standing"] = standing_items(view, gone, rows.get("unread_quotes") or [])
     if not rows["followups"]:
         return
     where = followups_path(board, record["repo"])

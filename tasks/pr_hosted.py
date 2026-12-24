@@ -144,6 +144,12 @@ def unsettled(record: dict) -> bool:
         standing, list) and any(isinstance(f, dict) and f.get("severity") == "blocker" for f in standing))
 
 
+def mark(restored: bool) -> dict:
+    """The field a posted review carries when it replaces one standing on a pre-hc5 hosted demotion (restored), so
+    the head is not reviewed again for it."""
+    return {"hosted_restored": hosted_check.HOSTED_CHECK_VERSION} if restored else {}
+
+
 def marked(record: dict) -> bool:
     """Whether the record's posted review is itself a second review of a pre-hc5 hosted
     demotion (hosted_restored), so the review that replaces it is one too."""

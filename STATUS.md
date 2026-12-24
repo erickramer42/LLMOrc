@@ -15,7 +15,7 @@ file in [file-map.md](docs/file-map.md).
 | Judge | `j32-hunk-sides-short-lines`: no model answer drops a blocker (the hosted check, the pool's blocker check and a stored pre-`hc5` demotion alike), only the deterministic checks do; a diff with no real changed line and no context line to quote (whitespace, submodule or LFS pointer lines only, or headerless prose) is refused as no input, any changed line that is not whitespace is input, a hunk that adds no word line has its removed lines as evidence, a quote of short lines matches whole lines, and input carrying text addressed to the reviewer ends in manual review whatever the blockers ([M-57](docs/decisions/measurements-55-60.md#m-57-addressed-text-never-lets-a-blocker-decide)); the thread and claim gates on stored blockers are on by default and the vote is off, and the claim gate no longer reads a bare `sizeof`, a run-time delete or an undefined value as a clamp, a removal or an undefined name, the thread gate gives no role to a function whose thread it cannot read (a `QThread` or `QRunnable` `run`, a class passed to `moveToThread`, a name passed to `QtConcurrent::run`), and a changed file is rebuilt with each hunk at the line its header names ([ADR-0090](docs/decisions/review-pipeline-checks.md#adr-0090-deterministic-gates-on-stored-blockers)); the hosted check of each ([ADR-0091](docs/decisions/review-pipeline-checks.md#adr-0091-a-hosted-check-of-each-stored-blocker-off-by-default)) and its shadow checks on Lumo and the local model ([ADR-0097](docs/decisions/review-pipeline-checks.md#adr-0097-shadow-checks-of-each-hosted-checked-blocker-on-cheap-routes-off-by-default)) are off by default and on for Havne's pull request reads while M-54 and M-56 sample |
 | Context-pack format | `f3-diff-authoritative` |
 | Models | reviewer `laguna-xs-2.1`, engineer `gemma4:12b`, on Ollama (either role also runs on an OpenAI-compatible server: the golden suite's three model fixtures pass with both roles on Ollama's `/v1` endpoint at `942ea26`; ADR-0008); `NUM_CTX` 24576, `NUM_PREDICT` 12288 |
-| Tests | over 3900 regression tests and 106 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
+| Tests | over 4000 regression tests and 106 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
 | MCP server | `mcp_server` 0.22.0 over stdio or HTTP, scoped tokens, tenants, audit log, metrics, resumable jobs shared by servers on one store, web dashboard with a cost view ([ADR-0003](docs/decisions/mcp-server.md#adr-0003-mcp-server), [ADR-0015](docs/decisions/mcp-web-and-deploy.md#adr-0015-a-web-api-and-dashboard-beside-the-mcp-endpoint)) |
 | Pull request reviews | Havne's required reviewer since 2026-12-03; `python -m tasks pr-scorecard --project havne` at `e7f6517` on 2026-12-16: 272 pull requests read, 987 reads (pool 316, Lumo 516, tribunal 39), 524 posted reviews (295 approve, 119 request changes, 110 comment), 86 blockers stored (10 refuted by hand, 63 dropped at a later head, 13 open at the last review), pool cost $755.31 over 329 reads ($2.30 each: Opus $3.18, Sonnet $0.87, Lumo $0.90), median 20 minutes from first sight of a head to its first posted review (p90 120); escape candidates only: 29 later fix commits blame to 33 of the 113 merged pull requests the pool approved, unlabeled ([ADR-0068](docs/decisions/pr-reviews.md), [ADR-0013](docs/decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)) |
 
@@ -125,18 +125,24 @@ holds their history).
 - **#46** `job-no-batch-apply` does not see `--$A` with `A=pply`, so a job's shell variable can still spell `--apply`.
 - **#47** `agent_tools batch` reads member files with `git diff --name-only`, which quotes a non-ASCII path, so such a path under a guarded folder passes the guard; read them with `-z`.
 - **#48** The batch-pass check's kill timer in `turn` ends only its direct child, so a `git.exe` shim's own child outlives the timer.
-- **#49** The hand-check records (`pr_reviews/*.hand_check.json`) are writable by jobs, which run as the same user:
+- **#49** pr-watch's attribution COMMENT saves the head record before the `pr_attribution.json` digest, so a head
+  record that cannot be saved posts that COMMENT again each pass (`tasks/pr_watch.py` `_attributed`).
+- **#50** After a failed stand-in write and two releases, `end_released` clears the held-texts entry, so the approval
+  at green posts over the unposted REQUEST_CHANGES (`tasks/text_stand_in.py` `unwritten`, `tasks/post_text.py`).
+- **#51** After a failed stand-in write, a release and one pass at another head, which clears the held-texts entry,
+  a force push back lets the approval at green post at the first head (`tasks/text_stand_in.py` `unwritten`).
+- **#52** The hand-check records (`pr_reviews/*.hand_check.json`) are writable by jobs, which run as the same user:
   the writers refuse a job (`job_guard`), but a job that copies or redirects a file there writes a person's row, and
   a refuted row with source `hand` frees its blocker. It is the same gap as the dispatcher's writable action record
   (#42); the job deny rules cannot hold against a job running as that user, and the structural fix is a separate
   dispatcher account or a sandbox around the job. The guard on `LLMORCH_JOB_DENY_FILE` is a fence, not a boundary:
   a job that edits its own environment passes it (`unset ${!LLMORCH_JOB_@}`, an `os.environ.pop` in Python), the same
   power as writing the files.
-- **#50** The job deny rules miss some tag and trunk pushes: `git push` option abbreviations (`--tag`,
+- **#53** The job deny rules miss some tag and trunk pushes: `git push` option abbreviations (`--tag`,
   `--follow-tag`, `--mir`, `--al`), `-c push.followTags=true`, `checkout -B dev` and then `push origin HEAD`, a
   `push =` refspec written into `.git/config`, a refspec in a shell variable (`$a`), `git send-pack`,
   `gh release create`, and `gh api` writes to git refs, `--method=PATCH` included (the llmorch profile's rule reads
   only `--method PATCH`).
-- **#51** A pull request's standing is carried only on a delta read (ADR-0024): a full read after a merge commit, a
+- **#54** A pull request's standing is carried only on a delta read (ADR-0024): a full read after a merge commit, a
   head that does not descend from the last read, or a push past the size line drops an earlier blocker, so a reader
   that finds nothing approves the head.

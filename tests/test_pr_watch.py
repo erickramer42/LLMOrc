@@ -14,7 +14,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import pr_actions, pr_github, pr_notify, pr_reapprove, pr_review, pr_watch  # noqa: E402
+from tasks import post_text, pr_actions, pr_github, pr_notify, pr_reapprove, pr_review, pr_watch  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.projects import ProjectError, load_project  # noqa: E402
 from test_pr_review import PullTestCase, blocker  # noqa: E402
@@ -90,6 +90,24 @@ class WatchTests(PullTestCase):
         self.assertEqual(self.watch(), [f"#5 held: lane D lands first (withdrew {task_id})"])
         self.assertEqual([t["state"] for t in self.board.list()], ["withdrawn"])
         self.assertEqual(self.fake.posted, [])
+
+    def test_a_review_the_text_check_hits_holds_the_pull_request_and_posts_nothing(self):
+        first, = self.watch()
+        task_id = first.split()[3]
+        self.answer(task_id, [blocker(severity="concern", claim="A robust counter.")])
+        line, = self.watch()
+        why = (f"text check: the APPROVE review at {self.head[:12]} held for a person, nothing posted: "
+               f"1 text findings, line 7 marketing or generated-prose word; the text is in {post_text.FILE}")
+        self.assertEqual(line, f"#5 held: {why}")
+        self.assertEqual(pr_watch.holds(self.board, "demo"), {5: why})
+        kept = json.loads(post_text.path(self.board.dir.parent).read_text(encoding="utf-8"))["demo"]["5"]
+        self.assertEqual((kept["head"], [f["rule"] for f in kept["findings"]]),
+                         (self.head, ["marketing or generated-prose word"]))
+        self.assertIn("A robust counter.", kept["text"])
+        self.assertEqual(self.watch(), [f"#5 held: {why}"])
+        repo = pr_review.github_project(self.board, "demo").github
+        record = json.loads(pr_review.record_path(self.board, repo, 5, self.head).read_text(encoding="utf-8"))
+        self.assertEqual((record["review"], self.fake.posted), (None, []))
 
     def test_a_covered_pull_request_is_read_twice_and_side_a_alone_posts(self):
         with self.assertRaisesRegex(TaskError, "no pair rule"):

@@ -3,7 +3,7 @@
 import json
 from typing import Optional
 
-from tasks import dispatch_acts, pr_hosted, pr_owner_approval, pr_pair, pr_review, pr_rules
+from tasks import dispatch_acts, pr_hosted, pr_owner_approval, pr_pair, pr_review, pr_rules, text_stand_in
 from tasks.board import DONE, Board, TaskError
 from tasks.dispatch_config import DispatchError
 from tasks.pr_github import GitHub
@@ -69,7 +69,8 @@ def _blocked(board: Board, proj: Project, record: dict) -> str:
 def _refusal(board: Board, proj: Project, gh: GitHub, pull: dict, record: dict) -> str:
     """Why the arming does not approve this head, or "" when it does; the head is
     read again last, so a push after the checks is caught."""
-    why = _armer(pull, proj.owner) or _dispatchers(board, proj, gh, pull["number"]) or _blocked(board, proj, record)
+    why = (text_stand_in.refusal_or_hold(board.dir.parent, proj.name, pull["number"], record) or _armer(pull, proj.owner) or _dispatchers(board, proj, gh, pull["number"])
+           or _blocked(board, proj, record))
     if why:
         return why
     got = gh.checks(pull["head"], proj.unrun_cancels)
