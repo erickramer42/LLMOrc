@@ -327,8 +327,10 @@ def first_found(lines: list[str]) -> tuple[str, str, list[str]]:
 
 def classify(job: dict, step: str | None, lines: list[str], line: str, source: str,
              other_failing: list[str]) -> str:
-    if job.get("conclusion") in INFRA_CONCLUSIONS or not lines:
+    if job.get("conclusion") in INFRA_CONCLUSIONS or never_started(job):
         return INFRA
+    if not lines:
+        return OTHER
     if step and _INFRA_STEP.search(step):
         return INFRA
     if (step and _REFUSAL_STEP.match(step)) or (source == "error" and _REFUSAL_TEXT.search(line)):

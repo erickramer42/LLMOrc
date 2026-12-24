@@ -3,8 +3,12 @@
 import clean_env  # noqa: F401  # isort: skip
 import io
 import json
+import os
 import re
 import sys
+import tempfile
+import threading
+import time
 import unittest
 from datetime import date
 from pathlib import Path
@@ -122,6 +126,49 @@ class EditTests(unittest.TestCase):
                               ("no Sessions section", lambda: board_edit.set_row("# x\n", r, "s", "t"))):
             with self.subTest(name), self.assertRaises(board_edit.BoardEditError):
                 call_it()
+
+
+class ConcurrentEditTests(unittest.TestCase):
+    def test_two_lanes_editing_at_once_both_keep_their_row(self):
+        r = rules()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "b.md"
+            path.write_text(BOARD, encoding="utf-8")
+            outcomes = {}
+
+            def lane(key):
+                def edit(text):
+                    time.sleep(0.3)
+                    return board_edit.set_row(text, r, key, f"task {key}")
+                outcomes[key] = board_edit.apply(path, r, edit)
+
+            threads = [threading.Thread(target=lane, args=(k,)) for k in ("s3", "s4")]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            text = path.read_text(encoding="utf-8")
+            self.assertEqual({k: o.status for k, o in outcomes.items()}, {"s3": 0, "s4": 0})
+            self.assertIn("| s3 |", text)
+            self.assertIn("| s4 |", text)
+            self.assertEqual(sorted(p.name for p in Path(tmp).iterdir()), ["b.md"])
+
+    def test_a_lock_held_past_the_wait_refuses_and_a_stale_one_is_broken(self):
+        r = rules()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "b.md"
+            path.write_text(BOARD, encoding="utf-8")
+            lock = Path(tmp) / "b.md.lock"
+            lock.write_text("", encoding="utf-8")
+            with mock.patch.object(board_edit, "LOCK_WAIT_S", 0.0):
+                held = board_edit.apply(path, r, lambda t: board_edit.set_row(t, r, "s3", "x"))
+            self.assertEqual(held.status, 1)
+            self.assertIn("held by another edit", held.lines[0])
+            self.assertEqual(path.read_text(encoding="utf-8"), BOARD)
+            old = time.time() - 3600
+            os.utime(lock, (old, old))
+            self.assertEqual(board_edit.apply(path, r, lambda t: board_edit.set_row(t, r, "s3", "x")).status, 0)
+            self.assertFalse(lock.exists())
 
 
 class CommandTests(ProjectCase):

@@ -117,11 +117,11 @@ def job_points(gh: ci.Gh, runs: list[dict], target: str, cache: dict) -> list[Po
     return out
 
 
-def _case_state(jobs: list[ci.Job], case: str) -> tuple[str, list[str]]:
+def _case_state(jobs: list[ci.Job], case: str, unread: int = 0) -> tuple[str, list[str]]:
     hit = [j.name for j in jobs if case in j.tests]
     if hit:
         return FAIL, hit
-    if any(j.line.startswith(ci.NO_LOGS) for j in jobs):
+    if unread or any(j.line.startswith(ci.NO_LOGS) for j in jobs):
         return UNKNOWN, []
     return PASS, []
 
@@ -134,8 +134,8 @@ def case_points(gh: ci.Gh, runs: list[dict], case: str) -> list[Point]:
         elif run.get("conclusion") in _CANCELS:
             out.append(_point(run, CANCELED, []))
         else:
-            jobs, _ = ci.run_jobs(gh, run)
-            state, names = _case_state(jobs, case)
+            jobs, unread = ci.run_jobs(gh, run)
+            state, names = _case_state(jobs, case, unread)
             out.append(_point(run, state, names))
     return out
 
