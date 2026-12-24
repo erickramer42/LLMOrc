@@ -364,6 +364,32 @@ class RestoreCleanTrackedTests(unittest.TestCase):
             with self.subTest(command):
                 self.assertTrue(self.asks(command))
 
+    def test_a_checkout_in_a_tree_made_in_the_same_command_or_clean_does_not_ask_and_one_with_changes_does(self):
+        here, tree, new = self.here.as_posix(), self.tree.as_posix(), (self.here.parent / "parent").as_posix()
+        (self.here / "b.txt").write_text("y\n", encoding="utf-8")
+        whole = f"git -C {tree} checkout -q --detach HEAD && git -C {tree} checkout HEAD -- a.txt"
+        self.assertFalse(self.asks(whole))
+        (self.tree / "c.txt").write_text("y\n", encoding="utf-8")
+        for command, asks in [
+            (f"git worktree add --detach {new} HEAD~0 && git -C {new} checkout HEAD -- b.txt", False),
+            (f"git worktree add --detach {new} HEAD && cd {new} && git checkout HEAD -- b.txt", False),
+            (f"git worktree add -b x {new} HEAD && cd {new}/sub && git restore --source=HEAD b.txt", False),
+            (f"git -C {here} worktree add --detach {new} && git -C {new} log -1 && git -C {new} restore b.txt", False),
+            (f"git worktree add --detach {new} HEAD && git -C {new} checkout -q --detach HEAD && git -C {new} checkout HEAD -- b.txt", False),
+            (f"git worktree add --detach {new} HEAD; git -C {new} checkout HEAD -- b.txt", True),
+            (f"git worktree add --detach {new} HEAD; cd {new}; git checkout HEAD -- b.txt", True),
+            (f"git worktree add --detach {new} HEAD && cd {new}; git checkout HEAD -- b.txt", True),
+            (f"git worktree add --detach {new} HEAD && cd {new} && git checkout HEAD -- a.txt\ngit restore b.txt", True),
+            (f"git worktree add --detach {tree} HEAD && git -C {tree} checkout HEAD -- c.txt", True),
+            (f"git worktree add --detach {new} HEAD && echo y > {new}/b.txt && git -C {new} checkout HEAD -- b.txt", True),
+            (f"git worktree add --detach {new} HEAD && git -C {new} apply p.diff && git -C {new} restore b.txt", True),
+            (f"git worktree add --detach {new} HEAD && git -C {new} show HEAD:a.txt > {new}/b.txt && git -C {new} restore b.txt", True),
+            (whole, True),
+            ("git checkout HEAD -- b.txt", True),
+        ]:
+            with self.subTest(command):
+                self.assertEqual(self.asks(command), asks)
+
     def test_a_conflicted_path_in_a_merge_or_rebase_does_not_ask(self):
         for rebase in (False, True):
             with self.subTest(rebase=rebase):
