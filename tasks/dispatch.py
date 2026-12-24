@@ -26,6 +26,7 @@ from tasks import (
     dispatch_mark,
     dispatch_nightly,
     dispatch_own,
+    dispatch_prepare,
     dispatch_queue,
     dispatch_retry,
     dispatch_run,
@@ -164,6 +165,10 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
         except dispatch_job.JobError as exc:
             say(f"fill starts nothing: the trunk could not be fetched ({exc})")
             return 0
+        held = dispatch_prepare.prove(cfg, _project(cfg) if cfg.prepare else None, run)
+        if held:
+            say(f"fill starts nothing: {held}")
+            return 0
         started = 0
         for e in ready:
             rec = _new(cfg, e.item, records, e.batch)
@@ -178,6 +183,14 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
             else:
                 say(f"{rec['item']} blocked: {rec['note']}")
         return started
+
+
+def _project(cfg: Config):
+    """The project record the build slot is read from, None when projects.json cannot give it (the self-test then runs outside a slot)."""
+    try:
+        return load_project(cfg.project, cfg.projects_file)
+    except ProjectError:
+        return None
 
 
 def slot_free(cfg: Config) -> bool:
@@ -295,6 +308,8 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
         say(line)
     if cfg.pause_fill:
         say("fills paused: dispatch.pause_fill is on, so the webhook, a job's exit and the scheduled task start nothing; `dispatch fill` by hand does")
+    if held := dispatch_prepare.barred(cfg):
+        say(f"fills held: {held}")
     say(("counts: " + dispatch_state.counts(records)) if records else "no jobs")
 
 
