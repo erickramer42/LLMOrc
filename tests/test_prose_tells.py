@@ -42,6 +42,16 @@ class MarkdownTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(rules(prose_tells.check_markdown(text)), want)
 
+    def test_a_model_or_assistant_name_is_a_finding_outside_a_code_span(self):
+        name = prose_tells.MODEL_NAME
+        for word in ("Claude", "Opus", "Sonnet", "Haiku", "Fable", "Anthropic"):
+            with self.subTest(word):
+                self.assertEqual(rules(prose_tells.check_markdown(f"A {word} review.\n")), [(1, name)])
+                self.assertEqual(rules(prose_tells.check_message(f"fix(x): ask {word}")), [(1, name)])
+                self.assertEqual(rules(prose_tells.check_message(f"fix(x): add it\n\nThe tag `{word}` is set.", subject=True)), [])
+        self.assertEqual(rules(prose_tells.check_markdown("A `Fable` tag.\n")), [])
+        self.assertEqual(rules(prose_tells.check_markdown("Opusing and a fabled tale.\n")), [])
+
     def test_a_finding_carries_its_fix(self):
         found = prose_tells.check_markdown("It is robust.\n")
         self.assertEqual(found[0].fix, prose_tells.SLOP_FIX)

@@ -92,7 +92,9 @@ KEYBOARD_OPTIONS = {chr(k): v for k, v in {
 ATTRIBUTION = [
     (r"generated (?:with|by)\W*(?:claude|anthropic)|co-authored-by:.*(?:claude|anthropic)", "attribution line"),
 ]
-MESSAGE_RULES = SLOP + REVIEW_LABELS + ATTRIBUTION
+MODEL_NAME = "model or assistant name"
+MODEL_NAMES = [(r"\b(?:claude|opus|sonnet|haiku|fable|anthropic)\b", MODEL_NAME)]
+MESSAGE_RULES = SLOP + REVIEW_LABELS + ATTRIBUTION + MODEL_NAMES
 REVIEW_RULES = SLOP
 SUBJECT_NAME = f"subject is not type(scope): verb ... (types: {CC_TYPES.replace('|', ', ')})"
 NOUN_NAME = "subject starts with a noun phrase, not a verb"
@@ -102,6 +104,7 @@ FIX: Dict[str, str] = {
     "review label": "describe the problem itself, not a finding number",
     "attribution line": "delete the line; commits and pull requests carry no attribution",
     "marketing or generated-prose word": SLOP_FIX,
+    MODEL_NAME: "say what the step does or name the role (reviewer, tribunal); a name belongs in a code span or a config value",
     "British spelling": "use the US spelling",
     "em dash": "use a comma, a colon, parentheses or a hyphen",
     "non-keyboard character": "type the keyboard replacement the label names",
@@ -184,7 +187,7 @@ def line_checks(prose: str, raw: str, rules: List[Tuple["re.Pattern", str]], ski
     for rx, name in rules:
         if skip_history and name.startswith("history"):
             continue
-        if name not in seen and rx.search(prose):
+        if name not in seen and rx.search(CODE_SPAN.sub("", prose) if name == MODEL_NAME else prose):
             seen.add(name)
             out.append((name, raw))
     ok = BRITISH_OK | set(allow)
@@ -253,7 +256,7 @@ def doc_rules(path: str, strict: bool = False) -> Optional[List[Tuple[str, str]]
         return None
     if is_record(p):
         return []
-    return HISTORY + (STRICT_HISTORY if strict else []) + REVIEW_LABELS + SLOP
+    return HISTORY + (STRICT_HISTORY if strict else []) + REVIEW_LABELS + SLOP + MODEL_NAMES
 
 
 def check_markdown(text: str, path: str = "doc.md", extra: Extra = NO_EXTRA,
