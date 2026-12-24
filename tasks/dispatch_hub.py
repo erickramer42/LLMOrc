@@ -12,7 +12,7 @@ from tasks import stop_writes
 from tasks.pr_github import TOKEN_VAR
 
 FIELDS = ("number,state,isDraft,headRefOid,headRefName,files,changedFiles,labels,body,autoMergeRequest,mergeable,"
-          "reviewDecision,statusCheckRollup")
+          "reviewDecision,statusCheckRollup,author")
 FAILING = ("FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ERROR", "ACTION_REQUIRED")
 PASSING = ("SUCCESS", "SKIPPED", "NEUTRAL")
 STANDING = ("APPROVED", "CHANGES_REQUESTED", "DISMISSED")
@@ -74,6 +74,11 @@ def _armed_by(request: Optional[dict]) -> Optional[str]:
     return who.get("login") if isinstance(who, dict) else who
 
 
+def _login(who: object) -> Optional[str]:
+    login = who.get("login") if isinstance(who, dict) else None
+    return login if isinstance(login, str) and login else None
+
+
 def _number(entry: dict) -> int:
     number = entry["number"]
     if not isinstance(number, int) or isinstance(number, bool):
@@ -86,7 +91,7 @@ def _pull(raw: dict) -> Pull:
                 branch=raw.get("headRefName"), files=[f["path"] for f in raw.get("files") or []],
                 labels=[lab["name"] for lab in raw.get("labels") or []], body=raw.get("body") or "",
                 armed=bool(raw.get("autoMergeRequest")), armed_by=_armed_by(raw.get("autoMergeRequest")), mergeable=raw.get("mergeable"),
-                review=raw.get("reviewDecision") or "", rollup=raw.get("statusCheckRollup") or [])
+                review=raw.get("reviewDecision") or "", rollup=raw.get("statusCheckRollup") or [], author=_login(raw.get("author")))
 
 
 class Hub:
@@ -176,6 +181,20 @@ class Hub:
                     for p in listed]
         except (KeyError, TypeError) as exc:
             raise HubError(f"gh pr list: unreadable answer ({type(exc).__name__})") from None
+
+    def readied_by(self, number: int) -> List[str]:
+        """The logins that marked the pull request ready for review, oldest event first. HubError for a ready event with no actor
+        login, since it would read as no one readying it."""
+        what = f"gh api issues/{number}/events"
+        found = []
+        for event in self._pages(what, f"repos/{self.repo}/issues/{int(number)}/events"):
+            if event.get("event") != "ready_for_review":
+                continue
+            login = _login(event.get("actor"))
+            if not login:
+                raise HubError(f"{what}: a ready_for_review event names no actor login: a person checks it")
+            found.append(login)
+        return found
 
     def person_reviews(self, number: int, login: str, head: str) -> List[dict]:
         """The login's reviews at the head that comment or ask for changes, each with its inline comments."""

@@ -1,6 +1,7 @@
 """A project's `dispatch` block in projects.json, checked."""
 
 import json
+import os
 import re
 from datetime import datetime
 from pathlib import Path
@@ -183,6 +184,21 @@ def _areas(entry: dict, name: str) -> bool:
     return value
 
 
+def _system_program(program: str, system: Optional[Path] = None) -> Optional[Path]:
+    """The file in Windows' System32 folder that a bare program name starts, which the OS finds ahead of PATH; None for a name with a
+    folder in it, off Windows (when `system` is not given) or when System32 holds no such file."""
+    if re.search(r"[\\/:]", program):
+        return None
+    if system is None:
+        if os.name != "nt":
+            return None
+        system = Path(os.environ.get("SystemRoot") or r"C:\Windows") / "System32"
+    for file in ((program,) if "." in program else (program + ".exe", program + ".com")):
+        if (system / file).is_file():
+            return system / file
+    return None
+
+
 def _prepare(value, name: str) -> Optional[Prepare]:
     problem = (f"project {name!r}: dispatch.prepare takes {{\"command\": [<program>, <argument>...] (the placeholders {{tree}} and {{main}} "
                "name the job's worktree and the main checkout), \"skip_if\": [<paths in the worktree>] (optional: any that exists means "
@@ -194,6 +210,10 @@ def _prepare(value, name: str) -> Optional[Prepare]:
     command, skip, minutes = value.get("command"), value.get("skip_if", []), value.get("timeout_min", 90)
     if not (isinstance(command, list) and command and all(isinstance(w, str) and w for w in command)):
         raise DispatchError(problem)
+    shadow = _system_program(command[0])
+    if shadow:
+        raise DispatchError(f"project {name!r}: dispatch.prepare command starts with the bare name {command[0]!r}, which Windows resolves to "
+                            f"{shadow} before it looks on PATH (bash.exe there is WSL, not Git Bash): give the program's full path")
     if not (isinstance(skip, list) and all(isinstance(w, str) and w.strip() and not Path(w).anchor and ".." not in Path(w).parts
                                             for w in skip)):
         raise DispatchError(problem)

@@ -251,6 +251,14 @@ def end_check(hub: Hub, rec: dict) -> dict:
     if pull is None:
         return {"state": "blocked", "note": "no pull request for the branch"}
     if not pull["draft"]:
+        try:
+            people = [who for who in hub.readied_by(pull["number"]) if pull["author"] and who != pull["author"]]
+        except HubError as exc:
+            return {"state": "unverified", "note": f"GitHub could not be read: {exc}"}
+        if people:
+            return {"state": "done", "pr": pull["number"], "head": pull["head"], "readied_by": people[-1],
+                    "note": f"#{pull['number']} readied by {people[-1]}",
+                    "settled": f"{people[-1]} readied #{pull['number']}: it is theirs to merge; settle its roadmap item by hand"}
         return {"state": "blocked", "note": f"#{pull['number']} is not a draft at exit"}
     return {"state": "draft", "pr": pull["number"], "head": pull["head"], "note": None}
 

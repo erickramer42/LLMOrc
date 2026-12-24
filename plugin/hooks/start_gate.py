@@ -17,6 +17,7 @@ from tasks.projects import CoordinationRule, ProjectError  # noqa: E402
 
 REPO = _HERE.parents[1]
 CLEARED = re.compile(r"(?<!\bnot )(?<!n't )\bcleared\b", re.I)
+NEXT = re.compile(r"\bnext:\s*([a-z0-9][a-z0-9-]*)", re.I)
 
 
 def cells_of(line: str) -> List[str]:
@@ -50,11 +51,38 @@ def is_cleared(name: str, board: str, rule: CoordinationRule) -> Optional[bool]:
     return bool(row and len(row) > index and row[index].lower() == "cleared")
 
 
+def carried_slug(name: str, board: str, rule: CoordinationRule) -> Optional[str]:
+    """The slug a cleared row carries as 'next: <slug>'; None for any other row or an unreadable status column."""
+    row = row_for(name, board)
+    if rule.status_column is None:
+        text = " | ".join(row[2:]) if row else ""
+        cleared = bool(CLEARED.search(text))
+    else:
+        index = column_of(board, rule.status_column)
+        if not row or index is None or len(row) <= index:
+            return None
+        text = row[index]
+        cleared = text.lower().startswith("cleared")
+    found = NEXT.search(text) if cleared else None
+    return found.group(1) if found else None
+
+
+def names_slug(message: str, slug: str) -> bool:
+    return bool(re.search(rf"(?<![\w-]){re.escape(slug)}(?![\w-])", message, re.I))
+
+
 def decide(data: dict, rule: CoordinationRule, board: str) -> Optional[str]:
     """None to let the message go, else the refusal."""
-    name = common.start_name(common.text(common.tool_input(data).get("message")), rule)
+    message = common.text(common.tool_input(data).get("message"))
+    name = common.start_name(message, rule)
     if name is None or name == rule.coordinator:
         return None
+    slug = carried_slug(name, board, rule)
+    if slug:
+        if names_slug(message, slug):
+            return None
+        return (f"denied: {name}'s row in {rule.board_file} carries {slug!r} ('next: <slug>' on a cleared row), "
+                f"but the start does not name it: send the start for {slug} or change the row.")
     cleared = is_cleared(name, board, rule)
     if cleared:
         return None
@@ -62,7 +90,8 @@ def decide(data: dict, rule: CoordinationRule, board: str) -> Optional[str]:
         return (f"denied: {rule.board_file} has no table column named {rule.status_column!r}, so no start can "
                 "pass: fix coordination.board.status_column or the board's header row.")
     return (f"denied: {name} is not marked cleared on the board ({rule.board_file}). One task per start: "
-            f"report, the owner clears, mark {name}'s row in {rule.board_file} 'cleared', then send the start.")
+            f"report, the owner clears, mark {name}'s row in {rule.board_file} 'cleared' (or 'cleared; next: <slug>', the slug "
+            f"named in the start), then send the start.")
 
 
 def fire_prune(project: str) -> bool:

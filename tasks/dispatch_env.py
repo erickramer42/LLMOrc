@@ -14,6 +14,10 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 GIT_TIMEOUT_S = 20
 CLIENT_TOOL_CEILING_MIN = 24 * 60
 MARKER = ".dispatch-runtime"
+WINDOWS = os.name == "nt"
+WINDOWS_NAMES = ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "CommonProgramFiles", "CommonProgramFiles(x86)",
+                 "CommonProgramW6432", "ProgramData", "SystemRoot", "SystemDrive", "windir", "ComSpec", "PSModulePath",
+                 "OneDrive", "DriverData")
 
 
 class EnvError(RuntimeError):
@@ -36,9 +40,23 @@ def main_root(path: Path, run: Callable = subprocess.run) -> Path:
     return Path(out.stdout.strip()).parent.resolve() if out.returncode == 0 and out.stdout.strip() else path
 
 
+def windows_names(env: dict) -> dict:
+    """The environment with each variable Windows names in mixed case under that name again: a copy of os.environ holds every
+    name in upper case, and a case-sensitive child such as Git Bash then finds no `ProgramFiles(x86)`."""
+    out = dict(env)
+    for name in WINDOWS_NAMES:
+        for key in [k for k in out if k.upper() == name.upper() and k != name]:
+            out.setdefault(name, out[key])
+            del out[key]
+    return out
+
+
 def process_env(cfg: Config, base: Optional[dict] = None) -> dict:
-    """The environment of a runner and its client: the process's own, with the project's state variable set when it is unset or empty."""
+    """The environment of a runner, its prepare command and its client: the process's own, with Windows' mixed-case names
+    restored on Windows and the project's state variable set when it is unset or empty."""
     out = dict(os.environ if base is None else base)
+    if WINDOWS:
+        out = windows_names(out)
     for key, value in cfg.state_env:
         if not out.get(key):
             out[key] = value

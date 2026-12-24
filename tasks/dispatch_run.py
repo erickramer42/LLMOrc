@@ -241,7 +241,7 @@ def _close(cfg: Config, rec: dict, changes: dict, started: float, notify: Notify
     changes["ended"] = dispatch_state.stamp()
     changes["wall_min"] = (time.monotonic() - started) / 60
     dispatch_end.update(cfg.state_dir, rec, changes)
-    if rec["state"] in dispatch_source.NO_PULL:
+    if rec["state"] in dispatch_source.NO_PULL and not rec.get("pr"):
         dispatch_source.settle(cfg, rec, rec["state"])
     notice(cfg, rec, notify)
     dispatch_state.write(cfg.state_dir, rec)
@@ -311,6 +311,8 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
             said = dispatch_done.no_change(cfg, rec, changes, pushed, tree, log, run)
             if said:
                 changes.update(state="done", note=_cleared(cfg, rec, tree, said, run))
+            elif changes.get("state") == "blocked" and changes.get("note") == dispatch_done.NO_PULL:
+                changes["note"] = dispatch_done.no_pull_hint(cfg, rec, pushed, tree, run)
         if tree and not (changes.get("pr") or rec.get("pr") or rec.get("report")) and dispatch_job.dirty(tree, run):
             dispatch_job.keep_worktree(cfg, tree, run)
             changes.update(state="unfinished", note=_unfinished_note(changes, tree))
