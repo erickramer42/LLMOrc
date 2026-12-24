@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
-from agent_tools import VERSION, build_lock, build_slots, lane_config, lane_status, mutants, test_lock
+from agent_tools import VERSION, build_lock, build_slots, lane_config, lane_status, mutants, test_lock, turn_locks
 
 KEYS = ("build", "test", "whole", "before_test")
 PLACE = re.compile(r"\{(\w+)\}")
@@ -167,9 +167,10 @@ def _text(argv: list[str]) -> str:
 def turn(q: test_lock.Queue, plan: Plan, mode: str, extra: list[str], cwd: str, branch: str, env: dict,
          popen=subprocess.Popen, say=print, build: build_lock.BuildLock | None = None,
          with_build: bool = False) -> Run:
-    """The mode's steps: split (build in the build slot, then the test command locked), whole (the slot and its
-    memory wait first, then the test lock), build, tests, run (with_build: the slot first too) or build-lock (extra
-    alone in the build slot). The slot is the queue's own, and it is always taken before the test lock."""
+    """The mode's steps: split (build in the build slot, then the test command locked), whole (the slot, its memory
+    floor and the test lock together), build, tests, run (with_build: the slot too) or build-lock (extra alone in the
+    build slot). The slot is the queue's own; a step that needs both takes them together, so it never holds one while
+    it waits on the other."""
     cmd = plan.commands
     run = Run(mode)
     prio = _priority(q, branch, env)
@@ -183,20 +184,24 @@ def turn(q: test_lock.Queue, plan: Plan, mode: str, extra: list[str], cwd: str, 
                             "would wait on a run that waits for the slot): run the test step outside `turn "
                             "--build-lock`, so the slot is held for the build alone")
         if building:
-            with slot.held(prio, _text(argv), say):
-                return tested(argv, label, slot.child_env(env), (slot.q,))
-        return tested(argv, label, env, ())
-
-    def tested(argv: list[str], label: str, child: dict, also: tuple) -> int:
+            try:
+                turn_locks.take_both(slot, q, prio, label, _text(argv), say)
+                return tested(argv, slot.child_env(env), (slot.q,))
+            finally:
+                q.drop_lock()
+                slot.drop()
         q.take_lock(prio, label, say)
         try:
-            for before in ([cmd["before_test"]] if "before_test" in cmd and mode != "run" else []):
-                rc = execute(q, before, cwd, env, run, popen)
-                if rc:
-                    return rc
-            return execute(q, argv, cwd, child, run, popen, also)
+            return tested(argv, env, ())
         finally:
             q.drop_lock()
+
+    def tested(argv: list[str], child: dict, also: tuple) -> int:
+        for before in ([cmd["before_test"]] if "before_test" in cmd and mode != "run" else []):
+            rc = execute(q, before, cwd, env, run, popen)
+            if rc:
+                return rc
+        return execute(q, argv, cwd, child, run, popen, also)
 
     def slotted(argv: list[str]) -> int:
         with slot.held(prio, _text(argv), say):

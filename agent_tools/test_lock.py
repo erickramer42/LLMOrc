@@ -18,6 +18,8 @@ TICKET = re.compile(r"^(0?)(\d+)-(?:w\d+-)?(\d+)$")
 PS_ROW = re.compile(r"^\s*[A-Za-z]?\s*(\d+)\s+\d+\s+\d+\s+(\d+)\s")
 PS_PROGRAMS = ("ps", "C:/Program Files/Git/usr/bin/ps.exe")
 TABLE_TTL_S = 2.0
+REMOVE_TRIES = 50
+REMOVE_PAUSE_S = 0.02
 _memo: list = [0.0, None]
 _program: list = []
 
@@ -166,6 +168,7 @@ class Queue:
     table: object = msys_table
     ticket: Path | None = None
     held: Path | None = None
+    last: Path | None = None
     said: list = field(default_factory=list)
     room: object = None
     start_of: object = lane_status.start_time
@@ -203,8 +206,14 @@ class Queue:
         except (OSError, IndexError):
             return ""
 
+    @property
+    def yields(self) -> Path:
+        """`<name>.yield`: a file named as a ticket marks a run that waits on another lock and lets the line pass it."""
+        return self.root / f"{self.name}.yield"
+
     def first_ticket(self) -> Path | None:
-        """The oldest live ticket, a priority one (leading 0) first; a dead one is removed on the way."""
+        """The oldest live ticket, a priority one (leading 0) first, past another run's ticket that lets the line pass
+        it; a dead one is removed on the way."""
         try:
             names = sorted(p.name for p in self.queue.iterdir() if p.is_file())
         except OSError:
@@ -212,10 +221,39 @@ class Queue:
         now = self.clock()
         for name in names:
             path = self.queue / name
-            if path == self.ticket or ticket_alive(path, self.me, now, self.is_alive, self.windows, self.table):
+            if path == self.ticket:
                 return path
-            path.unlink(missing_ok=True)
+            if not ticket_alive(path, self.me, now, self.is_alive, self.windows, self.table):
+                path.unlink(missing_ok=True)
+                (self.yields / name).unlink(missing_ok=True)
+            elif not (self.yields / name).exists():
+                return path
         return None
+
+    def let_pass(self, on: bool) -> None:
+        """This run's ticket keeps its place but lets the runs behind it by (on), or holds the line again (off)."""
+        if self.ticket is None:
+            return
+        mark = self.yields / self.ticket.name
+        if not on:
+            mark.unlink(missing_ok=True)
+        elif not mark.exists():
+            self.yields.mkdir(parents=True, exist_ok=True)
+            mark.write_text("", encoding="utf-8")
+
+    def ready(self, priority: bool) -> bool:
+        """Whether `attempt` would take a place now: first in line and a place free; nothing is taken."""
+        if self.ticket is None or self.held_back(priority) or self.first_ticket() != self.ticket:
+            return False
+        return sum(1 for folder in self.locks() if self.alive(folder)) < self.places()
+
+    def give_back(self) -> None:
+        """The place held handed to the next in line, and this run's ticket back where it stood."""
+        self.drop_lock()
+        if self.ticket is None and self.last is not None:
+            self.queue.mkdir(parents=True, exist_ok=True)
+            self.ticket = self.last
+            self.ticket.write_text(f"{self.me.tree}\n", encoding="utf-8")
 
     def alive(self, folder: Path) -> bool:
         return holder_alive(folder, self.me, self.clock(), self.is_alive, self.windows, self.table, self.start_of)
@@ -267,8 +305,9 @@ class Queue:
         if command:
             (taken / "cmd").write_text(f"{command}\n", encoding="utf-8")
         self.held = taken
+        self.let_pass(False)
         self.ticket.unlink(missing_ok=True)
-        self.ticket = None
+        self.last, self.ticket = self.ticket, None
         return True
 
     def waiting_text(self, detail: bool) -> str:
@@ -313,11 +352,12 @@ class Queue:
 
     def drop_lock(self) -> None:
         if self.held is not None:
-            shutil.rmtree(self.held, ignore_errors=True)
+            remove(self.held)
             self.held = None
 
     def release(self) -> None:
         if self.ticket is not None:
+            self.let_pass(False)
             self.ticket.unlink(missing_ok=True)
             self.ticket = None
         self.drop_lock()
@@ -326,6 +366,16 @@ class Queue:
         if key not in self.said:
             self.said.append(key)
             say(f"turn: {text}")
+
+
+def remove(folder: Path, tries: int = REMOVE_TRIES) -> None:
+    """The lock folder gone, tried again while a file in it is open: on Windows a file another run is reading is not
+    deleted, and the folder left with this run's `winpid` in it would read as a live holder until the run ends."""
+    for _ in range(tries):
+        shutil.rmtree(folder, ignore_errors=True)
+        if not folder.exists():
+            return
+        time.sleep(REMOVE_PAUSE_S)
 
 
 def file_text(path: Path) -> str:

@@ -335,6 +335,11 @@ class BuildLock:
         self.q.release()
         self.marker = ""
 
+    def give_back(self) -> None:
+        """The place handed to the next in line, and this run's ticket back where it stood."""
+        self.q.give_back()
+        self.marker = ""
+
     @contextmanager
     def held(self, priority: bool, command: str, say=print):
         try:
