@@ -81,12 +81,16 @@ class Settle(unittest.TestCase):
         self.assertIn("disarm 7", hub.calls)
         self.assertEqual(out["state"], "held")
 
-    def test_overlapping_files_hold_it_unarmed(self):
+    def test_overlapping_files_or_an_unread_other_pull_request_hold_it_unarmed(self):
         hub = FakeHub(raw_pull(), raw_pull(number=8, files=("src/a.py",)))
-        out = self.run_settle(hub, others=[hub.view(8)])
-        self.assertEqual(out["state"], "held")
-        self.assertIn("#8", out["note"])
-        self.assertNotIn("arm 7", hub.calls)
+        cases = (("shared files", hub.view(8), "shares files with #8"),
+                 ("unread", dispatch_hub.Pull(number=8, state="OPEN", files=[], unread=True), "#8 could not be read"))
+        for name, other, note in cases:
+            with self.subTest(name):
+                out = self.run_settle(hub, others=[other])
+                self.assertEqual(out["state"], "held")
+                self.assertIn(note, out["note"])
+                self.assertNotIn("arm 7", hub.calls)
 
     def test_a_moved_head_is_never_armed_and_disarms_an_armed_one(self):
         for armed in (False, True):
