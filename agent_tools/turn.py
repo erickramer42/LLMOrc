@@ -241,29 +241,18 @@ def turn(q: test_lock.Queue, plan: Plan, mode: str, extra: list[str], cwd: str, 
         say(f"turn: priority ({branch})")
 
     def locked(argv: list[str], label: str = "", building: bool = False) -> int:
-        outer = test_lock.lent(env, q)
-        if outer is not None and turn_locks.same_line(outer, q):
-            return turn_locks.inside(slot, building, prio, _text(argv), env, lambda c, a: tested(argv, c, a), say)
-        if slot.passes_through():
-            raise TurnError("the test lock cannot be taken inside a command that holds the build slot (this run "
-                            "would wait on a run that waits for the slot): run the test step outside `turn "
-                            "--build-lock`, so the slot is held for the build alone")
-        with turn_locks.lent_out(outer, say):
-            return taken(argv, label, building)
-
-    def taken(argv: list[str], label: str, building: bool) -> int:
-        if building:
-            try:
-                turn_locks.take_both(slot, q, prio, label, _text(argv), say)
-                return tested(argv, slot.child_env(env), (slot.q, *slot.pool_queues()))
-            finally:
-                q.drop_lock()
-                slot.drop()
-        q.take_lock(prio, label, say)
-        try:
-            return tested(argv, env, ())
-        finally:
-            q.drop_lock()
+        while True:
+            outer = test_lock.lent(env, q)
+            if outer is not None and turn_locks.same_line(outer, q):
+                return turn_locks.inside(slot, building, prio, _text(argv), env, lambda c, a: tested(argv, c, a), say)
+            if slot.passes_through():
+                raise TurnError("the test lock cannot be taken inside a command that holds the build slot (this run "
+                                "would wait on a run that waits for the slot): run the test step outside `turn "
+                                "--build-lock`, so the slot is held for the build alone")
+            with turn_locks.lent_out(outer, say):
+                rc = _taken(q, slot, prio, env, say, lambda c, a: tested(argv, c, a), label, _text(argv), building)
+            if rc is not None:
+                return rc
 
     def tested(argv: list[str], child: dict, also: tuple) -> int:
         for before in ([cmd["before_test"]] if "before_test" in cmd and mode != "run" else []):
@@ -301,6 +290,29 @@ def turn(q: test_lock.Queue, plan: Plan, mode: str, extra: list[str], cwd: str, 
         built = slotted(cmd["build"] + build_args(extra, plan.build_passes)) if "build" in cmd else 0
         run.rc = built or locked(cmd["test"] + extra)
     return run
+
+
+def _taken(q: test_lock.Queue, slot: build_lock.BuildLock, prio: bool, env: dict, say, tested, label: str,
+           command: str, building: bool) -> int | None:
+    """The step run under the test lock, with the build slot for a step that builds; None, nothing run or held, once a
+    command this run sits inside holds this queue's lock again while the run waits (`turn_locks.held_around`)."""
+    def around() -> bool:
+        return turn_locks.held_around(env, q)
+
+    if building:
+        try:
+            if not turn_locks.take_both(slot, q, prio, label, command, say, until=around):
+                return None
+            return tested(slot.child_env(env), (slot.q, *slot.pool_queues()))
+        finally:
+            q.drop_lock()
+            slot.drop()
+    if not q.take_lock(prio, label, say, until=around):
+        return None
+    try:
+        return tested(env, ())
+    finally:
+        q.drop_lock()
 
 
 def _none(key: str, run: Run) -> int:

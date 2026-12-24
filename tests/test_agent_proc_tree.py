@@ -17,7 +17,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from agent_tools import lane_status, precheck, proc_tree, turn  # noqa: E402
+from agent_tools import lane_status, mutants, precheck, proc_tree, turn  # noqa: E402
 
 CHILD = """import subprocess, sys, time
 grand = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"], stdin=subprocess.DEVNULL,
@@ -128,6 +128,33 @@ class StoppedStep(GrandchildCase):
         parent.wait(WAIT_S)
         self.assert_gone(grand)
 
+    @unittest.skipUnless(os.name == "nt", "Git Bash and job objects are Windows only")
+    def test_a_native_program_git_bash_starts_stays_in_the_steps_job(self):
+        """Git Bash starts a native program to break away from a job that lets it, so the job never allows
+        breakaway: a stop ends a program a step's bash script runs."""
+        script = f"'{Path(sys.executable).as_posix()}' '{self.child.as_posix()}' '{self.pid_file.as_posix()}'"
+        tree = proc_tree.start(mutants.with_git_bash(["bash", "-c", script]), str(self.dir), None)
+        grand = self.grandchild()
+        tree.stop()
+        tree.child.wait(WAIT_S)
+        self.assert_gone(grand)
+
+
+class PdbServer(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "MSVC's PDB server is Windows only")
+    def test_each_step_gets_a_pdb_server_endpoint_of_its_own(self):
+        """A step's MSVC compiles use a mspdbsrv.exe no other build shares, so the stop that ends it with the step's
+        job never fails another build's compile (C1090)."""
+        seen = []
+
+        def popen(argv, cwd, env, **kw):
+            seen.append(env[proc_tree.PDB_SERVER])
+            return mock.Mock(_handle=None)
+
+        for env in (None, {"PATH": os.environ.get("PATH", "")}, {proc_tree.PDB_SERVER: "shared"}):
+            proc_tree.start(["cmd"], None, env, popen)
+        self.assertEqual(len(set(seen) - {"shared"}), 3, seen)
+
 
 @unittest.skipUnless(wsl_works(), "no WSL here")
 class StoppedWslStep(unittest.TestCase):
@@ -148,6 +175,37 @@ class StoppedWslStep(unittest.TestCase):
         finally:
             for pid in self.found(seconds):
                 subprocess.run(["wsl.exe", "-e", "kill", "-KILL", str(pid)], capture_output=True, timeout=60)
+
+    def test_a_guarded_script_exits_and_prints_as_it_does_unguarded_in_each_form_it_takes(self):
+        """Exit code, output and login or interactive shell, each as the plain run's."""
+        script = "shopt -q login_shell && echo login; [[ $- == *i* ]] && echo interactive; echo out; exit 4"
+        for form in (["-e", "bash", "-c"], ["--exec", "bash", "-lc"], ["-e", "bash", "-ic"], ["-e", "bash", "-lic"],
+                     ["-e", "sh", "-c"]):
+            with self.subTest(form=form):
+                argv = ["wsl.exe", *form, script if form[1] == "bash" else "echo out; exit 4"]
+                plain = subprocess.run(argv, capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
+                tree = proc_tree.start(argv, None, None, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                       stderr=subprocess.PIPE)
+                out, _ = tree.child.communicate(timeout=60)
+                tree.close()
+                self.assertTrue(tree.kill_argv)
+                self.assertEqual((tree.child.returncode, out), (plain.returncode, plain.stdout))
+                self.assertEqual(plain.returncode, 4)
+
+
+class WslForms(unittest.TestCase):
+    def test_only_a_script_wsl_exe_runs_as_given_is_guarded(self):
+        """Without `-e` wsl.exe parses the line again in the default shell, which would expand the guard's own
+        variables and lose the script's exit code; such a form runs unguarded."""
+        for argv, guarded in ((["wsl.exe", "-e", "bash", "-lc", "x"], True),
+                              (["C:/Windows/System32/wsl.exe", "-d", "Ubuntu", "--exec", "bash", "-ic", "x"], True),
+                              (["wsl", "-e", "sh", "-c", "x"], True),
+                              (["wsl.exe", "bash", "-c", "x"], False),
+                              (["wsl.exe", "--", "bash", "-c", "x"], False),
+                              (["wsl.exe", "-e", "bash", "-l"], False),
+                              (["bash", "-e", "bash", "-c", "x"], False)):
+            with self.subTest(argv=argv):
+                self.assertIs(proc_tree.wsl_script(argv), guarded)
 
 
 if __name__ == "__main__":
