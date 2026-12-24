@@ -2,6 +2,7 @@
 
 import clean_env  # noqa: F401  # isort: skip
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -13,6 +14,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from plugin.hooks import deny_commands  # noqa: E402
 from tasks import dispatch_config, dispatch_job, dispatch_queue, dispatch_state  # noqa: E402
 from tasks.dispatch_env import Files  # noqa: E402
 from tests.dispatch_fakes import make_config  # noqa: E402
@@ -148,6 +150,29 @@ class Prompt(unittest.TestCase):
         plain = dispatch_job.prompt("Task: x")
         self.assertNotIn("state folder", plain)
         self.assertNotIn("hung past", plain)
+
+    def test_each_denied_class_has_a_line_naming_the_allowed_way(self):
+        text = dispatch_job.prompt("Task: x")
+        lines = {dispatch_job.RULE_EDIT: ("Edit tool", "python heredoc"),
+                 dispatch_job.RULE_REPORT: ("SendMessage", "WebFetch", "final message is the report"),
+                 dispatch_job.RULE_GIT_C: ("git -C <your worktree>", "cd chain"),
+                 dispatch_job.RULE_BRANCH: ("git push -u origin HEAD", "branch this job started on"),
+                 dispatch_job.RULE_NO_VERIFY: ("--no-verify", "fix what the hook refused")}
+        for line, parts in lines.items():
+            with self.subTest(line=line):
+                self.assertIn(line, text)
+                for part in parts:
+                    self.assertIn(part, line)
+
+    def test_the_havne_brief_verifies_through_the_command_its_deny_rules_let_through(self):
+        profiles = Path(__file__).resolve().parent.parent / "profiles" / "havne"
+        template = "\n".join(json.loads((profiles / "lanes.json").read_text(encoding="utf-8"))["template"])
+        rules = deny_commands.load_rules(profiles / "coordination-deny.json")
+        named = re.search(r"Verify with (bash scripts/\S+ --changed)", template)
+        self.assertIsNotNone(named, "the Havne brief names no verify command")
+        ids = lambda c: [r.id for r in deny_commands.hits(rules, {"tool_name": "Bash", "tool_input": {"command": c}})]  # noqa: E731
+        self.assertEqual(ids(named.group(1)), [])
+        self.assertIn("verify-and-ctest", ids("scripts/verify.sh --changed"))
 
     def test_the_task_ends_with_the_draft_stop_line(self):
         self.assertTrue(dispatch_job.task_with_land("do it").endswith(dispatch_job.LAND))
