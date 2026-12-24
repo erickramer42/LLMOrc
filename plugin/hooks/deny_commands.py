@@ -7,7 +7,7 @@ import shlex
 import subprocess
 import sys
 from pathlib import Path
-from typing import List, NamedTuple, Optional, Tuple
+from typing import List, NamedTuple, Optional, Set, Tuple
 
 _HERE = Path(__file__).resolve().parent
 sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _HERE]
@@ -108,6 +108,8 @@ VALUE_OPTIONS = {"-s", "--source", "--pathspec-from-file"}
 REDIRECTING = ("--git-dir", "--work-tree", "--config-env")
 UNMERGED = {"DD", "AU", "UD", "UA", "DU", "AA", "UU"}
 GIT_VALUE_OPTIONS = {"-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"}
+WORKTREE_VALUE_OPTIONS = {"-b", "-B", "--reason"}
+KEEPS_FRESH = {"checkout", "restore", "status", "log", "diff", "show"}
 MOVES = {"cd", "pushd", "popd"}
 MOVE_WORD = re.compile(r"(?<![\w./-])(?:cd|pushd|popd)(?![\w./-])")
 GIT_VARIABLE = re.compile(r"GIT_\w*=")
@@ -115,20 +117,31 @@ GIT_WORD = re.compile(r"(?<![\w.-])git(?![\w.-])")
 OTHER_MOVE = re.compile(r"(?i)(?<![\w./-])(?:set-location|sl|chdir|push-location|pop-location)(?![\w./-])")
 
 
-def _in(base: str, directory: str) -> Optional[str]:
+def _full(base: str, directory: str) -> Optional[str]:
     if not directory or directory.startswith("~") or "$" in directory:
         return None
-    full = os.path.normpath(os.path.join(base, directory))
-    return full if os.path.isdir(full) else None
+    return os.path.normpath(os.path.join(base, directory))
 
 
-def _restored(words: List[str], base: str) -> Optional[Tuple[str, List[str]]]:
+def _fresh(path: str, fresh: Set[str]) -> bool:
+    """Whether the path is in a tree a git worktree add earlier in the command makes."""
+    key = os.path.normcase(path)
+    return any(key == f or key.startswith(f.rstrip(os.sep) + os.sep) for f in fresh)
+
+
+def _in(base: str, directory: str, fresh: Set[str]) -> Optional[str]:
+    full = _full(base, directory)
+    return full if full is not None and (os.path.isdir(full) or _fresh(full, fresh)) else None
+
+
+def _git_at(words: List[str], base: str, fresh: Set[str]) -> Optional[Tuple[str, int]]:
+    """The directory a git command runs in and the index of its subcommand; None when an option moves its repository."""
     where, i = base, 1
     while i < len(words) and words[i].startswith("-"):
         if words[i] == "-C":
             if i + 1 >= len(words):
                 return None
-            where = _in(where, words[i + 1])
+            where = _in(where, words[i + 1], fresh)
             if where is None:
                 return None
             i += 2
@@ -140,6 +153,32 @@ def _restored(words: List[str], base: str) -> Optional[Tuple[str, List[str]]]:
             i += 2
         else:
             i += 1
+    return where, i
+
+
+def _added(words: List[str], base: str, fresh: Set[str]) -> Optional[str]:
+    """The tree a git worktree add makes, when nothing is at its path yet; None for any other command."""
+    at = _git_at(words, base, fresh)
+    if at is None or words[at[1]:at[1] + 2] != ["worktree", "add"]:
+        return None
+    rest, skip = words[at[1] + 2:], False
+    for k, w in enumerate(rest):
+        if skip:
+            skip = False
+        elif w in WORKTREE_VALUE_OPTIONS:
+            skip = True
+        elif w == "--" or not w.startswith("-"):
+            path = rest[k + 1] if w == "--" and k + 1 < len(rest) else w
+            full = _full(at[0], path) if path != "--" else None
+            return os.path.normcase(full) if full is not None and not os.path.lexists(full) else None
+    return None
+
+
+def _restored(words: List[str], base: str, fresh: Set[str]) -> Optional[Tuple[str, List[str]]]:
+    at = _git_at(words, base, fresh)
+    if at is None:
+        return None
+    where, i = at
     if i >= len(words) or words[i] not in ("checkout", "restore"):
         return None
     rest = words[i + 1:]
@@ -168,15 +207,16 @@ def _unfollowed(words: List[str]) -> bool:
     return "git" in words and words.index("git") != 0 and words[0] not in MOVES
 
 
-def _steps(command: str) -> Optional[List[str]]:
-    """The commands of a line; None when a cd may not hold for a command after it: a line with a cd and a pipe, a
-    background job or an ||, a cd an && makes depend on a command before it, or a PowerShell location command."""
+def _steps(command: str) -> Optional[List[Tuple[str, bool]]]:
+    """The commands of a line, each with whether only && follows it, so that none after it runs if it fails; None when
+    a cd may not hold for a command after it: a line with a cd and a pipe, a background job or an ||, a cd an && makes
+    depend on a command before it with a command after it that runs either way, or a PowerShell location command."""
     if OTHER_MOVE.search(command):
         return None
-    parts = SEPARATED.split(command)
+    parts = SEPARATED.split(command.strip())
     if MOVE_WORD.search(command) and any(s in ("|", "||", "&") for s in parts[1::2]):
         return None
-    steps: List[str] = []
+    steps: List[Tuple[str, bool]] = []
     between: List[str] = []
     last_move = False
     for k, part in enumerate(parts):
@@ -185,23 +225,38 @@ def _steps(command: str) -> Optional[List[str]]:
             continue
         if not part.strip():
             continue
+        anded = all(s == "&&" for s in parts[k + 1::2])
         move = part.split()[0] in MOVES
-        if move and "&&" in between and not last_move:
+        if move and "&&" in between and not last_move and not anded:
             return None
-        steps.append(part)
+        steps.append((part, anded))
         between, last_move = [], move
     return steps
 
 
+def _keeps_fresh(git: List[str], here: str, fresh: Set[str], segment: str) -> bool:
+    """Whether a git command can leave no uncommitted work in a fresh tree: a checkout, restore or read with no redirect."""
+    at = _git_at(git, here, fresh)
+    return (at is not None and at[1] < len(git) and git[at[1]] in KEEPS_FRESH
+            and not WRITES.search(QUIET_REDIRECT.sub(" ", segment)))
+
+
 def paths_clean(command: str, cwd: str) -> bool:
-    """Whether every path a git checkout or restore in the command names has no uncommitted change to a tracked file, read where the command runs; an untracked file does not count, nor does a path a merge, rebase or cherry-pick left unmerged."""
+    """Whether no git checkout or restore in the command can lose uncommitted work: each lands in a tree a git worktree
+    add made earlier in the command, at a path that is empty now, joined to it by && alone and with only checkouts,
+    restores, reads and cds between; or every path it names, or its whole tree when it names none it can tell, has no
+    uncommitted change to a tracked file, read where it runs. An untracked file does not count, nor does a path a
+    merge, rebase or cherry-pick left unmerged."""
     here: Optional[str] = cwd if cwd and os.path.isdir(cwd) else None
     checks: List[Tuple[str, List[str]]] = []
+    fresh: Set[str] = set()
+    restores = 0
     steps = _steps(command)
     if steps is None:
         return False
-    for segment in steps:
+    for segment, anded in steps:
         if "git" not in segment and not MOVE_WORD.search(segment) and not re.search(r"[(){}`]|GIT_", segment):
+            fresh.clear()
             continue
         if "\\" in segment:
             return False
@@ -216,20 +271,30 @@ def paths_clean(command: str, cwd: str) -> bool:
         if words[0] in MOVES:
             if words[0] == "popd" or len(words) != 2 or here is None:
                 return False
-            here = _in(here, words[1])
+            here = _in(here, words[1], fresh)
             if here is None:
                 return False
         elif "git" in words:
             if here is None:
                 return False
             git = words[words.index("git"):]
+            made = _added(git, here, fresh)
+            if made is not None:
+                fresh.update([made] if anded else [])
+                continue
+            if not _keeps_fresh(git, here, fresh, segment):
+                fresh.clear()
             if not {"checkout", "restore"} & set(git):
                 continue
-            found = _restored(git, here)
-            if found is None or not found[1]:
+            found = _restored(git, here, fresh)
+            if found is None:
                 return False
-            checks.append(found)
-    if not checks:
+            restores += 1
+            if not _fresh(found[0], fresh):
+                checks.append(found)
+        else:
+            fresh.clear()
+    if not restores:
         return False
     for where, paths in checks:
         try:
