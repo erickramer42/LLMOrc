@@ -193,6 +193,26 @@ class ReviewTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(rules(prose_tells.check_review(text)), found)
 
+    def test_a_review_cuts_only_the_spans_fences_and_paths_github_shows_as_code(self):
+        tick, name = "`", prose_tells.MODEL_NAME
+        cases = [
+            ("a backtick in the info string", "drops ticks.\n" + tick * 3 + "c" + tick * 3 + "\nClaude says so.", [(3, name)]),
+            ("a fence indented 4 spaces", "drops ticks.\n\n    " + tick * 3 + "\nClaude says so.", [(4, name)]),
+            ("a fence indented 3 spaces (control)", "drops ticks.\n\n   " + tick * 3 + "\nClaude says so.\n```", []),
+            ("escaped backticks", "drops ticks, \\" + tick + "Claude\\" + tick + ".", [(1, name)]),
+            ("a span left open across lines", "drops " + tick + "a\nb" + tick + " Claude " + tick + "c" + tick, [(2, name)]),
+            ("a blank line ends the open span", "drops " + tick + "a\n\nsee " + tick + "Claude" + tick + ".", []),
+            ("a slash between names", "Read by Claude/Opus.", [(1, name)]),
+            ("names with a slash", "Read by Opus/Sonnet and Anthropic/Claude.", [(1, name)]),
+            ("a model id with an effort", "Read by claude-opus-4-5/high.", [(1, name)]),
+            ("a domain", "Read on claude.ai today.", [(1, name)]),
+            ("a file name (control)", "See src/claude/client.py and CLAUDE.md.", []),
+            ("a local path (control)", "See ./claude/x and .claude/rules/x.", []),
+        ]
+        for label, text, found in cases:
+            with self.subTest(label):
+                self.assertEqual(rules(prose_tells.check_review(text)), found)
+
 
 class ExtraTest(unittest.TestCase):
     def setUp(self):

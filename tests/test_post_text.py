@@ -101,10 +101,14 @@ class PrWatchText(unittest.TestCase):
         texts = [pr_armed_approval.BODY.format(head="a" * 12, owner="someone", passed="every check passed"),
                  pr_dismiss.MESSAGE.format(id=12, event="APPROVE", head="a" * 12),
                  pr_escalate.HOLD, "Concerns decided by hand after the review:",
-                 "decided by hand (C1): kept as it is", pr_labels.CLOSED_TEXT]
+                 "decided by hand (C1): kept as it is", pr_labels.CLOSED_TEXT, post_text.fixed(5)]
         for text in texts:
             with self.subTest(text):
                 self.assertEqual(prose_tells.check_review(text), [])
+
+    def test_the_fixed_request_for_changes_carries_only_the_number(self):
+        self.assertEqual(post_text.fixed(5),
+                         "Pull request #5: a review is held for a person; see the project's text holds.")
 
 
 if __name__ == "__main__":

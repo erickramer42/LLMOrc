@@ -762,7 +762,7 @@ class FlowTests(PullTestCase):
             pr_review.review(self.board, "demo", 5, self.gh)
         self.assertEqual(self.fake.posted, [])
 
-    def test_a_review_the_prose_rules_hit_is_held_and_never_posted(self):
+    def test_a_review_the_prose_rules_hit_is_held_and_a_request_for_changes_posts_fixed_words(self):
         proj = pr_review.github_project(self.board, "demo")
         plain = pr_review._post(self.gh, proj, 5, self.head, COMMENT, "Checked the diff.\n")
         body = "A robust fix.\n```\nrobust()\n```\nThe colour is wrong " + chr(0x2014) + " fix it.\n"
@@ -772,7 +772,9 @@ class FlowTests(PullTestCase):
             self.assertEqual([(f.line, f.rule) for f in held.exception.findings],
                              [(1, "marketing or generated-prose word"), (5, "em dash")])
             self.assertNotIsInstance(held.exception, TaskError)
-        self.assertEqual((plain["event"], [p["body"] for p in self.fake.posted]), (COMMENT, ["Checked the diff.\n"]))
+            self.assertEqual(bool(held.exception.standing), event == REQUEST_CHANGES)
+        self.assertEqual((plain["event"], [(p["event"], p["body"]) for p in self.fake.posted]),
+                         (COMMENT, [(COMMENT, "Checked the diff.\n"), (REQUEST_CHANGES, post_text.fixed(5))]))
 
     def test_the_token_goes_to_gh_alone_and_is_required(self):
         with mock.patch.dict("os.environ", {"GITHUB_TOKEN": "other"}):

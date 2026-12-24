@@ -55,12 +55,18 @@ def holds(board: Board, project: str) -> Dict[int, str]:
 
 
 def hold(board: Board, project: str, number: int, reason: Optional[str]) -> Dict[int, str]:
-    """Holds a pull request with a reason, or releases it when the reason is None; a release of a text hold releases
-    the held text, so that same text posts once at its head."""
+    """Holds a pull request with a reason, or releases it when the reason is None. A release of a text hold releases
+    the held text, so that same text posts once at its head, and keeps a hand or label reason in front of it, which a
+    second release lifts; a held-texts file that cannot be read keeps the hold."""
     if reason is not None and not reason.strip():
         raise TaskError("say why the pull request is held")
-    if reason is None and post_text.TEXT in holds(board, project).get(number, ""):
-        post_text.release(board.dir.parent, project, number)
+    was = holds(board, project).get(number, "")
+    if reason is None and post_text.TEXT in was:
+        try:
+            post_text.release(board.dir.parent, project, number)
+        except (OSError, ValueError) as exc:
+            raise TaskError(f"the hold stays: {exc}; read the file, then remove it") from None
+        reason = post_text.hand_part(was) or None
     return _set_hold(board, project, number, reason)
 
 
@@ -83,6 +89,8 @@ def _text_held(board: Board, proj: Project, pull: dict, held: post_text.TextHeld
     reason in front, and a held-texts file that cannot be read or written never stops it."""
     number = pull["number"]
     why = post_text.reason(held)
+    if held.standing:
+        why += f"; a REQUEST_CHANGES in fixed words is posted in its place (review {held.standing['id']})"
     _set_hold(board, proj.name, number, post_text.joined(holds(board, proj.name).get(number), why))
     try:
         why += post_text.record(board.dir.parent, proj.name, number, pull["head"], held)
@@ -91,24 +99,11 @@ def _text_held(board: Board, proj: Project, pull: dict, held: post_text.TextHeld
     return f"held: {why}"
 
 
-def _fresh_head(board: Board, proj: Project, pull: dict, held: Dict[int, str]) -> str:
-    """A text hold made at another head is lifted, keeping a hand or label reason, so a new head starts fresh; the
-    pass's suffix saying so, or "". With no held text to read the hold stays."""
-    number = pull["number"]
-    was = held.get(number, "")
-    found = post_text.entry(board.dir.parent, proj.name, number) if post_text.TEXT in was else None
-    if not found or found.get("head") in (pull["head"], None):
-        return ""
-    hand = post_text.hand_part(was)
-    held.pop(number, None)
-    held.update(_set_hold(board, proj.name, number, hand or None))
-    return f"; text hold at {str(found['head'])[:12]} lifted, a new head"
-
-
 def _guarded_step(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int, str], drafts: bool) -> str:
+    """One pull request's step with the text a person released passing check; a text hold stays at a new head, so
+    only a person's release lifts it, never a job's push."""
     with post_text.released(board.dir.parent, proj.name, pull["number"], pull["head"]):
-        lifted = _fresh_head(board, proj, pull, held)
-        return _step(board, proj, gh, pull, held, drafts) + lifted
+        return _step(board, proj, gh, pull, held, drafts)
 
 
 def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,

@@ -156,20 +156,6 @@ def post_attribution(gh: GitHub, proj: Project, number: int, head: str,
     return _post(gh, proj, number, head, event, MENTION.sub("&#64;", "\n".join(lines)))
 
 
-def _retract(gh: GitHub, proj: Project, number: int, head: str, matches: List[Tuple[str, str]]) -> dict:
-    """The REQUEST_CHANGES that takes back an approval over refused text: the one quoting each line, or, when the text
-    check holds a quoted line, one in fixed words naming only where each is, so the approval never stands."""
-    try:
-        return post_attribution(gh, proj, number, head, matches, REQUEST_CHANGES)
-    except post_text.TextHeld:
-        places = ", ".join(where for where, _ in matches)
-        body = (f"Not approved: this pull request carries text that {proj.name} refuses in a pull request "
-                f"(attribution), in {places}. The lines are not quoted, since quoting them breaks the review text "
-                "rules. Remove each; the title and body can be edited without a push, a commit message needs a new "
-                "commit. The approval is checked again on the next pass, with no new read.")
-        return _post(gh, proj, number, head, REQUEST_CHANGES, MENTION.sub("&#64;", body))
-
-
 def attribution_digest(matches: List[Tuple[str, str]]) -> str:
     return hashlib.sha256(json.dumps(matches).encode("utf-8")).hexdigest()
 
@@ -191,7 +177,7 @@ def recheck(gh: GitHub, proj: Project, number: int, head: str, path: Path,
         digest = attribution_digest(matches)
         if hold and hold["digest"] == digest:
             return f"blocked: refused text in {where}; the REQUEST_CHANGES naming it is posted"
-        posted = _retract(gh, proj, number, head, matches)
+        posted = post_attribution(gh, proj, number, head, matches, REQUEST_CHANGES)
         record["attribution_hold"] = {"digest": digest, "matches": [list(m) for m in matches]}
         record.setdefault("attribution_reviews", []).append(posted)
         _save(path, record)
@@ -318,9 +304,23 @@ def _save(path: Path, record: dict) -> None:
 def _post(gh: GitHub, proj: Project, number: int, head: str, event: str, body: str) -> dict:
     if any(p.search(body) for p in proj.deny_patterns()):
         raise TaskError(f"the review matches {proj.name}'s denylist; nothing was posted")
-    post_text.check(f"the {event} review at {head[:12]}", body)
+    try:
+        post_text.check(f"the {event} review at {head[:12]}", body, review=True)
+    except post_text.TextHeld as held:
+        if event == REQUEST_CHANGES:
+            held.standing = _post_fixed(gh, number, head)
+        raise
     review_id = gh.post_review(number, head, event, body)
     return {"event": event, "id": review_id, "posted_utc": _now(), "body": body}
+
+
+def _post_fixed(gh: GitHub, number: int, head: str) -> dict:
+    """A held REQUEST_CHANGES still asks for changes on GitHub, in fixed words with no model or project text, so no
+    approval stands and the pull request stays blocked while a person reads the held text."""
+    body = post_text.fixed(number)
+    post_text.check(f"the fixed REQUEST_CHANGES at {head[:12]}", body)
+    return {"event": REQUEST_CHANGES, "id": gh.post_review(number, head, REQUEST_CHANGES, body),
+            "posted_utc": _now(), "body": body}
 
 
 def _open_pull(gh: GitHub, number: int) -> dict:

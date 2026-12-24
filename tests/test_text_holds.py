@@ -1,7 +1,6 @@
 """A text the text check holds, as pr-watch and the dispatcher keep it held, release it and take back an approval."""
 
 import clean_env  # noqa: F401  # isort: skip
-import contextlib
 import json
 import sys
 import unittest
@@ -41,47 +40,77 @@ class HeldTexts(PullTestCase):
         self.assertIn("held: text check: the REQUEST_CHANGES review", line)
         return line
 
-    def test_a_torn_held_texts_file_becomes_a_hold_and_is_kept_aside(self):
+    def posted(self):
+        return [(p["event"], p["body"]) for p in self.fake.posted]
+
+    def dispatch(self, armed=False):
+        cfg = make_config(self.tmp / "disp", github="owner/demo", project="demo")
+        rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", False, None)
+        rec.update({"pr": 5, "head": self.fake.pull["head"]["sha"], "lane": "dispatch1", "state": "ready",
+                    "intent": "keep it small."})
+        hub = FakeHub(raw_pull(number=5, head=rec["head"], review="", armed=armed))
+        with mock.patch.object(dispatch_end, "records_dir", return_value=self.board.dir.parent), \
+                mock.patch.object(review, "posted", return_value=[]):
+            return dispatch_end.handle(cfg, hub, rec, []), hub.calls
+
+    def test_a_torn_held_texts_file_becomes_a_hold_kept_aside_that_holds_every_pull_request(self):
         first, = self.watch()
         self.answer(first.split()[3], [blocker(claim=WORDY)])
-        target = post_text.path(self.board.dir.parent)
-        for name, raw in TORN:
+        records = self.board.dir.parent
+        for n, (name, raw) in enumerate(TORN, 1):
             with self.subTest(name):
-                target.write_bytes(raw)
+                post_text.path(records).write_bytes(raw)
                 line, = self.watch()
                 self.assertTrue(line.startswith("#5 held: text check: the REQUEST_CHANGES review"), line)
                 self.assertIn("kept as text_holds.json.bad", line)
                 self.assertIn(5, pr_watch.holds(self.board, "demo"))
-                self.assertEqual(target.with_name("text_holds.json.bad").read_bytes(), raw)
-                self.assertEqual(list(post_text.load(self.board.dir.parent)["demo"]), ["5"])
+                bad = post_text.bad_files(records)
+                self.assertEqual((len(bad), bad[-1].read_bytes()), (n, raw))
+                self.assertEqual(list(post_text.load(records)["demo"]), ["5"])
                 pr_watch.holds_path(self.board).unlink()
-        self.assertEqual(self.fake.posted, [])
+                for number in (5, 6):
+                    with self.assertRaisesRegex(ValueError, "text_holds.json.bad keeps held texts"):
+                        post_text.holding(records, "demo", number, self.head)
+        self.assertEqual(self.posted(), [(REQUEST_CHANGES, post_text.fixed(5))] * len(TORN))
 
-    def test_a_release_posts_the_held_text_once_and_a_new_head_starts_fresh(self):
-        self.held_blocker()
-        pr_watch.hold(self.board, "demo", 5, None)
+    def test_a_held_request_for_changes_posts_fixed_words_and_a_release_holds_until_the_review_posts(self):
+        line = self.held_blocker()
+        self.assertIn("a REQUEST_CHANGES in fixed words is posted in its place", line)
+        self.assertEqual(self.posted(), [(REQUEST_CHANGES, post_text.fixed(5))])
+        self.assertEqual(pr_watch.hold(self.board, "demo", 5, None), {})
+        records = self.board.dir.parent
+        self.assertIn("released, held until that review posts", post_text.holding(records, "demo", 5, self.head))
+        out, calls = self.dispatch()
+        self.assertEqual(out["state"], "held")
+        self.assertNotIn("arm 5", calls)
         line, = self.watch()
         self.assertTrue(line.startswith(f"#5 posted: REQUEST_CHANGES at {self.head[:12]}"), line)
         self.watch()
-        self.assertEqual([p["event"] for p in self.fake.posted], [REQUEST_CHANGES])
-        self.assertIn("a robust counter", self.fake.posted[0]["body"])
-        with post_text.released(self.board.dir.parent, "demo", 5, self.head), self.assertRaises(post_text.TextHeld):
+        self.assertEqual([e for e, _ in self.posted()], [REQUEST_CHANGES, REQUEST_CHANGES])
+        self.assertIn("a robust counter", self.posted()[1][1])
+        self.assertEqual((post_text.holding(records, "demo", 5, self.head), post_text.entry(records, "demo", 5)),
+                         (None, None))
+        with post_text.released(records, "demo", 5, self.head), self.assertRaises(post_text.TextHeld):
             post_text.check("another text", "A robust other text.")
 
-    def test_a_text_hold_at_an_old_head_lifts_at_a_new_head_and_keeps_a_hand_reason(self):
+    def test_a_text_hold_stays_at_a_new_head_and_a_release_keeps_the_hand_reason(self):
         self.held_blocker()
         why = pr_watch.holds(self.board, "demo")[5]
         pr_watch._set_hold(self.board, "demo", 5, "wait for the merge; " + why)
         self.fake.pull["head"]["sha"] = self.commit_on(self.head, "core/a.cpp", "int fixed = 1;\n")
         line, = self.watch()
-        self.assertTrue(line.startswith("#5 held: wait for the merge"), line)
-        self.assertIn(f"text hold at {self.head[:12]} lifted, a new head", line)
-        self.assertEqual(pr_watch.holds(self.board, "demo"), {5: "wait for the merge"})
+        self.assertTrue(line.startswith("#5 held: wait for the merge; text check: the REQUEST_CHANGES"), line)
+        self.assertEqual(pr_watch.holds(self.board, "demo"), {5: "wait for the merge; " + why})
+        self.assertEqual(self.dispatch()[0]["state"], "held")
+        self.assertEqual(pr_watch.hold(self.board, "demo", 5, None), {5: "wait for the merge"})
+        line, = self.watch()
+        self.assertEqual(line, "#5 held: wait for the merge")
+        self.assertIsNone(post_text.entry(self.board.dir.parent, "demo", 5))
         pr_watch.hold(self.board, "demo", 5, None)
         line, = self.watch()
         self.assertIn("submitted: read", line)
 
-    def test_a_text_hold_keeps_the_hand_reason_in_front_and_a_release_lifts_both(self):
+    def test_a_text_hold_keeps_the_hand_reason_in_front_and_a_release_lifts_the_text_part_first(self):
         pr_watch.hold(self.board, "demo", 5, "wait for the merge")
         pull = {"number": 5, "head": self.head}
         line = pr_watch._text_held(self.board, pr_review.github_project(self.board, "demo"), pull, held_error())
@@ -90,9 +119,10 @@ class HeldTexts(PullTestCase):
         self.assertEqual(line, f"held: {why[len('wait for the merge; '):]}")
         pr_watch._text_held(self.board, pr_review.github_project(self.board, "demo"), pull, held_error())
         self.assertEqual(pr_watch.holds(self.board, "demo")[5], why)
-        self.assertEqual(pr_watch.hold(self.board, "demo", 5, None), {})
+        self.assertEqual(pr_watch.hold(self.board, "demo", 5, None), {5: "wait for the merge"})
         self.assertEqual(post_text.entry(self.board.dir.parent, "demo", 5)["released"],
                          post_text.digest("A robust fix."))
+        self.assertEqual(pr_watch.hold(self.board, "demo", 5, None), {})
 
     def test_label_answers_wait_on_a_text_held_pull_request(self):
         self.configure(pr_labels={"hold": "pr:hold", "release": "pr:release", "reread": "pr:reread"})
@@ -110,36 +140,37 @@ class HeldTexts(PullTestCase):
         first, = self.watch()
         self.answer(first.split()[3], [])
         self.watch()
-        for name, title, quoted in (("a title in backticks", "Count `ticks`, " + ATTRIBUTED, True),
-                                    ("a held quote", "Count ticks, " + ATTRIBUTED, False)):
-            with self.subTest(name):
-                self.fake.pull["title"] = title
-                held = contextlib.nullcontext() if quoted else mock.patch.object(
-                    pr_review, "post_attribution", side_effect=held_error())
-                with held:
-                    line, = self.watch()
-                self.assertIn("posted: REQUEST_CHANGES", line)
-                self.assertEqual(self.fake.posted[-1]["event"], REQUEST_CHANGES)
-                self.assertEqual(title in self.fake.posted[-1]["body"], quoted)
-                record = pr_review.pr_records(self.board, "owner/demo", 5)[0][1]
-                self.assertIn("attribution_hold", record)
-                self.fake.pull["title"] = "Count ticks"
-                self.assertIn("reapproved", self.watch()[0])
-        self.assertEqual([p["event"] for p in self.fake.posted], [APPROVE, REQUEST_CHANGES, APPROVE, REQUEST_CHANGES,
-                                                                  APPROVE])
+        self.fake.pull["title"] = "Count `ticks`, " + ATTRIBUTED
+        self.assertIn("posted: REQUEST_CHANGES", self.watch()[0])
+        self.assertIn(self.fake.pull["title"], self.posted()[-1][1])
+        self.fake.pull["title"] = "Count ticks"
+        self.assertIn("reapproved", self.watch()[0])
+        self.fake.pull["title"] = "Count ticks, " + ATTRIBUTED
+        with mock.patch.object(pr_review, "_code", side_effect=str):
+            line, = self.watch()
+            self.assertIn("held: text check: the REQUEST_CHANGES review", line)
+            self.assertEqual(self.posted()[-1], (REQUEST_CHANGES, post_text.fixed(5)))
+            pr_watch.hold(self.board, "demo", 5, None)
+            self.assertIn("posted: REQUEST_CHANGES", self.watch()[0])
+        self.assertIn(self.fake.pull["title"], self.posted()[-1][1])
+        self.fake.pull["title"] = "Count ticks"
+        self.assertIn("reapproved", self.watch()[0])
+        self.assertEqual([e for e, _ in self.posted()], [APPROVE, REQUEST_CHANGES, APPROVE, REQUEST_CHANGES,
+                                                         REQUEST_CHANGES, APPROVE])
 
 
 class DispatchHold(PullTestCase):
-    def test_a_job_whose_review_was_held_for_its_text_is_never_armed(self):
+    def test_a_job_whose_review_was_held_for_its_text_is_held_for_a_person_never_armed_or_fixed(self):
         cfg = make_config(self.tmp / "disp", github="owner/demo", project="demo")
         rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", False, None)
         rec.update({"pr": 5, "head": self.head, "lane": "dispatch1", "state": "ready", "intent": "keep it small."})
         records = self.board.dir.parent
         pr_watch._text_held(self.board, pr_review.github_project(self.board, "demo"),
                             {"number": 5, "head": self.head}, held_error())
-        cases = [("held in pr-watch", None), ("the pr-watch hold gone, the text not released", "release"),
-                 ("a torn held texts file", b"[]"), ("a torn holds file", "torn holds")]
-        for name, change in cases:
+        cases = [("held in pr-watch", None, False), ("armed", None, True),
+                 ("the pr-watch hold gone, the text not cleared", "release", False),
+                 ("a torn held texts file", b"[]", False), ("a torn holds file", "torn holds", False)]
+        for name, change, armed in cases:
             with self.subTest(name):
                 if change == "release":
                     pr_watch._set_hold(self.board, "demo", 5, None)
@@ -147,12 +178,15 @@ class DispatchHold(PullTestCase):
                     pr_watch.holds_path(self.board).write_bytes(b"[1]")
                 elif change:
                     post_text.path(records).write_bytes(change)
-                hub = FakeHub(raw_pull(number=5, head=self.head, review=""))
+                hub = FakeHub(raw_pull(number=5, head=self.head, review="", armed=armed))
                 with mock.patch.object(dispatch_end, "records_dir", return_value=records), \
                         mock.patch.object(review, "posted", return_value=[]):
                     out = dispatch_end.handle(cfg, hub, rec, [])
                 self.assertEqual(out["state"], "held")
+                self.assertTrue(out["note"].startswith(dispatch_end.TEXT_HELD), out["note"])
+                self.assertNotIn("trouble", out)
                 self.assertNotIn("arm 5", hub.calls)
+                self.assertEqual("disarm 5" in hub.calls, armed)
         pr_watch.holds_path(self.board).unlink()
         post_text.path(records).write_text(json.dumps({"demo": {}}), encoding="utf-8")
         hub = FakeHub(raw_pull(number=5, head=self.head, review=""))

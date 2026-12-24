@@ -23,6 +23,7 @@ ITEMS_QUOTED = 3
 CLAIM_CHARS = 90
 UNREAD = (review.ReviewError, OSError, ValueError, KeyError, TypeError)
 HELD = "arm held: check it, then arm it"
+TEXT_HELD = "held for a person, no fix job: "
 RED_RUNNING = "red: a check failed while others still run; the fix round waits for the run to end"
 REREAD = ("moved:", "no auto-merge")
 LIFTED = ("draft", "ready", "armed", "merge-ready", "merged", "closed")
@@ -444,8 +445,28 @@ def handle(cfg: Config, hub: Hub, rec: dict, others: List[Pull], rewrite: bool =
     if pull["state"] in ("MERGED", "CLOSED"):
         return {"state": pull["state"].lower(), "note": None}
     took = adopt(cfg, hub, rec, pull, rewrite)
-    out = _trouble(cfg, hub, pull) or ({} if look else _draft(cfg, hub, rec, pull) if pull["draft"] else settle(cfg, hub, rec, pull, others))
+    out = _text_held(cfg, hub, rec, pull, look) or _trouble(cfg, hub, pull) or (
+        {} if look else _draft(cfg, hub, rec, pull) if pull["draft"] else settle(cfg, hub, rec, pull, others))
     return {**out, "head": rec["head"], "adopted": rec["adopted"]} if took else out
+
+
+def _text_held(cfg: Config, hub: Hub, rec: dict, pull: Pull, look: bool) -> Optional[Dict[str, object]]:
+    """A text the text check holds is held for a person: never trouble, so no fix job starts and no job's push lifts
+    it, and auto-merge goes off unless the owner armed it. Records that cannot be read hold it the same way."""
+    try:
+        why = _text_hold(cfg, pull)
+    except ReviewUnread as exc:
+        why = [f"blocker {exc}"]
+    if not why:
+        return None
+    note = TEXT_HELD + why[0][len("blocker "):]
+    if pull["armed"] and not look and not (pull["armed_by"] and pull["armed_by"] == cfg.owner):
+        try:
+            disarm_confirmed(hub, pull["number"])
+            note += "; auto-merge off"
+        except NotUnarmed as exc:
+            note += f"; still armed: {exc}"
+    return {"state": "held", "note": note}
 
 
 def _trouble(cfg: Config, hub: Hub, pull: Pull) -> Optional[Dict[str, object]]:

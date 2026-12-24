@@ -14,7 +14,9 @@ from agent_tools.prose_tells import Finding
 FILE = "text_holds.json"
 HOLDS = "pr_holds.json"
 TEXT = "text check: "
+FIXED = "Pull request #{number}: a review is held for a person; see the project's text holds."
 _RELEASED: contextvars.ContextVar = contextvars.ContextVar("released_texts", default=frozenset())
+_POSTED: contextvars.ContextVar = contextvars.ContextVar("posted_reviews", default=None)
 
 
 class TextHeld(Exception):
@@ -23,6 +25,7 @@ class TextHeld(Exception):
 
     def __init__(self, what: str, text: str, findings: List[Finding]):
         self.what, self.text, self.findings = what, text, list(findings)
+        self.standing: Optional[dict] = None
         first = self.findings[0]
         super().__init__(f"{what} held for a person, nothing posted: {len(self.findings)} text findings, "
                          f"line {first.line} {first.rule}")
@@ -32,16 +35,28 @@ def digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def check(what: str, text: str) -> None:
+def check(what: str, text: str, review: bool = False) -> None:
     """Raises TextHeld when the review rules hit the text; returns when it is clean or is the very text a person
-    released at this head (released)."""
+    released at this head (released). A `review` that passes is counted, so the released hold clears once it posts."""
     found = prose_tells.check_review(text)
     if found and digest(text) not in _RELEASED.get():
         raise TextHeld(what, text, found)
+    posted = _POSTED.get()
+    if review and posted is not None:
+        posted.append(what)
+
+
+def fixed(number: int) -> str:
+    """The REQUEST_CHANGES posted in place of a held one: fixed words with only the pull request's number."""
+    return FIXED.format(number=int(number))
 
 
 def path(records: Path) -> Path:
     return records / FILE
+
+
+def bad_files(records: Path) -> List[Path]:
+    return sorted(records.glob(FILE + ".bad*"))
 
 
 def load(records: Path) -> dict:
@@ -75,45 +90,70 @@ def _write(records: Path, data: dict) -> None:
 
 def record(records: Path, project: str, number: int, head: str, held: TextHeld) -> str:
     """Keeps the held text, with each finding and its fix, under the project and pull request: the newest hold only.
-    A file that cannot be read is moved aside to text_holds.json.bad and started again, so it never stops a hold;
-    the note saying so, or ""."""
+    A file that cannot be read is moved aside to text_holds.json.bad (a stamped name when that is taken) and started
+    again, so it never stops a hold, and holding() then holds every pull request until a person removes it; the note
+    saying so, or ""."""
+    now = datetime.now(timezone.utc)
     try:
         data, note = load(records), ""
     except ValueError as exc:
         bad = path(records).with_name(FILE + ".bad")
+        if bad.exists():
+            bad = bad.with_name(f"{bad.name}-{now.strftime('%Y%m%dT%H%M%S%f')}")
         path(records).replace(bad)
         data, note = {}, f"; {exc}, kept as {bad.name}"
     data.setdefault(project, {})[str(number)] = {
-        "head": head, "what": held.what, "held_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "head": head, "what": held.what, "held_utc": now.isoformat(timespec="seconds"),
         "findings": [{"line": f.line, "rule": f.rule, "text": f.text, "fix": f.fix} for f in held.findings],
-        "text": held.text, "digest": digest(held.text)}
+        "text": held.text, "digest": digest(held.text), **({"standing": held.standing} if held.standing else {})}
     _write(records, data)
     return note
 
 
 def release(records: Path, project: str, number: int) -> None:
-    """Marks the pull request's held text released by a person, so that same text posts at its head."""
-    try:
-        data = load(records)
-    except ValueError:
-        return
+    """Marks the pull request's held text released by a person, so that same text posts at its head; the hold stays
+    in force, released and pending, until a review posts there (released). ValueError when the file cannot be read."""
+    data = load(records)
     found = data.get(project, {}).get(str(number))
     if found and found.get("digest"):
         found["released"] = found["digest"]
         _write(records, data)
 
 
+def clear(records: Path, project: str, number: int) -> None:
+    data = load(records)
+    if data.get(project, {}).pop(str(number), None) is not None:
+        _write(records, {k: v for k, v in data.items() if v})
+
+
 @contextlib.contextmanager
 def released(records: Path, project: str, number: int, head: str) -> Iterator[None]:
     """While the block runs, the text a person released for the pull request at this head passes check; a release at
-    another head lets nothing through."""
+    another head lets nothing through and is cleared, the person having released it. A released hold clears when a
+    review passed check in a block that ends without an error, so the review posted."""
     found = entry(records, project, number) or {}
-    ok = {found["released"]} if found.get("released") and found.get("head") == head else set()
-    token = _RELEASED.set(frozenset(ok))
+    if found.get("released") and found.get("head") != head:
+        _clear_quietly(records, project, number)
+        found = {}
+    ok = {found["released"]} if found.get("released") else set()
+    posted: List[str] = []
+    tokens = _RELEASED.set(frozenset(ok)), _POSTED.set(posted)
+    done = False
     try:
         yield
+        done = True
     finally:
-        _RELEASED.reset(token)
+        _RELEASED.reset(tokens[0])
+        _POSTED.reset(tokens[1])
+    if done and ok and posted:
+        _clear_quietly(records, project, number)
+
+
+def _clear_quietly(records: Path, project: str, number: int) -> None:
+    try:
+        clear(records, project, number)
+    except (OSError, ValueError):
+        return
 
 
 def reason(held: TextHeld) -> str:
@@ -136,8 +176,9 @@ def joined(was: Optional[str], why: str) -> str:
 
 
 def holding(records: Path, project: str, number: int, head: str) -> Optional[str]:
-    """Why a text hold stands on the pull request, or None: the text part of its pr-watch hold, else a held text at the
-    head no person released. ValueError or OSError when a file cannot be read, which a caller treats as held."""
+    """Why a text hold stands on the pull request, or None: the text part of its pr-watch hold, else a held text not
+    yet cleared (a release keeps it until its review posts, whatever the head). ValueError or OSError when a file
+    cannot be read or a held-texts file was moved aside, which a caller treats as held."""
     holds = records / HOLDS
     data = json.loads(holds.read_bytes().decode("utf-8")) if holds.is_file() else {}
     if not isinstance(data, dict) or not isinstance(data.get(project, {}), dict):
@@ -145,7 +186,11 @@ def holding(records: Path, project: str, number: int, head: str) -> Optional[str
     why = str(data.get(project, {}).get(str(number)) or "")
     if TEXT in why:
         return why[why.find(TEXT):]
+    bad = bad_files(records)
+    if bad:
+        raise ValueError(f"{bad[0].name} keeps held texts no pass can read: read it, then remove it")
     found = load(records).get(project, {}).get(str(number))
-    if found and found.get("head") == head and found.get("released") != found.get("digest"):
-        return f"{TEXT}{found.get('what')} held for a person at {head[:12]}"
-    return None
+    if not found:
+        return None
+    pending = "; released, held until that review posts" if found.get("released") else ""
+    return f"{TEXT}{found.get('what')} held for a person at {str(found.get('head'))[:12]}{pending}"
