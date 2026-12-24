@@ -118,3 +118,8 @@ holds their history).
   is refused), so a stop or a hard kill of the step ends it. The job cannot allow breakaway: Git Bash then starts
   every native child outside the job, and the step's tree escapes. A fix starts the runner from outside the job, by
   WMI `Win32_Process.Create` or a parent-process attribute naming a process outside it.
+- **#47** No deny rule names a runtime snapshot's `.dispatch-profile` copies, so a job can `cp` onto them in llmorch and
+  write them in any way in havne.
+- **#48** Some projects-file readers skip the snapshot copy (`agent_tools/review.py`, `health.py`, `prs.py`, `start.py`,
+  `tasks/pool_budget.py`, `cost_view.py`, `pr_stall.py`, `llmorch/gpu_task.py`, `plugin/hooks/last_good.py`), so a job
+  sees a mix of live and pinned config.

@@ -234,9 +234,26 @@ def _rule(raw, index: int, seen: set) -> Rule:
 
 
 def load_rules(path: Path) -> List[Rule]:
-    """The rules of a deny file; raises DenyFileError naming the fix."""
+    """The rules of a deny file; raises DenyFileError naming the fix. In a runtime snapshot that holds a copy of it, the
+    rules of the live file and the copy both apply, and the copy's alone, with a line on stderr, when the live one does not
+    load (tasks/profile_pin.py)."""
+    live, *pinned = profile_pin.deny_versions(path)
+    if not pinned:
+        return _file_rules(live)
     try:
-        data = json.loads(profile_pin.read_path(path).read_text(encoding="utf-8"))
+        kept = _file_rules(pinned[0])
+    except DenyFileError:
+        return _file_rules(live)
+    try:
+        return list(dict.fromkeys(_file_rules(live) + kept))
+    except DenyFileError as exc:
+        print(f"deny: the live deny file {live} does not load ({exc}), so its snapshot copy's rules apply", file=sys.stderr)
+        return kept
+
+
+def _file_rules(path: Path) -> List[Rule]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         raise DenyFileError(f"{path} does not exist: copy plugin/hooks/deny.example.json there and edit it") from None
     except Exception as exc:  # trap: JSON nested deep enough raises RecursionError, and a crashed load refuses the fix too
@@ -251,15 +268,22 @@ def load_rules(path: Path) -> List[Rule]:
         raise DenyFileError(f"{path}: {exc}") from None
 
 
-def job_rules() -> List[Rule]:
-    """The extra rules of a dispatcher job: the deny file its runner names in LLMORCH_JOB_DENY_FILE, else none."""
+def job_rules(ns=None) -> List[Rule]:
+    """The extra rules of a dispatcher job: the deny file its runner names in LLMORCH_JOB_DENY_FILE, written at its start,
+    and the project's dispatch.deny_file read again on each call, as the live projects file and its snapshot copy name it,
+    so a rule added since the start applies; none outside a job."""
     named = os.environ.get(JOB_ENV, "").strip()
     if not named:
         return []
-    try:
-        return load_rules(Path(named))
-    except DenyFileError as exc:
-        raise BrokenRecord(f"{exc}; it is the job's deny file {JOB_ENV} names, so fix it", Path(named)) from None
+    project = [] if ns is None else profile_pin.deny_names(common.projects_file(ns), ns.project, "dispatch")
+    rules: List[Rule] = []
+    for path in [Path(named), *project]:
+        try:
+            rules.extend(load_rules(path))
+        except DenyFileError as exc:
+            raise BrokenRecord(f"{exc}; it is a deny file of the job ({JOB_ENV} or dispatch.deny_file), so fix it",
+                               path) from None
+    return list(dict.fromkeys(rules))
 
 
 def subject(tool: str, tool_input: dict) -> str:
@@ -648,12 +672,13 @@ def _deny_files(ns) -> Found:
         return Found(found, (f"{name} does not load ({why}); these deny rules come from the deny files the last config "
                              f"that loaded and the broken one name, so run agent_tools config-check and fix {name}"),
                      recorded, True)
-    if rule.deny_file is None:
+    live = profile_pin.live_deny_name(common.projects_file(ns), ns.project, "coordination")
+    if rule.deny_file is None and live is None:
         dropped = _dropped(ns, name)
         if dropped is not None:
             return dropped
     last_good.remember(ns, rule.deny_file)
-    return Found([rule.deny_file] if rule.deny_file is not None else [])
+    return Found([p for p in dict.fromkeys((rule.deny_file, live)) if p is not None])
 
 
 def _decide(ns, data: dict) -> int:
@@ -667,7 +692,7 @@ def _decide(ns, data: dict) -> int:
             rules, note = _usable(found.paths, found.recorded, note)
         else:
             rules = [r for path in found.paths for r in load_rules(path)]
-        return answer(hits(rules + job_rules(), data), note)
+        return answer(hits(rules + job_rules(ns), data), note)
     except (ProjectError, DenyFileError) as exc:
         fixes = [files[0], exc.path] if isinstance(exc, BrokenRecord) else files
         if _fixing(data, fixes) or _reading(data):

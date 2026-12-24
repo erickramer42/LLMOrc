@@ -2,6 +2,7 @@
 
 import json
 import re
+import sys
 from pathlib import Path
 from typing import List
 
@@ -150,19 +151,46 @@ def merged(cfg: Config, safety: bool = False, report: bool = False, batch: bool 
                    "message": "a report job pushes nothing: put the report in the final message"},
                   {"id": "job-report-no-pr-create", "tools": ["shell"], "match": r"(?i)\bpr\s+create\b",
                    "message": "a report job opens no pull request: put the report in the final message"}]
-    if cfg.deny_file:
-        try:
-            extra = json.loads(profile_pin.read_path(cfg.deny_file).read_text(encoding="utf-8")).get("rules")
-        except (OSError, ValueError, AttributeError) as exc:
-            raise ValueError(f"cannot read the job deny file {cfg.deny_file}: {exc}; fix the JSON") from None
-        if not isinstance(extra, list) or not all(isinstance(r, dict) for r in extra):
-            raise ValueError(f"{cfg.deny_file} takes {{\"rules\": [...]}}; fix it")
-        taken = {r["id"] for r in rules}
-        clash = next((r.get("id") for r in extra if r.get("id") in taken), None)
-        if clash:
-            raise ValueError(f"{cfg.deny_file}: the id {clash!r} is a built-in job rule; rename it")
-        rules += extra
+    where = getattr(cfg, "projects_file", None)
+    named = profile_pin.live_deny_name(where, cfg.project, "dispatch") if where else None
+    taken = {r["id"] for r in rules}
+    for path in dict.fromkeys(p for p in (cfg.deny_file, named) if p):
+        for rule in _project_rules(path, taken):
+            if rule in rules:
+                continue
+            clash = rule.get("id") in {r.get("id") for r in rules}
+            rules.append({**rule, "id": f"{rule.get('id')}-pinned"} if clash else rule)
     return {"rules": rules}
+
+
+def _project_rules(path: Path, taken: set) -> List[dict]:
+    """The project's job rules from path: in a runtime snapshot that holds a copy of it, the live file's and the copy's,
+    and the copy's alone, with a line on stderr, when the live one does not load (tasks/profile_pin.py)."""
+    live, *pinned = profile_pin.deny_versions(path)
+    if not pinned:
+        return _file_rules(live, taken)
+    try:
+        kept = _file_rules(pinned[0], taken)
+    except ValueError:
+        return _file_rules(live, taken)
+    try:
+        return _file_rules(live, taken) + kept
+    except ValueError as exc:
+        print(f"deny: the live job deny file {live} does not load ({exc}), so its snapshot copy's rules apply", file=sys.stderr)
+        return kept
+
+
+def _file_rules(path: Path, taken: set) -> List[dict]:
+    try:
+        extra = json.loads(path.read_text(encoding="utf-8")).get("rules")
+    except (OSError, ValueError, AttributeError) as exc:
+        raise ValueError(f"cannot read the job deny file {path}: {exc}; fix the JSON") from None
+    if not isinstance(extra, list) or not all(isinstance(r, dict) for r in extra):
+        raise ValueError(f"{path} takes {{\"rules\": [...]}}; fix it")
+    clash = next((r.get("id") for r in extra if r.get("id") in taken), None)
+    if clash:
+        raise ValueError(f"{path}: the id {clash!r} is a built-in job rule; rename it")
+    return extra
 
 
 def write(cfg: Config, path: Path, safety: bool = False, report: bool = False, batch: bool = False, branch: str = "") -> Path:

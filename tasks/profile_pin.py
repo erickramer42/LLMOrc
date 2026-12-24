@@ -4,7 +4,7 @@ import json
 import os
 import shutil
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MARKER = ".dispatch-runtime"
@@ -57,6 +57,39 @@ def read_path(path: Path, root: Optional[Path] = None) -> Path:
         rel = Path(whole[len(base) + 1:])
         return path if rel.parts[0] in LIVE_FILES else copy / rel
     return path
+
+
+def deny_versions(path: Path, root: Optional[Path] = None) -> List[Path]:
+    """The files a deny file's rules are read from: the live file, and its snapshot copy when this process runs from a
+    snapshot that holds one; a deny file is never read pinned alone, so a rule added to the live file applies at once."""
+    pinned = read_path(path, root)
+    return [path] if pinned == path else [path, pinned]
+
+
+def live_deny_name(projects_file: Path, project: str, block: str, root: Optional[Path] = None) -> Optional[Path]:
+    """The deny file the live projects file's entry names in block (coordination or dispatch), resolved against its folder,
+    when this process reads a snapshot copy of that file; None outside a snapshot or when the live file names none or does
+    not load."""
+    projects_file = Path(projects_file)
+    if read_path(projects_file, root) == projects_file:
+        return None
+    return _named(projects_file, projects_file, project, block)
+
+
+def deny_names(projects_file: Path, project: str, block: str, root: Optional[Path] = None) -> List[Path]:
+    """The deny files the projects file's entry names in block, from the live file and, in a snapshot, from its copy, each
+    resolved against the live file's folder; a file that does not load names none."""
+    projects_file = Path(projects_file)
+    found = (_named(projects_file, f, project, block) for f in (projects_file, read_path(projects_file, root)))
+    return [p for p in dict.fromkeys(found) if p is not None]
+
+
+def _named(projects_file: Path, read: Path, project: str, block: str) -> Optional[Path]:
+    try:
+        named = json.loads(read.read_text(encoding="utf-8"))["projects"][project][block]["deny_file"]
+    except Exception:  # trap: a file of any shape that does not load names no deny file here; its loader names the fault
+        return None
+    return (projects_file.parent / Path(named).expanduser()).resolve() if isinstance(named, str) and named.strip() else None
 
 
 def pin(tree: Path, project: str, projects_file: Path) -> None:
