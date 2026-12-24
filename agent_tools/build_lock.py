@@ -34,6 +34,14 @@ class LowMemory(TurnError):
     """Free memory stayed below the floor for the whole wait; the message names the biggest holder and the free memory."""
 
 
+class WouldWait(Exception):
+    """A place's claim is about to wait (the settle wait or the memory floor) while the run must not hold it so."""
+
+
+def _would_wait() -> None:
+    raise WouldWait
+
+
 def say_stderr(text: str) -> None:
     print(text, file=sys.stderr)
 
@@ -166,10 +174,7 @@ def live_holder(root: Path, now: float, is_alive=lane_status.alive, windows: boo
 
 def _queued(q: test_lock.Queue, tree: str, now: float, is_alive, windows: bool, table) -> bool:
     mine = normal(tree)
-    try:
-        tickets = sorted(p for p in q.queue.iterdir() if p.is_file())
-    except OSError:
-        return False
+    tickets = [folder / name for folder in (q.queue, q.yields) for name in q.listed(folder)]
     return any(normal(test_lock.file_text(p)) == mine and test_lock.ticket_alive(p, q.me, now, is_alive, windows, table)
                for p in tickets)
 
@@ -265,7 +270,9 @@ class BuildLock:
 
     def take(self, priority: bool, command: str, say=print) -> None:
         """Waits in line for a place in the slot, then for the floor of free memory; a nested run and a run that
-        already holds its place take nothing."""
+        already holds its place take nothing. Inside a command that holds the test lock, a run that would wait at
+        all, for a place, the settle wait or the floor, gives that lock back to the test line before it waits and
+        takes it again with the place (ADR-0170)."""
         if self.q.held is not None:
             return
         if self.passes_through():
@@ -273,18 +280,46 @@ class BuildLock:
             self.marker = self.environ[MARKER]
             return
         self.nested = False
-        self.q.take_lock(priority or self.priority, "", say, self.what(), command)
-        self.claim(say, command)
+        prio = priority or self.priority
+        outer = test_lock.lent(self.environ, self.q)
+        if outer is None:
+            self.q.take_lock(prio, "", say, self.what(), command)
+            self.claim(say, command)
+        elif not (self.ready_now() and self._at_once(prio, command, say)):
+            from agent_tools import turn_locks
+            turn_locks.lend(self, outer, prio, command, say)
 
-    def claim(self, say, command: str) -> None:
-        """The place just taken made this run's: the nonce and marker, the wait for memory, then the started mark."""
-        nonce = uuid.uuid4().hex
-        (self.q.held / "nonce").write_text(f"{nonce}\n", encoding="utf-8")
-        self.marker = f"{nonce}@{self.q.held}"
-        self._wait_for_memory(say, command)
+    def _at_once(self, priority: bool, command: str, say) -> bool:
+        """A place taken and claimed with no wait at all; False, with the place given back and the ticket left at its
+        place in line, as soon as taking it would wait."""
+        self.q.enter(priority)
+        if not self.q.attempt(priority, "", command):
+            return False
+        try:
+            self.claim(say, command, _would_wait)
+        except WouldWait:
+            self.give_back()
+            return False
+        return True
+
+    def ready_now(self) -> bool:
+        """Whether a place is free with nobody in line and free memory reads at the floor, so taking waits for nothing."""
+        if not self.free_now():
+            return False
+        free = self.free_gb() if self.min_free_gb > 0 else None
+        return self.min_free_gb <= 0 or (free is not None and free >= self.min_free_gb)
+
+    def claim(self, say, command: str, before_wait: Callable[[], None] | None = None) -> None:
+        """The place just taken made this run's: the nonce and marker, the wait for memory, then the started mark;
+        `before_wait` runs before each poll of the settle wait or the floor, and may stop the claim by raising."""
+        if not self.q.nonce:
+            self.q.nonce = uuid.uuid4().hex
+            (self.q.held / "nonce").write_text(f"{self.q.nonce}\n", encoding="utf-8")
+        self.marker = self.q.marker
+        self._wait_for_memory(say, command, before_wait or (lambda: None))
         _write_mark(self.q.held / STARTED, "\n")
 
-    def _settle(self, say) -> None:
+    def _settle(self, say, before_wait: Callable[[], None]) -> None:
         """Before the floor is read: waits while a build in another place took its place first and has not started,
         or started less than settle_s ago, so the memory that build takes is counted against the floor."""
         mine = (_mtime(self.q.held / "tree") or 0.0, self.q.held.name)
@@ -300,17 +335,18 @@ class BuildLock:
                     left = max(left, test_lock.POLL_S)
             if left <= 0:
                 return
+            before_wait()
             self.q.say_once(say, "settle", "letting a build that just started take its memory before the floor is read")
             (self.q.sleep or time.sleep)(min(test_lock.POLL_S, left))
 
-    def _wait_for_memory(self, say, command: str) -> None:
+    def _wait_for_memory(self, say, command: str, before_wait: Callable[[], None]) -> None:
         """Holds the slot, so the line behind waits too, until free memory reaches the floor: one resume line then.
         Past `max_wait_s` the run is refused, naming the biggest holder and the free memory."""
         started = self.q.clock()
         waited = False
         mark = self.q.held / MEMORY_MARK
         if self.min_free_gb > 0:
-            self._settle(say)
+            self._settle(say, before_wait)
         try:
             while self.min_free_gb > 0:
                 free = self.free_gb()
@@ -324,6 +360,7 @@ class BuildLock:
                 if self.q.clock() - started >= self.max_wait_s:
                     raise LowMemory(f"memory still low after {self.max_wait_s:g} s ({need}): free memory or stop the "
                                     f"holder, then rerun, or lower turn.min_free_gb (0 where memory cannot be read)")
+                before_wait()
                 waited = True
                 _write_mark(mark, f"{need}\n")
                 self.q.say_once(say, f"memory {holder}", f"waiting for memory ({need})")
@@ -333,6 +370,11 @@ class BuildLock:
 
     def drop(self) -> None:
         self.q.release()
+        self.marker = ""
+
+    def give_back(self) -> None:
+        """The place handed to the next in line, and this run's ticket back where it stood."""
+        self.q.give_back()
         self.marker = ""
 
     @contextmanager
@@ -365,7 +407,7 @@ def first_free(slots: list, priority: bool, command: str, say=print) -> BuildLoc
     finally:
         for slot in slots:
             if slot.q.ticket is not None:
-                slot.q.ticket.unlink(missing_ok=True)
+                test_lock.discard(slot.q.ticket)
                 slot.q.ticket = None
     won.nested = False
     won.claim(say, command)
