@@ -38,7 +38,8 @@ def _dispatchers(board: Board, proj: Project, gh: GitHub, number: int) -> str:
     who = dispatch_acts.who_armed(own, number, gh.armed_at(number))
     if who == dispatch_acts.UNKNOWN:
         return ("the dispatcher's action record cannot say who armed it (a line that is not a record may be this pull "
-                "request's, or the arm is older than the record)")
+                "request's, GitHub gives no arm time, a dispatcher arm has no arm time read back, or the arm is older "
+                "than the record)")
     if who == dispatch_acts.OURS:
         return "the dispatcher armed auto-merge under the owner's login, which is not a person's arm"
     return ""

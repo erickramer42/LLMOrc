@@ -3,10 +3,12 @@
 import clean_env  # noqa: F401  # isort: skip
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -247,7 +249,7 @@ class JobFiles(unittest.TestCase):
                       lambda: hub.disarm(9)]
             for write in writes:
                 write()
-        self.assertEqual(run.call_count, len(writes))
+        self.assertEqual(run.call_count, len(writes) + 1)
         for call in run.call_args_list:
             self.assertEqual(call.args[0][0], "gh")
             self.assertEqual({k for k in call.kwargs["env"] if k in tokens}, {"KEEP"}, call.args[0])
@@ -267,12 +269,45 @@ class JobFiles(unittest.TestCase):
             failing = mock.Mock(return_value=completed("", 1, "boom"))
             hub = dispatch_hub.Hub("o/demo", run=failing, acts=self.root / "state")
             with self.assertRaises(dispatch_hub.HubError):
-                hub.arm(9)
-            with self.assertRaises(dispatch_hub.HubError):
                 hub.disarm(9)
-        acts = dispatch_acts.read(self.root / "state")
-        self.assertEqual([a["action"] for a in acts], ["arm", "void"])
-        self.assertEqual(acts[1]["ref"], acts[0]["id"])
+        self.assertEqual([a["action"] for a in dispatch_acts.read(self.root / "state")], [])
+
+    def test_an_arm_records_githubs_arm_time_read_back_and_a_failed_gh_is_voided_only_when_github_shows_no_arm(self):
+        at = "2026-12-24T10:00:07Z"
+        later = (datetime.now(timezone.utc) + timedelta(days=1)).strftime(dispatch_acts.STAMP)
+        shown = {"armed": json.dumps({"autoMergeRequest": {"enabledAt": at}}), "none": json.dumps({"autoMergeRequest": None}),
+                 "no time": json.dumps({"autoMergeRequest": {"enabledAt": None}}), "unread": None}
+        for merged in (True, False):
+            for name, answer in shown.items():
+                with self.subTest(merged=merged, shown=name):
+                    def run(args, merged=merged, answer=answer, **kw):
+                        if "merge" in args:
+                            return completed("") if merged else completed("", 1, "HTTP 502")
+                        return completed("", 1, "down") if answer is None else completed(answer)
+                    state = self.root / f"state-{merged}-{name}"
+                    with mock.patch("tasks.stop_writes.reason", return_value=None):
+                        hub = dispatch_hub.Hub("o/demo", run=run, acts=state)
+                        if merged:
+                            hub.arm(9, "merge", "h" * 40)
+                        else:
+                            with self.assertRaisesRegex(dispatch_hub.HubError, "HTTP 502"):
+                                hub.arm(9, "merge", "h" * 40)
+                    acts = dispatch_acts.read(state)
+                    want = {"armed": ["arm", "confirm"], "none": ["arm"] if merged else ["arm", "void"]}.get(name, ["arm"])
+                    self.assertEqual([a["action"] for a in acts], want)
+                    self.assertTrue(all(a.get("ref") == acts[0]["id"] for a in acts[1:]))
+                    if name == "armed":
+                        self.assertEqual(acts[1]["at"], at)
+                        self.assertEqual(dispatch_acts.who_armed(acts, 9, at), dispatch_acts.OURS)
+                    else:
+                        self.assertEqual(dispatch_acts.who_armed(acts, 9, later),
+                                         dispatch_acts.UNKNOWN if want == ["arm"] else "")
+
+    def test_a_gh_call_has_a_timeout_and_one_that_runs_out_is_a_hub_error(self):
+        run = mock.Mock(side_effect=subprocess.TimeoutExpired(["gh"], dispatch_hub.GH_TIMEOUT_S))
+        with self.assertRaisesRegex(dispatch_hub.HubError, "gave no answer"):
+            dispatch_hub.Hub("o/demo", run=run).merge_sha(9)
+        self.assertEqual(run.call_args.kwargs["timeout"], dispatch_hub.GH_TIMEOUT_S)
 
     def test_a_job_gets_no_review_token_under_any_name_and_the_dispatch_command_drops_it_from_its_own_env(self):
         cfg = make_config(self.root)
@@ -299,7 +334,7 @@ class JobFiles(unittest.TestCase):
             hub.disarm(9)
         arm, disarm = dispatch_acts.read(state)
         self.assertEqual((disarm["ref"], disarm["head"]), (arm["id"], "h" * 40))
-        self.assertEqual(dispatch_acts.who_armed(dispatch_acts.read(state), 9), "")
+        self.assertEqual(dispatch_acts.who_armed(dispatch_acts.read(state), 9), dispatch_acts.UNKNOWN)
         dispatch_acts.path(state).unlink()
         with self.assertRaisesRegex(dispatch_hub.HubError, "is missing"):
             hub.own()

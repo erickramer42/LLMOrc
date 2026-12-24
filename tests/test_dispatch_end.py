@@ -230,7 +230,8 @@ class HubCommands(unittest.TestCase):
             hub.arm(7)
             hub.disarm(7)
         self.assertEqual(run.call_args_list[0].args[0], ["gh", "pr", "merge", "7", "--repo", "o/demo", "--auto", "--merge"])
-        self.assertEqual(run.call_args_list[1].args[0][-1], "--disable-auto")
+        self.assertEqual(run.call_args_list[1].args[0], ["gh", "pr", "view", "7", "--repo", "o/demo", "--json", "autoMergeRequest"])
+        self.assertEqual(run.call_args_list[2].args[0][-1], "--disable-auto")
         run.reset_mock()
         stopped = mock.patch("tasks.stop_writes.reason", return_value="STOP_WRITES is set")
         with stopped, mock.patch("tasks.stop_writes._append"), self.assertRaises(OSError):
@@ -244,7 +245,7 @@ class HubCommands(unittest.TestCase):
                 hub = dispatch_hub.Hub("o/demo", run=run, acts=self.acts)
                 with mock.patch("tasks.stop_writes.reason", return_value=None):
                     hub.arm(7, method)
-                self.assertEqual(run.call_args.args[0][-2:], ["--auto", f"--{method}"])
+                self.assertEqual(run.call_args_list[0].args[0][-2:], ["--auto", f"--{method}"])
 
     def test_a_view_that_lists_fewer_files_than_it_counts_is_unreadable(self):
         files = [{"path": f"src/f{i}.py"} for i in range(100)]

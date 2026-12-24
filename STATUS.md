@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-23.
+Last updated: 2026-12-24.
 
 The current state in one page. The system is in [design.md](docs/design.md),
 the numbers in [results.md](docs/results.md), every measurement in
@@ -97,3 +97,8 @@ holds their history).
   job deny rules refuse the known spellings (`reg`, `HKCU:`, `winreg`, `GetEnvironmentVariables(1)`, `env -i`), but
   code inside a quoted string and other spellings pass. The structural fix keeps the review token out of the user
   registry, for example in a file only the pr-watch service's account can read.
+- **#39** The dispatcher's action record (`own-actions.jsonl`) is writable by jobs, which run as the same user, so the
+  owner-armed approval rests on it: a rewritten record with well-formed lines can make the dispatcher's arm read as the
+  owner's. The job
+  deny rules cannot hold against a job running as that user; the structural fix keeps the record where only the
+  dispatcher's account can write it.

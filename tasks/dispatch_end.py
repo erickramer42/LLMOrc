@@ -321,7 +321,8 @@ def _safety(cfg: Config, hub: Hub, rec: dict, pull: Pull, safety: bool) -> dict:
         return {"state": "blocked", "note": f"safety: who armed it cannot be told: {exc}", **cold}
     if who == dispatch_acts.UNKNOWN:
         return {"state": "blocked", "note": "safety: who armed it cannot be told: the dispatcher's action record has an "
-                "unreadable line for it or began after the arm; a person checks it", **cold}
+                "unreadable line for it, began after the arm, or has a dispatcher arm with no arm time read back, or "
+                "GitHub gives no arm time; a person checks it", **cold}
     if who == dispatch_acts.OURS:
         return _disarmed(hub, pull, {"state": "held", "note": "safety: armed by the dispatcher, not the owner; disarmed", **cold})
     if pull["armed"] and pull["armed_by"] and pull["armed_by"] == cfg.owner:

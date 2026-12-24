@@ -20,6 +20,7 @@ STANDING = ("APPROVED", "CHANGES_REQUESTED", "DISMISSED")
 PER_PAGE = 100
 MAX_PAGES = 10
 OPEN_LIMIT = 100
+GH_TIMEOUT_S = 120
 
 
 class HubError(OSError):
@@ -82,9 +83,12 @@ class Hub:
 
     def _gh(self, *args: str) -> str:
         try:
-            out = self._run(["gh", *args], capture_output=True, env=self._env, check=False, text=True, encoding="utf-8")
+            out = self._run(["gh", *args], capture_output=True, env=self._env, check=False, text=True, encoding="utf-8",
+                            timeout=GH_TIMEOUT_S)
         except OSError as exc:
             raise HubError(f"gh could not run: {exc}") from None
+        except subprocess.TimeoutExpired:
+            raise HubError(f"gh {' '.join(args[:2])} gave no answer in {GH_TIMEOUT_S} s") from None
         if out.returncode != 0:
             raise HubError(f"gh {' '.join(args[:2])} failed: {(out.stderr or '').strip()[:300]}")
         return out.stdout or ""
@@ -177,10 +181,11 @@ class Hub:
         if self.acts is None:
             raise HubError(f"dispatch {action}: no dispatcher state folder is set to record it in, so it is not taken")
 
-    def _note(self, number: int, action: str, head: Optional[str] = None, ref: Optional[str] = None) -> str:
+    def _note(self, number: int, action: str, head: Optional[str] = None, ref: Optional[str] = None,
+              at: Optional[str] = None) -> str:
         self._can_note(action)
         try:
-            return dispatch_acts.record(self.acts, number, head, action, ref=ref)
+            return dispatch_acts.record(self.acts, number, head, action, ref=ref, at=at)
         except OSError as exc:
             raise HubError(f"dispatch {action} on #{number}: the dispatcher's action record could not be written: {exc}") from None
 
@@ -233,17 +238,39 @@ class Hub:
         except (ValueError, KeyError, TypeError) as exc:
             raise HubError(f"gh pr view {number}: unreadable answer ({type(exc).__name__})") from None
 
+    def _auto(self, number: int) -> Tuple[bool, Optional[str]]:
+        """Whether GitHub shows the pull request's auto-merge armed, and its arm time; HubError when it cannot be read or
+        names an armed request with no readable time."""
+        try:
+            request = json.loads(self._gh("pr", "view", str(number), "--repo", self.repo, "--json", "autoMergeRequest"))[
+                "autoMergeRequest"]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise HubError(f"gh pr view {number}: unreadable auto-merge answer ({type(exc).__name__})") from None
+        if not request:
+            return False, None
+        at = request.get("enabledAt") if isinstance(request, dict) else None
+        if not isinstance(at, str) or dispatch_acts._at(at) is None:
+            raise HubError(f"gh pr view {number}: auto-merge is armed with no readable arm time")
+        return True, at
+
     def arm(self, number: int, method: str = "merge", head: Optional[str] = None) -> None:
-        """Arms auto-merge, recorded first, so an arm that lands while its record is lost cannot happen; an arm gh refuses is
-        recorded void, so it never stands for a later arm by hand."""
+        """Arms auto-merge, recorded first, so an arm that lands while its record is lost cannot happen, then reads GitHub's
+        arm time back onto a confirm line, which is what makes the arm the dispatcher's. When gh fails, the read-back
+        decides: not armed is recorded void, armed is confirmed, and an unreadable state leaves the arm live and
+        unconfirmed, which reads as unknown."""
         stop_writes.check("dispatch arm", repo=self.repo)
         mark = self._note(number, dispatch_acts.ARM, head)
         try:
             self._gh("pr", "merge", str(number), "--repo", self.repo, "--auto", f"--{method}")
         except HubError:
             with contextlib.suppress(HubError):
-                self._note(number, dispatch_acts.VOID, head, mark)
+                armed, at = self._auto(number)
+                self._note(number, dispatch_acts.CONFIRM if armed else dispatch_acts.VOID, head, mark, at)
             raise
+        with contextlib.suppress(HubError):
+            armed, at = self._auto(number)
+            if armed:
+                self._note(number, dispatch_acts.CONFIRM, head, mark, at)
 
     def _last_arm(self, number: int) -> Tuple[Optional[str], Optional[str]]:
         try:

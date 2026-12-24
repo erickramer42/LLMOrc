@@ -21,12 +21,16 @@ def make_config(root: Path, **kw) -> Config:
     return Config(**base)
 
 
+BEGUN, ARMED_AT, PERSON_AT = "2026-12-23T00:00:00Z", "2026-12-24T00:00:00Z", "2026-12-24T12:00:00Z"
+
+
 def raw_pull(number=7, head="a" * 40, draft=False, armed=False, files=("src/a.py",), labels=(), body="",
              state="OPEN", mergeable="MERGEABLE", review="", rollup=None, branch="dispatch/x", author="job") -> dict:
     ok = [{"status": "COMPLETED", "conclusion": "SUCCESS"}] if rollup is None else rollup
     return {"number": number, "state": state, "isDraft": draft, "headRefOid": head, "headRefName": branch,
             "files": [{"path": f} for f in files], "labels": [{"name": n} for n in labels], "body": body,
-            "autoMergeRequest": {"enabledBy": {"login": armed if isinstance(armed, str) else "x"}} if armed else None, "mergeable": mergeable,
+            "autoMergeRequest": {"enabledBy": {"login": armed if isinstance(armed, str) else "x"}, "enabledAt": PERSON_AT} if armed else None,
+            "mergeable": mergeable,
             "reviewDecision": review, "statusCheckRollup": ok, "author": {"login": author}}
 
 
@@ -53,11 +57,16 @@ class FakeHub:
     def own(self) -> dispatch_acts.Acts:
         if self.down:
             raise HubError("network down")
-        return dispatch_acts.Acts(self.acts, self.bad)
+        return dispatch_acts.Acts(self.acts, self.bad, since=dispatch_acts._at(BEGUN))
 
     def _note(self, number: int, action: str, ref=None) -> None:
-        self.acts.append({"pr": number, "head": None, "action": action, "utc": "2026-12-24T00:00:00Z",
-                          "id": f"{action}-{len(self.acts)}", "ref": ref})
+        """An arm note also confirms GitHub's arm time when the pull request shows one, as Hub.arm reads it back."""
+        mark = f"{action}-{len(self.acts)}"
+        self.acts.append({"pr": number, "head": None, "action": action, "utc": ARMED_AT, "id": mark, "ref": ref})
+        at = (self.pulls.get(number, {}).get("autoMergeRequest") or {}).get("enabledAt")
+        if action == "arm" and at:
+            self.acts.append({"pr": number, "head": None, "action": "confirm", "utc": ARMED_AT, "id": f"confirm-{len(self.acts)}",
+                              "ref": mark, "at": at})
 
     def readied_by(self, number: int) -> list:
         if self.down:
@@ -110,9 +119,9 @@ class FakeHub:
     def arm(self, number: int, method: str = "merge", head=None) -> None:
         self.calls.append(f"arm {number}")
         self.methods.append(method)
-        self._note(number, "arm")
         if self.arm_works:
-            self.pulls[number]["autoMergeRequest"] = {"enabledBy": {"login": "x"}}
+            self.pulls[number]["autoMergeRequest"] = {"enabledBy": {"login": "x"}, "enabledAt": ARMED_AT}
+        self._note(number, "arm")
 
     def create(self, branch: str, title: str, body: str, base: str, labels: List[str]) -> int:
         self.calls.append(f"create {branch}")

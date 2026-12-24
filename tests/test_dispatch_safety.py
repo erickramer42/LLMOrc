@@ -304,16 +304,21 @@ class OwnerArm(unittest.TestCase):
         self.assertNotIn("disarm 7", again.calls)
 
     def test_by_githubs_arm_time_an_owner_arm_after_the_dispatchers_stands_and_one_the_record_cannot_cover_is_held(self):
-        cases = (("the dispatcher's arm", "2026-12-24T00:01:00Z", [], "held"),
-                 ("the owner's arm two hours later", "2026-12-24T02:00:00Z", [], "merge-ready"),
-                 ("an arm from before the record began", "2026-12-23T20:00:00Z", [], "blocked"),
-                 ("an unreadable line that may be this one", "2026-12-24T02:00:00Z", [7], "blocked"),
-                 ("an unreadable line of another", "2026-12-24T02:00:00Z", [8], "merge-ready"))
-        for name, at, bad, state in cases:
+        ours = "2026-12-24T00:01:00Z"
+        cases = (("the dispatcher's arm", ours, ours, [], "held"),
+                 ("the dispatcher's arm GitHub stamps 301 s after its line", "2026-12-24T00:06:01Z", "2026-12-24T00:06:01Z", [],
+                  "held"),
+                 ("the owner's arm two hours later", ours, "2026-12-24T02:00:00Z", [], "merge-ready"),
+                 ("an owner arm after a live arm with no read-back time", None, "2026-12-24T02:00:00Z", [], "blocked"),
+                 ("an arm from before the record began", ours, "2026-12-23T20:00:00Z", [], "blocked"),
+                 ("an unreadable line that may be this one", ours, "2026-12-24T02:00:00Z", [7], "blocked"),
+                 ("an unreadable line of another", ours, "2026-12-24T02:00:00Z", [8], "merge-ready"))
+        for name, confirm, at, bad, state in cases:
             with self.subTest(name):
                 hub = FakeHub(raw_pull(files=SAFE, labels=("safety",), body=f"Design intent: {INTENT}", armed="owner1"))
-                hub.pulls[7]["autoMergeRequest"]["enabledAt"] = at
+                hub.pulls[7]["autoMergeRequest"]["enabledAt"] = confirm
                 hub._note(7, "arm")
+                hub.pulls[7]["autoMergeRequest"]["enabledAt"] = at
                 hub.bad = bad
                 hub.own = lambda h=hub: dispatch_acts.Acts(h.acts, h.bad, since=dispatch_acts._at("2026-12-24T00:00:00Z"))
                 out = self.settle(hub, good_evidence())

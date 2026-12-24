@@ -7,7 +7,7 @@ import secrets
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterable, Iterator, List, Optional
+from typing import Dict, Iterable, Iterator, List, Optional
 
 from tasks import dispatch_config, pool_live
 from tasks.dispatch_config import NoDispatch
@@ -15,13 +15,14 @@ from tasks.dispatch_config import NoDispatch
 FILE = "own-actions.jsonl"
 LOCK = "own-actions.lock"
 ARM, DISARM, VOID, READY, CREATE, LABEL, CLOSE, EDIT = "arm", "disarm", "void", "ready", "create", "label", "close", "edit"
-BEGIN = "begin"
-ACTIONS = (ARM, DISARM, VOID, READY, CREATE, LABEL, CLOSE, EDIT, BEGIN)
+BEGIN, CONFIRM = "begin", "confirm"
+ACTIONS = (ARM, DISARM, VOID, READY, CREATE, LABEL, CLOSE, EDIT, BEGIN, CONFIRM)
 SKEW_S = 300.0
 LOCK_WAIT_S = 10.0
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
 OURS, UNKNOWN = "dispatcher", "unknown"
 PR_FIELD = re.compile(r'"pr"\s*:\s*(\d+)')
+ID = re.compile(r"[0-9a-f]{16}")
 
 
 class Acts(list):
@@ -60,21 +61,24 @@ def _locked(state_dir: Path) -> Iterator[None]:
             pool_live.flock(handle, False)
 
 
-def _line(number: int, head: Optional[str], action: str, when: datetime, ref: Optional[str]) -> dict:
+def _line(number: int, head: Optional[str], action: str, when: datetime, ref: Optional[str],
+          at: Optional[str] = None) -> dict:
     entry = {"pr": int(number), "head": head, "action": action, "utc": when.astimezone(timezone.utc).strftime(STAMP),
              "id": secrets.token_hex(8)}
     if ref is not None:
         entry["ref"] = ref
+    if at is not None:
+        entry["at"] = at
     return entry
 
 
 def record(state_dir: Path, number: int, head: Optional[str], action: str, now: Optional[datetime] = None,
-           ref: Optional[str] = None) -> str:
+           ref: Optional[str] = None, at: Optional[str] = None) -> str:
     """Appends the action with its pull request, head and time under the record's lock, a begin line first when the record
-    is new; the line's id, which a disarm or void names as ref. An OSError propagates, so the caller does not take an
-    action it could not record."""
+    is new; the line's id, which a disarm, void or confirm names as ref. A confirm's at is GitHub's arm time, read back
+    after the arm it names. An OSError propagates, so the caller does not take an action it could not record."""
     when = now or datetime.now(timezone.utc)
-    entry = _line(number, head, action, when, ref)
+    entry = _line(number, head, action, when, ref, at)
     with _locked(state_dir):
         target = path(state_dir)
         lines = [] if target.is_file() else [_line(0, None, BEGIN, when, None)]
@@ -97,27 +101,36 @@ def _entry(line: str) -> Optional[dict]:
     except ValueError:
         return None
     ok = (isinstance(entry, dict) and isinstance(entry.get("pr"), int) and not isinstance(entry.get("pr"), bool)
-          and entry.get("action") in ACTIONS and isinstance(entry.get("utc"), str) and _at(entry["utc"]) is not None)
+          and entry.get("action") in ACTIONS and isinstance(entry.get("utc"), str) and _at(entry["utc"]) is not None
+          and isinstance(entry.get("id"), str) and ID.fullmatch(entry["id"]) is not None
+          and (entry["action"] != CONFIRM or (isinstance(entry.get("ref"), str) and _at(entry.get("at")) is not None)))
     return entry if ok else None
 
 
 def read(state_dir: Path) -> Acts:
     """Every readable action, oldest first. A line that is not a record is skipped and counted against the pull request it
-    names, or against every one when it names none. FileNotFoundError for a missing record, which reads as unknown."""
-    text = path(state_dir).read_text(encoding="utf-8")
+    names, or against every one when it names none or is not UTF-8. since is the time of the begin line only when it is
+    the first record and the only begin, so a record with none there or a begin written later reads as unknown.
+    FileNotFoundError for a missing record, which reads as unknown."""
     good, bad, bad_any = [], set(), False
-    for line in text.splitlines():
+    for raw in path(state_dir).read_bytes().split(b"\n"):
+        try:
+            line = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            bad_any = True
+            continue
         if not line.strip():
             continue
         entry = _entry(line)
         if entry is not None:
             good.append(entry)
             continue
-        named = PR_FIELD.findall(line)
-        bad.update(int(n) for n in named)
+        named = {int(n) for n in PR_FIELD.findall(line)}
+        bad.update(named)
         bad_any = bad_any or not named
-    starts = [_at(e["utc"]) for e in good if e["action"] == BEGIN] or [_at(e["utc"]) for e in good[:1]]
-    return Acts([e for e in good if e["action"] != BEGIN], bad, bad_any, starts[-1] if starts else None)
+    begins = [i for i, e in enumerate(good) if e["action"] == BEGIN]
+    since = _at(good[0]["utc"]) if begins == [0] else None
+    return Acts([e for e in good if e["action"] != BEGIN], bad, bad_any, since)
 
 
 def state_dir(project: str, projects_file: Optional[Path]) -> Optional[Path]:
@@ -142,36 +155,46 @@ def live_arms(acts: List[dict], number: int) -> List[dict]:
     return [r for r in acts if r["pr"] == number and r["action"] == ARM and r.get("id") not in voided]
 
 
-def _moved_last(acts: List[dict], number: int) -> bool:
-    """With no arm time from GitHub: whether the newest of the live arms and the disarms that name the arm before them, at
-    its head, is an arm. A disarm line naming no recorded arm does not count, so a written line cannot unmark an arm."""
-    live = {r.get("id") for r in live_arms(acts, number)}
-    last = None
+def confirmed(acts: List[dict], number: int) -> Optional[Dict[str, datetime]]:
+    """GitHub's arm time read back after each of the pull request's recorded arms that has one, by arm id; None when the
+    confirms disagree with the record: one naming no recorded arm of the pull request, two times for one arm, or a
+    confirmed arm also recorded void."""
+    arms = {r.get("id") for r in acts if r["pr"] == number and r["action"] == ARM}
+    voided = {r.get("ref") for r in acts if r["pr"] == number and r["action"] == VOID}
+    times: Dict[str, datetime] = {}
     for r in acts:
-        if r["pr"] != number:
+        if r["pr"] != number or r["action"] != CONFIRM:
             continue
-        if r["action"] == ARM and r.get("id") in live:
-            last = r
-        elif r["action"] == DISARM and last is not None and r.get("ref") == last.get("id") and r.get("head") == last.get("head"):
-            last = None
-    return last is not None
+        at = _at(r["at"])
+        if r["ref"] not in arms or r["ref"] in voided or times.setdefault(r["ref"], at) != at:
+            return None
+    return times
 
 
 def who_armed(acts: Acts, number: int, enabled_at: Optional[str] = None) -> str:
     """OURS when the pull request's auto-merge is the dispatcher's own arm, UNKNOWN when the record cannot say, "" when it
-    is not the dispatcher's. With GitHub's arm time, a live arm on record within SKEW_S of it is the dispatcher's, and an
-    arm from before the record began is unknown; disarms do not decide, so an arm by hand after a disarm or a failed arm
-    is never the dispatcher's. With no arm time, the newest recorded move decides."""
+    is a person's. Only positive, consistent evidence reads as a person's: GitHub's arm time, a record begun more than
+    SKEW_S before it, and every recorded arm of the pull request accounted for. An arm time equal to one read back after
+    a recorded arm is the dispatcher's. It is unknown with no arm time, with confirms that disagree with the record, with a
+    live arm that has no read-back time (gh failed or timed out and so did the read-back), and within SKEW_S of a voided
+    arm with none; so an arm by hand within SKEW_S of a failed dispatcher arm, or at any time after an unconfirmed live
+    one, is unknown, never the owner's."""
     if acts.unreadable(number):
         return UNKNOWN
     when = _at(enabled_at) if enabled_at else None
-    if when is None:
-        return OURS if _moved_last(acts, number) else ""
-    for r in live_arms(acts, number):
-        if abs((_at(r["utc"]) - when).total_seconds()) <= SKEW_S:
-            return OURS
-    if acts.since is None or (acts.since - when).total_seconds() > SKEW_S:
+    times = confirmed(acts, number)
+    if when is None or times is None:
         return UNKNOWN
+    if when in times.values():
+        return OURS
+    if acts.since is None or (when - acts.since).total_seconds() <= SKEW_S:
+        return UNKNOWN
+    live = {r.get("id") for r in live_arms(acts, number)}
+    for r in acts:
+        if r["pr"] != number or r["action"] != ARM or r.get("id") in times:
+            continue
+        if r.get("id") in live or abs((_at(r["utc"]) - when).total_seconds()) <= SKEW_S:
+            return UNKNOWN
     return ""
 
 
