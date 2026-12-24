@@ -296,7 +296,7 @@ class HooksTests(ReceiverCase):
         self.assertEqual(lines, [f"noted: {text}"] * 2)
         self.assertEqual(self.merged_at((256, MAIN_SHA, "feat/x"), lane), ([], []))
 
-    def test_a_lane_with_no_inbox_file_or_none_holding_the_branch_leaves_one_line_to_the_project_inbox(self):
+    def test_the_merged_at_line_goes_to_the_lane_holding_the_branch_else_the_project_inbox(self):
         text = f"#257 merged at {MAIN_SHA[:12]}"
         for what, lane, number in [("a lane without a file", self.tmp / "missing.json", 257), ("no lane", None, 258)]:
             with self.subTest(what):
