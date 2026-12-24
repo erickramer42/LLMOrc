@@ -94,7 +94,12 @@ def _in_repo(name: str) -> bool:
 
 
 def _imported_file(error: ImportError) -> Optional[str]:
+    """The file an ImportError names: for a name a package lacks, the module of that name beside the package's
+    __init__.py, the name read from name_from or, before Python 3.12, from the message."""
     named_from = getattr(error, "name_from", None)
+    if named_from is None:
+        said = re.match(r"cannot import name '([\w.]+)' from '", str(error))
+        named_from = said.group(1) if said else None
     if isinstance(error.path, str) and error.path:
         package = Path(error.path).name == "__init__.py" and isinstance(named_from, str) and bool(named_from)
         return str(Path(error.path).with_name(f"{named_from}.py")) if package else error.path
