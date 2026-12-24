@@ -335,6 +335,10 @@ class JobFiles(unittest.TestCase):
                 [*restamped, ("confirm", "b", "10:20:00", "10:20:00")], "10:20:00", dispatch_acts.OURS),
             "an owner arm after a confirmed arm and its disarm": (
                 [*restamped[:2], ("disarm", "a", "10:10:00", None)], "12:00:00", ""),
+            "b4 an arm time 1 s after a standing confirmed arm's": (restamped[:2], "10:00:01", dispatch_acts.UNKNOWN),
+            "an arm time hours after a standing confirmed arm's": (restamped[:2], "16:00:00", dispatch_acts.UNKNOWN),
+            "c3 an owner arm 30 s after a confirmed arm's disarm": (
+                [*restamped[:2], ("disarm", "a", "10:01:00", None)], "10:01:30", ""),
         }
         for number, (name, (lines, enabled, want)) in enumerate(cases.items()):
             with self.subTest(name):

@@ -180,6 +180,13 @@ def confirmed(acts: List[dict], number: int) -> Optional[Dict[str, datetime]]:
     return good
 
 
+def _standing(acts: List[dict], number: int, times: Dict[str, datetime]) -> bool:
+    """Whether a confirmed arm of the pull request has no disarm or void line of it after it, so it may still stand."""
+    mine = [r for r in acts if r["pr"] == number]
+    ends = [i for i, r in enumerate(mine) if r["action"] in (DISARM, VOID)]
+    return any(r["action"] == ARM and r.get("id") in times and not any(e > i for e in ends) for i, r in enumerate(mine))
+
+
 def who_armed(acts: Acts, number: int, enabled_at: Optional[str] = None) -> str:
     """OURS when the pull request's auto-merge is the dispatcher's own arm, UNKNOWN when the record cannot say, "" when it
     is a person's. Only positive, consistent evidence reads as a person's: GitHub's arm time, a record begun more than
@@ -187,7 +194,9 @@ def who_armed(acts: Acts, number: int, enabled_at: Optional[str] = None) -> str:
     a recorded arm is the dispatcher's. It is unknown with no arm time, with confirms that disagree with the record, with a
     live arm that has no read-back time (gh failed or timed out and so did the read-back, or the read-back was stale), and
     within SKEW_S of a voided arm with none, measured from the arm line and from its void line; so an arm by hand within
-    SKEW_S of a failed dispatcher arm, or at any time after an unconfirmed live one, is unknown, never the owner's."""
+    SKEW_S of a failed dispatcher arm, or at any time after an unconfirmed live one, is unknown, never the owner's. An arm
+    time unlike that of a confirmed arm with no disarm or void after it is unknown too, so an owner's re-arm over a
+    standing dispatcher arm fails closed."""
     if acts.unreadable(number):
         return UNKNOWN
     when = _at(enabled_at) if enabled_at else None
@@ -196,7 +205,7 @@ def who_armed(acts: Acts, number: int, enabled_at: Optional[str] = None) -> str:
         return UNKNOWN
     if when in times.values():
         return OURS
-    if acts.since is None or (when - acts.since).total_seconds() <= SKEW_S:
+    if acts.since is None or (when - acts.since).total_seconds() <= SKEW_S or _standing(acts, number, times):
         return UNKNOWN
     live = {r.get("id") for r in live_arms(acts, number)}
     for r in acts:

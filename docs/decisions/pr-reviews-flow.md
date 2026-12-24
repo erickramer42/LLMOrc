@@ -54,10 +54,11 @@ one an earlier arm was confirmed at with a disarm between them. Reading an arm a
 evidence, and any gap reads as unknown: an arm time equal to a confirmed one is the dispatcher's, so it posts no
 owner-armed approval and a safety pull request it arms is disarmed; an arm is unknown with no arm time from GitHub,
 within five minutes of when the record began or before it, after any live arm with no confirmed time, within five
-minutes of a void arm with none (from its arm line or its void line), or with a confirm that names no recorded arm, a
-void one or a second time. So an arm by hand within five minutes of a failed dispatcher arm is unknown,
-not the owner's; only an arm time unlike every confirmed one, with every arm accounted for, is the owner's. Disarms do
-not decide. A ready event within five minutes of a recorded ready is not a person's. A missing record, a record whose
+minutes of a void arm with none (from its arm line or its void line), with an arm time unlike that of a confirmed arm
+with no disarm or void after it, or with a confirm that names no recorded arm, a void one or a second time. So an owner
+who disarms a standing dispatcher arm in the web page and arms it again reads as unknown, which fails closed. An arm by hand within five minutes of a failed dispatcher arm is unknown,
+not the owner's; only an arm time unlike every confirmed one, with every arm accounted for and every confirmed arm
+disarmed, is the owner's. A ready event within five minutes of a recorded ready is not a person's. A missing record, a record whose
 first line is not its only begin line, or a line that is not a record (malformed, not UTF-8, or with an id that is not
 the record's) and may be the pull request's refuses that pull request's owner-armed approval and leaves its end check
 unverified; other pull requests read on. Jobs can write the record, so the owner-armed approval rests on it. A dispatch runner whose code predates
