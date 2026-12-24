@@ -174,7 +174,7 @@ def post(board: Board, proj: Project, gh: GitHub, pull: dict, got: Checks, body:
     prior = record.get("review")
     if prior and prior["event"] != COMMENT:
         raise CallBack(f"#{number} at {head[:12]} already has a {prior['event']} review")
-    unposted = text_stand_in.refusal(record)
+    unposted = text_stand_in.refusal_or_hold(board.dir.parent, proj.name, number, record)
     if unposted:
         raise CallBack(f"#{number} is not approved: {unposted}")
     now = _open_pull(gh, number)["head"]

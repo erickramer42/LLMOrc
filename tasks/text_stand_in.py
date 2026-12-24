@@ -1,5 +1,7 @@
 """A review the text check held, kept in its head record as a stand-in that every approve and carry path reads as the posted review (ADR-0150)."""
 
+import json
+from pathlib import Path
 from typing import Iterator, List, Optional
 
 from tasks import post_text
@@ -27,11 +29,15 @@ def _shown(stand: dict) -> dict:
 
 def as_posted(record: dict) -> dict:
     """The record as the approve and carry paths read it: a held review in place of the posted one, as it would read
-    had it posted (its fixed-words review's id for a REQUEST_CHANGES, none for another event)."""
+    had it posted (its fixed-words review's id for a REQUEST_CHANGES, none for another event), with the items that
+    stand after it (standing) for the next head's delta read."""
     stand = held(record)
-    if not stand or unposted(record):
+    if not stand:
         return record
-    return {**record, "review": _shown(stand)}
+    shown = {**record, "review": record["review"] if unposted(record) else _shown(stand)}
+    if "standing" in stand:
+        shown["standing"] = stand["standing"]
+    return shown
 
 
 def refusal(record: Optional[dict]) -> Optional[str]:
@@ -40,6 +46,22 @@ def refusal(record: Optional[dict]) -> Optional[str]:
     if not stand or stand["event"] not in NOT_APPROVABLE:
         return None
     return f"the {stand['event']} review at {str(record['head'])[:12]} is held for its text and not yet posted"
+
+
+def unwritten(records: Path, project: str, number: int, record: Optional[dict]) -> Optional[str]:
+    """Why a text hold on the pull request leaves its head not approvable when the head record keeps no stand-in
+    (its write failed, or the hold came from another head), read from the pull request's hold, or None."""
+    if held(record):
+        return None
+    path = records / post_text.HOLDS
+    why = str((json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {})
+              .get(project, {}).get(str(number)) or "")
+    return f"a text hold stands and the head record keeps no stand-in: {why}" if post_text.TEXT in why else None
+
+
+def refusal_or_hold(records: Path, project: str, number: int, record: Optional[dict]) -> Optional[str]:
+    """Why the head is not approvable: its stand-in (refusal), else a text hold with no stand-in (unwritten)."""
+    return refusal(record) or unwritten(records, project, number, record)
 
 
 def chain(review: Optional[dict]) -> Iterator[dict]:
@@ -66,11 +88,13 @@ def attach(review: dict, fixed: Optional[dict]) -> None:
             known.add(one.get("id"))
 
 
-def keep(record: dict, event: str, what: str, standing: Optional[dict], now: str) -> None:
-    """Writes the stand-in for the held review into the record, with the ids of the reviews posted then (known) and
-    the fixed-words review a held REQUEST_CHANGES posted, those of an earlier stand-in nested under it; with no
-    posted review at the head a stand-in with a fixed-words review is the record's review too, marked text_held, so
-    its dismissal finds it, and the review route runs again from there."""
+def keep(record: dict, event: str, what: str, standing: Optional[dict], now: str,
+         items: Optional[List[dict]] = None) -> None:
+    """Writes the stand-in for the held review into the record, with the ids of the reviews posted then (known), the
+    fixed-words review a held REQUEST_CHANGES posted, those of an earlier stand-in nested under it, and the items that
+    stand after the held review (items, kept as standing; an earlier stand-in's when the held post gave none); with
+    no posted review at the head a stand-in with a fixed-words review is the record's review too, marked text_held,
+    so its dismissal finds it, and the review route runs again from there."""
     old = held(record) or {}
     fixed = dict(standing) if standing else None
     if fixed:
@@ -81,6 +105,9 @@ def keep(record: dict, event: str, what: str, standing: Optional[dict], now: str
     record[KEY] = {"event": event, "what": what, "posted_utc": now,
                    "known": [i for i in ids({**record, KEY: None}) if i not in own],
                    **({"fixed": fixed} if fixed else {})}
+    kept = items if items is not None else old.get("standing")
+    if kept is not None:
+        record[KEY]["standing"] = [dict(i) for i in kept]
     if fixed and (not record.get("review") or unposted(record)):
         record["review"] = _shown(record[KEY])
 
@@ -103,7 +130,8 @@ def replaced(record: dict) -> None:
 def settle(record: dict) -> None:
     """Drops the stand-in once a review of its kind or stronger (post_text.RANK) posted at the head since the hold,
     the posted review keeping the stand-in's fixed-words reviews (fixed) for their dismissal, or earlier keeping
-    them when the stand-in was the record's review."""
+    them when the stand-in was the record's review, and the record keeping the stand-in's standing items when it
+    keeps none of its own."""
     stand = held(record)
     if not stand:
         return
@@ -113,6 +141,8 @@ def settle(record: dict) -> None:
     if not any(post_text.RANK.get(str(r.get("event")), -1) >= post_text.RANK.get(stand["event"], 9) for r in since):
         return
     _drop(record)
+    if "standing" in stand and "standing" not in record:
+        record["standing"] = stand["standing"]
     if not stand.get("fixed"):
         return
     if record.get("review"):

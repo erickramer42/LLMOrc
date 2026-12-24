@@ -32,6 +32,7 @@ class TextHeld(Exception):
         self.at: Optional[Tuple[str, int, str]] = None
         self.over: Optional[int] = None
         self.event: Optional[str] = None
+        self.items: Optional[List[dict]] = None
         first = self.findings[0]
         super().__init__(f"{what} held for a person, nothing posted: {len(self.findings)} text findings, "
                          f"line {first.line} {first.rule}")

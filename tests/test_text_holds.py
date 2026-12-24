@@ -236,11 +236,11 @@ class HeldTexts(PullTestCase):
         self.assertIn("submitted: read", line)
         return fixed_id, line.split()[3]
 
-    def test_a_blocker_held_at_one_head_leaves_no_standing_so_the_next_head_is_read_in_full(self):
+    def test_a_blocker_held_at_one_head_stands_in_the_next_heads_delta_read(self):
         self.held_then_pushed()
         saved = json.loads(pr_review.record_path(self.board, "owner/demo", 5, self.fake.pull["head"]["sha"])
                            .read_text(encoding="utf-8"))
-        self.assertEqual((saved["read"], saved.get("earlier_findings")), ("full", None))
+        self.assertEqual((saved["read"], [f["claim"] for f in saved["earlier_findings"]]), ("delta", [WORDY]))
 
     def test_a_released_request_for_changes_and_its_fixed_words_are_both_dismissed_by_a_later_clean_head(self):
         clock = (f"2026-12-24T00:{i // 60 % 60:02d}:{i % 60:02d}Z" for i in itertools.count())
@@ -260,7 +260,9 @@ class HeldTexts(PullTestCase):
 
     def test_the_fixed_words_review_is_dismissed_once_a_later_head_reads_clean(self):
         fixed_id, task = self.held_then_pushed()
-        self.answer(task, [], note="Read core/a.cpp (full).")
+        self.answer(task, [FIXED_ITEM], note="Read core/a.cpp (full).")
+        self.assertIn("held: text check: the APPROVE review", self.watch()[0])
+        pr_watch.hold(self.board, "demo", 5, None)
         self.assertIn("posted: APPROVE", self.watch()[0])
         self.assertIn(f"(dismissed {fixed_id})", self.watch()[0])
         self.assertEqual([d[0] for d in self.fake.dismissed], [fixed_id])

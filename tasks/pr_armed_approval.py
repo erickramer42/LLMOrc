@@ -65,7 +65,7 @@ def _blocked(board: Board, proj: Project, record: dict) -> str:
 def _refusal(board: Board, proj: Project, gh: GitHub, pull: dict, record: dict) -> str:
     """Why the arming does not approve this head, or "" when it does; the head is
     read again last, so a push after the checks is caught."""
-    why = (text_stand_in.refusal(record) or _armer(pull, proj.owner) or _dispatchers(board, proj, gh, pull["number"])
+    why = (text_stand_in.refusal_or_hold(board.dir.parent, proj.name, pull["number"], record) or _armer(pull, proj.owner) or _dispatchers(board, proj, gh, pull["number"])
            or _blocked(board, proj, record))
     if why:
         return why

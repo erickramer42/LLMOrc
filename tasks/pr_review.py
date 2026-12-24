@@ -775,11 +775,16 @@ def _label_holds(view: dict, labels: List[str], event: str, why: str, checked: L
 
 def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None, **kw) -> dict:
     """Posts the review of the pull request's head (_review). Run by hand, outside a pr-watch pass, the text a
-    person released at the head passes the text check as in a pass, so the same command posts it once released."""
-    gh = gh or GitHub(github_project(board, project).github)
+    person released at the head passes the text check as in a pass, the head's record read as a pass reads it, so
+    the same command posts it once released and reuses the fixed-words review the hold posted."""
+    proj = github_project(board, project)
+    gh = gh or GitHub(proj.github)
     if post_text.in_pass():
         return _review(board, project, number, gh, **kw)
-    with post_text.released(board.dir.parent, project, number, _open_pull(gh, number)["head"]):
+    head = _open_pull(gh, number)["head"]
+    path = record_path(board, proj.github, number, head)
+    shown = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+    with post_text.released(board.dir.parent, project, number, head, shown):
         return _review(board, project, number, gh, **kw)
 
 
@@ -852,9 +857,9 @@ def _review(board: Board, project: str, number: int, gh: GitHub,
         record.setdefault("earlier", []).append(record["review"])
     record["worker"] = view.get("worker")
     extra = _extra_lines(board, proj, number, rows, show, hand, view, why) + carried
-    record["review"] = _post(gh, proj, number, head, event,
-                             render(view, event, why, show, checked, gone, extra, reread, kept,
-                                    moved=pr_moves.lines(record)))
+    record["review"] = _post_standing(gh, proj, number, head, event,
+                                      render(view, event, why, show, checked, gone, extra, reread, kept,
+                                             moved=pr_moves.lines(record)), pr_rules.standing_items(view, gone + dropped))
     text_stand_in.replaced(record)
     pr_rules.keep_refuted(record, in_part, gone, reread, hand, kept)
     pr_rules.keep(board, record, view, rows, gone + dropped)
@@ -862,6 +867,17 @@ def _review(board: Board, project: str, number: int, gh: GitHub,
     _note(record, note, escalated, owner, labels)
     _save(path, record)
     return record
+
+
+def _post_standing(gh: GitHub, proj: Project, number: int, head: str, event: str, body: str,
+                   items: List[dict]) -> dict:
+    """Posts the review (_post); one the text check holds carries the items that stand after it (items), which its
+    stand-in keeps as the posted review's record would (text_stand_in)."""
+    try:
+        return _post(gh, proj, number, head, event, body)
+    except post_text.TextHeld as held:
+        held.items = items
+        raise
 
 
 def _review_posted(record: dict) -> bool:

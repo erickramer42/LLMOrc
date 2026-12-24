@@ -1,6 +1,7 @@
 """A review the text check held, kept as a stand-in the approve, carry, rebase and dismissal paths read as posted."""
 
 import clean_env  # noqa: F401  # isort: skip
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -11,9 +12,10 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import post_text, pr_dismiss, pr_patch_id, pr_reapprove, pr_review, pr_watch  # noqa: E402
+from tasks import post_text, pr_dismiss, pr_patch_id, pr_reapprove, pr_review, pr_watch, text_stand_in  # noqa: E402
 from tasks.pr_review import APPROVE, COMMENT, REQUEST_CHANGES  # noqa: E402
 from test_pr_review import PullTestCase, blocker  # noqa: E402
+from test_text_holds import ATTRIBUTED, REFUSED  # noqa: E402
 
 WORDY = "tick() stops at 10, a robust counter would report the dropped ticks."
 H0, HA, H2 = "0" * 40, "a" * 40, "2" * 40
@@ -63,6 +65,53 @@ class StandIns(PullTestCase):
              "state": "CHANGES_REQUESTED", "submitted_at": "2099-02-01T00:00:00Z", "commit_id": self.head})
         self.assertIn("held: text check: the REQUEST_CHANGES review", pr_watch.watch_once(self.board, "demo", self.gh)[0])
         self.assertEqual([p["event"] for p in self.fake.posted], [REQUEST_CHANGES])
+
+    def watch(self):
+        line, = pr_watch.watch_once(self.board, "demo", self.gh)
+        return line
+
+    def head_record(self, head=None):
+        path = pr_review.record_path(self.board, "owner/demo", 5, head or self.head)
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def test_a_head_record_that_cannot_be_written_leaves_the_text_hold_refusing_the_approval(self):
+        self.save(HA)
+        proj = pr_review.github_project(self.board, "demo")
+        with mock.patch.object(pr_review, "_save", side_effect=PermissionError(13, "in use")):
+            line = pr_watch._text_held(self.board, proj, {"number": 5, "head": HA}, self.held(REQUEST_CHANGES))
+        name = pr_review.record_path(self.board, "owner/demo", 5, HA).name
+        self.assertIn(f"{name} not written: [Errno 13] in use", line)
+        self.assertIn("a text hold stands and the head record keeps no stand-in",
+                      text_stand_in.refusal_or_hold(self.board.dir.parent, "demo", 5, self.head_record(HA)))
+
+    def test_a_held_texts_file_that_cannot_be_written_still_leaves_the_stand_in(self):
+        self.save(HA)
+        proj = pr_review.github_project(self.board, "demo")
+        with mock.patch.object(post_text, "_write", side_effect=PermissionError(13, "in use")):
+            line = pr_watch._text_held(self.board, proj, {"number": 5, "head": HA}, self.held(REQUEST_CHANGES))
+        self.assertIn(f"{post_text.FILE} not written", line)
+        self.assertIn("is held for its text", text_stand_in.refusal(self.head_record(HA)))
+
+    def test_a_review_by_hand_after_the_hold_ended_reuses_the_fixed_words_review(self):
+        self.answer(self.watch().split()[3], [blocker(claim=WORDY)])
+        self.assertIn("held: text check: the REQUEST_CHANGES review", self.watch())
+        pr_watch.hold(self.board, "demo", 5, None)
+        pr_watch.hold(self.board, "demo", 5, None)
+        for _ in range(2):
+            with self.assertRaises(post_text.TextHeld):
+                pr_review.review(self.board, "demo", 5, self.gh)
+        self.assertEqual([p["event"] for p in self.fake.posted], [REQUEST_CHANGES])
+
+    def test_a_released_attribution_comment_is_saved_and_its_stand_in_drops(self):
+        self.configure(refuse_pr_text=REFUSED)
+        self.answer(self.watch().split()[3], [])
+        self.fake.pull["title"] = "Count ticks, " + ATTRIBUTED
+        with mock.patch.object(pr_review, "_code", side_effect=str):
+            self.assertIn("held: text check: the COMMENT review", self.watch())
+            pr_watch.hold(self.board, "demo", 5, None)
+            self.assertIn("posted COMMENT", self.watch())
+        rec = self.head_record()
+        self.assertEqual(([r["event"] for r in rec["attribution_reviews"]], text_stand_in.held(rec)), ([COMMENT], None))
 
     def test_a_released_hold_stays_when_only_a_weaker_review_posts(self):
         records = self.board.dir.parent

@@ -100,8 +100,9 @@ def _set_hold(board: Board, project: str, number: int, reason: Optional[str]) ->
 def _text_held(board: Board, proj: Project, pull: dict, held: post_text.TextHeld) -> str:
     """A post the text check held: its text recorded and the pull request held for a person, so later passes
     post nothing until the hold is released; the step's text. The hold is written first and keeps a hand or label
-    reason in front, and a held-texts file that cannot be read or written never stops it. A held review leaves its
-    stand-in in the head record (_stand_in) and nothing else."""
+    reason in front; then a held review's stand-in in the head record (_stand_in), so the head is not approvable
+    whatever comes after, and last the held-texts entry. A file that cannot be read or written never stops the
+    others and is named in the text, the hold then refusing an approval (text_stand_in.refusal_or_hold)."""
     number = pull["number"]
     why = post_text.reason(held)
     if held.standing:
@@ -109,8 +110,11 @@ def _text_held(board: Board, proj: Project, pull: dict, held: post_text.TextHeld
     _set_hold(board, proj.name, number, post_text.joined(holds(board, proj.name).get(number), why))
     try:
         held.over = ((_head_record(board, proj, pull) or {}).get("review") or {}).get("id")
-        why += post_text.record(board.dir.parent, proj.name, number, pull["head"], held)
         _stand_in(board, proj, pull, held)
+    except (OSError, ValueError) as exc:
+        why += f"; {pr_review.record_path(board, proj.github, number, pull['head']).name} not written: {exc}"
+    try:
+        why += post_text.record(board.dir.parent, proj.name, number, pull["head"], held)
     except (OSError, ValueError) as exc:
         why += f"; {post_text.FILE} not written: {exc}"
     return f"held: {why}"
@@ -124,7 +128,7 @@ def _stand_in(board: Board, proj: Project, pull: dict, held: post_text.TextHeld)
     if not held.event or not path.is_file():
         return
     record = json.loads(path.read_text(encoding="utf-8"))
-    text_stand_in.keep(record, held.event, held.what, held.standing, pr_review._now())
+    text_stand_in.keep(record, held.event, held.what, held.standing, pr_review._now(), held.items)
     pr_review._save(path, record)
 
 
@@ -449,14 +453,20 @@ def _blocked(board: Board, proj: Project, number: int, head: str, record: dict) 
 
 def _attributed(board: Board, proj: Project, gh: GitHub, number: int, head: str,
                 matches: list) -> str:
-    """Posts the COMMENT naming the refused lines, unless the same lines were named last time."""
+    """Posts the COMMENT naming the refused lines, unless the same lines were named last time, and keeps it in the
+    head record's attribution reviews, where a stand-in of that COMMENT held for its text sees it posted."""
     where = ", ".join(w for w, _ in matches)
     digest = pr_review.attribution_digest(matches)
     path = board.dir.parent / "pr_attribution.json"
     data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     if data.get(proj.name, {}).get(str(number)) == digest:
         return f"blocked: refused text in {where}; the comment naming it is posted"
-    pr_review.post_attribution(gh, proj, number, head, matches)
+    posted = pr_review.post_attribution(gh, proj, number, head, matches)
+    at = pr_review.record_path(board, proj.github, number, head)
+    if at.is_file():
+        record = json.loads(at.read_text(encoding="utf-8"))
+        record.setdefault("attribution_reviews", []).append(posted)
+        pr_review._save(at, record)
     data.setdefault(proj.name, {})[str(number)] = digest
     path.write_text(json.dumps(data, indent=2), encoding="utf-8")
     return f"blocked: refused text in {where}; posted COMMENT at {head[:12]}"
