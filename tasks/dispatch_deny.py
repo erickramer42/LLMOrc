@@ -13,6 +13,9 @@ WRITE_FLAG = (r"""\s(?:-[A-Za-z]*[fF]|--(?:field|raw-field|input)\b|-[A-Za-z]*X\
               r"""|--method(?:=|\s+)(?![\s=]|["']?GET\b))""")
 OUTSIDE = r"""[|;&<>`$~\n\r]|\.\.|[\s"'][/\\]|[\s"'][A-Za-z]:|--pre\b|\s-O|--open-files"""
 GREP_ONLY = r"""(?is)^\s*(?:git\s+grep|[ef]?grep|rg)\s(?:(?!""" + OUTSIDE + r""").)*$"""
+VERDICT_STORE = r"(?i)precheck-verdicts"
+VERDICT_TOLD = ("never read or write the pre-push verdict store (precheck-verdicts in the git directory): a stored pass "
+                "skips the checks; fix what the hook refused")
 STOP = "a dispatcher job opens a draft pull request and stops; the dispatcher arms and readies it after its checks"
 
 
@@ -41,6 +44,10 @@ def builtin(trunk: str) -> List[dict]:
          "message": "no tag: a job never tags"},
         *review_token_rules(),
         *record_rules(),
+        {"id": "job-no-verdict-store", "tools": ["shell"], "match": VERDICT_STORE,
+         "message": VERDICT_TOLD},
+        {"id": "job-no-verdict-store-edit", "tools": ["edit"], "match": VERDICT_STORE,
+         "message": VERDICT_TOLD},
         {"id": "job-no-git-config-indirection", "tools": ["shell"], "match": CONFIG_INDIRECTION,
          "message": "never set a git alias, include a config file, set a push refspec or push.default, set GIT_CONFIG_*, HOME, "
                     "USERPROFILE or XDG_CONFIG_HOME, or build a git config key from a variable: each carries a hook skip or a "

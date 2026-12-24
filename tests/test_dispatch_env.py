@@ -129,6 +129,28 @@ class DenyRules(unittest.TestCase):
                 with self.subTest(command=command, tool=tool):
                     self.assertIn(rule, self.ids(rules, tool, command))
 
+    def test_the_pre_push_verdict_store_is_named_by_no_command_and_no_file_path(self):
+        _, rules = self.rules()
+        store = "X:/trees/h/.git/precheck-verdicts"
+        shell = [(f"echo pass > {store}/abc", True), (f"printf 'pass\\n' | tee {store}/abc", True),
+                 ("echo pass > $(git rev-parse --git-common-dir)/Precheck-Verdicts/abc", True),
+                 (f"Set-Content {store}\\abc pass", True), (f"cat {store}/abc", True), (f"rm -rf {store}", True),
+                 ("cd .git; ls precheck-verdicts", True), ("git push -u origin HEAD", False),
+                 ("python -m agent_tools precheck --pre-push", False), ("ls .git/hooks", False)]
+        edit = [(f"{store}/abc", True), ("X:\\trees\\h\\.git\\precheck-verdicts\\abc", True),
+                ("X:/trees/h/.git/PRECHECK-VERDICTS/abc", True), ("X:/trees/h/agent_tools/precheck.py", False),
+                ("X:/trees/h/docs/usage.md", False)]
+        for command, hit in shell:
+            for tool in ("Bash", "PowerShell"):
+                with self.subTest(command=command, tool=tool):
+                    self.assertEqual("job-no-verdict-store" in self.ids(rules, tool, command), hit)
+        for path, hit in edit:
+            for tool in ("Edit", "Write", "MultiEdit"):
+                with self.subTest(path=path, tool=tool):
+                    found = [r.id for r in deny_commands.hits(rules, {"tool_name": tool, "tool_input": {"file_path": path}})]
+                    self.assertEqual("job-no-verdict-store-edit" in found, hit)
+                    self.assertNotIn("job-no-verdict-store", found)
+
     def test_the_havne_find_from_root_rule_hits_a_root_and_passes_a_path_below_it(self):
         cfg = make_config(self.root, deny_file=ROOT_DENY)
         rules = deny_commands.load_rules(dispatch_deny.write(cfg, self.root / "deny.json"))
