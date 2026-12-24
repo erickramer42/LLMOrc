@@ -287,14 +287,14 @@ class Queue:
             if self.ticket is None or name != self.ticket.name:
                 path = self.yields / name
                 if not ticket_alive(path, self.me, now, self.is_alive, self.windows, self.table):
-                    path.unlink(missing_ok=True)
+                    discard(path)
         for name in names:
             path = self.queue / name
             if path == self.ticket:
                 return path
             if ticket_alive(path, self.me, now, self.is_alive, self.windows, self.table):
                 return path
-            path.unlink(missing_ok=True)
+            discard(path)
         return None
 
     def let_pass(self, on: bool) -> None:
@@ -409,7 +409,7 @@ class Queue:
         if command:
             (taken / "cmd").write_text(f"{command}\n", encoding="utf-8")
         self.held = taken
-        self.ticket.unlink(missing_ok=True)
+        discard(self.ticket)
         self.last, self.ticket = self.ticket, None
         return True
 
@@ -477,10 +477,17 @@ class Queue:
 
     def lend_lost(self) -> bool:
         """Whether the place this run holds is no longer its own while no live nested build has it on loan: lent to a
-        build that was stopped before it took it back, or cleared by a waiter that read it dead."""
-        if self.held is None or self.last is None or self.owns(self.held):
+        build that was stopped before it took it back, or cleared by a waiter that read it dead. The loan record is
+        read before and after the folder: one there before and gone after is a build that took the place back meanwhile."""
+        if self.held is None or self.last is None:
             return False
-        parts = file_text(self.lent_to / self.last.name).split()
+        record = self.lent_to / self.last.name
+        before = file_text(record).split()
+        if self.owns(self.held):
+            return False
+        parts = file_text(record).split()
+        if before and not parts:
+            return False
         if not parts or not parts[0].isdigit() or not self.is_alive(int(parts[0])):
             return True
         began = self.start_of(int(parts[0])) if len(parts) > 1 else None
@@ -493,16 +500,16 @@ class Queue:
             if self.owns(self.held):
                 remove(self.held, self, say)
             elif self.last is not None:
-                self.last.unlink(missing_ok=True)
-                (self.yields / self.last.name).unlink(missing_ok=True)
+                discard(self.last)
+                discard(self.yields / self.last.name)
             if self.last is not None:
-                (self.lent_to / self.last.name).unlink(missing_ok=True)
+                discard(self.lent_to / self.last.name)
             self.held = None
 
     def release(self) -> None:
         if self.ticket is not None:
-            self.ticket.unlink(missing_ok=True)
-            (self.yields / self.ticket.name).unlink(missing_ok=True)
+            discard(self.ticket)
+            discard(self.yields / self.ticket.name)
             self.ticket = None
         self.drop_lock()
 
@@ -555,7 +562,7 @@ class Lent(Queue):
     def settle(self) -> None:
         """The folder is the holder's again, or the holder's to clean up: this run keeps nothing of it, and the loan's
         record goes."""
-        (self.lent_to / self.place().name).unlink(missing_ok=True)
+        discard(self.lent_to / self.place().name)
         self.held = self.ticket = self.last = None
 
 
@@ -606,6 +613,19 @@ def remove(folder: Path, owner: "Queue", say=None, tries: int = REMOVE_TRIES) ->
     if folder.is_dir() and owner.owns(folder):
         (say or _stderr)(f"turn: could not remove {folder} after {tries} tries; it reads as held at most until this "
                          f"run ends")
+
+
+def discard(path: Path, tries: int = REMOVE_TRIES) -> None:
+    """A ticket or record file removed, tried again while a reader has it open (on Windows other runs read the
+    tickets in line each poll); a file still there after the tries stays, and the run goes on."""
+    for _ in range(tries):
+        try:
+            path.unlink(missing_ok=True)
+            return
+        except PermissionError:
+            time.sleep(REMOVE_PAUSE_S)
+        except OSError:
+            return
 
 
 def _clear(folder: Path) -> None:

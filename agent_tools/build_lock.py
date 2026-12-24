@@ -407,7 +407,7 @@ def first_free(slots: list, priority: bool, command: str, say=print) -> BuildLoc
     finally:
         for slot in slots:
             if slot.q.ticket is not None:
-                slot.q.ticket.unlink(missing_ok=True)
+                test_lock.discard(slot.q.ticket)
                 slot.q.ticket = None
     won.nested = False
     won.claim(say, command)

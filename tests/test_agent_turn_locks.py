@@ -150,6 +150,40 @@ class UrgentWaitTests(TogetherCase):
         rc, seen = self.whole(slot, sleep, env)
         return rc, polls, seen
 
+    def test_a_second_urgent_run_lets_by_the_tests_only_run_the_first_held_back_through_its_memory_wait(self):
+        """Two priority runs on a floor: the first keeps its test ticket at the head through a memory wait it is
+        refused at, holding a tests-only run back; the second, in its own memory wait, lets that run by and then keeps
+        the head, so a tests-only run waits behind one memory wait at most."""
+        now, polls, tester = [1000.0], [], self.other_tests()
+
+        def sleep(seconds):
+            now[0] += seconds
+            if tester.ticket is None:
+                tester.enter(False)
+            polls.append(tester.attempt(False))
+            tester.drop_lock()
+
+        def run(pid: int, frees: list) -> tuple:
+            me = test_lock.Who(pid, pid, f"/w/{pid}", 3600.0)
+            tests = test_lock.Queue(self.root, "verify", me, is_alive=alive, sleep=sleep, clock=lambda: now[0],
+                                    table=lambda: None, start_of=lambda p: None)
+            slot = build_lock.BuildLock.of(tests, 6.0, {}, free_gb=lambda: frees.pop(0) if len(frees) > 1 else frees[0],
+                                           biggest=lambda: "x")
+            slot.max_wait_s = 2 * test_lock.POLL_S
+            tests.enter(True)
+            slot.q.enter(True)
+            return slot, tests
+
+        first, second = run(LIVE, [1.0]), run(OTHER + 2, [1.0, 1.0, 9.0])
+        with self.assertRaises(build_lock.LowMemory):
+            turn_locks.take_both(*first, True, "", "c", self.said.append)
+        turn_locks.take_both(*second, True, "", "c", self.said.append)
+        self.assertEqual((polls, second[1].held is not None, second[0].q.held is not None),
+                         ([False, False, True, False], True, True))
+        second[1].release()
+        second[0].drop()
+        tester.release()
+
     def test_an_urgent_run_waiting_out_a_test_holder_keeps_both_tickets_at_the_head(self):
         """Two places free, two builds and a tests-only run behind it: none takes a place or the test lock before the
         run, which takes both once the holder ends."""
@@ -618,6 +652,27 @@ class LostLendTests(TogetherCase):
         self.assertEqual([test_lock.Queue.listed(self.root / f) for f in ("verify.queue", "verify.yield", "verify.lent")],
                          [[], [], []])
 
+    def test_a_loan_taken_back_while_the_holder_looks_is_no_lost_lock(self):
+        """The nested build takes the lock back between the holder reading its folder (lent out) and reading the loan
+        record (removed by that take-back): the holder's lock is its own again, so its command runs on."""
+        q = self.queue()
+        q.enter(False)
+        self.assertTrue(q.attempt(False))
+        loan = test_lock.lent(q.child_env({}), q)
+        loan.give()
+        real = q.owns
+
+        def owns(folder):
+            seen = real(folder)
+            loan.reclaim(self.said.append)
+            loan.settle()
+            return seen
+
+        with mock.patch.object(q, "owns", owns):
+            self.assertFalse(q.lend_lost())
+        self.assertTrue(q.owns(q.held))
+        q.release()
+
     def test_a_command_whose_nested_build_still_waits_on_the_loan_runs_on(self):
         q, killed = self.queue(), []
 
@@ -648,6 +703,33 @@ class HolderTests(TogetherCase):
         q.enter(False)
         self.assertTrue(q.attempt(False))
         return q
+
+    def test_a_ticket_another_run_has_open_never_stops_the_run_that_takes_or_leaves_the_line(self):
+        """On Windows a ticket another run is reading cannot be deleted: taking a place and releasing try again, and a
+        ticket still open after the tries stays where it is while the run goes on."""
+        for step, busy, left in (("take", 3, False), ("release", 3, False), ("take", 10 ** 6, True)):
+            with self.subTest(step=step, busy=busy):
+                self.assertEqual(self.busy_ticket(step, busy), left)
+
+    def busy_ticket(self, step: str, busy: int) -> bool:
+        """Whether the ticket is still there after the step, its first `busy` removals refused as open."""
+        real, tries = Path.unlink, [0]
+
+        def unlink(path, missing_ok=False):
+            if path.parent.name == "verify.queue" and tries[0] < busy:
+                tries[0] += 1
+                raise PermissionError(13, "in use", str(path))
+            return real(path, missing_ok=missing_ok)
+
+        q = self.queue()
+        q.enter(False)
+        ticket = q.ticket
+        with mock.patch.object(test_lock, "REMOVE_PAUSE_S", 0.0), mock.patch.object(Path, "unlink", unlink):
+            self.assertTrue(q.attempt(False)) if step == "take" else q.release()
+        left = ticket.exists()
+        q.release()
+        ticket.unlink(missing_ok=True)
+        return left
 
     def test_a_waiter_reads_a_holder_live_while_its_files_are_written_or_rewritten(self):
         """The turn was not started by Git Bash, so its pid is its Windows pid and in no MSYS table: a waiter that
