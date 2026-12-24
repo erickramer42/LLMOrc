@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -162,7 +163,58 @@ class CheckTests(Repo):
         self.commit("drop it")
         self.write("docs/fixtures/m01_runs.jsonl", "{}\n")
         self.commit("run again after registering")
-        self.assertEqual(self.check()[0], 1)
+        self.assertEqual(self.check()[0], 0)
+
+    def test_a_registration_that_deletes_a_file_fails(self):
+        self.write("src.py", "x = 1\n")
+        self.commit("code")
+        self.git("rm", "-q", "src.py")
+        self.cite(self.register())
+        status, out, _ = self.check()
+        self.assertEqual(status, 1)
+        self.assertIn("also changes src.py", out)
+
+    def start_file(self, body: str, index: str) -> None:
+        name = f"{FOLDER}/measurements-02-on.md"
+        self.write(name, "# Measurements 2 and after\n\nScope line.\n\n" + body)
+        self.write(INDEX, index, "a")
+        self.write("STATUS.md", "- M-02 registered\n", "a")
+        sha = self.commit("register M-02 in a new file")
+        self.write(name, self.read(name).replace("Registered: pending", f"Registered: {sha}", 1))
+        self.commit("cite M-02")
+
+    def test_a_new_file_and_its_index_section_pass(self):
+        self.cite(self.register())
+        self.start_file(entry(2), "\n## [Measurements 2 and after](measurements-02-on.md)\n\nScope.\n\n- Title 2 (M-02)\n")
+        status, out, _ = self.check("M-02")
+        self.assertEqual((status, out.splitlines()[-1][:11]), (0, "M-02: OK (r"))
+
+    def test_a_new_file_or_index_holding_more_than_the_entry_fails(self):
+        section = "\n## [Measurements 2 and after](measurements-02-on.md)\n\nScope.\n\n- Title 2 (M-02)\n"
+        cases = [("a second entry", entry(2) + "\n" + entry(3), section, "outside M-02"),
+                 ("an index prose line", entry(2), section + "\nAnother line.\n", f"changes {INDEX} beyond M-02's bullet"),
+                 ("a section with no new file", entry(2), "\n## Other\n\n- Title 2 (M-02)\n",
+                  f"changes {INDEX} beyond M-02's bullet")]
+        for name, body, index, want in cases:
+            with self.subTest(name):
+                self.setUp()
+                self.cite(self.register())
+                self.start_file(body, index)
+                status, out, _ = self.check("M-02")
+                self.assertEqual(status, 1)
+                self.assertIn(want, out)
+
+    def test_an_unreadable_sample_history_fails(self):
+        self.cite(self.register())
+        real = measure.git
+
+        def failing(root, *args, run=None):
+            return (1, "") if args[0] == "ls-files" else real(root, *args, run=run)
+
+        with mock.patch.object(measure, "git", failing):
+            status, out, _ = self.check()
+        self.assertEqual(status, 1)
+        self.assertIn("cannot read the sample history: git ls-files failed", out)
 
     def test_a_sample_after_the_registration_passes(self):
         self.cite(self.register())
@@ -216,6 +268,17 @@ class DiffTests(unittest.TestCase):
         self.assertEqual((got["x.md"].removed, got["x.md"].added), (["-- rule", "b"], [(3, "c")]))
         self.assertEqual((got["new.md"].status, got["new.md"].added), ("new", [(1, "a"), (2, "b")]))
 
+    def test_a_deleted_a_mode_only_and_a_binary_file_each_count(self):
+        text = ("diff --git a/src.py b/src.py\ndeleted file mode 100644\nindex 1..0\n--- a/src.py\n+++ /dev/null\n"
+                "@@ -1 +0,0 @@\n-x = 1\n"
+                "diff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755\n"
+                "diff --git a/docs/fixtures/m73_runs.bin b/docs/fixtures/m73_runs.bin\nnew file mode 100644\n"
+                "index 0..1\nBinary files /dev/null and b/docs/fixtures/m73_runs.bin differ\n")
+        got = measure.parse_diff(text)
+        self.assertEqual(sorted(got), ["docs/fixtures/m73_runs.bin", "run.sh", "src.py"])
+        self.assertEqual((got["src.py"].status, got["src.py"].removed), ("deleted", ["x = 1"]))
+        self.assertEqual(got["docs/fixtures/m73_runs.bin"].status, "new")
+
 
 class NextTests(Repo):
     def test_the_next_number_and_its_file(self):
@@ -236,6 +299,13 @@ class NextTests(Repo):
         self.assertIn(f"file: {FOLDER}/measurements-2-on.md (a new file;", out)
         self.assertIn("a new file adds a section to the index", out)
         self.assertIn("add `## [Measurements 2 and after](measurements-2-on.md)`", out)
+
+    def test_a_full_open_file_is_closed_before_the_registration(self):
+        self.write(FILE, "\n" + entry(1) + "".join(f"line {i}\n" for i in range(262)), "a")
+        self.commit("full")
+        _, out, _ = call("measure", "next", "--root", str(self.root))
+        self.assertIn("retitle or rename the closed `-on` file measurements-01-on.md (to measurements-1-1.md", out)
+        self.assertIn("and its index heading in a commit before the registration", out)
 
     def test_a_ranged_name_that_runs_past_its_last_entry_is_renamed(self):
         self.git("mv", FILE, f"{FOLDER}/measurements-01-66.md")

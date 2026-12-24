@@ -21,6 +21,7 @@ STATUS = re.compile(r"^Status: (.+?)\s*$", re.M)
 RESULT = re.compile(r"^Result\b", re.M)
 DECISION = re.compile(r"^Decision:(.*)$", re.M)
 BULLET = re.compile(r"^- .+ \((M-\d{2,})\)\s*$")
+GIT_LINE = re.compile(r"^diff --git a/(.+) b/(.+)$")
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 RANGE_NAME = re.compile(r"^measurements-(\d+)-(\d+|on)\.md$")
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -97,7 +98,11 @@ def next_plan(root: Path) -> dict:
         plan["file"] = f"{FOLDER}/measurements-{number(follow)}-on.md"
         plan["notes"].append(f"{path.name} has {room} lines free, under the {ENTRY_ROOM} an entry needs: a new file adds "
                              f"a section to the index and a count in scripts/docs_size.py, and the owner approves it")
-        if ranged and ranged.group(2) != str(number(ids[-1])) and ranged.group(2) != "on":
+        if ranged and ranged.group(2) == "on":
+            plan["notes"].append(f"retitle or rename the closed `-on` file {path.name} (to "
+                                 f"{new_name(ids, int(ranged.group(1)))}, its last entry is {ids[-1]}) and its index "
+                                 f"heading in a commit before the registration, and fix each link to it")
+        elif ranged and ranged.group(2) != str(number(ids[-1])):
             plan["notes"].append(f"rename {path.name} to {new_name(ids, int(ranged.group(1)))} (its name ends at "
                                  f"{ranged.group(2)}, its last entry is {ids[-1]}), and fix each link to it")
     elif ranged and ranged.group(2) not in ("on", str(number(follow))):
@@ -135,9 +140,11 @@ def describe_plan(plan: dict) -> list[str]:
 
 
 def parse_diff(text: str) -> dict[str, Diff]:
-    """A commit's unified diff (zero context, renames found) as the lines each file added and removed."""
+    """A commit's unified diff (zero context, renames found) as the lines each file added and removed.
+
+    Each file is keyed from its `diff --git` line, so a deleted file, a mode-only change and a binary file count too."""
     files: dict[str, Diff] = {}
-    current, status, in_hunk, new_at = None, "modified", False, 0
+    current, in_hunk, new_at = None, False, 0
     for raw in text.splitlines():
         if raw.startswith("@@") and current is not None:
             found = HUNK.match(raw)
@@ -148,13 +155,17 @@ def parse_diff(text: str) -> dict[str, Diff]:
         elif in_hunk and raw.startswith("-"):
             current.removed.append(raw[1:])
         elif raw.startswith("diff --git "):
-            current, status, in_hunk = None, "modified", False
-        elif raw.startswith("new file mode"):
-            status = "new"
-        elif raw.startswith("rename to "):
-            current = files.setdefault(raw[len("rename to "):], Diff("renamed"))
-        elif raw.startswith("+++ ") and raw != "+++ /dev/null":
-            current = files.setdefault(raw[6:], Diff(status))
+            named = GIT_LINE.match(raw)
+            current = files.setdefault(named.group(2), Diff()) if named else None
+            in_hunk = False
+        elif current is not None and raw.startswith("new file mode"):
+            current.status = "new"
+        elif current is not None and raw.startswith("deleted file mode"):
+            current.status = "deleted"
+        elif current is not None and raw.startswith("rename to "):
+            current.status = "renamed"
+        elif current is None and raw.startswith("+++ ") and raw != "+++ /dev/null":
+            current = files.setdefault(raw[6:], Diff())
     return files
 
 
@@ -168,6 +179,25 @@ def _entry_at(root: Path, sha: str, path: str, ident: str):
     return None
 
 
+def _index_lines(diff: Diff, ident: str, new_files: list[str]) -> tuple[bool, list[int]]:
+    """Whether an index diff adds the entry's bullet, and the added lines it may not: anything but that bullet, and,
+    when the registration starts a measurements file, one section heading linking it and one scope line."""
+    mine, heading, scope, other = False, False, False, []
+    for n, t in diff.added:
+        bullet = BULLET.match(t)
+        if not t.strip():
+            continue
+        if bullet and bullet.group(1) == ident:
+            mine = True
+        elif new_files and not heading and t.startswith("## ") and any(f"]({name})" in t for name in new_files):
+            heading = True
+        elif heading and not scope and not t.startswith(("#", "- ")):
+            scope = True
+        else:
+            other.append(n)
+    return mine, other
+
+
 def _registration(root: Path, sha: str, ident: str) -> list[str]:
     short = sha[:10]
     code, parents = git(root, "rev-list", "--parents", "-n", "1", sha)
@@ -178,6 +208,8 @@ def _registration(root: Path, sha: str, ident: str) -> list[str]:
         return [f"cannot read {short}'s diff: fetch full history (git fetch --unshallow)"]
     files = parse_diff(text)
     out, touched, text_at_sha, bulleted = [], False, "", False
+    new_files = [p.rsplit("/", 1)[-1] for p, d in files.items()
+                 if p.startswith(f"{FOLDER}/measurements-") and d.status == "new"]
     for path, diff in sorted(files.items()):
         name = path.rsplit("/", 1)[-1]
         in_folder = path.startswith(f"{FOLDER}/")
@@ -186,7 +218,8 @@ def _registration(root: Path, sha: str, ident: str) -> list[str]:
             lo, hi = (found[1][2], found[1][3]) if found else (0, -1)
             touched = touched or any(lo <= n <= hi for n, _ in diff.added)
             text_at_sha = text_at_sha or ("\n".join(found[0].splitlines()[lo - 1:hi]) if found else "")
-            outside = [n for n, t in diff.added if t.strip() and not lo <= n <= hi] if diff.status != "new" else []
+            header = lo - 1 if found and diff.status == "new" else 0
+            outside = [n for n, t in diff.added if t.strip() and not lo <= n <= hi and n > header]
             if diff.removed:
                 out.append(f"{short} rewrites {len(diff.removed)} line(s) of {path}: a registration only adds {ident}; "
                            f"{FIX_SPLIT}")
@@ -194,10 +227,9 @@ def _registration(root: Path, sha: str, ident: str) -> list[str]:
                 out.append(f"{short} adds {len(outside)} line(s) of {path} outside {ident} (first at line {outside[0]}): "
                            f"{FIX_SPLIT}")
         elif in_folder and (name == "README.md" or name.startswith("index-")):
-            bullets = [BULLET.match(t) for _, t in diff.added]
-            bulleted = bulleted or any(b and b.group(1) == ident for b in bullets)
-            other = [b.group(1) for b in bullets if b and b.group(1) != ident]
-            if diff.removed or other:
+            mine, other = _index_lines(diff, ident, new_files)
+            bulleted = bulleted or mine
+            if diff.removed or other or diff.status == "deleted":
                 out.append(f"{short} changes {path} beyond {ident}'s bullet: {FIX_SPLIT}")
         elif path not in ALLOWED_BESIDE:
             out.append(f"{short} also changes {path}: a registration holds the entry, its index bullet and STATUS.md only; "
@@ -213,10 +245,13 @@ def _registration(root: Path, sha: str, ident: str) -> list[str]:
 
 
 def _samples(root: Path, ident: str, sha: str) -> list[str]:
+    unread = "cannot read the sample history: git {} failed in {}; fix the checkout (or fetch full history) and check again"
     code, listing = git(root, "ls-files")
-    _, when = git(root, "show", "-s", "--format=%ct", sha)
+    if code != 0:
+        return [unread.format("ls-files", root)]
+    code, when = git(root, "show", "-s", "--format=%ct", sha)
     if code != 0 or not when.isdigit():
-        return []
+        return [unread.format(f"show {sha[:10]}", root)]
     key = re.compile(rf"(?:^|/)m0*{number(ident)}[_-]", re.I)
     out = []
     for path in listing.splitlines():
@@ -224,13 +259,16 @@ def _samples(root: Path, ident: str, sha: str) -> list[str]:
         if not (key.search(path) and base.endswith(SAMPLE_SUFFIXES) and any(w in base for w in SAMPLE_WORDS)):
             continue
         code, added = git(root, "log", "--diff-filter=A", "--format=%H %ct", "--", path)
-        rows = [r.split() for r in added.splitlines() if r.strip()]
-        if code != 0 or not rows:
+        if code != 0:
+            out.append(unread.format(f"log {path}", root))
             continue
-        first, stamp = rows[-1]
-        before = git(root, "merge-base", "--is-ancestor", first, sha)[0] == 0 or int(stamp) < int(when)
+        rows = [r.split() for r in added.splitlines() if r.strip()]
+        if not rows:
+            continue
+        newest_add, stamp = rows[0]
+        before = git(root, "merge-base", "--is-ancestor", newest_add, sha)[0] == 0 or int(stamp) < int(when)
         if before:
-            out.append(f"sample file {path} was added in {first[:10]}, not after the registration commit {sha[:10]}: a run "
+            out.append(f"sample file {path} was added in {newest_add[:10]}, not after the registration commit {sha[:10]}: a run "
                        f"made before the registration does not count; run again after registering")
     return out
 
