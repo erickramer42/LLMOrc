@@ -15,6 +15,7 @@ from agent_tools import lane_status
 
 STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "blocked", "unfinished", "question", "stopped", "lost", "failed",
           "unverified", "merged", "closed", "dropped", "stale", "reported", "batched", "done")
+SETTLED = ("merged", "closed", "dropped", "stale", "reported", "done")
 LOCK_WAIT_S = 30.0
 LOCK_STALE_S = 1800.0
 REPLACE_TRIES = 20
