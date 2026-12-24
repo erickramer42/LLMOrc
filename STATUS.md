@@ -118,3 +118,5 @@ holds their history).
   is refused), so a stop or a hard kill of the step ends it. The job cannot allow breakaway: Git Bash then starts
   every native child outside the job, and the step's tree escapes. A fix starts the runner from outside the job, by
   WMI `Win32_Process.Create` or a parent-process attribute naming a process outside it.
+- **#44** pr-watch's attribution COMMENT saves the head record before the `pr_attribution.json` digest, so a head
+  record that cannot be saved posts that COMMENT again each pass (`tasks/pr_watch.py` `_attributed`).

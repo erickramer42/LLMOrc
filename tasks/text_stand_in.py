@@ -50,13 +50,22 @@ def refusal(record: Optional[dict]) -> Optional[str]:
 
 def unwritten(records: Path, project: str, number: int, record: Optional[dict]) -> Optional[str]:
     """Why a text hold on the pull request leaves its head not approvable when the head record keeps no stand-in
-    (its write failed, or the hold came from another head), read from the pull request's hold, or None."""
+    (its write failed, or the hold came from another head), or None: the text part of the pull request's hold, else a
+    held COMMENT or REQUEST_CHANGES at the head in the held texts, released or not, until that text posts. A file
+    that cannot be read raises, which refuses too."""
     if held(record):
         return None
     path = records / post_text.HOLDS
     why = str((json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {})
               .get(project, {}).get(str(number)) or "")
-    return f"a text hold stands and the head record keeps no stand-in: {why}" if post_text.TEXT in why else None
+    if post_text.TEXT in why:
+        return f"a text hold stands and the head record keeps no stand-in: {why}"
+    found = post_text.load(records).get(project, {}).get(str(number)) or {}
+    what = str(found.get("what") or "")
+    if (any(what.startswith(f"the {event} review at ") for event in NOT_APPROVABLE)
+            and found.get("head") == (record or {}).get("head", found.get("head"))):
+        return f"{what} is held for its text, not yet posted, and the head record keeps no stand-in"
+    return None
 
 
 def refusal_or_hold(records: Path, project: str, number: int, record: Optional[dict]) -> Optional[str]:

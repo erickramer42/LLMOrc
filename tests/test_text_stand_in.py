@@ -81,8 +81,16 @@ class StandIns(PullTestCase):
             line = pr_watch._text_held(self.board, proj, {"number": 5, "head": HA}, self.held(REQUEST_CHANGES))
         name = pr_review.record_path(self.board, "owner/demo", 5, HA).name
         self.assertIn(f"{name} not written: [Errno 13] in use", line)
+        records = self.board.dir.parent
         self.assertIn("a text hold stands and the head record keeps no stand-in",
-                      text_stand_in.refusal_or_hold(self.board.dir.parent, "demo", 5, self.head_record(HA)))
+                      text_stand_in.refusal_or_hold(records, "demo", 5, self.head_record(HA)))
+        pr_watch.hold(self.board, "demo", 5, None)
+        self.assertEqual(pr_watch.holds(self.board, "demo"), {})
+        self.assertIn(f"the REQUEST_CHANGES review at {HA[:12]} is held for its text, not yet posted",
+                      text_stand_in.refusal_or_hold(records, "demo", 5, self.head_record(HA)))
+        with post_text.released(records, "demo", 5, HA):
+            post_text.sent("A robust review.", REQUEST_CHANGES)
+        self.assertIsNone(text_stand_in.refusal_or_hold(records, "demo", 5, self.head_record(HA)))
 
     def test_a_held_texts_file_that_cannot_be_written_still_leaves_the_stand_in(self):
         self.save(HA)
