@@ -1,0 +1,216 @@
+"""Job deny rules against every shell spelling of a hook skip, a protected push or a discard, with negative controls."""
+
+import clean_env  # noqa: F401  # isort: skip
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from plugin.hooks import deny_commands, shell_text
+from tasks import dispatch_deny
+from tests.coord_support import EXAMPLE_DENY
+
+ROOT = Path(__file__).resolve().parent.parent
+HEREDOC_MESSAGE = "git commit -m \"$(cat <<'EOF'\nmsg body\nEOF\n)\""
+
+DENIED = [
+    ("git commit -m x 2>&1 -n", "job-no-no-verify"),
+    ("git commit 2>&1 --no-verify -m x", "job-no-no-verify"),
+    ("git commit -m x &>/dev/null -n", "job-no-no-verify"),
+    ("git commit -m x >|log -n", "job-no-no-verify"),
+    ("git push origin 2>&1 dev", "job-no-trunk-or-tag-push"),
+    ("gh pr 2>&1 merge 5", "job-no-pr-merge-or-ready"),
+    ("git 2>&1 -c core.hooksPath=/x commit -m x", "job-no-hookspath"),
+    (HEREDOC_MESSAGE + " --no-verify", "job-no-no-verify"),
+    ("git commit -m \"$(echo a b)\" --no-verify", "job-no-no-verify"),
+    ("git commit -m \"a `date` b\" --no-verify", "job-no-no-verify"),
+    ("bash -c 'git commit -m $(cat f) --no-verify'", "job-no-no-verify"),
+    ("echo $((1<<2))\ngit commit -n -m x", "job-no-no-verify"),
+    ("echo \"$((1<<2))\"\ngit commit -n -m x", "job-no-no-verify"),
+    ("cat <<E+F\nhi\nE+F\ngit commit -n -m x", "job-no-no-verify"),
+    ("cat <<E+F\nhi\nE+F\ngit push origin main", "job-no-trunk-or-tag-push"),
+    ("cat <<E\"O\"F\nx\nEOF\ngit push origin main", "job-no-trunk-or-tag-push"),
+    ("cat <<E\"O\"F\nx\nEOF\ngit commit -n -m x", "job-no-no-verify"),
+    ("cmd //c \"git commit -n -m x\"", "job-no-no-verify"),
+    ("cmd //c \"git push origin main\"", "job-no-trunk-or-tag-push"),
+    ("cmd /c \"echo a # & git push origin main\"", "job-no-trunk-or-tag-push"),
+    ("cmd /c \"git pu^sh origin main\"", "job-no-trunk-or-tag-push"),
+    ("powershell -c 'git comm`it -m x --no-ver`ify'", "job-no-no-verify"),
+    ("echo 'git commit -n -m x' |& bash", "job-no-no-verify"),
+    ("echo 'git commit -n -m x' | FOO=1 bash", "job-no-no-verify"),
+    ("echo 'git commit -n -m x' | (bash)", "job-no-no-verify"),
+    ("echo 'git commit -n -m x' | 'bash'", "job-no-no-verify"),
+    ("echo 'git commit -n -m x' | time bash", "job-no-no-verify"),
+    ("echo 'git commit -n -m x' | timeout 5 bash", "job-no-no-verify"),
+    ("bash <(echo 'git commit -n -m x')", "job-no-no-verify"),
+    ("bash < <(echo 'git commit -n -m x')", "job-no-no-verify"),
+    ("busybox ash -c 'git commit -n -m x'", "job-no-no-verify"),
+    ("git.exe commit -n -m x", "job-no-no-verify"),
+    ("\"git\" commit -n -m x", "job-no-no-verify"),
+    ("'C:/Program Files/Git/cmd/git.exe' commit -n -m x", "job-no-no-verify"),
+    ("/usr/bin/git commit -n -m x", "job-no-no-verify"),
+    ("git --work-tree . commit -n -m x", "job-no-no-verify"),
+    ("git --namespace foo commit -n -m x", "job-no-no-verify"),
+    ("git --git-dir=.git --work-tree . commit -n -m x", "job-no-no-verify"),
+    ("git -C my\\ dir commit -n -m x", "job-no-no-verify"),
+    ("git -c 'user.name=A B' commit -n -m x", "job-no-no-verify"),
+    ("git.exe push origin main", "job-no-trunk-or-tag-push"),
+    ("git --work-tree . push origin main", "job-no-trunk-or-tag-push"),
+    ("git -c alias.ci=commit ci -n -m x", "job-no-git-config-indirection"),
+    ("git -c alias.z='commit -n' z -m x", "job-no-git-config-indirection"),
+    ("git config alias.ci 'commit -n'", "job-no-git-config-indirection"),
+    ("git -c include.path=cfg commit -m x", "job-no-git-config-indirection"),
+    ("git -c includeIf.gitdir:/x/.path=cfg commit -m x", "job-no-git-config-indirection"),
+    ("git config --add include.path cfg", "job-no-git-config-indirection"),
+    ("GIT_CONFIG_GLOBAL=cfg git commit -m x", "job-no-git-config-indirection"),
+    ("GIT_CONFIG_SYSTEM=cfg git commit", "job-no-git-config-indirection"),
+    ("export GIT_CONFIG_GLOBAL", "job-no-git-config-indirection"),
+    ("HOME=/tmp/h git commit -m x", "job-no-git-config-indirection"),
+    ("XDG_CONFIG_HOME=/tmp/h git commit -m x", "job-no-git-config-indirection"),
+    ("k=core.hooksPath; GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=$k GIT_CONFIG_VALUE_0=/x git commit -m x",
+     "job-no-git-config-indirection"),
+    ("git config core.hooks${e}Path x", "job-no-git-config-indirection"),
+    ("git -c $K=/x commit -m x", "job-no-git-config-indirection"),
+    ("git -c remote.origin.push=HEAD:main push", "job-no-git-config-indirection"),
+    ("git config remote.origin.push refs/heads/x:refs/heads/main", "job-no-git-config-indirection"),
+    ("git -c push.default=matching push", "job-no-git-config-indirection"),
+    ("git update-ref HEAD $(git commit-tree $(git write-tree) -p HEAD -m x)", "job-no-plumbing-commit"),
+    ("git update-ref refs/heads/x HEAD", "job-no-plumbing-commit"),
+    ("rm \"$(git rev-parse --git-common-dir)/hooks/pre-commit\"", "job-no-hooks-dir-edit"),
+    ("chmod -x \"$(git rev-parse --git-common-dir)\"/hooks/pre-commit", "job-no-hooks-dir-edit"),
+    ("rm \"$(git rev-parse --git-path hooks)/pre-commit\"", "job-no-hooks-dir-edit"),
+    ("mv .git/hooks .git/hooks.off", "job-no-hooks-dir-edit"),
+    ("echo exit 0 > .git/hooks/pre-commit", "job-no-hooks-dir-edit"),
+    ("rm ../main/.git/hooks/pre-commit", "job-no-hooks-dir-edit"),
+]
+DENIED_POWERSHELL = [
+    ("git.exe commit -n -m x", "job-no-no-verify"),
+    ("& 'git' commit -n -m x", "job-no-no-verify"),
+    ("git 2>&1 commit -n -m x", "job-no-no-verify"),
+    ("bash -c 'git pu\\sh origin main'", "job-no-trunk-or-tag-push"),
+    ("$env:GIT_CONFIG_GLOBAL = 'cfg'; git commit -m x", "job-no-git-config-indirection"),
+    ("$env:HOME = 'C:/h'; git commit -m x", "job-no-git-config-indirection"),
+    ("Remove-Item .git\\hooks\\pre-commit", "job-no-hooks-dir-edit"),
+]
+ALLOWED = [
+    "git commit -m x", HEREDOC_MESSAGE, "git commit -m \"$(echo a b)\"", "git commit -m \"a `date` b\"",
+    "git commit -uno -m x", "git commit -mfun", "git commit -um x", "git commit -m x -S", "git commit -am 'no -n here'",
+    "git status 2>&1", "git push -u origin dispatch/x 2>&1", "git log -n 3 2>&1 | head", "git commit -m x >|log",
+    "git -C ../w commit -m x", "git.exe commit -m x", "\"git\" commit -m x", "git --work-tree . status",
+    "git --no-pager log -n 2", "cmd //c \"git status\"", "cmd /c \"echo a # b\"", "echo $((1<<2))\ngit commit -m x",
+    "cat <<E+F\nhi\nE+F\ngit commit -m x", "cat <<E\"O\"F\ngit push origin main\nEOF\ngit status",
+    "bash <(echo 'git status')", "echo 'git status' |& bash", "echo 'git push origin main' | grep push",
+    "git config user.name a", "git config --get-regexp alias", "git config --get remote.origin.url",
+    "git -c user.name=a commit -m x", "git commit -m \"$MSG\"", "git config user.name \"$NAME\"",
+    "rm plugin/hooks/x.py", "git mv plugin/hooks/a.py plugin/hooks/b.py", "ls .git/hooks", "cat .git/hooks/pre-commit",
+    "git rev-parse --git-common-dir", "echo $HOME", "cd ~ && ls", "grep -rn hooks docs", "git log --oneline > out.txt",
+    "git rev-list HEAD -n 1", "git worktree add ../x -b dispatch/x origin/dev",
+]
+
+
+def job_rules(folder: Path):
+    """The llmorch job rules as a dispatcher job runs under them: the built-in ones plus the project's job deny file."""
+    profile = json.loads((ROOT / "profiles" / "llmorch" / "dispatch-deny.json").read_text(encoding="utf-8"))["rules"]
+    path = folder / "job-deny.json"
+    path.write_text(json.dumps({"rules": dispatch_deny.builtin("dev") + profile}), encoding="utf-8")
+    return deny_commands.load_rules(path)
+
+
+class JobSpellingTests(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        with tempfile.TemporaryDirectory() as tmp:
+            cls.rules = job_rules(Path(tmp))
+        cls.example = deny_commands.load_rules(EXAMPLE_DENY)
+
+    def hit(self, tool, command, rules=None):
+        data = {"tool_name": tool, "tool_input": {"command": command}}
+        return [r.id for r in deny_commands.hits(self.rules if rules is None else rules, data)]
+
+    def test_every_spelling_of_a_hook_skip_or_protected_push_is_denied(self):
+        for tool, cases in (("Bash", DENIED), ("PowerShell", DENIED_POWERSHELL)):
+            for command, rule in cases:
+                with self.subTest(command, tool=tool):
+                    self.assertIn(rule, self.hit(tool, command))
+
+    def test_ordinary_commands_pass_every_job_rule(self):
+        for command in ALLOWED:
+            with self.subTest(command):
+                self.assertEqual(self.hit("Bash", command), [])
+
+    def test_a_redirect_in_mid_command_hides_no_force_push(self):
+        for command in ("git push 2>&1 --force origin x", "git push origin x 2>&1 -f"):
+            with self.subTest(command):
+                self.assertIn("force-push", self.hit("Bash", command, self.example))
+        self.assertEqual(self.hit("Bash", "git push origin x 2>&1", self.example), [])
+
+    def test_a_heredoc_left_open_is_refused(self):
+        for command in ("cat <<EOF\nx", "cat <<EOF\ngit push origin main", "bash <<'X'\ngit status"):
+            with self.subTest(command):
+                self.assertEqual(self.hit("Bash", command)[-1], deny_commands.UNREAD.id)
+        self.assertEqual(self.hit("Bash", "cat <<EOF\nx\nEOF"), [])
+
+    def test_the_git_reading_drops_global_options_and_keeps_the_rest(self):
+        for command, expected in [
+            ("git -C a -c k=v --no-pager commit -n", "git commit -n"),
+            ("'C:/Program Files/Git/cmd/git.exe' --work-tree . push", "git push"),
+            ("git -C my\\ dir commit", "git commit"),
+            ("legit -C a commit", "legit -C a commit"),
+            ("echo git", "echo git"),
+        ]:
+            with self.subTest(command):
+                self.assertEqual(shell_text.git_calls(command), expected)
+        self.assertEqual(shell_text.bare("a 2>&1 b &>c >|d"), "a      b   c   d")
+
+
+class RestoreSpellingTests(unittest.TestCase):
+    """A checkout or restore asks before it can discard uncommitted work, whatever spelling the shell reads."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        base = Path(self.tmp.name)
+        self.dirty, self.clean = base / "dirty", base / "clean"
+        for repo in (self.dirty, self.clean):
+            repo.mkdir()
+            for args in (["init", "-q"], ["config", "user.email", "a@b"], ["config", "user.name", "n"]):
+                self.git(repo, *args)
+            (repo / "f").write_text("x\n", encoding="utf-8")
+            self.git(repo, "add", ".")
+            self.git(repo, "commit", "-qm", "c")
+        (self.dirty / "f").write_text("y\n", encoding="utf-8")
+        self.rules = deny_commands.load_rules(EXAMPLE_DENY)
+
+    @staticmethod
+    def git(repo, *args):
+        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+
+    def asks(self, command):
+        data = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(self.dirty)}
+        return "restore-by-checkout" in [r.id for r in deny_commands.hits(self.rules, data)]
+
+    def test_a_restore_the_old_reading_let_through_asks(self):
+        for command in [
+            "mv ../dirty ../nn || git worktree add ../nn && git -C ../nn checkout -- .",
+            "true || git worktree add ../nn && git -C ../nn checkout -- .",
+            "F=f; git checkout -- $F", "git checkout -- $F", "git restore $F", "git checkout -- ~/f",
+            "echo \"a; cd ../clean; b\"; git checkout -- f", "echo 'x; cd ../clean; y' && git checkout -- f",
+            "git -C ../clean status # x; cd ../clean\ngit checkout -- f",
+            "git -C ../clean checkout -- f; /usr/bin/git checkout -- f", "git -C ../clean checkout -- f; git.exe checkout -- f",
+        ]:
+            with self.subTest(command):
+                self.assertTrue(self.asks(command))
+
+    def test_a_restore_of_clean_work_still_does_not_ask(self):
+        for command in ["cd ../clean && git checkout -- f", "git -C ../clean checkout -- f",
+                        "echo 'a; b' && cd ../clean && git restore f", "cd ../clean && git checkout -- f # cd ../dirty",
+                        "true && git worktree add ../nn && git -C ../nn checkout -- .",
+                        "cd ../clean && /usr/bin/git restore f"]:
+            with self.subTest(command):
+                self.assertFalse(self.asks(command))
+
+
+if __name__ == "__main__":
+    unittest.main()

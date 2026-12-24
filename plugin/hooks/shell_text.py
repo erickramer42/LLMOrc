@@ -1,4 +1,4 @@
-"""The text of a shell command that runs, read the way the shell reads it: line continuations joined, quoted text that holds whitespace, heredoc bodies fed to a non-shell command, here-strings and comments blanked, an empty quote pair inside a word dropped and a quoted word's `;`, `&` and `|` blanked; quoted words, a quoted command word, `$(...)`, backticks, `bash -c` and `eval` strings, text piped into a shell, wsl targets and shell heredocs stay."""
+"""The text of a shell command that runs, read the way the shell reads it: line continuations joined, quoted text that holds whitespace, heredoc bodies fed to a non-shell command, here-strings and comments blanked, an empty quote pair inside a word dropped and a quoted word's `;`, `&` and `|` blanked; quoted words, a quoted command word, `$(...)`, backticks, `bash -c`, `cmd /c` and `eval` strings (each read as the shell that runs it reads it), text piped or process-substituted into a shell, wsl targets and shell heredocs stay. read() adds texts that only widen what a rule sees: substitutions moved after their command, `&` and `|` redirects blanked, git calls spelled `git <subcommand>`."""
 
 import bisect
 import re
@@ -6,23 +6,27 @@ from typing import List, NamedTuple, Optional, Set, Tuple
 
 KEEP = frozenset("\\$`")
 SEPARATORS = re.compile(r"[;&|\n(`]")
-SHELL_NAME = r"(?:bash|sh|zsh|dash|ksh|pwsh|powershell|cmd)(?:\.exe)?"
+SHELL_NAME = r"(?:bash|sh|zsh|dash|ksh|mksh|ash|yash|fish|csh|tcsh|pwsh|powershell|cmd)(?:\.exe)?"
 EVAL_NAME = r"(?:eval|iex|invoke-expression)"
 WSL_NAME = r"wsl(?:\.exe)?"
 SHELL_WORD = re.compile(r"(?<![\w.-])(?:[\w.-]*[/\\])?" + SHELL_NAME + r"(?![\w.-])", re.I)
 EVAL_WORD = re.compile(r"(?<![\w.-])" + EVAL_NAME + r"(?![\w.-])", re.I)
 SHELL_OR_EVAL = re.compile(SHELL_WORD.pattern + "|" + EVAL_WORD.pattern, re.I)
-PIPE_INTO_SHELL = re.compile(r"(?<!\|)\|(?!\|)\s*(?:(?:sudo|env|exec|command|nohup|xargs)(?:\s+-[^\s;&|]+|\s+\w+=[^\s;&|]*)*\s+)*"
-                             r"(?:[\w.:-]*[/\\])*(?:" + SHELL_NAME + "|" + EVAL_NAME + r")(?![\w.-])", re.I)
-STOPS = re.compile(r"[;&\n]")
+PIPE_INTO_SHELL = re.compile(r"(?<!\|)\|(?!\|)&?\s*(?:[({]\s*|(?:sudo|env|exec|command|nohup|xargs|time|winpty|nice|stdbuf|busybox)"
+                             r"(?:\s+-[^\s;&|]+|\s+\w+=[^\s;&|]*)*\s+|timeout(?:\s+-[^\s;&|]+)*\s+[^\s;&|]+\s+|\w+=[^\s;&|]*\s+)*"
+                             r"[\"']?(?:[\w.:-]*[/\\])*(?:" + SHELL_NAME + "|" + EVAL_NAME + r")[\"']?(?![\w.-])", re.I)
+STOPS = re.compile(r"[;\n]|(?<![|<>])&(?!>)")
 LETTERS = re.compile(r"[a-z]*", re.I)
-HEREDOC = re.compile(r"""<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|(\\?)([\w.-]+))""")
+HEREDOC_START = re.compile(r"<<(-?)[ \t]*")
+WORD_END = frozenset(" \t\r\n;&|<>()")
+CMD_FLAGS = frozenset(["/c", "//c", "/k", "//k"])
+REDIRECT = re.compile(r"(?:\d+|\*)?(?:[<>]&(?:\d+-?|-)?|&>>?)|>\|")
 HERE_STRING = re.compile(r"@(['\"])[ \t]*\r?\n")
 CONTINUATION = re.compile(r"\\\r?\n")
 IN_WORD = re.compile(r"[;&|]")
 QUOTED_ESCAPE = re.compile(r'\\([$`"\\])')
 QUOTED_TICK = re.compile(r"`(.)", re.S)
-PLAIN = re.compile(r"[^\\'\"$`#<\n@]+")
+PLAIN = re.compile(r"[^\\'\"$`#<\n@(^]+")
 ESCAPED_BLANK = frozenset(";&|()<>`")
 ANSI_ESCAPE = re.compile(r"\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|c.|.)", re.S)
 ANSI_SIMPLE = {"a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v",
@@ -62,7 +66,12 @@ def _quote_end(text: str, i: int, powershell: bool) -> int:
         c = text[i]
         if c == quote:
             return i
-        if quote == '"' and text.startswith("$(", i):
+        if quote == '"' and text.startswith("$((", i) and not powershell:
+            end = _arith_end(text, i + 3)
+            if end < 0:
+                return -1
+            i = end - 1
+        elif quote == '"' and text.startswith("$(", i):
             end = _paren_end(text, i + 2)
             if end < 0:
                 return -1
@@ -78,11 +87,52 @@ def _quote_end(text: str, i: int, powershell: bool) -> int:
     return -1
 
 
-def _delimiter(match: "re.Match[str]") -> Tuple[str, bool, bool]:
-    """The word, whether leading tabs are stripped, and whether the word was quoted, of a heredoc head."""
-    quoted = match.group(2) if match.group(2) is not None else match.group(3)
-    word = quoted if quoted is not None else match.group(5)
-    return word, match.group(1) == "-", quoted is not None or bool(match.group(4))
+class _Head(NamedTuple):
+    end: int
+    word: str
+    tabs: bool
+    quoted: bool
+
+
+def _head(text: str, i: int) -> Optional[_Head]:
+    """The heredoc head at text[i]: the index after it, its delimiter as the shell reads the whole word (quotes and
+    escapes removed, so `E"O"F` is `EOF` and `E+F` stays whole), whether leading tabs are stripped, and whether any part
+    of the word was quoted; None when no word follows."""
+    start = HEREDOC_START.match(text, i)
+    if start is None:
+        return None
+    j, word, quoted = start.end(), [], False
+    while j < len(text) and text[j] not in WORD_END:
+        c = text[j]
+        if c in "'\"":
+            end = text.find(c, j + 1)
+            if end < 0 or "\n" in text[j:end]:
+                return None
+            word.append(text[j + 1:end])
+            quoted, j = True, end + 1
+        elif c == "\\" and j + 1 < len(text) and text[j + 1] != "\n":
+            word.append(text[j + 1])
+            quoted, j = True, j + 2
+        else:
+            word.append(c)
+            j += 1
+    if not word:
+        return None
+    return _Head(j, "".join(word), start.group(1) == "-", quoted)
+
+
+def _arith_end(text: str, i: int) -> int:
+    """The index after the `))` closing an arithmetic `$((` or `((` whose text starts at i, or -1; a `<<` in it is a shift."""
+    depth = 2
+    while i < len(text):
+        if text[i] == "(":
+            depth += 1
+        elif text[i] == ")":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return -1
 
 
 def _body(text: str, start: int, delimiter: str, tabs: bool) -> Tuple[int, int]:
@@ -111,12 +161,18 @@ def _paren_end(text: str, i: int) -> int:
             if end < 0:
                 return -1
             i = end
+        elif text.startswith("$((", i):
+            end = _arith_end(text, i + 3)
+            if end < 0:
+                return -1
+            i = end
+            continue
         elif text.startswith("<<<", i):
             i += 2
-        elif c == "<" and HEREDOC.match(text, i):
-            head = HEREDOC.match(text, i)
-            pending.append(_delimiter(head)[:2])
-            i = head.end()
+        elif c == "<" and _head(text, i):
+            head = _head(text, i)
+            pending.append((head.word, head.tabs))
+            i = head.end
             continue
         elif c == "\n" and pending:
             for word, tabs in pending:
@@ -157,6 +213,7 @@ class _Seen:
         self.found: Set[str] = set()
         self.nonblank = False
         self.name = ""
+        self.shell = ""
         self.flag, self.flag_letters, self.flag_c = "", True, False
 
     def feed(self, piece: str) -> None:
@@ -185,7 +242,7 @@ class _Seen:
                 continue
             chunk = run.group()
             rest = chunk if self.flag else chunk[1:]
-            self.flag = (self.flag + chunk)[:3]
+            self.flag = (self.flag + chunk)[:4]
             self.flag_letters = self.flag_letters and bool(LETTERS.fullmatch(rest))
             self.flag_c = self.flag_c or "c" in rest.lower()
             self.nonblank = True
@@ -196,11 +253,21 @@ class _Seen:
         return {kind for kind, name in NAMES if name.fullmatch(self.name)}
 
     def close_name(self) -> None:
-        self.found |= self.named()
+        kinds = self.named()
+        if "shell" in kinds:
+            self.shell = self.name.lower()
+        self.found |= kinds
         self.name = ""
 
+    def shell_mode(self) -> str:
+        """How the last shell named in the command reads a string it runs: "ps", "cmd", "sh", or "" when none is named."""
+        name = self.shell or (self.name.lower() if "shell" in self.named() else "")
+        name = name[:-4] if name.endswith(".exe") else name
+        return "ps" if name in ("pwsh", "powershell") else "cmd" if name == "cmd" else "sh" if name else ""
+
     def flagged(self) -> bool:
-        return bool(self.flag) and (self.flag[0] == "-" and self.flag_letters and self.flag_c or self.flag.lower() == "/c")
+        """A shell's -c (any letter cluster holding c) or cmd's /c or /k, which Git Bash passes written as //c."""
+        return bool(self.flag) and (self.flag[0] == "-" and self.flag_letters and self.flag_c or self.flag.lower() in CMD_FLAGS)
 
     def close_flag(self) -> None:
         if self.flagged():
@@ -221,9 +288,12 @@ class _Seen:
 
 class _Scan:
     def __init__(self, text: str, powershell: bool, targets: bool, expand_live: bool = False, all_live: bool = False,
-                 unescape: bool = False):
+                 unescape: bool = False, lift: bool = False, cmd: bool = False):
         self.s, self.ps, self.targets, self.unescape = text, powershell, targets, unescape
         self.expand_live, self.all_live = expand_live or all_live, all_live
+        self.lift, self.cmd = lift, cmd
+        self.lifted: List[str] = []
+        self.substituted = False
         self.out: List[str] = []
         self.seen = _Seen()
         self.i = 0
@@ -244,10 +314,29 @@ class _Scan:
         self.emit(self.s[start:])
         self.i = len(self.s)
 
-    def sub(self, text: str, expand: bool = False, everything: bool = False) -> str:
-        """The live text of code inside the command; a quote it leaves open keeps its rest as written but does not mark the
-        command open, since a quoted string is read as code by its words alone."""
-        return _Scan(text, self.ps, self.targets, expand or self.expand_live, everything, self.unescape).run()
+    def sub(self, text: str, expand: bool = False, everything: bool = False, mode: str = "") -> str:
+        """The live text of code inside the command, read as the shell of mode reads it ("ps", "cmd" or "sh"; "" for this
+        one); a quote it leaves open keeps its rest as written but does not mark the command open, since a quoted string
+        is read as code by its words alone."""
+        ps, cmd = (mode == "ps", mode == "cmd") if mode else (self.ps, self.cmd)
+        scan = _Scan(text, ps, self.targets, expand or self.expand_live, everything, self.unescape, self.lift, cmd)
+        found = scan.run()
+        self.substituted = self.substituted or scan.substituted
+        return found
+
+    def code(self, text: str) -> str:
+        """A string the shell runs, read with the escapes and quotes of the shell named to run it."""
+        mode = "" if self.all_live or self.seen.has("eval") else self.seen.shell_mode()
+        return self.sub(text, True, mode=mode)
+
+    def substitution(self, code: str) -> str:
+        """The text a substitution's code leaves in place: the code between newlines, or with lift a blank where it stood
+        and the code after the whole command, so the words around it stay one command."""
+        self.substituted = True
+        if not self.lift:
+            return "\n" + code + "\n"
+        self.lifted.append(code)
+        return " "
 
     def pipe_after(self, i: int) -> bool:
         """Whether the text from i to the next `;`, `&` or newline pipes into a shell."""
@@ -279,7 +368,14 @@ class _Scan:
         return self.expand_live or self.string_is_code()
 
     def expansion(self, text: str, i: int) -> Optional[Tuple[str, int]]:
-        """The code of a `$(...)` or backtick substitution starting at text[i] and the index after it."""
+        """The code of a `$(...)` or backtick substitution starting at text[i] and the index after it; an arithmetic
+        `$((...))` stays as written."""
+        if text.startswith("$((", i) and not self.ps:
+            end = _arith_end(text, i + 3)
+            if end < 0:
+                self.open = True
+                return text[i:], len(text)
+            return text[i:end], end
         if text.startswith("$(", i):
             end = _paren_end(text, i + 2)
             kind = 2
@@ -291,7 +387,7 @@ class _Scan:
         if end < 0:
             self.open = True
             return text[i:], len(text)
-        return "\n" + self.sub(text[i + kind:end]) + "\n", end + 1
+        return self.substitution(self.sub(text[i + kind:end])), end + 1
 
     def single(self) -> None:
         s, i = self.s, self.i
@@ -301,7 +397,7 @@ class _Scan:
             return
         inner = s[i + 1:end]
         if self.string_is_code(end + 1):
-            self.emit("'\n" + self.sub(inner, True) + "\n'")
+            self.emit("'\n" + self.code(inner) + "\n'")
         elif self.string_is_target():
             self.emit("'" + inner + "'")
         else:
@@ -329,15 +425,40 @@ class _Scan:
         inner = s[i + 1:end] if self.ps else CONTINUATION.sub("", s[i + 1:end])
         if self.string_is_code(end + 1):
             code = inner if self.ps else re.sub(r'\\(["\\$`])', r"\1", inner)
-            self.emit('"\n' + self.sub(code, True) + '\n"')
+            self.emit('"\n' + self.code(code) + '\n"')
         elif self.string_is_target():
             self.emit(s[i:end + 1])
+        elif not self.targets and ("$(" in inner or "`" in inner and not self.ps) and not self.literal_space(inner):
+            self.emit('"' + self.blanked(inner, keep=True) + '"')
         else:
             self.emit(self.argument('"', inner, self.blanked(inner)))
         self.i = end + 1
 
-    def blanked(self, text: str) -> str:
-        """A double-quoted string's text with only its substitutions live."""
+    def literal_space(self, text: str) -> bool:
+        """Whether a double-quoted string holds whitespace outside its substitutions: a message, not one word."""
+        i = 0
+        while i < len(text):
+            if text.startswith("$((", i) and not self.ps:
+                end = _arith_end(text, i + 3) - 1
+                if end < 0:
+                    return True
+                i = end + 1
+            elif text.startswith("$(", i) or text[i] == "`" and not self.ps:
+                end = _paren_end(text, i + 2) if text[i] == "$" else _backtick_end(text, i + 1)
+                if end < 0:
+                    return True
+                i = end + 1
+            elif text[i] == ("`" if self.ps else "\\"):
+                i += 2
+            elif text[i].isspace():
+                return True
+            else:
+                i += 1
+        return False
+
+    def blanked(self, text: str, keep: bool = False) -> str:
+        """A double-quoted string's text with only its substitutions live; keep leaves the rest of one word as written
+        (as `"$(git rev-parse --git-dir)/hooks"`), its `;`, `&` and `|` blanked."""
         parts, i = [], 0
         escape = "`" if self.ps else "\\"
         while i < len(text):
@@ -346,10 +467,10 @@ class _Scan:
                 parts.append(found[0])
                 i = found[1]
             elif text[i] == escape:
-                parts.append(text[i] + _blank(text[i + 1:i + 2]))
+                parts.append(text[i] + (IN_WORD.sub(" ", text[i + 1:i + 2]) if keep else _blank(text[i + 1:i + 2])))
                 i += 2
             else:
-                parts.append(_blank(text[i]))
+                parts.append(IN_WORD.sub(" ", text[i]) if keep else _blank(text[i]))
                 i += 1
         return "".join(parts)
 
@@ -363,7 +484,7 @@ class _Scan:
         raw = s[self.i + 2:i]
         text = _ansi(raw)
         if self.string_is_code(i + 1):
-            self.emit("$'\n" + self.sub(text, True) + "\n'")
+            self.emit("$'\n" + self.code(text) + "\n'")
         elif self.targets or any(c.isspace() for c in text):
             self.emit("$'" + _blank(raw) + "'")
         else:
@@ -379,7 +500,7 @@ class _Scan:
             return
         inner = self.s[head.end():close.start()]
         if self.string_is_code(close.end()):
-            self.emit("@" + quote + "\n" + self.sub(inner, True) + "\n" + quote + "@")
+            self.emit("@" + quote + "\n" + self.code(inner) + "\n" + quote + "@")
         else:
             self.emit("@" + quote + (self.blanked(inner) if quote == '"' else _blank(inner)) + quote + "@")
         self.i = close.end()
@@ -416,8 +537,27 @@ class _Scan:
         if end < 0:
             self.rest(i)
             return
-        self.emit("\n" + self.sub(s[i + kind:end], True, True) + "\n")
+        self.emit(self.substitution(self.sub(s[i + kind:end], True, True)))
         self.i = end + 1
+
+    def process_substitution(self) -> None:
+        """A `<(...)` or `>(...)` given to a shell or eval, whose output the shell runs: its quoted words are code too."""
+        end = _paren_end(self.s, self.i + 2)
+        if end < 0:
+            self.rest(self.i)
+            return
+        self.emit("\n" + self.sub(self.s[self.i + 2:end], True, True) + "\n")
+        self.i = end + 1
+
+    def arithmetic(self) -> None:
+        """An arithmetic `$((...))` or `((...))`, kept as written: a `<<` in it is a shift, not a heredoc."""
+        start = self.i + (3 if self.s[self.i] == "$" else 2)
+        end = _arith_end(self.s, start)
+        if end < 0:
+            self.rest(self.i)
+            return
+        self.emit(self.s[self.i:end])
+        self.i = end
 
     def comment(self) -> None:
         end = self.s.find("\n", self.i)
@@ -434,18 +574,22 @@ class _Scan:
         j = bisect.bisect_left(self.lines, i)
         return self.shells[k][1] <= (self.lines[j] if j < len(self.lines) else len(self.s))
 
-    def heredoc(self, match: "re.Match[str]") -> None:
-        shell = self.seen.has("shell") or self.seen.has("eval") or self.shell_ahead(match.end())
-        self.pending.append((*_delimiter(match), shell))
-        self.emit("<<" + " " * (match.end() - match.start() - 2))
-        self.i = match.end()
+    def heredoc(self, head: _Head) -> None:
+        shell = self.seen.has("shell") or self.seen.has("eval") or self.shell_ahead(head.end)
+        self.pending.append((head.word, head.tabs, head.quoted, shell))
+        self.emit("<<" + " " * (head.end - self.i - 2))
+        self.i = head.end
 
     def bodies(self) -> None:
+        """The bodies of the heredocs opened on the line just ended; one whose delimiter never comes marks the command
+        open, since its body would swallow every line after it."""
         s = self.s
         self.emit("\n")
         self.i += 1
         for delimiter, tabs, quoted, shell in self.pending:
             end, after = _body(s, self.i, delimiter, tabs)
+            if end == len(s):
+                self.open = True
             body = s[self.i:end]
             if shell:
                 self.emit(self.sub(body) + "\n")
@@ -467,13 +611,25 @@ class _Scan:
         return "".join(found)
 
     def comment_start(self) -> bool:
-        return self.i == 0 or self.s[self.i - 1] in " \t\n;&|("
+        """A `#` that starts a comment; cmd has none."""
+        return not self.cmd and (self.i == 0 or self.s[self.i - 1] in " \t\n;&|(")
+
+    def arithmetic_ahead(self, c: str) -> bool:
+        if self.ps or self.cmd:
+            return False
+        if c == "$":
+            return self.s.startswith("$((", self.i)
+        return c == "(" and self.s.startswith("((", self.i) and (self.i == 0 or self.s[self.i - 1] in " \t\n;&|(")
 
     def step(self, c: str) -> None:
         """One construct at self.i that is not an escape or a quote."""
         s = self.s
-        here = HEREDOC.match(s, self.i) if c == "<" and not self.ps else None
-        if s.startswith("<<<", self.i):
+        here = _head(s, self.i) if c == "<" and not self.ps and not self.cmd else None
+        if self.arithmetic_ahead(c):
+            self.arithmetic()
+        elif c in "<>" and s.startswith("(", self.i + 1) and not self.ps and (self.seen.has("shell") or self.seen.has("eval")):
+            self.process_substitution()
+        elif s.startswith("<<<", self.i):
             self.emit("<<<")
             self.i += 3
         elif c == "$" and s.startswith("$'", self.i) and not self.ps:
@@ -502,7 +658,9 @@ class _Scan:
         s, n = self.s, len(self.s)
         while self.i < n:
             c = s[self.i]
-            if c == ("`" if self.ps else "\\"):
+            if self.cmd and c in "^'":
+                self.cmd_char(c)
+            elif c == ("`" if self.ps else "\\"):
                 self.escape()
             elif c == "'":
                 self.single()
@@ -510,7 +668,19 @@ class _Scan:
                 self.double()
             else:
                 self.step(c)
-        return "".join(self.out)
+        return "".join(self.out) + "".join("\n" + code for code in self.lifted)
+
+    def cmd_char(self, c: str) -> None:
+        """cmd's `^` escape (with unescape the character it escapes stands, a separator or space blanked) and its `'`,
+        which quotes nothing."""
+        s, i = self.s, self.i
+        ahead = s[i + 1:i + 2] if c == "^" else ""
+        if not ahead or not self.unescape:
+            piece = s[i:i + 1 + len(ahead)]
+        else:
+            piece = " " if ahead in ESCAPED_BLANK or ahead.isspace() else ahead
+        self.emit(piece)
+        self.i = i + 1 + len(ahead)
 
 
 class Reading(NamedTuple):
@@ -524,10 +694,51 @@ def live(command: str, powershell: bool = False, targets: bool = False, expand_l
     return _Scan(command, powershell, targets, expand_live, all_live).run()
 
 
+GIT_CALL = re.compile(r"""(?i)(?<![\w.$-])(?:(["'])(?:[^"'\n]*[\\/])?git(?:\.exe)?\1|(?:[^\s;&|"'()<>]*[\\/])?git(?:\.exe)?)(?=\s)""")
+GIT_TOKEN = re.compile(r"""[ \t]+((?:\\.|'[^']*'|"(?:\\.|[^"\\])*"|[^\s;&|'"\\])+)""", re.S)
+GIT_VALUE_GLOBALS = frozenset(["-c", "-C", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix",
+                               "--attr-source"])
+
+
+def bare(text: str) -> str:
+    """The text with each redirect that holds `&` or `|` (`2>&1`, `&>`, `>&2`, `>|`) blanked, so a flag or ref after it
+    stays in the same command."""
+    return REDIRECT.sub(lambda found: " " * len(found.group()), text)
+
+
+def git_calls(text: str) -> str:
+    """The text with each git call spelled `git <subcommand>`: a quoted or path-qualified git or git.exe read as git, and
+    the global options before the subcommand (a separate value with them, as `-C dir`, `--work-tree dir`) dropped."""
+    out, last = [], 0
+    for call in GIT_CALL.finditer(text):
+        if call.start() < last:
+            continue
+        pos = call.end()
+        while True:
+            token = GIT_TOKEN.match(text, pos)
+            word = token.group(1).strip("'\"") if token else ""
+            if not word.startswith("-"):
+                break
+            pos = token.end()
+            if word in GIT_VALUE_GLOBALS:
+                value = GIT_TOKEN.match(text, pos)
+                pos = value.end() if value else pos
+        out += [text[last:call.start()], "git"]
+        last = pos
+    return "".join(out) + text[last:]
+
+
 def read(command: str, powershell: bool = False) -> Reading:
     """The live texts a deny rule matches: the command with each escape outside quotes as written (a Windows path keeps its
-    backslashes) and with each one read as the shell reads it; closed is False when a quote, here-string, block comment or
+    backslashes) and with each one read as the shell reads it; when a quoted word holds a substitution, each again with
+    the substitution's code moved after the command, so the words around it stay one command; and each of these with its
+    `&` or `|` redirects blanked and with its git calls spelled `git <subcommand>`. A rule hit in any text counts, so a
+    text added here only widens what is read. closed is False when a quote, heredoc, here-string, block comment or
     substitution is left open, a command the shell does not run as written."""
     scans = [_Scan(command, powershell, False), _Scan(command, powershell, False, unescape=True)]
-    texts = tuple(dict.fromkeys(scan.run() for scan in scans))
-    return Reading(texts, not any(scan.open for scan in scans))
+    texts = [scan.run() for scan in scans]
+    if any(scan.substituted for scan in scans):
+        texts += [_Scan(command, powershell, False, unescape=unescape, lift=True).run() for unescape in (False, True)]
+    widened = [bare(text) for text in texts]
+    texts += widened + [git_calls(text) for text in widened]
+    return Reading(tuple(dict.fromkeys(texts)), not any(scan.open for scan in scans))

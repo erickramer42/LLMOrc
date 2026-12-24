@@ -28,9 +28,21 @@ def builtin(trunk: str) -> List[dict]:
         {"id": "job-no-tag", "tools": ["shell"], "match": r"(?i)\bgit\b[^\n;&|]*\btag\b",
          "unless": r"(?i)\bgit\b[^\n;&|]*\btag\s+(?:-l|--list|-n)\b",
          "message": "no tag: a job never tags"},
+        {"id": "job-no-git-config-indirection", "tools": ["shell"], "match": CONFIG_INDIRECTION,
+         "message": "never set a git alias, include a config file, set a push refspec or push.default, set GIT_CONFIG_*, HOME, "
+                    "USERPROFILE or XDG_CONFIG_HOME, or build a git config key from a variable: each carries a hook skip or a "
+                    "push past the other rules; run the plain git command"},
     ]
 
 
+CONFIG_KEY = r"""(?:\s-c\s*|--config-env[=\s]\s*|\bconfig\b[^\n;&|]*\s)["']?"""
+CONFIG_INDIRECTION = (
+    r"(?i)\bgit\b[^\n;&|]*" + CONFIG_KEY + r"(?:alias\.|include\.path\b|includeif\.|remote\.[^\s=]*\.(?:push|mirror)\b|push\.default\b)"
+    r"""|\bgit\b[^\n;&|]*(?:\s-c\s*["']?|--config-env[=\s]\s*["']?|\bconfig\b(?:\s+-[-\w]+(?:=\S*)?)*\s+["']?)[\w.-]*[$`]"""
+    r"|\bGIT_CONFIG(?:_(?:GLOBAL|SYSTEM|COUNT|PARAMETERS|KEY_\w+|VALUE_\w+))?\b\s*="
+    r"|\b(?:export|set|setx|env|declare|typeset|readonly)\b[^\n;&|]*\bGIT_CONFIG(?:_(?:GLOBAL|SYSTEM|COUNT|PARAMETERS|KEY_\w+|VALUE_\w+))?\b"
+    r"|\benv:[\\/]?GIT_CONFIG|SetEnvironmentVariable\b[^\n;&|]*GIT_CONFIG"
+    r"|(?<![\w$-])(?-i:HOME|USERPROFILE|XDG_CONFIG_HOME)\s*=|\benv:(?:HOME|USERPROFILE|XDG_CONFIG_HOME)\s*=")
 END = r"(?=[\s;&|)'\"]|$)"
 
 
