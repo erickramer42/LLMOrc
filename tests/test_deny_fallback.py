@@ -23,6 +23,7 @@ RULES = [{"id": "a", "tools": ["shell"], "match": "git push --force", "message":
          {"id": "g", "tools": ["edit"], "match": "guard[.]txt|deny[.]json|projects[.]json", "message": "no edit of a guarded file"},
          {"id": "c", "tools": ["shell"], "match": "cat secret", "message": "no cat secret"},
          {"id": "k", "tools": ["shell"], "match": "git commit", "message": "ask first", "ask": True}]
+RULE_WITH = '{"rules": [{"id": "a", "tools": ["shell"], "match": "%s", "message": "m"}]}'
 
 
 class FallbackTests(CoordCase):
@@ -86,8 +87,40 @@ class FallbackTests(CoordCase):
         self.assertEqual(self.call("Bash", command="make")[0], 2)
         self.assertEqual(self.call("Edit", file_path=str(self.tmp / "deny.json"))[0], 0)
         (self.tmp / "deny.json").unlink()
+        for tool, ti, code in (("Bash", {"command": "git push --force origin x"}, 2), ("Bash", {"command": "make"}, 2),
+                               ("Bash", {"command": "git status"}, 0), ("Edit", {"file_path": str(self.projects)}, 0),
+                               ("Write", {"file_path": str(self.tmp / "deny.json")}, 0),
+                               ("Edit", {"file_path": str(self.tmp / "other.py")}, 2)):
+            with self.subTest(ti):
+                found, _, err = run_hook(deny_commands, self.argv(), {"tool_name": tool, "tool_input": ti})
+                self.assertEqual(found, code, err)
+                self.assertIn("is gone: put the key back" if code else "", err)
+        self.assertEqual(self.record_of().deny_file, (self.tmp / "deny.json").resolve())
+        (self.tmp / "deny2.json").write_text(json.dumps({"rules": RULES[2:3]}), encoding="utf-8")
+        self.configure({**COORD, "deny_file": "deny2.json"})
         self.assertEqual(self.call("Bash", command="git push --force origin x"), (0, "", ""))
-        self.assertIsNone(last_good.recall(argparse.Namespace(project="demo", projects_file=self.projects)).deny_file)
+        self.assertEqual(self.record_of().deny_file, (self.tmp / "deny2.json").resolve())
+
+    def record_of(self):
+        return last_good.recall(argparse.Namespace(project="demo", projects_file=self.projects))
+
+    def test_a_deny_file_whose_load_raises_any_error_is_a_deny_file_error_so_its_fix_and_reads_go_through(self):
+        job = self.tmp / "job.json"
+        for label, body, env in (("deep JSON", "[" * 100000, {}), ("huge repeat", RULE_WITH % "a{99999999999999999999}", {}),
+                                 ("deep groups", RULE_WITH % ("(" * 3000 + "a" + ")" * 3000), {}),
+                                 ("deep job JSON", "[" * 100000, {deny_commands.JOB_ENV: str(job)})):
+            self.loaded()
+            fixed = job if env else self.tmp / "deny.json"
+            fixed.write_text(body, encoding="utf-8")
+            with self.subTest(label), mock.patch.dict(os.environ, env):
+                for tool, ti, code in (("Bash", {"command": "make"}, 2), ("Bash", {"command": "git push --force origin x"}, 2),
+                                       ("Bash", {"command": "cat deny.json"}, 0), ("Edit", {"file_path": str(fixed)}, 0),
+                                       ("Edit", {"file_path": str(self.projects)}, 0),
+                                       ("Edit", {"file_path": str(self.tmp / "other.py")}, 2)):
+                    found, _, err = run_hook(deny_commands, self.argv(), {"tool_name": tool, "tool_input": ti})
+                    self.assertEqual(found, code, (ti, err))
+                    self.assertIn("cannot read its rules" if code else "", err)
+                job.unlink(missing_ok=True)
 
     def test_an_ask_under_the_fallback_is_answered_with_the_note_whatever_breaks_the_config(self):
         for label in ("always", "root", "list"):
@@ -164,29 +197,54 @@ class RecordNameTests(CoordCase):
 
 class ImportTests(unittest.TestCase):
 
-    def test_a_module_that_does_not_import_refuses_all_but_an_edit_of_it_and_a_plain_read(self):
+    PLANTS = (("plugin/hooks/shell_text.py", lambda b: b"<<<<<<< HEAD\n" + b, "SyntaxError"),
+              ("plugin/hooks/last_good.py", lambda b: b + b"\n\x00\n", "SyntaxError"),
+              ("tasks/router.py", lambda b: b + b"\nBROKEN = undefined_name_here\n", "NameError"),
+              ("tasks/projects.py", lambda b: b.replace(b"class ProjectError", b"class ProjectErrorRenamed", 1), "ImportError"),
+              ("plugin/hooks/shell_text.py", None, "ImportError"))
+
+    def hook(self, copy, tool, ti):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("LLMORCH_")}
+        return subprocess.run([sys.executable, "-I", str(copy / "plugin" / "hooks" / "deny_commands.py"), "--project", "demo"],
+                              input=json.dumps({"tool_name": tool, "tool_input": ti}), capture_output=True, text=True,
+                              cwd=str(copy), env=env, timeout=120)
+
+    def test_a_module_that_does_not_import_refuses_all_but_an_edit_of_a_hook_module_and_a_plain_read(self):
         with tempfile.TemporaryDirectory() as tmp:
-            copy = Path(tmp)
+            copy = Path(tmp).resolve()
             for part in ("tasks", "plugin"):
                 shutil.copytree(ROOT / part, copy / part, ignore=shutil.ignore_patterns("__pycache__"))
-            light = copy / "plugin" / "hooks" / "shell_text.py"
-            light.write_text("<<<<<<< HEAD\n" + light.read_text(encoding="utf-8"), encoding="utf-8")
-            env = {k: v for k, v in os.environ.items() if not k.startswith("LLMORCH_")}
-            cases = [("Bash", {"command": "make"}, 2), ("Bash", {"command": "cat a\nrm -rf x"}, 2),
-                     ("Bash", {"command": "git diff --output=x"}, 2), ("Bash", {"command": "git status; rm -rf x"}, 2),
-                     ("Edit", {"file_path": str(copy / "tasks" / "projects.py")}, 2),
-                     ("Bash", {"command": "git status"}, 0), ("Bash", {"command": "git merge --abort"}, 0),
-                     ("Edit", {"file_path": str(light)}, 0)]
-            for tool, ti, code in cases:
-                with self.subTest(ti):
-                    done = subprocess.run([sys.executable, "-I", str(copy / "plugin" / "hooks" / "deny_commands.py"), "--project",
-                                           "demo"], input=json.dumps({"tool_name": tool, "tool_input": ti}),
-                                          capture_output=True, text=True, cwd=tmp, env=env, timeout=120)
-                    self.assertEqual(done.returncode, code, done.stderr)
-                    if code:
-                        self.assertIn("cannot import its code (SyntaxError", done.stderr)
-                        self.assertIn(f"edit {light}", done.stderr)
-                        self.assertIn("git merge --abort in a terminal outside the agent", done.stderr)
+            for rel, change, kind in self.PLANTS:
+                broken = copy / rel
+                keep = broken.read_bytes()
+                broken.write_bytes(change(keep)) if change else broken.unlink()
+                cases = [("Bash", {"command": "make"}, 2), ("Bash", {"command": "cat a\nrm -rf x"}, 2),
+                         ("Bash", {"command": "git diff --output=x"}, 2), ("Bash", {"command": "git diff -ox"}, 2),
+                         ("Bash", {"command": "git status; rm -rf x"}, 2), ("Edit", {"file_path": str(copy / "projects.json")}, 2),
+                         ("Edit", {"file_path": str(copy / "tasks" / "other.py")}, 2), ("Bash", {"command": "git status"}, 0),
+                         ("Bash", {"command": "git merge --abort"}, 0), ("Write", {"file_path": str(broken)}, 0),
+                         ("Edit", {"file_path": str(copy / "plugin" / "hooks" / "common.py")}, 0)]
+                for tool, ti, code in cases:
+                    with self.subTest(rel, kind=kind, ti=ti):
+                        done = self.hook(copy, tool, ti)
+                        self.assertEqual(done.returncode, code, done.stderr)
+                        if code:
+                            self.assertIn(f"cannot import its code ({kind}", done.stderr)
+                            self.assertIn(f"edit {broken}", done.stderr)
+                            self.assertIn("git merge --abort in a terminal outside the agent", done.stderr)
+                broken.write_bytes(keep)
+                for cache in copy.rglob("__pycache__"):
+                    shutil.rmtree(cache, ignore_errors=True)
+
+    def test_the_hook_modules_are_the_repository_modules_the_hook_imports(self):
+        probe = ("import sys; from pathlib import Path; root = Path.cwd().resolve(); sys.argv = ['x']; "
+                 "sys.path.insert(0, str(root)); import plugin.hooks.deny_commands; "
+                 "print('\\n'.join(sorted(Path(m.__file__).resolve().relative_to(root).as_posix() for m in list(sys.modules.values()) "
+                 "if getattr(m, '__file__', None) and Path(m.__file__).resolve().is_relative_to(root))))")
+        done = subprocess.run([sys.executable, "-I", "-c", probe], capture_output=True, text=True, cwd=str(ROOT), timeout=120)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(sorted(deny_commands.HOOK_MODULES), done.stdout.split(),
+                         "set deny_commands.HOOK_MODULES to the modules the hook imports, so an edit of each passes an import error")
 
 
 if __name__ == "__main__":

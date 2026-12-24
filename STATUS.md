@@ -93,3 +93,7 @@ holds their history).
 - **#20** Say what the engineer does with a correctness violation.
 - **#21** The bridge fixture's proposal contradicts its diff.
 - **#25** Function signatures in the Python index (a pack-format change).
+- **#39** A conflict marker or other import failure in
+  `plugin/hooks/deny_commands.py` itself exits 1, so every call runs
+  unread; the fix is a small stdlib-only wrapper hook that imports
+  `deny_commands` and exits 2 on any import failure.

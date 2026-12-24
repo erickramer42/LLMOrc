@@ -180,15 +180,22 @@ class ReadOnlyTests(CoordCase):
         for command, expected in [
             ("git status", True), ("git log --oneline -n 3", True), ("git -C ../wt diff HEAD", True),
             ("git show HEAD:README.md", True), ("cat docs/x.md", True), ("ls -la | head -5", True),
-            ("grep -rn 'a;b' docs", True), ("git status 2>&1", True), ("git log > /dev/null", True),
-            ("git status; git diff", True), ("cat $(ls)", True),
+            ("git status; git diff", True), ("cat $(ls)", True), ("git log --oneline -O order", True),
             ("git push origin x", False), ("git commit -m x", False), ("cat a > b", False), ("ls; rm x", False),
             ("git diff --output=x", False), ("git -c core.pager=x log", False), ("git status && make", False),
             ("cat $(rm x)", False), ("rm x", False), ("", False), ("git log | tee out", False), ("head < f", False),
-            ("git", False), ("cat `rm x`", False),
+            ("git", False), ("cat `rm x`", False), ("grep -rn 'a;b' docs", False), ("git status 2>&1", False),
+            ("git log > /dev/null", False), ('git diff --out"put"=x', False), ("git diff --out'put'=x", False),
+            ("git diff --out\\put=x", False), ("git diff $'--outp\\x75t=x'", False), ("git diff --out=x", False),
+            ("git diff -ox", False), ("git log -p --ext", False), ("git show --textconv", False), ("cat a >&2x", False),
+            ("cat a > /dev/nullx", False), ("cat a 2>/dev/null", False),
         ]:
             with self.subTest(command):
                 self.assertEqual(deny_commands.read_only(command), expected)
+        for command, expected in [("cat C:\\x", True), ("cat a > /dev/null/../../x", False), ("git diff --out`put=x", False),
+                                  ("git diff '--out'put=x", False), ("cat a >$null", False)]:
+            with self.subTest(command, tool="PowerShell"):
+                self.assertEqual(deny_commands.read_only(command, True), expected)
 
     def run_hook(self, tool, command):
         return run_hook(deny_commands, self.argv(), {"tool_name": tool, "tool_input": {"command": command}})

@@ -6,6 +6,7 @@ import re
 import shlex
 import subprocess
 import sys
+import traceback
 from pathlib import Path
 from typing import List, NamedTuple, Optional, Set, Tuple
 
@@ -14,21 +15,69 @@ sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _HERE]
 sys.path.insert(0, str(_HERE.parents[1]))
 
 BARE_READ = re.compile(r"[ \t]*(?:(?:cat|ls|head|grep)(?:[ \t]+[\w./:=@~^,+-]+)*|git[ \t]+merge[ \t]+--abort|git[ \t]+"
-                       r"(?:status|diff|log|show)(?:[ \t]+(?!--(?:ou|op|ex|te))[\w./:=@~^,+-]+)*)[ \t]*")
+                       r"(?:status|diff|log|show)(?:[ \t]+(?!--(?:ou|op|ex|te)|-o)[\w./:=@~^,+-]+)*)[ \t]*")
+HOOK_MODULES = ("plugin/__init__.py", "plugin/hooks/__init__.py", "plugin/hooks/common.py", "plugin/hooks/deny_commands.py",
+                "plugin/hooks/lane_session.py", "plugin/hooks/last_good.py", "plugin/hooks/prompt_alert.py",
+                "plugin/hooks/shell_text.py", "tasks/__init__.py", "tasks/lane_docs.py", "tasks/pipe_inbox.py",
+                "tasks/projects.py", "tasks/projects_ask.py", "tasks/projects_coordination.py", "tasks/route_rules.py",
+                "tasks/router.py", "tasks/skills_config.py")
+
+
+def _module_paths() -> List[Path]:
+    return [(_HERE.parents[1] / m).resolve() for m in HOOK_MODULES]
+
+
+def _in_repo(name: str) -> bool:
+    try:
+        return Path(name).resolve().is_relative_to(_HERE.parents[1].resolve())
+    except (OSError, ValueError):
+        return False
+
+
+def _imported_file(error: ImportError) -> Optional[str]:
+    named_from = getattr(error, "name_from", None)
+    if isinstance(error.path, str) and error.path:
+        package = Path(error.path).name == "__init__.py" and isinstance(named_from, str) and bool(named_from)
+        return str(Path(error.path).with_name(f"{named_from}.py")) if package else error.path
+    if isinstance(error.name, str) and error.name:
+        return str(_HERE.parents[1].joinpath(*error.name.split(".")).with_suffix(".py"))
+    return None
+
+
+def _named_file(error: BaseException) -> Optional[str]:
+    """The file an import error points at: its filename, else a hook module holding a NUL byte for a syntax error, the
+    module an ImportError names, or the innermost frame of its traceback inside the repository."""
+    named = getattr(error, "filename", None)
+    if isinstance(named, str) and named:
+        return named
+    if isinstance(error, (SyntaxError, ValueError)):
+        for path in _module_paths():
+            try:
+                if b"\0" in path.read_bytes():
+                    return str(path)
+            except OSError:
+                continue
+    found = _imported_file(error) if isinstance(error, ImportError) else None
+    if found is not None:
+        return found
+    frames = [f.filename for f in traceback.extract_tb(error.__traceback__) if _in_repo(f.filename)]
+    return frames[-1] if frames else None
 
 
 def _passes_unimported(error: BaseException, raw: str) -> bool:
-    """Whether a call may run while the hook's own code does not import: an edit of the file the import error names, or
-    a shell command plain enough to read without that code (git status, diff, log or show, git merge --abort, cat, ls,
-    head or grep, with no quote, variable, redirect or separator)."""
+    """Whether a call may run while the hook's own code does not import: an edit of the file the import error names or of
+    any module the hook imports, or a shell command plain enough to read without that code (git status, diff, log or
+    show, git merge --abort, cat, ls, head or grep, with no quote, variable, redirect or separator)."""
     try:
         data = json.loads(raw)
         tool, given = data["tool_name"], data["tool_input"]
         if tool in ("Bash", "PowerShell"):
             return isinstance(given["command"], str) and BARE_READ.fullmatch(given["command"]) is not None
-        named, path = getattr(error, "filename", None), given.get("file_path") or given.get("notebook_path")
-        return (tool in ("Edit", "Write", "NotebookEdit", "MultiEdit") and isinstance(named, str) and isinstance(path, str)
-                and bool(path) and Path(path).resolve() == Path(named).resolve())
+        named, path = _named_file(error), given.get("file_path") or given.get("notebook_path")
+        if tool not in ("Edit", "Write", "NotebookEdit", "MultiEdit") or not isinstance(path, str) or not path:
+            return False
+        allowed = _module_paths() + ([Path(named).resolve()] if named is not None and not Path(named).is_dir() else [])
+        return Path(path).resolve() in allowed
     except Exception:  # trap: any shape of call the plain reading cannot follow is refused
         return False
 
@@ -40,10 +89,11 @@ def _unimported(error: BaseException) -> None:
         raw = ""
     if _passes_unimported(error, raw):
         sys.exit(0)
-    named = getattr(error, "filename", None)
-    fix = f"edit {named}" if isinstance(named, str) else "fix the module the error names from a terminal outside the agent"
+    named = _named_file(error)
+    fix = f"edit {named}" if named is not None else "edit the hook module the error names"
     print(f"denied: the deny hook cannot import its code ({type(error).__name__}: {error}), so nothing runs until it is "
-          f"fixed but a plain git status, diff, log or show, git merge --abort, cat, ls, head or grep: {fix}, or run git "
+          f"fixed but a plain git status, diff, log or show, git merge --abort, cat, ls, head or grep and an edit of a "
+          f"module the hook imports: {fix}, or run git "
           "merge --abort in a terminal outside the agent", file=sys.stderr)
     sys.exit(2)
 
@@ -65,6 +115,15 @@ class DenyFileError(ValueError):
     """A deny file that cannot be used; the message names the fix."""
 
 
+class BrokenRecord(DenyFileError):
+    """A deny file that must apply but does not load (the recorded one, gone or broken, or the job's): every call is
+    refused but a plain read and the edit of it or of projects.json."""
+
+    def __init__(self, message: str, path: Path):
+        super().__init__(message)
+        self.path = path
+
+
 class Rule(NamedTuple):
     id: str
     tools: Tuple[str, ...]
@@ -82,8 +141,8 @@ def _regex(value, where: str, key: str) -> "re.Pattern[str]":
         raise DenyFileError(f"{where}: {key} takes a regular expression")
     try:
         return re.compile(value, re.M)
-    except re.error as exc:
-        raise DenyFileError(f"{where}: {key} is not a regular expression ({exc}); fix it") from None
+    except Exception as exc:  # trap: a pattern can raise OverflowError or RecursionError as well as re.error, and a crashed load refuses the fix too
+        raise DenyFileError(f"{where}: {key} is not a regular expression ({type(exc).__name__}: {exc}); fix it") from None
 
 
 def _rule(raw, index: int, seen: set) -> Rule:
@@ -117,22 +176,27 @@ def load_rules(path: Path) -> List[Rule]:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         raise DenyFileError(f"{path} does not exist: copy plugin/hooks/deny.example.json there and edit it") from None
-    except (OSError, ValueError) as exc:
-        raise DenyFileError(f"cannot read {path}: {exc}; fix the JSON") from None
+    except Exception as exc:  # trap: JSON nested deep enough raises RecursionError, and a crashed load refuses the fix too
+        raise DenyFileError(f"cannot read {path}: {type(exc).__name__}: {exc}; fix the JSON") from None
     raw = data.get("rules") if isinstance(data, dict) else None
     if not isinstance(raw, list):
         raise DenyFileError(f"{path} takes {{\"rules\": [...]}}; see plugin/hooks/deny.example.json")
     seen: set = set()
     try:
         return [_rule(r, i, seen) for i, r in enumerate(raw)]
-    except DenyFileError as exc:
+    except Exception as exc:  # trap: any rule the checks above miss is a deny file error, so its fix goes through
         raise DenyFileError(f"{path}: {exc}") from None
 
 
 def job_rules() -> List[Rule]:
     """The extra rules of a dispatcher job: the deny file its runner names in LLMORCH_JOB_DENY_FILE, else none."""
     named = os.environ.get(JOB_ENV, "").strip()
-    return load_rules(Path(named)) if named else []
+    if not named:
+        return []
+    try:
+        return load_rules(Path(named))
+    except DenyFileError as exc:
+        raise BrokenRecord(f"{exc}; it is the job's deny file {JOB_ENV} names, so fix it", Path(named)) from None
 
 
 def subject(tool: str, tool_input: dict) -> str:
@@ -446,6 +510,8 @@ READ_ONLY = {"cat", "ls", "head", "grep"}
 GIT_READ = {"status", "log", "diff", "show"}
 WRITES = re.compile(r"[<>]|--output|--ext-diff|--textconv|--open-files-in-pager")
 QUIET_REDIRECT = re.compile(r"\d?>&\d|\d?>>?\s*/dev/null")
+UNREADABLE = re.compile(r"[<>'\"`]")
+GIT_WRITING = ("--out", "--op", "--ext", "--te", "-o")
 
 
 def _reads(words: List[str]) -> bool:
@@ -456,12 +522,16 @@ def _reads(words: List[str]) -> bool:
     i = 1
     while i + 1 < len(words) and words[i] == "-C":
         i += 2
-    return i < len(words) and words[i] in GIT_READ
+    return i < len(words) and words[i] in GIT_READ and not any(w.startswith(GIT_WRITING) for w in words[i + 1:])
 
 
 def read_only(command: str, powershell: bool = False) -> bool:
-    """Whether every command in the line only reads: git status, log, diff or show, cat, ls, head and grep, with no redirect to a file."""
-    text = QUIET_REDIRECT.sub(" ", shell_text.live(command, powershell, targets=True))
+    """Whether every command in the line only reads: git status, log, diff or show, cat, ls, head and grep, with no
+    quote, redirect or Bash escape anywhere (each can spell a write the check cannot read) and no git option that can
+    write."""
+    if UNREADABLE.search(command) or (not powershell and "\\" in command):
+        return False
+    text = shell_text.live(command, powershell, targets=True)
     if WRITES.search(text):
         return False
     steps = [w for w in (seg.split() for seg in re.split(r"[;&|\n()`]+", text)) if w]
@@ -482,14 +552,6 @@ def _named_now(ns) -> Optional[Path]:
         return (path.parent / Path(named).expanduser()).resolve() if isinstance(named, str) and named.strip() else None
     except Exception:  # trap: any shape of a broken file only means it names no deny file the hook can read
         return None
-
-
-class BrokenRecord(DenyFileError):
-    """The recorded deny file exists but does not load: every call is refused but the edit of it or of projects.json."""
-
-    def __init__(self, message: str, path: Path):
-        super().__init__(message)
-        self.path = path
 
 
 def _usable(paths: List[Path], recorded: Optional[Path], note: str) -> Tuple[List[Rule], str]:
@@ -518,11 +580,15 @@ class Found(NamedTuple):
 
 
 def _dropped(ns, name: str) -> Optional[Found]:
-    """A config that loads but names no deny file, while the record names one still there: its rules stay, with a note,
-    and the record is kept, so deleting the key never drops the rules."""
+    """A config that loads but names no deny file, while the record names one: its rules stay, with a note, and the record
+    is kept, so deleting the key never drops the rules; raises BrokenRecord when that file is gone."""
     kept = last_good.recall(ns)
-    if kept is None or kept.deny_file is None or not os.path.lexists(kept.deny_file):
+    if kept is None or kept.deny_file is None:
         return None
+    if not os.path.lexists(kept.deny_file):
+        raise BrokenRecord(f"{name} names no coordination.deny_file and {kept.deny_file}, the deny file the last config "
+                           f"that named one named, is gone: put the key back in {name}, restore that file, or delete "
+                           f"{last_good.path_for(ns)} in a terminal outside the agent to drop its rules", kept.deny_file)
     return Found([kept.deny_file], (f"{name} names no coordination.deny_file, but the last config that named one named "
                                     f"{kept.deny_file}, so its rules apply: put the key back, or delete "
                                     f"{last_good.path_for(ns)} to drop them"), kept.deny_file)
