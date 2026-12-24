@@ -52,15 +52,12 @@ class DecideTest(unittest.TestCase):
     def holding(self):
         return [i for i in self.report().items if i.state == review.HOLDS]
 
-    def test_a_decision_is_written_to_the_board_with_its_id_and_the_item_stops_holding(self):
+    def test_a_decision_is_kept_in_the_record_never_on_the_board_and_the_item_stops_holding(self):
         held = self.holding()[0]
         number = self.report().items.index(held) + 1
         out = self.decide(number)
-        text = self.board.read_bytes().decode("utf-8")
-        self.assertIn("## Owner\r\n\r\n- Decided 12-20: PR #126 app/operationflow.cpp:3 (concern):", text)
-        self.assertIn("Decided: Keep it: the flow is bounded elsewhere.\r\n- Decided 12-20: older rule.", text)
-        found = decisions.parse_board(text)
-        self.assertEqual(found[0].id, out["decision"])
+        self.assertEqual(self.board.read_bytes().decode("utf-8"), BOARD)
+        self.assertNotIn("source", out)
         self.assertEqual(self.holding(), [])
         item = next(i for i in self.report().items if i.decision)
         self.assertEqual((item.state, item.decision), (review.DECIDED, out["decision"]))
@@ -87,13 +84,14 @@ class DecideTest(unittest.TestCase):
                                    (number, " ", "say why")):
             with self.subTest(item=item), self.assertRaisesRegex(pr_decide.DecideError, message):
                 self.decide(item, why)
-        self.assertEqual(self.board.read_bytes().decode("utf-8").count("PR #126"), 1)
+        self.assertEqual(self.board.read_bytes().decode("utf-8"), BOARD)
 
-    def test_a_project_with_no_decisions_block_is_refused_and_nothing_is_written(self):
+    def test_a_project_with_no_decisions_block_still_records_and_leaves_the_board_alone(self):
         self.projects.write_text(json.dumps({"projects": {"havne": {
             "root": str(self.tmp / "clone"), "github": GITHUB}}}), encoding="utf-8")
-        with self.assertRaisesRegex(pr_decide.DecideError, "no decisions block"):
-            self.decide()
+        number = self.report().items.index(self.holding()[0]) + 1
+        self.decide(number)
+        self.assertEqual(self.holding(), [])
         self.assertEqual(self.board.read_bytes().decode("utf-8"), BOARD)
 
 
