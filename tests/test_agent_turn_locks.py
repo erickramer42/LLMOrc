@@ -1,22 +1,25 @@
 """agent_tools turn_locks: a turn that needs the build slot, its memory floor and the test lock takes them together and never holds one while it waits on another."""
 
 import clean_env  # noqa: F401  # isort: skip
+import os
 import shutil
 import sys
 import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from agent_tools import build_lock, test_lock, turn  # noqa: E402
+from agent_tools import build_lock, test_lock, turn, turn_locks  # noqa: E402
 from tests.test_agent_build_lock import BuildCase  # noqa: E402
 from tests.test_agent_turn import DEAD, LIVE, Child  # noqa: E402
 
 OTHER = LIVE + 1
+BOUND = getattr(turn_locks, "BOUND_POLLS", 12)
 
 
 def alive(pid: int) -> bool:
@@ -206,6 +209,244 @@ class LineTests(TogetherCase):
         self.assertFalse((self.root / "verify.lock").exists())
         mine.release()
         theirs.release()
+
+
+class BaseQueue(test_lock.Queue):
+    """A line as the version before ADR-0170 reads it: the first live ticket file in line, whatever else is there."""
+
+    def first_ticket(self):
+        now = self.clock()
+        for name in sorted(p.name for p in self.queue.iterdir() if p.is_file()):
+            path = self.queue / name
+            if path == self.ticket or test_lock.ticket_alive(path, self.me, now, self.is_alive, self.windows,
+                                                             self.table):
+                return path
+            path.unlink(missing_ok=True)
+        return None
+
+
+class BoundTests(TogetherCase):
+    def setUp(self):
+        super().setUp()
+        self.now = [1000.0]
+
+    def line(self, pid: int, name: str = "verify", cls=test_lock.Queue) -> test_lock.Queue:
+        me = test_lock.Who(pid, pid, f"/w/{pid}", 3600.0)
+        return cls(self.root, name, me, is_alive=alive, table=lambda: None, start_of=lambda p: None)
+
+    def run_whole(self, sleep, env=None):
+        """A whole run on a clock that moves one poll each sleep; the polls it took before its command ran."""
+        me = test_lock.Who(LIVE, LIVE, "/w/a", 3600.0)
+        tests = test_lock.Queue(self.root, "verify", me, is_alive=alive, sleep=sleep, clock=lambda: self.now[0],
+                                table=lambda: None, start_of=lambda p: None)
+        slot = build_lock.BuildLock.of(tests, 0.0, {})
+        seen = []
+
+        def popen(argv, cwd, env):
+            seen.append(((self.root / "verify.lock").is_dir(), (self.root / "build.lock").is_dir()))
+            return Child(0, [], self.root / "verify.lock")
+
+        done = turn.turn(tests, turn.Plan("verify", {"test": ["t"]}), "whole", [], ".", "f", env or {}, popen,
+                         self.said.append, build=slot)
+        return done.rc, seen
+
+    @staticmethod
+    def again(q: test_lock.Queue) -> None:
+        """A looping run's next try: back in line when it holds nothing and has no ticket, then one attempt."""
+        if q.held is None:
+            if q.ticket is None:
+                q.enter(False)
+            q.attempt(False)
+
+    def test_a_whole_run_under_steady_traffic_in_both_lines_gets_both_within_the_bound(self):
+        tester, builder = self.line(OTHER), self.line(OTHER + 1, "build")
+        for q in (tester, builder):
+            q.enter(False)
+            self.assertTrue(q.attempt(False))
+        polls = []
+
+        def sleep(_):
+            polls.append(1)
+            if len(polls) > 3 * BOUND:
+                raise AssertionError("a whole run under steady traffic never got both locks")
+            self.now[0] += test_lock.POLL_S
+            handing = builder if len(polls) % 2 else tester
+            handing.drop_lock()
+            self.again(handing)
+            self.again(tester)
+            self.again(builder)
+
+        rc, seen = self.run_whole(sleep)
+        self.assertEqual((rc, seen), (0, [(True, True)]))
+        self.assertLessEqual(len(polls), BOUND + 4)
+        self.assertEqual((tester.held, builder.held), (None, None))
+        tester.release()
+        builder.release()
+
+    def test_a_priority_whole_run_goes_before_the_plain_runs_waiting_in_both_lines(self):
+        build_holder, test_holder = self.line(OTHER, "build"), self.line(OTHER + 1)
+        build_waiter, test_waiter = self.line(OTHER + 2, "build"), self.line(OTHER + 3)
+        for q in (build_holder, test_holder, build_waiter, test_waiter):
+            q.enter(False)
+        for q in (build_holder, test_holder):
+            self.assertTrue(q.attempt(False))
+        polls = []
+
+        def sleep(_):
+            polls.append(1)
+            self.assertLess(len(polls), 10, "the priority run never got both locks")
+            (build_holder if len(polls) == 1 else test_holder).drop_lock()
+            self.again(build_waiter)
+            self.again(test_waiter)
+
+        rc, seen = self.run_whole(sleep, {"AGENT_TOOLS_TURN_PRIORITY": "1"})
+        self.assertEqual((rc, seen, build_waiter.held, test_waiter.held), (0, [(True, True)], None, None))
+        for q in (build_waiter, test_waiter):
+            q.release()
+
+    def test_a_run_of_the_old_order_holding_the_slot_gets_the_test_lock_past_the_bound_too(self):
+        """An older version's whole run holds the slot and waits for the test lock behind this run's ticket, reading
+        every ticket file in line: this run's test ticket is out of the line while it waits for that slot."""
+        slot_holder = self.line(OTHER, "build")
+        slot_holder.enter(False)
+        self.assertTrue(slot_holder.attempt(False))
+        old_tests, test_holder = self.line(OTHER, cls=BaseQueue), self.line(OTHER + 1)
+        test_holder.enter(False)
+        self.assertTrue(test_holder.attempt(False))
+        polls, order = [], []
+
+        def sleep(_):
+            polls.append(1)
+            if len(polls) > 3 * BOUND:
+                raise AssertionError("the old run holding the slot and this run waited on each other")
+            self.now[0] += test_lock.POLL_S
+            if len(polls) == 1:
+                old_tests.enter(False)
+            if len(polls) == BOUND + 2:
+                test_holder.drop_lock()
+            if old_tests.ticket is not None and old_tests.attempt(False):
+                order.append("old")
+                old_tests.drop_lock()
+                slot_holder.drop_lock()
+
+        rc, seen = self.run_whole(sleep)
+        self.assertEqual((rc, seen, order), (0, [(True, True)], ["old"]))
+
+
+class NestedTests(TogetherCase):
+    def parent_and_child(self, sleep, **readers):
+        parent = self.queue()
+        parent.take_lock(False, " (run)", self.said.append)
+        env = parent.child_env({})
+        me = test_lock.Who(OTHER + 1, OTHER + 1, "/w/a", 3600.0)
+        tests = test_lock.Queue(self.root, "verify", me, is_alive=alive, sleep=sleep, table=lambda: None,
+                                start_of=lambda p: None)
+        return parent, build_lock.BuildLock.of(tests, environ=env, **readers)
+
+    def check_given_back(self, parent, child, polls):
+        self.assertEqual(polls, [True, True])
+        self.assertEqual(test_lock.file_text(self.root / "verify.lock" / "nonce"), parent.nonce)
+        self.assertEqual(test_lock.file_text(self.root / "build.lock" / "nonce"), child.q.nonce)
+        self.assertEqual([test_lock.Queue.listed(self.root / f) for f in ("verify.queue", "verify.yield")], [[], []])
+        child.drop()
+        parent.mark(4242)
+        self.assertEqual(test_lock.file_text(self.root / "verify.lock" / "winpid"), "4242")
+        parent.mark(None)
+        parent.drop_lock()
+        self.assertFalse((self.root / "verify.lock").exists())
+
+    def test_a_build_nested_in_a_test_lock_holder_frees_the_test_line_while_it_waits_for_the_slot(self):
+        held = self.lock(winpid=OTHER)
+        polls = []
+
+        def sleep(_):
+            self.assertFalse((self.root / "build.lock" / "nonce").exists(), "the nested build took the slot early")
+            polls.append(self.other_takes_the_test_lock())
+            if len(polls) == 2:
+                shutil.rmtree(held)
+
+        parent, child = self.parent_and_child(sleep)
+        child.take(False, "cmake --build", self.said.append)
+        self.check_given_back(parent, child, polls)
+
+    def test_a_build_nested_in_a_test_lock_holder_frees_the_test_line_while_it_waits_for_memory(self):
+        frees, polls = [1.0, 1.0, 1.0, 9.0], []
+
+        def sleep(_):
+            polls.append(self.other_takes_the_test_lock())
+
+        parent, child = self.parent_and_child(sleep, min_free_gb=6.0, free_gb=lambda: frees.pop(0),
+                                              biggest=lambda: "x")
+        child.take(False, "cmake --build", self.said.append)
+        self.check_given_back(parent, child, polls)
+
+    def test_a_build_nested_in_a_test_lock_holder_that_waits_for_nothing_keeps_the_lock_where_it_is(self):
+        parent, child = self.parent_and_child(self.fail_sleep)
+        folder = parent.held
+        child.take(False, "cmake --build", self.said.append)
+        self.assertEqual((parent.held, test_lock.file_text(folder / "nonce")), (folder, parent.nonce))
+        child.drop()
+        parent.drop_lock()
+
+
+class HolderTests(TogetherCase):
+    def taken(self) -> test_lock.Queue:
+        q = self.queue()
+        q.enter(False)
+        self.assertTrue(q.attempt(False))
+        return q
+
+    def test_a_lock_whose_command_just_exited_stays_held_while_its_turn_runs(self):
+        q, other = self.taken(), self.other_tests()
+        q.mark(DEAD)
+        other.enter(False)
+        self.assertFalse(other.attempt(False), "a waiter took the lock between the command's exit and mark(None)")
+        other.release()
+        q.mark(None)
+        q.drop_lock()
+
+    def test_a_release_never_removes_a_folder_that_is_no_longer_its_own(self):
+        q, other = self.taken(), self.other_tests()
+        shutil.rmtree(q.held)
+        other.enter(False)
+        self.assertTrue(other.attempt(False))
+        q.mark(4242)
+        q.drop_lock()
+        self.assertEqual(test_lock.file_text(self.root / "verify.lock" / "winpid"), str(OTHER))
+        other.release()
+
+    def test_a_release_retry_stops_when_the_next_holder_took_the_place(self):
+        q, other = self.taken(), self.other_tests()
+        folder, real = q.held, os.rmdir
+        failed = []
+
+        def rmdir(path, *rest, **more):
+            if Path(path) == folder and not failed:
+                failed.append(1)
+                raise PermissionError("in use")
+            return real(path, *rest, **more)
+
+        def pause(_):
+            shutil.rmtree(folder)
+            other.enter(False)
+            self.assertTrue(other.attempt(False))
+
+        with mock.patch.object(test_lock.os, "rmdir", rmdir), mock.patch.object(test_lock.time, "sleep", pause):
+            q.drop_lock()
+        self.assertEqual(test_lock.file_text(folder / "winpid"), str(OTHER))
+        other.release()
+
+    def test_a_release_that_gives_up_says_so(self):
+        q = self.taken()
+        folder = q.held
+
+        def rmdir(path, *rest, **more):
+            raise PermissionError("in use")
+
+        with mock.patch.object(test_lock.os, "rmdir", rmdir), mock.patch.object(test_lock.time, "sleep", lambda _: None):
+            q.drop_lock(self.said.append)
+        self.assertRegex(self.said[-1], r"^turn: could not remove .*verify\.lock after \d+ tries")
+        shutil.rmtree(folder)
 
 
 if __name__ == "__main__":

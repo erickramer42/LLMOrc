@@ -166,10 +166,7 @@ def live_holder(root: Path, now: float, is_alive=lane_status.alive, windows: boo
 
 def _queued(q: test_lock.Queue, tree: str, now: float, is_alive, windows: bool, table) -> bool:
     mine = normal(tree)
-    try:
-        tickets = sorted(p for p in q.queue.iterdir() if p.is_file())
-    except OSError:
-        return False
+    tickets = [folder / name for folder in (q.queue, q.yields) for name in q.listed(folder)]
     return any(normal(test_lock.file_text(p)) == mine and test_lock.ticket_alive(p, q.me, now, is_alive, windows, table)
                for p in tickets)
 
@@ -265,7 +262,8 @@ class BuildLock:
 
     def take(self, priority: bool, command: str, say=print) -> None:
         """Waits in line for a place in the slot, then for the floor of free memory; a nested run and a run that
-        already holds its place take nothing."""
+        already holds its place take nothing. Inside a command that holds the test lock, a run that would wait gives
+        that lock back to the test line while it waits and takes it again with the place (ADR-0170)."""
         if self.q.held is not None:
             return
         if self.passes_through():
@@ -273,14 +271,27 @@ class BuildLock:
             self.marker = self.environ[MARKER]
             return
         self.nested = False
+        outer = test_lock.lent(self.environ, self.q)
+        if outer is not None and not self.ready_now():
+            from agent_tools import turn_locks
+            turn_locks.lend(self, outer, priority or self.priority, command, say)
+            return
         self.q.take_lock(priority or self.priority, "", say, self.what(), command)
         self.claim(say, command)
 
+    def ready_now(self) -> bool:
+        """Whether a place is free with nobody in line and free memory reads at the floor, so taking waits for nothing."""
+        if not self.free_now():
+            return False
+        free = self.free_gb() if self.min_free_gb > 0 else None
+        return self.min_free_gb <= 0 or (free is not None and free >= self.min_free_gb)
+
     def claim(self, say, command: str) -> None:
         """The place just taken made this run's: the nonce and marker, the wait for memory, then the started mark."""
-        nonce = uuid.uuid4().hex
-        (self.q.held / "nonce").write_text(f"{nonce}\n", encoding="utf-8")
-        self.marker = f"{nonce}@{self.q.held}"
+        if not self.q.nonce:
+            self.q.nonce = uuid.uuid4().hex
+            (self.q.held / "nonce").write_text(f"{self.q.nonce}\n", encoding="utf-8")
+        self.marker = self.q.marker
         self._wait_for_memory(say, command)
         _write_mark(self.q.held / STARTED, "\n")
 

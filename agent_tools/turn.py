@@ -198,10 +198,10 @@ def turn(q: test_lock.Queue, plan: Plan, mode: str, extra: list[str], cwd: str, 
 
     def tested(argv: list[str], child: dict, also: tuple) -> int:
         for before in ([cmd["before_test"]] if "before_test" in cmd and mode != "run" else []):
-            rc = execute(q, before, cwd, env, run, popen)
+            rc = execute(q, before, cwd, q.child_env(env), run, popen)
             if rc:
                 return rc
-        return execute(q, argv, cwd, child, run, popen, also)
+        return execute(q, argv, cwd, q.child_env(child), run, popen, also)
 
     def slotted(argv: list[str]) -> int:
         with slot.held(prio, _text(argv), say):
