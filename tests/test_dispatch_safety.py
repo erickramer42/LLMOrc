@@ -94,9 +94,15 @@ class Run(unittest.TestCase):
         self.assertIn("How it keeps the intent.", pull["body"])
         self.assertFalse((self.tree / dispatch_job.BODY_FILE).exists())
 
-    def test_the_draft_is_titled_from_the_newest_commit_subject_else_the_item_id(self):
-        subject = "fix(dispatch): keep the gate closed"
-        for name, out, want in (("a subject", completed(subject + "\n"), subject), ("git fails", completed("", code=128), "x")):
+    def test_the_draft_is_titled_from_the_first_fix_or_feat_subject_else_the_first_subject_else_the_item_id(self):
+        fix, feat = "fix(dispatch): keep the gate closed", "feat!: open a gate"
+        cases = (("one subject", completed(fix + "\n"), fix),
+                 ("a trailing docs commit", completed(f"{fix}\ndocs(deny): note it\n"), fix),
+                 ("a trailing refactor", completed(f"{fix}\nrefactor(mcp): split it\n"), fix),
+                 ("the first of two changes", completed(f"docs: a\n{feat}\n{fix}\n"), feat),
+                 ("no fix or feat", completed("refactor: a\ndocs: b\n"), "refactor: a"),
+                 ("no commits", completed(""), "x"), ("git fails", completed("", code=128), "x"))
+        for name, out, want in cases:
             hub = FakeHub()
             with self.subTest(name):
                 self.finish(hub, job(pr=None, state="running"), run=lambda *a, out=out, **k: out)
