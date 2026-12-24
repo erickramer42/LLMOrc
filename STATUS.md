@@ -93,12 +93,20 @@ holds their history).
 - **#20** Say what the engineer does with a correctness violation.
 - **#21** The bridge fixture's proposal contradicts its diff.
 - **#25** Function signatures in the Python index (a pack-format change).
-- **#38** A dispatcher job runs as the same user, so the review token in the user registry stays readable to it: the
+- **#38** The shell reading misses a substitution the outer shell runs inside a double-quoted `-c` string, under single
+  quotes or in a quoted heredoc body there, so `bash -c "echo '$(git push --force origin x)'"` passes the deny rules.
+  Its comment reading also differs from the shell's after an escaped space, inside `${...}` or backticks and after
+  `)`, so `echo \ # ; git push --force origin x` passes. Under PowerShell 5.1 a single-quoted inline body holding `"`
+  and a space splits into extra gh flags (`--body-file <file>`, say); low, since `--body-file` passes anyway.
+- **#39** A conflict marker or other import failure in
+  `plugin/hooks/deny_commands.py` itself exits 1, so every call runs
+  unread; the fix is a small stdlib-only wrapper hook that imports
+  `deny_commands` and exits 2 on any import failure.
+- **#40** A dispatcher job runs as the same user, so the review token in the user registry stays readable to it: the
   job deny rules refuse the known spellings (`reg`, `HKCU:`, `winreg`, `GetEnvironmentVariables(1)`, `env -i`), but
   code inside a quoted string and other spellings pass. The structural fix keeps the review token out of the user
   registry, for example in a file only the pr-watch service's account can read.
-- **#39** The dispatcher's action record (`own-actions.jsonl`) is writable by jobs, which run as the same user, so the
+- **#41** The dispatcher's action record (`own-actions.jsonl`) is writable by jobs, which run as the same user, so the
   owner-armed approval rests on it: a rewritten record with well-formed lines can make the dispatcher's arm read as the
-  owner's. The job
-  deny rules cannot hold against a job running as that user; the structural fix keeps the record where only the
-  dispatcher's account can write it.
+  owner's. The job deny rules cannot hold against a job running as that user; the structural fix keeps the record
+  where only the dispatcher's account can write it.

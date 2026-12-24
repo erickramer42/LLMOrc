@@ -1,4 +1,4 @@
-"""PreToolUse hook on shell and edit tools: refuses what the project's deny file lists, each refusal naming the fix."""
+"""PreToolUse hook on shell and edit tools: refuses at once what the project's deny file lists, naming the safe way."""
 
 import json
 import os
@@ -6,6 +6,7 @@ import re
 import shlex
 import subprocess
 import sys
+import traceback
 from pathlib import Path
 from typing import List, NamedTuple, Optional, Set, Tuple
 
@@ -13,18 +14,172 @@ _HERE = Path(__file__).resolve().parent
 sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _HERE]
 sys.path.insert(0, str(_HERE.parents[1]))
 
-from plugin.hooks import common, prompt_alert, shell_text  # noqa: E402
-from tasks.projects import ProjectError  # noqa: E402
+PLAIN_TOKEN = re.compile(r"[A-Za-z0-9_.,/:@^~=-]+")
+NUMBER = re.compile(r"[0-9]+")
+GIT_READ_FLAGS = {"status": {"-s", "--short", "-b"}, "diff": {"--stat", "--name-only", "--cached"},
+                  "log": {"--oneline", "-n"}, "show": {"--stat", "--name-only"}}
+
+
+def _plain_path(word: str) -> bool:
+    return not any(part.startswith("-") for part in word.split(","))
+
+
+def _git_reads(args: List[str]) -> bool:
+    if args == ["merge", "--abort"]:
+        return True
+    if not args or args[0] not in GIT_READ_FLAGS:
+        return False
+    flags, i = GIT_READ_FLAGS[args[0]], 1
+    while i < len(args):
+        word = args[i]
+        if args[0] == "log" and word == "-n":
+            if i + 1 >= len(args) or not NUMBER.fullmatch(args[i + 1]):
+                return False
+            i += 2
+            continue
+        counted = args[0] == "log" and word.startswith("-") and NUMBER.fullmatch(word[1:]) is not None
+        if not (word in flags or counted or _plain_path(word)):
+            return False
+        i += 1
+    return True
+
+
+def _head_reads(args: List[str]) -> bool:
+    i = 0
+    while i < len(args):
+        if args[i] == "-n":
+            if i + 1 >= len(args) or not NUMBER.fullmatch(args[i + 1]):
+                return False
+            i += 2
+        elif _plain_path(args[i]):
+            i += 1
+        else:
+            return False
+    return True
+
+
+def plain_read(command: str, powershell: bool = False) -> bool:
+    """Whether a shell command only reads, by a whitelist: one command, its name a bare cat, ls, head or git, every word a
+    plain token (letters, digits and _.,/:@^~=-, so no variable, brace, quote, redirect, separator or escape), no path
+    starting with -, and for git only status (-s, --short, -b), diff (--stat, --name-only, --cached), log (--oneline,
+    -n N, -N), show (--stat, --name-only) or merge --abort; head also takes -n N."""
+    words = [w for w in re.split(r"[ \t]+", command) if w]
+    if not words or not all(PLAIN_TOKEN.fullmatch(w) for w in words):
+        return False
+    if powershell and any(w.startswith("@") for w in words):
+        return False
+    name, args = words[0], words[1:]
+    if name in ("cat", "ls"):
+        return all(_plain_path(a) for a in args)
+    if name == "head":
+        return _head_reads(args)
+    return name == "git" and _git_reads(args)
+
+
+HOOK_MODULES = ("plugin/__init__.py", "plugin/hooks/__init__.py", "plugin/hooks/common.py", "plugin/hooks/deny_commands.py",
+                "plugin/hooks/last_good.py", "plugin/hooks/shell_text.py", "tasks/__init__.py", "tasks/lane_docs.py",
+                "tasks/projects.py", "tasks/projects_ask.py", "tasks/projects_coordination.py", "tasks/route_rules.py",
+                "tasks/router.py", "tasks/skills_config.py")
+
+
+def _module_paths() -> List[Path]:
+    return [(_HERE.parents[1] / m).resolve() for m in HOOK_MODULES]
+
+
+def _in_repo(name: str) -> bool:
+    try:
+        return Path(name).resolve().is_relative_to(_HERE.parents[1].resolve())
+    except (OSError, ValueError):
+        return False
+
+
+def _imported_file(error: ImportError) -> Optional[str]:
+    named_from = getattr(error, "name_from", None)
+    if isinstance(error.path, str) and error.path:
+        package = Path(error.path).name == "__init__.py" and isinstance(named_from, str) and bool(named_from)
+        return str(Path(error.path).with_name(f"{named_from}.py")) if package else error.path
+    if isinstance(error.name, str) and error.name:
+        return str(_HERE.parents[1].joinpath(*error.name.split(".")).with_suffix(".py"))
+    return None
+
+
+def _named_file(error: BaseException) -> Optional[Path]:
+    """The hook module an import error points at: the first of its filename, a hook module holding a NUL byte for a
+    syntax error, the module an ImportError names, and the frames of its traceback from the innermost out, that is one of
+    HOOK_MODULES inside the repository; None when none is."""
+    candidates = [getattr(error, "filename", None)]
+    if isinstance(error, (SyntaxError, ValueError)):
+        for path in _module_paths():
+            try:
+                candidates += [str(path)] if b"\0" in path.read_bytes() else []
+            except OSError:
+                continue
+    candidates += [_imported_file(error)] if isinstance(error, ImportError) else []
+    candidates += [f.filename for f in reversed(traceback.extract_tb(error.__traceback__))]
+    modules = _module_paths()
+    for name in candidates:
+        if isinstance(name, str) and name and _in_repo(name) and Path(name).resolve() in modules:
+            return Path(name).resolve()
+    return None
+
+
+def _passes_unimported(error: BaseException, raw: str) -> bool:
+    """Whether a call may run while the hook's own code does not import: an edit of one of the modules the hook imports,
+    or a shell command plain_read passes."""
+    try:
+        data = json.loads(raw)
+        tool, given = data["tool_name"], data["tool_input"]
+        if tool in ("Bash", "PowerShell"):
+            return isinstance(given["command"], str) and plain_read(given["command"], tool == "PowerShell")
+        path = given.get("file_path") or given.get("notebook_path")
+        if tool not in ("Edit", "Write", "NotebookEdit", "MultiEdit") or not isinstance(path, str) or not path:
+            return False
+        return _in_repo(path) and Path(path).resolve() in _module_paths()
+    except Exception:  # trap: any shape of call the plain reading cannot follow is refused
+        return False
+
+
+def _unimported(error: BaseException) -> None:
+    try:
+        raw = sys.stdin.read()
+    except Exception:  # trap: a stdin that cannot be read is refused
+        raw = ""
+    if _passes_unimported(error, raw):
+        sys.exit(0)
+    named = _named_file(error)
+    fix = f"edit {named}" if named is not None else "edit the hook module the error names"
+    print(f"denied: the deny hook cannot import its code ({type(error).__name__}: {error}), so nothing runs until it is "
+          f"fixed but a plain git status, diff, log or show, git merge --abort, cat, ls or head and an edit of a "
+          f"module the hook imports: {fix}, or run git "
+          "merge --abort in a terminal outside the agent", file=sys.stderr)
+    sys.exit(2)
+
+
+try:
+    from plugin.hooks import common, last_good, shell_text
+    from tasks.projects import ProjectError
+except Exception as _exc:  # trap: a module that does not import (a conflict marker) exits 1 and the call runs unread
+    _unimported(_exc)
 
 SHELL_TOOLS = ("Bash", "PowerShell")
 EDIT_TOOLS = ("Edit", "Write", "NotebookEdit", "MultiEdit")
 GROUPS = {"shell": SHELL_TOOLS, "edit": EDIT_TOOLS}
 JOB_ENV = "LLMORCH_JOB_DENY_FILE"
-FIELDS = {"id", "tools", "match", "unless", "cwd", "message", "ask", "unless_clean", "people_only"}
+FIELDS = {"id", "tools", "match", "unless", "unless_whole", "cwd", "message", "ask", "unless_clean", "people_only"}
+FLAGS = ("ask", "unless_clean", "people_only")
 
 
 class DenyFileError(ValueError):
     """A deny file that cannot be used; the message names the fix."""
+
+
+class BrokenRecord(DenyFileError):
+    """A deny file that must apply but does not load (the recorded one, gone or broken, or the job's): every call is
+    refused but a plain read and the edit of it or of projects.json."""
+
+    def __init__(self, message: str, path: Path):
+        super().__init__(message)
+        self.path = path
 
 
 class Rule(NamedTuple):
@@ -34,9 +189,9 @@ class Rule(NamedTuple):
     message: str
     unless: Optional["re.Pattern[str]"] = None
     cwd: Optional["re.Pattern[str]"] = None
-    ask: bool = False
     unless_clean: bool = False
     people_only: bool = False
+    unless_whole: Optional["re.Pattern[str]"] = None
 
 
 def _regex(value, where: str, key: str) -> "re.Pattern[str]":
@@ -44,32 +199,31 @@ def _regex(value, where: str, key: str) -> "re.Pattern[str]":
         raise DenyFileError(f"{where}: {key} takes a regular expression")
     try:
         return re.compile(value, re.M)
-    except re.error as exc:
-        raise DenyFileError(f"{where}: {key} is not a regular expression ({exc}); fix it") from None
+    except Exception as exc:  # trap: a pattern can raise OverflowError or RecursionError as well as re.error, and a crashed load refuses the fix too
+        raise DenyFileError(f"{where}: {key} is not a regular expression ({type(exc).__name__}: {exc}); fix it") from None
 
 
 def _rule(raw, index: int, seen: set) -> Rule:
     where = f"rule {index + 1}"
     if not isinstance(raw, dict) or set(raw) - FIELDS or not {"id", "tools", "match", "message"} <= set(raw):
-        raise DenyFileError(f"{where}: takes id, tools, match and message, and optional unless, cwd and ask")
+        raise DenyFileError(f"{where}: takes id, tools, match and message, and optional unless, unless_whole, cwd, "
+                            "unless_clean and people_only")
     name = raw["id"]
     if not isinstance(name, str) or not name.strip() or name in seen:
         raise DenyFileError(f"{where}: id takes a name no other rule has")
     seen.add(name)
     where = f"rule {name!r}"
     tools = raw["tools"]
-    if not isinstance(tools, list) or not tools or any(t not in GROUPS for t in tools):
+    if not isinstance(tools, list) or not tools or any(not isinstance(t, str) or t not in GROUPS for t in tools):
         raise DenyFileError(f"{where}: tools takes a list of \"shell\" (Bash, PowerShell) and \"edit\" "
                             "(Edit, Write, NotebookEdit, MultiEdit)")
     if not isinstance(raw["message"], str) or not raw["message"].strip():
         raise DenyFileError(f"{where}: message takes the fix, in one sentence, shown with the refusal")
-    if any(not isinstance(raw.get(k, False), bool) for k in ("ask", "unless_clean", "people_only")):
+    if any(not isinstance(raw.get(k, False), bool) for k in FLAGS):
         raise DenyFileError(f"{where}: ask, unless_clean and people_only take true or false")
-    if raw.get("unless_clean") and not raw.get("ask"):
-        raise DenyFileError(f"{where}: unless_clean applies to an ask rule; set ask to true")
-    optional = {k: _regex(raw[k], where, k) for k in ("unless", "cwd") if k in raw}
+    optional = {k: _regex(raw[k], where, k) for k in ("unless", "unless_whole", "cwd") if k in raw}
     return Rule(name, tuple(dict.fromkeys(t for g in tools for t in GROUPS[g])), _regex(raw["match"], where, "match"),
-                raw["message"].strip(), ask=raw.get("ask", False), unless_clean=raw.get("unless_clean", False),
+                raw["message"].strip(), unless_clean=raw.get("unless_clean", False),
                 people_only=raw.get("people_only", False), **optional)
 
 
@@ -79,22 +233,27 @@ def load_rules(path: Path) -> List[Rule]:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         raise DenyFileError(f"{path} does not exist: copy plugin/hooks/deny.example.json there and edit it") from None
-    except (OSError, ValueError) as exc:
-        raise DenyFileError(f"cannot read {path}: {exc}; fix the JSON") from None
+    except Exception as exc:  # trap: JSON nested deep enough raises RecursionError, and a crashed load refuses the fix too
+        raise DenyFileError(f"cannot read {path}: {type(exc).__name__}: {exc}; fix the JSON") from None
     raw = data.get("rules") if isinstance(data, dict) else None
     if not isinstance(raw, list):
         raise DenyFileError(f"{path} takes {{\"rules\": [...]}}; see plugin/hooks/deny.example.json")
     seen: set = set()
     try:
         return [_rule(r, i, seen) for i, r in enumerate(raw)]
-    except DenyFileError as exc:
+    except Exception as exc:  # trap: any rule the checks above miss is a deny file error, so its fix goes through
         raise DenyFileError(f"{path}: {exc}") from None
 
 
 def job_rules() -> List[Rule]:
     """The extra rules of a dispatcher job: the deny file its runner names in LLMORCH_JOB_DENY_FILE, else none."""
     named = os.environ.get(JOB_ENV, "").strip()
-    return load_rules(Path(named)) if named else []
+    if not named:
+        return []
+    try:
+        return load_rules(Path(named))
+    except DenyFileError as exc:
+        raise BrokenRecord(f"{exc}; it is the job's deny file {JOB_ENV} names, so fix it", Path(named)) from None
 
 
 def subject(tool: str, tool_input: dict) -> str:
@@ -361,7 +520,11 @@ UNREAD = Rule("shell-text-open", SHELL_TOOLS, re.compile(r"(?!)"),
               "it as the shell would: close it, or write the text to a file and pass the file")
 
 
-def _hit(rule: Rule, texts: Tuple[str, ...]) -> bool:
+def _hit(rule: Rule, texts: Tuple[str, ...], given: str) -> bool:
+    """Whether a text matches the rule and its unless does not clear it, and its unless_whole does not match the whole
+    command as written, read by no shell reading."""
+    if rule.unless_whole is not None and rule.unless_whole.fullmatch(given):
+        return False
     return any(rule.match.search(t) and not (rule.unless and rule.unless.search(t)) for t in texts)
 
 
@@ -374,23 +537,21 @@ def hits(rules: List[Rule], data: dict) -> List[Rule]:
     here = common.text(data.get("cwd")).replace("\\", "/")
     job = bool(os.environ.get(JOB_ENV, "").strip())
     live = [r for r in rules if tool in r.tools and not (job and r.people_only)]
-    found = [r for r in live if _hit(r, reading.texts) and (r.cwd is None or r.cwd.search(here))]
+    found = [r for r in live if _hit(r, reading.texts, given) and (r.cwd is None or r.cwd.search(here))]
     if live and not reading.closed:
         found.append(UNREAD)
     return [r for r in found if not (r.unless_clean and paths_clean(given, common.text(data.get("cwd"))))]
 
 
-def answer(found: List[Rule], data: Optional[dict] = None, ns=None, environ=None) -> int:
-    denied = [r.message for r in found if not r.ask]
-    if denied:
-        print("denied: " + "; ".join(denied), file=sys.stderr)
-        return 2
+def answer(found: List[Rule], note: str = "") -> int:
+    """Refuses at once with every hit rule's message (a rule marked ask in an older deny file refuses the same way); a
+    note (the rules come from the last config that loaded) is said with every answer."""
+    tail = f" [{note}]" if note else ""
     if found:
-        if ns is not None:
-            call = (common.text(data.get("tool_name")), common.tool_input(data))
-            prompt_alert.notify(ns, data, "; ".join(r.message for r in found), environ, call)
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask",
-                                                 "permissionDecisionReason": "; ".join(r.message for r in found)}}))
+        print("denied: " + "; ".join(r.message for r in found) + tail, file=sys.stderr)
+        return 2
+    if note:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": note}}))
     return 0
 
 
@@ -400,54 +561,130 @@ def _fixing(data: dict, files: List[Path]) -> bool:
     return data.get("tool_name") in EDIT_TOOLS and any(path and Path(path).resolve() == f.resolve() for f in files)
 
 
-READ_ONLY = {"cat", "ls", "head", "grep"}
-GIT_READ = {"status", "log", "diff", "show"}
 WRITES = re.compile(r"[<>]|--output|--ext-diff|--textconv|--open-files-in-pager")
 QUIET_REDIRECT = re.compile(r"\d?>&\d|\d?>>?\s*/dev/null")
 
 
-def _reads(words: List[str]) -> bool:
-    name = os.path.basename(words[0].replace("\\", "/")).lower()
-    name = name[:-4] if name.endswith(".exe") else name
-    if name != "git":
-        return name in READ_ONLY
-    i = 1
-    while i + 1 < len(words) and words[i] == "-C":
-        i += 2
-    return i < len(words) and words[i] in GIT_READ
-
-
-def read_only(command: str, powershell: bool = False) -> bool:
-    """Whether every command in the line only reads: git status, log, diff or show, cat, ls, head and grep, with no redirect to a file."""
-    text = QUIET_REDIRECT.sub(" ", shell_text.live(command, powershell, targets=True))
-    if WRITES.search(text):
-        return False
-    steps = [w for w in (seg.split() for seg in re.split(r"[;&|\n()`]+", text)) if w]
-    return bool(steps) and all(_reads(w) for w in steps)
-
-
 def _reading(data: dict) -> bool:
     tool = data.get("tool_name")
-    return tool in SHELL_TOOLS and read_only(subject(tool, common.tool_input(data)), tool == "PowerShell")
+    return tool in SHELL_TOOLS and plain_read(subject(tool, common.tool_input(data)), tool == "PowerShell")
 
 
-def main(argv=None, environ=None) -> int:
-    ns = common.parse(argv)
-    data = common.stdin_json()
-    if data.get("tool_name") not in SHELL_TOOLS + EDIT_TOOLS:
-        return 0
-    files = [common.projects_file(ns)]
+def _named_now(ns) -> Optional[Path]:
+    """The deny file a projects.json that does not load still names, read as plain JSON (the project's
+    coordination.deny_file, resolved as the loader resolves it), or None when the file does not parse or names none."""
+    try:
+        path = common.projects_file(ns)
+        named = json.loads(path.read_text(encoding="utf-8"))["projects"][ns.project]["coordination"]["deny_file"]
+        return (path.parent / Path(named).expanduser()).resolve() if isinstance(named, str) and named.strip() else None
+    except Exception:  # trap: any shape of a broken file only means it names no deny file the hook can read
+        return None
+
+
+def _usable(paths: List[Path], recorded: Optional[Path], note: str) -> Tuple[List[Rule], str]:
+    """The rules of each of the fallback's deny files that loads, with the note naming each other one: a file only the
+    broken config names adds no rule when it does not load. Raises BrokenRecord when the recorded file does not load,
+    there or gone, and DenyFileError when none of them loads."""
+    rules: List[Rule] = []
+    failed: List[str] = []
+    for path in paths:
+        try:
+            rules.extend(load_rules(path))
+        except DenyFileError as exc:
+            if path == recorded:
+                raise BrokenRecord(f"{exc}; it is the deny file the last config that loaded named, so restore or fix it",
+                                   path) from None
+            failed.append(str(exc))
+    if paths and len(failed) == len(paths):
+        raise DenyFileError("; ".join(failed))
+    return list(dict.fromkeys(rules)), note + "".join(f"; {why}, so it adds no rule" for why in failed)
+
+
+class Found(NamedTuple):
+    paths: List[Path]
+    note: str = ""
+    recorded: Optional[Path] = None
+    fallback: bool = False
+
+
+def _dropped(ns, name: str) -> Optional[Found]:
+    """A config that loads but names no deny file, while the record names one: its rules stay, with a note, and the record
+    is kept, so deleting the key never drops the rules; raises BrokenRecord when that file is gone."""
+    kept = last_good.recall(ns)
+    if kept is None or kept.deny_file is None:
+        return None
+    if not os.path.lexists(kept.deny_file):
+        raise BrokenRecord(f"{name} names no coordination.deny_file and {kept.deny_file}, the deny file the last config "
+                           f"that named one named, is gone: put the key back in {name}, restore that file, or delete "
+                           f"{last_good.path_for(ns)} in a terminal outside the agent to drop its rules", kept.deny_file)
+    return Found([kept.deny_file], (f"{name} names no coordination.deny_file, but the last config that named one named "
+                                    f"{kept.deny_file}, so its rules apply: put the key back, or delete "
+                                    f"{last_good.path_for(ns)} to drop them"), kept.deny_file)
+
+
+def _deny_files(ns) -> Found:
+    """The project's deny files, a note for the answer, the recorded file and whether they are the fallback. A config that
+    loads is recorded beside projects.json; one that does not (an edit broke it, or a key only a change not yet pulled
+    knows) gives the deny file of the last one that did and the one the broken file still names, for the deny rules
+    alone, so the fallback never has fewer rules than either config and the other hooks keep their own answers. Raises
+    ProjectError, naming projects.json as the fault, when neither is known."""
+    name = common.projects_file(ns).name
     try:
         rule = common.load(ns)
-        rules = []
-        if rule.deny_file is not None:
-            files.append(rule.deny_file)
-            rules = load_rules(rule.deny_file)
-        return answer(hits(rules + job_rules(), data), data, ns, environ)
+    except Exception as exc:  # trap: a malformed value can raise more than ProjectError, and a crashed hook lets the call through unread
+        kept, named = last_good.recall(ns), _named_now(ns)
+        why = str(exc) if isinstance(exc, ProjectError) else f"{type(exc).__name__}: {exc}"
+        if kept is None and named is None:
+            raise ProjectError(f"{why} [{name} does not load, names no deny file and no config that loaded is on "
+                               f"record, so run agent_tools config-check and fix {name}]") from None
+        recorded = kept.deny_file if kept is not None else None
+        found = [p for p in dict.fromkeys((recorded, named)) if p is not None]
+        return Found(found, (f"{name} does not load ({why}); these deny rules come from the deny files the last config "
+                             f"that loaded and the broken one name, so run agent_tools config-check and fix {name}"),
+                     recorded, True)
+    if rule.deny_file is None:
+        dropped = _dropped(ns, name)
+        if dropped is not None:
+            return dropped
+    last_good.remember(ns, rule.deny_file)
+    return Found([rule.deny_file] if rule.deny_file is not None else [])
+
+
+def _decide(ns, data: dict) -> int:
+    files = [common.projects_file(ns)]
+    note = ""
+    try:
+        found = _deny_files(ns)
+        files.extend(found.paths)
+        note = found.note
+        if found.fallback or found.recorded is not None:
+            rules, note = _usable(found.paths, found.recorded, note)
+        else:
+            rules = [r for path in found.paths for r in load_rules(path)]
+        return answer(hits(rules + job_rules(), data), note)
     except (ProjectError, DenyFileError) as exc:
-        if _fixing(data, files) or _reading(data):
+        fixes = [files[0], exc.path] if isinstance(exc, BrokenRecord) else files
+        if _fixing(data, fixes) or _reading(data):
             return 0
-        print(f"denied: the deny hook cannot read its rules, so nothing runs until they are fixed: {exc}", file=sys.stderr)
+        tail = f" [{note}]" if note else ""
+        print(f"denied: the deny hook cannot read its rules, so nothing runs until they are fixed: {exc}{tail}", file=sys.stderr)
+        return 2
+
+
+def main(argv=None) -> int:
+    ns = common.parse(argv)
+    try:
+        data = common.stdin_call()
+    except Exception as exc:  # trap: a call nested deep enough raises RecursionError, and a crashed hook lets the call through unread
+        print(f"denied: the deny hook cannot read the call on stdin ({type(exc).__name__}: {exc}), so it refuses it",
+              file=sys.stderr)
+        return 2
+    if data.get("tool_name") not in SHELL_TOOLS + EDIT_TOOLS:
+        return 0
+    try:
+        return _decide(ns, data)
+    except Exception as exc:  # trap: a hook that crashes exits 1 and the call runs unread, so an unexpected error refuses it
+        print(f"denied: the deny hook failed ({type(exc).__name__}: {exc}), so nothing runs until it is fixed", file=sys.stderr)
         return 2
 
 

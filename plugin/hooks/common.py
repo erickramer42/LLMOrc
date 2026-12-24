@@ -88,9 +88,16 @@ def desktop_notice(title: str, message: str) -> None:
     print(f"desktop notice: not shown: {why}", file=sys.stderr)
 
 
+def stdin_call() -> dict:
+    """The call on stdin; raises ValueError saying why when it is not a JSON object."""
+    data = json.load(sys.stdin)
+    if not isinstance(data, dict):
+        raise ValueError(f"the call is a JSON {type(data).__name__}, not an object")
+    return data
+
+
 def stdin_json() -> dict:
     try:
-        data = json.load(sys.stdin)
+        return stdin_call()
     except ValueError:
         return {}
-    return data if isinstance(data, dict) else {}

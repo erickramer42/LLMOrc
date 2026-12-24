@@ -51,6 +51,7 @@ run_commands.md
 
 # Task board projects: local paths and denylists (examples/projects.example.json shows the shape)
 projects.json
+projects.json.last-good.*
 lumo_keeper.json
 
 # List prices for token_burn.py's estimate (examples/prices.example.json shows the shape)
