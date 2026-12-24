@@ -171,7 +171,7 @@ The model-free `agent_tools` package: its rules, the log digests, the usage log,
 
 ## [Agent Tools: Pull Requests and CI](agent-tools-github.md)
 
-The `agent_tools` commands that read a pull request's CI, its open review items, the open pull request list, a pull request's CI cost and a test's CI history, and the CI waiter a dispatched run registers.
+The `agent_tools` commands that read a pull request's CI, its open review items, the open pull request list, a pull request's CI cost and a test's CI history, the CI waiter a dispatched run registers and the pairing of a project with a backup git host.
 
 - A Pull Request's Failing CI Jobs for Agents (0027)
 - Each Failed CI Job's First Error With Its Context (0038)
@@ -186,6 +186,7 @@ The `agent_tools` commands that read a pull request's CI, its open review items,
 - One Machine-Wide Build Slot Keeps Builds From Running Beside Each Other (0139)
 - Build Slots Have Places and Names, and a Scoped Turn Takes the First Free Slot That Can Serve It (0168)
 - A Turn Takes the Build Slot, Its Memory Floor and the Test Lock Together, Never One While It Waits on Another (0170)
+- One Command Pairs a Project With a Backup Git Host, and a Rerun Changes Nothing (0171)
 - A Range That Deletes a Test Case or Loosens an Assertion Is a Warning in Precheck (0140)
 - A Range That Touches a Generated File's Inputs Runs the Project's Own Check for It in Precheck (0141)
 - A Push Goes Out Only When What CI Checks First Passed Locally: Suites With Coverage, the Diff-Coverage Judge, the Mutation Gate (0142)
