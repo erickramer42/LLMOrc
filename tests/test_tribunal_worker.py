@@ -142,6 +142,21 @@ class TribunalWorkerTests(BoardTestCase, NoSleep):
                 self.assertEqual(([b["quote"] for b in result["blockers"]],
                                   [u["why"][:34] for u in result["unverified"]]), (blockers, why))
 
+    def test_a_demoted_blocker_of_any_shape_reaches_the_board_and_holds_unverified(self):
+        missing = dict(BLOCKER, quote="tick(42);")
+        for name, sent, why in (("an extra key", dict(missing, severity="high"), "the quote is not in core/a.cpp"),
+                                ("no file", {k: v for k, v in missing.items() if k != "file"},
+                                 f"{tribunal_worker.NO_FILE!r} is not one of the task's"),
+                                ("a plain string", CLAIM, f"{tribunal_worker.NO_FILE!r} is not one of the task's")):
+            with self.subTest(name):
+                task_id = self.post()
+                out, _ = self.run_once(*[reviewer(sent), ENGINEER_CLEAN] * debate.MAX_DEBATE_ROUNDS)
+                self.assertEqual((out["read"]["verdict"], out["read"]["outcome"]),
+                                 (tribunal_worker.APPROVED_WITH_OPEN_QUESTIONS, "done"), out)
+                result = self.record(task_id)["result"]
+                self.assertEqual((result["blockers"], [u["why"][:len(why)] for u in result["unverified"]]),
+                                 ([], [why]))
+
     def test_a_blocker_s_repro_goes_to_the_board_and_changes_nothing_the_debate_decides(self):
         repro = {"command": "python tick.py might", "cwd": "core"}
         sent = {}

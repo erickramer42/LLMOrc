@@ -69,10 +69,12 @@ class _Sources:
     def _removed(self, finding: dict, path: str) -> str:
         """judge_finding against the diff's own evidence for the file, so a quote of the lines a
         hunk removes, which the debate's evidence check reads (judge j32), is read here too and not
-        rejected for missing from the file at the commit (board b31); QUOTE when it is not there."""
+        rejected for missing from the file at the commit (board b31), and so is a short quote,
+        which matches only a whole line the diff adds or removes; QUOTE when it is not there."""
         sources = {path: adjudication.evidence_sources(self.diff).get(path, [])}
         where = adjudication.quote_location(finding, sources)
-        if where is None or not adjudication.before_side(sources[path], where[1]):
+        if where is None or not (adjudication.before_side(sources[path], where[1])
+                                 or adjudication.short_quote(finding.get("quote", ""))):
             return adjudication.QUOTE
         return adjudication.judge_finding(finding, sources, adjudication.hunk_identifiers(self.diff),
                                           frozenset())

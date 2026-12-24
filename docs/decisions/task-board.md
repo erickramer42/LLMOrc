@@ -80,7 +80,8 @@ rejected items (ADR-0031) and a wrong-worker answer is refused with the fix
   `blocker` or `concern`; a blocker's claim must not hedge. Each quote is checked
   against the file at the commit (a quote of a removed line fails, unless the debate's evidence
   check reads it: lines of a hunk that adds no line with a letter, digit or underscore, judge
-  `j32`, board `b31`), and when a quote
+  `j32`, board `b31`, and a short quote, under 8 non-space characters a line, which
+  matches only a whole line the diff adds or removes), and when a quote
   overlaps a hunk the claim must name code of that hunk (`judge_file_finding`); a
   quote outside every hunk is not linked. An answer with no items carries a one-line
   note on what was read; without it the answer is sent back once, then fails. Every

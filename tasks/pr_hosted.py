@@ -5,6 +5,7 @@ from typing import Callable, List, Optional, Set, Tuple
 
 from llmorch import config, hosted_check
 from llmorch.decisions import Decisions
+from tasks import pr_hand_check
 from tasks.board import DONE, TaskError
 from tasks.projects import Project, ProjectError
 
@@ -60,21 +61,37 @@ def stale_demotions(record: dict) -> Tuple[Set[str], bool]:
     return found, unknown
 
 
-def _demoted(item, found: Set[str]) -> bool:
+def decided(record: dict) -> Set[Tuple[str, str]]:
+    """The (file, quote) of each blocker a person refuted on the record's posted review: a hand
+    check's refuted row or a refutation given by hand, kept as the review posts, so newer than every
+    hosted row the review read; a re-read's refutation, a model's, is none."""
+    review = record.get("review")
+    if not isinstance(review, dict):
+        return set()
+    rows = [r for r in review.get("hand_checks") or []
+            if isinstance(r, dict) and r.get("verdict") == pr_hand_check.REFUTED]
+    rows += [r.get("item") for r in review.get("refuted") or [] if isinstance(r, dict) and "by" not in r]
+    return {(r.get("file"), r.get("quote")) for r in rows if isinstance(r, dict)}
+
+
+def _demoted(item, found: Set[str], people: Set[Tuple[str, str]]) -> bool:
     try:
-        return item["severity"] == "concern" and text_of(item) in found
+        return (item["severity"] == "concern" and text_of(item) in found
+                and (item["file"], item["quote"]) not in people)
     except (KeyError, TypeError):
         return False
 
 
 def restored(record: dict) -> dict:
     """The record with each standing concern a pre-hc5 hosted answer demoted a blocker again
-    (stale_demotions), so no stored answer keeps a blocker demoted; the record itself when none is."""
+    (stale_demotions), so no stored answer keeps a blocker demoted, unless a person refuted it
+    since (decided); the record itself when none is."""
     found, _ = stale_demotions(record)
     standing = record.get("standing")
-    if not found or not isinstance(standing, list) or not any(_demoted(f, found) for f in standing):
+    people = decided(record)
+    if not found or not isinstance(standing, list) or not any(_demoted(f, found, people) for f in standing):
         return record
-    return {**record, "standing": [{**f, "severity": "blocker"} if _demoted(f, found) else f
+    return {**record, "standing": [{**f, "severity": "blocker"} if _demoted(f, found, people) else f
                                    for f in standing]}
 
 
@@ -91,11 +108,11 @@ def needs_review(record: dict) -> bool:
 
 def unsettled(record: dict) -> bool:
     """Whether a later head may not take the record's review as it was posted: it needs_review,
-    or its standing, each pre-hc5 hosted demotion undone (restored), holds a blocker, as a
-    restored one or one whose quote the board could not read does."""
+    or it is an APPROVE whose standing, each pre-hc5 hosted demotion undone (restored), holds a
+    blocker, as a restored one or one whose quote the board could not read does."""
     standing = restored(record).get("standing")
-    return needs_review(record) or (isinstance(standing, list) and any(
-        isinstance(f, dict) and f.get("severity") == "blocker" for f in standing))
+    return needs_review(record) or ((record.get("review") or {}).get("event") == "APPROVE" and isinstance(
+        standing, list) and any(isinstance(f, dict) and f.get("severity") == "blocker" for f in standing))
 
 
 def marked(record: dict) -> bool:

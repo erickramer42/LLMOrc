@@ -20,7 +20,7 @@ from llmorch.adjudication import (
 from llmorch.config import MODELS
 from llmorch.diff_reader import diff_paths
 from tasks.board import CLAIMED, OPEN, Board, TaskError
-from tasks.kinds import LARGE_DIFF_READ
+from tasks.kinds import LARGE_DIFF_READ, MAX_TEXT
 from tasks.projects import ProjectError, load_project
 
 PREFIX = "tribunal"
@@ -31,6 +31,7 @@ PROPOSAL = "Review the change in the diff."
 APPROVALS = (APPROVED_FOR_MERGE, APPROVED_WITH_OPEN_QUESTIONS)
 MAX_ROWS = 1_000_000
 FIELDS = ("claim", "file", "quote")
+NO_FILE = "(no file named)"
 NEXT_FIELD = re.compile(r"; (?=[A-Za-z_]\w*: )")
 
 
@@ -72,11 +73,16 @@ def note(changed: List[str], result: dict) -> str:
             "Read from the diff alone: " + ", ".join(f"{p} (part)" for p in changed) + ".")
 
 
-def _last_reviewer(result: dict) -> dict:
-    """The reviewer's output in the debate's last round, as its record keeps it."""
+def _last_round(result: dict) -> dict:
+    """The debate's last round, as its record keeps it."""
     record = json.loads(Path(result["decision_record_path"]).read_text(encoding="utf-8"))
     rounds = record["outputs"]["round_history"]
-    return rounds[-1]["reviewer"] if rounds else {}
+    return rounds[-1] if rounds else {}
+
+
+def _last_reviewer(result: dict) -> dict:
+    """The reviewer's output in the debate's last round."""
+    return _last_round(result).get("reviewer") or {}
 
 
 def final_blockers(result: dict) -> Tuple[List[str], List[Optional[dict]]]:
@@ -110,13 +116,28 @@ def fields(blocker: str, sources: dict) -> Optional[dict]:
     return {**out, "file": found[0]} if found else None
 
 
-def unread(result: dict, sources: dict) -> List[dict]:
-    """The blockers the debate's last round demoted to questions as their
-    quote is not found in the diff, read back as claim, file and quote:
-    each goes to the board as a blocker, whose own quote check holds it
-    unverified, so the review is no approval, as on the board's route."""
-    parts = [_parts(q) for q in _last_reviewer(result).get("questions") or [] if isinstance(q, str)]
-    return [p for p in parts if p and quote_location(p, sources) is None]
+def _loose(blocker) -> dict:
+    """A demoted blocker as claim, file and quote, whatever its shape: each
+    field its text names, else the whole text as claim and quote and
+    NO_FILE as file, each cut to MAX_TEXT, so the board takes it as an item
+    and its own check holds it unverified."""
+    text = blocker if isinstance(blocker, str) else json.dumps(blocker, ensure_ascii=False)
+    found = {}
+    for part in NEXT_FIELD.split(text):
+        key, sep, value = part.partition(": ")
+        if sep and key in FIELDS and value.strip():
+            found.setdefault(key, value)
+    fallback = {"claim": text, "file": NO_FILE, "quote": text}
+    return {k: (found.get(k) or fallback[k] or NO_FILE)[:MAX_TEXT] for k in FIELDS}
+
+
+def unread(result: dict) -> List[dict]:
+    """The blockers the debate's last round demoted for a quote it could not
+    find (the round's evidence_demotions unread), each read back by _loose
+    and never dropped: each goes to the board as a blocker, whose own check
+    holds it unverified, so the review is no approval, as on the board's
+    route."""
+    return [_loose(b) for b in (_last_round(result).get("evidence_demotions") or {}).get("unread") or []]
 
 
 def answer(result: dict, diff: str) -> Tuple[Optional[list], str]:
@@ -139,7 +160,7 @@ def answer(result: dict, diff: str) -> Tuple[Optional[list], str]:
     items = [{"finding": i, "severity": "blocker", **b, "cause_file": b["file"],
               "cause": b["quote"], **({"repro": r} if r else {})}
              for i, (b, r) in enumerate(list(zip(read, repros))
-                                        + [(u, None) for u in unread(result, sources)])]
+                                        + [(u, None) for u in unread(result)])]
     return items, note(diff_paths(diff), result)
 
 

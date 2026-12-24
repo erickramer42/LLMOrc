@@ -13,9 +13,10 @@ for p in (TESTS.parent, TESTS):
         sys.path.insert(0, str(p))
 
 from llmorch import config, decisions, hosted_check  # noqa: E402
-from tasks import pr_armed_approval, pr_hosted, pr_review, pr_rules, pr_watch  # noqa: E402
+from tasks import pr_armed_approval, pr_hand_check, pr_hosted, pr_review, pr_rules, pr_watch  # noqa: E402
 from tasks.board import DONE  # noqa: E402
 from tasks.pr_review import REQUEST_CHANGES  # noqa: E402
+from tasks.projects import load_project  # noqa: E402
 from test_hosted_check import CLI_ERROR, GARBLED, REASON, TIMEOUT, Runner, cli  # noqa: E402
 from test_pr_review import NEW_LINE, PullTestCase, blocker  # noqa: E402
 from test_tasks import _git  # noqa: E402
@@ -107,19 +108,66 @@ class HostedCheckTests(PullTestCase):
         approved = self.old_demotion()
         self.assertTrue(pr_hosted.unsettled(approved))
         self.assertEqual(pr_rules.plan(None, [approved], "f" * 40, lambda r: DONE)["read"], "full")
-        root = self.tmp / "proj"
+        self.move_main("merge")
+        self.assertRegex(self.watch(cli("supported", quote=NEW_LINE)), r"^#5 submitted: read \S+ at ")
+        self.assertEqual((self.record()["read"], [p["event"] for p in self.fake.posted]),
+                         ("full", [REQUEST_CHANGES]))
+
+    def move_main(self, how):
+        root, h1 = self.tmp / "proj", self.head
         _git(root, "checkout", "-q", "-B", "main2", self.main_tip)
         (root / "OTHER.md").write_text("main moves again\n", encoding="utf-8")
         _git(root, "add", "OTHER.md")
         _git(root, "commit", "-qm", "main moves again")
         self.fake.pull["base"]["sha"] = main2 = _git(root, "rev-parse", "HEAD")
-        _git(root, "checkout", "-q", "-B", "fix", approved["head"])
-        _git(root, "merge", "-q", "--no-edit", main2)
+        _git(root, "checkout", "-q", "-B", "fix", h1)
+        _git(root, *(("merge", "-q", "--no-edit") if how == "merge" else ("rebase", "-q")), main2)
         self.fake.pull["head"]["sha"] = self.head = _git(root, "rev-parse", "HEAD")
-        self.fake.commits.append({"sha": self.head, "commit": {"message": "merge main"}})
+        message = "merge main" if how == "merge" else "Count ticks"
+        self.fake.commits = ([*self.fake.commits] if how == "merge" else []) + [
+            {"sha": self.head, "commit": {"message": message}}]
+
+    def test_a_rebase_keeps_a_settled_review_with_its_rows_and_reads_an_unsettled_one_again(self):
+        self.blocked_read()
+        self.watch(cli("supported", quote=NEW_LINE))
+        rows = self.record()["hosted"]
+        self.move_main("rebase")
+        self.assertRegex(self.watch(cli("supported", quote=NEW_LINE)), rf"^#5 {REQUEST_CHANGES} kept, no new read")
+        self.assertEqual(self.record()["hosted"], rows)
+        self.setUp()
+        self.blocked_read()
+        self.watch(cli("supported", quote=NEW_LINE))
+        self.old_demotion()
+        record = self.record()
+        record["review"]["event"] = pr_review.COMMENT
+        pr_review._save(pr_review.record_path(self.board, "owner/demo", 5, self.head), record)
+        for listed in self.fake.threads["pulls/5/reviews"]:
+            listed["state"] = "COMMENTED"
+        self.move_main("rebase")
         self.assertRegex(self.watch(cli("supported", quote=NEW_LINE)), r"^#5 submitted: read \S+ at ")
-        self.assertEqual((self.record()["read"], [p["event"] for p in self.fake.posted]),
-                         ("full", [REQUEST_CHANGES]))
+        self.assertEqual(self.record()["read"], "full")
+
+    def test_a_blocker_a_person_refuted_after_the_hosted_row_stays_refuted(self):
+        self.configure(hand_check_blockers=True)
+        self.blocked_read()
+        self.watch(cli("supported", quote=NEW_LINE))
+        record = self.record()
+        record["review"] = {"event": pr_review.APPROVE, "id": 1, "posted_utc": "2026-12-01T00:00:00Z", "body": "old"}
+        record["standing"] = [{"finding": 0, "severity": "concern", "file": "core/a.cpp", "quote": NEW_LINE,
+                               "claim": blocker()["claim"]}]
+        record["hosted"]["items"] = [{**i, "version": "hc2", "verdict": "refuted", "demoted": True}
+                                     for i in record["hosted"]["items"]]
+        pr_review._save(pr_review.record_path(self.board, "owner/demo", 5, self.head), record)
+        self.watch(cli("refuted", quote=NEW_LINE))
+        pr_hand_check.check_blocker(self.board, load_project("demo", self.projects), 5, self.head, 0,
+                                    pr_hand_check.REFUTED, "count is bounded by the guard", NEW_LINE)
+        self.assertEqual(self.watch(cli("refuted", quote=NEW_LINE)),
+                         f"#5 posted: {pr_review.APPROVE} at {self.head[:12]}")
+        record = self.record()
+        self.assertEqual([s["severity"] for s in pr_hosted.restored(record)["standing"]], ["concern"])
+        self.assertFalse(pr_hosted.unsettled(record))
+        proj = pr_review.github_project(self.board, "demo")
+        self.assertEqual(pr_armed_approval._blocked(self.board, proj, record), "")
 
     def test_a_review_replacing_a_restored_one_is_marked_so_it_posts_once(self):
         self.blocked_read()

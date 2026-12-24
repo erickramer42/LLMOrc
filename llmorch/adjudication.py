@@ -309,6 +309,11 @@ _ANY_FILE_SOURCES = (CONTEXT_SOURCE, UNFILED_SOURCE)
 _HUNK_BREAK = "\x00"
 _SIDE_BREAK = "\x01"
 
+
+class ChangedLine(str):
+    """A source line a hunk adds or removes, as _hunk_side_lines marks it:
+    the only line a short whole-line quote matches (_whole_positions)."""
+
 _ELLIPSIS = re.compile(r"\.\.\.|…")
 _LINE_SUFFIX = re.compile(r"(?::\d+(?:-\d+)?)+$")
 
@@ -377,9 +382,10 @@ def _hunk_side_lines(code_diff: str) -> Dict[str, List[str]]:
         lines = [(t, x, ps) for t, x, ps in hunk if t != "-"]
         if not after:
             lines += [("", _SIDE_BREAK, hunk[0][2])] + [(t, x, ps) for t, x, ps in hunk if t != "+"]
-        for _, text, paths in lines:
+        for tag, text, paths in lines:
+            line = _squash(text)
             for p in paths or [UNFILED_SOURCE]:
-                files.setdefault(p, []).append(text)
+                files.setdefault(p, []).append(ChangedLine(line) if tag in ("+", "-") else line)
         hunk.clear()
 
     for tag, text, paths in _walk(code_diff):
@@ -396,7 +402,7 @@ def _hunk_side_lines(code_diff: str) -> Dict[str, List[str]]:
         else:
             hunk.append((tag, text, list(paths)))
     flush()
-    return {p: [s for s in map(_squash, lines) if s] for p, lines in files.items()}
+    return {p: [s for s in lines if s] for p, lines in files.items()}
 
 
 def evidence_sources(code_diff: str, code_context: str = "") -> Dict[str, List[str]]:
@@ -584,14 +590,24 @@ def _fragment_positions(fragment: List[str], source: List[str]) -> Optional[List
 
 def _whole_positions(fragment: List[str], source: List[str]) -> Optional[List[int]]:
     """The positions of consecutive source lines the fragment's lines equal
-    whole, or None; a short quote matches only so (judge j32), any line of
-    it that holds a character other than whitespace, as a changed line
-    does (code_input), a lone brace or operator included."""
+    whole, each a line a hunk adds or removes (ChangedLine), or None; a
+    short quote matches only so (judge j32), any line of it that holds a
+    character other than whitespace, as a changed line does (code_input),
+    a lone brace or operator included, and never a context line or a
+    supplied context, where `}` or `i++;` would stand for any claim."""
     if not fragment or any(not q.strip() or q in (_HUNK_BREAK, _SIDE_BREAK) for q in fragment):
         return None
     k = len(fragment)
     return next((list(range(j, j + k)) for j in range(len(source) - k + 1)
-                 if source[j:j + k] == fragment), None)
+                 if source[j:j + k] == fragment
+                 and all(isinstance(s, ChangedLine) for s in source[j:j + k])), None)
+
+
+def short_quote(quote: str) -> bool:
+    """Whether every line of the quote is under MIN_QUOTE_CHARS non-space
+    characters, so it matches only whole changed lines (_whole_positions)."""
+    fragments = _quote_fragments(quote)
+    return bool(fragments) and max(len(line.replace(" ", "")) for f in fragments for line in f) < MIN_QUOTE_CHARS
 
 
 def quote_location(evidence: Optional[dict], sources: Dict[str, List[str]],

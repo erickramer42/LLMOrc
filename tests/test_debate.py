@@ -216,7 +216,7 @@ class DebateTests(NoSleep):
         h = self.record(result)["outputs"]["round_history"][0]
         self.assertEqual(h["hedge_demotions"],
                          {"reviewer_demoted": 2, "engineer_demoted": 0})
-        self.assertEqual(h["evidence_demotions"], {"reviewer_demoted": 0})
+        self.assertEqual(h["evidence_demotions"], {"reviewer_demoted": 0, "unread": []})
         self.assertEqual([q.split(";")[0] for q in h["reviewer"]["questions"]],
                          ["claim: x might race", "claim: y could leak"])
         self.assertNotIn("blocker_evidence", h["reviewer"])
@@ -255,7 +255,9 @@ class DebateTests(NoSleep):
         with fake_ollama(*[rev, ENGINEER_CLEAN] * debate.MAX_DEBATE_ROUNDS):
             result = debate.run_debate("p", QUOTED_DIFF, "")
         h = self.record(result)["outputs"]["round_history"][0]
-        self.assertEqual(h["evidence_demotions"], {"reviewer_demoted": 2})
+        self.assertEqual((h["evidence_demotions"]["reviewer_demoted"],
+                          [u.split(";")[0] for u in h["evidence_demotions"]["unread"]]),
+                         (2, ["claim: Main.qml still binds it", "plain string blocker"]))
         self.assertEqual(h["hedge_demotions"]["reviewer_demoted"], 1)
         self.assertEqual(len(h["reviewer"]["blockers"]), 1)
         self.assertEqual([q.split(";")[0] for q in h["reviewer"]["questions"]],
@@ -340,6 +342,13 @@ class DebateTests(NoSleep):
             with self.subTest(name):
                 self.assertIsNone(adjudication.quote_location({"file": "core/x.cpp", "quote": quote},
                                                               adjudication.evidence_sources(diff)))
+
+    def test_a_short_quote_matches_a_changed_line_and_never_a_context_line(self):
+        diff = ("diff --git a/core/x.cpp b/core/x.cpp\n--- a/core/x.cpp\n+++ b/core/x.cpp\n"
+                "@@ -10,3 +10,3 @@\n }\n-n = 0;\n+n = 1;\n i++;\n")
+        sources = adjudication.evidence_sources(diff)
+        self.assertEqual([adjudication.quote_location({"file": "core/x.cpp", "quote": q}, sources)
+                          for q in ("n = 1;", "}", "i++;")], [("core/x.cpp", [2]), None, None])
 
     def test_a_diff_with_no_real_changed_line_is_refused(self):
         binary = BINARY
@@ -906,7 +915,7 @@ class DebateTests(NoSleep):
         (only_round,) = rec["outputs"]["round_history"]
         self.assertNotIn("auto_engineer", only_round)
         self.assertEqual(only_round["hedge_demotions"], {"reviewer_demoted": 1})
-        self.assertEqual(only_round["evidence_demotions"], {"reviewer_demoted": 0})
+        self.assertEqual(only_round["evidence_demotions"], {"reviewer_demoted": 0, "unread": []})
         self.assertEqual(len(only_round["reviewer"]["questions"]), 1)
         self.assertIn("x might race", only_round["reviewer"]["questions"][0])
 

@@ -242,7 +242,7 @@ def reapprove(board: Board, project: str, number: int, gh: Optional[GitHub] = No
     rebase, takes that head's review: an approval re-posted at it, any other
     review kept in a record with no read (ADR-0095). Resolution when the carry
     waits on a read of the head merge's conflict resolution; anything else,
-    an unsettled approval (pr_hosted.unsettled) included, needs a full read
+    an unsettled review of any event (pr_hosted.unsettled) included, needs a full read
     from pr-submit."""
     proj = github_project(board, project)
     gh = gh or GitHub(proj.github)
@@ -258,8 +258,8 @@ def reapprove(board: Board, project: str, number: int, gh: Optional[GitHub] = No
         prior = same[0] if same else _fix_base(proj, _posted(board, proj.github, number), head)
     except ProjectError as exc:
         raise TaskError(f"{exc}; fetch the pull request's head into the clone") from None
-    if prior["review"]["event"] == APPROVE and pr_hosted.unsettled(prior):
-        raise NotEligible(f"the approval at {prior['head'][:12]} stands on a blocker a hosted "
+    if pr_hosted.unsettled(prior):
+        raise NotEligible(f"the review at {prior['head'][:12]} stands on a blocker a hosted "
                           "answer demoted or a blocker it holds: run pr-submit")
     if same and same[0]["review"]["event"] != APPROVE:
         kept = pr_patch_id.keep(board, proj, gh, number, head, same[2], prior, same[1])

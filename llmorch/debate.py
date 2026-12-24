@@ -26,6 +26,7 @@ from llmorch.adjudication import (
     MEASUREMENT_VERDICT,
     NO_INPUT_VERDICT,
     PAIR_VERDICT,
+    QUOTE,
     addressed_text,
     cap_addressed,
     code_input,
@@ -650,15 +651,13 @@ def _run_round(setup: _Setup, proposal: str, round_num: int,
         engineer = _start(_engineer_call, transcript, temperature,
                           telemetry["auto_engineer"], setup.profile.engineer)
     def review(log_to: list) -> dict:
-        return call_agent(MODELS["code_reviewer"], setup.reviewer_prompt,
-                          transcript, temperature, validate=_validate_reviewer,
-                          telemetry=log_to, provider=ROLE_PROVIDERS["code_reviewer"])
+        return call_agent(MODELS["code_reviewer"], setup.reviewer_prompt, transcript, temperature,
+                          validate=_validate_reviewer, telemetry=log_to, provider=ROLE_PROVIDERS["code_reviewer"])
     reviewer = review(telemetry["reviewer"])
 
-    # Guardrails: unquoted, then hedged blockers (before storing)
-    reviewer, unquoted = demote_unverified_blockers(reviewer, setup.evidence,
-                                                    "questions", setup.hunks,
-                                                    setup.symbols, addressed=True)
+    demoted: List[dict] = []
+    reviewer, unquoted = demote_unverified_blockers(reviewer, setup.evidence, "questions", setup.hunks,
+                                                    setup.symbols, addressed=True, details=demoted)
     reviewer, gate_stats = _gate(setup, reviewer, review, telemetry)
     reviewer, rev_demoted = demote_hedged_blockers(reviewer, "questions")
     entry = {"round": round_num, "reviewer": reviewer}
@@ -683,7 +682,8 @@ def _run_round(setup: _Setup, proposal: str, round_num: int,
                 transcript, temperature, telemetry["auto_engineer"], setup.profile.engineer)
 
     entry.update({
-        "evidence_demotions": {"reviewer_demoted": unquoted},
+        "evidence_demotions": {"reviewer_demoted": unquoted,
+                               "unread": [d["blocker"] for d in demoted if d["reason"] == QUOTE]},
         "hedge_demotions": hedge_stats,
         "telemetry": telemetry,
         "timestamp": datetime.now(timezone.utc).isoformat(),
