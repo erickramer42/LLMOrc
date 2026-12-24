@@ -472,7 +472,8 @@ def _withdraw_superseded(board: Board, proj: Project, number: int, head: str) ->
         ids = [(record.get("full_read") or {}).get("task_id")]
         ids += [c["task_id"] for c in (record.get("checks") or {}).get("items", [])]
         ids += [c["task_id"] for c in record.get("shadow_copies") or []]
-        if pr_pair.is_union(record) or board.peek(record["task_id"])["state"] in (OPEN, CLAIMED):
+        if (pr_pair.is_union(record) or record.get("group_tasks")
+                or pr_pair.state(board, record) in (OPEN, CLAIMED)):
             ids += [record["task_id"], record.get("pair_task"), *(record.get("group_tasks") or [])]
         for task_id in filter(None, ids):
             if board.peek(task_id)["state"] in (OPEN, CLAIMED):

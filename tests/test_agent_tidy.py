@@ -158,7 +158,7 @@ class WorktreeTests(TidyCase):
         self.assertIn("ran git worktree prune", done)
 
     def test_a_recent_commit_a_lane_file_a_live_session_or_an_open_pull_request_keeps_it(self):
-        recent_dir, _ = self.branch("feat/recent")
+        self.branch("feat/recent")
         lane_dir, _ = self.branch("feat/lane")
         lane_file = Path(git(lane_dir, "rev-parse", "--absolute-git-dir")) / "agent_tools-lane"
         lane_file.write_text("havne3", encoding="utf-8")
@@ -171,9 +171,9 @@ class WorktreeTests(TidyCase):
         self.assertEqual(kept["feat/lane"], "its lane file names havne3")
         self.assertEqual(kept["feat/live"], "a session wrote a transcript here in the last day")
         self.assertEqual(kept["feat/open"], "pull request #1 is open")
-        self.assertEqual(self.acts(self.plan()), {"feat/recent": self.acts(self.plan())["feat/recent"]})
+        self.assertEqual(self.acts(self.plan()), {"feat/recent": "no pull request on this branch, no commit for 30 days "
+                                                                  "and no lane holds it; the branch stays"})
         self.assertRegex(self.kept(self.plan(now=time.time()))["feat/recent"], r"a commit 0\.0 days ago, under 7")
-        self.assertTrue(recent_dir.exists())
 
     def test_a_lane_file_older_than_days_no_longer_holds_a_merged_worktree(self):
         lane_dir, head = self.branch("feat/old")

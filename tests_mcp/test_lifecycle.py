@@ -3,6 +3,7 @@
 import test_00_clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
+import os
 import subprocess
 import sys
 import tempfile
@@ -70,8 +71,48 @@ class Lifecycle(unittest.TestCase):
             self.assertEqual((code, self.ended, self.path.exists()), (0, [], False))
             self.assertIn("stale", said)
 
+    def test_stop_with_no_file_and_a_server_running_names_it_and_fails_so_restart_does_not_start_a_second(self):
+        run = mock.Mock()
+        self.assertEqual(lifecycle.stop(self.path, end=self.end, scan=lambda: [41236])[0], 1)
+        with mock.patch.object(lifecycle, "WINDOWS", True):
+            code, said = lifecycle.restart(self.path, run=run, end=self.end, scan=lambda: [41236])
+        self.assertEqual((code, self.ended), (1, []))
+        self.assertIn("41236", said)
+        run.assert_not_called()
+
+    def test_stop_with_no_file_and_an_unreadable_process_list_fails(self):
+        def unreadable():
+            raise lifecycle.Unreadable("powershell exit 1")
+
+        code, said = lifecycle.stop(self.path, end=self.end, scan=unreadable)
+        self.assertEqual(code, 1)
+        self.assertIn("powershell exit 1", said)
+
+    def test_the_process_list_names_http_servers_only_and_not_this_process(self):
+        listing = f"41236 {LINE}\n77 C:\\Python\\python.exe -m mcp_server\n88 C:\\Windows\\notepad.exe\n{os.getpid()} {LINE}\n"
+        with mock.patch.object(lifecycle, "WINDOWS", True), \
+                mock.patch.object(lifecycle.subprocess, "run", return_value=done(0, listing)):
+            self.assertEqual(lifecycle.servers(), [41236])
+        with mock.patch.object(lifecycle, "WINDOWS", True), \
+                mock.patch.object(lifecycle.subprocess, "run", return_value=done(1, err="denied")):
+            self.assertRaises(lifecycle.Unreadable, lifecycle.servers)
+
+    def test_a_command_line_windows_withholds_is_unreadable_not_a_missing_process(self):
+        with mock.patch.object(lifecycle, "WINDOWS", True):
+            with mock.patch.object(lifecycle.subprocess, "run", return_value=done(3)) as run:
+                self.assertRaises(lifecycle.Unreadable, lifecycle.command_line, 4)
+        self.assertIn("exit 3", run.call_args.args[0][-1])
+
+    def test_a_serve_that_cannot_write_its_pid_file_says_so(self):
+        err = io.StringIO()
+        with mock.patch.dict("os.environ", {lifecycle.ENV: str(self.path)}), \
+                mock.patch.object(lifecycle, "write", return_value=False), \
+                mock.patch("mcp_server.http_server.serve", lambda options: None), contextlib.redirect_stderr(err):
+            self.assertEqual(entry.main(["--http", "--port", "9"]), 0)
+        self.assertIn("no pid file was written", err.getvalue())
+
     def test_stop_with_no_file_is_a_no_op_and_a_failed_kill_keeps_the_file_and_fails(self):
-        self.assertEqual(lifecycle.stop(self.path, cmdline=lambda pid: LINE, end=self.end)[0], 0)
+        self.assertEqual(lifecycle.stop(self.path, cmdline=lambda pid: LINE, end=self.end, scan=lambda: [])[0], 0)
         self.assertEqual(self.ended, [])
         lifecycle.write(self.path, 8765, pid=4242, cmdline=lambda pid: None)
         code, said = lifecycle.stop(self.path, cmdline=lambda pid: LINE, end=lambda pid: False)
@@ -80,7 +121,9 @@ class Lifecycle(unittest.TestCase):
 
     def test_only_an_http_server_command_line_counts_as_the_server(self):
         stdio = "C:\\Python\\python.exe ../LLMOrchestrator/mcp_server"
-        rows = [(LINE, True), (stdio, False), (stdio + " --stdio", False), ("C:\\Windows\\notepad.exe", False), (None, False)]
+        rows = [(LINE, True), (stdio, False), (stdio + " --stdio", False), ("C:\\Windows\\notepad.exe", False), (None, False),
+                (stdio + " --ht", True), (stdio + " --htt", True), (stdio + ' "--http"', True), (stdio + " --h", False),
+                (stdio + " --host 127.0.0.1", False)]
         for line, server in rows:
             with self.subTest(line=line):
                 self.assertEqual(lifecycle.is_server(line), server)
@@ -135,7 +178,7 @@ class Lifecycle(unittest.TestCase):
         self.assertIn("started the task", said)
         run = mock.Mock(return_value=done(1, err="ERROR: denied"))
         with mock.patch.object(lifecycle, "WINDOWS", True):
-            code, said = lifecycle.restart(self.path, run=run, cmdline=lambda pid: LINE, end=self.end)
+            code, said = lifecycle.restart(self.path, run=run, cmdline=lambda pid: LINE, end=self.end, scan=lambda: [])
         self.assertEqual(code, 1)
         self.assertIn("denied", said)
         lifecycle.write(self.path, 8765, pid=4242, cmdline=lambda pid: None)

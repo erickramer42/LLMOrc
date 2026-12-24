@@ -11,6 +11,7 @@ from agent_tools import build_lock, lane_config, lane_status
 from tasks import (
     dispatch_batch_run,
     dispatch_budget,
+    dispatch_docs,
     dispatch_done,
     dispatch_end,
     dispatch_env,
@@ -130,7 +131,7 @@ def _finish(cfg: Config, hub: Hub, rec: dict, pushed: Optional[str], run: Callab
                     "note": f"moved: the branch head {found['head'][:7]} is not the job's last push {pushed[:7]}"}
         if found["state"] == "unverified" and pushed:
             found["head"] = pushed
-        return found
+        return dispatch_docs.refuse(cfg, rec, found, Path(rec["worktree"] or "."), run) or found
     rec["head"] = pushed or rec["head"]
     open_others = dispatch_end.others(hub, dispatch_state.read_all(cfg.state_dir), rec)
     return {"note": None, **(dispatch_end.handle(cfg, hub, rec, open_others) or {"state": "draft"})}
@@ -262,6 +263,8 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
     log = cfg.state_dir / "logs" / f"{rec['item']}-{rec['round']}.stream.log"
     try:
         free = dispatch_job.free_gb()
+        if cfg.min_free_gb and (not isinstance(free, (int, float)) or free != free):
+            raise dispatch_job.Transient(f"memory: free memory cannot be read, so min_free_gb {cfg.min_free_gb:g} holds the start")
         if free is not None and free < cfg.min_free_gb:
             raise dispatch_job.Transient(f"memory: {free:.1f} GB free is under min_free_gb {cfg.min_free_gb:g}")
         files = dispatch_env.build(cfg, rec, run)
@@ -444,6 +447,7 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     new = dispatch_state.new_record(rec["item"], "fix", rec["text"], model, _raised(first["effort"], rnd),
                                     False, rec["area"], rec["round"] + 1, rec.get("intent"))
     dispatch_state.carry(new, rec)
+    dispatch_docs.turn_to_code(rec, new)
     new.update(pr=rec["pr"], head=rec["head"], lane=rec["lane"], note=problem, prev_worktree=rec.get("worktree"), **scope,
                **({"fix_asked": True} if asked and not scope else {}))
     if not launch(cfg, new, popen):

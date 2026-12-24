@@ -127,7 +127,18 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           if [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            if ! git diff --quiet "$BASE" HEAD -- scripts/comment_check.py; then
+              git show "$BASE:scripts/comment_check.py" > scripts/comment_check.py || git checkout HEAD -- scripts/comment_check.py
+            fi
             python scripts/comment_check.py check "$BASE" HEAD
+          fi
+
+      - name: Added Markdown follows the docs prose rules
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            python -m agent_tools prose-check --lines "$BASE..HEAD" --docs-only || { echo "::error::fix each line above in the Markdown the change adds (agent_tools/prose_tells.py holds the rules); a --no-verify commit does not skip this check"; exit 1; }
           fi
 
       - name: Cap the committed Markdown at 147 files of 300 lines

@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 from typing import List, Optional, Tuple
 
+from llmorch import adjudication
 from tasks import pr_hand_check, pr_rules
 from tasks.board import DONE, Board, _now
 from tasks.pr_answers import resolve_path, tree_paths
@@ -52,16 +53,63 @@ def _same_file(row: dict, blocker: dict) -> bool:
     return row["file"] == blocker["file"] or blocker["file"].endswith("/" + row["file"])
 
 
-def _spans(proj: Project, commit: str, blocker: dict) -> set:
+def _spans(proj: Project, commit: str, blocker: dict) -> Optional[set]:
+    """The lines the blocker's quote spans at commit, none when git lists the
+    file as absent there, None when git cannot read it: an unread file is never
+    a quote gone."""
     try:
         return quote_lines(proj.show(commit, blocker["file"]), blocker["quote"])
     except ProjectError:
-        return set()
+        pass
+    try:
+        listed = proj.git("ls-tree", "--name-only", commit, "--", blocker["file"])
+    except ProjectError:
+        return None
+    return None if listed.strip() else set()
+
+
+def _named_paths(proj: Project, commit: str, name: str) -> Optional[List[str]]:
+    """The files at commit a read's quote of the named file could come from,
+    matched as the board matches a quote's file (board_files): the name, a
+    path the name ends with or a path ending with it; None when git cannot
+    list the tree."""
+    name = name.strip().replace("\\", "/")
+    try:
+        tree = proj.git("ls-tree", "-r", "-z", "--name-only", commit).split("\0")
+    except ProjectError:
+        return None
+    return [p for p in tree if p and (p == name or name.endswith("/" + p) or p.endswith("/" + name))]
+
+
+def _held(proj: Project, commit: str, blocker: dict) -> Optional[bool]:
+    """Whether the blocker's quote is still at commit in a file its name
+    could mean: by its whole lines (quote_lines) or by the matcher the board
+    admits a read's quote with (adjudication.quote_location over the whole
+    file), so a line that only gains a trailing comment still holds it; None
+    when git cannot read a file it could be in: an unread file is never a
+    quote gone."""
+    paths = _named_paths(proj, commit, blocker["file"])
+    if paths is None:
+        return None
+    for name in paths:
+        try:
+            text = proj.show(commit, name)
+        except ProjectError:
+            return None
+        found = adjudication.quote_location({"file": name, "quote": blocker["quote"]},
+                                            adjudication.file_sources({name: text}))
+        if quote_lines(text, blocker["quote"]) or found:
+            return True
+    return False
 
 
 def _fixed(proj: Project, record: dict, row: dict, blocker: dict) -> Tuple[bool, dict, str]:
     """The blocker's lines at the fix's parent hold the line, and the quote is
-    gone or changed at the fix, a commit of the pull request."""
+    gone or changed at the fix, a commit of the pull request, and at the head,
+    so a later commit that puts the quote back undoes the fix; gone means
+    neither whole lines nor the board's own quote matcher find it (_held), so
+    a quote the board still admits never settles; a commit git cannot read
+    the file at settles nothing."""
     if not SHA.fullmatch(row["arg"]):
         return True, {}, "fixed takes a commit id"
     try:
@@ -71,10 +119,17 @@ def _fixed(proj: Project, record: dict, row: dict, blocker: dict) -> Tuple[bool,
     sha = [c for c in commits if c.startswith(row["arg"])]
     if len(sha) != 1:
         return True, {}, f"{row['arg']} is not one commit of this pull request"
-    if row["line"] not in _spans(proj, sha[0] + "^", blocker):
+    before = _spans(proj, sha[0] + "^", blocker)
+    if before is None:
+        return True, {}, f"git cannot read {blocker['file']} before {sha[0][:12]}"
+    if row["line"] not in before:
         return False, {}, f"line {row['line']} is not in the quoted lines before {sha[0][:12]}"
-    if _spans(proj, sha[0], blocker):
-        return True, {}, f"the quoted lines are still at {sha[0][:12]}"
+    for commit, where in ((sha[0], "still at"), (record["head"], "back at the head")):
+        at = _held(proj, commit, blocker)
+        if at is None:
+            return True, {}, f"git cannot read {blocker['file']} at {commit[:12]}"
+        if at:
+            return True, {}, f"the quoted lines are {where} {commit[:12]}"
     return True, {"file": blocker["file"], "quote": "",
                   "reason": f"fixed at {sha[0][:12]}: the quoted lines are gone or changed"}, ""
 
@@ -140,7 +195,7 @@ def verify(proj: Project, record: dict, row: dict, blocker: dict) -> Tuple[bool,
         return False, {}, ""
     if row["form"] == "fixed":
         return _fixed(proj, record, row, blocker)
-    if row["line"] not in _spans(proj, record["head"], blocker):
+    if row["line"] not in (_spans(proj, record["head"], blocker) or set()):
         return False, {}, ""
     if row["form"] == "test":
         return (True, *_test(proj, record, row))

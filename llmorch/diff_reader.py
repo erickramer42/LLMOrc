@@ -7,7 +7,7 @@ from typing import Dict, Iterator, List, NamedTuple, Optional, Tuple
 
 DEV_NULL = "/dev/null"
 
-_HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@(.*)")
+_HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@(.*)")
 # The path ends at a tab: git adds one after a path with spaces, diff -u
 # a timestamp.
 _FILE_HEADER = re.compile(r"^(?:---|\+\+\+) (?:[ab]/)?([^\t]*[^\t\s])")
@@ -40,6 +40,13 @@ def read_diff(code_diff: str) -> Iterator[Tuple[str, str]]:
     line that starts with '--' is not taken for a file header. Outside one
     (a hand-written diff without hunk headers, or past a miscounted hunk),
     a line is read by its first character."""
+    return ((tag, text) for tag, text, _ in _read(code_diff))
+
+
+def _read(code_diff: str) -> Iterator[Tuple[str, str, int]]:
+    """read_diff's lines, each with the first before-side line of the hunk
+    a '@@' header opens (the line after the one a header with no
+    before-side lines names), 0 on every other line."""
     old_left = new_left = 0
     for line in code_diff.split("\n"):
         tag = line[:1]
@@ -51,20 +58,20 @@ def read_diff(code_diff: str) -> Iterator[Tuple[str, str]]:
                     old_left -= 1
                 if tag != "-":
                     new_left -= 1
-                yield tag or " ", line[1:]
+                yield tag or " ", line[1:], 0
                 continue
             old_left = new_left = 0  # malformed hunk: read the line as a header
         hunk = _HUNK.match(line)
         if hunk:
-            old_left = int(hunk.group(1) or 1)
-            new_left = int(hunk.group(2) or 1)
-            yield "@@", hunk.group(3)
+            old_left = int(hunk.group(2) or 1)
+            new_left = int(hunk.group(3) or 1)
+            yield "@@", hunk.group(4), int(hunk.group(1)) + (0 if old_left else 1)
             continue
         header = _FILE_HEADER.match(line)
         if header:
-            yield line[:3], header.group(1)
+            yield line[:3], header.group(1), 0
         elif tag in (" ", "-", "+"):
-            yield tag, line[1:]
+            yield tag, line[1:], 0
 
 
 def diff_paths(code_diff: str) -> List[str]:
@@ -75,24 +82,46 @@ def diff_paths(code_diff: str) -> List[str]:
 
 
 class Hunk(NamedTuple):
+    """One hunk: its file's paths, its (tag, text) lines and old_start,
+    the line of the file before the change its before-side lines start at
+    (where its added lines go when it has none), None without a header."""
     path: str
     old_path: str
     lines: List[Tuple[str, str]]
+    old_start: Optional[int] = None
+
+
+def _place(bare: List[str], pos: int, old: List[str], start: Optional[int]) -> Optional[int]:
+    """Where in bare, from pos on, a hunk's before-side lines old sit: at
+    the header's line when they are there, else at their only match. None
+    when they are missing or, off the header's line, match more than once,
+    and for a hunk with no before-side lines when its header names no line
+    of what is left (but a base read to its end takes it there). The empty
+    text after a final newline is no line."""
+    size = len(bare) - (1 if bare and bare[-1] == "" else 0)
+    at = None if start is None else start - 1
+    if at is not None and pos <= at <= size - len(old) and bare[at:at + len(old)] == old:
+        return at
+    if not old:
+        return pos if pos == len(bare) else None
+    found = [j for j in range(pos, size - len(old) + 1) if bare[j:j + len(old)] == old]
+    return found[0] if len(found) == 1 else None
 
 
 def post_image(base: str, file_hunks: List[Hunk]) -> Optional[str]:
     """The file's text after the change: each hunk's before-side lines
-    found in order in base and replaced by its after-side lines; None when
-    a hunk's lines are not there. An empty base is an added file."""
+    replaced by its after-side lines at the line its header names, or,
+    when they are not there, at their only match after the hunk before;
+    None when a hunk's place cannot be read (_place). An empty base is an
+    added file."""
     lines = base.split("\n") if base else []
+    bare = [x.rstrip("\r") for x in lines]
     out: List[str] = []
     pos = 0
     for hunk in file_hunks:
         old = [t.rstrip("\r") for tag, t in hunk.lines if tag != "+"]
         new = [t for tag, t in hunk.lines if tag != "-"]
-        bare = [x.rstrip("\r") for x in lines]
-        at = next((j for j in range(pos, len(lines) - len(old) + 1)
-                   if bare[j:j + len(old)] == old), None)
+        at = _place(bare, pos, old, hunk.old_start)
         if at is None:
             return None
         out += lines[pos:at] + new
@@ -106,7 +135,7 @@ def hunks(code_diff: str) -> List[Hunk]:
     out: List[Hunk] = []
     old = new = DEV_NULL
     cur = None
-    for tag, text in read_diff(code_diff):
+    for tag, text, start in _read(code_diff):
         if tag == "---":
             old = text
         elif tag == "+++":
@@ -114,7 +143,7 @@ def hunks(code_diff: str) -> List[Hunk]:
             cur = None
         else:
             if tag == "@@" or cur is None:
-                cur = Hunk(new if new != DEV_NULL else old, old, [])
+                cur = Hunk(new if new != DEV_NULL else old, old, [], start if tag == "@@" else None)
                 out.append(cur)
             if tag != "@@":
                 cur.lines.append((tag, text))

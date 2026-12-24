@@ -93,7 +93,9 @@ def main(argv=None) -> int:
     pid_file = lifecycle.pid_path()
     try:
         options = HttpOptions(args.host, args.port, args.certfile, args.keyfile, args.insecure_http)
-        lifecycle.write(pid_file, args.port)
+        if not lifecycle.write(pid_file, args.port):
+            print(f"warning: no pid file was written at {pid_file}, so `stop` and `restart` cannot end this server by it",
+                  file=sys.stderr)
         serve(options)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)

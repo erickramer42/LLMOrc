@@ -49,12 +49,28 @@ class DropCase(unittest.TestCase):
         self.assertIn("running", str(ctx.exception))
         self.assertEqual(self.newest()["state"], "running")
 
-    def test_an_open_pull_request_is_closed_with_the_reason_then_the_record_is_dropped(self):
+    def test_without_close_an_open_pull_request_stays_open_and_the_output_says_so(self):
+        for safety in (False, True):
+            with self.subTest(safety=safety):
+                self.out.clear()
+                self.put("blocked", pr=5, safety=safety)
+                hub = FakeHub(raw_pull(5))
+                dispatch_drop.drop(self.cfg, "x", "why", self.out.append, hub)
+                self.assertFalse([c for c in hub.calls if c.startswith("close")])
+                self.assertEqual(self.newest()["state"], "dropped")
+                self.assertTrue(any("#5 stays open" in line for line in self.out))
+
+    def test_a_dry_run_without_close_says_the_pull_request_is_left_open(self):
+        self.put("blocked", pr=5)
+        dispatch_drop.drop(self.cfg, "x", "why", self.out.append, FakeHub(raw_pull(5)), dry_run=True)
+        self.assertIn("leaving pull request #5 open", self.out[0])
+
+    def test_an_open_pull_request_is_closed_with_close_then_the_record_is_dropped(self):
         for state in ("blocked", "ready", "armed"):
             with self.subTest(state):
                 self.put(state, pr=5)
                 hub = FakeHub(raw_pull(5))
-                dispatch_drop.drop(self.cfg, "x", "obsolete", self.out.append, hub)
+                dispatch_drop.drop(self.cfg, "x", "obsolete", self.out.append, hub, close=True)
                 self.assertIn("close 5: obsolete", hub.calls)
                 self.assertEqual(self.newest()["state"], "dropped")
 
@@ -62,7 +78,7 @@ class DropCase(unittest.TestCase):
         self.put("blocked", pr=5, safety=True)
         hub = FakeHub(raw_pull(5))
         with self.assertRaises(DispatchError) as ctx:
-            dispatch_drop.drop(self.cfg, "x", "why", self.out.append, hub)
+            dispatch_drop.drop(self.cfg, "x", "why", self.out.append, hub, close=True)
         self.assertIn("owner", str(ctx.exception))
         self.assertFalse([c for c in hub.calls if c.startswith("close")])
         self.assertEqual(self.newest()["state"], "blocked")
@@ -82,7 +98,7 @@ class DropCase(unittest.TestCase):
                 if hub:
                     hub.down = down
                 with self.assertRaises(DispatchError) as ctx:
-                    dispatch_drop.drop(self.cfg, "x", "why", self.out.append, hub)
+                    dispatch_drop.drop(self.cfg, "x", "why", self.out.append, hub, close=True)
                 self.assertIn(says, str(ctx.exception))
                 self.assertFalse([c for c in (hub.calls if hub else []) if c.startswith("close")])
                 self.assertEqual(self.newest()["state"], state)
@@ -97,13 +113,13 @@ class DropCase(unittest.TestCase):
         hub = FakeHub(raw_pull(5))
         hub.close_fails = True
         with self.assertRaises(DispatchError):
-            dispatch_drop.drop(self.cfg, "x", "why", self.out.append, hub)
+            dispatch_drop.drop(self.cfg, "x", "why", self.out.append, hub, close=True)
         self.assertEqual(self.newest()["state"], "blocked")
 
     def test_a_dry_run_closes_no_pull_request(self):
         self.put("blocked", pr=5)
         hub = FakeHub(raw_pull(5))
-        dispatch_drop.drop(self.cfg, "x", "why", self.out.append, hub, dry_run=True)
+        dispatch_drop.drop(self.cfg, "x", "why", self.out.append, hub, dry_run=True, close=True)
         self.assertFalse([c for c in hub.calls if c.startswith("close")])
         self.assertIn("closing pull request #5", self.out[0])
 

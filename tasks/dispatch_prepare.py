@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Callable, ContextManager, Optional
 
 from agent_tools import build_lock, turn
+from tasks import dispatch_docs
 from tasks.dispatch_config import Config
 from tasks.dispatch_env import main_root
 from tasks.dispatch_job import JobError
@@ -36,9 +37,9 @@ def _slot(proj, tree: Path, rec: dict) -> ContextManager:
 
 def prepare(cfg: Config, proj, rec: dict, tree: Path, run: Callable = subprocess.run) -> Optional[str]:
     """Runs dispatch.prepare in the worktree, inside the project's build slot, unless the tree already holds a named build path;
-    the line to say, or None when nothing is configured or the tree is reused. A command that fails, times out or cannot start
+    the line to say, or None when nothing is configured, the tree is reused or the job is a docs job (it builds nothing). A command that fails, times out or cannot start
     is a JobError carrying the end of its output, so no client starts on an unbuilt tree."""
-    if cfg.prepare is None or present(cfg, tree):
+    if cfg.prepare is None or present(cfg, tree) or dispatch_docs.active(cfg, rec):
         return None
     words = argv(cfg, tree, run)
     with _slot(proj, tree, rec):

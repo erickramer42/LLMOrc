@@ -125,6 +125,8 @@ class Run(unittest.TestCase):
         cases = (("a clean tree", 0, "", False), ("the body file only", 0, f"?? {body}\n", False),
                  ("the body file and a stray file", 0, f"?? {body}\n?? stray.txt\n", True), ("a changed file", 0, " M a.py\n", True),
                  ("a body file in a folder", 0, f"?? sub/{body}\n", True), ("a longer name", 0, f"?? {body}.bak\n", True),
+                 ("a changed body file", 0, f" M {body}\n", True), ("a staged body file", 0, f"A  {body}\n", True),
+                 ("a deleted body file", 0, f"D  {body}\n", True), ("a staged and changed body file", 0, f"AM {body}\n", True),
                  ("a status git cannot read", 128, "", True), ("an unread status naming the body file", 128, f"?? {body}\n", True))
         for name, code, status, want in cases:
             out = completed(status, code=code)
@@ -244,6 +246,18 @@ class Body(unittest.TestCase):
         self.settle(hub, evidence=good_evidence())
         self.assertTrue(hub.pulls[7]["body"].startswith(f"Design intent: {INTENT}"))
         self.assertNotIn("something else", hub.pulls[7]["body"])
+
+    def test_a_record_with_no_intent_or_a_body_that_does_not_read_back_is_blocked(self):
+        cases = (("no Design intent", {"intent": None}, True, "the job record has no Design intent"),
+                 ("the body edit does not stick", {}, False, "did not read back as written"))
+        for name, kw, sticks, note in cases:
+            with self.subTest(name):
+                hub = FakeHub(raw_pull(files=SAFE, labels=("safety",), body="why"))
+                if not sticks:
+                    hub.edit_body = lambda number, body, hub=hub: hub.calls.append(f"body {number}")
+                out = self.settle(hub, job(**kw), evidence=good_evidence())
+                self.assertEqual(out["state"], "blocked")
+                self.assertIn(note, out["note"])
 
     def test_merge_ready_needs_an_approval_at_the_head_not_an_older_decision(self):
         hub = FakeHub(raw_pull(files=SAFE, labels=("safety",), review="APPROVED"))

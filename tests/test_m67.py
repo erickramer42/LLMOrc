@@ -147,6 +147,25 @@ class ScoreTests(unittest.TestCase):
                 self.assertFalse(got["ship"])
                 self.assertEqual(len(got["arms"]["new"]["clean"]["unread"]), len(hit))
 
+    def test_a_seeded_or_corpus_fixture_with_no_usable_sample_holds_its_check(self):
+        rows = rows_for("current", 0, 0, 2) + rows_for("new", 20, 0, 4)
+        seeded = [r for r in rows if r["arm"] == "new" and r["set"] == "seeded"]
+        failed = [{**r, "status": "failed"} if r in seeded[1:] else r for r in rows]
+        got = m67.score(failed, SEEDED, CORPUS, {})
+        self.assertEqual((got["arms"]["new"]["seeded"]["samples"], got["arms"]["new"]["seeded"]["flagged"]), (1, 1))
+        self.assertEqual(len(got["arms"]["new"]["seeded"]["unread"]), len(seeded) - 1)
+        self.assertFalse(got["checks"]["seeded_flagged_at_least_60_percent"])
+        self.assertFalse(got["ship"])
+        two = CORPUS + [{"id": "fy", "known_bugs": [{"id": "b2", "symbols": ["s"]}]}]
+        for arm in ("new", "current"):
+            with self.subTest(arm):
+                extra = [{"arm": a, "set": "corpus", "id": "fy", "run": 1, "items": [], "cites": [], "bugs": [],
+                          "status": "failed" if a == arm else "first"} for a in ("current", "new")]
+                got = m67.score(rows + extra, SEEDED, two, {})
+                self.assertEqual(got["arms"][arm]["corpus_unread"], ["fy"])
+                self.assertFalse(got["checks"]["no_recall_drop"])
+                self.assertFalse(got["ship"])
+
     def test_recall_is_the_mean_share_of_usable_runs(self):
         got = self.ship(12, 0, 3)
         self.assertEqual(got["arms"]["new"]["recall"], Fraction(3, 4))

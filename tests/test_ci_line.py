@@ -32,11 +32,14 @@ from test_main_ci import run as main_run  # noqa: E402
 REPO = "o/demo"
 
 
+CI_PATH = ".github/workflows/ci.yml"
+
+
 def payload(rid=11, conclusion="failure", branch="feat/x", sha=A, attempt=1, action="completed", repo=REPO,
             name="CI"):
     return {"action": action, "repository": {"full_name": repo},
             "workflow_run": {"id": rid, "head_branch": branch, "head_sha": sha, "conclusion": conclusion,
-                             "run_attempt": attempt, "event": "push", "name": name}}
+                             "run_attempt": attempt, "event": "push", "name": name, "path": CI_PATH}}
 
 
 class LineCase(MainCiTestCase):
@@ -62,6 +65,8 @@ class LineCase(MainCiTestCase):
             run = body["workflow_run"]
             self.gh.sha_runs = [{"id": run["id"], "name": run["name"], "status": "completed",
                                  "conclusion": run["conclusion"]}] + self.others
+        if self.finished and event == "workflow_run":
+            self.gh.heads.setdefault(body["workflow_run"]["head_branch"], body["workflow_run"]["head_sha"])
         got = receiver.accept({"X-GitHub-Event": event, "X-GitHub-Delivery": f"d-{self.n}"}, data)
         with mock.patch.object(pr_notify, "send", side_effect=self.send):
             receiver.drain()
@@ -78,9 +83,13 @@ class RouteTests(unittest.TestCase):
 
     def test_a_finished_run_asks_for_a_line_and_the_rest_for_nothing(self):
         cases = [
-            ("a red run", "workflow_run", payload(), [(gh_webhook.CI_LINE, (11, "feat/x", A, "failure", 1, "CI"))]),
+            ("a red run", "workflow_run", payload(),
+             [(gh_webhook.CI_LINE, (11, "feat/x", A, "failure", 1, "CI", (), CI_PATH))]),
             ("a green run on main", "workflow_run", payload(conclusion="success", branch="main"),
-             [(gh_webhook.CI_LINE, (11, "main", A, "success", 1, "CI"))]),
+             [(gh_webhook.CI_LINE, (11, "main", A, "success", 1, "CI", (), CI_PATH))]),
+            ("a pull request's run", "workflow_run",
+             {**payload(), "workflow_run": {**payload()["workflow_run"], "pull_requests": [{"number": 7}, {"x": 1}]}},
+             [(gh_webhook.CI_LINE, (11, "feat/x", A, "failure", 1, "CI", (7,), CI_PATH))]),
             ("a cancelled run", "workflow_run", payload(conclusion="cancelled"), []),
             ("a run still going", "workflow_run", payload(action="in_progress", conclusion=None), []),
             ("a run with no commit", "workflow_run", payload(sha="x"), []),
@@ -172,6 +181,12 @@ class DispatchTests(LineCase):
         self.assertEqual(len(self.sent), 2)
         self.assertTrue(self.sent[1].endswith(": green"))
 
+    def test_a_red_second_attempt_nobody_infra_reran_is_not_called_an_infra_rerun(self):
+        self.gh.jobs[12] = [job(1, "tests")]
+        self.deliver(payload(rid=12, attempt=2))
+        self.assertEqual(self.sent, [f"CI 12 feat/x@{A[:12]}: red (failure): tests, step Run ./fuzz.sh"])
+        self.assertNotIn("infra rerun", self.sent[0])
+
     def test_a_run_red_on_infrastructure_alone_is_rerun_once_and_told_only_when_the_rerun_is_red(self):
         self.gh.jobs, self.gh.logs = {11: [job(1, "tests")]}, {1: INFRA_LOG}
         self.deliver(payload())
@@ -182,6 +197,36 @@ class DispatchTests(LineCase):
         self.assertEqual(self.gh.reruns, [11])
         self.deliver(payload(rid=12, attempt=2, conclusion="success"))
         self.assertEqual(self.sent[1:], [f"CI 12 feat/x@{A[:12]}: green"])
+
+    def test_a_delivery_whose_line_was_unsent_is_not_kept_as_done_so_a_redelivery_tells_it(self):
+        receiver = self.receiver
+        data = json.dumps(payload(conclusion="success")).encode("utf-8")
+        self.gh.sha_runs = [{"id": 11, "name": "CI", "status": "completed", "conclusion": "success"}]
+        head = {"X-GitHub-Event": "workflow_run", "X-GitHub-Delivery": "d-lost"}
+        with mock.patch.object(pr_notify, "send", side_effect=OSError("pipe closed")):
+            self.assertEqual(receiver.accept(head, data), (202, "queued"))
+            lines = receiver.drain()
+        self.assertTrue(any(pr_notify.unsent(x) for x in lines), lines)
+        self.assertEqual(self.sent, [])
+        self.assertEqual(receiver.accept(head, data), (202, "queued"))
+        with mock.patch.object(pr_notify, "send", side_effect=self.send):
+            receiver.drain()
+        self.assertEqual(self.sent, [f"CI 11 feat/x@{A[:12]}: green"])
+        self.assertEqual(receiver.accept(head, data), (200, "duplicate"))
+
+    def test_an_infra_red_run_of_a_commit_its_branch_has_moved_past_is_not_rerun(self):
+        self.gh.jobs, self.gh.logs = {11: [job(1, "tests")]}, {1: INFRA_LOG}
+        self.gh.heads["feat/x"] = B
+        self.deliver(payload())
+        self.assertEqual(self.gh.reruns, [])
+        self.assertEqual(len(self.sent), 1)
+        self.assertTrue(self.sent[0].startswith(f"CI 11 feat/x@{A[:12]}: red (failure): "))
+
+    def test_an_infra_red_run_whose_branch_head_is_unreadable_is_not_rerun(self):
+        self.gh.jobs, self.gh.logs = {11: [job(1, "tests")]}, {1: INFRA_LOG}
+        self.gh.head_refused = True
+        self.deliver(payload())
+        self.assertEqual(self.gh.reruns, [])
 
     def test_a_run_with_a_real_job_or_a_refused_rerun_is_told_red_and_never_rerun_twice(self):
         cases = [("a real job beside infra", [job(1, "tests"), job(3, "lint")], {1: INFRA_LOG, 3: LOG}, False, []),

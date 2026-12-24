@@ -42,12 +42,12 @@ class HavneBytesTests(unittest.TestCase):
     profile must leave every value here as it is."""
 
     def test_the_prompts_are_unchanged(self):
-        self.assertEqual(reviewer_prompt.PROMPT_VERSION, "v11.3-design-intent")
+        self.assertEqual(reviewer_prompt.PROMPT_VERSION, "v11.4-marked-intent")
         self.assertEqual({name: sha(text) for name, text in (
             ("impl", config.REVIEWER_IMPL_PROMPT),
             ("header", config.REVIEWER_HEADER_PROMPT),
             ("engineer", reviewer_prompt.AUTO_ENGINEER_PROMPT))},
-            {"impl": "9560447f8b72e6be", "header": "f61fb7adca8b56ba",
+            {"impl": "dd515e32f17e9653", "header": "203b8c295bc62e33",
              "engineer": "e33a6173c587ba59"})
 
     def test_the_layer_notes_are_unchanged(self):
@@ -61,8 +61,8 @@ class HavneBytesTests(unittest.TestCase):
         bridge = (TESTS.parent / "docs" / "fixtures" / "qttune_bridge_refactor.diff"
                   ).read_text(encoding="utf-8")
         for diff, mode, transcript, fingerprint in (
-                (QUOTED_DIFF, debate.MEASUREMENT_MODE, "ec33b1e0c20693c2", "7176c5a846191e53"),
-                (bridge, debate.DEBATE_MODE, None, "1b471637a32f88eb")):
+                (QUOTED_DIFF, debate.MEASUREMENT_MODE, "ec33b1e0c20693c2", "2462f1c2305a26ef"),
+                (bridge, debate.DEBATE_MODE, None, "f37872e446c5a8f8")):
             setup = debate._prepare(diff, "", False)
             with self.subTest(fingerprint):
                 self.assertEqual(debate._run_settings(setup, mode, 3, {})["prompt_fingerprint"],

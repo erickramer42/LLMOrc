@@ -15,11 +15,15 @@ from tasks import repro_runner
 from tasks.projects import Project, ReproRule
 
 VERIFY_RUN = "verify_run"
-VERIFY_VERSION = "vr1"
+VERIFY_VERSION = "vr3"
 PASS, FAIL = "PASS", "FAIL"
 PROBE = "tests/test_verify_probe.py"
-PROBE_COMMAND = "python -m unittest discover -s tests -p test_verify_probe.py"
-RULE = ReproRule(allow=(("python", "-m", "unittest", "discover"),), timeout_s=600)
+RUNNER_FILE = ".verify_unittest.py"
+RESULT_FILE = ".verify_result.json"
+RUNNER_SOURCE = (Path(__file__).resolve().parent / "verify_unittest.py").read_text(encoding="utf-8")
+PROBE_COMMAND = f"python {RUNNER_FILE} {RESULT_FILE} tests test_verify_probe.py"
+RESULT_KEYS = ("ran", "skipped", "expected_failures", "failures", "errors", "unexpected_successes")
+RULE = ReproRule(allow=(("python", "-m", "unittest", "discover"), ("python", RUNNER_FILE)), timeout_s=600)
 WORKER_TIMEOUT_S = 1_200
 MAX_PROBE_CHARS = 60_000
 RESULT_CHARS = 2_000
@@ -148,11 +152,32 @@ def cli_worker(proj: Project, head: str, subject: str, diff: str, *,
     return out
 
 
+def probe_tested(result: dict) -> bool:
+    """True when the result file the probe's own unittest run wrote (verify_unittest.py, read from the
+    tree by the runner) says it was successful, ran a test, had no expected failure, and a test it ran
+    was not skipped. The log is never read, so what the probe prints, forges or buries in it counts for
+    nothing, and a nested unittest run leaves the file alone. A missing, unreadable or malformed file,
+    or any other count, tests nothing."""
+    text = (result.get("read") or {}).get(RESULT_FILE)
+    try:
+        got = json.loads(text) if isinstance(text, str) else None
+    except ValueError:
+        return False
+    if not isinstance(got, dict) or got.get("successful") is not True:
+        return False
+    counts = [got.get(k) for k in RESULT_KEYS]
+    if any(type(n) is not int or n < 0 for n in counts):
+        return False
+    ran, skipped, expected, failures, errors, unexpected = counts
+    return ran - skipped > 0 and not (expected or failures or errors or unexpected)
+
+
 def verdict(row: dict) -> str:
-    """PASS only when the change's tests and the probe ran and passed and nothing failed to run."""
+    """PASS only when the change's tests and the probe ran and passed, the probe tested something
+    (probe_tested), and nothing failed to run."""
     runs = [*row["tests"], *([row["probe_run"]] if row["probe_run"] else [])]
     ok = (row["probe_run"] is not None and not row["infra"]
-          and all(r["status"] == repro_runner.PASSES for r in runs))
+          and all(r["status"] == repro_runner.PASSES for r in runs) and probe_tested(row["probe_run"]))
     return PASS if ok else FAIL
 
 
@@ -181,7 +206,8 @@ def _stages(row: dict, proj: Project, head: str, subject: str, diff: str, runner
         row["infra"].append("worker: no probe written")
         return
     row["probe"] = probe[:MAX_PROBE_CHARS]
-    result = runner(proj, RULE, head, PROBE_COMMAND, files={PROBE: probe})
+    result = runner(proj, RULE, head, PROBE_COMMAND, files={PROBE: probe, RUNNER_FILE: RUNNER_SOURCE},
+                    read=(RESULT_FILE,))
     row["probe_run"] = {"command": PROBE_COMMAND, **result}
     if (why := _infra("probe", result)):
         row["infra"].append(why)

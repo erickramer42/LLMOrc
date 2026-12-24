@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import BinaryIO, Callable, List, NamedTuple, Optional, Tuple
 
 from agent_tools import brief, brief_deep, mutants, turn_route
-from tasks import dispatch_budget, dispatch_env, dispatch_state
+from tasks import dispatch_budget, dispatch_docs, dispatch_env, dispatch_state
 from tasks.dispatch_config import Config
 from tasks.dispatch_env import Files
 
@@ -78,6 +78,7 @@ LEFT = "Before it ended, the last round said what is left: {left}"
 UNCOMMITTED = "has uncommitted work"
 LOCKED = "is locked"
 LOCK_REASON = "dispatch: unfinished work"
+SETTLED = ("merged", "closed", "dropped", "stale", "reported", "done")
 DUE = {"red": "fix what each red job below shows",
        "conflict": "merge origin/{trunk} into the branch, resolve each conflict keeping what both sides mean, then build "
                    "and test the files that conflicted"}
@@ -266,8 +267,74 @@ def _retire(cfg: Config, rec: dict, before: str, run: Callable) -> Optional[Path
         raise JobError(f"the earlier worktree {before} {why}: finish it there, nothing was removed")
     if rec["kind"] == "fix" and _warm(cfg, rec, Path(before), run):
         return Path(before)
+    if kept_tree(cfg, before):
+        _git(Path(before), "checkout", "--detach", run=run)
+        return None
     _git(cfg.repo, "worktree", "remove", "--force", before, run=run)
     return None
+
+
+def area_path(cfg: Config, area: str) -> Path:
+    """The fixed path of an area's kept worktree; the dot, which no item id holds, keeps it apart from every job's own."""
+    return cfg.worktree_root / f"{cfg.lane_name}-area.{area}"
+
+
+def kept_tree(cfg: Config, tree) -> bool:
+    """Whether the folder is an area's kept worktree, which a job's end detaches and keeps instead of removing."""
+    path = Path(tree)
+    return cfg.area_trees and path.name.startswith(f"{cfg.lane_name}-area.") and path.parent.resolve() == cfg.worktree_root.resolve()
+
+
+def _area_holder(cfg: Config, rec: dict, tree: Path) -> str:
+    """The other item whose newest record is not settled and names the kept worktree, so a later round of it may still go
+    back there; an empty string when none does."""
+    newest: dict = {}
+    for r in dispatch_state.read_all(cfg.state_dir):
+        if r["item"] != rec["item"] and r["round"] >= newest.get(r["item"], {}).get("round", -1):
+            newest[r["item"]] = r
+    for r in newest.values():
+        if r["state"] not in SETTLED and r.get("worktree") and Path(r["worktree"]).resolve() == tree.resolve():
+            return r["item"]
+    return ""
+
+
+def _take_area(cfg: Config, rec: dict, tree: Path, run: Callable) -> str:
+    """The area's kept worktree, clean, unlocked and held by no unsettled job, moved onto the job's new branch at the trunk's
+    remote head with its ignored build files kept; the reason a fresh worktree is made instead when it cannot be taken."""
+    if leftover(tree, run):
+        return "is not a worktree git lists"
+    holder = _area_holder(cfg, rec, tree)
+    if holder:
+        return f"is still the worktree of {holder}"
+    restore_mutants(tree)
+    why = holds_work(cfg, str(tree), run)
+    if why:
+        return why
+    try:
+        _git(tree, "checkout", "-b", rec["branch"], f"origin/{cfg.trunk}", run=run)
+    except Transient as exc:
+        return f"cannot be moved to the trunk ({exc})"
+    (tree / BODY_FILE).unlink(missing_ok=True)
+    return ""
+
+
+def _area_start(cfg: Config, rec: dict, path: Path, run: Callable) -> Tuple[Path, bool]:
+    """Where a new task job's worktree goes and whether it is already made: the area's kept worktree taken when the project
+    keeps one per area and it can be taken, its fixed path when it does not exist yet, else the job's own path, the reason
+    said on stderr and kept in the record's `area_tree`."""
+    if not cfg.area_trees or not rec.get("area") or rec.get("report"):
+        return path, False
+    kept = area_path(cfg, rec["area"])
+    if not kept.exists():
+        rec["area_tree"] = "made"
+        return kept, False
+    why = _take_area(cfg, rec, kept, run)
+    if not why:
+        rec["area_tree"] = "reused"
+        return kept, True
+    rec["area_tree"] = f"fresh: {kept} {why}"
+    print(f"dispatch: the area worktree {kept} {why}: a fresh worktree is made", file=sys.stderr)
+    return path, False
 
 
 def _joined(cfg: Config, rec: dict, tree: Path, run: Callable) -> bool:
@@ -288,7 +355,8 @@ def make_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Pat
     """A fresh worktree on dispatch/<id> from the trunk's remote head (a later batch member's from the batch branch's, or the
     member before it's clean worktree taken at that head), or on the existing branch for a fix or a resumed retry;
     a fix round takes the earlier round's clean worktree with its build files when it can be moved to the remote head, and any
-    other worktree an earlier round kept is removed first, since a branch is checked out once."""
+    other worktree an earlier round kept is removed first (an area's kept one detached), since a branch is checked out once;
+    with dispatch.area_trees a new task job of an area starts in the area's kept worktree (see _area_start)."""
     if rec.get("retry") == "reuse":
         kept = Path(rec.get("prev_worktree") or "")
         if not kept.is_dir():
@@ -321,12 +389,16 @@ def make_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Pat
         _git(cfg.repo, "worktree", "add", "-B", rec["branch"], str(path), start, run=run)
     else:
         fetch(cfg, run=run)
-        _git(cfg.repo, "worktree", "add", "-b", rec["branch"], str(path), start, run=run)
+        path, taken = _area_start(cfg, rec, path, run)
+        if not taken:
+            _git(cfg.repo, "worktree", "add", "-b", rec["branch"], str(path), start, run=run)
     return path
 
 
 def remove_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> None:
-    """The worktree of a merged or closed pull request, kept with JobError when it has uncommitted work; one git no longer knows counts as removed; the branch is never deleted."""
+    """The worktree of a merged or closed pull request, kept with JobError when it has uncommitted work; one git no longer knows counts as removed; the branch is never deleted.
+    An area's kept worktree is detached instead, its build files kept for the area's next job, and only while it still
+    stands on this job's branch, since a later job of the area may have taken it."""
     tree = rec.get("worktree")
     if not tree or not Path(tree).exists():
         return
@@ -335,6 +407,10 @@ def remove_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> N
         return
     if dirty(Path(tree), run):
         raise JobError(f"{tree} has uncommitted work: finish it there, nothing was removed")
+    if kept_tree(cfg, tree):
+        if _git(Path(tree), "rev-parse", "--abbrev-ref", "HEAD", run=run).strip() == rec["branch"]:
+            _git(Path(tree), "checkout", "--detach", run=run)
+        return
     try:
         _git(cfg.repo, "worktree", "remove", "--force", tree, run=run)
     except JobError as exc:
@@ -343,11 +419,11 @@ def remove_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> N
 
 
 def dirty(tree: Path, run: Callable = subprocess.run) -> bool:
-    """Whether the worktree has a changed or untracked path other than the runner's own body file; a status git cannot read
-    counts as one, so the work is kept."""
+    """Whether the worktree has a changed or untracked path other than the runner's own body file, skipped only as an untracked
+    file (a tracked or staged body file is work); a status git cannot read counts as one, so the work is kept."""
     out = run(["git", "-C", str(tree), "status", "--porcelain", "--untracked-files=all"], capture_output=True, text=True,
               encoding="utf-8", check=False)
-    return out.returncode != 0 or any(ln.strip() and ln[3:] != BODY_FILE for ln in (out.stdout or "").splitlines())
+    return out.returncode != 0 or any(ln.strip() and ln.rstrip() != f"?? {BODY_FILE}" for ln in (out.stdout or "").splitlines())
 
 
 def restore_mutants(tree) -> str:
@@ -484,12 +560,12 @@ def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int
     gate = gate_note(cfg, now)
     if pr is not None:
         return brief.build(proj, lane, pr=pr, only=rec.get("only") or None,
-                           note="\n\n".join(part for part in (rec.get("owner_note") or "", gate) if part),
+                           note="\n\n".join(part for part in (rec.get("owner_note") or "", gate, dispatch_docs.note(cfg, rec)) if part),
                            deep=brief_deep.Deep(fix_lead(cfg, rec)))
     task = cfg.state_dir / "tasks" / f"{rec['item']}-{rec['round']}.txt"
     task.parent.mkdir(parents=True, exist_ok=True)
     text = task_with_land(rec["text"], tree / BODY_FILE if rec["safety"] else None, bool(rec.get("report")),
-                          "\n\n".join(part for part in (batch_note(rec), gate) if part),
+                          "\n\n".join(part for part in (batch_note(rec), gate, dispatch_docs.note(cfg, rec)) if part),
                           tree / BODY_FILE if rec.get("batch") else None)
     if rec.get("answer"):
         said = LEANED if rec.get("by_lean") else ANSWERED

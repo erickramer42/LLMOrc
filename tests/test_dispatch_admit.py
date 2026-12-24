@@ -155,7 +155,8 @@ class Claimed(Base):
         self.assertIsNone(self.admission(None).hold(item(BOUND)))
 
     def test_the_hub_lists_each_open_pull_request_with_its_branch_and_files(self):
-        raw = [{"number": 9, "headRefName": "lane/x", "files": [{"path": "a.py"}, {"path": "b/c.py"}]}, {"number": 4, "headRefName": "y"}]
+        raw = [{"number": 9, "headRefName": "lane/x", "files": [{"path": "a.py"}, {"path": "b/c.py"}], "changedFiles": 2},
+               {"number": 4, "headRefName": "y", "files": [], "changedFiles": 0}]
         run = mock.Mock(return_value=completed(json.dumps(raw)))
         self.assertEqual(dispatch_hub.Hub("o/demo", run=run, token="t").open_pulls(),
                          [{"number": 9, "branch": "lane/x", "files": ["a.py", "b/c.py"]}, {"number": 4, "branch": "y", "files": []}])

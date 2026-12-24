@@ -9,6 +9,7 @@ from tasks import dispatch_env, dispatch_state
 from tasks.dispatch_config import Config
 
 FOLDER = "runtime"
+KEPT_LOGS = "runtime-logs"
 GIT_TIMEOUT_S = 120
 
 
@@ -66,7 +67,8 @@ def pin(cfg: Config, run: Callable = subprocess.run, root: Optional[Path] = None
 def prune(cfg: Config, records: List[dict], run: Callable = subprocess.run, root: Optional[Path] = None,
           keep: Iterable[Path] = (), live: Callable[[dict], bool] = dispatch_state.live) -> List[Path]:
     """Each snapshot no live job's record names removed, the one this process runs from kept; the removed ones. A snapshot
-    that cannot be removed now (a file in it still open) stays for the next prune."""
+    that cannot be removed now (a file in it still open) stays for the next prune; its logs folder is copied to runtime-logs/ in
+    the state folder first, since the agent tools write their logs under the root they run from."""
     base = folder(cfg)
     if not base.is_dir():
         return []
@@ -76,4 +78,17 @@ def prune(cfg: Config, records: List[dict], run: Callable = subprocess.run, root
     if not trees:
         return []
     root = root or dispatch_env.main_root(dispatch_env.REPO_ROOT, run)
-    return [t for t in trees if _remove(run, root, t)]
+    return [t for t in trees if _keep_logs(cfg, t) and _remove(run, root, t)]
+
+
+def _keep_logs(cfg: Config, tree: Path) -> bool:
+    """The snapshot's logs folder (the agent tools' usage, run and conflict logs of every job that ran from it) copied under the
+    state folder before the snapshot goes; False, so the snapshot stays for the next prune, when the copy fails."""
+    logs = tree / "logs"
+    if not logs.is_dir():
+        return True
+    try:
+        shutil.copytree(logs, cfg.state_dir / KEPT_LOGS / tree.name, dirs_exist_ok=True)
+    except (OSError, shutil.Error):
+        return False
+    return True

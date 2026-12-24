@@ -90,10 +90,43 @@ KEYBOARD_OPTIONS = {chr(k): v for k, v in {
 
 
 ATTRIBUTION = [
-    (r"generated (?:with|by)\W*(?:claude|anthropic)|co-authored-by:.*(?:claude|anthropic)", "attribution line"),
+    (r"generated (?:with|by)\W*(?:claude|anthropic|opus|sonnet|haiku|fable|chatgpt|copilot|an? (?:ai|llm|assistant))"
+     r"|generated with \[[^\]]*\]\(https?://|co-authored-by:.*(?:claude|anthropic)"
+     r"|/code/session_|^\s*[\w.-]*-session\s*:|\U0001F916", "attribution line"),
 ]
-MESSAGE_RULES = SLOP + REVIEW_LABELS + ATTRIBUTION
-REVIEW_RULES = SLOP
+MODEL_NAME = "model or assistant name"
+MODEL_NAMES = [(r"\b(?:claude|opus|sonnet|haiku|fable|anthropic)\b", MODEL_NAME)]
+VERSIONED_NAME = "versioned model name"
+LOCAL_PATH = "points at a local-only folder or file"
+SESSION_NAME = "session name"
+OWNER_NAME = "owner attribution"
+OWNER_HEADING = "heading addressed to the owner"
+AI_VOICE = "assistant voice"
+NARRATION = "first-person narration"
+EMAIL = "email address"
+LABEL_ID = "review label id"
+OWNER_VERBS = "merges|merged|arms|armed|accepts|accepted|decides|decided|asks|asked|approves|approved|wants|said|runs"
+OWNER_FIX = "state the decision as fact or in the passive (\"accepted\", \"merged after review\"), not as the owner's"
+IRREGULAR = ("ran|wrote|made|built|found|saw|did|took|put|read|got|kept|left|went|chose|began|brought|thought|felt|had"
+             "|think|believe|guess|hope|suggest")
+LABELS = [(r"(?-i:\b(?:F-\d+|F\d\d+|X\d+)\b)", LABEL_ID)]
+PUBLIC = [
+    (r"\((?:opus|sonnet|fable|haiku)\b|\b(?:opus|sonnet|fable|haiku) \d(?:\.\d)?\b", VERSIONED_NAME),
+    (r"\.claude[/\\]|\bclaude\.md\b|continuation-notes", LOCAL_PATH),
+    (r"\b(?:llmorc|havne)-?\d+\b(?!\.\d)|\bllmorchestrator-\d+\b(?!\.\d)", SESSION_NAME),
+    (r"\(owner(?:,|\s+20\d\d)|\bowner(?:'s)?\s+(?:decision|rule|call|request|approval)\b"
+     r"|\bowner-(?:approved|accepted)\b|\bthe owner\s+(?:" + OWNER_VERBS + r")\b"
+     r"|\b(?:accepted|decided|asked|approved|requested)\s+by\s+the\s+owner\b", OWNER_NAME),
+    (r"^\s*#+\s*for the owner\b", OWNER_HEADING),
+    (r"\bas an? (?:ai|llm|(?:large )?language model)\b", AI_VOICE),
+    (r"(?-i:\bI)(?:'ve|'ll|'m|'d)\b|(?-i:\bI|\b[Ww]e)\s+(?:(?:have|had|just|then|also|now|first|later|finally|"
+     r"already|again)\s+)*(?:(?!need\b)\w+ed|" + IRREGULAR + r")\b", NARRATION),
+    (r"^(?!\s*co-authored-by\s*:).*(?<![\w.+/-])(?!git@)[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b", EMAIL),
+]
+SPAN_EXEMPT = {MODEL_NAME, OWNER_NAME, AI_VOICE, NARRATION}
+MESSAGE_RULES = SLOP + REVIEW_LABELS + LABELS + ATTRIBUTION + MODEL_NAMES + PUBLIC
+REVIEW_RULES = SLOP + LABELS + ATTRIBUTION + MODEL_NAMES + PUBLIC
+LOWER_NAME = "text after the subject colon starts with a capital letter"
 SUBJECT_NAME = f"subject is not type(scope): verb ... (types: {CC_TYPES.replace('|', ', ')})"
 NOUN_NAME = "subject starts with a noun phrase, not a verb"
 FIX: Dict[str, str] = {
@@ -102,6 +135,17 @@ FIX: Dict[str, str] = {
     "review label": "describe the problem itself, not a finding number",
     "attribution line": "delete the line; commits and pull requests carry no attribution",
     "marketing or generated-prose word": SLOP_FIX,
+    VERSIONED_NAME: "say what the step does or name the role; a measured model's id goes in a code span in a measurement entry",
+    LOCAL_PATH: "name what the file holds, not where a local tool keeps it",
+    SESSION_NAME: "name the role or the change, not the session that did it",
+    OWNER_NAME: OWNER_FIX,
+    OWNER_HEADING: "put the text under a heading that names its subject, not its reader",
+    AI_VOICE: "state the fact; the text is written as the project, not as an assistant",
+    NARRATION: "state the change in the imperative or the present tense, with no I or we",
+    EMAIL: "delete the address; text names no one's mailbox",
+    LABEL_ID: "describe the problem itself, not a review id",
+    LOWER_NAME: "start the text after the colon with a lowercase verb",
+    MODEL_NAME: "say what the step does or name the role (reviewer, tribunal); a model named as a measured reviewer, or a config value, goes in a code span",
     "British spelling": "use the US spelling",
     "em dash": "use a comma, a colon, parentheses or a hyphen",
     "non-keyboard character": "type the keyboard replacement the label names",
@@ -184,7 +228,7 @@ def line_checks(prose: str, raw: str, rules: List[Tuple["re.Pattern", str]], ski
     for rx, name in rules:
         if skip_history and name.startswith("history"):
             continue
-        if name not in seen and rx.search(prose):
+        if name not in seen and rx.search(CODE_SPAN.sub("", prose) if name in SPAN_EXEMPT else prose):
             seen.add(name)
             out.append((name, raw))
     ok = BRITISH_OK | set(allow)
@@ -202,6 +246,8 @@ def subject_checks(line: str) -> List[Tuple[str, str]]:
         return [(SUBJECT_NAME, line)]
     if re.match(r"^[^:]+:\s+(?:a|an|the)\b", line, re.IGNORECASE):
         return [(NOUN_NAME, line)]
+    if re.match(r"^[^:]+:\s+[A-Z][a-z]+\b", line):
+        return [(LOWER_NAME, line)]
     return []
 
 

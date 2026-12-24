@@ -133,6 +133,7 @@ def _add_range_commands(sub) -> None:
     pc.add_argument("--event", help="a GitHub event payload file: check its pull request's title and body")
     pc.add_argument("--strict", action="store_true", help="exit 1 when a rule hits (CI); the default only reports")
     pc.add_argument("--lines", metavar="RANGE", help="instead: generated-text tells in the lines base..head adds, each with its fix (exit 1 on a hit)")
+    pc.add_argument("--docs-only", action="store_true", help="with --lines: skip the commit messages of the range (CI reads them with --range)")
     pc.add_argument("--project", help="with --lines: the projects.json project whose prose.ui_sources strings are read (default: the one with github)")
     pc.add_argument("--create", action="store_true", help="instead: gh pr create after the rules pass over --title and --body-file (the pr-create gate)")
     pc.add_argument("gh_args", nargs="*", help="with --create: more gh pr create flags after --, such as --base dev or --draft")
@@ -346,7 +347,7 @@ def _add_project_commands(sub) -> None:
                                         "coordinator's")
     rp.add_argument("action", choices=("list", "take", "done", "check", "add", "intake", "rank", "ready", "snapshot"))
     rp.add_argument("id", nargs="?", help="the item's id (take, done, add, rank, ready; intake: default from the title)")
-    rp.add_argument("tag", nargs="?", help="ready: the dispatcher's tag, <model> <effort> [safety] [report] [area=..] "
+    rp.add_argument("tag", nargs="?", help="ready: the dispatcher's tag, <model> <effort> [safety] [report] [docs] [area=..] "
                                            "[slug=..] [after=..] [size=..]")
     rp.add_argument("--clear", action="store_true", help="ready: take the item out of the dispatcher's queue")
     rp.add_argument("--lane", help="take: the lane taking the item")

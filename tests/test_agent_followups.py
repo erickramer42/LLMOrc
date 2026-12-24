@@ -323,5 +323,13 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(cfg["section"], "^## Follow-ups")
 
 
+class LineDayTest(unittest.TestCase):
+    def test_a_utc_line_one_day_ahead_is_this_year(self):
+        today = date(2026, 12, 23)
+        self.assertEqual(followups.line_day("(run on 12-24 02:50Z)", today), date(2026, 12, 24))
+        self.assertEqual(followups.line_day("(run on 12-25)", today), date(2025, 12, 25))
+        self.assertEqual(followups.line_day("(run on 12-23)", today), date(2026, 12, 23))
+
+
 if __name__ == "__main__":
     unittest.main()

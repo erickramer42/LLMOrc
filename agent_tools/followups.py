@@ -188,13 +188,13 @@ def items(text: str, cfg: dict) -> list:
 
 def line_day(text: str, today: date) -> date | None:
     """The latest date the line names: 2026-12-14, or 12-14 in the current year (the last one if
-    that is still ahead)."""
+    that is more than a day ahead: a UTC line can read one day past the local date)."""
     days = []
     for y, m, d in ISO_DAY.findall(text):
         days.append(_make(int(y), int(m), int(d)))
     for m, d in MONTH_DAY.findall(text):
         found = _make(today.year, int(m), int(d))
-        if found and found > today:
+        if found and found > today + timedelta(days=1):
             found = _make(today.year - 1, int(m), int(d))
         days.append(found)
     days = [d for d in days if d]

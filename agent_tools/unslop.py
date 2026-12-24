@@ -35,10 +35,9 @@ def added_lines(repo: str, base: str, head: str) -> Dict[str, Set[int]]:
         raise UnslopError(f"the diff has {len(parts)} file sections for {len(sides)} changed files")
     out: Dict[str, Set[int]] = {}
     for side, part in zip(sides, parts):
-        if side.new:
-            _, added, binary = moves.hunk_lines(part)
-            if not binary and added:
-                out.setdefault(side.path, set()).update(number for number, _ in added)
+        _, added, binary = moves.hunk_lines(part)
+        if not binary and added:
+            out.setdefault(side.path, set()).update(number for number, _ in added)
     return out
 
 

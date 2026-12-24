@@ -1,5 +1,6 @@
 """The measurement playbook: the next M-NN and where it goes, and a registered entry checked against its registration commit; git read only."""
 
+import codecs
 import json
 import re
 import sys
@@ -21,7 +22,7 @@ STATUS = re.compile(r"^Status: (.+?)\s*$", re.M)
 RESULT = re.compile(r"^Result\b", re.M)
 DECISION = re.compile(r"^Decision:(.*)$", re.M)
 BULLET = re.compile(r"^- .+ \((M-\d{2,})\)\s*$")
-GIT_LINE = re.compile(r"^diff --git a/(.+) b/(.+)$")
+GIT_LINE = re.compile(r'^diff --git .+ (?:"b/((?:[^"\\]|\\.)*)"|b/(.+))$')
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 RANGE_NAME = re.compile(r"^measurements-(\d+)-(\d+|on)\.md$")
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -139,6 +140,17 @@ def describe_plan(plan: dict) -> list[str]:
     return out
 
 
+def unquote(name: str) -> str:
+    """A path as git prints it, C-quoted with octal bytes when it holds a byte core.quotepath escapes, as its text."""
+    if len(name) < 2 or name[0] != '"' or name[-1] != '"':
+        return name
+    return codecs.escape_decode(name[1:-1].encode("utf-8"))[0].decode("utf-8", "replace")
+
+
+def _new_name(named: re.Match) -> str:
+    return unquote(f'"{named.group(1)}"') if named.group(1) is not None else named.group(2)
+
+
 def parse_diff(text: str) -> dict[str, Diff]:
     """A commit's unified diff (zero context, renames found) as the lines each file added and removed.
 
@@ -156,7 +168,7 @@ def parse_diff(text: str) -> dict[str, Diff]:
             current.removed.append(raw[1:])
         elif raw.startswith("diff --git "):
             named = GIT_LINE.match(raw)
-            current = files.setdefault(named.group(2), Diff()) if named else None
+            current = files.setdefault(_new_name(named), Diff()) if named else None
             in_hunk = False
         elif current is not None and raw.startswith("new file mode"):
             current.status = "new"
@@ -165,7 +177,7 @@ def parse_diff(text: str) -> dict[str, Diff]:
         elif current is not None and raw.startswith("rename to "):
             current.status = "renamed"
         elif current is None and raw.startswith("+++ ") and raw != "+++ /dev/null":
-            current = files.setdefault(raw[6:], Diff())
+            current = files.setdefault(unquote(raw[4:]).removeprefix("b/"), Diff())
     return files
 
 
@@ -246,7 +258,7 @@ def _registration(root: Path, sha: str, ident: str) -> list[str]:
 
 def _samples(root: Path, ident: str, sha: str) -> list[str]:
     unread = "cannot read the sample history: git {} failed in {}; fix the checkout (or fetch full history) and check again"
-    code, listing = git(root, "ls-files")
+    code, listing = git(root, "ls-files", "-s")
     if code != 0:
         return [unread.format("ls-files", root)]
     code, when = git(root, "show", "-s", "--format=%ct", sha)
@@ -254,7 +266,9 @@ def _samples(root: Path, ident: str, sha: str) -> list[str]:
         return [unread.format(f"show {sha[:10]}", root)]
     key = re.compile(rf"(?:^|/)m0*{number(ident)}[_-]", re.I)
     out = []
-    for path in listing.splitlines():
+    for row in listing.splitlines():
+        meta, _, path = row.partition("\t")
+        path, blob = unquote(path), (meta.split() + ["", ""])[1]
         base = path.rsplit("/", 1)[-1].lower()
         if not (key.search(path) and base.endswith(SAMPLE_SUFFIXES) and any(w in base for w in SAMPLE_WORDS)):
             continue
@@ -270,7 +284,25 @@ def _samples(root: Path, ident: str, sha: str) -> list[str]:
         if before:
             out.append(f"sample file {path} was added in {newest_add[:10]}, not after the registration commit {sha[:10]}: a run "
                        f"made before the registration does not count; run again after registering")
+            continue
+        out += _first_bytes(root, path, blob, sha, when, unread)
     return out
+
+
+def _first_bytes(root: Path, path: str, blob: str, sha: str, when: str, unread: str) -> list[str]:
+    """The sample's bytes judged by the first commit that held them under any name, so a file deleted or renamed away
+    and added back, its bytes unchanged, still dates from that first commit."""
+    code, held = git(root, "log", "--format=%H %ct", f"--find-object={blob}", "HEAD")
+    if code != 0:
+        return [unread.format(f"log --find-object for {path}", root)]
+    rows = [r.split() for r in held.splitlines() if r.strip()]
+    if not rows:
+        return []
+    first, stamp = rows[-1]
+    if git(root, "merge-base", "--is-ancestor", first, sha)[0] == 0 or int(stamp) < int(when):
+        return [f"sample file {path} holds the same bytes as {first[:10]}, not after the registration commit {sha[:10]}: "
+                f"a run made before the registration does not count, even re-added; run again after registering"]
+    return []
 
 
 def _result(text: str, ident: str) -> list[str]:

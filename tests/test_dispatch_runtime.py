@@ -74,6 +74,17 @@ class Snapshots(unittest.TestCase):
         self.assertEqual(dispatch_runtime.prune(self.cfg, [], root=self.orc, live=running), [new])
         self.assertEqual(list(dispatch_runtime.folder(self.cfg).iterdir()), [])
 
+    def test_a_pruned_snapshots_logs_are_kept_in_the_state_folder_and_a_failed_copy_keeps_the_snapshot(self):
+        old = dispatch_runtime.pin(self.cfg, root=self.orc)
+        (old / "logs").mkdir()
+        (old / "logs" / "agent_tools_usage.jsonl").write_text('{"call": 1}\n', encoding="utf-8")
+        with mock.patch.object(dispatch_runtime.shutil, "copytree", side_effect=OSError("disk full")):
+            self.assertEqual(dispatch_runtime.prune(self.cfg, [], root=self.orc, live=running), [])
+        self.assertTrue(old.is_dir())
+        self.assertEqual(dispatch_runtime.prune(self.cfg, [], root=self.orc, live=running), [old])
+        kept = self.cfg.state_dir / dispatch_runtime.KEPT_LOGS / old.name / "agent_tools_usage.jsonl"
+        self.assertEqual(kept.read_text(encoding="utf-8"), '{"call": 1}\n')
+
     def test_a_half_made_snapshot_is_made_again_and_a_failed_git_refuses_the_pin(self):
         sha = self.git("rev-parse", "HEAD").strip()
         half = dispatch_runtime.folder(self.cfg) / sha[:12]

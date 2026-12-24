@@ -43,15 +43,15 @@ class StopCase(unittest.TestCase):
         self.living.discard(pid)
         self.locked.append((self.cfg.state_dir / "start.lock").exists())
 
-    def stop(self, why="havne3 folds it by hand", start=BEGAN, end=None, sleep=lambda s: None, **kw):
+    def stop(self, why="havne3 folds it by hand", start=BEGAN, end=None, sleep=lambda s: None, client=lambda rec: None, **kw):
         dispatch_stop.stop(self.cfg, "x", why, self.out.append, end=end or self.end, alive=lambda pid: pid in self.living,
-                           start_of=lambda pid: start, client=lambda rec: None, sleep=sleep, **kw)
+                           start_of=lambda pid: start, client=client, sleep=sleep, **kw)
 
-    def test_the_recorded_runner_is_ended_and_the_record_stops_with_the_reason(self):
+    def test_the_recorded_runner_and_its_client_are_ended_and_the_record_stops_with_the_reason(self):
         self.put(kind="fix", rnd=1, pr=453, client_pid=9)
-        self.stop()
+        self.stop(client=lambda rec: rec["client_pid"])
         rec = self.newest()
-        self.assertEqual((self.ended, self.locked), ([PID], [True]))
+        self.assertEqual((self.ended, self.locked), ([PID, 9], [True, True]))
         self.assertEqual((rec["state"], rec["stop"], rec["stopped_why"], rec["pr"]), ("stopped", "person", "havne3 folds it by hand", 453))
         self.assertIn("havne3 folds it by hand", rec["note"])
         self.assertTrue(rec["ended"])
@@ -147,34 +147,38 @@ class StopCase(unittest.TestCase):
         self.assertEqual(order, [("honor", "x"), ("run", "x")])
 
     def test_a_record_the_runner_or_a_reader_wrote_meanwhile(self):
-        for wrote, kept in (("draft", "draft"), ("lost", "stopped")):
-            with self.subTest(wrote):
+        cases = (("its round ended draft", "draft", 0, "draft", "ended by itself as draft"),
+                 ("its round marked lost", "lost", 0, "stopped", "x task0 stopped"),
+                 ("a newer round running", "running", 1, "running", "ended by itself as running"))
+        for name, wrote, rnd, kept, said in cases:
+            with self.subTest(name):
                 rec = self.put()
                 self.living, self.out = {PID}, []
 
-                def end(pid, rec=rec, wrote=wrote):
+                def end(pid, rec=rec, wrote=wrote, rnd=rnd):
                     self.living.discard(pid)
-                    rec.update(state=wrote, fault="lost" if wrote == "lost" else None)
-                    dispatch_state.write(self.cfg.state_dir, rec)
+                    dispatch_state.write(self.cfg.state_dir, {**rec, "state": wrote, "round": rnd, "fault": "lost" if wrote == "lost" else None})
 
                 self.stop(end=end)
                 now = self.newest()
-                self.assertEqual((now["state"], now["fault"]), (kept, None))
-                self.assertEqual("ended by itself as draft" in self.out[0], wrote == "draft")
+                self.assertEqual((now["round"], now["state"], now["fault"]), (rnd, kept, None))
+                self.assertIn(said, self.out[0])
 
-    def test_uncommitted_work_is_locked_in_place_and_named(self):
-        tree = Path(self.cfg.state_dir).parent / "tree"
-        tree.mkdir(parents=True)
-        self.put(worktree=str(tree))
-        calls = []
+    def test_uncommitted_work_is_locked_in_place_and_named_and_a_clean_tree_is_left_alone(self):
+        for status, named in ((" M a.py\n", True), ("", False)):
+            with self.subTest(status=status):
+                tree = Path(self.cfg.state_dir).parent / f"tree{int(named)}"
+                tree.mkdir(parents=True)
+                self.put(worktree=str(tree))
+                calls = []
 
-        def run(argv, **kw):
-            calls.append(argv)
-            return subprocess.CompletedProcess(argv, 0, " M a.py\n" if "status" in argv else "", "")
+                def run(argv, status=status, calls=calls, **kw):
+                    calls.append(argv)
+                    return subprocess.CompletedProcess(argv, 0, status if "status" in argv else "", "")
 
-        self.stop(run=run)
-        self.assertIn(f"uncommitted work in {tree}", self.newest()["note"])
-        self.assertTrue(any(a[3:5] == ["worktree", "lock"] for a in calls))
+                self.stop(run=run)
+                self.assertEqual(f"uncommitted work in {tree}" in self.newest()["note"], named)
+                self.assertEqual(any(a[3:5] == ["worktree", "lock"] for a in calls), named)
 
     def test_the_command_line_takes_stop_and_drop_names_it(self):
         self.assertIn("stop", dispatch.ACTIONS)

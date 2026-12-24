@@ -52,25 +52,25 @@ class SwitchTests(unittest.TestCase):
         got = probe()
         self.assertEqual((got["reviewer"], got["header"]), (got["bare"], got["bare_header"]))
         self.assertEqual((got["prompt"], got["pack"], got["lean"], got["judge"]),
-                         ("v11.3-design-intent", "f3-diff-authoritative", False, "j18-no-code-no-input"))
+                         ("v11.4-marked-intent", "f3-diff-authoritative", False, "j24-unread-threads-hunk-lines"))
 
     def test_on_the_checklist_ends_the_prompt_and_the_versions_name_the_lean_pack(self):
         got = probe(LLMORCH_LOCAL_READER_COMBINED="1")
         self.assertEqual(got["reviewer"], got["bare"] + "\n\n" + local_reader.CHECKLIST)
         self.assertEqual(got["header"], got["bare_header"] + "\n\n" + local_reader.CHECKLIST)
         self.assertEqual((got["prompt"], got["pack"], got["lean"], got["judge"]),
-                         ("v11.3-design-intent+combined3", "f9-diff-facts-lean-flow-code", True,
-                          "j19-comment-state-no-code"))
+                         ("v11.4-marked-intent+combined4", "f10-diff-facts-lean-flow-hunk-lines", True,
+                          "j25-comment-state-hunk-lines"))
 
     def test_on_wins_over_the_plain_facts_setting(self):
         got = probe(LLMORCH_LOCAL_READER_COMBINED="1", LLMORCH_PACK_FACTS="1")
-        self.assertEqual((got["prompt"], got["pack"]), ("v11.3-design-intent+combined3", "f9-diff-facts-lean-flow-code"))
+        self.assertEqual((got["prompt"], got["pack"]), ("v11.4-marked-intent+combined4", "f10-diff-facts-lean-flow-hunk-lines"))
 
     def test_the_plain_facts_setting_keeps_its_own_versions_and_prompt(self):
         got = probe(LLMORCH_PACK_FACTS="1")
         self.assertEqual(got["reviewer"], got["bare"])
         self.assertEqual((got["prompt"], got["pack"], got["lean"]),
-                         ("v11.3-design-intent+diff-facts2", "f6-diff-facts", False))
+                         ("v11.4-marked-intent+diff-facts2", "f6-diff-facts", False))
 
     def test_a_value_other_than_one_is_off(self):
         got = probe(LLMORCH_LOCAL_READER_COMBINED="true")

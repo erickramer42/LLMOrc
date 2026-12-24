@@ -161,9 +161,38 @@ class CheckTests(Repo):
         self.assertNotIn("m01_heads", out)
         self.git("rm", "-q", "docs/fixtures/m01_runs.jsonl")
         self.commit("drop it")
-        self.write("docs/fixtures/m01_runs.jsonl", "{}\n")
+        self.write("docs/fixtures/m01_runs.jsonl", '{"run": 2}\n')
         self.commit("run again after registering")
         self.assertEqual(self.check()[0], 0)
+
+    def test_a_pre_registration_sample_added_back_unchanged_still_fails(self):
+        self.write("docs/fixtures/m01_runs.jsonl", '{"run": 1}\n')
+        old = self.commit("a run before registering")
+        self.cite(self.register())
+        for name, away, back in (("deleted and re-added", ["rm", "-q"], None), ("renamed away and back", ["mv"], ["mv"])):
+            with self.subTest(name):
+                parked = "docs/fixtures/parked.txt"
+                self.git(*away, "docs/fixtures/m01_runs.jsonl", *([parked] if back else []))
+                self.commit("away")
+                if back:
+                    self.git(*back, parked, "docs/fixtures/m01_runs.jsonl")
+                else:
+                    self.write("docs/fixtures/m01_runs.jsonl", '{"run": 1}\n')
+                self.commit("back")
+                status, out, _ = self.check()
+                self.assertEqual(status, 1)
+                self.assertIn(f"m01_runs.jsonl holds the same bytes as {old[:10]}", out)
+
+    def test_a_deleted_file_with_a_quoted_name_counts(self):
+        self.write("docs/caf\u00e9.md", "x\n")
+        self.commit("a file to delete")
+        self.git("rm", "-q", "docs/caf\u00e9.md")
+        self.cite(self.register())
+        status, out, _ = self.check()
+        self.assertEqual(status, 1)
+        self.assertIn("also changes docs/caf\u00e9.md", out)
+        quoted = 'diff --git "a/docs/caf\\303\\251.md" "b/docs/caf\\303\\251.md"\ndeleted file mode 100644\n'
+        self.assertEqual(measure.parse_diff(quoted)["docs/caf\u00e9.md"].status, "deleted")
 
     def test_a_registration_that_deletes_a_file_fails(self):
         self.write("src.py", "x = 1\n")

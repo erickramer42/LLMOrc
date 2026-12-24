@@ -75,14 +75,18 @@ class UnslopTest(unittest.TestCase):
                          [("README.md", 2, SLOP, "It is robust."),
                           (f"commit {head[:12]}", 1, SLOP, "feat(x): add a seamless step")])
 
-    def test_code_files_records_evidence_and_deleted_files_are_not_read(self):
+    def test_code_files_and_records_evidence_are_not_read(self):
         files = {"new.py": "try:\n    f()\nexcept Exception:\n    pass\nprint('here')\n",
                  "docs/fixtures/a.md": "robust\n", "docs/decisions/a.md": "It was renamed and is robust.\n"}
         head = commit(self.root, files, "feat(x): add files")
         self.assertEqual(self.run_range(head)[0], 0)
-        git(self.root, "rm", "-q", "old.py")
-        git(self.root, "commit", "-qm", "feat(x): drop a file")
-        self.assertEqual(self.run_range("HEAD")[0], 0)
+
+    def test_a_deleted_document_adds_no_line_to_read(self):
+        git(self.root, "rm", "-q", "README.md")
+        git(self.root, "commit", "-qm", "feat(x): drop the readme")
+        status, out, _ = self.run_range("HEAD")
+        head = git(self.root, "rev-parse", "HEAD")
+        self.assertEqual((status, out.splitlines()), (0, [f"unslop {self.base[:12]}..{head[:12]}: 0 files, 0 hits"]))
 
     def test_the_repository_adds_its_own_rules(self):
         rule = {"rules": [{"pattern": r"\bjunk\b", "name": "house word", "fix": "say what it is"}]}
@@ -100,6 +104,17 @@ class UnslopTest(unittest.TestCase):
         spec = f"{self.base}..{head}"
         self.assertEqual(unslop.find(str(self.root), spec).hits[0].rule, prose_tells.SUBJECT_NAME)
         self.assertEqual(unslop.find(str(self.root), spec, messages=False).hits, [])
+
+    def test_docs_only_skips_the_messages_and_still_reads_the_added_markdown(self):
+        head = commit(self.root, {"README.md": "A robust readme.\nIt used to be slow.\n"}, "added readme")
+        status, out, _ = call("prose-check", "--lines", f"{self.base}..{head}", "--docs-only", "--repo", str(self.root))
+        self.assertEqual(status, 1)
+        self.assertIn("README.md:2:", out)
+        self.assertNotIn("commit ", out)
+        head = commit(self.root, {"NOTES.md": "Plain.\n"}, "added notes")
+        status, out, _ = call("prose-check", "--lines", f"{head}~1..{head}", "--docs-only", "--repo", str(self.root))
+        self.assertEqual((status, out.splitlines()[0].endswith("0 hits")), (0, True))
+        self.assertEqual(call("prose-check", "--lines", f"{head}~1..{head}", "--repo", str(self.root))[0], 1)
 
     def test_an_unreadable_range_exits_2(self):
         status, _, err = call("unslop", "nope..alsonope", "--repo", str(self.root))

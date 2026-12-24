@@ -169,12 +169,14 @@ hooks at once, with no model and no change to what each hook decides; the `ci-wa
   so (`signed: false`) when it starts. A body over 5 MiB is a 413, one with no JSON object or no `X-GitHub-Event` or
   `X-GitHub-Delivery` header a 400, a repository other than the project's `github` is ignored.
 - **Dedupe** is by `X-GitHub-Delivery`: a delivery id queued, worked or among the last 500 kept in `<name>.webhook.json`
-  is answered 200 and not run. A hook that failed is logged, not retried; the poll covers it.
+  is answered 200 and not run, unless a line it sent was unsent (`pr_notify.unsent`): that delivery's id is not kept, so
+  a redelivery runs its hooks again. A hook that failed is logged, not retried; the poll covers it.
 - **Routing** (`route`) turns an event into hooks: `workflow_run` or `check_suite` on `main` (a push run) into
   `main_ci.poll`, on another branch and `completed` into `pr_ci.poll`; `pull_request_review` submitted, edited or
   dismissed into `pr_watch.watch_pull` (that pull request's step, then the withdrawals for ended ones, under the pr-watch
   lock); `pull_request` closed into `watch_pull` and, when merged, one line `#<number> merged at <merge commit>` (keyed
-  by the number, so a second delivery sends nothing) to the inbox of the lane whose worktree holds the head branch, else
+  `#<number> <merge commit> merged`, the key of pr-watch's own merged line, so a second delivery or that pass sends
+  nothing more; the lane's copy has the key and ` lane`) to the inbox of the lane whose worktree holds the head branch, else
   the project's `notify.inbox_file`, then `main_ci.poll`; `pull_request` synchronize, or a payload
   whose `mergeable_state` is `dirty`, on an open pull request based on main into `main_ci.precheck` with the payload's base
   commit, which runs `main_precheck.run` under the main lock with `main_conflicts.handle` as its conflict hook (ADR-0078,
@@ -234,7 +236,10 @@ answered concerns: a model's label and an author's prose still settle nothing al
   `rule <path#anchor>` or `accepted`, with `file:line` inside the blocker's quoted lines at the head (for `fixed`, at the
   parent of the fix).
 - **What verifies each form.** `fixed`: the commit is one commit of the pull request and its quote is gone or changed
-  there. `test`: the file is under the project's `test_paths` and the line is one the pull request adds or changes. `rule`:
+  there and at the head, so a later commit that puts the quote back undoes the fix; gone means neither its whole lines nor
+  the board's own quote matcher find it in any file the board could read it from (the name, or a path either ends with), so
+  a line that only gains a trailing comment keeps the blocker; a file git cannot read at the parent, the fix or the head
+  settles nothing, and only a file git lists as absent counts as gone. `test`: the file is under the project's `test_paths` and the line is one the pull request adds or changes. `rule`:
   the file exists in the project, the anchor is one of its headings, and the file names the blocker's file or its own
   directory (not one above it), or its `paths:` globs match it. `accepted`: the comment's author is the configured owner
   login; with none configured, nothing is accepted. A line that fails is kept as unverified with why and settles nothing.

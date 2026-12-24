@@ -15,6 +15,7 @@ from tasks import (
     dispatch_batch,
     dispatch_batch_run,
     dispatch_config,
+    dispatch_docs,
     dispatch_drop,
     dispatch_end,
     dispatch_env,
@@ -72,6 +73,7 @@ def add_parser(sub) -> None:
     d.add_argument("--clear", action="store_true", help="mark: remove the mark")
     d.add_argument("--scheduled", action="store_true",
                    help="fill: the repeating task's run, which does nothing unless a queued item has a free slot")
+    d.add_argument("--close", action="store_true", help="drop: also close the job's open pull request (without it the pull request stays open)")
     d.add_argument("--dry-run", action="store_true", help="fill: print the plan and the command lines, start nothing; drop: print the drop, write nothing")
 
 
@@ -221,7 +223,7 @@ def _settle_records(cfg: Config, records: List[dict], hub: Optional[Hub], notify
 
 
 def _new(cfg: Config, item: dispatch_queue.Item, records: List[dict], batch: Optional[str] = None) -> dict:
-    rec = dispatch_state.new_record(item.id, "task", item.text, item.model, item.effort, item.safety, item.area, intent=item.intent, report=item.report)
+    rec = dispatch_state.new_record(item.id, "task", item.text, item.model, item.effort, item.safety, item.area, intent=item.intent, report=item.report, docs=item.docs)
     rec["lane"] = f"{cfg.lane_name}{dispatch_state.lane_number(records)}"
     if item.key:
         rec["roadmap"] = item.key
@@ -330,6 +332,9 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
         return _reread(cfg, hub, rec, others, number, say, notify, asked)
     if rec["state"] == "unverified":
         say(dispatch_run.recheck(cfg, hub, rec, records, others, notify, popen))
+        return 0
+    if asked and dispatch_docs.not_docs_only(rec):
+        say(dispatch_run.start_fix(cfg, hub, rec, records, dispatch_docs.turn_to_code(rec, {}), notify, popen, extra, asked))
         return 0
     changes = dispatch_end.handle(cfg, hub, rec, others, asked, takes and dispatch_own.stays(rec))
     problem = changes.get("trouble")
@@ -450,7 +455,7 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
             dispatch_hold.command(cfg, args.action[5:], args.target, args.why or "", say, lambda number: handle_pull(cfg, number, say),
                                   lambda: dispatch_end.disarm_held(cfg, Hub(cfg.github), say))
         elif args.action == "drop":
-            dispatch_drop.drop(cfg, args.target or "", args.why or "", say, Hub(cfg.github), args.dry_run)
+            dispatch_drop.drop(cfg, args.target or "", args.why or "", say, Hub(cfg.github), args.dry_run, args.close)
         elif args.action == "stop":
             dispatch_stop.stop(cfg, args.target or "", args.why or "", say)
         else:

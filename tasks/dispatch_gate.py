@@ -75,6 +75,9 @@ def gpu_holder(run: Callable = subprocess.run) -> str:
         raise GpuUnread(f"`ollama ps` exited {out.returncode}: {said[:200] or 'no message'}")
     if not (out.stdout or "").lstrip().upper().startswith("NAME"):
         raise GpuUnread("`ollama ps` answered with no table")
+    rows = [r.strip() for r in out.stdout.splitlines()[1:] if r.strip()]
+    if any(not build_lock.OLLAMA_ROW.match(r) for r in rows):
+        raise GpuUnread("`ollama ps` listed a row the gate cannot read: " + next(r for r in rows if not build_lock.OLLAMA_ROW.match(r))[:80])
     return build_lock.ollama_model(out.stdout)
 
 

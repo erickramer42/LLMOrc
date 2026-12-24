@@ -38,6 +38,7 @@ class Stale(NamedTuple):
 
 NONE = Stale([], {}, {})
 UNREAD = Stale([], {}, {}, unread=True)
+NOT_READ = "stale pins not read: git diff failed, so no test line was checked"
 
 
 def line_literals(line: str, path: str) -> List[str]:
@@ -158,6 +159,9 @@ def find(git: Git, base: str, head: str) -> Stale:
 
 
 def describe(stale: Stale) -> List[str]:
+    """A line per finding; one NOT_READ line when the range was never read, so an empty list means none found."""
+    if stale.unread:
+        return [NOT_READ]
     lines = [f"{h.path}:{h.line}: old {h.literal!r} is still here: {h.text}" for h in stale.hits]
     lines += [f"+{n} more test lines hold old {lit!r}" for lit, n in stale.more.items()]
     lines += [f"{lit}: {n} test lines hold it, too common to list" for lit, n in stale.common.items()]

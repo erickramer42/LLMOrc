@@ -21,7 +21,17 @@ class CiTriggers(unittest.TestCase):
 
     def test_pr_text_runs_on_pull_requests_only(self):
         text = (WORKFLOWS / "pr-text.yml").read_text(encoding="utf-8")
-        self.assertNotIn("push:", text)
+        block = re.search(r"^on:\r?\n((?:[ \t]+.*\n|\r?\n)+)", text, re.M)
+        self.assertIsNotNone(block, "pr-text.yml needs a block-form on: so its trigger keys can be read")
+        self.assertEqual(re.findall(r"^  (\w+):", block.group(1), re.M), ["pull_request"])
+
+    def test_ci_reads_the_commit_messages_and_the_added_markdown_and_runs_the_base_comment_check(self):
+        text = (WORKFLOWS / "pr-text.yml").read_text(encoding="utf-8")
+        self.assertIn('prose-check --range "$BASE..$HEAD_SHA" --strict', text)
+        ci = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn('prose-check --lines "$BASE..HEAD" --docs-only', ci)
+        self.assertIn('git show "$BASE:scripts/comment_check.py" > scripts/comment_check.py', ci)
+        self.assertLess(ci.index("git show"), ci.index('python scripts/comment_check.py check "$BASE" HEAD'))
 
 
 if __name__ == "__main__":

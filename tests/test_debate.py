@@ -781,5 +781,16 @@ class DebateTests(NoSleep):
         self.assertIn("x might race", only_round["reviewer"]["questions"][0])
 
 
+class EngineerThread(unittest.TestCase):
+    def test_the_engineer_thread_copies_the_callers_context_so_its_requests_reach_the_lease_hook(self):
+        from llmorch import agent_client
+        noted = []
+        with agent_client.requests_noted(lambda: noted.append("renewed")):
+            debate._start(agent_client.note_request).result(timeout=10)
+        self.assertEqual(noted, ["renewed"])
+        debate._start(agent_client.note_request).result(timeout=10)
+        self.assertEqual(noted, ["renewed"])
+
+
 if __name__ == "__main__":
     unittest.main()

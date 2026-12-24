@@ -41,7 +41,7 @@ class DraftGh(FakeGh):
                 "pullRequest": {"isDraft": self.pull["draft"]}}}}
             return SimpleNamespace(returncode=0, stdout=json.dumps(body).encode(), stderr=b"")
         out = super().__call__(args, input, capture_output, env, check)
-        if self.move_to and args[-1].endswith("/status"):
+        if self.move_to and args[-1].partition("?")[0].endswith("/status"):
             self.pull["head"]["sha"] = self.move_to
         return out
 
@@ -290,6 +290,18 @@ class DraftFlowTests(PullTestCase):
         self.watch()
         self.assertEqual(self.posted_events(), ["REQUEST_CHANGES"])
         self.assertEqual(self.fake.readied, [])
+
+    def test_a_draft_read_under_the_drafts_flag_alone_is_approved_once_a_person_readies_it(self):
+        self.configure(drafts=None, light_checks=[])
+        watch = lambda: pr_watch.watch_once(self.board, "demo", self.gh, drafts=True)  # noqa: E731
+        line, = watch()
+        self.assertRegex(line, rf"^#5 submitted: read {TASK} at {self.head[:12]}")
+        self.answer(line.split()[3], [blocker(severity="concern")])
+        self.assertEqual(watch(), [f"#5 posted: COMMENT at {self.head[:12]}"])
+        self.assertEqual(self.fake.readied, [])
+        self.fake.pull["draft"] = False
+        self.assertEqual(watch(), [f"#5 posted: APPROVE at {self.head[:12]}"])
+        self.assertEqual(self.posted_events(), ["COMMENT", "APPROVE"])
 
     def test_a_project_without_the_flag_still_skips_a_draft(self):
         self.configure(drafts=None, light_checks=[])

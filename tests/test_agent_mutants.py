@@ -189,6 +189,13 @@ class MutantsTest(unittest.TestCase):
                     leftover.unlink()
         self.source.write_bytes(SOURCE.encode())
 
+    def test_a_planter_windows_will_not_open_for_us_still_runs(self):
+        info = {"pid": 4, "started": None}
+        for alive, denied, want in ((False, False, False), (False, True, True), (True, False, True)):
+            with self.subTest(alive=alive, denied=denied), mock.patch.object(mutants.lane_status, "alive", return_value=alive), \
+                    mock.patch.object(mutants.lane_status, "denied", return_value=denied):
+                self.assertEqual(mutants._planter_runs(info), want)
+
     def test_a_multi_line_mutant_applies_to_a_crlf_file(self):
         crlf = SOURCE.replace("\n", "\r\n").encode()
         self.source.write_bytes(crlf)

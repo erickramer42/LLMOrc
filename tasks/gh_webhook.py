@@ -153,21 +153,24 @@ def _merged_at(board: Board, project: str, number: int, sha: str, branch: str) -
     """Tells one line per merge, '#N merged at <merge sha>', to the inbox of the lane whose worktree holds
     the branch, else the project's inbox; a lane that got it (or whose inbox cannot be read) is not the only
     one told: the project's inbox, the coordinator's, hears it once too, so the session that orders merges
-    always knows, even when the lane is cleared or gone. Nothing for an inbox not set or a line sent before."""
+    always knows, even when the lane is cleared or gone. Nothing for an inbox not set or a line sent before.
+    The project's inbox line has the key of pr-watch's merged line (pr_notify.merged_key), so a merge that
+    pass told is not told again here and the other way round; the lane's copy has that key and LANE_COPY, which
+    pr-watch also keeps when it sends the lane its own copy."""
     lane = lane_route.inbox_of(board, project)(branch) if branch else None
     lane = lane if lane and lane.is_file() else None
     text = f"#{number} merged at {sha[:12]}" if sha else f"#{number} merged"
-    key = MERGED_KEY.format(number)
+    key = pr_notify.merged_key(number, sha) if sha else MERGED_KEY.format(number)
     if lane is None:
         got = [pr_notify.note(board, project, key, text)]
     else:
-        got = [pr_notify.note(board, project, key, text, to=lambda b, p: lane)]
+        got = [pr_notify.note(board, project, key + pr_notify.LANE_COPY, text, to=lambda b, p: lane)]
         try:
             where = pr_notify.inbox_file(board, project)
         except ProjectError as exc:
             return [x for x in got if x] + [f"notify: {exc}"]
         if where is not None and where != lane:
-            got.append(pr_notify.note(board, project, f"{key} inbox", text))
+            got.append(pr_notify.note(board, project, key, text))
     return [x for x in got if x]
 
 
@@ -271,16 +274,21 @@ class Receiver:
         except queue.Empty:
             return None
         lines = dispatch(self.board, self.project, actions, self.github)
+        unsent = any(pr_notify.unsent(x) for x in lines)
         with self.lock:
             self.pending.pop(delivery, None)
-            self.done = (self.done + [delivery])[-DELIVERIES_KEPT:]
-            where = state_path(self.board, self.project)
-            where.parent.mkdir(parents=True, exist_ok=True)
-            pr_ci.write_file(where, json.dumps({"delivered": self.done}, indent=2))
+            if not unsent:
+                self.done = (self.done + [delivery])[-DELIVERIES_KEPT:]
+                where = state_path(self.board, self.project)
+                where.parent.mkdir(parents=True, exist_ok=True)
+                pr_ci.write_file(where, json.dumps({"delivered": self.done}, indent=2))
             self._mark()
         stamp = datetime.now().astimezone().isoformat(timespec="seconds")
         out = [f"{stamp} webhook {event} {delivery[:8]}: {pr_service.redact(x, self.redact)}"
                for x in lines or ["no lines"]]
+        if unsent:
+            out.append(f"{stamp} webhook {event} {delivery[:8]}: a line is unsent, so a redelivery of "
+                       "this delivery runs its hooks again")
         pr_service.append_log(pr_ci.log_path(self.board, self.project), out)
         return lines
 

@@ -89,7 +89,8 @@ def pr_create_command(args) -> int:
 
 def unslop_command(args) -> int:
     try:
-        answer = unslop.find(args.repo, args.range, ui_sources=project_ui_sources(args.project))
+        answer = unslop.find(args.repo, args.range, messages=not getattr(args, "docs_only", False),
+                             ui_sources=project_ui_sources(args.project))
     except (unslop.UnslopError, lane_config.LaneConfigError) as exc:
         print(f"cannot check unslop: {exc}", file=sys.stderr)
         return 2

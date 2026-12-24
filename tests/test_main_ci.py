@@ -58,15 +58,18 @@ class FakeGh:
         self.strict, self.not_ready = False, 0
         self.sha_runs = []
         self.head, self.head_refused = None, False
+        self.heads = {}
 
     def __call__(self, args, input=None, capture_output=True, env=None, check=False):
         self.calls.append(list(args))
         path = args[-1]
-        if path.endswith("/git/ref/heads/main"):
+        if "/git/ref/heads/" in path:
             if self.head_refused:
                 return SimpleNamespace(returncode=1, stdout=b"", stderr=b"gh: HTTP 502")
+            branch = path.split("/git/ref/heads/")[1]
             pushed = sorted(self.runs, key=lambda r: r["created_at"])
-            head = self.head or (pushed[-1]["head_sha"] if pushed else "")
+            head = (self.head if branch == "main" else None) or self.heads.get(branch) \
+                or (pushed[-1]["head_sha"] if pushed else "")
             return self.ok(json.dumps({"ref": "refs/heads/main", "object": {"type": "commit", "sha": head}}))
         if "/jobs?" in path:
             jobs = self.jobs[int(path.split("/runs/")[1].split("/")[0])]

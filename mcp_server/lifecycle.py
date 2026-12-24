@@ -32,7 +32,9 @@ def pid_path(records_dir: Optional[Path] = None) -> Path:
 def is_server(line: Optional[str]) -> bool:
     """Whether a command line is the HTTP server's: mcp_server with --http, so a stdio server (also mcp_server)
     that reuses the pid is not taken for it."""
-    return MARKER in (line or "") and FLAG in (line or "").split()
+    tokens = [t.strip("\"'") for t in (line or "").split()]
+    # trap: argparse takes --ht and --htt for --http, and a quoted token is still the flag
+    return MARKER in (line or "") and any(len(t) >= len("--ht") and FLAG.startswith(t) for t in tokens)
 
 
 def write(path: Path, port: int, pid: Optional[int] = None,
@@ -73,11 +75,13 @@ def clear(path: Path, pid: Optional[int] = None) -> None:
 
 def command_line(pid: int) -> Optional[str]:
     """The command line of a running process; None when there is no such process; raises Unreadable when the
-    read itself failed (PowerShell missing, failed or timed out, /proc unreadable)."""
+    read itself failed (PowerShell missing, failed or timed out, /proc unreadable) or Windows withholds the command line
+    of a process that runs."""
     if WINDOWS:
         try:
             got = subprocess.run(["powershell.exe", "-NoProfile", "-Command",
-                                  f"(Get-CimInstance Win32_Process -Filter 'ProcessId={int(pid)}').CommandLine"],
+                                  f"$p = Get-CimInstance Win32_Process -Filter 'ProcessId={int(pid)}'; "
+                                  "if ($p -and -not $p.CommandLine) { exit 3 }; $p.CommandLine"],
                                  capture_output=True, text=True, timeout=30)
         except (OSError, subprocess.SubprocessError) as exc:
             raise Unreadable(f"cannot read the command line of pid {pid}: {exc}") from exc
@@ -92,6 +96,34 @@ def command_line(pid: int) -> Optional[str]:
         raise Unreadable(f"cannot read the command line of pid {pid}: {exc}") from exc
 
 
+def servers() -> "list[int]":
+    """The pids of the running HTTP servers, found by their command lines (this process excluded); raises Unreadable when
+    the process list cannot be read. It finds a server that has no pid file."""
+    if WINDOWS:
+        try:
+            got = subprocess.run(["powershell.exe", "-NoProfile", "-Command",
+                                  "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*mcp_server*' } | "
+                                  "ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }"],
+                                 capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise Unreadable(f"cannot list the processes: {exc}") from exc
+        if got.returncode:
+            raise Unreadable(f"cannot list the processes: powershell exit {got.returncode}")
+        rows = [r.strip().split(None, 1) for r in got.stdout.splitlines() if r.strip()]
+    else:
+        rows = []
+        try:
+            for entry in Path("/proc").iterdir():
+                if entry.name.isdigit():
+                    try:
+                        rows.append([entry.name, (entry / "cmdline").read_text(encoding="utf-8").replace("\0", " ").strip()])
+                    except OSError:
+                        continue
+        except OSError as exc:
+            raise Unreadable(f"cannot list the processes: {exc}") from exc
+    return [int(r[0]) for r in rows if len(r) == 2 and r[0].isdigit() and is_server(r[1]) and int(r[0]) != os.getpid()]
+
+
 def kill(pid: int) -> bool:
     """End the process and its children; True when it was ended."""
     if WINDOWS:
@@ -104,12 +136,23 @@ def kill(pid: int) -> bool:
 
 
 def stop(path: Path, cmdline: Callable[[int], Optional[str]] = lambda pid: command_line(pid),
-         end: Callable[[int], bool] = lambda pid: kill(pid)) -> "tuple[int, str]":
+         end: Callable[[int], bool] = lambda pid: kill(pid),
+         scan: Callable[[], "list[int]"] = lambda: servers()) -> "tuple[int, str]":
     """End the server the pid file names: (0, why) when it was ended or none was running, (1, why) when it could
-    not be ended. A pid that is gone or now belongs to another program is not touched; the stale file is removed."""
+    not be ended. A pid that is gone or now belongs to another program is not touched; the stale file is removed. With no
+    pid file the process list is read: a server running without one is named and left running (1), since it is not
+    known to be the one meant."""
     pid = read(path)
     if pid is None:
-        return 0, f"no server to stop (no pid file at {path})"
+        try:
+            loose = scan()
+        except Unreadable as exc:
+            return 1, f"no pid file at {path}, and {exc}: a server may still be running"
+        if loose:
+            ids = ", ".join(str(p) for p in loose)
+            return 1, (f"no pid file at {path}, but the HTTP server runs as pid {ids}: end it by hand "
+                       f"(taskkill /PID {loose[0]} /T /F), then start it again")
+        return 0, f"no server to stop (no pid file at {path}, and no HTTP server runs)"
     try:
         line = cmdline(pid)
     except Unreadable as exc:
@@ -125,9 +168,10 @@ def stop(path: Path, cmdline: Callable[[int], Optional[str]] = lambda pid: comma
 
 def restart(path: Path, run: Callable = subprocess.run,
             cmdline: Callable[[int], Optional[str]] = lambda pid: command_line(pid),
-            end: Callable[[int], bool] = lambda pid: kill(pid)) -> "tuple[int, str]":
+            end: Callable[[int], bool] = lambda pid: kill(pid),
+            scan: Callable[[], "list[int]"] = lambda: servers()) -> "tuple[int, str]":
     """`stop`, then start the scheduled task; (1, why) when either step failed."""
-    code, said = stop(path, cmdline, end)
+    code, said = stop(path, cmdline, end, scan)
     if code:
         return code, said
     if not WINDOWS:
