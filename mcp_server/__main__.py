@@ -69,6 +69,12 @@ def main(argv=None) -> int:
         rev.add_argument("id")
         return token_command(parser.parse_args(argv[1:]))
 
+    if argv[:1] in (["stop"], ["restart"]):
+        from mcp_server import lifecycle
+        code, said = (lifecycle.stop if argv[0] == "stop" else lifecycle.restart)(lifecycle.pid_path())
+        print(said, file=sys.stderr if code else sys.stdout)
+        return code
+
     parser = argparse.ArgumentParser(prog="python -m mcp_server")
     parser.add_argument("--http", action="store_true", help="serve Streamable HTTP, not stdio")
     parser.add_argument("--host", default="127.0.0.1")
@@ -82,12 +88,18 @@ def main(argv=None) -> int:
         from mcp_server.server import build_server
         build_server().run("stdio")
         return 0
+    from mcp_server import lifecycle
     from mcp_server.http_server import HttpOptions, serve
+    pid_file = lifecycle.pid_path()
     try:
-        serve(HttpOptions(args.host, args.port, args.certfile, args.keyfile, args.insecure_http))
+        options = HttpOptions(args.host, args.port, args.certfile, args.keyfile, args.insecure_http)
+        lifecycle.write(pid_file, args.port)
+        serve(options)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    finally:
+        lifecycle.clear(pid_file)
     return 0
 
 
