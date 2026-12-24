@@ -243,6 +243,7 @@ class DenyRulesTests(unittest.TestCase):
             ("python - <<'EOF'\nprint(1)\nEOF\n", script),
             ("python - <<'EOF' # note\nprint(1)\nEOF", script),
             ("python - <<'EOF'\r\nprint(1)\r\nEOF", script),
+            ("python - <<'EOF'\nprint(1)\nEOF\x00\ngit push --force origin x\nEOF", script),
             ("python - <<'EOF'\nprint(1)\nEOF\nEOF", script),
             ("python - <<'EOF'\nprint(1)\nEOF\ngit push --force origin x", [push, script]),
             ("bash <<'EOF'\ngit push --force origin x\nEOF", push),
@@ -290,6 +291,8 @@ class DenyRulesTests(unittest.TestCase):
             (("PowerShell", "gh pr create --title t --body (Get-Content body.md -Raw)"), body),
             (("PowerShell", "gh pr create --title t --body (git push --force origin x)"), [push, body]),
             (("PowerShell", "gh pr create --title t --body \"plain words\""), None),
+            (("PowerShell", "gh pr create --title --% --draft --body %GH_TOKEN%"), body),
+            (("PowerShell", "gh pr create --title t --body --%"), body),
             ("npm test | tee log \\\n  && git push origin dev", "gate-into-push"),
             ("set -o pipefail; npm test | tee log \\\n  && git push origin dev", None),
         ]:
@@ -298,6 +301,31 @@ class DenyRulesTests(unittest.TestCase):
                 with self.subTest(command, tool=tool):
                     ids = [r.id for r in deny_commands.hits(rules, {"tool_name": tool, "tool_input": {"command": command}})]
                     self.assertEqual(ids, rule if isinstance(rule, list) else [rule] if rule else [])
+
+    def test_each_shipped_unless_whole_answers_a_long_near_miss_at_once(self):
+        tails = ("; git push --force origin x", " --body \"$(cat f)\"", "\nX", " x")
+        heads = ["gh pr create --head ", "gh pr create --title ", "gh pr create --title t --body ",
+                 "cd x && gh pr create --body z --label ", "python - <<'W'\n"]
+        runs = ["a" * 200, "a-" * 100, "'a'" * 66, "a'b'" * 50, "\"a\"b" * 40, " --draft" * 25, "W\n" * 100]
+        commands = [h + r + t for h in heads for r in runs for t in tails]
+        child = ("import json, re, sys, time\n"
+                 "pattern, commands = json.load(sys.stdin)\n"
+                 "whole = re.compile(pattern, re.M)\n"
+                 "slowest = 0.0\n"
+                 "for c in commands:\n"
+                 "    start = time.perf_counter()\n"
+                 "    whole.fullmatch(c)\n"
+                 "    slowest = max(slowest, time.perf_counter() - start)\n"
+                 "print(slowest)\n")
+        for path in (EXAMPLE_DENY, ROOT / "profiles" / "havne" / "coordination-deny.json"):
+            for rule in (r for r in deny_commands.load_rules(path) if r.unless_whole is not None):
+                with self.subTest(rule.id, path=path.name):
+                    try:
+                        done = subprocess.run([sys.executable, "-I", "-c", child], capture_output=True, text=True,
+                                              input=json.dumps([rule.unless_whole.pattern, commands]), timeout=30)
+                    except subprocess.TimeoutExpired:
+                        self.fail(f"{rule.id}: unless_whole backtracks without end on a long near miss")
+                    self.assertLess(float(done.stdout), 0.5, done.stderr)
 
     def test_a_deny_rule_for_edits_reads_the_path_and_never_a_shell_command(self):
         self.assertEqual(self.denied("Edit", file_path="/w/generated/x.h"), ["generated-files"])
