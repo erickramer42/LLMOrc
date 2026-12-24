@@ -143,50 +143,87 @@ class Runner(unittest.TestCase):
         self.assertIn("no cmake", out["note"])
 
 
-class FillSelfTest(unittest.TestCase):
+class FakeTrunk:
+    """git as the check reads it: which paths origin/main holds, and their modes."""
+
+    def __init__(self, files=None):
+        self.files = dict(files or {})
+        self.calls = []
+
+    def __call__(self, args, **kw):
+        self.calls.append(args)
+        if args[0] != "git":
+            return completed("", 0)
+        if "cat-file" in args:
+            path = args[-1].split(":", 1)[1]
+            return completed("", 0 if path in self.files else 128, "" if path in self.files else "no such path")
+        if "ls-tree" in args:
+            path = args[-1]
+            return completed(f"{self.files[path]} blob abc\t{path}\n" if path in self.files else "")
+        return completed("")
+
+
+def seen(trunk):
+    return [c[c.index("cat-file") + 2] if "cat-file" in c else c[c.index("ls-tree") + 1:] for c in trunk.calls if c[0] == "git"]
+
+
+class FillCheck(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        self.cfg = make_config(self.root, prepare=Prepare(("seed", "{tree}"), (), 5))
-        self.said, self.ran, self.code = [], [], 127
+        self.cfg = make_config(self.root, prepare=Prepare(("seed", "{tree}/scripts/seed.sh"), (), 5))
+        self.said = []
+        self.trunk = FakeTrunk()
         for name, value in (("tasks.stop_writes.reason", None), ("tasks.dispatch_end.held_items", [])):
             patcher = mock.patch(name, return_value=value)
             patcher.start()
             self.addCleanup(patcher.stop)
         for name, kw in (("tasks.dispatch.lines_of", {"return_value": ["- one [ready: sonnet high]"]}), ("tasks.dispatch.load_project", {}),
-                         ("tasks.dispatch_prepare.turn.project_build_lock", {"return_value": None}),
-                         ("tasks.dispatch_prepare.main_root", {"return_value": self.root})):
+                         ("tasks.dispatch_prepare.shutil.which", {"return_value": "/bin/seed"})):
             patcher = mock.patch(name, **kw)
             patcher.start()
             self.addCleanup(patcher.stop)
         self.popen = mock.Mock(return_value=mock.Mock(pid=101))
 
-    def git(self, args, **kw):
-        if args[0] == "seed":
-            self.ran.append(args)
-            return completed("", self.code, "no such file")
-        if args[0] == "git" and "add" in args:
-            Path(args[-2]).mkdir(parents=True, exist_ok=True)
-        return completed("")
-
     def fill(self):
-        return dispatch.fill(self.cfg, self.said.append, popen=self.popen, run=self.git, free=lambda: 64.0)
+        return dispatch.fill(self.cfg, self.said.append, popen=self.popen, run=self.trunk, free=lambda: 64.0)
 
-    def test_a_failed_self_test_holds_the_fill_and_status_says_why_until_the_block_changes(self):
-        self.assertEqual((self.fill(), self.popen.call_count, len(self.ran)), (0, 0, 1))
-        self.assertTrue(any(s.startswith("fill starts nothing: dispatch.prepare failed its self-test") and "no such file" in s for s in self.said))
-        self.assertEqual((self.fill(), len(self.ran)), (0, 1))
+    def test_a_script_the_trunk_lacks_holds_the_fill_and_status_says_why_until_the_trunk_has_it(self):
+        self.assertEqual((self.fill(), self.popen.call_count), (0, 0))
+        self.assertTrue(any(s.startswith("fill starts nothing: dispatch.prepare fails its check") and "scripts/seed.sh" in s for s in self.said))
         lines = []
         dispatch.status(self.cfg, lines.append)
-        self.assertTrue(any(s.startswith("fills held: dispatch.prepare failed") for s in lines))
-        self.cfg = self.cfg._replace(prepare=Prepare(("seed", "{tree}", "again"), (), 5))
-        self.code = 0
-        self.assertEqual((self.fill(), self.popen.call_count, len(self.ran)), (1, 1, 2))
+        self.assertTrue(any(s.startswith("fills held: dispatch.prepare fails its check") for s in lines))
+        self.trunk.files["scripts/seed.sh"] = "100755"
+        self.assertEqual((self.fill(), self.popen.call_count), (1, 1))
+        lines.clear()
+        dispatch.status(self.cfg, lines.append)
+        self.assertFalse(any(s.startswith("fills held") for s in lines))
 
-    def test_a_dry_run_runs_no_self_test(self):
-        dispatch.fill(self.cfg, self.said.append, dry=True, popen=self.popen, run=self.git, free=lambda: 64.0)
-        self.assertEqual(self.ran, [])
+    def test_a_job_whose_prepare_exited_127_holds_every_later_fill_with_the_error_until_the_block_changes(self):
+        self.trunk.files["scripts/seed.sh"] = "100755"
+        rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", False, None)
+        rec["branch"] = "dispatch/x"
+        failing = lambda args, **kw: completed("", 127, "bash: not found") if args[0] == "seed" else self.trunk(args, **kw)  # noqa: E731
+        with mock.patch("tasks.dispatch_prepare.turn.project_build_lock", return_value=None), \
+                mock.patch("tasks.dispatch_prepare.main_root", return_value=self.root):
+            with self.assertRaises(dispatch_job.JobError):
+                dispatch_prepare.prepare(self.cfg, None, rec, self.root / "t", failing)
+        self.said.clear()
+        self.trunk.calls.clear()
+        self.assertEqual((self.fill(), self.popen.call_count), (0, 0))
+        self.assertTrue(any("exited 127" in s and "bash: not found" in s for s in self.said))
+        self.assertEqual([c for c in self.trunk.calls if "cat-file" in c], [])
+        lines = []
+        dispatch.status(self.cfg, lines.append)
+        self.assertTrue(any(s.startswith("fills held:") and "exited 127" in s for s in lines))
+        self.cfg = self.cfg._replace(prepare=Prepare(("seed", "{tree}/scripts/seed.sh", "again"), (), 5))
+        self.assertEqual((self.fill(), self.popen.call_count), (1, 1))
+
+    def test_a_dry_run_checks_nothing(self):
+        dispatch.fill(self.cfg, self.said.append, dry=True, popen=self.popen, run=self.trunk, free=lambda: 64.0)
+        self.assertEqual([c for c in self.trunk.calls if "cat-file" in c], [])
 
 
 class System32(unittest.TestCase):
@@ -212,78 +249,112 @@ class System32(unittest.TestCase):
             self.assertEqual(cfg.prepare.command[0], "C:/Git/bin/bash.exe")
 
 
-class SelfTest(unittest.TestCase):
+
+
+class Check(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        self.calls = []
-        self.code = 0
-        self.add_code = 0
-        patcher = mock.patch("tasks.dispatch_prepare.turn.project_build_lock", return_value=None)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        patcher = mock.patch("tasks.dispatch_prepare.main_root", return_value=self.root)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.trunk = FakeTrunk({"scripts/seed.sh": "100755", "scripts/plain.sh": "100644", "data/in.txt": "100644"})
+        for name, kw in (("tasks.dispatch_prepare.shutil.which", {"side_effect": lambda p: "/bin/" + p if p in ("seed", "bash", "C:/Git/bin/bash.exe") else None}),
+                         ("tasks.dispatch_prepare.main_root", {"return_value": self.root})):
+            patcher = mock.patch(name, **kw)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
-    def cfg(self, command=("seed", "{tree}"), **kw):
-        return make_config(self.root, prepare=Prepare(command, ("build",), 5), **kw)
+    def cfg(self, *command):
+        return make_config(self.root, prepare=Prepare(command, ("build",), 5))
 
-    def git(self, args, **kw):
-        self.calls.append(args)
-        if args[0] == "git" and "add" in args:
-            Path(args[-2]).mkdir(parents=True, exist_ok=True)
-            return completed("", self.add_code, "no ref")
-        if args[0] == "git":
-            return completed("")
-        return completed("", self.code, "no such script")
+    def problem(self, *command):
+        return dispatch_prepare.problem(self.cfg(*command), self.trunk)
 
-    def test_it_runs_once_on_a_detached_trunk_worktree_then_not_again_until_the_block_changes(self):
-        cfg = self.cfg()
-        self.assertIsNone(dispatch_prepare.prove(cfg, None, self.git))
-        add = next(c for c in self.calls if c[0] == "git" and "add" in c)
-        self.assertEqual((add[add.index("add") + 1], add[-1]), ("--detach", "origin/main"))
-        ran = [c for c in self.calls if c[0] == "seed"]
-        self.assertEqual(len(ran), 1)
-        self.assertTrue(ran[0][1].endswith("-prepare-check"))
-        self.assertTrue(any("remove" in c for c in self.calls))
-        self.calls.clear()
-        self.assertIsNone(dispatch_prepare.prove(cfg, None, self.git))
-        self.assertEqual(self.calls, [])
-        self.assertIsNone(dispatch_prepare.prove(self.cfg(("seed2", "{tree}")), None, self.git))
-        self.assertEqual([c[0] for c in self.calls if c[0] not in ("git",)], ["seed2"])
+    def test_a_program_that_is_no_file_is_found(self):
+        self.assertIn("nosuch is not an existing file", self.problem("nosuch", "x"))
+        self.assertIsNone(self.problem("seed", "x"))
+        here = self.root / "tool.exe"
+        here.write_text("")
+        self.assertIsNone(self.problem(here.as_posix()))
+        self.assertIn("is not an existing file", self.problem((self.root / "gone.exe").as_posix()))
 
-    def test_a_failure_holds_fills_with_the_error_until_the_block_changes(self):
-        cfg = self.cfg()
-        self.code = 127
-        held = dispatch_prepare.prove(cfg, None, self.git)
-        self.assertIn("exited 127", held)
-        self.assertIn("no such script", held)
+    def test_an_argument_naming_the_tree_or_main_must_be_a_file_at_the_trunk(self):
+        self.assertIsNone(self.problem("seed", "{tree}/data/in.txt", "{main}/data/in.txt"))
+        self.assertIn("{tree}/data/gone.txt is not a file at origin/main", self.problem("seed", "{tree}/data/gone.txt"))
+        self.assertIn("{main}/data/gone.txt is not a file at origin/main", self.problem("seed", "{main}/data/gone.txt"))
+        self.assertIsNone(self.problem("seed", "--flag", "plain", "{tree}", "--out={tree}/x"))
+
+    def test_a_shell_script_and_a_program_in_the_tree_must_be_executable(self):
+        self.assertIsNone(self.problem("bash", "{tree}/scripts/seed.sh"))
+        self.assertIn("not executable", self.problem("bash", "{tree}/scripts/plain.sh"))
+        self.assertIn("not executable", self.problem("C:/Git/bin/bash.exe", "{main}/scripts/plain.sh", "arg"))
+        self.assertIsNone(self.problem("seed", "{tree}/scripts/plain.sh"))
+        self.assertIsNone(self.problem("bash", "-e", "{tree}/scripts/plain.sh"))
+        self.assertIn("not executable", self.problem("{tree}/scripts/plain.sh"))
+        self.assertIsNone(self.problem("{tree}/scripts/seed.sh", "x"))
+        self.assertIn("not a file at", self.problem("{main}/scripts/gone.sh"))
+
+    def test_the_check_runs_no_program_and_makes_no_worktree(self):
+        self.assertIsNone(dispatch_prepare.check(self.cfg("bash", "{tree}/scripts/seed.sh"), self.trunk))
+        self.assertTrue(self.trunk.calls)
+        self.assertTrue(all(c[0] == "git" and ("cat-file" in c or "ls-tree" in c) for c in self.trunk.calls))
+
+    def test_a_failed_check_is_kept_against_the_block_and_a_pass_clears_it(self):
+        cfg = self.cfg("bash", "{tree}/scripts/gone.sh")
+        held = dispatch_prepare.check(cfg, self.trunk)
+        self.assertIn("gone.sh is not a file at origin/main", held)
         self.assertEqual(dispatch_prepare.barred(cfg), held)
-        self.calls.clear()
-        self.assertEqual(dispatch_prepare.prove(cfg, None, self.git), held)
-        self.assertEqual([c for c in self.calls if c[0] == "seed"], [])
-        self.code = 0
-        self.assertIsNone(dispatch_prepare.prove(self.cfg(("fixed", "{tree}")), None, self.git))
-        self.assertIsNone(dispatch_prepare.barred(self.cfg(("fixed", "{tree}"))))
+        self.trunk.files["scripts/gone.sh"] = "100755"
+        self.assertIsNone(dispatch_prepare.check(cfg, self.trunk))
+        self.assertIsNone(dispatch_prepare.barred(cfg))
 
-    def test_a_worktree_that_cannot_be_made_is_no_verdict(self):
-        self.add_code = 1
-        held = dispatch_prepare.prove(self.cfg(), None, self.git)
-        self.assertIn("could not make a worktree", held)
-        self.assertFalse(dispatch_prepare.proof_path(self.cfg()).exists())
+    def test_nothing_is_checked_when_no_prepare_is_configured(self):
+        self.assertIsNone(dispatch_prepare.check(make_config(self.root), self.trunk))
+        self.assertEqual(self.trunk.calls, [])
 
-    def test_nothing_is_run_when_no_prepare_is_configured(self):
-        self.assertIsNone(dispatch_prepare.prove(make_config(self.root), None, self.git))
-        self.assertEqual(self.calls, [])
 
-    def test_the_self_test_ignores_skip_if(self):
-        (self.root / "trees").mkdir()
-        cfg = self.cfg()
-        self.assertTrue(cfg.prepare.skip_if)
-        dispatch_prepare.prove(cfg, None, self.git)
-        self.assertEqual(len([c for c in self.calls if c[0] == "seed"]), 1)
+class NotRun(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", False, None)
+        self.rec["branch"] = "dispatch/x"
+        for name, kw in (("tasks.dispatch_prepare.turn.project_build_lock", {"return_value": None}),
+                         ("tasks.dispatch_prepare.main_root", {"return_value": self.root})):
+            patcher = mock.patch(name, **kw)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def prepare(self, cfg, code):
+        return dispatch_prepare.prepare(cfg, None, self.rec, self.root / "t", lambda args, **kw: completed("", code, "cannot run"))
+
+    def cfg(self, *command):
+        return make_config(self.root, prepare=Prepare(command, (), 5))
+
+    def test_exit_126_and_127_record_the_failure_so_fills_hold_with_the_error(self):
+        for code in (126, 127):
+            with self.subTest(code):
+                cfg = self.cfg("seed", str(code))
+                with self.assertRaises(dispatch_job.JobError):
+                    self.prepare(cfg, code)
+                self.assertIn(f"exited {code}", dispatch_prepare.barred(cfg))
+                self.assertIn("cannot run", dispatch_prepare.check(cfg, lambda *a, **k: self.fail("a held block reads no git")))
+
+    def test_another_exit_code_records_nothing(self):
+        cfg = self.cfg("seed")
+        with self.assertRaises(dispatch_job.JobError):
+            self.prepare(cfg, 1)
+        self.assertIsNone(dispatch_prepare.barred(cfg))
+        self.assertFalse(dispatch_prepare.proof_path(cfg).exists())
+
+    def test_the_failure_holds_until_the_block_changes_or_a_run_succeeds(self):
+        cfg = self.cfg("seed")
+        with self.assertRaises(dispatch_job.JobError):
+            self.prepare(cfg, 127)
+        self.assertIsNotNone(dispatch_prepare.barred(cfg))
+        self.assertIsNone(dispatch_prepare.barred(self.cfg("seed", "changed")))
+        self.prepare(cfg, 0)
+        self.assertIsNone(dispatch_prepare.barred(cfg))
 
 
 if __name__ == "__main__":

@@ -17,6 +17,9 @@ from tasks.dispatch_job import JobError
 
 TAIL_CHARS = 600
 PROOF = "prepare-proof.json"
+NOT_RUN = (126, 127)
+SHELLS = ("sh", "bash", "zsh", "dash", "ksh", "ash")
+PLACES = ("{tree}/", "{main}/")
 
 
 def present(cfg: Config, tree: Path) -> bool:
@@ -61,12 +64,17 @@ def _run(cfg: Config, proj, rec: dict, tree: Path, run: Callable) -> str:
             raise JobError(f"dispatch.prepare could not start {words[0]}: {exc}") from None
     if done.returncode != 0:
         tail = " ".join(((done.stdout or "") + (done.stderr or "")).split())[-TAIL_CHARS:]
-        raise JobError(f"dispatch.prepare ({words[0]}) exited {done.returncode} in {tree}: {tail}")
+        error = f"dispatch.prepare ({words[0]}) exited {done.returncode} in {tree}: {tail}"
+        if done.returncode in NOT_RUN:
+            _record(cfg, False, error, "run")
+        raise JobError(error)
+    if barred(cfg):
+        _record(cfg, True, "", "run")
     return f"prepared the build tree in {tree}"
 
 
 def fingerprint(cfg: Config) -> str:
-    """A short hash of the dispatch.prepare block: a change to it is a config change the self-test runs again for."""
+    """A short hash of the dispatch.prepare block: a change to it clears a recorded failure."""
     return hashlib.sha256(json.dumps(list(cfg.prepare), sort_keys=True).encode("utf-8")).hexdigest()[:16]
 
 
@@ -82,60 +90,85 @@ def _proof(cfg: Config) -> dict:
     return proof if isinstance(proof, dict) else {}
 
 
-def _hold(cfg: Config, error: str) -> str:
-    return (f"dispatch.prepare failed its self-test on a fresh worktree of {cfg.trunk}: {error}; change the dispatch.prepare block "
-            f"to run it again, or delete {proof_path(cfg)} to retry the same block")
+def _hold(cfg: Config, error: str, source: str) -> str:
+    if source == "run":
+        return (f"a job's dispatch.prepare could not run its command: {error}; change the dispatch.prepare block "
+                f"to clear this, or delete {proof_path(cfg)} to retry the same block")
+    return f"dispatch.prepare fails its check against origin/{cfg.trunk}: {error}; the next fill checks again"
 
 
 def barred(cfg: Config) -> Optional[str]:
-    """Why fills start nothing: the recorded self-test of this dispatch.prepare block failed; None when it passed, is not yet run or nothing is configured."""
+    """Why fills start nothing: the recorded check of this dispatch.prepare block failed, or a job's prepare exited 126 or 127 with it;
+    None when it passed, is not yet checked or nothing is configured."""
     if cfg.prepare is None:
         return None
     proof = _proof(cfg)
     if proof.get("fingerprint") != fingerprint(cfg) or proof.get("ok"):
         return None
-    return _hold(cfg, str(proof.get("error") or "no error was recorded"))
+    return _hold(cfg, str(proof.get("error") or "no error was recorded"), str(proof.get("source") or "check"))
 
 
-def _record(cfg: Config, ok: bool, error: str = "") -> None:
+def _record(cfg: Config, ok: bool, error: str, source: str) -> None:
     target = proof_path(cfg)
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_suffix(f".{os.getpid()}.tmp")
-    tmp.write_text(json.dumps({"fingerprint": fingerprint(cfg), "ok": ok, "error": error, "at": dispatch_state.stamp()}, indent=1, sort_keys=True),
-                   encoding="utf-8")
+    tmp.write_text(json.dumps({"fingerprint": fingerprint(cfg), "ok": ok, "error": error, "source": source, "at": dispatch_state.stamp()},
+                              indent=1, sort_keys=True), encoding="utf-8")
     os.replace(tmp, target)
 
 
-def prove(cfg: Config, proj, run: Callable = subprocess.run) -> Optional[str]:
-    """Runs dispatch.prepare once on a fresh detached worktree of the trunk's remote head when this block has no recorded self-test, so a
-    command that cannot work (a wrong program, a missing script) is found before a job needs it; the worktree is removed after. The
-    outcome is kept against the block's fingerprint. Returns the hold text when the block fails (or did before), else None; a
-    worktree that cannot be made is no verdict, so nothing is recorded and the next fill tries again."""
+def _git(cfg: Config, run: Callable, *args: str):
+    return run(["git", "-C", str(cfg.repo), *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
+
+
+def _is_shell(program: str) -> bool:
+    name = program.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    return name.removesuffix(".exe") in SHELLS
+
+
+def _tracked(cfg: Config, run: Callable, word: str, need_exec: bool) -> Optional[str]:
+    """What is wrong with a word that names a file of the tree or the main checkout (`{tree}/x`, `{main}/x`) when the trunk's remote head does not hold it; None when it does."""
+    path = word.split("/", 1)[1]
+    ref = f"origin/{cfg.trunk}"
+    if _git(cfg, run, "cat-file", "-e", f"{ref}:{path}").returncode != 0:
+        return f"{word} is not a file at {ref}"
+    if need_exec:
+        listed = (_git(cfg, run, "ls-tree", ref, "--", path).stdout or "").split()
+        if not listed or listed[0] != "100755":
+            return f"{word} is not executable at {ref} (git mode {listed[0] if listed else 'unknown'}; run git update-index --chmod=+x)"
+    return None
+
+
+def problem(cfg: Config, run: Callable = subprocess.run) -> Optional[str]:
+    """What is wrong with the dispatch.prepare command, found in seconds without running it: its program is no file, or an argument
+    naming {tree}/ or {main}/ is no file at the trunk's remote head, or is not executable where it is the program or the script of a shell."""
+    command = list(cfg.prepare.command)
+    program = command[0]
+    if not program.startswith(PLACES) and not (shutil.which(program) or Path(program).is_file()):
+        return f"the program {program} is not an existing file (give its full path)"
+    shell = _is_shell(program)
+    for index, word in enumerate(command):
+        if word.startswith(PLACES):
+            wrong = _tracked(cfg, run, word, index == 0 or (index == 1 and shell))
+            if wrong:
+                return wrong
+    return None
+
+
+def check(cfg: Config, run: Callable = subprocess.run) -> Optional[str]:
+    """The hold text when fills must start nothing for dispatch.prepare, else None: a job's prepare exited 126 or 127 with this block (held until
+    the block changes or the proof file is deleted), or `problem` finds the command cannot work. The outcome is kept against the block's
+    fingerprint, so `status` says it; the check runs at every fill, so a fix on the trunk clears it."""
     if cfg.prepare is None:
         return None
-    if _proof(cfg).get("fingerprint") == fingerprint(cfg):
+    proof = _proof(cfg)
+    if proof.get("fingerprint") == fingerprint(cfg) and not proof.get("ok") and proof.get("source") == "run":
         return barred(cfg)
-    tree = cfg.worktree_root / f"{cfg.lane_name}-prepare-check"
-    _drop(cfg, tree, run)
-    cfg.worktree_root.mkdir(parents=True, exist_ok=True)
-    made = run(["git", "-C", str(cfg.repo), "worktree", "add", "--detach", str(tree), f"origin/{cfg.trunk}"],
-               capture_output=True, text=True, encoding="utf-8", errors="replace")
-    if made.returncode != 0:
-        return f"dispatch.prepare self-test could not make a worktree of {cfg.trunk}: {' '.join((made.stderr or '').split())[-TAIL_CHARS:]}"
-    try:
-        _run(cfg, proj, {"item": "prepare-check", "branch": "prepare-check"}, tree, run)
-        _record(cfg, True)
-        return None
-    except JobError as exc:
-        _record(cfg, False, str(exc))
-        return _hold(cfg, str(exc))
-    finally:
-        _drop(cfg, tree, run)
-
-
-def _drop(cfg: Config, tree: Path, run: Callable) -> None:
-    """The self-test's worktree removed, git's record of it too."""
-    if tree.exists():
-        run(["git", "-C", str(cfg.repo), "worktree", "remove", "--force", str(tree)], capture_output=True, text=True, encoding="utf-8", errors="replace")
-        shutil.rmtree(tree, ignore_errors=True)
-    run(["git", "-C", str(cfg.repo), "worktree", "prune"], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    found = problem(cfg, run)
+    if found:
+        if (proof.get("fingerprint"), proof.get("error")) != (fingerprint(cfg), found):
+            _record(cfg, False, found, "check")
+        return _hold(cfg, found, "check")
+    if proof.get("fingerprint") != fingerprint(cfg) or not proof.get("ok"):
+        _record(cfg, True, "", "check")
+    return None

@@ -165,7 +165,7 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
         except dispatch_job.JobError as exc:
             say(f"fill starts nothing: the trunk could not be fetched ({exc})")
             return 0
-        held = dispatch_prepare.prove(cfg, _project(cfg) if cfg.prepare else None, run)
+        held = dispatch_prepare.check(cfg, run)
         if held:
             say(f"fill starts nothing: {held}")
             return 0
@@ -183,14 +183,6 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
             else:
                 say(f"{rec['item']} blocked: {rec['note']}")
         return started
-
-
-def _project(cfg: Config):
-    """The project record the build slot is read from, None when projects.json cannot give it (the self-test then runs outside a slot)."""
-    try:
-        return load_project(cfg.project, cfg.projects_file)
-    except ProjectError:
-        return None
 
 
 def slot_free(cfg: Config) -> bool:
