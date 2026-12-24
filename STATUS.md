@@ -93,3 +93,8 @@ holds their history).
 - **#20** Say what the engineer does with a correctness violation.
 - **#21** The bridge fixture's proposal contradicts its diff.
 - **#25** Function signatures in the Python index (a pack-format change).
+- **#38** The shell reading misses a substitution the outer shell runs inside a double-quoted `-c` string, under single
+  quotes or in a quoted heredoc body there, so `bash -c "echo '$(git push --force origin x)'"` passes the deny rules.
+  Its comment reading also differs from the shell's after an escaped space, inside `${...}` or backticks and after
+  `)`, so `echo \ # ; git push --force origin x` passes. Under PowerShell 5.1 a single-quoted inline body holding `"`
+  and a space splits into extra gh flags (`--body-file <file>`, say); low, since `--body-file` passes anyway.
