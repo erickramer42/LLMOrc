@@ -18,6 +18,7 @@ from agent_tools import brief, brief_deep, mutants, turn_route
 from tasks import dispatch_budget, dispatch_docs, dispatch_env, dispatch_state
 from tasks.dispatch_config import Config
 from tasks.dispatch_env import Files
+from tasks.pr_github import JOB_VAR
 
 SILENT = ("Silent terminal: write to the terminal only what the owner must act on; idle notices, CI results, merges "
           "and nudges get no text. Act, record state, end the turn empty.")
@@ -103,7 +104,7 @@ WAIT_POLL_S = 5.0
 PUSH_S = 120.0
 EXIT_POLLS = 2
 SILENT_FIRST = re.compile(r"silent|terminal", re.I)
-DENY_ENV = "LLMORCH_JOB_DENY_FILE"
+DENY_ENV = JOB_VAR
 
 
 class JobError(RuntimeError):

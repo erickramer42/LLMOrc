@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import List
 
 from tasks.dispatch_config import Config
+from tasks.pr_github import JOB_VAR, TOKEN_VAR
 
 STOP = "a dispatcher job opens a draft pull request and stops; the dispatcher arms and readies it after its checks"
 
@@ -28,10 +29,32 @@ def builtin(trunk: str) -> List[dict]:
         {"id": "job-no-tag", "tools": ["shell"], "match": r"(?i)\bgit\b[^\n;&|]*\btag\b",
          "unless": r"(?i)\bgit\b[^\n;&|]*\btag\s+(?:-l|--list|-n)\b",
          "message": "no tag: a job never tags"},
+        *review_token_rules(),
         {"id": "job-no-git-config-indirection", "tools": ["shell"], "match": CONFIG_INDIRECTION,
          "message": "never set a git alias, include a config file, set a push refspec or push.default, set GIT_CONFIG_*, HOME, "
                     "USERPROFILE or XDG_CONFIG_HOME, or build a git config key from a variable: each carries a hook skip or a "
                     "push past the other rules; run the plain git command"},
+    ]
+
+
+REVIEW_ONLY = "the review account only reviews: a job never reads its token or posts a review"
+
+
+def review_token_rules() -> List[dict]:
+    """The rules that keep the review account's token and its review writes out of a job: no command naming the token's
+    variable or the job marker, no read of the stored user environment, no review through gh."""
+    return [
+        {"id": "job-no-review-token-name", "tools": ["shell"], "match": rf"(?i){TOKEN_VAR}|{JOB_VAR}",
+         "message": f"no command naming {TOKEN_VAR} or {JOB_VAR}: {REVIEW_ONLY}"},
+        {"id": "job-no-user-environment-read", "tools": ["shell"],
+         "match": r"(?i)\b(?:HKCU|HKEY_CURRENT_USER)(?::|\\|/)+Environment\b"
+                  r"|GetEnvironmentVariables?\b[^\n]*\bUser\b|EnvironmentVariableTarget\]?::User\b",
+         "message": f"no read of the stored user environment (reg query, reg export, Get-ItemProperty or "
+                    f"GetEnvironmentVariable for User): {REVIEW_ONLY}"},
+        {"id": "job-no-pr-review", "tools": ["shell"], "match": r"(?i)\bpr\s+review\b",
+         "message": f"no gh pr review: {REVIEW_ONLY}"},
+        {"id": "job-no-api-reviews", "tools": ["shell"], "match": r"(?i)\bgh(?:\.exe)?\b[^\n]*\bapi\b[^\n]*/reviews\b",
+         "message": f"no gh api call on a pull request's reviews: {REVIEW_ONLY}"},
     ]
 
 

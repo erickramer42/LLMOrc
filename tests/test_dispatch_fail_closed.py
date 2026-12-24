@@ -130,8 +130,9 @@ class HubReads(unittest.TestCase):
             hub(endless).person_reviews(7, "owner1", HEAD)
 
     def test_the_ready_event_read_keeps_the_ready_events_and_refuses_one_with_no_actor(self):
-        rows = [{"event": "labeled", "actor": {"login": "x"}}, {"event": "ready_for_review", "actor": {"login": "ann"}}]
-        self.assertEqual(hub(json.dumps(rows)).readied_by(7), ["ann"])
+        rows = [{"event": "labeled", "actor": {"login": "x"}}, {"event": "ready_for_review", "actor": {"login": "ann"}},
+                {"event": "ready_for_review", "actor": {"login": "bo"}, "created_at": "2026-12-24T10:00:00Z"}]
+        self.assertEqual(hub(json.dumps(rows)).readied_by(7), [("ann", None), ("bo", "2026-12-24T10:00:00Z")])
         self.refused(lambda h: h.readied_by(7), [("no actor", json.dumps([{"event": "ready_for_review", "actor": None}]))])
 
     def test_the_change_heads_read_refuses_an_unreadable_answer_a_nameless_reviewer_or_a_headless_request(self):

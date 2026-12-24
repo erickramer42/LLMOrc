@@ -14,7 +14,8 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import pr_github, pr_ready, pr_review, pr_watch, stop_writes  # noqa: E402
+from tasks import dispatch_acts, pr_github, pr_ready, pr_review, pr_watch, stop_writes  # noqa: E402
+from tasks.dispatch_config import DispatchError  # noqa: E402
 from tasks.pr_github import Checks  # noqa: E402
 from tasks.projects import ProjectError, load_project  # noqa: E402
 from test_pr_review import FakeGh, PullTestCase, blocker  # noqa: E402
@@ -162,6 +163,30 @@ class DraftFlowTests(PullTestCase):
         line, = self.watch()
         self.assertIn("made ready at", line)
         self.assertEqual(len(self.fake.readied), 1)
+
+    def test_the_ready_move_runs_as_the_users_own_login_and_is_on_the_dispatchers_record_first(self):
+        state, seen, fake = self.tmp / "dispatch-state", [], self.fake
+
+        def run(args, **kw):
+            seen.append((args[2], kw["env"]))
+            return fake(args, **kw)
+        self.gh._run = run
+        self.read_answered()
+        with mock.patch.dict("os.environ", {"GH_TOKEN": "t", pr_github.TOKEN_VAR: "t"}), \
+                mock.patch.object(dispatch_acts, "state_dir", return_value=state):
+            self.assertIn("ready: made ready", self.watch()[0])
+        graphql = [env for what, env in seen if what == "graphql"]
+        self.assertEqual(len(graphql), 1)
+        self.assertEqual([k for k in graphql[0] if k in pr_github.USER_DROPS], [])
+        self.assertTrue(all(env["GH_TOKEN"] == "t" for what, env in seen if what != "graphql"))
+        self.assertEqual([(a["pr"], a["head"], a["action"]) for a in dispatch_acts.read(state)], [(5, self.head, "ready")])
+
+    def test_a_ready_that_cannot_be_put_on_the_dispatchers_record_is_not_made(self):
+        self.read_answered()
+        with mock.patch.object(dispatch_acts, "state_dir", side_effect=DispatchError("bad dispatch block")):
+            line, = self.watch()
+        self.assertIn("not ready: the ready could not be put on the dispatcher's action record: bad dispatch block", line)
+        self.assertEqual(self.fake.readied, [])
 
     def test_a_ready_pull_request_is_then_approved_from_the_same_read(self):
         self.read_answered()

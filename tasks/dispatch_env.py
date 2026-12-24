@@ -9,9 +9,9 @@ from typing import Callable, NamedTuple, Optional
 from plugin import settings_hooks
 from tasks import dispatch_deny
 from tasks.dispatch_config import Config
-from tasks.pr_github import TOKEN_VAR
+from tasks.pr_github import TOKEN_VAR, USER_DROPS
 
-GH_TOKEN_VARS = ("GH_TOKEN", "GITHUB_TOKEN", TOKEN_VAR)
+GH_TOKEN_VARS = USER_DROPS
 REPO_ROOT = Path(__file__).resolve().parent.parent
 GIT_TIMEOUT_S = 20
 CLIENT_TOOL_CEILING_MIN = 24 * 60
@@ -55,14 +55,28 @@ def windows_names(env: dict) -> dict:
 
 def process_env(cfg: Config, base: Optional[dict] = None) -> dict:
     """The environment of a runner, its prepare command and its client: the process's own without the review account's
-    token, with Windows' mixed-case names restored on Windows and the project's state variable set when it is unset or empty."""
-    out = {k: v for k, v in (os.environ if base is None else base).items() if k != TOKEN_VAR}
+    token, under its own name or as GH_TOKEN or GITHUB_TOKEN holding the same value, with Windows' mixed-case names restored
+    on Windows and the project's state variable set when it is unset or empty."""
+    src = os.environ if base is None else base
+    review = src.get(TOKEN_VAR, "").strip()
+    out = {k: v for k, v in src.items() if k != TOKEN_VAR and not (review and k in GH_TOKEN_VARS and v.strip() == review)}
     if WINDOWS:
         out = windows_names(out)
     for key, value in cfg.state_env:
         if not out.get(key):
             out[key] = value
     return out
+
+
+def apply(cfg: Config) -> None:
+    """Makes this process's own environment process_env's: an update alone would keep the review account's token for the
+    prepare and docs commands it runs."""
+    want = process_env(cfg)
+    names = {k.upper() for k in want} if WINDOWS else set(want)
+    for key in list(os.environ):
+        if (key.upper() if WINDOWS else key) not in names:
+            del os.environ[key]
+    os.environ.update(want)
 
 
 def paths(cfg: Config, rec: dict) -> Files:

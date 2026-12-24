@@ -35,9 +35,21 @@ An approval means no blocker's quote is in the code, not that the change is corr
 **Identity and boundary.** Every GitHub call runs `gh api` with `GH_TOKEN` set from `LLMORC_GH_TOKEN` in that call's
 environment only, so other `gh` commands keep the user's login. The token is a classic one scoped to `public_repo` (a
 fine-grained token cannot reach a repository where the account is only a collaborator), never printed or written to a
-record; with no token the step refuses. The account only reviews: nothing it signs opens, pushes or merges. The
-dispatcher never gives `gh` or a job's agent that token (`GH_TOKEN`, `GITHUB_TOKEN` and `LLMORC_GH_TOKEN` are dropped
-from their environments), so job pull requests are opened, edited and closed under the user's own login. `tasks/pr_review.py`
+record; with no token the step refuses. In the dispatcher and pr-watch the account only reviews: nothing it signs opens,
+pushes, readies, arms or merges, and pr-watch takes a pull request out of draft and removes a label under the user's own
+login (a label's answer comment stays the account's, as review text). The dispatcher never gives `gh` or a job's agent
+that token (`LLMORC_GH_TOKEN` is dropped from their environments, and `GH_TOKEN` or `GITHUB_TOKEN` when either holds the
+same value; its own process drops it before a prepare or docs command), so job pull requests are opened, edited, armed
+and closed under the user's own login. Inside a job no token is read from the stored user environment, `ci-wait --block`
+runs as the user's login, and the job's built-in deny rules refuse a command naming the token's variable, a read of the
+stored user environment, `gh pr review` and a `gh api` call on a pull request's reviews. Because GitHub names the user's
+login for those actions, the dispatcher records each arm, disarm, open, edit, label and close, and pr-watch each ready,
+with the pull request, head and time, in `own-actions.jsonl` in the dispatcher's state folder (`tasks/dispatch_acts.py`);
+an arm whose newest arm or disarm on that record is an arm is the dispatcher's, never the owner's, so it posts no
+owner-armed approval and a safety pull request it arms is disarmed, and a ready event within five minutes of a recorded
+ready is not a person's. An arm or ready by the owner's login with no matching record stays a person's; a record that
+cannot be read refuses. A known gap: the Havne lanes' coordination deny rules still have a lane arm with
+`GH_TOKEN=$LLMORC_GH_TOKEN gh pr merge --auto`, the one place the account arms; that file is Havne's to change. `tasks/pr_review.py`
 joins the network exceptions through `gh` only; the head and base must already be in the project's clone.
 
 **Hand checks.** Each is recorded on the review with its `HOW`, and only makes a review stricter or lifts a hold a

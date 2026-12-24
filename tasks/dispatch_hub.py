@@ -5,10 +5,11 @@ import os
 import re
 import subprocess
 import tempfile
+from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
 from agent_tools import person_review
-from tasks import dispatch_env, stop_writes
+from tasks import dispatch_acts, dispatch_env, stop_writes
 
 FIELDS = ("number,state,isDraft,headRefOid,headRefName,files,changedFiles,labels,body,autoMergeRequest,mergeable,"
           "reviewDecision,statusCheckRollup,author")
@@ -67,8 +68,10 @@ def _pull(raw: dict) -> Pull:
 
 
 class Hub:
-    def __init__(self, repo: str, run: Callable = subprocess.run):
-        self.repo, self._run = repo, run
+    def __init__(self, repo: str, run: Callable = subprocess.run, acts: Optional[Path] = None):
+        """acts is the dispatcher's state folder, where each pull request write is recorded (dispatch_acts); a write with
+        none refuses, since GitHub would name the user's login for it and a reader would take it for a person's."""
+        self.repo, self._run, self.acts = repo, run, acts
         # trap: the review account's token never reaches gh here, so every pull request write is the user's own login
         self._env = {k: v for k, v in os.environ.items() if k not in dispatch_env.GH_TOKEN_VARS}
 
@@ -152,9 +155,30 @@ class Hub:
         except (KeyError, TypeError) as exc:
             raise HubError(f"gh pr list: unreadable answer ({type(exc).__name__})") from None
 
-    def readied_by(self, number: int) -> List[str]:
-        """The logins that marked the pull request ready for review, oldest event first. HubError for a ready event with no actor
-        login, since it would read as no one readying it."""
+    def own(self) -> List[dict]:
+        """The pull request actions on record in the state folder (dispatch_acts); HubError when they cannot be read, since a
+        lost record would read an action of the dispatcher's as a person's."""
+        if self.acts is None:
+            raise HubError("no dispatcher state folder is set, so its own pull request actions cannot be told from a person's")
+        try:
+            return dispatch_acts.read(self.acts)
+        except (OSError, ValueError) as exc:
+            raise HubError(f"the dispatcher's action record: {exc}") from None
+
+    def _can_note(self, action: str) -> None:
+        if self.acts is None:
+            raise HubError(f"dispatch {action}: no dispatcher state folder is set to record it in, so it is not taken")
+
+    def _note(self, number: int, action: str, head: Optional[str] = None) -> None:
+        self._can_note(action)
+        try:
+            dispatch_acts.record(self.acts, number, head, action)
+        except OSError as exc:
+            raise HubError(f"dispatch {action} on #{number}: the dispatcher's action record could not be written: {exc}") from None
+
+    def readied_by(self, number: int) -> List[Tuple[str, Optional[str]]]:
+        """(login, time) for each mark of the pull request ready for review, oldest event first. HubError for a ready event
+        with no actor login, since it would read as no one readying it."""
         what = f"gh api issues/{number}/events"
         found = []
         for event in self._pages(what, f"repos/{self.repo}/issues/{int(number)}/events"):
@@ -163,7 +187,8 @@ class Hub:
             login = _login(event.get("actor"))
             if not login:
                 raise HubError(f"{what}: a ready_for_review event names no actor login: a person checks it")
-            found.append(login)
+            at = event.get("created_at")
+            found.append((login, at if isinstance(at, str) else None))
         return found
 
     def person_reviews(self, number: int, login: str, head: str) -> List[dict]:
@@ -200,13 +225,18 @@ class Hub:
         except (ValueError, KeyError, TypeError) as exc:
             raise HubError(f"gh pr view {number}: unreadable answer ({type(exc).__name__})") from None
 
-    def arm(self, number: int, method: str = "merge") -> None:
+    def arm(self, number: int, method: str = "merge", head: Optional[str] = None) -> None:
+        """Arms auto-merge, recorded first, so an arm that lands while its record is lost cannot happen."""
         stop_writes.check("dispatch arm", repo=self.repo)
+        self._note(number, dispatch_acts.ARM, head)
         self._gh("pr", "merge", str(number), "--repo", self.repo, "--auto", f"--{method}")
 
     def disarm(self, number: int) -> None:
+        """Turns auto-merge off, recorded once gh says it did, so a failed disarm leaves the arm on record as the dispatcher's."""
         stop_writes.check("dispatch disarm", repo=self.repo)
+        self._can_note(dispatch_acts.DISARM)
         self._gh("pr", "merge", str(number), "--repo", self.repo, "--disable-auto")
+        self._note(number, dispatch_acts.DISARM)
 
     def _with_body(self, text: str, *args: str) -> str:
         with tempfile.TemporaryDirectory() as folder:
@@ -218,22 +248,30 @@ class Hub:
     def create(self, branch: str, title: str, body: str, base: str, labels: List[str]) -> int:
         """A draft pull request for the branch with the labels; its number."""
         stop_writes.check("dispatch create", repo=self.repo)
+        self._can_note(dispatch_acts.CREATE)
         extra = [a for label in labels for a in ("--label", label)]
         out = self._with_body(body, "pr", "create", "--repo", self.repo, "--head", branch, "--base", base,
                               "--title", title, "--draft", *extra)
         found = re.search(r"/pull/(\d+)", out)
         if not found:
             raise HubError(f"gh pr create: no pull request number in the answer: {out.strip()[:200]}")
+        self._note(int(found.group(1)), dispatch_acts.CREATE)
         return int(found.group(1))
 
     def close(self, number: int, comment: str) -> None:
         stop_writes.check("dispatch close", repo=self.repo)
+        self._can_note(dispatch_acts.CLOSE)
         self._gh("pr", "close", str(number), "--repo", self.repo, "--comment", comment)
+        self._note(number, dispatch_acts.CLOSE)
 
     def label(self, number: int, name: str) -> None:
         stop_writes.check("dispatch label", repo=self.repo)
+        self._can_note(dispatch_acts.LABEL)
         self._gh("pr", "edit", str(number), "--repo", self.repo, "--add-label", name)
+        self._note(number, dispatch_acts.LABEL)
 
     def edit_body(self, number: int, body: str) -> None:
         stop_writes.check("dispatch edit body", repo=self.repo)
+        self._can_note(dispatch_acts.EDIT)
         self._with_body(body, "pr", "edit", str(number), "--repo", self.repo)
+        self._note(number, dispatch_acts.EDIT)

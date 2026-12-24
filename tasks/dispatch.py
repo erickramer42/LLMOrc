@@ -2,7 +2,6 @@
 
 import argparse
 import json
-import os
 import subprocess
 import sys
 from datetime import datetime
@@ -313,7 +312,7 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
     of any ended job: a fix round when it has trouble or a note, else the record takes the pull request's state, and a head
     the job did not push is adopted, a rewrite too. A job a person stopped takes the fix round there and stays stopped
     otherwise. An event takes an ended job's pull request only when someone carried it on after the job's run ended short."""
-    hub = hub or Hub(cfg.github)
+    hub = hub or Hub(cfg.github, acts=cfg.state_dir)
     notify = notify or notifier(cfg)
     records = dispatch_state.read_all(cfg.state_dir)
     dispatch_state.reap_lost(cfg.state_dir, records)
@@ -433,14 +432,14 @@ def _unverified_task(hub: Hub, records: List[dict], number: int) -> Optional[dic
 def command(args: argparse.Namespace, say: Say = print) -> int:
     try:
         cfg = dispatch_config.load(args.project)
-        os.environ.update(dispatch_env.process_env(cfg))
+        dispatch_env.apply(cfg)
         if args.action == "plan":
             records = dispatch_state.read_all(cfg.state_dir)
-            show_plan(cfg, records, say, dispatch_job.free_gb(), admit=dispatch_admit.Admission(cfg, Hub(cfg.github)).hold)
+            show_plan(cfg, records, say, dispatch_job.free_gb(), admit=dispatch_admit.Admission(cfg, Hub(cfg.github, acts=cfg.state_dir)).hold)
         elif args.action == "fill":
-            fill(cfg, say, args.dry_run, hub=Hub(cfg.github), notify=notifier(cfg), scheduled=args.scheduled)
+            fill(cfg, say, args.dry_run, hub=Hub(cfg.github, acts=cfg.state_dir), notify=notifier(cfg), scheduled=args.scheduled)
         elif args.action == "status":
-            status(cfg, say, every=args.all, hub=Hub(cfg.github), as_json=args.json)
+            status(cfg, say, every=args.all, hub=Hub(cfg.github, acts=cfg.state_dir), as_json=args.json)
         elif args.action == "fix":
             if args.only and not args.extra_round:
                 raise DispatchError("--only goes with --extra-round")
@@ -456,14 +455,14 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
         elif args.action == "mark":
             dispatch_mark.mark(cfg, args.target or "", args.mark_as, args.why or "", args.clear, say)
         elif args.action == "m68":
-            dispatch_m68.report(cfg, say, args.since, args.log, Hub(cfg.github))
+            dispatch_m68.report(cfg, say, args.since, args.log, Hub(cfg.github, acts=cfg.state_dir))
         elif args.action == "nightly":
-            dispatch_nightly.report(cfg, say, notifier(cfg) if args.send else None, args.hours, Hub(cfg.github), args.log)
+            dispatch_nightly.report(cfg, say, notifier(cfg) if args.send else None, args.hours, Hub(cfg.github, acts=cfg.state_dir), args.log)
         elif args.action in ("hold-arm", "hold-fill"):
             dispatch_hold.command(cfg, args.action[5:], args.target, args.why or "", say, lambda number: handle_pull(cfg, number, say),
-                                  lambda: dispatch_end.disarm_held(cfg, Hub(cfg.github), say))
+                                  lambda: dispatch_end.disarm_held(cfg, Hub(cfg.github, acts=cfg.state_dir), say))
         elif args.action == "drop":
-            dispatch_drop.drop(cfg, args.target or "", args.why or "", say, Hub(cfg.github), args.dry_run, args.close)
+            dispatch_drop.drop(cfg, args.target or "", args.why or "", say, Hub(cfg.github, acts=cfg.state_dir), args.dry_run, args.close)
         elif args.action == "stop":
             dispatch_stop.stop(cfg, args.target or "", args.why or "", say)
         else:
@@ -485,7 +484,7 @@ def _runner(cfg: Config, item_id: Optional[str]) -> int:
     if sys.platform == "win32":
         from tasks.job_object import KillOnClose
         contain = KillOnClose().assign
-    hub = Hub(cfg.github)
+    hub = Hub(cfg.github, acts=cfg.state_dir)
     notify = notifier(cfg)
 
     def next_item() -> None:

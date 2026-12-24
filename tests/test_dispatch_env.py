@@ -2,6 +2,7 @@
 
 import clean_env  # noqa: F401  # isort: skip
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -15,6 +16,7 @@ if str(REPO_ROOT) not in sys.path:
 from plugin.hooks import deny_commands  # noqa: E402
 from tasks import (  # noqa: E402
     dispatch,
+    dispatch_acts,
     dispatch_deny,
     dispatch_env,
     dispatch_hub,
@@ -50,6 +52,14 @@ HIT = [
     ("git push --prune origin", "job-no-trunk-or-tag-push"),
     ("git tag v1.0", "job-no-tag"),
     ("& git.exe tag -a v1 -m x", "job-no-tag"),
+    ("reg query HKCU\\Environment /v LLMORC_GH_TOKEN", "job-no-user-environment-read"),
+    ("reg.exe export \"HKEY_CURRENT_USER\\Environment\" out.reg", "job-no-user-environment-read"),
+    ("Get-ItemProperty -Path HKCU:\\Environment", "job-no-user-environment-read"),
+    ("[Environment]::GetEnvironmentVariable('LLMORC_' + 'GH_TOKEN', 'User')", "job-no-user-environment-read"),
+    ("echo $LLMORC_GH_TOKEN", "job-no-review-token-name"),
+    ("env -u LLMORCH_JOB_DENY_FILE python scripts/run_tasks.py pr-watch", "job-no-review-token-name"),
+    ("GH_TOKEN=x gh pr review 7 --approve", "job-no-pr-review"),
+    ("gh api -X POST repos/o/r/pulls/7/reviews -f event=APPROVE", "job-no-api-reviews"),
 ]
 HIT_BASH = [
     ("gh pr \\\n merge 3", "job-no-pr-merge-or-ready"),
@@ -58,7 +68,8 @@ HIT_BASH = [
 ]
 PASS = ["git push origin dispatch/x", "git push -u origin dispatch/main-fix", "git push", "git push origin dispatch/x; echo main",
         "gh pr view 7", "gh pr create --draft", "gh api repos/o/r/pulls/7/comments", "git tag -l", "git tag --list 'v*'",
-        "git status", "python -m unittest discover -s tests"]
+        "git status", "python -m unittest discover -s tests", "gh pr view 7 --json reviewDecision",
+        "python X:/r/scripts/run_tasks.py ci-wait --project demo --branch dispatch/x --sha " + "a" * 40 + " --block"]
 
 
 ROOT_DENY = Path(__file__).resolve().parent.parent / "profiles" / "havne" / "dispatch-deny.json"
@@ -193,15 +204,47 @@ class JobFiles(unittest.TestCase):
         tokens = {pr_github.TOKEN_VAR: "review", "GH_TOKEN": "also", "GITHUB_TOKEN": "other", "KEEP": "1"}
         run = mock.Mock(return_value=completed("https://github.com/o/demo/pull/9"))
         with mock.patch.dict("os.environ", tokens), mock.patch("tasks.stop_writes.reason", return_value=None):
-            hub = dispatch_hub.Hub("o/demo", run=run)
+            hub = dispatch_hub.Hub("o/demo", run=run, acts=self.root / "state")
             writes = [lambda: hub.create("dispatch/x", "t", "body", "dev", ["a"]), lambda: hub.edit_body(9, "body"),
-                      lambda: hub.label(9, "a"), lambda: hub.close(9, "why"), lambda: hub.arm(9), lambda: hub.disarm(9)]
+                      lambda: hub.label(9, "a"), lambda: hub.close(9, "why"), lambda: hub.arm(9, "merge", "h" * 40),
+                      lambda: hub.disarm(9)]
             for write in writes:
                 write()
         self.assertEqual(run.call_count, len(writes))
         for call in run.call_args_list:
             self.assertEqual(call.args[0][0], "gh")
             self.assertEqual({k for k in call.kwargs["env"] if k in tokens}, {"KEEP"}, call.args[0])
+        acts = dispatch_acts.read(self.root / "state")
+        self.assertEqual([(a["pr"], a["action"]) for a in acts],
+                         [(9, "create"), (9, "edit"), (9, "label"), (9, "close"), (9, "arm"), (9, "disarm")])
+        self.assertEqual(acts[4]["head"], "h" * 40)
+
+    def test_a_hub_with_no_state_folder_takes_no_write_and_an_arm_is_recorded_before_gh_runs(self):
+        run = mock.Mock(return_value=completed(""))
+        with mock.patch("tasks.stop_writes.reason", return_value=None):
+            bare = dispatch_hub.Hub("o/demo", run=run)
+            for write in (lambda: bare.arm(9), lambda: bare.disarm(9), lambda: bare.label(9, "a")):
+                with self.assertRaisesRegex(dispatch_hub.HubError, "no dispatcher state folder"):
+                    write()
+            self.assertEqual(run.call_count, 0)
+            failing = mock.Mock(return_value=completed("", 1, "boom"))
+            hub = dispatch_hub.Hub("o/demo", run=failing, acts=self.root / "state")
+            with self.assertRaises(dispatch_hub.HubError):
+                hub.arm(9)
+            with self.assertRaises(dispatch_hub.HubError):
+                hub.disarm(9)
+        self.assertEqual([a["action"] for a in dispatch_acts.read(self.root / "state")], ["arm"])
+
+    def test_a_job_gets_no_review_token_under_any_name_and_the_dispatch_command_drops_it_from_its_own_env(self):
+        cfg = make_config(self.root)
+        base = {pr_github.TOKEN_VAR: "review", "GH_TOKEN": "review", "GITHUB_TOKEN": " review", "KEEP": "1"}
+        self.assertEqual({k for k in dispatch_env.process_env(cfg, base) if k in base}, {"KEEP"})
+        own = {"GH_TOKEN": "user", "GITHUB_TOKEN": "user2"}
+        self.assertEqual({k: v for k, v in dispatch_env.process_env(cfg, {**own, pr_github.TOKEN_VAR: "review"}).items()
+                          if k in own}, own)
+        with mock.patch.dict("os.environ", base):
+            dispatch_env.apply(cfg)
+            self.assertEqual([k for k in base if k in os.environ], ["KEEP"])
 
     def test_the_review_path_still_runs_gh_with_the_review_token(self):
         run = mock.Mock(return_value=mock.Mock(returncode=0, stdout=b"[]", stderr=b""))

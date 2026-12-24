@@ -153,7 +153,9 @@ class HubWrites(unittest.TestCase):
             calls.append(argv)
             return completed("https://github.com/o/demo/pull/41\n")
 
-        hub = dispatch_hub.Hub("o/demo", run=run)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        hub = dispatch_hub.Hub("o/demo", run=run, acts=Path(tmp.name))
         self.assertEqual(hub.create("dispatch/x", "t", "body", "main", ["safety"]), 41)
         hub.label(41, "safety")
         hub.edit_body(41, "new")
@@ -286,6 +288,19 @@ class OwnerArm(unittest.TestCase):
         out = self.settle(hub, good_evidence())
         self.assertEqual(out["state"], "held")
         self.assertIn("disarm 7", hub.calls)
+
+    def test_the_dispatchers_own_arm_under_the_owners_login_is_disarmed_and_held_never_read_as_the_owners(self):
+        hub = FakeHub(raw_pull(files=SAFE, labels=("safety",), body=f"Design intent: {INTENT}", armed="owner1"))
+        hub._note(7, "arm")
+        out = self.settle(hub, good_evidence())
+        self.assertEqual((out["state"], out.get("owner_armed")), ("held", None))
+        self.assertIn("armed by the dispatcher", out["note"])
+        self.assertIn("disarm 7", hub.calls)
+        again = FakeHub(raw_pull(files=SAFE, labels=("safety",), body=f"Design intent: {INTENT}", armed="owner1"))
+        again.own = mock.Mock(side_effect=dispatch_hub.HubError("unreadable"))
+        out = self.settle(again, good_evidence())
+        self.assertEqual(out["state"], "blocked")
+        self.assertNotIn("disarm 7", again.calls)
 
     def test_a_bot_login_arm_of_a_safety_pull_request_is_disarmed_and_held(self):
         hub = FakeHub(raw_pull(files=SAFE, labels=("safety",), body=f"Design intent: {INTENT}", armed="bot-login"))

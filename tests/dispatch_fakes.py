@@ -44,12 +44,21 @@ class FakeHub:
         self.create_fails, self.label_works, self.head = False, True, "a" * 40
         self.person: Dict[int, List[dict]] = {}
         self.changes: Dict[int, List[str]] = {}
-        self.readied: Dict[int, List[str]] = {}
+        self.readied: Dict[int, list] = {}
+        self.acts: List[dict] = []
 
-    def readied_by(self, number: int) -> List[str]:
+    def own(self) -> List[dict]:
         if self.down:
             raise HubError("network down")
-        return self.readied.get(number, [])
+        return self.acts
+
+    def _note(self, number: int, action: str) -> None:
+        self.acts.append({"pr": number, "head": None, "action": action, "utc": "2026-12-24T00:00:00Z"})
+
+    def readied_by(self, number: int) -> list:
+        if self.down:
+            raise HubError("network down")
+        return [w if isinstance(w, tuple) else (w, None) for w in self.readied.get(number, [])]
 
     def change_heads(self, number: int) -> List[str]:
         if self.down:
@@ -94,9 +103,10 @@ class FakeHub:
             raise HubError("gh pr close failed: refused")
         self.pulls[number]["state"] = "CLOSED"
 
-    def arm(self, number: int, method: str = "merge") -> None:
+    def arm(self, number: int, method: str = "merge", head=None) -> None:
         self.calls.append(f"arm {number}")
         self.methods.append(method)
+        self._note(number, "arm")
         if self.arm_works:
             self.pulls[number]["autoMergeRequest"] = {"enabledBy": {"login": "x"}}
 
@@ -107,6 +117,7 @@ class FakeHub:
             raise HubError("gh pr create failed: refused")
         number = max(self.pulls, default=0) + 1
         self.pulls[number] = raw_pull(number=number, head=self.head, draft=True, labels=labels, body=body, branch=branch)
+        self._note(number, "create")
         return number
 
     def label(self, number: int, name: str) -> None:
@@ -122,6 +133,7 @@ class FakeHub:
         self.calls.append(f"disarm {number}")
         if self.disarm_works:
             self.pulls[number]["autoMergeRequest"] = None
+            self._note(number, "disarm")
 
 
 class Sink:

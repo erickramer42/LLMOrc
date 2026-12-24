@@ -3,8 +3,9 @@
 import json
 from typing import Optional
 
-from tasks import pr_owner_approval, pr_pair, pr_review
+from tasks import dispatch_acts, pr_owner_approval, pr_pair, pr_review
 from tasks.board import DONE, Board, TaskError
+from tasks.dispatch_config import DispatchError
 from tasks.pr_github import GitHub
 from tasks.projects import Project
 
@@ -18,6 +19,19 @@ def _armer(pull: dict, owner: str) -> str:
         return "GitHub names no one who armed auto-merge"
     if armed.lower() != owner.lower():
         return f"auto-merge was armed by {armed}, not the owner {owner}"
+    return ""
+
+
+def _dispatchers(board: Board, proj: Project, number: int) -> str:
+    """Why the arming is the dispatcher's own under the owner's login, or ""; the dispatcher's action record decides
+    (dispatch_acts), and one that cannot be read refuses."""
+    try:
+        where = dispatch_acts.state_dir(proj.name, board.projects_file)
+        own = dispatch_acts.read(where) if where else []
+    except (DispatchError, OSError, ValueError) as exc:
+        return f"the dispatcher's action record cannot be read, so its arm cannot be told from a person's: {exc}"
+    if dispatch_acts.armed(own, number):
+        return "the dispatcher armed auto-merge under the owner's login, which is not a person's arm"
     return ""
 
 
@@ -42,7 +56,7 @@ def _blocked(board: Board, proj: Project, record: dict) -> str:
 def _refusal(board: Board, proj: Project, gh: GitHub, pull: dict, record: dict) -> str:
     """Why the arming does not approve this head, or "" when it does; the head is
     read again last, so a push after the checks is caught."""
-    why = _armer(pull, proj.owner) or _blocked(board, proj, record)
+    why = _armer(pull, proj.owner) or _dispatchers(board, proj, pull["number"]) or _blocked(board, proj, record)
     if why:
         return why
     got = gh.checks(pull["head"], proj.unrun_cancels)
@@ -51,7 +65,7 @@ def _refusal(board: Board, proj: Project, gh: GitHub, pull: dict, record: dict) 
     now = gh.pull(pull["number"])
     if now["head"] != pull["head"]:
         return f"the head moved to {now['head'][:12]}"
-    return _armer(now, proj.owner)
+    return _armer(now, proj.owner) or _dispatchers(board, proj, pull["number"])
 
 
 def _earlier(gh: GitHub, number: int, head: str, review: dict) -> Optional[dict]:

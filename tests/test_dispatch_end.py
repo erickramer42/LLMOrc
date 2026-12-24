@@ -136,6 +136,28 @@ class EndCheck(unittest.TestCase):
                 self.assertEqual(out.get("readied_by"), "ann" if state == "done" else None)
                 self.assertEqual(out.get("pr"), 7 if state == "done" else None)
 
+    def test_on_a_pull_request_the_dispatcher_opened_a_ready_by_its_author_login_is_a_persons_unless_on_record(self):
+        at = "2026-12-24T10:00:00Z"
+        cases = (("the owner's hand ready", [], ("owner1", at), "done"),
+                 ("pr-watch's ready on record", [("ready", "2026-12-24T09:58:00Z")], ("owner1", at), "blocked"),
+                 ("a ready on record two hours before, a hand one now", [("ready", "2026-12-24T08:00:00Z")], ("owner1", at), "done"),
+                 ("no time on the event", [("ready", at)], ("owner1", None), "blocked"))
+        for name, acts, event, state in cases:
+            with self.subTest(name):
+                hub = FakeHub(raw_pull(draft=False, branch="dispatch/x", author="owner1"))
+                hub._note(7, "create")
+                hub.acts += [{"pr": 7, "head": None, "action": a, "utc": t} for a, t in acts]
+                hub.readied[7] = [event]
+                out = dispatch_end.end_check(hub, {"branch": "dispatch/x"})
+                self.assertEqual(out["state"], state)
+                self.assertEqual(out.get("readied_by"), "owner1" if state == "done" else None)
+        hub = FakeHub(raw_pull(draft=False, branch="dispatch/x", author="owner1"))
+        hub.readied[7] = [("owner1", at)]
+        self.assertEqual(dispatch_end.end_check(hub, {"branch": "dispatch/x"})["state"], "blocked")
+        down = FakeHub(raw_pull(draft=False, branch="dispatch/x", author="owner1"))
+        down.own = mock.Mock(side_effect=dispatch_hub.HubError("unreadable"))
+        self.assertEqual(dispatch_end.end_check(down, {"branch": "dispatch/x"})["state"], "unverified")
+
     def test_a_ready_pull_request_with_an_unreadable_ready_event_or_no_author_is_not_done(self):
         down = FakeHub(raw_pull(draft=False, branch="dispatch/x"))
         down.readied_by = mock.Mock(side_effect=dispatch_hub.HubError("no actor"))
@@ -174,9 +196,14 @@ class EndCheck(unittest.TestCase):
 
 
 class HubCommands(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.acts = Path(self.tmp.name)
+
     def test_arm_and_disarm_are_the_gh_commands_and_the_stop_switch_comes_first(self):
         run = mock.Mock(return_value=completed("{}"))
-        hub = dispatch_hub.Hub("o/demo", run=run)
+        hub = dispatch_hub.Hub("o/demo", run=run, acts=self.acts)
         with mock.patch("tasks.stop_writes.reason", return_value=None):
             hub.arm(7)
             hub.disarm(7)
@@ -192,7 +219,7 @@ class HubCommands(unittest.TestCase):
         for method in ("merge", "squash", "rebase"):
             with self.subTest(method=method):
                 run = mock.Mock(return_value=completed("{}"))
-                hub = dispatch_hub.Hub("o/demo", run=run)
+                hub = dispatch_hub.Hub("o/demo", run=run, acts=self.acts)
                 with mock.patch("tasks.stop_writes.reason", return_value=None):
                     hub.arm(7, method)
                 self.assertEqual(run.call_args.args[0][-2:], ["--auto", f"--{method}"])

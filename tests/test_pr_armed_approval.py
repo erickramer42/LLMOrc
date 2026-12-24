@@ -12,8 +12,8 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
+from tasks import dispatch_acts, pr_owner_approval, pr_review, pr_watch  # noqa: E402
 from tasks import pr_armed_approval as armed  # noqa: E402
-from tasks import pr_owner_approval, pr_review, pr_watch  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.projects import load_project  # noqa: E402
 from test_pr_review import PullTestCase, blocker  # noqa: E402
@@ -97,6 +97,34 @@ class SavedTwiceTests(ArmedCase):
         with self.assertRaisesRegex(TaskError, "is not listed"):
             self.step()
         self.assertEqual([p["event"] for p in self.fake.posted], self.before)
+
+
+class DispatcherArmTests(ArmedCase):
+
+    def setUp(self):
+        super().setUp()
+        self.state = self.tmp / "dispatch-state"
+        patcher = mock.patch.object(dispatch_acts, "state_dir", return_value=self.state)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_dispatchers_own_arm_under_the_owners_login_never_approves_and_a_hand_arm_after_its_disarm_does(self):
+        self.commented()
+        dispatch_acts.record(self.state, 5, self.head, dispatch_acts.ARM)
+        self.refused("the dispatcher armed auto-merge under the owner's login, which is not a person's arm")
+        dispatch_acts.record(self.state, 5, None, dispatch_acts.DISARM)
+        self.assertIn("approval posted", self.step())
+
+    def test_an_arm_on_record_for_another_pull_request_still_lets_the_owners_arm_approve(self):
+        self.commented()
+        dispatch_acts.record(self.state, 6, self.head, dispatch_acts.ARM)
+        self.assertIn("approval posted", self.step())
+
+    def test_an_unreadable_action_record_approves_nothing(self):
+        self.commented()
+        self.state.mkdir(parents=True)
+        dispatch_acts.path(self.state).write_text("not json\n", encoding="utf-8")
+        self.refused("the dispatcher's action record cannot be read")
 
 
 class RefusalTests(ArmedCase):
