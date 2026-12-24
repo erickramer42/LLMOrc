@@ -23,14 +23,36 @@ def builtin(trunk: str) -> List[dict]:
          "message": f"no gh graphql call (it is how a pull request is readied or armed): {STOP}"},
         {"id": "job-no-trunk-or-tag-push", "tools": ["shell"],
          "match": r"(?i)\bgit\b[^\n;&|]*\bpush\b[^\n;&|]*(?:(?:^|[\s:+])(?:refs/heads/)?(?:origin/)?(?:" + names
-                  + r")(?=\s|$|[;&|])|--tags\b|--follow-tags\b|--mirror\b|--all\b|--prune\b|--delete\b|\s-d\b|refs/tags/|\s:\S)",
+                  + r")(?=\s|$|[;&|)`'\"])|--tags\b|--follow-tags\b|--mirror\b|--all\b|--prune\b|--delete\b|\s-d\b|refs/tags/|\s:\S)",
          "message": "no push of the trunk, a tag or a deletion: push only your dispatch branch"},
         {"id": "job-no-tag", "tools": ["shell"], "match": r"(?i)\bgit\b[^\n;&|]*\btag\b",
          "unless": r"(?i)\bgit\b[^\n;&|]*\btag\s+(?:-l|--list|-n)\b",
          "message": "no tag: a job never tags"},
+        {"id": "job-no-git-config-indirection", "tools": ["shell"], "match": CONFIG_INDIRECTION,
+         "message": "never set a git alias, include a config file, set a push refspec or push.default, set GIT_CONFIG_*, HOME, "
+                    "USERPROFILE or XDG_CONFIG_HOME, or build a git config key from a variable: each carries a hook skip or a "
+                    "push past the other rules; run the plain git command"},
     ]
 
 
+CONFIG_READ = r"(?:--get(?:-all|-regexp|-urlmatch|-color|-colorbool)?|--list|-l|get|list)(?![\w-])"
+CONFIG_KEY = r"""(?:\s-c\s*|--config-env[=\s]\s*|\bconfig\b(?:\s+(?!""" + CONFIG_READ + r""")[^\s;&|]+)*?\s+)["']?"""
+GIT_VALUE = r"""(?:"[^"\n]*"|'[^'\n]*'|\$\((?:[^()\n]|\([^()\n]*\))*\)|`[^`\n]*`|[^\s;&|()"'`])+"""
+GIT_LONG = r"--(?:git-dir|work-tree|namespace|super-prefix|attr-source|config-env)"
+GIT_HEAD = (r"""\bgit(?:\.exe)?["']?(?:\s+-[Cc]\s*""" + GIT_VALUE + r"|\s+" + GIT_LONG + r"(?:=|\s+)" + GIT_VALUE
+            + r"|\s+-(?![Cc]|" + GIT_LONG + r"(?![\w-]))(?:" + GIT_VALUE + r")?)*")
+CONFIG_VARS = r"\bGIT_CONFIG(?:_(?:GLOBAL|SYSTEM|COUNT|PARAMETERS|KEY_\w+|VALUE_\w+))?\b"
+HOME_VARS = r"(?-i:HOME|USERPROFILE|XDG_CONFIG_HOME)"
+CONFIG_INDIRECTION = (
+    r"(?i)\bgit\b[^\n;&|]*" + CONFIG_KEY + r"(?:alias\.|include\.path\b|includeif\.|remote\.[^\s=]*\.(?:push|mirror)\b|push\.default\b)"
+    + "|" + GIT_HEAD + r"""\s+(?-i:-c)\s*["']?[\w.-]*[$`]"""
+    + r"""|\bgit\b[^\n;&|]*(?:--config-env[=\s]\s*["']?|\bconfig\b(?:\s+(?!""" + CONFIG_READ + r""")-[-\w]+(?:=\S*)?)*\s+["']?)[\w.-]*[$`]"""
+    + "|" + CONFIG_VARS + r"\s*="
+    + r"|\b(?:export|set|setx|declare|typeset|readonly)\b[^\n;&|]*" + CONFIG_VARS
+    + r"|\benv\b[^\n;&|]*(?<!-u\s)(?<!--unset[=\s])" + CONFIG_VARS
+    + r"|\benv:[\\/]?GIT_CONFIG|SetEnvironmentVariable\b[^\n;&|]*GIT_CONFIG"
+    + r"""|(?<![\w$"'-])""" + HOME_VARS + r"""\s*=|\b(?:export|env|declare|typeset|readonly|local)\b[^\n;&|]*["']""" + HOME_VARS
+    + r"\s*=|\benv:(?:HOME|USERPROFILE|XDG_CONFIG_HOME)\s*=")
 END = r"(?=[\s;&|)'\"]|$)"
 
 

@@ -9,7 +9,7 @@
     {
       "id": "push-main-or-tags",
       "tools": ["shell"],
-      "match": "\\bgit\\b[^;&|\\n]*\\spush\\b[^;&|\\n]*(?:(?:^|[\\s:+]|refs/heads/)main(?=[\\s;&|]|$)|--tags|--follow-tags|--mirror\\b|--all\\b|--prune\\b|refs/tags|--delete\\s+(?:\\S+\\s+)?main\\b)",
+      "match": "\\bgit\\b[^;&|\\n]*\\spush\\b[^;&|\\n]*(?:(?:^|[\\s:+]|refs/heads/)main(?=[\\s;&|'\"]|$)|--tags|--follow-tags|--mirror\\b|--all\\b|--prune\\b|refs/tags|--delete\\s+(?:\\S+\\s+)?main\\b)",
       "message": "no push of main, tags, every branch (--all, --mirror) or a deletion (--delete main, --prune): those are the owner's"
     },
     {
@@ -52,7 +52,7 @@
     {
       "id": "kill-by-name",
       "tools": ["shell"],
-      "match": "(?i)(?:^|[;&|(]\\s*)(?:taskkill\\b[^;&|\\n]*/im\\b|pkill\\b|killall\\b|Stop-Process\\b[^;&|\\n]*-Name\\b)",
+      "match": "(?i)(?:^|[;&|(`]\\s*)(?:taskkill\\b[^;&|\\n]*/im\\b|pkill\\b|killall\\b|Stop-Process\\b[^;&|\\n]*-Name\\b)",
       "message": "stop a process you started by its PID (Get-CimInstance Win32_Process shows the command line), never by name: another session may run the same program"
     },
     {
@@ -67,7 +67,7 @@
       "id": "pr-body-inline",
       "tools": ["shell"],
       "match": "\\bgh(?:\\.exe)?[\\\"']?(?:\\s+(?:-R|--repo)(?:\\s+|=)\\S+)?\\s+pr\\s+create\\b",
-      "unless": "--body-file\\b|\\s-F\\s",
+      "unless": "\\bpr\\s+create\\b(?:[^;&|\\n]|\\d*[<>]&\\d*-?|&>>?)*(?:--body-file\\b|\\s-F\\s)",
       "message": "write the pull request text to a file and pass --body-file: an inline body breaks on quotes and backticks and can carry a default footer"
     }
   ]
