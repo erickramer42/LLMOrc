@@ -55,6 +55,18 @@ CHANGE_DIFF = (f"--- a/{PATH}\n+++ b/{PATH}\n@@ -1,4 +1,4 @@\n"
                " int keep = 1;\n-check(n);\n+other(n);\n"
                " strncpy(e.name, src, sizeof(e.name) - 1);\n"
                " memcpy(out, src, n);\n")
+COPY_PATH = "app/copy.cpp"
+COPY = ("memcpy(dst, src.data, sizeof(src.data));\n"
+        "Item *items = (Item *)malloc(count * sizeof(Item));\n"
+        "strncpy(dst, src, sizeof(src) - 1);\n"
+        "memcpy(out, src, std::min(n, sizeof(out)));\n"
+        "snprintf(buf, sizeof(buf), \"%s\", name);\n"
+        "strlcpy(dst, src, sizeof(dst));\n"
+        "strncpy(dst, src, sizeof(dst) - 1 + extra);\n"
+        "strncpy(dst, src, sizeof(dst));\n")
+METER_PATH = "app/meter.cpp"
+METER = ("class Meter {\n    int m_size;\npublic:\n    Meter() {}\n"
+         "    int size() const { return m_size; }\n};\n")
 
 
 def ctx(diff=BRIDGE_DIFF, gates=bg.ALL_GATES, index=None, vote=(2, 5)):
@@ -108,34 +120,70 @@ class ThreadGateTests(unittest.TestCase):
 
 class ClaimGateTests(unittest.TestCase):
     def test_a_name_claimed_undefined_is_checked_against_the_index_and_the_files(self):
-        c = ctx(index={"constants": [{"name": "STATUS_EMPTY"}],
+        c = ctx(BRIDGE_DIFF + added(METER_PATH, METER),
+                index={"constants": [{"name": "STATUS_EMPTY"}],
                        "types": [{"name": "frame_t", "members": ["n"]}]})
         cases = [("STATUS_EMPTY is not defined", bg.DEFINED),
                  ("m_seen is undeclared in Bridge", bg.DEFINED),
                  ("f->n is not a member of frame_t", bg.DEFINED),
+                 ("m_size is not declared in Meter", bg.DEFINED),
                  ("STATUS_FULL is not defined", None),
-                 ("undefined behavior when m_seen wraps", None)]
+                 ("undefined behavior when m_seen wraps", None),
+                 ("size() returns m_size, whose value is undefined: the constructor never "
+                  "initializes it", None),
+                 ("m_size holds an undefined value and is undefined until set", None),
+                 ("m_size is undefined in Meter", bg.DEFINED),
+                 ("m_size is undefined until set", None),
+                 ("reading m_size is undefined because the constructor leaves it unset", None),
+                 ("m_size is undefined when size() runs before any setter", None)]
         for claim, outcome in cases:
             with self.subTest(claim=claim):
                 self.assertEqual(bg.claim_gate(ev(claim, "m_shown = 0;"), c), outcome)
 
     def test_an_overrun_claim_on_a_clamping_line_is_gated(self):
-        c = ctx(CHANGE_DIFF)
+        c = ctx(CHANGE_DIFF + added(COPY_PATH, COPY))
         clamp, plain = "strncpy(e.name, src, sizeof(e.name) - 1);", "memcpy(out, src, n);"
-        cases = [("buffer overflow in strncpy", clamp, bg.CLAMPED),
-                 ("buffer overflow in memcpy", plain, None),
-                 ("overflow from a data race on e", clamp, None)]
-        for claim, quote, outcome in cases:
-            with self.subTest(claim=claim):
-                self.assertEqual(bg.claim_gate(ev(claim, quote), c), outcome)
+        lines = COPY.rstrip("\n").split("\n")
+        sized, product, src_size, bounded, printf, lcpy, extra, whole = lines
+        cases = [("buffer overflow in strncpy", clamp, PATH, bg.CLAMPED),
+                 ("buffer overflow in memcpy", plain, PATH, None),
+                 ("overflow from a data race on e", clamp, PATH, None),
+                 ("memcpy copies sizeof(src.data) bytes into dst, which is only 64 bytes, so it "
+                  "writes past the end of dst", sized, COPY_PATH, None),
+                 ("count * sizeof(Item) overflows size_t for a large count", product, COPY_PATH,
+                  None),
+                 ("strncpy overflows dst: its bound is the size of src", src_size, COPY_PATH, None),
+                 ("buffer overflow in memcpy", bounded, COPY_PATH, bg.CLAMPED),
+                 ("buffer overflow in snprintf", printf, COPY_PATH, bg.CLAMPED),
+                 ("buffer overflow in strlcpy", lcpy, COPY_PATH, bg.CLAMPED),
+                 ("strncpy overflows dst by extra bytes", extra, COPY_PATH, None),
+                 ("strncpy leaves dst unterminated and the read overruns it", whole, COPY_PATH,
+                  None)]
+        for claim, quote, file, outcome in cases:
+            with self.subTest(claim=claim, quote=quote):
+                self.assertEqual(bg.claim_gate(ev(claim, quote, file), c), outcome)
 
     def test_a_removal_claim_must_quote_a_removed_line(self):
         diff = CHANGE_DIFF.replace("+other(n);\n", "+other(n);\n+int keep = 1;\n", 1)
         diff = diff.replace("@@ -1,4 +1,4 @@\n int keep = 1;\n", "@@ -1,4 +1,5 @@\n-int keep = 1;\n", 1)
         c = ctx(diff)
-        self.assertEqual(bg.claim_gate(ev("the diff removes the check", "other(n);"), c),
-                         bg.NOT_REMOVED)
-        self.assertIsNone(bg.claim_gate(ev("the diff removes keep", "int keep = 1;"), c))
+        cases = [("the diff removes the check", "other(n);", bg.NOT_REMOVED),
+                 ("the null check was removed", "other(n);", bg.NOT_REMOVED),
+                 ("the diff removes keep", "int keep = 1;", None),
+                 ("the destructor deletes items twice, a double free", "other(n);", None),
+                 ("use after free: m_size is read after the Meter is deleted", "other(n);", None),
+                 ("erase() removes the element the loop still reads", "other(n);", None),
+                 ("the diff no longer checks n", "other(n);", bg.NOT_REMOVED),
+                 ("this patch drops the return value of other(), so a failure goes unnoticed",
+                  "other(n);", None),
+                 ("the change drops frames when the queue is full", "other(n);", None),
+                 ("use after free: the node is read after it was removed from the list",
+                  "other(n);", None),
+                 ("the element is no longer valid after erase(), a use after free", "other(n);",
+                  None)]
+        for claim, quote, outcome in cases:
+            with self.subTest(claim=claim):
+                self.assertEqual(bg.claim_gate(ev(claim, quote), c), outcome)
 
 
 class VoteTests(unittest.TestCase):
