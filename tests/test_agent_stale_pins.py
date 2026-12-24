@@ -122,7 +122,13 @@ class Cases(unittest.TestCase):
         self.assertEqual((len(stale.hits), stale.more), (5, {"a frame count from 1 to 15": 3}))
 
     def test_a_diff_git_cannot_make_names_nothing(self):
-        self.assertEqual(stale_pins.find(lambda args: (128, ""), "b" * 40, "a" * 40), stale_pins.NONE)
+        got = stale_pins.find(lambda args: (128, ""), "b" * 40, "a" * 40)
+        self.assertEqual(got.hits, [])
+
+    def test_a_diff_git_cannot_read_is_marked_unread(self):
+        got = stale_pins.find(lambda args: (128, ""), "b" * 40, "a" * 40)
+        self.assertTrue(got.unread)
+        self.assertFalse(stale_pins.NONE.unread)
 
 
 class Renames(unittest.TestCase):

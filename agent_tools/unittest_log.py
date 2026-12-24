@@ -16,7 +16,6 @@ _HEAD = re.compile(r"^(?P<kind>FAIL|ERROR|UNEXPECTED SUCCESS): (?P<name>\S+)"
 _RAN = re.compile(r"^Ran (\d+) tests? in ([\d.]+)s\s*$")
 _VERDICT = re.compile(r"^(?:OK|FAILED)\b.*$")
 _FRAME = re.compile(r'^\s*File "(?P<file>[^"]+)", line (?P<line>\d+)')
-# A hosted runner's checkout prefix: /home/runner/work/<repo>/<repo>/ or D:\a\<repo>\<repo>\
 _RUNNER_ROOT = re.compile(r"^(?:/(?:home|Users)/runner/work|[A-Za-z]:[\\/]a)[\\/][^\\/]+[\\/][^\\/]+[\\/]")
 _DETAIL_LINES = 3
 

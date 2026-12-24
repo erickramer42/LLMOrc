@@ -247,6 +247,32 @@ class TakeDoneTests(RoadmapCase):
         self.assertFalse(lock.exists())
 
 
+class StaleLockRaceTests(RoadmapCase):
+    def test_a_lane_that_took_the_lock_after_the_stale_look_keeps_it(self):
+        lock = self.file.with_name(self.file.name + ".lock")
+        lock.write_text("", encoding="utf-8")
+        old = time.time() - roadmap.LOCK_STALE_S - 5
+        os.utime(lock, (old, old))
+        real, once = roadmap.Path.stat, []
+
+        def stat_then_rival_takes_the_lock(path, *args, **kw):
+            seen = real(path, *args, **kw)
+            if path.name.endswith(".lock") and not once:
+                once.append(1)
+                path.unlink()
+                os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            return seen
+
+        entered = []
+        with mock.patch.object(roadmap.Path, "stat", stat_then_rival_takes_the_lock), \
+                mock.patch.object(roadmap, "LOCK_WAIT_S", 0.2):
+            with self.assertRaises(roadmap.RoadmapError):
+                with roadmap.locked(self.file):
+                    entered.append(1)
+        self.assertEqual(entered, [])
+        self.assertTrue(lock.exists())
+
+
 class CheckTests(RoadmapCase):
     def edit(self, fn):
         items = self.items()

@@ -33,9 +33,11 @@ class Stale(NamedTuple):
     more: Dict[str, int]
     common: Dict[str, int]
     renames: Dict[str, str] = {}
+    unread: bool = False
 
 
 NONE = Stale([], {}, {})
+UNREAD = Stale([], {}, {}, unread=True)
 
 
 def line_literals(line: str, path: str) -> List[str]:
@@ -137,7 +139,7 @@ def find(git: Git, base: str, head: str) -> Stale:
     more than MAX_HITS lines hold is too common to name a pin and is counted instead."""
     code, diff = git(["diff", "-U0", "--no-renames", "--no-color", base, head])
     if code != 0:
-        return NONE
+        return UNREAD
     hits: List[Hit] = []
     more: Dict[str, int] = {}
     common: Dict[str, int] = {}
