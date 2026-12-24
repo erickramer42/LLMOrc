@@ -89,6 +89,10 @@ class Repo:
             raise ValueError(done.stderr.strip() or f"git {args[0]} failed")
         return done.stdout
 
+    def at(self, commit: str) -> "Repo":
+        """The same repository at another commit; ValueError when git does not hold it."""
+        return Repo(self.path, commit)
+
     def lines(self, path: str) -> list[str] | None:
         if path not in self._files:
             try:

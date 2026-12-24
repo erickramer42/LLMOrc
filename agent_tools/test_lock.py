@@ -460,15 +460,20 @@ class Queue:
         waits for a build slot or the memory floor."""
         return {**env, MARKER: self.marker} if self.marker else dict(env)
 
-    def take_lock(self, priority: bool, label: str = "", say=print, what: str = "test lock", command: str = "") -> None:
-        """Waits for the ticket's turn and the lock, held runs out first unless this run is a priority one. A
-        command is recorded with the holder and named in the waiting line, which repeats when the line changes."""
+    def take_lock(self, priority: bool, label: str = "", say=print, what: str = "test lock", command: str = "",
+                  until=None) -> bool:
+        """Waits for the ticket's turn and the lock, held runs out first unless this run is a priority one: True once
+        taken; False, out of line, once `until()` holds while it waits. A command is recorded with the holder and
+        named in the waiting line, which repeats when the line changes."""
         self.enter(priority)
         while True:
             taken = self.attempt(priority, label, command)
             self.say_gone(say)
             if taken:
-                return
+                return True
+            if until is not None and until():
+                self.release()
+                return False
             if self.held_back(priority):
                 self.say_once(say, "hold", f"held for a priority run ({file_text(self.hold)})")
             else:
@@ -587,10 +592,16 @@ class Lent(Queue):
         self.held = self.folder
         self.drop_lock()
 
+    @property
+    def priority(self) -> bool:
+        """Whether the holder's ticket was a priority one (its name starts with `0`)."""
+        return self.saved.get("place", "").startswith("0")
+
     def reclaim(self, say=print) -> None:
-        """The lock taken again for the holder at its place, waiting in the test line alone."""
+        """The lock taken again for the holder at its place, with the holder's priority (so past a hold a priority
+        holder took it under), waiting in the test line alone."""
         self.ticket = self.place()
-        while not self.attempt(False):
+        while not self.attempt(self.priority):
             self.say_gone(say)
             self.say_once(say, "reclaim", f"taking the test lock back for {self.me.tree} ({self.waiting_text(True)})")
             (self.sleep or time.sleep)(POLL_S)

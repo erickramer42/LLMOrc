@@ -48,6 +48,9 @@ def job_row(job_id: int, name: str) -> dict:
 class FakeRepo:
     commit = HEAD
 
+    def at(self, commit):
+        return self
+
     def lines(self, path):
         return None if path == "gone.cpp" else ["int x;", "the quoted code", "int y;"]
 
