@@ -188,6 +188,8 @@ by the same account, with the message "Superseded by review N (EVENT) at <head>,
 standing." A dismissal never approves. A failed read, a re-approval with no read and a read leaving a file unnamed
 dismiss nothing, nor does a read that, after its checks, hand checks and kept refutations, still holds a blocker or a
 blocker whose second-model check gave no verdict (kept as a concern, never cleared), nor does an `attribution_reviews` block. A failed dismissal is retried next pass.
+That read is weighed under the safety or abi labels the record holds and those the posted review read under, so a
+label added after the read keeps the blockers it holds.
 
 **The watch.** `pr-watch --project <name> [--once]` takes the next safe step per open pull request and prints one line
 each. It skips drafts unless `--drafts`, and the pull requests held with `pr-hold`. Steps: a head with no record gets its

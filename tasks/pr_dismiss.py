@@ -28,8 +28,11 @@ def _read_clear(board: Board, proj: Project, record: dict) -> bool:
 def _no_blocker(board: Board, proj: Project, record: dict, view: dict) -> bool:
     """Whether the read at the head, with its second-model, hosted and hand checks and the
     refutations the posted review kept, holds no blocker and no blocker whose check gave no
-    verdict: a blocker a check left unanswered was kept as a concern, never cleared."""
-    labeled = bool(pr_review.FULL_READ_LABELS.intersection(record.get("labels") or []))
+    verdict: a blocker a check left unanswered was kept as a concern, never cleared. The
+    labels are the record's with those the posted review read under, as a label can come
+    after the read and only adds blockers."""
+    labels = list(record.get("labels") or []) + list((record.get("review") or {}).get("labels") or [])
+    labeled = bool(pr_review.FULL_READ_LABELS.intersection(labels))
     try:
         view, rows = pr_verify.apply(board, proj, record, view, labeled, set())
         view, gone, _ = pr_rules.refutations(board, view, record, {}, set())
