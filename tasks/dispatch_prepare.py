@@ -121,11 +121,6 @@ def _git(cfg: Config, run: Callable, *args: str):
     return run(["git", "-C", str(cfg.repo), *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
 
 
-def _is_shell(program: str) -> bool:
-    name = program.replace("\\", "/").rsplit("/", 1)[-1].lower()
-    return name.removesuffix(".exe") in SHELLS
-
-
 def _tracked(cfg: Config, run: Callable, word: str, need_exec: bool) -> Optional[str]:
     """What is wrong with a word that names a file of the tree or the main checkout (`{tree}/x`, `{main}/x`) when the trunk's remote head does not hold it; None when it does."""
     path = word.split("/", 1)[1]
@@ -139,17 +134,33 @@ def _tracked(cfg: Config, run: Callable, word: str, need_exec: bool) -> Optional
     return None
 
 
+def _is_shell(program: str) -> bool:
+    name = program.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    return name.removesuffix(".exe") in SHELLS
+
+
+def _files(command: list) -> dict:
+    """The words of the command read as files of the trunk, by index, each with whether it needs the exec bit: the program does, and so does
+    nothing else; a shell's script (its first word that is no option) is read by the shell, so it needs to exist and no more. Every other word
+    (a -D flag, `{tree}/build` the tree's own output) is no file the trunk must hold."""
+    files = {0: True}
+    if _is_shell(command[0]):
+        script = next((i for i, word in enumerate(command[1:], 1) if not word.startswith("-")), None)
+        if script is not None:
+            files[script] = False
+    return files
+
+
 def problem(cfg: Config, run: Callable = subprocess.run) -> Optional[str]:
-    """What is wrong with the dispatch.prepare command, found in seconds without running it: its program is no file, or an argument
-    naming {tree}/ or {main}/ is no file at the trunk's remote head, or is not executable where it is the program or the script of a shell."""
+    """What is wrong with the dispatch.prepare command, found in seconds without running it: its program is no file, or the program or
+    a shell's script, when it names {tree}/ or {main}/, is no file at the trunk's remote head, or the program is there without the exec bit."""
     command = list(cfg.prepare.command)
     program = command[0]
     if not program.startswith(PLACES) and not (shutil.which(program) or Path(program).is_file()):
         return f"the program {program} is not an existing file (give its full path)"
-    shell = _is_shell(program)
-    for index, word in enumerate(command):
-        if word.startswith(PLACES):
-            wrong = _tracked(cfg, run, word, index == 0 or (index == 1 and shell))
+    for index, need_exec in _files(command).items():
+        if command[index].startswith(PLACES):
+            wrong = _tracked(cfg, run, command[index], need_exec)
             if wrong:
                 return wrong
     return None

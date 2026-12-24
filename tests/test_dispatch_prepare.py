@@ -172,7 +172,7 @@ class FillCheck(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        self.cfg = make_config(self.root, prepare=Prepare(("seed", "{tree}/scripts/seed.sh"), (), 5))
+        self.cfg = make_config(self.root, prepare=Prepare(("bash", "{tree}/scripts/seed.sh"), (), 5))
         self.said = []
         self.trunk = FakeTrunk()
         for name, value in (("tasks.stop_writes.reason", None), ("tasks.dispatch_end.held_items", [])):
@@ -195,7 +195,7 @@ class FillCheck(unittest.TestCase):
         lines = []
         dispatch.status(self.cfg, lines.append)
         self.assertTrue(any(s.startswith("fills held: dispatch.prepare fails its check") for s in lines))
-        self.trunk.files["scripts/seed.sh"] = "100755"
+        self.trunk.files["scripts/seed.sh"] = "100644"
         self.assertEqual((self.fill(), self.popen.call_count), (1, 1))
         lines.clear()
         dispatch.status(self.cfg, lines.append)
@@ -205,7 +205,7 @@ class FillCheck(unittest.TestCase):
         self.trunk.files["scripts/seed.sh"] = "100755"
         rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", False, None)
         rec["branch"] = "dispatch/x"
-        failing = lambda args, **kw: completed("", 127, "bash: not found") if args[0] == "seed" else self.trunk(args, **kw)  # noqa: E731
+        failing = lambda args, **kw: completed("", 127, "bash: not found") if args[0] == "bash" else self.trunk(args, **kw)  # noqa: E731
         with mock.patch("tasks.dispatch_prepare.turn.project_build_lock", return_value=None), \
                 mock.patch("tasks.dispatch_prepare.main_root", return_value=self.root):
             with self.assertRaises(dispatch_job.JobError):
@@ -218,7 +218,7 @@ class FillCheck(unittest.TestCase):
         lines = []
         dispatch.status(self.cfg, lines.append)
         self.assertTrue(any(s.startswith("fills held:") and "exited 127" in s for s in lines))
-        self.cfg = self.cfg._replace(prepare=Prepare(("seed", "{tree}/scripts/seed.sh", "again"), (), 5))
+        self.cfg = self.cfg._replace(prepare=Prepare(("bash", "{tree}/scripts/seed.sh", "again"), (), 5))
         self.assertEqual((self.fill(), self.popen.call_count), (1, 1))
 
     def test_a_dry_run_checks_nothing(self):
@@ -277,21 +277,38 @@ class Check(unittest.TestCase):
         self.assertIsNone(self.problem(here.as_posix()))
         self.assertIn("is not an existing file", self.problem((self.root / "gone.exe").as_posix()))
 
-    def test_an_argument_naming_the_tree_or_main_must_be_a_file_at_the_trunk(self):
-        self.assertIsNone(self.problem("seed", "{tree}/data/in.txt", "{main}/data/in.txt"))
-        self.assertIn("{tree}/data/gone.txt is not a file at origin/main", self.problem("seed", "{tree}/data/gone.txt"))
-        self.assertIn("{main}/data/gone.txt is not a file at origin/main", self.problem("seed", "{main}/data/gone.txt"))
-        self.assertIsNone(self.problem("seed", "--flag", "plain", "{tree}", "--out={tree}/x"))
+    def test_the_program_and_a_shells_script_must_be_files_at_the_trunk_and_no_other_word_is(self):
+        gone = "{tree}/scripts/gone.sh"
+        for command, want in (
+            (("seed", "{tree}/data/in.txt", "{main}/data/in.txt"), None),
+            (("seed", "{tree}/data/gone.txt"), None),
+            (("seed", "--flag", "plain", "{tree}", "--out={tree}/x"), None),
+            (("bash", "{tree}/scripts/seed.sh"), None),
+            (("bash", gone), "{tree}/scripts/gone.sh is not a file at origin/main"),
+            (("C:/Git/bin/bash.exe", "{main}/scripts/gone.sh", "arg"), "{main}/scripts/gone.sh is not a file at origin/main"),
+            (("bash", "-e", gone), "{tree}/scripts/gone.sh is not a file at origin/main"),
+            (("bash", "-e", "{tree}/scripts/plain.sh"), None),
+            (("{main}/scripts/gone.sh",), "{main}/scripts/gone.sh is not a file at origin/main"),
+        ):
+            with self.subTest(command):
+                got = self.problem(*command)
+                self.assertIsNone(got) if want is None else self.assertIn(want, got)
 
-    def test_a_shell_script_and_a_program_in_the_tree_must_be_executable(self):
-        self.assertIsNone(self.problem("bash", "{tree}/scripts/seed.sh"))
-        self.assertIn("not executable", self.problem("bash", "{tree}/scripts/plain.sh"))
-        self.assertIn("not executable", self.problem("C:/Git/bin/bash.exe", "{main}/scripts/plain.sh", "arg"))
-        self.assertIsNone(self.problem("seed", "{tree}/scripts/plain.sh"))
-        self.assertIsNone(self.problem("bash", "-e", "{tree}/scripts/plain.sh"))
-        self.assertIn("not executable", self.problem("{tree}/scripts/plain.sh"))
-        self.assertIsNone(self.problem("{tree}/scripts/seed.sh", "x"))
-        self.assertIn("not a file at", self.problem("{main}/scripts/gone.sh"))
+    def test_a_shell_reads_its_script_so_the_script_needs_no_exec_bit_and_a_program_in_the_tree_does(self):
+        live = ("C:/Git/bin/bash.exe", "{tree}/scripts/plain.sh", "{tree}/build", "x64", "-DCMAKE_PREFIX_PATH=C:/Qt/6.12.0/msvc2022_64")
+        for command, want in (
+            (live, None),
+            (("bash", "{tree}/scripts/plain.sh"), None),
+            (("C:/Git/bin/bash.exe", "{main}/scripts/plain.sh", "arg"), None),
+            (("bash", "-e", "{tree}/scripts/plain.sh"), None),
+            (("{tree}/scripts/plain.sh",), "{tree}/scripts/plain.sh is not executable at origin/main (git mode 100644"),
+            (("{main}/scripts/plain.sh", "x"), "{main}/scripts/plain.sh is not executable at origin/main (git mode 100644"),
+            (("{tree}/scripts/seed.sh", "x"), None),
+            (("seed", "-DCMAKE_PREFIX_PATH=C:/Qt", "-DX={tree}/scripts/plain.sh"), None),
+        ):
+            with self.subTest(command):
+                got = self.problem(*command)
+                self.assertIsNone(got) if want is None else self.assertIn(want, got)
 
     def test_the_check_runs_no_program_and_makes_no_worktree(self):
         self.assertIsNone(dispatch_prepare.check(self.cfg("bash", "{tree}/scripts/seed.sh"), self.trunk))
