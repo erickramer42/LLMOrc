@@ -150,12 +150,16 @@ def own_branch(branch: str) -> dict:
     own = re.escape(branch)
     other = rf"(?!(?:refs/heads/)?{own}{END})[^\s;&|:)'\"]+"
     spec = rf"""["']?\+?(?:HEAD|(?:HEAD:)?(?:refs/heads/)?{own}){END}["']?"""
-    skip = rf"""(?:-[^\s;&|]*|\d*[<>][^\s;&|]*|{spec})"""
+    gap = r"(?:[ \t]|\\\n)+"
+    near = r"(?:[ \t]{1,2}|\\\n[ \t]*)(?![ \t])"
+    redirect = r"\d*&?[<>]+[ \t]*(?:&\d+|[^\s;&|<>]+)"
+    skip = rf"""(?:-[^\s;&|<>]*|{redirect}|{spec})"""
     word = r"""(?:"[^"\n]*"|'[^'\n]*'|[^\s;&|<>"'])+"""
-    extra = rf"""\bpush\b(?:\s+-[^\s;&|]*)*\s+(?![-\d]*[<>]|-){word}(?:\s+{skip})*\s+(?!{skip}(?:\s|$|[;&|)]))[^\s;&|]"""
+    extra = (rf"""{GIT_HEAD}{gap}push\b(?:{gap}-[^\s;&|<>]*)*{gap}(?![-\d]*[<>]|-){word}(?:{gap}{skip})*{near}"""
+             rf"""(?!{skip}(?:\s|$|[;&|)]))[^\s;&|<>]""")
     return {"id": "job-own-branch", "tools": ["shell"],
             "match": (rf"\bgit\b[^\n;&|]*\bpush\b[^\n;&|]*?(?::(?!//){other}|(?<![\w/:-])(?=refs/heads/|dispatch/){other})"
-                      rf"|\bgit\b[^\n;&|]*?{extra}"),
+                      rf"|{extra}"),
             "message": f"push only this job's own branch {branch}: git push -u origin HEAD:refs/heads/{branch}; the runner "
                        "finds the pull request by that name alone"}
 

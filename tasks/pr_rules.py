@@ -12,6 +12,7 @@ from tasks.projects import Project, ProjectError, _glob
 from tasks.quotes import quote_lines
 
 REVIEW_RULES = "r19"
+SETTLED_RULES = 19
 AFTER_FIRST = "a concern after the first posted review does not hold this one"
 SIDE_B = 2 * kinds.MAX_FINDINGS
 SCOPED = 2 * SIDE_B
@@ -94,7 +95,7 @@ def plan(proj: Project, records: List[dict], head: str, state_of: Callable[[dict
     with every pre-hc5 hosted demotion undone (pr_hosted.restored), and a
     last read whose posted review stands on such a demotion, or whose hosted
     rows cannot say where a concern came from (pr_hosted.needs_review),
-    gives a full read."""
+    or whose review predates review rules r19 (stale_rules), gives a full read."""
     reads = [r for r in records if r.get("task_id") and r["head"] != head]
     number = len(reads) + 1
     full = {"read": "full", "round": number}
@@ -105,7 +106,7 @@ def plan(proj: Project, records: List[dict], head: str, state_of: Callable[[dict
     if not kept:
         return full
     last = pr_hosted.restored(max(kept, key=_latest))
-    if pr_hosted.stale_demotions(last)[1] or pr_hosted.needs_review(last):
+    if pr_hosted.stale_demotions(last)[1] or pr_hosted.needs_review(last) or stale_rules(last):
         return full
     try:
         if (proj.git("merge-base", last["head"], head).strip() != last["head"]
@@ -117,6 +118,14 @@ def plan(proj: Project, records: List[dict], head: str, state_of: Callable[[dict
         return full
     return {"read": "delta", "round": number, "delta_from": last["head"],
             "earlier_findings": [{k: f[k] for k in STANDING_KEYS} for f in last["standing"]]}
+
+
+def stale_rules(record: dict) -> bool:
+    """Whether the record's posted review predates review rules r19, or names none: before r19 a
+    settled comment could keep a blocker as a concern, so its standing is not carried and its
+    approval is not taken (ADR-0094)."""
+    rules = str((record.get("review") or {}).get("review_rules") or "")
+    return not (rules[1:].isdigit() and int(rules[1:]) >= SETTLED_RULES)
 
 
 def _latest(record: dict) -> Tuple[str, int]:

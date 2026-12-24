@@ -240,6 +240,19 @@ class RefusalTests(ArmedCase):
         where.write_text(json.dumps(record), encoding="utf-8")
         self.refused("the record lists no standing items")
 
+    def test_a_review_under_older_review_rules_or_none_named_approves_nothing(self):
+        self.commented([blocker(severity="concern")])
+        where = pr_review.record_path(self.board, "owner/demo", 5, self.head)
+        record = json.loads(where.read_text(encoding="utf-8"))
+        for rules in ("r18", None):
+            with self.subTest(rules=rules):
+                if rules:
+                    record["review"]["review_rules"] = rules
+                else:
+                    del record["review"]["review_rules"]
+                where.write_text(json.dumps(record), encoding="utf-8")
+                self.refused("the review predates review rules r19, so a read under them comes first")
+
     def test_an_escalated_comment_approves_nothing(self):
         self.commented()
         where = pr_review.record_path(self.board, "owner/demo", 5, self.head)

@@ -3,7 +3,7 @@
 import json
 from typing import Optional
 
-from tasks import dispatch_acts, pr_hosted, pr_owner_approval, pr_pair, pr_review
+from tasks import dispatch_acts, pr_hosted, pr_owner_approval, pr_pair, pr_review, pr_rules
 from tasks.board import DONE, Board, TaskError
 from tasks.dispatch_config import DispatchError
 from tasks.pr_github import GitHub
@@ -57,6 +57,8 @@ def _blocked(board: Board, proj: Project, record: dict) -> str:
         return "the record lists no standing items"
     if pr_hosted.needs_review(record):
         return "the review stands on a hosted answer that demoted a blocker, so the head is reviewed again"
+    if pr_rules.stale_rules(record):
+        return f"the review predates review rules {pr_rules.REVIEW_RULES}, so a read under them comes first"
     if any(item.get("severity") != "concern" for item in pr_hosted.restored(record)["standing"]):
         return "a blocker stands at this head"
     if pr_pair.view(board, proj, record)["state"] != DONE:

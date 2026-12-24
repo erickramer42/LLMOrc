@@ -258,7 +258,9 @@ answered concerns: a model's label and an author's prose still settle nothing al
   as a refutation by hand, so a blocker a settled line named stands at the next head. A new finding on the same lines, unchanged since that head, is a follow-up row with why `settled at
   <sha12>, unchanged: <how>` (ADR-0026's rule), a blocker included, so the read neither raises it as a hold nor holds on
   it. A `rule` line's file, when tracked at the next head, is added to the read's files so the reader sees what the rule
-  settles. The reader's prompt is unchanged; `review_rules` `r15`.
+  settles. The reader's prompt is unchanged; `review_rules` `r15`. A record whose review predates `r19` or names no
+  `review_rules` may hold a blocker a settled line made a concern, so it carries nothing: the next head gets a full read
+  and owner-armed approval refuses the head (`pr_rules.stale_rules`).
 
 ## ADR-0095: An Approval Carries Across a Merge of Main or a Rebase
 
