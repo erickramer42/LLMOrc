@@ -1,4 +1,4 @@
-"""dispatch.warm_pool: fixed worktree paths whose build folders outlive each job, one job to a slot, each folder under its key (ADR-0171)."""
+"""dispatch.warm_pool: fixed worktree paths whose build folders outlive each job, one job to a slot, each folder under its key (ADR-0172)."""
 
 import hashlib
 import json
