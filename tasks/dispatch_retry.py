@@ -234,6 +234,8 @@ def restart_command(cfg: Config, rec: dict, run: Callable = subprocess.run) -> s
     base = f"python -m tasks dispatch %s --project {cfg.project}"
     if rec["state"] == "stopped" and rec.get("worktree") and unpushed(rec, run):
         return base % f"resume {rec['item']}"
+    if rec["state"] == "unfinished" and rec.get("prepare_stale"):
+        return base % f"resume {rec['item']}"
     if rec["state"] == "question":
         return base % f'answer {rec["item"]} --text "<answer>"'
     if rec["state"] in ("blocked", "stopped") and rec.get("pr"):

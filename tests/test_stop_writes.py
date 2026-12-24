@@ -209,6 +209,7 @@ class WriteSites(Switch):
         with mock.patch.object(pr_watch.pr_review, "github_project"), mock.patch.object(pr_watch, "holds", return_value={}), \
                 mock.patch.object(pr_watch, "_step", side_effect=stop_writes.WritesStopped("review refused: x")), \
                 mock.patch.object(pr_watch, "_withdraw_ended", return_value=[]), mock.patch.object(pr_watch, "shadows"), \
+                mock.patch.object(pr_watch, "_withdraw_old_shadows", return_value=[]), \
                 mock.patch.object(pr_watch, "_merged_told", return_value=[]), \
                 mock.patch.object(pr_watch, "repros", return_value=[]), \
                 mock.patch.object(pr_watch.pr_review, "prune_worktrees", return_value=[]), \

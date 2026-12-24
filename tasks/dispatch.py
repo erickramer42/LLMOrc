@@ -1,4 +1,4 @@
-"""`python -m tasks dispatch`: plan, fill, status, job, fix, stop, m68 and nightly for a project's queued roadmap items."""
+"""`python -m tasks dispatch`: plan, fill, status, job, fix, drop, requeue, stop, m68 and nightly for a project's queued roadmap items."""
 
 import argparse
 import json
@@ -27,6 +27,7 @@ from tasks import (
     dispatch_own,
     dispatch_prepare,
     dispatch_queue,
+    dispatch_requeue,
     dispatch_retry,
     dispatch_run,
     dispatch_runtime,
@@ -42,7 +43,7 @@ from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_notify import notifier
 from tasks.projects import ProjectError, load_project
 
-ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "stop", "resume", "answer", "mark", "m68", "nightly", "hold-arm", "hold-fill")
+ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "requeue", "stop", "resume", "answer", "mark", "m68", "nightly", "hold-arm", "hold-fill")
 Say = Callable[[str], None]
 WAIT_TEXT = {"slot": "on the build slot", "memory": "for memory", "test": "in the test line"}
 WAITING_NOW = {"slot": "the build slot, held by", "memory": "memory:", "test": "the test line, held by"}
@@ -53,14 +54,14 @@ PERSONS = ("blocked", "stopped", "failed", "lost", "unfinished", "question", "me
 def add_parser(sub) -> None:
     d = sub.add_parser("dispatch", help="Run queued roadmap items as headless jobs, each ending merge-ready (ADR-0143)")
     d.add_argument("action", choices=ACTIONS)
-    d.add_argument("target", nargs="?", help="job, resume, drop, stop: the item id; fix: the pull request number; hold-arm, hold-fill: on, off or status")
+    d.add_argument("target", nargs="?", help="job, resume, drop, requeue, stop: the item id; fix: the pull request number; hold-arm, hold-fill: on, off or status")
     d.add_argument("--project", required=True)
     d.add_argument("--extra-round", action="store_true",
                    help="fix: one round past fix_rounds, a person's call, counted in the record")
     d.add_argument("--only", action="append", default=[], metavar="FILE:LINE",
                    help="fix --extra-round: fix only this held item (repeat for more)")
     d.add_argument("--note", help="fix: text added to the brief; it starts a round by itself, the one past fix_rounds included; at most 3000 characters, carried whole")
-    d.add_argument("--why", help="drop, stop: the reason, kept in the record; hold-arm on, hold-fill on: why the project holds")
+    d.add_argument("--why", help="drop, requeue, stop: the reason, kept in the record; hold-arm on, hold-fill on: why the project holds")
     d.add_argument("--text", help="answer: the answer to the job's question, put in the next round's brief")
     d.add_argument("--since", default=dispatch_m68.SINCE, help="m68: the commit or ISO time the sample starts after")
     d.add_argument("--log", help=f"m68: the hand-step log, one JSON line per step (default: the file {dispatch_m68.LOG_ENV} names)")
@@ -74,7 +75,7 @@ def add_parser(sub) -> None:
     d.add_argument("--scheduled", action="store_true",
                    help="fill: the repeating task's run, which does nothing unless a queued item has a free slot")
     d.add_argument("--close", action="store_true", help="drop: also close the job's open pull request (without it the pull request stays open)")
-    d.add_argument("--dry-run", action="store_true", help="fill: print the plan and the command lines, start nothing; drop: print the drop, write nothing")
+    d.add_argument("--dry-run", action="store_true", help="fill: print the plan and the command lines, start nothing; drop, requeue: print what would change, write nothing")
 
 
 def lines_of(cfg: Config) -> List[str]:
@@ -231,6 +232,7 @@ def _new(cfg: Config, item: dispatch_queue.Item, records: List[dict], batch: Opt
     rec["lane"] = f"{cfg.lane_name}{dispatch_state.lane_number(records)}"
     if item.key:
         rec["roadmap"] = item.key
+    rec["branch"] = dispatch_state.branch_for(item.id, records)
     return dispatch_batch.enter(rec, batch or "", records)
 
 
@@ -272,7 +274,8 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
         sweep(cfg, records, hub, None, (lambda text: print(text, file=sys.stderr)) if as_json else say, run)
     now = datetime.now().astimezone()
     waiting = waiting or dispatch_gate.reader(cfg)
-    stuck = {id(r) for r in records if r["state"] in ("blocked", "stopped", "question") and r is dispatch_state.latest(records, r["item"])}
+    stuck = {id(r) for r in records if (r["state"] in ("blocked", "stopped", "question") or (r["state"] == "unfinished" and r.get("prepare_stale")))
+             and r is dispatch_state.latest(records, r["item"])}
     orphans = {id(r) for r in records if r.get("orphan") and Path(r["orphan"]).exists()}
     shown = [r for r in records if every or r["state"] == "running" or id(r) in stuck or id(r) in orphans]
     if as_json:
@@ -463,6 +466,8 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
                                   lambda: dispatch_end.disarm_held(cfg, Hub(cfg.github, acts=cfg.state_dir), say))
         elif args.action == "drop":
             dispatch_drop.drop(cfg, args.target or "", args.why or "", say, Hub(cfg.github, acts=cfg.state_dir), args.dry_run, args.close)
+        elif args.action == "requeue":
+            dispatch_requeue.requeue(cfg, args.target or "", args.why or "", say, args.dry_run)
         elif args.action == "stop":
             dispatch_stop.stop(cfg, args.target or "", args.why or "", say)
         else:

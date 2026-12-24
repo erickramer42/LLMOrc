@@ -322,6 +322,9 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
             dispatch_job.release_worktree(cfg, tree, run)
     except (dispatch_job.Transient, OSError) as exc:
         changes = {"state": "blocked", "note": f"the job could not run: {exc}", "transient": True}
+    except dispatch_prepare.Stale as exc:
+        dispatch_job.keep_worktree(cfg, tree, run)
+        changes = {"state": "unfinished", "note": str(exc), "prepare_stale": True}
     except (JobError, dispatch_env.EnvError) as exc:
         changes = {"state": "blocked", "note": f"the job could not run: {exc}", "config": isinstance(exc, dispatch_env.EnvError)}
     gone = _gone(hub, {**rec, "pr": changes.get("pr") or rec.get("pr")})

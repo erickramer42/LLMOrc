@@ -366,7 +366,7 @@ def make_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Pat
         if rec["kind"] == "fix":
             _forward(cfg, rec, kept, run)
         return kept
-    path = cfg.worktree_root / f"{cfg.lane_name}-{rec['item']}-{rec['round']}"
+    path = cfg.worktree_root / f"{cfg.lane_name}-{dispatch_state.tree_stem(rec)}-{rec['round']}"
     cfg.worktree_root.mkdir(parents=True, exist_ok=True)
     before = rec.get("prev_worktree")
     start = f"origin/{rec.get('base') or cfg.trunk}"

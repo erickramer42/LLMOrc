@@ -153,6 +153,23 @@ def cap_skipped(records: List[dict]) -> set:
     return {r["pr"] for r in records if r.get("pr") and r.get("cap_skip") in CAP_SKIPS}
 
 
+def branch_for(item_id: str, records: List[dict]) -> str:
+    """The branch a new job of the item works on: dispatch/<id>, or the first dispatch/<id>-<n> (n from 2) no record has used, so
+    a requeued item never starts on the branch its superseded job left."""
+    used = {r.get("branch") for r in records}
+    branch, n = f"dispatch/{item_id}", 1
+    while branch in used:
+        n += 1
+        branch = f"dispatch/{item_id}-{n}"
+    return branch
+
+
+def tree_stem(rec: dict) -> str:
+    """What a job's worktree folder is named for: its item, or the item with the -<n> of a requeued job's branch."""
+    tail = str(rec.get("branch") or "").removeprefix("dispatch/")
+    return tail if tail.startswith(f"{rec['item']}-") and tail[len(rec["item"]) + 1:].isdigit() else rec["item"]
+
+
 def carry(new: dict, rec: dict) -> dict:
     """A later round of the same job keeps its branch, its batch, the branch it was cut from, and the batch it left with the
     head of the earlier members' commits."""
