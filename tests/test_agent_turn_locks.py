@@ -129,43 +129,144 @@ class WaitHoldsNothingTests(TogetherCase):
 
 
 class UrgentWaitTests(TogetherCase):
-    def test_an_urgent_run_lets_the_test_line_by_through_its_memory_wait(self):
+    def test_an_urgent_run_holding_a_place_keeps_its_test_ticket_through_its_memory_wait(self):
+        """A tests-only run that comes meanwhile waits behind it, at most for the memory wait, so the run is never
+        passed for ever."""
         for name, env, bound in self.urgent():
             with self.subTest(name), mock.patch.object(turn_locks, "BOUND_POLLS", bound):
-                self.assertEqual(self.memory_wait(env), (0, [True, True], [(True, True)]))
+                self.assertEqual(self.memory_wait(env), (0, [False, False], [(True, True)]))
 
     def memory_wait(self, env):
         frees, polls = [1.0, 1.0, 9.0], []
 
         def sleep(_):
             self.assertTrue((self.root / "build.lock").is_dir())
-            polls.append(self.other_takes_the_test_lock())
+            other = self.other_tests()
+            other.enter(False)
+            polls.append(other.attempt(False))
+            other.release()
 
         slot = self.build(sleep=sleep, floor=6.0, free_gb=lambda: frees.pop(0), biggest=lambda: "x")
         rc, seen = self.whole(slot, sleep, env)
         return rc, polls, seen
 
-    def test_an_urgent_run_waiting_out_a_test_holder_keeps_one_build_place_and_lets_builds_take_the_others(self):
+    def test_an_urgent_run_waiting_out_a_test_holder_keeps_both_tickets_at_the_head(self):
+        """Two places free, two builds and a tests-only run behind it: none takes a place or the test lock before the
+        run, which takes both once the holder ends."""
         for name, env, bound in self.urgent():
             with self.subTest(name), mock.patch.object(turn_locks, "BOUND_POLLS", bound):
-                self.assertEqual(self.waits_out_a_test_holder(env), (0, ["build.lock", "build.lock"], [(True, True)]))
+                self.assertEqual(self.waits_out_a_test_holder(env), (0, [(False, False, False)] * 2, [(True, True)]))
 
     def waits_out_a_test_holder(self, env):
         two = build_slots.Rule(build_slots.DEFAULT, 2)
         held = self.holder("verify.lock", winpid=OTHER)
         self.addCleanup(shutil.rmtree, held, True)
+        behind = [self.build(tree=f"/w/b{i}", rule=two).q for i in (1, 2)] + [self.other_tests()]
         polls = []
 
         def sleep(_):
-            other = self.build(tree="/w/b", rule=two)
-            other.take(False, "b", self.said.append)
-            polls.append(other.q.held.name)
-            other.drop()
+            got = []
+            for q in behind:
+                if q.ticket is None:
+                    q.enter(False)
+                got.append(q.attempt(False))
+                q.drop_lock()
+            polls.append(tuple(got))
             if len(polls) == 2:
                 shutil.rmtree(held)
 
         rc, seen = self.whole(self.build(sleep=sleep, rule=two), sleep, env)
+        for q in behind:
+            q.release()
         return rc, polls, seen
+
+    def test_an_urgent_run_lets_by_a_build_the_test_holder_waits_on(self):
+        """The test holder's command waits on a build of its own tree that does not lend the lock (under a shell
+        script's lock, or an older version's): a run waiting out that holder with the one place free lets it by."""
+        for name, env, bound in self.urgent():
+            with self.subTest(name), mock.patch.object(turn_locks, "BOUND_POLLS", bound):
+                self.assertEqual(self.holder_builds(env), (0, [False, True], [(True, True)]))
+
+    def holder_builds(self, env):
+        held = self.holder("verify.lock", winpid=OTHER)
+        self.addCleanup(shutil.rmtree, held, True)
+        nested = self.build(tree="/w/other").q
+        polls = []
+
+        def sleep(_):
+            if len(polls) > 5:
+                raise AssertionError("the run and the test holder's build waited on each other")
+            if nested.ticket is None:
+                nested.enter(False)
+            polls.append(nested.attempt(False))
+            if polls[-1]:
+                nested.drop_lock()
+                shutil.rmtree(held)
+
+        rc, seen = self.whole(self.build(sleep=sleep), sleep, env)
+        nested.release()
+        return rc, polls, seen
+
+
+class SettleTests(TogetherCase):
+    """A whole run beside steady tests-only traffic, in a slot of two places with a memory floor, where a build in the
+    other place starts just before each time the run takes a place, so each claim waits out the settle wait."""
+
+    def passes(self, env) -> list:
+        """The polls at which a tests-only run took the test lock while the run held a build place."""
+        now = [time.time()]
+        two = build_slots.Rule(build_slots.DEFAULT, 2)
+
+        def line(pid: int, tree: str, sleep=None) -> test_lock.Queue:
+            return test_lock.Queue(self.root, "verify", test_lock.Who(pid, pid, tree, 3600.0), is_alive=alive,
+                                   sleep=sleep, clock=lambda: now[0], table=lambda: None, start_of=lambda p: None)
+
+        builder = build_lock.BuildLock.of(line(OTHER + 1, "/w/u"), 0.0, {}, two).q
+        builder.enter(False)
+        self.assertTrue(builder.attempt(False))
+        started = builder.held / build_lock.STARTED
+        started.write_text("\n", encoding="utf-8")
+        tester, polls, passed = line(OTHER, "/w/t"), [], []
+
+        def sleep(seconds):
+            polls.append(1)
+            if len(polls) > 40:
+                raise AssertionError("tests-only runs passed the whole run in its settle wait for ever")
+            now[0] += seconds
+            if slot.q.held is None:
+                os.utime(started, (now[0], now[0]))
+                tester.drop_lock()
+            if tester.held is None:
+                if tester.ticket is None:
+                    tester.enter(False)
+                if tester.attempt(False):
+                    passed.append(len(polls))
+
+        tests = line(LIVE, "/w/a", sleep)
+        slot = build_lock.BuildLock.of(tests, 6.0, {}, two, free_gb=lambda: 9.0, biggest=lambda: "x")
+        slot.settle_s = 2 * test_lock.POLL_S
+        os.utime(started, (now[0], now[0]))
+        seen = []
+
+        def popen(argv, cwd, env):
+            seen.append(((self.root / "verify.lock").is_dir(), (self.root / "build.2.lock").is_dir()))
+            return Child(0, [], self.root / "verify.lock")
+
+        done = turn.turn(tests, turn.Plan("verify", {"test": ["t"]}), "whole", [], ".", "f", env, popen,
+                         self.said.append, build=slot)
+        self.assertEqual((done.rc, seen), (0, [(True, True)]))
+        for q in (builder, tester):
+            q.release()
+        return passed
+
+    def test_a_plain_run_inside_the_bound_lets_tests_by_its_settle_wait_only_until_it_gave_places_back_twice(self):
+        with mock.patch.object(turn_locks, "BOUND_POLLS", 1000):
+            self.assertEqual(len(self.passes({})), getattr(turn_locks, "GIVE_BACKS", 2))
+
+    def test_an_urgent_run_holding_a_place_keeps_its_test_ticket_through_the_settle_wait(self):
+        for name, env, bound in self.urgent():
+            with self.subTest(name), mock.patch.object(turn_locks, "BOUND_POLLS", bound):
+                self.assertEqual(self.passes(env), [])
 
 
 class NoDeadlockTests(TogetherCase):
@@ -481,6 +582,65 @@ class LostLendTests(TogetherCase):
         other.release()
         self.assertEqual([test_lock.Queue.listed(self.root / f) for f in ("verify.queue", "verify.yield")], [[], []])
 
+    def test_a_command_whose_nested_build_was_stopped_while_lent_is_stopped_before_its_tests_go_on(self):
+        """The nested build lends the lock and is killed before it takes it back, and a third run takes the lock: the
+        turn stops the command before the rest of it (its own tests) runs beside the third run."""
+        q, other, killed, ran = self.queue(), self.other_tests(), [], []
+        gone = test_lock.Queue(self.root, "verify", test_lock.Who(DEAD, DEAD, "/w/a", 3600.0), is_alive=alive,
+                               table=lambda: None, start_of=lambda pid: None)
+
+        class Command:
+            pid = 4242
+
+            def __init__(self, env):
+                self.env = env
+
+            def wait(self):
+                test_lock.lent(self.env, gone).give()
+                other.take_lock(False, "", lambda _: None)
+                end = time.time() + 5
+                while time.time() < end and not killed:
+                    time.sleep(0.01)
+                if not killed:
+                    ran.append("tests")
+                return 1 if killed else 0
+
+            def kill(self):
+                killed.append(1)
+
+        with mock.patch.object(turn, "WATCH_S", 0.01, create=True), \
+                mock.patch.object(turn, "stop", lambda child: child.kill(), create=True), \
+                self.assertRaisesRegex(turn.TurnError, r"the turn stopped the command"):
+            turn.turn(q, turn.Plan("verify", {"test": ["t"]}), "tests", [], ".", "f", {},
+                      lambda argv, cwd, env: Command(env), self.said.append)
+        self.assertEqual((killed, ran), ([1], []))
+        other.release()
+        self.assertEqual([test_lock.Queue.listed(self.root / f) for f in ("verify.queue", "verify.yield", "verify.lent")],
+                         [[], [], []])
+
+    def test_a_command_whose_nested_build_still_waits_on_the_loan_runs_on(self):
+        q, killed = self.queue(), []
+
+        class Command:
+            pid = 4242
+
+            def __init__(self, env):
+                self.env = env
+
+            def wait(self):
+                test_lock.lent(self.env, q).give()
+                time.sleep(0.1)
+                return 0
+
+            def kill(self):
+                killed.append(1)
+
+        with mock.patch.object(turn, "WATCH_S", 0.01), mock.patch.object(turn, "stop", lambda child: child.kill()), \
+                self.assertRaisesRegex(turn.TurnError, r"lent to a build nested in `t` that never took it back"):
+            turn.turn(q, turn.Plan("verify", {"test": ["t"]}), "tests", [], ".", "f", {},
+                      lambda argv, cwd, env: Command(env), self.said.append)
+        self.assertEqual(killed, [])
+
 
 class HolderTests(TogetherCase):
     def taken(self) -> test_lock.Queue:
@@ -554,6 +714,20 @@ class HolderTests(TogetherCase):
         (folder / "nonce").write_text("0123\n", encoding="utf-8")
         self.assertEqual((live(now, True), live(later, True)), (True, False))
         shutil.rmtree(folder)
+
+    def test_a_folder_with_no_pid_reads_dead_once_its_write_window_is_past(self):
+        """A taker stopped between its first dot file and the move leaves that file alone; a clear that met a reader
+        holding `tree` open leaves `tree`: neither holds the place past the write window, with stale_hours at 6."""
+        me, now = test_lock.Who(OTHER, OTHER, "/w/b", 6 * 3600.0), time.time()
+        later = now + getattr(test_lock, "WRITE_S", 2.0) + 1
+        folder = self.root / "verify.lock"
+        for name in (".nonce.1a2b3c4d", "tree"):
+            with self.subTest(name):
+                folder.mkdir()
+                (folder / name).write_text("x\n", encoding="utf-8")
+                self.assertEqual([test_lock.holder_alive(folder, me, when, alive, True, lambda: {}, lambda pid: None)
+                                  for when in (now, later)], [True, False])
+                shutil.rmtree(folder)
 
     def test_a_lock_whose_command_just_exited_stays_held_while_its_turn_runs(self):
         q, other = self.taken(), self.other_tests()

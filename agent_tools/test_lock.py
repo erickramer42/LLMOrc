@@ -138,9 +138,10 @@ def holder_alive(folder: Path, me: Who, now: float, is_alive=lane_status.alive, 
     exited before the turn wrote its own pid back is no gone holder. With no `winpid` to read: a folder that names its
     turn in `turnpid` (a release's remnant, or a lock being written back) lives only while that turn runs and under
     WRITE_S after the folder last changed; a `winpid` being written (there, unreadable, changed under WRITE_S ago)
-    lives, as does a folder this tool is writing (a `nonce`, or no file yet) under WRITE_S after it changed; past that
-    such a folder with no pid is a release's remnant and holds nothing. Any other holder is judged by its pid, off
-    Windows by the OS and on Windows by a fresh MSYS process table, never by `kill -0`."""
+    lives, as does any folder with no `pid` to read under WRITE_S after it changed (one this tool or a shell script is
+    writing); past that a folder with no pid holds nothing: a release's remnant, a taker stopped before its first file
+    was moved in (a dot file alone), or a clear that left a file a reader had open. Any other holder is judged by its
+    pid, off Windows by the OS and on Windows by a fresh MSYS process table, never by `kill -0`."""
     winpid = _read_int(folder / "winpid")
     if winpid is not None:
         return (is_alive(winpid) and _same_start(folder, winpid, start_of)) or _turn_alive(folder, winpid, is_alive,
@@ -153,7 +154,7 @@ def holder_alive(folder: Path, me: Who, now: float, is_alive=lane_status.alive, 
         return True
     pid = _read_int(folder / "pid")
     if pid is None:
-        return not ours and _young(folder, me, now)
+        return young
     if not windows:
         return is_alive(pid)
     return _msys_alive(pid, folder, me, now, table)
@@ -468,15 +469,34 @@ class Queue:
             except OSError:
                 pass
 
+    @property
+    def lent_to(self) -> Path:
+        """`<name>.lent`: for each place a holder lent to a build nested in its command, under the place's ticket name,
+        that build's `<pid> <start time>` (the start left out when it cannot be read) until it takes the place back."""
+        return self.root / f"{self.name}.lent"
+
+    def lend_lost(self) -> bool:
+        """Whether the place this run holds is no longer its own while no live nested build has it on loan: lent to a
+        build that was stopped before it took it back, or cleared by a waiter that read it dead."""
+        if self.held is None or self.last is None or self.owns(self.held):
+            return False
+        parts = file_text(self.lent_to / self.last.name).split()
+        if not parts or not parts[0].isdigit() or not self.is_alive(int(parts[0])):
+            return True
+        began = self.start_of(int(parts[0])) if len(parts) > 1 else None
+        return began is not None and str(began) != parts[1]
+
     def drop_lock(self, say=None) -> None:
         """The place held removed when it is still this run's; otherwise the ticket a nested run wrote back for it,
-        if any, goes instead."""
+        if any, goes instead, and so does the record of a loan."""
         if self.held is not None:
             if self.owns(self.held):
                 remove(self.held, self, say)
             elif self.last is not None:
                 self.last.unlink(missing_ok=True)
                 (self.yields / self.last.name).unlink(missing_ok=True)
+            if self.last is not None:
+                (self.lent_to / self.last.name).unlink(missing_ok=True)
             self.held = None
 
     def release(self) -> None:
@@ -502,6 +522,7 @@ class Lent(Queue):
     and release work on it as before."""
     saved: dict = field(default_factory=dict)
     folder: Path | None = None
+    lender: str = ""
 
     def new_nonce(self) -> str:
         return self.nonce
@@ -514,8 +535,11 @@ class Lent(Queue):
 
     def give(self) -> None:
         """The place handed to the line; the holder's ticket stands aside at the place it had, so it takes the lock
-        again ahead of the runs that came after it."""
+        again ahead of the runs that came after it. The nested build is named in `<name>.lent` first, so the holder
+        can tell a loan from a place lost."""
         self.ticket = self.place()
+        self.lent_to.mkdir(parents=True, exist_ok=True)
+        write_file(self.lent_to / self.ticket.name, f"{self.lender}\n")
         self.yields.mkdir(parents=True, exist_ok=True)
         (self.yields / self.ticket.name).write_text(f"{self.me.tree}\n", encoding="utf-8")
         self.held = self.folder
@@ -529,7 +553,9 @@ class Lent(Queue):
             (self.sleep or time.sleep)(POLL_S)
 
     def settle(self) -> None:
-        """The folder is the holder's again, or the holder's to clean up: this run keeps nothing of it."""
+        """The folder is the holder's again, or the holder's to clean up: this run keeps nothing of it, and the loan's
+        record goes."""
+        (self.lent_to / self.place().name).unlink(missing_ok=True)
         self.held = self.ticket = self.last = None
 
 
@@ -549,8 +575,10 @@ def lent(environ: dict, like: Queue) -> Lent | None:
     if not saved.get("place") or not turn or not turn[0].isdigit() or not saved.get("pid", "").isdigit():
         return None
     me = Who(int(saved["pid"]), int(turn[0]), saved.get("tree", "").split(" (")[0], like.me.stale_s)
+    began = like.start_of(like.me.winpid)
     q = Lent(folder.parent, named.group(1), me, is_alive=like.is_alive, clock=like.clock, sleep=like.sleep,
-             windows=like.windows, table=like.table, start_of=like.start_of, nonce=nonce, saved=saved, folder=folder)
+             windows=like.windows, table=like.table, start_of=like.start_of, nonce=nonce, saved=saved, folder=folder,
+             lender=f"{like.me.winpid}{'' if began is None else f' {began}'}")
     return q if q.alive(folder) else None
 
 

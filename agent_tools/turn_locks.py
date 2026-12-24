@@ -5,6 +5,20 @@ import time
 from agent_tools import build_lock, test_lock
 
 BOUND_POLLS = 12
+GIVE_BACKS = 2
+
+
+def _holder_builds(q: test_lock.Queue, tests: test_lock.Queue) -> bool:
+    """Whether a live test-lock holder waits on a build of its own tree: a ticket in the build line holds its tree (a
+    build nested in its command that does not lend the lock: an older version's, or one under a shell script's lock),
+    so a run that waits out that holder must let the build line by, or the two wait on each other."""
+    trees = {build_lock.normal(test_lock.file_text(f / "tree").split(" (")[0]) for f in tests.locks() if tests.alive(f)}
+    trees.discard("")
+    now = q.clock()
+    return bool(trees) and any(
+        path != q.ticket and build_lock.normal(test_lock.file_text(path)) in trees
+        and test_lock.ticket_alive(path, q.me, now, q.is_alive, q.windows, q.table)
+        for path in (q.queue / name for name in q.listed(q.queue)))
 
 
 def take_both(slot: build_lock.BuildLock, tests: test_lock.Queue, priority: bool, label: str, command: str,
@@ -16,11 +30,14 @@ def take_both(slot: build_lock.BuildLock, tests: test_lock.Queue, priority: bool
 
     While one line is not ready for the run, its ticket in the other steps out of that line (into `<line>.yield`,
     its name kept), so every run behind it goes by, a shell script's or an older version's too. Its test ticket
-    always does while the run waits for the slot, the settle wait or the memory floor, so a run that holds the slot
-    and waits for the test lock (an older version's) is never held up by it. Past `bound_s` (BOUND_POLLS polls;
-    from the start for a priority run) the run's build ticket stays in line while it waits for the slot, so the
-    build line drains to it, and while it waits only for the test lock it keeps the one place it needs and lets the
-    builds behind it take any other free place, so the test line can drain to it next."""
+    always does while the run waits for the slot, so a run that holds the slot and waits for the test lock (an older
+    version's) is never held up by it. The run is urgent past `bound_s` (BOUND_POLLS polls), after GIVE_BACKS build
+    places given back, and from the start for a priority run. An urgent run's build ticket stays in line while it
+    waits for the slot, so the build line drains to it; while it waits only for the test lock both its tickets stay
+    in line, so the test line drains to it and no build behind it takes a free place meanwhile, unless a test holder
+    waits on a build of its own tree, which then goes by; and while it holds a build place its test ticket stays in
+    line through the settle wait and the memory floor, so no tests-only run passes it there. A run that is not
+    urgent lets the test line by through those waits."""
     bound = BOUND_POLLS * test_lock.POLL_S if bound_s is None else bound_s
     build_prio = priority or slot.priority
     q = slot.q
@@ -33,20 +50,26 @@ def take_both(slot: build_lock.BuildLock, tests: test_lock.Queue, priority: bool
     if q.ticket is None:
         q.enter(build_prio)
     began = tests.clock()
+    gave = 0
     done = False
+
+    def urgent() -> bool:
+        return build_prio or gave >= GIVE_BACKS or tests.clock() - began >= bound
+
     try:
         while True:
-            urgent = build_prio or tests.clock() - began >= bound
+            hurry = urgent()
             free_build, free_tests = q.ready(build_prio), tests.ready(priority)
-            q.let_pass(not (free_tests or urgent and (not free_build or q.free_places() <= 1)))
+            q.let_pass(not (free_tests or hurry and not _holder_builds(q, tests)))
             tests.let_pass(not free_build)
             if free_build and free_tests and q.attempt(build_prio, "", command):
                 slot.nested = False
-                slot.claim(say, command, lambda: tests.let_pass(True))
+                slot.claim(say, command, lambda: tests.let_pass(not urgent()))
                 if tests.attempt(priority, label):
                     done = True
                     return
                 slot.give_back()
+                gave += 1
             text = f"{slot.what()}: {q.waiting_text(True)}; test lock: {tests.waiting_text(True)}"
             tests.say_once(say, f"both {text}", f"waiting for the build slot and the test lock together ({text})")
             (tests.sleep or time.sleep)(test_lock.POLL_S)
