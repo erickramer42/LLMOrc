@@ -9,6 +9,7 @@ from typing import Callable, Dict, List, Optional
 from llmorch import config
 from tasks import (
     dispatch_event,
+    post_text,
     pr_actions,
     pr_armed_approval,
     pr_dismiss,
@@ -69,6 +70,15 @@ def hold(board: Board, project: str, number: int, reason: Optional[str]) -> Dict
     return holds(board, project)
 
 
+def _text_held(board: Board, proj: Project, pull: dict, held: post_text.TextHeld) -> str:
+    """A post the text check held: its text recorded and the pull request held for a person, so later passes
+    post nothing until the hold is released; the step's text."""
+    post_text.record(board.dir.parent, proj.name, pull["number"], pull["head"], held)
+    why = post_text.reason(held)
+    hold(board, proj.name, pull["number"], why)
+    return f"held: {why}"
+
+
 def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
                drafts: bool = False, fetch: bool = False,
                steps: Optional[Dict[int, dict]] = None,
@@ -92,6 +102,8 @@ def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
     for pull in pulls:
         try:
             step = _step(board, proj, gh, pull, held, drafts)
+        except post_text.TextHeld as exc:
+            step = _text_held(board, proj, pull, exc)
         except (TaskError, ProjectError) as exc:
             step = f"error: {exc}"
         except stop_writes.WritesStopped as exc:
@@ -174,6 +186,8 @@ def watch_pull(board: Board, project: str, number: int, gh: Optional[GitHub] = N
     for pull in mine:
         try:
             step = _step(board, proj, gh, pull, held, drafts)
+        except post_text.TextHeld as exc:
+            step = _text_held(board, proj, pull, exc)
         except (TaskError, ProjectError) as exc:
             step = f"error: {exc}"
         except stop_writes.WritesStopped as exc:

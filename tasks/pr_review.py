@@ -8,9 +8,9 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from agent_tools import prose_tells
 from tasks import (
     kinds,
+    post_text,
     pr_answers,
     pr_carry,
     pr_escalate,
@@ -267,7 +267,7 @@ def render(view: dict, event: str, why: str, show: Callable[[str], Optional[str]
         out += ["", "Concerns a re-read refuted earlier at this head:", ""]
         out += [_item(i, show, False) + f" Refuted: {r['how']}" for i, r in earlier]
     if dropped:
-        out += ["", "Concerns the owner decided after the review:" if reread[0] == "pr-decide"
+        out += ["", "Concerns decided by hand after the review:" if reread[0] == "pr-decide"
                 else f"Concerns the re-read {reread[0]} refuted after the author's reply:", ""]
         out += [_item(c, show, False) + f" Refuted from `{r['file']}`: {r['reason']}\n\n"
                 + _fenced(r["quote"]) for c, r in dropped]
@@ -303,12 +303,9 @@ def _save(path: Path, record: dict) -> None:
 def _post(gh: GitHub, proj: Project, number: int, head: str, event: str, body: str) -> dict:
     if any(p.search(body) for p in proj.deny_patterns()):
         raise TaskError(f"the review matches {proj.name}'s denylist; nothing was posted")
+    post_text.check(f"the {event} review at {head[:12]}", body)
     review_id = gh.post_review(number, head, event, body)
-    posted = {"event": event, "id": review_id, "posted_utc": _now(), "body": body}
-    slop = [{"line": f.line, "rule": f.rule, "text": f.text} for f in prose_tells.check_review(body)]
-    if slop:
-        posted["slop"] = slop
-    return posted
+    return {"event": event, "id": review_id, "posted_utc": _now(), "body": body}
 
 
 def _open_pull(gh: GitHub, number: int) -> dict:

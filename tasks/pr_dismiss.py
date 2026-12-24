@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Dict, List
 
-from tasks import pr_hand_check, pr_pair, pr_review, pr_rules, pr_verify
+from tasks import post_text, pr_hand_check, pr_pair, pr_review, pr_rules, pr_verify
 from tasks.board import DONE, Board, TaskError, _now
 from tasks.pr_github import GitHub
 from tasks.projects import Project
@@ -79,6 +79,7 @@ def _dismiss(gh: GitHub, number: int, record: dict, stale: Dict[int, str],
     if not me:
         raise TaskError(f"review {review['id']} is not listed on #{number}")
     message = MESSAGE.format(id=review["id"], event=review["event"], head=record["head"][:12])
+    post_text.check(f"the dismissal message at {record['head'][:12]}", message)
     for r in listed:
         if (r.get("id") in stale and r.get("state") == "CHANGES_REQUESTED"
                 and (r.get("user") or {}).get("login") == me):

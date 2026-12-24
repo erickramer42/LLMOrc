@@ -14,7 +14,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import kinds, pr_github, pr_reapprove, pr_review, pr_rules  # noqa: E402
+from tasks import kinds, post_text, pr_github, pr_reapprove, pr_review, pr_rules  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.pr_review import APPROVE, COMMENT, REQUEST_CHANGES  # noqa: E402
 from test_tasks import BoardTestCase, _git  # noqa: E402
@@ -762,15 +762,17 @@ class FlowTests(PullTestCase):
             pr_review.review(self.board, "demo", 5, self.gh)
         self.assertEqual(self.fake.posted, [])
 
-    def test_a_posted_review_records_the_prose_rules_it_breaks_and_is_still_posted(self):
+    def test_a_review_the_prose_rules_hit_is_held_and_never_posted(self):
         proj = pr_review.github_project(self.board, "demo")
         plain = pr_review._post(self.gh, proj, 5, self.head, COMMENT, "Checked the diff.\n")
         body = "A robust fix.\n```\nrobust()\n```\nThe colour is wrong " + chr(0x2014) + " fix it.\n"
-        wordy = pr_review._post(self.gh, proj, 5, self.head, COMMENT, body)
-        self.assertNotIn("slop", plain)
-        self.assertEqual([(h["line"], h["rule"]) for h in wordy["slop"]],
-                         [(1, "marketing or generated-prose word"), (5, "British spelling"), (5, "em dash")])
-        self.assertEqual(len(self.fake.posted), 2)
+        for event in (COMMENT, REQUEST_CHANGES, APPROVE):
+            with self.assertRaises(post_text.TextHeld) as held:
+                pr_review._post(self.gh, proj, 5, self.head, event, body)
+            self.assertEqual([(f.line, f.rule) for f in held.exception.findings],
+                             [(1, "marketing or generated-prose word"), (5, "British spelling"), (5, "em dash")])
+            self.assertNotIsInstance(held.exception, TaskError)
+        self.assertEqual((plain["event"], [p["body"] for p in self.fake.posted]), (COMMENT, ["Checked the diff.\n"]))
 
     def test_the_token_goes_to_gh_alone_and_is_required(self):
         with mock.patch.dict("os.environ", {"GITHUB_TOKEN": "other"}):

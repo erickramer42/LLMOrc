@@ -5,7 +5,7 @@ from functools import partial
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
-from tasks import pr_ready, pr_reapprove, pr_review
+from tasks import post_text, pr_ready, pr_reapprove, pr_review
 from tasks.board import Board, TaskError
 from tasks.pr_github import GitHub
 from tasks.projects import PR_LABEL_ACTIONS, Project, ProjectError
@@ -44,7 +44,9 @@ def _answer(board: Board, proj: Project, gh: GitHub, number: int, action: str, n
         _store(board, data)
     if not mark["commented"]:
         where = "" if head == CLOSED else f" at {head[:12]}"
-        gh.comment(number, f"pr-watch, label `{name}`{where}: {mark['text']}")
+        text = f"pr-watch, label `{name}`{where}: {mark['text']}"
+        post_text.check(f"the comment answering label {name}", text)
+        gh.comment(number, text)
         mark["commented"] = True
         _store(board, data)
     gh.remove_label(number, name)
@@ -121,11 +123,16 @@ def handle(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int, 
 
 def closed(board: Board, proj: Project, gh: GitHub) -> List[str]:
     """Takes each configured label off the closed and merged pull requests that
-    still carry it, with one comment on each."""
+    still carry it, with one comment on each; a comment the text check holds is
+    recorded (post_text) and its label stays on."""
     out = []
     for action, name in proj.pr_labels:
         for number in gh.closed_labeled(name):
-            line = _answer(board, proj, gh, number, action, name, CLOSED,
-                           partial(str, CLOSED_TEXT))
+            try:
+                line = _answer(board, proj, gh, number, action, name, CLOSED,
+                               partial(str, CLOSED_TEXT))
+            except post_text.TextHeld as exc:
+                post_text.record(board.dir.parent, proj.name, number, CLOSED, exc)
+                line = post_text.reason(exc)
             out.append(f"#{number} {line}")
     return out
