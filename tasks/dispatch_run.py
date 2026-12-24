@@ -241,7 +241,7 @@ def _close(cfg: Config, rec: dict, changes: dict, started: float, notify: Notify
     changes["ended"] = dispatch_state.stamp()
     changes["wall_min"] = (time.monotonic() - started) / 60
     dispatch_end.update(cfg.state_dir, rec, changes)
-    if rec["state"] in dispatch_source.NO_PULL:
+    if rec["state"] in dispatch_source.NO_PULL and not rec.get("pr"):
         dispatch_source.settle(cfg, rec, rec["state"])
     notice(cfg, rec, notify)
     dispatch_state.write(cfg.state_dir, rec)
