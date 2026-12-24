@@ -334,7 +334,8 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
     carried = not asked and not extra and dispatch_own.carried_on(hub, rec)
     if rec["state"] in PERSONS and not (extra and rec["state"] == "blocked") and not (reread or takes or carried):
         say(f"#{number}: {rec['state']}: a person or the retry decides, no fix job"
-            + (f"; `dispatch fix {number} --project {cfg.project}` takes it" if dispatch_own.takes(rec) else ""))
+            + (f"; `dispatch fix {number} --project {cfg.project}` takes it" if dispatch_own.takes(rec) else "")
+            + (_dropped_next(cfg, records, rec, number) if rec["state"] == "dropped" else ""))
         return 0
     extra = _with_blocker(rec, extra)
     others = dispatch_end.others(hub, records, rec)
@@ -371,6 +372,15 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
     else:
         say(f"#{number}: nothing to do")
     return 0
+
+
+def _dropped_next(cfg: Config, records: List[dict], rec: dict, number: int) -> str:
+    """For a dropped job's pull request: the retry state (queued, used or none) and the command for each choice."""
+    mine = [r for r in records if r["item"] == rec["item"]]
+    state = "used" if any(r.get("retry") in dispatch_state.AUTO_RETRIES for r in mine) else "queued" if rec.get("queued") else "none"
+    item, proj = rec["item"], cfg.project
+    return (f"; retry {state}; next: `dispatch requeue {item} --why <text> --project {proj}` runs the item again, "
+            f"or close #{number} (`gh pr close {number}`), or fix by hand on {rec['branch']}")
 
 
 def _reread(cfg: Config, hub: Hub, rec: dict, others: list, number: int, say: Say, notify, asked: bool = False) -> int:

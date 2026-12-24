@@ -1,7 +1,9 @@
 """A turn's build slot, its memory floor and its test lock taken together, in that one order and only once both lines are free; a run waiting on one of them holds none of the others, and a wait has a bound."""
 
 import time
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Callable
 
 from agent_tools import build_lock, test_lock
 
@@ -143,3 +145,41 @@ def lend(slot: build_lock.BuildLock, outer: test_lock.Lent, priority: bool, comm
         raise
     finally:
         outer.settle()
+
+
+def same_line(outer: test_lock.Lent, tests: test_lock.Queue) -> bool:
+    """Whether the test lock a command this run sits inside holds is this queue's own, in the same state folder."""
+    return outer.name == tests.name and build_lock.normal(str(outer.root)) == build_lock.normal(str(tests.root))
+
+
+def inside(slot: build_lock.BuildLock, building: bool, priority: bool, command: str, env: dict,
+           run: Callable[[dict, tuple], int], say=print) -> int:
+    """A turn nested in a command that holds this queue's test lock (`test_lock.lent`: the marker's nonce is the lock
+    folder's and its holder runs) runs under that hold and takes no test lock, so it never waits on the run it sits
+    inside, a pre-push precheck under `turn --run -- git push` say; a step that builds takes the slot as any build
+    nested in that command does, the test lock lent to the line while it waits for the slot or memory."""
+    if not building:
+        return run(env, ())
+    try:
+        slot.take(priority, command, say)
+        return run(slot.child_env(env), () if slot.nested else (slot.q,))
+    finally:
+        slot.drop()
+
+
+@contextmanager
+def lent_out(outer: test_lock.Lent | None, say=print):
+    """A turn nested in a command that holds another queue's test lock gives that lock back to its line for the
+    nested run, the holder's ticket aside at its place, and takes it back after, so that line never waits on a run
+    that waits for another queue's locks; with no such holder it takes nothing."""
+    if outer is None:
+        yield
+        return
+    outer.give()
+    try:
+        yield
+    finally:
+        try:
+            outer.reclaim(say)
+        finally:
+            outer.settle()
