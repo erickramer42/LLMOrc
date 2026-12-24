@@ -334,6 +334,12 @@ def _none(key: str, run: Run) -> int:
     return 2
 
 
+def _plain(argv: list[str], cwd: str, env: dict | None = None) -> tuple[int, str]:
+    """precheck's runner without a timeout: a POSIX wait with one polls time.sleep, which a wait for the lock owns."""
+    done = subprocess.run(argv, cwd=cwd, capture_output=True, check=False)
+    return done.returncode, (done.stdout + done.stderr).decode("utf-8", "replace")
+
+
 def _try_git(cwd: str, *args: str) -> Optional[str]:
     done = subprocess.run(["git", "--no-optional-locks", "-C", cwd, *args], capture_output=True, check=False)
     return done.stdout.decode("utf-8", "replace").strip() if done.returncode == 0 else None
@@ -415,7 +421,7 @@ def batch_skip(project: str, plan: Plan, mode: str, extra: list[str], top: str, 
     def held() -> dict:
         head = _git(top, "rev-parse", "HEAD")
         for scope in scopes:
-            path = precheck_pass.verified(top, scope, head) if head else None
+            path = precheck_pass.verified(top, scope, head, _plain) if head else None
             when = precheck_pass.stamp(path) if path is not None else None
             got = precheck_pass.detail(path) if when is not None else {}
             if got.get("batch") and got.get("trunk") and precheck_pass.fresh(path, clock(), int(plan.pass_s)):
