@@ -141,6 +141,23 @@ class Claimed(Base):
                 entries, _ = dispatch_queue.plan(mine, [open_job], 4, 4, admit=self.admission(hub).hold, per_area=per_area)
                 self.assertEqual([e.blocker for e in entries], want)
 
+    def test_a_running_job_and_an_item_started_in_the_same_fill_hold_the_items_naming_their_file(self):
+        a_cpp = "- Bound the read in parse_frame (core/src/a.cpp:10), seen 12-20 [ready: sonnet low area=x slug={}]"
+        b_cpp = "- Bound the read in parse_frame (core/src/b.cpp:10), seen 12-20 [ready: sonnet low area=x slug={}]"
+        waits = "waits for {}, which runs or starts in this fill: its line names core/src/a.cpp, which this line names".format
+        old = "area x has a job running or an open pull request"
+        running = dict(item="old", state="running", pr=None, area="x", runner_pid=1, round=0, text=a_cpp.format("old"))
+        cases = [("running job", [a_cpp.format("one")], [running], 2, [waits("old")]),
+                 ("running job, per_area 1", [a_cpp.format("one")], [running], 1, [old]),
+                 ("same fill", [a_cpp.format("one"), a_cpp.format("two")], [], 2, [None, waits("one")]),
+                 ("same fill, per_area 1", [a_cpp.format("one"), a_cpp.format("two")], [], 1, [None, old]),
+                 ("other file", [a_cpp.format("one"), b_cpp.format("two")], [], 2, [None, None]),
+                 ("running job, other file", [b_cpp.format("one")], [running], 2, [None])]
+        for name, lines, records, per_area, want in cases:
+            with self.subTest(name):
+                entries, _ = dispatch_queue.plan(dispatch_queue.parse(lines)[0], records, 4, 4, admit=self.admission(FakeHub()).hold, per_area=per_area)
+                self.assertEqual([e.blocker for e in entries], want)
+
     def test_the_config_takes_per_area_as_a_whole_number(self):
         proj = mock.Mock(github="o/r", coordination=None, owner=None)
         proj.name = "demo"

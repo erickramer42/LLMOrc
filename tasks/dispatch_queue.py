@@ -138,6 +138,14 @@ def _area_wait(area: str, count: int, per_area: int) -> str:
     return f"area {area} has {count} jobs running or open pull requests (per_area {per_area})"
 
 
+def _peers(item: Item, busy: List[dict], out: List[Entry], per_area: int) -> List[Tuple[str, str]]:
+    """With per_area above 1, the id and line of each other job of the item's area that runs or starts in this fill."""
+    if per_area == 1 or not item.area:
+        return []
+    mine = [(r["item"], r["text"]) for r in busy if r.get("area") == item.area and r["item"] != item.id]
+    return mine + [(e.item.id, e.item.text) for e in out if e.blocker is None and e.item.area == item.area]
+
+
 def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, free_gb: Optional[float] = None,
          min_free_gb: float = 0.0, live: Callable[[dict], bool] = lambda rec: True,
          machine: Optional[str] = None, batch_max: int = 1,
@@ -193,7 +201,8 @@ def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, f
         elif found and not join:
             blocker = f"area {item.area}: batch {found[0]} has a job running or gets its pull request at the next fill"
         elif admit:
-            blocker = admit(item)
+            peers = _peers(item, busy, out, per_area)
+            blocker = admit(item, peers) if peers else admit(item)
         batch = None
         if blocker is None:
             started += 1
