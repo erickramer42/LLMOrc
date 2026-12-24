@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Dict, List
 
-from tasks import pr_pair, pr_review
+from tasks import pr_hand_check, pr_pair, pr_review, pr_rules, pr_verify
 from tasks.board import DONE, Board, TaskError, _now
 from tasks.pr_github import GitHub
 from tasks.projects import Project
@@ -22,7 +22,24 @@ def _read_clear(board: Board, proj: Project, record: dict) -> bool:
         return False
     view = pr_pair.view(board, proj, record)
     result = view.get("result") or {}
-    return view["state"] == DONE and not result.get("unread")
+    return view["state"] == DONE and not result.get("unread") and _no_blocker(board, proj, record, view)
+
+
+def _no_blocker(board: Board, proj: Project, record: dict, view: dict) -> bool:
+    """Whether the read at the head, with its second-model, hosted and hand checks and the
+    refutations the posted review kept, holds no blocker and no blocker whose check gave no
+    verdict: a blocker a check left unanswered was kept as a concern, never cleared."""
+    labeled = bool(pr_review.FULL_READ_LABELS.intersection(record.get("labels") or []))
+    try:
+        view, rows = pr_verify.apply(board, proj, record, view, labeled, set())
+        view, gone, _ = pr_rules.refutations(board, view, record, {}, set())
+        view, _, _ = pr_hand_check.gate(board, proj.github, record, view, rows, False)
+    except (TaskError, KeyError, OSError, ValueError):
+        return False
+    result = view.get("result") or {}
+    refuted = {item["finding"] for item, _ in gone}
+    return (view["state"] == DONE and not result.get("blockers")
+            and not set(result.get("unchecked") or []) - refuted)
 
 
 def _stale(board: Board, repo: str, number: int, record: dict) -> Dict[int, str]:

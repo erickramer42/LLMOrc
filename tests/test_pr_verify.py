@@ -15,6 +15,7 @@ from tasks.board import TaskError  # noqa: E402
 from tasks.pr_review import APPROVE, COMMENT, REQUEST_CHANGES  # noqa: E402
 from test_pr_reread import reply  # noqa: E402
 from test_pr_review import NEW_LINE, PullTestCase, blocker, view  # noqa: E402
+from test_tasks import BASE, _git  # noqa: E402
 from test_worker_pool import LIGHT, NOTE, POOL, STRONG, FakeCli  # noqa: E402
 
 REASON = "tick() stops counting at 10 and drops each later tick."
@@ -106,6 +107,30 @@ class CheckTests(PullTestCase):
                       "wait)", body)
         self.fake.threads["issues/5/comments"] += [reply(1)]
         self.assertIn("submitted: re-read ", self.watch())
+
+    def test_a_check_with_no_answer_at_a_later_head_dismisses_no_earlier_request_changes(self):
+        self.lumo_blocker()
+        self.pool(verdict("supported"))
+        self.assertEqual(self.watch(), f"#5 posted: {REQUEST_CHANGES} at {self.head[:12]}")
+        root = self.tmp / "proj"
+        _git(root, "checkout", "-q", "-B", "fix", self.head)
+        (root / "core" / "a.cpp").write_text(BASE + "int fixed = 1;\n", encoding="utf-8")
+        _git(root, "commit", "-qam", "bound the ticks elsewhere")
+        later = _git(root, "rev-parse", "HEAD")
+        self.fake.pull["head"]["sha"] = later
+        path = pr_review.record_path(self.board, "owner/demo", 5, later)
+        self.assertIn("submitted: ", self.watch())
+        self.answer(json.loads(path.read_text(encoding="utf-8"))["task_id"],
+                    [blocker(quote="int fixed = 1;", claim="fixed is never read.")])
+        self.assertIn("submitted: 1 checks of blockers at ", self.watch())
+        record = json.loads(path.read_text(encoding="utf-8"))
+        record["checks"]["until_utc"] = "2000-01-01T00:00:00Z"
+        record["earlier_reads"] = [{}] * pr_review.FRESH_READS
+        pr_review._save(path, record)
+        self.assertEqual(self.watch(), f"#5 posted: {COMMENT} at {later[:12]}")
+        self.assertRegex(self.watch(), rf"^#5 reviewed: {COMMENT} at {later[:12]}")
+        self.assertEqual(([p["event"] for p in self.fake.posted], self.fake.dismissed),
+                         ([REQUEST_CHANGES, COMMENT], []))
 
     def test_a_check_with_no_answer_first_gets_the_read_again(self):
         self.lumo_blocker()

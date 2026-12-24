@@ -186,7 +186,8 @@ whose review is not a REQUEST_CHANGES and rests on a done read at that head nami
 dismisses each REQUEST_CHANGES the records hold posted before the head's review and still CHANGES_REQUESTED on GitHub
 by the same account, with the message "Superseded by review N (EVENT) at <head>, a later review that found no blocker
 standing." A dismissal never approves. A failed read, a re-approval with no read and a read leaving a file unnamed
-dismiss nothing, nor does an `attribution_reviews` block. A failed dismissal is retried next pass.
+dismiss nothing, nor does a read that, after its checks, hand checks and kept refutations, still holds a blocker or a
+blocker whose second-model check gave no verdict (kept as a concern, never cleared), nor does an `attribution_reviews` block. A failed dismissal is retried next pass.
 
 **The watch.** `pr-watch --project <name> [--once]` takes the next safe step per open pull request and prints one line
 each. It skips drafts unless `--drafts`, and the pull requests held with `pr-hold`. Steps: a head with no record gets its
