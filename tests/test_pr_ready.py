@@ -291,6 +291,18 @@ class DraftFlowTests(PullTestCase):
         self.assertEqual(self.posted_events(), ["REQUEST_CHANGES"])
         self.assertEqual(self.fake.readied, [])
 
+    def test_a_draft_read_under_the_drafts_flag_alone_is_approved_once_a_person_readies_it(self):
+        self.configure(drafts=None, light_checks=[])
+        watch = lambda: pr_watch.watch_once(self.board, "demo", self.gh, drafts=True)  # noqa: E731
+        line, = watch()
+        self.assertRegex(line, rf"^#5 submitted: read {TASK} at {self.head[:12]}")
+        self.answer(line.split()[3], [blocker(severity="concern")])
+        self.assertEqual(watch(), [f"#5 posted: COMMENT at {self.head[:12]}"])
+        self.assertEqual(self.fake.readied, [])
+        self.fake.pull["draft"] = False
+        self.assertEqual(watch(), [f"#5 posted: APPROVE at {self.head[:12]}"])
+        self.assertEqual(self.posted_events(), ["COMMENT", "APPROVE"])
+
     def test_a_project_without_the_flag_still_skips_a_draft(self):
         self.configure(drafts=None, light_checks=[])
         self.assertEqual(self.watch(), ["#5 skipped: a draft"])

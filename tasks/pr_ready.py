@@ -78,8 +78,9 @@ def step(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
 
 def after_ready(board: Board, proj: Project, pull: dict) -> None:
     """A pull request out of draft sets aside the COMMENT its draft read got, so the read at the
-    head is reviewed again with the approval rules of a pull request that is ready."""
-    if not proj.draft_ready or pull["draft"]:
+    head is reviewed again with the approval rules of a pull request that is ready; whatever the
+    project's drafts value, since pr-watch's --drafts reads the drafts of a project with none."""
+    if pull["draft"]:
         return
     path, record = _record(board, proj, pull)
     if record and pr_review.draft_clean(record["review"]):
