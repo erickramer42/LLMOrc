@@ -128,6 +128,45 @@ ALLOWED = [
     "git switch -c \"$B\"", "git log -c $SHA", "git config --get alias.ci", "env -u GIT_CONFIG_GLOBAL git status",
     "echo \"HOME=$HOME\"", "git grep -n update-ref", "git log --oneline --grep commit-tree",
     "echo x > f\ngit rev-parse --git-path hooks", "echo $((1 + (2 * 3)))", "((i = (1) + 2))",
+    "echo $((1 + 2)) 'a; git push origin main'", "bash --rcfile cmd -c \"git commit -m 'a -n b'\"",
+    "for ((i = 0; i < 3; i++)); do git status; done", "cat <<$'EOF\\0x'\nhi\nEOF\ngit status",
+]
+ALLOWED_POWERSHELL = ["bash -c \"echo `$HOME; git status\"", "cmd /c \"git log -n 1\"", "git commit -m \"a`tb\""]
+READ_AS_RUN = [
+    ("Bash", "eval x=$((1<<2)) 'git push --force'", "force-push"),
+    ("Bash", "eval x=$((1+1)) 'git commit -n -m x'", "job-no-no-verify"),
+    ("Bash", "eval x=$(( 1 )) 'git -c core.hooksPath=/x commit -m x'", "job-no-hookspath"),
+    ("Bash", "eval x=$((1)) 'git checkout -- f.txt'", "restore-by-checkout"),
+    ("Bash", "eval : $((1)) '; git push --force'", "force-push"),
+    ("Bash", "bash -c $((1))'; git push --force'", "force-push"),
+    ("Bash", "sh -c $((0))';git commit -n -m x'", "job-no-no-verify"),
+    ("Bash", "powershell -c $((1)) '; git push -f'", "force-push"),
+    ("Bash", "pwsh -c $((1)) '; git push -f'", "force-push"),
+    ("Bash", "eval \"x=$((1))\" 'git push --force'", "force-push"),
+    ("Bash", "eval 'true;' 'git push -f'", "force-push"),
+    ("Bash", "((: $'\\''; git commit \"-n\" -m x); : ')) #')", "job-no-no-verify"),
+    ("Bash", "((: $'\\''; git push --\"force\" origin x); : ')) #')", "force-push"),
+    ("Bash", "((echo $'\\'' ; git commit \"-n\" -m x; echo $'\\'' ); true) ; echo ')) #'", "job-no-no-verify"),
+    ("Bash", "bash --rcfile powershell -c 'git pu\\sh origin main'", "job-no-trunk-or-tag-push"),
+    ("Bash", "bash --rcfile cmd -c \"git push origin 'main'\"", "job-no-trunk-or-tag-push"),
+    ("Bash", "bash --rcfile cmd -c \"git commit '-n' -m x\"", "job-no-no-verify"),
+    ("Bash", "bash 2>cmd -c \"git commit '-n' -m x\"", "job-no-no-verify"),
+    ("Bash", "bash 2>&1 --rcfile powershell -c 'git pu\\sh origin main'", "job-no-trunk-or-tag-push"),
+    ("Bash", "bash $(true) --rcfile powershell -c 'git pu\\sh origin main'", "job-no-trunk-or-tag-push"),
+    ("Bash", "x=$(bash 2>&1 --rcfile powershell -c 'git pu\\sh origin main')", "job-no-trunk-or-tag-push"),
+    ("Bash", "cmd /c \"sed -''i\"", "sed-in-place"),
+    ("PowerShell", "python -c \"print($(1+1))\"", "script-in-shell-string"),
+    ("Bash", "python -c \"print($(1+1))\"", "script-in-shell-string"),
+    ("PowerShell", "bash -c \"cat <<\\$'EOF\\0x'\nhi\nEOF\ngit push -f\"", "force-push"),
+    ("Bash", "bash --rcfile cmd -c \"git push --'force' origin x\"", "force-push"),
+    ("Bash", "bash --rcfile cmd -c \"echo '\\\"' ; git push origin main; echo '\\\"'\"", "job-no-trunk-or-tag-push"),
+    ("PowerShell", "bash -c \"git pu`sh -f\"", "force-push"),
+    ("PowerShell", "bash -c \"git c`ommit -n -m x\"", "job-no-no-verify"),
+    ("PowerShell", "sh -c \"git push origin ma`in\"", "job-no-trunk-or-tag-push"),
+    ("PowerShell", "bash -c \"git push origin ma`in\"", "job-no-trunk-or-tag-push"),
+    ("PowerShell", "cmd /c \"git pu`sh -f\"", "force-push"),
+    ("PowerShell", "cmd /c \"git push origin ma`in\"", "job-no-trunk-or-tag-push"),
+    ("Bash", "bash -c \"cat <<\\$'EOF\\0x'\nhi\nEOF\ngit push -f\"", "force-push"),
 ]
 
 
@@ -158,9 +197,16 @@ class JobSpellingTests(unittest.TestCase):
                     self.assertIn(rule, self.hit(tool, command))
 
     def test_ordinary_commands_pass_every_job_rule(self):
-        for command in ALLOWED:
-            with self.subTest(command):
-                self.assertEqual(self.hit("Bash", command), [])
+        for tool, commands in (("Bash", ALLOWED), ("PowerShell", ALLOWED_POWERSHELL)):
+            for command in commands:
+                with self.subTest(command, tool=tool):
+                    self.assertEqual(self.hit(tool, command), [])
+
+    def test_an_arithmetic_word_quote_or_escape_hides_no_call_the_shell_runs(self):
+        rules = self.rules + self.example
+        for tool, command, rule in READ_AS_RUN:
+            with self.subTest(command, tool=tool):
+                self.assertIn(rule, self.hit(tool, command, rules))
 
     def test_a_redirect_arithmetic_or_backtick_hides_no_example_rule_hit(self):
         for command, rule in (("git push 2>&1 --force origin x", "force-push"), ("git push origin x 2>&1 -f", "force-push"),

@@ -37,6 +37,12 @@ NAME_RUNS = re.compile(r"([\w.-]+)|[^\w.-]+")
 SPACE_RUNS = re.compile(r"(\s+)|\S+")
 TEE = re.compile(r"\btee$")
 NESTED = -2
+PS_TICK = re.compile(r"`(u\{[0-9a-fA-F]{1,6}\}|.)", re.S)
+PS_SIMPLE = {"0": "\0", "a": "\a", "b": "\b", "e": "\x1b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
+VALUE_BEFORE = re.compile(r"[<>=]")
+EVENTS = re.compile(r"[;&|\n(`)]")
+COMMAND_STATE = ("found", "nonblank", "name", "shell", "value", "reopen", "flag", "flag_letters", "flag_c")
+WORD_FED = "_"
 
 
 def _blank(text: str) -> str:
@@ -105,7 +111,8 @@ class _Head(NamedTuple):
 def _head(text: str, i: int) -> Optional[_Head]:
     """The heredoc head at text[i]: the index after it, its delimiter as the shell reads the whole word (quotes and
     escapes removed, so `E"O"F` is `EOF` and `E+F` stays whole; a `$'...'` part decoded and a `$"..."` part read as `"..."`,
-    so `$'EOF'` is `EOF`; a `$(...)` or backtick part kept as written), whether leading tabs are stripped, and whether any
+    so `$'EOF'` is `EOF`, and a NUL ending the word, so `$'EOF\0x'` is `EOF`; a `$(...)` or backtick part kept as written),
+    whether leading tabs are stripped, and whether any
     part of the word was quoted; None when no word follows."""
     start = HEREDOC_START.match(text, i)
     if start is None:
@@ -141,20 +148,23 @@ def _head(text: str, i: int) -> Optional[_Head]:
             j += 1
     if not word:
         return None
-    return _Head(j, "".join(word), start.group(1) == "-", quoted)
+    return _Head(j, "".join(word).split("\0", 1)[0], start.group(1) == "-", quoted)
 
 
 def _arith_end(text: str, i: int) -> int:
     """The index after the `))` closing an arithmetic `$((` or `((` whose text starts at i, or -1 when none closes it; a
-    `<<` in it is a shift, and a quote or substitution in it is passed whole. NESTED when the inner parenthesis closes before the outer one, as `((a); b)`, which bash reads
-    as nested subshells or a substitution holding one."""
+    `<<` in it is a shift, and a double quote or substitution in it is passed whole. NESTED when the inner parenthesis
+    closes before the outer one, as `((a); b)`, which bash reads as nested subshells or a substitution holding one, and
+    when a single quote (no arithmetic holds one, as `$'\''` shows) leaves it in doubt, so its text is read as code."""
     depth = 2
     while i < len(text):
         c = text[i]
         if c == "\\":
             i += 2
             continue
-        if c in "'\"`" or text.startswith("$(", i) and not text.startswith("$((", i):
+        if c == "'":
+            return NESTED
+        if c in "\"`" or text.startswith("$(", i) and not text.startswith("$((", i):
             end = _backtick_end(text, i + 1) if c == "`" else _paren_end(text, i + 2) if c == "$" else _quote_end(text, i, False)
             if end < 0:
                 return -1
@@ -182,6 +192,18 @@ def _body(text: str, start: int, delimiter: str, tabs: bool) -> Tuple[int, int]:
     return n, n
 
 
+def _ps_one(found: "re.Match[str]") -> str:
+    code = found.group(1)
+    if len(code) > 1:
+        return chr(min(int(code[2:-1], 16), 0x10FFFF))
+    return PS_SIMPLE.get(code, code)
+
+
+def _ps_unescape(text: str) -> str:
+    """A PowerShell double-quoted string's text with its backtick escapes applied, as PowerShell passes it to a program."""
+    return PS_TICK.sub(_ps_one, text)
+
+
 def _paren_end(text: str, i: int) -> int:
     """The index of the parenthesis closing the one just before i, or -1."""
     depth, pending = 1, []
@@ -190,8 +212,8 @@ def _paren_end(text: str, i: int) -> int:
         if c == "\\":
             i += 2
             continue
-        if c in "'\"":
-            end = _quote_end(text, i, False)
+        if c in "'\"" or text.startswith("$'", i):
+            end = _ansi_end(text, i + 2) if c == "$" else _quote_end(text, i, False)
             if end < 0:
                 return -1
             i = end
@@ -241,6 +263,8 @@ class _Seen:
     def __init__(self) -> None:
         self.words = ["", ""]
         self.in_word = False
+        self.last = ""
+        self.stack: List[Tuple[dict, List[int]]] = []
         self.command()
 
     def command(self) -> None:
@@ -248,6 +272,8 @@ class _Seen:
         self.nonblank = False
         self.name = ""
         self.shell = ""
+        self.value = ""
+        self.reopen = False
         self.flag, self.flag_letters, self.flag_c = "", True, False
 
     def feed(self, piece: str) -> None:
@@ -259,22 +285,52 @@ class _Seen:
             else:
                 self.words = [self.words[1], (" " + run.group())[-7:]]
                 self.in_word = True
-        parts = SEPARATORS.split(piece)
-        if len(parts) > 1:
-            self.command()
-        self.grow(parts[-1])
+        pos = 0
+        for found in EVENTS.finditer(piece):
+            k, c = found.start(), found.group()
+            before = piece[k - 1] if k else self.last
+            if c in "&|" and before in "<>" or piece.startswith("&>", k):
+                continue
+            self.grow(piece[pos:k + (c == ")")])
+            pos = k + 1
+            if c == ")":
+                self.close_paren()
+            elif c == "(" and before == "$":
+                self.stack.append((self.state(), [0]))
+                self.command()
+            else:
+                if c == "(" and self.stack:
+                    self.stack[-1][1][0] += 1
+                self.command()
+        self.grow(piece[pos:])
+        self.last = piece[-1:] or self.last
+
+    def state(self) -> dict:
+        return {key: getattr(self, key) for key in COMMAND_STATE}
+
+    def close_paren(self) -> None:
+        """A `)` closing a subshell inside a substitution, or the substitution itself, after which the command that holds
+        it reads on as it stood before the `$(`."""
+        if not self.stack:
+            return
+        if self.stack[-1][1][0]:
+            self.stack[-1][1][0] -= 1
+            return
+        for key, value in self.stack.pop()[0].items():
+            setattr(self, key, value)
 
     def grow(self, text: str) -> None:
-        for run in NAME_RUNS.finditer(text):
-            if run.group(1):
-                self.name = (self.name + run.group())[:NAME_MAX + 1]
-            else:
-                self.close_name()
         for run in SPACE_RUNS.finditer(text):
             if run.group(1):
+                self.close_name(run.group())
                 self.close_flag()
                 continue
             chunk = run.group()
+            for part in NAME_RUNS.finditer(chunk):
+                if part.group(1):
+                    self.name = (self.name + part.group())[:NAME_MAX + 1]
+                else:
+                    self.close_name(part.group())
             rest = chunk if self.flag else chunk[1:]
             self.flag = (self.flag + chunk)[:4]
             self.flag_letters = self.flag_letters and bool(LETTERS.fullmatch(rest))
@@ -286,16 +342,24 @@ class _Seen:
             return set()
         return {kind for kind, name in NAMES if name.fullmatch(self.name)}
 
-    def close_name(self) -> None:
+    def close_name(self, after: str) -> None:
+        """The name just ended by after; a shell name sets the shell that receives the command's strings when it is the
+        first named, or the first after a shell's -c or /c, and is not a directory, a redirect target or a value."""
         kinds = self.named()
-        if "shell" in kinds:
-            self.shell = self.name.lower()
+        if "shell" in kinds and (not self.shell or self.reopen) and not self.value and after[:1] not in "/\\":
+            self.shell, self.reopen = self.name.lower(), False
         self.found |= kinds
+        mark = VALUE_BEFORE.findall(after)
+        if self.name or mark:
+            self.value = mark[-1] if mark else ""
+        elif after.isspace() and self.value == "=":
+            self.value = ""
         self.name = ""
 
     def shell_mode(self) -> str:
-        """How the last shell named in the command reads a string it runs: "ps", "cmd", "sh", or "" when none is named."""
-        name = self.shell or (self.name.lower() if "shell" in self.named() else "")
+        """How the shell that receives the command's strings reads one it runs: "ps", "cmd", "sh", or "" when none is
+        named."""
+        name = self.shell or (self.name.lower() if "shell" in self.named() and not self.value else "")
         name = name[:-4] if name.endswith(".exe") else name
         return "ps" if name in ("pwsh", "powershell") else "cmd" if name == "cmd" else "sh" if name else ""
 
@@ -306,6 +370,7 @@ class _Seen:
     def close_flag(self) -> None:
         if self.flagged():
             self.found.add("flag")
+            self.reopen = bool(self.shell)
         self.flag, self.flag_letters, self.flag_c = "", True, False
 
     def has(self, kind: str) -> bool:
@@ -331,16 +396,18 @@ class _Scan:
         self.out: List[str] = []
         self.seen = _Seen()
         self.i = 0
-        self.open = False
+        self.open = self.heredoc_open = False
         self.pending: List[Tuple[str, bool, bool, bool]] = []
         self.pipes: Optional[List[Tuple[int, int]]] = None
         self.shells: Optional[List[Tuple[int, int]]] = None
         self.stops: List[int] = []
         self.lines: List[int] = []
 
-    def emit(self, piece: str) -> None:
+    def emit(self, piece: str, word: bool = False) -> None:
+        """Write piece; a word (an arithmetic, a code string or a substitution) is one word of the current command, so
+        what it holds does not end the command or name its shell."""
         self.out.append(piece)
-        self.seen.feed(piece)
+        self.seen.feed(WORD_FED if word else piece)
 
     def rest(self, start: int) -> None:
         """An unclosed quote or substitution: the rest stays as written, and the command is marked open."""
@@ -356,21 +423,27 @@ class _Scan:
         scan = _Scan(text, ps, self.targets, expand or self.expand_live, everything, self.unescape, self.lift, cmd)
         found = scan.run()
         self.substituted = self.substituted or scan.substituted
+        if scan.heredoc_open:
+            self.open = self.heredoc_open = True
         return found
 
-    def code(self, text: str) -> str:
-        """A string the shell runs, read with the escapes and quotes of the shell named to run it."""
+    def code(self, text: str, ps_quoted: bool = False) -> str:
+        """A string the shell runs, read with the escapes and quotes of the shell that receives it; a PowerShell
+        double-quoted one given to bash, sh or cmd is read after PowerShell applies its backtick escapes."""
         mode = "" if self.all_live or self.seen.has("eval") else self.seen.shell_mode()
+        if ps_quoted and mode in ("sh", "cmd"):
+            text = _ps_unescape(text)
         return self.sub(text, True, mode=mode)
 
-    def substitution(self, code: str) -> str:
+    def substitution(self, code: str, mark: str) -> str:
         """The text a substitution's code leaves in place: the code between newlines, or with lift a blank where it stood
-        and the code after the whole command, so the words around it stay one command."""
+        and the code after the whole command, so the words around it stay one command; each after the substitution's
+        first character, its `$` or backtick, which a rule on a substitution in a string reads."""
         self.substituted = True
         if not self.lift:
-            return "\n" + code + "\n"
+            return mark + "\n" + code + "\n"
         self.lifted.append(code)
-        return " "
+        return mark + " "
 
     def pipe_after(self, i: int) -> bool:
         """Whether the text from i to the next `;`, `&` or newline pipes into a shell."""
@@ -421,7 +494,7 @@ class _Scan:
         if end < 0:
             self.open = True
             return text[i:], len(text)
-        return self.substitution(self.sub(text[i + kind:end])), end + 1
+        return self.substitution(self.sub(text[i + kind:end]), text[i]), end + 1
 
     def single(self) -> None:
         s, i = self.s, self.i
@@ -431,7 +504,7 @@ class _Scan:
             return
         inner = s[i + 1:end]
         if self.string_is_code(end + 1):
-            self.emit("'\n" + self.code(inner) + "\n'")
+            self.emit("'\n" + self.code(inner) + "\n'", word=True)
         elif self.string_is_target():
             self.emit("'" + inner + "'")
         else:
@@ -459,7 +532,7 @@ class _Scan:
         inner = s[i + 1:end] if self.ps else CONTINUATION.sub("", s[i + 1:end])
         if self.string_is_code(end + 1):
             code = inner if self.ps else re.sub(r'\\(["\\$`])', r"\1", inner)
-            self.emit('"\n' + self.code(code) + '\n"')
+            self.emit('"\n' + self.code(code, self.ps) + '\n"', word=True)
         elif self.string_is_target():
             self.emit(s[i:end + 1])
         elif not self.targets and ("$(" in inner or "`" in inner and not self.ps) and not self.literal_space(inner):
@@ -517,7 +590,7 @@ class _Scan:
         raw = s[self.i + 2:i]
         text = _ansi(raw)
         if self.string_is_code(i + 1):
-            self.emit("$'\n" + self.code(text) + "\n'")
+            self.emit("$'\n" + self.code(text) + "\n'", word=True)
         elif self.targets or any(c.isspace() for c in text):
             self.emit("$'" + _blank(raw) + "'")
         else:
@@ -570,7 +643,7 @@ class _Scan:
         if end < 0:
             self.rest(i)
             return
-        self.emit(self.substitution(self.sub(s[i + kind:end], True, True)))
+        self.emit(self.substitution(self.sub(s[i + kind:end], True, True), s[i]), word=True)
         self.i = end + 1
 
     def process_substitution(self) -> None:
@@ -595,7 +668,7 @@ class _Scan:
             self.emit(self.s[self.i:start])
             self.i = start
             return
-        self.emit(self.s[self.i:start] + self.arith_text(self.s[start:end - 2]) + "))")
+        self.emit(self.s[self.i:start] + self.arith_text(self.s[start:end - 2]) + "))", word=True)
         self.i = end
 
     def arith_text(self, text: str) -> str:
@@ -634,16 +707,16 @@ class _Scan:
 
     def bodies(self) -> None:
         """The bodies of the heredocs opened on the line just ended; one whose delimiter never comes marks the command
-        open, since its body would swallow every line after it."""
+        open, since its body would swallow every line after it, and is read as code so the refusal names any rule in it."""
         s = self.s
         self.emit("\n")
         self.i += 1
         for delimiter, tabs, quoted, shell in self.pending:
             end, after = _body(s, self.i, delimiter, tabs)
             if end == len(s):
-                self.open = True
+                self.open = self.heredoc_open = True
             body = s[self.i:end]
-            if shell:
+            if shell or end == len(s):
                 self.emit(self.sub(body) + "\n")
             elif not quoted:
                 self.emit(self.blanked_body(body) + "\n")
@@ -725,9 +798,12 @@ class _Scan:
 
     def cmd_char(self, c: str) -> None:
         """cmd's `^` escape (with unescape the character it escapes stands, a separator or space blanked) and its `'`,
-        which quotes nothing."""
+        which quotes nothing for cmd; with unescape a `'` drops, as an MSYS program such as sed reads its arguments."""
         s, i = self.s, self.i
         ahead = s[i + 1:i + 2] if c == "^" else ""
+        if c == "'" and self.unescape:
+            self.i = i + 1
+            return
         if not ahead or not self.unescape:
             piece = s[i:i + 1 + len(ahead)]
         else:
