@@ -70,7 +70,7 @@ def _end_head(q: test_lock.Queue, tests: test_lock.Queue, mine: str) -> None:
 
 
 def take_both(slot: build_lock.BuildLock, tests: test_lock.Queue, priority: bool, label: str, command: str,
-              say=print, bound_s: float | None = None) -> None:
+              say=print, bound_s: float | None = None, until=None) -> bool:
     """Waits, holding nothing, until this run is first in the build line and in the test line with a place free in
     each; then takes the build place, waits for the memory floor holding that place alone, and takes the test lock.
     A test lock someone took in between gives the build place back, the ticket kept where it stood, and the wait goes
@@ -88,7 +88,8 @@ def take_both(slot: build_lock.BuildLock, tests: test_lock.Queue, priority: bool
     does so too or has held back tests-only runs that have not gone through yet (`_keep_head`). A run that is not
     urgent, or not the one, lets the test line by through those waits. A slot that counts in a pool takes its place in
     the pool first, as a build does, and holds it through this wait: every run takes a pool place before a place in
-    the slot, so two such runs never wait on each other."""
+    the slot, so two such runs never wait on each other. True once both are taken; False, holding nothing, once
+    `until()` holds while it waits."""
     bound = BOUND_POLLS * test_lock.POLL_S if bound_s is None else bound_s
     build_prio = priority or slot.priority
     q = slot.q
@@ -99,7 +100,7 @@ def take_both(slot: build_lock.BuildLock, tests: test_lock.Queue, priority: bool
         tests.enter(priority)
     if q.held is not None:
         if tests.attempt(priority, label):
-            return
+            return True
         slot.give_back()
     if q.ticket is None:
         q.enter(build_prio)
@@ -125,9 +126,11 @@ def take_both(slot: build_lock.BuildLock, tests: test_lock.Queue, priority: bool
                     _end_head(q, tests, mine)
                 if tests.attempt(priority, label):
                     done = True
-                    return
+                    return True
                 slot.give_back()
                 gave += 1
+            if until is not None and until():
+                return False
             q.say_gone(say)
             tests.say_gone(say)
             text = f"{slot.what()}: {q.waiting_text(True)}; test lock: {tests.waiting_text(True)}"
@@ -157,6 +160,14 @@ def lend(slot: build_lock.BuildLock, outer: test_lock.Lent, priority: bool, comm
 def same_line(outer: test_lock.Lent, tests: test_lock.Queue) -> bool:
     """Whether the test lock a command this run sits inside holds is this queue's own, in the same state folder."""
     return outer.name == tests.name and build_lock.normal(str(outer.root)) == build_lock.normal(str(tests.root))
+
+
+def held_around(env: dict, tests: test_lock.Queue) -> bool:
+    """Whether a command this run sits inside holds this queue's test lock now (`test_lock.lent`); read again while the
+    run waits, since that lock may be lent to the line when the run starts (a sibling nested run lent it) and back
+    with the holder later, and the holder waits on this run."""
+    outer = test_lock.lent(env, tests)
+    return outer is not None and same_line(outer, tests)
 
 
 def inside(slot: build_lock.BuildLock, building: bool, priority: bool, command: str, env: dict,

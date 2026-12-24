@@ -503,7 +503,7 @@ def review_command(args) -> int:
     except (review.ReviewError, OSError, ValueError, KeyError, TypeError) as exc:
         print(f"cannot list review items: {exc}", file=sys.stderr)
         return 2
-    status = 1 if any(i.state == review.HOLDS for i in rep.items) else 0
+    status = 1 if any(i.state in review.UNSETTLED for i in rep.items) else 0
     running = args.pr in prs.fixing(proj)
     if args.json:
         return _json(review.as_json(rep) | {"fix_running": running, "digest": review.describe(rep)}, status)

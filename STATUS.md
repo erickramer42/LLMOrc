@@ -116,3 +116,7 @@ holds their history).
   owner-armed approval rests on it: a rewritten record with well-formed lines can make the dispatcher's arm read as the
   owner's. The job deny rules cannot hold against a job running as that user; the structural fix keeps the record
   where only the dispatcher's account can write it.
+- **#43** A detached dispatch runner started inside a turn step falls back into the step's job object (its breakaway
+  is refused), so a stop or a hard kill of the step ends it. The job cannot allow breakaway: Git Bash then starts
+  every native child outside the job, and the step's tree escapes. A fix starts the runner from outside the job, by
+  WMI `Win32_Process.Create` or a parent-process attribute naming a process outside it.

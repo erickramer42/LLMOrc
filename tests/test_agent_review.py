@@ -149,6 +149,27 @@ class HeadCheckTest(unittest.TestCase):
             review.check(items, Repo(tmp, sha))
         self.assertEqual([(i.file, i.state, i.line) for i in items], rows)
 
+    def test_an_older_heads_item_whose_cited_line_moved_is_stale_at_head_and_never_settled(self):
+        before = "int x;\nthe quoted code\nint y;\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            old = clone(Path(tmp), {"a.cpp": before, "b.cpp": before})
+            new = clone(Path(tmp), {"a.cpp": "int w;\n" + before})
+            items = [review.Item("blocker", f, "the quoted code", f"claim about {f}", head, False)
+                     for f, head in (("a.cpp", old), ("b.cpp", old), ("a.cpp", new))]
+            items[2].quote = "int w;"
+            review.check(items, Repo(tmp, new))
+        self.assertEqual([(i.state, i.line, i.cited) for i in items],
+                         [(review.STALE, 3, 2), (review.HOLDS, 2, None), (review.HOLDS, 1, None)])
+        rep = review.Report(9, new, "open", {"head": new, "standing": [], "review": {"event": "REQUEST_CHANGES", "posted_utc": "2026-12-24T00:00:00Z"}},
+                            items)
+        out = review.describe(rep)
+        self.assertIn("3 open, 2 hold", out[0])
+        self.assertEqual(out[1], f"1 stale at head: not settled, it still blocks an approve; {review.STALE_FIX}")
+        self.assertIn(f"- [1] blocker stale at head a.cpp:3 (cited at line 2 of {old[:8]}) [from {old[:8]}]: claim about a.cpp", out)
+        self.assertEqual(review.describe_holds(rep)[-2:], [
+            f"- [1] blocker stale at head a.cpp:3 (cited at line 2 of {old[:8]}): claim about a.cpp", review.STALE_FIX])
+        self.assertIn(review.STALE, review.UNSETTLED)
+
 
 class CommandTest(unittest.TestCase):
     def setUp(self):
@@ -209,6 +230,15 @@ class CommandTest(unittest.TestCase):
                                   "--json", "headRefOid,state"]])
         self.assertEqual(status, 1)
         self.assertTrue(out.startswith(f"review #126 at {self.sha[:12]} (open): "))
+
+    def test_an_item_stale_at_head_alone_still_exits_one(self):
+        item = review.Item("blocker", "a.cpp", "q", "claim", "0" * 40, False, review.STALE, 3, cited=2)
+        rep = review.Report(126, self.sha, "head given", {"head": "0" * 40, "standing": [],
+                                                          "review": {"event": "REQUEST_CHANGES", "posted_utc": "2026-12-24T00:00:00Z"}}, [item])
+        with mock.patch.object(review, "report", return_value=rep):
+            status, out, _ = self.run_cli("126", "--head", self.sha)
+        self.assertEqual(status, 1)
+        self.assertIn("stale at head a.cpp:3", out)
 
     def test_nothing_holding_exits_zero(self):
         empty = git(self.tmp / "clone", "-c", "user.name=t", "-c", "user.email=t@example.invalid",

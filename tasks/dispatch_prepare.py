@@ -47,6 +47,27 @@ class Stale(JobError):
     """The command's {tree}/ file is missing from a branch's tree that the trunk holds: the job's fault, never the block's."""
 
 
+class Failed(JobError):
+    """The command ran and failed, ran over its time or could not start, with the trunk's head at the failure (None when git cannot read it)."""
+
+    def __init__(self, message: str, trunk: Optional[str] = None):
+        super().__init__(message)
+        self.trunk = trunk
+
+
+def trunk_head(cfg: Config, where: Path, run: Callable = subprocess.run) -> Optional[str]:
+    """The sha of origin/<trunk> as the checkout at where knows it, None when git cannot read it."""
+    out = run(["git", "-C", str(where), "rev-parse", "--verify", "--quiet", f"origin/{cfg.trunk}"],
+              capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+    sha = (out.stdout or "").strip()
+    return sha if out.returncode == 0 and sha else None
+
+
+def failed_fields(exc: Exception) -> dict:
+    """The record fields of a job blocked on its prepare command: the mark and the trunk's head it failed at; none for any other error."""
+    return {"prepare_failed": True, "prepare_trunk": exc.trunk} if isinstance(exc, Failed) else {}
+
+
 def stale(cfg: Config, rec: dict, tree: Path, run: Callable = subprocess.run) -> Optional[str]:
     """For a job on an existing branch (a resumed round or a fix), the line saying that a {tree}/ file of the prepare command
     (its program, or a shell's script) is missing from the tree because the branch's base predates it, with the way out; None
@@ -74,7 +95,11 @@ def prepare(cfg: Config, proj, rec: dict, tree: Path, run: Callable = subprocess
     said = stale(cfg, rec, tree, run)
     if said:
         raise Stale(said)
-    return _run(cfg, proj, rec, tree, run)
+    try:
+        return _run(cfg, proj, rec, tree, run)
+    except Failed as exc:
+        exc.trunk = trunk_head(cfg, tree, run)
+        raise
 
 
 def _run(cfg: Config, proj, rec: dict, tree: Path, run: Callable) -> str:
@@ -84,15 +109,15 @@ def _run(cfg: Config, proj, rec: dict, tree: Path, run: Callable) -> str:
             done = run(words, cwd=str(tree), capture_output=True, text=True, encoding="utf-8", errors="replace",
                        timeout=cfg.prepare.timeout_min * 60, env=process_env(cfg))
         except subprocess.TimeoutExpired:
-            raise JobError(f"dispatch.prepare ({words[0]}) ran over {cfg.prepare.timeout_min} min in {tree}: raise timeout_min or fix the command") from None
+            raise Failed(f"dispatch.prepare ({words[0]}) ran over {cfg.prepare.timeout_min} min in {tree}: raise timeout_min or fix the command") from None
         except (OSError, subprocess.SubprocessError) as exc:
-            raise JobError(f"dispatch.prepare could not start {words[0]}: {exc}") from None
+            raise Failed(f"dispatch.prepare could not start {words[0]}: {exc}") from None
     if done.returncode != 0:
         tail = " ".join(((done.stdout or "") + (done.stderr or "")).split())[-TAIL_CHARS:]
         error = f"dispatch.prepare ({words[0]}) exited {done.returncode} in {tree}: {tail}"
         if done.returncode in NOT_RUN:
             _record(cfg, False, error, "run")
-        raise JobError(error)
+        raise Failed(error)
     if barred(cfg):
         _record(cfg, True, "", "run")
     return f"prepared the build tree in {tree}"
