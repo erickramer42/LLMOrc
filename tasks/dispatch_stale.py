@@ -30,7 +30,7 @@ def reason(cfg: Config, item: dispatch_queue.Item, records: List[dict], run: Cal
 
 def skip(cfg: Config, item: dispatch_queue.Item, why: str, notify: Callable[[str, str], str]) -> dict:
     """The item's record written as stale with the reason, and report_to told in one line."""
-    rec = dispatch_state.new_record(item.id, "task", item.text, item.model, item.effort, item.safety, item.area, intent=item.intent, report=item.report)
+    rec = dispatch_state.new_record(item.id, "task", item.text, item.model, item.effort, item.safety, item.area, intent=item.intent, report=item.report, docs=item.docs)
     if item.key:
         rec["roadmap"] = item.key
     rec.update(state=STATE, note=why, ended=dispatch_state.stamp())

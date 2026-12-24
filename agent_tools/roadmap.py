@@ -25,7 +25,7 @@ REPLACE_WAIT_S = 5.0
 ASK = "ask the coordinator"
 FILLER = frozenset({"a", "an", "the", "of", "for", "to", "and", "in", "on", "with", "is", "are"})
 SLUG_WORDS = 4
-TAG_FORM = "<model> <effort> [safety] [report] [area=<word>] [slug=<word>] [after=<id>] [size=<S..L>]"
+TAG_FORM = "<model> <effort> [safety] [report] [docs] [area=<word>] [slug=<word>] [after=<id>] [size=<S..L>]"
 
 
 class RoadmapError(Exception):

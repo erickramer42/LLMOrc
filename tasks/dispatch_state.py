@@ -48,7 +48,7 @@ def record_path(state_dir: Path, rec: dict) -> Path:
 
 
 def new_record(item_id: str, kind: str, text: str, model: str, effort: str, safety: bool, area: Optional[str],
-               rnd: int = 0, intent: Optional[str] = None, report: bool = False) -> dict:
+               rnd: int = 0, intent: Optional[str] = None, report: bool = False, docs: bool = False) -> dict:
     return {"item": item_id, "kind": kind, "text": text, "hash": hashlib.sha256(text.encode("utf-8")).hexdigest()[:12],
             "model": model, "effort": effort, "safety": safety, "area": area, "round": rnd,
             "branch": f"dispatch/{item_id}", "worktree": None, "runner_pid": None, "runner_start": None, "client_pid": None,
@@ -56,7 +56,12 @@ def new_record(item_id: str, kind: str, text: str, model: str, effort: str, safe
             "pr": None, "head": None, "lane": None, "log": None, "reported": None, "note": None, "stop": None, "denials": 0, "first_denial": None,
             "fault": None, "holder": None, "retry": None, "prev_worktree": None, "hand_armed": False, "rechecks": 0, "recheck_told": False,
             "waits": {}, "wait_min": 0.0, "intent": intent, "owner_armed": False, "question": None, "answer": None, "cold_wait_told": False, "cold_wait_since": None, "report": report,
-            "batch": None, "base": None}
+            "batch": None, "base": None, "docs": docs}
+
+
+def is_docs(rec: dict) -> bool:
+    """Whether the job is a docs job: its line is tagged docs or sits in area=docs."""
+    return bool(rec.get("docs")) or rec.get("area") == "docs"
 
 
 def write(state_dir: Path, rec: dict, sleep: Callable[[float], None] = time.sleep) -> None:
@@ -150,7 +155,7 @@ def cap_skipped(records: List[dict]) -> set:
 def carry(new: dict, rec: dict) -> dict:
     """A later round of the same job keeps its branch, its batch, the branch it was cut from, and the batch it left with the
     head of the earlier members' commits."""
-    new.update(branch=rec["branch"], batch=rec.get("batch"), base=rec.get("base"))
+    new.update(branch=rec["branch"], batch=rec.get("batch"), base=rec.get("base"), docs=bool(rec.get("docs")))
     if rec.get("left_batch"):
         new.update(left_batch=rec["left_batch"], left_from=rec.get("left_from"))
     return new

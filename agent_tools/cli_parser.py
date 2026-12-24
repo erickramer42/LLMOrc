@@ -346,7 +346,7 @@ def _add_project_commands(sub) -> None:
                                         "coordinator's")
     rp.add_argument("action", choices=("list", "take", "done", "check", "add", "intake", "rank", "ready", "snapshot"))
     rp.add_argument("id", nargs="?", help="the item's id (take, done, add, rank, ready; intake: default from the title)")
-    rp.add_argument("tag", nargs="?", help="ready: the dispatcher's tag, <model> <effort> [safety] [report] [area=..] "
+    rp.add_argument("tag", nargs="?", help="ready: the dispatcher's tag, <model> <effort> [safety] [report] [docs] [area=..] "
                                            "[slug=..] [after=..] [size=..]")
     rp.add_argument("--clear", action="store_true", help="ready: take the item out of the dispatcher's queue")
     rp.add_argument("--lane", help="take: the lane taking the item")

@@ -26,6 +26,12 @@ class Prepare(NamedTuple):
     timeout_min: int = 90
 
 
+class Docs(NamedTuple):
+    only: Tuple[str, ...]
+    lint: Tuple[str, ...] = ()
+    timeout_min: int = 5
+
+
 class Config(NamedTuple):
     project: str
     repo: Path
@@ -66,6 +72,7 @@ class Config(NamedTuple):
     done_when: bool = False
     max_size: Optional[str] = None
     fix_models: Tuple[str, ...] = ()
+    docs: Optional[Docs] = None
 
     def budget(self, key: str) -> Optional[float]:
         return dict(self.budgets).get(key)
@@ -186,6 +193,21 @@ def _prepare(value, name: str) -> Optional[Prepare]:
     return Prepare(tuple(command), tuple(skip), minutes)
 
 
+def _docs(value, name: str) -> Optional[Docs]:
+    problem = (f"project {name!r}: dispatch.docs takes {{\"only\": [<program>, <argument>...] (the project's docs-only rule, run in the job's "
+               "worktree with {base} and {head} filled; it prints a line docs_only=true when the diff is docs alone), \"lint\": "
+               "[<program>, <argument>...] (optional: the docs lint the job's brief names), \"timeout_min\": <whole minutes> (optional, default 5)}")
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) - {"only", "lint", "timeout_min"}:
+        raise DispatchError(problem)
+    only, lint, minutes = value.get("only"), value.get("lint", []), value.get("timeout_min", 5)
+    words = (lambda v: isinstance(v, list) and all(isinstance(w, str) and w for w in v))
+    if not (words(only) and only and words(lint)) or isinstance(minutes, bool) or not isinstance(minutes, int) or minutes < 1:
+        raise DispatchError(problem)
+    return Docs(tuple(only), tuple(lint), minutes)
+
+
 def _note(value, name: str) -> Optional[Tuple[str, datetime]]:
     problem = (f"project {name!r}: dispatch.task_note takes {{\"text\": <a line for each job's brief>, "
                "\"until\": <an ISO date and time, local when it has no offset>}}")
@@ -225,7 +247,7 @@ def _admission(value, name: str) -> Tuple[bool, Optional[str]]:
 def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: Optional[Path] = None) -> Config:
     keys = ("client", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
             "budgets", "prices", "fix_rounds", "max_open", "batch_max", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "task_note",
-            "pause_fill", "prepare", "admission", "fix_models")
+            "pause_fill", "prepare", "admission", "fix_models", "docs")
     name = proj.name
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client", "settings_flag"} <= set(entry):
         raise DispatchError(f"project {name!r}: dispatch takes client, settings_flag, worktree_root and optional {', '.join(k for k in keys if k not in ('worktree_root', 'client', 'settings_flag'))}")
@@ -245,7 +267,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
         raise DispatchError(f"project {name!r}: dispatch.merge_method takes merge, squash or rebase, whichever the repository allows")
     done_when, max_size = _admission(entry.get("admission"), name)
     return Config(
-        done_when=done_when, max_size=max_size, fix_models=_models(entry.get("fix_models"), name),
+        done_when=done_when, max_size=max_size, fix_models=_models(entry.get("fix_models"), name), docs=_docs(entry.get("docs"), name),
         project=name, arm=arm, merge_method=method, owner=proj.owner, cold_wait_min=_count(entry, "cold_wait_min", 120, name),
         lean_after_min=_count(entry, "lean_after_min", 1, name) if "lean_after_min" in entry else None, repo=proj.root, github=proj.github, client=_client(entry, name),
         settings_flag=_flag(entry, "settings_flag", name),
