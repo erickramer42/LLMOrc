@@ -123,6 +123,7 @@ PUBLIC = [
      r"already|again)\s+)*(?:(?!need\b)\w+ed|" + IRREGULAR + r")\b", NARRATION),
     (r"^(?!\s*co-authored-by\s*:).*(?<![\w.+/-])(?!git@)[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b", EMAIL),
 ]
+SPAN_EXEMPT = {MODEL_NAME, OWNER_NAME, AI_VOICE, NARRATION}
 MESSAGE_RULES = SLOP + REVIEW_LABELS + LABELS + ATTRIBUTION + MODEL_NAMES + PUBLIC
 REVIEW_RULES = SLOP + LABELS + ATTRIBUTION + MODEL_NAMES + PUBLIC
 LOWER_NAME = "text after the subject colon starts with a capital letter"
@@ -227,7 +228,7 @@ def line_checks(prose: str, raw: str, rules: List[Tuple["re.Pattern", str]], ski
     for rx, name in rules:
         if skip_history and name.startswith("history"):
             continue
-        if name not in seen and rx.search(CODE_SPAN.sub("", prose) if name == MODEL_NAME else prose):
+        if name not in seen and rx.search(CODE_SPAN.sub("", prose) if name in SPAN_EXEMPT else prose):
             seen.add(name)
             out.append((name, raw))
     ok = BRITISH_OK | set(allow)

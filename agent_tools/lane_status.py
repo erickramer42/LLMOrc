@@ -1,4 +1,4 @@
-"""One lane's worktree, push state, verify slot and running precheck: git, the coordination table and local state files, read only."""
+"""One lane's worktree, push state, verify slot and running precheck: git, the coordination table and local state files, read only but for a dead waiter's queue ticket."""
 
 import ctypes
 import json
@@ -258,19 +258,30 @@ def _holder(path: Path) -> tuple[str, float] | None:
         return None
 
 
-def waiting(verify_dir: Path | None) -> list[str]:
-    """The queue's tickets in turn order, each as the tree it names, empty for a ticket that names none."""
+def waiting(verify_dir: Path | None, is_alive=alive, now: float | None = None) -> list[str]:
+    """The queue's tickets in turn order, each as the tree it names, empty for a ticket that names none. A ticket
+    whose waiter is gone (the lock holder's liveness rule) is removed as it is read, so a killed waiter leaves no place."""
+    from agent_tools import test_lock  # trap: test_lock imports this module at load
     try:
         names = sorted(p.name for p in (verify_dir / "verify.queue").iterdir() if p.is_file())
     except (OSError, TypeError):
         return []
-    found = [_holder(verify_dir / "verify.queue" / name) for name in names]
+    now = time.time() if now is None else now
+    me = test_lock.Who(0, 0, "")
+    kept = []
+    for name in names:
+        path = verify_dir / "verify.queue" / name
+        if test_lock.ticket_alive(path, me, now, is_alive):
+            kept.append(name)
+        else:
+            test_lock.discard(path)
+    found = [_holder(verify_dir / "verify.queue" / name) for name in kept]
     return [native(f[0]) if f and f[0] else "" for f in found]
 
 
-def place(verify_dir: Path | None, tree_path: str) -> int | None:
+def place(verify_dir: Path | None, tree_path: str, is_alive=alive) -> int | None:
     """The worktree's 1-based place in the verify queue, None when no ticket names it."""
-    line = waiting(verify_dir)
+    line = waiting(verify_dir, is_alive)
     mine = native(tree_path)
     return line.index(mine) + 1 if mine in line else None
 

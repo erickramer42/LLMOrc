@@ -372,13 +372,31 @@ class LanesTest(Case):
     def test_a_queued_ticket_names_its_place_and_an_empty_ticket_still_counts(self):
         queue = self.verify / "verify.queue"
         queue.mkdir(parents=True)
-        (queue / "1000-11").write_text("", encoding="utf-8")
-        (queue / "2000-22").write_text(f"{msys(self.repo.trees / 'wt-ahead')}\n", encoding="utf-8")
+        me = os.getpid()
+        (queue / f"1000-w{me}-{me}").write_text("", encoding="utf-8")
+        (queue / f"2000-w{me}-{me}").write_text(f"{msys(self.repo.trees / 'wt-ahead')}\n", encoding="utf-8")
         answer = self.read()
         self.assertIn("| verify: queued 2 of 2 |", self.line(answer, "wt-ahead"))
         self.assertIn("; verify queue 2 (1 naming no tree); ", lanes.header(answer))
         self.assertEqual(next(r.queued for r in answer.rows if r.status.lane == "havne3"), 2)
         self.assertIn("| verify: queued 2 of 2 |", self.find("havne3")[1])
+
+    def test_a_killed_waiters_ticket_is_gone_on_the_next_read_and_a_live_one_stays(self):
+        queue = self.verify / "verify.queue"
+        queue.mkdir(parents=True)
+        dead = subprocess.Popen([sys.executable, "-c", ""])
+        dead.wait()
+        me = os.getpid()
+        ghost = queue / f"1000-w{dead.pid}-{dead.pid}"
+        live = queue / f"2000-w{me}-{me}"
+        ghost.write_text(f"{msys(self.repo.trees / 'wt-pushed')}\n", encoding="utf-8")
+        live.write_text(f"{msys(self.repo.trees / 'wt-ahead')}\n", encoding="utf-8")
+        answer = self.read()
+        self.assertEqual(len(answer.waiting), 1)
+        self.assertIn("| verify: queued 1 of 1 |", self.line(answer, "wt-ahead"))
+        self.assertFalse(ghost.exists())
+        self.assertTrue(live.exists())
+        self.assertEqual(len(self.read().waiting), 1)
 
     def test_a_worktree_two_rows_hold_is_listed_once_and_the_second_row_names_the_first(self):
         answer = self.read()

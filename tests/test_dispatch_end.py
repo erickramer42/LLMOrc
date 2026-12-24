@@ -123,6 +123,27 @@ class EndCheck(unittest.TestCase):
         down.down = True
         self.assertEqual(dispatch_end.end_check(down, {"branch": "dispatch/x"})["state"], "unverified")
 
+    def test_a_pull_request_a_person_readied_ends_done_and_one_the_job_readied_stays_blocked(self):
+        cases = (("another login", ["ann"], "done", "#7 readied by ann"), ("the job's own login", ["job"], "blocked", "#7 is not a draft at exit"),
+                 ("no ready event", [], "blocked", "#7 is not a draft at exit"),
+                 ("the job then a person", ["job", "ann"], "done", "#7 readied by ann"))
+        for name, who, state, note in cases:
+            with self.subTest(name):
+                hub = FakeHub(raw_pull(draft=False, branch="dispatch/x"))
+                hub.readied[7] = who
+                out = dispatch_end.end_check(hub, {"branch": "dispatch/x"})
+                self.assertEqual((out["state"], out["note"]), (state, note))
+                self.assertEqual(out.get("readied_by"), "ann" if state == "done" else None)
+                self.assertEqual(out.get("pr"), 7 if state == "done" else None)
+
+    def test_a_ready_pull_request_with_an_unreadable_ready_event_or_no_author_is_not_done(self):
+        down = FakeHub(raw_pull(draft=False, branch="dispatch/x"))
+        down.readied_by = mock.Mock(side_effect=dispatch_hub.HubError("no actor"))
+        self.assertEqual(dispatch_end.end_check(down, {"branch": "dispatch/x"})["state"], "unverified")
+        nameless = FakeHub({**raw_pull(draft=False, branch="dispatch/x"), "author": None})
+        nameless.readied[7] = ["ann"]
+        self.assertEqual(dispatch_end.end_check(nameless, {"branch": "dispatch/x"})["state"], "blocked")
+
     def test_disarm_is_read_back_and_an_unconfirmed_one_raises(self):
         hub = FakeHub(raw_pull(armed=True))
         dispatch_end.disarm_confirmed(hub, 7)
@@ -329,7 +350,9 @@ class Runner(unittest.TestCase):
 
     def test_a_job_with_no_pull_request_is_blocked_and_reported(self):
         out, _ = self.go(FakeHub())
-        self.assertEqual((out["state"], out["note"]), ("blocked", "no pull request for the branch"))
+        self.assertEqual(out["state"], "blocked")
+        self.assertTrue(out["note"].startswith("no pull request for the branch: the branch "))
+        self.assertIn("next: ", out["note"])
         self.assertEqual(len(self.sent), 1)
 
 
@@ -418,6 +441,14 @@ class Fill(unittest.TestCase):
         self.assertEqual(len(lines), 2)
         self.assertRegex(lines[0], r"^one task0 lost - \d+m$")
         self.assertEqual(lines[1], "counts: lost 1, unverified 0, failed 0; stops: none; armed after a hand check 0; armed by the owner 0; answered by a person 0; rechecks 0")
+
+    def test_status_names_who_readied_a_done_jobs_pull_request(self):
+        rec = dispatch_state.new_record("one", "task", "t", "sonnet", "low", False, None)
+        rec.update(state="done", pr=7, readied_by="ann")
+        dispatch_state.write(self.cfg.state_dir, rec)
+        lines = []
+        dispatch.status(self.cfg, lines.append, alive=lambda pid: False, every=True)
+        self.assertRegex(lines[0], r"^one task0 done #7 \d+m; readied by ann$")
 
 
 class Events(unittest.TestCase):

@@ -537,16 +537,19 @@ def _decisions_rule(entry, name: str, base: Path) -> Optional["decided.Rule"]:
         return None
     from llmorch import decisions as decided
     why = (f"project {name!r}: decisions takes source (a file path), kind ({', '.join(decided.KINDS)}), "
-           f"max_bytes ({decided.MIN_MAX_BYTES} or more) and, for a board, section")
+           f"max_bytes ({decided.MIN_MAX_BYTES} or more), log (a file path) and, for a board, section")
     if not isinstance(entry, dict) or not isinstance(entry.get("source"), str) or not entry["source"]:
         raise ProjectError(why)
     kind, size, section = entry.get("kind", "file"), entry.get("max_bytes", decided.DEFAULT_MAX_BYTES),         entry.get("section", decided.BOARD_SECTION)
-    if (set(entry) - {"source", "kind", "max_bytes", "section"} or kind not in decided.KINDS
+    log = entry.get("log")
+    if (set(entry) - {"source", "kind", "max_bytes", "section", "log"} or kind not in decided.KINDS
             or not isinstance(size, int) or isinstance(size, bool) or size < decided.MIN_MAX_BYTES
-            or not isinstance(section, str) or not section):
+            or not isinstance(section, str) or not section
+            or (log is not None and (not isinstance(log, str) or not log))):
         raise ProjectError(why)
     source = Path(entry["source"])
-    return decided.Rule(source if source.is_absolute() else base / source, kind, size, section)
+    return decided.Rule(source if source.is_absolute() else base / source, kind, size, section,
+                        None if log is None else (Path(log) if Path(log).is_absolute() else base / log))
 
 
 def _route_rule(value, name: str) -> Optional[RouteRule]:

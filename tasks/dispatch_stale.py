@@ -23,8 +23,9 @@ def reason(cfg: Config, item: dispatch_queue.Item, records: List[dict], run: Cal
                  and r["text"] == item.text), None)
     if twin:
         return f"same text as {twin['item']}, which {'reported' if item.report else 'merged as #' + str(twin.get('pr'))}"
-    if _remote_branch(cfg, f"dispatch/{item.id}", run):
-        return f"branch dispatch/{item.id} is on the remote and the dispatcher did not push it"
+    branch = dispatch_state.branch_for(item.id, records)
+    if _remote_branch(cfg, branch, run):
+        return f"branch {branch} is on the remote and the dispatcher did not push it"
     return None
 
 

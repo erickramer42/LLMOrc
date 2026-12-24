@@ -59,7 +59,8 @@ def _from_cwd(entries: dict) -> str | None:
     if here is None:
         return None
     found = [n for n, e in entries.items()
-             if isinstance(e, dict) and e.get("github") and e.get("root") and _common_dir(e["root"]) == here]
+             if isinstance(e, dict) and e.get("github") and e.get("root")
+             and _common_dir(str(load_project(n).root)) == here]
     return found[0] if len(found) == 1 else None
 
 

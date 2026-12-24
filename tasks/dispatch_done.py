@@ -37,6 +37,20 @@ def no_change(cfg: Config, rec: dict, changes: dict, pushed: Optional[str], tree
     return f"no change: {message[0].strip()[:NOTE_CHARS]}"
 
 
+def no_pull_hint(cfg: Config, rec: dict, pushed: Optional[str], tree: Path, run: Callable = subprocess.run) -> str:
+    """The note of a job blocked with no pull request: the branch's remote head or that it was never pushed, the job's last commit
+    in its worktree, and the next command (open the pull request when it pushed, else `dispatch resume`)."""
+    out = run(["git", "-C", str(tree), "log", "-1", "--format=%h %s"], capture_output=True, text=True, check=False)
+    last = ((out.stdout or "").strip() if out.returncode == 0 else "")[:NOTE_CHARS] or "none readable"
+    if pushed:
+        where = f"the branch is on origin at {pushed[:7]}"
+        nxt = f"open the pull request: gh pr create --draft --head {rec['branch']}"
+    else:
+        where = "the branch was never pushed"
+        nxt = f"`dispatch resume {rec['item']} --project {cfg.project}`"
+    return f"{NO_PULL}: {where}; the job's last commit in {tree} is {last}; next: {nxt}"
+
+
 def trunk_changed(cfg: Config, rec: dict, run: Callable = subprocess.run) -> List[str]:
     """The short shas of trunk commits since the job's worktree branched that touch a file the job changed or left uncommitted; empty
     when the worktree is gone, the trunk cannot be read or no file overlaps."""
