@@ -240,7 +240,8 @@ def settle(board: Board, proj: Project, gh: GitHub, pull: dict, record: dict,
             if evidence:
                 pr_hand_check.settle(board, record["repo"], record, b,
                                      {**{k: evidence[k] for k in CITE_KEYS},
-                                      "reason": evidence["reason"], "settled": row["comment"]})
+                                      "reason": evidence["reason"], "settled": row["comment"]},
+                                     pr_hand_check.HAND if row["form"] == "accepted" else pr_hand_check.SETTLED)
     if out:
         where = path(board, record["repo"], record["pr"], record["head"])
         where.parent.mkdir(parents=True, exist_ok=True)
@@ -262,7 +263,7 @@ def _other_heads(board: Board, repo: str, number: int, head: str) -> List[dict]:
 def carried(board: Board, repo: str, number: int, head: str) -> dict:
     """settled_before: each blocker a verified line settled at another head of
     the pull request, as its standing keys with that head, how, by_hand
-    (code verified it) and the lines cited, oldest first."""
+    (the owner's accepted line; an author's settled line is no person's) and the lines cited, oldest first."""
     out: List[dict] = []
     for data in _other_heads(board, repo, number, head):
         for row in data["rows"]:
@@ -270,7 +271,7 @@ def carried(board: Board, repo: str, number: int, head: str) -> dict:
             if row["status"] != "settled" or not row.get("blocker"):
                 continue
             out.append({"severity": "blocker", **{k: row["blocker"][k] for k in STANDING},
-                        "head": data["head"], "how": row["why"], "by_hand": True,
+                        "head": data["head"], "how": row["why"], "by_hand": row["form"] == "accepted",
                         "settled": row["comment"], "form": row["form"],
                         "cites": [{k: ev[k] for k in CITE_KEYS}] if ev["quote"].strip() else [],
                         **({"rule": ev["rule"]} if ev.get("rule") else {})})

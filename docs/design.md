@@ -67,8 +67,8 @@ approves: the verdict is derived from what remains.
   shadow checks on Lumo and the local model sit beside it and change
   nothing (ADR-0097). A `safety` or `abi` pull request gets a full read
   of every head (ADR-0024), after the first posted review every concern
-  is a follow-up (ADR-0092), a settled comment settles a held blocker
-  only when code verifies it (ADR-0094), and an approval carries across
+  is a follow-up (ADR-0092), an author's settled comment code verifies
+  is context, never an approval (ADR-0094), and an approval carries across
   a merge of main or a rebase (ADR-0095).
 - **The MCP server** serves reviews as queued, resumable jobs with
   scoped tokens, tenants, an audit log and metrics, and checks another

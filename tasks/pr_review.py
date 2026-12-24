@@ -71,6 +71,9 @@ def decide(view: dict, confirmed: Iterable[int] = ()) -> Tuple[Optional[str], st
     result = view["result"]
     if result["blockers"]:
         return REQUEST_CHANGES, ""
+    if result.get("settled_only"):
+        return COMMENT, ("A blocker is settled by a comment only, so it stands until a person's hand check "
+                         "refutes it: this is not an approval.")
     if set(result.get("unchecked") or []) - set(confirmed):
         return COMMENT, ("A second model's check of a blocker gave no verdict, so this is not "
                          "an approval.")
@@ -754,7 +757,7 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     pull, path, record = _at_head(board, proj, gh, number)
     head = pull["head"]
     confirmed, refuted = job_guard.hand_inputs(confirmed, refuted, read_by_hand)
-    again = pr_hosted.needs_review(record)
+    again = pr_hosted.again(board, proj.github, record)
     if record["review"] and not (confirmed or refuted or reread or read_by_hand or full_read or again):
         return record
     _check_replaces(record, number, head, bool(refuted or reread), again)

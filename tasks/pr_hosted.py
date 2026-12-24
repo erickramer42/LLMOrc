@@ -119,6 +119,22 @@ def needs_review(record: dict) -> bool:
     return unknown or bool(found)
 
 
+def settled_checked(board, repo: str, record: dict) -> bool:
+    """Whether the head's posted COMMENT stands on a blocker only a settled comment refuted and a
+    person's hand check now has a row for it, so the head is reviewed again (ADR-0094)."""
+    review = record.get("review") or {}
+    held = {h["finding"] for h in review.get("hand_checks") or [] if h.get("source") == pr_hand_check.SETTLED}
+    if review.get("event") != "COMMENT" or not held:
+        return False
+    now = pr_hand_check.rows(pr_hand_check.read(board, repo, record["pr"], record["head"]))
+    return any(now.get(f, {}).get("source") == pr_hand_check.HAND for f in held)
+
+
+def again(board, repo: str, record: dict) -> bool:
+    """Whether the head is reviewed again, not reported as posted: needs_review or settled_checked."""
+    return needs_review(record) or settled_checked(board, repo, record)
+
+
 def unsettled(record: dict) -> bool:
     """Whether a later head may not take the record's review as it was posted: it needs_review,
     or it is an APPROVE whose standing, each pre-hc5 hosted demotion undone (restored), holds a

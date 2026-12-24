@@ -280,7 +280,7 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> st
                     f"(git fetch origin pull/{number}/head)")
         return _new_head(board, proj, gh, number, head)
     record = pr_hosted.restored(json.loads(path.read_text(encoding="utf-8")))
-    if record["review"] and not pr_hosted.needs_review(record):
+    if record["review"] and not pr_hosted.again(board, proj.github, record):
         dismissed = pr_dismiss.step(board, proj, gh, number, path, record)
         return (_reviewed(board, proj, gh, number, head, path, record) + dismissed
                 + _blocked(board, proj, number, head, record))

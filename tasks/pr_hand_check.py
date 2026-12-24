@@ -148,10 +148,11 @@ def _hold(board: Board, repo: str, record: dict, check: Optional[dict],
         _write(board, out)
 
 
-def settle(board: Board, repo: str, record: dict, blocker: dict, row: dict) -> None:
+def settle(board: Board, repo: str, record: dict, blocker: dict, row: dict, source: str = SETTLED) -> None:
     """Records a blocker as refuted at the record's head by a settled comment
     code verified (pr_settled), holding it there and replacing an earlier
-    settled row; a hand check's own row for it stays."""
+    settled row; a hand check's own row for it stays. source is HAND for the
+    owner's accepted line, a person's, and SETTLED otherwise."""
     check = read(board, repo, record["pr"], record["head"]) or {
         "repo": repo, "pr": record["pr"], "head": record["head"]}
     mine = _own(blocker)
@@ -164,7 +165,7 @@ def settle(board: Board, repo: str, record: dict, blocker: dict, row: dict) -> N
     check["held"] = sorted(held.values(), key=lambda b: b["finding"])
     check["findings"] = [r for r in check.get("findings") or []
                          if r["finding"] != blocker["finding"]] + [
-        {"finding": blocker["finding"], "verdict": REFUTED, "recorded_utc": _now(), **row, "source": SETTLED}]
+        {"finding": blocker["finding"], "verdict": REFUTED, "recorded_utc": _now(), **row, "source": source}]
     check.setdefault("held_utc", _now())
     _write(board, check)
 
@@ -204,7 +205,9 @@ def gate(board: Board, repo: str, record: dict, view: dict, checks: dict, on: bo
         return view, checks, waiting
     demoted = [{**b, "severity": "concern"} for b in result["blockers"] if b not in blockers]
     concerns = sorted(list(result["concerns"]) + demoted, key=lambda i: i["finding"])
-    return ({**view, "result": {**result, "blockers": blockers, "concerns": concerns}},
+    settled = [b["finding"] for b in demoted if done[b["finding"]].get("source") == SETTLED]
+    return ({**view, "result": {**result, "blockers": blockers, "concerns": concerns,
+                                **({"settled_only": settled} if settled else {})}},
             {**checks, "hand": hand}, waiting)
 
 

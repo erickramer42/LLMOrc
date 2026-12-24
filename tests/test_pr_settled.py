@@ -10,8 +10,8 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import pr_hand_check, pr_review, pr_settled  # noqa: E402
-from tasks.pr_review import APPROVE, REQUEST_CHANGES  # noqa: E402
+from tasks import pr_dismiss, pr_hand_check, pr_review, pr_settled  # noqa: E402
+from tasks.pr_review import APPROVE, COMMENT, REQUEST_CHANGES  # noqa: E402
 from tasks.projects import ProjectError, load_project  # noqa: E402
 from test_pr_review import NEW_LINE, PullTestCase, blocker, view  # noqa: E402
 from test_tasks import _git  # noqa: E402
@@ -206,7 +206,7 @@ class RuleAreaTests(SettledCase):
 
 class SettleFlowTests(SettledCase):
 
-    def test_a_verified_comment_settles_a_held_blocker_with_no_session_and_an_unverified_one_does_not(self):
+    def test_an_authors_verified_comment_is_context_and_only_a_persons_hand_check_approves(self):
         self.say(comment(1, "settled core/a.cpp:2: test core/a.cpp:99"))
         read = self.read_at(self.head, [blocker()])
         out = pr_review.review(self.board, "demo", 5, self.gh, hand_gate=True)
@@ -214,10 +214,26 @@ class SettleFlowTests(SettledCase):
         self.assertEqual(self.settled_rows()[0]["status"], "unverified")
         self.say(comment(2, "settled core/a.cpp:2: rule rules/core.md#core"))
         out = pr_review.review(self.board, "demo", 5, self.gh, hand_gate=True)
-        self.assertEqual(out["review"]["event"], APPROVE)
+        self.assertEqual(out["review"]["event"], COMMENT)
         self.assertIn(HOLD, self.fake.posted[0]["body"])
+        self.assertIn("settled by a comment only", self.fake.posted[0]["body"])
+        record = json.loads(pr_review.record_path(self.board, "owner/demo", 5, self.head).read_text(encoding="utf-8"))
+        self.assertFalse(pr_dismiss._read_clear(self.board, self.proj, record))
         self.assertEqual([r["status"] for r in self.settled_rows()], ["unverified", "settled"])
         self.assertEqual(read["head"], self.head)
+        pr_hand_check.check_blocker(self.board, self.proj, 5, self.head, 0, pr_hand_check.REFUTED,
+                                    "the cap is the rule", "int count = 0;")
+        out = pr_review.review(self.board, "demo", 5, self.gh, hand_gate=True)
+        self.assertEqual(out["review"]["event"], APPROVE)
+        later = self.commit(self.head, {"core/b.cpp": "int z;\n"})
+        self.assertEqual([s["by_hand"] for s in self.read_at(later, [blocker()], BOTH)["settled_before"]], [False])
+
+    def test_the_owners_accepted_line_is_a_persons_refutation_and_approves(self):
+        self.say(comment(1, "settled core/a.cpp:2: accepted", OWNER))
+        self.read_at(self.head, [blocker()])
+        out = pr_review.review(self.board, "demo", 5, self.gh, hand_gate=True)
+        self.assertEqual(out["review"]["event"], APPROVE)
+        self.assertEqual([h["source"] for h in out["review"]["hand_checks"]], [pr_hand_check.HAND])
 
     def test_a_fix_a_later_commit_undid_settles_nothing_and_the_blocker_stands(self):
         undone = "int count = 0;\n"
