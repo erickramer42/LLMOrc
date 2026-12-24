@@ -676,6 +676,104 @@ class DenyFileTests(CoordCase):
         self.assertEqual(self.call("Read", file_path="x")[0], 0)
 
 
+class LastGoodTests(CoordCase):
+    """A projects.json that stops loading falls back to the deny file of the last one that loaded, for deny rules alone."""
+
+    COORD = {"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "deny_file": "deny.json"}
+    RULE = {"id": "a", "tools": ["shell"], "match": "git push --force", "message": "no force push"}
+
+    def write(self, body):
+        path = self.tmp / "deny.json"
+        path.write_text(json.dumps(body), encoding="utf-8")
+        return path
+
+    def call(self, tool, **ti):
+        return run_hook(deny_commands, self.argv(), {"tool_name": tool, "tool_input": ti})
+
+    def loaded(self):
+        self.write({"rules": [self.RULE]})
+        self.configure(self.COORD)
+        self.assertEqual(self.call("Bash", command="make")[0], 0)
+
+    def break_config(self, how="key"):
+        if how == "key":
+            self.configure({**self.COORD, "key_only_a_later_code_knows": 1})
+        else:
+            self.projects.write_text("{", encoding="utf-8")
+
+    def test_a_config_that_no_longer_loads_keeps_the_last_deny_rules_and_says_so(self):
+        for how in ("key", "syntax"):
+            with self.subTest(how):
+                self.loaded()
+                self.break_config(how)
+                code, _, err = self.call("Bash", command="git push --force origin x")
+                self.assertEqual(code, 2)
+                self.assertIn("no force push", err)
+                self.assertIn("last config that loaded", err)
+                code, out, _ = self.call("Bash", command="make")
+                self.assertEqual(code, 0)
+                self.assertIn("last config that loaded", json.loads(out)["hookSpecificOutput"]["additionalContext"])
+
+    def test_the_fallback_reads_the_deny_file_as_it_is_now_so_a_tightened_rule_holds(self):
+        self.loaded()
+        self.write({"rules": [self.RULE, {"id": "b", "tools": ["shell"], "match": "make", "message": "no make"}]})
+        self.break_config()
+        self.assertEqual(self.call("Bash", command="make")[0], 2)
+
+    def test_a_config_that_named_no_deny_file_falls_back_to_no_rules(self):
+        self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state"})
+        self.assertEqual(self.call("Bash", command="make")[0], 0)
+        self.write({"rules": [self.RULE]})
+        self.break_config()
+        self.assertEqual(self.call("Bash", command="git push --force")[0], 0)
+
+    def test_without_a_record_or_with_a_corrupt_one_a_broken_config_still_refuses(self):
+        self.write({"rules": [self.RULE]})
+        self.break_config()
+        code, _, err = self.call("Bash", command="make")
+        self.assertEqual(code, 2)
+        self.assertIn("cannot read its rules", err)
+        self.loaded()
+        record = self.tmp / "projects.json.last-good.demo"
+        for body in ("{", json.dumps({"project": "other", "deny_file": None}), json.dumps({"project": "demo"}),
+                     json.dumps({"project": "demo", "deny_file": 7})):
+            with self.subTest(body):
+                record.write_text(body, encoding="utf-8")
+                self.break_config()
+                self.assertEqual(self.call("Bash", command="make")[0], 2)
+
+    def test_a_broken_deny_file_still_refuses_under_the_fallback_and_its_edit_goes_through(self):
+        self.loaded()
+        self.break_config()
+        (self.tmp / "deny.json").write_text("{", encoding="utf-8")
+        self.assertEqual(self.call("Bash", command="make")[0], 2)
+        self.assertEqual(self.call("Edit", file_path=str(self.tmp / "deny.json"))[0], 0)
+
+    def test_the_fallback_gives_the_config_files_no_exemption_from_the_deny_rules(self):
+        self.write({"rules": [{"id": "e", "tools": ["edit"], "match": "projects[.]json", "message": "owner edits it"}]})
+        self.configure(self.COORD)
+        self.assertEqual(self.call("Edit", file_path=str(self.projects))[0], 2)
+        self.break_config()
+        self.assertEqual(self.call("Edit", file_path=str(self.projects))[0], 2)
+
+    def test_a_job_deny_file_holds_under_the_fallback(self):
+        self.loaded()
+        self.break_config()
+        job = self.tmp / "job-deny.json"
+        job.write_text(json.dumps({"rules": [{"id": "hw", "tools": ["shell"], "match": "j2534://", "message": "no hardware"}]}),
+                       encoding="utf-8")
+        with mock.patch.dict(os.environ, {"LLMORCH_JOB_DENY_FILE": str(job)}):
+            self.assertEqual(self.call("Bash", command="run j2534://dev")[0], 2)
+
+    def test_the_record_is_rewritten_only_when_it_changes(self):
+        self.loaded()
+        record = self.tmp / "projects.json.last-good.demo"
+        first = record.stat().st_mtime_ns
+        self.assertEqual(self.call("Bash", command="make")[0], 0)
+        self.assertEqual(record.stat().st_mtime_ns, first)
+        self.assertEqual(json.loads(record.read_text(encoding="utf-8"))["deny_file"], str((self.tmp / "deny.json").resolve()))
+
+
 class ScriptTests(CoordCase):
 
     def test_a_hook_runs_as_a_script_from_another_directory(self):

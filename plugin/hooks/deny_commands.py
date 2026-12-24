@@ -13,7 +13,7 @@ _HERE = Path(__file__).resolve().parent
 sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _HERE]
 sys.path.insert(0, str(_HERE.parents[1]))
 
-from plugin.hooks import common, prompt_alert, shell_text  # noqa: E402
+from plugin.hooks import common, last_good, prompt_alert, shell_text  # noqa: E402
 from tasks.projects import ProjectError  # noqa: E402
 
 SHELL_TOOLS = ("Bash", "PowerShell")
@@ -380,17 +380,21 @@ def hits(rules: List[Rule], data: dict) -> List[Rule]:
     return [r for r in found if not (r.unless_clean and paths_clean(given, common.text(data.get("cwd"))))]
 
 
-def answer(found: List[Rule], data: Optional[dict] = None, ns=None, environ=None) -> int:
+def answer(found: List[Rule], data: Optional[dict] = None, ns=None, environ=None, note: str = "") -> int:
+    """The hook's answer; a note (the rules come from the last config that loaded) is said with every answer."""
     denied = [r.message for r in found if not r.ask]
+    tail = f" [{note}]" if note else ""
     if denied:
-        print("denied: " + "; ".join(denied), file=sys.stderr)
+        print("denied: " + "; ".join(denied) + tail, file=sys.stderr)
         return 2
     if found:
         if ns is not None:
             call = (common.text(data.get("tool_name")), common.tool_input(data))
             prompt_alert.notify(ns, data, "; ".join(r.message for r in found), environ, call)
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask",
-                                                 "permissionDecisionReason": "; ".join(r.message for r in found)}}))
+                                                 "permissionDecisionReason": "; ".join(r.message for r in found) + tail}}))
+    elif note:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": note}}))
     return 0
 
 
@@ -431,6 +435,25 @@ def _reading(data: dict) -> bool:
     return tool in SHELL_TOOLS and read_only(subject(tool, common.tool_input(data)), tool == "PowerShell")
 
 
+def _deny_file(ns, files: List[Path]) -> Tuple[Optional[Path], str]:
+    """The project's deny file and a note for the answer. A config that loads is recorded beside projects.json; one that
+    does not (an edit broke it, or a key only a change not yet pulled knows) gives the deny file of the last one that
+    did, for the deny rules alone, so the fallback never drops a rule the loadable config had and the other hooks keep
+    their own answers. Raises ProjectError when there is no record."""
+    try:
+        rule = common.load(ns)
+    except Exception as exc:  # trap: a malformed value can raise more than ProjectError, and a crashed hook lets the call through unread
+        kept = last_good.recall(ns)
+        if kept is None:
+            raise exc if isinstance(exc, ProjectError) else ProjectError(f"{type(exc).__name__}: {exc}") from None
+        if kept.deny_file is not None:
+            files.append(kept.deny_file)
+        return kept.deny_file, (f"{common.projects_file(ns).name} does not load ({exc}); these deny rules come from the "
+                                "last config that loaded, so run agent_tools config-check and fix the config")
+    last_good.remember(ns, rule.deny_file)
+    return rule.deny_file, ""
+
+
 def main(argv=None, environ=None) -> int:
     ns = common.parse(argv)
     data = common.stdin_json()
@@ -438,12 +461,12 @@ def main(argv=None, environ=None) -> int:
         return 0
     files = [common.projects_file(ns)]
     try:
-        rule = common.load(ns)
+        deny, note = _deny_file(ns, files)
         rules = []
-        if rule.deny_file is not None:
-            files.append(rule.deny_file)
-            rules = load_rules(rule.deny_file)
-        return answer(hits(rules + job_rules(), data), data, ns, environ)
+        if deny is not None:
+            files.append(deny)
+            rules = load_rules(deny)
+        return answer(hits(rules + job_rules(), data), data, ns, environ, note)
     except (ProjectError, DenyFileError) as exc:
         if _fixing(data, files) or _reading(data):
             return 0

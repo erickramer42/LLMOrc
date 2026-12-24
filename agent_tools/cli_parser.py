@@ -382,6 +382,12 @@ def _add_project_commands(sub) -> None:
     dc.add_argument("paths", nargs="*", help="only these docs or folders, relative to the project root")
     dc.add_argument("--project", help="the projects.json project (default: the one whose root is this directory)")
     dc.add_argument("--root", help="check this checkout (a worktree) instead of the project's root")
+    cc = sub.add_parser("config-check", help="Every project of projects.json loaded with the main checkout's own loader, no model: "
+                                             "the error it gives, the key it does not know and any key no code there reads; "
+                                             "run it after editing projects.json; exit 1 on any finding, 2 when it could not run")
+    cc.add_argument("project", nargs="*", help="only these projects (default: every one)")
+    cc.add_argument("--projects-file", metavar="FILE", help="the projects.json to check (default: the checkout's)")
+    cc.add_argument("--main", metavar="DIR", help="load with this checkout's code instead of the main checkout's")
     ft = sub.add_parser("features", help="The project's feature index read from a git ref with no model: each feature "
                                          "(command or page), its user-facing entry point, files, tests and docs; "
                                          "--write stores it, --check exits 1 when the stored index is stale against the ref")
