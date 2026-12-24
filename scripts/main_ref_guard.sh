@@ -57,16 +57,31 @@ guarded() {
     return 1
 }
 
+target_of() {
+    tref=$1
+    case "$tref" in
+        ref:*) tref=${tref#ref:}; tref=${tref# } ;;
+    esac
+    git rev-parse -q --verify "$tref^{commit}" 2>/dev/null
+}
+
 restore_tree() {
     gitdir=$(git rev-parse --path-format=absolute --git-dir 2>/dev/null) || return 0
     marker="$gitdir/main-ref-guard.refused"
     [ -e "$marker" ] || return 0
+    target=$(cat "$marker")
     rm -f "$marker"
     top=$(git rev-parse --show-toplevel 2>/dev/null) || return 0
-    if (cd "$top" && git restore --source=HEAD --staged --worktree :/); then
-        echo "main-ref-guard: restored the index and working tree to HEAD after the refused move" >&2
+    manual="git restore --source=HEAD --staged --worktree -- <paths of git diff --name-only HEAD <target>>"
+    if [ -z "$target" ]; then
+        echo "main-ref-guard: the refused target is unknown, so nothing was restored; run $manual" >&2
+        return 0
+    fi
+    if (cd "$top" && git diff --name-only -z HEAD "$target" 2>/dev/null |
+        git restore --source=HEAD --staged --worktree --pathspec-from-file=- --pathspec-file-nul); then
+        echo "main-ref-guard: restored the paths that differ from the refused target to HEAD; other edits are kept" >&2
     else
-        echo "main-ref-guard: could not restore the tree; run git restore --source=HEAD --staged --worktree :/" >&2
+        echo "main-ref-guard: could not restore the tree; run $manual" >&2
     fi
     return 0
 }
@@ -86,13 +101,13 @@ run_hook() {
         fi
         if guarded "$ref"; then
             echo "refused: $ref is the main checkout's branch; only the pull moves it (LLMORC_MAIN_PULL=1)" >&2
-            [ "$in_main" = 1 ] && : > "$gitdir/main-ref-guard.refused"
+            [ "$in_main" = 1 ] && { target_of "$new" > "$gitdir/main-ref-guard.refused" || :; }
             return 1
         fi
         if [ "$ref" = "HEAD" ] && [ "$in_main" = 1 ]; then
             new_worktree_head "$new" && continue
             echo "refused: HEAD of the main checkout moves only in the pull (LLMORC_MAIN_PULL=1)" >&2
-            : > "$gitdir/main-ref-guard.refused"
+            target_of "$new" > "$gitdir/main-ref-guard.refused" || :
             return 1
         fi
     done

@@ -159,12 +159,36 @@ class MainRefGuardTests(unittest.TestCase):
                 self.assertEqual(git(self.main, "symbolic-ref", "--short", "HEAD").stdout.strip(), "dev")
         self.assertFalse((self.main / ".git" / "main-ref-guard.refused").exists())
 
+    def divergent_branch(self):
+        git(self.main, "switch", "-q", "-c", "other", "HEAD~1")
+        Path(self.main, "b").write_text("other b", encoding="utf-8")
+        git(self.main, "add", "b")
+        commit(self.main, "d")
+        git(self.main, "switch", "-q", "dev")
+
+    def test_refused_switch_keeps_an_edit_to_a_file_the_target_shares(self):
+        self.divergent_branch()
+        self.guarded()
+        Path(self.main, "a").write_text("edited a", encoding="utf-8")
+        result = git(self.main, "switch", "-q", "other")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("refused", result.stderr)
+        self.assertEqual((self.main / "a").read_text(encoding="utf-8"), "edited a")
+        self.assertEqual((self.main / "b").read_text(encoding="utf-8"), "b")
+        self.assertFalse((self.main / "d").exists())
+        self.assertEqual(git(self.main, "status", "--porcelain").stdout, " M a\n")
+        self.assertFalse((self.main / ".git" / "main-ref-guard.refused").exists())
+
     def test_refused_reset_hard_leaves_the_tree_unchanged(self):
+        self.divergent_branch()
         self.guarded()
         before = self.snapshot()
-        result = git(self.main, "reset", "--hard", "HEAD~1")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(self.snapshot(), before)
+        for target in ("HEAD~1", "other"):
+            with self.subTest(target):
+                result = git(self.main, "reset", "--hard", target)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(self.snapshot(), before)
+                self.assertEqual((self.main / "b").read_text(encoding="utf-8"), "b")
 
     def test_refusal_in_a_worktree_does_not_restore(self):
         self.guarded()
