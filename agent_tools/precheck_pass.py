@@ -40,6 +40,8 @@ def where(repo: str, lines: List[str], run: precheck.Runner = precheck.run_proce
         head = _git(run, repo, ["rev-parse", "--verify", "HEAD^{commit}"])
         if not refs or any(ref is None or ref[1] != head for ref in refs):
             return None
+        if _git(run, repo, ["status", "--porcelain", "--untracked-files=normal"]):
+            return None
         top = os.path.normcase(str(Path(_git(run, repo, ["rev-parse", "--show-toplevel"])).resolve()))
         common = _git(run, repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
         base, checked, _ = precheck.resolve_range(run, repo, f"{precheck_hook.DEFAULT_BASE}..{head}")

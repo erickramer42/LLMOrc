@@ -121,6 +121,17 @@ class Store(unittest.TestCase):
                 self.assertEqual(self.stored(), [])
                 self.assertFalse(self.reused(lines))
 
+    def test_a_worktree_that_differs_from_head_neither_stores_nor_reuses(self):
+        bad = Path(self.repo) / "b"
+        bad.unlink()
+        self.run_push([self.line()], Stand())
+        self.assertEqual(self.stored(), [])
+        git(self.repo, "checkout", "--", "b")
+        self.assertFalse(self.reused([self.line()]))
+        self.run_push([self.line()], Stand())
+        (Path(self.repo) / "untracked").write_text("x", encoding="utf-8")
+        self.assertFalse(self.reused([self.line()]))
+
     def test_no_origin_main_stores_nothing(self):
         git(self.repo, "update-ref", "-d", "refs/remotes/origin/main")
         self.run_push([self.line()], Stand())
