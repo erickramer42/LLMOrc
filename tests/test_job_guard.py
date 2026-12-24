@@ -59,7 +59,8 @@ class JobGuardTests(PullTestCase):
                 ["pr-review", *common, "--refuted", "0=bounded"],
                 ["pr-review", *common, "--confirmed", "0=read it"],
                 ["pr-review", *common, "--read-in-full", "all", "--how", "read both whole"],
-                ["pr-hold", *common, "--release"]]
+                ["pr-hold", *common, "--release"],
+                ["pr-hold", *common, "--reason", "label x"]]
 
     def test_every_route_to_a_persons_record_refuses_a_job_and_writes_nothing(self):
         proj = load_project("demo", self.projects)
@@ -75,7 +76,9 @@ class JobGuardTests(PullTestCase):
                   lambda: pr_review.review(self.board, "demo", 5, self.gh, confirmed={0: "read it"}),
                   lambda: pr_review.review(self.board, "demo", 5, self.gh, read_by_hand=(["all"], "read it")),
                   lambda: pr_rules.hand_read(proj, {}, {}, (["all"], "read it")),
-                  lambda: pr_watch.hold(self.board, "demo", 5, None)]
+                  lambda: pr_watch.hold(self.board, "demo", 5, None),
+                  lambda: pr_watch.hold(self.board, "demo", 5, "another reason"),
+                  lambda: (pr_watch.hold(self.board, "demo", 5, "label x"), pr_watch.hold(self.board, "demo", 5, None))]
         for i, call in enumerate(direct):
             with self.subTest(route="direct call", n=i), mock.patch.dict(os.environ, self.job):
                 with self.assertRaisesRegex(job_guard.JobRefused, REFUSED):

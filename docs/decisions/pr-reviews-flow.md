@@ -45,7 +45,7 @@ pushes, readies, arms or merges; pr-watch readies and unlabels under the user's 
 account's). The dispatcher never gives `gh` or a job that token (`LLMORC_GH_TOKEN`, and `GH_TOKEN` or `GITHUB_TOKEN` holding
 its or the stored value, are dropped, also before a prepare or docs command), so job pull requests are opened, edited,
 armed and closed under the user's login. A job reads no token from the stored user environment, runs `ci-wait --block` as
-the user, and its deny rules refuse a command naming the token's variable (one grep in the worktree passes), a user
+the user, and its deny rules refuse a command naming the token's variable (only a lone grep in the worktree passes), a user
 registry read, `env -i`, `gh pr review`, a `gh api` reviews write or one built from variables, a web request carrying
 `gh auth token`, and any touch of the action record. The dispatcher's and pr-watch's own actions are recorded, and an
 arm is told from the owner's, as [ADR-0143](repo-process.md#adr-0143-a-dispatcher-runs-queued-roadmap-items-as-headless-jobs-each-ending-merge-ready)

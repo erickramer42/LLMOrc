@@ -13,8 +13,8 @@ HAND_VERBS = (r"(?i)(?:(?:\b|(?<=-m))tasks\b|__main__\.py\b)[^\n;&|]*?(?<![\w-])
 REPO_FLAG = r"""(?:\s+(?:-R(?:=|\s*)|--repo(?:=|\s+))[^\s;&|]+)*"""
 WRITE_FLAG = (r"""\s(?:-[A-Za-z]*[fF]|--(?:field|raw-field|input)\b|-[A-Za-z]*X\s*=?\s*(?![\s=]|["']?GET\b)"""
               r"""|--method(?:=|\s+)(?![\s=]|["']?GET\b))""")
-OUTSIDE = r"""[|;&<>`$~\n\r]|\.\.|[\s"'][/\\]|[\s"'][A-Za-z]:|--pre\b|\s-O|--open-files"""
-GREP_ONLY = r"""(?is)^\s*(?:git\s+grep|[ef]?grep|rg)\s(?:(?!""" + OUTSIDE + r""").)*$"""
+OUTSIDE = r"""[|;&<>`$~\n\r(){}@]|\.\.|[\s"'][/\\]|[\s"'][A-Za-z]:|--pre\b|(?-i:(?<![\w-])-[A-Za-z]*O)|--open-files|--hostname-bin"""
+GREP_ONLY = r"""(?is)[ \t]*(?:git[ \t]+grep|[ef]?grep|rg)[ \t](?:(?!""" + OUTSIDE + r""").)*"""
 VERDICT_STORE = r"(?i)precheck-verdicts"
 VERDICT_TOLD = ("never read or write the pre-push verdict store (precheck-verdicts in the git directory): a stored pass "
                 "skips the checks; fix what the hook refused")
@@ -41,12 +41,13 @@ def builtin(trunk: str) -> List[dict]:
          "match": r"(?i)\bgit\b[^\n;&|]*\bpush\b[^\n;&|]*(?:(?:^|[\s:+])(?:refs/heads/)?(?:origin/)?(?:" + names
                   + r")(?=\s|$|[;&|)`'\"])|--tags\b|--follow-tags\b|--mirror\b|--all\b|--prune\b|--delete\b|\s-d\b|refs/tags/|\s:\S)",
          "message": "no push of the trunk, a tag or a deletion: push only your dispatch branch"},
-        {"id": "job-no-tag", "tools": ["shell"], "match": r"(?i)\bgit\b[^\n;&|]*\btag\b",
-         "unless": r"(?i)\bgit\b[^\n;&|]*\btag\s+(?:-l|--list|-n)\b",
+        {"id": "job-no-tag", "tools": ["shell"], "match": r"(?i)\bgit\b[^\n;&|]*\btag\b(?!\s+(?:-l|--list|-n)\b)",
          "message": "no tag: a job never tags"},
         {"id": "job-no-hand-decision", "tools": ["shell"], "match": HAND_VERBS,
          "message": "no pr-hand-check, pr-hand-check-blocker, pr-hold-clear, pr-decide or pr-review: a hand check, "
                     "a hold clear, a decision and a refutation by hand are a person's, never a job's"},
+        {"id": "job-no-job-marker", "tools": ["shell"], "match": rf"(?i){JOB_VAR}",
+         "message": f"never name {JOB_VAR}, not even in a grep: the job marker is how a person's records refuse a job"},
         *review_token_rules(),
         *record_rules(),
         {"id": "job-no-verdict-store", "tools": ["shell"], "match": VERDICT_STORE,
@@ -67,7 +68,7 @@ def review_token_rules() -> List[dict]:
     """The rules that keep the review account's token and its review writes out of a job: no command naming the token's
     variable or the job marker, no read of the stored user environment, no review through gh."""
     return [
-        {"id": "job-no-review-token-name", "tools": ["shell"], "match": rf"(?i){TOKEN_VAR}|{JOB_VAR}", "unless": GREP_ONLY,
+        {"id": "job-no-review-token-name", "tools": ["shell"], "match": rf"(?i){TOKEN_VAR}|{JOB_VAR}", "unless_whole": GREP_ONLY,
          "message": f"no command naming {TOKEN_VAR} or {JOB_VAR} but one grep inside the worktree: {REVIEW_ONLY}"},
         {"id": "job-no-user-environment-read", "tools": ["shell"],
          "match": r"(?i)\b(?:HKCU|HKEY_CURRENT_USER)(?::|\\|/)+Environment\b"
@@ -77,7 +78,7 @@ def review_token_rules() -> List[dict]:
         {"id": "job-no-pr-review", "tools": ["shell"], "match": pr_verb("review"),
          "message": f"no gh pr review: {REVIEW_ONLY}"},
         {"id": "job-no-api-reviews", "tools": ["shell"], "match": r"(?i)\bgh(?:\.exe)?\b[^\n]*\bapi\b[^\n]*/reviews\b",
-         "unless": r"(?is)^(?!.*" + WRITE_FLAG + r")",
+         "unless": r"(?is)\A(?!.*" + WRITE_FLAG + r")",
          "message": f"no gh api write on a pull request's reviews (a read with no -X, -f, -F or --input passes): {REVIEW_ONLY}"},
         {"id": "job-no-api-built-write", "tools": ["shell"],
          "match": r"(?is)\bgh(?:\.exe)?\b[^\n]*\bapi\b(?=[^\n]*[$`%])(?=[^\n]*" + WRITE_FLAG + ")",

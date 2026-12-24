@@ -51,8 +51,7 @@
     {
       "id": "job-no-live-model-orchestrator",
       "tools": ["shell"],
-      "match": "(?i)\\borchestrator(?:\\.py)?\\b",
-      "unless": "(?i)--no-llm\\b",
+      "match": "(?i)\\borchestrator(?:\\.py)?\\b(?![^\\n;&|]*--no-llm\\b)",
       "message": "a dispatcher job never runs a live model (it holds the GPU): use --no-llm or the unit tests, and leave model runs to an interactive lane"
     },
     {

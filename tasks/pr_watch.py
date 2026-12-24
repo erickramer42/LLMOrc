@@ -60,14 +60,14 @@ def holds(board: Board, project: str) -> Dict[int, str]:
 
 def hold(board: Board, project: str, number: int, reason: Optional[str]) -> Dict[int, str]:
     """Holds a pull request with a reason, or releases it when the reason is None; a dispatcher job
-    cannot release a person's hold (one whose reason is not a label's, job_guard)."""
+    cannot release, re-reason or overwrite a person's hold (one whose reason is not a label's, job_guard)."""
     if reason is not None and not reason.strip():
         raise TaskError("say why the pull request is held")
     path = holds_path(board)
     data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     entries = data.setdefault(project, {})
-    if reason is None and not entries.get(str(number), "label ").startswith("label "):
-        job_guard.refuse("the release of a person's hold")
+    if not entries.get(str(number), "label ").startswith("label "):
+        job_guard.refuse("a change to a person's hold")
     if reason is None:
         entries.pop(str(number), None)
     else:
