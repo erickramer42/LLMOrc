@@ -170,20 +170,36 @@ class RunsUnderSh(unittest.TestCase):
         return subprocess.run(["sh", str(self.hooks / "pre-push"), *args], input="refs/heads/x a refs/heads/x b\n",
                               text=True, capture_output=True, env=env, cwd=cwd or self.dir.name, check=False)
 
-    def test_a_push_to_a_url_other_than_origin_runs_no_check_and_the_rest_run_both(self):
-        origin = "git@github.com:o/havne.git"
+    def test_only_a_pushurl_after_the_first_that_differs_from_the_fetch_url_skips_the_checks(self):
+        github = "git@github.com:o/havne.git"
+        https = "https://github.com/o/havne"
         backup = "backup@backup.example:git/havne.git"
-        repo = Path(git_repo(Path(self.dir.name) / "repo"))
-        bare = Path(git_repo(Path(self.dir.name) / "bare"))
-        subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", origin], check=True)
-        cases = [("backup url", repo, ("origin", backup), False), ("origin url", repo, ("origin", origin), True),
-                 ("empty url", repo, ("origin", ""), True), ("no url argument", repo, ("origin",), True),
-                 ("no origin remote", bare, ("origin", backup), True)]
-        for name, cwd, args, runs in cases:
+        fork = "git@github.com:someone/havne.git"
+        cases = [
+            ("second pushurl", github, [github, backup], backup, False),
+            ("first pushurl", github, [github, backup], github, True),
+            ("first pushurl spelled unlike the url", https, [github, backup], github, True),
+            ("second pushurl when the first is spelled unlike the url", https, [github, backup], backup, False),
+            ("another remote's url", github, [github, backup], fork, True),
+            ("single pushurl equal to the url", github, [github], github, True),
+            ("no pushurl", github, [], github, True),
+            ("url that is no pushurl", github, [github, backup], https, True),
+            ("empty url", github, [github, backup], "", True),
+            ("no url argument", github, [github, backup], None, True),
+            ("no origin remote", None, [], backup, True),
+        ]
+        for name, url, pushurls, pushed, runs in cases:
             with self.subTest(name):
+                repo = Path(git_repo(Path(tempfile.mkdtemp(dir=self.dir.name))))
+                if url:
+                    subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", url], check=True)
+                for pushurl in pushurls:
+                    subprocess.run(["git", "-C", str(repo), "config", "--add", "remote.origin.pushurl", pushurl],
+                                   check=True)
                 for leftover in (self.hooks / "pre-push.local.in", self.tool / "__main__.py.in"):
                     leftover.unlink(missing_ok=True)
-                done = self.run_hook(0, 0, args=args, cwd=str(cwd))
+                args = ("origin",) if pushed is None else ("origin", pushed)
+                done = self.run_hook(0, 0, args=args, cwd=str(repo))
                 self.assertEqual(done.returncode, 0, done.stderr)
                 self.assertEqual((self.hooks / "pre-push.local.in").exists(), runs)
                 self.assertEqual((self.tool / "__main__.py.in").exists(), runs)
