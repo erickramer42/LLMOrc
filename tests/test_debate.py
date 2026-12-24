@@ -286,10 +286,10 @@ class DebateTests(NoSleep):
                  "diff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755\n",
                  "+++ b/app/x.cpp\n")
         for diff in diffs:
-            with self.subTest(diff), fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN) as post:
+            with fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN) as post:
                 result = debate.run_debate("p", diff, "")
-            self.assertEqual(post.call_count, 0)
-            self.assertEqual(result["final_verdict"], adjudication.NO_INPUT_VERDICT)
+            self.assertEqual((diff, post.call_count, result["final_verdict"]),
+                             (diff, 0, adjudication.NO_INPUT_VERDICT))
             self.assertEqual(debate.check_input("p", diff, "")["verdict"],
                              adjudication.NO_INPUT_VERDICT)
         self.assertIsNone(debate.check_input("p", "+++ b/app/x.cpp\n+int y;\n", "")["verdict"])
@@ -545,7 +545,7 @@ class DebateTests(NoSleep):
             cases.append((bad, error))
         for path, error in cases:
             stderr = io.StringIO()
-            with self.subTest(path.name), index_at(path), \
+            with index_at(path), \
                     contextlib.redirect_stderr(stderr), \
                     fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN) as post:
                 result = debate.run_debate("p", "+++ b/app/x.cpp\n+int y;\n", "")
