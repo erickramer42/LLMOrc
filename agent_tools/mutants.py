@@ -197,9 +197,10 @@ def _journal(pending: Path) -> dict:
 
 
 def _planter_runs(info: dict) -> bool:
-    """Whether the process the journal names still runs as itself: alive, and its start time the recorded one or unreadable."""
+    """Whether the process the journal names still runs as itself: alive (or one Windows refuses us, which holds the pid), and its
+    start time the recorded one or unreadable."""
     pid = info.get("pid")
-    if not isinstance(pid, int) or not lane_status.alive(pid):
+    if not isinstance(pid, int) or not (lane_status.alive(pid) or lane_status.denied(pid)):
         return False
     began, now = info.get("started"), lane_status.start_time(pid)
     return began is None or now is None or now == began

@@ -29,6 +29,8 @@ def no_change(cfg: Config, rec: dict, changes: dict, pushed: Optional[str], tree
     message = dispatch_job.final(log)
     if not message or pushed or dispatch_job.dirty(tree, run):
         return None
+    if rec.get("safety") and (tree / dispatch_job.BODY_FILE).exists():
+        return None  # trap: a safety task's body file means it meant to land, so unpushed is not no change
     ahead = run(["git", "-C", str(tree), "rev-list", "--count", f"origin/{cfg.trunk}..HEAD"], capture_output=True, text=True, check=False)
     if ahead.returncode != 0 or (ahead.stdout or "").strip() != "0":
         return None

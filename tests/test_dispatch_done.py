@@ -68,6 +68,23 @@ class NoChange(Base):
             with self.subTest(name):
                 self.assertEqual(self.go(events, **kw)["state"], state)
 
+    def test_a_safety_task_that_wrote_its_body_and_pushed_nothing_is_not_done(self):
+        from tasks import dispatch_job
+        tree, log = self.root / "tree", self.root / "x.log"
+        tree.mkdir()
+        changes = {"state": "blocked", "note": dispatch_done.NO_PULL, "denials": 0}
+        git = mock.Mock(return_value=completed("0\n"))
+
+        def ended(safety):
+            rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", safety, None)
+            return dispatch_done.no_change(self.cfg, rec, changes, None, tree, log, git)
+
+        with mock.patch("tasks.dispatch_job.final", return_value=[NOTHING]), mock.patch("tasks.dispatch_job.dirty", return_value=False):
+            self.assertIn("no change", ended(True))
+            (tree / dispatch_job.BODY_FILE).write_text("body", encoding="utf-8")
+            self.assertIsNone(ended(True))
+            self.assertIn("no change", ended(False))
+
     def test_a_done_record_is_not_a_merge_and_holds_its_item_from_the_queue(self):
         rec = job(state="done", pr=None, head=None)
         line = "do x [ready: sonnet high slug=x]"
@@ -75,6 +92,25 @@ class NoChange(Base):
         entries, have = dispatch_queue.plan(items, [rec], 3, 3)
         self.assertEqual((entries, have), ([], ["x"]))
         self.assertIn("done", dispatch_m68.dispatch_state.STATES)
+
+
+class RunnerMemory(Base):
+    def test_the_runners_own_memory_check_holds_the_start_when_the_read_fails_under_a_floor(self):
+        for name, free, floor, want in (("none", None, 8.0, "cannot be read"), ("nan", float("nan"), 8.0, "cannot be read"),
+                                        ("under", 2.0, 8.0, "under min_free_gb"), ("none with no floor", None, 0.0, None)):
+            with self.subTest(name):
+                cfg = self.cfg._replace(min_free_gb=floor)
+                rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", False, None)
+                rec["lane"] = "dispatch1"
+                popen = mock.Mock()
+                with mock.patch("tasks.dispatch_job.free_gb", return_value=free), \
+                        mock.patch("tasks.dispatch_run.dispatch_env.build", side_effect=dispatch_run.dispatch_env.EnvError("stop here")):
+                    out = dispatch_run.run_job(cfg, mock.Mock(profile=None), rec, FakeHub(raw_pull()), self.notify,
+                                               run=lambda *a, **k: completed(""), popen=popen, fill=lambda: None)
+                popen.assert_not_called()
+                self.assertEqual(out["state"], "blocked")
+                self.assertIn(want or "stop here", out["note"])
+                self.assertEqual(bool(out.get("transient")), want is not None)
 
 
 class Needs(unittest.TestCase):

@@ -1,5 +1,6 @@
 """A task's files as the board reads them: the posted diff, the denylist and quote sources."""
 
+import json
 from typing import TYPE_CHECKING, Dict, List, Optional
 
 from llmorch import adjudication
@@ -92,6 +93,10 @@ def _texts(value):
 
 def _deny(proj: Project, value, what: str) -> None:
     texts = list(_texts(value))
+    try:  # trap: the leaves alone miss a number leaf and a pattern across a key and its value
+        texts.append(json.dumps(value, ensure_ascii=False, default=str))
+    except (TypeError, ValueError):
+        pass
     for pattern in proj.deny_patterns():
         if any(pattern.search(text) for text in texts):
             raise TaskError(f"{what} matches {proj.name}'s denylist; nothing was sent")

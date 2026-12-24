@@ -135,10 +135,15 @@ class Hub:
         """Every open pull request as its number, branch and changed files; HubError when the list reaches its limit, since the
         rest would read as none."""
         listed = self._listed("gh pr list", "pr", "list", "--repo", self.repo, "--state", "open", "--limit", str(OPEN_LIMIT),
-                              "--json", "number,headRefName,files")
+                              "--json", "number,headRefName,files,changedFiles")
         if len(listed) >= OPEN_LIMIT:
             raise HubError(f"gh pr list: {len(listed)} open pull requests reach the limit {OPEN_LIMIT}, so some may be unread: "
                            "close some or a person checks")
+        for p in listed:
+            count, seen = p.get("changedFiles"), p.get("files")
+            if not isinstance(count, int) or not isinstance(seen, list) or len(seen) < count:
+                raise HubError(f"gh pr list: pull request {p.get('number')} lists {len(seen) if isinstance(seen, list) else 0} of "
+                               f"{count} changed files, so its files cannot all be read: a person checks")
         try:
             return [{"number": _number(p), "branch": p.get("headRefName") or "", "files": [f["path"] for f in p.get("files") or []]}
                     for p in listed]

@@ -173,6 +173,17 @@ class Case(unittest.TestCase):
 
 
 class LaneTest(Case):
+    def test_a_process_windows_refuses_us_is_denied_and_a_missing_or_opened_one_is_not(self):
+        for name, handle, error, want in (("refused", 0, lane_status.ACCESS_DENIED, True), ("missing", 0, 87, False),
+                                          ("opened", 9, 0, False)):
+            kernel = mock.Mock()
+            kernel.OpenProcess.return_value = handle
+            with self.subTest(name), mock.patch.object(lane_status.os, "name", "nt"), \
+                    mock.patch.object(lane_status.ctypes, "WinDLL", return_value=kernel, create=True), \
+                    mock.patch.object(lane_status.ctypes, "get_last_error", return_value=error, create=True):
+                self.assertEqual(lane_status.denied(4), want)
+        self.assertFalse(lane_status.denied(0))
+
     def test_each_lane_finds_its_worktree_and_its_push_state(self):
         table = [
             ("havne2", "fix/pushed in", "(by branch)", "pushed (origin/fix/pushed)"),
