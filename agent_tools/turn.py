@@ -6,17 +6,20 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
-from agent_tools import VERSION, build_lock, build_slots, lane_config, lane_status, mutants, test_lock
+from agent_tools import VERSION, build_lock, build_slots, lane_config, lane_status, mutants, test_lock, turn_locks
 
 KEYS = ("build", "test", "whole", "before_test")
 PLACE = re.compile(r"\{(\w+)\}")
 DEFAULTED = re.compile(r"\$\{(\w+):-([^}]*)\}")
 KNOWN = ("main", "tree", "tmp")
 STEP_CHARS = 100
+WATCH_S = 0.25
+LENT_WATCH_S = 0.02
 
 
 TurnError = build_lock.TurnError
@@ -136,9 +139,40 @@ def _priority(q: test_lock.Queue, branch: str, env: dict) -> bool:
         return False
 
 
+def stop(child) -> None:
+    """The command stopped with the processes it started: by `taskkill /T` on Windows, by a kill elsewhere."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(child.pid)], capture_output=True, check=False)
+    try:
+        child.kill()
+    except OSError:
+        pass
+
+
+class Watch(threading.Thread):
+    """Stops the command once the test lock it runs under was lent to a build nested in it that is gone without taking
+    it back, so the command's next step (its tests) runs at most a poll (LENT_WATCH_S while lent) beside another
+    run's."""
+
+    def __init__(self, child, lock: test_lock.Queue):
+        super().__init__(daemon=True)
+        self.child, self.lock, self.done, self.stopped = child, lock, threading.Event(), False
+
+    def run(self) -> None:
+        pause = WATCH_S
+        while not self.done.wait(pause):
+            own = self.lock.held is not None and self.lock.owns(self.lock.held)
+            if not own and self.lock.lend_lost():
+                self.stopped = True
+                stop(self.child)
+                return
+            pause = WATCH_S if own else LENT_WATCH_S
+
+
 def execute(q: test_lock.Queue, argv: list[str], cwd: str, env: dict, run: Run, popen=subprocess.Popen,
-            also: tuple = ()) -> int:
-    """The command run with the locks marked as its pid, its line and exit added to the run's steps."""
+            also: tuple = (), watch: bool = False) -> int:
+    """The command run with the locks marked as its pid, its line and exit added to the run's steps; with `watch`,
+    stopped as soon as the test lock `q` holds is lent to a nested build that is gone without taking it back."""
     try:
         child = popen(mutants.with_git_bash(argv), cwd=cwd, env=env)
     except (OSError, mutants.PlanError) as exc:
@@ -147,6 +181,9 @@ def execute(q: test_lock.Queue, argv: list[str], cwd: str, env: dict, run: Run, 
         return 127
     for held in (q, *also):
         held.mark(child.pid)
+    watcher = Watch(child, q) if watch and q.held is not None else None
+    if watcher is not None:
+        watcher.start()
     try:
         rc = child.wait()
     except KeyboardInterrupt:
@@ -154,9 +191,16 @@ def execute(q: test_lock.Queue, argv: list[str], cwd: str, env: dict, run: Run, 
         child.wait()
         raise
     finally:
+        if watcher is not None:
+            watcher.done.set()
+            watcher.join()
         for held in (q, *also):
             held.mark(None)
     run.steps.append(f"{' '.join(argv)[:STEP_CHARS]} rc={rc}")
+    if watcher is not None and watcher.stopped:
+        raise TurnError(f"the test lock was lent to a build nested in `{_text(argv)}` that never took it back (it was "
+                        f"stopped?): the turn stopped the command so it would not go on without the lock beside "
+                        f"another run's tests (its exit was {rc}): rerun the turn")
     return rc
 
 
@@ -167,9 +211,10 @@ def _text(argv: list[str]) -> str:
 def turn(q: test_lock.Queue, plan: Plan, mode: str, extra: list[str], cwd: str, branch: str, env: dict,
          popen=subprocess.Popen, say=print, build: build_lock.BuildLock | None = None,
          with_build: bool = False) -> Run:
-    """The mode's steps: split (build in the build slot, then the test command locked), whole (the slot and its
-    memory wait first, then the test lock), build, tests, run (with_build: the slot first too) or build-lock (extra
-    alone in the build slot). The slot is the queue's own, and it is always taken before the test lock."""
+    """The mode's steps: split (build in the build slot, then the test command locked), whole (the slot, its memory
+    floor and the test lock together), build, tests, run (with_build: the slot too) or build-lock (extra alone in the
+    build slot). The slot is the queue's own; a step that needs both takes them together, so it never holds one while
+    it waits on the other."""
     cmd = plan.commands
     run = Run(mode)
     prio = _priority(q, branch, env)
@@ -178,25 +223,47 @@ def turn(q: test_lock.Queue, plan: Plan, mode: str, extra: list[str], cwd: str, 
         say(f"turn: priority ({branch})")
 
     def locked(argv: list[str], label: str = "", building: bool = False) -> int:
+        outer = test_lock.lent(env, q)
+        if outer is not None and turn_locks.same_line(outer, q):
+            return turn_locks.inside(slot, building, prio, _text(argv), env, lambda c, a: tested(argv, c, a), say)
         if slot.passes_through():
             raise TurnError("the test lock cannot be taken inside a command that holds the build slot (this run "
                             "would wait on a run that waits for the slot): run the test step outside `turn "
                             "--build-lock`, so the slot is held for the build alone")
-        if building:
-            with slot.held(prio, _text(argv), say):
-                return tested(argv, label, slot.child_env(env), (slot.q,))
-        return tested(argv, label, env, ())
+        with turn_locks.lent_out(outer, say):
+            return taken(argv, label, building)
 
-    def tested(argv: list[str], label: str, child: dict, also: tuple) -> int:
+    def taken(argv: list[str], label: str, building: bool) -> int:
+        if building:
+            try:
+                turn_locks.take_both(slot, q, prio, label, _text(argv), say)
+                return tested(argv, slot.child_env(env), (slot.q,))
+            finally:
+                q.drop_lock()
+                slot.drop()
         q.take_lock(prio, label, say)
         try:
-            for before in ([cmd["before_test"]] if "before_test" in cmd and mode != "run" else []):
-                rc = execute(q, before, cwd, env, run, popen)
-                if rc:
-                    return rc
-            return execute(q, argv, cwd, child, run, popen, also)
+            return tested(argv, env, ())
         finally:
             q.drop_lock()
+
+    def tested(argv: list[str], child: dict, also: tuple) -> int:
+        for before in ([cmd["before_test"]] if "before_test" in cmd and mode != "run" else []):
+            rc = kept(before, execute(q, before, cwd, q.child_env(env), run, popen, watch=True))
+            if rc:
+                return rc
+        return kept(argv, execute(q, argv, cwd, q.child_env(child), run, popen, also, watch=True))
+
+    def kept(argv: list[str], rc: int) -> int:
+        """The command's exit while the test lock it ran under is still this run's; a refusal when a build nested in
+        it was given the lock and never took it back (stopped), so the command went on without the lock. The watch
+        in `execute` stops such a command as soon as the loan is lost; this check catches a command that exited
+        first."""
+        if q.held is not None and not q.owns(q.held):
+            raise TurnError(f"the test lock was lent to a build nested in `{_text(argv)}` that never took it back "
+                            f"(it was stopped?), so the command went on without the lock, maybe beside another "
+                            f"run's tests (its exit was {rc}): rerun the turn")
+        return rc
 
     def slotted(argv: list[str]) -> int:
         with slot.held(prio, _text(argv), say):

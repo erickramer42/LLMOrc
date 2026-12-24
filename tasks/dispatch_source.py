@@ -77,7 +77,7 @@ def settle(cfg: Config, rec: dict, state: str, hub: Optional[Hub] = None, run: C
         return None
     try:
         if state == "merged":
-            sha = (hub or Hub(cfg.github)).merge_sha(rec["pr"])
+            sha = (hub or Hub(cfg.github, acts=cfg.state_dir)).merge_sha(rec["pr"])
             dispatch_job.fetch(cfg, run=run)
             roadmap.done(_config(cfg), key, sha)
             said = f"its roadmap item {key} is done at {sha[:10]}"

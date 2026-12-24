@@ -25,6 +25,7 @@
       "index_reads": false,
       "tribunal_shadow": false,
       "shadow_readers": [],
+      "shadow_minutes": 360,
       "approval_rule": "docs/approval-rules/example-project.md",
       "hand_check_blockers": true,
       "hosted_release": [],

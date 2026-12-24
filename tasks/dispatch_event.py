@@ -79,7 +79,7 @@ def fire(board: Board, project: str, branch: str, held: bool) -> List[str]:
         return [f"dispatch config: {exc}"]
     rec = by_branch(cfg, branch) if cfg and not held else None
     if rec and not rec.get("pr"):
-        rec = dispatch_own.by_branch(cfg, Hub(cfg.github), dispatch_state.read_all(cfg.state_dir), branch)
+        rec = dispatch_own.by_branch(cfg, Hub(cfg.github, acts=cfg.state_dir), dispatch_state.read_all(cfg.state_dir), branch)
     got = settle(board, cfg, rec["pr"]) if rec and rec.get("pr") else ""
     return [got] if got else []
 

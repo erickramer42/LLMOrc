@@ -3,8 +3,9 @@
 import json
 from typing import Dict, Optional, Tuple
 
-from tasks import pr_review, stop_writes
+from tasks import dispatch_acts, pr_review, stop_writes
 from tasks.board import Board, TaskError, _now
+from tasks.dispatch_config import DispatchError
 from tasks.pr_github import Checks, GitHub
 from tasks.projects import Project
 
@@ -47,9 +48,11 @@ def _record(board: Board, proj: Project, pull: dict):
 
 
 def step(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
-    """The pass's suffix for a draft whose review at the head stands clean: one `gh pr ready` once the
-    writes switch is off and the light checks passed, recorded so it is never made twice; a project
-    that only reviews its drafts gets no suffix and no ready."""
+    """The pass's suffix for a draft whose review at the head stands clean: one ready move under the
+    user's own login once the writes switch is off and the light checks passed, recorded so it is
+    never made twice and, for a project with a dispatcher, on its action record first, so the
+    dispatcher never reads it as a person's; a project that only reviews its drafts gets no suffix
+    and no ready."""
     if not proj.draft_readies or not pull["draft"]:
         return ""
     number, head = pull["number"], pull["head"]
@@ -66,9 +69,14 @@ def step(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
         fresh = gh.pull(number)
         if fresh["state"] != "open" or not fresh["draft"] or fresh["head"] != head:
             return "; not ready: the pull request moved while it was checked"
+        where = dispatch_acts.state_dir(proj.name, board.projects_file)
+        if where:
+            dispatch_acts.record(where, number, head, dispatch_acts.READY)
         gh.ready(number)
     except stop_writes.WritesStopped as exc:
         return f"; not ready: writes stopped: {exc}"
+    except (DispatchError, OSError) as exc:
+        return f"; not ready: the ready could not be put on the dispatcher's action record: {exc}"
     except TaskError as exc:
         return f"; not ready: {exc}"
     record["made_ready"] = {"utc": _now(), "head": head}

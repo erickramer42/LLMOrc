@@ -29,6 +29,7 @@ if TYPE_CHECKING:
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SHA = re.compile(r"[0-9a-f]{7,40}")
 CLAIM_MINUTES = 60
+SHADOW_MINUTES = 360
 PAIR_WAIT_MINUTES = 60
 STALE_READ_MINUTES = 15
 PART_FILES = 4
@@ -192,6 +193,7 @@ class Project:
     index_reads: bool = False
     tribunal_shadow: bool = False
     shadow_readers: Tuple[str, ...] = ()
+    shadow_minutes: int = SHADOW_MINUTES
     approval_rule: Optional[str] = None
     hand_check_blockers: bool = True
     hosted_release: Tuple[str, ...] = ()
@@ -489,6 +491,8 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    tribunal_shadow=_flag(entry.get("tribunal_shadow", False), "tribunal_shadow",
                                          name),
                    shadow_readers=_shadow_readers(entry, name),
+                   shadow_minutes=_claim_minutes(entry.get("shadow_minutes", SHADOW_MINUTES), name,
+                                                 "shadow_minutes"),
                    approval_rule=_approval_rule(entry.get("approval_rule"), name),
                    hand_check_blockers=_flag(entry.get("hand_check_blockers", True),
                                              "hand_check_blockers", name),

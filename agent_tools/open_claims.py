@@ -1,7 +1,10 @@
 """What other open pull requests claim, read through gh and the project's clone: ADR numbers and docs near the docs-size cap."""
 
 import ast
+import json
 import re
+import subprocess
+import sys
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
@@ -13,6 +16,7 @@ MAIN_HEADING = re.compile(r"^## ADR-(\d{4})\b", re.M)
 CLAIM = re.compile(r"^([+-])## ADR-(\d{4}):")
 DOCS_SIZE = "scripts/docs_size.py"
 NEAR = 10
+CAP_SECONDS = 30
 PAGE = 100
 MAX_PAGES = 30
 
@@ -33,11 +37,14 @@ class CapRule(NamedTuple):
     lines: int
     exempt: Tuple[str, ...]
     ratchet: Dict[str, int]
+    per_path: Dict[str, int] = {}
 
     def counted(self, path: str) -> bool:
         return path.endswith(".md") and not path.startswith(self.exempt)
 
     def limit(self, path: str) -> int:
+        if path in self.per_path:
+            return self.per_path[path]
         return self.ratchet.get(path, self.lines)
 
 
@@ -158,13 +165,37 @@ def adr_json(answer: AdrAnswer) -> dict:
             "collisions": collisions(answer), "unread": answer.unread}
 
 
-def cap_rule(repo: str) -> CapRule:
-    """The project's own docs-size cap: LINES, EXEMPT and any RATCHET, read from its script's assignments."""
+CAP_CHILD = (
+    "import importlib.util, json, sys\n"
+    "spec = importlib.util.spec_from_file_location('docs_size_cap', sys.argv[1])\n"
+    "module = importlib.util.module_from_spec(spec)\n"
+    "spec.loader.exec_module(module)\n"
+    "print(json.dumps({p: int(module.cap(p)) for p in sys.argv[2:]}))\n"
+)
+
+
+def script_caps(repo: str, paths: List[str]) -> Dict[str, int]:
+    """The script's cap(path) for each path, read in an isolated child so its code never runs in this process."""
+    argv = [sys.executable, "-I", "-c", CAP_CHILD, str(Path(repo) / DOCS_SIZE), *paths]
+    try:
+        done = subprocess.run(argv, cwd=repo, capture_output=True, text=True, check=False, timeout=CAP_SECONDS)
+        if done.returncode != 0:
+            raise ValueError(done.stderr.strip().splitlines()[-1] if done.stderr.strip() else "exit " + str(done.returncode))
+        found = json.loads(done.stdout.strip().splitlines()[-1])
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError) as exc:
+        raise ClaimsError(f"{DOCS_SIZE} cap(path) could not be read in {repo}: {exc}") from None
+    return {p: n for p, n in found.items() if isinstance(n, int)}
+
+
+def cap_rule(repo: str, paths: Tuple[str, ...] = ()) -> CapRule:
+    """The project's own docs-size cap: LINES, EXEMPT and any RATCHET, read from its script's assignments, and
+    its cap(path) for each of `paths` when it defines one."""
     try:
         tree = ast.parse((Path(repo) / DOCS_SIZE).read_text(encoding="utf-8"))
     except (OSError, SyntaxError, ValueError) as exc:
         raise ClaimsError(f"cannot read {DOCS_SIZE} in {repo}: {exc}") from None
     values = {}
+    has_cap = any(isinstance(n, ast.FunctionDef) and n.name == "cap" for n in tree.body)
     for node in tree.body:
         if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
             try:
@@ -174,7 +205,11 @@ def cap_rule(repo: str) -> CapRule:
     lines, exempt, ratchet = values.get("LINES"), values.get("EXEMPT", ()), values.get("RATCHET", {})
     if not isinstance(lines, int) or not isinstance(ratchet, dict):
         raise ClaimsError(f"{DOCS_SIZE} has no LINES = <number>: update cap_rule in agent_tools/open_claims.py")
-    return CapRule(lines, (exempt,) if isinstance(exempt, str) else tuple(exempt), ratchet)
+    rule = CapRule(lines, (exempt,) if isinstance(exempt, str) else tuple(exempt), ratchet)
+    counted = [p for p in paths if rule.counted(p)]
+    if has_cap and counted:
+        rule = rule._replace(per_path=script_caps(repo, counted))
+    return rule
 
 
 def line_count(repo: str, path: str) -> Optional[int]:
@@ -210,8 +245,9 @@ def precheck_results(repo: str, spec: str, github: str, run: Runner = run_proces
         return []
     try:
         base, head, _ = resolve_range(run, repo, spec)
-        rule = cap_rule(repo)
-        changed = [p for p in changed_files(run, repo, base, head) if rule.counted(p)]
+        changed = changed_files(run, repo, base, head)
+        rule = cap_rule(repo, tuple(changed))
+        changed = [p for p in changed if rule.counted(p)]
         if not changed:
             return []
         code, branch = run(["git", "-C", repo, "symbolic-ref", "--short", "-q", "HEAD"], repo, None)

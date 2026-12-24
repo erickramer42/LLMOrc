@@ -234,6 +234,8 @@ def restart_command(cfg: Config, rec: dict, run: Callable = subprocess.run) -> s
     base = f"python -m tasks dispatch %s --project {cfg.project}"
     if rec["state"] == "stopped" and rec.get("worktree") and unpushed(rec, run):
         return base % f"resume {rec['item']}"
+    if rec["state"] == "unfinished" and rec.get("prepare_stale"):
+        return base % f"resume {rec['item']}"
     if rec["state"] == "question":
         return base % f'answer {rec["item"]} --text "<answer>"'
     if rec["state"] in ("blocked", "stopped") and rec.get("pr"):
@@ -422,7 +424,7 @@ def retry_all(cfg: Config, hub: Optional[Hub], records: List[dict], notify: disp
               free: Callable = dispatch_job.free_gb,
               machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait) -> None:
     """Retries each faulted item once while a slot is free and the machine gate (the GPU) is open; a second fault is blocked and reported; a faulted job whose pull request is merged or closed is settled, not retried."""
-    hub = hub or Hub(cfg.github)
+    hub = hub or Hub(cfg.github, acts=cfg.state_dir)
     for rec in [*faulted(records), *paused(records)]:
         if rec["state"] in ENDS and dispatch_end.find_pull(cfg, hub, rec):
             say(f"{rec['item']}: its branch has pull request #{rec['pr']}, taken as the job's")

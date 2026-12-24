@@ -12,7 +12,7 @@ from typing import Callable, Iterator, List, NamedTuple, Optional
 from tasks import pool_budget, pool_live, pr_actions, pr_notify, pr_review, pr_watch
 from tasks.board import OPEN, POSTED_BY_PR, Board, TaskError
 from tasks.board import _now as board_now
-from tasks.pr_github import TOKEN_VAR, GitHub
+from tasks.pr_github import JOB_VAR, TOKEN_VAR, GitHub
 from tasks.projects import ProjectError
 
 if os.name == "nt":
@@ -80,9 +80,17 @@ def lock(path: Path) -> Iterator[None]:
 _lock = pool_live.flock
 
 
+def in_job() -> bool:
+    """Whether this process runs under a dispatcher job, whose environment names its deny file."""
+    return bool(os.environ.get(JOB_VAR, "").strip())
+
+
 def token() -> str:
     """The token from this process's environment; on Windows, else from the
-    stored user environment, then the machine's, where setx puts it."""
+    stored user environment, then the machine's, where setx puts it. Inside a
+    dispatcher job, none from anywhere: the review account only reviews."""
+    if in_job():
+        return ""
     value = os.environ.get(TOKEN_VAR, "").strip()
     if value or os.name != "nt":
         return value
