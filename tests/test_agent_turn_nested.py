@@ -126,6 +126,49 @@ class PrePushTests(NestedCase):
                          [[], [], []])
 
 
+class SiblingLoanTests(NestedCase):
+    def test_a_turn_nested_in_a_holder_whose_lock_a_sibling_lent_runs_under_the_hold_once_it_is_back(self):
+        """A run nested in the holder starts while a sibling nested run has the holder's lock lent and another run
+        took it: it waits, and once the sibling takes the lock back for the holder it runs under that hold, a build
+        with it or not, instead of waiting in line on the holder that waits on it."""
+        for with_build in (False, True):
+            with self.subTest(with_build=with_build):
+                holder = self.line("verify", LIVE, self.fail_sleep)
+                stranger = self.line("verify", OTHER, self.fail_sleep)
+                holder.take_lock(False)
+                env = holder.child_env({})
+                stranger.enter(False)
+                sibling = test_lock.lent(env, self.line("verify", OTHER + 1, self.fail_sleep))
+                sibling.give()
+                self.assertTrue(stranger.attempt(False))
+                polls, seen = [], []
+                wait = self.bounded(polls)
+
+                def sleep(_, wait=wait, polls=polls, stranger=stranger, sibling=sibling):
+                    if not polls:
+                        stranger.release()
+                        sibling.reclaim(self.said.append)
+                        sibling.settle()
+                    wait(_)
+
+                rc = self.nested("verify", env, with_build, sleep, seen)
+                self.assertEqual((rc, seen, holder.owns(holder.held)), (0, [str(LIVE)], True))
+                holder.release()
+                self.assertEqual([test_lock.Queue.listed(self.root / f) for f in ("verify.queue", "verify.yield",
+                                                                                  "verify.lent")], [[], [], []])
+
+    def test_a_lock_lent_by_a_priority_holder_comes_back_past_the_hold_it_was_taken_under(self):
+        holder = self.line("verify", LIVE, self.fail_sleep)
+        (self.root / "verify.hold").write_text("for a priority run\n", encoding="utf-8")
+        holder.take_lock(True)
+        loan = test_lock.lent(holder.child_env({}), self.line("verify", NESTED, self.fail_sleep))
+        loan.give()
+        loan.reclaim(self.said.append)
+        loan.settle()
+        self.assertTrue(holder.owns(holder.held))
+        holder.release()
+
+
 class StaleMarkerTests(NestedCase):
     def test_a_stale_or_forged_marker_takes_the_lock_normally_and_waits_for_a_live_holder(self):
         """A marker whose nonce is not the lock folder's (a holder that left, the lock now another run's), or that
