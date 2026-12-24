@@ -47,6 +47,9 @@ class DecisionTests(unittest.TestCase):
         cases = [
             ("released", {}, FACTS, BLOCKER, False, None),
             ("released with the decisions suffix", {"version": "hc1" + SUFFIX}, FACTS, BLOCKER, False, None),
+            ("released at hc2", {"version": "hc2"}, FACTS, BLOCKER, False, None),
+            ("released at hc2 with the decisions suffix", {"version": "hc2" + SUFFIX}, FACTS, BLOCKER,
+             False, None),
             ("quote spaced differently", {"quote": "void tick()  {  if (count < 10) count++; }"},
              FACTS, BLOCKER, False, None),
             ("no row", None, FACTS, BLOCKER, False, "no hosted row"),
@@ -210,7 +213,7 @@ class ReleaseFlowTests(PullTestCase):
         out = self.record()
         self.assertEqual(out["release"]["version"], "rl2")
         self.assertEqual([(i["finding"], i["released"], i["file"], i["line"], i["version"])
-                          for i in out["release"]["items"]], [(0, True, "core/a.cpp", 2, "hc1")])
+                          for i in out["release"]["items"]], [(0, True, "core/a.cpp", 2, hosted_check.HOSTED_CHECK_VERSION)])
         self.assertEqual(out["review"]["event"], REQUEST_CHANGES)
         body = self.fake.posted[-1]["body"]
         self.assertIn("posted without a hand check", body)

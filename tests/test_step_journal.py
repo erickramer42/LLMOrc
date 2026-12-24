@@ -145,7 +145,7 @@ class HostedRowReplayTests(unittest.TestCase):
         self.checker(cli("supported")).check(BLOCKER, QUOTED_DIFF, "")
         cases = [
             ("command", BLOCKER, QUOTED_DIFF, "", mock.patch.object(config, "HOSTED_CHECK_COMMAND", ["other-model"])),
-            ("version", BLOCKER, QUOTED_DIFF, "", mock.patch.object(hosted_check, "HOSTED_CHECK_VERSION", "hc2")),
+            ("version", BLOCKER, QUOTED_DIFF, "", mock.patch.object(hosted_check, "HOSTED_CHECK_VERSION", "hc-next")),
             ("diff", BLOCKER, QUOTED_DIFF + "\n+ more", "", mock.patch.object(config, "NUM_CTX", config.NUM_CTX)),
             ("pack", BLOCKER, QUOTED_DIFF, "other pack", mock.patch.object(config, "NUM_CTX", config.NUM_CTX)),
             ("finding", BLOCKER + " again", QUOTED_DIFF, "", mock.patch.object(config, "NUM_CTX", config.NUM_CTX)),

@@ -27,10 +27,10 @@ from llmorch.diff_reader import DEV_NULL, IDENT, code_like, read_diff
 # also demotes a blocker whose claim names code identifiers, none of
 # which occurs in the hunk its quote comes from (claim-quote linkage;
 # ADR-0002, sixteenth measurement).
-JUDGE_VERSION = "j15-addressed-never-decides"
+JUDGE_VERSION = "j18-no-code-no-input"
 COMMENT_TOLERANT = local_reader.ENABLED
 if COMMENT_TOLERANT:
-    JUDGE_VERSION = "j17-comment-state-quotes"
+    JUDGE_VERSION = "j19-comment-state-no-code"
 
 
 # Verdicts

@@ -107,13 +107,23 @@ def gate_context(code_diff: str, index: dict, read_blob: Optional[BlobReader],
     sources and removed lines, and the index's type, member and constant
     names."""
     files = post_files(code_diff, read_blob)
-    symbols = set()
-    for t in index.get("types", []) or []:
-        symbols.add(str(t.get("name", "")))
-        symbols |= {str(m) for m in t.get("members", []) or []}
-    symbols |= {str(c.get("name", "")) for c in index.get("constants", []) or []}
     return GateContext(files, thread_roles.access_roles(files), evidence_sources(code_diff),
-                       removed_lines(code_diff), frozenset(symbols - {""}), gates, vote)
+                       removed_lines(code_diff), index_names(index), gates, vote)
+
+
+def index_names(index: dict) -> FrozenSet[str]:
+    """The index's type, member and constant names; none when the index is
+    malformed, as when it is missing (retrieval is never fatal, and a gate
+    reads no fact from an index it cannot read)."""
+    symbols = set()
+    try:
+        for t in index.get("types", []) or []:
+            symbols.add(str(t.get("name", "")))
+            symbols |= {str(m) for m in t.get("members", []) or []}
+        symbols |= {str(c.get("name", "")) for c in index.get("constants", []) or []}
+    except (KeyError, TypeError, AttributeError):
+        return frozenset()
+    return frozenset(symbols - {""})
 
 
 def from_settings(code_diff: str, index: dict, repo: Optional[Path] = None) -> Optional[GateContext]:
