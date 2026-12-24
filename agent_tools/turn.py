@@ -198,10 +198,19 @@ def turn(q: test_lock.Queue, plan: Plan, mode: str, extra: list[str], cwd: str, 
 
     def tested(argv: list[str], child: dict, also: tuple) -> int:
         for before in ([cmd["before_test"]] if "before_test" in cmd and mode != "run" else []):
-            rc = execute(q, before, cwd, q.child_env(env), run, popen)
+            rc = kept(before, execute(q, before, cwd, q.child_env(env), run, popen))
             if rc:
                 return rc
-        return execute(q, argv, cwd, q.child_env(child), run, popen, also)
+        return kept(argv, execute(q, argv, cwd, q.child_env(child), run, popen, also))
+
+    def kept(argv: list[str], rc: int) -> int:
+        """The command's exit while the test lock it ran under is still this run's; a refusal when a build nested in
+        it was given the lock and never took it back (stopped), so the command went on without the lock."""
+        if q.held is not None and not q.owns(q.held):
+            raise TurnError(f"the test lock was lent to a build nested in `{_text(argv)}` that never took it back "
+                            f"(it was stopped?), so the command went on without the lock, maybe beside another "
+                            f"run's tests (its exit was {rc}): rerun the turn")
+        return rc
 
     def slotted(argv: list[str]) -> int:
         with slot.held(prio, _text(argv), say):

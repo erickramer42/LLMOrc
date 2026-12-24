@@ -15,11 +15,12 @@ def take_both(slot: build_lock.BuildLock, tests: test_lock.Queue, priority: bool
     on; a slot the caller already holds is given back the same way when the test lock is busy.
 
     While one line is not ready for the run, its ticket in the other steps out of that line (into `<line>.yield`,
-    its name kept), so every run behind it goes by, a shell script's or an older version's too. That lasts only
-    `bound_s` (BOUND_POLLS polls; from the start for a priority run): past it the run's build ticket stays in line,
-    so the build line drains to it, and its test ticket stays in line from the moment the build line is ready for
-    it, so the test line drains to it next. A test ticket never stands while the run waits for the slot, so a run
-    that holds the slot and waits for the test lock (an older version's) is never held up by it."""
+    its name kept), so every run behind it goes by, a shell script's or an older version's too. Its test ticket
+    always does while the run waits for the slot, the settle wait or the memory floor, so a run that holds the slot
+    and waits for the test lock (an older version's) is never held up by it. Past `bound_s` (BOUND_POLLS polls;
+    from the start for a priority run) the run's build ticket stays in line while it waits for the slot, so the
+    build line drains to it, and while it waits only for the test lock it keeps the one place it needs and lets the
+    builds behind it take any other free place, so the test line can drain to it next."""
     bound = BOUND_POLLS * test_lock.POLL_S if bound_s is None else bound_s
     build_prio = priority or slot.priority
     q = slot.q
@@ -37,12 +38,11 @@ def take_both(slot: build_lock.BuildLock, tests: test_lock.Queue, priority: bool
         while True:
             urgent = build_prio or tests.clock() - began >= bound
             free_build, free_tests = q.ready(build_prio), tests.ready(priority)
-            q.let_pass(not (urgent or free_tests))
+            q.let_pass(not (free_tests or urgent and (not free_build or q.free_places() <= 1)))
             tests.let_pass(not free_build)
             if free_build and free_tests and q.attempt(build_prio, "", command):
-                tests.let_pass(not urgent)
                 slot.nested = False
-                slot.claim(say, command)
+                slot.claim(say, command, lambda: tests.let_pass(True))
                 if tests.attempt(priority, label):
                     done = True
                     return
@@ -57,10 +57,10 @@ def take_both(slot: build_lock.BuildLock, tests: test_lock.Queue, priority: bool
 
 
 def lend(slot: build_lock.BuildLock, outer: test_lock.Lent, priority: bool, command: str, say=print) -> None:
-    """A build nested in a command that holds the test lock, and that would wait for its slot or the memory floor:
-    the test lock goes back to the test line while it waits, its ticket aside at the holder's place, and comes back
-    with the build place, both taken together. A build refused for memory still takes the test lock back alone
-    before it raises, so the holder's command never goes on without it."""
+    """A build nested in a command that holds the test lock, and that would wait for its slot, the settle wait or the
+    memory floor: the test lock goes back to the test line while it waits, its ticket aside at the holder's place,
+    and comes back with the build place, both taken together. A build refused for memory still takes the test lock
+    back alone before it raises, so the holder's command never goes on without it."""
     outer.give()
     try:
         take_both(slot, outer, priority, "", command, say)

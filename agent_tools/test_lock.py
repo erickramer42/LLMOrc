@@ -22,6 +22,8 @@ PS_PROGRAMS = ("ps", "C:/Program Files/Git/usr/bin/ps.exe")
 TABLE_TTL_S = 2.0
 REMOVE_TRIES = 50
 REMOVE_PAUSE_S = 0.02
+WRITE_S = 2.0
+LAST = ("nonce", "turnpid")
 MARKER = "AGENT_TOOLS_TEST_LOCK"
 _memo: list = [0.0, None]
 _program: list = []
@@ -93,13 +95,28 @@ def _read_int(path: Path) -> int | None:
     return int(text) if text.isdigit() else None
 
 
+def write_file(path: Path, text: str, tries: int = REMOVE_TRIES) -> None:
+    """A holder file written whole: a dot-named file beside it first, then moved over it, tried again while a reader
+    has the old one open (Windows), so a reader sees the old line or the new one, never an empty or missing file."""
+    temp = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}")
+    temp.write_text(text, encoding="utf-8")
+    for _ in range(tries):
+        try:
+            os.replace(temp, path)
+            return
+        except PermissionError:
+            time.sleep(REMOVE_PAUSE_S)
+    temp.unlink(missing_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
 def write_start(folder: Path, pid: int, start_of=lane_status.start_time) -> None:
     """The holder's `winstart` file, `<pid> <start time>` for the pid now in `winpid`; none when the start cannot be read."""
     began = start_of(pid)
     if began is None:
         (folder / "winstart").unlink(missing_ok=True)
         return
-    (folder / "winstart").write_text(f"{pid} {began}\n", encoding="utf-8")
+    write_file(folder / "winstart", f"{pid} {began}\n")
 
 
 def _same_start(folder: Path, winpid: int, start_of) -> bool:
@@ -118,18 +135,35 @@ def holder_alive(folder: Path, me: Who, now: float, is_alive=lane_status.alive, 
     """Whether the lock folder's holder runs: its `winpid` file first, whoever wrote it, and while `winstart` names that
     pid, only at the start time written there, so a pid another process took is a gone holder; while `turnpid` names
     the turn that took the lock and that turn runs at its start time, the holder lives too, so a command that just
-    exited before the turn wrote its own pid back is no gone holder; only a holder with no `winpid` is judged by its
-    pid, off Windows by the OS and on Windows by a fresh MSYS process table, never by `kill -0`."""
+    exited before the turn wrote its own pid back is no gone holder. With no `winpid` to read: a folder that names its
+    turn in `turnpid` (a release's remnant, or a lock being written back) lives only while that turn runs and under
+    WRITE_S after the folder last changed; a `winpid` being written (there, unreadable, changed under WRITE_S ago)
+    lives, as does a folder this tool is writing (a `nonce`, or no file yet) under WRITE_S after it changed; past that
+    such a folder with no pid is a release's remnant and holds nothing. Any other holder is judged by its pid, off
+    Windows by the OS and on Windows by a fresh MSYS process table, never by `kill -0`."""
     winpid = _read_int(folder / "winpid")
     if winpid is not None:
         return (is_alive(winpid) and _same_start(folder, winpid, start_of)) or _turn_alive(folder, winpid, is_alive,
                                                                                             start_of)
+    young = _young(folder, Who(0, 0, "", WRITE_S), now)
+    if file_text(folder / "turnpid").split()[:1]:
+        return young and _turn_alive(folder, 0, is_alive, start_of)
+    ours = bool(file_text(folder / "nonce")) or not _names(folder)
+    if (young and ours) or _young(folder / "winpid", Who(0, 0, "", WRITE_S), now):
+        return True
     pid = _read_int(folder / "pid")
     if pid is None:
-        return _young(folder, me, now)
+        return not ours and _young(folder, me, now)
     if not windows:
         return is_alive(pid)
     return _msys_alive(pid, folder, me, now, table)
+
+
+def _names(folder: Path) -> list[str]:
+    try:
+        return [p.name for p in folder.iterdir()]
+    except OSError:
+        return []
 
 
 def _turn_alive(folder: Path, winpid: int, is_alive, start_of) -> bool:
@@ -284,7 +318,11 @@ class Queue:
         """Whether `attempt` would take a place now: first in line and a place free; nothing is taken."""
         if self.ticket is None or self.held_back(priority) or self.first_ticket() != self.ticket:
             return False
-        return sum(1 for folder in self.locks() if self.alive(folder)) < self.places()
+        return self.free_places() > 0
+
+    def free_places(self) -> int:
+        """The places no live holder holds now."""
+        return self.places() - sum(1 for folder in self.locks() if self.alive(folder))
 
     def give_back(self) -> None:
         """The place held handed to the next in line, and this run's ticket back where it stood."""
@@ -298,7 +336,9 @@ class Queue:
 
     def owns(self, folder: Path) -> bool:
         """Whether the folder is still this run's: its `nonce` is the one this run wrote; with no `nonce` left (a
-        release that removed it last), only while no other holder's `winpid` is in it."""
+        release that removed it last), only while no other holder's `winpid` is in it; a folder gone is no one's."""
+        if not folder.is_dir():
+            return False
         found = file_text(folder / "nonce")
         if found:
             return found == self.nonce
@@ -329,7 +369,7 @@ class Queue:
             return False
         self.nonce, self.child = self.new_nonce(), ""
         for key, text in self.files(label).items():
-            (folder / key).write_text(f"{text}\n", encoding="utf-8")
+            write_file(folder / key, f"{text}\n")
         return True
 
     def _take_free(self, label: str) -> Path | None:
@@ -418,11 +458,15 @@ class Queue:
 
     def mark(self, pid: int | None) -> None:
         """The running child's pid as the holder's winpid while it runs, ours again after, each with its start time;
-        a folder that is no longer this run's (its place lent to the line, or taken over) is left alone."""
+        a folder that is no longer this run's (its place lent to the line, taken over, or gone) is left alone. Each file
+        is written whole, so a waiter never reads the holder without a pid."""
         if self.held is not None and self.owns(self.held):
             self.child = str(pid) if pid else ""
-            (self.held / "winpid").write_text(f"{pid or self.me.winpid}\n", encoding="utf-8")
-            write_start(self.held, pid or self.me.winpid, self.start_of)
+            try:
+                write_file(self.held / "winpid", f"{pid or self.me.winpid}\n")
+                write_start(self.held, pid or self.me.winpid, self.start_of)
+            except OSError:
+                pass
 
     def drop_lock(self, say=None) -> None:
         """The place held removed when it is still this run's; otherwise the ticket a nested run wrote back for it,
@@ -498,7 +542,7 @@ def lent(environ: dict, like: Queue) -> Lent | None:
     if named is None or file_text(folder / "nonce") != nonce:
         return None
     try:
-        saved = {p.name: file_text(p) for p in folder.iterdir() if p.is_file()}
+        saved = {p.name: file_text(p) for p in folder.iterdir() if p.is_file() and not p.name.startswith(".")}
     except OSError:
         return None
     turn = saved.get("turnpid", "").split()[:1]
@@ -517,18 +561,14 @@ def _stderr(text: str) -> None:
 def remove(folder: Path, owner: "Queue", say=None, tries: int = REMOVE_TRIES) -> None:
     """The lock folder gone, tried again while a file in it is open: on Windows a file another run is reading is not
     deleted, and the folder left with this run's `winpid` in it would read as a live holder until the run ends. Its
-    `nonce` goes last, and each try first checks the folder is still the owner's, so a next holder's folder is never
-    removed; a folder still there after the tries is said on stderr."""
+    `nonce` goes next to last and `turnpid` last, so what is left names the run that held it and is stale once that
+    run ends; each try first checks the folder is still the owner's, so a next holder's folder is never removed, and a
+    folder another run removed meanwhile ends the release; a folder still there after the tries is said on stderr."""
     for _ in range(tries):
         if not folder.is_dir() or not owner.owns(folder):
             return
-        for path in sorted(folder.iterdir(), key=lambda p: p.name == "nonce"):
-            if path.name != "nonce" or len(list(folder.iterdir())) == 1:
-                try:
-                    path.unlink() if path.is_file() else shutil.rmtree(path, ignore_errors=True)
-                except OSError:
-                    pass
         try:
+            _clear(folder)
             os.rmdir(folder)
             return
         except FileNotFoundError:
@@ -536,7 +576,22 @@ def remove(folder: Path, owner: "Queue", say=None, tries: int = REMOVE_TRIES) ->
         except OSError:
             time.sleep(REMOVE_PAUSE_S)
     if folder.is_dir() and owner.owns(folder):
-        (say or _stderr)(f"turn: could not remove {folder} after {tries} tries; it reads as held until this run ends")
+        (say or _stderr)(f"turn: could not remove {folder} after {tries} tries; it reads as held at most until this "
+                         f"run ends")
+
+
+def _clear(folder: Path) -> None:
+    """The folder's files removed, the ones in LAST after every other and in that order, each only once the files
+    before it are gone."""
+    for keep in (LAST, LAST[1:], ()):
+        for path in list(folder.iterdir()):
+            if path.name not in keep:
+                try:
+                    path.unlink() if path.is_file() else shutil.rmtree(path, ignore_errors=True)
+                except OSError:
+                    pass
+        if any(p.name not in keep for p in folder.iterdir()):
+            return
 
 
 def file_text(path: Path) -> str:
