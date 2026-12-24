@@ -148,11 +148,10 @@ def _hold(board: Board, repo: str, record: dict, check: Optional[dict],
         _write(board, out)
 
 
-def settle(board: Board, repo: str, record: dict, blocker: dict, row: dict, source: str = SETTLED) -> None:
+def settle(board: Board, repo: str, record: dict, blocker: dict, row: dict) -> None:
     """Records a blocker as refuted at the record's head by a settled comment
     code verified (pr_settled), holding it there and replacing an earlier
-    settled row; a hand check's own row for it stays. source is HAND for the
-    owner's accepted line, a person's, and SETTLED otherwise."""
+    settled row; a hand check's own row for it stays."""
     check = read(board, repo, record["pr"], record["head"]) or {
         "repo": repo, "pr": record["pr"], "head": record["head"]}
     mine = _own(blocker)
@@ -165,7 +164,7 @@ def settle(board: Board, repo: str, record: dict, blocker: dict, row: dict, sour
     check["held"] = sorted(held.values(), key=lambda b: b["finding"])
     check["findings"] = [r for r in check.get("findings") or []
                          if r["finding"] != blocker["finding"]] + [
-        {"finding": blocker["finding"], "verdict": REFUTED, "recorded_utc": _now(), **row, "source": source}]
+        {"finding": blocker["finding"], "verdict": REFUTED, "recorded_utc": _now(), **row, "source": SETTLED}]
     check.setdefault("held_utc", _now())
     _write(board, check)
 

@@ -228,12 +228,16 @@ class SettleFlowTests(SettledCase):
         later = self.commit(self.head, {"core/b.cpp": "int z;\n"})
         self.assertEqual([s["by_hand"] for s in self.read_at(later, [blocker()], BOTH)["settled_before"]], [False])
 
-    def test_the_owners_accepted_line_is_a_persons_refutation_and_approves(self):
+    def test_the_owners_accepted_line_is_context_too_and_only_a_hand_check_approves(self):
         self.say(comment(1, "settled core/a.cpp:2: accepted", OWNER))
         self.read_at(self.head, [blocker()])
         out = pr_review.review(self.board, "demo", 5, self.gh, hand_gate=True)
+        self.assertEqual(out["review"]["event"], COMMENT)
+        self.assertEqual([h["source"] for h in out["review"]["hand_checks"]], [pr_hand_check.SETTLED])
+        pr_hand_check.check_blocker(self.board, self.proj, 5, self.head, 0, pr_hand_check.REFUTED,
+                                    "the cap is the rule", "int count = 0;")
+        out = pr_review.review(self.board, "demo", 5, self.gh, hand_gate=True)
         self.assertEqual(out["review"]["event"], APPROVE)
-        self.assertEqual([h["source"] for h in out["review"]["hand_checks"]], [pr_hand_check.HAND])
 
     def test_a_fix_a_later_commit_undid_settles_nothing_and_the_blocker_stands(self):
         undone = "int count = 0;\n"
@@ -289,7 +293,7 @@ class SettleFlowTests(SettledCase):
 
 class CarryTests(SettledCase):
 
-    def test_a_settled_blocker_carries_to_a_later_head_while_its_lines_are_unchanged(self):
+    def test_a_settled_line_carries_to_a_later_head_as_no_refutation_so_its_blocker_stands(self):
         self.fake.pull["labels"] = [{"name": "safety"}]
         self.say(comment(1, "settled core/a.cpp:2: accepted", OWNER))
         self.read_at(self.head, [blocker()])
@@ -299,19 +303,17 @@ class CarryTests(SettledCase):
         task = pr_review.submit(self.board, "demo", 5, self.gh)
         [carried] = task["settled_before"]
         self.assertEqual((carried["head"], carried["by_hand"], carried["settled"]),
-                         (self.head, True, "c1"))
+                         (self.head, False, "c1"))
         self.answer(task["task_id"], [blocker()], BOTH)
         out = pr_review.review(self.board, "demo", 5, self.gh, hand_gate=True)
-        self.assertEqual(out["review"]["event"], APPROVE)
-        why = f"settled at {self.head[:12]}, unchanged: accepted by {OWNER}"
-        self.assertEqual([f["why"] for f in out["review"]["followups"]], [why])
+        self.assertEqual(([b["finding"] for b in out["hand_waiting"]], self.fake.posted[1:]), ([0], []))
         moved = self.commit(later, {"core/a.cpp": "int count = 0;\n" + NEW_LINE + " // x\n"})
         self.fake.pull["head"]["sha"] = moved
         task = pr_review.submit(self.board, "demo", 5, self.gh)
         self.answer(task["task_id"], [blocker(quote=NEW_LINE + " // x")], BOTH)
         out = pr_review.review(self.board, "demo", 5, self.gh, hand_gate=True)
         self.assertEqual([b["file"] for b in out["hand_waiting"]], ["core/a.cpp"])
-        self.assertEqual(len(self.fake.posted), 2)
+        self.assertEqual([p["event"] for p in self.fake.posted], [COMMENT])
 
     def test_a_cited_rule_file_goes_to_the_next_read_s_context(self):
         net = self.commit(self.head, {"docs/net.md": "# Net\nCovers core/ ticks.\n"})
