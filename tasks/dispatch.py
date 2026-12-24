@@ -282,6 +282,7 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
         say(f"{r['item']} {r['kind']}{r['round']} {r['state']} {'#' + str(r['pr']) if r.get('pr') else '-'} "
             f"{int(age.total_seconds() // 60)}m" + (f" denied {r['denials']}" if r.get("denials") else "")
             + _waits(r, waiting)
+            + (f"; readied by {r['readied_by']}" if r.get("readied_by") else "")
             + (f"; {r['cap_skip']}: max_open does not count it" if r.get("cap_skip") and r.get("pr") else "")
             + (f"; orphan folder {r['orphan']}: check it, then delete it" if id(r) in orphans else "")
             + (f"; {dispatch_retry.reason(cfg, r)}" if id(r) in stuck and dispatch_retry.reason(cfg, r) else "")
