@@ -135,3 +135,5 @@ holds their history).
   at green posts over the unposted REQUEST_CHANGES (`tasks/text_stand_in.py` `unwritten`, `tasks/post_text.py`).
 - **#51** After a failed stand-in write, a release and one pass at another head, which clears the held-texts entry,
   a force push back lets the approval at green post at the first head (`tasks/text_stand_in.py` `unwritten`).
+- **#52** The deny reading refuses `cmd /c "bash -c \"echo '\$(...)'\""` with a rule hit inside, though nothing runs it:
+  the substitutions of a string cmd passes on are read as the outer shell's.

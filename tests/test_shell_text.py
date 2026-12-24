@@ -1,6 +1,8 @@
 import clean_env  # noqa: F401  # isort: skip
+import json
 import time
 import unittest
+from pathlib import Path
 
 from plugin.hooks import deny_rules, shell_text
 from tests.coord_support import EXAMPLE_DENY, CoordCase, run_hook
@@ -137,7 +139,16 @@ UNREAD = [("Bash", "echo 'x"), ("Bash", 'echo "x'), ("Bash", "eval $(echo x"), (
           ("Bash", "git commit -m \"$(echo 'x)\""), ("PowerShell", "echo 'x"), ("PowerShell", "Write-Output @'\nx"),
           ("PowerShell", "<# x")]
 LONG = [" ".join(["'a b'"] * 3000), "echo " + " ".join(['"ab"'] * 3000), "echo " + "''" * 3000 + "x",
-        "git commit -m " + " ".join(['"x y"'] * 3000), "cat <<A " * 2000 + "\n"]
+        "git commit -m " + " ".join(['"x y"'] * 3000), "cat <<A " * 2000 + "\n",
+        "; ".join(['eval "$(' + 'echo "$(' * 80 + "git status" + ')"' * 80 + ')"'] * 7)]
+PROBES = Path(__file__).resolve().parent.parent / "docs" / "fixtures" / "shell_probes.json"
+
+
+def nested(depth: int) -> str:
+    text = "git push --force origin x"
+    for level in range(depth):
+        text = f"bash <<E{level}\n: '$({text}\n)'\nE{level}\n"
+    return text
 
 
 class ShellTextTests(CoordCase):
@@ -174,6 +185,22 @@ class ShellTextTests(CoordCase):
                 start = time.perf_counter()
                 self.hit("Bash", command)
                 self.assertLess(time.perf_counter() - start, 1.0)
+
+
+class ExtraReadingTests(unittest.TestCase):
+
+    def test_the_extra_reading_only_adds_texts_over_every_review_probe(self):
+        for tool, command in json.loads(PROBES.read_text(encoding="utf-8")):
+            with self.subTest(command[:60], tool=tool):
+                base = shell_text._read(command, tool == "PowerShell")[0]
+                whole = shell_text.read(command, tool == "PowerShell")
+                self.assertLessEqual(set(base.texts), set(whole.texts))
+                self.assertFalse(whole.closed and not base.closed)
+
+    def test_substitutions_nested_past_the_cap_are_refused(self):
+        self.assertTrue(shell_text.read(nested(shell_text.MAX_DEPTH)).closed)
+        self.assertFalse(shell_text.read(nested(shell_text.MAX_DEPTH + 1)).closed)
+        self.assertIn("git push --force origin x", "\n".join(shell_text.read(nested(shell_text.MAX_DEPTH)).texts))
 
 
 class TargetsStayLive(unittest.TestCase):
