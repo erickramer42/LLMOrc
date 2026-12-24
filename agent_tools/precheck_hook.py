@@ -15,6 +15,7 @@ LOCAL = "pre-push.local"
 ZERO = "0" * 40
 NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
 DEFAULT_BASE = "origin/main"
+SHA = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 KEEPALIVE_OPTIONS = "-o ServerAliveInterval=15 -o ServerAliveCountMax=8"
 KEEPALIVE = f"ssh {KEEPALIVE_OPTIONS}"
 
@@ -34,15 +35,6 @@ def hook_text(project: str, root: str) -> str:
         'IN=$(mktemp) || exit 1',
         'trap \'rm -f "$IN"\' EXIT',
         'cat > "$IN"',
-        'GC=$(git rev-parse --git-common-dir 2>/dev/null)',
-        "KEY=$(sed 's/ [^ ]*$//' \"$IN\" | git hash-object --stdin 2>/dev/null)",
-        "VDIR=",
-        'if [ -n "$GC" ] && [ -n "$KEY" ]; then VDIR="$GC/precheck-verdicts"; fi',
-        'if [ -n "$VDIR" ] && [ -f "$VDIR/$KEY" ] && [ -n "$(find "$VDIR/$KEY" -mmin -15 2>/dev/null)" ]; then',
-        '    if [ "$(cat "$VDIR/$KEY" 2>/dev/null)" = pass ]; then',
-        "        exit 0",
-        "    fi",
-        "fi",
         "status=0",
         f"LLMORC_DIR=${{LLMORC_DIR:-{shlex.quote(root)}}}",
         'HERE=$(dirname "$0")',
@@ -58,16 +50,10 @@ def hook_text(project: str, root: str) -> str:
         'elif ! WHY=$(PYTHONPATH="$LLMORC_DIR" "$PY" -c "import agent_tools.precheck_hook" 2>&1); then',
         '    echo "llmOrchestrator checkout broken: cannot import precheck from $LLMORC_DIR: $(printf %s "$WHY" | tail -n 1); push refused" >&2',
         "    status=1",
+        f'elif PYTHONPATH="$LLMORC_DIR" "$PY" -m agent_tools precheck --pre-push --reuse-only --project {project} < "$IN" 2>/dev/null; then',
+        "    :",
         "else",
         f'    PYTHONPATH="$LLMORC_DIR" "$PY" -m agent_tools precheck --pre-push --project {project} < "$IN" || status=$?',
-        "fi",
-        'if [ -n "$VDIR" ] && mkdir -p "$VDIR" 2>/dev/null; then',
-        '    if [ "$status" = 0 ]; then',
-        '        TMP=$(mktemp "$VDIR/.tmp.XXXXXX" 2>/dev/null) && printf "pass\\n" > "$TMP" && mv -f "$TMP" "$VDIR/$KEY"',
-        "    else",
-        '        rm -f "$VDIR/$KEY"',
-        "    fi",
-        '    find "$VDIR" -type f -mmin +1440 -exec rm -f {} + 2>/dev/null',
         "fi",
         'exit "$status"',
         ""])
@@ -126,13 +112,23 @@ def install_hook(repo: str, project: str, apply: bool, run: precheck.Runner = pr
     return Install(path, text, True, f"wrote {path}" + (f"; moved the existing hook to {local.name}" if chain else ""))
 
 
+def parse(line: str) -> Optional[List[str]]:
+    """[local ref, local sha, remote ref, remote sha] of one pre-push stdin line, None when it is not one."""
+    parts = line.split()
+    return parts if len(parts) == 4 and SHA.match(parts[1]) and SHA.match(parts[3]) else None
+
+
+def unread(lines: List[str]) -> List[str]:
+    return [line for line in lines if line.strip() and parse(line) is None]
+
+
 def pushed_ranges(lines: List[str], head: str) -> Tuple[List[str], List[str]]:
     """(ranges to check, notes) from pre-push's stdin: only the checked-out head can be read, each from origin/main as CI does."""
     ranges: List[str] = []
-    notes: List[str] = []
+    notes = [f"cannot read the pushed ref line {line!r}: name the source as a branch or a sha" for line in unread(lines)]
     for line in lines:
-        parts = line.split()
-        if len(parts) != 4:
+        parts = parse(line)
+        if parts is None:
             continue
         ref, local = parts[0], parts[1]
         if local == ZERO:
@@ -156,7 +152,7 @@ def pre_push(repo: str, lines: List[str], compile_db: str = "", run: precheck.Ru
     if code != 0:
         raise precheck.PrecheckError(f"cannot read HEAD in {repo}: {out.strip()[:120]}")
     ranges, notes = pushed_ranges(lines, out.strip())
-    output, status = list(notes), 0
+    output, status = list(notes), 1 if unread(lines) else 0
     for spec in ranges:
         results = check(repo, spec, run, env, compile_db=compile_db, soft=True, test_paths=test_paths,
                         generated=generated, checks=checks, ui_sources=ui_sources, ui_flows=ui_flows,
@@ -165,7 +161,7 @@ def pre_push(repo: str, lines: List[str], compile_db: str = "", run: precheck.Ru
         output += precheck.describe(results)
         status = 1 if precheck.failed(results) else status
     if status:
-        output.append("push refused: fix the failed checks above (git push --no-verify skips this hook)")
+        output.append("push refused: fix the failed checks or the unread ref lines above (git push --no-verify skips this hook)")
     return status, output
 
 
