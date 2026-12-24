@@ -29,8 +29,30 @@ def note(cfg: Config, rec: dict) -> str:
     return NOTE.format(lint=lint, trunk=cfg.trunk)
 
 
+PREFIX = "docs job: "
+NOT_DOCS = PREFIX + "its diff is not docs-only"
+
+
 def _blocked(rec: dict, found: dict, why: str) -> dict:
-    return {"state": "blocked", "pr": found.get("pr"), "head": found.get("head"), "note": f"docs job: {why}"}
+    return {"state": "blocked", "pr": found.get("pr"), "head": found.get("head"), "note": f"{PREFIX}{why}"}
+
+
+def not_docs_only(rec: dict) -> bool:
+    """Whether the record is a docs job the end check blocked because its diff is not docs-only: its next round is a code job's."""
+    return rec.get("state") == "blocked" and bool(rec.get("pr")) and dispatch_state.is_docs(rec) \
+        and str(rec.get("note") or "").startswith(NOT_DOCS)
+
+
+def turn_to_code(rec: dict, new: dict) -> str:
+    """Turn the fix round `new` of a docs job blocked for a diff that is not docs-only into a normal job: the docs flag cleared
+    and the round marked, so it prepares, builds and verifies in full and the end check stops refusing it. The line that
+    says why, for its brief; empty when the record is not such a block."""
+    if not not_docs_only(rec):
+        return ""
+    new.update(docs=False, docs_turned=True)
+    why = re.search(r"\((.*)\): move the other", str(rec["note"]))
+    return (f"the docs job's diff is not docs-only{f' ({why.group(1)})' if why else ''}; "
+            "this round runs as a normal job: prepare, build and verify the change in full")
 
 
 def refuse(cfg: Config, rec: dict, found: dict, tree: Path, run: Callable = subprocess.run) -> Optional[dict]:

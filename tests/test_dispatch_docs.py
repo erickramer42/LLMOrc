@@ -12,7 +12,15 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from tasks import dispatch_config, dispatch_docs, dispatch_prepare, dispatch_queue, dispatch_run, dispatch_state  # noqa: E402
+from tasks import (  # noqa: E402
+    dispatch,
+    dispatch_config,
+    dispatch_docs,
+    dispatch_prepare,
+    dispatch_queue,
+    dispatch_run,
+    dispatch_state,
+)
 from tasks.dispatch_config import DispatchError, Docs, Prepare  # noqa: E402
 from tests.dispatch_fakes import FakeHub, completed, make_config, raw_pull  # noqa: E402
 
@@ -146,6 +154,49 @@ class EndCheck(unittest.TestCase):
             with self.subTest(state):
                 out = dispatch_run._finish(cfg, hub, record(docs=True), HEAD, mock.Mock(return_value=completed(verdict)))
                 self.assertEqual((out["state"], out["pr"]), (state, 7))
+
+
+NOTE_BLOCK = "docs job: its diff is not docs-only (tasks/a.py is outside the docs list): move the other changes to a job of their own"
+
+
+class TurnsToCode(unittest.TestCase):
+    def blocked(self, **kw):
+        return record(**{"pr": 7, "head": HEAD, "lane": "dispatch1", "state": "blocked", "note": NOTE_BLOCK, **kw})
+
+    def test_only_a_docs_job_blocked_for_its_diff_turns_and_its_round_is_no_docs_job(self):
+        cfg = make_config(Path("."), docs=RULE)
+        for what, kw in (("tagged", {"docs": True}), ("area docs", {"area": "docs"})):
+            with self.subTest(what):
+                rec = self.blocked(**kw)
+                new = dispatch_state.carry(dispatch_state.new_record("x", "fix", "t", "m", "e", False, kw.get("area")), rec)
+                line = dispatch_docs.turn_to_code(rec, new)
+                self.assertIn("tasks/a.py is outside the docs list", line)
+                self.assertIn("normal job", line)
+                self.assertTrue(new["docs_turned"])
+                self.assertFalse(new["docs"])
+                self.assertFalse(dispatch_state.is_docs(new))
+                self.assertFalse(dispatch_docs.active(cfg, new))
+                self.assertEqual(dispatch_docs.note(cfg, new), "")
+                later = dispatch_state.carry(dispatch_state.new_record("x", "fix", "t", "m", "e", False, kw.get("area")), new)
+                self.assertFalse(dispatch_state.is_docs(later))
+        for what, rec in (("another block", self.blocked(docs=True, note="docs job: the docs-only rule could not start python3: x")),
+                          ("not blocked", {**self.blocked(docs=True), "state": "draft"}), ("not docs", self.blocked())):
+            with self.subTest(what):
+                new = dispatch_state.new_record("x", "fix", "t", "m", "e", False, None)
+                self.assertEqual((dispatch_docs.turn_to_code(rec, new), "docs_turned" in new), ("", False))
+
+    def test_dispatch_fix_starts_a_normal_fix_round_on_such_a_block(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch("tasks.stop_writes.reason", return_value=None), \
+                mock.patch("tasks.dispatch_end.held_items", return_value=[]):
+            cfg, said, popen = make_config(Path(tmp), docs=RULE), [], mock.Mock(return_value=mock.Mock(pid=4242))
+            dispatch_state.write(cfg.state_dir, self.blocked(area="docs"))
+            hub = FakeHub(raw_pull(7, HEAD, draft=True))
+            dispatch.handle_pull(cfg, 7, said.append, hub, lambda key, text: text, popen, None, True)
+            first, fix = dispatch_state.read_all(cfg.state_dir)
+            self.assertEqual((first["state"], fix["kind"], fix["pr"], fix["docs"], fix["docs_turned"]), ("blocked", "fix", 7, False, True))
+            self.assertIn("tasks/a.py is outside the docs list", fix["note"])
+            self.assertEqual(popen.call_count, 1)
+            self.assertFalse(dispatch_docs.active(cfg, fix))
 
 
 if __name__ == "__main__":
