@@ -64,6 +64,26 @@ COPY = ("memcpy(dst, src.data, sizeof(src.data));\n"
         "strlcpy(dst, src, sizeof(dst));\n"
         "strncpy(dst, src, sizeof(dst) - 1 + extra);\n"
         "strncpy(dst, src, sizeof(dst));\n")
+WORKER_PATH = "core/worker.cpp"
+WORKER_CLASS = ("#include <QThread>\nclass Worker : public QThread {\n    Q_OBJECT\npublic:\n"
+                "    void run() override;\n    int count() const;\nprivate:\n    int m_count = 0;\n};\n")
+WORKER_RUN = "void Worker::run() { while (true) { m_count += 1; } }\n"
+WORKER_COUNT = "int Worker::count() const { return m_count; }\n"
+PANEL = ("#include <QWidget>\nclass Worker : public QObject {\n    Q_OBJECT\npublic:\n"
+         "    void process();\n    int m_done = 0;\n};\n"
+         "class Panel : public QWidget {\npublic:\n    void start();\n    int done() const;\n"
+         "    void reset();\n    Worker *m_worker;\n    QThread m_thread;\n    int m_shown = 0;\n};\n"
+         "void Worker::process() { m_done += 1; }\n"
+         "void Panel::start() { m_worker = new Worker; m_worker->moveToThread(&m_thread); }\n"
+         "int Panel::done() const { return m_worker->m_done; }\n"
+         "void Panel::reset() { m_shown = 0; }\n")
+LOADER = ("#include <QObject>\nclass Loader : public QObject {\npublic:\n    void load();\n"
+          "    void go();\n    int n() const;\n    int m_n = 0;\n};\n"
+          "void Loader::load() { m_n = 1; }\n"
+          "void Loader::go() { QtConcurrent::run(this, &Loader::load); }\n"
+          "int Loader::n() const { return m_n; }\n")
+DIALOG = ("#include <QDialog>\nclass Dialog : public QDialog {\npublic:\n    void run();\n"
+          "    int m_x = 0;\n};\nvoid Dialog::run() { m_x = 1; }\n")
 METER_PATH = "app/meter.cpp"
 METER = ("class Meter {\n    int m_size;\npublic:\n    Meter() {}\n"
          "    int size() const { return m_size; }\n};\n")
@@ -97,6 +117,16 @@ class ThreadRoleTests(unittest.TestCase):
         text = "void f(void) { g_count = 1; }\n"
         self.assertEqual(thread_roles.access_roles({"core/x.c": text})["g_count"], {""})
 
+    def test_a_function_whose_thread_no_rule_places_has_no_role(self):
+        text = WORKER_CLASS + WORKER_RUN + WORKER_COUNT
+        self.assertEqual(thread_roles.file_roles(text)[1], {"run": set(), "count": {"gui"}})
+        self.assertEqual(thread_roles.access_roles({WORKER_PATH: text})["m_count"], {"", "gui"})
+        self.assertEqual(thread_roles.file_roles(PANEL)[1],
+                         {"process": set(), "start": {"gui"}, "done": {"gui"}, "reset": {"gui"}})
+        self.assertEqual(thread_roles.file_roles(LOADER)[1],
+                         {"load": set(), "go": {"gui"}, "n": {"gui"}})
+        self.assertEqual(thread_roles.file_roles(DIALOG)[1], {"run": {"gui"}})
+
 
 class ThreadGateTests(unittest.TestCase):
     def test_a_race_on_state_only_the_gui_uses_is_gated(self):
@@ -110,6 +140,49 @@ class ThreadGateTests(unittest.TestCase):
         for claim, quote, gated in cases:
             with self.subTest(claim=claim):
                 self.assertEqual(bg.thread_gate(ev(claim, quote), c), gated)
+
+    def test_a_race_with_a_thread_no_rule_places_is_not_gated(self):
+        helper = WORKER_CLASS + ("void Worker::step() { m_count += 1; }\n"
+                                 "void Worker::run() { while (true) { step(); } }\n") + WORKER_COUNT
+        moved_unread = PANEL.replace("m_worker = new Worker; m_worker->", "makeWorker()->")
+        race = "m_count is written in Worker::run on the QThread and read in count() on the " \
+               "GUI thread with no lock: a data race"
+        cases = [("a QThread run", {WORKER_PATH: WORKER_CLASS + WORKER_RUN + WORKER_COUNT},
+                  race, WORKER_RUN.strip(), False),
+                 ("a function run calls", {WORKER_PATH: helper},
+                  race, "void Worker::step() { m_count += 1; }", False),
+                 ("a QRunnable run",
+                  {WORKER_PATH: (WORKER_CLASS + WORKER_RUN + WORKER_COUNT).replace(
+                      "public QThread", "public QObject, public QRunnable")},
+                  race, WORKER_RUN.strip(), False),
+                 ("a run whose class no file declares",
+                  {WORKER_PATH: "#include <QObject>\nint m_count = 0;\n" + WORKER_RUN + WORKER_COUNT},
+                  race, WORKER_RUN.strip(), False),
+                 ("a run whose class is declared in another changed file",
+                  {"core/worker.h": WORKER_CLASS,
+                   WORKER_PATH: "#include <QDebug>\n" + WORKER_RUN + WORKER_COUNT},
+                  race, WORKER_RUN.strip(), False),
+                 ("a run whose class another changed file declares with no thread base",
+                  {"app/dialog.h": DIALOG.split("void Dialog::run")[0],
+                   PATH: "#include <QDebug>\nvoid Dialog::run() { m_x = 1; }\n"},
+                  "Data race on m_x", "void Dialog::run() { m_x = 1; }", True),
+                 ("a class passed to moveToThread", {PATH: PANEL},
+                  "Data race on m_done: process() writes it on the worker thread",
+                  "void Worker::process() { m_done += 1; }", False),
+                 ("state of the class that moves it", {PATH: PANEL},
+                  "Data race on m_shown", "void Panel::reset() { m_shown = 0; }", True),
+                 ("a moved object whose type no file gives", {PATH: moved_unread},
+                  "Data race on m_shown", "void Panel::reset() { m_shown = 0; }", False),
+                 ("a name passed to QtConcurrent::run", {PATH: LOADER},
+                  "Data race on m_n between load() and n()", "void Loader::load() { m_n = 1; }",
+                  False),
+                 ("a run of a class that derives no thread", {PATH: DIALOG},
+                  "Data race on m_x", "void Dialog::run() { m_x = 1; }", True)]
+        for name, files, claim, quote, gated in cases:
+            with self.subTest(name):
+                c = ctx("".join(added(path, text) for path, text in files.items()))
+                self.assertEqual(sorted(c.files), sorted(files))
+                self.assertEqual(bg.thread_gate(ev(claim, quote, list(files)[-1]), c), gated)
 
     def test_without_the_changed_files_nothing_is_gated(self):
         diff = BRIDGE_DIFF.replace("--- /dev/null\n", "index 1111111..2222222\n--- a/x\n", 1)
@@ -230,6 +303,27 @@ class SettingTests(unittest.TestCase):
         diff = "--- a/f.c\n+++ b/f.c\n@@ -2,1 +2,1 @@\n-b\n+B\n"
         self.assertEqual(post_image("a\nb\nc", hunks(diff)), "a\nB\nc")
         self.assertIsNone(post_image("a\nc", hunks(diff)))
+        base = "void gui() {\n    work();\n}\nvoid worker() {\n    work();\n}"
+        after = "void gui() {\n    work();\n}\nvoid worker() {\n    work();\n    m_x = 1;\n}"
+        head = "--- a/f.cpp\n+++ b/f.cpp\n"
+        context = "     work();\n+    m_x = 1;\n }\n"
+        cases = [("an insertion with no context", "@@ -5,0 +6 @@\n+    m_x = 1;\n", after),
+                 ("context that also stands earlier", "@@ -5,2 +5,3 @@\n" + context, after),
+                 ("a header off its lines, which match once",
+                  "@@ -4,2 +4,3 @@\n void worker() {\n     work();\n+    m_x = 1;\n", after),
+                 ("a header off its lines, which match twice", "@@ -9,2 +9,3 @@\n" + context, None),
+                 ("no header and lines that match twice", context, None),
+                 ("an insertion past the end", "@@ -9,0 +10 @@\n+    m_x = 1;\n", None)]
+        for name, body, want in cases:
+            with self.subTest(name):
+                self.assertEqual(post_image(base, hunks(head + body)), want)
+        diff = added("f.cpp", "int a;\nint b;\n")
+        self.assertEqual([h.old_start for h in hunks(diff)], [1])
+        self.assertEqual(post_image("", hunks(diff)), "int a;\nint b;")
+        for start, files in ((5, {"f.cpp": after}), (9, {})):
+            c = bg.gate_context(f"index 1111111..2222222\n{head}@@ -{start},0 +{start + 1} @@\n+    m_x = 1;\n",
+                                {}, lambda path, blob: base, bg.ALL_GATES)
+            self.assertEqual(c.files, files)
 
     def test_demoted_tail_leaves_gate_and_hosted_demotions_out(self):
         counts = {"evidence_demotions": {"reviewer_demoted": 1},

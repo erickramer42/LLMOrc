@@ -52,7 +52,7 @@ class SwitchTests(unittest.TestCase):
         got = probe()
         self.assertEqual((got["reviewer"], got["header"]), (got["bare"], got["bare_header"]))
         self.assertEqual((got["prompt"], got["pack"], got["lean"], got["judge"]),
-                         ("v11.4-marked-intent", "f3-diff-authoritative", False, "j22-claim-gate-bounds"))
+                         ("v11.4-marked-intent", "f3-diff-authoritative", False, "j24-unread-threads-hunk-lines"))
 
     def test_on_the_checklist_ends_the_prompt_and_the_versions_name_the_lean_pack(self):
         got = probe(LLMORCH_LOCAL_READER_COMBINED="1")
@@ -60,7 +60,7 @@ class SwitchTests(unittest.TestCase):
         self.assertEqual(got["header"], got["bare_header"] + "\n\n" + local_reader.CHECKLIST)
         self.assertEqual((got["prompt"], got["pack"], got["lean"], got["judge"]),
                          ("v11.4-marked-intent+combined3", "f9-diff-facts-lean-flow-code", True,
-                          "j23-comment-state-claim-bounds"))
+                          "j25-comment-state-hunk-lines"))
 
     def test_on_wins_over_the_plain_facts_setting(self):
         got = probe(LLMORCH_LOCAL_READER_COMBINED="1", LLMORCH_PACK_FACTS="1")
