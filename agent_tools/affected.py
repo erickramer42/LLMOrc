@@ -323,7 +323,9 @@ def describe(answer: Answer) -> Tuple[List[str], List[str]]:
     if answer.unregistered:
         head.append(_list_line("named, but no TEST macro or add_test registers the suite: ", [
             f"{suite} ({', '.join(paths[:2])})" for suite, paths in answer.unregistered.items()]))
-    if answer.stale.hits:
+    if answer.stale.unread:
+        head.append(stale_pins.NOT_READ)
+    elif answer.stale.hits:
         head.append(_list_line("old literal still in a test: ", [
             f"{h.path}:{h.line} {h.literal!r}" for h in answer.stale.hits]))
     if none:
@@ -337,7 +339,7 @@ def as_json(answer: Answer) -> dict:
     return {"base": answer.base, "head": answer.head,
             "ctest_regex": ctest_regex(answer.ctest), "ctest": answer.ctest,
             "pytest": answer.pytest, "unregistered": answer.unregistered,
-            "stale_pins": [h._asdict() for h in answer.stale.hits],
+            "stale_pins": [h._asdict() for h in answer.stale.hits], "stale_pins_unread": answer.stale.unread,
             "files": [{"path": f.path, "status": f.status,
                        "ctest": [c.name for c in f.cites if not c.pytest],
                        "pytest": [c.name for c in f.cites if c.pytest],

@@ -327,7 +327,9 @@ def body(result: Result, apply: bool) -> str:
     prose, pins, docs = rows(rep)
     skipped = "" if rep.docs_run else "Did not run: add a doc_check block to the project's entry in projects.json."
     out = head + ["", "## Left for a hand fix", ""]
-    out += _section("Prose rules", prose) + _section("Stale pins", pins) + _section("Doc check", docs, skipped)
+    unread = stale_pins.NOT_READ[:1].upper() + stale_pins.NOT_READ[1:] + "." if rep.pins.unread else ""
+    out += (_section("Prose rules", prose) + _section("Stale pins", [] if unread else pins, unread)
+            + _section("Doc check", docs, skipped))
     if result.kind == "dead-code":
         out += _section("Dead code", [f"`{d.path}:{d.line}` {d.kind} {d.name}: {d.why}" for d in rep.dead if not d.fixed])
     return "\n".join(out).rstrip("\n") + "\n"
@@ -337,7 +339,8 @@ def digest(result: Result, apply: bool) -> List[str]:
     rep = result.report
     pins = len(rep.pins.hits) + len(rep.pins.more) + len(rep.pins.common)
     line = (f"weekly-cleanup {result.name} {rep.base[:12]}..{rep.head[:12]} ({result.cfg.days} days): {len(rep.prose)} prose, "
-            f"{pins} stale pins, {len(rep.docs)} doc-check" + ("" if rep.docs_run else " (doc check not configured)"))
+            + ("stale pins not read" if rep.pins.unread else f"{pins} stale pins") + f", {len(rep.docs)} doc-check"
+            + ("" if rep.docs_run else " (doc check not configured)"))
     if result.kind == "dead-code":
         line += f"; dead code: {len(rep.dead)} findings, {sum(d.fixed for d in rep.dead)} {'removed' if result.branch else 'removable'}"
     if result.kind == "docs":
@@ -393,7 +396,8 @@ def main(args) -> int:
     if args.json:
         payload = {"version": VERSION, "project": result.name, "branch": result.branch, "sha": result.sha,
                    "worktree": result.worktree, "fixed": result.fixed, "dropped": result.dropped, "digest": lines, "body": text,
-                   "prose": rows(result.report)[0], "pins": rows(result.report)[1], "docs": rows(result.report)[2], "kind": result.kind,
+                   "prose": rows(result.report)[0], "pins": rows(result.report)[1], "pins_unread": result.report.pins.unread,
+                   "docs": rows(result.report)[2], "kind": result.kind,
                    "dead": [d._asdict() for d in result.report.dead]}
         print(json.dumps(payload, indent=1))
         return 0

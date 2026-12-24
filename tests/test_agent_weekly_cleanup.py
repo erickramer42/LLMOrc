@@ -104,6 +104,15 @@ class FindingsTests(Project):
         self.assertEqual((self.worktrees(), git(self.root, "rev-parse", "main"), git(self.root, "branch", "--list", "cleanup/*")),
                          (1, self.head, ""))
 
+    def test_a_range_the_pin_finder_cannot_read_says_not_read_not_none(self):
+        with mock.patch.object(weekly_cleanup.stale_pins, "find", return_value=weekly_cleanup.stale_pins.UNREAD):
+            code, out, _ = self.run_cli("--json")
+        self.assertEqual(code, 0)
+        got = json.loads(out)
+        self.assertIn("6 prose, stale pins not read, 1 doc-check", got["digest"][0])
+        self.assertIn("### Stale pins (0)\n\nStale pins not read: git diff failed", got["body"])
+        self.assertEqual((got["pins_unread"], got["pins"]), (True, [weekly_cleanup.stale_pins.NOT_READ]))
+
     def test_the_window_is_the_days_given(self):
         git(self.root, "commit", "-q", "--allow-empty", "-m", "feat(x): older", when="2026-06-01T00:00:00")
         code, out, _ = self.run_cli("--days", "1")

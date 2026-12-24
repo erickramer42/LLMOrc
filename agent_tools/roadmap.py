@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from agent_tools import VERSION, lane_status, review
+from agent_tools import VERSION, lane_status, review, stale_lock
 from tasks import dispatch_queue
 from tasks.projects import ProjectError, load_project, projects_path
 
@@ -106,23 +106,6 @@ def replace(source: str, path: Path) -> None:
             time.sleep(0.05)
 
 
-def _break_stale(lock: Path) -> bool:
-    """True when the lock was a dead holder's and is gone. It is renamed away first and judged again there, so a
-    lock another lane took between the first look and the break is given back, never deleted."""
-    with contextlib.suppress(OSError):
-        if time.time() - lock.stat().st_mtime <= LOCK_STALE_S:
-            return False
-        moved = lock.with_name(f"{lock.name}.stale-{os.getpid()}-{time.time_ns()}")
-        os.rename(lock, moved)
-        try:
-            if time.time() - moved.stat().st_mtime > LOCK_STALE_S:
-                return True
-            os.link(moved, lock)
-        finally:
-            moved.unlink(missing_ok=True)
-    return False
-
-
 @contextlib.contextmanager
 def locked(path: Path):
     """The file's lock, taken by creating a sibling file; a lock older than LOCK_STALE_S is a dead holder's."""
@@ -134,7 +117,7 @@ def locked(path: Path):
             os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
             break
         except (FileExistsError, PermissionError):
-            if _break_stale(lock):
+            if stale_lock.break_stale(lock, LOCK_STALE_S):
                 continue
             if time.monotonic() > deadline:
                 raise RoadmapError(f"{lock.name} is held by another lane: retry, or delete it if no lane runs "
