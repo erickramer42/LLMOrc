@@ -102,6 +102,8 @@ DENIED_BASH = [
     ("git push --for$''ce origin x", "force-push"),
     ("bash -c $'git push \\x2d\\x2dforce'", "force-push"),
     ('git push origin $"main"', "push-main-or-tags"),
+    ("git push origin $'\\155'ain", "push-main-or-tags"),
+    ("bash -c $'true\\cJgit push --force'", "force-push"),
 ]
 DENIED_POWERSHELL = [
     ("pwsh -c \"git push --force\"", "force-push"),
