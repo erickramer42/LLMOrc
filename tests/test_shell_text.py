@@ -34,6 +34,15 @@ ALLOWED_BASH = [
     "git log --oneline \\\n -n 3",
     "git commit -m 'x' \\\n -m 'never git push -f'",
     "echo $'a\\tb' && git status",
+    "echo '$(git push --force origin x)'",
+    "bash -c \"echo '\\$(git push --force origin x)'\"",
+    "echo \\\\ # git push --force",
+    "echo ${HOME} # git push --force",
+    "echo `date` # git push --force",
+    "echo $(date) # git push --force",
+    "echo 'a # b' \"c#d\" # git push --force",
+    "curl https://example.com/a#b # git push --force",
+    "(cd x && ls) # git push --force",
 ]
 DENIED = [
     ('git push "--force"', "force-push"),
@@ -104,6 +113,15 @@ DENIED_BASH = [
     ('git push origin $"main"', "push-main-or-tags"),
     ("git push origin $'\\155'ain", "push-main-or-tags"),
     ("bash -c $'true\\cJgit push --force'", "force-push"),
+    ("bash -c \"echo '$(git push --force origin x)'\"", "force-push"),
+    ("bash -c \"echo '`git push --force origin x`'\"", "force-push"),
+    ("bash -c \"cat <<'EOF'\n$(git push --force origin x)\nEOF\"", "force-push"),
+    ("eval \"echo '$(git push --force origin x)'\"", "force-push"),
+    ("echo \\ # ; git push --force origin x", "force-push"),
+    ("echo \\;# ; git push --force origin x", "force-push"),
+    ("echo ${x:-a #b}; git push --force origin x", "force-push"),
+    ("echo `true #` ; git push --force origin x", "force-push"),
+    ("(true)#cat <<'EOF'\ngit push --force origin x\nEOF", "force-push"),
 ]
 DENIED_POWERSHELL = [
     ("pwsh -c \"git push --force\"", "force-push"),
@@ -115,12 +133,17 @@ DENIED_POWERSHELL = [
     ("git push --for`ce origin x", "force-push"),
     ('git push "--for`ce" origin x', "force-push"),
     ("iex @'\ngit push -f\n'@", "force-push"),
+    ("bash -c \"echo '$(git push --force origin x)'\"", "force-push"),
+    ("echo a` # ; git push --force origin x", "force-push"),
+    ("echo ${x #} ; git push --force origin x", "force-push"),
 ]
 ALLOWED_POWERSHELL = [
     "git commit -m 'fix sed -i handling'",
     "Write-Output \"git push --force `\"quoted`\"\"",
     "Write-Output @'\ndon't git push -f\n'@",
     "<# don't git push -f #> git status",
+    "Write-Output 'a # b' # git push --force",
+    "bash -c \"echo '`$(git push --force origin x)'\"",
 ]
 UNREAD = [("Bash", "echo 'x"), ("Bash", 'echo "x'), ("Bash", "eval $(echo x"), ("Bash", "echo $'x"), ("Bash", "eval `echo x"),
           ("Bash", "git commit -m \"$(echo 'x)\""), ("PowerShell", "echo 'x"), ("PowerShell", "Write-Output @'\nx"),

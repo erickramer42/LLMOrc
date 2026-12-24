@@ -240,7 +240,7 @@ def installed(projects, path: Path, entries: dict) -> tuple:
                 named = Path(hit.group(2) or hit.group(3)) if hit and (hit.group(2) or hit.group(3)) else default
                 if hit and named is not None and _same(named, path):
                     found.setdefault(hit.group(1).strip("\"'"), str(rel))
-                    if "deny_commands.py" in command:
+                    if "deny_commands.py" in command or "deny_entry.py" in command:
                         deny.setdefault(hit.group(1).strip("\"'"), str(rel))
     return found, deny
 

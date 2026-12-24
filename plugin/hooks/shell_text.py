@@ -27,7 +27,7 @@ CONTINUATION = re.compile(r"\\\r?\n")
 IN_WORD = re.compile(r"[;&|]")
 QUOTED_ESCAPE = re.compile(r'\\([$`"\\])')
 QUOTED_TICK = re.compile(r"`(.)", re.S)
-PLAIN = re.compile(r"[^\\'\"$`#<\n@(^]+")
+PLAIN = re.compile(r"[^\\'\"$`#<\n@(^)}]+")
 ESCAPED_BLANK = frozenset(";&|()<>`")
 ANSI_ESCAPE = re.compile(r"\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|c.|.)", re.S)
 ANSI_SIMPLE = {"a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v",
@@ -403,6 +403,10 @@ class _Scan:
         self.shells: Optional[List[Tuple[int, int]]] = None
         self.stops: List[int] = []
         self.lines: List[int] = []
+        self.braces = 0
+        self.tick = False
+        self.parens: List[bool] = []
+        self.group_end = -1
 
     def emit(self, piece: str, word: bool = False) -> None:
         """Write piece; a word (an arithmetic, a code string or a substitution) is one word of the current command, so
@@ -553,6 +557,7 @@ class _Scan:
         if self.string_is_code(end + 1):
             code = inner if self.ps else re.sub(r'\\(["\\$`])', r"\1", inner)
             self.code_string('"', code, '"', self.ps)
+            self.outer_substitutions(inner)
         elif self.string_is_target():
             self.emit(s[i:end + 1])
         elif not self.targets and ("$(" in inner or "`" in inner and not self.ps) and not self.literal_space(inner):
@@ -627,6 +632,8 @@ class _Scan:
         inner = self.s[head.end():close.start()]
         if self.string_is_code(close.end()):
             self.emit("@" + quote + "\n" + self.code(inner) + "\n" + quote + "@")
+            if quote == '"':
+                self.outer_substitutions(inner)
         else:
             self.emit("@" + quote + (self.blanked(inner) if quote == '"' else _blank(inner)) + quote + "@")
         self.i = close.end()
@@ -705,8 +712,13 @@ class _Scan:
         return "".join(parts)
 
     def comment(self) -> None:
+        """A comment, to the end of its line, or inside an open backtick to the backtick that closes it."""
         end = self.s.find("\n", self.i)
-        self.i = len(self.s) if end < 0 else end
+        end = len(self.s) if end < 0 else end
+        if self.tick:
+            tick = _backtick_end(self.s[:end], self.i)
+            end = end if tick < 0 else tick
+        self.i = end
 
     def shell_ahead(self, i: int) -> bool:
         """Whether a shell or eval word follows i on its line."""
@@ -743,21 +755,52 @@ class _Scan:
             self.i = after
         self.pending = []
 
+    def outer_substitutions(self, inner: str) -> None:
+        """The substitutions of a double-quoted string the shell runs, which this shell runs before it passes the string on,
+        whatever quotes or heredoc they sit in there; cmd runs none."""
+        if not self.cmd:
+            self.emit(self.blanked_body(inner), word=True)
+
     def blanked_body(self, body: str) -> str:
         found = []
         i = 0
+        escape = "`" if self.ps else "\\"
         while i < len(body):
             hit = self.expansion(body, i)
             if hit is None:
-                i += 2 if body[i] == "\\" else 1
+                i += 2 if body[i] == escape else 1
             else:
                 found.append(hit[0])
                 i = hit[1]
         return "".join(found)
 
     def comment_start(self) -> bool:
-        """A `#` that starts a comment; cmd has none."""
-        return not self.cmd and (self.i == 0 or self.s[self.i - 1] in " \t\n;&|(")
+        """A `#` that starts a comment, which it does only at the start of a word: after a blank or an operator that is not
+        escaped, or a `)` that closes a subshell or group (one closing a `$(` leaves the word open), and never inside
+        `${...}`; cmd has none."""
+        i = self.i
+        if self.cmd or self.braces:
+            return False
+        if i == 0 or i - 1 == self.group_end:
+            return True
+        return self.s[i - 1] in " \t\n;&|(" and not self.escaped(i - 1)
+
+    def escaped(self, k: int) -> bool:
+        escape, n = "`" if self.ps else "\\", 0
+        while k - n > 0 and self.s[k - n - 1] == escape:
+            n += 1
+        return n % 2 == 1
+
+    def plain(self, piece: str) -> None:
+        """Track the text the comment reading needs: open `${`, an open backtick, and the subshells and groups."""
+        if piece == "}" and self.braces:
+            self.braces -= 1
+        elif piece == "`" and not self.ps and not self.cmd:
+            self.tick = not self.tick
+        elif piece == "(":
+            self.parens.append(self.i > 0 and self.s[self.i - 1] in "$<>")
+        elif piece == ")" and not (self.parens.pop() if self.parens else False):
+            self.group_end = self.i
 
     def arithmetic_ahead(self, c: str) -> bool:
         if self.ps or self.cmd:
@@ -782,6 +825,10 @@ class _Scan:
             self.ansi()
         elif c == "$" and s.startswith('$"', self.i) and not self.ps and not self.cmd:
             self.i += 1
+        elif c == "$" and s.startswith("${", self.i) and not self.cmd:
+            self.braces += 1
+            self.emit("${")
+            self.i += 2
         elif (s.startswith("$(", self.i) or c == "`" and not self.ps) and self.code_expansion():
             self.code_substitution()
         elif c == "#" and self.comment_start():
@@ -797,6 +844,7 @@ class _Scan:
         else:
             plain = PLAIN.match(s, self.i)
             piece = plain.group() if plain else c
+            self.plain(piece)
             self.emit(piece.replace("&>", "& >") if self.cmd else piece)
             self.i += len(piece)
 

@@ -234,7 +234,7 @@ class JobFiles(unittest.TestCase):
         files = dispatch_env.build(cfg, self.rec, self.git)
         data = json.loads(files.settings.read_text(encoding="utf-8"))
         commands = [h["command"] for g in data["hooks"]["PreToolUse"] for h in g["hooks"]]
-        self.assertTrue(any("deny_commands.py" in c and "--project demo" in c and "--projects-file" in c for c in commands))
+        self.assertTrue(any("deny_entry.py" in c and "--project demo" in c and "--projects-file" in c for c in commands))
         self.assertEqual(data["hooks"].get("SessionStart", [{}])[0]["hooks"][0]["command"].count("ci_inbox"), 0)
         self.assertEqual(files.mcp, None)
         rules = {r["id"]: r for r in json.loads(files.deny.read_text(encoding="utf-8"))["rules"]}
