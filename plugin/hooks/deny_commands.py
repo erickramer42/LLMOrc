@@ -155,6 +155,15 @@ def _unimported(error: BaseException) -> None:
     sys.exit(2)
 
 
+def __getattr__(name: str):
+    """The rules API by its older home (load_rules, DenyFileError), read from deny_rules, so a config-check child from an
+    older checkout still loads a deny file."""
+    if name in ("load_rules", "DenyFileError"):
+        from plugin.hooks import deny_rules
+        return getattr(deny_rules, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 def main() -> int:
     sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _HERE]
     sys.path.insert(0, str(_HERE.parents[1]))

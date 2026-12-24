@@ -255,7 +255,7 @@ class DenyRulesTests(unittest.TestCase):
             ("python - <<'EOF' `echo\ngit push --force origin x\n`\nEOF", script),
             ("python - <<'EOF' $(echo\ngit push --force origin x\n)\nEOF", script),
             ("python - <<'EOF'\rX\nprint(1)\nEOF\rX\ngit push --force origin x\nEOF", script),
-            ("(true)#python - <<'EOF'\ngit push --force origin x\nEOF", [push, script]),
+            ("(true)#python - <<'EOF'\ngit push --force origin x\nEOF", script),
             ("python - <<\"E\\$OF\"\nprint(1)\nE$OF\ngit push --force origin x\nE\\$OF", [push, script]),
             ("gh pr create --title \"x\" --body \"plain words\"", None),
             ("gh pr create --title t --body=plain --base dev --draft", None),

@@ -255,6 +255,13 @@ class ImportTests(unittest.TestCase):
         self.assertIsNone(getattr(error, "name_from", None))
         self.assertEqual(deny_commands._named_file(error), (hooks / "shell_text.py").resolve())
 
+    def test_an_older_caller_still_loads_rules_through_deny_commands(self):
+        probe = ("import sys; sys.path.insert(0, '.'); from plugin.hooks.deny_commands import DenyFileError, load_rules; "
+                 "print(len(load_rules(__import__('pathlib').Path('plugin/hooks/deny.example.json'))) > 0, "
+                 "DenyFileError.__name__)")
+        done = subprocess.run([sys.executable, "-I", "-c", probe], capture_output=True, text=True, cwd=str(ROOT), timeout=120)
+        self.assertEqual((done.returncode, done.stdout.split()), (0, ["True", "DenyFileError"]), done.stderr)
+
     def test_the_hook_modules_are_the_repository_modules_the_hook_imports(self):
         probe = ("import sys; from pathlib import Path; root = Path.cwd().resolve(); sys.argv = ['x']; "
                  "sys.path.insert(0, str(root)); import plugin.hooks.deny_rules; "

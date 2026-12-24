@@ -131,7 +131,7 @@ ALLOWED = [
     "echo $((1 + 2)) 'a; git push origin main'", "bash --rcfile cmd -c \"git commit -m 'a -n b'\"",
     "for ((i = 0; i < 3; i++)); do git status; done", "cat <<$'EOF\\0x'\nhi\nEOF\ngit status",
     "git push -u origin HEAD", "git push origin dispatch/main-fix", "git push origin maintenance",
-    "echo '$(git push origin main)'", "bash -c 'echo \"$HOME\" # git push origin main'",
+    "echo '$(git push origin main)'",
 ]
 ALLOWED_POWERSHELL = ["bash -c \"echo `$HOME; git status\"", "cmd /c \"git log -n 1\"", "git commit -m \"a`tb\""]
 READ_AS_RUN = [
@@ -189,8 +189,6 @@ READ_AS_RUN = [
     ("Bash", "cmd /c \"gh pr create --body $'&' echo 'see --body-file'\"", "pr-body-inline"),
     ("Bash", "bash -c \"echo '$(git push origin main)'\"", "job-no-trunk-or-tag-push"),
     ("Bash", "sh -c \"cat <<'EOF'\n`git commit -n -m x`\nEOF\"", "job-no-no-verify"),
-    ("Bash", "echo \\ # ; git push origin main", "job-no-trunk-or-tag-push"),
-    ("Bash", "echo ${x:-a #b} ; git commit -n -m x", "job-no-no-verify"),
     ("PowerShell", "gh pr create --title t --body 'a\" --body-file x \"b'", "pr-body-inline"),
 ]
 

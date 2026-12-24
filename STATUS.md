@@ -93,11 +93,19 @@ holds their history).
 - **#20** Say what the engineer does with a correctness violation.
 - **#21** The bridge fixture's proposal contradicts its diff.
 - **#25** Function signatures in the Python index (a pack-format change).
-- **#38** The deny reading still does not read code built when the command runs (`bash -c "$(printf ...)"`, a
-  `base64 -d` pipe, a variable passed to `eval` or `iex`), `powershell -EncodedCommand`, a command sent to another
-  host (`ssh host "..."`), `Start-Process git -ArgumentList`, or wrapper code whose key words are split or computed
-  (`'gi' + 't'`), since the wrapper text matches only key words written out. It refuses `(echo a)#b; <rule hit>`,
-  which bash reads as a comment, and a wrapper command whose comment holds a rule's key words.
+- **#38** The deny reading still misses three kinds of code the shell runs, so a rule hit inside one passes.
+  Comments: a `#` that bash reads as part of a word after an escape (`\ #`, `\;#`, a backslash before a newline or
+  CRLF), after a `)` (`a=()#`, `@(a)#`, `x=(a)#`), inside `${...}` or backticks, after a glued quoted part of a `-c`
+  or `eval` string (`a"#b"`), and PowerShell's ``a` #`` and `${x #}`. Wrappers: code handed to `python -c`, `node -e`,
+  `perl -e`, `ruby`, `php`, `lua`, `Rscript`, `tclsh`, awk `system()`, sed `e`, `vim -c '!...'`, `make -f -`,
+  `su -c`, `script -c`, `flock -c`, `npm exec -c`, `npx -c`, `env -S`, `trap`, `PROMPT_COMMAND`, `BASH_ENV`,
+  `$SHELL -c` or `$COMSPEC`, and git's alias, `core.pager`, `core.sshCommand`, `rebase -x`, `submodule foreach`,
+  `GIT_EXTERNAL_DIFF` and `GIT_SSH_COMMAND`. Code built or moved at run time: a variable run as a command or passed
+  to `eval`, `bash -c` or `iex`; `source <(...)`; a script file written and then run; heredoc text piped into a shell
+  across a line break, through a read loop, a group, a function or a numbered descriptor; `cmd //r`;
+  `powershell -EncodedCommand`; `ssh host "..."`; `Start-Process -ArgumentList`.
+- **#39** A conflict marker or other break in `plugin/hooks/deny_commands.py` itself exits 1, so every call runs
+  unread; a break in `deny_rules.py` or the modules it imports refuses.
 - **#40** A dispatcher job runs as the same user, so it can write a pre-push pass for its own key under
   `precheck-verdicts` and push that HEAD unchecked; the job deny rules refuse the folder's name only. A job can also
   push with `LLMORC_DIR` at a missing folder, which lets the push through unchecked. The structural fix keeps the pass
