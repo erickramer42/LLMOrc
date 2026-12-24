@@ -177,6 +177,15 @@ READ_AS_RUN = [
     ("Bash", "eval \"cmd //c \"git push origin master\"\"", "job-no-trunk-or-tag-push"),
     ("Bash", "eval \"cmd //c \"git push origin dev\";\"", "job-no-trunk-or-tag-push"),
     ("Bash", "eval 'cmd //c 'git push origin dev''", "job-no-trunk-or-tag-push"),
+    ("Bash", "x=1; eval \"cmd //c \"git \"push\" origin main\"\"", "job-no-trunk-or-tag-push"),
+    ("Bash", "eval \"cmd //c \"git push $'origin' main\"\"", "push-main-or-tags"),
+    ("Bash", "eval 'git push' 'origin dev'", "job-no-trunk-or-tag-push"),
+    ("Bash", "x=1; eval \"cmd <(true) //c \"git \"push\" origin main\"\"", "job-no-trunk-or-tag-push"),
+    ("Bash", "x=1; eval \"cmd //c \"git \"push\" $(true) origin main\"\"", "job-no-trunk-or-tag-push"),
+    ("Bash", "git 2>/dev/null commit -n -m x", "job-no-no-verify"),
+    ("Bash", "cmd /c \"gh pr create --body & echo 'see --body-file'\"", "pr-body-inline"),
+    ("Bash", "cmd /c \"gh pr create --body &>/dev/null 'see --body-file'\"", "pr-body-inline"),
+    ("Bash", "cmd /c \"gh pr create --body $'&' echo 'see --body-file'\"", "pr-body-inline"),
 ]
 
 

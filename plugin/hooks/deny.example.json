@@ -67,7 +67,7 @@
       "id": "pr-body-inline",
       "tools": ["shell"],
       "match": "\\bgh(?:\\.exe)?[\\\"']?(?:\\s+(?:-R|--repo)(?:\\s+|=)\\S+)?\\s+pr\\s+create\\b",
-      "unless": "--body-file\\b|\\s-F\\s",
+      "unless": "\\bpr\\s+create\\b(?:[^;&|\\n]|\\d*[<>]&\\d*-?|&>>?)*(?:--body-file\\b|\\s-F\\s)",
       "message": "write the pull request text to a file and pass --body-file: an inline body breaks on quotes and backticks and can carry a default footer"
     }
   ]

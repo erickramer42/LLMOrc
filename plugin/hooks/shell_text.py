@@ -388,12 +388,12 @@ class _Seen:
 
 class _Scan:
     def __init__(self, text: str, powershell: bool, targets: bool, expand_live: bool = False, all_live: bool = False,
-                 unescape: bool = False, lift: bool = False, cmd: bool = False):
+                 unescape: bool = False, lift: bool = False, cmd: bool = False, joined: bool = False):
         self.s, self.ps, self.targets, self.unescape = text, powershell, targets, unescape
         self.expand_live, self.all_live = expand_live or all_live, all_live
-        self.lift, self.cmd = lift, cmd
+        self.lift, self.cmd, self.joined = lift, cmd, joined
         self.lifted: List[str] = []
-        self.substituted = False
+        self.substituted = self.coded = False
         self.out: List[str] = []
         self.seen = _Seen()
         self.i = 0
@@ -421,9 +421,16 @@ class _Scan:
         one); a quote it leaves open keeps its rest as written but does not mark the command open, since a quoted string
         is read as code by its words alone."""
         ps, cmd = (mode == "ps", mode == "cmd") if mode else (self.ps, self.cmd)
-        scan = _Scan(text, ps, self.targets, expand or self.expand_live, everything, self.unescape, self.lift, cmd)
-        found = scan.run()
+        scan = _Scan(text, ps, self.targets, expand or self.expand_live, everything, self.unescape, self.lift, cmd,
+                     self.joined)
+        if self.joined:
+            scan.walk()
+            found = "".join(scan.out)
+            self.lifted += scan.lifted
+        else:
+            found = scan.run()
         self.substituted = self.substituted or scan.substituted
+        self.coded = self.coded or scan.coded
         if scan.heredoc_open:
             self.open = self.heredoc_open = True
         return found
@@ -437,10 +444,14 @@ class _Scan:
         return self.sub(text, True, mode=mode)
 
     def code_string(self, quote: str, text: str, close: str, ps_quoted: bool = False) -> None:
-        """A string the shell runs, its code between newlines; an empty or separator-only one stays as its text, so a word
-        it ends keeps the boundary the shell reads."""
+        """A string the shell runs, its code between newlines, or with joined its code alone, as eval joins the parts of a
+        word into one string; an empty or separator-only one stays as its text, so a word it ends keeps the boundary the
+        shell reads."""
+        self.coded = True
         if SEPARATOR_ONLY.fullmatch(text):
             self.emit(text, word=True)
+        elif self.joined:
+            self.emit(self.code(text, ps_quoted), word=True)
         else:
             self.emit(quote + "\n" + self.code(text, ps_quoted) + "\n" + close, word=True)
 
@@ -767,9 +778,9 @@ class _Scan:
         elif s.startswith("<<<", self.i):
             self.emit("<<<")
             self.i += 3
-        elif c == "$" and s.startswith("$'", self.i) and not self.ps:
+        elif c == "$" and s.startswith("$'", self.i) and not self.ps and not self.cmd:
             self.ansi()
-        elif c == "$" and s.startswith('$"', self.i) and not self.ps:
+        elif c == "$" and s.startswith('$"', self.i) and not self.ps and not self.cmd:
             self.i += 1
         elif (s.startswith("$(", self.i) or c == "`" and not self.ps) and self.code_expansion():
             self.code_substitution()
@@ -786,10 +797,14 @@ class _Scan:
         else:
             plain = PLAIN.match(s, self.i)
             piece = plain.group() if plain else c
-            self.emit(piece)
+            self.emit(piece.replace("&>", "& >") if self.cmd else piece)
             self.i += len(piece)
 
     def run(self) -> str:
+        self.walk()
+        return "".join(self.out) + "".join("\n" + code for code in self.lifted)
+
+    def walk(self) -> None:
         s, n = self.s, len(self.s)
         while self.i < n:
             c = s[self.i]
@@ -803,7 +818,6 @@ class _Scan:
                 self.double()
             else:
                 self.step(c)
-        return "".join(self.out) + "".join("\n" + code for code in self.lifted)
 
     def cmd_char(self, c: str) -> None:
         """cmd's `^` escape (with unescape the character it escapes stands, a separator or space blanked) and its `'`,
@@ -836,6 +850,8 @@ GIT_CALL = re.compile(r"""(?i)(?<![\w.$-])(?:(["'])(?:[^"'\n]*[\\/])?git(?:\.exe
 GIT_TOKEN = re.compile(r"""[ \t]+((?:\\.|'[^']*'|"(?:\\.|[^"\\])*"|[^\s;&|'"\\])+)""", re.S)
 GIT_VALUE_GLOBALS = frozenset(["-c", "-C", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix",
                                "--attr-source"])
+GIT_SKIP = re.compile(r"""[ \t]+(?:(?:\d+|&)?(?:>>?|<)[&|]?[ \t]*(?:\\.|'[^']*'|"(?:\\.|[^"\\])*"|[^\s;&|'"\\()<>])+"""
+                      r"""|\$\([^()\n]*\)|`[^`\n]*`)(?=\s)""")
 
 
 def bare(text: str) -> str:
@@ -846,13 +862,19 @@ def bare(text: str) -> str:
 
 def git_calls(text: str) -> str:
     """The text with each git call spelled `git <subcommand>`: a quoted or path-qualified git or git.exe read as git, and
-    the global options before the subcommand (a separate value with them, as `-C dir`, `--work-tree dir`) dropped."""
+    the global options before the subcommand (a separate value with them, as `-C dir`, `--work-tree dir`) dropped, and
+    with them each redirect (`2> log`, `>&2`) and unquoted `$(...)` or backtick word, which the shell takes out of the
+    words wherever it stands."""
     out, last = [], 0
     for call in GIT_CALL.finditer(text):
         if call.start() < last:
             continue
         pos = call.end()
         while True:
+            skip = GIT_SKIP.match(text, pos)
+            if skip:
+                pos = skip.end()
+                continue
             token = GIT_TOKEN.match(text, pos)
             word = token.group(1).strip("'\"") if token else ""
             if not word.startswith("-"):
@@ -869,14 +891,19 @@ def git_calls(text: str) -> str:
 def read(command: str, powershell: bool = False) -> Reading:
     """The live texts a deny rule matches: the command with each escape outside quotes as written (a Windows path keeps its
     backslashes) and with each one read as the shell reads it; when a quoted word holds a substitution, each again with
-    the substitution's code moved after the command, so the words around it stay one command; and each of these with its
-    `&` or `|` redirects blanked and with its git calls spelled `git <subcommand>`. A rule hit in any text counts, so a
+    the substitution's code moved after the command, so the words around it stay one command; when a string is code, each
+    again with each such string's code joined to the words around it, as eval joins them; and each of these with its
+    `&` or `|` redirects blanked, and each with its git calls spelled `git <subcommand>`. A rule hit in any text counts, so a
     text added here only widens what is read. closed is False when a quote, heredoc, here-string, block comment or
     substitution is left open, a command the shell does not run as written."""
     scans = [_Scan(command, powershell, False), _Scan(command, powershell, False, unescape=True)]
     texts = [scan.run() for scan in scans]
     if any(scan.substituted for scan in scans):
         texts += [_Scan(command, powershell, False, unescape=unescape, lift=True).run() for unescape in (False, True)]
+    if any(scan.coded for scan in scans):
+        lifts = (False, True) if any(scan.substituted for scan in scans) else (False,)
+        texts += [_Scan(command, powershell, False, unescape=unescape, lift=lift, joined=True).run()
+                  for unescape in (False, True) for lift in lifts]
     widened = [bare(text) for text in texts]
-    texts += widened + [git_calls(text) for text in widened]
+    texts += widened + [git_calls(text) for text in dict.fromkeys(texts + widened)]
     return Reading(tuple(dict.fromkeys(texts)), not any(scan.open for scan in scans))
