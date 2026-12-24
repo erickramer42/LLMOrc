@@ -33,31 +33,17 @@ def precheck_command(args) -> int:
             return _reuse(repo, scope)
         test_paths = tuple(section.get("test_paths", ()))
         shown = Path(repo).resolve().as_posix()
-        parity_section = section.get("parity")
         if args.parity_report:
-            print("\n".join(parity.describe_rows(parity.rows(parity_section or {}, proj.github or "", _gh))))
+            print("\n".join(parity.describe_rows(parity.rows(section.get("parity") or {}, proj.github or "", _gh))))
             return 0
-        generated, extra, ui = section.get("generated"), None, lane_config.ui_sources(proj) if proj else []
-        flows = lane_config.ui_flows(proj) if proj else []
-        if parity_section:
-            mode, why = parity_config.decide(parity_section, date.today(), lambda: parity.evidence(
-                parity_section, proj.github or "", _gh))
-            generated = parity_config.generated_for(generated or {}, mode)
-
-            def extra(r, spec, prior):
-                return parity.for_range(proj, r, spec, parity_section, prior, mode, why)
         if args.pre_push:
             client = push_notice.client_pid()
-
-            def checked(pushed):
-                return precheck_hook.pre_push(repo, pushed, compile_db, test_paths=test_paths, generated=generated,
-                                              checks=section.get("checks"), extra=extra, ui_sources=ui, ui_flows=flows,
-                                              screens=section.get("screens"))
-
+            _, checked = pre_push_check(proj, repo, args.compile_db)
             with lane_status.marked(repo, "push", ""):
                 status, lines = precheck_pass.guarded(repo, precheck_hook.main_stdin(), checked, scope=scope)
             push_notice.after(proj.name, repo, status, lines, client)
             return _print_unless_closed("\n".join([f"repo: {shown}"] + lines), status)
+        generated, extra, ui, flows = _checks(proj, section)
         spec, trunk_notes = trunk.range_spec(precheck.run_process, repo, args.range)
         with lane_status.marked(repo, "range", spec):
             results = [precheck.Result("trunk", "note", [n]) for n in trunk_notes]
@@ -75,6 +61,36 @@ def precheck_command(args) -> int:
         return _json({"repo": shown} | precheck.as_json(results), status)
     print("\n".join([f"repo: {shown}"] + precheck.describe(results)))
     return status
+
+
+def _checks(proj, section: dict):
+    """(generated, extra, ui sources, ui flows) of the project's precheck, the parity mode deciding the generated files."""
+    generated, extra, ui = section.get("generated"), None, lane_config.ui_sources(proj) if proj else []
+    flows = lane_config.ui_flows(proj) if proj else []
+    parity_section = section.get("parity")
+    if parity_section:
+        mode, why = parity_config.decide(parity_section, date.today(), lambda: parity.evidence(
+            parity_section, proj.github or "", _gh))
+        generated = parity_config.generated_for(generated or {}, mode)
+
+        def extra(r, spec, prior):
+            return parity.for_range(proj, r, spec, parity_section, prior, mode, why)
+    return generated, extra, ui, flows
+
+
+def pre_push_check(proj, repo: str, compile_db: str | None = None):
+    """(scope, check): the scope `precheck --pre-push` keys its pass by and its checks over pushed ref lines in repo."""
+    section = lane_config.precheck(proj) if proj else {}
+    compile_db = compile_db or section.get("compile_db", "")
+    scope = precheck_pass.scope(proj.name if proj else "", section, compile_db, precheck_hook.own_root())
+    generated, extra, ui, flows = _checks(proj, section)
+
+    def checked(pushed):
+        return precheck_hook.pre_push(repo, pushed, compile_db, test_paths=tuple(section.get("test_paths", ())),
+                                      generated=generated, checks=section.get("checks"), extra=extra, ui_sources=ui,
+                                      ui_flows=flows, screens=section.get("screens"))
+
+    return scope, checked
 
 
 def _reuse(repo: str, scope: dict) -> int:
