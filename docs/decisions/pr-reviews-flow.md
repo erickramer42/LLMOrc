@@ -24,14 +24,12 @@ An approval means no blocker's quote is in the code, not that the change is corr
   COMMENT with the failure; a standing blocker is REQUEST_CHANGES with its file, line, quote and claim; a result with no
   item and no note, or one whose note leaves a changed file unnamed (the COMMENT names the files), is a COMMENT;
   anything else is an APPROVE with each concern as a line. A blocker stands only as ADR-0035 and the blocker check below
-  say. An unverified concern is a follow-up row and alone never holds an approval. An unverified blocker whose quote
-  the board could not read at the commit (not in the file, a file not in the task, a file changed since the claim)
-  keeps the review from approving: it is a COMMENT that lists the blocker (`pr_rules.unread_blocker`, `review_rules`
-  `r19`), and the blocker stands in the record, so the next head's delta read carries it. The tribunal worker sends a
-  blocker its debate demoted for a quote the diff does not hold (the round's `evidence_demotions` `unread`) as a blocker
-  too, whatever its shape: a field it cannot read back is the whole text, and a missing file is `(no file named)`, so
-  the board holds it the same way and the debate's approval is no APPROVE; one unverified
-  for a hedge or for a claim naming code outside its hunk is a follow-up row.
+  say. An unverified concern is a follow-up row and never holds an approval alone. An unverified blocker whose quote the
+  board could not read at the commit (not in the file, a file not in the task or changed since the claim) is a COMMENT
+  listing it (`pr_rules.unread_blocker`, `review_rules` `r19`) and stands in the record for the next head's delta read.
+  The tribunal worker sends a blocker its debate demoted for a quote the diff lacks (`evidence_demotions` `unread`) as a
+  blocker of any shape (an unreadable field is the whole text, a missing file `(no file named)`), held the same way, so
+  the debate's approval is no APPROVE; one unverified for a hedge or a claim naming code outside its hunk is a follow-up row.
 - The review is posted with `commit_id` set to the reviewed head, so a later push leaves it on the older commit and the
   ruleset's "approval of the last push" holds. A head already reviewed is not posted again. The body passes the
   project's denylist first; a match posts nothing.
