@@ -1,5 +1,6 @@
 """What a job's pull request is after its client exits: the draft check, the safety check, arming and disarming, all read from GitHub."""
 
+import json
 import re
 import subprocess
 from datetime import datetime
@@ -7,8 +8,17 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from agent_tools import person_review, review
-from tasks import dispatch_acts, dispatch_cold, dispatch_hold, dispatch_state, pr_hand_check
-from tasks.board import Board
+from tasks import (
+    dispatch_acts,
+    dispatch_cold,
+    dispatch_hold,
+    dispatch_state,
+    post_text,
+    pr_hand_check,
+    pr_review,
+    text_stand_in,
+)
+from tasks.board import Board, records_dir
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import Hub, HubError, Pull
 from tasks.dispatch_job import BODY_FILE
@@ -23,6 +33,7 @@ ITEMS_QUOTED = 3
 CLAIM_CHARS = 90
 UNREAD = (review.ReviewError, OSError, ValueError, KeyError, TypeError)
 HELD = "arm held: check it, then arm it"
+TEXT_HELD = "held for a person, no fix job: "
 RED_RUNNING = "red: a check failed while others still run; the fix round waits for the run to end"
 REREAD = ("moved:", "no auto-merge")
 LIFTED = ("draft", "ready", "armed", "merge-ready", "merged", "closed")
@@ -119,9 +130,26 @@ def _hand_blockers(cfg: Config, pull: Pull) -> List[str]:
 
 
 def held_items(cfg: Config, pull: Pull) -> List[str]:
-    """The items that hold at the pull request's head, one line each, blockers first: those of the latest posted review at that head and the blockers its hand check left open; ReviewUnread when the records, the project or the head cannot be read."""
-    items = [*_review_items(cfg, pull), *_hand_blockers(cfg, pull)]
+    """The items that hold at the pull request's head, one line each, blockers first: a text the text check held at that head (post_text), those of the latest posted review at that head and the blockers its hand check left open; ReviewUnread when the records, the project or the head cannot be read."""
+    items = [*_text_hold(cfg, pull), *_review_items(cfg, pull), *_hand_blockers(cfg, pull)]
     return sorted(items, key=lambda line: not line.startswith("blocker"))
+
+
+def _text_hold(cfg: Config, pull: Pull) -> List[str]:
+    """A review or comment the text check held at the head never posted, so GitHub's review state does not show it:
+    the hold's text, unless the head's record shows the released text posted, else a COMMENT or REQUEST_CHANGES the
+    head's record keeps held (text_stand_in), which no review has posted since."""
+    try:
+        records = records_dir()
+        path = pr_review.record_path(Board(records / "tasks"), cfg.github, pull["number"], pull["head"])
+        shown = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+        shown = shown if isinstance(shown, dict) else None
+        unposted = text_stand_in.refusal(shown)
+        why = post_text.holding(records, cfg.project, pull["number"], pull["head"], shown) or (
+            f"{post_text.TEXT}{unposted}" if unposted else None)
+    except UNREAD as exc:
+        raise ReviewUnread(f"the held texts: {exc}") from None
+    return [f"blocker {why[:CLAIM_CHARS]}"] if why else []
 
 
 def _review_items(cfg: Config, pull: Pull) -> List[str]:
@@ -476,8 +504,31 @@ def handle(cfg: Config, hub: Hub, rec: dict, others: List[Pull], rewrite: bool =
     if pull["state"] in ("MERGED", "CLOSED"):
         return {"state": pull["state"].lower(), "note": None}
     took = adopt(cfg, hub, rec, pull, rewrite)
-    out = _trouble(cfg, hub, pull) or ({} if look else _draft(cfg, hub, rec, pull) if pull["draft"] else settle(cfg, hub, rec, pull, others))
+    out = _text_held(cfg, hub, rec, pull, look) or _trouble(cfg, hub, pull) or (
+        {} if look else _draft(cfg, hub, rec, pull) if pull["draft"] else settle(cfg, hub, rec, pull, others))
     return {**out, "head": rec["head"], "adopted": rec["adopted"]} if took else out
+
+
+def _text_held(cfg: Config, hub: Hub, rec: dict, pull: Pull, look: bool) -> Optional[Dict[str, object]]:
+    """A text the text check holds is held for a person: never trouble, so no fix job starts and no job's push lifts
+    it, and auto-merge goes off as a posted REQUEST_CHANGES turns it off before a fix job, released and pending
+    included; a safety pull request a person armed stays armed, as under a posted one. Records that cannot be read hold
+    it the same way."""
+    try:
+        why = _text_hold(cfg, pull)
+    except ReviewUnread as exc:
+        why = [f"blocker {exc}"]
+    if not why:
+        return None
+    note = TEXT_HELD + why[0][len("blocker "):]
+    safety = rec["safety"] or cfg.safety_label in (pull["labels"] or ())
+    if pull["armed"] and not look and not (safety and pull["armed_by"] and pull["armed_by"] == cfg.owner):
+        try:
+            disarm_confirmed(hub, pull["number"])
+            note += "; auto-merge off"
+        except NotUnarmed as exc:
+            note += f"; still armed: {exc}"
+    return {"state": "held", "note": note}
 
 
 def _trouble(cfg: Config, hub: Hub, pull: Pull) -> Optional[Dict[str, object]]:

@@ -1,4 +1,4 @@
-"""The dispatcher's reads and writes of GitHub through the gh command line; each write checks the stop-writes switch first."""
+"""The dispatcher's GitHub reads and writes through gh; a write checks the prose rules of its text, then stop-writes."""
 
 import contextlib
 import json
@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 from typing import Callable, Iterator, List, Optional, Tuple
 
-from agent_tools import person_review
+from agent_tools import person_review, prose_tells
 from tasks import dispatch_acts, dispatch_env, stop_writes
 
 FIELDS = ("number,state,isDraft,headRefOid,headRefName,files,changedFiles,labels,body,autoMergeRequest,mergeable,"
@@ -25,6 +25,33 @@ GH_TIMEOUT_S = 120
 
 class HubError(OSError):
     """GitHub could not be read or written; the message says what gh answered."""
+
+
+class TextHeld(HubError):
+    """Text the prose rules hit, held for a person: gh was not run, so nothing posted. A HubError, so every caller's
+    path for a write that failed records it (a blocked job, a drop refused) instead of going on as if it posted."""
+
+    def __init__(self, what: str, findings: List[Tuple[str, prose_tells.Finding]]):
+        self.what, self.findings = what, list(findings)
+        shown = "; ".join(f"{where} line {f.line} {f.rule}: {f.text.strip()[:80]}" for where, f in self.findings[:3])
+        more = f"; {len(self.findings) - 3} more" if len(self.findings) > 3 else ""
+        super().__init__(f"{what} held for a person, nothing posted: {len(self.findings)} text findings: {shown}{more}")
+
+
+def _pull_text(what: str, title: Optional[str], body: str) -> None:
+    """The message rules of a pull request's text over the title, if one, and the body (prose_tells.check_message);
+    the title's Conventional Commits form is left to the pull request text check in CI."""
+    found = [("title", f) for f in prose_tells.check_message(title, subject=False, git_comments=False)] if title else []
+    found += [("body", f) for f in prose_tells.check_message(body, subject=False, git_comments=False)]
+    if found:
+        raise TextHeld(what, found)
+
+
+def _comment_text(what: str, text: str) -> None:
+    """The review rules over a comment (prose_tells.check_review)."""
+    found = [("comment", f) for f in prose_tells.check_review(text)]
+    if found:
+        raise TextHeld(what, found)
 
 
 class Pull(dict):
@@ -310,7 +337,8 @@ class Hub:
             return self._gh(*args, "--body-file", path)
 
     def create(self, branch: str, title: str, body: str, base: str, labels: List[str]) -> int:
-        """A draft pull request for the branch with the labels; its number."""
+        """A draft pull request for the branch with the labels; its number. A title or body the rules hit raises TextHeld."""
+        _pull_text(f"the pull request for {branch}", title, body)
         stop_writes.check("dispatch create", repo=self.repo)
         self._can_note(dispatch_acts.CREATE)
         extra = [a for label in labels for a in ("--label", label)]
@@ -323,6 +351,8 @@ class Hub:
         return int(found.group(1))
 
     def close(self, number: int, comment: str) -> None:
+        """Closes the pull request with the comment; a comment the rules hit raises TextHeld and leaves it open."""
+        _comment_text(f"the comment closing #{number}", comment)
         stop_writes.check("dispatch close", repo=self.repo)
         self._can_note(dispatch_acts.CLOSE)
         self._gh("pr", "close", str(number), "--repo", self.repo, "--comment", comment)
@@ -335,6 +365,8 @@ class Hub:
         self._note(number, dispatch_acts.LABEL)
 
     def edit_body(self, number: int, body: str) -> None:
+        """Writes the pull request's body; a body the rules hit raises TextHeld and the old body stays."""
+        _pull_text(f"the body of #{number}", None, body)
         stop_writes.check("dispatch edit body", repo=self.repo)
         self._can_note(dispatch_acts.EDIT)
         self._with_body(body, "pr", "edit", str(number), "--repo", self.repo)

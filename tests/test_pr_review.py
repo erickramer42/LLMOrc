@@ -14,7 +14,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import kinds, pr_github, pr_reapprove, pr_review, pr_rules  # noqa: E402
+from tasks import kinds, post_text, pr_github, pr_reapprove, pr_review, pr_rules  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.pr_review import APPROVE, COMMENT, REQUEST_CHANGES  # noqa: E402
 from test_tasks import BoardTestCase, _git  # noqa: E402
@@ -762,15 +762,24 @@ class FlowTests(PullTestCase):
             pr_review.review(self.board, "demo", 5, self.gh)
         self.assertEqual(self.fake.posted, [])
 
-    def test_a_posted_review_records_the_prose_rules_it_breaks_and_is_still_posted(self):
+    def test_a_review_the_prose_rules_hit_is_held_and_a_request_for_changes_posts_fixed_words(self):
         proj = pr_review.github_project(self.board, "demo")
         plain = pr_review._post(self.gh, proj, 5, self.head, COMMENT, "Checked the diff.\n")
         body = "A robust fix.\n```\nrobust()\n```\nThe colour is wrong " + chr(0x2014) + " fix it.\n"
-        wordy = pr_review._post(self.gh, proj, 5, self.head, COMMENT, body)
-        self.assertNotIn("slop", plain)
-        self.assertEqual([(h["line"], h["rule"]) for h in wordy["slop"]],
-                         [(1, "marketing or generated-prose word"), (5, "British spelling"), (5, "em dash")])
-        self.assertEqual(len(self.fake.posted), 2)
+        standing = []
+        for event in (COMMENT, REQUEST_CHANGES, APPROVE, REQUEST_CHANGES):
+            with self.assertRaises(post_text.TextHeld) as raised:
+                pr_review._post(self.gh, proj, 5, self.head, event, body)
+            held = raised.exception
+            self.assertNotIsInstance(held, TaskError)
+            self.assertEqual([(f.line, f.rule) for f in held.findings],
+                             [(1, "marketing or generated-prose word"), (5, "em dash")])
+            self.assertEqual((bool(held.standing), held.at), (event == REQUEST_CHANGES, ("demo", 5, self.head)))
+            standing += [(held.standing["id"], held.standing["body"])] if held.standing else []
+        self.assertEqual([b for _, b in standing], [post_text.fixed(5)] * 2)
+        self.assertNotEqual(standing[0][0], standing[1][0])
+        self.assertEqual((plain["event"], [(p["event"], p["body"]) for p in self.fake.posted]),
+                         (COMMENT, [(COMMENT, "Checked the diff.\n")] + [(REQUEST_CHANGES, post_text.fixed(5))] * 2))
 
     def test_the_token_goes_to_gh_alone_and_is_required(self):
         with mock.patch.dict("os.environ", {"GITHUB_TOKEN": "other"}):

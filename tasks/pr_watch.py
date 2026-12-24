@@ -11,6 +11,7 @@ from llmorch import config
 from tasks import (
     board_records,
     dispatch_event,
+    post_text,
     pr_actions,
     pr_armed_approval,
     pr_dismiss,
@@ -30,6 +31,8 @@ from tasks import (
     pr_settle,
     pr_verify,
     stop_writes,
+    text_release,
+    text_stand_in,
 )
 from tasks.board import CLAIMED, FAILED, OPEN, WITHDRAWN, Board, TaskError
 from tasks.pr_carry import NoCarry
@@ -46,7 +49,7 @@ READY = "; " + pr_actions.READY
 
 
 def holds_path(board: Board) -> Path:
-    return board.dir.parent / "pr_holds.json"
+    return board.dir.parent / post_text.HOLDS
 
 
 def holds(board: Board, project: str) -> Dict[int, str]:
@@ -57,9 +60,31 @@ def holds(board: Board, project: str) -> Dict[int, str]:
 
 
 def hold(board: Board, project: str, number: int, reason: Optional[str]) -> Dict[int, str]:
-    """Holds a pull request with a reason, or releases it when the reason is None."""
+    """Holds a pull request with a reason, or releases it when the reason is None. A release of a text hold releases
+    the held text, so that the head's step may post that same text once, and keeps a hand or label reason in front of
+    it, which a second release lifts; a held-texts file that cannot be read keeps the hold. A release with no hold set
+    ends a text hold a person released already. A reason given over a text hold replaces the hand part and keeps the
+    text part."""
     if reason is not None and not reason.strip():
         raise TaskError("say why the pull request is held")
+    was = holds(board, project).get(number, "")
+    if reason is None and post_text.TEXT in was:
+        try:
+            post_text.release(board.dir.parent, project, number)
+        except (OSError, ValueError) as exc:
+            raise TaskError(f"the hold stays: {exc}; read the file, then remove it") from None
+        reason = post_text.hand_part(was) or None
+    elif reason is not None and post_text.TEXT in was:
+        reason = post_text.joined(reason, was[was.find(post_text.TEXT):])
+    elif reason is None and not was:
+        try:
+            post_text.end_released(board.dir.parent, project, number)
+        except (OSError, ValueError) as exc:
+            raise TaskError(f"the hold stays: {exc}; read the file, then remove it") from None
+    return _set_hold(board, project, number, reason)
+
+
+def _set_hold(board: Board, project: str, number: int, reason: Optional[str]) -> Dict[int, str]:
     path = holds_path(board)
     data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     entries = data.setdefault(project, {})
@@ -70,6 +95,68 @@ def hold(board: Board, project: str, number: int, reason: Optional[str]) -> Dict
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     return holds(board, project)
+
+
+def _text_held(board: Board, proj: Project, pull: dict, held: post_text.TextHeld) -> str:
+    """A post the text check held: its text recorded and the pull request held for a person, so later passes
+    post nothing until the hold is released; the step's text. The hold is written first and keeps a hand or label
+    reason in front; then a held review's stand-in in the head record (_stand_in), so the head is not approvable
+    whatever comes after, and last the held-texts entry. A file that cannot be read or written never stops the
+    others and is named in the text, the hold then refusing an approval (text_stand_in.refusal_or_hold)."""
+    number = pull["number"]
+    why = post_text.reason(held)
+    if held.standing:
+        why += f"; a REQUEST_CHANGES in fixed words is posted in its place (review {held.standing['id']})"
+    _set_hold(board, proj.name, number, post_text.joined(holds(board, proj.name).get(number), why))
+    try:
+        held.over = ((_head_record(board, proj, pull) or {}).get("review") or {}).get("id")
+        _stand_in(board, proj, pull, held)
+    except (OSError, ValueError) as exc:
+        why += f"; {pr_review.record_path(board, proj.github, number, pull['head']).name} not written: {exc}"
+    try:
+        why += post_text.record(board.dir.parent, proj.name, number, pull["head"], held)
+    except (OSError, ValueError) as exc:
+        why += f"; {post_text.FILE} not written: {exc}"
+    return f"held: {why}"
+
+
+def _stand_in(board: Board, proj: Project, pull: dict, held: post_text.TextHeld) -> None:
+    """Keeps the held review's stand-in in the head record beside the review that stands (text_stand_in), which every
+    approve and carry path reads as the posted event, its fixed-words review included for its dismissal; the routes
+    still run from the posted review, so the one that held runs again."""
+    path = pr_review.record_path(board, proj.github, pull["number"], pull["head"])
+    if not held.event or not path.is_file():
+        return
+    record = json.loads(path.read_text(encoding="utf-8"))
+    text_stand_in.keep(record, held.event, held.what, held.standing, pr_review._now(), held.items)
+    pr_review._save(path, record)
+
+
+def note_held(board: Board, held: post_text.TextHeld) -> str:
+    """The hold of a review held outside a pass, as _text_held writes it."""
+    project, number, head = held.at
+    return _text_held(board, pr_review.github_project(board, project), {"number": number, "head": head}, held)
+
+
+def _guarded_step(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int, str], drafts: bool) -> str:
+    """One pull request's step with the text a person released passing check; a text hold stays at a new head, so
+    only a person's release lifts it, never a job's push. A post the text check holds raises TextHeld, which the
+    pass records (_text_held), the head record left as the step saved it before that post but for the held review's
+    stand-in (text_stand_in)."""
+    with post_text.released(board.dir.parent, proj.name, pull["number"], pull["head"],
+                            _head_record(board, proj, pull)):
+        line = _step(board, proj, gh, pull, held, drafts)
+    return line + text_release.unrouted(board, proj, pull, line)
+
+
+def _head_record(board: Board, proj: Project, pull: dict) -> Optional[dict]:
+    """The review record at the head, None when there is none or it cannot be read."""
+    path = pr_review.record_path(board, proj.github, pull["number"], pull["head"])
+    try:
+        record = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+    except (OSError, ValueError):
+        return None
+    return record if isinstance(record, dict) else None
 
 
 def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
@@ -94,7 +181,9 @@ def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
     add(pr_review.fetch(proj, pulls) if fetch else [])
     for pull in pulls:
         try:
-            step = _step(board, proj, gh, pull, held, drafts)
+            step = _guarded_step(board, proj, gh, pull, held, drafts)
+        except post_text.TextHeld as exc:
+            step = _text_held(board, proj, pull, exc)
         except (TaskError, ProjectError) as exc:
             step = f"error: {exc}"
         except stop_writes.WritesStopped as exc:
@@ -177,7 +266,9 @@ def watch_pull(board: Board, project: str, number: int, gh: Optional[GitHub] = N
     lines = pr_review.fetch(proj, mine) if mine else []
     for pull in mine:
         try:
-            step = _step(board, proj, gh, pull, held, drafts)
+            step = _guarded_step(board, proj, gh, pull, held, drafts)
+        except post_text.TextHeld as exc:
+            step = _text_held(board, proj, pull, exc)
         except (TaskError, ProjectError) as exc:
             step = f"error: {exc}"
         except stop_writes.WritesStopped as exc:
@@ -257,7 +348,7 @@ def _ready(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
     path = pr_review.record_path(board, proj.github, pull["number"], pull["head"])
     record = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     if (record.get("review") or {}).get("event") != pr_review.APPROVE or record.get(
-            "attribution_hold"):
+            "attribution_hold") or text_stand_in.held(record):
         return ""
     try:
         return READY if gh.checks(pull["head"], proj.unrun_cancels).green else ""
@@ -275,7 +366,7 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> st
                     f"(git fetch origin pull/{number}/head)")
         return _new_head(board, proj, gh, number, head)
     record = json.loads(path.read_text(encoding="utf-8"))
-    if record["review"]:
+    if record["review"] and not text_stand_in.unposted(record):
         dismissed = pr_dismiss.step(board, proj, gh, number, path, record)
         return (_reviewed(board, proj, gh, number, head, path, record) + dismissed
                 + _blocked(board, proj, number, head, record))
@@ -362,14 +453,20 @@ def _blocked(board: Board, proj: Project, number: int, head: str, record: dict) 
 
 def _attributed(board: Board, proj: Project, gh: GitHub, number: int, head: str,
                 matches: list) -> str:
-    """Posts the COMMENT naming the refused lines, unless the same lines were named last time."""
+    """Posts the COMMENT naming the refused lines, unless the same lines were named last time, and keeps it in the
+    head record's attribution reviews, where a stand-in of that COMMENT held for its text sees it posted."""
     where = ", ".join(w for w, _ in matches)
     digest = pr_review.attribution_digest(matches)
     path = board.dir.parent / "pr_attribution.json"
     data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     if data.get(proj.name, {}).get(str(number)) == digest:
         return f"blocked: refused text in {where}; the comment naming it is posted"
-    pr_review.post_attribution(gh, proj, number, head, matches)
+    posted = pr_review.post_attribution(gh, proj, number, head, matches)
+    at = pr_review.record_path(board, proj.github, number, head)
+    if at.is_file():
+        record = json.loads(at.read_text(encoding="utf-8"))
+        record.setdefault("attribution_reviews", []).append(posted)
+        pr_review._save(at, record)
     data.setdefault(proj.name, {})[str(number)] = digest
     path.write_text(json.dumps(data, indent=2), encoding="utf-8")
     return f"blocked: refused text in {where}; posted COMMENT at {head[:12]}"

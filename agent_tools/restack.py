@@ -4,7 +4,7 @@ import os
 import subprocess
 from dataclasses import dataclass, field
 
-from agent_tools import ci, conflicts
+from agent_tools import ci, conflicts, prose_tells
 from agent_tools.logtext import shorten
 from tasks import stop_writes
 
@@ -266,8 +266,22 @@ def pr_text(plan: Plan) -> tuple:
     return old.get("title", ""), (old.get("body", "").rstrip() + "\n\n" + note).lstrip()
 
 
+def text_check(plan: Plan) -> None:
+    """RestackError when the message rules hit the text the new pull request takes from the old one."""
+    title, body = pr_text(plan)
+    found = [("title", f) for f in prose_tells.check_message(title, subject=False, git_comments=False)]
+    found += [("body", f) for f in prose_tells.check_message(body, subject=False, git_comments=False)]
+    if found:
+        shown = "; ".join(f"{where} line {f.line} {f.rule}: {f.text.strip()[:80]}" for where, f in found[:3])
+        raise RestackError(f"the pull request text is refused, nothing pushed or opened: {shown}; fix the text of "
+                           f"#{(plan.old or {}).get('number')} and run again")
+
+
 def push(repo: str, plan: Plan, remote: str, github: str | None = None) -> str:
-    """Pushes the replayed tip to the fresh name, no force; the sha read back from the remote."""
+    """Pushes the replayed tip to the fresh name, no force; the sha read back from the remote. With an old pull request
+    to replace, its text is checked first (text_check), so a refused text pushes nothing."""
+    if plan.old:
+        text_check(plan)
     stop_writes.check("restack push", repo=github)
     if _remote_ref(repo, remote, f"refs/heads/{plan.name}"):
         raise RestackError(f"{remote} gained {plan.name} meanwhile: pass --name <a fresh name>")
@@ -278,8 +292,9 @@ def push(repo: str, plan: Plan, remote: str, github: str | None = None) -> str:
 
 
 def open_pull(github: str, plan: Plan, run=None) -> str:
-    stop_writes.check("restack open-pull", repo=github)
+    text_check(plan)
     title, body = pr_text(plan)
+    stop_writes.check("restack open-pull", repo=github)
     out = (run or subprocess.run)(["gh", "pr", "create", "--repo", github, "--head", plan.name, "--base", plan.onto,
                "--title", title, "--body-file", "-"], input=body.encode("utf-8"), capture_output=True, check=False)
     if out.returncode != 0:

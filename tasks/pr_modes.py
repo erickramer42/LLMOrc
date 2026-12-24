@@ -75,8 +75,8 @@ def check(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int, s
 def threads(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int, str],
             drafts: bool) -> str:
     """The step of a pull request in threads-only mode: the author's replies to a standing
-    COMMENT or REQUEST_CHANGES answered as drive does, and no read of a head, no dismissal
-    and no other post."""
+    COMMENT or REQUEST_CHANGES answered as drive does, and no read of a head, no first review, no
+    dismissal and no other post, a held review a person released waiting for a mode that posts it."""
     number, head = pull["number"], pull["head"]
     if number in held:
         return f"held: {held[number]}"
