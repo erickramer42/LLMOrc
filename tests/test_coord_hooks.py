@@ -293,6 +293,9 @@ class DenyRulesTests(unittest.TestCase):
             (("PowerShell", "gh pr create --title t --body \"plain words\""), None),
             (("PowerShell", "gh pr create --title --% --draft --body %GH_TOKEN%"), body),
             (("PowerShell", "gh pr create --title t --body --%"), body),
+            (("PowerShell", "gh pr create --title '--%' --draft --body '%GH_TOKEN%'"), body),
+            (("PowerShell", "gh pr create --title \"--%\" --draft --body '%GH_TOKEN%'"), body),
+            (("PowerShell", "gh pr create --title --'%' --draft --body '%GH_TOKEN%'"), body),
             ("npm test | tee log \\\n  && git push origin dev", "gate-into-push"),
             ("set -o pipefail; npm test | tee log \\\n  && git push origin dev", None),
         ]:
