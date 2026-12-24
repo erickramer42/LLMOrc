@@ -10,6 +10,7 @@ from typing import Callable, Optional
 
 TASK = "llmorch mcp-http"
 MARKER = "mcp_server"
+FLAG = "--http"
 ENV = "LLMORCH_MCP_PID_FILE"
 WINDOWS = os.name == "nt"
 
@@ -28,6 +29,12 @@ def pid_path(records_dir: Optional[Path] = None) -> Path:
     return Path(records_dir) / "mcp_http.pid"
 
 
+def is_server(line: Optional[str]) -> bool:
+    """Whether a command line is the HTTP server's: mcp_server with --http, so a stdio server (also mcp_server)
+    that reuses the pid is not taken for it."""
+    return MARKER in (line or "") and FLAG in (line or "").split()
+
+
 def write(path: Path, port: int, pid: Optional[int] = None,
           cmdline: Callable[[int], Optional[str]] = lambda pid: command_line(pid)) -> bool:
     """Record this server's pid and port; False (and the server still runs) when the file cannot be written or
@@ -38,7 +45,7 @@ def write(path: Path, port: int, pid: Optional[int] = None,
             line = cmdline(other)
         except Unreadable:
             return False
-        if MARKER in (line or ""):
+        if is_server(line):
             return False
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -107,9 +114,9 @@ def stop(path: Path, cmdline: Callable[[int], Optional[str]] = lambda pid: comma
         line = cmdline(pid)
     except Unreadable as exc:
         return 1, f"{exc}; kept the pid file, the server may still be running"
-    if not line or MARKER not in line:
+    if not is_server(line):
         path.unlink(missing_ok=True)
-        return 0, f"no server to stop (pid {pid} is not running mcp_server); removed the stale pid file"
+        return 0, f"no server to stop (pid {pid} is not running the mcp_server HTTP server); removed the stale pid file"
     if not end(pid):
         return 1, f"could not end pid {pid}"
     path.unlink(missing_ok=True)

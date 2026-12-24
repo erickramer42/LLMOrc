@@ -78,6 +78,20 @@ class Lifecycle(unittest.TestCase):
         self.assertEqual((code, self.path.exists()), (1, True))
         self.assertIn("could not end", said)
 
+    def test_only_an_http_server_command_line_counts_as_the_server(self):
+        stdio = "C:\\Python\\python.exe ../LLMOrchestrator/mcp_server"
+        rows = [(LINE, True), (stdio, False), (stdio + " --stdio", False), ("C:\\Windows\\notepad.exe", False), (None, False)]
+        for line, server in rows:
+            with self.subTest(line=line):
+                self.assertEqual(lifecycle.is_server(line), server)
+                lifecycle.write(self.path, 8765, pid=4242, cmdline=lambda pid: None)
+                code, said = lifecycle.stop(self.path, cmdline=lambda pid, line=line: line, end=self.end)
+                self.assertEqual((code, self.ended, self.path.exists()), (0, [4242] if server else [], False))
+                self.ended.clear()
+                lifecycle.write(self.path, 8765, pid=4242, cmdline=lambda pid: None)
+                self.assertEqual(lifecycle.write(self.path, 8765, pid=7, cmdline=lambda pid, line=line: line), not server)
+                self.path.unlink(missing_ok=True)
+
     def test_an_unreadable_command_line_is_not_a_missing_process(self):
         def unreadable(pid):
             raise lifecycle.Unreadable("powershell exit 1")
