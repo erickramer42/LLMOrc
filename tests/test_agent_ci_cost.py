@@ -219,6 +219,14 @@ class RollupTest(unittest.TestCase):
         self.assertEqual(roll["worst_minutes"], [7, 2, 4, 6, 3])
         self.assertEqual(roll["worst_to_ready"], [6, 5, 1, 3, 2])
 
+    def test_the_summary_says_to_raise_the_limit_only_when_more_were_left(self):
+        costs = [self.make(1, 5, 30), self.make(2, 6, 20)]
+        for truncated, want in ((True, "2 merged pull requests; the newest 2 only, raise --limit for more"),
+                                (False, "2 merged pull requests")):
+            with self.subTest(truncated=truncated):
+                head = ci_cost.describe_summary(costs, "2026-12-01", truncated, "o/r")[0]
+                self.assertEqual(head, f"ci-cost o/r since 2026-12-01: {want}")
+
     def test_no_pulls_have_no_medians(self):
         roll = ci_cost.rollup([])
         self.assertEqual((roll["pulls"], roll["median"]["billable_min"], roll["worst_minutes"]), (0, None, []))

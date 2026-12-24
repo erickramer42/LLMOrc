@@ -164,6 +164,22 @@ class QualityCase(TokensCase):
         self.assertIsNone(task_tokens.quality(task, None, runs)["red_runs"])
 
 
+    def test_a_transcript_gives_its_bash_pushes_and_drops_the_rejected_and_the_errored(self):
+        ts = "2026-12-01T10:00:%02dZ"
+        calls = ((bash("git worktree add ../w -b feat/x origin/dev", "b1"), result("b1")),
+                 (bash("cd ../w && git push -u origin feat/x", "b2"), result("b2", "To o/r\n   a..b  feat/x -> feat/x")),
+                 (bash("git push origin feat/y", "b3"), result("b3", "! [rejected] feat/y (non-fast-forward)")),
+                 (bash("git push origin feat/z", "b4"), result("b4", "denied", error=True)),
+                 (bash("git push origin feat/w", "b5"), result("b5", "error: failed to push some refs")))
+        rows = [peer(ts % 0, "You are lane2. Do the task.")]
+        for i, (call_, answer) in enumerate(calls):
+            rows += [*turn(ts % (i * 2 + 1), f"m{i}", (1, 1, 1, 1), [call_]), answer]
+        rows += turn(ts % 30, "mr", (1, 1, 1, 1), [report()])
+        self.put("s1", rows)
+        (row,) = self.run_json("--quality")["tasks"]
+        self.assertEqual((row["pushes"], row["branches"]), (1, ["feat/x"]))
+
+
 class ConfigCase(TokensCase):
     def test_a_config_that_cannot_work_names_the_fix(self):
         for cfg, words in (({"opener": OPENER, "coordinator": "lead"}, "transcripts"),
