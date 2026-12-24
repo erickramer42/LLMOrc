@@ -1,4 +1,6 @@
 """No function in llmorch is longer than 80 lines (docstring included)."""
+
+import clean_env  # noqa: F401  # isort: skip
 import ast
 import unittest
 from pathlib import Path
