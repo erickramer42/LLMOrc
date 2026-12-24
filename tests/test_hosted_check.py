@@ -63,6 +63,11 @@ CASES = [
      "unverified", False, 2),
     ("a sent-back answer that fails", [cli("supported", quote="free(buf);"), TIMEOUT],
      "unverified", False, 2),
+    ("a refuted quote not in the diff twice",
+     [cli("refuted", quote="not in the diff", reason="it might be fine")] * 2,
+     "unverified", False, 2),
+    ("a refuted hedged reason is sent back, then fixed",
+     [cli("refuted", reason="buf might be fine."), cli("refuted")], "refuted", True, 2),
 ]
 
 

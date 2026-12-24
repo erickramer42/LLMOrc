@@ -14,7 +14,7 @@ from llmorch.adjudication import HEDGE_PATTERNS, MIN_QUOTE_CHARS
 from llmorch.agent_client import note_request
 from llmorch.decisions import SUFFIX as DECISIONS_SUFFIX
 
-HOSTED_CHECK_VERSION = "hc1"
+HOSTED_CHECK_VERSION = "hc2"
 SUPPORTED, REFUTED, UNCLEAR = "supported", "refuted", "unclear"
 UNVERIFIED, FAILED, SKIPPED = "unverified", "failed", "skipped"
 ANSWERS = (SUPPORTED, REFUTED, UNCLEAR)
@@ -72,8 +72,12 @@ def material(diff: str, pack: str) -> str:
 
 
 def unsound(ans: dict, mat: str) -> Optional[str]:
-    """Why a supported answer cannot stand, else None."""
-    if ans.get("verdict") != SUPPORTED:
+    """Why a supported or refuted answer cannot stand, else None: either
+    one decides the blocker, so it must quote code that is there and give
+    an unhedged reason (hc2; hc1 checked supported only, so a refuted
+    label alone demoted). An unclear answer settles nothing and is not
+    held to a quote."""
+    if ans.get("verdict") not in (SUPPORTED, REFUTED):
         return None
     quote, reason = str(ans.get("quote") or ""), str(ans.get("reason") or "")
     if len(re.sub(r"\s", "", quote)) < MIN_QUOTE_CHARS:

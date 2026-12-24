@@ -19,7 +19,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from eval_harness import bakeoff, common, corpus, round1, round2  # noqa: E402
-from llmorch import adjudication, debate, golden_tests, profiles, retrieval  # noqa: E402
+from llmorch import adjudication, blocker_gates, debate, golden_tests, profiles, retrieval  # noqa: E402
 from llmorch.adjudication import JUDGE_VERSION  # noqa: E402
 from llmorch.file_metadata import get_layer_constraints  # noqa: E402
 from support import (  # noqa: E402
@@ -103,7 +103,7 @@ class DebateTests(NoSleep):
 
     def test_clean_round_approves_and_record_has_provenance(self):
         with fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN):
-            result = debate.run_debate("orig", "+++ b/core/src/x.cpp\n", "",
+            result = debate.run_debate("orig", "+++ b/core/src/x.cpp\n+int y;\n", "",
                                        header_artifact=False)
         self.assertEqual(result["final_verdict"], "APPROVED_FOR_MERGE")
         self.assertEqual(Path(result["decision_record_path"]).parent, Path("coach_artifacts"))
@@ -194,7 +194,7 @@ class DebateTests(NoSleep):
         rev = {**REVIEWER_CLEAN, "questions": ["is the struct layout versioned?"]}
         eng = {**ENGINEER_CLEAN, "concerns": ["no changelog entry"]}
         with fake_ollama(rev, eng) as post:
-            result = debate.run_debate("p", "+++ b/core/src/x.cpp\n", "")
+            result = debate.run_debate("p", "+++ b/core/src/x.cpp\n+int y;\n", "")
         self.assertEqual(result["final_verdict"], "APPROVED_WITH_OPEN_QUESTIONS")
         self.assertEqual(result["rounds_completed"], 1)
         self.assertEqual(post.call_count, 2)
@@ -202,7 +202,7 @@ class DebateTests(NoSleep):
     def test_engineer_blocker_alone_keeps_the_debate_going(self):
         eng = {**ENGINEER_CLEAN, "blockers": ["memcpy overflows buf[8] at line 4"]}
         with fake_ollama(*[REVIEWER_CLEAN, eng] * debate.MAX_DEBATE_ROUNDS):
-            result = debate.run_debate("p", "+++ b/core/src/x.cpp\n", "")
+            result = debate.run_debate("p", "+++ b/core/src/x.cpp\n+int y;\n", "")
         self.assertEqual(result["final_verdict"],
                          "MAX_ROUNDS_EXCEEDED - MANUAL_REVIEW_REQUIRED")
 
@@ -279,6 +279,21 @@ class DebateTests(NoSleep):
                              adjudication.NO_INPUT_VERDICT)
         self.assertEqual(results[0]["rounds_completed"], 0)
         self.assertEqual(results[0]["critique_summary"]["final_round_blockers"], 0)
+
+    def test_a_diff_without_a_code_line_is_refused(self):
+        diffs = ("diff --git a/lib/codec.so b/lib/codec.so\nindex 1111111..2222222 100644\n"
+                 "Binary files a/lib/codec.so and b/lib/codec.so differ\n",
+                 "diff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755\n",
+                 "+++ b/app/x.cpp\n")
+        for diff in diffs:
+            with fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN) as post:
+                result = debate.run_debate("p", diff, "")
+            self.assertEqual((diff, post.call_count, result["final_verdict"]),
+                             (diff, 0, adjudication.NO_INPUT_VERDICT))
+            self.assertEqual(debate.check_input("p", diff, "")["verdict"],
+                             adjudication.NO_INPUT_VERDICT)
+        self.assertIsNone(debate.check_input("p", "+++ b/app/x.cpp\n+int y;\n", "")["verdict"])
+        self.assertIsNone(debate.check_input("p", diffs[0], "int y;\n")["verdict"])
 
     def test_a_diff_without_file_headers_can_be_blocked(self):
         # Under j6 every reviewer blocker on it was evidence-demoted, and
@@ -519,20 +534,37 @@ class DebateTests(NoSleep):
             self.assertIn("Sentinel purpose for retrieval.", transcripts(post)[0])
 
     def test_a_missing_or_malformed_index_degrades_and_warns(self):
-        bad = Path(self._tmp.name) / "bad.json"
-        bad.write_text(json.dumps({"files": [{"path": "app/x.cpp"}],
-                                   "types": [{"kind": "struct"}]}), encoding="utf-8")
-        for path, error in ((Path(self._tmp.name) / "nope.json", "FileNotFoundError"),
-                            (bad, "malformed index: KeyError")):
+        cases = [(Path(self._tmp.name) / "nope.json", "FileNotFoundError")]
+        for i, (types, error) in enumerate(((
+                [{"kind": "struct"}], "malformed index: KeyError"),
+                (["Foo"], "malformed index: TypeError"),
+                ([{"name": "Foo", "members": 5}], None))):
+            bad = Path(self._tmp.name) / f"bad{i}.json"
+            bad.write_text(json.dumps({"files": [{"path": "app/x.cpp"}], "types": types}),
+                           encoding="utf-8")
+            cases.append((bad, error))
+        for path, error in cases:
             stderr = io.StringIO()
             with index_at(path), \
                     contextlib.redirect_stderr(stderr), \
                     fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN) as post:
-                result = debate.run_debate("p", "+++ b/app/x.cpp\n", "")
+                result = debate.run_debate("p", "+++ b/app/x.cpp\n+int y;\n", "")
             self.assertEqual(result["final_verdict"], "APPROVED_FOR_MERGE")
+            self.assertTrue(Path(result["decision_record_path"]).is_file())
+            if error is None:
+                continue
             self.assertIn(error, result["retrieval_error"])
             self.assertIn("WARNING: repo context retrieval unavailable", stderr.getvalue())
             self.assertNotIn("REPO CONTEXT", transcripts(post)[0])
+
+    def test_a_malformed_index_gives_the_gates_no_names(self):
+        for index, want in (({"types": ["Foo"]}, set()),
+                            ({"types": [{"name": "Foo", "members": 5}]}, set()),
+                            ({"constants": [7]}, set()),
+                            ({"types": [{"name": "Foo", "members": ["m_x"]}],
+                              "constants": [{"name": "kMax"}]}, {"Foo", "m_x", "kMax"})):
+            with self.subTest(index):
+                self.assertEqual(blocker_gates.index_names(index), want)
 
     # ---- record provenance and degradation ----
 
@@ -569,7 +601,7 @@ class DebateTests(NoSleep):
     def test_rounds_record_per_attempt_telemetry(self):
         with fake_ollama(FakeResp(REVIEWER_CLEAN, prompt_eval_count=900, eval_count=40),
                          FakeResp(ENGINEER_CLEAN, prompt_eval_count=800, eval_count=20)):
-            result = debate.run_debate("p", "+++ b/core/src/x.cpp\n", "")
+            result = debate.run_debate("p", "+++ b/core/src/x.cpp\n+int y;\n", "")
         rec = self.record(result)
         self.assertEqual(rec["metadata"]["num_predict"], debate.NUM_PREDICT)
         telemetry = rec["outputs"]["round_history"][0]["telemetry"]
