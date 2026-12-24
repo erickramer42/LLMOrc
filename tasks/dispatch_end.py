@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from agent_tools import person_review, review
-from tasks import dispatch_cold, dispatch_hold, dispatch_state, pr_hand_check
+from tasks import dispatch_acts, dispatch_cold, dispatch_hold, dispatch_state, pr_hand_check
 from tasks.board import Board
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import Hub, HubError, Pull
@@ -26,6 +26,10 @@ HELD = "arm held: check it, then arm it"
 RED_RUNNING = "red: a check failed while others still run; the fix round waits for the run to end"
 REREAD = ("moved:", "no auto-merge")
 LIFTED = ("draft", "ready", "armed", "merge-ready", "merged", "closed")
+
+class BadRecord(HubError):
+    """The dispatcher's action record has an unreadable line that may be the pull request's."""
+
 
 class ReviewUnread(RuntimeError):
     """The posted review's records or the head could not be read, so nothing may be armed past them."""
@@ -231,6 +235,23 @@ def open_safety(cfg: Config, hub: Hub, rec: dict, run: Callable = subprocess.run
     return None
 
 
+def readied_by_people(hub: Hub, pull: Pull) -> List[str]:
+    """The logins of the ready events a person made, oldest first: none on the dispatcher's or pr-watch's action record,
+    and, on a pull request the dispatcher did not open, none by its author, the job agent's login. A pull request with no
+    author login has none."""
+    number, author = pull["number"], pull["author"]
+    if not author:
+        return []
+    own = hub.own()
+    if own.unreadable(number):
+        raise BadRecord(f"#{number}: the dispatcher's action record has a line that is not a record and may be this pull "
+                        f"request's, so its ready cannot be told from a person's: fix or remove the line in "
+                        f"{dispatch_acts.FILE}")
+    ours = dispatch_acts.opened(own, number)
+    return [who for who, at in hub.readied_by(number)
+            if not dispatch_acts.readied(own, number, at) and (ours or who != author)]
+
+
 def end_check(hub: Hub, rec: dict) -> dict:
     """The job record after the client's exit: a draft pull request for the branch, else blocked or unverified."""
     try:
@@ -242,7 +263,9 @@ def end_check(hub: Hub, rec: dict) -> dict:
         return {"state": "blocked", "note": "no pull request for the branch"}
     if not pull["draft"]:
         try:
-            people = [who for who in hub.readied_by(pull["number"]) if pull["author"] and who != pull["author"]]
+            people = readied_by_people(hub, pull)
+        except BadRecord as exc:
+            return {"state": "unverified", "note": str(exc)}
         except HubError as exc:
             return {"state": "unverified", "note": f"GitHub could not be read: {exc}"}
         if people:
@@ -292,6 +315,16 @@ def _safety(cfg: Config, hub: Hub, rec: dict, pull: Pull, safety: bool) -> dict:
     if verdict.gap:
         return _disarmed(hub, pull, {"state": "ready" if verdict.waiting else "blocked", "note": f"safety pull request: {verdict.gap}"})
     cold = {"cold_read": verdict.reader}
+    try:
+        own = hub.own() if pull["armed"] else dispatch_acts.Acts()
+    except HubError as exc:
+        return {"state": "blocked", "note": f"safety: who armed it cannot be told: {exc}", **cold}
+    who = dispatch_acts.who_armed(own, pull["number"], pull.get("armed_at")) if pull["armed"] else ""
+    if who == dispatch_acts.UNKNOWN:
+        why = dispatch_acts.why_unknown(own, pull["number"], pull.get("armed_at"))
+        return {"state": "blocked", "note": f"safety: who armed it cannot be told: {why}; a person checks it", **cold}
+    if who == dispatch_acts.OURS:
+        return _disarmed(hub, pull, {"state": "held", "note": "safety: armed by the dispatcher, not the owner; disarmed", **cold})
     if pull["armed"] and pull["armed_by"] and pull["armed_by"] == cfg.owner:
         return {"state": "merge-ready" if _clear(pull) else "armed", "note": "armed by the owner", "owner_armed": True, **cold}
     if pull["armed"]:
@@ -350,7 +383,7 @@ def settle(cfg: Config, hub: Hub, rec: dict, pull: Pull, others: List[Pull]) -> 
     if held:
         return {"state": "ready", "note": _held_note(held)}
     try:
-        hub.arm(pull["number"], cfg.merge_method)
+        hub.arm(pull["number"], cfg.merge_method, pull["head"])
         if not hub.view(pull["number"])["armed"]:
             return {"state": "blocked", "note": "no auto-merge: GitHub did not report it armed"}
     except (HubError, WritesStopped) as exc:

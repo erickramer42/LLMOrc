@@ -227,6 +227,26 @@ class ServiceTests(PullTestCase):
                 main([command, "--project", "demo"])
             self.assertIn(line, out.getvalue())
 
+    def test_inside_a_job_no_token_is_read_and_ci_wait_runs_gh_as_the_users_own_login(self):
+        opened = mock.Mock(side_effect=AssertionError("the registry was read"))
+        job = {pr_github.TOKEN_VAR: "review", pr_github.JOB_VAR: "deny.json", "GH_TOKEN": "review"}
+        fake_reg = SimpleNamespace(OpenKey=opened, HKEY_CURRENT_USER=1, HKEY_LOCAL_MACHINE=2)
+        with mock.patch.dict(os.environ, job), mock.patch.object(pr_service, "winreg", fake_reg, create=True):
+            self.assertEqual(pr_service.token(), "")
+        opened.assert_not_called()
+        made, envs = [], []
+
+        def block(github, *a, **k):
+            made.append(github())
+            made[-1]._run = lambda args, **kw: envs.append(kw["env"]) or SimpleNamespace(returncode=0, stdout=b"[]", stderr=b"")
+            made[-1].reviews(1)
+            return 0, "CI green"
+        env = {"LLMORCH_RECORDS_DIR": str(self.board.dir.parent), "LLMORCH_PROJECTS_FILE": str(self.projects), **job}
+        with mock.patch.dict(os.environ, env), mock.patch("tasks.__main__.ci_block.block", block), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(main(["ci-wait", "--project", "demo", "--branch", "dispatch/x", "--sha", "a" * 40, "--block"]), 0)
+        self.assertEqual([k for k in envs[0] if k in pr_github.USER_DROPS], [])
+
     def test_the_token_never_reaches_the_log_or_the_health_file(self):
         leak = [f"#5 error: gh said {TOKEN} and ghp_{'a' * 36}"]
         with mock.patch.object(pr_service.pr_watch, "watch_once", return_value=leak):

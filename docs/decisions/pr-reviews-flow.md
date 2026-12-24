@@ -35,7 +35,17 @@ An approval means no blocker's quote is in the code, not that the change is corr
 **Identity and boundary.** Every GitHub call runs `gh api` with `GH_TOKEN` set from `LLMORC_GH_TOKEN` in that call's
 environment only, so other `gh` commands keep the user's login. The token is a classic one scoped to `public_repo` (a
 fine-grained token cannot reach a repository where the account is only a collaborator), never printed or written to a
-record; with no token the step refuses. The account only reviews: nothing here merges or pushes. `tasks/pr_review.py`
+record; with no token the step refuses. In the dispatcher and pr-watch the account only reviews: nothing it signs opens,
+pushes, readies, arms or merges; pr-watch readies and unlabels under the user's login (a label's answer comment stays the
+account's). The dispatcher never gives `gh` or a job that token (`LLMORC_GH_TOKEN`, and `GH_TOKEN` or `GITHUB_TOKEN` holding
+its or the stored value, are dropped, also before a prepare or docs command), so job pull requests are opened, edited,
+armed and closed under the user's login. A job reads no token from the stored user environment, runs `ci-wait --block` as
+the user, and its deny rules refuse a command naming the token's variable (one grep in the worktree passes), a user
+registry read, `env -i`, `gh pr review`, a `gh api` reviews write or one built from variables, a web request carrying
+`gh auth token`, and any touch of the action record. The dispatcher's and pr-watch's own actions are recorded, and an
+arm is told from the owner's, as [ADR-0143](repo-process.md#adr-0143-a-dispatcher-runs-queued-roadmap-items-as-headless-jobs-each-ending-merge-ready)
+says. A known gap: the Havne lanes' coordination deny rules still have a lane arm with
+`GH_TOKEN=$LLMORC_GH_TOKEN gh pr merge --auto`, the one place the account arms; that file is Havne's to change. `tasks/pr_review.py`
 joins the network exceptions through `gh` only; the head and base must already be in the project's clone.
 
 **Hand checks.** Each is recorded on the review with its `HOW`, and only makes a review stricter or lifts a hold a

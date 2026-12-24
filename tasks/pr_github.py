@@ -11,6 +11,8 @@ from tasks import pr_intent, stop_writes
 from tasks.board import TaskError
 
 TOKEN_VAR = "LLMORC_GH_TOKEN"
+USER_DROPS = ("GH_TOKEN", "GITHUB_TOKEN", TOKEN_VAR)
+JOB_VAR = "LLMORCH_JOB_DENY_FILE"
 PASSED_CHECKS = {"success", "neutral", "skipped"}
 PULL_REQUEST_EVENTS = ("pull_request", "pull_request_target")
 
@@ -125,25 +127,28 @@ def _unsettled(newest: Dict[object, dict], kept: List[dict]) -> List[dict]:
 
 
 class GitHub:
-    """One repository's pull requests, as the account whose token is in TOKEN_VAR."""
+    """One repository's pull requests, as the account whose token is in TOKEN_VAR; with user, as
+    the user's own gh login and no token at all. A ready move or a label taken off is always the
+    user's login: the review account only reviews."""
 
-    def __init__(self, repo: str, token: Optional[str] = None, run=subprocess.run):
-        token = os.environ.get(TOKEN_VAR, "") if token is None else token
-        if not token.strip():
+    def __init__(self, repo: str, token: Optional[str] = None, run=subprocess.run, user: bool = False):
+        token = "" if user else os.environ.get(TOKEN_VAR, "") if token is None else token
+        if not user and not token.strip():
             raise TaskError(f"set {TOKEN_VAR} to the reviewing account's token")
-        self.repo, self._token, self._run = repo, token, run
+        self.repo, self._token, self._run = repo, (None if user else token), run
 
-    def _call(self, args: List[str], data: Optional[bytes] = None):
-        env = {k: v for k, v in os.environ.items() if k != "GITHUB_TOKEN"}
-        env["GH_TOKEN"] = self._token
+    def _call(self, args: List[str], data: Optional[bytes] = None, user: bool = False):
+        env = {k: v for k, v in os.environ.items() if k not in USER_DROPS}
+        if self._token is not None and not user:
+            env["GH_TOKEN"] = self._token
         try:
             return self._run(["gh", "api", *args], input=data, capture_output=True, env=env,
                              check=False)
         except OSError as exc:
             raise TaskError(f"gh could not run: {exc}") from None
 
-    def _gh(self, args: List[str], what: str, data: Optional[bytes] = None) -> bytes:
-        out = self._call(args, data)
+    def _gh(self, args: List[str], what: str, data: Optional[bytes] = None, user: bool = False) -> bytes:
+        out = self._call(args, data, user)
         if out.returncode != 0:
             detail = (out.stderr or b"").decode("utf-8", "replace").strip()[:300]
             raise TaskError(f"gh api {what} failed: {detail}")
@@ -269,10 +274,10 @@ class GitHub:
             page += 1
 
     def remove_label(self, number: int, label: str) -> None:
-        """Takes the label off the pull request; one already gone is no error."""
+        """Takes the label off the pull request as the user's own login; one already gone is no error."""
         stop_writes.check("github DELETE label", repo=self.repo)
         out = self._call(["-X", "DELETE",
-                          f"repos/{self.repo}/issues/{number}/labels/{quote(label, safe='')}"])
+                          f"repos/{self.repo}/issues/{number}/labels/{quote(label, safe='')}"], user=True)
         detail = (out.stderr or b"").decode("utf-8", "replace").strip()[:300]
         if out.returncode != 0 and "404" not in detail:
             raise TaskError(f"gh api DELETE label {label!r} failed: {detail}")
@@ -410,7 +415,7 @@ class GitHub:
         return (data or {}).get("id")
 
     def ready(self, number: int) -> None:
-        """Takes the pull request out of draft; raises unless GitHub says it is no longer a draft."""
+        """Takes the pull request out of draft as the user's own login; raises unless GitHub says it is no longer a draft."""
         stop_writes.check("github ready", repo=self.repo)
         node = (self._api(f"pulls/{number}") or {}).get("node_id")
         if not node:
@@ -418,12 +423,26 @@ class GitHub:
         query = ("mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) "
                  "{ pullRequest { isDraft } } }")
         out = self._gh(["graphql", "-f", f"query={query}", "-f", f"id={node}"],
-                       f"graphql mark #{number} ready")
+                       f"graphql mark #{number} ready", user=True)
         data = json.loads(out.decode("utf-8") or "null") or {}
         marked = ((data.get("data") or {}).get("markPullRequestReadyForReview") or {}).get(
             "pullRequest") or {}
         if marked.get("isDraft") is not False:
             raise TaskError(f"GitHub did not take #{number} out of draft")
+
+    def armed_at(self, number: int) -> Optional[str]:
+        """When GitHub says the pull request's standing auto-merge was enabled, or None when it names no time or no arm."""
+        owner, _, name = self.repo.partition("/")
+        query = ("query($owner: String!, $name: String!, $n: Int!) { repository(owner: $owner, name: $name) "
+                 "{ pullRequest(number: $n) { autoMergeRequest { enabledAt } } } }")
+        out = self._gh(["graphql", "-f", f"query={query}", "-f", f"owner={owner}", "-f", f"name={name}",
+                        "-F", f"n={int(number)}"], f"graphql #{number} arm time")
+        try:
+            data = json.loads(out.decode("utf-8") or "null") or {}
+            at = data["data"]["repository"]["pullRequest"]["autoMergeRequest"]["enabledAt"]
+        except (ValueError, KeyError, TypeError):
+            return None
+        return at if isinstance(at, str) else None
 
     def reviews(self, number: int) -> List[dict]:
         """Every review on the pull request, as GitHub lists them."""
