@@ -5,7 +5,7 @@ import itertools
 import json
 import sys
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -662,6 +662,33 @@ class EndedPullTests(PullTestCase):
         states = self.states()
         self.assertEqual({states[i] for i in named}, {"withdrawn"})
         self.assertEqual({states[i] for i in other}, {"open"})
+
+    def age(self, task_id, hours):
+        path = self.board.dir / f"{task_id}.json"
+        record = json.loads(path.read_text(encoding="utf-8"))
+        then = datetime.now(timezone.utc) - timedelta(hours=hours)
+        record["created_utc"] = then.strftime("%Y-%m-%dT%H:%M:%SZ")
+        path.write_text(json.dumps(record), encoding="utf-8")
+
+    def test_an_open_shadow_copy_older_than_the_project_age_is_withdrawn_with_a_reason(self):
+        old = {c: self.second_read(c)["task_id"] for c in ("pr-5-shadow", "shadow-pr-5", "pr-shadow-5")}
+        young = self.second_read("shadow-pr-5")["task_id"]
+        real = self.second_read("pr-5-reader")["task_id"]
+        for task_id in (*old.values(), real):
+            self.age(task_id, 7)
+        self.age(young, 5)
+        self.watch()
+        states = self.states()
+        self.assertEqual({states[i] for i in old.values()}, {"withdrawn"})
+        self.assertEqual((states[young], states[real]), ("open", "open"))
+        self.assertIn("unanswered for 360 min", self.board.peek(old["shadow-pr-5"])["withdrawn"]["reason"])
+
+    def test_a_claimed_shadow_copy_is_left_to_its_reader(self):
+        copy = self.second_read("shadow-pr-5")["task_id"]
+        self.board.claim(copy, "lumo")
+        self.age(copy, 7)
+        self.watch()
+        self.assertEqual(self.states()[copy], "claimed")
 
     def test_finished_tasks_and_other_posters_are_left_alone(self):
         read = pr_review.submit(self.board, "demo", 5, self.gh)["task_id"]

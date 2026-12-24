@@ -150,25 +150,59 @@ class RunsUnderSh(unittest.TestCase):
         for name in ("__init__", "precheck", "precheck_hook"):
             (self.tool / f"{name}.py").write_text("", encoding="utf-8")
         (self.tool / "__main__.py").write_text(
-            "import sys\nopen(sys.argv[0] + '.in', 'w').write(sys.stdin.read())\nsys.exit(int(open(sys.argv[0] + '.code').read()))\n",
+            "import os, sys\n"
+            "if '--reuse-only' in sys.argv:\n"
+            "    reuse = sys.argv[0] + '.reuse'\n"
+            "    sys.exit(int(open(reuse).read()) if os.path.exists(reuse) else 1)\n"
+            "open(sys.argv[0] + '.in', 'w').write(sys.stdin.read())\nopen(sys.argv[0] + '.calls', 'a').write('x\\n')\nsys.exit(int(open(sys.argv[0] + '.code').read()))\n",
             encoding="utf-8")
         self.hooks = root / "hooks"
         self.hooks.mkdir()
         self.root = (root / "tool").as_posix()
 
-    def run_hook(self, local_code, tool_code, env_root=None, mode=0o755):
+    def run_hook(self, local_code, tool_code, env_root=None, mode=0o755, args=("origin", "url"), cwd=None,
+                 lines="refs/heads/x a refs/heads/x b\n"):
         text = precheck_hook.hook_text("havne", self.root)
         (self.hooks / "pre-push").write_text(text, encoding="utf-8", newline="\n")
         (self.hooks / "pre-push.local").write_text(
-            f'#!/bin/sh\ncat > "$0.in"\nexit {local_code}\n', encoding="utf-8", newline="\n")
+            f'#!/bin/sh\ncat > "$0.in"\necho x >> "$0.calls"\nexit {local_code}\n', encoding="utf-8", newline="\n")
         (self.hooks / "pre-push.local").chmod(mode)
         (self.tool / "__main__.py.code").write_text(str(tool_code), encoding="utf-8")
         env = dict(os.environ)
         env.pop("LLMORC_DIR", None)
         if env_root:
             env["LLMORC_DIR"] = env_root
-        return subprocess.run(["sh", str(self.hooks / "pre-push"), "origin", "url"], input="refs/heads/x a refs/heads/x b\n",
-                              text=True, capture_output=True, env=env, cwd=self.dir.name, check=False)
+        return subprocess.run(["sh", str(self.hooks / "pre-push"), *args], input=lines,
+                              text=True, capture_output=True, env=env, cwd=cwd or self.dir.name, check=False)
+
+    def repo(self):
+        return str(Path(git_repo(Path(tempfile.mkdtemp(dir=self.dir.name)))))
+
+    def calls(self):
+        def count(path):
+            return len(path.read_text(encoding="utf-8").split()) if path.exists() else 0
+
+        return count(self.hooks / "pre-push.local.calls"), count(self.tool / "__main__.py.calls")
+
+    def test_the_local_hook_runs_on_every_url_and_only_precheck_is_reused(self):
+        cases = [("a pass is reused", 0, 0, 5, 0, (1, 0)), ("the local hook refuses a reused push", 3, 0, 0, 3, (1, 0)),
+                 ("no pass: precheck runs", 0, 1, 5, 5, (1, 1)), ("no pass, local refuses", 3, 1, 0, 3, (1, 1))]
+        for name, local, reuse, tool, want, counts in cases:
+            with self.subTest(name):
+                for leftover in [*self.hooks.glob("pre-push.local.*"), *self.tool.glob("__main__.py.*")]:
+                    leftover.unlink()
+                (self.tool / "__main__.py.reuse").write_text(str(reuse), encoding="utf-8")
+                done = self.run_hook(local, tool)
+                self.assertEqual(done.returncode, want, done.stderr)
+                self.assertEqual(self.calls(), counts)
+
+    def test_the_hook_never_writes_a_pass_itself(self):
+        repo = self.repo()
+        text = precheck_hook.hook_text("havne", self.root)
+        self.assertNotIn("precheck-verdicts", text)
+        for env_root in (None, str(Path(self.dir.name) / "nowhere")):
+            self.assertEqual(self.run_hook(0, 0, env_root=env_root, cwd=repo).returncode, 0)
+        self.assertFalse((Path(repo) / ".git" / "precheck-verdicts").exists())
 
     def test_stdin_reaches_both_hooks_and_either_failure_fails_the_push(self):
         for local, tool, want in ((0, 0, 0), (3, 0, 3), (0, 5, 5)):
@@ -208,6 +242,96 @@ class RunsUnderSh(unittest.TestCase):
                 self.assertFalse((self.tool / "__main__.py.in").exists())
                 (self.tool / "precheck.py").write_text("", encoding="utf-8")
                 (self.tool / "precheck_hook.py").write_text("", encoding="utf-8")
+
+
+SHARED_MAIN = """import sys
+for name in [n for n in sys.modules if n == "agent_tools" or n.startswith("agent_tools.")]:
+    del sys.modules[name]
+sys.path.insert(0, {root!r})
+from agent_tools import precheck_pass
+lines = sys.stdin.read().splitlines()
+if "--reuse-only" in sys.argv:
+    sys.exit(0 if precheck_pass.reuse(".", lines) else 1)
+def stand(pushed):
+    open(sys.argv[0] + ".calls", "a").write("x\\n")
+    return int(open(sys.argv[0] + ".code").read()), []
+sys.exit(precheck_pass.guarded(".", lines, stand)[0])
+"""
+
+
+@unittest.skipUnless(shutil.which("sh"), "no sh")
+class SharedPass(unittest.TestCase):
+    GITHUB = "git@github.com:o/havne.git"
+    BACKUP = "backup@backup.example:git/havne.git"
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        root = Path(self.dir.name)
+        self.tool = root / "tool" / "agent_tools"
+        self.tool.mkdir(parents=True)
+        for name in ("__init__", "precheck", "precheck_hook"):
+            (self.tool / f"{name}.py").write_text("", encoding="utf-8")
+        (self.tool / "__main__.py").write_text(SHARED_MAIN.format(root=str(REPO_ROOT)), encoding="utf-8")
+        self.root = (root / "tool").as_posix()
+
+    def fresh_repo(self):
+        repo = Path(tempfile.mkdtemp(dir=self.dir.name))
+        git_repo(repo)
+        hooks = repo / ".git" / "hooks"
+        hooks.mkdir(exist_ok=True)
+        (hooks / "pre-push").write_text(precheck_hook.hook_text("havne", self.root), encoding="utf-8", newline="\n")
+        (hooks / "pre-push.local").write_text(
+            '#!/bin/sh\necho "$2" >> "$0.calls"\ncase "$2" in *github*) exit "$(cat "$0.github")";; esac\nexit 0\n',
+            encoding="utf-8", newline="\n")
+        (hooks / "pre-push.local").chmod(0o755)
+        for args in (["commit", "-q", "--allow-empty", "-m", "a"], ["update-ref", "refs/remotes/origin/main", "HEAD"],
+                     ["checkout", "-q", "-b", "feat"], ["commit", "-q", "--allow-empty", "-m", "b"]):
+            subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True)
+        return repo
+
+    def push(self, repo, url, tool, github_local=0):
+        hooks = repo / ".git" / "hooks"
+        (hooks / "pre-push.local.github").write_text(str(github_local), encoding="utf-8")
+        (self.tool / "__main__.py.code").write_text(str(tool), encoding="utf-8")
+        head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True,
+                              check=True).stdout.strip()
+        env = {k: v for k, v in os.environ.items() if k != "LLMORC_DIR"}
+        line = f"refs/heads/feat {head} refs/heads/feat {precheck_hook.ZERO}\n"
+        return subprocess.run(["sh", str(hooks / "pre-push"), "origin", url], input=line, text=True,
+                              capture_output=True, env=env, cwd=str(repo), check=False)
+
+    def counts(self, repo):
+        def lines(path):
+            return len(path.read_text(encoding="utf-8").split()) if path.exists() else 0
+
+        return lines(repo / ".git" / "hooks" / "pre-push.local.calls"), lines(self.tool / "__main__.py.calls")
+
+    def test_every_order_of_push_urls_checks_once_on_a_pass_and_again_after_a_failure(self):
+        orders = [("github then backup", (self.GITHUB, self.BACKUP)), ("backup then github", (self.BACKUP, self.GITHUB)),
+                  ("github twice in two spellings", (self.GITHUB, "https://github.com/o/havne"))]
+        runs = [("pass then reuse", 0, 5, 0, (2, 1)), ("fail then fail again", 5, 5, 5, (2, 2)),
+                ("fail then pass", 5, 0, 0, (2, 2))]
+        for name, urls in orders:
+            for what, first_tool, second_tool, want, counts in runs:
+                with self.subTest(name, what=what):
+                    (self.tool / "__main__.py.calls").unlink(missing_ok=True)
+                    repo = self.fresh_repo()
+                    first = self.push(repo, urls[0], first_tool)
+                    self.assertEqual(first.returncode, first_tool, first.stderr)
+                    second = self.push(repo, urls[1], second_tool)
+                    self.assertEqual(second.returncode, want, second.stderr)
+                    self.assertEqual(self.counts(repo), counts)
+
+    def test_a_local_hook_that_refuses_github_refuses_it_after_a_backup_pass(self):
+        for name, urls in (("github then backup", (self.GITHUB, self.BACKUP)),
+                           ("backup then github", (self.BACKUP, self.GITHUB))):
+            with self.subTest(name):
+                (self.tool / "__main__.py.calls").unlink(missing_ok=True)
+                repo = self.fresh_repo()
+                done = {url: self.push(repo, url, 0, github_local=4).returncode for url in urls}
+                self.assertEqual(done, {self.GITHUB: 4, self.BACKUP: 0})
+                self.assertEqual(self.counts(repo), (2, 1))
 
 
 class Pushed(unittest.TestCase):

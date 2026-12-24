@@ -32,7 +32,7 @@ class Gh(GitHub):
     def __init__(self, repo: str, run=None):
         self.repo, self._token, self._run, self.read_bytes = repo, "", run or subprocess.run, 0
 
-    def _call(self, args, data=None):
+    def _call(self, args, data=None, user=False):
         if data is not None or list(args[:2]) != ["-X", "GET"]:
             raise TaskError(f"prs only reads: refused gh api {' '.join(args[:3])}")
         try:

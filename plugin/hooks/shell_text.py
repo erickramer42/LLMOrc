@@ -113,8 +113,8 @@ def _head(text: str, i: int) -> Optional[_Head]:
     """The heredoc head at text[i]: the index after it, its delimiter as the shell reads the whole word (quotes and
     escapes removed, so `E"O"F` is `EOF` and `E+F` stays whole; a `$'...'` part decoded and a `$"..."` part read as `"..."`,
     so `$'EOF'` is `EOF`, and a NUL ending the word, so `$'EOF\0x'` is `EOF`; a `$(...)` or backtick part kept as written),
-    whether leading tabs are stripped, and whether any
-    part of the word was quoted; None when no word follows."""
+    whether leading tabs are stripped and whether any part of the word was quoted; None when no word follows. In a
+    double-quoted part a backslash before `$`, a backtick, `"` or a backslash drops, so `"E\\$OF"` is `E$OF`."""
     start = HEREDOC_START.match(text, i)
     if start is None:
         return None
@@ -136,10 +136,10 @@ def _head(text: str, i: int) -> Optional[_Head]:
             word.append(text[j:end + 1])
             j = end + 1
         elif c in "'\"":
-            end = text.find(c, j + 1)
+            end = text.find(c, j + 1) if c == "'" else _quote_end(text, j, False)
             if end < 0 or "\n" in text[j:end]:
                 return None
-            word.append(text[j + 1:end])
+            word.append(text[j + 1:end] if c == "'" else QUOTED_ESCAPE.sub(r"\1", text[j + 1:end]))
             quoted, j = True, end + 1
         elif c == "\\" and j + 1 < len(text) and text[j + 1] != "\n":
             word.append(text[j + 1])

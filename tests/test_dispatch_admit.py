@@ -158,12 +158,12 @@ class Claimed(Base):
         raw = [{"number": 9, "headRefName": "lane/x", "files": [{"path": "a.py"}, {"path": "b/c.py"}], "changedFiles": 2},
                {"number": 4, "headRefName": "y", "files": [], "changedFiles": 0}]
         run = mock.Mock(return_value=completed(json.dumps(raw)))
-        self.assertEqual(dispatch_hub.Hub("o/demo", run=run, token="t").open_pulls(),
+        self.assertEqual(dispatch_hub.Hub("o/demo", run=run).open_pulls(),
                          [{"number": 9, "branch": "lane/x", "files": ["a.py", "b/c.py"]}, {"number": 4, "branch": "y", "files": []}])
         self.assertIn("open", run.call_args.args[0])
         for bad in ("not json", json.dumps([{"headRefName": "x"}])):
             with self.subTest(bad), self.assertRaises(dispatch_hub.HubError):
-                dispatch_hub.Hub("o/demo", run=mock.Mock(return_value=completed(bad)), token="t").open_pulls()
+                dispatch_hub.Hub("o/demo", run=mock.Mock(return_value=completed(bad))).open_pulls()
 
 
 class Landed(Base):

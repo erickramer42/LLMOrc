@@ -15,7 +15,16 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import review  # noqa: E402
-from tasks import dispatch, dispatch_cold, dispatch_end, dispatch_hub, dispatch_job, dispatch_run, dispatch_state  # noqa: E402
+from tasks import (  # noqa: E402
+    dispatch,
+    dispatch_acts,
+    dispatch_cold,
+    dispatch_end,
+    dispatch_hub,
+    dispatch_job,
+    dispatch_run,
+    dispatch_state,
+)
 from tests.dispatch_fakes import FakeClient, FakeHub, completed, good_evidence, make_config, raw_pull  # noqa: E402
 from tests.dispatch_fakes import result as result_event  # noqa: E402
 
@@ -136,6 +145,41 @@ class EndCheck(unittest.TestCase):
                 self.assertEqual(out.get("readied_by"), "ann" if state == "done" else None)
                 self.assertEqual(out.get("pr"), 7 if state == "done" else None)
 
+    def test_on_a_pull_request_the_dispatcher_opened_a_ready_by_its_author_login_is_a_persons_unless_on_record(self):
+        at = "2026-12-24T10:00:00Z"
+        cases = (("the owner's hand ready", [], ("owner1", at), "done"),
+                 ("pr-watch's ready on record", [("ready", "2026-12-24T09:58:00Z")], ("owner1", at), "blocked"),
+                 ("a ready on record two hours before, a hand one now", [("ready", "2026-12-24T08:00:00Z")], ("owner1", at), "done"),
+                 ("no time on the event", [("ready", at)], ("owner1", None), "blocked"))
+        for name, acts, event, state in cases:
+            with self.subTest(name):
+                hub = FakeHub(raw_pull(draft=False, branch="dispatch/x", author="owner1"))
+                hub._note(7, "create")
+                hub.acts += [{"pr": 7, "head": None, "action": a, "utc": t} for a, t in acts]
+                hub.readied[7] = [event]
+                out = dispatch_end.end_check(hub, {"branch": "dispatch/x"})
+                self.assertEqual(out["state"], state)
+                self.assertEqual(out.get("readied_by"), "owner1" if state == "done" else None)
+        hub = FakeHub(raw_pull(draft=False, branch="dispatch/x", author="owner1"))
+        hub.readied[7] = [("owner1", at)]
+        self.assertEqual(dispatch_end.end_check(hub, {"branch": "dispatch/x"})["state"], "blocked")
+        down = FakeHub(raw_pull(draft=False, branch="dispatch/x", author="owner1"))
+        down.own = mock.Mock(side_effect=dispatch_hub.HubError("unreadable"))
+        self.assertEqual(dispatch_end.end_check(down, {"branch": "dispatch/x"})["state"], "unverified")
+
+    def test_an_unreadable_record_line_leaves_only_its_pull_request_unverified_under_its_own_message(self):
+        for bad, state in (([7], "unverified"), ([8], "done")):
+            with self.subTest(bad=bad):
+                hub = FakeHub(raw_pull(draft=False, branch="dispatch/x", author="job"))
+                hub.bad = bad
+                hub.readied[7] = [("ann", "2026-12-24T10:00:00Z")]
+                out = dispatch_end.end_check(hub, {"branch": "dispatch/x"})
+                self.assertEqual(out["state"], state)
+                self.assertEqual("line that is not a record" in str(out.get("note")), state == "unverified")
+                self.assertNotIn("GitHub could not be read", str(out.get("note")))
+        mine = [{"pr": 7, "action": "ready", "utc": "not a time"}]
+        self.assertFalse(dispatch_acts.readied(mine, 7, "2026-12-24T10:00:00Z"))
+
     def test_a_ready_pull_request_with_an_unreadable_ready_event_or_no_author_is_not_done(self):
         down = FakeHub(raw_pull(draft=False, branch="dispatch/x"))
         down.readied_by = mock.Mock(side_effect=dispatch_hub.HubError("no actor"))
@@ -174,14 +218,20 @@ class EndCheck(unittest.TestCase):
 
 
 class HubCommands(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.acts = Path(self.tmp.name)
+
     def test_arm_and_disarm_are_the_gh_commands_and_the_stop_switch_comes_first(self):
         run = mock.Mock(return_value=completed("{}"))
-        hub = dispatch_hub.Hub("o/demo", run=run, token="t")
+        hub = dispatch_hub.Hub("o/demo", run=run, acts=self.acts)
         with mock.patch("tasks.stop_writes.reason", return_value=None):
             hub.arm(7)
             hub.disarm(7)
         self.assertEqual(run.call_args_list[0].args[0], ["gh", "pr", "merge", "7", "--repo", "o/demo", "--auto", "--merge"])
-        self.assertEqual(run.call_args_list[1].args[0][-1], "--disable-auto")
+        self.assertEqual(run.call_args_list[1].args[0], ["gh", "pr", "view", "7", "--repo", "o/demo", "--json", "autoMergeRequest"])
+        self.assertEqual(run.call_args_list[2].args[0][-1], "--disable-auto")
         run.reset_mock()
         stopped = mock.patch("tasks.stop_writes.reason", return_value="STOP_WRITES is set")
         with stopped, mock.patch("tasks.stop_writes._append"), self.assertRaises(OSError):
@@ -192,17 +242,17 @@ class HubCommands(unittest.TestCase):
         for method in ("merge", "squash", "rebase"):
             with self.subTest(method=method):
                 run = mock.Mock(return_value=completed("{}"))
-                hub = dispatch_hub.Hub("o/demo", run=run, token="t")
+                hub = dispatch_hub.Hub("o/demo", run=run, acts=self.acts)
                 with mock.patch("tasks.stop_writes.reason", return_value=None):
                     hub.arm(7, method)
-                self.assertEqual(run.call_args.args[0][-2:], ["--auto", f"--{method}"])
+                self.assertEqual(run.call_args_list[0].args[0][-2:], ["--auto", f"--{method}"])
 
     def test_a_view_that_lists_fewer_files_than_it_counts_is_unreadable(self):
         files = [{"path": f"src/f{i}.py"} for i in range(100)]
         for name, count, ok in (("all listed", 100, True), ("cut at 100", 101, False), ("no count", None, False)):
             with self.subTest(name):
                 raw = {**raw_pull(), "files": files, **({"changedFiles": count} if count is not None else {})}
-                hub = dispatch_hub.Hub("o/demo", run=mock.Mock(return_value=completed(json.dumps(raw))), token="t")
+                hub = dispatch_hub.Hub("o/demo", run=mock.Mock(return_value=completed(json.dumps(raw))))
                 if ok:
                     self.assertEqual(len(hub.view(7)["files"]), 100)
                 else:
@@ -211,7 +261,7 @@ class HubCommands(unittest.TestCase):
         self.assertIn("changedFiles", dispatch_hub.FIELDS)
 
     def test_a_gh_failure_is_a_hub_error(self):
-        hub = dispatch_hub.Hub("o/demo", run=mock.Mock(return_value=completed("", 1, "boom")), token="t")
+        hub = dispatch_hub.Hub("o/demo", run=mock.Mock(return_value=completed("", 1, "boom")))
         with self.assertRaises(dispatch_hub.HubError):
             hub.view(7)
 

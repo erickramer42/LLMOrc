@@ -520,7 +520,9 @@ def _ci_block(board: Board, args) -> int:
     except (TaskError, ProjectError, OSError) as exc:
         print(json.dumps({"error": str(exc)}))
         return 1
-    code, line = ci_block.block(lambda: GitHub(repo, secret), args.branch, args.sha, args.run_id, args.dispatch, args.timeout_min)
+    job = pr_service.in_job()
+    code, line = ci_block.block(lambda: GitHub(repo, user=True) if job else GitHub(repo, secret), args.branch, args.sha,
+                                args.run_id, args.dispatch, args.timeout_min)
     print(pr_service.redact(line, secret))
     return code
 

@@ -232,7 +232,7 @@ class MergeSha(unittest.TestCase):
                  ('{"mergeCommit": {"oid": ""}}', "no merge commit"), ("not json", "no merge commit")]
         for answer, want in cases:
             with self.subTest(answer):
-                hub = Hub("o/demo", run=lambda cmd, answer=answer, **kw: completed(answer), token="")
+                hub = Hub("o/demo", run=lambda cmd, answer=answer, **kw: completed(answer))
                 if want == "abc123":
                     self.assertEqual(hub.merge_sha(7), want)
                 else:
