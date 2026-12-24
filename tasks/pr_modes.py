@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import Dict, Optional
 
-from tasks import pr_pair, pr_ready, pr_reread, pr_review
+from tasks import pr_pair, pr_ready, pr_reread, pr_review, text_release
 from tasks.board import CLAIMED, FAILED, OPEN, WITHDRAWN, Board
 from tasks.pr_github import GitHub
 from tasks.projects import Project, ProjectError
@@ -88,7 +88,7 @@ def threads(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int,
         return f"threads-only: no review stands at {head[:12]}, so no thread to answer"
     if pr_review.text_held(record):
         try:
-            return pr_review.post_released(gh, proj, number, head, path, record)
+            return text_release.step(board, proj, gh, number, head, path, record)
         except pr_review.Attributed as exc:
             return f"threads-only: the released review is not posted: {exc}"
     return pr_reread.step(board, proj, gh, number, path, record) or (

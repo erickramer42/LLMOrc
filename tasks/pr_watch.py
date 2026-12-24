@@ -29,6 +29,7 @@ from tasks import (
     pr_settle,
     pr_verify,
     stop_writes,
+    text_release,
 )
 from tasks.board import CLAIMED, FAILED, OPEN, WITHDRAWN, Board, TaskError
 from tasks.pr_carry import NoCarry
@@ -57,7 +58,8 @@ def holds(board: Board, project: str) -> Dict[int, str]:
 def hold(board: Board, project: str, number: int, reason: Optional[str]) -> Dict[int, str]:
     """Holds a pull request with a reason, or releases it when the reason is None. A release of a text hold releases
     the held text, so that same text posts once at its head, and keeps a hand or label reason in front of it, which a
-    second release lifts; a held-texts file that cannot be read keeps the hold. A reason given over a text hold
+    second release lifts; a held-texts file that cannot be read keeps the hold. A release with no hold set ends a text
+    hold a person released already, so a release no step posts ends there. A reason given over a text hold
     replaces the hand part and keeps the text part."""
     if reason is not None and not reason.strip():
         raise TaskError("say why the pull request is held")
@@ -70,6 +72,11 @@ def hold(board: Board, project: str, number: int, reason: Optional[str]) -> Dict
         reason = post_text.hand_part(was) or None
     elif reason is not None and post_text.TEXT in was:
         reason = post_text.joined(reason, was[was.find(post_text.TEXT):])
+    elif reason is None and not was:
+        try:
+            post_text.end_released(board.dir.parent, project, number)
+        except (OSError, ValueError) as exc:
+            raise TaskError(f"the hold stays: {exc}; read the file, then remove it") from None
     return _set_hold(board, project, number, reason)
 
 
@@ -121,7 +128,7 @@ def _guarded_step(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dic
             if kept:
                 _text_held(board, proj, pull, kept[0])
             raise
-    return _text_held(board, proj, pull, kept[0]) if kept else line
+    return _text_held(board, proj, pull, kept[0]) if kept else line + text_release.unrouted(board, proj, pull)
 
 
 def _head_record(board: Board, proj: Project, pull: dict) -> Optional[dict]:
@@ -322,7 +329,7 @@ def _ready(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
     path = pr_review.record_path(board, proj.github, pull["number"], pull["head"])
     record = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     if (record.get("review") or {}).get("event") != pr_review.APPROVE or record.get(
-            "attribution_hold"):
+            "attribution_hold") or pr_review.text_held(record):
         return ""
     try:
         return READY if gh.checks(pull["head"], proj.unrun_cancels).green else ""
@@ -341,7 +348,7 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> st
         return _new_head(board, proj, gh, number, head)
     record = json.loads(path.read_text(encoding="utf-8"))
     if pr_review.text_held(record):
-        return pr_review.post_released(gh, proj, number, head, path, record)
+        return text_release.step(board, proj, gh, number, head, path, record)
     if record["review"]:
         dismissed = pr_dismiss.step(board, proj, gh, number, path, record)
         return (_reviewed(board, proj, gh, number, head, path, record) + dismissed

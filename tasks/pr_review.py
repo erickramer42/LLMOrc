@@ -148,12 +148,16 @@ def post_attribution(gh: GitHub, proj: Project, number: int, head: str,
                      matches: List[Tuple[str, str]], event: str = COMMENT) -> dict:
     """Posts the review, a COMMENT by default, that names each refused line
     and where it is."""
+    return _post(gh, proj, number, head, event, attribution_body(proj, matches), kept=False)
+
+
+def attribution_body(proj: Project, matches: List[Tuple[str, str]]) -> str:
     lines = [f"Not approved: this pull request carries text that {proj.name} refuses in a "
              "pull request (attribution). Remove each line below; the title and body can be "
              "edited without a push, a commit message needs a new commit. The approval is "
              "checked again on the next pass, with no new read.", ""]
     lines += [f"- {where}: {_code(line)}" for where, line in matches]
-    return _post(gh, proj, number, head, event, MENTION.sub("&#64;", "\n".join(lines)), kept=False)
+    return MENTION.sub("&#64;", "\n".join(lines))
 
 
 def attribution_digest(matches: List[Tuple[str, str]]) -> str:
@@ -173,15 +177,7 @@ def recheck(gh: GitHub, proj: Project, number: int, head: str, path: Path,
     except Attributed as exc:
         matches = exc.matches
     if matches:
-        where = ", ".join(w for w, _ in matches)
-        digest = attribution_digest(matches)
-        if hold and hold["digest"] == digest:
-            return f"blocked: refused text in {where}; the REQUEST_CHANGES naming it is posted"
-        posted = post_attribution(gh, proj, number, head, matches, REQUEST_CHANGES)
-        record["attribution_hold"] = {"digest": digest, "matches": [list(m) for m in matches]}
-        record.setdefault("attribution_reviews", []).append(posted)
-        _save(path, record)
-        return f"posted: REQUEST_CHANGES at {head[:12]}, refused text in {where} after the approval"
+        return _retract(gh, proj, number, head, path, record, matches)
     if not hold:
         return None
     if gh.pull(number)["draft"]:
@@ -196,6 +192,30 @@ def recheck(gh: GitHub, proj: Project, number: int, head: str, path: Path,
     record["attribution_reviews"].append(posted)
     _save(path, record)
     return f"reapproved: {head[:12]} again, the refused text is gone"
+
+
+def _retract(gh: GitHub, proj: Project, number: int, head: str, path: Path, record: dict,
+             matches: List[Tuple[str, str]]) -> str:
+    """Posts the REQUEST_CHANGES naming refused text found after the approval, once per text. One the text check
+    holds is saved as the hold with the fixed-words review posted in its place (fixed), so the head is never read as
+    approved while that blocks it; the named one posts once a person releases its text."""
+    where, digest = ", ".join(w for w, _ in matches), attribution_digest(matches)
+    hold, body = record.get("attribution_hold"), attribution_body(proj, matches)
+    if hold and hold["digest"] == digest and not (hold.get("fixed") and post_text.passes(body)):
+        held = " is held for a person, the fixed words posted in its place" if hold.get("fixed") else " is posted"
+        return f"blocked: refused text in {where}; the REQUEST_CHANGES naming it{held}"
+    entry = {"digest": digest, "matches": [list(m) for m in matches]}
+    try:
+        posted = _post(gh, proj, number, head, REQUEST_CHANGES, body, kept=False)
+    except post_text.TextHeld as held:
+        record["attribution_hold"] = {**entry, "fixed": held.standing}
+        record.setdefault("attribution_reviews", []).append(held.standing)
+        _save(path, record)
+        raise
+    record["attribution_hold"] = entry
+    record.setdefault("attribution_reviews", []).append(posted)
+    _save(path, record)
+    return f"posted: REQUEST_CHANGES at {head[:12]}, refused text in {where} after the approval"
 
 
 def _code(text: str) -> str:
@@ -304,7 +324,7 @@ def _save(path: Path, record: dict) -> None:
 def _post(gh: GitHub, proj: Project, number: int, head: str, event: str, body: str, kept: bool = True) -> dict:
     """The posted review. One the text check holds is the posted review as its record keeps it, with the body
     actually posted (the fixed words in place of a REQUEST_CHANGES, nothing for another event), text_held and the
-    held body, so every reader of the records sees what it would see had the review posted; post_released posts
+    held body, so every reader of the records sees what it would see had the review posted; text_release posts
     the held body once a person releases it. A review kept nowhere as a record's review (kept False) raises
     TextHeld instead, its route run again once released."""
     _denied(proj, body)
@@ -321,34 +341,6 @@ def _post(gh: GitHub, proj: Project, number: int, head: str, event: str, body: s
     review_id = gh.post_review(number, head, event, body)
     post_text.sent(body, review=True)
     return {"event": event, "id": review_id, "posted_utc": _now(), "body": body}
-
-
-def post_released(gh: GitHub, proj: Project, number: int, head: str, path: Path, record: dict) -> str:
-    """Posts the held body of the record's review once a person released it, the review the held route would have
-    posted, and saves the record as that review's: the fixed-words REQUEST_CHANGES kept under fixed for dismissal.
-    The denylist and, for an APPROVE, the refused-text check run as on a first post, raising before anything posts:
-    the review pr-watch posts naming refused text ends the release, so the next pass holds the text again. TextHeld
-    while it is not released."""
-    review = record["review"]
-    event, body = review["event"], review["held_body"]
-    _denied(proj, body)
-    try:
-        post_text.check(f"the {event} review at {head[:12]}", body)
-    except post_text.TextHeld as held:
-        held.standing = {k: review[k] for k in ("event", "id", "posted_utc", "body")} if review.get("id") else None
-        raise
-    note = check_attribution(gh, proj, number) if event == APPROVE else ""
-    posted = {**{k: v for k, v in review.items() if k not in ("text_held", "held_body")},
-              "id": gh.post_review(number, head, event, body), "body": body}
-    post_text.sent(body, review=True)
-    if review.get("id"):
-        posted["fixed"] = {"event": REQUEST_CHANGES, "id": review["id"], "posted_utc": review["posted_utc"],
-                           "body": review["body"]}
-    record["review"] = posted
-    if event == APPROVE:
-        _note(record, note)
-    _save(path, record)
-    return f"posted: {event} at {head[:12]}, the text a person released"
 
 
 def _denied(proj: Project, body: str) -> None:

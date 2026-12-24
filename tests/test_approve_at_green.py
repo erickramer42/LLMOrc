@@ -24,10 +24,7 @@ from tasks.pr_review import APPROVE, COMMENT, REQUEST_CHANGES  # noqa: E402
 from test_pr_review import PullTestCase, blocker  # noqa: E402
 from test_tasks import _git  # noqa: E402
 
-_spec = importlib.util.spec_from_file_location(
-    "approve_at_green", TESTS.parent / "scripts" / "approve_at_green.py")
-aag = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(aag)
+aag = importlib.import_module("scripts.approve_at_green")
 
 BODY = "Hand-checked: the change only moves lines."
 ERRORS = "ci-result: FAILED test_tick"
@@ -303,7 +300,7 @@ class ApproveAtGreenTests(PullTestCase):
         self.assertEqual(record["earlier"], [{"event": COMMENT, "id": 3}])
         self.assertEqual(record["review"]["event"], APPROVE)
 
-    def test_a_body_the_text_check_holds_calls_back_held_and_posts_once_a_person_releases_it(self):
+    def test_a_body_the_text_check_holds_calls_back_held_and_posts_once_released_while_the_rule_stands(self):
         wordy = "Hand-checked: a robust change that only moves lines."
         self.body.write_text(wordy + "\n", encoding="utf-8")
         pr_hand_check.record(self.board, "owner/demo", 5, self.head, wordy, [])
@@ -312,6 +309,11 @@ class ApproveAtGreenTests(PullTestCase):
         self.assertIn("text check: the APPROVE review", pr_watch.holds(self.board, "demo")[5])
         self.assertTrue(pr_review.text_held(self.record(self.head)))
         pr_watch.hold(self.board, "demo", 5, None)
+        self.configure(approval_rule=None)
+        self.assertIn("waits, as a first post would: demo names no approval_rule",
+                      pr_watch.watch_once(self.board, "demo", self.gh)[0])
+        self.assertEqual(self.fake.posted, [])
+        self.configure(approval_rule=RULE)
         self.assertIn("posted: APPROVE", pr_watch.watch_once(self.board, "demo", self.gh)[0])
         self.assertEqual([(p["event"], p["body"]) for p in self.fake.posted], [(APPROVE, wordy)])
 

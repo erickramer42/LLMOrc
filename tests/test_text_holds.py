@@ -14,8 +14,17 @@ for p in (TESTS.parent, TESTS):
         sys.path.insert(0, str(p))
 
 from agent_tools import prose_tells, review  # noqa: E402
-from tasks import dispatch_end, dispatch_state, post_text, pr_github, pr_labels, pr_review, pr_watch  # noqa: E402
-from tasks.pr_review import APPROVE, REQUEST_CHANGES  # noqa: E402
+from tasks import (  # noqa: E402
+    dispatch_end,
+    dispatch_state,
+    post_text,
+    pr_armed_approval,
+    pr_github,
+    pr_labels,
+    pr_review,
+    pr_watch,
+)
+from tasks.pr_review import APPROVE, COMMENT, REQUEST_CHANGES  # noqa: E402
 from test_pr_labels import NAMES, LabelGh  # noqa: E402
 from test_pr_review import PullTestCase, blocker  # noqa: E402
 from test_tasks import _git  # noqa: E402
@@ -300,6 +309,85 @@ class HeldTexts(PullTestCase):
                          (None, None))
 
 
+    def held_approve(self):
+        first, = self.watch()
+        self.answer(first.split()[3], [blocker(severity="concern", claim=WORDY)])
+        self.assertIn("held: text check: the APPROVE review", self.watch()[0])
+
+    def test_a_released_approval_waits_where_a_first_post_would_not_approve_and_posts_once_it_would(self):
+        self.held_approve()
+        self.fake.pull["auto_merge"] = None
+        pr_watch.hold(self.board, "demo", 5, None)
+        records, red = self.board.dir.parent, {"statuses": [{"context": "ci-result", "state": "failure"}]}
+        green = self.fake.status
+        steps = [("a red head", lambda: setattr(self.fake, "status", red), "failed ci-result=failure"),
+                 ("a draft", lambda: (setattr(self.fake, "status", green), self.fake.pull.update(draft=True)),
+                  "#5 is a draft"),
+                 ("a label since", lambda: (self.fake.pull.update(draft=False),
+                                            self.fake.pull.update(labels=[{"name": "safety"}])), "labeled safety")]
+        for name, change, why in steps:
+            with self.subTest(name):
+                change()
+                line, = pr_watch.watch_once(self.board, "demo", self.gh, drafts=True)
+                self.assertIn(f"not posted: the released APPROVE at {self.head[:12]} waits", line)
+                self.assertNotIn("ready", line)
+                said = post_text.holding(records, "demo", 5, self.head)
+                self.assertIn(why, said)
+                self.assertIn("pr-hold --project demo --pr 5 --release` again ends the hold", said)
+                self.assertEqual(self.posted(), [])
+        self.fake.pull["labels"] = []
+        self.assertIn("posted: APPROVE", self.watch()[0])
+        self.assertEqual(([e for e, _ in self.posted()], post_text.entry(records, "demo", 5)), ([APPROVE], None))
+
+    def test_a_released_owner_armed_approval_waits_once_the_owner_turns_auto_merge_off(self):
+        self.configure(owner="the-owner")
+        self.fake.pull["auto_merge"] = {"merge_method": "merge", "enabled_by": {"login": "the-owner"}}
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.answer(rec["task_id"], [blocker(severity="concern")])
+        pr_review.review(self.board, "demo", 5, self.gh, comment="the label holds it")
+        with mock.patch.object(pr_armed_approval, "BODY", pr_armed_approval.BODY + " A robust arming."):
+            self.assertIn("held: text check: the APPROVE review", self.watch()[0])
+            self.fake.pull["auto_merge"] = None
+            pr_watch.hold(self.board, "demo", 5, None)
+            self.assertIn("waits, as a first post would: GitHub names no one who armed auto-merge", self.watch()[0])
+            self.assertEqual([e for e, _ in self.posted()], [COMMENT])
+            self.fake.pull["auto_merge"] = {"merge_method": "merge", "enabled_by": {"login": "the-owner"}}
+            self.assertIn("posted: APPROVE", self.watch()[0])
+        self.assertEqual([e for e, _ in self.posted()], [COMMENT, APPROVE])
+
+    def test_a_held_retraction_is_kept_so_a_clean_title_after_its_release_posts_the_approval_again(self):
+        self.configure(refuse_pr_text=REFUSED)
+        self.fake.pull["auto_merge"] = None
+        first, = self.watch()
+        self.answer(first.split()[3], [])
+        self.assertIn("posted: APPROVE", self.watch()[0])
+        self.fake.pull["title"] = "Count ticks, " + ATTRIBUTED
+        with mock.patch.object(pr_review, "_code", side_effect=str):
+            self.assertIn("held: text check: the REQUEST_CHANGES review", self.watch()[0])
+        self.fake.pull["title"] = "Count ticks"
+        pr_watch.hold(self.board, "demo", 5, None)
+        line, = self.watch()
+        self.assertIn("reapproved", line)
+        self.assertEqual([r["state"] for r in self.fake.threads["pulls/5/reviews"]][-2:],
+                         ["CHANGES_REQUESTED", "APPROVED"])
+        self.assertIsNone(post_text.holding(self.board.dir.parent, "demo", 5, self.head))
+
+    def test_a_release_no_step_posts_says_so_and_a_second_release_ends_it(self):
+        first, = self.watch()
+        self.answer(first.split()[3], [])
+        self.assertIn("posted: APPROVE", self.watch()[0])
+        records, pull = self.board.dir.parent, {"number": 5, "head": self.head}
+        pr_watch._text_held(self.board, pr_review.github_project(self.board, "demo"), pull,
+                            held_error("A robust retraction."))
+        pr_watch.hold(self.board, "demo", 5, None)
+        self.assertIn("no step at this head posts the released text", self.watch()[0])
+        said = post_text.holding(records, "demo", 5, self.head)
+        self.assertIn("pr-hold --project demo --pr 5 --release` again ends the hold", said)
+        self.assertEqual(pr_watch.hold(self.board, "demo", 5, None), {})
+        self.assertEqual((post_text.holding(records, "demo", 5, self.head), [e for e, _ in self.posted()]),
+                         (None, [APPROVE]))
+
+
 class LabelHolds(PullTestCase):
     def setUp(self):
         super().setUp()
@@ -323,6 +411,22 @@ class LabelHolds(PullTestCase):
         self.assertIsNone(post_text.entry(records, "demo", 5))
         pr_watch.hold(self.board, "demo", 5, None)
         self.assertIsNone(post_text.holding(records, "demo", 5, self.head))
+
+    def test_a_released_label_answer_whose_label_is_off_clears_its_hold(self):
+        first, = pr_watch.watch_once(self.board, "demo", self.gh)
+        self.answer(first.split()[3], [])
+        pr_watch.watch_once(self.board, "demo", self.gh)
+        pr_watch.hold(self.board, "demo", 5, "wait until havne2 lands")
+        self.fake.pull["labels"] = [{"name": NAMES["reread"]}]
+        line, = pr_watch.watch_once(self.board, "demo", self.gh)
+        self.assertIn("held: text check: the comment answering label", line)
+        self.fake.pull["labels"] = []
+        self.assertEqual(pr_watch.hold(self.board, "demo", 5, None), {5: "wait until havne2 lands"})
+        self.assertEqual(pr_watch.hold(self.board, "demo", 5, None), {})
+        self.assertIn("released", post_text.holding(self.board.dir.parent, "demo", 5, self.head))
+        line, = pr_watch.watch_once(self.board, "demo", self.gh)
+        self.assertIn("is no longer posted (the label pr:reread is off the pull request)", line)
+        self.assertEqual((post_text.entry(self.board.dir.parent, "demo", 5), self.fake.comments), (None, []))
 
 
 class DispatchHold(PullTestCase):

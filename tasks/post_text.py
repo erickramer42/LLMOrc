@@ -46,6 +46,11 @@ def check(what: str, text: str) -> None:
         raise TextHeld(what, text, found)
 
 
+def passes(text: str) -> bool:
+    """Whether check lets the text through now: clean, or the very text a person released at this head."""
+    return not prose_tells.check_review(text) or digest(text) in _RELEASED.get()
+
+
 def sent(text: str, review: bool = False) -> None:
     """Counts a checked text that has posted, so a released hold clears (released) once the text it held posts, whatever
     kind, or a `review` posts at its head."""
@@ -148,6 +153,34 @@ def release(records: Path, project: str, number: int) -> None:
         _write(records, data)
 
 
+def released_at(records: Path, project: str, number: int, head: str) -> bool:
+    """Whether the pull request's held text is released by a person at this head; False when the file cannot be read."""
+    found = entry(records, project, number) or {}
+    return bool(found.get("released")) and found.get("head") == head
+
+
+def waits(records: Path, project: str, number: int, why: Optional[str]) -> None:
+    """Keeps on a released hold why no step posts its text now (holding says it), or drops that with why None."""
+    data = load(records)
+    found = data.get(project, {}).get(str(number))
+    if found and found.get("released") and found.get("waits") != why:
+        if why:
+            found["waits"] = why
+        else:
+            found.pop("waits", None)
+        _write(records, data)
+
+
+def end_released(records: Path, project: str, number: int) -> bool:
+    """Clears the pull request's hold when a person released it already, which a second release asks; whether it did.
+    Nothing posts unchecked after it: a step whose text a rule hits holds it again."""
+    found = load(records).get(project, {}).get(str(number))
+    if not found or not found.get("released"):
+        return False
+    clear(records, project, number)
+    return True
+
+
 def clear(records: Path, project: str, number: int) -> None:
     data = load(records)
     if data.get(project, {}).pop(str(number), None) is not None:
@@ -238,4 +271,7 @@ def holding(records: Path, project: str, number: int, head: str) -> Optional[str
     if not found:
         return None
     pending = "; released, held until that review posts" if found.get("released") else ""
+    if found.get("released") and found.get("waits"):
+        pending = (f"; released, not posted while {found['waits']}: it posts once that passes, or "
+                   f"`python -m tasks pr-hold --project {project} --pr {number} --release` again ends the hold")
     return f"{TEXT}{found.get('what')} held for a person at {str(found.get('head'))[:12]}{pending}"
