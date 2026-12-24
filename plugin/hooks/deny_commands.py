@@ -13,13 +13,46 @@ _HERE = Path(__file__).resolve().parent
 sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _HERE]
 sys.path.insert(0, str(_HERE.parents[1]))
 
+BARE_READ = re.compile(r"[ \t]*(?:(?:cat|ls|head|grep)(?:[ \t]+[\w./:=@~^,+-]+)*|git[ \t]+merge[ \t]+--abort|git[ \t]+"
+                       r"(?:status|diff|log|show)(?:[ \t]+(?!--(?:ou|op|ex|te))[\w./:=@~^,+-]+)*)[ \t]*")
+
+
+def _passes_unimported(error: BaseException, raw: str) -> bool:
+    """Whether a call may run while the hook's own code does not import: an edit of the file the import error names, or
+    a shell command plain enough to read without that code (git status, diff, log or show, git merge --abort, cat, ls,
+    head or grep, with no quote, variable, redirect or separator)."""
+    try:
+        data = json.loads(raw)
+        tool, given = data["tool_name"], data["tool_input"]
+        if tool in ("Bash", "PowerShell"):
+            return isinstance(given["command"], str) and BARE_READ.fullmatch(given["command"]) is not None
+        named, path = getattr(error, "filename", None), given.get("file_path") or given.get("notebook_path")
+        return (tool in ("Edit", "Write", "NotebookEdit", "MultiEdit") and isinstance(named, str) and isinstance(path, str)
+                and bool(path) and Path(path).resolve() == Path(named).resolve())
+    except Exception:  # trap: any shape of call the plain reading cannot follow is refused
+        return False
+
+
+def _unimported(error: BaseException) -> None:
+    try:
+        raw = sys.stdin.read()
+    except Exception:  # trap: a stdin that cannot be read is refused
+        raw = ""
+    if _passes_unimported(error, raw):
+        sys.exit(0)
+    named = getattr(error, "filename", None)
+    fix = f"edit {named}" if isinstance(named, str) else "fix the module the error names from a terminal outside the agent"
+    print(f"denied: the deny hook cannot import its code ({type(error).__name__}: {error}), so nothing runs until it is "
+          f"fixed but a plain git status, diff, log or show, git merge --abort, cat, ls, head or grep: {fix}, or run git "
+          "merge --abort in a terminal outside the agent", file=sys.stderr)
+    sys.exit(2)
+
+
 try:
     from plugin.hooks import common, last_good, prompt_alert, shell_text
     from tasks.projects import ProjectError
 except Exception as _exc:  # trap: a module that does not import (a conflict marker) exits 1 and the call runs unread
-    print(f"denied: the deny hook cannot import its code ({type(_exc).__name__}: {_exc}), so nothing runs until it is "
-          "fixed", file=sys.stderr)
-    sys.exit(2)
+    _unimported(_exc)
 
 SHELL_TOOLS = ("Bash", "PowerShell")
 EDIT_TOOLS = ("Edit", "Write", "NotebookEdit", "MultiEdit")
@@ -451,56 +484,93 @@ def _named_now(ns) -> Optional[Path]:
         return None
 
 
-def _usable(paths: List[Path], note: str) -> Tuple[List[Rule], str]:
-    """The rules of each of the fallback's deny files that loads, with the note naming each other one: a file that does
-    not load adds no rule. Raises DenyFileError when none of them loads."""
+class BrokenRecord(DenyFileError):
+    """The recorded deny file exists but does not load: every call is refused but the edit of it or of projects.json."""
+
+    def __init__(self, message: str, path: Path):
+        super().__init__(message)
+        self.path = path
+
+
+def _usable(paths: List[Path], recorded: Optional[Path], note: str) -> Tuple[List[Rule], str]:
+    """The rules of each of the fallback's deny files that loads, with the note naming each other one: a file only the
+    broken config names, or a recorded one no longer there, adds no rule. Raises BrokenRecord when the recorded file is
+    there but does not load, and DenyFileError when none of them loads."""
     rules: List[Rule] = []
     failed: List[str] = []
     for path in paths:
         try:
             rules.extend(load_rules(path))
         except DenyFileError as exc:
+            if path == recorded and os.path.lexists(path):
+                raise BrokenRecord(f"{exc}; it is the deny file the last config that loaded named, so fix it", path) from None
             failed.append(str(exc))
     if paths and len(failed) == len(paths):
         raise DenyFileError("; ".join(failed))
     return list(dict.fromkeys(rules)), note + "".join(f"; {why}, so it adds no rule" for why in failed)
 
 
-def _deny_files(ns) -> Tuple[List[Path], str, bool]:
-    """The project's deny files, a note for the answer and whether they are the fallback. A config that loads is recorded
-    beside projects.json; one that does not (an edit broke it, or a key only a change not yet pulled knows) gives the
-    deny file of the last one that did and the one the broken file still names, for the deny rules alone, so the
-    fallback never has fewer rules than either config and the other hooks keep their own answers. Raises ProjectError,
-    naming projects.json as the fault, when neither is known."""
+class Found(NamedTuple):
+    paths: List[Path]
+    note: str = ""
+    recorded: Optional[Path] = None
+    fallback: bool = False
+
+
+def _dropped(ns, name: str) -> Optional[Found]:
+    """A config that loads but names no deny file, while the record names one still there: its rules stay, with a note,
+    and the record is kept, so deleting the key never drops the rules."""
+    kept = last_good.recall(ns)
+    if kept is None or kept.deny_file is None or not os.path.lexists(kept.deny_file):
+        return None
+    return Found([kept.deny_file], (f"{name} names no coordination.deny_file, but the last config that named one named "
+                                    f"{kept.deny_file}, so its rules apply: put the key back, or delete "
+                                    f"{last_good.path_for(ns)} to drop them"), kept.deny_file)
+
+
+def _deny_files(ns) -> Found:
+    """The project's deny files, a note for the answer, the recorded file and whether they are the fallback. A config that
+    loads is recorded beside projects.json; one that does not (an edit broke it, or a key only a change not yet pulled
+    knows) gives the deny file of the last one that did and the one the broken file still names, for the deny rules
+    alone, so the fallback never has fewer rules than either config and the other hooks keep their own answers. Raises
+    ProjectError, naming projects.json as the fault, when neither is known."""
+    name = common.projects_file(ns).name
     try:
         rule = common.load(ns)
     except Exception as exc:  # trap: a malformed value can raise more than ProjectError, and a crashed hook lets the call through unread
-        name = common.projects_file(ns).name
         kept, named = last_good.recall(ns), _named_now(ns)
         why = str(exc) if isinstance(exc, ProjectError) else f"{type(exc).__name__}: {exc}"
         if kept is None and named is None:
             raise ProjectError(f"{why} [{name} does not load, names no deny file and no config that loaded is on "
                                f"record, so run agent_tools config-check and fix {name}]") from None
-        found = [p for p in dict.fromkeys((kept.deny_file if kept is not None else None, named)) if p is not None]
-        return found, (f"{name} does not load ({why}); these deny rules come from the deny files the last config that "
-                       f"loaded and the broken one name, so run agent_tools config-check and fix {name}"), True
+        recorded = kept.deny_file if kept is not None else None
+        found = [p for p in dict.fromkeys((recorded, named)) if p is not None]
+        return Found(found, (f"{name} does not load ({why}); these deny rules come from the deny files the last config "
+                             f"that loaded and the broken one name, so run agent_tools config-check and fix {name}"),
+                     recorded, True)
+    if rule.deny_file is None:
+        dropped = _dropped(ns, name)
+        if dropped is not None:
+            return dropped
     last_good.remember(ns, rule.deny_file)
-    return [rule.deny_file] if rule.deny_file is not None else [], "", False
+    return Found([rule.deny_file] if rule.deny_file is not None else [])
 
 
 def _decide(ns, data: dict, environ) -> int:
     files = [common.projects_file(ns)]
     note = ""
     try:
-        deny, note, fallback = _deny_files(ns)
-        files.extend(deny)
-        if fallback:
-            rules, note = _usable(deny, note)
+        found = _deny_files(ns)
+        files.extend(found.paths)
+        note = found.note
+        if found.fallback or found.recorded is not None:
+            rules, note = _usable(found.paths, found.recorded, note)
         else:
-            rules = [r for path in deny for r in load_rules(path)]
+            rules = [r for path in found.paths for r in load_rules(path)]
         return answer(hits(rules + job_rules(), data), data, ns, environ, note)
     except (ProjectError, DenyFileError) as exc:
-        if _fixing(data, files) or _reading(data):
+        fixes = [files[0], exc.path] if isinstance(exc, BrokenRecord) else files
+        if _fixing(data, fixes) or _reading(data):
             return 0
         tail = f" [{note}]" if note else ""
         print(f"denied: the deny hook cannot read its rules, so nothing runs until they are fixed: {exc}{tail}", file=sys.stderr)
@@ -511,8 +581,9 @@ def main(argv=None, environ=None) -> int:
     ns = common.parse(argv)
     try:
         data = common.stdin_call()
-    except ValueError as exc:
-        print(f"denied: the deny hook cannot read the call on stdin ({exc}), so it refuses it", file=sys.stderr)
+    except Exception as exc:  # trap: a call nested deep enough raises RecursionError, and a crashed hook lets the call through unread
+        print(f"denied: the deny hook cannot read the call on stdin ({type(exc).__name__}: {exc}), so it refuses it",
+              file=sys.stderr)
         return 2
     if data.get("tool_name") not in SHELL_TOOLS + EDIT_TOOLS:
         return 0

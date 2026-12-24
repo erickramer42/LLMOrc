@@ -210,14 +210,20 @@ def _hook_commands(data) -> list:
     return out
 
 
-def installed(projects, path: Path, entries: dict) -> dict:
+class SettingsError(ValueError):
+    """A settings file whose hooks cannot be read; the message names the file."""
+
+
+def installed(projects, path: Path, entries: dict) -> tuple:
     """The project names the coordination hooks installed in each entry's root run as, against this projects.json (named
-    with --projects-file, or the checkout's own when none is named), each with the settings file that holds them."""
+    with --projects-file, or the checkout's own when none is named), each with the settings file that holds them, and the
+    same for the deny hook alone."""
     try:
         default = Path(projects.projects_path())
     except Exception:
         default = None
     found: dict = {}
+    deny: dict = {}
     roots = {(path.parent / e["root"]).resolve() for e in entries.values() if isinstance(e, dict) and isinstance(e.get("root"), str)}
     for root in sorted(roots):
         for rel in sorted(p for f in SETTINGS_NAMES for p in root.glob(f".*/{f}")):
@@ -225,12 +231,18 @@ def installed(projects, path: Path, entries: dict) -> dict:
                 data = json.loads(rel.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
-            for command in _hook_commands(data):
+            try:
+                commands = _hook_commands(data)
+            except Exception as exc:  # trap: a hooks group of any shape must name its settings file, not projects.json
+                raise SettingsError(f"{rel}: its hooks cannot be read ({type(exc).__name__}: {exc})") from None
+            for command in commands:
                 hit = HOOK_PROJECT.search(command.replace("\\", "/"))
                 named = Path(hit.group(2) or hit.group(3)) if hit and (hit.group(2) or hit.group(3)) else default
                 if hit and named is not None and _same(named, path):
                     found.setdefault(hit.group(1).strip("\"'"), str(rel))
-    return found
+                    if "deny_commands.py" in command:
+                        deny.setdefault(hit.group(1).strip("\"'"), str(rel))
+    return found, deny
 
 
 def _entry_problems(ctx: dict, name: str, entry: dict, read: set) -> list:
@@ -253,6 +265,9 @@ def _entry_problems(ctx: dict, name: str, entry: dict, read: set) -> list:
     named = block.get("deny_file") if isinstance(block, dict) else None
     if isinstance(named, str) and named.strip():
         problems.append(_deny_problem(root, (path.parent / Path(named).expanduser()).resolve(), f"coordination.deny_file {named!r}"))
+    elif isinstance(block, dict) and name in ctx["deny_installed"]:
+        problems.append(f"coordination names no deny_file, though the deny hook in {ctx['deny_installed'][name]} runs as this "
+                        "project: name the deny file, or uninstall the hook")
     dispatch = entry.get("dispatch")
     named = dispatch.get("deny_file") if isinstance(dispatch, dict) else None
     if isinstance(named, str) and named.strip():
@@ -308,18 +323,21 @@ def main(argv) -> int:
     report = []
     entries = top.get("projects") if isinstance(top, dict) else None
     entries = entries if isinstance(entries, dict) else {}
+    found: list = []
     try:
-        hooks = installed(projects, path, entries)
+        hooks, deny = installed(projects, path, entries)
     except Exception as exc:  # trap: a settings file no check foresaw must still be a finding, not a check that cannot run
-        hooks = {}
-        report.append(_item(path.name, error=f"the installed hooks could not be read ({type(exc).__name__}: {exc})"))
-    found = _file_problems(top, path) + [
+        hooks, deny = {}, {}
+        found.append(str(exc) if isinstance(exc, SettingsError) else
+                     f"the installed hooks could not be read ({type(exc).__name__}: {exc})")
+    found += _file_problems(top, path) + [
         f"the hooks in {where} run as project {name!r}, which {path.name} does not name: rename the key back, or reinstall "
         "the hooks under the new name" for name, where in sorted(hooks.items()) if name not in entries]
     if found:
         report.append(_item(path.name, problems=found))
     ctx = {"root": root, "path": path, "projects": projects, "dispatch": dispatch, "words": _quoted_words(root),
-           "coordination_keys": _coordination_keys(root), "installed": hooks, "builtin_ids": _builtin_ids(root)}
+           "coordination_keys": _coordination_keys(root), "installed": hooks, "deny_installed": deny,
+           "builtin_ids": _builtin_ids(root)}
     for name in argv[3:] or list(entries):
         try:
             report.append(_project(ctx, name, entries))

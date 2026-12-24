@@ -128,15 +128,26 @@ class ConfigCheckTests(unittest.TestCase):
                  ("null", {"demo": {"root": ".", "coordination": None}}, "no coordination block, though the hooks in"),
                  ("misspelled", {"demo": {"root": ".", "Coordination": coord}}, "no coordination block, though the hooks in"),
                  ("misspelled as a quoted word", {"demo": {"root": ".", "coord": coord}}, "reads: coord:"),
-                 ("renamed", {"demo2": {"root": ".", "coordination": coord}}, "run as project 'demo', which projects.json does not name")]
+                 ("renamed", {"demo2": {"root": ".", "coordination": coord}}, "run as project 'demo', which projects.json does not name"),
+                 ("no deny file", {"demo": {"root": ".", "coordination": coord}}, "coordination names no deny_file, though the deny hook in")]
         for label, projects, fragment in cases:
             with self.subTest(label):
                 self.write(**projects)
                 code, out, err = self.check()
                 self.assertEqual(code, 1, out + err)
                 self.assertIn(fragment, out)
-        self.write(demo={"root": ".", "coordination": coord})
+        (self.tmp / "deny.json").write_text(json.dumps({"rules": []}), encoding="utf-8")
+        self.write(demo={"root": ".", "coordination": {**coord, "deny_file": "deny.json"}})
         self.assertEqual(self.check()[0], 0)
+
+    def test_a_settings_file_whose_hooks_cannot_be_read_is_named_not_projects_json(self):
+        self.write(demo={"root": "."})
+        (self.tmp / ".claude").mkdir()
+        (self.tmp / ".claude" / "settings.json").write_text(json.dumps({"hooks": {"PreToolUse": [{"hooks": 7}]}}), encoding="utf-8")
+        code, out, _ = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("settings.json: its hooks cannot be read", out)
+        self.assertNotIn("does not load", out)
 
     def test_a_dispatch_deny_file_the_jobs_cannot_use_is_a_finding(self):
         rule = {"id": "z", "tools": ["shell"], "match": "x", "message": "m"}

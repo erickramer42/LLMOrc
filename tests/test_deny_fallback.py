@@ -57,14 +57,37 @@ class FallbackTests(CoordCase):
                     self.assertEqual(code, 2, (tool, ti))
                     self.assertIn(message, err)
 
-    def test_a_recorded_file_that_no_longer_loads_adds_no_rule_and_the_named_one_applies(self):
+    def test_a_recorded_file_there_that_does_not_load_refuses_all_but_its_fix_and_a_gone_one_adds_no_rule(self):
         self.loaded()
         (self.tmp / "deny2.json").write_text(json.dumps({"rules": RULES[:1]}), encoding="utf-8")
         self.configure({**COORD, "deny_file": "deny2.json", "later_key": 1})
         (self.tmp / "deny.json").write_text("{", encoding="utf-8")
+        for tool, ti, code in (("Bash", {"command": "make"}, 2), ("Bash", {"command": "rm -rf build"}, 2),
+                               ("Bash", {"command": "git push --force origin x"}, 2), ("Bash", {"command": "git status"}, 0),
+                               ("Edit", {"file_path": str(self.tmp / "guard.txt")}, 2),
+                               ("Edit", {"file_path": str(self.tmp / "deny2.json")}, 2),
+                               ("Edit", {"file_path": str(self.tmp / "deny.json")}, 0), ("Edit", {"file_path": str(self.projects)}, 0)):
+            with self.subTest(ti):
+                found, _, err = run_hook(deny_commands, self.argv(), {"tool_name": tool, "tool_input": ti})
+                self.assertEqual(found, code, err)
+                self.assertIn("the last config that loaded named" if code else "", err)
+        (self.tmp / "deny.json").unlink()
         self.assertEqual(self.call("Bash", command="make")[0], 0)
         self.assertEqual(self.call("Bash", command="git push --force origin x")[0], 2)
+
+    def test_a_deny_file_key_deleted_from_a_config_that_loads_keeps_the_recorded_rules_until_the_file_is_gone(self):
+        self.loaded()
+        self.configure({k: v for k, v in COORD.items() if k != "deny_file"})
+        code, _, err = self.call("Bash", command="git push --force origin x")
+        self.assertEqual(code, 2)
+        self.assertIn("names no coordination.deny_file", err)
+        self.assertIn("names no coordination.deny_file", json.loads(self.call("Bash", command="make")[1])["hookSpecificOutput"]["additionalContext"])
+        (self.tmp / "deny.json").write_text("{", encoding="utf-8")
+        self.assertEqual(self.call("Bash", command="make")[0], 2)
         self.assertEqual(self.call("Edit", file_path=str(self.tmp / "deny.json"))[0], 0)
+        (self.tmp / "deny.json").unlink()
+        self.assertEqual(self.call("Bash", command="git push --force origin x"), (0, "", ""))
+        self.assertIsNone(last_good.recall(argparse.Namespace(project="demo", projects_file=self.projects)).deny_file)
 
     def test_an_ask_under_the_fallback_is_answered_with_the_note_whatever_breaks_the_config(self):
         for label in ("always", "root", "list"):
@@ -95,7 +118,7 @@ class FallbackTests(CoordCase):
 
     def test_a_call_on_stdin_that_is_not_a_json_object_is_refused_with_the_reason(self):
         self.loaded()
-        for raw in ("", "not json", "[]"):
+        for raw in ("", "not json", "[]", '{"tool_name": "Bash", "tool_input": {"x": ' + "[" * 100000 + "]" * 100000 + "}}"):
             with self.subTest(raw):
                 err = io.StringIO()
                 with mock.patch("sys.stdin", io.StringIO(raw)), contextlib.redirect_stderr(err):
@@ -129,10 +152,19 @@ class RecordNameTests(CoordCase):
         self.record("demo").write_text(json.dumps({"project": "demo", "deny_file": 7}), encoding="utf-8")
         self.assertEqual(run_hook(deny_commands, argv, make)[0], 2)
 
+    def test_writing_the_record_removes_the_one_under_the_older_name_only_for_this_project(self):
+        old = self.tmp / "projects.json.last-good.demo"
+        for project, kept in (("Demo", True), ("demo", False)):
+            with self.subTest(project):
+                old.write_text(json.dumps({"project": project, "deny_file": None}), encoding="utf-8")
+                last_good.remember(argparse.Namespace(project="demo", projects_file=self.projects), None)
+                self.assertEqual(old.exists(), kept)
+                self.assertTrue(self.record("demo").is_file())
+
 
 class ImportTests(unittest.TestCase):
 
-    def test_a_module_that_does_not_import_refuses_the_call_naming_the_error(self):
+    def test_a_module_that_does_not_import_refuses_all_but_an_edit_of_it_and_a_plain_read(self):
         with tempfile.TemporaryDirectory() as tmp:
             copy = Path(tmp)
             for part in ("tasks", "plugin"):
@@ -140,11 +172,21 @@ class ImportTests(unittest.TestCase):
             light = copy / "plugin" / "hooks" / "shell_text.py"
             light.write_text("<<<<<<< HEAD\n" + light.read_text(encoding="utf-8"), encoding="utf-8")
             env = {k: v for k, v in os.environ.items() if not k.startswith("LLMORCH_")}
-            done = subprocess.run([sys.executable, "-I", str(copy / "plugin" / "hooks" / "deny_commands.py"), "--project", "demo"],
-                                  input=json.dumps({"tool_name": "Bash", "tool_input": {"command": "make"}}),
-                                  capture_output=True, text=True, cwd=tmp, env=env, timeout=120)
-        self.assertEqual(done.returncode, 2, done.stderr)
-        self.assertIn("cannot import its code (SyntaxError", done.stderr)
+            cases = [("Bash", {"command": "make"}, 2), ("Bash", {"command": "cat a\nrm -rf x"}, 2),
+                     ("Bash", {"command": "git diff --output=x"}, 2), ("Bash", {"command": "git status; rm -rf x"}, 2),
+                     ("Edit", {"file_path": str(copy / "tasks" / "projects.py")}, 2),
+                     ("Bash", {"command": "git status"}, 0), ("Bash", {"command": "git merge --abort"}, 0),
+                     ("Edit", {"file_path": str(light)}, 0)]
+            for tool, ti, code in cases:
+                with self.subTest(ti):
+                    done = subprocess.run([sys.executable, "-I", str(copy / "plugin" / "hooks" / "deny_commands.py"), "--project",
+                                           "demo"], input=json.dumps({"tool_name": tool, "tool_input": ti}),
+                                          capture_output=True, text=True, cwd=tmp, env=env, timeout=120)
+                    self.assertEqual(done.returncode, code, done.stderr)
+                    if code:
+                        self.assertIn("cannot import its code (SyntaxError", done.stderr)
+                        self.assertIn(f"edit {light}", done.stderr)
+                        self.assertIn("git merge --abort in a terminal outside the agent", done.stderr)
 
 
 if __name__ == "__main__":

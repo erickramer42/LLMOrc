@@ -40,20 +40,32 @@ def _legacy_path(ns: argparse.Namespace) -> Path:
     return base.with_name(f"{base.name}.last-good.{safe}")
 
 
+def _drop_legacy(ns: argparse.Namespace) -> None:
+    """Removes the record under the older name once the current one is written, when its project is this one exactly, so
+    a name a disk folds into another project's is left alone."""
+    old = _legacy_path(ns)
+    try:
+        data = json.loads(old.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if isinstance(data, dict) and data.get("project") == ns.project:
+        old.unlink(missing_ok=True)
+
+
 def remember(ns: argparse.Namespace, deny_file: Optional[Path]) -> None:
-    """Records the deny file a config that loaded names (None: it names none), rewriting the record only when it changed;
-    a record that cannot be written is skipped and its scratch file removed, since the hook's own answer never depends on
+    """Records the deny file a config that loaded names (None: it names none), rewriting the record only when it changed
+    and then removing one under the older name; a record that cannot be written is skipped and its scratch file removed, since the hook's own answer never depends on
     it. Never raises."""
     scratch = None
     try:
         where = path_for(ns)
         body = (json.dumps({"project": ns.project, "deny_file": str(deny_file) if deny_file is not None else None}, indent=1)
                 + "\n").encode("utf-8")
-        if where.is_file() and where.read_bytes() == body:
-            return
-        scratch = where.with_name(f"{where.name}.{os.getpid()}.tmp")
-        scratch.write_bytes(body)
-        os.replace(scratch, where)
+        if not (where.is_file() and where.read_bytes() == body):
+            scratch = where.with_name(f"{where.name}.{os.getpid()}.tmp")
+            scratch.write_bytes(body)
+            os.replace(scratch, where)
+        _drop_legacy(ns)
     except Exception:  # trap: a record or project name the disk rejects raises more than OSError, and a crashed hook lets the call through
         if scratch is not None:
             try:
