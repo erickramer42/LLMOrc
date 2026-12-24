@@ -148,11 +148,11 @@ class PersonReview(Base):
         def run(args, **kw):
             asked.append(args[-1])
             return completed(json.dumps(COMMENTS if "/comments" in args[-1] else REVIEWS))
-        found = Hub("o/demo", run, token="").person_reviews(7, "owner1", HEAD)
+        found = Hub("o/demo", run).person_reviews(7, "owner1", HEAD)
         self.assertEqual(([r["id"] for r in found], asked),
                          ([11, 12], ["repos/o/demo/pulls/7/reviews?per_page=100&page=1", "repos/o/demo/pulls/7/comments?per_page=100&page=1"]))
         asked.clear()
-        self.assertEqual((Hub("o/demo", run, token="").person_reviews(7, "nobody", HEAD), len(asked)), ([], 1))
+        self.assertEqual((Hub("o/demo", run).person_reviews(7, "nobody", HEAD), len(asked)), ([], 1))
 
     def test_the_fix_brief_carries_the_review_body_and_each_inline_comment(self):
         def run(args, **kw):

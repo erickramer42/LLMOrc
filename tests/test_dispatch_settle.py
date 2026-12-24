@@ -122,10 +122,10 @@ class ChangeHeads(unittest.TestCase):
             {"user": {"login": "di"}, "state": "CHANGES_REQUESTED", "commit_id": "c3"},
         ]
         run = mock.Mock(return_value=completed(json.dumps(rows)))
-        self.assertEqual(Hub("o/r", run=run, token="t").change_heads(7), ["c1", "c3"])
+        self.assertEqual(Hub("o/r", run=run).change_heads(7), ["c1", "c3"])
         self.assertIn("repos/o/r/pulls/7/reviews?per_page=100&page=1", run.call_args[0][0])
         with self.assertRaises(HubError):
-            Hub("o/r", run=mock.Mock(return_value=completed("[1]")), token="t").change_heads(7)
+            Hub("o/r", run=mock.Mock(return_value=completed("[1]"))).change_heads(7)
 
 
 class Runner(Setup):

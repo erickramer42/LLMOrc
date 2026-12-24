@@ -13,7 +13,16 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from plugin.hooks import deny_commands  # noqa: E402
-from tasks import dispatch, dispatch_deny, dispatch_env, dispatch_run, dispatch_state  # noqa: E402
+from tasks import (  # noqa: E402
+    dispatch,
+    dispatch_deny,
+    dispatch_env,
+    dispatch_hub,
+    dispatch_job,
+    dispatch_run,
+    dispatch_state,
+    pr_github,
+)
 from tests.dispatch_fakes import completed, make_config  # noqa: E402
 
 HIT = [
@@ -169,6 +178,36 @@ class JobFiles(unittest.TestCase):
         with mock.patch.dict("os.environ", {"DEMO_STATE_DIR": ""}):
             dispatch_run.spawn(cfg, self.rec, popen)
         self.assertEqual(popen.call_args.kwargs["env"]["DEMO_STATE_DIR"], "/state")
+
+    def test_the_review_accounts_token_never_reaches_a_job_agent_or_a_detached_runner(self):
+        cfg = make_config(self.root)
+        self.assertNotIn(pr_github.TOKEN_VAR, dispatch_env.process_env(cfg, {pr_github.TOKEN_VAR: "tok", "KEEP": "1"}))
+        popen = mock.Mock(return_value=mock.Mock(pid=5))
+        with mock.patch.dict("os.environ", {pr_github.TOKEN_VAR: "tok"}):
+            dispatch_run.spawn(cfg, self.rec, popen)
+            agent_env = dispatch_job.env(cfg, "lane", dispatch_env.Files(self.root / "s.json", None, self.root / "d.json"))
+        self.assertNotIn(pr_github.TOKEN_VAR, popen.call_args.kwargs["env"])
+        self.assertNotIn(pr_github.TOKEN_VAR, agent_env)
+
+    def test_a_set_review_token_never_reaches_the_env_of_a_pull_request_write_and_the_users_login_is_used(self):
+        tokens = {pr_github.TOKEN_VAR: "review", "GH_TOKEN": "also", "GITHUB_TOKEN": "other", "KEEP": "1"}
+        run = mock.Mock(return_value=completed("https://github.com/o/demo/pull/9"))
+        with mock.patch.dict("os.environ", tokens), mock.patch("tasks.stop_writes.reason", return_value=None):
+            hub = dispatch_hub.Hub("o/demo", run=run)
+            writes = [lambda: hub.create("dispatch/x", "t", "body", "dev", ["a"]), lambda: hub.edit_body(9, "body"),
+                      lambda: hub.label(9, "a"), lambda: hub.close(9, "why"), lambda: hub.arm(9), lambda: hub.disarm(9)]
+            for write in writes:
+                write()
+        self.assertEqual(run.call_count, len(writes))
+        for call in run.call_args_list:
+            self.assertEqual(call.args[0][0], "gh")
+            self.assertEqual({k for k in call.kwargs["env"] if k in tokens}, {"KEEP"}, call.args[0])
+
+    def test_the_review_path_still_runs_gh_with_the_review_token(self):
+        run = mock.Mock(return_value=mock.Mock(returncode=0, stdout=b"[]", stderr=b""))
+        with mock.patch.dict("os.environ", {"GH_TOKEN": "user"}):
+            pr_github.GitHub("o/demo", token="review", run=run).reviews(7)
+        self.assertEqual(run.call_args.kwargs["env"]["GH_TOKEN"], "review")
 
     def test_the_client_bash_timeout_is_a_ceiling_past_the_tool_budget_so_a_wait_in_the_build_line_is_not_cut_off(self):
         ceiling = str(dispatch_env.CLIENT_TOOL_CEILING_MIN * 60_000)

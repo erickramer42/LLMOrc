@@ -135,7 +135,7 @@ class Run(unittest.TestCase):
 
     def test_nothing_is_created_under_the_stop_writes_switch(self):
         ran = []
-        hub = dispatch_hub.Hub("o/demo", run=lambda *a, **k: ran.append(a) or completed("[]"), token="t")
+        hub = dispatch_hub.Hub("o/demo", run=lambda *a, **k: ran.append(a) or completed("[]"))
         rec = job(pr=None, state="running")
         (self.root / dispatch_job.BODY_FILE).write_text("body", encoding="utf-8")
         rec["worktree"] = str(self.root)
@@ -153,7 +153,7 @@ class HubWrites(unittest.TestCase):
             calls.append(argv)
             return completed("https://github.com/o/demo/pull/41\n")
 
-        hub = dispatch_hub.Hub("o/demo", run=run, token="t")
+        hub = dispatch_hub.Hub("o/demo", run=run)
         self.assertEqual(hub.create("dispatch/x", "t", "body", "main", ["safety"]), 41)
         hub.label(41, "safety")
         hub.edit_body(41, "new")

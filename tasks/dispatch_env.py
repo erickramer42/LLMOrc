@@ -9,7 +9,9 @@ from typing import Callable, NamedTuple, Optional
 from plugin import settings_hooks
 from tasks import dispatch_deny
 from tasks.dispatch_config import Config
+from tasks.pr_github import TOKEN_VAR
 
+GH_TOKEN_VARS = ("GH_TOKEN", "GITHUB_TOKEN", TOKEN_VAR)
 REPO_ROOT = Path(__file__).resolve().parent.parent
 GIT_TIMEOUT_S = 20
 CLIENT_TOOL_CEILING_MIN = 24 * 60
@@ -37,8 +39,9 @@ def main_root(path: Path, run: Callable = subprocess.run) -> Path:
 
 
 def process_env(cfg: Config, base: Optional[dict] = None) -> dict:
-    """The environment of a runner and its client: the process's own, with the project's state variable set when it is unset or empty."""
-    out = dict(os.environ if base is None else base)
+    """The environment of a runner and its client: the process's own without the review account's token, with the project's
+    state variable set when it is unset or empty."""
+    out = {k: v for k, v in (os.environ if base is None else base).items() if k != TOKEN_VAR}
     for key, value in cfg.state_env:
         if not out.get(key):
             out[key] = value

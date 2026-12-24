@@ -35,7 +35,9 @@ An approval means no blocker's quote is in the code, not that the change is corr
 **Identity and boundary.** Every GitHub call runs `gh api` with `GH_TOKEN` set from `LLMORC_GH_TOKEN` in that call's
 environment only, so other `gh` commands keep the user's login. The token is a classic one scoped to `public_repo` (a
 fine-grained token cannot reach a repository where the account is only a collaborator), never printed or written to a
-record; with no token the step refuses. The account only reviews: nothing here merges or pushes. `tasks/pr_review.py`
+record; with no token the step refuses. The account only reviews: nothing it signs opens, pushes or merges. The
+dispatcher never gives `gh` or a job's agent that token (`GH_TOKEN`, `GITHUB_TOKEN` and `LLMORC_GH_TOKEN` are dropped
+from their environments), so job pull requests are opened, edited and closed under the user's own login. `tasks/pr_review.py`
 joins the network exceptions through `gh` only; the head and base must already be in the project's clone.
 
 **Hand checks.** Each is recorded on the review with its `HOW`, and only makes a review stricter or lifts a hold a

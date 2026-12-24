@@ -90,7 +90,7 @@ UNREADABLE = [("empty", ""), ("not json", "<html>"), ("null", "null"), ("an obje
 
 def hub(answer):
     run = answer if callable(answer) else mock.Mock(return_value=completed(answer))
-    return Hub("o/r", run=run, token="t")
+    return Hub("o/r", run=run)
 
 
 class HubReads(unittest.TestCase):

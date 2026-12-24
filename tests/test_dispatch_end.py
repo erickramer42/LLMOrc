@@ -176,7 +176,7 @@ class EndCheck(unittest.TestCase):
 class HubCommands(unittest.TestCase):
     def test_arm_and_disarm_are_the_gh_commands_and_the_stop_switch_comes_first(self):
         run = mock.Mock(return_value=completed("{}"))
-        hub = dispatch_hub.Hub("o/demo", run=run, token="t")
+        hub = dispatch_hub.Hub("o/demo", run=run)
         with mock.patch("tasks.stop_writes.reason", return_value=None):
             hub.arm(7)
             hub.disarm(7)
@@ -192,7 +192,7 @@ class HubCommands(unittest.TestCase):
         for method in ("merge", "squash", "rebase"):
             with self.subTest(method=method):
                 run = mock.Mock(return_value=completed("{}"))
-                hub = dispatch_hub.Hub("o/demo", run=run, token="t")
+                hub = dispatch_hub.Hub("o/demo", run=run)
                 with mock.patch("tasks.stop_writes.reason", return_value=None):
                     hub.arm(7, method)
                 self.assertEqual(run.call_args.args[0][-2:], ["--auto", f"--{method}"])
@@ -202,7 +202,7 @@ class HubCommands(unittest.TestCase):
         for name, count, ok in (("all listed", 100, True), ("cut at 100", 101, False), ("no count", None, False)):
             with self.subTest(name):
                 raw = {**raw_pull(), "files": files, **({"changedFiles": count} if count is not None else {})}
-                hub = dispatch_hub.Hub("o/demo", run=mock.Mock(return_value=completed(json.dumps(raw))), token="t")
+                hub = dispatch_hub.Hub("o/demo", run=mock.Mock(return_value=completed(json.dumps(raw))))
                 if ok:
                     self.assertEqual(len(hub.view(7)["files"]), 100)
                 else:
@@ -211,7 +211,7 @@ class HubCommands(unittest.TestCase):
         self.assertIn("changedFiles", dispatch_hub.FIELDS)
 
     def test_a_gh_failure_is_a_hub_error(self):
-        hub = dispatch_hub.Hub("o/demo", run=mock.Mock(return_value=completed("", 1, "boom")), token="t")
+        hub = dispatch_hub.Hub("o/demo", run=mock.Mock(return_value=completed("", 1, "boom")))
         with self.assertRaises(dispatch_hub.HubError):
             hub.view(7)
 

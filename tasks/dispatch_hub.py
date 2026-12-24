@@ -8,8 +8,7 @@ import tempfile
 from typing import Callable, List, Optional, Tuple
 
 from agent_tools import person_review
-from tasks import stop_writes
-from tasks.pr_github import TOKEN_VAR
+from tasks import dispatch_env, stop_writes
 
 FIELDS = ("number,state,isDraft,headRefOid,headRefName,files,changedFiles,labels,body,autoMergeRequest,mergeable,"
           "reviewDecision,statusCheckRollup,author")
@@ -68,12 +67,10 @@ def _pull(raw: dict) -> Pull:
 
 
 class Hub:
-    def __init__(self, repo: str, run: Callable = subprocess.run, token: Optional[str] = None):
+    def __init__(self, repo: str, run: Callable = subprocess.run):
         self.repo, self._run = repo, run
-        self._env = {k: v for k, v in os.environ.items() if k != "GITHUB_TOKEN"}
-        token = os.environ.get(TOKEN_VAR, "") if token is None else token
-        if token.strip():
-            self._env["GH_TOKEN"] = token
+        # trap: the review account's token never reaches gh here, so every pull request write is the user's own login
+        self._env = {k: v for k, v in os.environ.items() if k not in dispatch_env.GH_TOKEN_VARS}
 
     def _gh(self, *args: str) -> str:
         try:
