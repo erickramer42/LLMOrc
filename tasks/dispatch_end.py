@@ -190,14 +190,19 @@ def disarm_confirmed(hub: Hub, number: int) -> None:
         raise NotUnarmed(f"auto-merge on #{number} could not be confirmed off: {exc}") from None
 
 
-def _title(rec: dict, run: Callable) -> str:
-    """The branch's newest commit subject (the job's Conventional Commit), else the item id."""
+_CHANGE = re.compile(r"^(fix|feat)(\([^)]*\))?!?:")
+
+
+def _title(cfg: Config, rec: dict, run: Callable) -> str:
+    """The first fix or feat subject of the branch's own commits, else its first subject, else the item id."""
     try:
-        out = run(["git", "-C", str(rec["worktree"]), "log", "-1", "--format=%s", rec["branch"]], capture_output=True, text=True, check=False)
-        subject = (out.stdout or "").strip() if out.returncode == 0 else ""
+        out = run(["git", "-C", str(rec["worktree"]), "log", "--reverse", "--format=%s", f"origin/{cfg.trunk}..{rec['branch']}"],
+                  capture_output=True, text=True, check=False)
+        subjects = [x.strip() for x in (out.stdout or "").splitlines() if x.strip()] if out.returncode == 0 else []
     except (OSError, subprocess.SubprocessError):
-        subject = ""
-    return (subject or rec["item"])[:100]
+        subjects = []
+    pick = next((x for x in subjects if _CHANGE.match(x)), subjects[0] if subjects else rec["item"])
+    return pick[:100]
 
 
 def open_safety(cfg: Config, hub: Hub, rec: dict, run: Callable = subprocess.run) -> Optional[dict]:
@@ -214,7 +219,7 @@ def open_safety(cfg: Config, hub: Hub, rec: dict, run: Callable = subprocess.run
         return {"state": "blocked", "note": f"safety job wrote no pull request body at {path}"}
     if not rec.get("intent") or not text:
         return {"state": "blocked", "note": "safety job has no Design intent or no body text"}
-    title = _title(rec, run)
+    title = _title(cfg, rec, run)
     try:
         number = hub.create(rec["branch"], title, wanted_body(text, rec, None), cfg.trunk, [cfg.safety_label] if cfg.safety_label else [])
         pull = hub.view(number)
