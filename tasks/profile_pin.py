@@ -68,28 +68,46 @@ def deny_versions(path: Path, root: Optional[Path] = None) -> List[Path]:
 
 def live_deny_name(projects_file: Path, project: str, block: str, root: Optional[Path] = None) -> Optional[Path]:
     """The deny file the live projects file's entry names in block (coordination or dispatch), resolved against its folder,
-    when this process reads a snapshot copy of that file; None outside a snapshot or when the live file names none or does
-    not load."""
+    when this process reads a snapshot copy of that file; None outside a snapshot or when the live file names none.
+    LiveFileError when, in a snapshot, the live file is missing, unreadable or not JSON."""
     projects_file = Path(projects_file)
     if read_path(projects_file, root) == projects_file:
         return None
-    return _named(projects_file, projects_file, project, block)
+    return _named(projects_file, projects_file, project, block, True)
 
 
 def deny_names(projects_file: Path, project: str, block: str, root: Optional[Path] = None) -> List[Path]:
     """The deny files the projects file's entry names in block, from the live file and, in a snapshot, from its copy, each
-    resolved against the live file's folder; a file that does not load names none."""
+    resolved against the live file's folder; in a snapshot LiveFileError when the live file is missing, unreadable or not
+    JSON, and outside one a file that does not load names none, as its own loader names the fault."""
     projects_file = Path(projects_file)
-    found = (_named(projects_file, f, project, block) for f in (projects_file, read_path(projects_file, root)))
+    pinned = read_path(projects_file, root)
+    found = (_named(projects_file, projects_file, project, block, pinned != projects_file),
+             _named(projects_file, pinned, project, block, False))
     return [p for p in dict.fromkeys(found) if p is not None]
 
 
-def _named(projects_file: Path, read: Path, project: str, block: str) -> Optional[Path]:
+class LiveFileError(ValueError):
+    """A live config file a snapshot reads beside its copy is missing, unreadable or not JSON, so its rules are unknown."""
+
+
+def _named(projects_file: Path, read: Path, project: str, block: str, strict: bool) -> Optional[Path]:
     try:
-        named = json.loads(read.read_text(encoding="utf-8"))["projects"][project][block]["deny_file"]
-    except Exception:  # trap: a file of any shape that does not load names no deny file here; its loader names the fault
+        data = json.loads(read.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        if strict:
+            raise LiveFileError(f"the live projects file {read} does not load ({exc}), so the deny files it names are "
+                                "unknown: fix it") from None
+        return None
+    try:
+        named = data["projects"][project][block]["deny_file"]
+    except Exception:  # trap: valid JSON of a shape this code does not know names no deny file here; the pinned name applies
         return None
     return (projects_file.parent / Path(named).expanduser()).resolve() if isinstance(named, str) and named.strip() else None
+
+
+def in_snapshot(root: Optional[Path] = None) -> bool:
+    return ((root or REPO_ROOT) / MARKER).is_file()
 
 
 def pin(tree: Path, project: str, projects_file: Path) -> None:

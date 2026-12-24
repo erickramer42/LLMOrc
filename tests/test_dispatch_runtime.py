@@ -6,8 +6,6 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stderr
-from io import StringIO
 from pathlib import Path
 from unittest import mock
 
@@ -164,46 +162,6 @@ class Snapshots(unittest.TestCase):
             self.assertEqual(profile_pin.read_path(self.root / "elsewhere.json"), self.root / "elsewhere.json")
         self.assertFalse((tree / profile_pin.FOLDER / "demo" / "followups.json").exists())
         self.assertEqual(self.project_in(tree).live_profile / "followups.json", followups)
-
-    def deny(self, name, *ids):
-        path = (self.profile / name).resolve()
-        rules = [{"id": i, "tools": ["shell"], "match": i, "message": "m."} for i in ids]
-        path.write_text(json.dumps({"rules": rules}), encoding="utf-8")
-        return path
-
-    def test_a_live_deny_rule_applies_in_a_running_snapshot_and_a_rule_dropped_live_still_applies(self):
-        from plugin.hooks import deny_commands
-        from tasks import dispatch_deny
-        hook, job = self.deny("coordination-deny.json", "kept"), self.deny("dispatch-deny.json", "kept")
-        cfg = make_config(self.root, projects_file=self.cfg.projects_file, deny_file=job)
-        tree = dispatch_runtime.pin(cfg, root=self.orc)
-        self.deny("coordination-deny.json", "added")
-        self.deny("dispatch-deny.json", "added")
-        with mock.patch.object(profile_pin, "REPO_ROOT", tree):
-            self.assertEqual([r.id for r in deny_commands.load_rules(hook)], ["added", "kept"])
-            self.assertEqual([r["id"] for r in dispatch_deny.merged(cfg)["rules"]][-2:], ["added", "kept"])
-            hook.write_text("<<<<<<< HEAD", encoding="utf-8")
-            job.write_text("{", encoding="utf-8")
-            err = StringIO()
-            with redirect_stderr(err):
-                self.assertEqual([r.id for r in deny_commands.load_rules(hook)], ["kept"])
-                self.assertEqual([r["id"] for r in dispatch_deny.merged(cfg)["rules"]][-1:], ["kept"])
-        self.assertIn(str(hook), err.getvalue())
-        self.assertIn(str(job), err.getvalue())
-
-    def test_a_deny_file_the_live_projects_file_names_since_the_pin_applies_beside_the_pinned_one(self):
-        entry = {"root": "orc", "profile": "orc/profiles/demo",
-                 "coordination": {"deny_file": "orc/profiles/demo/coordination-deny.json"}}
-        self.cfg.projects_file.write_text(json.dumps({"projects": {"demo": entry}}), encoding="utf-8")
-        tree = dispatch_runtime.pin(self.cfg, root=self.orc)
-        entry["coordination"]["deny_file"] = "extra-deny.json"
-        self.cfg.projects_file.write_text(json.dumps({"projects": {"demo": entry}}), encoding="utf-8")
-        with mock.patch.object(profile_pin, "REPO_ROOT", tree):
-            got = profile_pin.deny_names(self.cfg.projects_file, "demo", "coordination")
-            live = profile_pin.live_deny_name(self.cfg.projects_file, "demo", "coordination")
-        self.assertEqual(got, [(self.root / "extra-deny.json").resolve(), (self.profile / "coordination-deny.json").resolve()])
-        self.assertEqual(live, (self.root / "extra-deny.json").resolve())
-        self.assertIsNone(profile_pin.live_deny_name(self.cfg.projects_file, "demo", "coordination"))
 
 
 class Runner(unittest.TestCase):

@@ -159,16 +159,31 @@ def merged(cfg: Config, safety: bool = False, report: bool = False, batch: bool 
     taken = {r["id"] for r in rules}
     for path in dict.fromkeys(p for p in (cfg.deny_file, named) if p):
         for rule in _project_rules(path, taken):
-            if rule in rules:
-                continue
-            clash = rule.get("id") in {r.get("id") for r in rules}
-            rules.append({**rule, "id": f"{rule.get('id')}-pinned"} if clash else rule)
+            if rule not in rules:
+                rules.append(_unique(rule, {r.get("id") for r in rules}))
     return {"rules": rules}
+
+
+def _unique(rule: dict, ids: set) -> dict:
+    """The rule, under an id no rule before it has: a second version of one id is `<id>-pinned`, a third `<id>-pinned-2`."""
+    name = rule.get("id")
+    if name not in ids:
+        return rule
+    n, new = 1, f"{name}-pinned"
+    while new in ids:
+        n += 1
+        new = f"{name}-pinned-{n}"
+    return {**rule, "id": new}
+
+
+class NewerFormat(ValueError):
+    """A job deny file that is JSON but whose shape this code rejects, as a newer format may be."""
 
 
 def _project_rules(path: Path, taken: set) -> List[dict]:
     """The project's job rules from path: in a runtime snapshot that holds a copy of it, the live file's and the copy's,
-    and the copy's alone, with a line on stderr, when the live one does not load (tasks/profile_pin.py)."""
+    and the copy's alone, with a line on stderr, when the live one is JSON of a newer format; a live one missing,
+    unreadable or not JSON raises, as outside a snapshot (tasks/profile_pin.py)."""
     live, *pinned = profile_pin.deny_versions(path)
     if not pinned:
         return _file_rules(live, taken)
@@ -178,21 +193,23 @@ def _project_rules(path: Path, taken: set) -> List[dict]:
         return _file_rules(live, taken)
     try:
         return _file_rules(live, taken) + kept
-    except ValueError as exc:
-        print(f"deny: the live job deny file {live} does not load ({exc}), so its snapshot copy's rules apply", file=sys.stderr)
+    except NewerFormat as exc:
+        print(f"deny: the live job deny file {live} is of a format this code does not read ({exc}), so its snapshot copy's "
+              "rules apply", file=sys.stderr)
         return kept
 
 
 def _file_rules(path: Path, taken: set) -> List[dict]:
     try:
-        extra = json.loads(path.read_text(encoding="utf-8")).get("rules")
-    except (OSError, ValueError, AttributeError) as exc:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
         raise ValueError(f"cannot read the job deny file {path}: {exc}; fix the JSON") from None
+    extra = data.get("rules") if isinstance(data, dict) else None
     if not isinstance(extra, list) or not all(isinstance(r, dict) for r in extra):
-        raise ValueError(f"{path} takes {{\"rules\": [...]}}; fix it")
+        raise NewerFormat(f"{path} takes {{\"rules\": [...]}}; fix it")
     clash = next((r.get("id") for r in extra if r.get("id") in taken), None)
     if clash:
-        raise ValueError(f"{path}: the id {clash!r} is a built-in job rule; rename it")
+        raise NewerFormat(f"{path}: the id {clash!r} is a built-in job rule; rename it")
     return extra
 
 

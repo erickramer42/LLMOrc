@@ -235,8 +235,8 @@ def _rule(raw, index: int, seen: set) -> Rule:
 
 def load_rules(path: Path) -> List[Rule]:
     """The rules of a deny file; raises DenyFileError naming the fix. In a runtime snapshot that holds a copy of it, the
-    rules of the live file and the copy both apply, and the copy's alone, with a line on stderr, when the live one does not
-    load (tasks/profile_pin.py)."""
+    rules of the live file and the copy both apply, and the copy's alone, with a line on stderr, when the live one is JSON
+    of a newer format; a live one missing, unreadable or not JSON raises, as outside a snapshot (tasks/profile_pin.py)."""
     live, *pinned = profile_pin.deny_versions(path)
     if not pinned:
         return _file_rules(live)
@@ -246,9 +246,14 @@ def load_rules(path: Path) -> List[Rule]:
         return _file_rules(live)
     try:
         return list(dict.fromkeys(_file_rules(live) + kept))
-    except DenyFileError as exc:
-        print(f"deny: the live deny file {live} does not load ({exc}), so its snapshot copy's rules apply", file=sys.stderr)
+    except NewerFormat as exc:
+        print(f"deny: the live deny file {live} is of a format this code does not read ({exc}), so its snapshot copy's "
+              "rules apply", file=sys.stderr)
         return kept
+
+
+class NewerFormat(DenyFileError):
+    """A deny file that is JSON but whose shape or rules this code rejects, as a newer format may be."""
 
 
 def _file_rules(path: Path) -> List[Rule]:
@@ -260,12 +265,32 @@ def _file_rules(path: Path) -> List[Rule]:
         raise DenyFileError(f"cannot read {path}: {type(exc).__name__}: {exc}; fix the JSON") from None
     raw = data.get("rules") if isinstance(data, dict) else None
     if not isinstance(raw, list):
-        raise DenyFileError(f"{path} takes {{\"rules\": [...]}}; see plugin/hooks/deny.example.json")
+        raise NewerFormat(f"{path} takes {{\"rules\": [...]}}; see plugin/hooks/deny.example.json")
     seen: set = set()
     try:
         return [_rule(r, i, seen) for i, r in enumerate(raw)]
     except Exception as exc:  # trap: any rule the checks above miss is a deny file error, so its fix goes through
-        raise DenyFileError(f"{path}: {exc}") from None
+        raise NewerFormat(f"{path}: {exc}") from None
+
+
+def _merged_rules(path: Path) -> List[Rule]:
+    """A snapshot job's merged deny file, written at its start: each rule this code reads, and a stderr line for each it
+    does not, a live dispatch.deny_file rule of a newer format, which applies as its snapshot copy through job_rules."""
+    try:
+        return _file_rules(path)
+    except NewerFormat as exc:
+        data, why = json.loads(path.read_text(encoding="utf-8")), exc
+    raw = data.get("rules") if isinstance(data, dict) else None
+    if not isinstance(raw, list):
+        raise why
+    rules: List[Rule] = []
+    for i, r in enumerate(raw):
+        try:
+            rules.append(_rule(r, i, set()))
+        except Exception as exc:  # trap: a rule of a newer format is left out here; its snapshot copy still applies
+            print(f"deny: {path} rule {i + 1} is of a format this code does not read ({exc}), so it is left out",
+                  file=sys.stderr)
+    return rules
 
 
 def job_rules(ns=None) -> List[Rule]:
@@ -275,11 +300,14 @@ def job_rules(ns=None) -> List[Rule]:
     named = os.environ.get(JOB_ENV, "").strip()
     if not named:
         return []
-    project = [] if ns is None else profile_pin.deny_names(common.projects_file(ns), ns.project, "dispatch")
+    try:
+        project = [] if ns is None else profile_pin.deny_names(common.projects_file(ns), ns.project, "dispatch")
+    except profile_pin.LiveFileError as exc:
+        raise ProjectError(str(exc)) from None
     rules: List[Rule] = []
     for path in [Path(named), *project]:
         try:
-            rules.extend(load_rules(path))
+            rules.extend(_merged_rules(path) if path == Path(named) and profile_pin.in_snapshot() else load_rules(path))
         except DenyFileError as exc:
             raise BrokenRecord(f"{exc}; it is a deny file of the job ({JOB_ENV} or dispatch.deny_file), so fix it",
                                path) from None
@@ -672,12 +700,16 @@ def _deny_files(ns) -> Found:
         return Found(found, (f"{name} does not load ({why}); these deny rules come from the deny files the last config "
                              f"that loaded and the broken one name, so run agent_tools config-check and fix {name}"),
                      recorded, True)
-    live = profile_pin.live_deny_name(common.projects_file(ns), ns.project, "coordination")
+    try:
+        live = profile_pin.live_deny_name(common.projects_file(ns), ns.project, "coordination")
+    except profile_pin.LiveFileError as exc:
+        raise ProjectError(str(exc)) from None
     if rule.deny_file is None and live is None:
         dropped = _dropped(ns, name)
         if dropped is not None:
             return dropped
-    last_good.remember(ns, rule.deny_file)
+    if not profile_pin.in_snapshot():
+        last_good.remember(ns, rule.deny_file)
     return Found([p for p in dict.fromkeys((rule.deny_file, live)) if p is not None])
 
 
