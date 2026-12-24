@@ -72,6 +72,7 @@ def add_parser(sub) -> None:
     d.add_argument("--clear", action="store_true", help="mark: remove the mark")
     d.add_argument("--scheduled", action="store_true",
                    help="fill: the repeating task's run, which does nothing unless a queued item has a free slot")
+    d.add_argument("--close", action="store_true", help="drop: also close the job's open pull request (without it the pull request stays open)")
     d.add_argument("--dry-run", action="store_true", help="fill: print the plan and the command lines, start nothing; drop: print the drop, write nothing")
 
 
@@ -450,7 +451,7 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
             dispatch_hold.command(cfg, args.action[5:], args.target, args.why or "", say, lambda number: handle_pull(cfg, number, say),
                                   lambda: dispatch_end.disarm_held(cfg, Hub(cfg.github), say))
         elif args.action == "drop":
-            dispatch_drop.drop(cfg, args.target or "", args.why or "", say, Hub(cfg.github), args.dry_run)
+            dispatch_drop.drop(cfg, args.target or "", args.why or "", say, Hub(cfg.github), args.dry_run, args.close)
         elif args.action == "stop":
             dispatch_stop.stop(cfg, args.target or "", args.why or "", say)
         else:
