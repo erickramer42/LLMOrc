@@ -57,7 +57,8 @@ def holds(board: Board, project: str) -> Dict[int, str]:
 def hold(board: Board, project: str, number: int, reason: Optional[str]) -> Dict[int, str]:
     """Holds a pull request with a reason, or releases it when the reason is None. A release of a text hold releases
     the held text, so that same text posts once at its head, and keeps a hand or label reason in front of it, which a
-    second release lifts; a held-texts file that cannot be read keeps the hold."""
+    second release lifts; a held-texts file that cannot be read keeps the hold. A reason given over a text hold
+    replaces the hand part and keeps the text part."""
     if reason is not None and not reason.strip():
         raise TaskError("say why the pull request is held")
     was = holds(board, project).get(number, "")
@@ -67,6 +68,8 @@ def hold(board: Board, project: str, number: int, reason: Optional[str]) -> Dict
         except (OSError, ValueError) as exc:
             raise TaskError(f"the hold stays: {exc}; read the file, then remove it") from None
         reason = post_text.hand_part(was) or None
+    elif reason is not None and post_text.TEXT in was:
+        reason = post_text.joined(reason, was[was.find(post_text.TEXT):])
     return _set_hold(board, project, number, reason)
 
 
@@ -312,7 +315,7 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> st
                     f"(git fetch origin pull/{number}/head)")
         return _new_head(board, proj, gh, number, head)
     record = json.loads(path.read_text(encoding="utf-8"))
-    if record["review"]:
+    if record["review"] and not pr_review.text_held(record):
         dismissed = pr_dismiss.step(board, proj, gh, number, path, record)
         return (_reviewed(board, proj, gh, number, head, path, record) + dismissed
                 + _blocked(board, proj, number, head, record))

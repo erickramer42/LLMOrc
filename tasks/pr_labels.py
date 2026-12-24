@@ -47,6 +47,7 @@ def _answer(board: Board, proj: Project, gh: GitHub, number: int, action: str, n
         text = f"pr-watch, label `{name}`{where}: {mark['text']}"
         post_text.check(f"the comment answering label {name}", text)
         gh.comment(number, text)
+        post_text.sent(text)
         mark["commented"] = True
         _store(board, data)
     gh.remove_label(number, name)

@@ -460,7 +460,9 @@ def handle(cfg: Config, hub: Hub, rec: dict, others: List[Pull], rewrite: bool =
 
 def _text_held(cfg: Config, hub: Hub, rec: dict, pull: Pull, look: bool) -> Optional[Dict[str, object]]:
     """A text the text check holds is held for a person: never trouble, so no fix job starts and no job's push lifts
-    it, and auto-merge goes off unless the owner armed it. Records that cannot be read hold it the same way."""
+    it, and auto-merge goes off as a posted REQUEST_CHANGES turns it off before a fix job, released and pending
+    included; a safety pull request a person armed stays armed, as under a posted one. Records that cannot be read hold
+    it the same way."""
     try:
         why = _text_hold(cfg, pull)
     except ReviewUnread as exc:
@@ -468,7 +470,8 @@ def _text_held(cfg: Config, hub: Hub, rec: dict, pull: Pull, look: bool) -> Opti
     if not why:
         return None
     note = TEXT_HELD + why[0][len("blocker "):]
-    if pull["armed"] and not look and not (pull["armed_by"] and pull["armed_by"] == cfg.owner):
+    safety = rec["safety"] or cfg.safety_label in (pull["labels"] or ())
+    if pull["armed"] and not look and not (safety and pull["armed_by"] and pull["armed_by"] == cfg.owner):
         try:
             disarm_confirmed(hub, pull["number"])
             note += "; auto-merge off"

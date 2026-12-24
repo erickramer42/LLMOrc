@@ -84,6 +84,7 @@ def _dismiss(gh: GitHub, number: int, record: dict, stale: Dict[int, str],
         if (r.get("id") in stale and r.get("state") == "CHANGES_REQUESTED"
                 and (r.get("user") or {}).get("login") == me):
             gh.dismiss_review(number, r["id"], message)
+            post_text.sent(message)
             done.append({"id": r["id"], "head": stale[r["id"]], "dismissed_utc": _now()})
 
 

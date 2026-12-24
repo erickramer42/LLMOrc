@@ -13,9 +13,11 @@ for p in (TESTS.parent, TESTS):
         sys.path.insert(0, str(p))
 
 from agent_tools import prose_tells, review  # noqa: E402
-from tasks import dispatch_end, dispatch_state, post_text, pr_labels, pr_review, pr_watch  # noqa: E402
+from tasks import dispatch_end, dispatch_state, post_text, pr_github, pr_labels, pr_review, pr_watch  # noqa: E402
 from tasks.pr_review import APPROVE, REQUEST_CHANGES  # noqa: E402
+from test_pr_labels import NAMES, LabelGh  # noqa: E402
 from test_pr_review import PullTestCase, blocker  # noqa: E402
+from test_tasks import _git  # noqa: E402
 from tests.dispatch_fakes import FakeHub, make_config, raw_pull  # noqa: E402
 
 WORDY = "tick() stops at 10, a robust counter would report the dropped ticks."
@@ -158,6 +160,89 @@ class HeldTexts(PullTestCase):
         self.assertEqual([e for e, _ in self.posted()], [APPROVE, REQUEST_CHANGES, APPROVE, REQUEST_CHANGES,
                                                          REQUEST_CHANGES, APPROVE])
 
+    def push(self, sha):
+        self.fake.pull["head"]["sha"] = sha
+        self.fake.commits = [{"sha": sha, "commit": {"message": "a fix"}}]
+
+    def test_a_held_request_for_changes_is_the_review_at_its_head_so_no_older_approval_carries_past_it(self):
+        root = self.tmp / "proj"
+        first, = self.watch()
+        self.answer(first.split()[3], [blocker(severity="concern")])
+        self.assertIn("posted: APPROVE", self.watch()[0])
+        self.commit_on(self.head, "core/a.cpp", "int a2 = 1;\n")
+        (root / "other.txt").write_text("other\n", encoding="utf-8")
+        _git(root, "add", "other.txt")
+        _git(root, "commit", "-qm", "more")
+        a = _git(root, "rev-parse", "HEAD")
+        self.push(a)
+        line, = self.watch()
+        task = line.split()[3]
+        self.board.claim(task, "lumo")
+        item = blocker(quote="int a2 = 1;", claim=WORDY)
+        for _ in range(2):
+            if self.board.submit_result(task, "lumo", [item], "Read core/a.cpp (full) and other.txt (full).").get(
+                    "state") == "done":
+                break
+        self.assertIn("held: text check: the REQUEST_CHANGES review", self.watch()[0])
+        fixed_id = self.fake.threads["pulls/5/reviews"][-1]["id"]
+        _git(root, "rm", "-q", "other.txt")
+        _git(root, "commit", "-qm", "drop other")
+        self.push(_git(root, "rev-parse", "HEAD"))
+        pr_watch.hold(self.board, "demo", 5, None)
+        line, = self.watch()
+        self.assertNotIn("reapproved", line)
+        self.assertIn("submitted: read", line)
+        self.assertEqual([e for e, _ in self.posted()], [APPROVE, REQUEST_CHANGES])
+        saved = json.loads(pr_review.record_path(self.board, "owner/demo", 5, a).read_text(encoding="utf-8"))
+        self.assertEqual({k: saved["review"][k] for k in ("event", "id", "body", "text_held")},
+                         {"event": REQUEST_CHANGES, "id": fixed_id, "body": post_text.fixed(5), "text_held": True})
+
+    def test_the_fixed_words_review_is_dismissed_once_a_later_head_reads_clean(self):
+        self.held_blocker()
+        fixed_id = self.fake.threads["pulls/5/reviews"][-1]["id"]
+        self.push(self.commit_on(self.head, "core/a.cpp", "int fixed = 1;\n"))
+        self.watch()
+        pr_watch.hold(self.board, "demo", 5, None)
+        line, = self.watch()
+        self.answer(line.split()[3], [], note="Read core/a.cpp (full).")
+        self.assertIn("posted: APPROVE", self.watch()[0])
+        self.assertIn(f"(dismissed {fixed_id})", self.watch()[0])
+        self.assertEqual([d[0] for d in self.fake.dismissed], [fixed_id])
+
+    def test_a_reason_given_over_a_text_hold_keeps_the_text_part(self):
+        self.held_blocker()
+        why = pr_watch.holds(self.board, "demo")[5]
+        self.assertEqual(pr_watch.hold(self.board, "demo", 5, "wait for the build box"),
+                         {5: "wait for the build box; " + why})
+        self.assertEqual(pr_watch.hold(self.board, "demo", 5, "wait for the merge"),
+                         {5: "wait for the merge; " + why})
+        self.assertEqual(pr_watch.hold(self.board, "demo", 5, None), {5: "wait for the merge"})
+
+
+class LabelHolds(PullTestCase):
+    def setUp(self):
+        super().setUp()
+        self.fake = LabelGh(self.head, self.main_tip)
+        self.gh = pr_github.GitHub("owner/demo", token="t", run=self.fake)
+        self.configure(pr_labels=NAMES)
+
+    def test_a_released_label_answer_clears_its_hold_once_it_posts(self):
+        first, = pr_watch.watch_once(self.board, "demo", self.gh)
+        self.answer(first.split()[3], [])
+        pr_watch.watch_once(self.board, "demo", self.gh)
+        pr_watch.hold(self.board, "demo", 5, "wait until havne2 lands")
+        self.fake.pull["labels"] = [{"name": NAMES["reread"]}]
+        line, = pr_watch.watch_once(self.board, "demo", self.gh)
+        self.assertIn("held: text check: the comment answering label pr:reread", line)
+        self.assertEqual(self.fake.comments, [])
+        pr_watch.hold(self.board, "demo", 5, None)
+        pr_watch.watch_once(self.board, "demo", self.gh)
+        self.assertEqual(len(self.fake.comments), 1)
+        records = self.board.dir.parent
+        self.assertIsNone(post_text.entry(records, "demo", 5))
+        pr_watch.hold(self.board, "demo", 5, None)
+        self.assertIsNone(post_text.holding(records, "demo", 5, self.head))
+
 
 class DispatchHold(PullTestCase):
     def test_a_job_whose_review_was_held_for_its_text_is_held_for_a_person_never_armed_or_fixed(self):
@@ -193,6 +278,29 @@ class DispatchHold(PullTestCase):
         with mock.patch.object(dispatch_end, "records_dir", return_value=records), \
                 mock.patch.object(review, "posted", return_value=[]):
             self.assertEqual(dispatch_end.handle(cfg, hub, rec, [])["state"], "armed")
+
+    def test_a_text_hold_disarms_what_a_person_armed_as_a_posted_request_for_changes_does_but_a_safety_one(self):
+        cfg = make_config(self.tmp / "disp", github="owner/demo", project="demo", owner="boss")
+        records = self.board.dir.parent
+        pr_watch._text_held(self.board, pr_review.github_project(self.board, "demo"),
+                            {"number": 5, "head": self.head}, held_error())
+        cases = [("held", False, (), True), ("released and pending", False, (), True),
+                 ("a safety job", True, ("safety",), False), ("a safety label", False, ("safety",), False)]
+        for name, safety, labels, disarmed in cases:
+            with self.subTest(name):
+                if name == "released and pending":
+                    pr_watch.hold(self.board, "demo", 5, None)
+                    self.assertIn("released", post_text.holding(records, "demo", 5, self.head))
+                rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", safety, None)
+                rec.update({"pr": 5, "head": self.head, "lane": "dispatch1", "state": "armed",
+                            "intent": "keep it small."})
+                hub = FakeHub(raw_pull(number=5, head=self.head, armed="boss", labels=labels))
+                with mock.patch.object(dispatch_end, "records_dir", return_value=records), \
+                        mock.patch.object(review, "posted", return_value=[]):
+                    out = dispatch_end.handle(cfg, hub, rec, [])
+                self.assertEqual(out["state"], "held")
+                self.assertEqual("disarm 5" in hub.calls, disarmed)
+                self.assertEqual(out["note"].endswith("; auto-merge off"), disarmed)
 
 
 if __name__ == "__main__":

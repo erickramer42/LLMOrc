@@ -6,7 +6,7 @@ import hashlib
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterator, List, Optional
+from typing import Iterator, List, Optional, Tuple
 
 from agent_tools import prose_tells
 from agent_tools.prose_tells import Finding
@@ -35,15 +35,20 @@ def digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def check(what: str, text: str, review: bool = False) -> None:
+def check(what: str, text: str) -> None:
     """Raises TextHeld when the review rules hit the text; returns when it is clean or is the very text a person
-    released at this head (released). A `review` that passes is counted, so the released hold clears once it posts."""
+    released at this head (released)."""
     found = prose_tells.check_review(text)
     if found and digest(text) not in _RELEASED.get():
         raise TextHeld(what, text, found)
+
+
+def sent(text: str, review: bool = False) -> None:
+    """Counts a checked text that has posted, so a released hold clears (released) once the text it held posts, whatever
+    kind, or a `review` posts at its head."""
     posted = _POSTED.get()
-    if review and posted is not None:
-        posted.append(what)
+    if posted is not None:
+        posted.append((digest(text), review))
 
 
 def fixed(number: int) -> str:
@@ -112,7 +117,7 @@ def record(records: Path, project: str, number: int, head: str, held: TextHeld) 
 
 def release(records: Path, project: str, number: int) -> None:
     """Marks the pull request's held text released by a person, so that same text posts at its head; the hold stays
-    in force, released and pending, until a review posts there (released). ValueError when the file cannot be read."""
+    in force, released and pending, until that text or a review posts there (released). ValueError when the file cannot be read."""
     data = load(records)
     found = data.get(project, {}).get(str(number))
     if found and found.get("digest"):
@@ -129,14 +134,14 @@ def clear(records: Path, project: str, number: int) -> None:
 @contextlib.contextmanager
 def released(records: Path, project: str, number: int, head: str) -> Iterator[None]:
     """While the block runs, the text a person released for the pull request at this head passes check; a release at
-    another head lets nothing through and is cleared, the person having released it. A released hold clears when a
-    review passed check in a block that ends without an error, so the review posted."""
+    another head lets nothing through and is cleared, the person having released it. A released hold clears when the
+    block posted (sent) the text it held, or a review, and ends without an error."""
     found = entry(records, project, number) or {}
     if found.get("released") and found.get("head") != head:
         _clear_quietly(records, project, number)
         found = {}
     ok = {found["released"]} if found.get("released") else set()
-    posted: List[str] = []
+    posted: List[Tuple[str, bool]] = []
     tokens = _RELEASED.set(frozenset(ok)), _POSTED.set(posted)
     done = False
     try:
@@ -145,7 +150,7 @@ def released(records: Path, project: str, number: int, head: str) -> Iterator[No
     finally:
         _RELEASED.reset(tokens[0])
         _POSTED.reset(tokens[1])
-    if done and ok and posted:
+    if done and ok and any(review or text in ok for text, review in posted):
         _clear_quietly(records, project, number)
 
 
