@@ -221,7 +221,7 @@ def _settle_records(cfg: Config, records: List[dict], hub: Optional[Hub], notify
 
 
 def _new(cfg: Config, item: dispatch_queue.Item, records: List[dict], batch: Optional[str] = None) -> dict:
-    rec = dispatch_state.new_record(item.id, "task", item.text, item.model, item.effort, item.safety, item.area, intent=item.intent, report=item.report)
+    rec = dispatch_state.new_record(item.id, "task", item.text, item.model, item.effort, item.safety, item.area, intent=item.intent, report=item.report, docs=item.docs)
     rec["lane"] = f"{cfg.lane_name}{dispatch_state.lane_number(records)}"
     if item.key:
         rec["roadmap"] = item.key

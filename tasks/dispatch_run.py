@@ -11,6 +11,7 @@ from agent_tools import build_lock, lane_config, lane_status
 from tasks import (
     dispatch_batch_run,
     dispatch_budget,
+    dispatch_docs,
     dispatch_done,
     dispatch_end,
     dispatch_env,
@@ -130,7 +131,7 @@ def _finish(cfg: Config, hub: Hub, rec: dict, pushed: Optional[str], run: Callab
                     "note": f"moved: the branch head {found['head'][:7]} is not the job's last push {pushed[:7]}"}
         if found["state"] == "unverified" and pushed:
             found["head"] = pushed
-        return found
+        return dispatch_docs.refuse(cfg, rec, found, Path(rec["worktree"] or "."), run) or found
     rec["head"] = pushed or rec["head"]
     open_others = dispatch_end.others(hub, dispatch_state.read_all(cfg.state_dir), rec)
     return {"note": None, **(dispatch_end.handle(cfg, hub, rec, open_others) or {"state": "draft"})}

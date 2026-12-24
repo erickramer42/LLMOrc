@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import BinaryIO, Callable, List, NamedTuple, Optional, Tuple
 
 from agent_tools import brief, brief_deep, mutants, turn_route
-from tasks import dispatch_budget, dispatch_env, dispatch_state
+from tasks import dispatch_budget, dispatch_docs, dispatch_env, dispatch_state
 from tasks.dispatch_config import Config
 from tasks.dispatch_env import Files
 
@@ -484,12 +484,12 @@ def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int
     gate = gate_note(cfg, now)
     if pr is not None:
         return brief.build(proj, lane, pr=pr, only=rec.get("only") or None,
-                           note="\n\n".join(part for part in (rec.get("owner_note") or "", gate) if part),
+                           note="\n\n".join(part for part in (rec.get("owner_note") or "", gate, dispatch_docs.note(cfg, rec)) if part),
                            deep=brief_deep.Deep(fix_lead(cfg, rec)))
     task = cfg.state_dir / "tasks" / f"{rec['item']}-{rec['round']}.txt"
     task.parent.mkdir(parents=True, exist_ok=True)
     text = task_with_land(rec["text"], tree / BODY_FILE if rec["safety"] else None, bool(rec.get("report")),
-                          "\n\n".join(part for part in (batch_note(rec), gate) if part),
+                          "\n\n".join(part for part in (batch_note(rec), gate, dispatch_docs.note(cfg, rec)) if part),
                           tree / BODY_FILE if rec.get("batch") else None)
     if rec.get("answer"):
         said = LEANED if rec.get("by_lean") else ANSWERED
