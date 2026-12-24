@@ -81,7 +81,9 @@ def held(board: Board, project: str, run: Run) -> bool:
 
 def rerun(board: Board, project: str, github: Callable[[], GitHub], run: Run) -> bool:
     """Reruns the failed jobs of a red run once when they failed on infrastructure alone (ADR-0082);
-    True when its rerun started now or earlier, so the red attempt is not told."""
+    True when its rerun started now or earlier, so the red attempt is not told. A run of a commit its branch
+    has moved past, or of a branch GitHub cannot name a head for, is not rerun: its rerun would hold the
+    branch's concurrency group and queue the newest push."""
     if run[3] in PASSED_CHECKS:
         return False
     reran, runs = _reran(board, project), _runs(run)
@@ -90,7 +92,7 @@ def rerun(board: Board, project: str, github: Callable[[], GitHub], run: Run) ->
     try:
         gh = infra_rerun.Cached(github())
         got = infra_rerun.try_rerun(gh, reran, runs, flake=flake_rerun.for_project(
-            board, project, lambda: gh, pr_ci.send_texts))
+            board, project, lambda: gh, pr_ci.send_texts), head=lambda: gh.branch_head(run[1]))
     except (TaskError, OSError):
         return False
     return got == infra_rerun.STARTED

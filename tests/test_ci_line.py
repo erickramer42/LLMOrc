@@ -65,6 +65,8 @@ class LineCase(MainCiTestCase):
             run = body["workflow_run"]
             self.gh.sha_runs = [{"id": run["id"], "name": run["name"], "status": "completed",
                                  "conclusion": run["conclusion"]}] + self.others
+        if self.finished and event == "workflow_run":
+            self.gh.heads.setdefault(body["workflow_run"]["head_branch"], body["workflow_run"]["head_sha"])
         got = receiver.accept({"X-GitHub-Event": event, "X-GitHub-Delivery": f"d-{self.n}"}, data)
         with mock.patch.object(pr_notify, "send", side_effect=self.send):
             receiver.drain()
@@ -195,6 +197,36 @@ class DispatchTests(LineCase):
         self.assertEqual(self.gh.reruns, [11])
         self.deliver(payload(rid=12, attempt=2, conclusion="success"))
         self.assertEqual(self.sent[1:], [f"CI 12 feat/x@{A[:12]}: green"])
+
+    def test_a_delivery_whose_line_was_unsent_is_not_kept_as_done_so_a_redelivery_tells_it(self):
+        receiver = self.receiver
+        data = json.dumps(payload(conclusion="success")).encode("utf-8")
+        self.gh.sha_runs = [{"id": 11, "name": "CI", "status": "completed", "conclusion": "success"}]
+        head = {"X-GitHub-Event": "workflow_run", "X-GitHub-Delivery": "d-lost"}
+        with mock.patch.object(pr_notify, "send", side_effect=OSError("pipe closed")):
+            self.assertEqual(receiver.accept(head, data), (202, "queued"))
+            lines = receiver.drain()
+        self.assertTrue(any(pr_notify.unsent(x) for x in lines), lines)
+        self.assertEqual(self.sent, [])
+        self.assertEqual(receiver.accept(head, data), (202, "queued"))
+        with mock.patch.object(pr_notify, "send", side_effect=self.send):
+            receiver.drain()
+        self.assertEqual(self.sent, [f"CI 11 feat/x@{A[:12]}: green"])
+        self.assertEqual(receiver.accept(head, data), (200, "duplicate"))
+
+    def test_an_infra_red_run_of_a_commit_its_branch_has_moved_past_is_not_rerun(self):
+        self.gh.jobs, self.gh.logs = {11: [job(1, "tests")]}, {1: INFRA_LOG}
+        self.gh.heads["feat/x"] = B
+        self.deliver(payload())
+        self.assertEqual(self.gh.reruns, [])
+        self.assertEqual(len(self.sent), 1)
+        self.assertTrue(self.sent[0].startswith(f"CI 11 feat/x@{A[:12]}: red (failure): "))
+
+    def test_an_infra_red_run_whose_branch_head_is_unreadable_is_not_rerun(self):
+        self.gh.jobs, self.gh.logs = {11: [job(1, "tests")]}, {1: INFRA_LOG}
+        self.gh.head_refused = True
+        self.deliver(payload())
+        self.assertEqual(self.gh.reruns, [])
 
     def test_a_run_with_a_real_job_or_a_refused_rerun_is_told_red_and_never_rerun_twice(self):
         cases = [("a real job beside infra", [job(1, "tests"), job(3, "lint")], {1: INFRA_LOG, 3: LOG}, False, []),

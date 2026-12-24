@@ -174,6 +174,20 @@ def tell(board: Board, project: str, key_text: str) -> None:
     _keep(store, _sent(store) + [key_text])
 
 
+def merged_key(number: int, sha: str) -> str:
+    """The key of the project's inbox line for a pull request merged at sha, shared by pr-watch's pass and the
+    webhook so a merge told by one is not told again by the other; the lane's copy is this plus LANE_COPY."""
+    return f"#{number} {sha} merged"
+
+
+LANE_COPY = " lane"
+
+
+def unsent(line: str) -> bool:
+    """Whether a pass line from note says its send failed and will be tried again."""
+    return line.startswith("notify:") and " is unsent," in line
+
+
 def key(item: dict) -> str:
     return f"#{item['pr']} {item['head']} {item['need']}"
 
