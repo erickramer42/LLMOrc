@@ -177,18 +177,36 @@ class TargetsStayLive(unittest.TestCase):
 class ReadOnlyTests(CoordCase):
 
     def test_only_commands_that_read_pass_a_broken_config(self):
-        for command, expected in [
-            ("git status", True), ("git log --oneline -n 3", True), ("git -C ../wt diff HEAD", True),
-            ("git show HEAD:README.md", True), ("cat docs/x.md", True), ("ls -la | head -5", True),
-            ("grep -rn 'a;b' docs", True), ("git status 2>&1", True), ("git log > /dev/null", True),
-            ("git status; git diff", True), ("cat $(ls)", True),
-            ("git push origin x", False), ("git commit -m x", False), ("cat a > b", False), ("ls; rm x", False),
-            ("git diff --output=x", False), ("git -c core.pager=x log", False), ("git status && make", False),
-            ("cat $(rm x)", False), ("rm x", False), ("", False), ("git log | tee out", False), ("head < f", False),
-            ("git", False), ("cat `rm x`", False),
-        ]:
-            with self.subTest(command):
-                self.assertEqual(deny_commands.read_only(command), expected)
+        passes = ["git status", " git  status\t-s -b ", "git status -s --short -b src", "git diff", "git diff --stat --cached HEAD",
+                  "git diff --name-only a..b", "git log --oneline -n 3", "git log -3 main", "git show --stat HEAD",
+                  "git show HEAD:README.md", "git merge --abort", "cat docs/x.md", "cat", "ls", "ls src", "head -n 5 x", "head x",
+                  "cat C:/x", "cat a,b", "cat ~/x"]
+        refused = [
+            "git -C ../wt diff HEAD", "ls -la", "ls -la | head -5", "git status; git diff", "cat $(ls)", "git push origin x",
+            "git commit -m x", "cat a > b", "ls; rm x", "git diff --output=x", "git -c core.pager=x log", "git status && make",
+            "cat $(rm x)", "rm x", "", " ", "git", "git log | tee out", "head < f", "cat `rm x`", "grep -rn x docs",
+            "git status 2>&1", "git log > /dev/null", 'git diff --out"put"=x', "git diff --out'put'=x", "git diff --out\\put=x",
+            "git diff $'--outp\\x75t=x'", "git diff --out=x", "git diff -ox", "git log -p --ext", "git show --textconv",
+            "cat a >&2x", "cat a > /dev/nullx", "cat a 2>/dev/null", "git diff -$u-output=o1", "git diff ${u:--}-output=o2",
+            "git diff -{-output=o3,-stat}", "git log -1 -$u-output=projects.json -$u-format=%x7b%x7d", "./cat x", "sub/ls",
+            "git diff --no-index a b -$u-output=o6", "git diff $u--output=o", "git diff --out$u=o", "git -C . diff -$u-output=o",
+            "cat a $u", "git diff -{-ext,-stat}", "git log -$u-format=%x41", "git diff -- --output=x", "git log -n x",
+            "git log -n", "head -n", "head -c 5 x", "git.exe status", "/usr/bin/git status", "GIT status", "git status\nrm -rf x",
+            "git status\rrm x", "git log x,--output=y", "cat x,-y", "git merge --abort x", "git merge", "git diff --ext-diff",
+            "git log --format=x", "git log -p", "cat -n x", "git status --porcelain", "git log --oneline -O order",
+            "git diff\u00a0x", "cat x\x0brm",
+        ]
+        powershell_refused = ["ls | cat -Path {ni o7.txt}", "ls | cat -Path {rm x}", "git diff HEAD,--ext", "git diff HEAD,--output=o8",
+                              "git diff -$u-output=o9", "git diff HEAD,-$u-output=o10", "ls | ls -Path {ni o11.txt}",
+                              "ls | cat -LiteralPath {ni o12.txt}", "cat a | cat -Path {ni o13.txt}", "git diff @u",
+                              "ls -Path {ni o14.txt}", "git diff HEAD,--outpu=o15", "ls | cat {ni o16.txt}",
+                              "git log -1 HEAD,--output=o17,--format=%x7b%x7d", "cat C:\\x", "cat a > /dev/null/../../x",
+                              "git diff --out`put=x", "git diff '--out'put=x", "cat a >$null", "cat a -OutVariable x"]
+        for powershell, command, expected in ([(False, c, True) for c in passes] + [(True, c, True) for c in passes]
+                                              + [(False, c, False) for c in refused] + [(True, c, False) for c in refused]
+                                              + [(True, c, False) for c in powershell_refused]):
+            with self.subTest(command, powershell=powershell):
+                self.assertEqual(deny_commands.plain_read(command, powershell), expected)
 
     def run_hook(self, tool, command):
         return run_hook(deny_commands, self.argv(), {"tool_name": tool, "tool_input": {"command": command}})
@@ -198,9 +216,9 @@ class ReadOnlyTests(CoordCase):
         for broken in ("projects", "deny"):
             if broken == "deny":
                 self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "deny_file": "deny.json"})
-            for tool, command, code in [("Bash", "git status", 0), ("Bash", "git log --oneline | head -3", 0),
-                                        ("PowerShell", "ls", 0), ("Bash", "make", 2), ("Bash", "git push origin x", 2),
-                                        ("Bash", "cat a > b", 2), ("PowerShell", "git commit -m x", 2)]:
+            for tool, command, code in [("Bash", "git status", 0), ("Bash", "git log --oneline -n 3", 0),
+                                        ("Bash", "git log --oneline | head -3", 2), ("PowerShell", "ls", 0), ("Bash", "make", 2),
+                                        ("Bash", "git push origin x", 2), ("Bash", "cat a > b", 2), ("PowerShell", "git commit -m x", 2)]:
                 with self.subTest(broken=broken, tool=tool, command=command):
                     self.assertEqual(self.run_hook(tool, command)[0], code)
 
