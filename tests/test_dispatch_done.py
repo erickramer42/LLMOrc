@@ -68,6 +68,15 @@ class NoChange(Base):
             with self.subTest(name):
                 self.assertEqual(self.go(events, **kw)["state"], state)
 
+    def test_a_blocked_job_with_no_pull_request_says_whether_it_pushed_and_what_to_run_next(self):
+        pushed = self.go([finished(NOTHING)], ahead="1", pushed=True)
+        self.assertEqual(pushed["state"], "blocked")
+        self.assertTrue(pushed["note"].startswith(f"{dispatch_done.NO_PULL}: the branch is on origin at {HEAD[:7]}; the job's last commit in "))
+        self.assertIn("next: open the pull request", pushed["note"])
+        unpushed = self.go([finished(NOTHING)], ahead="1")
+        self.assertIn("the branch was never pushed", unpushed["note"])
+        self.assertIn("next: `dispatch resume x --project", unpushed["note"])
+
     def test_a_safety_task_that_wrote_its_body_and_pushed_nothing_is_not_done(self):
         from tasks import dispatch_job
         tree, log = self.root / "tree", self.root / "x.log"
