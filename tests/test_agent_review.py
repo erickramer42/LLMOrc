@@ -257,6 +257,16 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn("review #126", out)
 
+    def test_a_root_relative_to_projects_json_still_finds_the_cwd_project(self):
+        self.write_projects({"a": {"root": ".", "github": "o/a"},
+                             "havne": {"root": "clone", "github": GITHUB}})
+        before = os.getcwd()
+        os.chdir(self.tmp / "clone")
+        self.addCleanup(os.chdir, before)
+        status, out, _ = self.run_cli("126", "--head", self.sha)
+        self.assertEqual(status, 1)
+        self.assertIn("review #126", out)
+
     def test_the_digest_stays_near_1_kb_and_counts_what_it_cut(self):
         item = standing(FIRST, "blocker", "app/consentflow.cpp")
         items = [review.Item(**item, head="a" * 40, latest=True, state=review.HOLDS, line=n)
