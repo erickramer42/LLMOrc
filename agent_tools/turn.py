@@ -19,6 +19,7 @@ DEFAULTED = re.compile(r"\$\{(\w+):-([^}]*)\}")
 KNOWN = ("main", "tree", "tmp")
 STEP_CHARS = 100
 WATCH_S = 0.25
+LENT_WATCH_S = 0.02
 
 
 TurnError = build_lock.TurnError
@@ -150,18 +151,22 @@ def stop(child) -> None:
 
 class Watch(threading.Thread):
     """Stops the command once the test lock it runs under was lent to a build nested in it that is gone without taking
-    it back, so the command's next step (its tests) does not go on beside another run's."""
+    it back, so the command's next step (its tests) runs at most a poll (LENT_WATCH_S while lent) beside another
+    run's."""
 
     def __init__(self, child, lock: test_lock.Queue):
         super().__init__(daemon=True)
         self.child, self.lock, self.done, self.stopped = child, lock, threading.Event(), False
 
     def run(self) -> None:
-        while not self.done.wait(WATCH_S):
-            if self.lock.lend_lost():
+        pause = WATCH_S
+        while not self.done.wait(pause):
+            own = self.lock.held is not None and self.lock.owns(self.lock.held)
+            if not own and self.lock.lend_lost():
                 self.stopped = True
                 stop(self.child)
                 return
+            pause = WATCH_S if own else LENT_WATCH_S
 
 
 def execute(q: test_lock.Queue, argv: list[str], cwd: str, env: dict, run: Run, popen=subprocess.Popen,
