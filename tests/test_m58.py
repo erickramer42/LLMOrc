@@ -108,6 +108,14 @@ class RunScoreTests(unittest.TestCase):
                 self.assertTrue(got["ship"].startswith(ship), got["ship"])
                 self.assertEqual(got["ship"] == "off", name == "a second false FAIL")
 
+    def test_no_ship_branch_is_picked_while_a_listed_clean_head_has_no_row(self):
+        listing = ([{"arm": "buggy", "head": f"b{i}"} for i in range(10)]
+                   + [{"arm": "clean", "head": f"c{i}"} for i in range(10)])
+        buggy = [row(f"b{i}", "buggy", "FAIL") for i in range(10)]
+        for clean in ([], [row(f"c{i}", "clean", "PASS") for i in range(9)]):
+            got = m58_verify.score(buggy + clean, listing, {})
+            self.assertTrue(got["ship"].startswith("undecided"), got["ship"])
+
     def test_the_score_reads_first_runs_labels_infra_and_missing_heads(self):
         listing = [{"arm": "buggy", "head": h} for h in ("a", "b", "c")] + [{"arm": "clean", "head": "d"}]
         got = m58_verify.score([row("a", "buggy", "FAIL"), row("a", "buggy", "PASS"),

@@ -457,24 +457,32 @@ def main(argv: Optional[List[str]] = None) -> None:
         print_listing([describe(f, profile) for f in manifest["fixtures"]])
         return
     if args.command == "run":
-        if args.runs < 1:
-            parser.error("--runs must be at least 1")
-        if args.engineer_model and not args.engineer:
-            parser.error("--engineer-model goes with --engineer")
-        if args.engineer and args.reviewer_model:
-            parser.error("--engineer samples no reviewer")
-        role, measure, name = (("auto_engineer", run_round1_engineer, args.engineer_model)
-                               if args.engineer else
-                               ("code_reviewer", run_round1_review, args.reviewer_model))
-        journal = step_journal.Journal(args.journal) if args.journal else None
-        with live_run(), agent_model(role, name) as model:
-            for fixture in select(manifest, args.fixture):
-                print(f"== {fixture['id']}: {fixture['proposal']}")
-                collect(measure, _summary, model,
-                        fixture["proposal"], read_input(str(fixture["diff_path"])), "",
-                        False, args.runs, str(fixture["index_path"]), manifest["name"],
-                        profile, journal)
+        _run(parser, args, manifest, profile)
         return
+    _score(args, manifest)
+
+
+def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, manifest: dict, profile) -> None:
+    if args.runs < 1:
+        parser.error("--runs must be at least 1")
+    if args.engineer_model and not args.engineer:
+        parser.error("--engineer-model goes with --engineer")
+    if args.engineer and args.reviewer_model:
+        parser.error("--engineer samples no reviewer")
+    role, measure, name = (("auto_engineer", run_round1_engineer, args.engineer_model)
+                           if args.engineer else
+                           ("code_reviewer", run_round1_review, args.reviewer_model))
+    journal = step_journal.Journal(args.journal) if args.journal else None
+    with live_run(), agent_model(role, name) as model:
+        for fixture in select(manifest, args.fixture):
+            print(f"== {fixture['id']}: {fixture['proposal']}")
+            collect(measure, _summary, model,
+                    fixture["proposal"], read_input(str(fixture["diff_path"])), "",
+                    False, args.runs, str(fixture["index_path"]), manifest["name"],
+                    profile, journal)
+
+
+def _score(args: argparse.Namespace, manifest: dict) -> None:
     sys.stdout.reconfigure(encoding="utf-8")
     records = load_records(args.records)
     engineer = [r for r in records if r[1]["metadata"].get("mode") == debate.ENGINEER_MODE]

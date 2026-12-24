@@ -222,6 +222,19 @@ class LabelTests(unittest.TestCase):
         err = {"subtype": "error_max_turns", "is_error": True, "result": "x", "total_cost_usd": 0}
         self.assertEqual(m54_labeler.label(ITEM, CODE, Calls(err, err))["status"], "failed")
 
+    def test_a_sent_back_call_that_fails_is_a_failed_row_and_runs_again(self):
+        bad = {**GOOD, "quote": "this line is not anywhere in the change"}
+        got = m54_labeler.label(ITEM, CODE, Calls(cli(bad), TimeoutError("t")))
+        self.assertEqual((got["label"], got["status"], got["calls"]), (None, "failed", 2))
+        self.assertIn("TimeoutError", got["error"])
+        blob = {"items": [ITEM], "code": {"k1": CODE}}
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "rows.jsonl"
+            m54_labeler.run_all(blob, out, 10.0, Calls(cli(bad), TimeoutError("t")), say=lambda s: None)
+            again = Calls(cli(GOOD))
+            rows = m54_labeler.run_all(blob, out, 10.0, again, say=lambda s: None)
+            self.assertEqual((len(again.sent), [r["label"] for r in rows]), (1, ["valid"]))
+
     def test_undecided_needs_no_quote(self):
         got = m54_labeler.label(ITEM, CODE, Calls(cli({"label": "undecided", "quote": "", "reason": "the caller is not shown"})))
         self.assertEqual((got["label"], got["calls"]), ("undecided", 1))

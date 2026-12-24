@@ -137,6 +137,16 @@ class RunTests(Fixture):
         self.run_all([unit(1, refused=True), unit(2)])
         self.assertEqual(len(self.calls), before)
 
+    def test_a_blocker_with_only_an_infra_row_is_run_again_and_scored_on_its_rerun(self):
+        infra = {"key": "k1", "claim": "c1", "outcome": "infra", "infra": ["LowMemory"], "called": True,
+                 "cost_usd": 0.5, "wall_s": 60, "run": None}
+        self.out.write_text(json.dumps(infra) + "\n", encoding="utf-8")
+        rows = self.run_all([unit(1)])
+        self.assertEqual([r["outcome"] for r in rows], ["infra", "fails"])
+        self.assertEqual(len([c for c in self.calls if c[0] != "steps"]), 1)
+        got = m63_repro.score(rows, [unit(1)], {"k1": "valid"}, {})
+        self.assertEqual((got["fails"], got["reachable"], got["by_outcome"]["infra"]), (1, 1, 0))
+
     def test_no_call_starts_when_the_spend_plus_one_call_cap_would_pass_the_run_cap(self):
         with mock.patch.object(m63_repro, "CAP_USD", 2.5):
             rows = self.run_all([unit(n) for n in range(1, 6)], worker=self.worker(cost=0.9))
@@ -264,6 +274,12 @@ class ScoreTests(unittest.TestCase):
         got = m63_repro.score(rows, listing, {"k1": "false", "k2": "valid"}, {})
         self.assertEqual((got["reachable"], got["fails_false"], got["by_outcome"]["refused"]), (2, ["c1"], 1))
         self.assertEqual((got["precision"], got["cover"]), (0.0, 0.0))
+
+    def test_an_infra_row_is_never_reachable_or_labeled(self):
+        listing = [unit(0), unit(1)]
+        got = m63_repro.score(self.rows(["infra", "fails"]), listing, {"k0": "valid", "k1": "valid"}, {})
+        self.assertEqual((got["runs"], got["reachable"], got["labeled"], got["valid"]), (2, 1, 1, 1))
+        self.assertEqual((got["cover"], got["by_outcome"]["infra"]), (1.0, 1))
 
     def test_the_labels_must_be_committed_before_a_score(self):
         with tempfile.TemporaryDirectory() as tmp:
