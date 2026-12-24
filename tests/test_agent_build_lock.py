@@ -469,13 +469,25 @@ class WaitingTests(BuildCase):
         self.ticket("/w/job", line="build")
         self.assertEqual(self.wait_of().kind, "slot")
 
-    def test_the_test_wait_names_the_test_lock_holder_or_that_it_is_gone(self):
+    def test_the_test_wait_names_the_lock_holder_else_the_live_ticket_ahead_else_a_free_lock(self):
+        """With no lock folder (lent to a nested build, or a run keeping the head through its memory floor) the run
+        waits behind the first live ticket ahead of it, so that ticket is named, never a gone holder."""
+        queue = self.root / "verify.queue"
+        queue.mkdir()
+        early = f"{time.time_ns() - 10 ** 9}-w{LIVE}-{LIVE}"
+        (queue / f"{time.time_ns() - 2 * 10 ** 9}-w{DEAD}-{DEAD}").write_text("/w/dead\n", encoding="utf-8")
         self.ticket("/w/job", line="verify")
-        self.assertEqual(self.wait_of().holder, "a holder that is gone")
+        self.assertEqual(self.wait_of().holder, "nobody, the lock is free")
+        (queue / early).write_text("/w/lender\n", encoding="utf-8")
+        self.assertEqual(self.wait_of().holder, "lender, first in line")
+        (self.root / "verify.lent").mkdir()
+        (self.root / "verify.lent" / early).write_text("4242\n", encoding="utf-8")
+        self.assertEqual(self.wait_of().holder, "lender, first in line, its lock lent to a build nested in its command")
         lock = self.root / "verify.lock"
         lock.mkdir()
-        (lock / "tree").write_text("/w/other\n", encoding="utf-8")
-        self.assertRegex(self.wait_of().holder, r"^other ")
+        for tree, holder in (("/w/other", r"^other "), (". (run)", r"^\. ")):
+            (lock / "tree").write_text(f"{tree}\n", encoding="utf-8")
+            self.assertRegex(self.wait_of().holder, holder)
 
     def test_the_holder_with_the_memory_mark_is_a_wait_for_memory_and_a_build_that_runs_is_not(self):
         folder = self.lock(winpid=LIVE)

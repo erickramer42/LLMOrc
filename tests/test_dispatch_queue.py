@@ -104,6 +104,21 @@ class Holds(unittest.TestCase):
         got, _ = self.blockers([rec("old", state="merged", pr=3, area="x")])
         self.assertIsNone(got["one"])
 
+    def test_per_area_lets_that_many_jobs_of_an_area_run_or_stay_open(self):
+        items, _ = dispatch_queue.parse([f"- {n} [ready: sonnet low area=x]" for n in "abc"])
+        old = "area x has a job running or an open pull request"
+        many = "area x has {} jobs running or open pull requests (per_area {})".format
+        open1, open2 = rec("p", state="armed", pr=3, area="x", pid=None), rec("q", state="draft", pr=4, area="x", pid=None)
+        cases = [(1, [], dict(a=None, b=old, c=old)),
+                 (2, [], dict(a=None, b=None, c=many(2, 2))),
+                 (2, [open1], dict(a=None, b=many(2, 2), c=many(2, 2))),
+                 (2, [open1, open2], dict(a=many(2, 2), b=many(2, 2), c=many(2, 2))),
+                 (3, [open1], dict(a=None, b=None, c=many(3, 3)))]
+        for per_area, records, want in cases:
+            with self.subTest(per_area=per_area, open=len(records)):
+                entries, _ = dispatch_queue.plan(items, records, 9, 9, per_area=per_area)
+                self.assertEqual({e.item.id: e.blocker for e in entries}, want)
+
     def test_a_job_waiting_on_an_answer_holds_its_area_and_its_open_pull_request_slot(self):
         got, _ = self.blockers([rec("old", state="question", area="x", pid=None)])
         self.assertIn("area x", got["one"])

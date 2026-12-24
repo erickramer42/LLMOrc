@@ -20,7 +20,7 @@ def _holder_builds(q: test_lock.Queue, tests: test_lock.Queue) -> bool:
     now = q.clock()
     return bool(trees) and any(
         path != q.ticket and build_lock.normal(test_lock.file_text(path)) in trees
-        and test_lock.ticket_alive(path, q.me, now, q.is_alive, q.windows, q.table)
+        and test_lock.ticket_alive(path, q.me, now, q.is_alive, q.windows, q.table, q.start_of)
         for path in (q.queue / name for name in q.listed(q.queue)))
 
 
@@ -51,7 +51,7 @@ def _keep_head(q: test_lock.Queue, tests: test_lock.Queue) -> bool:
     if lines[0] != "-":
         other = tests.queue / lines[0]
         if lines[0] in present and test_lock.ticket_alive(other, tests.me, tests.clock(), tests.is_alive,
-                                                          tests.windows, tests.table):
+                                                          tests.windows, tests.table, tests.start_of):
             return False
         lines = ["-", *_held_back(q, tests, lines[0])]
         test_lock.write_file(mark, "\n".join(lines) + "\n")
@@ -86,10 +86,15 @@ def take_both(slot: build_lock.BuildLock, tests: test_lock.Queue, priority: bool
     waits on a build of its own tree, which then goes by; and while it holds a build place its test ticket stays in
     line through the settle wait and the memory floor, so no tests-only run passes it there, as long as no other run
     does so too or has held back tests-only runs that have not gone through yet (`_keep_head`). A run that is not
-    urgent, or not the one, lets the test line by through those waits."""
+    urgent, or not the one, lets the test line by through those waits. A slot that counts in a pool takes its place in
+    the pool first, as a build does, and holds it through this wait: every run takes a pool place before a place in
+    the slot, so two such runs never wait on each other."""
     bound = BOUND_POLLS * test_lock.POLL_S if bound_s is None else bound_s
     build_prio = priority or slot.priority
     q = slot.q
+    if slot.pool is not None:
+        slot.pool.environ = slot.environ
+        slot.pool.take(build_prio, command, say)
     if tests.ticket is None:
         tests.enter(priority)
     if q.held is not None:
@@ -123,6 +128,8 @@ def take_both(slot: build_lock.BuildLock, tests: test_lock.Queue, priority: bool
                     return
                 slot.give_back()
                 gave += 1
+            q.say_gone(say)
+            tests.say_gone(say)
             text = f"{slot.what()}: {q.waiting_text(True)}; test lock: {tests.waiting_text(True)}"
             tests.say_once(say, f"both {text}", f"waiting for the build slot and the test lock together ({text})")
             (tests.sleep or time.sleep)(test_lock.POLL_S)
@@ -162,7 +169,7 @@ def inside(slot: build_lock.BuildLock, building: bool, priority: bool, command: 
         return run(env, ())
     try:
         slot.take(priority, command, say)
-        return run(slot.child_env(env), () if slot.nested else (slot.q,))
+        return run(slot.child_env(env), (() if slot.nested else (slot.q,)) + slot.pool_queues())
     finally:
         slot.drop()
 

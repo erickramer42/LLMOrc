@@ -8,7 +8,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from agent_tools import build_lock, mutate_changed, precheck, test_lock, turn
+from agent_tools import build_lock, build_paths, mutate_changed, precheck, proc_tree, test_lock, turn
 
 ENV = "AGENT_TOOLS_TURN_ROUTE"
 REQUIRED = ("queue", "args", "scope", "plans", "src_env", "sync", "wsl", "run")
@@ -74,22 +74,6 @@ def parse(section, queue: str) -> Route:
     if section["queue"] == queue:
         raise turn.TurnError(f"{at}.queue is another queue: the one whose slot may serve the run")
     return Route(**section)
-
-
-def _git(top: str, *args: str) -> str | None:
-    done = subprocess.run(["git", "--no-optional-locks", "-c", "core.quotepath=off", "-C", top, *args],
-                          capture_output=True, check=False)
-    return done.stdout.decode("utf-8", "replace") if done.returncode == 0 else None
-
-
-def changed(top: str, base: str) -> list | None:
-    """The paths changed since the merge base with `base`, uncommitted and untracked ones included; None when git cannot say."""
-    fork = _git(top, "merge-base", "HEAD", base)
-    tracked = _git(top, "diff", "--name-only", "--no-renames", fork.strip(), "--") if fork and fork.strip() else None
-    untracked = _git(top, "ls-files", "--others", "--exclude-standard")
-    if tracked is None or untracked is None:
-        return None
-    return [p for p in (tracked + untracked).splitlines() if p.strip()]
 
 
 def classify(argv: list, top: str, paths: list) -> dict | None:
@@ -162,8 +146,8 @@ def _routed(cfg: Route, other, alt, alt_q, regex: str, top: str, branch: str, en
 
 
 def serve(proj, q: test_lock.Queue, plan: turn.Plan, mode: str, extra: list, top: str, branch: str, env: dict,
-          slot: build_lock.BuildLock, say=build_lock.say_stderr, popen=subprocess.Popen,
-          run_process=precheck.run_process, paths=changed, scope=classify) -> turn.Run | None:
+          slot: build_lock.BuildLock, say=build_lock.say_stderr, popen=proc_tree.popen,
+          run_process=precheck.run_process, paths=build_paths.changed, scope=classify) -> turn.Run | None:
     """The routed run when the second slot served it; None when the run is the queue's own (no route, not opted in, other
     arguments, its own slot free at once so the second queue is never asked, a scope the second slot may not serve, or
     the queue's own slot free first, its place then held)."""
@@ -182,6 +166,10 @@ def serve(proj, q: test_lock.Queue, plan: turn.Plan, mode: str, extra: list, top
         raise turn.TurnError(f"turn.queues.{cfg.queue}.env has no {cfg.src_env}: the path of that queue's copy of the tree")
     if other.rule.name == plan.rule.name:
         return None
+    if other.rule.counts_in == plan.rule.name:
+        say(f"turn: this run stays on the {slot.rule.label()}: the {other.rule.label()} counts in it "
+            f"(turn.slots.{other.rule.name}.counts_in), so it frees no sooner")
+        return None
     where = turn.places(top, turn.main_tree(top), tempfile.gettempdir())
     alt_env = {**env, **{k: turn.expand(v, where) for k, v in other.env.items()}}
     code, out = run_process(cfg.wsl + [cfg.ready], top, alt_env)
@@ -191,7 +179,8 @@ def serve(proj, q: test_lock.Queue, plan: turn.Plan, mode: str, extra: list, top
         return None
     alt_q = test_lock.Queue(q.root, other.queue, q.me, is_alive=q.is_alive, clock=q.clock, sleep=q.sleep,
                             windows=q.windows, table=q.table)
-    alt = build_lock.BuildLock.of(alt_q, plan.min_free_gb, alt_env, other.rule, max_wait_s=plan.min_free_wait_s)
+    alt = build_lock.BuildLock.of(alt_q, plan.min_free_gb, alt_env, other.rule, other.rules.get(other.rule.counts_in),
+                                  max_wait_s=plan.min_free_wait_s)
     try:
         won = build_lock.first_free([slot, alt], turn._priority(q, branch, env), f"ctest -R {regex}"[:turn.STEP_CHARS], say)
         if won is slot:

@@ -20,6 +20,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from agent_tools import __main__ as cli  # noqa: E402
 from agent_tools import owner, round_digest, round_orphans  # noqa: E402
+from tasks import dispatch_state  # noqa: E402
 from tasks.projects import load_project  # noqa: E402
 
 NOW = datetime(2026, 12, 12, 17, 0, tzinfo=timezone.utc)
@@ -116,6 +117,9 @@ class FakeGh:
 class FakeRepo:
     commit = PRS[250][1]
 
+    def at(self, commit):
+        return self
+
     def lines(self, path):
         return None if path == "gone.cpp" else ["int x;", "the quoted code", "int y;"]
 
@@ -171,7 +175,7 @@ class DigestTest(Case):
     def test_every_part_reads_in_order(self):
         digest, fake = self.build()
         text = "\n".join(digest.lines())
-        self.assertEqual([s.name for s in digest.sections], ["prompts", "now", "sessions", "queue", "prs", "main", "orphans", "drift"])
+        self.assertEqual([s.name for s in digest.sections], ["questions", "prompts", "now", "sessions", "queue", "prs", "main", "orphans", "drift"])
         self.assertIn("v0.9.1 released", text)
         self.assertIn("havne2: 12-12: #257 REQUEST_CHANGES fix", text)
         self.assertIn("queue: not read (no action list yet", text)
@@ -187,8 +191,8 @@ class DigestTest(Case):
     def test_the_board_parts_print_only_with_board_and_a_quiet_prompts_part_prints_nothing(self):
         digest = round_digest.build(self.proj, self.records, FakeGh(), NOW)
         self.assertEqual([s.name for s in digest.sections],
-                         ["prompts", "queue", "prs", "main", "orphans", "drift"])
-        self.assertFalse([x for x in digest.lines() if x.startswith(("prompts", "now", "sessions"))])
+                         ["questions", "prompts", "queue", "prs", "main", "orphans", "drift"])
+        self.assertFalse([x for x in digest.lines() if x.startswith(("questions", "prompts", "now", "sessions"))])
 
     def test_drift_names_listed_open_pull_requests_github_closed_and_open_ones_without_a_lane(self):
         digest, fake = self.build()
@@ -215,6 +219,21 @@ class DigestTest(Case):
             "project": "havne", "written_utc": "2026-12-12T16:59:00Z", "items": [item]}), encoding="utf-8")
         queue = self.sections(self.build()[0])["queue"].lines
         self.assertEqual(queue, ["red: o/p#250 on author for 2 h 30 min: fix it; reviewed: REQUEST_CHANGES"])
+
+
+class QuestionTest(Case):
+    def test_a_dispatch_job_waiting_on_an_answer_heads_the_round_with_its_question_and_answer_command(self):
+        state = self.dir / "dispatch"
+        for item, rnd, kind, extra in (("uds", 0, "question", {}), ("leaned", 0, "question", {"queued": {"verb": "answer"}}),
+                                       ("done", 0, "merged", {}), ("uds", 1, "question", {})):
+            rec = dispatch_state.new_record(item, "task", "t", "sonnet", "high", False, None, rnd)
+            rec.update(state=kind, question=f"{item} which one? lean A", asked="2026-12-12T09:00:00-06:00", **extra)
+            dispatch_state.write(state, rec)
+        with mock.patch.object(round_digest.dispatch_config, "load", return_value=SimpleNamespace(state_dir=state, project="havne")):
+            digest, _ = self.build()
+        self.assertEqual(digest.lines()[1], 'questions: uds asked 2 h 0 min ago: uds which one? lean A; answer: '
+                                            'python -m tasks dispatch answer uds --text "<answer>" --project havne')
+        self.assertEqual(self.sections(self.build()[0])["questions"].lines, [])
 
 
 class StaleQueueTest(Case):
@@ -277,7 +296,7 @@ class BudgetTest(Case):
         answer = json.loads(out.getvalue())
         self.assertEqual((status, answer["version"], answer["project"]), (0, cli.VERSION, "havne"))
         self.assertEqual([s["name"] for s in answer["sections"]],
-                         ["prompts", "queue", "prs", "main", "orphans", "drift"])
+                         ["questions", "prompts", "queue", "prs", "main", "orphans", "drift"])
         self.assertLessEqual(answer["bytes"], round_digest.BUDGET)
 
 

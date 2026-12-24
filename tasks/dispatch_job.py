@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import BinaryIO, Callable, List, NamedTuple, Optional, Tuple
 
 from agent_tools import brief, brief_deep, mutants, turn_route
-from tasks import dispatch_budget, dispatch_docs, dispatch_env, dispatch_state
+from tasks import dispatch_budget, dispatch_docs, dispatch_env, dispatch_pool, dispatch_state
 from tasks.dispatch_config import Config
 from tasks.dispatch_env import Files
 from tasks.pr_github import JOB_VAR
@@ -79,7 +79,7 @@ LEFT = "Before it ended, the last round said what is left: {left}"
 UNCOMMITTED = "has uncommitted work"
 LOCKED = "is locked"
 LOCK_REASON = "dispatch: unfinished work"
-SETTLED = ("merged", "closed", "dropped", "stale", "reported", "done")
+SETTLED = dispatch_state.SETTLED
 DUE = {"red": "fix what each red job below shows",
        "conflict": "merge origin/{trunk} into the branch, resolve each conflict keeping what both sides mean, then build "
                    "and test the files that conflicted"}
@@ -271,6 +271,9 @@ def _retire(cfg: Config, rec: dict, before: str, run: Callable) -> Optional[Path
     if kept_tree(cfg, before):
         _git(Path(before), "checkout", "--detach", run=run)
         return None
+    if dispatch_pool.slot_of(cfg, before) is not None:
+        give_back(cfg, rec, Path(before), run)
+        return None
     _git(cfg.repo, "worktree", "remove", "--force", before, run=run)
     return None
 
@@ -338,6 +341,59 @@ def _area_start(cfg: Config, rec: dict, path: Path, run: Callable) -> Tuple[Path
     return path, False
 
 
+def _take_slot(cfg: Config, rec: dict, tree: Path, start: str, run: Callable) -> str:
+    """A claimed slot made, or a clean, unlocked one moved onto the job's new branch at `start` with every untracked file outside
+    the build folders cleaned; the reason it cannot be used, else an empty string."""
+    if not tree.exists():
+        _git(cfg.repo, "worktree", "add", "-b", rec["branch"], str(tree), start, run=run)
+        return ""
+    if leftover(tree, run):
+        return "is not a worktree git lists"
+    restore_mutants(tree)
+    why = holds_work(cfg, str(tree), run)
+    if why:
+        return why
+    _git(tree, "checkout", "-b", rec["branch"], start, run=run)
+    _git(tree, *dispatch_pool.clean_args(cfg), run=run)
+    return ""
+
+
+def _pool_start(cfg: Config, rec: dict, start: str, run: Callable) -> Optional[Path]:
+    """The first free pool slot that can be used, taken for a new task job with its build folders kept unless their key changed;
+    None, with the reason in the record's `pool` and on stderr, when the key command gives no key or no slot is free."""
+    if not cfg.warm_pool or rec.get("report"):
+        return None
+    found = dispatch_pool.keys(cfg, start, run)
+    reason = "the key command gave no key" if found is None else "every slot is taken"
+    for n in range(cfg.warm_pool.size if found is not None else 0):
+        tree = dispatch_pool.slot_path(cfg, n)
+        if not dispatch_pool.claim(cfg, n, rec):
+            continue
+        try:
+            why = _take_slot(cfg, rec, tree, start, run)
+            if not why:
+                for line in dispatch_pool.freshen(cfg, n, found):
+                    print(f"dispatch: {line}", file=sys.stderr)
+                rec["pool"] = f"slot {n}"
+                return tree
+        except Exception:
+            dispatch_pool.release(cfg, rec, n)
+            raise
+        dispatch_pool.release(cfg, rec, n)
+        print(f"dispatch: the pool worktree {tree} {why}: the next slot is tried", file=sys.stderr)
+    rec["pool"] = f"fresh: {reason}"
+    print(f"dispatch: no pool worktree for {rec['item']} ({reason}): a fresh worktree is made", file=sys.stderr)
+    return None
+
+
+def give_back(cfg: Config, rec: dict, tree: Path, run: Callable = subprocess.run) -> None:
+    """A pool slot returned at its job's end: detached while it still stands on the job's branch and its lock released, its build
+    folders kept; a slot a later job took is left as it is."""
+    if _git(tree, "rev-parse", "--abbrev-ref", "HEAD", run=run).strip() == rec["branch"]:
+        _git(tree, "checkout", "--detach", run=run)
+    dispatch_pool.release(cfg, rec, dispatch_pool.slot_of(cfg, tree))
+
+
 def _joined(cfg: Config, rec: dict, tree: Path, run: Callable) -> bool:
     """Whether the earlier batch member's worktree, clean, unlocked and at the batch branch's remote head, now stands on this
     job's new branch with its build files kept; False leaves it as it is and a fresh one is made."""
@@ -357,7 +413,8 @@ def make_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Pat
     member before it's clean worktree taken at that head), or on the existing branch for a fix or a resumed retry;
     a fix round takes the earlier round's clean worktree with its build files when it can be moved to the remote head, and any
     other worktree an earlier round kept is removed first (an area's kept one detached), since a branch is checked out once;
-    with dispatch.area_trees a new task job of an area starts in the area's kept worktree (see _area_start)."""
+    with dispatch.area_trees a new task job of an area starts in the area's kept worktree (see _area_start), and with
+    dispatch.warm_pool any other new task job starts in a free pool slot (see _pool_start)."""
     if rec.get("retry") == "reuse":
         kept = Path(rec.get("prev_worktree") or "")
         if not kept.is_dir():
@@ -391,6 +448,9 @@ def make_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Pat
     else:
         fetch(cfg, run=run)
         path, taken = _area_start(cfg, rec, path, run)
+        pooled = None if taken or rec.get("area_tree") == "made" else _pool_start(cfg, rec, start, run)
+        if pooled:
+            return pooled
         if not taken:
             _git(cfg.repo, "worktree", "add", "-b", rec["branch"], str(path), start, run=run)
     return path
@@ -411,6 +471,9 @@ def remove_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> N
     if kept_tree(cfg, tree):
         if _git(Path(tree), "rev-parse", "--abbrev-ref", "HEAD", run=run).strip() == rec["branch"]:
             _git(Path(tree), "checkout", "--detach", run=run)
+        return
+    if dispatch_pool.slot_of(cfg, tree) is not None:
+        give_back(cfg, rec, Path(tree), run)
         return
     try:
         _git(cfg.repo, "worktree", "remove", "--force", tree, run=run)

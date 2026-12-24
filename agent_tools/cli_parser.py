@@ -150,6 +150,12 @@ def _add_range_commands(sub) -> None:
     wc.add_argument("--kind", choices=("prose", "dead-code", "docs"), default="prose", help="the one fix kind on the branch: prose (keyboard characters, renamed pins), docs (a moved path, a renamed flag or subcommand, a drifted count, each only when its finding clears) or dead-code (static functions nothing references and unused includes, kept when the unit still compiles; needs weekly_cleanup.compile_db or compile_cmd)")
     wc.add_argument("--install", action="store_true", help="print the schtasks line for a nightly drift pass; registers nothing")
     wc.add_argument("--body-file", help="write the pull request body here instead of printing it")
+    br = sub.add_parser("backup-remote", help="Pair a project with a backup git host: a bare repository there mirroring GitHub on a cron line, a backup remote and two push URLs in the clone; a dry run unless --apply")
+    br.add_argument("--project", required=True, help="the projects.json project (needs github)")
+    br.add_argument("--host", required=True, help="the backup host, such as user@backup-host")
+    br.add_argument("--path", help="the bare repository under the host's home (default: git/<project>.git)")
+    br.add_argument("--remote-name", help="the clone's backup remote (default: the host's first name label, else backup)")
+    br.add_argument("--apply", action="store_true", help="run each missing step; without it every step is printed with whether it is done")
 
 
 def _add_pr_commands(sub) -> None:
