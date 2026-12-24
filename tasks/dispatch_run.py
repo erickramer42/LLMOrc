@@ -262,6 +262,8 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
     log = cfg.state_dir / "logs" / f"{rec['item']}-{rec['round']}.stream.log"
     try:
         free = dispatch_job.free_gb()
+        if cfg.min_free_gb and (not isinstance(free, (int, float)) or free != free):
+            raise dispatch_job.Transient(f"memory: free memory cannot be read, so min_free_gb {cfg.min_free_gb:g} holds the start")
         if free is not None and free < cfg.min_free_gb:
             raise dispatch_job.Transient(f"memory: {free:.1f} GB free is under min_free_gb {cfg.min_free_gb:g}")
         files = dispatch_env.build(cfg, rec, run)

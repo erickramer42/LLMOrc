@@ -3,6 +3,7 @@
 import clean_env  # noqa: F401  # isort: skip
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -14,7 +15,7 @@ for p in (TESTS.parent, TESTS):
         sys.path.insert(0, str(p))
 
 from tasks import board as board_module  # noqa: E402
-from tasks import board_worktrees, pool_live, pr_service, worker_pool  # noqa: E402
+from tasks import board_files, board_worktrees, pool_live, pr_service, worker_pool  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.projects import ProjectError, SplitRule, load_project  # noqa: E402
 from test_tasks import FINDING, BoardTestCase, _git, at, item, stamp  # noqa: E402
@@ -78,6 +79,15 @@ class ClaimLeaseTests(BoardTestCase):
                 self.board.submit("second_read", "demo", self.head,
                                   {"findings": [{**FINDING, "claim": text}]})
         self.assertEqual(self.board.list(), [])
+
+    def test_a_denylist_line_also_meets_a_number_leaf_and_a_key_with_its_value(self):
+        proj = mock.Mock()
+        proj.name = "demo"
+        proj.deny_patterns.return_value = [re.compile("5551234567"), re.compile(r"password\W+hunter2")]
+        for name, value in (("number leaf", {"items": [{"line": 5551234567}]}), ("key and value", {"password": "hunter2"})):
+            with self.subTest(name), self.assertRaisesRegex(TaskError, "denylist"):
+                board_files._deny(proj, value, "the read")
+        board_files._deny(proj, {"items": [{"line": 12}], "note": "fine"}, "the read")
 
     def test_a_lock_taken_over_as_stale_is_never_deleted_by_its_first_holder(self):
         lock = self.tmp / "held.lock"

@@ -65,6 +65,10 @@ class Gate(unittest.TestCase):
             ("other text", lambda *a, **k: completed("hello\n"), "cannot be read"),
             ("no server", lambda *a, **k: completed("", 1, "Error: could not connect to ollama app, is it running?"), None),
             ("nothing loaded", lambda *a, **k: completed(TABLE), None),
+            ("a size in TB", lambda *a, **k: completed(TABLE + "big:latest abc123 1.2 TB 100% GPU Forever\n"), "cannot be read"),
+            ("an extra column", lambda *a, **k: completed(TABLE + "qwen3:14b a1b2c3 sha256:ff 9.7 GB 100% GPU Forever\n"), "cannot be read"),
+            ("a comma size", lambda *a, **k: completed(TABLE + "qwen3:14b a1b2c3 9,7 GB 100% GPU Forever\n"), "cannot be read"),
+            ("a good row beside a bad one", lambda *a, **k: completed(row + "big:latest abc123 1.2 TB 100% GPU Forever\n"), "cannot be read"),
             ("a model loaded", lambda *a, **k: completed(row), "the GPU holds ollama qwen3:14b 11 GB"),
         ]
         cfg = make_config(self.root, wait_gpu=True)
@@ -101,9 +105,11 @@ class HubReads(unittest.TestCase):
         self.assertEqual(hub('[{"number": 7}]').for_branch("b"), [7])
 
     def test_the_open_pull_requests_read_refuses_an_unreadable_answer_or_a_full_list(self):
-        full = json.dumps([{"number": n, "headRefName": f"b{n}", "files": []} for n in range(100)])
-        self.refused(lambda h: h.open_pulls(), [("the list is full", full), ("no number", '[{"files": []}]')])
-        self.assertEqual(hub('[{"number": 7, "headRefName": "b", "files": [{"path": "a.py"}]}]').open_pulls(),
+        full = json.dumps([{"number": n, "headRefName": f"b{n}", "files": [], "changedFiles": 0} for n in range(100)])
+        cut = '[{"number": 7, "headRefName": "b", "files": [{"path": "a.py"}], "changedFiles": 2}]'
+        self.refused(lambda h: h.open_pulls(), [("the list is full", full), ("no number", '[{"files": [], "changedFiles": 0}]'),
+                                                 ("a cut file list", cut), ("no file count", '[{"number": 7, "files": []}]')])
+        self.assertEqual(hub('[{"number": 7, "headRefName": "b", "files": [{"path": "a.py"}], "changedFiles": 1}]').open_pulls(),
                          [{"number": 7, "branch": "b", "files": ["a.py"]}])
 
     def test_the_person_review_read_refuses_an_unreadable_answer_and_reads_every_page(self):
