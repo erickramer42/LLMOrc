@@ -174,7 +174,7 @@ def inside(slot: build_lock.BuildLock, building: bool, priority: bool, command: 
            run: Callable[[dict, tuple], int], say=print) -> int:
     """A turn nested in a command that holds this queue's test lock (`test_lock.lent`: the marker's nonce is the lock
     folder's and its holder runs) runs under that hold and takes no test lock, so it never waits on the run it sits
-    inside, a pre-push precheck under `turn --run -- git push` say; a step that builds takes the slot as any build
+    inside, a mutation run started by a verify command say; a step that builds takes the slot as any build
     nested in that command does, the test lock lent to the line while it waits for the slot or memory."""
     if not building:
         return run(env, ())
