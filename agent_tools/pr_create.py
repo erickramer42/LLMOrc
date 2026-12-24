@@ -1,5 +1,6 @@
 """gh pr create behind the prose rules: a title or body a rule hits is refused before anything posts."""
 
+import re
 import subprocess
 import sys
 from typing import List, Optional
@@ -7,7 +8,9 @@ from typing import List, Optional
 from agent_tools import prose_check, prose_tells
 from tasks import stop_writes
 
-TEXT_FLAGS = ("-t", "-b", "-F", "-e", "-w", "--title", "--body", "--body-file", "--fill", "--editor", "--web", "--template")
+TEXT_FLAGS = ("-t", "-b", "-F", "-f", "-e", "-w", "-T", "--title", "--body", "--body-file", "--fill", "--editor",
+              "--web", "--template")
+BUNDLE = re.compile(r"-[A-Za-z]{2,}")
 FLAG_FIX = "pass the text with --title and --body-file only, so the rules read what posts"
 
 
@@ -15,7 +18,8 @@ def own_text_flag(gh_args: List[str]) -> Optional[str]:
     """The first extra flag that would set the title or body (or skip them) outside the checked text."""
     for arg in gh_args:
         flag = arg.split("=", 1)[0]
-        if flag in TEXT_FLAGS or flag.startswith("--fill") or (len(arg) > 2 and arg[:2] in ("-t", "-b", "-F")):
+        bundled = BUNDLE.fullmatch(flag) and any(f"-{c}" in TEXT_FLAGS for c in flag[1:])
+        if flag in TEXT_FLAGS or flag.startswith("--fill") or bundled or (len(arg) > 2 and arg[:2] in ("-t", "-b", "-F")):
             return arg
     return None
 

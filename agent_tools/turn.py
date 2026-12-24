@@ -8,6 +8,7 @@ import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Optional
 
 from agent_tools import VERSION, build_lock, build_slots, lane_config, lane_status, mutants, test_lock
 
@@ -222,14 +223,19 @@ def _none(key: str, run: Run) -> int:
     return 2
 
 
-def _git(cwd: str, *args: str) -> str:
+def _try_git(cwd: str, *args: str) -> Optional[str]:
     done = subprocess.run(["git", "--no-optional-locks", "-C", cwd, *args], capture_output=True, check=False)
-    return done.stdout.decode("utf-8", "replace").strip() if done.returncode == 0 else ""
+    return done.stdout.decode("utf-8", "replace").strip() if done.returncode == 0 else None
+
+
+def _git(cwd: str, *args: str) -> str:
+    return _try_git(cwd, *args) or ""
 
 
 def write_result(path: str, cwd: str, run: Run) -> None:
     """sha, tree, dirty, mode, status, rc and each step, one key=value a line, written whole or not at all."""
-    dirty = "1" if _git(cwd, "status", "--porcelain", "-uno") else "0"
+    status = _try_git(cwd, "status", "--porcelain", "-uno")
+    dirty = "unknown" if status is None else "1" if status else "0"
     lines = [f"sha={_git(cwd, 'rev-parse', 'HEAD')}", f"tree={_git(cwd, 'write-tree')}", f"dirty={dirty}",
              f"mode={run.mode}", f"status={'ok' if run.rc == 0 else 'fail'}", f"rc={run.rc}"]
     lines += [f"step={s}" for s in run.steps]

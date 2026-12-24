@@ -13,6 +13,7 @@ from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 from agent_tools import generated_files, mutants, precheck_checks, stale_pins, ui_screens, weakened_tests
 
 WORKFLOW = ".github/workflows/ci.yml"
+NOT_READ = "not read: git diff failed"
 TIDY_SCRIPT = "scripts/tidy.sh"
 TIDY_PIN = ".github/clang-tidy-requirements.txt"
 TREES = ("build-tidy-qt", "build-tidy")
@@ -465,6 +466,8 @@ def _run_tidy(repo: str, binary: str, database: Dict[str, str], targets: List[st
 def stale_check(repo: str, base: str, head: str, run: Runner) -> Optional[Result]:
     """A warning naming each test line that still holds a literal the range removed; None when none does."""
     stale = stale_pins.find(lambda args: run(["git", "--no-optional-locks", "-C", repo, *args], repo, None), base, head)
+    if stale.unread:
+        return Result("stale-pins", "note", [NOT_READ])
     return Result("stale-pins", "warn", stale_pins.describe(stale)) if stale.hits else None
 
 
@@ -475,6 +478,8 @@ def weakened_check(repo: str, base: str, head: str, run: Runner, test_paths: Tup
         return run(["git", "--no-optional-locks", "-C", repo, *args], repo, None)
 
     found = weakened_tests.find(git, base, head, test_paths)
+    if found is None:
+        return Result("weakened-tests", "note", [NOT_READ])
     if not found:
         return None
     reasons = weakened_tests.pruned(git, base, head)

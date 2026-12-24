@@ -169,7 +169,8 @@ def _order(plan: list[Step], done: dict, device_count: int | None) -> list[Step]
     """A step recorded done is done; a step neither done nor red is skipped
     when a later step is done. The first step neither done nor
     skipped is ready when only a record can say it is done, else it keeps
-    what its facts say; the phone install there is skipped with no device.
+    what its facts say; the phone install there is skipped with no device
+    and red when the device check cannot run.
     Each later step neither done nor red waits on it."""
     for step in plan:
         if step.key in done and step.status != RED:
@@ -185,10 +186,11 @@ def _order(plan: list[Step], done: dict, device_count: int | None) -> list[Step]
             if step.status != RED:
                 step.status, step.why = WAITING, f"after {first.title}"
             continue
-        if step.key == "phone" and not device_count:
-            step.status = SKIPPED
-            step.why = "no device" if device_count == 0 else "the device check could not run"
+        if step.key == "phone" and device_count == 0:
+            step.status, step.why = SKIPPED, "no device"
             continue
+        if step.key == "phone" and device_count is None:
+            step.status, step.why = RED, "the device check could not run"
         if step.status == PENDING:
             step.status, step.why = READY, "the steps before it are done"
         first = step

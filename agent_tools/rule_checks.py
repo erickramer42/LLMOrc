@@ -34,6 +34,8 @@ class Context:
         """Tracked files with a suffix (a git checkout) or else every file not in a build, vendor or git folder."""
         if (self.root / ".git").exists():
             done = subprocess.run(["git", "ls-files", "-z"], cwd=self.root, capture_output=True, check=False)
+            if done.returncode:
+                raise ValueError(f"cannot list the files of {self.root}: {done.stderr.decode('utf-8', 'replace').strip()}")
             names = [n for n in done.stdout.decode("utf-8", "replace").split("\0") if n]
         else:
             names = [p.relative_to(self.root).as_posix() for p in sorted(self.root.rglob("*"))
