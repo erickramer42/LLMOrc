@@ -279,6 +279,48 @@ def _render(sections: list, budget: int) -> Tuple[str, int, list, bool]:
     return context_text, kept, line_ends, truncated
 
 
+def _pack_sections(code_diff: str, index: dict, facts: bool,
+                   read_base: Optional[pack_facts.BaseReader], changed, ref_ids,
+                   removed) -> Tuple[list, list, dict]:
+    """The pack's sections in priority order, the omitted names, and the
+    matches per section for the report."""
+    sections, omitted = [], []
+
+    def add_section(key: str, title: str, entry_lines: List[str]) -> None:
+        """Queue a section under its report key; an empty one is left out."""
+        if entry_lines:
+            sections.append((key, title, entry_lines))
+
+    mod_files, file_lines = _file_lines(index, changed, removed)
+    add_section("modified_files", "MODIFIED FILES (machine-written summaries "
+                "of the indexed version)", file_lines)
+    fact_lines = (pack_facts.diff_facts(code_diff, index, read_base or pack_facts.env_reader())
+                  if facts else [])
+    add_section("facts", pack_facts.SECTION_TITLE, fact_lines)
+    type_hits, const_hits = _referenced_entries(index, ref_ids, changed, removed, omitted)
+    add_section("types", "KNOWN TYPES",
+                [_type_line(t) for t in type_hits[:MAX_TYPES]])
+    add_section("constants", "CONSTANTS",
+                [f"{c['name']} = {c['value']} ({c['kind']})"
+                 for c in const_hits[:MAX_CONSTANTS]])
+    all_sites = index.get("callsites", [])
+    call_sites = _changed_call_sites(all_sites, changed, removed, omitted)
+    add_section("call_sites", "QUEUED CONNECTION CALL SITES (indexed line numbers)",
+                [_callsite_line(cs) for cs in call_sites[:MAX_CALL_SITES]])
+
+    related_sites = _related_call_sites(all_sites, type_hits, changed)
+    add_section("related_call_sites", "RELATED CALL SITES (TYPE DEFINITIONS)",
+                [_callsite_line(cs) for cs in related_sites[:MAX_RELATED_CALL_SITES]])
+
+    add_section("omitted", "OMITTED (indexed entries this diff removes or "
+                "rewrites)", omitted)
+    matches = {"modified_files": mod_files, "types": type_hits,
+               "constants": const_hits, "call_sites": call_sites,
+               "related_call_sites": related_sites,
+               **({"facts": fact_lines} if facts else {})}
+    return sections, omitted, matches
+
+
 def build_context_pack(code_diff: str, index: dict, budget: int = PACK_BUDGET,
                        facts: Optional[bool] = None,
                        read_base: Optional[pack_facts.BaseReader] = None) -> Tuple[str, dict]:
@@ -326,46 +368,13 @@ def build_context_pack(code_diff: str, index: dict, budget: int = PACK_BUDGET,
     changed = diff_paths(code_diff)
     ref_ids = _referenced_identifiers(code_diff)
     removed = {n for n in removed_identifiers(code_diff) if code_like(n)}
-    sections, omitted = [], []
-
-    def add_section(key: str, title: str, entry_lines: List[str]) -> None:
-        """Queue a section under its report key; an empty one is left out."""
-        if entry_lines:
-            sections.append((key, title, entry_lines))
-
-    mod_files, file_lines = _file_lines(index, changed, removed)
-    add_section("modified_files", "MODIFIED FILES (machine-written summaries "
-                "of the indexed version)", file_lines)
-    fact_lines = (pack_facts.diff_facts(code_diff, index, read_base or pack_facts.env_reader())
-                  if facts else [])
-    add_section("facts", pack_facts.SECTION_TITLE, fact_lines)
-    type_hits, const_hits = _referenced_entries(index, ref_ids, changed, removed, omitted)
-    add_section("types", "KNOWN TYPES",
-                [_type_line(t) for t in type_hits[:MAX_TYPES]])
-    add_section("constants", "CONSTANTS",
-                [f"{c['name']} = {c['value']} ({c['kind']})"
-                 for c in const_hits[:MAX_CONSTANTS]])
-    all_sites = index.get("callsites", [])
-    call_sites = _changed_call_sites(all_sites, changed, removed, omitted)
-    add_section("call_sites", "QUEUED CONNECTION CALL SITES (indexed line numbers)",
-                [_callsite_line(cs) for cs in call_sites[:MAX_CALL_SITES]])
-
-    related_sites = _related_call_sites(all_sites, type_hits, changed)
-    add_section("related_call_sites", "RELATED CALL SITES (TYPE DEFINITIONS)",
-                [_callsite_line(cs) for cs in related_sites[:MAX_RELATED_CALL_SITES]])
-
-    # Section 5: what was left out, by name only, so its absence reads as
-    # deliberate rather than as a gap in the index
-    add_section("omitted", "OMITTED (indexed entries this diff removes or "
-                "rewrites)", omitted)
+    sections, omitted, matches = _pack_sections(
+        code_diff, index, facts, read_base, changed, ref_ids, removed)
 
     context_text, kept, line_ends, truncated = _render(sections, budget)
     report["used"] = len(context_text)
     # Matches per section; the caps and truncation decide what is shown.
-    _count(report, {"modified_files": mod_files, "types": type_hits,
-                    "constants": const_hits, "call_sites": call_sites,
-                    "related_call_sites": related_sites,
-                    **({"facts": fact_lines} if facts else {})}, omitted, line_ends, kept)
+    _count(report, matches, omitted, line_ends, kept)
     report["truncated"] = truncated
 
     return (context_text, report)

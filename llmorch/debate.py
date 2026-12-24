@@ -528,6 +528,44 @@ def _notify(on_progress: Optional[Callable[[dict], None]], **event) -> None:
         log.warning(f"WARNING: progress callback failed: {type(exc).__name__}: {exc}")
 
 
+def _debate_rounds(setup: _Setup, proposal: str, code_diff: str,
+                   resume_rounds: Optional[List[dict]], journal_path: Optional[str],
+                   on_progress: Optional[Callable[[dict], None]],
+                   on_round: Optional[Callable[[List[dict]], None]]):
+    """The debate's rounds, after any resumed ones: (round_history, {},
+    agent_failures, final_verdict)."""
+    round_history: List[dict] = list(resume_rounds or [])
+    agent_failures: List[str] = []
+    final_verdict = None
+    critiques = _critiques_section(round_history[-1]) if round_history else ""
+    kept = journal_path or config.HOSTED_CHECK_JOURNAL
+    checker = (hosted_check.Checker(journal=step_journal.Journal(kept) if kept else None,
+                                    decisions=setup.profile.decisions.text)
+               if config.HOSTED_CHECK else None)
+    for round_num in range(len(round_history) + 1, MAX_DEBATE_ROUNDS + 1):
+        entry = _run_round(setup, proposal, round_num, critiques=critiques,
+                           on_progress=on_progress)
+        if checker is not None:
+            entry = hosted_check.check_round(entry, code_diff, setup.pack_text, checker)
+        round_history.append(entry)
+
+        agent_failures = _agent_failures(entry)
+        if agent_failures:
+            final_verdict = AGENT_FAILURE_VERDICT
+            break
+
+        final_verdict = _judge(entry)
+        if final_verdict:
+            break
+
+        critiques = _critiques_section(entry)
+        if on_round is not None and round_num < MAX_DEBATE_ROUNDS:
+            on_round(list(round_history))
+    if final_verdict is None:
+        final_verdict = MAX_ROUNDS_VERDICT
+    return round_history, {}, agent_failures, final_verdict
+
+
 def run_debate(proposal: str, code_diff: str = "", code_context: str = "",
                header_artifact: bool = False,
                index_path: Optional[str] = None,
@@ -568,39 +606,8 @@ def run_debate(proposal: str, code_diff: str = "", code_context: str = "",
         raise ValueError(f"not a debate id: {debate_id!r}")
 
     def rounds_fn(setup: _Setup):
-        round_history: List[dict] = list(resume_rounds or [])
-        agent_failures: List[str] = []
-        final_verdict = None
-        critiques = _critiques_section(round_history[-1]) if round_history else ""
-        kept = journal_path or config.HOSTED_CHECK_JOURNAL
-        checker = (hosted_check.Checker(journal=step_journal.Journal(kept) if kept else None,
-                                        decisions=setup.profile.decisions.text)
-                   if config.HOSTED_CHECK else None)
-        for round_num in range(len(round_history) + 1, MAX_DEBATE_ROUNDS + 1):
-            entry = _run_round(setup, proposal, round_num, critiques=critiques,
-                               on_progress=on_progress)
-            if checker is not None:
-                entry = hosted_check.check_round(entry, code_diff, setup.pack_text, checker)
-            round_history.append(entry)
-
-            # Fail closed on unusable agent output
-            agent_failures = _agent_failures(entry)
-            if agent_failures:
-                final_verdict = AGENT_FAILURE_VERDICT
-                break
-
-            final_verdict = _judge(entry)
-            if final_verdict:
-                break
-
-            # Feed the critiques back: the next round's transcript shows this
-            # round's replies, and only this round's, after the code
-            critiques = _critiques_section(entry)
-            if on_round is not None and round_num < MAX_DEBATE_ROUNDS:
-                on_round(list(round_history))
-        if final_verdict is None:
-            final_verdict = MAX_ROUNDS_VERDICT
-        return round_history, {}, agent_failures, final_verdict
+        return _debate_rounds(setup, proposal, code_diff, resume_rounds,
+                              journal_path, on_progress, on_round)
 
     run = _run_mode(DEBATE_MODE, debate_id, MAX_DEBATE_ROUNDS, rounds_fn, proposal,
                     code_diff, code_context, header_artifact, index_path,
