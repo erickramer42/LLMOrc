@@ -12,7 +12,7 @@ from typing import List, Optional
 
 from mcp.server.transport_security import TransportSecuritySettings
 
-from mcp_server.guard import HttpRefusals
+from mcp_server.guard import AuditLog, HttpRefusals
 from mcp_server.health import HealthEndpoints
 from mcp_server.metrics import MetricsEndpoint
 from mcp_server.server import Settings, build_server
@@ -86,13 +86,22 @@ def build_app(opts: HttpOptions, settings: Optional[Settings] = None, queue=None
     return HealthEndpoints(app, lambda: store.in_states("queued")), server
 
 
+async def _misdirected(scope, receive, send):
+    await send({"type": "http.response.start", "status": 421,
+                "headers": [(b"content-type", b"text/plain; charset=utf-8")]})
+    await send({"type": "http.response.body", "body": b"misdirected\n"})
+
+
 class WebRoutes:
     """ASGI dispatch: /api and /ui go to the web app (ADR-0015) after the
-    same Host check the MCP endpoint makes; everything else to the MCP app."""
+    same Host check the MCP endpoint makes; everything else to the MCP app.
+    A Host refused here is written to audit as an http_refused line, as one
+    refused before MCP is; the web app audits its own 401 and 403."""
 
-    def __init__(self, mcp_app, web_app, allowed_hosts: List[str]):
+    def __init__(self, mcp_app, web_app, allowed_hosts: List[str], audit: AuditLog):
         self.mcp_app, self.web_app = mcp_app, web_app
         self.allowed = set(allowed_hosts)
+        self.refuse = HttpRefusals(_misdirected, audit)
 
     async def __call__(self, scope, receive, send):
         path = scope.get("path") or ""
@@ -100,9 +109,7 @@ class WebRoutes:
             return await self.mcp_app(scope, receive, send)
         host = dict(scope.get("headers") or []).get(b"host", b"").decode("latin-1")
         if host not in self.allowed:
-            await send({"type": "http.response.start", "status": 421,
-                        "headers": [(b"content-type", b"text/plain; charset=utf-8")]})
-            return await send({"type": "http.response.body", "body": b"misdirected\n"})
+            return await self.refuse(scope, receive, send)
         await self.web_app(scope, receive, send)
 
 
@@ -113,7 +120,8 @@ def _with_web(app, server, settings: Settings, allowed_hosts: List[str]):
     except ImportError:
         return app
     return WebRoutes(app, build_web_app(server, TokenStore(settings.tokens_path),
-                                        settings.transcripts_dir), allowed_hosts)
+                                        settings.transcripts_dir), allowed_hosts,
+                     server.guard.audit)
 
 
 def serve(opts: HttpOptions) -> None:

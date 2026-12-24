@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Optional
 
-from llmorch import debate
+from llmorch import agent_client, debate
 from llmorch.adjudication import JUDGE_VERSION
 from llmorch.config import MODELS, ROLE_PROVIDERS
 from llmorch.retrieval import PACK_FORMAT_VERSION
@@ -111,7 +111,8 @@ class ReviewQueue:
     holder names this server in the lease table (unique among live servers;
     a restart that reuses it takes its own jobs back at once; without one,
     start takes the lowest free worker slot of the store, whose name a
-    restart gets again, else a random name); a lease lasts lease_seconds past each checkpoint or agent call;
+    restart gets again, else a random name); a lease lasts lease_seconds
+    past each checkpoint, agent call, model request or hosted check;
     poll_seconds is how often the store is read for other servers' jobs."""
 
     def __init__(self, records_dir: Path, interface: dict,
@@ -457,6 +458,13 @@ class ReviewQueue:
         self._update(record_id, round=event.get("round"), agent=event.get("agent"))
         self._held_write(record_id)
 
+    def _renew(self, record_id: str) -> None:
+        """Move the lease on as a model request or hosted check starts, so it
+        need outlast only one of them; a store fault never fails the request,
+        and a lost lease is found at the next checkpoint."""
+        with suppress(sqlite3.Error):
+            self._held_write(record_id)
+
     def _run_job(self, job: dict, events: list) -> Optional[dict]:
         record_id = job["record_id"]
         proposal, code_diff, code_context, header, index_path = job["args"]
@@ -467,13 +475,14 @@ class ReviewQueue:
         if resumed:
             interface["resumed_after_round"] = len(resumed)
         try:
-            result = self._run(
-                proposal, code_diff, code_context, header_artifact=header,
-                index_path=index_path, debate_id=record_id,
-                records_dir=self._dir(job),
-                on_progress=lambda e: self._progress(record_id, events, e),
-                interface=interface, resume_rounds=resumed or None,
-                on_round=lambda rounds: self._checkpoint(record_id, rounds))
+            with agent_client.requests_noted(lambda: self._renew(record_id)):
+                result = self._run(
+                    proposal, code_diff, code_context, header_artifact=header,
+                    index_path=index_path, debate_id=record_id,
+                    records_dir=self._dir(job),
+                    on_progress=lambda e: self._progress(record_id, events, e),
+                    interface=interface, resume_rounds=resumed or None,
+                    on_round=lambda rounds: self._checkpoint(record_id, rounds))
         except _Canceled:
             self._finish(record_id, CANCELED, None)
             return None
