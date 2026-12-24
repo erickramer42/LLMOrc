@@ -31,9 +31,28 @@ def builtin(trunk: str) -> List[dict]:
     ]
 
 
-def merged(cfg: Config, safety: bool = False, report: bool = False, batch: bool = False) -> dict:
-    """The built-in rules (a safety job's and a batch job's add no pull request create: the runner opens it; a report job's add no push and no pull request create) plus the project's job-only deny file, whose ids may not repeat a built-in one."""
+END = r"(?=[\s;&|)'\"]|$)"
+
+
+def own_branch(branch: str) -> dict:
+    """The rule that refuses a push naming a branch other than the job's own: a refspec's destination after the colon, a
+    refs/heads/ name or a bare dispatch/ name. The runner looks for the pull request by the job's branch name only, so a
+    push to any other name ends the job with no pull request found."""
+    own = re.escape(branch)
+    other = rf"(?!(?:refs/heads/)?{own}{END})[^\s;&|:)'\"]+"
+    return {"id": "job-own-branch", "tools": ["shell"],
+            "match": rf"\bgit\b[^\n;&|]*\bpush\b[^\n;&|]*?(?::(?!//){other}|(?<![\w/:-])(?=refs/heads/|dispatch/){other})",
+            "message": f"push only this job's own branch {branch}: git push -u origin HEAD:refs/heads/{branch}; the runner "
+                       "finds the pull request by that name alone"}
+
+
+def merged(cfg: Config, safety: bool = False, report: bool = False, batch: bool = False, branch: str = "") -> dict:
+    """The built-in rules (a safety job's and a batch job's add no pull request create: the runner opens it; a report job's
+    add no push and no pull request create; a job with a branch adds a push to its branch only) plus the project's
+    job-only deny file, whose ids may not repeat a built-in one."""
     rules = builtin(cfg.trunk)
+    if branch and not report:
+        rules.append(own_branch(branch))
     if safety or batch:
         rules.append({"id": "job-no-pr-create", "tools": ["shell"], "match": r"(?i)\bpr\s+create\b",
                       "message": f"a {'safety' if safety else 'batch'} job never opens its pull request: write the body to the body file and stop; the runner opens the draft"})
@@ -57,7 +76,7 @@ def merged(cfg: Config, safety: bool = False, report: bool = False, batch: bool 
     return {"rules": rules}
 
 
-def write(cfg: Config, path: Path, safety: bool = False, report: bool = False, batch: bool = False) -> Path:
+def write(cfg: Config, path: Path, safety: bool = False, report: bool = False, batch: bool = False, branch: str = "") -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(merged(cfg, safety, report, batch), indent=1), encoding="utf-8")
+    path.write_text(json.dumps(merged(cfg, safety, report, batch, branch), indent=1), encoding="utf-8")
     return path

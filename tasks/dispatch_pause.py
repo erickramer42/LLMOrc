@@ -64,7 +64,8 @@ class Pause:
     def _write(self, extra: List[dict]) -> bool:
         rec = self.rec
         try:
-            rules = dispatch_deny.merged(self.cfg, bool(rec.get("safety")), bool(rec.get("report")), bool(rec.get("batch")))["rules"]
+            rules = dispatch_deny.merged(self.cfg, bool(rec.get("safety")), bool(rec.get("report")), bool(rec.get("batch")),
+                                  rec.get("branch") or "")["rules"]
             _replace(self.deny, json.dumps({"rules": [*rules, *extra]}, indent=1))
         except (OSError, ValueError):
             return False

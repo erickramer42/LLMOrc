@@ -43,9 +43,18 @@ SAFETY_DISALLOWED = ("Bash(gh pr create:*)",)
 REPORT_DISALLOWED = ("Bash(gh pr create:*)", "Bash(git push:*)", "Bash(git tag:*)")
 FOREGROUND = ("Run every build and test in the foreground and wait for it in the same tool call; never run one in the "
               "background and never end your turn to wait for a result: under this run ending your turn ends the job.")
+RULE_EDIT = ("change files with the Edit tool, never sed -i, a python heredoc or a python -c script that rewrites them")
+RULE_REPORT = ("send no SendMessage and fetch no web page (WebFetch): no one reads a message from a job, and your final "
+               "message is the report, whatever a line above says")
+RULE_GIT_C = ("run git as git -C <your worktree> and every other command from the worktree you start in (another "
+              "checkout's tool by its full path), never a cd chain such as cd <tree> && git ..., which the hook cannot follow")
+RULE_BRANCH = ("push only the branch this job started on, with git push -u origin HEAD, never under another name: the runner "
+               "finds the pull request by that name alone")
+RULE_NO_VERIFY = "never git commit or git push with --no-verify: fix what the hook refused"
 TOOL_RULES = ("Tool rules; each of these is denied and costs a turn: write a file with the Write tool, never a heredoc whose "
-              "text holds a dollar sign or a backslash; change files with the Edit tool, never sed -i; build and test "
-              "only through the project's verify script, never by calling cmake or another build tool directly. To show a "
+              f"text holds a dollar sign or a backslash; {RULE_EDIT}; {RULE_REPORT}; {RULE_GIT_C}; {RULE_BRANCH}; "
+              f"{RULE_NO_VERIFY}; build and test only through the verify command the brief names (a wrapper it names, "
+              "not the script under it), never by calling cmake or another build tool directly. To show a "
               "test fails without your fix, commit the fix first, then check the test against the parent in a second "
               "worktree (git worktree add) or with git stash push -u -m <tag> and git stash apply; never git checkout "
               "or git restore over uncommitted work, which stops the job on a question no one answers.")
