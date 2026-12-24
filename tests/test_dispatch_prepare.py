@@ -64,13 +64,14 @@ class Prepare_(unittest.TestCase):
         return dispatch_prepare.prepare(cfg, mock.Mock(), self.rec, self.tree, run), [c for c in calls if c[0][0] != "git"]
 
     def test_the_command_runs_in_the_tree_inside_the_build_slot_with_its_places_filled(self):
-        said, calls = self.go(self.cfg())
+        with mock.patch.dict("os.environ", {"PROGRAMFILES(X86)": "C:/pf86"}), mock.patch("tasks.dispatch_env.WINDOWS", True):
+            said, calls = self.go(self.cfg())
         self.assertIn("prepared the build tree", said)
         (args, kw), = calls
         self.assertEqual(args[:2], ["bash", "seed.sh"])
         self.assertEqual(args[2], self.tree.as_posix())
         self.assertEqual(args[3], (self.root / "repo").resolve().as_posix())
-        self.assertEqual((kw["cwd"], kw["timeout"]), (str(self.tree), 300))
+        self.assertEqual((kw["cwd"], kw["timeout"], kw["env"]["ProgramFiles(x86)"]), (str(self.tree), 300, "C:/pf86"))
         self.assertEqual(self.order, ["take dispatch prepare x", "ran", "drop"])
 
     def test_nothing_runs_when_none_is_configured_or_the_tree_holds_a_named_path(self):
