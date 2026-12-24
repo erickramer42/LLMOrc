@@ -59,6 +59,8 @@ CASES = [
      [cli("supported", quote="free(buf);"), cli("supported")], "supported", False, 2),
     ("a hedged reason is sent back, then refuted",
      [cli("supported", reason="buf might overflow."), cli("refuted")], "refuted", True, 2),
+    ("a short quote is sent back", [cli("supported", quote="buf"), cli("supported")],
+     "supported", False, 2),
     ("a quote not in the diff twice", [cli("supported", quote="free(buf);")] * 2,
      "unverified", False, 2),
     ("a sent-back answer that fails", [cli("supported", quote="free(buf);"), TIMEOUT],
@@ -140,8 +142,9 @@ class DebateTests(NoSleep):
         os.chdir(self._cwd)
         self._tmp.cleanup()
 
-    def run_debate(self, *answers, on=True, diff=QUOTED_DIFF):
-        rev = {**REVIEWER_CLEAN, "blockers": [quoted("memcpy overflows buf")]}
+    def run_debate(self, *answers, on=True, diff=QUOTED_DIFF, questions=()):
+        rev = {**REVIEWER_CLEAN, "blockers": [quoted("memcpy overflows buf")],
+               "questions": list(questions)}
         with mock.patch.object(config, "HOSTED_CHECK", on), \
                 mock.patch.object(hosted_check, "run_cli", side_effect=Runner(*answers)) as run, \
                 fake_ollama(*[rev, ENGINEER_CLEAN] * debate.MAX_DEBATE_ROUNDS):
@@ -159,13 +162,16 @@ class DebateTests(NoSleep):
         self.assertEqual(result["final_verdict"], "MAX_ROUNDS_EXCEEDED - MANUAL_REVIEW_REQUIRED")
 
     def test_a_supported_blocker_stays_and_a_refuted_one_becomes_a_question(self):
+        own = "Who frees buf?"
         for answer, verdict, blockers in ((cli("supported"), "supported", 1),
                                           (cli("refuted"), "refuted", 0)):
             with self.subTest(verdict):
-                result, record, run = self.run_debate(*[answer] * debate.MAX_DEBATE_ROUNDS)
+                result, record, run = self.run_debate(*[answer] * debate.MAX_DEBATE_ROUNDS,
+                                                      questions=[own])
                 entry = record["outputs"]["round_history"][0]
                 self.assertEqual(len(entry["reviewer"]["blockers"]), blockers)
-                self.assertEqual(len(entry["reviewer"]["questions"]), 1 - blockers)
+                self.assertEqual(entry["reviewer"]["questions"],
+                                 [own] if blockers else [own, BLOCKER])
                 self.assertEqual([r["verdict"] for r in entry["hosted_check"]["rows"]], [verdict])
                 self.assertEqual(entry["hosted_check"]["summary"]["cost_usd"], 0.04)
                 self.assertEqual(record["metadata"]["hosted_check"]["version"],
