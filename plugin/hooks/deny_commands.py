@@ -13,8 +13,13 @@ _HERE = Path(__file__).resolve().parent
 sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _HERE]
 sys.path.insert(0, str(_HERE.parents[1]))
 
-from plugin.hooks import common, last_good, prompt_alert, shell_text  # noqa: E402
-from tasks.projects import ProjectError  # noqa: E402
+try:
+    from plugin.hooks import common, last_good, prompt_alert, shell_text
+    from tasks.projects import ProjectError
+except Exception as _exc:  # trap: a module that does not import (a conflict marker) exits 1 and the call runs unread
+    print(f"denied: the deny hook cannot import its code ({type(_exc).__name__}: {_exc}), so nothing runs until it is "
+          "fixed", file=sys.stderr)
+    sys.exit(2)
 
 SHELL_TOOLS = ("Bash", "PowerShell")
 EDIT_TOOLS = ("Edit", "Write", "NotebookEdit", "MultiEdit")
@@ -58,7 +63,7 @@ def _rule(raw, index: int, seen: set) -> Rule:
     seen.add(name)
     where = f"rule {name!r}"
     tools = raw["tools"]
-    if not isinstance(tools, list) or not tools or any(t not in GROUPS for t in tools):
+    if not isinstance(tools, list) or not tools or any(not isinstance(t, str) or t not in GROUPS for t in tools):
         raise DenyFileError(f"{where}: tools takes a list of \"shell\" (Bash, PowerShell) and \"edit\" "
                             "(Edit, Write, NotebookEdit, MultiEdit)")
     if not isinstance(raw["message"], str) or not raw["message"].strip():
@@ -446,20 +451,27 @@ def _named_now(ns) -> Optional[Path]:
         return None
 
 
-def _fallback(kept: Optional[Path], named: Optional[Path]) -> List[Path]:
-    """Both the recorded and the named deny file, so the fallback has every rule either holds; when one of the two does
-    not exist (renamed in the edit that broke the config) the other alone, since a missing file holds no rule."""
-    found = [p for p in dict.fromkeys((kept, named)) if p is not None]
-    there = [p for p in found if p.exists()]
-    return there if len(found) == 2 and there else found
+def _usable(paths: List[Path], note: str) -> Tuple[List[Rule], str]:
+    """The rules of each of the fallback's deny files that loads, with the note naming each other one: a file that does
+    not load adds no rule. Raises DenyFileError when none of them loads."""
+    rules: List[Rule] = []
+    failed: List[str] = []
+    for path in paths:
+        try:
+            rules.extend(load_rules(path))
+        except DenyFileError as exc:
+            failed.append(str(exc))
+    if paths and len(failed) == len(paths):
+        raise DenyFileError("; ".join(failed))
+    return list(dict.fromkeys(rules)), note + "".join(f"; {why}, so it adds no rule" for why in failed)
 
 
-def _deny_files(ns) -> Tuple[List[Path], str]:
-    """The project's deny files and a note for the answer. A config that loads is recorded beside projects.json; one that
-    does not (an edit broke it, or a key only a change not yet pulled knows) gives the deny file of the last one that
-    did and the one the broken file still names, for the deny rules alone, so the fallback never has fewer rules than
-    either config and the other hooks keep their own answers. Raises ProjectError, naming projects.json as the fault,
-    when neither is known."""
+def _deny_files(ns) -> Tuple[List[Path], str, bool]:
+    """The project's deny files, a note for the answer and whether they are the fallback. A config that loads is recorded
+    beside projects.json; one that does not (an edit broke it, or a key only a change not yet pulled knows) gives the
+    deny file of the last one that did and the one the broken file still names, for the deny rules alone, so the
+    fallback never has fewer rules than either config and the other hooks keep their own answers. Raises ProjectError,
+    naming projects.json as the fault, when neither is known."""
     try:
         rule = common.load(ns)
     except Exception as exc:  # trap: a malformed value can raise more than ProjectError, and a crashed hook lets the call through unread
@@ -469,20 +481,23 @@ def _deny_files(ns) -> Tuple[List[Path], str]:
         if kept is None and named is None:
             raise ProjectError(f"{why} [{name} does not load, names no deny file and no config that loaded is on "
                                f"record, so run agent_tools config-check and fix {name}]") from None
-        found = _fallback(kept.deny_file if kept is not None else None, named)
+        found = [p for p in dict.fromkeys((kept.deny_file if kept is not None else None, named)) if p is not None]
         return found, (f"{name} does not load ({why}); these deny rules come from the deny files the last config that "
-                       f"loaded and the broken one name, so run agent_tools config-check and fix {name}")
+                       f"loaded and the broken one name, so run agent_tools config-check and fix {name}"), True
     last_good.remember(ns, rule.deny_file)
-    return [rule.deny_file] if rule.deny_file is not None else [], ""
+    return [rule.deny_file] if rule.deny_file is not None else [], "", False
 
 
 def _decide(ns, data: dict, environ) -> int:
     files = [common.projects_file(ns)]
     note = ""
     try:
-        deny, note = _deny_files(ns)
+        deny, note, fallback = _deny_files(ns)
         files.extend(deny)
-        rules = list(dict.fromkeys(r for path in deny for r in load_rules(path)))
+        if fallback:
+            rules, note = _usable(deny, note)
+        else:
+            rules = [r for path in deny for r in load_rules(path)]
         return answer(hits(rules + job_rules(), data), data, ns, environ, note)
     except (ProjectError, DenyFileError) as exc:
         if _fixing(data, files) or _reading(data):
@@ -494,7 +509,11 @@ def _decide(ns, data: dict, environ) -> int:
 
 def main(argv=None, environ=None) -> int:
     ns = common.parse(argv)
-    data = common.stdin_json()
+    try:
+        data = common.stdin_call()
+    except ValueError as exc:
+        print(f"denied: the deny hook cannot read the call on stdin ({exc}), so it refuses it", file=sys.stderr)
+        return 2
     if data.get("tool_name") not in SHELL_TOOLS + EDIT_TOOLS:
         return 0
     try:

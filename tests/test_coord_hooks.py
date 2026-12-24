@@ -1,4 +1,5 @@
 import clean_env  # noqa: F401  # isort: skip
+import argparse
 import json
 import os
 import subprocess
@@ -8,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from plugin.hooks import deny_commands, start_gate
+from plugin.hooks import deny_commands, last_good, start_gate
 from tests.coord_support import EXAMPLE_DENY, CoordCase, run_hook
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -690,6 +691,9 @@ class LastGoodTests(CoordCase):
     def call(self, tool, **ti):
         return run_hook(deny_commands, self.argv(), {"tool_name": tool, "tool_input": ti})
 
+    def record(self):
+        return last_good.path_for(argparse.Namespace(project="demo", projects_file=self.projects))
+
     def loaded(self):
         self.write({"rules": [self.RULE]})
         self.configure(self.COORD)
@@ -767,7 +771,7 @@ class LastGoodTests(CoordCase):
         self.assertEqual(self.call("Bash", command="git push --force origin x")[0], 2)
         self.assertEqual(self.call("Bash", command="make")[0], 0)
         self.loaded()
-        record = self.tmp / "projects.json.last-good.demo"
+        record = self.record()
         for body in ("{", json.dumps({"project": "other", "deny_file": None}), json.dumps({"project": "demo"}),
                      json.dumps({"project": "demo", "deny_file": 7})):
             with self.subTest(body):
@@ -777,7 +781,7 @@ class LastGoodTests(CoordCase):
 
     def test_a_record_or_project_name_the_disk_rejects_never_crashes_the_hook(self):
         self.loaded()
-        record = self.tmp / "projects.json.last-good.demo"
+        record = self.record()
         record.write_bytes(b"\xff")
         self.break_config("syntax")
         self.assertEqual(self.call("Bash", command="make")[0], 2)
@@ -832,7 +836,7 @@ class LastGoodTests(CoordCase):
 
     def test_the_record_is_rewritten_only_when_it_changes(self):
         self.loaded()
-        record = self.tmp / "projects.json.last-good.demo"
+        record = self.record()
         first = record.stat().st_mtime_ns
         self.assertEqual(self.call("Bash", command="make")[0], 0)
         self.assertEqual(record.stat().st_mtime_ns, first)

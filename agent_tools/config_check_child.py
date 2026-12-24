@@ -3,6 +3,7 @@
 import argparse
 import ast
 import json
+import os
 import re
 import sys
 import tempfile
@@ -12,17 +13,23 @@ SKIP = {".git", "node_modules", "tests", "web", "build", "__pycache__"}
 SOURCE_DIRS = ("tasks", "agent_tools", "llmorch", "plugin")
 
 
+KEY_READ = re.compile(r"""(?:\.(?:get|pop|setdefault)\(\s*|\[\s*)["']([A-Za-z_][\w-]*)["']|^\s*[A-Z][A-Z0-9_]*\s*=\s*["']([A-Za-z_][\w-]*)["']\s*$""",
+                      re.M)
+
+
 def _quoted_words(root: Path) -> set:
-    """Every quoted word in the checkout's code, so a key no source mentions is one the code cannot read."""
+    """Every key the checkout's code reads by name (a get, pop or setdefault of it, an index by it, or a constant that
+    holds it), so a key no source reads is one the code cannot read; a word merely quoted elsewhere does not count."""
     words: set = set()
     for name in SOURCE_DIRS:
         for path in (root / name).rglob("*.py") if (root / name).is_dir() else []:
             if SKIP & set(path.relative_to(root).parts):
                 continue
             try:
-                words.update(re.findall(r"""["']([A-Za-z_][\w-]*)["']""", path.read_text(encoding="utf-8", errors="replace")))
+                text = path.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
+            words.update(a or b for a, b in KEY_READ.findall(text))
     return words
 
 
@@ -139,9 +146,9 @@ def _shown(value) -> str:
     return text if len(text) <= 80 else text[:77] + "..."
 
 
-def _deny_problem(root: Path, path: Path, named: str) -> str:
-    """Why the coordination block's deny file cannot be used by the checkout's deny hook, or an empty string."""
-    where = (path.parent / Path(named).expanduser()).resolve()
+def _deny_problem(root: Path, where: Path, label: str, taken: frozenset = frozenset()) -> str:
+    """Why a deny file cannot be used by the checkout's deny hook (missing, not a deny file, a rule it rejects, or, given
+    taken, an id a built-in rule has), or an empty string."""
     try:
         sys.path.insert(0, str(root))
         from plugin.hooks.deny_commands import DenyFileError, load_rules
@@ -149,15 +156,30 @@ def _deny_problem(root: Path, path: Path, named: str) -> str:
         try:
             body = json.loads(where.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
-            return f"coordination.deny_file {named!r} cannot be read ({exc}): the deny hook refuses every call until it can"
+            return f"{label} cannot be read ({exc}): the deny hook refuses every call until it can"
         if isinstance(body, dict) and isinstance(body.get("rules"), list):
             return ""
-        return f"coordination.deny_file {named!r} takes {{\"rules\": [...]}}: the deny hook refuses every call until it does"
+        return f"{label} takes {{\"rules\": [...]}}: the deny hook refuses every call until it does"
     try:
-        load_rules(where)
+        rules = load_rules(where)
     except DenyFileError as exc:
-        return f"coordination.deny_file {named!r} does not load ({exc}): the deny hook refuses every call until it does"
+        return f"{label} does not load ({exc}): the deny hook refuses every call until it does"
+    clash = sorted({r.id for r in rules} & taken)
+    if clash:
+        return f"{label} repeats the built-in job rule id {', '.join(map(repr, clash))}: rename it, or no job starts"
     return ""
+
+
+def _builtin_ids(root: Path) -> frozenset:
+    """The ids of the checkout's built-in job rules, which a dispatch.deny_file rule may not repeat."""
+    try:
+        sys.path.insert(0, str(root))
+        from tasks import dispatch_deny
+        cfg = argparse.Namespace(trunk="main", deny_file=None)
+        rules = dispatch_deny.merged(cfg, safety=True, branch="dispatch/x")["rules"] + dispatch_deny.merged(cfg, report=True)["rules"]
+        return frozenset(r["id"] for r in rules)
+    except Exception:
+        return frozenset()
 
 
 def _had_coordination(root: Path, path: Path, name: str) -> bool:
@@ -170,25 +192,73 @@ def _had_coordination(root: Path, path: Path, name: str) -> bool:
         return False
 
 
-def _entry_problems(root: Path, path: Path, name: str, entry: dict, read: set, coordination_keys: set) -> list:
+HOOK_PROJECT = re.compile(r"""plugin/hooks/\w+\.py["']?\s+--project\s+(\S+)(?:\s+--projects-file\s+(?:"([^"]*)"|(\S+)))?""")
+SETTINGS_NAMES = ("settings.json", "settings.local.json")
+
+
+def _same(a: Path, b: Path) -> bool:
+    return os.path.normcase(str(a.resolve())) == os.path.normcase(str(b.resolve()))
+
+
+def _hook_commands(data) -> list:
+    groups = data.get("hooks") if isinstance(data, dict) else None
+    out = []
+    for event in groups.values() if isinstance(groups, dict) else []:
+        for group in event if isinstance(event, list) else []:
+            hooks = group.get("hooks") if isinstance(group, dict) else None
+            out += [h["command"] for h in hooks or [] if isinstance(h, dict) and isinstance(h.get("command"), str)]
+    return out
+
+
+def installed(projects, path: Path, entries: dict) -> dict:
+    """The project names the coordination hooks installed in each entry's root run as, against this projects.json (named
+    with --projects-file, or the checkout's own when none is named), each with the settings file that holds them."""
+    try:
+        default = Path(projects.projects_path())
+    except Exception:
+        default = None
+    found: dict = {}
+    roots = {(path.parent / e["root"]).resolve() for e in entries.values() if isinstance(e, dict) and isinstance(e.get("root"), str)}
+    for root in sorted(roots):
+        for rel in sorted(p for f in SETTINGS_NAMES for p in root.glob(f".*/{f}")):
+            try:
+                data = json.loads(rel.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            for command in _hook_commands(data):
+                hit = HOOK_PROJECT.search(command.replace("\\", "/"))
+                named = Path(hit.group(2) or hit.group(3)) if hit and (hit.group(2) or hit.group(3)) else default
+                if hit and named is not None and _same(named, path):
+                    found.setdefault(hit.group(1).strip("\"'"), str(rel))
+    return found
+
+
+def _entry_problems(ctx: dict, name: str, entry: dict, read: set) -> list:
     """What the loader accepts or skips but the hooks then cannot use: a root that is not a path, a coordination key at
-    the entry's top level, a coordination block gone since the last config that loaded, and a deny file that cannot load."""
-    problems = []
+    the entry's top level, no coordination block though the last config that loaded had one or the hooks are installed
+    for the project, and a coordination or dispatch deny file that cannot load."""
+    root, path, problems = ctx["root"], ctx["path"], []
     if not isinstance(entry.get("root"), str) or not entry["root"].strip():
         problems.append(f"root = {_shown(entry.get('root'))}: root takes a path, relative to {path.name} or absolute")
-    for key in sorted(k for k in entry if k in coordination_keys and k not in read):
+    for key in sorted(k for k in entry if k in ctx["coordination_keys"] and k not in read):
         problems.append(f"{key} = {_shown(entry[key])} is a coordination key at the entry's top level, where the loader "
                         "never reads it: move it into the coordination block")
     block = entry.get("coordination")
-    if block is None and _had_coordination(root, path, name):
+    if not isinstance(block, dict) and name in ctx["installed"]:
+        problems.append(f"no coordination block, though the hooks in {ctx['installed'][name]} run as this project: the "
+                        "hooks refuse every call until it is back, or uninstall them")
+    elif block is None and _had_coordination(root, path, name):
         problems.append("no coordination block, though the last config that loaded had one: the hooks refuse every call "
                         "until it is back, or uninstall them")
     named = block.get("deny_file") if isinstance(block, dict) else None
     if isinstance(named, str) and named.strip():
-        why = _deny_problem(root, path, named)
-        if why:
-            problems.append(why)
-    return problems
+        problems.append(_deny_problem(root, (path.parent / Path(named).expanduser()).resolve(), f"coordination.deny_file {named!r}"))
+    dispatch = entry.get("dispatch")
+    named = dispatch.get("deny_file") if isinstance(dispatch, dict) else None
+    if isinstance(named, str) and named.strip():
+        problems.append(_deny_problem(root, (path.parent / Path(named).expanduser()).resolve(), f"dispatch.deny_file {named!r}",
+                                      ctx["builtin_ids"]))
+    return [p for p in problems if p]
 
 
 def _item(name: str, error=None, unknown=(), rejected=(), unread=(), problems=()) -> dict:
@@ -205,7 +275,7 @@ def _project(ctx: dict, name: str, entries: dict) -> dict:
     error, crashed, read = _traced(ctx["projects"], ctx["dispatch"], name, path)
     culprits = _culprits(ctx["projects"], ctx["dispatch"], name, entry, path.parent) if error else []
     rejected = [k for k in culprits if crashed or _named_in(error, k)]
-    problems = _entry_problems(ctx["root"], path, name, entry, read, ctx["coordination_keys"])
+    problems = _entry_problems(ctx, name, entry, read)
     misplaced = {k for k in entry if k in ctx["coordination_keys"] and k not in read}
     return _item(name, error, [".".join(k) for k in culprits if k not in rejected],
                  [f"{'.'.join(k)} = {_shown(entry[k[0]] if len(k) == 1 else entry[k[0]][k[1]])}" for k in rejected],
@@ -236,13 +306,20 @@ def main(argv) -> int:
         dispatch = None
     top = json.loads(path.read_text(encoding="utf-8"))
     report = []
-    found = _file_problems(top, path)
-    if found:
-        report.append(_item(path.name, problems=found))
     entries = top.get("projects") if isinstance(top, dict) else None
     entries = entries if isinstance(entries, dict) else {}
+    try:
+        hooks = installed(projects, path, entries)
+    except Exception as exc:  # trap: a settings file no check foresaw must still be a finding, not a check that cannot run
+        hooks = {}
+        report.append(_item(path.name, error=f"the installed hooks could not be read ({type(exc).__name__}: {exc})"))
+    found = _file_problems(top, path) + [
+        f"the hooks in {where} run as project {name!r}, which {path.name} does not name: rename the key back, or reinstall "
+        "the hooks under the new name" for name, where in sorted(hooks.items()) if name not in entries]
+    if found:
+        report.append(_item(path.name, problems=found))
     ctx = {"root": root, "path": path, "projects": projects, "dispatch": dispatch, "words": _quoted_words(root),
-           "coordination_keys": _coordination_keys(root)}
+           "coordination_keys": _coordination_keys(root), "installed": hooks, "builtin_ids": _builtin_ids(root)}
     for name in argv[3:] or list(entries):
         try:
             report.append(_project(ctx, name, entries))

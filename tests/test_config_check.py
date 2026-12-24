@@ -114,6 +114,47 @@ class ConfigCheckTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("no coordination block, though the last config that loaded had one", out)
 
+    def install(self, project="demo"):
+        command = (f'python -I "X:/llmorch/plugin/hooks/deny_commands.py" --project {project} '
+                   f'--projects-file "{self.projects.as_posix()}"')
+        (self.tmp / ".claude").mkdir(exist_ok=True)
+        (self.tmp / ".claude" / "settings.json").write_text(json.dumps(
+            {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": command}]}]}}), encoding="utf-8")
+
+    def test_a_coordination_block_gone_while_the_hooks_are_installed_is_a_finding_with_no_record(self):
+        coord = {"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state"}
+        self.install()
+        cases = [("removed", {"demo": {"root": "."}}, "no coordination block, though the hooks in"),
+                 ("null", {"demo": {"root": ".", "coordination": None}}, "no coordination block, though the hooks in"),
+                 ("misspelled", {"demo": {"root": ".", "Coordination": coord}}, "no coordination block, though the hooks in"),
+                 ("misspelled as a quoted word", {"demo": {"root": ".", "coord": coord}}, "reads: coord:"),
+                 ("renamed", {"demo2": {"root": ".", "coordination": coord}}, "run as project 'demo', which projects.json does not name")]
+        for label, projects, fragment in cases:
+            with self.subTest(label):
+                self.write(**projects)
+                code, out, err = self.check()
+                self.assertEqual(code, 1, out + err)
+                self.assertIn(fragment, out)
+        self.write(demo={"root": ".", "coordination": coord})
+        self.assertEqual(self.check()[0], 0)
+
+    def test_a_dispatch_deny_file_the_jobs_cannot_use_is_a_finding(self):
+        rule = {"id": "z", "tools": ["shell"], "match": "x", "message": "m"}
+        (self.tmp / "clash.json").write_text(json.dumps({"rules": [{**rule, "id": "job-own-branch"}]}), encoding="utf-8")
+        (self.tmp / "regex.json").write_text(json.dumps({"rules": [{**rule, "match": "("}]}), encoding="utf-8")
+        (self.tmp / "good.json").write_text(json.dumps({"rules": [rule]}), encoding="utf-8")
+        cases = [("missing", "none.json", "does not load"), ("not a deny file", "projects.json", "does not load"),
+                 ("a built-in id", "clash.json", "repeats the built-in job rule id 'job-own-branch'"),
+                 ("a bad regex", "regex.json", "does not load"), ("good", "good.json", None)]
+        for label, named, fragment in cases:
+            with self.subTest(label):
+                self.write(demo={"root": ".", "github": "o/r", "dispatch": {"client": "agent", "settings_flag": "--settings",
+                                                                             "worktree_root": "wt", "deny_file": named}})
+                code, out, err = self.check()
+                self.assertEqual(code, 0 if fragment is None else 1, out + err)
+                if fragment:
+                    self.assertIn(f"dispatch.deny_file {named!r} {fragment}", out)
+
     def test_a_projects_file_that_does_not_parse_cannot_be_checked(self):
         self.projects.write_text("{", encoding="utf-8")
         code, _, err = self.check()
