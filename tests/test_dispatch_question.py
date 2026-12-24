@@ -263,6 +263,15 @@ class Answer(unittest.TestCase):
         self.assertEqual(dispatch_state.latest(dispatch_state.read_all(self.cfg.state_dir), "x")["state"], "dropped")
         self.assertIn("stays locked", out[-1])
 
+    def test_a_dropped_job_s_pull_request_names_the_retry_state_and_each_next_command(self):
+        for extra, state in (({}, "none"), ({"retry": "fresh"}, "used"), ({"queued": {"verb": "answer", "text": "go"}}, "queued")):
+            dispatch_state.write(self.cfg.state_dir, dict(self.record("dropped"), pr=7, **extra))
+            said = []
+            dispatch.handle_pull(self.cfg, 7, said.append, hub=FakeHub(raw_pull(7, draft=True)), notify=lambda k, t: t)
+            self.assertIn(f"retry {state}; next: `dispatch requeue x --why <text> --project demo`", said[0])
+            self.assertIn("gh pr close 7", said[0])
+            self.assertIn("fix by hand on dispatch/x", said[0])
+
 
 if __name__ == "__main__":
     unittest.main()
