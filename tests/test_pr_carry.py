@@ -207,16 +207,25 @@ class CarryTests(PullTestCase):
         self.assertNotIn("Carried from", out["review"]["body"])
 
     def test_a_review_contested_before_the_carried_approval_posts_brings_a_full_read(self):
-        head, rec = self.resolution()
-        self.answer(rec["task_id"], [], note="Read core/a.cpp (full).")
-        self.fake.threads["pulls/5/reviews"].append(
-            {"id": 90, "user": {"login": "someone"}, "commit_id": self.head,
-             "state": "CHANGES_REQUESTED"})
-        line = pr_watch.watch_once(self.board, "demo", self.gh)[0]
-        self.assertRegex(line, rf"^#5 submitted: read task_\S+ at {head[:12]}.*, replacing "
-                               rf"{rec['task_id']} \(the approval at {self.head[:12]} no longer "
-                               "carries: review 90 requests changes")
-        self.assertEqual(len(self.fake.posted), 1)
+        wordy = blocker(severity="concern", quote=RESOLVED, claim="a robust bound on the ticks.")
+        for name, items in (("clean", []), ("held for its text, then released", [wordy])):
+            with self.subTest(name):
+                self.doCleanups()
+                self.setUp()
+                head, rec = self.resolution()
+                self.answer(rec["task_id"], items, note="Read core/a.cpp (full).")
+                if items:
+                    self.assertIn("held: text check: the APPROVE review",
+                                  pr_watch.watch_once(self.board, "demo", self.gh)[0])
+                    pr_watch.hold(self.board, "demo", 5, None)
+                self.fake.threads["pulls/5/reviews"].append(
+                    {"id": 90, "user": {"login": "someone"}, "commit_id": self.head,
+                     "state": "CHANGES_REQUESTED"})
+                line = pr_watch.watch_once(self.board, "demo", self.gh)[0]
+                self.assertRegex(line, rf"^#5 submitted: read task_\S+ at {head[:12]}.*, replacing "
+                                       rf"{rec['task_id']} \(the approval at {self.head[:12]} no longer "
+                                       "carries: review 90 requests changes")
+                self.assertEqual(len(self.fake.posted), 1)
 
     def test_pr_watch_posts_the_resolution_read_at_once(self):
         self.configure(worktrees="trees")

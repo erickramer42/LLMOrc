@@ -89,7 +89,7 @@ def _decided(board: Board, proj: Project, gh: pr_github.GitHub, number: int, rec
     if not items or not all(row for _, row in found):
         return None
     dropped = [(c, {"file": c["file"], "quote": c["quote"],
-                    "reason": f"the owner decided it ({row['id']}): {row['why']}"}) for c, row in found]
+                    "reason": f"decided by hand ({row['id']}): {row['why']}"}) for c, row in found]
     out = pr_review.review(board, proj.name, number, gh, reread=(DECIDED, dropped))
     return (f"posted: {out['review']['event']} at {record['head'][:12]} after the owner decided "
             f"{len(dropped)} concerns")

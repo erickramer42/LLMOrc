@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from llmorch.diff_reader import IDENT, code_like
-from tasks import kinds, pr_split_claims
+from tasks import kinds, pr_split_claims, text_stand_in
 from tasks.board import DONE, Board, TaskError
 from tasks.projects import Project, ProjectError, _glob
 from tasks.quotes import quote_lines
@@ -91,7 +91,7 @@ def plan(proj: Project, records: List[dict], head: str, state_of: Callable[[dict
     the commits since it hold a merge or change nothing, it kept no standing
     list, or the changed lines since the last done and reviewed full read pass
     FULL_LINES or half of the pull request's pr_lines."""
-    reads = [r for r in records if r.get("task_id") and r["head"] != head]
+    reads = [text_stand_in.as_posted(r) for r in records if r.get("task_id") and r["head"] != head]
     number = len(reads) + 1
     full = {"read": "full", "round": number}
     if number == 1 or labeled:
@@ -596,6 +596,15 @@ def followups_path(board: Board, repo: str) -> Path:
     return board.dir.parent / "pr_reviews" / f"{repo.replace('/', '__')}.followups.jsonl"
 
 
+def standing_items(view: dict, gone: List[Tuple[dict, str]]) -> List[dict]:
+    """The blockers and concerns that stand after the review, the refuted ones (gone) left out, as a record keeps
+    them (standing) for the next head's delta read."""
+    refuted = {i["finding"] for i, _ in gone}
+    result = view.get("result") or {}
+    return [{k: f[k] for k in STANDING_KEYS} for f in (result.get("blockers") or []) + (result.get("concerns") or [])
+            if f["finding"] not in refuted]
+
+
 def keep(board: Board, record: dict, view: dict, rows: dict, gone: List[Tuple[dict, str]]) -> None:
     """Keeps the rules, the follow-ups, the blockers' checks and what stands
     on the posted review's record, and appends each follow-up for the hand
@@ -610,11 +619,7 @@ def keep(board: Board, record: dict, view: dict, rows: dict, gone: List[Tuple[di
     record["review"]["followups"] = [{k: f.get(k) for k in ("finding", "severity", "file",
                                                             "quote", "claim", "why")}
                                      for f in rows["followups"]]
-    refuted = {i["finding"] for i, _ in gone}
-    result = view.get("result") or {}
-    record["standing"] = [{k: f[k] for k in STANDING_KEYS}
-                          for f in (result.get("blockers") or []) + (result.get("concerns") or [])
-                          if f["finding"] not in refuted]
+    record["standing"] = standing_items(view, gone)
     if not rows["followups"]:
         return
     where = followups_path(board, record["repo"])

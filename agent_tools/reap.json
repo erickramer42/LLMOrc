@@ -1,0 +1,17 @@
+{
+ "grace_min": 10,
+ "clients": ["claude.exe", "claude"],
+ "client_scripts": {"names": ["node.exe", "node"], "pattern": "claude"},
+ "names": ["bash.exe", "sh.exe", "python.exe", "python3.exe", "pythonw.exe", "py.exe", "node.exe", "cmd.exe", "git.exe",
+           "tail.exe", "head.exe", "grep.exe", "sed.exe", "cut.exe", "cat.exe", "tee.exe", "sleep.exe", "timeout.exe",
+           "awk.exe", "gawk.exe", "sort.exe", "wc.exe", "xargs.exe"],
+ "keep": {
+  "the Lumo keeper": "lumo-keeper",
+  "the pr-watch service": "pr[-_]watch",
+  "the tribunal worker": "tribunal[-_]worker",
+  "the MCP server": "-m\\s+mcp_server",
+  "a gh webhook forwarder or its listener": "webhook\\s+forward|gh[-_]webhook",
+  "a scheduled dispatch fill or nightly": "dispatch\\s+(?:fill|nightly)",
+  "an interactive shell": "bash(?:\\.exe)?\"?\\s+(?:--login\\s+)?-i\\b"
+ }
+}
