@@ -249,10 +249,11 @@ def spent_usd(rows: List[dict], call_usd: float = CALL_USD) -> float:
 def run_all(proj: Project, listing: List[dict], tasks: Path, out: Path, worker: Worker = worker_call,
             steps: Steps = repro_runner.run_steps, say: Callable[[str], None] = print,
             clock: Callable[[], float] = time.monotonic, now: Callable[[], datetime] = datetime.now) -> List[dict]:
-    """Each blocker with no row in out yet, once, appending its row: a refused one without a call; no
-    call starts when the spend plus one call's cap would pass the run's cap, or outside the window."""
+    """Each blocker with no row in out yet, once, appending its row: a refused one without a call; a
+    blocker whose rows are all infra is run again; no call starts when the spend plus one call's cap
+    would pass the run's cap, or outside the window."""
     rows = done(out)
-    seen = {r["key"] for r in rows}
+    seen = {r["key"] for r in rows if r["outcome"] != "infra"}
     for unit in listing:
         if unit["key"] in seen:
             continue
@@ -302,12 +303,14 @@ def committed(path: Path) -> bool:
 
 
 def score(rows: List[dict], listing: List[dict], labels: Dict[str, str], named: Dict[str, bool]) -> dict:
-    """The registered measures over the first row of each listed blocker."""
+    """The registered measures over the last non-infra row of each listed blocker, else its last
+    infra row; an infra row is listed but never reachable, so it never counts toward the ship rule."""
     first: Dict[str, dict] = {}
     for r in rows:
-        first.setdefault(r["key"], r)
+        if r["outcome"] != "infra" or first.get(r["key"], r)["outcome"] == "infra":
+            first[r["key"]] = r
     runs = [first[u["key"]] for u in listing if u["key"] in first]
-    reach = [r for r in runs if r["outcome"] != "refused"]
+    reach = [r for r in runs if r["outcome"] not in ("refused", "infra")]
     labeled = [r for r in reach if labels.get(r["key"]) in ("valid", "false")]
     fails = [r for r in labeled if r["outcome"] == "fails"]
     valid_fail = [r for r in fails if labels[r["key"]] == "valid"]

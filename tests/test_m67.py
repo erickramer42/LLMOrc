@@ -136,6 +136,17 @@ class ScoreTests(unittest.TestCase):
             got = self.ship(seeded, clean, hits)
             self.assertEqual(got["ship"], want, (seeded, clean, hits, got["checks"]))
 
+    def test_a_clean_control_with_no_usable_sample_fails_the_clean_check(self):
+        rows = rows_for("current", 0, 0, 2) + rows_for("new", 12, 0, 2)
+        for drop in ("all", "one"):
+            with self.subTest(drop):
+                clean = [r for r in rows if r["arm"] == "new" and r["set"] == "clean"]
+                hit = clean if drop == "all" else clean[:1]
+                got = m67.score([{**r, "status": "failed"} if r in hit else r for r in rows], SEEDED, CORPUS, {})
+                self.assertFalse(got["checks"]["clean_controls_flagged_at_most_1"])
+                self.assertFalse(got["ship"])
+                self.assertEqual(len(got["arms"]["new"]["clean"]["unread"]), len(hit))
+
     def test_recall_is_the_mean_share_of_usable_runs(self):
         got = self.ship(12, 0, 3)
         self.assertEqual(got["arms"]["new"]["recall"], Fraction(3, 4))

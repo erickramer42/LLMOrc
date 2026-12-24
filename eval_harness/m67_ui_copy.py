@@ -218,10 +218,13 @@ def recall(rows: List[dict], corpus: List[dict]) -> Optional[Fraction]:
 
 
 def arm_score(rows: List[dict], seeded: Dict[str, dict], corpus: List[dict], real_labels: Dict[str, dict]) -> dict:
+    """One arm's measures; seeded holds m67.json's fixtures by id, seeded and clean, and a clean control with no
+    usable sample is listed as unread."""
     usable = [r for r in rows if r["status"] not in UNUSABLE]
     by_set = {s: [r for r in usable if r["set"] == s] for s in SETS}
     hits = [r for r in by_set["seeded"] if flagged(r, seeded[r["id"]]["problem"])]
     clean = sorted({r["id"] for r in by_set["clean"] if flagged(r, None)})
+    unread = sorted({k for k, f in seeded.items() if f["set"] == "clean"} - {r["id"] for r in by_set["clean"]})
     real_false, real_true, real_unlabeled = set(), set(), set()
     for r in by_set["real"]:
         label = real_labels.get(r["id"])
@@ -233,7 +236,7 @@ def arm_score(rows: List[dict], seeded: Dict[str, dict], corpus: List[dict], rea
                 for s in ("seeded", "clean", "real") if by_set[s]}
     return {"seeded": {"samples": len(by_set["seeded"]), "flagged": len(hits),
                        "missed": sorted({r["id"] for r in by_set["seeded"]} - {r["id"] for r in hits})},
-            "clean": {"controls": len({r["id"] for r in by_set["clean"]}), "false_flags": clean},
+            "clean": {"controls": len({r["id"] for r in by_set["clean"]}), "false_flags": clean, "unread": unread},
             "real": {"diffs": len({r["id"] for r in by_set["real"]}), "false_flags": sorted(real_false),
                      "flagged_problems": sorted(real_true), "unlabeled": sorted(real_unlabeled)},
             "reads": len(rows), "flags_per_diff": per_diff, "recall": recall(by_set["corpus"], corpus),
@@ -241,11 +244,12 @@ def arm_score(rows: List[dict], seeded: Dict[str, dict], corpus: List[dict], rea
 
 
 def ship_rule(cur: dict, new: dict) -> dict:
-    """The registered rule: the new prompt flags at least 60% of the seeded problems, flags at most 1 clean control, and
-    shows no recall drop on the existing review fixtures."""
+    """The registered rule: the new prompt flags at least 60% of the seeded problems, flags at most 1 clean control with
+    every clean control read at least once, and shows no recall drop on the existing review fixtures."""
     n = new["seeded"]["samples"]
     checks = {"seeded_flagged_at_least_60_percent": bool(n) and Fraction(new["seeded"]["flagged"], n) >= SEEDED_MIN,
-              "clean_controls_flagged_at_most_1": len(new["clean"]["false_flags"]) <= CLEAN_MAX,
+              "clean_controls_flagged_at_most_1": not new["clean"]["unread"]
+              and len(new["clean"]["false_flags"]) <= CLEAN_MAX,
               "no_recall_drop": new["recall"] is not None and cur["recall"] is not None
               and new["recall"] >= cur["recall"]}
     return {"ship": all(checks.values()), "checks": checks}
@@ -271,7 +275,7 @@ def load_labels(path: Path = REAL_LABELS) -> Dict[str, dict]:
 
 
 def scored(out: Path) -> dict:
-    seeded = {f["id"]: f for f in json.loads(SEEDED.read_text(encoding="utf-8"))["fixtures"] if f["set"] == "seeded"}
+    seeded = {f["id"]: f for f in json.loads(SEEDED.read_text(encoding="utf-8"))["fixtures"]}
     corpus = [f for f in load_manifest(CORPUS_MANIFEST)["fixtures"] if f["kind"] == "bug"]
     return score(read_rows(out), seeded, corpus, load_labels())
 

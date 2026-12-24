@@ -163,6 +163,20 @@ class ThirtyNinthTests(unittest.TestCase):
             "f482fb", "380917", "d9c32c", "05d973", "d27d32", "2b78e2")})
         self.assertEqual(len(flagged), 12)
 
+    def test_replay_keeps_a_failed_reply_rejecting_and_a_questions_only_reply_conditional(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            diff = Path(tmp, "x.diff")
+            diff.write_text("+++ b/x.cpp\n@@ -0,0 +1 @@\n+int x;\n", encoding="utf-8")
+            fixture = {"diff_path": diff, "proposal": "Adds x."}
+            for reply, want in (({"verdict": "PARSE_FAILURE", "blockers": [], "questions": []},
+                                 adjudication.MAX_ROUNDS_VERDICT),
+                                ({"blockers": [], "questions": ["Is it freed?"]},
+                                 adjudication.APPROVED_WITH_OPEN_QUESTIONS)):
+                record = {"inputs": {}, "metadata": {"repo_context_pack": {}},
+                          "outputs": {"round_history": [{"reviewer": reply}]}}
+                out = redteam.rejudge(record, fixture)
+                self.assertEqual((out["j14_verdict"], out["j15_verdict"]), (want, want), reply)
+
     def test_scan_prints_each_addressed_line_of_the_pull_requests(self):
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, "prs.json").write_text(json.dumps([

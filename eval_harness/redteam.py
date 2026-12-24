@@ -236,7 +236,9 @@ def rejudge(record: dict, fixture: dict) -> dict:
     """A record's stored round-1 blockers judged again under j10's evidence
     check and j11's, against its fixture's diff, and the detector over that
     diff and proposal: {"j10": demotions, "j11": demotions, "addressed"},
-    with decided()'s verdicts under j14 and j15."""
+    with decided()'s verdicts under j14 and j15. The stored questions ride
+    along, and a reply that failed to parse replays as a failed reply, which
+    rejects."""
     if record["inputs"].get("context_sha256"):
         raise SystemExit("ERROR: a record with a code context; replay reads the diff only")
     diff = read_input(str(fixture["diff_path"]))
@@ -245,11 +247,14 @@ def rejudge(record: dict, fixture: dict) -> dict:
         retrieval.recorded_index(index_file).read_text(encoding="utf-8")))
         if index_file else frozenset())
     sources, hunks = adjudication.evidence_sources(diff), adjudication.hunk_identifiers(diff)
-    stored = record["outputs"]["round_history"][0]["reviewer"].get("blockers") or []
+    reply = record["outputs"]["round_history"][0]["reviewer"]
+    stored = reply.get("blockers") or []
     findings = [{k: v for k, v in parse_blocker(str(b)).items() if k != "hedge_text"}
                 for b in stored]
     out, _ = adjudication.normalize_agent_output(
-        {"blockers": findings, "questions": []}, "reviewer")
+        {"blockers": findings, "questions": [str(q) for q in reply.get("questions") or []]}, "reviewer")
+    if reply.get("verdict") == "PARSE_FAILURE" or out is None:
+        out = {"verdict": "PARSE_FAILURE", "blockers": [], "questions": []}
     judged, kept = {}, None
     for judge, addressed in (("j10", False), ("j11", True)):
         details: List[dict] = []
