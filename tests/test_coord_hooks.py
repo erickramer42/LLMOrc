@@ -1,4 +1,5 @@
 import clean_env  # noqa: F401  # isort: skip
+import argparse
 import json
 import os
 import subprocess
@@ -8,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from plugin.hooks import deny_commands, start_gate
+from plugin.hooks import deny_commands, last_good, start_gate
 from tests.coord_support import EXAMPLE_DENY, CoordCase, run_hook
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -193,15 +194,15 @@ class DenyRulesTests(unittest.TestCase):
             ("cd x && git push origin main", "push-main-or-tags"),
             ("scripts/gate.sh | tail -5 && git push origin feat/x", "gate-into-push"),
             ("python -c \"print('a\\b')\"", "script-in-shell-string"),
-            ("python - <<'EOF'\nprint(1)\nEOF", "script-in-shell-string"),
+            ("python - <<EOF\nprint(1)\nEOF", "script-in-shell-string"),
             ("sed -i s/a/b/ f.txt", "sed-in-place"),
             ("gh run watch 123", "watchers"),
             ("taskkill /F /IM app.exe", "kill-by-name"),
             ("pkill app", "kill-by-name"),
             ("git checkout -- f.txt", "restore-by-checkout"),
             ("git restore f.txt", "restore-by-checkout"),
-            ("gh pr create --title t --body text", "pr-body-inline"),
-            ("gh.exe pr create --title t --body text", "pr-body-inline"),
+            ("gh pr create --title t --body \"cost $5\"", "pr-body-inline"),
+            ("gh.exe pr create --title t", "pr-body-inline"),
             ("git restore --staged --worktree f.txt", "restore-by-checkout"),
             ("gh pr checks 3 -w", "watchers"),
             ("git push --mirror origin", "push-main-or-tags"),
@@ -223,6 +224,113 @@ class DenyRulesTests(unittest.TestCase):
             with self.subTest(command):
                 self.assertEqual(self.denied("Bash", command=command), [])
 
+    def test_only_a_whole_plain_heredoc_or_inline_body_command_passes_in_every_shipped_set(self):
+        sets = [self.rules, deny_commands.load_rules(ROOT / "profiles" / "havne" / "coordination-deny.json")]
+        push, script, body = "force-push", "script-in-shell-string", "pr-body-inline"
+        bad = "gh pr create --title t --body \"x $(cat f)\""
+        for command, rule in [
+            ("python - <<'EOF'\nprint(\"$HOME\\n\", 'it\\'s')\nx = r\"\\d\" + `\nEOF", None),
+            ("python <<\"EOF\"\nprint('$x')\nEOF", None),
+            ("cd x/y && python3 -I -u - <<'PY_1'\nprint(1)\n PY_1\nPY_1x\nPY_1", None),
+            ("python - << 'EOF'\nprint(1)\nEOF", script),
+            ("python - <<-'EOF'\n\tprint(1)\nEOF", script),
+            ("python - <<\\EOF\nprint(1)\nEOF", script),
+            ("python - <<EOF\nprint(1)\nEOF", script),
+            ("python - <<'E-F'\nprint(1)\nE-F", script),
+            ("python - <<E'O'F\nprint(1)\nEOF", script),
+            ("python - <<< \"print($x)\"", script),
+            ("python -c \"print('$x')\"", script),
+            ("python -c \"print(1)\"", None),
+            ("python - <<'EOF'\nprint(1)\nEOF\n", script),
+            ("python - <<'EOF' # note\nprint(1)\nEOF", script),
+            ("python - <<'EOF'\r\nprint(1)\r\nEOF", script),
+            ("python - <<'EOF'\nprint(1)\nEOF\x00\ngit push --force origin x\nEOF", script),
+            ("python - <<'EOF'\nprint(1)\nEOF\nEOF", script),
+            ("python - <<'EOF'\nprint(1)\nEOF\ngit push --force origin x", [push, script]),
+            ("bash <<'EOF'\ngit push --force origin x\nEOF", push),
+            ("bash -c \"python - <<'EOF'\nprint('$(git push --force origin x)')\nEOF\"", script),
+            ("eval \"python - <<'EOF'\nprint(1)\nEOF\"", script),
+            ("bash <<'EOF'\npython - <<'X'\nprint(1)\nX\nEOF", script),
+            (": `python - <<'EOF'\n`; git push --force origin x; : `\nEOF\n`", script),
+            ("python - <<'EOF' `echo\ngit push --force origin x\n`\nEOF", script),
+            ("python - <<'EOF' $(echo\ngit push --force origin x\n)\nEOF", script),
+            ("python - <<'EOF'\rX\nprint(1)\nEOF\rX\ngit push --force origin x\nEOF", script),
+            ("(true)#python - <<'EOF'\ngit push --force origin x\nEOF", script),
+            ("python - <<\"E\\$OF\"\nprint(1)\nE$OF\ngit push --force origin x\nE\\$OF", [push, script]),
+            ("gh pr create --title \"x\" --body \"plain words\"", None),
+            ("gh pr create --title t --body=plain --base dev --draft", None),
+            ("cd x && gh pr create --title t --body \"it's plain\"", None),
+            ("env -u GH_TOKEN gh pr create --title t -b 'plain text'", None),
+            ("gh pr create --title t \\\n  --body-file body.md", None),
+            ("gh pr create --title t --body-file \\\n body.md", None),
+            ("gh pr create --title t --body-file body.md", None),
+            ("git commit -m \"gh pr create notes\" && gh pr create --title t --body-file b.md", None),
+            ("gh pr create --title t", body),
+            ("gh pr create --title t --body", body),
+            ("gh pr create --title t -b 'plain text' 2>&1", body),
+            ("gh pr create --title t \\\n  --body ok", body),
+            ("gh pr create --title t --body \"costs $5\"", body),
+            ("gh pr create --title t --body 'see `x`'", body),
+            ("gh pr create --title t --body \"line one\nline two\"", body),
+            ("gh pr create --title t --body \"line one\r\"", body),
+            ("gh pr create --title t --body <(cat notes.md)", body),
+            ("gh pr create --title t --body ok\\ `rm -rf build`", body),
+            ("gh pr create --title t --body ok --body plain", body),
+            ("gh pr create --title t --body ok -b 'see `x`'", body),
+            ("gh pr create --title t --body z && gh pr create --title u", body),
+            ("gh pr create --title t --body z; " + bad, body),
+            (bad + "; gh pr create --title t --body z", body),
+            ("gh pr create --title t --body z\n" + bad, body),
+            ("echo pr create -b ok; " + bad, body),
+            ("cat <<'EOF'\nit's\nEOF\n" + bad + " # it's\ngh pr create --title t --body z", body),
+            ("cat <<'EOF'\nit's\nEOF\n" + bad + " # it's\necho gh pr create --title t --body z", body),
+            (": $'\\'' '; gh pr create --title t --body z; : '; " + bad + " #'", body),
+            ("(gh pr create --fill)# --body y", body),
+            ("gh pr create --fill <<< --body=x", body),
+            ("gh pr create --fill --title --body=x", body),
+            (("PowerShell", "gh pr create --fill <# --body x #>"), body),
+            (("PowerShell", "gh pr create --title t --body (Get-Content body.md -Raw)"), body),
+            (("PowerShell", "gh pr create --title t --body (git push --force origin x)"), [push, body]),
+            (("PowerShell", "gh pr create --title t --body \"plain words\""), None),
+            (("PowerShell", "gh pr create --title --% --draft --body %GH_TOKEN%"), body),
+            (("PowerShell", "gh pr create --title t --body --%"), body),
+            (("PowerShell", "gh pr create --title '--%' --draft --body '%GH_TOKEN%'"), body),
+            (("PowerShell", "gh pr create --title \"--%\" --draft --body '%GH_TOKEN%'"), body),
+            (("PowerShell", "gh pr create --title --'%' --draft --body '%GH_TOKEN%'"), body),
+            ("npm test | tee log \\\n  && git push origin dev", "gate-into-push"),
+            ("set -o pipefail; npm test | tee log \\\n  && git push origin dev", None),
+        ]:
+            tool, command = command if isinstance(command, tuple) else ("Bash", command)
+            for rules in sets:
+                with self.subTest(command, tool=tool):
+                    ids = [r.id for r in deny_commands.hits(rules, {"tool_name": tool, "tool_input": {"command": command}})]
+                    self.assertEqual(ids, rule if isinstance(rule, list) else [rule] if rule else [])
+
+    def test_each_shipped_unless_whole_answers_a_long_near_miss_at_once(self):
+        tails = ("; git push --force origin x", " --body \"$(cat f)\"", "\nX", " x")
+        heads = ["gh pr create --head ", "gh pr create --title ", "gh pr create --title t --body ",
+                 "cd x && gh pr create --body z --label ", "python - <<'W'\n"]
+        runs = ["a" * 200, "a-" * 100, "'a'" * 66, "a'b'" * 50, "\"a\"b" * 40, " --draft" * 25, "W\n" * 100]
+        commands = [h + r + t for h in heads for r in runs for t in tails]
+        child = ("import json, re, sys, time\n"
+                 "pattern, commands = json.load(sys.stdin)\n"
+                 "whole = re.compile(pattern, re.M)\n"
+                 "slowest = 0.0\n"
+                 "for c in commands:\n"
+                 "    start = time.perf_counter()\n"
+                 "    whole.fullmatch(c)\n"
+                 "    slowest = max(slowest, time.perf_counter() - start)\n"
+                 "print(slowest)\n")
+        for path in (EXAMPLE_DENY, ROOT / "profiles" / "havne" / "coordination-deny.json"):
+            for rule in (r for r in deny_commands.load_rules(path) if r.unless_whole is not None):
+                with self.subTest(rule.id, path=path.name):
+                    try:
+                        done = subprocess.run([sys.executable, "-I", "-c", child], capture_output=True, text=True,
+                                              input=json.dumps([rule.unless_whole.pattern, commands]), timeout=30)
+                    except subprocess.TimeoutExpired:
+                        self.fail(f"{rule.id}: unless_whole backtracks without end on a long near miss")
+                    self.assertLess(float(done.stdout), 0.5, done.stderr)
+
     def test_a_deny_rule_for_edits_reads_the_path_and_never_a_shell_command(self):
         self.assertEqual(self.denied("Edit", file_path="/w/generated/x.h"), ["generated-files"])
         self.assertEqual(self.denied("Write", file_path="C:\\w\\generated\\x.h"), ["generated-files"])
@@ -238,14 +346,16 @@ class DenyRulesTests(unittest.TestCase):
             with self.subTest(data):
                 self.assertEqual(deny_commands.hits(self.rules, data), [])
 
-    def test_unless_cwd_and_ask_shape_a_rule(self):
+    def test_unless_and_cwd_shape_a_rule(self):
         rules = deny_commands.Rule
         import re
         rule = rules("wsl", ("Bash",), re.compile("wsl"), "set the variable", unless=re.compile("NOPATH"),
-                     cwd=re.compile("/work/"), ask=True)
+                     cwd=re.compile("/work/"))
         base = {"tool_name": "Bash", "cwd": "C:\\work\\x"}
         self.assertEqual(deny_commands.hits([rule], {**base, "tool_input": {"command": "wsl ls"}}), [rule])
         self.assertEqual(deny_commands.hits([rule], {**base, "tool_input": {"command": "NOPATH=1 wsl ls"}}), [])
+        joined = rule._replace(unless=re.compile("NOPATH=1 wsl"))
+        self.assertEqual(deny_commands.hits([joined], {**base, "tool_input": {"command": "NOPATH=1 \\\nwsl ls"}}), [])
         self.assertEqual(deny_commands.hits([rule], {"tool_name": "Bash", "cwd": "/home", "tool_input": {"command": "wsl"}}), [])
 
 
@@ -587,9 +697,9 @@ class DenyFileTests(CoordCase):
             ("an empty message", {"rules": [{**good, "message": " "}]}, "message takes the fix"),
             ("a bad regex", {"rules": [{**good, "match": "("}]}, "is not a regular expression"),
             ("a bad unless", {"rules": [{**good, "unless": "["}]}, "unless is not a regular expression"),
-            ("ask as text", {"rules": [{**good, "ask": "yes"}]}, "ask, unless_clean and people_only take true or false"),
-            ("people_only as text", {"rules": [{**good, "people_only": "yes"}]}, "ask, unless_clean and people_only take true or false"),
-            ("unless_clean on a deny rule", {"rules": [{**good, "unless_clean": True}]}, "unless_clean applies to an ask rule"),
+            ("a bad unless_whole", {"rules": [{**good, "unless_whole": "("}]}, "unless_whole is not a regular expression"),
+            ("ask as text", {"rules": [{**good, "ask": "yes"}]}, "unless_clean and people_only take true or false"),
+            ("people_only as text", {"rules": [{**good, "people_only": "yes"}]}, "unless_clean and people_only take true or false"),
         ]
         for label, body, fragment in cases:
             with self.subTest(label):
@@ -613,39 +723,27 @@ class DenyFileTests(CoordCase):
         self.assertEqual(code, 2)
 
     def test_the_gate_and_script_rules_refuse_in_every_shipped_set(self):
-        havne = ROOT / "profiles" / "havne" / "coordination-deny.json"
-        for path in (EXAMPLE_DENY, havne):
-            rules = {r.id: r for r in deny_commands.load_rules(path)}
-            with self.subTest(path.name):
-                self.assertFalse(rules["gate-into-push"].ask or rules["script-in-shell-string"].ask)
         self.write(json.loads(EXAMPLE_DENY.read_text(encoding="utf-8")))
         self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "deny_file": "deny.json"})
-        for command in ("gate.sh | tail -3 && git push origin feat/x", "python - <<'EOF'\nprint(1)\nEOF"):
+        for command in ("gate.sh | tail -3 && git push origin feat/x", "python - <<EOF\nprint(1)\nEOF"):
             self.assertEqual(self.call("Bash", command=command)[0], 2)
 
-    def test_an_ask_rule_asks_and_a_deny_rule_wins_over_it(self):
-        self.write({"rules": [{"id": "a", "tools": ["shell"], "match": "rm", "message": "careful", "ask": True},
-                              {"id": "b", "tools": ["shell"], "match": "rm -rf", "message": "never"}]})
-        self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "deny_file": "deny.json"})
-        code, out, _ = self.call("Bash", command="rm x")
-        self.assertEqual((code, json.loads(out)["hookSpecificOutput"]["permissionDecision"]), (0, "ask"))
-        code, out, err = self.call("Bash", command="rm -rf x")
-        self.assertEqual((code, out, err), (2, "", "denied: never\n"))
+    def test_an_ask_rule_refuses_at_once_with_its_message_and_prompts_no_one(self):
+        for extra in ({"ask": True}, {"ask": True, "unless_clean": True}, {"unless_clean": True}, {}):
+            self.write({"rules": [{"id": "a", "tools": ["shell"], "match": "rm", "message": "keep a copy first", **extra},
+                                  {"id": "b", "tools": ["shell"], "match": "rm -rf", "message": "never"}]})
+            self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "deny_file": "deny.json"},
+                           notify={"inbox_file": str(self.tmp / "box.json")})
+            with self.subTest(extra), mock.patch("tasks.pipe_inbox.send_texts", return_value="") as send:
+                self.assertEqual(self.call("Bash", command="rm x"), (2, "", "denied: keep a copy first\n"))
+                self.assertEqual(self.call("Bash", command="rm -rf x"), (2, "", "denied: keep a copy first; never\n"))
+                self.assertEqual(send.call_count, 0)
 
-    def test_an_ask_reaches_the_shared_inbox_at_once_and_the_coordinators_own_does_not(self):
-        self.write({"rules": [{"id": "a", "tools": ["shell"], "match": "rm", "message": "careful " * 40, "ask": True}]})
-        self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "deny_file": "deny.json",
-                        "role_env": "LANE_ROLE", "role_value": "lane1"}, notify={"inbox_file": str(self.tmp / "box.json")})
-        data = {"tool_name": "Bash", "tool_input": {"command": "rm x"}, "cwd": "wt/lane3"}
-        for env, sent in [({}, 1), ({"LANE_ROLE": "lane1"}, 0)]:
-            with self.subTest(env), mock.patch("tasks.pipe_inbox.send_texts", return_value="") as send:
-                code = run_hook(deny_commands, self.argv(), data, environ=env)[0]
-                self.assertEqual((code, send.call_count), (0, sent))
-                if sent:
-                    text = send.call_args.args[1][0]
-                    self.assertIn("lane3 waits on a permission prompt", text)
-                    self.assertIn("careful", text)
-                    self.assertTrue(text.endswith(" [rm x]"), text)
+    def test_no_hook_leaves_a_call_waiting_on_a_person(self):
+        hooks = ROOT / "plugin" / "hooks"
+        asking = [p.name for p in sorted(hooks.glob("*.py")) if '"ask"' in p.read_text(encoding="utf-8")
+                  and "permissionDecision" in p.read_text(encoding="utf-8")]
+        self.assertEqual(asking, [], "a hook refuses with exit 2 and names the safe way; it never prints an ask decision")
 
     def test_a_dispatcher_jobs_extra_rules_hold_with_or_without_the_projects_own(self):
         job = self.tmp / "job-deny.json"
@@ -674,6 +772,175 @@ class DenyFileTests(CoordCase):
         self.assertEqual(self.call("Edit", file_path=str(self.tmp / "other.py"))[0], 2)
         self.assertEqual(self.call("Bash", command=f"echo x > {self.tmp / 'deny.json'}")[0], 2)
         self.assertEqual(self.call("Read", file_path="x")[0], 0)
+
+
+class LastGoodTests(CoordCase):
+    """A projects.json that stops loading falls back to the deny file of the last one that loaded, for deny rules alone."""
+
+    COORD = {"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "deny_file": "deny.json"}
+    RULE = {"id": "a", "tools": ["shell"], "match": "git push --force", "message": "no force push"}
+
+    def write(self, body):
+        path = self.tmp / "deny.json"
+        path.write_text(json.dumps(body), encoding="utf-8")
+        return path
+
+    def call(self, tool, **ti):
+        return run_hook(deny_commands, self.argv(), {"tool_name": tool, "tool_input": ti})
+
+    def record(self):
+        return last_good.path_for(argparse.Namespace(project="demo", projects_file=self.projects))
+
+    def loaded(self):
+        self.write({"rules": [self.RULE]})
+        self.configure(self.COORD)
+        self.assertEqual(self.call("Bash", command="make")[0], 0)
+
+    def break_config(self, how="key"):
+        if how == "key":
+            self.configure({**self.COORD, "key_only_a_later_code_knows": 1})
+        else:
+            self.projects.write_text("{", encoding="utf-8")
+
+    def test_a_config_that_no_longer_loads_keeps_the_last_deny_rules_and_says_so(self):
+        for how in ("key", "syntax"):
+            with self.subTest(how):
+                self.loaded()
+                self.break_config(how)
+                code, _, err = self.call("Bash", command="git push --force origin x")
+                self.assertEqual(code, 2)
+                self.assertIn("no force push", err)
+                self.assertIn("last config that loaded", err)
+                code, out, _ = self.call("Bash", command="make")
+                self.assertEqual(code, 0)
+                self.assertIn("last config that loaded", json.loads(out)["hookSpecificOutput"]["additionalContext"])
+
+    def test_the_fallback_reads_the_deny_file_as_it_is_now_so_a_tightened_rule_holds(self):
+        self.loaded()
+        self.write({"rules": [self.RULE, {"id": "b", "tools": ["shell"], "match": "make", "message": "no make"}]})
+        self.break_config()
+        self.assertEqual(self.call("Bash", command="make")[0], 2)
+
+    def test_a_config_that_named_no_deny_file_falls_back_to_no_rules_and_the_one_the_broken_config_names_holds(self):
+        self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state"})
+        self.assertEqual(self.call("Bash", command="make")[0], 0)
+        self.write({"rules": [self.RULE]})
+        self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "later_key": 1})
+        self.assertEqual(self.call("Bash", command="git push --force")[0], 0)
+        self.break_config()
+        self.assertEqual(self.call("Bash", command="git push --force")[0], 2)
+
+    def test_the_fallback_applies_the_rules_of_both_the_recorded_and_the_named_deny_file(self):
+        self.loaded()
+        (self.tmp / "deny2.json").write_text(json.dumps({"rules": [{"id": "b", "tools": ["shell"], "match": "rm -rf",
+                                                                    "message": "no rm -rf"}]}), encoding="utf-8")
+        self.configure({**self.COORD, "deny_file": "deny2.json", "later_key": 1})
+        for command, message in (("rm -rf build", "no rm -rf"), ("git push --force origin x", "no force push")):
+            with self.subTest(command):
+                code, _, err = self.call("Bash", command=command)
+                self.assertEqual(code, 2)
+                self.assertIn(message, err)
+                self.assertIn("last config that loaded", err)
+        self.assertEqual(self.call("Bash", command="make")[0], 0)
+
+    def test_a_deny_file_renamed_in_the_edit_that_broke_the_config_refuses_until_the_config_loads_naming_it(self):
+        self.loaded()
+        os.replace(self.tmp / "deny.json", self.tmp / "deny-new.json")
+        self.configure({**self.COORD, "deny_file": "deny-new.json", "later_key": 1})
+        code, _, err = self.call("Bash", command="make")
+        self.assertEqual(code, 2)
+        self.assertIn("cannot read its rules", err)
+        self.assertIn("projects.json does not load", err)
+        self.assertIn("so restore or fix it", err)
+        self.assertEqual(self.call("Bash", command="git status")[0], 0)
+        self.assertEqual(self.call("Edit", file_path=str(self.projects))[0], 0)
+        self.assertEqual(self.call("Write", file_path=str(self.tmp / "deny.json"))[0], 0)
+        self.configure({**self.COORD, "deny_file": "deny-new.json"})
+        self.assertEqual(self.call("Bash", command="make")[0], 0)
+        self.assertEqual(self.call("Bash", command="git push --force origin x")[0], 2)
+
+    def test_without_a_record_or_a_named_deny_file_a_broken_config_still_refuses_naming_projects_json(self):
+        self.write({"rules": [self.RULE]})
+        self.break_config("syntax")
+        code, _, err = self.call("Bash", command="make")
+        self.assertEqual(code, 2)
+        self.assertIn("cannot read its rules", err)
+        self.assertIn("projects.json does not load", err)
+        self.assertIn("config-check", err)
+        self.break_config()
+        self.assertEqual(self.call("Bash", command="git push --force origin x")[0], 2)
+        self.assertEqual(self.call("Bash", command="make")[0], 0)
+        self.loaded()
+        record = self.record()
+        for body in ("{", json.dumps({"project": "other", "deny_file": None}), json.dumps({"project": "demo"}),
+                     json.dumps({"project": "demo", "deny_file": 7})):
+            with self.subTest(body):
+                record.write_text(body, encoding="utf-8")
+                self.break_config("syntax")
+                self.assertEqual(self.call("Bash", command="make")[0], 2)
+
+    def test_a_record_or_project_name_the_disk_rejects_never_crashes_the_hook(self):
+        self.loaded()
+        record = self.record()
+        record.write_bytes(b"\xff")
+        self.break_config("syntax")
+        self.assertEqual(self.call("Bash", command="make")[0], 2)
+        record.write_bytes(b"\xff")
+        self.configure(self.COORD)
+        self.assertEqual(self.call("Bash", command="git push --force origin x")[0], 2)
+        self.assertEqual(self.call("Bash", command="make")[0], 0)
+        self.assertIn(b"deny.json", record.read_bytes())
+        for name in ("a/b", "a\\b", "a:b"):
+            with self.subTest(name):
+                self.projects.write_text(json.dumps({"projects": {name: {"root": ".", "coordination": self.COORD}}}),
+                                         encoding="utf-8")
+                argv = ["--project", name, "--projects-file", str(self.projects)]
+                data = {"tool_name": "Bash", "tool_input": {"command": "git push --force origin x"}}
+                self.assertEqual(run_hook(deny_commands, argv, data)[0], 2)
+                self.assertEqual(run_hook(deny_commands, argv, {**data, "tool_input": {"command": "make"}})[0], 0)
+
+    def test_a_record_that_cannot_be_replaced_leaves_no_scratch_file(self):
+        with mock.patch("os.replace", side_effect=PermissionError("held")):
+            self.loaded()
+        self.assertEqual(sorted(p.name for p in self.tmp.iterdir() if p.name.endswith(".tmp")), [])
+
+    def test_an_unexpected_error_in_the_hook_refuses_the_call_with_the_error(self):
+        self.loaded()
+        with mock.patch.object(deny_commands, "hits", side_effect=RuntimeError("boom")):
+            code, _, err = self.call("Bash", command="make")
+        self.assertEqual(code, 2)
+        self.assertIn("boom", err)
+
+    def test_a_broken_deny_file_still_refuses_under_the_fallback_and_its_edit_goes_through(self):
+        self.loaded()
+        self.break_config()
+        (self.tmp / "deny.json").write_text("{", encoding="utf-8")
+        self.assertEqual(self.call("Bash", command="make")[0], 2)
+        self.assertEqual(self.call("Edit", file_path=str(self.tmp / "deny.json"))[0], 0)
+
+    def test_the_fallback_gives_the_config_files_no_exemption_from_the_deny_rules(self):
+        self.write({"rules": [{"id": "e", "tools": ["edit"], "match": "projects[.]json", "message": "owner edits it"}]})
+        self.configure(self.COORD)
+        self.assertEqual(self.call("Edit", file_path=str(self.projects))[0], 2)
+        self.break_config()
+        self.assertEqual(self.call("Edit", file_path=str(self.projects))[0], 2)
+
+    def test_a_job_deny_file_holds_under_the_fallback(self):
+        self.loaded()
+        self.break_config()
+        job = self.tmp / "job-deny.json"
+        job.write_text(json.dumps({"rules": [{"id": "hw", "tools": ["shell"], "match": "j2534://", "message": "no hardware"}]}),
+                       encoding="utf-8")
+        with mock.patch.dict(os.environ, {"LLMORCH_JOB_DENY_FILE": str(job)}):
+            self.assertEqual(self.call("Bash", command="run j2534://dev")[0], 2)
+
+    def test_the_record_is_rewritten_only_when_it_changes(self):
+        self.loaded()
+        record = self.record()
+        first = record.stat().st_mtime_ns
+        self.assertEqual(self.call("Bash", command="make")[0], 0)
+        self.assertEqual(record.stat().st_mtime_ns, first)
+        self.assertEqual(json.loads(record.read_text(encoding="utf-8"))["deny_file"], str((self.tmp / "deny.json").resolve()))
 
 
 class ScriptTests(CoordCase):

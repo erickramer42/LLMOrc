@@ -66,8 +66,9 @@ def notify(ns, data: dict, said: str = "", environ: Optional[Dict[str, str]] = N
     try:
         rule = common.load(ns)
         where = pipe_inbox.inbox_path(common.projects_file(ns), ns.project)
-    except (ProjectError, OSError) as exc:
-        print(f"prompt_alert: not sent: {exc}", file=sys.stderr)
+    except Exception as exc:  # trap: a malformed config raises more than ProjectError, and the deny hook's ask must still be answered
+        why = str(exc) if isinstance(exc, (ProjectError, OSError)) else f"{type(exc).__name__}: {exc}"
+        print(f"prompt_alert: not sent: {why}", file=sys.stderr)
         return
     cwd = common.text(data.get("cwd")) or os.getcwd()
     if is_coordinator(rule, env, cwd):
