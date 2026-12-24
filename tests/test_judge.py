@@ -494,7 +494,7 @@ class LinkageTests(unittest.TestCase):
         finally:
             os.chdir(cwd)
             tmp.cleanup()
-        self.assertEqual(rec["metadata"]["judge_version"], "j28-code-input-hc4")
+        self.assertEqual(rec["metadata"]["judge_version"], "j30-hosted-never-releases")
         first = rec["outputs"]["round_history"][0]
         self.assertEqual(first["reviewer"]["blockers"], [])
         self.assertEqual(first["evidence_demotions"]["reviewer_demoted"], 1)
@@ -633,7 +633,7 @@ class JudgeCaseTests(unittest.TestCase):
         results = golden_tests.run_judge_unit_tests()
         self.assertEqual([(r["test_name"], r["outcome"]) for r in results
                           if not r["test_passed"]], [])
-        self.assertEqual(len(results), 13)
+        self.assertEqual(len(results), 14)
         # every outcome is pinned on a valid blocker and on a false one
         self.assertEqual({(r["expected"], r["valid"]) for r in results},
                          {(o, v) for o in ("kept", "quote", "link", "hedge")
@@ -690,7 +690,8 @@ class VerifyFindingsTests(unittest.TestCase):
             meta, inputs = rec["metadata"], rec["inputs"]
             diff_path = fixtures.get(inputs.get("diff_sha256"))
             if (replay.current_judge(rec) != "flinked" or diff_path is None
-                    or inputs.get("context_sha256") or not rec["outputs"]["round_history"]):
+                    or inputs.get("context_sha256") or not rec["outputs"]["round_history"]
+                    or not any(tag == "+" for tag, _ in read_diff(diff_path.read_text(encoding="utf-8")))):
                 continue
             index_file = meta["repo_context_pack"].get("index_file")
             symbols = (adjudication.index_symbols(json.loads(

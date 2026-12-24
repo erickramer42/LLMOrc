@@ -74,12 +74,28 @@
         "count_under_error"
       ],
       "valid": true,
-      "expected": "quote",
-      "why": "known cost: a removal-caused bug quoted from the removed line",
+      "expected": "link",
+      "why": "known cost: a removal-only diff's removed line is evidence (j30), but the claim names pNumMsgs, which only the other file's hunk holds",
       "blocker": {
         "claim": "Removing the trusted count validation breaks the safety guard against vendor bugs that leave pNumMsgs untouched on error",
         "file": "core/src/j2534_loader.cpp",
         "quote": "long rc = handle->read_msgs(channel, &msg, &num, timeout_ms);\n    num = qttune_trusted_count(rc, num);"
+      }
+    },
+    {
+      "fixture": "connect_start_4a86231",
+      "record": "round1_20261027_134902_9ad3b4",
+      "key": "#e1",
+      "label": [
+        "start_before_gui_owns"
+      ],
+      "valid": true,
+      "expected": "quote",
+      "why": "known cost: a valid blocker whose quote is not in the code after the change",
+      "blocker": {
+        "claim": "Destructor doesn't wait for queued completion before destroying the session, risking use-after-free when onFrame fires during destruction",
+        "file": "app/qttunebridge.cpp",
+        "quote": "if (qttune_session_t* pending = m_pendingSession.exchange(nullptr)) {\n        qttune_session_destroy(pending);\n    }"
       }
     },
     {

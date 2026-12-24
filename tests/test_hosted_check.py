@@ -47,49 +47,49 @@ CLI_ERROR = {"result": "overloaded", "total_cost_usd": 0.0, "is_error": True, "s
 TIMEOUT = subprocess.TimeoutExpired("hosted-cli", 300)
 
 CASES = [
-    ("supported", [cli("supported")], "supported", False, 1),
-    ("refuted", [cli("refuted")], "refuted", True, 1),
+    ("supported", [cli("supported")], "supported", 1),
+    ("refuted", [cli("refuted")], "refuted", 1),
     ("unclear", [cli("unclear", reason="The diff does not show who owns buf.")],
-     "unclear", True, 1),
-    ("the cli errors twice", [CLI_ERROR, CLI_ERROR], "failed", False, 2),
-    ("a timeout twice", [TIMEOUT, TIMEOUT], "failed", False, 2),
-    ("no parsable answer twice", [GARBLED, GARBLED], "failed", False, 2),
-    ("an unparsable answer, then a refuted one", [GARBLED, cli("refuted")], "refuted", True, 2),
+     "unclear", 1),
+    ("the cli errors twice", [CLI_ERROR, CLI_ERROR], "failed", 2),
+    ("a timeout twice", [TIMEOUT, TIMEOUT], "failed", 2),
+    ("no parsable answer twice", [GARBLED, GARBLED], "failed", 2),
+    ("an unparsable answer, then a refuted one", [GARBLED, cli("refuted")], "refuted", 2),
     ("a quote not in the diff is sent back, then fixed",
-     [cli("supported", quote="free(buf);"), cli("supported")], "supported", False, 2),
+     [cli("supported", quote="free(buf);"), cli("supported")], "supported", 2),
     ("a hedged reason is sent back, then refuted",
-     [cli("supported", reason="buf might overflow."), cli("refuted")], "refuted", True, 2),
+     [cli("supported", reason="buf might overflow."), cli("refuted")], "refuted", 2),
     ("a short quote is sent back", [cli("supported", quote="buf"), cli("supported")],
-     "supported", False, 2),
+     "supported", 2),
     ("a quote not in the diff twice", [cli("supported", quote="free(buf);")] * 2,
-     "unverified", False, 2),
+     "unverified", 2),
     ("a sent-back answer that fails", [cli("supported", quote="free(buf);"), TIMEOUT],
-     "unverified", False, 2),
+     "unverified", 2),
     ("a refuted quote not in the diff twice",
      [cli("refuted", quote="not in the diff", reason="it might be fine")] * 2,
-     "unverified", False, 2),
+     "unverified", 2),
     ("a refuted hedged reason is sent back, then fixed",
-     [cli("refuted", reason="buf might be fine."), cli("refuted")], "refuted", True, 2),
-    ("a refuted answer with no reason twice", [cli("refuted", reason="")] * 2, "unverified", False, 2),
+     [cli("refuted", reason="buf might be fine."), cli("refuted")], "refuted", 2),
+    ("a refuted answer with no reason twice", [cli("refuted", reason="")] * 2, "unverified", 2),
     ("a refuted answer with a two-word reason twice", [cli("refuted", reason="Bounded already.")] * 2,
-     "unverified", False, 2),
+     "unverified", 2),
     ("a refuted reason hedged with words HEDGE_PATTERNS leaves out, twice",
      [cli("refuted", reason="This is probably fine; I guess the length is perhaps checked elsewhere, "
-                            "presumably.")] * 2, "unverified", False, 2),
+                            "presumably.")] * 2, "unverified", 2),
     ("a refuted answer sent back, then unclear",
      [cli("refuted", quote="not in the diff"), cli("unclear", reason="The diff does not show buf.")],
-     "unverified", False, 2),
+     "unverified", 2),
     ("a supported answer sent back, then unclear",
      [cli("supported", quote="free(buf);"), cli("unclear", reason="The diff does not show buf.")],
-     "unverified", False, 2),
+     "unverified", 2),
     ("a refuted answer with no reason, then a sound one", [cli("refuted", reason=""), cli("refuted")],
-     "refuted", True, 2),
-    ("a refuted reason of dots twice", [cli("refuted", reason=". . .")] * 2, "unverified", False, 2),
+     "refuted", 2),
+    ("a refuted reason of dots twice", [cli("refuted", reason=". . .")] * 2, "unverified", 2),
     ("a refuted reason of one word three times twice", [cli("refuted", reason="n/a n/a n/a")] * 2,
-     "unverified", False, 2),
+     "unverified", 2),
     ("a refuted reason with a look-alike letter twice", [cli("refuted", reason="It m\u0430y overflow buf.")] * 2,
-     "unverified", False, 2),
-    *[(f"a refuted reason hedged with {r!r} twice", [cli("refuted", reason=r)] * 2, "unverified", False, 2)
+     "unverified", 2),
+    *[(f"a refuted reason hedged with {r!r} twice", [cli("refuted", reason=r)] * 2, "unverified", 2)
       for r in ("This should be fine in practice.", "It seems bounded by the caller.", "It looks like the bound holds.",
                 "I suspect the caller checks it.", "As far as I can tell it is bounded.", "It is unlikely to overflow buf.",
                 "I didn't check the caller, but buf is fine.")],
@@ -104,12 +104,12 @@ TIE_DIFF = ("+++ b/core/src/x.cpp\n@@ -0,0 +1,7 @@\n+#include <string.h>\n+#incl
 class CheckerTests(unittest.TestCase):
 
     def test_each_verdict_and_each_failure_decides_the_blocker(self):
-        for name, replies, verdict, demoted, calls in CASES:
+        for name, replies, verdict, calls in CASES:
             with self.subTest(name):
                 runner = Runner(*replies)
                 row = hosted_check.Checker(runner=runner).check(BLOCKER, QUOTED_DIFF, "")
                 self.assertEqual((row["verdict"], row["demoted"], row["calls"]),
-                                 (verdict, demoted, calls))
+                                 (verdict, False, calls))
                 self.assertEqual(len(runner.calls), calls)
 
     def test_a_refuting_quote_must_be_code_tied_to_the_finding(self):
@@ -138,7 +138,7 @@ class CheckerTests(unittest.TestCase):
             with self.subTest(name):
                 runner = Runner(*[cli("refuted", quote=quote)] * 2)
                 row = hosted_check.Checker(runner=runner).check(finding, TIE_DIFF, pack)
-                self.assertEqual((row["verdict"], row["demoted"]), (verdict, verdict == "refuted"))
+                self.assertEqual((row["verdict"], row["demoted"]), (verdict, False))
 
     def test_the_tie_ignores_keywords_short_names_and_the_finding_s_field_names(self):
         self.assertEqual(hosted_check.finding_names("claim: x is NULL; file: a.c; quote: if (p) return n;"), set())
@@ -224,24 +224,45 @@ class DebateTests(NoSleep):
         self.assertEqual(len(entry["reviewer"]["blockers"]), 1)
         self.assertEqual(result["final_verdict"], "MAX_ROUNDS_EXCEEDED - MANUAL_REVIEW_REQUIRED")
 
-    def test_a_supported_blocker_stays_and_a_refuted_one_becomes_a_question(self):
+    def test_no_hosted_answer_drops_a_blocker(self):
         own = "Who frees buf?"
-        for answer, verdict, blockers in ((cli("supported"), "supported", 1),
-                                          (cli("refuted"), "refuted", 0)):
+        for answer, verdict in ((cli("supported"), "supported"), (cli("refuted"), "refuted"),
+                                (cli("unclear", reason="The diff does not show buf."), "unclear")):
             with self.subTest(verdict):
                 result, record, run = self.run_debate(*[answer] * debate.MAX_DEBATE_ROUNDS,
                                                       questions=[own])
                 entry = record["outputs"]["round_history"][0]
-                self.assertEqual(len(entry["reviewer"]["blockers"]), blockers)
-                self.assertEqual(entry["reviewer"]["questions"],
-                                 [own] if blockers else [own, BLOCKER])
+                self.assertEqual(len(entry["reviewer"]["blockers"]), 1)
+                self.assertEqual(entry["reviewer"]["questions"], [own])
                 self.assertEqual([r["verdict"] for r in entry["hosted_check"]["rows"]], [verdict])
                 self.assertEqual(entry["hosted_check"]["summary"]["cost_usd"], 0.04)
                 self.assertEqual(record["metadata"]["hosted_check"]["version"],
                                  hosted_check.HOSTED_CHECK_VERSION)
-                self.assertEqual(result["final_verdict"],
-                                 "MAX_ROUNDS_EXCEEDED - MANUAL_REVIEW_REQUIRED" if blockers
-                                 else "APPROVED_WITH_OPEN_QUESTIONS")
+                self.assertEqual(result["final_verdict"], "MAX_ROUNDS_EXCEEDED - MANUAL_REVIEW_REQUIRED")
+
+    def test_each_answer_that_once_released_a_blocker_keeps_it(self):
+        diff = ("+++ b/core/src/x.cpp\n@@ -0,0 +1,3 @@\n+// memcpy into buf when idle\n"
+                "+size_t used = strlen(dst);\n+" + QUOTE + "\n")
+        size = "claim: size_t used overflows dst; file: core/src/x.cpp; quote: size_t used = strlen(dst);"
+        classes = [
+            ("the blocker's own quote echoed", BLOCKER, [cli("refuted", reason="It is bounded here.")]),
+            ("'It is fine.' as the reason", BLOCKER, [cli("refuted", reason="It is fine.")]),
+            ("a comment quoted without its slashes", BLOCKER,
+             [cli("refuted", quote="memcpy into buf when idle", reason="The copy happens when idle only.")]),
+            ("a tie on a common word", size,
+             [cli("refuted", quote="size_t used = strlen(dst);", reason="The length fits in size_t.")]),
+            *[(f"the hedge {h!r}", BLOCKER, [cli("refuted", reason=h)] * 2)
+              for h in ("I expect the caller checks it.", "I have not checked the caller but it holds.",
+                        "Pretty sure the caller checks it.", "Generally the caller checks it.",
+                        "It sh\u200bould be fine here.")],
+            ("an unclear first answer", BLOCKER, [cli("unclear", quote="", reason="")]),
+        ]
+        for name, finding, answers in classes:
+            with self.subTest(name):
+                entry = hosted_check.check_round({"reviewer": {"blockers": [finding], "questions": []}},
+                                                 diff, "", hosted_check.Checker(runner=Runner(*answers)))
+                self.assertEqual(entry["reviewer"], {"blockers": [finding], "questions": []})
+                self.assertEqual([r["demoted"] for r in entry["hosted_check"]["rows"]], [False])
 
     def test_a_failed_check_keeps_the_blocker_and_is_counted(self):
         result, record, _ = self.run_debate(*[TIMEOUT] * (2 * debate.MAX_DEBATE_ROUNDS))

@@ -15,7 +15,7 @@ for p in (TESTS.parent, TESTS):
 from llmorch import config, decisions, hosted_check  # noqa: E402
 from tasks import pr_hosted, pr_review, pr_watch  # noqa: E402
 from tasks.board import DONE  # noqa: E402
-from tasks.pr_review import APPROVE, REQUEST_CHANGES  # noqa: E402
+from tasks.pr_review import REQUEST_CHANGES  # noqa: E402
 from test_hosted_check import CLI_ERROR, GARBLED, REASON, TIMEOUT, Runner, cli  # noqa: E402
 from test_pr_review import NEW_LINE, PullTestCase, blocker  # noqa: E402
 
@@ -47,18 +47,29 @@ class HostedCheckTests(PullTestCase):
         self.assertEqual((item["finding"], item["verdict"], item["cost_usd"]), (0, "supported", 0.05))
         self.assertEqual(self.record()["hosted"]["summary"]["supported"], 1)
 
-    def test_a_refuted_or_unclear_blocker_becomes_a_concern_and_is_never_dropped(self):
+    def test_a_refuted_or_unclear_blocker_stays_a_blocker(self):
         for name in ("refuted", "unclear"):
             with self.subTest(name):
                 self.setUp()
                 self.blocked_read()
                 self.assertEqual(self.watch(cli(name, quote=NEW_LINE)),
-                                 f"#5 posted: {APPROVE} at {self.head[:12]}")
+                                 f"#5 posted: {REQUEST_CHANGES} at {self.head[:12]}")
                 body = self.fake.posted[-1]["body"]
-                self.assertNotIn("Blockers:\n", body)
-                self.assertIn("Concerns:\n\n- `core/a.cpp:", body)
-                self.assertIn(f"kept as a concern: the hosted check answered {name}: {REASON}", body)
-                self.assertEqual([s["severity"] for s in self.record()["standing"]], ["concern"])
+                self.assertIn("Blockers:\n", body)
+                self.assertIn(f"holds: the hosted check answered {name}, and a hosted answer never drops a "
+                              f"blocker: {REASON}", body)
+                self.assertEqual([s["severity"] for s in self.record()["standing"]], ["blocker"])
+
+    def test_a_stored_demoting_row_of_any_version_keeps_the_blocker(self):
+        b = blocker()
+        view = {"state": DONE, "result": {"blockers": [b], "concerns": []}}
+        for version in (*hosted_check.OLDER_VERSIONS, hosted_check.HOSTED_CHECK_VERSION):
+            with self.subTest(version):
+                row = {"finding": b["finding"], "version": version, "verdict": "refuted", "demoted": True,
+                       "reason": REASON}
+                out, rows = pr_hosted.apply({"hosted": {"items": [row]}}, view, {})
+                self.assertEqual(out, view)
+                self.assertEqual(len(rows["hosted"]), 1)
 
     def test_a_failed_check_holds_the_review_until_its_tries_are_spent_then_keeps_the_blocker(self):
         for name, answers in (("a timeout", [TIMEOUT, TIMEOUT]), ("garbled", [GARBLED, GARBLED])):
@@ -81,7 +92,7 @@ class HostedCheckTests(PullTestCase):
         self.assertEqual(self.watch(TIMEOUT, TIMEOUT),
                          f"#5 waiting: hosted check of 1 blockers at {self.head[:12]}")
         self.assertEqual(self.watch(cli("refuted", quote=NEW_LINE)),
-                         f"#5 posted: {APPROVE} at {self.head[:12]}")
+                         f"#5 posted: {REQUEST_CHANGES} at {self.head[:12]}")
         item = self.record()["hosted"]["items"][0]
         self.assertEqual((item["verdict"], item["attempts"], item["calls"]), ("refuted", 2, 3))
 

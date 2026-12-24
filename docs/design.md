@@ -42,8 +42,8 @@ a recurrence vote over more reviewer samples is off
 ([ADR-0090](decisions/review-pipeline-checks.md#adr-0090-deterministic-gates-on-stored-blockers)).
 With a hosted command set, the hosted check (`hosted_check.py`) sends
 each remaining blocker alone, with the diff and the pack, to a hosted
-model with tools off; a refuted or unclear answer makes it a question,
-and a failed call or the spend cap keeps it a blocker
+model with tools off; no answer drops a blocker, so every verdict, a
+failed call and the spend cap keep it a blocker
 ([ADR-0091](decisions/review-pipeline-checks.md#adr-0091-a-hosted-check-of-each-stored-blocker-off-by-default)).
 Each step records its demotions in the round entry, and neither
 approves: the verdict is derived from what remains.
@@ -60,7 +60,7 @@ approves: the verdict is derived from what remains.
   readers, refutations by hand, and stale REQUEST_CHANGES dismissed
   ([ADR-0013](decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board));
   with the hosted check set, a review waits until each blocker has its
-  check, and a refuted or unclear one posts as a concern (ADR-0091);
+  check, and every blocker still posts as a blocker (ADR-0091);
   with a project's `hosted_release` set, a supported blocker of a named
   worker posts with no hand check unless a safety label or glob, a gate or
   addressed text keeps it (ADR-0167);

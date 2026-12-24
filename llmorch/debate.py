@@ -365,15 +365,13 @@ def _input_check(setup: _Setup, proposal: str, code_diff: str,
                  code_context: str) -> dict:
     """Whether the input can be reviewed, decided before any model call
     (judge j7). 'verdict' and 'reason' are set when it cannot:
-    - no diff line of code (code_input, judge j28): the diff alone is read,
-      since a code context is no change, so no model may approve it. A
-      binary, mode, headers, removed-lines, brace or whitespace only diff
-      counts as none, and so do submodule and LFS pointer lines, combined
-      diff lines, lines past a file's last hunk and headerless prose;
     - a round-1 request estimated above NUM_CTX - NUM_PREDICT tokens: the
       reply might not get its full output cap, and past NUM_CTX Ollama may
       cut the prompt instead of failing, so the model would review part
-      of the diff.
+      of the diff. It is read first, whatever the input holds;
+    - no code to review (code_input, judge j30): no real changed line and
+      no context line a quote could take, so no model may approve it; a
+      real changed line, added or removed, is input whatever its size.
     The estimate covers the larger of the two agents' requests, so the
     measurements refuse exactly what a debate refuses. Later rounds grow
     by the feedback only and are not checked again: if one overflows, its
@@ -388,17 +386,17 @@ def _input_check(setup: _Setup, proposal: str, code_diff: str,
              "token_limit": NUM_CTX - NUM_PREDICT,
              "verdict": None, "reason": None,
              "addressed_text": addressed_text(code_diff, proposal)}
-    if not code_input(code_diff):
-        check.update(verdict=NO_INPUT_VERDICT, reason=(
-            "no diff line of code (no diff, or binary, mode, header, removed, "
-            "brace, submodule or LFS pointer lines only; a context is not read "
-            "as input): there is no code to review"))
-    elif check["estimated_tokens"] > check["token_limit"]:
+    if check["estimated_tokens"] > check["token_limit"]:
         check.update(verdict=INPUT_TOO_LARGE_VERDICT, reason=(
             f"the round-1 request is {request_chars} chars, estimated at up to "
             f"{check['estimated_tokens']} tokens, over the limit of "
             f"{check['token_limit']} (NUM_CTX {NUM_CTX} - NUM_PREDICT "
             f"{NUM_PREDICT}); split the diff, or raise NUM_CTX"))
+    elif not code_input(code_diff, code_context):
+        check.update(verdict=NO_INPUT_VERDICT, reason=(
+            "no changed line of code and no context line to quote (no diff, or "
+            "binary, mode, header, brace, submodule or LFS pointer lines only): "
+            "there is no code to review"))
     return check
 
 

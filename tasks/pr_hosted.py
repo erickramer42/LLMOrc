@@ -116,35 +116,30 @@ def step(record: dict, blockers: List[dict], source: Callable[[dict], Tuple[str,
 
 
 def apply(record: dict, view: dict, rows: dict) -> Tuple[dict, dict]:
-    """The view with each blocker its check refuted or found unclear a
-    concern, and the checks in rows; a blocker with any other row stays, and so
-    does one whose row is of an older check version."""
+    """The view as it was, and the checks in rows: every blocker stays whatever
+    its row says (hc5: a hosted answer never drops a blocker; a row's stored
+    'demoted', from an older version, is not read), and a row of an older check
+    version is listed as stale."""
     items = {i["finding"]: i for i in (record.get("hosted") or {}).get("items", [])}
     if view["state"] != DONE or not items:
         return view, rows
-    result = view["result"]
-    blockers, demoted, checks = [], [], []
-    for b in result["blockers"]:
+    checks = []
+    for b in view["result"]["blockers"]:
         got = items.get(b["finding"])
-        if got is not None and current(got) and got["demoted"]:
-            demoted.append({**b, "severity": "concern"})
-        else:
-            blockers.append(b)
         if got is None or got.get("standing"):
             continue
         said = ({k: got.get(k) for k in ("verdict", "reason", "error")} if current(got) else
                 {"verdict": "stale", "reason": None,
                  "error": f"checked under {got.get('version')}, not {hosted_check.HOSTED_CHECK_VERSION}"})
         checks.append({"finding": b["finding"], "file": b["file"], "quote": b["quote"], **said})
-    concerns = sorted(list(result["concerns"]) + demoted, key=lambda i: i["finding"])
-    return ({**view, "result": {**result, "blockers": blockers, "concerns": concerns}},
-            {**rows, "hosted": checks})
+    return view, {**rows, "hosted": checks}
 
 
 def line(check: dict) -> str:
     if check["verdict"] == hosted_check.SUPPORTED:
         return f"holds: the hosted check supported it: {check['reason']}"
-    if check["verdict"] in hosted_check.DEMOTING:
-        return f"kept as a concern: the hosted check answered {check['verdict']}: {check['reason']}"
+    if check["verdict"] in hosted_check.AGAINST:
+        return (f"holds: the hosted check answered {check['verdict']}, and a hosted answer never "
+                f"drops a blocker: {check['reason']}")
     why = f": {check['error']}" if check.get("error") else ""
     return f"holds: the hosted check gave no verdict ({check['verdict']}{why})"

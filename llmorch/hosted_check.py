@@ -15,8 +15,8 @@ from llmorch.agent_client import note_request
 from llmorch.decisions import SUFFIX as DECISIONS_SUFFIX
 from llmorch.diff_reader import IDENT
 
-HOSTED_CHECK_VERSION = "hc4"
-OLDER_VERSIONS = ("hc1", "hc2", "hc3")
+HOSTED_CHECK_VERSION = "hc5"
+OLDER_VERSIONS = ("hc1", "hc2", "hc3", "hc4")
 MIN_REASON_WORDS = 3
 REAL_WORD = re.compile(r"[A-Za-z]{2,}")
 MORE_HEDGES = re.compile(
@@ -28,7 +28,17 @@ MORE_HEDGES = re.compile(
     r"(?:can['\u2019]?t|cannot|can not|could(?:n['\u2019]?t| not)) (?:tell|confirm|verify|say|see|be sure)|"
     r"my guess|guess\w*|in theory|theoretical\w*|ought to|hard to (?:say|tell)|"
     r"normally|usually|typically|chances are|assuming|i doubt|doubtful|possibl\w*|"
-    r"conceivabl\w*|roughly|in some cases|potentially)\b", re.I)
+    r"conceivabl\w*|roughly|in some cases|potentially|i expect|expects? to|"
+    r"ha(?:ve|s|ven['\u2019]?t|sn['\u2019]?t)(?: not)? (?:checked|verified|confirmed|looked|seen|read)|"
+    r"without (?:seeing|checking|reading|looking)|depends? on|plausibl\w*|feasibl\w*|tends? to|"
+    r"generally|mostly|in most cases|i imagine|i reckon|i['\u2019]?d assume|we assume|as i understand|"
+    r"if i read|not obvious|not clear|no idea|(?:don['\u2019]?t|do not) know|afaict|afaik|iirc|imh?o|"
+    r"pretty sure|fairly (?:sure|confident)|almost certainly|at first glance|on the face of it|"
+    r"ostensibl\w*|suggests?|implies|hopefully|(?:is|are) (?:expected|meant) to|"
+    r"not (?:verified|confirmed|checked)|unverified|unconfirmed|no evidence|kind of|sort of|"
+    r"more or less|somewhat|tentativ\w*|my reading|to my knowledge|from what i (?:can )?see|"
+    r"only see part|not shown|not enough context|can['\u2019]?t be (?:certain|sure|confirmed)|"
+    r"a chance|supposing|prob)\b", re.I)
 _PATH_TOKEN = re.compile(r"\S*/\S*|\b[\w-]+\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx|py|js|ts|qml|json|txt|md|cmake)\b")
 _FIELD = re.compile(r"(?:^|; )([A-Za-z_]+): ")
 _PATH_FIELDS = ("file", "path", "line", "lines", "cause_file")
@@ -43,7 +53,7 @@ UNTIED = frozenset((
 SUPPORTED, REFUTED, UNCLEAR = "supported", "refuted", "unclear"
 UNVERIFIED, FAILED, SKIPPED = "unverified", "failed", "skipped"
 ANSWERS = (SUPPORTED, REFUTED, UNCLEAR)
-DEMOTING = (REFUTED, UNCLEAR)
+AGAINST = (REFUTED, UNCLEAR)
 RETRYABLE = (FAILED, SKIPPED)
 CAP_REACHED = "the run's spend cap is reached"
 
@@ -146,12 +156,13 @@ def hedge_in(reason: str) -> Optional[str]:
 
 def reason_unsound(reason: str) -> Optional[str]:
     """Why a deciding reason cannot stand, else None (hc4): it must hold
-    MIN_REASON_WORDS different words of two or more letters, no letter
-    outside ASCII (a look-alike letter hides a hedge) and no hedge."""
+    MIN_REASON_WORDS different words of two or more letters, no character
+    outside printable ASCII (hc5; a look-alike letter or a zero-width space
+    hides a hedge) and no hedge."""
     if len({w.lower() for w in REAL_WORD.findall(reason)}) < MIN_REASON_WORDS:
         return f"the reason has fewer than {MIN_REASON_WORDS} different words"
-    if any(c.isalpha() and not c.isascii() for c in reason):
-        return "the reason has a letter outside ASCII"
+    if any(not " " <= c <= "~" for c in reason.strip()):
+        return "the reason has a character outside printable ASCII"
     hedge = hedge_in(reason)
     return f"the reason hedges: {hedge!r}" if hedge else None
 
@@ -188,8 +199,10 @@ def unsound(ans: dict, mat: str, finding: Optional[str] = None) -> Optional[str]
     of the material alone, asks it, given the finding, to name an
     identifier of the finding's claim or quote in its own code
     (finding_names, tie_names) and asks for a reason of real words with
-    no hedge (reason_unsound). An unclear answer settles nothing and is
-    not held to a quote."""
+    no hedge (reason_unsound). From hc5 no answer drops a blocker, so a
+    sound supported answer is all the rules let count, and only toward the
+    release of a hand check (ADR-0167). An unclear answer settles nothing
+    and is not held to a quote."""
     if ans.get("verdict") not in (SUPPORTED, REFUTED):
         return None
     quote, reason = str(ans.get("quote") or ""), str(ans.get("reason") or "")
@@ -332,7 +345,7 @@ class Checker:
                     and not unsound(answer, mat, text)):
                 verdict = answer["verdict"]
         return {"version": self.version, "blocker": text, "verdict": verdict,
-                "demoted": verdict in DEMOTING, "calls": sum(not c.get("capped") for c in calls),
+                "demoted": False, "calls": sum(not c.get("capped") for c in calls),
                 "cost_usd": round(sum(c["cost"] for c in calls), 6),
                 "secs": round(sum(c["secs"] for c in calls), 1),
                 "quote": (answer or {}).get("quote"), "reason": (answer or {}).get("reason"),
@@ -356,20 +369,15 @@ def skipped(text: str, why: str) -> dict:
 
 
 def check_round(entry: dict, diff: str, pack: str, checker: Checker) -> dict:
-    """A debate round's entry with each reviewer blocker the check refutes
-    or finds unclear moved to the end of the reviewer's questions, and the
-    rows under hosted_check; the entry itself when the reviewer holds no
-    blocker. A blocker with no diff to check against, or whose check failed,
-    stays a blocker."""
+    """A debate round's entry with the rows under hosted_check, every
+    reviewer blocker kept whatever its row says (hc5: a hosted answer may
+    keep a blocker, never drop one; only the deterministic checks do); the
+    entry itself when the reviewer holds no blocker."""
     reviewer = entry.get("reviewer")
     blockers = reviewer.get("blockers") if isinstance(reviewer, dict) else None
     if not blockers:
         return entry
     rows = [checker.check(str(b), diff, pack) if diff.strip() else skipped(str(b), "no diff")
             for b in blockers]
-    out = dict(reviewer)
-    out["blockers"] = [b for b, r in zip(blockers, rows) if not r["demoted"]]
-    out["questions"] = list(out.get("questions") or []) + [
-        b for b, r in zip(blockers, rows) if r["demoted"]]
     report = {"rows": rows, "summary": summarize(rows, checker.spent, checker.cap)}
-    return {**entry, "reviewer": out, "hosted_check": report}
+    return {**entry, "hosted_check": report}

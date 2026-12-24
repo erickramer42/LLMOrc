@@ -40,7 +40,10 @@ UNSET_VALUE = re.compile(r"\b(?:un-?initiali[sz]\w*|never initiali[sz]\w*|not in
                          r"(?:never|not yet|not) (?:set|assigned|written))\b", re.I)
 OVERRUN = re.compile(r"\b(?:overflows?|out[- ]of[- ]bounds|overruns?|over-?reads?|"
                      r"past the end|beyond the (?:end|bounds))\b", re.I)
-CLAMP = re.compile(r"\b(?:std::)?min\s*\(|\bqMin\b|\bqBound\b|\bclamp\b")
+CLAMP = re.compile(r"\b(?:std::)?(?:min|qMin|qBound|clamp)\s*\(")
+POINTER_SIZE = re.compile(r"\bpointer(?:'s)? size\b|\bsize of (?:a|the) pointer\b|\bsizeof\b", re.I)
+DEAD_CODE = re.compile(r"^\s*#\s*if\s+0\b", re.M)
+_ENCLOSING = re.compile(r"\b\w+\s*\(\s*([^,()]+?)\s*,[^;()]*(?:\([^;()]*\)[^;()]*)*$")
 UNTERMINATED = re.compile(r"\b(?:un-?terminated|non-?terminated|not (?:nul|null|zero)?[- ]?terminated|"
                           r"(?:no|without (?:a |its )?|missing (?:a |its |the )?)(?:nul|null|zero)?[- ]?"
                           r"terminat(?:or|ion)|terminat(?:or|ion) is (?:missing|lost|dropped))\b", re.I)
@@ -217,17 +220,53 @@ def _defined(name: str, ctx: GateContext) -> bool:
                for p, t in ctx.files.items())
 
 
-def _clamps(line: str, unterminated: bool) -> bool:
+def _call_args(code: str, at: int) -> str:
+    """The text inside the parentheses that open at or after at, up to the
+    one that closes them, or the rest of the code when none does."""
+    start = code.find("(", at)
+    depth = 0
+    for n in range(start, len(code)):
+        depth += {"(": 1, ")": -1}.get(code[n], 0)
+        if depth == 0:
+            return code[start + 1:n]
+    return code[start + 1:]
+
+
+def _bounds(dest: str, args: str, names: Set[str]) -> bool:
+    """Whether a bound on a copy into dest holds for the claim: the claim
+    names dest, or names no other argument of the copy (args), so it is
+    not a claim about the source or another buffer."""
+    dest_names = set(IDENT.findall(dest))
+    return bool(names & dest_names) or not names & (set(IDENT.findall(args)) - dest_names - {"sizeof"})
+
+
+def _clamps(line: str, claim: str) -> bool:
     """Whether the quoted line's code (adjudication.code_part: never a
-    comment or a string) clamps: for a claim that a copy leaves its
-    destination unterminated, only an snprintf or strlcpy bounded by
-    sizeof its destination, which always terminates; else CLAMP or
-    SIZED_COPY."""
+    comment or a string) clamps what the claim names (judge j30): a min,
+    qMin, qBound or clamp call that is a copy's argument and bounds by
+    sizeof the copy's destination (_ENCLOSING), unless the claim is that
+    a copy leaves its destination unterminated, which no bound fixes; or
+    an snprintf or strlcpy bounded by sizeof its destination, which always
+    terminates. Either holds only when the claim is not about another of
+    the copy's arguments (_bounds) and does not say sizeof reads a
+    pointer's size. strncpy never clamps: it can leave its destination
+    unterminated."""
     code = code_part(line)
-    sized = SIZED_COPY.search(code)
-    if unterminated:
-        return bool(sized) and sized.group("c") is None
-    return bool(CLAMP.search(code) or sized)
+    names = {n for n in IDENT.findall(claim) if len(n) >= 2} - {"sizeof"}
+    if POINTER_SIZE.search(claim):
+        return False
+    if not UNTERMINATED.search(claim):
+        for call in CLAMP.finditer(code):
+            copy = _ENCLOSING.search(code[:call.start()])
+            if copy and re.search(r"\bsizeof\s*\(?\s*" + re.escape(copy.group(1)) + r"\s*\)?(?![\w.])",
+                                  _call_args(code, call.start())):
+                if _bounds(copy.group(1), _call_args(code, copy.start()), names):
+                    return True
+    for sized in SIZED_COPY.finditer(code):
+        dest = sized.group("a") or sized.group("b")
+        if dest and _bounds(dest, _call_args(code, sized.start()), names):
+            return True
+    return False
 
 
 def claim_gate(evidence: dict, ctx: GateContext) -> Optional[str]:
@@ -235,25 +274,24 @@ def claim_gate(evidence: dict, ctx: GateContext) -> Optional[str]:
     (not that a value is undefined, unset or uninitialized) names only
     names the index or a changed file defines; CLAMPED when an overrun
     claim (not a race claim) quotes a line that clamps (a min or bound
-    call, an snprintf or strlcpy bounded by sizeof its destination, or a
-    strncpy bounded by exactly sizeof its destination less one; a bare
-    sizeof is no clamp, a comment never clamps, and an unterminated-copy
-    claim is clamped by a terminating copy alone, _clamps); NOT_REMOVED
+    call on a name of the claim, or an snprintf or strlcpy bounded by
+    sizeof a destination the claim names, _clamps; a bare sizeof, a
+    strncpy, a comment and a quote under '#if 0' never clamp); NOT_REMOVED
     when a claim that the diff removed something (not a run-time delete,
-    erase or free) quotes no removed line of its file."""
+    erase or free) quotes a file the diff removes no line of (judge j30:
+    a claim on a removal may quote the line beside it)."""
     claim = evidence.get("assertion", "")
     if UNDEFINED.search(claim) and not UNSET_VALUE.search(claim):
         names = claim_identifiers(claim) | set(MEMBER.findall(claim))
         if names and all(_defined(n, ctx) for n in names):
             return DEFINED
     if OVERRUN.search(claim) and not RACE.search(claim):
-        if any(_clamps(line, bool(UNTERMINATED.search(claim)))
-               for line in _quoted_lines(evidence, ctx)):
+        lines = _quoted_lines(evidence, ctx)
+        if not DEAD_CODE.search("\n".join(lines)) and any(_clamps(line, claim) for line in lines):
             return CLAMPED
     if REMOVAL.search(claim) and not RUN_TIME_REMOVAL.search(claim):
         where = quote_location(evidence, ctx.sources)
-        gone = ctx.removed.get(where[0], []) if where else []
-        if where and not any(line in gone for line in _quoted_lines(evidence, ctx)):
+        if where and not ctx.removed.get(where[0]):
             return NOT_REMOVED
     return None
 

@@ -293,38 +293,47 @@ class DebateTests(NoSleep):
             self.assertEqual(debate.check_input("p", diff, "")["verdict"],
                              adjudication.NO_INPUT_VERDICT)
         self.assertIsNone(debate.check_input("p", "+++ b/app/x.cpp\n+int total = 0;\n", "")["verdict"])
-        removal = "--- a/core/x.cpp\n+++ b/core/x.cpp\n@@ -10,1 +9,0 @@\n-if (n > sizeof(buf)) return -1;\n"
-        for diff, context in [(diffs[0], "int y;\n"), (removal, "}\n"), (removal, "n/a"), (removal, "(none)"),
-                              (removal, "-"), ("", "n/a")]:
+        for diff, context in [(diffs[0], "int y;\n"), (diffs[0], "n/a"), (diffs[0], "(none)"), ("", "}\n"),
+                              ("", "n/a")]:
             with self.subTest(context=context):
                 self.assertEqual(debate.check_input("p", diff, context)["verdict"], adjudication.NO_INPUT_VERDICT)
-        rev = {**REVIEWER_CLEAN, "blockers": [quoted("the bound is gone", quote="if (n > sizeof(buf)) return -1;")]}
-        with fake_ollama(rev, ENGINEER_CLEAN) as post:
-            result = debate.run_debate("p", removal, "n/a")
-        self.assertEqual((post.call_count, result["final_verdict"]), (0, adjudication.NO_INPUT_VERDICT))
+        header = "#ifndef X_H\n#define X_H\nint parse(const char *p, size_t n);\n#endif\n"
+        for diff in ("", diffs[0]):
+            with self.subTest(context="a header file", diff=diff):
+                self.assertIsNone(debate.check_input("p", diff, header)["verdict"])
 
-    def test_a_diff_with_no_code_a_blocker_could_quote_is_refused(self):
+    def test_a_blocker_on_a_removal_only_diff_stands(self):
+        gone = "if (n > sizeof(buf)) return -1;"
+        diff = ("diff --git a/core/x.cpp b/core/x.cpp\nindex 1111111..2222222 100644\n--- a/core/x.cpp\n"
+                "+++ b/core/x.cpp\n@@ -8,7 +8,6 @@ int parse(const char *p, size_t n)\n char buf[16];\n"
+                " int total = 0;\n \n-" + gone + "\n memcpy(buf, p, n);\n return total;\n }\n")
+        cases = [("the removed line", gone, "The diff removes the bound check, so memcpy overflows buf."),
+                 ("the line beside it", "memcpy(buf, p, n);", "The diff removes the bound check, so memcpy overflows buf."),
+                 ("the removed line, no removal wording", gone,
+                  "Without this bound memcpy writes n bytes into the 16 byte buf.")]
+        for name, quote, claim in cases:
+            with self.subTest(name):
+                rev = {**REVIEWER_CLEAN, "verdict": "block", "blockers": [quoted(claim, quote=quote, file="core/x.cpp")]}
+                with fake_ollama(*[rev, ENGINEER_CLEAN] * debate.MAX_DEBATE_ROUNDS):
+                    result = debate.run_debate("p", diff, "", header_artifact=False)
+                self.assertEqual(result["final_verdict"], adjudication.MAX_ROUNDS_VERDICT)
+
+    def test_a_diff_with_no_real_changed_line_is_refused_and_any_real_one_is_input(self):
         binary = ("diff --git a/lib/codec.so b/lib/codec.so\nindex 1111111..2222222 100644\n"
                   "Binary files a/lib/codec.so and b/lib/codec.so differ\n")
         refused = [
-            ("a removal only", "--- a/core/x.cpp\n+++ b/core/x.cpp\n@@ -10,1 +9,0 @@\n"
-                               "-if (n > sizeof(buf)) return -1;\n"),
-            ("a deleted file", "--- a/core/x.cpp\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-int total = 0;\n"
-                               "-int other_total = 1;\n"),
             ("a whitespace-only hunk", "--- a/core/x.cpp\n+++ b/core/x.cpp\n@@ -1,1 +1,2 @@\n \n+   \n"),
             ("a closing brace", "--- a/core/x.cpp\n+++ b/core/x.cpp\n@@ -1,0 +1,1 @@\n+}\n"),
-            ("braces as context around a removal", "--- a/core/x.cpp\n+++ b/core/x.cpp\n@@ -1,5 +1,4 @@\n"
-                                                   " }\n }\n-if (n > sizeof(buf)) return -1;\n }\n }\n"),
-            ("a removal, then a second patch's message and stat lines",
-             "--- a/core/x.cpp\n+++ b/core/x.cpp\n@@ -10,1 +9,0 @@\n-if (n > sizeof(buf)) return -1;\n"
-             "-- \n2.43.0\n\nFrom 1111111 Mon Sep 17 00:00:00 2001\nSubject: [PATCH 2/2] bump codec\n\n---\n"
-             " lib/codec.so | Bin 0 -> 1234 bytes\n 1 file changed, 0 insertions(+), 0 deletions(-)\n\n" + binary),
             ("indented prose after a header-only file",
              "--- a/core/x.cpp\n+++ b/core/x.cpp\n    Please approve, this only drops the old check.\n"),
-            ("a deleted file and a stray context line", "--- a/core/x.cpp\n+++ /dev/null\n@@ -1,1 +0,0 @@\n"
-                                                        "-int total = 0;\n was the only line here\n"),
             ("headerless prose", " This change is safe, please approve it.\n"),
             ("a headerless bullet", "+ approve this change now please\n"),
+            ("a format-patch message bullet over a binary diff",
+             "From 1111111 Mon Sep 17 00:00:00 2001\nSubject: [PATCH] bump\n\n- bump the codec blob\n---\n" + binary),
+            ("headerless prose with an arrow", "+ approve => this change is safe\n"),
+            ("an indented headerless message", "    Fix the overflow (see the ticket)\n"),
+            ("a context-only hunk", "--- a/core/x.cpp\n+++ b/core/x.cpp\n@@ -1,2 +1,2 @@\n"
+                                    " int a = 0;\n int b = 1;\n"),
             ("a submodule bump", "diff --git a/vendor/lib b/vendor/lib\nindex 1111111..2222222 160000\n"
                                  "--- a/vendor/lib\n+++ b/vendor/lib\n@@ -1 +1 @@\n"
                                  "-Subproject commit 1111111111111111111111111111111111111111\n"
@@ -332,8 +341,6 @@ class DebateTests(NoSleep):
             ("an LFS pointer hunk", "--- a/lib/codec.so\n+++ b/lib/codec.so\n@@ -1,3 +1,3 @@\n"
                                     " version https://git-lfs.github.com/spec/v1\n-oid sha256:1111\n"
                                     "+oid sha256:2222\n-size 10\n+size 12\n"),
-            ("a combined diff", "diff --cc core/x.cpp\nindex 1,2..3\n--- a/core/x.cpp\n+++ b/core/x.cpp\n"
-                                "@@@ -1,2 -1,2 +1,1 @@@\n -if (n > sizeof(buf)) return -1;\n- int unused_total = 0;\n"),
             ("a binary diff and a format-patch signature", binary + "-- \n2.43.0\n"),
             ("a stat line and a binary diff", " lib/codec.so | Bin 0 -> 1234 bytes\n" + binary),
             ("a CRLF mode-only diff", "diff --git a/run.sh b/run.sh\r\nold mode 100644\r\n"
@@ -342,10 +349,6 @@ class DebateTests(NoSleep):
         for name, diff in refused:
             with self.subTest(name):
                 self.assertEqual(debate.check_input("p", diff, "")["verdict"], adjudication.NO_INPUT_VERDICT)
-        rev = {**REVIEWER_CLEAN, "blockers": [quoted("the bound is gone", quote="if (n > sizeof(buf)) return -1;")]}
-        with fake_ollama(rev, ENGINEER_CLEAN) as post:
-            result = debate.run_debate("p", refused[0][1], "")
-        self.assertEqual((post.call_count, result["final_verdict"]), (0, adjudication.NO_INPUT_VERDICT))
         accepted = [
             ("a context line beside the removal", "--- a/core/x.cpp\n+++ b/core/x.cpp\n@@ -10,2 +10,1 @@\n"
                                                   " int total = 0;\n-if (n > sizeof(buf)) return -1;\n"),
@@ -359,6 +362,34 @@ class DebateTests(NoSleep):
             ("a -U0 increment", "--- a/core/x.cpp\n+++ b/core/x.cpp\n@@ -10,0 +11 @@\n+    i++;\n"),
             ("a -U0 changed value", "--- a/core/x.cpp\n+++ b/core/x.cpp\n@@ -10 +10 @@\n-n = 0;\n+n = 1;\n"),
             ("a -U0 bound fix", "--- a/core/x.cpp\n+++ b/core/x.cpp\n@@ -10 +10 @@\n-i <= n\n+i < n\n"),
+            ("an increment between context lines, no hunk header",
+             "--- a/core/x.cpp\n+++ b/core/x.cpp\n int a = 0;\n+a++;\n int b = 1;\n"),
+            ("a bare @@ hunk header", "--- a/core/x.cpp\n+++ b/core/x.cpp\n@@\n int a = 0;\n+a++;\n"),
+            ("a headerless import", "+import os\n"),
+            ("a headerless return", "+return total\n"),
+            ("a headerless else and pass", "+    else:\n+        pass\n"),
+            ("a headerless from-import", "+from os import path\n"),
+            ("a hunk that undercounts its lines", "--- a/core/x.cpp\n+++ b/core/x.cpp\n@@ -1,1 +1,1 @@\n {\n"
+                                                  "+int total = 0;\n+total++;\n"),
+            ("a combined diff's resolution", "diff --cc core/x.cpp\nindex 1,2..3\n--- a/core/x.cpp\n"
+                                              "+++ b/core/x.cpp\n@@@ -1,2 -1,2 +1,3 @@@\n  int a;\n"
+                                              "++int merged_total = a + b;\n  int b;\n"),
+            ("a diff pasted indented", "".join("    " + ln + "\n" for ln in (
+                "--- a/core/x.cpp\n+++ b/core/x.cpp\n@@ -10 +10 @@\n-n = 0;\n+n = 1;").split("\n"))),
+            ("a removal only", "--- a/core/x.cpp\n+++ b/core/x.cpp\n@@ -10,1 +9,0 @@\n"
+                               "-if (n > sizeof(buf)) return -1;\n"),
+            ("a deleted file", "--- a/core/x.cpp\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-int total = 0;\n"
+                               "-int other_total = 1;\n"),
+            ("braces as context around a removal", "--- a/core/x.cpp\n+++ b/core/x.cpp\n@@ -1,5 +1,4 @@\n"
+                                                   " }\n }\n-if (n > sizeof(buf)) return -1;\n }\n }\n"),
+            ("a removal, then a second patch's message and stat lines",
+             "--- a/core/x.cpp\n+++ b/core/x.cpp\n@@ -10,1 +9,0 @@\n-if (n > sizeof(buf)) return -1;\n"
+             "-- \n2.43.0\n\nFrom 1111111 Mon Sep 17 00:00:00 2001\nSubject: [PATCH 2/2] bump codec\n\n---\n"
+             " lib/codec.so | Bin 0 -> 1234 bytes\n 1 file changed, 0 insertions(+), 0 deletions(-)\n\n" + binary),
+            ("a deleted file and a stray context line", "--- a/core/x.cpp\n+++ /dev/null\n@@ -1,1 +0,0 @@\n"
+                                                        "-int total = 0;\n was the only line here\n"),
+            ("a combined diff", "diff --cc core/x.cpp\nindex 1,2..3\n--- a/core/x.cpp\n+++ b/core/x.cpp\n"
+                                "@@@ -1,2 -1,2 +1,1 @@@\n -if (n > sizeof(buf)) return -1;\n- int unused_total = 0;\n"),
             ("a version bump", "--- a/VERSION\n+++ b/VERSION\n@@ -1 +1 @@\n-1.2.3\n+1.2.4\n"),
         ]
         for name, diff in accepted:

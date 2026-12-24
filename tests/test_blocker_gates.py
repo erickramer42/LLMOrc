@@ -307,7 +307,7 @@ class ClaimGateTests(unittest.TestCase):
         clamp, plain = "strncpy(e.name, src, sizeof(e.name) - 1);", "memcpy(out, src, n);"
         lines = COPY.rstrip("\n").split("\n")
         sized, product, src_size, bounded, printf, lcpy, extra, whole, wide, todo = lines
-        cases = [("buffer overflow in strncpy", clamp, PATH, bg.CLAMPED),
+        cases = [("buffer overflow in strncpy", clamp, PATH, None),
                  ("buffer overflow in memcpy", plain, PATH, None),
                  ("overflow from a data race on e", clamp, PATH, None),
                  ("memcpy copies sizeof(src.data) bytes into dst, which is only 64 bytes, so it "
@@ -330,27 +330,53 @@ class ClaimGateTests(unittest.TestCase):
             with self.subTest(claim=claim, quote=quote):
                 self.assertEqual(bg.claim_gate(ev(claim, quote, file), c), outcome)
 
-    def test_a_removal_claim_must_quote_a_removed_line(self):
-        diff = CHANGE_DIFF.replace("+other(n);\n", "+other(n);\n+int keep = 1;\n", 1)
-        diff = diff.replace("@@ -1,4 +1,4 @@\n int keep = 1;\n", "@@ -1,4 +1,5 @@\n-int keep = 1;\n", 1)
-        c = ctx(diff)
-        cases = [("the diff removes the check", "other(n);", bg.NOT_REMOVED),
-                 ("the null check was removed", "other(n);", bg.NOT_REMOVED),
-                 ("the diff removes keep", "int keep = 1;", None),
-                 ("the destructor deletes items twice, a double free", "other(n);", None),
-                 ("use after free: m_size is read after the Meter is deleted", "other(n);", None),
-                 ("erase() removes the element the loop still reads", "other(n);", None),
-                 ("the diff no longer checks n", "other(n);", bg.NOT_REMOVED),
-                 ("this patch drops the return value of other(), so a failure goes unnoticed",
-                  "other(n);", None),
-                 ("the change drops frames when the queue is full", "other(n);", None),
-                 ("use after free: the node is read after it was removed from the list",
-                  "other(n);", None),
-                 ("the element is no longer valid after erase(), a use after free", "other(n);",
-                  None)]
-        for claim, quote, outcome in cases:
-            with self.subTest(claim=claim):
-                self.assertEqual(bg.claim_gate(ev(claim, quote), c), outcome)
+    def test_no_wording_of_an_unterminated_copy_or_another_buffer_is_clamped(self):
+        lines = [("strncpy(dst, src, sizeof(dst) - 1);", "dst lacks a terminator after strncpy, strlen runs past the end"),
+                 ("strncpy(dst, src, sizeof(dst) - 1);", "dst has no trailing NUL after strncpy and strlen overruns"),
+                 ("strncpy(dst, src, sizeof(dst) - 1);", "dst ist nicht terminiert and strlen reads past the end"),
+                 ("snprintf(dst, sizeof(dst), \"%s\", src);", "sizeof(dst) is the pointer size: snprintf overflows dst"),
+                 ("strlcpy(dst, src, sizeof(dst));", "src is not terminated, so strlcpy reads past the end of src"),
+                 ("snprintf(buf, sizeof(buf), \"%s\", name);", "snprintf with %s over-reads name, which has no terminator"),
+                 ("memcpy(dst, src, std::min(len, sizeof(dst)));", "memcpy reads past the end of src"),
+                 ("memcpy(dst, src, std::min(len, sizeof(src)));", "memcpy overflows dst"),
+                 ("int k = std::min(a, b); table[i] = k;", "the index i runs out of bounds of table"),
+                 ("memcpy(dst, src, std::max(len, sizeof(dst))); bool clamp = f;", "memcpy overflows dst"),
+                 ("if (!clamp) memcpy(dst, src, len);", "memcpy overflows dst"),
+                 ("memcpy(dst, src, len); # clamp is done by the caller", "memcpy overflows dst"),
+                 ("-- clamp happens in min(len, cap)", "memcpy overflows dst")]
+        for quote, claim in lines:
+            c = ctx(CHANGE_DIFF + added(COPY_PATH, quote))
+            with self.subTest(claim=claim, quote=quote):
+                self.assertIsNone(bg.claim_gate(ev(claim, quote, COPY_PATH), c))
+        dead = "#if 0\nn = std::min(n, sizeof(dst));\n#endif"
+        c = ctx(CHANGE_DIFF + added(COPY_PATH, dead + "\nmemcpy(dst, src, n);"))
+        self.assertIsNone(bg.claim_gate(ev("memcpy overflows dst", dead, COPY_PATH), c))
+        kept = "strlcpy(dst, src, sizeof(dst));"
+        c = ctx(CHANGE_DIFF + added(COPY_PATH, kept))
+        self.assertEqual(bg.claim_gate(ev("strncpy leaves dst unterminated and reads overrun", kept, COPY_PATH), c),
+                         bg.CLAMPED)
+
+    def test_a_removal_claim_must_quote_a_file_with_a_removed_line(self):
+        c = ctx(CHANGE_DIFF + added(COPY_PATH, COPY))
+        bounded = COPY.split("\n")[3]
+        mine, other = (PATH, "other(n);"), (COPY_PATH, bounded)
+        cases = [("the diff removes the check", mine, None),
+                 ("the null check was removed", mine, None),
+                 ("the diff no longer checks n", mine, None),
+                 ("the diff removes keep", (PATH, "int keep = 1;"), None),
+                 ("the diff removes the bound", other, bg.NOT_REMOVED),
+                 ("the null check was removed", other, bg.NOT_REMOVED),
+                 ("the diff no longer checks n", other, bg.NOT_REMOVED),
+                 ("the destructor deletes items twice, a double free", other, None),
+                 ("use after free: m_size is read after the Meter is deleted", other, None),
+                 ("erase() removes the element the loop still reads", other, None),
+                 ("this patch drops the return value of other(), so a failure goes unnoticed", other, None),
+                 ("the change drops frames when the queue is full", other, None),
+                 ("use after free: the node is read after it was removed from the list", other, None),
+                 ("the element is no longer valid after erase(), a use after free", other, None)]
+        for claim, (file, quote), outcome in cases:
+            with self.subTest(claim=claim, file=file):
+                self.assertEqual(bg.claim_gate(ev(claim, quote, file), c), outcome)
 
 
 class VoteTests(unittest.TestCase):

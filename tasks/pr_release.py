@@ -18,9 +18,10 @@ from llmorch.diff_reader import IDENT
 from tasks import pr_hand_check, pr_hosted
 from tasks.projects import worker_matches
 
-RELEASE_VERSION = "rl4"
-RL1, RL2, RL3 = "rl1", "rl2", "rl3"
-RELEASES = (RL1, RL2, RL3, RELEASE_VERSION)
+RELEASE_VERSION = "rl5"
+RL1, RL2, RL3, RL4 = "rl1", "rl2", "rl3", "rl4"
+RELEASES = (RL1, RL2, RL3, RL4, RELEASE_VERSION)
+OLD_RELEASES = (RL1, RL2, RL3, RL4)
 GATES = ("thread", "claim")
 SUPPORTED_ALIKE = (*hosted_check.OLDER_VERSIONS, hosted_check.HOSTED_CHECK_VERSION)
 VERSIONS = tuple(v + s for v in SUPPORTED_ALIKE for s in ("", SUFFIX))
@@ -29,6 +30,9 @@ NEAR_LINES = 20
 MIN_REASON_WORDS = hosted_check.MIN_REASON_WORDS
 MARKUP = re.compile(r"(?<![\w.])@[A-Za-z0-9]|<[A-Za-z!/?]")
 MARKUP4 = re.compile(r"@\w|https?:|www\.|\]\(|!\[|#\d|&#?\w+;|```|<[A-Za-z!/?]", re.I)
+POSTABLE = re.compile(r"[A-Za-z0-9_ ,.;:'\"()=+<>!?-]+")
+AUTOLINK = re.compile(r"(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])|\bGH-\d|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,}\b|"
+                      r"\b[A-Za-z][A-Za-z0-9+.-]*:(?=\S)|:[a-z0-9_+-]+:|<[A-Za-z!/?]", re.I)
 
 
 class Facts(NamedTuple):
@@ -79,8 +83,9 @@ def tied(quote: str, blocker: dict, version: str = RELEASE_VERSION) -> bool:
 def place(quote: str, blocker: dict, texts: Dict[str, str],
           version: str = RELEASE_VERSION) -> Optional[Tuple[str, int]]:
     """Where the hosted quote ties to the blocker: a start in the blocker's own file within
-    NEAR_LINES lines of a start of the blocker's quote, else the located one when the hosted quote
-    is tied to the claim; None when neither."""
+    NEAR_LINES lines of a start of the blocker's quote, else, before rl5, the located one when the
+    hosted quote is tied to the claim; None when neither. From rl5 a far quote never ties, since no
+    rule reads whether its words are code or a comment's or a string's text."""
     own = blocker["file"]
     where = locate(quote, texts, own)
     if where is None:
@@ -90,7 +95,7 @@ def place(quote: str, blocker: dict, texts: Dict[str, str],
         near = [n for n in _starts(quote, texts[own]) if any(abs(n - m) <= NEAR_LINES for m in mine)]
         if near:
             return own, near[0]
-    return where if tied(quote, blocker, version) else None
+    return where if version in OLD_RELEASES and tied(quote, blocker, version) else None
 
 
 def _spot(quote: str, blocker: dict, texts: Dict[str, str], version: str) -> Optional[Tuple[str, int]]:
@@ -109,7 +114,7 @@ def _reason_held(reason, quote, version: str) -> Optional[str]:
     if not isinstance(reason, str) or not isinstance(quote, str):
         return "the hosted reason or quote is not text"
     if version not in (RL2, RL3):
-        return _reason_held_rl4(reason)
+        return _reason_held_rl4(reason) or (None if version == RL4 else _reason_held_rl5(reason))
     hedged = HEDGE_PATTERNS.search(reason) if version == RL2 else hosted_check.hedge_in(reason)
     if not reason.strip() or hedged:
         return "the hosted reason is empty or hedges"
@@ -135,10 +140,40 @@ def _reason_held_rl4(reason: str) -> Optional[str]:
     return None
 
 
-def _stale(row: dict, blocker: dict, facts: Facts) -> Optional[str]:
-    """Why a row of an older check version fails the current hosted rules (hosted_check.unsound
-    over the read's diff at this head and the changed files at the head as the pack), else None."""
-    if hosted_check.is_current(row.get("version")):
+def _reason_held_rl5(reason: str) -> Optional[str]:
+    """rl5 posts a reason made only of POSTABLE characters (letters, digits, spaces and plain
+    punctuation, so no markup, mention, path or fence can form) with no AUTOLINK shape."""
+    if not POSTABLE.fullmatch(reason.strip()) or AUTOLINK.search(reason):
+        return "the hosted reason has a character or a shape the review would not post as plain text"
+    return None
+
+
+def _shape_held(row: dict, blocker: dict, facts: Facts) -> Optional[str]:
+    """rl5's holds on the row and the facts: a row with an error or marked demoted; an empty read
+    diff, an empty diff of the read at this head or an empty own file; a claim of the shape G2's
+    DEFINED reads (a name undefined or not a member), since the gate reads the changed files alone
+    and a definition in a file it does not read cannot be ruled out; a hosted quote with no code;
+    a reason that names no identifier of the blocker or the hosted quote; and a row of any version
+    that fails the current hosted rules over the head (_stale)."""
+    if row.get("error") or row.get("demoted"):
+        return "the hosted row carries an error or a demotion"
+    if not facts.diff.strip() or not facts.checked.strip() or not facts.texts.get(blocker["file"], "").strip():
+        return "the read's diff, the diff at this head or the blocker's own file is empty"
+    if blocker_gates.UNDEFINED.search(blocker["claim"]):
+        return "a claim that a name is undefined or not a member waits for a hand check"
+    if not re.search(r"\w", code_part(row["quote"])):
+        return "the hosted quote holds no code"
+    names = hosted_check.finding_names(pr_hosted.text_of(blocker)) | hosted_check.tie_names(row["quote"])
+    if not {n.lower() for n in names} & {w.lower() for w in IDENT.findall(row["reason"])}:
+        return "the hosted reason names no identifier of the blocker or its quote"
+    return _stale(row, blocker, facts, every=True)
+
+
+def _stale(row: dict, blocker: dict, facts: Facts, every: bool = False) -> Optional[str]:
+    """Why a row of an older check version, or with every any row, fails the current hosted rules
+    (hosted_check.unsound over the read's diff at this head and the changed files at the head as
+    the pack), else None."""
+    if hosted_check.is_current(row.get("version")) and not every:
         return None
     pack = "".join(f"=== {p} ===\n{t}\n" for p, t in sorted(facts.texts.items()))
     why = hosted_check.unsound(row, hosted_check.material(facts.checked or facts.diff, pack),
@@ -158,7 +193,8 @@ def _held(row: Optional[dict], blocker: dict, patterns: Tuple[str, ...], facts: 
           version: str = RELEASE_VERSION) -> Optional[str]:
     """Why the hand check stays, else None; the first veto in order. From rl4 a blocker whose own
     file is not read at the head stays (no gate could clear it), and so does a row of an older
-    check version that fails the current hosted rules (_stale)."""
+    check version that fails the current hosted rules (_stale); from rl5 each hold of _shape_held
+    too, and a far quote and a reason that is not plain text (_reason_held_rl5) hold."""
     if facts.worker is None or not any(worker_matches(facts.worker, p) for p in patterns):
         return f"the worker {facts.worker} is not named"
     if row is None:
@@ -183,7 +219,7 @@ def _held(row: Optional[dict], blocker: dict, patterns: Tuple[str, ...], facts: 
     if version not in (RL1, RL2, RL3):
         if blocker["file"] not in facts.texts:
             return "the blocker's own file is not read at the head, so no gate can read it"
-        stale = _stale(row, blocker, facts)
+        stale = _stale(row, blocker, facts) if version == RL4 else _shape_held(row, blocker, facts)
         if stale:
             return stale
     gated = _gate(blocker, facts)
