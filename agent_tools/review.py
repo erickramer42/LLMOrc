@@ -14,6 +14,9 @@ from tasks.board import records_dir
 from tasks.projects import ProjectError, load_project, projects_path
 
 HOLDS, QUOTE_GONE, FILE_GONE, DECIDED, CLEARED = "holds", "quote gone", "file gone", "decided", "cleared"
+STALE = "stale at head"
+UNSETTLED = (HOLDS, STALE)
+STALE_FIX = "fix: re-read the pull request at its head, or decide the item with pr-decide"
 CLAIM_CHARS = 80
 
 
@@ -32,6 +35,7 @@ class Item:
     state: str = ""
     line: int | None = None
     decision: str = ""
+    cited: int | None = None
 
 
 @dataclass
@@ -154,9 +158,28 @@ def open_items(records: list[dict]) -> list[Item]:
     return list(found.values())
 
 
+def _cited(repo: Repo, item: Item, older: dict) -> int | None:
+    """The line the item's quote started on at the head it last stood at; None when that head is the repository's commit or
+    git cannot read the quote there."""
+    if item.head == repo.commit:
+        return None
+    if item.head not in older:
+        try:
+            older[item.head] = repo.at(item.head)
+        except ValueError:
+            older[item.head] = None
+    then = older[item.head]
+    lines = then.lines(item.file) if then is not None else None
+    hits = quote_lines(lines, item.quote) if lines is not None else []
+    return hits[0] if hits else None
+
+
 def check(items: list[Item], repo: Repo) -> None:
     """Marks each item holding at the repository's commit (its quote is in
-    its file there, at the first line it starts on) or not."""
+    its file there, at the first line it starts on), stale at head (it stood
+    at an older head and its quote is no longer at the line it was cited at
+    there), or gone."""
+    older: dict = {}
     for item in items:
         lines = repo.lines(item.file)
         if lines is None:
@@ -164,6 +187,9 @@ def check(items: list[Item], repo: Repo) -> None:
             continue
         hits = quote_lines(lines, item.quote)
         item.state, item.line = (HOLDS, hits[0]) if hits else (QUOTE_GONE, None)
+        cited = _cited(repo, item, older) if hits else None
+        if cited is not None and cited not in hits:
+            item.state, item.cited = STALE, cited
 
 
 def report(github: str, number: int, pr_state: str, repo: Repo, folder=None) -> Report:
@@ -185,7 +211,11 @@ def report(github: str, number: int, pr_state: str, repo: Repo, folder=None) -> 
 
 
 def _order(item: Item) -> tuple:
-    return item.state != HOLDS, item.severity != "blocker", not item.latest
+    return item.state != HOLDS, item.state != STALE, item.severity != "blocker", not item.latest
+
+
+def _stale_note(item: Item) -> str:
+    return f" (cited at line {item.cited} of {item.head[:8]})" if item.state == STALE else ""
 
 
 def describe(rep: Report) -> list[str]:
@@ -195,6 +225,9 @@ def describe(rep: Report) -> list[str]:
             f"{latest['review']['event']} at {latest['head'][:12]} "
             f"{latest['review']['posted_utc'][:16]}Z; {len(rep.items)} open, {holding} hold; "
             "reviews posted outside the records are not seen"]
+    stale = sum(i.state == STALE for i in rep.items)
+    if stale:
+        head.append(f"{stale} stale at head: not settled, it still blocks an approve; {STALE_FIX}")
     if "standing" not in latest:
         head.append("the latest review kept no list of what stands: its body has its items")
     body = []
@@ -202,7 +235,7 @@ def describe(rep: Report) -> list[str]:
         where = f"{item.file}:{item.line}" if item.line else item.file
         tag = "" if item.latest else f" [from {item.head[:8]}]"
         state = f"{item.state} {item.decision}" if item.decision else item.state
-        body.append(f"- [{rep.items.index(item) + 1}] {item.severity} {state} {where}{tag}: "
+        body.append(f"- [{rep.items.index(item) + 1}] {item.severity} {state} {where}{_stale_note(item)}{tag}: "
                     + shorten(item.claim, CLAIM_CHARS))
     out, cut = fit(head, body)
     if cut:
@@ -211,9 +244,10 @@ def describe(rep: Report) -> list[str]:
 
 
 def describe_holds(rep: Report) -> list[str]:
-    """Each holding item with its whole claim, one line each."""
-    return [f"- [{rep.items.index(i) + 1}] {i.severity} {i.file}:{i.line}: {i.claim}"
-            for i in sorted(rep.items, key=_order) if i.state == HOLDS] or ["no open holds"]
+    """Each holding item, then each stale at head with the fix, with its whole claim, one line each."""
+    return [f"- [{rep.items.index(i) + 1}] {i.severity} {'' if i.state == HOLDS else STALE + ' '}{i.file}:{i.line}{_stale_note(i)}: {i.claim}"
+            for i in sorted(rep.items, key=_order) if i.state in UNSETTLED] + (
+        [STALE_FIX] if any(i.state == STALE for i in rep.items) else []) or ["no open holds"]
 
 
 def as_json(rep: Report) -> dict:
@@ -225,5 +259,5 @@ def as_json(rep: Report) -> dict:
             "items": [{"severity": i.severity, "file": i.file, "line": i.line,
                        "quote": i.quote, "claim": i.claim, "state": i.state,
                        "number": rep.items.index(i) + 1, "decision": i.decision or None,
-                       "stood_at": i.head, "latest": i.latest}
+                       "stood_at": i.head, "latest": i.latest, "cited_line": i.cited}
                       for i in sorted(rep.items, key=_order)]}

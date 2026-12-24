@@ -31,6 +31,7 @@ from tasks.board import records_dir
 from tasks.dispatch_config import Config, DispatchError
 from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_job import JobError
+from tasks.dispatch_notify import UNSENT
 from tasks.projects import Project
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -215,8 +216,19 @@ def notice(cfg: Config, rec: dict, notify: Notify) -> None:
         text = f"{rec['item']} #{rec['pr']} ready, " + ("check it" if held == dispatch_hold.DEFAULT["arm"] else f"not armed: arming {held}")
     else:
         return
-    notify(key, text)
+    said = notify(key, text)
     rec["reported"] = dispatch_state.stamp()
+    if rec["state"] == "question" and not str(said or "").startswith(UNSENT):
+        rec["told"] = rec["reported"]
+
+
+def tell_asked(cfg: Config, records: List[dict], notify: Notify) -> None:
+    """Each item's latest question that report_to was not yet told, told now with the job, its question and the answer command;
+    a send that fails is tried again on the next pass, and one that went through is never sent again."""
+    for rec in dispatch_state.latest_per_item(records):
+        if rec["state"] == "question" and not rec.get("told") and not rec.get("queued"):
+            notice(cfg, rec, notify)
+            dispatch_state.write(cfg.state_dir, rec)
 
 
 def _gone(hub: Hub, rec: dict) -> Optional[dict]:
@@ -326,7 +338,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
         dispatch_job.keep_worktree(cfg, tree, run)
         changes = {"state": "unfinished", "note": str(exc), "prepare_stale": True}
     except (JobError, dispatch_env.EnvError) as exc:
-        changes = {"state": "blocked", "note": f"the job could not run: {exc}", "config": isinstance(exc, dispatch_env.EnvError)}
+        changes = {"state": "blocked", "note": f"the job could not run: {exc}", "config": isinstance(exc, dispatch_env.EnvError), **dispatch_prepare.failed_fields(exc)}
     gone = _gone(hub, {**rec, "pr": changes.get("pr") or rec.get("pr")})
     return _close(cfg, rec, {**changes, **gone} if gone else changes, started, notify, fill)
 

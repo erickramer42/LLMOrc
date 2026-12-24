@@ -142,6 +142,7 @@ class Runner(unittest.TestCase):
         self.assertEqual((out["state"], started, self.events), ("blocked", [], ["prepare"]))
         self.assertIn("dispatch.prepare (seed) exited 1", out["note"])
         self.assertIn("no cmake", out["note"])
+        self.assertEqual((out["prepare_failed"], out["prepare_trunk"]), (True, HEAD))
 
 
 class FakeTrunk:
@@ -221,6 +222,40 @@ class FillCheck(unittest.TestCase):
         self.assertTrue(any(s.startswith("fills held:") and "exited 127" in s for s in lines))
         self.cfg = self.cfg._replace(prepare=Prepare(("bash", "{tree}/scripts/seed.sh", "again"), (), 5))
         self.assertEqual((self.fill(), self.popen.call_count), (1, 1))
+
+    def test_a_job_blocked_on_prepare_is_requeued_once_after_the_trunk_moves_and_its_check_passes(self):
+        heads = {"head": "a" * 40}
+
+        def trunk(args, **kw):
+            if args[0] == "git" and "--verify" in args and args[-1] == "origin/main":
+                return completed(heads["head"] + "\n")
+            if args[0] == "git" and "rev-list" in args:
+                return completed("0\n")
+            return self.trunk(args, **kw)
+        rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", False, None)
+        rec.update(state="blocked", note="the job could not run: dispatch.prepare (bash) exited 1: Configuring incomplete",
+                   prepare_failed=True, prepare_trunk="a" * 40)
+        dispatch_state.write(self.cfg.state_dir, rec)
+
+        def fill():
+            self.said.clear()
+            with mock.patch("tasks.dispatch.lines_of", return_value=[]):
+                dispatch.fill(self.cfg, self.said.append, popen=self.popen, run=trunk, free=lambda: 64.0)
+            return self.popen.call_count
+        self.assertEqual(fill(), 0)
+        heads["head"] = "b" * 40
+        self.assertEqual(fill(), 0)
+        self.assertTrue(any(s.startswith("1 job(s) blocked on dispatch.prepare wait: dispatch.prepare fails its check") for s in self.said))
+        self.trunk.files["scripts/seed.sh"] = "100755"
+        self.assertEqual(fill(), 1)
+        self.assertIn(f"x requeued once as dispatch1: dispatch.prepare failed at {'a' * 9}, the trunk is at {'b' * 9} and its prepare check "
+                      "passes; a second failure stays blocked", self.said)
+        again = dispatch_state.latest(dispatch_state.read_all(self.cfg.state_dir), "x")
+        self.assertEqual((again["round"], again["retry"], again["prepare_retry"]), (1, "fresh", "b" * 40))
+        again.update(state="blocked", prepare_failed=True, prepare_trunk="b" * 40)
+        dispatch_state.write(self.cfg.state_dir, again)
+        heads["head"] = "c" * 40
+        self.assertEqual(fill(), 1)
 
     def test_a_dry_run_checks_nothing(self):
         dispatch.fill(self.cfg, self.said.append, dry=True, popen=self.popen, run=self.trunk, free=lambda: 64.0)

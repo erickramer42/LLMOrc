@@ -14,6 +14,7 @@ from typing import Optional
 from agent_tools import (
     VERSION,
     build_lock,
+    build_paths,
     build_slots,
     lane_config,
     lane_status,
@@ -28,6 +29,7 @@ PLACE = re.compile(r"\{(\w+)\}")
 DEFAULTED = re.compile(r"\$\{(\w+):-([^}]*)\}")
 KNOWN = ("main", "tree", "tmp")
 STEP_CHARS = 100
+SKIPPABLE = ("split", "build")
 WATCH_S = 0.25
 LENT_WATCH_S = 0.02
 
@@ -47,6 +49,7 @@ class Plan:
     rule: build_slots.Rule = field(default_factory=build_slots.Rule)
     rules: dict = field(default_factory=dict)
     route: dict | None = None
+    build_paths: tuple | None = None
 
 
 def load(proj, queue: str | None) -> tuple[Path, Plan]:
@@ -95,13 +98,14 @@ def load(proj, queue: str | None) -> tuple[Path, Plan]:
                         "free memory before the build is refused")
     try:
         rules = build_slots.parse(section.get("slots"), queues)
-    except build_slots.SlotError as exc:
+        globs = build_paths.parse(section.get("build_paths"))
+    except (build_slots.SlotError, build_paths.PathsError) as exc:
         raise TurnError(str(exc)) from None
     root = lane_status.configured_dir(proj, "verify_dir")
     if root is None:
         raise TurnError("lanes.json has no status.verify_dir: set the state folder the lock lives in")
     return root, Plan(name, commands, None if passes is None else tuple(passes), dict(env), float(stale), float(floor),
-                      float(wait), rules[entry.get("slot", build_slots.DEFAULT)], rules, entry.get("route"))
+                      float(wait), rules[entry.get("slot", build_slots.DEFAULT)], rules, entry.get("route"), globs)
 
 
 def slot_rules(proj) -> dict:
@@ -351,6 +355,17 @@ def project_build_lock(proj, tree: str, branch: str | None = None, environ: dict
     return slot_lock(q, plan, env, plan.rules[slot or build_slots.DEFAULT], priority=_priority(q, found, env))
 
 
+def unbuilt(q: test_lock.Queue, plan: Plan, mode: str, extra: list[str], cwd: str, branch: str, env: dict,
+            slot: build_lock.BuildLock, popen=proc_tree.popen) -> Run:
+    """A split or build-only turn whose diff needs no build (`build_paths.skip_line`): the build step and its slot left
+    out, and a split turn's test command run under the test lock alone."""
+    run = turn(q, plan, "tests", extra, cwd, branch, env, popen, build_lock.say_stderr, slot) if mode == "split" \
+        else Run(mode)
+    run.mode = mode
+    run.steps.insert(0, build_paths.STEP)
+    return run
+
+
 def command(args, proj, route=None) -> int:
     """Exit: the last command's status; 2 when the config or the checkout cannot be used; 130 when interrupted. `route`
     may serve the run from another queue's slot and return its Run, or None for the queue's own steps."""
@@ -373,9 +388,14 @@ def command(args, proj, route=None) -> int:
     if args.result:
         Path(args.result).unlink(missing_ok=True)
     run = Run(mode)
+    skip = build_paths.skip_line(top, plan.build_paths) if mode in SKIPPABLE and "build" in plan.commands else ""
     try:
-        routed = route(proj, q, plan, mode, extra, top, branch, env, slot) if route else None
-        run = routed or turn(q, plan, mode, extra, top, branch, env, say=build_lock.say_stderr, build=slot)
+        if skip:
+            build_lock.say_stderr(skip)
+            run = unbuilt(q, plan, mode, extra, top, branch, env, slot)
+        else:
+            routed = route(proj, q, plan, mode, extra, top, branch, env, slot) if route else None
+            run = routed or turn(q, plan, mode, extra, top, branch, env, say=build_lock.say_stderr, build=slot)
     except KeyboardInterrupt:
         run.rc = 130
     except Exception:
