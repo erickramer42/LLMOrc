@@ -228,6 +228,12 @@ class CommitSubjectTests(TreeCase):
         self.assertEqual(len(got), len(bad))
         self.assertEqual([g.split("'")[1] for g in got], bad[::-1])
 
+    def test_a_checkout_git_refuses_raises_and_never_lists_no_files(self):
+        self.put({"a.py": "x = 1\n"})
+        (self.root / ".git").write_text("gitdir: nowhere\n", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            rule_checks.Context(self.root).files(".py")
+
     def test_an_unreadable_range_exits_2(self):
         self.commit("fix(core): one")
         status, _, err = call("rule-check", "commit-subject", "--root", str(self.root), "--commits", "nope..HEAD")

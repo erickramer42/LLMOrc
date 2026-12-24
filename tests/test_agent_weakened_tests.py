@@ -202,6 +202,12 @@ class Pruned(unittest.TestCase):
         self.addCleanup(history.close)
         self.assertIsNone(precheck.weakened_check(history.root, history.base, history.head, precheck.run_process))
 
+    def test_a_diff_git_cannot_read_is_a_note_not_silence(self):
+        for check in (lambda run: precheck.weakened_check("r", "b", "h", run),
+                      lambda run: precheck.stale_check("r", "b", "h", run)):
+            result = check(lambda argv, cwd, env: (128, ""))
+            self.assertEqual((result.status, result.detail), ("note", ["not read: git diff failed"]))
+
     def test_the_run_stays_green_and_the_lines_print_under_the_name(self):
         for messages, status in (("drop",), "warn"), (("drop\n\nTests-pruned: why",), "note"):
             result = self.check(*messages)

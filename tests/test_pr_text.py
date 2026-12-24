@@ -99,7 +99,8 @@ class PrCreateTest(unittest.TestCase):
                 self.assertIn("fix:", shown)
 
     def test_a_flag_that_sets_the_text_outside_the_check_is_refused(self):
-        for flag in (["--body", "x"], ["-b", "x"], ["--body=x"], ["--fill"], ["--fill-first"], ["--web"], ["-F", "f"], ["-tx"]):
+        for flag in (["--body", "x"], ["-b", "x"], ["--body=x"], ["--fill"], ["--fill-first"], ["--web"], ["-F", "f"], ["-tx"],
+                     ["-f"], ["-T", "x"], ["-df"]):
             with self.subTest(flag):
                 with contextlib.redirect_stderr(io.StringIO()):
                     status, run = self.create(gh_args=flag)

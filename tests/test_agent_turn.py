@@ -348,6 +348,17 @@ class CommandTests(ConfigTests):
         self.assertEqual(status, 5)
         self.assertIn("status=fail", result.read_text(encoding="utf-8"))
 
+    def test_a_status_git_cannot_read_is_dirty_unknown_not_clean(self):
+        self.track()
+        result = self.dir / "result"
+        real = turn._try_git
+        status_failed = lambda cwd, *args: None if args[:1] == ("status",) else real(cwd, *args)
+        with mock.patch.object(turn, "_try_git", status_failed):
+            turn.write_result(str(result), str(self.root), turn.Run("split"))
+        text = result.read_text(encoding="utf-8")
+        self.assertIn("dirty=unknown", text)
+        self.assertNotIn("dirty=0", text)
+
     def test_havnes_lanes_json_turn_section_loads(self):
         config = json.loads((REPO_ROOT / "profiles" / "havne" / "lanes.json").read_text(encoding="utf-8"))
         self.write_lanes(config)
