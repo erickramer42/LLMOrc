@@ -75,7 +75,8 @@ class NearBudget(Base):
                              [(dispatch_pause.RULE, True, True)])
         read = {"type": "user", "message": {"content": [{**REFUSED["message"]["content"][0], "tool_use_id": "r1"}]}}
         shown = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "c1", "content": "PAUSE_MARK = " + dispatch_pause.TOLD}]}}
-        for other in (PLAIN, {**REFUSED, "parent_tool_use_id": "agent1"}, read, shown):
+        by_other_rule = {"type": "user", "message": {"content": [{**REFUSED["message"]["content"][0], "content": "denied: no sed -i; change files with the Edit tool"}]}}
+        for other in (PLAIN, {**REFUSED, "parent_tool_use_id": "agent1"}, read, shown, by_other_rule):
             pause.feed(other)
             self.assertEqual((pause.told, dispatch_pause.RULE in self.rules(deny)), (None, True))
         pause.feed(REFUSED)
