@@ -70,7 +70,24 @@ CASES = [
      "unverified", False, 2),
     ("a refuted hedged reason is sent back, then fixed",
      [cli("refuted", reason="buf might be fine."), cli("refuted")], "refuted", True, 2),
+    ("a refuted answer with no reason twice", [cli("refuted", reason="")] * 2, "unverified", False, 2),
+    ("a refuted answer with a two-word reason twice", [cli("refuted", reason="Bounded already.")] * 2,
+     "unverified", False, 2),
+    ("a refuted reason hedged with words HEDGE_PATTERNS leaves out, twice",
+     [cli("refuted", reason="This is probably fine; I guess the length is perhaps checked elsewhere, "
+                            "presumably.")] * 2, "unverified", False, 2),
+    ("a refuted answer sent back, then unclear",
+     [cli("refuted", quote="not in the diff"), cli("unclear", reason="The diff does not show buf.")],
+     "unverified", False, 2),
+    ("a supported answer sent back, then unclear",
+     [cli("supported", quote="free(buf);"), cli("unclear", reason="The diff does not show buf.")],
+     "unverified", False, 2),
+    ("a refuted answer with no reason, then a sound one", [cli("refuted", reason=""), cli("refuted")],
+     "refuted", True, 2),
 ]
+
+UNRELATED_DIFF = f"+++ b/core/src/x.cpp\n@@ -0,0 +1,2 @@\n+#include <string.h>\n+{QUOTE}\n"
+PACK = "=== core/src/x.cpp ===\nstatic int unrelated_total = 0;\n"
 
 
 class CheckerTests(unittest.TestCase):
@@ -83,6 +100,23 @@ class CheckerTests(unittest.TestCase):
                 self.assertEqual((row["verdict"], row["demoted"], row["calls"]),
                                  (verdict, demoted, calls))
                 self.assertEqual(len(runner.calls), calls)
+
+    def test_a_refuting_quote_must_be_code_tied_to_the_finding(self):
+        cases = [
+            ("a diff line that shares no name with the finding", "#include <string.h>", "unverified"),
+            ("a pack file header", "=== core/src/x.cpp ===", "unverified"),
+            ("a pack line that shares no name with the finding", "static int unrelated_total = 0;", "unverified"),
+            ("the finding's own line", QUOTE, "refuted"),
+        ]
+        for name, quote, verdict in cases:
+            with self.subTest(name):
+                runner = Runner(*[cli("refuted", quote=quote)] * 2)
+                row = hosted_check.Checker(runner=runner).check(BLOCKER, UNRELATED_DIFF, PACK)
+                self.assertEqual((row["verdict"], row["demoted"]), (verdict, verdict == "refuted"))
+
+    def test_the_tie_ignores_keywords_short_names_and_the_finding_s_field_names(self):
+        self.assertEqual(hosted_check.tie_names("claim: x is NULL; file: a.c; quote: if (p) return n;"), set())
+        self.assertEqual(hosted_check.tie_names("memcpy(buf, n)"), {"memcpy", "buf"})
 
     def test_a_row_records_its_cost_and_time_and_the_checker_its_spend(self):
         checker = hosted_check.Checker(runner=Runner(GARBLED, cli("supported", cost=0.05)))

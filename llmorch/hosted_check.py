@@ -13,8 +13,22 @@ from llmorch import config, step_journal
 from llmorch.adjudication import HEDGE_PATTERNS, MIN_QUOTE_CHARS
 from llmorch.agent_client import note_request
 from llmorch.decisions import SUFFIX as DECISIONS_SUFFIX
+from llmorch.diff_reader import IDENT
 
-HOSTED_CHECK_VERSION = "hc2"
+HOSTED_CHECK_VERSION = "hc3"
+OLDER_VERSIONS = ("hc1", "hc2")
+MIN_REASON_WORDS = 3
+MORE_HEDGES = re.compile(
+    r"\b(probably|perhaps|presumably|maybe|apparently|arguably|supposedly|"
+    r"i guess|i think|i believe|i suppose|i assume|not sure|unsure|unclear)\b", re.I)
+UNTIED = frozenset((
+    "if else for while do switch case break continue return goto int char void long short "
+    "unsigned signed float double bool auto const static extern inline struct class union "
+    "enum typedef template typename namespace using public private protected virtual "
+    "override final new delete this sizeof true false nullptr null include define ifdef "
+    "ifndef endif pragma def self none and not elif import from pass lambda var let "
+    "function std the claim file quote assertion").split())
+_PACK_HEADER = re.compile(r"^=== .* ===$")
 SUPPORTED, REFUTED, UNCLEAR = "supported", "refuted", "unclear"
 UNVERIFIED, FAILED, SKIPPED = "unverified", "failed", "skipped"
 ANSWERS = (SUPPORTED, REFUTED, UNCLEAR)
@@ -66,17 +80,35 @@ def squash(s: str) -> str:
 
 
 def material(diff: str, pack: str) -> str:
+    """The diff's added and unchanged lines and the pack without its
+    '=== path ===' file headers (hc3), whitespace collapsed."""
     lines = [ln[1:] for ln in diff.splitlines()
              if (ln.startswith("+") and not ln.startswith("+++")) or ln.startswith(" ")]
-    return squash("\n".join(lines)) + "\n" + squash(pack)
+    code = [ln for ln in pack.splitlines() if not _PACK_HEADER.match(ln.strip())]
+    return squash("\n".join(lines)) + "\n" + squash("\n".join(code))
 
 
-def unsound(ans: dict, mat: str) -> Optional[str]:
+def hedge_in(reason: str) -> Optional[str]:
+    """The first hedge in a reason, by HEDGE_PATTERNS or MORE_HEDGES, else None."""
+    hedge = HEDGE_PATTERNS.search(reason) or MORE_HEDGES.search(reason)
+    return hedge.group(0) if hedge else None
+
+
+def tie_names(text: str) -> set:
+    """The identifiers of a text that can tie a quote to a finding: three
+    or more characters and not in UNTIED, case folded."""
+    return {n.lower() for n in IDENT.findall(text) if len(n) >= 3 and n.lower() not in UNTIED}
+
+
+def unsound(ans: dict, mat: str, finding: Optional[str] = None) -> Optional[str]:
     """Why a supported or refuted answer cannot stand, else None: either
     one decides the blocker, so it must quote code that is there and give
     an unhedged reason (hc2; hc1 checked supported only, so a refuted
-    label alone demoted). An unclear answer settles nothing and is not
-    held to a quote."""
+    label alone demoted). hc3 also asks for a reason of MIN_REASON_WORDS
+    words or more, holds MORE_HEDGES, reads no pack file header as code
+    and, given the finding, asks the quote to share an identifier with it
+    (tie_names). An unclear answer settles nothing and is not held to a
+    quote."""
     if ans.get("verdict") not in (SUPPORTED, REFUTED):
         return None
     quote, reason = str(ans.get("quote") or ""), str(ans.get("reason") or "")
@@ -84,8 +116,12 @@ def unsound(ans: dict, mat: str) -> Optional[str]:
         return "the quote has fewer than 8 characters that are not spaces"
     if squash(quote) not in mat:
         return "the quote is not in the diff's added or unchanged lines or in the context"
-    hedge = HEDGE_PATTERNS.search(reason)
-    return f"the reason hedges: {hedge.group(0)!r}" if hedge else None
+    if finding is not None and not tie_names(quote) & tie_names(finding):
+        return "the quote shares no identifier with the finding"
+    if len(reason.split()) < MIN_REASON_WORDS:
+        return f"the reason has fewer than {MIN_REASON_WORDS} words"
+    hedge = hedge_in(reason)
+    return f"the reason hedges: {hedge!r}" if hedge else None
 
 
 def parse(text: str) -> dict:
@@ -122,6 +158,11 @@ def decided(row: object, text: str, version: str = HOSTED_CHECK_VERSION) -> bool
     return (isinstance(row, dict) and row.get("version") == version
             and row.get("blocker") == text and row.get("verdict") in ANSWERS
             and isinstance(row.get("demoted"), bool) and not row.get("error"))
+
+
+def is_current(version: object) -> bool:
+    """A row version of this check, with or without the decisions suffix."""
+    return version in (HOSTED_CHECK_VERSION, HOSTED_CHECK_VERSION + DECISIONS_SUFFIX)
 
 
 def settings() -> dict:
@@ -200,7 +241,7 @@ class Checker:
         verdict, answer = FAILED, None
         if calls[-1]["ok"]:
             answer = calls[-1]["answer"]
-            sent_back = unsound(answer, mat)
+            sent_back = unsound(answer, mat, text)
             verdict = answer["verdict"]
         elif calls[0].get("capped"):
             verdict = SKIPPED
@@ -209,7 +250,8 @@ class Checker:
                      + "\nIt came back: " + sent_back + ". Answer again with one JSON object.\n")
             calls.append(self._call(system, again))
             verdict, answer = UNVERIFIED, calls[-1].get("answer")
-            if calls[-1]["ok"] and not unsound(answer, mat):
+            if (calls[-1]["ok"] and answer["verdict"] != UNCLEAR
+                    and not unsound(answer, mat, text)):
                 verdict = answer["verdict"]
         return {"version": self.version, "blocker": text, "verdict": verdict,
                 "demoted": verdict in DEMOTING, "calls": sum(not c.get("capped") for c in calls),

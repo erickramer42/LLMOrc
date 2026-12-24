@@ -44,7 +44,7 @@ SIZED_COPY = re.compile(r"\bv?snprintf\s*\(\s*(?P<a>[^,()]+?)\s*,\s*"
                         r"sizeof\s*(?:\(\s*(?P=a)\s*\)|\s+(?P=a)\b)\s*[,)]|"
                         r"\bstrlcpy\s*\(\s*(?P<b>[^,()]+?)\s*,[^,]+,\s*"
                         r"sizeof\s*(?:\(\s*(?P=b)\s*\)|\s+(?P=b)\b)\s*\)|"
-                        r"\b(?:strncpy|wcsncpy)\s*\(\s*(?P<c>[^,()]+?)\s*,[^,]+,\s*"
+                        r"\bstrncpy\s*\(\s*(?P<c>[^,()]+?)\s*,[^,]+,\s*"
                         r"sizeof\s*(?:\(\s*(?P=c)\s*\)|\s+(?P=c)\b)\s*-\s*1\s*\)")
 REMOVAL = re.compile(r"\b(?:diff|change|patch|commit|pr|pull request)\s+(?:now\s+|also\s+)?"
                      r"(?:removes|removed|deletes|deleted)\b|"

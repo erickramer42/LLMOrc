@@ -31,6 +31,12 @@ def material(board, proj: Project, task: dict) -> Tuple[str, str]:
     return diff, "".join(parts)
 
 
+def current(row: dict) -> bool:
+    """A row made under this check version; an older row (hc1, hc2) decides nothing and is
+    checked again."""
+    return hosted_check.is_current(row.get("version"))
+
+
 def retryable(row: dict, entry: dict) -> bool:
     """A failed or skipped row with tries left; a row the cap cut off waits
     until the spend is under the cap."""
@@ -42,9 +48,10 @@ def retryable(row: dict, entry: dict) -> bool:
 
 
 def waiting(entry: dict, blockers: List[dict]) -> List[dict]:
-    """The blockers with no row or a row to retry."""
+    """The blockers with no row, a row of an older version or a row to retry."""
     rows = {i["finding"]: i for i in entry["items"]}
-    return [b for b in blockers if b["finding"] not in rows or retryable(rows[b["finding"]], entry)]
+    return [b for b in blockers if b["finding"] not in rows or not current(rows[b["finding"]])
+            or retryable(rows[b["finding"]], entry)]
 
 
 def step(record: dict, blockers: List[dict], source: Callable[[dict], Tuple[str, str]],
@@ -81,11 +88,11 @@ def step(record: dict, blockers: List[dict], source: Callable[[dict], Tuple[str,
         except (OSError, KeyError, ValueError, TaskError, ProjectError) as exc:
             row = hosted_check.skipped(text_of(b), f"material: {exc}")
         capped = row["verdict"] == hosted_check.SKIPPED and row.get("error") == hosted_check.CAP_REACHED
+        tries = prior.get("attempts", 1) if prior is not None and current(prior) else 0
         if prior is not None:
             for k in ("calls", "cost_usd", "secs"):
                 row[k] = round(prior.get(k, 0) + row[k], 6)
-        item = {"finding": b["finding"], **row,
-                "attempts": (prior.get("attempts", 1) if prior else 0) + (not capped)}
+        item = {"finding": b["finding"], **row, "attempts": tries + (not capped)}
         if b["finding"] in (standing or ()):
             item.update(standing=True, demoted=False)
         if prior is None:
@@ -101,7 +108,8 @@ def step(record: dict, blockers: List[dict], source: Callable[[dict], Tuple[str,
 
 def apply(record: dict, view: dict, rows: dict) -> Tuple[dict, dict]:
     """The view with each blocker its check refuted or found unclear a
-    concern, and the checks in rows; a blocker with any other row stays."""
+    concern, and the checks in rows; a blocker with any other row stays, and so
+    does one whose row is of an older check version."""
     items = {i["finding"]: i for i in (record.get("hosted") or {}).get("items", [])}
     if view["state"] != DONE or not items:
         return view, rows
@@ -109,13 +117,16 @@ def apply(record: dict, view: dict, rows: dict) -> Tuple[dict, dict]:
     blockers, demoted, checks = [], [], []
     for b in result["blockers"]:
         got = items.get(b["finding"])
-        if got is not None and got["demoted"]:
+        if got is not None and current(got) and got["demoted"]:
             demoted.append({**b, "severity": "concern"})
         else:
             blockers.append(b)
-        if got is not None and not got.get("standing"):
-            checks.append({"finding": b["finding"], "file": b["file"], "quote": b["quote"],
-                           **{k: got.get(k) for k in ("verdict", "reason", "error")}})
+        if got is None or got.get("standing"):
+            continue
+        said = ({k: got.get(k) for k in ("verdict", "reason", "error")} if current(got) else
+                {"verdict": "stale", "reason": None,
+                 "error": f"checked under {got.get('version')}, not {hosted_check.HOSTED_CHECK_VERSION}"})
+        checks.append({"finding": b["finding"], "file": b["file"], "quote": b["quote"], **said})
     concerns = sorted(list(result["concerns"]) + demoted, key=lambda i: i["finding"])
     return ({**view, "result": {**result, "blockers": blockers, "concerns": concerns}},
             {**rows, "hosted": checks})

@@ -14,6 +14,7 @@ for p in (TESTS.parent, TESTS):
 
 from llmorch import config, decisions, hosted_check  # noqa: E402
 from tasks import pr_hosted, pr_review, pr_watch  # noqa: E402
+from tasks.board import DONE  # noqa: E402
 from tasks.pr_review import APPROVE, REQUEST_CHANGES  # noqa: E402
 from test_hosted_check import CLI_ERROR, GARBLED, REASON, TIMEOUT, Runner, cli  # noqa: E402
 from test_pr_review import NEW_LINE, PullTestCase, blocker  # noqa: E402
@@ -189,6 +190,27 @@ class RetryTests(unittest.TestCase):
                 self.assertEqual((item["verdict"], item["attempts"]), (verdict, attempts))
                 self.assertEqual(left, waiting)
                 self.assertEqual(len(record["hosted"]["items"]), 1)
+
+    def test_a_stored_row_of_an_older_version_decides_nothing_and_is_checked_again(self):
+        b = blocker()
+        for version in ("hc1", "hc2", "hc2" + decisions.SUFFIX):
+            with self.subTest(version):
+                old = {"finding": b["finding"], "version": version, "blocker": pr_hosted.text_of(b),
+                       "verdict": "refuted", "demoted": True, "quote": "not in the diff",
+                       "reason": "it might be fine", "calls": 1, "cost_usd": 0.04, "secs": 1.0, "attempts": 1}
+                record = {"hosted": {"version": version, "items": [dict(old)], "spent_usd": 0.04}}
+                view = {"state": DONE, "result": {"blockers": [b], "concerns": []}}
+                got, rows = pr_hosted.apply(record, view, {})
+                self.assertEqual((len(got["result"]["blockers"]), len(got["result"]["concerns"])), (1, 0))
+                self.assertEqual(rows["hosted"][0]["verdict"], "stale")
+                self.assertIn(version, pr_hosted.line(rows["hosted"][0]))
+                self.assertEqual(pr_hosted.waiting(record["hosted"], [b]), [b])
+                runner, left = run_step(record, [b], OK)
+                item = record["hosted"]["items"][0]
+                self.assertEqual((len(runner.calls), item["version"], item["verdict"], item["attempts"], left),
+                                 (1, hosted_check.HOSTED_CHECK_VERSION, "supported", 1, []))
+                got, _ = pr_hosted.apply(record, view, {})
+                self.assertEqual(len(got["result"]["blockers"]), 1)
 
     def test_a_row_still_waiting_is_returned_and_one_with_no_tries_left_is_not(self):
         record = {}

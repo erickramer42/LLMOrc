@@ -27,10 +27,10 @@ from llmorch.diff_reader import DEV_NULL, IDENT, code_like, read_diff
 # also demotes a blocker whose claim names code identifiers, none of
 # which occurs in the hunk its quote comes from (claim-quote linkage;
 # ADR-0002, sixteenth measurement).
-JUDGE_VERSION = "j24-unread-threads-hunk-lines"
+JUDGE_VERSION = "j26-quotable-input-hc3"
 COMMENT_TOLERANT = local_reader.ENABLED
 if COMMENT_TOLERANT:
-    JUDGE_VERSION = "j25-comment-state-hunk-lines"
+    JUDGE_VERSION = "j27-comment-state-quotable-input-hc3"
 
 
 # Verdicts
@@ -366,6 +366,25 @@ def evidence_sources(code_diff: str, code_context: str = "") -> Dict[str, List[s
     return sources
 
 
+def quotable_code(code_diff: str) -> bool:
+    """Whether a blocker quote could pass the evidence check on this diff
+    (judge j26): some hunk of a file's lines after the change (context and
+    added; removed lines are never evidence) holds MIN_QUOTE_CHARS or more
+    non-space characters, as many as a quote reflowed onto one line can
+    reach. Lines under no file header count only in a diff with no file at
+    all (no 'diff --git' line and no file header), so a format-patch's
+    message, stat lines or signature are no code."""
+    filed = (any(tag in ("---", "+++") for tag, _ in read_diff(code_diff))
+             or any(line.startswith("diff --git ") for line in code_diff.split("\n")))
+    for path, lines in _side_lines(code_diff, "-").items():
+        if filed and path == UNFILED_SOURCE:
+            continue
+        for hunk in "\n".join(lines).split(_HUNK_BREAK):
+            if len(re.sub(r"\s", "", hunk)) >= MIN_QUOTE_CHARS:
+                return True
+    return False
+
+
 def file_sources(files: Dict[str, str]) -> Dict[str, List[str]]:
     """Whole files as quote sources, keyed by path: non-blank lines with
     whitespace collapsed, as evidence_sources keeps a diff's, with no hunk
@@ -430,6 +449,16 @@ def _code_left(line: str, inside: bool) -> Tuple[str, bool]:
             out.append(line[i])
             i += 1
     return "".join(out), inside
+
+
+def code_only(text: str) -> str:
+    """The text with its // and /* */ comments taken out, line by line,
+    the block-comment state carried; string and char literals stay."""
+    out, inside = [], False
+    for line in text.split("\n"):
+        code, inside = _code_left(line, inside)
+        out.append(code)
+    return "\n".join(out)
 
 
 def comment_lines(lines: List[str]) -> List[bool]:

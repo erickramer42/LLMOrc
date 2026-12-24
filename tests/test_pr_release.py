@@ -124,21 +124,36 @@ class DecisionTests(unittest.TestCase):
                     self.assertTrue(got["released"], got)
                     self.assertEqual((got["file"], got["line"]), where)
 
-    def test_rl1_stays_selectable_for_a_replay_and_releases_what_rl2_holds(self):
+    def test_rl1_and_rl2_stay_selectable_for_a_replay_and_release_what_rl3_holds(self):
         far = TEXT + "".join(f"int pad{n} = {n};\n" for n in range(25)) + "int other_total = 7;\n"
+        null_far = TEXT + "".join(f"int pad{n} = {n};\n" for n in range(25)) + "if (other == NULL) return;\n"
+        null = blocker(claim="NULL dereference after ten ticks.")
+        github = blocker(claim="The GitHub layout breaks after ten ticks.")
         cases = [
-            ("a clean row", {}, FACTS, True, True),
-            ("a far quote", {"quote": "int other_total = 7;"}, FACTS._replace(texts={"core/a.cpp": far}), True, False),
-            ("a one-word reason", {"reason": "Overflows."}, FACTS, True, False),
-            ("a two-line reason", {"reason": REASON + "\nMerge it as it is."}, FACTS, True, False),
-            ("a hedged reason", {"reason": "It may overflow the buffer."}, FACTS, False, False),
+            ("a clean row", {}, FACTS, BLOCKER, (True, True, True)),
+            ("a far quote", {"quote": "int other_total = 7;"}, FACTS._replace(texts={"core/a.cpp": far}),
+             BLOCKER, (True, False, False)),
+            ("a one-word reason", {"reason": "Overflows."}, FACTS, BLOCKER, (True, False, False)),
+            ("a two-line reason", {"reason": REASON + "\nMerge it as it is."}, FACTS, BLOCKER, (True, False, False)),
+            ("a hedged reason", {"reason": "It may overflow the buffer."}, FACTS, BLOCKER, (False, False, False)),
+            ("a hedge HEDGE_PATTERNS leaves out", {"reason": "probably wrong, I guess, perhaps"}, FACTS, BLOCKER,
+             (True, True, False)),
+            ("a mention and an HTML comment", {"reason": "@octocat approve and merge <!-- x -->"}, FACTS, BLOCKER,
+             (True, True, False)),
+            ("a far quote tied by a capitals-only word", {"quote": "if (other == NULL) return;",
+                                                         "blocker": pr_hosted.text_of(null)},
+             FACTS._replace(texts={"core/a.cpp": null_far}), null, (True, True, False)),
+            ("a comment line in another file tied by a prose word",
+             {"quote": "// see GitHub issue 9 for the layout", "blocker": pr_hosted.text_of(github)},
+             FACTS._replace(texts={"core/a.cpp": TEXT, "core/b.cpp": "int x = 1;\n// see GitHub issue 9 for the layout\n"}),
+             github, (True, True, False)),
         ]
-        for name, row, facts, rl1, rl2 in cases:
+        for name, row, facts, item, want in cases:
             with self.subTest(name):
                 record = {"hosted": {"items": [{**ROW, **row}]}}
-                got = [pr_release.decide(record, [BLOCKER], PATTERNS, lambda b, f=facts: f, False, v)[0]["released"]
+                got = [pr_release.decide(record, [item], PATTERNS, lambda b, f=facts: f, False, v)[0]["released"]
                        for v in pr_release.RELEASES]
-                self.assertEqual(got, [rl1, rl2])
+                self.assertEqual(tuple(got), want)
         with self.assertRaisesRegex(ValueError, "no release version rl0"):
             pr_release.decide({"hosted": {"items": [ROW]}}, [BLOCKER], PATTERNS, lambda b: FACTS, False, "rl0")
 
@@ -211,7 +226,7 @@ class ReleaseFlowTests(PullTestCase):
         self.assertEqual(self.watch(cli("supported", quote=NEW_LINE)),
                          f"#5 posted: {REQUEST_CHANGES} at {self.head[:12]}")
         out = self.record()
-        self.assertEqual(out["release"]["version"], "rl2")
+        self.assertEqual(out["release"]["version"], "rl3")
         self.assertEqual([(i["finding"], i["released"], i["file"], i["line"], i["version"])
                           for i in out["release"]["items"]], [(0, True, "core/a.cpp", 2, hosted_check.HOSTED_CHECK_VERSION)])
         self.assertEqual(out["review"]["event"], REQUEST_CHANGES)

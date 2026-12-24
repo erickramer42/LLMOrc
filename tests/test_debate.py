@@ -103,7 +103,7 @@ class DebateTests(NoSleep):
 
     def test_clean_round_approves_and_record_has_provenance(self):
         with fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN):
-            result = debate.run_debate("orig", "+++ b/core/src/x.cpp\n+int y;\n", "",
+            result = debate.run_debate("orig", "+++ b/core/src/x.cpp\n+int y = 10;\n", "",
                                        header_artifact=False)
         self.assertEqual(result["final_verdict"], "APPROVED_FOR_MERGE")
         self.assertEqual(Path(result["decision_record_path"]).parent, Path("coach_artifacts"))
@@ -194,7 +194,7 @@ class DebateTests(NoSleep):
         rev = {**REVIEWER_CLEAN, "questions": ["is the struct layout versioned?"]}
         eng = {**ENGINEER_CLEAN, "concerns": ["no changelog entry"]}
         with fake_ollama(rev, eng) as post:
-            result = debate.run_debate("p", "+++ b/core/src/x.cpp\n+int y;\n", "")
+            result = debate.run_debate("p", "+++ b/core/src/x.cpp\n+int y = 10;\n", "")
         self.assertEqual(result["final_verdict"], "APPROVED_WITH_OPEN_QUESTIONS")
         self.assertEqual(result["rounds_completed"], 1)
         self.assertEqual(post.call_count, 2)
@@ -202,7 +202,7 @@ class DebateTests(NoSleep):
     def test_engineer_blocker_alone_keeps_the_debate_going(self):
         eng = {**ENGINEER_CLEAN, "blockers": ["memcpy overflows buf[8] at line 4"]}
         with fake_ollama(*[REVIEWER_CLEAN, eng] * debate.MAX_DEBATE_ROUNDS):
-            result = debate.run_debate("p", "+++ b/core/src/x.cpp\n+int y;\n", "")
+            result = debate.run_debate("p", "+++ b/core/src/x.cpp\n+int y = 10;\n", "")
         self.assertEqual(result["final_verdict"],
                          "MAX_ROUNDS_EXCEEDED - MANUAL_REVIEW_REQUIRED")
 
@@ -292,8 +292,43 @@ class DebateTests(NoSleep):
                              (diff, 0, adjudication.NO_INPUT_VERDICT))
             self.assertEqual(debate.check_input("p", diff, "")["verdict"],
                              adjudication.NO_INPUT_VERDICT)
-        self.assertIsNone(debate.check_input("p", "+++ b/app/x.cpp\n+int y;\n", "")["verdict"])
+        self.assertIsNone(debate.check_input("p", "+++ b/app/x.cpp\n+int total = 0;\n", "")["verdict"])
         self.assertIsNone(debate.check_input("p", diffs[0], "int y;\n")["verdict"])
+
+    def test_a_diff_with_no_code_a_blocker_could_quote_is_refused(self):
+        binary = ("diff --git a/lib/codec.so b/lib/codec.so\nindex 1111111..2222222 100644\n"
+                  "Binary files a/lib/codec.so and b/lib/codec.so differ\n")
+        refused = [
+            ("a removal only", "--- a/core/x.cpp\n+++ b/core/x.cpp\n@@ -10,1 +9,0 @@\n"
+                               "-if (n > sizeof(buf)) return -1;\n"),
+            ("a deleted file", "--- a/core/x.cpp\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-int total = 0;\n"
+                               "-int other_total = 1;\n"),
+            ("a whitespace-only hunk", "--- a/core/x.cpp\n+++ b/core/x.cpp\n@@ -1,1 +1,2 @@\n \n+   \n"),
+            ("a closing brace", "--- a/core/x.cpp\n+++ b/core/x.cpp\n@@ -1,0 +1,1 @@\n+}\n"),
+            ("short lines in two hunks", "--- a/core/x.cpp\n+++ b/core/x.cpp\n@@ -1,0 +1,1 @@\n+int a;\n"
+                                         "@@ -9,0 +10,1 @@\n+int b;\n"),
+            ("a binary diff and a format-patch signature", binary + "-- \n2.43.0\n"),
+            ("a stat line and a binary diff", " lib/codec.so | Bin 0 -> 1234 bytes\n" + binary),
+            ("a CRLF mode-only diff", "diff --git a/run.sh b/run.sh\r\nold mode 100644\r\n"
+                                      "new mode 100755\r\n \r\n"),
+        ]
+        for name, diff in refused:
+            with self.subTest(name):
+                self.assertEqual(debate.check_input("p", diff, "")["verdict"], adjudication.NO_INPUT_VERDICT)
+        rev = {**REVIEWER_CLEAN, "blockers": [quoted("the bound is gone", quote="if (n > sizeof(buf)) return -1;")]}
+        with fake_ollama(rev, ENGINEER_CLEAN) as post:
+            result = debate.run_debate("p", refused[0][1], "")
+        self.assertEqual((post.call_count, result["final_verdict"]), (0, adjudication.NO_INPUT_VERDICT))
+        accepted = [
+            ("a context line beside the removal", "--- a/core/x.cpp\n+++ b/core/x.cpp\n@@ -10,2 +10,1 @@\n"
+                                                  " int total = 0;\n-if (n > sizeof(buf)) return -1;\n"),
+            ("short lines that reach eight in one hunk", "--- a/core/x.cpp\n+++ b/core/x.cpp\n"
+                                                         "@@ -1,0 +1,2 @@\n+int a;\n+int b;\n"),
+            ("a diff with no file", "+if (n > 8) return;\n"),
+        ]
+        for name, diff in accepted:
+            with self.subTest(name):
+                self.assertIsNone(debate.check_input("p", diff, "")["verdict"])
 
     def test_a_diff_without_file_headers_can_be_blocked(self):
         # Under j6 every reviewer blocker on it was evidence-demoted, and
@@ -458,7 +493,7 @@ class DebateTests(NoSleep):
         # the checked-in one, and the record names the file it used.
         path = self.write_index([{"path": "app/x.cpp", "layer": "bridge",
                                   "purpose": "Purpose from the fixture's index."}])
-        diff = "+++ b/app/x.cpp\n+int y;\n"
+        diff = "+++ b/app/x.cpp\n+int y = 10;\n"
         with fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN) as post:
             result = debate.run_debate("p", diff, "", index_path=str(path))
         transcript = post.call_args_list[0].kwargs["json"]["messages"][1]["content"]
@@ -481,7 +516,7 @@ class DebateTests(NoSleep):
                                                     / fixture)}, fixture)):
             with fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN), \
                     contextlib.redirect_stderr(io.StringIO()):
-                result = debate.run_debate("p", "+++ b/app/x.cpp\n+int y;\n", "", **given)
+                result = debate.run_debate("p", "+++ b/app/x.cpp\n+int y = 10;\n", "", **given)
             pack = self.record(result)["metadata"]["repo_context_pack"]
             self.assertEqual(pack["index_file"], recorded)
 
@@ -489,7 +524,7 @@ class DebateTests(NoSleep):
         missing = str(Path(self._tmp.name) / "absent.json")
         with fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN) as post, \
                 contextlib.redirect_stderr(io.StringIO()) as err:
-            result = debate.run_debate("p", "+++ b/app/x.cpp\n+int y;\n", "",
+            result = debate.run_debate("p", "+++ b/app/x.cpp\n+int y = 10;\n", "",
                                        index_path=missing)
         self.assertNotIn("REPO CONTEXT",
                          post.call_args_list[0].kwargs["json"]["messages"][1]["content"])
@@ -518,7 +553,7 @@ class DebateTests(NoSleep):
         # Nothing checked that the
         # index describes the version the diff starts from.
         diff = ("diff --git a/app/x.cpp b/app/x.cpp\nindex 7d81ffb..1c195f8 100644\n"
-                "--- a/app/x.cpp\n+++ b/app/x.cpp\n@@ -1 +1 @@\n-int y;\n+int z;\n")
+                "--- a/app/x.cpp\n+++ b/app/x.cpp\n@@ -1 +1 @@\n-int y;\n+int z = 10;\n")
         for blob, mismatch in (("7d81ffb" + "0" * 33, []), ("f" * 40, ["app/x.cpp"])):
             path = self.write_index([{"path": "app/x.cpp", "layer": "bridge", "blob": blob,
                                       "purpose": "Sentinel purpose for retrieval."}])
@@ -548,7 +583,7 @@ class DebateTests(NoSleep):
             with index_at(path), \
                     contextlib.redirect_stderr(stderr), \
                     fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN) as post:
-                result = debate.run_debate("p", "+++ b/app/x.cpp\n+int y;\n", "")
+                result = debate.run_debate("p", "+++ b/app/x.cpp\n+int y = 10;\n", "")
             self.assertEqual(result["final_verdict"], "APPROVED_FOR_MERGE")
             self.assertTrue(Path(result["decision_record_path"]).is_file())
             if error is None:
@@ -573,7 +608,7 @@ class DebateTests(NoSleep):
                                   "purpose": purpose}])
         with index_at(path), \
                 fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN) as post:
-            result = debate.run_debate("p", "+++ b/app/x.cpp\n+int y;\n", "")
+            result = debate.run_debate("p", "+++ b/app/x.cpp\n+int y = 10;\n", "")
         transcript = post.call_args_list[0].kwargs["json"]["messages"][1]["content"]
         self.assertNotIn("retrieval_error", result)
         return self.record(result), transcript
@@ -601,7 +636,7 @@ class DebateTests(NoSleep):
     def test_rounds_record_per_attempt_telemetry(self):
         with fake_ollama(FakeResp(REVIEWER_CLEAN, prompt_eval_count=900, eval_count=40),
                          FakeResp(ENGINEER_CLEAN, prompt_eval_count=800, eval_count=20)):
-            result = debate.run_debate("p", "+++ b/core/src/x.cpp\n+int y;\n", "")
+            result = debate.run_debate("p", "+++ b/core/src/x.cpp\n+int y = 10;\n", "")
         rec = self.record(result)
         self.assertEqual(rec["metadata"]["num_predict"], debate.NUM_PREDICT)
         telemetry = rec["outputs"]["round_history"][0]["telemetry"]
@@ -747,7 +782,7 @@ class DebateTests(NoSleep):
         # gets the identical request.
         path = self.write_index([{"path": "app/x.cpp", "layer": "bridge",
                                   "purpose": "Sentinel purpose for retrieval."}])
-        diff = "+++ b/app/x.cpp\n-int gone;\n+int y;\n"
+        diff = "+++ b/app/x.cpp\n-int gone;\n+int y = 10;\n"
         with index_at(path):
             with fake_ollama(REVIEWER_CLEAN, ENGINEER_CLEAN) as post:
                 debated = debate.run_debate("p", diff, "ctx")

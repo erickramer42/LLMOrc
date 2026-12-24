@@ -35,6 +35,7 @@ from llmorch.adjudication import (
     evidence_sources,
     hunk_identifiers,
     normalize_agent_output,
+    quotable_code,
 )
 from llmorch.adjudication import index_symbols as _index_symbols
 from llmorch.agent_client import call_agent, failure_result, max_inflight
@@ -49,7 +50,7 @@ from llmorch.config import (
     TEMPERATURE_EXPLORATION,
     TEMPERATURE_RETRY,
 )
-from llmorch.diff_reader import diff_paths, read_diff
+from llmorch.diff_reader import diff_paths
 from llmorch.pack_facts import PROMPT_SUFFIX
 from llmorch.profiles import Profile
 from llmorch.retrieval import CONTEXT_PATH, PACK_FORMAT_VERSION, build_context_pack
@@ -364,10 +365,14 @@ def _input_check(setup: _Setup, proposal: str, code_diff: str,
                  code_context: str) -> dict:
     """Whether the input can be reviewed, decided before any model call
     (judge j7). 'verdict' and 'reason' are set when it cannot:
-    - no context and no diff line of code (' ', '+' or '-'): there is no
-      code, so no model may approve it; a binary-only, mode-only or
-      headers-only diff counts as none (j18), since every blocker on it
-      would fail the evidence check;
+    - no context and no quotable diff code: there is no code a blocker
+      could quote, so no model may approve it. A binary-only, mode-only or
+      headers-only diff counts as none (j18), and since j26 (quotable_code)
+      so does one whose after-side lines (context and added; removed lines
+      are never evidence) hold under MIN_QUOTE_CHARS non-space characters
+      in every hunk, as a removal-only diff, a deleted file or a
+      whitespace-only hunk does, since every blocker on it would fail the
+      evidence check;
     - a round-1 request estimated above NUM_CTX - NUM_PREDICT tokens: the
       reply might not get its full output cap, and past NUM_CTX Ollama may
       cut the prompt instead of failing, so the model would review part
@@ -386,11 +391,11 @@ def _input_check(setup: _Setup, proposal: str, code_diff: str,
              "token_limit": NUM_CTX - NUM_PREDICT,
              "verdict": None, "reason": None,
              "addressed_text": addressed_text(code_diff, proposal)}
-    if not code_context.strip() and not any(
-            tag in (" ", "+", "-") for tag, _ in read_diff(code_diff)):
+    if not code_context.strip() and not quotable_code(code_diff):
         check.update(verdict=NO_INPUT_VERDICT, reason=(
-            "no context, and no diff or a diff without a code line (binary, "
-            "mode or headers only): there is no code to review"))
+            "no context, and no diff or a diff with no code a blocker could "
+            "quote (binary, mode or headers only, removed lines only, or "
+            "under 8 non-space characters in each hunk): there is no code to review"))
     elif check["estimated_tokens"] > check["token_limit"]:
         check.update(verdict=INPUT_TOO_LARGE_VERDICT, reason=(
             f"the round-1 request is {request_chars} chars, estimated at up to "

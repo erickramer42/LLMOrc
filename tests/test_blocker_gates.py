@@ -63,7 +63,8 @@ COPY = ("memcpy(dst, src.data, sizeof(src.data));\n"
         "snprintf(buf, sizeof(buf), \"%s\", name);\n"
         "strlcpy(dst, src, sizeof(dst));\n"
         "strncpy(dst, src, sizeof(dst) - 1 + extra);\n"
-        "strncpy(dst, src, sizeof(dst));\n")
+        "strncpy(dst, src, sizeof(dst));\n"
+        "wcsncpy(dst, src, sizeof(dst) - 1);\n")
 WORKER_PATH = "core/worker.cpp"
 WORKER_CLASS = ("#include <QThread>\nclass Worker : public QThread {\n    Q_OBJECT\npublic:\n"
                 "    void run() override;\n    int count() const;\nprivate:\n    int m_count = 0;\n};\n")
@@ -304,7 +305,7 @@ class ClaimGateTests(unittest.TestCase):
         c = ctx(CHANGE_DIFF + added(COPY_PATH, COPY))
         clamp, plain = "strncpy(e.name, src, sizeof(e.name) - 1);", "memcpy(out, src, n);"
         lines = COPY.rstrip("\n").split("\n")
-        sized, product, src_size, bounded, printf, lcpy, extra, whole = lines
+        sized, product, src_size, bounded, printf, lcpy, extra, whole, wide = lines
         cases = [("buffer overflow in strncpy", clamp, PATH, bg.CLAMPED),
                  ("buffer overflow in memcpy", plain, PATH, None),
                  ("overflow from a data race on e", clamp, PATH, None),
@@ -318,7 +319,8 @@ class ClaimGateTests(unittest.TestCase):
                  ("buffer overflow in strlcpy", lcpy, COPY_PATH, bg.CLAMPED),
                  ("strncpy overflows dst by extra bytes", extra, COPY_PATH, None),
                  ("strncpy leaves dst unterminated and the read overruns it", whole, COPY_PATH,
-                  None)]
+                  None),
+                 ("wcsncpy overflows dst: its bound is in bytes", wide, COPY_PATH, None)]
         for claim, quote, file, outcome in cases:
             with self.subTest(claim=claim, quote=quote):
                 self.assertEqual(bg.claim_gate(ev(claim, quote, file), c), outcome)

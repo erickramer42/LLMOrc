@@ -4,21 +4,29 @@ import re
 from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
 from llmorch import blocker_gates, hosted_check, thread_roles
-from llmorch.adjudication import HEDGE_PATTERNS, MIN_QUOTE_CHARS, addressed_text, claim_identifiers, evidence_sources
+from llmorch.adjudication import (
+    HEDGE_PATTERNS,
+    MIN_QUOTE_CHARS,
+    addressed_text,
+    claim_identifiers,
+    code_only,
+    evidence_sources,
+)
 from llmorch.decisions import SUFFIX
 from llmorch.diff_reader import IDENT
 from tasks import pr_hand_check, pr_hosted
 from tasks.projects import worker_matches
 
-RELEASE_VERSION = "rl2"
-RL1 = "rl1"
-RELEASES = (RL1, RELEASE_VERSION)
+RELEASE_VERSION = "rl3"
+RL1, RL2 = "rl1", "rl2"
+RELEASES = (RL1, RL2, RELEASE_VERSION)
 GATES = ("thread", "claim")
-SUPPORTED_ALIKE = ("hc1", hosted_check.HOSTED_CHECK_VERSION)
+SUPPORTED_ALIKE = (*hosted_check.OLDER_VERSIONS, hosted_check.HOSTED_CHECK_VERSION)
 VERSIONS = tuple(v + s for v in SUPPORTED_ALIKE for s in ("", SUFFIX))
 PASSES = "passes"
 NEAR_LINES = 20
-MIN_REASON_WORDS = 3
+MIN_REASON_WORDS = hosted_check.MIN_REASON_WORDS
+MARKUP = re.compile(r"(?<![\w.])@[A-Za-z0-9]|<[A-Za-z!/?]")
 
 
 class Facts(NamedTuple):
@@ -53,10 +61,21 @@ def locate(quote: str, texts: Dict[str, str], prefer: str) -> Optional[Tuple[str
     return None
 
 
-def place(quote: str, blocker: dict, texts: Dict[str, str]) -> Optional[Tuple[str, int]]:
+def tied(quote: str, blocker: dict, version: str = RELEASE_VERSION) -> bool:
+    """Whether a far hosted quote names a code identifier of the blocker's claim: under rl2 any
+    code-like name of the claim anywhere in the quote; from rl3 no capitals-only name, since no
+    index says one is code here, and only in the quote's code, not its comments, so a prose word
+    (NULL, TODO, GitHub) or a comment line ties nothing."""
+    if version == RL2:
+        return bool(claim_identifiers(blocker["claim"]) & set(IDENT.findall(quote)))
+    return bool(claim_identifiers(blocker["claim"], frozenset()) & set(IDENT.findall(code_only(quote))))
+
+
+def place(quote: str, blocker: dict, texts: Dict[str, str],
+          version: str = RELEASE_VERSION) -> Optional[Tuple[str, int]]:
     """Where the hosted quote ties to the blocker: a start in the blocker's own file within
-    NEAR_LINES lines of a start of the blocker's quote, else the located one when the claim names
-    a code identifier the hosted quote holds; None when neither."""
+    NEAR_LINES lines of a start of the blocker's quote, else the located one when the hosted quote
+    is tied to the claim; None when neither."""
     own = blocker["file"]
     where = locate(quote, texts, own)
     if where is None:
@@ -66,27 +85,32 @@ def place(quote: str, blocker: dict, texts: Dict[str, str]) -> Optional[Tuple[st
         near = [n for n in _starts(quote, texts[own]) if any(abs(n - m) <= NEAR_LINES for m in mine)]
         if near:
             return own, near[0]
-    return where if claim_identifiers(blocker["claim"]) & set(IDENT.findall(quote)) else None
+    return where if tied(quote, blocker, version) else None
 
 
 def _spot(quote: str, blocker: dict, texts: Dict[str, str], version: str) -> Optional[Tuple[str, int]]:
-    return locate(quote, texts, blocker["file"]) if version == RL1 else place(quote, blocker, texts)
+    return locate(quote, texts, blocker["file"]) if version == RL1 else place(quote, blocker, texts, version)
 
 
 def _reason_held(reason, quote, version: str) -> Optional[str]:
     """Why the row's reason or quote cannot stand in a posted review, else None; rl1 asks only
-    for a reason that is not empty and does not hedge."""
+    for a reason that is not empty and does not hedge; rl3 also holds the hosted check's own
+    hedges (hosted_check.hedge_in) and a reason with an @ mention or HTML (MARKUP), since the
+    reason is posted as written."""
     if version == RL1:
         reason = str(reason or "")
         return "the hosted reason is empty or hedges" if not reason.strip() or HEDGE_PATTERNS.search(reason) else None
     if not isinstance(reason, str) or not isinstance(quote, str):
         return "the hosted reason or quote is not text"
-    if not reason.strip() or HEDGE_PATTERNS.search(reason):
+    hedged = HEDGE_PATTERNS.search(reason) if version == RL2 else hosted_check.hedge_in(reason)
+    if not reason.strip() or hedged:
         return "the hosted reason is empty or hedges"
     if len(reason.strip().splitlines()) > 1:
         return "the hosted reason takes more than one line"
     if len(reason.split()) < MIN_REASON_WORDS:
         return f"the hosted reason is under {MIN_REASON_WORDS} words"
+    if version != RL2 and MARKUP.search(reason):
+        return "the hosted reason carries an @ mention or HTML"
     return None
 
 
