@@ -722,7 +722,8 @@ class _Scan:
     def heredoc(self, head: _Head) -> None:
         shell = self.seen.has("shell") or self.seen.has("eval") or self.shell_ahead(head.end)
         self.pending.append((head.word, head.tabs, head.quoted, shell))
-        self.emit("<<" + " " * (head.end - self.i - 2))
+        width = head.end - self.i - 2
+        self.emit("<<" + ("''" + " " * (width - 2) if head.quoted else " " * width))
         self.i = head.end
 
     def bodies(self) -> None:

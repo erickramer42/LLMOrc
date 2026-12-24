@@ -113,8 +113,8 @@
       "tools": [
         "shell"
       ],
-      "match": "\\bpython[\\d.]*(?:\\.exe)?(?:\\s[^\\n]*)?\\s-c\\s+\\\"[^\\\"\\n]*[\\\\`$]|\\bpython[\\d.]*(?:\\.exe)?\\b[^\\n]*<<",
-      "message": "a script with a backslash, backtick, dollar sign or apostrophe breaks in a shell string or heredoc: write it to a scratch file with the Write tool and run the file"
+      "match": "\\bpython[\\d.]*(?:\\.exe)?(?:\\s[^\\n]*)?\\s-c\\s+\\\"[^\\\"\\n]*[\\\\`$]|\\bpython[\\d.]*(?:\\.exe)?\\b[^\\n]*(?<!<)<<(?!'')",
+      "message": "a script with a backslash, backtick, dollar sign or apostrophe breaks in a -c string or in a heredoc whose delimiter is bare: quote the delimiter (python - <<'EOF'), whose body the shell passes untouched, or write the script to a scratch file with the Write tool and run the file"
     },
     {
       "id": "restore-by-checkout",
@@ -122,7 +122,7 @@
         "shell"
       ],
       "match": "\\bgit\\s+(?:(?:-[Cc]|--(?:git-dir|work-tree|namespace|exec-path))(?:\\s+|=)\\S+\\s+|--?[\\w-]+(?:=\\S+)?\\s+)*(?:checkout\\s+(?:[^;&|\\n]*\\s)?--\\s+\\S|restore\\s+(?!(?:--staged|-S)\\b(?![^;&|\\n]*\\s(?:--worktree\\b|-[A-Za-z]*W)))[^;&|\\n]*\\S)",
-      "message": "this discards uncommitted work: restore from your own backup copy of the file, or commit or stash first",
+      "message": "refused because it discards uncommitted work; do the same safely: set the change aside in its own call with git stash push -- <path> (or commit it) and run this command again, which passes once the path has no uncommitted change; or keep a copy and write the old text over the file: cp <path> <path>.bak && git show <ref>:<path> > <path>",
       "ask": true,
       "unless_clean": true
     },
@@ -132,8 +132,8 @@
         "shell"
       ],
       "match": "\\bgh(?:\\.exe)?[\\\"']?(?:\\s+(?:-R|--repo)(?:\\s+|=)\\S+)?\\s+pr\\s+create\\b",
-      "unless": "\\bpr\\s+create\\b(?:[^;&|\\n]|\\d*[<>]&\\d*-?|&>>?)*(?:--body-file\\b|\\s-F\\s)",
-      "message": "write the pull request text to a file and pass --body-file: an inline body breaks on quotes and backticks and can carry a default footer"
+      "unless": "\\bpr\\s+create\\b(?:[^;&|\\n]|\\d*[<>]&\\d*-?|&>>?)*(?:--body-file\\b|\\s-F\\s)|\\bpr\\s+create\\b(?:[^;&|\\n]|\\d*[<>]&\\d*-?|&>>?)*?\\s(?:--body|-b)(?:=|\\s+)(?:\"[^\"`$\\n]*\"|'[^'`$\\n]*'|[^\\s\"'`$;&|()]+)(?=\\s|$|[;&|)])",
+      "message": "write the pull request text to a file and pass --body-file (a one-line --body with no backtick, dollar sign or newline also passes): an inline body breaks on quotes and backticks and can carry a default footer"
     },
     {
       "id": "arm-auto-merge",

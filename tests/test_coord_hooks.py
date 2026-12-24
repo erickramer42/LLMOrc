@@ -193,15 +193,15 @@ class DenyRulesTests(unittest.TestCase):
             ("cd x && git push origin main", "push-main-or-tags"),
             ("scripts/gate.sh | tail -5 && git push origin feat/x", "gate-into-push"),
             ("python -c \"print('a\\b')\"", "script-in-shell-string"),
-            ("python - <<'EOF'\nprint(1)\nEOF", "script-in-shell-string"),
+            ("python - <<EOF\nprint(1)\nEOF", "script-in-shell-string"),
             ("sed -i s/a/b/ f.txt", "sed-in-place"),
             ("gh run watch 123", "watchers"),
             ("taskkill /F /IM app.exe", "kill-by-name"),
             ("pkill app", "kill-by-name"),
             ("git checkout -- f.txt", "restore-by-checkout"),
             ("git restore f.txt", "restore-by-checkout"),
-            ("gh pr create --title t --body text", "pr-body-inline"),
-            ("gh.exe pr create --title t --body text", "pr-body-inline"),
+            ("gh pr create --title t --body \"cost $5\"", "pr-body-inline"),
+            ("gh.exe pr create --title t", "pr-body-inline"),
             ("git restore --staged --worktree f.txt", "restore-by-checkout"),
             ("gh pr checks 3 -w", "watchers"),
             ("git push --mirror origin", "push-main-or-tags"),
@@ -223,6 +223,39 @@ class DenyRulesTests(unittest.TestCase):
             with self.subTest(command):
                 self.assertEqual(self.denied("Bash", command=command), [])
 
+    def test_a_quoted_heredoc_and_a_plain_inline_body_pass_in_every_shipped_set(self):
+        sets = [self.rules, deny_commands.load_rules(ROOT / "profiles" / "havne" / "coordination-deny.json")]
+        for command, rule in [
+            ("python - <<'EOF'\nprint(\"$HOME\\n\")\nEOF", None),
+            ("python - << 'EOF'\nprint(1)\nEOF", None),
+            ("python - <<\"EOF\"\nprint('$x')\nEOF", None),
+            ("python - <<\\EOF\nprint(1)\nEOF", None),
+            ("python - <<-'EOF'\n\tprint(1)\nEOF", None),
+            ("python - <<EOF\nprint(1)\nEOF", "script-in-shell-string"),
+            ("python - << EOF\nprint(1)\nEOF", "script-in-shell-string"),
+            ("python - <<-EOF\nprint(1)\nEOF", "script-in-shell-string"),
+            ("python - <<< \"print($x)\"", "script-in-shell-string"),
+            ("python -c \"print('$x')\"", "script-in-shell-string"),
+            ("python -c \"print(1)\"", None),
+            ("python - <<'EOF'\nprint(1)\nEOF\ngit push --force origin x", "force-push"),
+            ("bash <<'EOF'\ngit push --force origin x\nEOF", "force-push"),
+            ("gh pr create --title t --body text", None),
+            ("gh pr create --title t --body \"one plain line, with 'quotes'\" --base dev", None),
+            ("gh pr create --title t -b 'plain text' 2>&1", None),
+            ("gh pr create --title t --body=plain", None),
+            ("gh pr create --title t --body-file body.md", None),
+            ("gh pr create --title t", "pr-body-inline"),
+            ("gh pr create --title t --body \"costs $5\"", "pr-body-inline"),
+            ("gh pr create --title t --body \"$(cat body.md)\"", "pr-body-inline"),
+            ("gh pr create --title t --body 'see `x`'", "pr-body-inline"),
+            ("gh pr create --title t --body \"line one\nline two\"", "pr-body-inline"),
+            ("gh pr create --title t --body", "pr-body-inline"),
+        ]:
+            for rules in sets:
+                with self.subTest(command):
+                    ids = [r.id for r in deny_commands.hits(rules, {"tool_name": "Bash", "tool_input": {"command": command}})]
+                    self.assertEqual(ids, [rule] if rule else [])
+
     def test_a_deny_rule_for_edits_reads_the_path_and_never_a_shell_command(self):
         self.assertEqual(self.denied("Edit", file_path="/w/generated/x.h"), ["generated-files"])
         self.assertEqual(self.denied("Write", file_path="C:\\w\\generated\\x.h"), ["generated-files"])
@@ -238,11 +271,11 @@ class DenyRulesTests(unittest.TestCase):
             with self.subTest(data):
                 self.assertEqual(deny_commands.hits(self.rules, data), [])
 
-    def test_unless_cwd_and_ask_shape_a_rule(self):
+    def test_unless_and_cwd_shape_a_rule(self):
         rules = deny_commands.Rule
         import re
         rule = rules("wsl", ("Bash",), re.compile("wsl"), "set the variable", unless=re.compile("NOPATH"),
-                     cwd=re.compile("/work/"), ask=True)
+                     cwd=re.compile("/work/"))
         base = {"tool_name": "Bash", "cwd": "C:\\work\\x"}
         self.assertEqual(deny_commands.hits([rule], {**base, "tool_input": {"command": "wsl ls"}}), [rule])
         self.assertEqual(deny_commands.hits([rule], {**base, "tool_input": {"command": "NOPATH=1 wsl ls"}}), [])
@@ -589,7 +622,6 @@ class DenyFileTests(CoordCase):
             ("a bad unless", {"rules": [{**good, "unless": "["}]}, "unless is not a regular expression"),
             ("ask as text", {"rules": [{**good, "ask": "yes"}]}, "ask, unless_clean and people_only take true or false"),
             ("people_only as text", {"rules": [{**good, "people_only": "yes"}]}, "ask, unless_clean and people_only take true or false"),
-            ("unless_clean on a deny rule", {"rules": [{**good, "unless_clean": True}]}, "unless_clean applies to an ask rule"),
         ]
         for label, body, fragment in cases:
             with self.subTest(label):
@@ -613,39 +645,27 @@ class DenyFileTests(CoordCase):
         self.assertEqual(code, 2)
 
     def test_the_gate_and_script_rules_refuse_in_every_shipped_set(self):
-        havne = ROOT / "profiles" / "havne" / "coordination-deny.json"
-        for path in (EXAMPLE_DENY, havne):
-            rules = {r.id: r for r in deny_commands.load_rules(path)}
-            with self.subTest(path.name):
-                self.assertFalse(rules["gate-into-push"].ask or rules["script-in-shell-string"].ask)
         self.write(json.loads(EXAMPLE_DENY.read_text(encoding="utf-8")))
         self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "deny_file": "deny.json"})
-        for command in ("gate.sh | tail -3 && git push origin feat/x", "python - <<'EOF'\nprint(1)\nEOF"):
+        for command in ("gate.sh | tail -3 && git push origin feat/x", "python - <<EOF\nprint(1)\nEOF"):
             self.assertEqual(self.call("Bash", command=command)[0], 2)
 
-    def test_an_ask_rule_asks_and_a_deny_rule_wins_over_it(self):
-        self.write({"rules": [{"id": "a", "tools": ["shell"], "match": "rm", "message": "careful", "ask": True},
-                              {"id": "b", "tools": ["shell"], "match": "rm -rf", "message": "never"}]})
-        self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "deny_file": "deny.json"})
-        code, out, _ = self.call("Bash", command="rm x")
-        self.assertEqual((code, json.loads(out)["hookSpecificOutput"]["permissionDecision"]), (0, "ask"))
-        code, out, err = self.call("Bash", command="rm -rf x")
-        self.assertEqual((code, out, err), (2, "", "denied: never\n"))
+    def test_an_ask_rule_refuses_at_once_with_its_message_and_prompts_no_one(self):
+        for extra in ({"ask": True}, {"ask": True, "unless_clean": True}, {"unless_clean": True}, {}):
+            self.write({"rules": [{"id": "a", "tools": ["shell"], "match": "rm", "message": "keep a copy first", **extra},
+                                  {"id": "b", "tools": ["shell"], "match": "rm -rf", "message": "never"}]})
+            self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "deny_file": "deny.json"},
+                           notify={"inbox_file": str(self.tmp / "box.json")})
+            with self.subTest(extra), mock.patch("tasks.pipe_inbox.send_texts", return_value="") as send:
+                self.assertEqual(self.call("Bash", command="rm x"), (2, "", "denied: keep a copy first\n"))
+                self.assertEqual(self.call("Bash", command="rm -rf x"), (2, "", "denied: keep a copy first; never\n"))
+                self.assertEqual(send.call_count, 0)
 
-    def test_an_ask_reaches_the_shared_inbox_at_once_and_the_coordinators_own_does_not(self):
-        self.write({"rules": [{"id": "a", "tools": ["shell"], "match": "rm", "message": "careful " * 40, "ask": True}]})
-        self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "deny_file": "deny.json",
-                        "role_env": "LANE_ROLE", "role_value": "lane1"}, notify={"inbox_file": str(self.tmp / "box.json")})
-        data = {"tool_name": "Bash", "tool_input": {"command": "rm x"}, "cwd": "wt/lane3"}
-        for env, sent in [({}, 1), ({"LANE_ROLE": "lane1"}, 0)]:
-            with self.subTest(env), mock.patch("tasks.pipe_inbox.send_texts", return_value="") as send:
-                code = run_hook(deny_commands, self.argv(), data, environ=env)[0]
-                self.assertEqual((code, send.call_count), (0, sent))
-                if sent:
-                    text = send.call_args.args[1][0]
-                    self.assertIn("lane3 waits on a permission prompt", text)
-                    self.assertIn("careful", text)
-                    self.assertTrue(text.endswith(" [rm x]"), text)
+    def test_no_hook_leaves_a_call_waiting_on_a_person(self):
+        hooks = ROOT / "plugin" / "hooks"
+        asking = [p.name for p in sorted(hooks.glob("*.py")) if '"ask"' in p.read_text(encoding="utf-8")
+                  and "permissionDecision" in p.read_text(encoding="utf-8")]
+        self.assertEqual(asking, [], "a hook refuses with exit 2 and names the safe way; it never prints an ask decision")
 
     def test_a_dispatcher_jobs_extra_rules_hold_with_or_without_the_projects_own(self):
         job = self.tmp / "job-deny.json"

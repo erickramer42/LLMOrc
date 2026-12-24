@@ -1,4 +1,4 @@
-"""PreToolUse hook on shell and edit tools: refuses what the project's deny file lists, each refusal naming the fix."""
+"""PreToolUse hook on shell and edit tools: refuses at once what the project's deny file lists, naming the safe way."""
 
 import json
 import os
@@ -13,7 +13,7 @@ _HERE = Path(__file__).resolve().parent
 sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _HERE]
 sys.path.insert(0, str(_HERE.parents[1]))
 
-from plugin.hooks import common, prompt_alert, shell_text  # noqa: E402
+from plugin.hooks import common, shell_text  # noqa: E402
 from tasks.projects import ProjectError  # noqa: E402
 
 SHELL_TOOLS = ("Bash", "PowerShell")
@@ -34,7 +34,6 @@ class Rule(NamedTuple):
     message: str
     unless: Optional["re.Pattern[str]"] = None
     cwd: Optional["re.Pattern[str]"] = None
-    ask: bool = False
     unless_clean: bool = False
     people_only: bool = False
 
@@ -51,7 +50,8 @@ def _regex(value, where: str, key: str) -> "re.Pattern[str]":
 def _rule(raw, index: int, seen: set) -> Rule:
     where = f"rule {index + 1}"
     if not isinstance(raw, dict) or set(raw) - FIELDS or not {"id", "tools", "match", "message"} <= set(raw):
-        raise DenyFileError(f"{where}: takes id, tools, match and message, and optional unless, cwd and ask")
+        raise DenyFileError(f"{where}: takes id, tools, match and message, and optional unless, cwd, unless_clean "
+                            "and people_only")
     name = raw["id"]
     if not isinstance(name, str) or not name.strip() or name in seen:
         raise DenyFileError(f"{where}: id takes a name no other rule has")
@@ -65,11 +65,9 @@ def _rule(raw, index: int, seen: set) -> Rule:
         raise DenyFileError(f"{where}: message takes the fix, in one sentence, shown with the refusal")
     if any(not isinstance(raw.get(k, False), bool) for k in ("ask", "unless_clean", "people_only")):
         raise DenyFileError(f"{where}: ask, unless_clean and people_only take true or false")
-    if raw.get("unless_clean") and not raw.get("ask"):
-        raise DenyFileError(f"{where}: unless_clean applies to an ask rule; set ask to true")
     optional = {k: _regex(raw[k], where, k) for k in ("unless", "cwd") if k in raw}
     return Rule(name, tuple(dict.fromkeys(t for g in tools for t in GROUPS[g])), _regex(raw["match"], where, "match"),
-                raw["message"].strip(), ask=raw.get("ask", False), unless_clean=raw.get("unless_clean", False),
+                raw["message"].strip(), unless_clean=raw.get("unless_clean", False),
                 people_only=raw.get("people_only", False), **optional)
 
 
@@ -361,8 +359,12 @@ UNREAD = Rule("shell-text-open", SHELL_TOOLS, re.compile(r"(?!)"),
               "it as the shell would: close it, or write the text to a file and pass the file")
 
 
-def _hit(rule: Rule, texts: Tuple[str, ...]) -> bool:
-    return any(rule.match.search(t) and not (rule.unless and rule.unless.search(t)) for t in texts)
+def _hit(rule: Rule, texts: Tuple[str, ...], given: str) -> bool:
+    """Whether a text matches the rule and its unless does not clear it; an unless clears a hit only when it also matches
+    the command as written."""
+    # trap: the readings blank quoted text, so a newline in a quoted body shows only as written
+    written = rule.unless is None or bool(rule.unless.search(given))
+    return any(rule.match.search(t) and not (rule.unless and rule.unless.search(t) and written) for t in texts)
 
 
 def hits(rules: List[Rule], data: dict) -> List[Rule]:
@@ -374,23 +376,17 @@ def hits(rules: List[Rule], data: dict) -> List[Rule]:
     here = common.text(data.get("cwd")).replace("\\", "/")
     job = bool(os.environ.get(JOB_ENV, "").strip())
     live = [r for r in rules if tool in r.tools and not (job and r.people_only)]
-    found = [r for r in live if _hit(r, reading.texts) and (r.cwd is None or r.cwd.search(here))]
+    found = [r for r in live if _hit(r, reading.texts, given) and (r.cwd is None or r.cwd.search(here))]
     if live and not reading.closed:
         found.append(UNREAD)
     return [r for r in found if not (r.unless_clean and paths_clean(given, common.text(data.get("cwd"))))]
 
 
-def answer(found: List[Rule], data: Optional[dict] = None, ns=None, environ=None) -> int:
-    denied = [r.message for r in found if not r.ask]
-    if denied:
-        print("denied: " + "; ".join(denied), file=sys.stderr)
-        return 2
+def answer(found: List[Rule]) -> int:
+    """Refuses at once with every hit rule's message; a rule marked ask in an older deny file refuses the same way."""
     if found:
-        if ns is not None:
-            call = (common.text(data.get("tool_name")), common.tool_input(data))
-            prompt_alert.notify(ns, data, "; ".join(r.message for r in found), environ, call)
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask",
-                                                 "permissionDecisionReason": "; ".join(r.message for r in found)}}))
+        print("denied: " + "; ".join(r.message for r in found), file=sys.stderr)
+        return 2
     return 0
 
 
@@ -431,7 +427,7 @@ def _reading(data: dict) -> bool:
     return tool in SHELL_TOOLS and read_only(subject(tool, common.tool_input(data)), tool == "PowerShell")
 
 
-def main(argv=None, environ=None) -> int:
+def main(argv=None) -> int:
     ns = common.parse(argv)
     data = common.stdin_json()
     if data.get("tool_name") not in SHELL_TOOLS + EDIT_TOOLS:
@@ -443,7 +439,7 @@ def main(argv=None, environ=None) -> int:
         if rule.deny_file is not None:
             files.append(rule.deny_file)
             rules = load_rules(rule.deny_file)
-        return answer(hits(rules + job_rules(), data), data, ns, environ)
+        return answer(hits(rules + job_rules(), data))
     except (ProjectError, DenyFileError) as exc:
         if _fixing(data, files) or _reading(data):
             return 0
