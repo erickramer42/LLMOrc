@@ -244,6 +244,13 @@ class ImportTests(unittest.TestCase):
                 for cache in copy.rglob("__pycache__"):
                     shutil.rmtree(cache, ignore_errors=True)
 
+    def test_a_name_a_package_lacks_names_its_module_without_name_from_as_before_python_3_12(self):
+        hooks = ROOT / "plugin" / "hooks"
+        error = ImportError(f"cannot import name 'shell_text' from 'plugin.hooks' ({hooks / '__init__.py'})",
+                            name="plugin.hooks", path=str(hooks / "__init__.py"))
+        self.assertIsNone(getattr(error, "name_from", None))
+        self.assertEqual(deny_commands._named_file(error), (hooks / "shell_text.py").resolve())
+
     def test_the_hook_modules_are_the_repository_modules_the_hook_imports(self):
         probe = ("import sys; from pathlib import Path; root = Path.cwd().resolve(); sys.argv = ['x']; "
                  "sys.path.insert(0, str(root)); import plugin.hooks.deny_commands; "
