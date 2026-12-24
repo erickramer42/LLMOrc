@@ -23,6 +23,7 @@ FAILS, PASSES, ERROR, TIMEOUT, REFUSED = "fails", "passes", "error", "timeout", 
 STATUSES = (FAILS, PASSES, ERROR, TIMEOUT, REFUSED)
 WORKTREE = "board-repro-{head}-{token}"
 LOG_TAIL_CHARS = 4_000
+READ_BACK_CHARS = 4_000
 KILL_WAIT_S = 10
 SHELL_SYNTAX = re.compile(r"[&|<>^;`$\r\n\x00]")
 SECRET_NAME = re.compile(r"TOKEN|SECRET|PASSW|CREDENTIAL|AUTH|API_?KEY|PRIVATE_?KEY|^LLMORCH", re.IGNORECASE)
@@ -172,15 +173,28 @@ def place(tree: Path, files: Dict[str, str]) -> None:
         target.write_text(text, encoding="utf-8", newline="\n")
 
 
+def read_back(tree: Path, names: Tuple[str, ...]) -> Dict[str, Optional[str]]:
+    """Each named file's text (cut at READ_BACK_CHARS), or None when it is not a regular file inside the tree."""
+    out: Dict[str, Optional[str]] = {}
+    root = tree.resolve()
+    for rel in names:
+        path = (tree / rel).resolve()
+        ok = root in path.parents and path.is_file()
+        out[rel] = path.read_text(encoding="utf-8", errors="replace")[:READ_BACK_CHARS] if ok else None
+    return out
+
+
 def run(proj: Project, rule: ReproRule, head: str, command: str, cwd: str = "", *,
         timeout_s: Optional[int] = None, guarded: Optional[Callable[[], ContextManager]] = None,
-        clock: Callable[[], float] = time.monotonic, files: Optional[Dict[str, str]] = None) -> dict:
-    """{status, exit, log_tail, wall_s, network, build, head, reason?, retry?}: the
+        clock: Callable[[], float] = time.monotonic, files: Optional[Dict[str, str]] = None,
+        read: Tuple[str, ...] = ()) -> dict:
+    """{status, exit, log_tail, wall_s, network, build, head, read?, reason?, retry?}: the
     command run at head in a worktree made for it and removed after. refused:
     not allowed by the rule, or a build command with the GPU not quiet (retry
     true); error: the runner could not run it; timeout: killed at timeout_s; fails:
     it exited nonzero; passes: it exited 0. files are written into the worktree
-    first, each at its path. Never raises."""
+    first, each at its path; read names files (paths inside the tree) whose text is taken from the
+    tree after the command, as read[name], None for one that is not there. Never raises."""
     started = clock()
     out = {"status": ERROR, "exit": None, "log_tail": "", "head": head, "build": False,
            "network": "netns" if _unshare() else "env"}
@@ -191,19 +205,21 @@ def run(proj: Project, rule: ReproRule, head: str, command: str, cwd: str = "", 
         else:
             out["build"] = rule.builds(argv)
             out.update(_in_tree(proj, head, host_argv(rule, proj, argv), cwd, timeout_s or rule.timeout_s,
-                                guarded or _guarded, out["build"], files or {}))
+                                guarded or _guarded, out["build"], files or {}, read))
     except Exception as exc:  # noqa: BLE001
         out.update(status=ERROR, reason=f"{type(exc).__name__}: {exc}"[:300])
     return {**out, "wall_s": round(clock() - started, 3)}
 
 
 def _in_tree(proj: Project, head: str, argv: List[str], cwd: str, timeout_s: int,
-             guarded: Callable[[], ContextManager], build: bool, files: Dict[str, str]) -> dict:
+             guarded: Callable[[], ContextManager], build: bool, files: Dict[str, str],
+             read: Tuple[str, ...] = ()) -> dict:
     try:
         with _machine_build(proj, build), guarded() if build else contextlib.nullcontext(), \
                 worktree(proj, head) as (sha, tree):
             place(tree, files)
-            return {"head": sha, **_execute(argv, tree, cwd, timeout_s)}
+            out = {"head": sha, **_execute(argv, tree, cwd, timeout_s)}
+            return {**out, "read": read_back(tree, read)} if read else out
     except gpu_guard.NotQuiet as exc:
         return {"status": REFUSED, "reason": f"GPU not quiet: {exc}", "retry": True}
     except ProjectError as exc:
