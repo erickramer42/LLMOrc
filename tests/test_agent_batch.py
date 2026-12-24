@@ -4,6 +4,7 @@ import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -270,6 +271,62 @@ class Integration(Repo):
                          [(("core.txt", "scripts/verify.sh"), ""), ((), "based on feat/p, not the trunk main")])
         left = batch_pick.guard(found[:1], ("scripts/",))
         self.assertEqual(left[0][1], "changes scripts/verify.sh, under what the verify runs")
+
+
+    def test_the_trunk_alone_runs_the_control_and_members_run_the_batch_verify(self):
+        a = self.branch("a", "x", "x\n")
+        state, seen = self.dir / "state", []
+        state.mkdir()
+        whole = batch_run.Integration(str(self.root), state, self.trunk, lambda tree, _: seen.append("batch") or 0,
+                                      control=lambda tree, _: seen.append("control") or 0)
+        whole.verify([a])
+        whole.verify([])
+        self.assertEqual(seen, ["batch", "control"])
+
+
+class Control(unittest.TestCase):
+    def test_the_control_is_a_full_verify_that_always_builds(self):
+        with mock.patch.object(batch_run.subprocess, "run") as ran:
+            ran.return_value.returncode = 0
+            batch_run.control_runner("havne")("/w/t", Path("/w/r"))
+        argv, env = ran.call_args.args[0], ran.call_args.kwargs["env"]
+        self.assertEqual((argv[-1], "--changed" in argv, env[turn.ALWAYS_BUILD]), ("--", False, "1"))
+
+    def test_apply_gives_the_integration_its_control(self):
+        made = {}
+
+        class Fake:
+            def __init__(self, *args, **kw):
+                made.update(kw)
+                self.trunk = "t" * 40
+
+            def verify(self, members):
+                return batch_run.Result(PASS, [], [], "batch-1")
+
+        plan = turn.Plan("verify", {"test": ["t"]})
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(cli_batch.lane_status, "verify_dir", return_value=Path(tmp)), \
+                mock.patch.object(turn, "load", return_value=(None, plan)), \
+                mock.patch.object(batch_run, "git", return_value=(0, "t" * 40)), \
+                mock.patch.object(batch_run, "fetch", return_value=[]), mock.patch.object(batch_run, "Integration", Fake), \
+                contextlib.redirect_stdout(io.StringIO()):
+            cli_batch.apply(types.SimpleNamespace(name="p", root=Path(tmp)), [], "origin/main",
+                            types.SimpleNamespace(changed=True))
+        self.assertIsNotNone(made.get("control"))
+
+
+class AlwaysBuild(test_agent_lanes.ProjectCase):
+    def test_the_always_build_flag_keeps_a_build_a_change_set_would_skip(self):
+        state, out = self.dir / "state-dir", self.dir / "built.txt"
+        build = [sys.executable, "-c", "import pathlib,sys; pathlib.Path(sys.argv[1]).write_text('b')", str(out)]
+        self.write_lanes(test_agent_lanes.LANES | {"turn": {"build_paths": ["**/*.cpp"], "queues": {
+            "verify": {"build": build, "test": [sys.executable, "-c", "pass"]}}}, "status": {"verify_dir": str(state)}})
+        self.track()
+        git(self.root, "branch", "-M", "main")
+        test_agent_lanes.call("turn", "--project", "havne", "--repo", str(self.root))
+        self.assertFalse(out.exists())
+        with mock.patch.dict(os.environ, {turn.ALWAYS_BUILD: "1"}):
+            test_agent_lanes.call("turn", "--project", "havne", "--repo", str(self.root))
+        self.assertTrue(out.exists())
 
 
 class Plain(unittest.TestCase):

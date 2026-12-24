@@ -1,5 +1,6 @@
 """A batch's one integration verify: its members merged onto the trunk in a throwaway local worktree under the project's state folder, the project's verify run through `turn`, a pass for each member on green and the breaking members found by halves on red; it never pushes and arms nothing."""
 
+import os
 import subprocess
 import sys
 import time
@@ -7,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-from agent_tools import precheck, precheck_hook, precheck_pass
+from agent_tools import precheck, precheck_hook, precheck_pass, turn
 from agent_tools.batch_pick import MIN, Member, fetch_head
 
 IDENT = ["-c", "user.name=agent_tools batch", "-c", "user.email=batch@localhost"]
@@ -74,6 +75,7 @@ class Integration:
     turn: Turn
     run: Git = git
     count: int = 0
+    control: Optional[Turn] = None
 
     def verify(self, members: List[Member]) -> Result:
         """The members merged onto the trunk in a new worktree and the verify run there once when every member
@@ -88,7 +90,8 @@ class Integration:
             if members and (len(merged) < min(MIN, len(members)) or not merged):
                 return Result(ERROR, merged, lines + ["too few members merge onto the trunk to verify them together"])
             names = ", ".join(m.name for m in merged) or "the trunk alone"
-            rc = self.turn(str(tree), self.state / f"{tree.name}.result")
+            runner = self.control if not members and self.control else self.turn
+            rc = runner(str(tree), self.state / f"{tree.name}.result")
             return Result(state_of(rc), merged, lines + [f"verify of {names} on {self.trunk[:12]}: exit {rc}"], tree.name)
         finally:
             self.run(self.root, ["worktree", "remove", "--force", str(tree)])
@@ -124,6 +127,12 @@ def turn_runner(project: str, extra: List[str], env: Optional[dict] = None) -> T
                 "--result", str(result), "--", *extra]
         return subprocess.run(argv, cwd=precheck_hook.own_root(), env=env, check=False).returncode
     return run
+
+
+def control_runner(project: str) -> Turn:
+    """The trunk-alone control: a full verify, never `--changed` (an empty change runs nothing), with the build always
+    run, since build_paths would skip it on a tree with no change and its tests would run unbuilt."""
+    return turn_runner(project, [], {**os.environ, turn.ALWAYS_BUILD: "1"})
 
 
 def forget(members: List[Member], scope: dict) -> List[str]:

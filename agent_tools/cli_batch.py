@@ -72,7 +72,7 @@ def describe(chosen: batch_pick.Pick, ref: str) -> List[str]:
     return lines
 
 
-def apply(proj, members: List[batch_pick.Member], ref: str, args, runner=None) -> int:
+def apply(proj, members: List[batch_pick.Member], ref: str, args, runner=None, control=None) -> int:
     """The members verified together; exit 0 green, 1 red, flaky or too few merge, 2 when a verify could not run."""
     root = lane_status.verify_dir(proj)
     if root is None:
@@ -85,7 +85,8 @@ def apply(proj, members: List[batch_pick.Member], ref: str, args, runner=None) -
         raise batch_run.RunError(f"cannot read {ref}: git fetch origin, then run batch again")
     (root / "batch").mkdir(parents=True, exist_ok=True)
     whole = batch_run.Integration(str(proj.root), root / "batch", sha.strip(),
-                                  runner or batch_run.turn_runner(proj.name, extra))
+                                  runner or batch_run.turn_runner(proj.name, extra),
+                                  control=control or batch_run.control_runner(proj.name))
     _say(batch_run.fetch(str(proj.root), members))
     result = whole.verify(members)
     _say(result.lines)

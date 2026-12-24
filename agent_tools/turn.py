@@ -36,6 +36,7 @@ SKIPPABLE = ("split", "build")
 WATCH_S = 0.25
 LENT_WATCH_S = 0.02
 PLAIN_S = 300.0
+ALWAYS_BUILD = "AGENT_TOOLS_TURN_ALWAYS_BUILD"
 
 
 TurnError = build_lock.TurnError
@@ -465,7 +466,8 @@ def command(args, proj, route=None) -> int:
     if args.result:
         Path(args.result).unlink(missing_ok=True)
     run = Run(mode)
-    skip = build_paths.skip_line(top, plan.build_paths) if mode in SKIPPABLE and "build" in plan.commands else ""
+    skip = build_paths.skip_line(top, plan.build_paths) \
+        if mode in SKIPPABLE and "build" in plan.commands and os.environ.get(ALWAYS_BUILD) != "1" else ""
     try:
         found = batch() if batch else {}
         if found:

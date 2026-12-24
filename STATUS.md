@@ -123,3 +123,5 @@ holds their history).
 - **#44** `agent_tools batch` names a single-member half on one red run, with no confirming rerun, so one flaky red names a passing pull request.
 - **#45** `agent_tools batch` leaves out only a member that changes a verify script's folder; one changing `CMakeLists.txt`, `CMakePresets.json` or `tests/data` can still mask another member's failure.
 - **#46** `job-no-batch-apply` does not see `--$A` with `A=pply`, so a job's shell variable can still spell `--apply`.
+- **#47** `agent_tools batch` reads member files with `git diff --name-only`, which quotes a non-ASCII path, so such a path under a guarded folder passes the guard; read them with `-z`.
+- **#48** The batch-pass check's kill timer in `turn` ends only its direct child, so a `git.exe` shim's own child outlives the timer.
