@@ -13,7 +13,9 @@ from dataclasses import dataclass
 WSL = re.compile(r"(?i)^(?:.*[\\/])?wsl(?:\.exe)?$")
 SHELL = re.compile(r"(?:^|[\\/])(?:ba|da|z)?sh$")
 COMMAND_FLAG = re.compile(r"^-[a-z]*c[a-z]*$")
+EXEC_FLAGS = ("-e", "--exec")
 KILL_ON_CLOSE = 0x2000
+PDB_SERVER = "_MSPDBSRV_ENDPOINT_"
 EXTENDED_LIMITS = 9
 KILL_TIMEOUT_S = 15
 DRAIN_S = 5
@@ -25,16 +27,19 @@ class Stopped(SystemExit):
 
 
 def wsl_script(argv: list) -> bool:
-    """Whether the argv runs one shell script through wsl.exe: `wsl.exe [options] <shell> -c|-lc <script>`."""
-    return (len(argv) >= 4 and bool(WSL.match(argv[0])) and bool(SHELL.search(argv[-3]))
+    """Whether the argv runs one shell script through wsl.exe as given: `wsl.exe [options] -e|--exec <shell>
+    -c|-lc|-ic|-lic <script>`. Without `-e` wsl.exe parses the line again in the default shell, so that form is not
+    guarded."""
+    return (len(argv) >= 5 and bool(WSL.match(argv[0])) and argv[-4] in EXEC_FLAGS and bool(SHELL.search(argv[-3]))
             and bool(COMMAND_FLAG.match(argv[-2])))
 
 
-def guarded(script: str, pgid_file: str) -> str:
-    """The script run under `setsid` in a Linux process group of its own, its group id written to `pgid_file`; the
-    whole group is killed when the script's shell ends, a hangup from a wsl.exe that was stopped included."""
+def guarded(script: str, pgid_file: str, shell: str = "bash", flags: str = "-c") -> str:
+    """The script run by `<shell> <flags>` (a login or an interactive shell as the caller asked) under `setsid` in a
+    Linux process group of its own, its group id written to `pgid_file`, its exit code the guard's; the whole group
+    is killed when the guard's plain `-c` shell ends, a hangup from a wsl.exe that was stopped included."""
     file = shlex.quote(pgid_file)
-    return (f"setsid bash -c {shlex.quote(script)} </dev/null & p=$!; echo $p > {file}; "
+    return (f"setsid {shlex.quote(shell)} {flags} {shlex.quote(script)} </dev/null & p=$!; echo $p > {file}; "
             f"trap 'kill -KILL -- -$p 2>/dev/null; rm -f {file}' EXIT; trap 'exit 143' HUP INT TERM; wait $p")
 
 
@@ -160,12 +165,15 @@ def _kill_tree(child) -> None:
 
 def start(argv: list, cwd, env, popen=popen, **kw) -> Tree:
     """The command started with its tree held: a wsl.exe script guarded in a Linux process group, the child in a job
-    object on Windows."""
+    object on Windows with an MSVC PDB server endpoint of its own, so the mspdbsrv.exe the job ends with it is one
+    no other build uses."""
     kill_argv = None
     if wsl_script(argv):
         pgid_file = f"/tmp/agent-tools-{uuid.uuid4().hex}.pgid"
-        argv = [*argv[:-1], guarded(argv[-1], pgid_file)]
+        argv = [*argv[:-2], "-c", guarded(argv[-1], pgid_file, argv[-3], argv[-2])]
         kill_argv = wsl_kill(argv, pgid_file)
+    if os.name == "nt":
+        env = {**(os.environ if env is None else env), PDB_SERVER: f"agent-tools-{uuid.uuid4().hex}"}
     child = popen(argv, cwd=cwd, env=env, **kw)
     return Tree(child, job_for(child), kill_argv)
 
