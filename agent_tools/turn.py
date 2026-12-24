@@ -223,10 +223,17 @@ def turn(q: test_lock.Queue, plan: Plan, mode: str, extra: list[str], cwd: str, 
         say(f"turn: priority ({branch})")
 
     def locked(argv: list[str], label: str = "", building: bool = False) -> int:
+        outer = test_lock.lent(env, q)
+        if outer is not None and turn_locks.same_line(outer, q):
+            return turn_locks.inside(slot, building, prio, _text(argv), env, lambda c, a: tested(argv, c, a), say)
         if slot.passes_through():
             raise TurnError("the test lock cannot be taken inside a command that holds the build slot (this run "
                             "would wait on a run that waits for the slot): run the test step outside `turn "
                             "--build-lock`, so the slot is held for the build alone")
+        with turn_locks.lent_out(outer, say):
+            return taken(argv, label, building)
+
+    def taken(argv: list[str], label: str, building: bool) -> int:
         if building:
             try:
                 turn_locks.take_both(slot, q, prio, label, _text(argv), say)
