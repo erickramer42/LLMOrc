@@ -36,36 +36,15 @@ An approval means no blocker's quote is in the code, not that the change is corr
 environment only, so other `gh` commands keep the user's login. The token is a classic one scoped to `public_repo` (a
 fine-grained token cannot reach a repository where the account is only a collaborator), never printed or written to a
 record; with no token the step refuses. In the dispatcher and pr-watch the account only reviews: nothing it signs opens,
-pushes, readies, arms or merges, and pr-watch takes a pull request out of draft and removes a label under the user's own
-login (a label's answer comment stays the account's, as review text). The dispatcher never gives `gh` or a job's agent
-that token (`LLMORC_GH_TOKEN` is dropped from their environments, and `GH_TOKEN` or `GITHUB_TOKEN` when either holds the
-value of that variable or of the stored one; its own process drops it before a prepare or docs command), so job pull requests are opened, edited, armed
-and closed under the user's own login. Inside a job no token is read from the stored user environment, `ci-wait --block`
-runs as the user's login, and the job's built-in deny rules refuse a command naming the token's variable (one grep inside
-the worktree passes), a read of the user registry, `env -i`, `gh pr review`, a `gh api` write on a pull request's reviews
-or one built from variables, a web request carrying `gh auth token`, and any touch of the action record. Because GitHub
-names the user's login for those actions, the dispatcher records each arm, disarm, open, edit, label and close, and
-pr-watch each ready, with the pull request, head and time, under a lock, in `own-actions.jsonl` in the dispatcher's
-state folder (`tasks/dispatch_acts.py`), which begins with one begin line. An arm or disarm and its read-back run under
-a lock per pull request beside the record, so two dispatcher processes cannot interleave on one pull request; a lock not
-taken within 30 seconds means no arm, reported. An arm is recorded before `gh` runs; after `gh` the dispatcher reads GitHub's arm time back onto a confirm line naming the arm. When `gh` fails or times out, the
-read-back decides: no arm on GitHub is recorded void, an arm is confirmed, and a failed read leaves the arm live and
-unconfirmed. A stale read-back leaves its arm unconfirmed: an arm time more than five minutes before the arm's line, or
-one an earlier arm was confirmed at with a disarm between the two confirm lines. An unknown read names its reason:
-the record is too young, a live arm has no confirmed time, the void window, or a confirmed arm may still stand. Reading an arm as a person's needs positive, consistent
-evidence, and any gap reads as unknown: an arm time equal to a confirmed one is the dispatcher's, so it posts no
-owner-armed approval and a safety pull request it arms is disarmed; an arm is unknown with no arm time from GitHub,
-within five minutes of when the record began or before it, after any live arm with no confirmed time, within five
-minutes of a void arm with none (from its arm line or its void line), with an arm time unlike that of a confirmed arm
-with no disarm or void after its confirm line (a disarm written while the arm call ran does not end it), or with a confirm that names no recorded arm, a void one or a second time. So an owner
-who disarms a standing dispatcher arm in the web page and arms it again reads as unknown, which fails closed. An arm by hand within five minutes of a failed dispatcher arm is unknown,
-not the owner's; only an arm time unlike every confirmed one, with every arm accounted for and every confirmed arm
-disarmed, is the owner's. A ready event within five minutes of a recorded ready is not a person's. A missing record, a record whose
-first line is not its only begin line, or a line that is not a record (malformed, not UTF-8, or with an id that is not
-the record's) and may be the pull request's refuses that pull request's owner-armed approval and leaves its end check
-unverified; other pull requests read on. Jobs can write the record, so the owner-armed approval rests on it. A dispatch runner whose code predates
-the record arms with no record line, and that arm reads as the owner's once the record is five minutes old, so the
-record's code is merged only while no dispatch runner is in flight and the project's dispatch block holds `arm: hold`. A known gap: the Havne lanes' coordination deny rules still have a lane arm with
+pushes, readies, arms or merges; pr-watch readies and unlabels under the user's login (a label's answer comment stays the
+account's). The dispatcher never gives `gh` or a job that token (`LLMORC_GH_TOKEN`, and `GH_TOKEN` or `GITHUB_TOKEN` holding
+its or the stored value, are dropped, also before a prepare or docs command), so job pull requests are opened, edited,
+armed and closed under the user's login. A job reads no token from the stored user environment, runs `ci-wait --block` as
+the user, and its deny rules refuse a command naming the token's variable (one grep in the worktree passes), a user
+registry read, `env -i`, `gh pr review`, a `gh api` reviews write or one built from variables, a web request carrying
+`gh auth token`, and any touch of the action record. The dispatcher's and pr-watch's own actions are recorded, and an
+arm is told from the owner's, as [ADR-0143](repo-process.md#adr-0143-a-dispatcher-runs-queued-roadmap-items-as-headless-jobs-each-ending-merge-ready)
+says. A known gap: the Havne lanes' coordination deny rules still have a lane arm with
 `GH_TOKEN=$LLMORC_GH_TOKEN gh pr merge --auto`, the one place the account arms; that file is Havne's to change. `tasks/pr_review.py`
 joins the network exceptions through `gh` only; the head and base must already be in the project's clone.
 
