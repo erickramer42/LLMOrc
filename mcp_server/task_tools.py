@@ -123,6 +123,12 @@ async def _run(code: BoardCode, step):
 
 
 def register(server: MCPServer, code: BoardCode) -> None:
+    _register_board_tools(server, code)
+    _register_support_tools(server, code)
+
+
+def _register_board_tools(server: MCPServer, code: BoardCode) -> None:
+    """list_tasks, claim_task and submit_result."""
 
     @server.tool(annotations=READS)
     async def list_tasks(state: str = "open", limit: int = 20, claimable_by: str = "",
@@ -192,6 +198,10 @@ def register(server: MCPServer, code: BoardCode) -> None:
             raise ToolError(f"the note is over {MAX_NOTE} characters")
         caller, sent = _worker(worker), [_fields(i) for i in items]
         return await _run(code, lambda b: b.board.submit_result(task_id, caller, sent, note))
+
+
+def _register_support_tools(server: MCPServer, code: BoardCode) -> None:
+    """stop_writes, new_worker_name and rules_for_paths."""
 
     @server.tool(annotations=WRITES)
     async def stop_writes(mode: Literal["on", "off", "status"] = "status", project: str = "",

@@ -50,7 +50,6 @@ def build_web_app(server, tokens: TokenStore, transcripts: Optional[Path] = None
     server built by build_server; every call is admitted by its guard and
     written to its audit log. The cost view reads session transcripts from
     transcripts when given."""
-    tribunal: Tribunal = server.tribunal
     guard = server.guard
     app = FastAPI(title="llm-orchestrator", version=__version__, docs_url=None,
                   redoc_url=None, openapi_url="/api/openapi.json")
@@ -71,6 +70,24 @@ def build_web_app(server, tokens: TokenStore, transcripts: Optional[Path] = None
                 raise HTTPException(STATUS_FOR.get(refusal[0], 400), refusal[1])
             return who
         return check
+
+    def admin_only(tool: str):
+        def check(request: Request, who: Caller = Depends(admitted(tool))) -> Caller:
+            if not who.admin:
+                message = f"insufficient_scope: {request.url.path} needs the {ADMIN!r} scope"
+                _audit(guard, request, "insufficient_scope", message)
+                raise HTTPException(403, message)
+            return who
+        return check
+
+    _review_routes(app, server.tribunal, guard, admitted)
+    _cost_routes(app, server, guard, admin_only, transcripts)
+    _dashboard_route(app)
+    return app
+
+
+def _review_routes(app: FastAPI, tribunal: Tribunal, guard, admitted) -> None:
+    """Submit, list, read, cancel and follow reviews under /api/reviews."""
 
     @app.post("/api/reviews", status_code=202)
     async def submit(body: Submit, request: Request, who: Caller = Depends(admitted("review_diff"))):
@@ -114,19 +131,11 @@ def build_web_app(server, tokens: TokenStore, transcripts: Optional[Path] = None
                                  media_type="text/event-stream",
                                  headers={"Cache-Control": "no-store"})
 
-    def admin_only(tool: str):
-        def check(request: Request, who: Caller = Depends(admitted(tool))) -> Caller:
-            if not who.admin:
-                message = f"insufficient_scope: {request.url.path} needs the {ADMIN!r} scope"
-                _audit(guard, request, "insufficient_scope", message)
-                raise HTTPException(403, message)
-            return who
-        return check
 
+def _cost_routes(app: FastAPI, server, guard, admin_only,
+                 transcripts: Optional[Path]) -> None:
+    """The admin's project names and cost views under /api."""
     board = Board(server.board_code.directory, server.board_code.projects_file)
-    behind = stale_dist(DIST, SRC)
-    if behind:
-        logging.warning(behind)
     sessions = cost_view.Sessions(Path(transcripts)) if transcripts else None
 
     @app.get("/api/projects")
@@ -151,6 +160,13 @@ def build_web_app(server, tokens: TokenStore, transcripts: Optional[Path] = None
         return await _answer(guard, request, _cost_call(
             lambda: sessions.view(span, datetime.now().astimezone())))
 
+
+def _dashboard_route(app: FastAPI) -> None:
+    """The built dashboard under /ui, with a warning when it is behind its sources."""
+    behind = stale_dist(DIST, SRC)
+    if behind:
+        logging.warning(behind)
+
     @app.get("/ui/{path:path}")
     async def dashboard(path: str = ""):
         target = (DIST / path).resolve()
@@ -159,8 +175,6 @@ def build_web_app(server, tokens: TokenStore, transcripts: Optional[Path] = None
         if not target.is_file() or DIST.resolve() not in target.parents:
             target = DIST / "index.html"
         return FileResponse(target)
-
-    return app
 
 
 def stale_dist(dist: Path, src: Path) -> Optional[str]:
