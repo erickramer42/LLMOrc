@@ -174,6 +174,16 @@ class DiffReaderTests(unittest.TestCase):
         self.assertEqual(list(read_diff(diff)),
                          [("+++", "x.cpp"), ("-", "int gone;"), ("+", "int y;")])
 
+    def test_a_context_diff_changed_line_is_removed_then_added(self):
+        diff = ("*** a/core/x.cpp\n--- b/core/x.cpp\n***************\n*** 10,12 ****\n  int a = 0;\n"
+                "! n = total(0);\n  int c;\n--- 10,12 ----\n  int a = 0;\n! n = total(1);\n  int c;\n")
+        self.assertEqual(list(read_diff(diff)), [
+            ("---", "core/x.cpp"), (" ", " int a = 0;"), ("-", " n = total(0);"), (" ", " int c;"),
+            (" ", " int a = 0;"), ("+", " n = total(1);"), (" ", " int c;")])
+        self.assertEqual(adjudication.quote_location({"file": "core/x.cpp", "quote": "n = total(1);"},
+                                                     adjudication.evidence_sources(diff)),
+                         ("core/x.cpp", [3]))
+
     def test_header_paths(self):
         diff = ("--- a/old.c\t2026-10-23 10:00:00\n+++ b/new.c\t2026-10-23 10:00:01\n"
                 "--- a/gone.c\n+++ /dev/null\n--- /dev/null\n+++ added.c\n")

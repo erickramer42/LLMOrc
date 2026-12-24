@@ -584,9 +584,10 @@ def _fragment_positions(fragment: List[str], source: List[str]) -> Optional[List
 
 def _whole_positions(fragment: List[str], source: List[str]) -> Optional[List[int]]:
     """The positions of consecutive source lines the fragment's lines equal
-    whole, or None; a short quote matches only so (judge j32), and only when
-    a line of it holds a letter, digit or underscore."""
-    if not any(re.search(r"\w", q) for q in fragment):
+    whole, or None; a short quote matches only so (judge j32), any line of
+    it that holds a character other than whitespace, as a changed line
+    does (code_input), a lone brace or operator included."""
+    if not fragment or any(not q.strip() or q in (_HUNK_BREAK, _SIDE_BREAK) for q in fragment):
         return None
     k = len(fragment)
     return next((list(range(j, j + k)) for j in range(len(source) - k + 1)

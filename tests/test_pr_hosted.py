@@ -18,6 +18,7 @@ from tasks.board import DONE  # noqa: E402
 from tasks.pr_review import REQUEST_CHANGES  # noqa: E402
 from test_hosted_check import CLI_ERROR, GARBLED, REASON, TIMEOUT, Runner, cli  # noqa: E402
 from test_pr_review import NEW_LINE, PullTestCase, blocker  # noqa: E402
+from test_tasks import _git  # noqa: E402
 
 
 class HostedCheckTests(PullTestCase):
@@ -99,6 +100,38 @@ class HostedCheckTests(PullTestCase):
         self.assertEqual(self.watch(cli("supported", quote=NEW_LINE)),
                          f"#5 reviewed: {REQUEST_CHANGES} at {self.head[:12]}")
         self.assertEqual([p["event"] for p in self.fake.posted], [REQUEST_CHANGES] * 2)
+
+    def test_an_approval_on_a_pre_hc5_demotion_carries_to_no_later_head(self):
+        self.blocked_read()
+        self.watch(cli("supported", quote=NEW_LINE))
+        approved = self.old_demotion()
+        self.assertTrue(pr_hosted.unsettled(approved))
+        self.assertEqual(pr_rules.plan(None, [approved], "f" * 40, lambda r: DONE)["read"], "full")
+        root = self.tmp / "proj"
+        _git(root, "checkout", "-q", "-B", "main2", self.main_tip)
+        (root / "OTHER.md").write_text("main moves again\n", encoding="utf-8")
+        _git(root, "add", "OTHER.md")
+        _git(root, "commit", "-qm", "main moves again")
+        self.fake.pull["base"]["sha"] = main2 = _git(root, "rev-parse", "HEAD")
+        _git(root, "checkout", "-q", "-B", "fix", approved["head"])
+        _git(root, "merge", "-q", "--no-edit", main2)
+        self.fake.pull["head"]["sha"] = self.head = _git(root, "rev-parse", "HEAD")
+        self.fake.commits.append({"sha": self.head, "commit": {"message": "merge main"}})
+        self.assertRegex(self.watch(cli("supported", quote=NEW_LINE)), r"^#5 submitted: read \S+ at ")
+        self.assertEqual((self.record()["read"], [p["event"] for p in self.fake.posted]),
+                         ("full", [REQUEST_CHANGES]))
+
+    def test_a_review_replacing_a_restored_one_is_marked_so_it_posts_once(self):
+        self.blocked_read()
+        self.watch(cli("supported", quote=NEW_LINE))
+        self.old_demotion()
+        self.watch(cli("supported", quote=NEW_LINE))
+        out = pr_review.review(self.board, "demo", 5, self.gh, refuted={0: "the cap is the spec"})
+        self.assertEqual((out["review"]["event"], out["review"].get("hosted_restored")),
+                         (pr_review.APPROVE, hosted_check.HOSTED_CHECK_VERSION))
+        self.assertEqual(self.watch(cli("supported", quote=NEW_LINE)),
+                         f"#5 reviewed: {pr_review.APPROVE} at {self.head[:12]}")
+        self.assertEqual([p["event"] for p in self.fake.posted], [REQUEST_CHANGES] * 2 + [pr_review.APPROVE])
 
     def test_hosted_rows_that_cannot_say_where_a_concern_came_from_get_the_head_reviewed_again(self):
         for name, record in (("no demoted flag", {"hosted": {"items": [{"finding": 0, "version": "hc2"}]}}),

@@ -320,7 +320,11 @@ class DebateTests(NoSleep):
                  ("another file gains an import", "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n"
                   "@@ -1,0 +2 @@\n+import os\n" + head + "@@ -10 +9,0 @@\n-" + gone + "\n", gone, claim),
                  ("a short changed line quoted whole", head + "@@ -10 +10 @@\n-n = 0;\n+n = 1;\n", "n = 1;",
-                  "n is set to 1, which skips the first slot.")]
+                  "n is set to 1, which skips the first slot."),
+                 ("a lone brace quoted whole", head + "@@ -12 +11,0 @@\n-}\n@@ -14,0 +14 @@\n+}\n", "}",
+                  "The closing brace now ends the block after the copy, so the copy always runs."),
+                 ("an operator quoted whole", head + "@@ -11 +11 @@\n-    ||\n+    &&\n", "&&",
+                  "The test now needs both, so the copy is skipped when only one holds.")]
         for name, code, quote, says in cases:
             with self.subTest(name):
                 rev = {**REVIEWER_CLEAN, "verdict": "block", "blockers": [quoted(says, quote=quote, file="core/x.cpp")]}
@@ -332,8 +336,7 @@ class DebateTests(NoSleep):
         head = "diff --git a/core/x.cpp b/core/x.cpp\n--- a/core/x.cpp\n+++ b/core/x.cpp\n"
         for name, diff, quote in [("the old value", head + "@@ -10 +10 @@\n-n = 0;\n+n = 1;\n", "n = 0;"),
                                   ("a short quote inside a line", head + "@@ -10 +10 @@\n-n = 0;\n+n = 1; m = 2;\n",
-                                   "n = 1;"),
-                                  ("a lone brace", head + "@@ -10 +10 @@\n-n = 0;\n+}\n", "}")]:
+                                   "n = 1;")]:
             with self.subTest(name):
                 self.assertIsNone(adjudication.quote_location({"file": "core/x.cpp", "quote": quote},
                                                               adjudication.evidence_sources(diff)))

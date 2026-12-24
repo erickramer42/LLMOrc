@@ -13,6 +13,8 @@ _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@(.*)")
 _FILE_HEADER = re.compile(r"^(?:---|\+\+\+) (?:[ab]/)?([^\t]*[^\t\s])")
 # git's 'index <pre-image>..<post-image> [mode]' line
 _BLOB_LINE = re.compile(r"^index ([0-9a-f]{7,64})\.\.[0-9a-f]{7,64}\b")
+_CONTEXT_SIDES = {"-": re.compile(r"^\*\*\* \d+(?:,\d+)? \*\*\*\*\s*$"),
+                  "+": re.compile(r"^--- \d+(?:,\d+)? ----\s*$")}
 
 
 # An identifier token, and whether a name reads as code. Shared by the
@@ -39,7 +41,9 @@ def read_diff(code_diff: str) -> Iterator[Tuple[str, str]]:
     Inside a hunk, lines are counted by the header's lengths, so a removed
     line that starts with '--' is not taken for a file header. Outside one
     (a hand-written diff without hunk headers, or past a miscounted hunk),
-    a line is read by its first character."""
+    a line is read by its first character. In a context diff (diff -c), a
+    '!' line is a changed line: removed under a '*** N,M ****' side header,
+    added under a '--- N,M ----' one, which is no file header."""
     return ((tag, text) for tag, text, _ in _read(code_diff))
 
 
@@ -48,6 +52,7 @@ def _read(code_diff: str) -> Iterator[Tuple[str, str, int]]:
     a '@@' header opens (the line after the one a header with no
     before-side lines names), 0 on every other line."""
     old_left = new_left = 0
+    side = ""
     for line in code_diff.split("\n"):
         tag = line[:1]
         if old_left > 0 or new_left > 0:
@@ -62,16 +67,24 @@ def _read(code_diff: str) -> Iterator[Tuple[str, str, int]]:
                 continue
             old_left = new_left = 0  # malformed hunk: read the line as a header
         hunk = _HUNK.match(line)
+        opened = next((s for s, p in _CONTEXT_SIDES.items() if p.match(line)), None)
+        if opened:
+            side = opened
+            continue
         if hunk:
+            side = ""
             old_left = int(hunk.group(2) or 1)
             new_left = int(hunk.group(3) or 1)
             yield "@@", hunk.group(4), int(hunk.group(1)) + (0 if old_left else 1)
             continue
         header = _FILE_HEADER.match(line)
         if header:
+            side = ""
             yield line[:3], header.group(1), 0
         elif tag in (" ", "-", "+"):
             yield tag, line[1:], 0
+        elif tag == "!" and side:
+            yield side, line[1:], 0
 
 
 def diff_paths(code_diff: str) -> List[str]:

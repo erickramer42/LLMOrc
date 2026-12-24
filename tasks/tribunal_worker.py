@@ -72,46 +72,64 @@ def note(changed: List[str], result: dict) -> str:
             "Read from the diff alone: " + ", ".join(f"{p} (part)" for p in changed) + ".")
 
 
+def _last_reviewer(result: dict) -> dict:
+    """The reviewer's output in the debate's last round, as its record keeps it."""
+    record = json.loads(Path(result["decision_record_path"]).read_text(encoding="utf-8"))
+    rounds = record["outputs"]["round_history"]
+    return rounds[-1]["reviewer"] if rounds else {}
+
+
 def final_blockers(result: dict) -> Tuple[List[str], List[Optional[dict]]]:
     """The reviewer's blockers in the debate's last round, as its record keeps
     them: each quoted, verified against the diff and unhedged, as text, and
     each one's repro, or None, in the same order."""
-    record = json.loads(Path(result["decision_record_path"]).read_text(encoding="utf-8"))
-    rounds = record["outputs"]["round_history"]
-    last = rounds[-1]["reviewer"] if rounds else {}
+    last = _last_reviewer(result)
     blockers = list(last.get("blockers") or [])
     repros = list(last.get("blocker_repros") or [])
     return blockers, (repros if len(repros) == len(blockers) else [None] * len(blockers))
 
 
-def fields(blocker: str, sources: dict) -> Optional[dict]:
+def _parts(blocker: str) -> Optional[dict]:
     """A blocker's claim, file and quote, read back from the text the record
-    keeps ("claim: ...; file: ...; quote: ..."), with file the diff's path
-    its quote is found in; None when the text holds other fields or the
-    quote read back is not found in the diff."""
+    keeps ("claim: ...; file: ...; quote: ..."); None when it holds other fields."""
     out = {}
     for part in NEXT_FIELD.split(blocker):
         key, sep, value = part.partition(": ")
         if not sep or key in out:
             return None
         out[key] = value
-    if sorted(out) != sorted(FIELDS):
-        return None
-    found = quote_location(out, sources)
+    return out if sorted(out) == sorted(FIELDS) else None
+
+
+def fields(blocker: str, sources: dict) -> Optional[dict]:
+    """A blocker's claim, file and quote (_parts), with file the diff's path
+    its quote is found in; None when the text holds other fields or the
+    quote read back is not found in the diff."""
+    out = _parts(blocker)
+    found = quote_location(out, sources) if out else None
     return {**out, "file": found[0]} if found else None
+
+
+def unread(result: dict, sources: dict) -> List[dict]:
+    """The blockers the debate's last round demoted to questions as their
+    quote is not found in the diff, read back as claim, file and quote:
+    each goes to the board as a blocker, whose own quote check holds it
+    unverified, so the review is no approval, as on the board's route."""
+    parts = [_parts(q) for q in _last_reviewer(result).get("questions") or [] if isinstance(q, str)]
+    return [p for p in parts if p and quote_location(p, sources) is None]
 
 
 def answer(result: dict, diff: str) -> Tuple[Optional[list], str]:
     """(items, note) from the debate's verdict, or (None, why) when the
-    verdict gives no answer: an approval sends no items; blockers still
-    standing after the last round go as blockers, quotes verbatim, each its
-    own cause; any other verdict, or a blocker not read back whole, sends
+    verdict gives no answer: blockers still standing after the last round go
+    as blockers, quotes verbatim, each its own cause, and so do the blockers
+    its last round demoted for a quote the diff does not hold (unread), an
+    approval's only items; any other verdict, a last round with no standing
+    blocker that is no approval, or a blocker not read back whole, sends
     nothing."""
     verdict = result["final_verdict"]
-    if verdict in APPROVALS:
-        return [], note(diff_paths(diff), result)
     blockers, repros = final_blockers(result) if verdict == MAX_ROUNDS_VERDICT else ([], [])
-    if not blockers:
+    if verdict not in APPROVALS and not blockers:
         return None, f"the debate gave no answer to send: {verdict}"
     sources = evidence_sources(diff)
     read = [fields(b, sources) for b in blockers]
@@ -119,8 +137,9 @@ def answer(result: dict, diff: str) -> Tuple[Optional[list], str]:
         return None, (f"{read.count(None)} of the debate's {len(read)} blockers could not "
                       "be read back as claim, file and quote")
     items = [{"finding": i, "severity": "blocker", **b, "cause_file": b["file"],
-              "cause": b["quote"], **({"repro": repros[i]} if repros[i] else {})}
-             for i, b in enumerate(read)]
+              "cause": b["quote"], **({"repro": r} if r else {})}
+             for i, (b, r) in enumerate(list(zip(read, repros))
+                                        + [(u, None) for u in unread(result, sources)])]
     return items, note(diff_paths(diff), result)
 
 
@@ -183,9 +202,9 @@ def read_one(board: Board, row: dict, profile: profiles.Profile, records_dir: Pa
              index: Optional[Path], run: Callable = debate.run_debate) -> dict:
     """Claims the read and answers it from a debate; on a failure, an
     exception or a verdict with no answer it sends nothing and releases the
-    claim. An answer the board sends back for a retry is not sent again: the
-    board finishes the read on it, its rejected items unverified, when the
-    claim's lease ends."""
+    claim. An answer the board sends back for a retry is not sent again,
+    but for its unread blockers (_resend): the board finishes the read on it,
+    its rejected items unverified, when the claim's lease ends."""
     task_id, worker = row["task_id"], worker_id(row["task_id"])
     out = {"task_id": task_id, "worker": worker}
     try:
@@ -203,8 +222,8 @@ def read_one(board: Board, row: dict, profile: profiles.Profile, records_dir: Pa
         items, text = answer(result, diff)
         if items is None:
             return {**out, "outcome": "released", "why": _release(board, task_id, text)}
-        view = board.submit_result(task_id, worker, items, text,
-                                   model=f"{MODELS['code_reviewer']}+{MODELS['auto_engineer']}")
+        view = board.submit_result(task_id, worker, items, text, model=_model())
+        view = _resend(board, task_id, worker, items, text, view, diff)
     except Exception as exc:  # noqa: BLE001
         why = f"{type(exc).__name__}: {exc}"
         return {**out, "outcome": "released", "why": _release(board, task_id, why)}
@@ -215,6 +234,24 @@ def read_one(board: Board, row: dict, profile: profiles.Profile, records_dir: Pa
     found = view.get("result") or {}
     return {**out, "outcome": view["state"],
             **{k: len(found.get(k) or []) for k in ("blockers", "concerns", "unverified")}}
+
+
+def _model() -> str:
+    return f"{MODELS['code_reviewer']}+{MODELS['auto_engineer']}"
+
+
+def _resend(board: Board, task_id: str, worker: str, items: List[dict], text: str, view: dict,
+            diff: str) -> dict:
+    """The board's view once the unread blockers (unread, a quote the diff
+    does not hold) it sent back for a retry are sent once more, which
+    finishes the read with them unverified; the view itself when it sent
+    back none of them."""
+    if view.get("status") != "retry":
+        return view
+    sources = evidence_sources(diff)
+    back = {r["finding"] for r in view["rejected"]}
+    again = [i for i in items if i["finding"] in back and quote_location(i, sources) is None]
+    return board.submit_result(task_id, worker, again, text, model=_model()) if again else view
 
 
 def folder(board: Board) -> Path:

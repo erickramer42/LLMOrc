@@ -233,6 +233,8 @@ class FlowTests(PullTestCase):
         self.assertIn("Blockers whose quote the board could not read at this head (each holds this review):"
                       "\n\n- `core/a.cpp`: tick() is never called. (the quote is not in core/a.cpp at ",
                       out["review"]["body"])
+        self.assertEqual([(s["severity"], s["claim"]) for s in out["standing"]],
+                         [("blocker", "tick() is never called.")])
         self.fake.pull["head"]["sha"] = self.head = self.commit_on(self.head, "core/a.cpp", "int f = 1;\n")
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
         missing = dict(missing, severity="concern")

@@ -795,7 +795,7 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     extra = _extra_lines(board, proj, number, rows, show, hand, view, why) + carried
     record["review"] = _post(gh, proj, number, head, event,
                              render(view, event, why, show, checked, gone, extra, reread, kept,
-                                    moved=pr_moves.lines(record)), again)
+                                    moved=pr_moves.lines(record)), again or pr_hosted.marked(record))
     pr_rules.keep_refuted(record, in_part, gone, reread, hand, kept)
     pr_rules.keep(board, record, view, rows, gone + dropped)
     pr_pair.settle(board, record, view)

@@ -89,6 +89,21 @@ def needs_review(record: dict) -> bool:
     return unknown or bool(found)
 
 
+def unsettled(record: dict) -> bool:
+    """Whether a later head may not take the record's review as it was posted: it needs_review,
+    or its standing, each pre-hc5 hosted demotion undone (restored), holds a blocker, as a
+    restored one or one whose quote the board could not read does."""
+    standing = restored(record).get("standing")
+    return needs_review(record) or (isinstance(standing, list) and any(
+        isinstance(f, dict) and f.get("severity") == "blocker" for f in standing))
+
+
+def marked(record: dict) -> bool:
+    """Whether the record's posted review is itself a second review of a pre-hc5 hosted
+    demotion (hosted_restored), so the review that replaces it is one too."""
+    return "hosted_restored" in (record.get("review") or {})
+
+
 def entry_version(items: List[dict]) -> str:
     """The check version the entry's rows were checked under: this one once every row is current,
     else the oldest version a row still holds."""

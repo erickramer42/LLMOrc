@@ -92,8 +92,9 @@ def plan(proj: Project, records: List[dict], head: str, state_of: Callable[[dict
     list, or the changed lines since the last done and reviewed full read pass
     FULL_LINES or half of the pull request's pr_lines. The findings are read
     with every pre-hc5 hosted demotion undone (pr_hosted.restored), and a
-    last read whose hosted rows cannot say where a concern came from
-    (pr_hosted.needs_review) gives a full read."""
+    last read whose posted review stands on such a demotion, or whose hosted
+    rows cannot say where a concern came from (pr_hosted.needs_review),
+    gives a full read."""
     reads = [r for r in records if r.get("task_id") and r["head"] != head]
     number = len(reads) + 1
     full = {"read": "full", "round": number}
@@ -104,7 +105,7 @@ def plan(proj: Project, records: List[dict], head: str, state_of: Callable[[dict
     if not kept:
         return full
     last = pr_hosted.restored(max(kept, key=_latest))
-    if pr_hosted.stale_demotions(last)[1]:
+    if pr_hosted.stale_demotions(last)[1] or pr_hosted.needs_review(last):
         return full
     try:
         if (proj.git("merge-base", last["head"], head).strip() != last["head"]
@@ -628,7 +629,8 @@ def followups_path(board: Board, repo: str) -> Path:
 
 def keep(board: Board, record: dict, view: dict, rows: dict, gone: List[Tuple[dict, str]]) -> None:
     """Keeps the rules, the follow-ups, the blockers' checks and what stands
-    on the posted review's record, and appends each follow-up for the hand
+    on the posted review's record (a blocker whose quote could not be read
+    included, so a later delta read carries it), and appends each follow-up for the hand
     labels (ADR-0002, Thirty-Third Measurement)."""
     record["review"]["review_rules"] = REVIEW_RULES
     if rows.get("checks"):
@@ -644,7 +646,7 @@ def keep(board: Board, record: dict, view: dict, rows: dict, gone: List[Tuple[di
     result = view.get("result") or {}
     record["standing"] = [{k: f[k] for k in STANDING_KEYS}
                           for f in (result.get("blockers") or []) + (result.get("concerns") or [])
-                          if f["finding"] not in refuted]
+                          + (rows.get("unread_quotes") or []) if f["finding"] not in refuted]
     if not rows["followups"]:
         return
     where = followups_path(board, record["repo"])
