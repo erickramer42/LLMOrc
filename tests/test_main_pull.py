@@ -113,7 +113,8 @@ class MainPullTests(unittest.TestCase):
             code = main_pull.main([], run, FakeHold(run), runners=live)
         self.assertEqual(code, 1)
         self.assertEqual(out.getvalue().count("\n"), 1)
-        self.assertIn("refused: dispatch job fix-3 of havne (runner pid 4242), doc-1 of toy (runner pid 77) is running", out.getvalue())
+        self.assertIn("refused: dispatch job fix-3 of havne (runner pid 4242), doc-1 of toy (runner pid 77) runs from this "
+                      "checkout, not a pinned snapshot", out.getvalue())
         self.assertEqual(run.ran("git", "merge", "--ff-only"), [])
         run = FakeRun()
         run.replies[("gh", "run", "watch")] = (0, "")
@@ -125,25 +126,43 @@ class MainPullTests(unittest.TestCase):
         run.replies[("git", "rev-parse", "origin/dev")] = (0, HEAD)
         self.assertEqual(main_pull.pull(run, FakeHold(run), runners=live), f"up to date at {HEAD[:12]}")
 
-    def test_live_runners_names_a_running_job_whose_runner_is_alive(self):
+    def write_projects(self, root):
+        entry = {"root": str(root), "github": "o/r", "dispatch": {"client": "agent", "settings_flag": "--settings",
+                                                                    "worktree_root": str(root / "trees")}}
+        projects = root / "projects.json"
+        projects.write_text(json.dumps({"projects": {"havne": entry, "toy": {"root": str(root)}}}), encoding="utf-8")
+        return projects
+
+    def write_jobs(self, root, rows):
         from tasks import dispatch_state
+        for item, pid, status, runtime in rows:
+            rec = dispatch_state.new_record(item, "fix", "t", "m", "e", False, None, 0)
+            rec.update(runner_pid=pid, state=status, **({"runtime": runtime} if runtime else {}))
+            dispatch_state.write(root / "dispatch" / "havne", rec)
+
+    def test_live_runners_names_a_running_job_whose_runner_is_alive(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            entry = {"root": str(root), "github": "o/r", "dispatch": {"client": "agent", "settings_flag": "--settings",
-                                                                        "worktree_root": str(root / "trees")}}
-            projects = root / "projects.json"
-            projects.write_text(json.dumps({"projects": {"havne": entry, "toy": {"root": str(root)}}}), encoding="utf-8")
-            state = root / "dispatch" / "havne"
-            for item, rnd, pid, status in (("fix-3", 0, os.getpid(), "running"), ("old-1", 0, 2 ** 22 + 7, "running"),
-                                           ("done-2", 0, os.getpid(), "merged")):
-                rec = dispatch_state.new_record(item, "fix", "t", "m", "e", False, None, rnd)
-                rec.update(runner_pid=pid, state=status)
-                dispatch_state.write(state, rec)
+            projects = self.write_projects(root)
+            self.write_jobs(root, (("fix-3", os.getpid(), "running", None), ("old-1", 2 ** 22 + 7, "running", None),
+                                   ("done-2", os.getpid(), "merged", None),
+                                   ("pinned-4", os.getpid(), "running", str(root / "runtime" / "abc"))))
             with mock.patch.dict(os.environ, {"LLMORCH_PROJECTS_FILE": str(projects), "LLMORCH_RECORDS_DIR": tmp}):
                 self.assertEqual(REAL_LIVE_RUNNERS(), [f"fix-3 of havne (runner pid {os.getpid()})"])
                 projects.write_text("{", encoding="utf-8")
                 with self.assertRaisesRegex(main_pull.Refused, "projects.json could not be read for its dispatch runners"):
                     REAL_LIVE_RUNNERS()
+
+    def test_a_running_job_on_its_pinned_snapshot_does_not_hold_the_pull(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            projects = self.write_projects(root)
+            self.write_jobs(root, (("pinned-4", os.getpid(), "running", str(root / "runtime" / "abc")),))
+            run = FakeRun()
+            with mock.patch.dict(os.environ, {"LLMORCH_PROJECTS_FILE": str(projects), "LLMORCH_RECORDS_DIR": tmp}):
+                line = main_pull.pull(run, FakeHold(run), runners=REAL_LIVE_RUNNERS)
+        self.assertTrue(line.startswith("pulled aaaaaaaaaaaa..bbbbbbbbbbbb"), line)
+        self.assertEqual(len(run.ran("git", "merge", "--ff-only")), 1)
 
     def test_pulls_only_when_safe(self):
         mcp_change = (0, "mcp_server/task_tools.py\nllmorch/debate.py\nREADME.md")

@@ -28,6 +28,7 @@ from tasks import (
     dispatch_queue,
     dispatch_retry,
     dispatch_run,
+    dispatch_runtime,
     dispatch_source,
     dispatch_stale,
     dispatch_state,
@@ -128,6 +129,7 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
         records = dispatch_state.read_all(cfg.state_dir)
         if not dry:
             _settle_records(cfg, records, hub, notify, say, run)
+            dispatch_runtime.prune(cfg, records, run)
             dispatch_retry.take_lean(cfg, records, notify or notifier(cfg), say)
             if dispatch_retry.start_queued(cfg, records, say, popen, run, free, machine):
                 say("fill starts no new item: a kept answer or resume waits for the start gate")

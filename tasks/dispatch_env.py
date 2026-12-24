@@ -13,6 +13,7 @@ from tasks.dispatch_config import Config
 REPO_ROOT = Path(__file__).resolve().parent.parent
 GIT_TIMEOUT_S = 20
 CLIENT_TOOL_CEILING_MIN = 24 * 60
+MARKER = ".dispatch-runtime"
 
 
 class EnvError(RuntimeError):
@@ -52,11 +53,12 @@ def paths(cfg: Config, rec: dict) -> Files:
 
 
 def resolve(cfg: Config, run: Callable = subprocess.run) -> Path:
-    """The orchestrator's main checkout holding the hook scripts, or EnvError naming what is missing."""
+    """The orchestrator checkout holding the hook scripts, or EnvError naming what is missing: the pinned snapshot this runner
+    runs from (tasks/dispatch_runtime.py), else the main checkout."""
     if not cfg.coordinated:
         raise EnvError(f"project {cfg.project!r} has no coordination block: a job runs under its hooks, so add the block "
                        "(lane_prefix, coordinator, state_dir) to projects.json")
-    root = main_root(REPO_ROOT, run)
+    root = REPO_ROOT if (REPO_ROOT / MARKER).is_file() else main_root(REPO_ROOT, run)
     if not (root / "plugin" / "hooks" / "deny_commands.py").is_file():
         raise EnvError(f"the hook scripts are not under {root}: run the dispatcher from the orchestrator's checkout")
     return root
@@ -79,7 +81,7 @@ def check(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
 
 
 def build(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
-    """The job's settings file (the coordination hooks from the main checkout) and merged deny file, written; the files to pass."""
+    """The job's settings file (the coordination hooks from the runner's snapshot) and merged deny file, written; the files to pass."""
     files = check(cfg, rec, run)
     root = resolve(cfg, run)
     args = f'--project {cfg.project} --projects-file "{cfg.projects_file.as_posix()}"'
