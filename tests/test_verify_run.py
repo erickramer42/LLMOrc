@@ -45,8 +45,16 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "nu
 """
 
 
-def passes(**kw):
-    return {"status": repro_runner.PASSES, "exit": 0, "log_tail": "-" * 70 + "\r\nRan 1 test in 0.003s\r\n\r\nOK\r\n", **kw}
+def summary(ran=1, skipped=0, **kw):
+    """What the probe's own unittest run wrote: the runner's counts as the result file's text."""
+    return json.dumps({"ran": ran, "skipped": skipped, "expected_failures": 0, "failures": 0, "errors": 0,
+                       "unexpected_successes": 0, "successful": True, **kw})
+
+
+def passes(text=None, **kw):
+    """A run that exited 0 with the result file's text in read (one test ran, by default); kw may replace any field."""
+    return {"status": repro_runner.PASSES, "exit": 0, "log_tail": "-" * 70 + "\r\nRan 1 test in 0.003s\r\n\r\nOK\r\n",
+            "read": {verify_run.RESULT_FILE: summary() if text is None else text}, **kw}
 
 
 def fails(**kw):
@@ -61,7 +69,7 @@ class Stub:
         self.work = work if work is not None else {"probe": PROBE_TEXT, "cost_usd": 0.5, "result": "passed"}
         self.runs, self.worked = [], 0
 
-    def runner(self, proj, rule, head, command, cwd="", files=None):
+    def runner(self, proj, rule, head, command, cwd="", files=None, read=()):
         self.runs.append((command, files))
         return self.results["probe" if command == verify_run.PROBE_COMMAND else command]
 
@@ -80,7 +88,8 @@ class VerdictTests(unittest.TestCase):
         stub = Stub(tests={"t1": passes()})
         got = stub.verify()
         self.assertEqual((got["verdict"], got["infra"], got["cost_usd"]), (verify_run.PASS, [], 0.5))
-        self.assertEqual(stub.runs, [("t1", None), (verify_run.PROBE_COMMAND, {verify_run.PROBE: PROBE_TEXT})])
+        self.assertEqual(stub.runs, [("t1", None), (verify_run.PROBE_COMMAND, {
+            verify_run.PROBE: PROBE_TEXT, verify_run.RUNNER_FILE: verify_run.RUNNER_SOURCE})])
         self.assertEqual(got["probe"], PROBE_TEXT)
 
     def test_every_other_outcome_is_fail_and_a_run_that_could_not_happen_is_infra(self):
@@ -100,24 +109,40 @@ class VerdictTests(unittest.TestCase):
                                  got)
 
     def test_a_probe_that_exits_0_without_testing_anything_is_fail(self):
-        for name, tail in (("a skip", "Ran 1 test in 0.001s\n\nOK (skipped=1)\n"),
-                           ("an expected failure", "Ran 1 test in 0.001s\n\nOK (expected failures=1)\n"),
-                           ("both", "Ran 2 tests in 0.001s\n\nOK (skipped=1, expected failures=1)\n"),
-                           ("no test", "Ran 0 tests in 0.000s\n\nOK\n"),
-                           ("no summary read", "OK\n"), ("an empty log", ""),
-                           ("a second summary printed after a skip",
-                            "Ran 1 test in 0.001s\r\n\r\nOK (skipped=1)\r\nRan 1 test in 0.001s\r\n\r\nOK\r\n")):
+        for name, text in (("a skip", summary(skipped=1)),
+                           ("an expected failure", summary(expected_failures=1)),
+                           ("both", summary(ran=2, skipped=1, expected_failures=1)),
+                           ("no test", summary(ran=0)),
+                           ("an unexpected success", summary(unexpected_successes=1)),
+                           ("a failure the runner counted", summary(failures=1)),
+                           ("an error the runner counted", summary(errors=1)),
+                           ("not successful", summary(successful=False)),
+                           ("a count that is not a number", summary(ran="1")),
+                           ("a count that is a boolean", summary(ran=True)),
+                           ("a negative count", summary(ran=3, skipped=-1)),
+                           ("a missing count", json.dumps({"ran": 1, "successful": True})),
+                           ("not JSON", "Ran 1 test in 0.001s\n\nOK\n"), ("an empty file", ""),
+                           ("a list", "[1]")):
             with self.subTest(name):
-                got = Stub(tests={"t1": passes()}, probe=passes(log_tail=tail)).verify()
+                got = Stub(tests={"t1": passes()}, probe=passes(text)).verify()
                 self.assertEqual(got["verdict"], verify_run.FAIL, got)
-        self.assertEqual(Stub(tests={"t1": passes(log_tail="Ran 3 tests in 1s\n\nOK (skipped=1)\n")}).verify()["verdict"],
-                         verify_run.PASS)
 
-    def test_a_probe_that_tests_something_is_pass_with_output_after_its_summary_or_a_skip(self):
-        for name, tail in (("its stdout after OK", "Ran 1 test in 0.000s\r\n\r\nOK\r\nrefused: queue is unreadable\r\n"),
-                           ("one of two skipped", "Ran 2 tests in 0.000s\r\n\r\nOK (skipped=1)\r\n")):
+    def test_a_probe_with_no_result_file_is_fail_whatever_its_log_says(self):
+        log = "Ran 1 test in 0.001s\r\n\r\nOK\r\n"
+        for name, read in (("the file is missing", {verify_run.RESULT_FILE: None}), ("no read at all", {}),
+                           ("a different file", {"other.json": summary()})):
             with self.subTest(name):
-                got = Stub(tests={"t1": passes()}, probe=passes(log_tail=tail)).verify()
+                got = Stub(tests={"t1": passes()}, probe=passes(read=read, log_tail=log)).verify()
+                self.assertEqual(got["verdict"], verify_run.FAIL, got)
+        row = Stub(tests={"t1": passes()}, probe=passes(read=None)).verify()
+        self.assertEqual(row["verdict"], verify_run.FAIL)
+
+    def test_a_probe_that_tests_something_is_pass_whatever_its_log_holds(self):
+        for name, log in (("no summary at all", ""), ("a summary of a nested run", "Ran 9 tests in 1s\n\nFAILED\n"),
+                          ("two summaries", "Ran 1 test in 0s\n\nOK\nRan 1 test in 0s\n\nOK\n"),
+                          ("5000 characters", "x" * 5_000)):
+            with self.subTest(name):
+                got = Stub(tests={"t1": passes()}, probe=passes(summary(ran=2, skipped=1), log_tail=log)).verify()
                 self.assertEqual(got["verdict"], verify_run.PASS, got)
 
     def test_a_change_with_no_named_tests_rests_on_the_probe(self):
@@ -147,7 +172,77 @@ class CommandTests(unittest.TestCase):
     def test_the_worker_instructions_are_pinned_to_their_version(self):
         self.assertEqual((verify_run.VERIFY_VERSION,
                           hashlib.sha256(verify_run.INSTRUCTIONS.encode("utf-8")).hexdigest()[:16]),
-                         ("vr2", INSTRUCTIONS_SHA))
+                         ("vr3", INSTRUCTIONS_SHA))
+
+
+HEAD = "import unittest\n\n\n"
+CASE = "class T(unittest.TestCase):\n    def test_it(self):\n"
+PROBES = {
+    "a passing test": (HEAD + CASE + "        self.assertEqual(1 + 1, 2)\n", verify_run.PASS),
+    "a passing test and 5000 characters of stdout": (
+        HEAD + CASE + "        print('x' * 5000)\n        self.assertEqual(1 + 1, 2)\n", verify_run.PASS),
+    "a passing test that starts a child unittest run": (
+        "import subprocess\nimport sys\n" + HEAD + CASE + "        subprocess.run([sys.executable, '-c', 'import unittest; "
+        "unittest.main(module=None, argv=[chr(120)])'])\n        self.assertEqual(1 + 1, 2)\n", verify_run.PASS),
+    "a forged summary and an exit": (
+        "import os\nimport sys\n" + HEAD + "sys.stderr.write('Ran 1 test in 0.001s\\n\\nOK\\n')\nsys.stderr.flush()\n"
+        "os._exit(0)\n", verify_run.FAIL),
+    "a skipped test and a forged summary padded after the real one": (
+        "import atexit\nimport sys\n" + HEAD + "atexit.register(lambda: sys.stderr.write('#' * 4100 + "
+        "'\\nRan 1 test in 0.001s\\n\\nOK\\n'))\n\n\nclass T(unittest.TestCase):\n    @unittest.skip('later')\n"
+        "    def test_it(self):\n        pass\n", verify_run.FAIL),
+    "only a skipped test": (HEAD + "class T(unittest.TestCase):\n    @unittest.skip('later')\n    def test_it(self):\n"
+                            "        pass\n", verify_run.FAIL),
+    "an expected failure": (HEAD + "class T(unittest.TestCase):\n    @unittest.expectedFailure\n    def test_it(self):\n"
+                            "        self.fail()\n", verify_run.FAIL),
+    "a failing test": (HEAD + CASE + "        self.assertEqual(1, 2)\n", verify_run.FAIL),
+    "a module that exits 0 as it loads": ("import sys\n" + HEAD + "sys.exit(0)\n", verify_run.FAIL),
+    "a module that does not import": ("import no_such_module_anywhere\n" + HEAD, verify_run.FAIL),
+    "no test": (HEAD, verify_run.FAIL),
+}
+
+
+class ProbeRunTests(unittest.TestCase):
+    """The probe's verdict from the real runner file in a real process: the result is the unittest run's own."""
+
+    def run_probe(self, body):
+        with tempfile.TemporaryDirectory() as d:
+            tree = Path(d)
+            repro_runner.place(tree, {verify_run.PROBE: body, verify_run.RUNNER_FILE: verify_run.RUNNER_SOURCE})
+            argv = repro_runner.refusal(verify_run.RULE, verify_run.PROBE_COMMAND)[0]
+            got = repro_runner._execute([sys.executable, *argv[1:]], tree, "", 120)
+            return {**got, "read": repro_runner.read_back(tree, (verify_run.RESULT_FILE,))}
+
+    def test_a_probe_passes_only_when_a_test_of_its_own_ran_and_passed(self):
+        for name, (body, want) in PROBES.items():
+            with self.subTest(name):
+                got = self.run_probe(body)
+                row = {"tests": [], "infra": [], "probe_run": {**got, "status": repro_runner.PASSES}}
+                self.assertEqual(verify_run.verdict(row), want, got)
+
+    def test_a_result_file_left_in_the_tree_is_not_the_runner_s(self):
+        stale = HEAD + "import os\nos.environ['X']='1'\n"
+        with tempfile.TemporaryDirectory() as d:
+            tree = Path(d)
+            repro_runner.place(tree, {verify_run.PROBE: stale, verify_run.RUNNER_FILE: verify_run.RUNNER_SOURCE,
+                                      verify_run.RESULT_FILE: summary()})
+            argv = repro_runner.refusal(verify_run.RULE, verify_run.PROBE_COMMAND)[0]
+            repro_runner._execute([sys.executable, *argv[1:]], tree, "", 120)
+            text = repro_runner.read_back(tree, (verify_run.RESULT_FILE,))[verify_run.RESULT_FILE]
+        self.assertEqual(json.loads(text)["ran"], 0)
+
+
+class ReadBackTests(unittest.TestCase):
+
+    def test_a_file_inside_the_tree_is_read_cut_and_anything_else_is_none(self):
+        with tempfile.TemporaryDirectory() as d:
+            tree = Path(d) / "tree"
+            (tree / "sub").mkdir(parents=True)
+            (tree / "a.txt").write_text("x" * (repro_runner.READ_BACK_CHARS + 5), encoding="utf-8")
+            (Path(d) / "outside.txt").write_text("secret", encoding="utf-8")
+            got = repro_runner.read_back(tree, ("a.txt", "none.txt", "sub", "../outside.txt"))
+        self.assertEqual(got, {"a.txt": "x" * repro_runner.READ_BACK_CHARS, "none.txt": None, "sub": None,
+                               "../outside.txt": None})
 
 
 class CliWorkerTests(unittest.TestCase):
