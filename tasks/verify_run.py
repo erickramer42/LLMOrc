@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -15,10 +16,12 @@ from tasks import repro_runner
 from tasks.projects import Project, ReproRule
 
 VERIFY_RUN = "verify_run"
-VERIFY_VERSION = "vr1"
+VERIFY_VERSION = "vr2"
 PASS, FAIL = "PASS", "FAIL"
 PROBE = "tests/test_verify_probe.py"
 PROBE_COMMAND = "python -m unittest discover -s tests -p test_verify_probe.py"
+RAN = re.compile(r"^Ran (\d+) tests? in ", re.M)
+SUMMARY = re.compile(r"OK(?: \(skipped=(\d+)\))?")
 RULE = ReproRule(allow=(("python", "-m", "unittest", "discover"),), timeout_s=600)
 WORKER_TIMEOUT_S = 1_200
 MAX_PROBE_CHARS = 60_000
@@ -148,11 +151,25 @@ def cli_worker(proj: Project, head: str, subject: str, diff: str, *,
     return out
 
 
+def probe_tested(result: dict) -> bool:
+    """True when the log tail holds one unittest summary, its Ran line and then OK or OK with skips,
+    and a test it ran was not skipped; output after the summary is not read. An expected failure,
+    no test, no summary or a second Ran line tests nothing."""
+    tail = str(result.get("log_tail") or "")
+    ran = list(RAN.finditer(tail))
+    if len(ran) != 1:
+        return False
+    after = [line.strip() for line in tail[ran[0].end():].splitlines()[1:] if line.strip()]
+    ok = SUMMARY.fullmatch(after[0]) if after else None
+    return bool(ok) and int(ran[0].group(1)) - int(ok.group(1) or 0) > 0
+
+
 def verdict(row: dict) -> str:
-    """PASS only when the change's tests and the probe ran and passed and nothing failed to run."""
+    """PASS only when the change's tests and the probe ran and passed, the probe tested something
+    (probe_tested), and nothing failed to run."""
     runs = [*row["tests"], *([row["probe_run"]] if row["probe_run"] else [])]
     ok = (row["probe_run"] is not None and not row["infra"]
-          and all(r["status"] == repro_runner.PASSES for r in runs))
+          and all(r["status"] == repro_runner.PASSES for r in runs) and probe_tested(row["probe_run"]))
     return PASS if ok else FAIL
 
 

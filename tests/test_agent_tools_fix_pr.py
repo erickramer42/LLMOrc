@@ -19,6 +19,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from agent_tools import __main__ as cli  # noqa: E402
 from agent_tools import affected, ci, conflicts, fix_pr, fix_pr_plan  # noqa: E402
+from tasks import fix_pr_resolve  # noqa: E402
 from tests.test_agent_conflicts import CLEAR, DUMP, FLASH, RELEASES, UNLOCK, commit, git, log  # noqa: E402
 
 GITHUB = "owner/app"
@@ -128,6 +129,18 @@ class ConflictRulesTest(unittest.TestCase):
             with self.subTest(why):
                 got, reason = fix_pr_plan.file_rule(path, conflict, texts, CFG)
                 self.assertEqual(got, rule, reason)
+
+    def test_the_append_only_union_writes_each_added_line_once(self):
+        cases = [
+            ("both add a line each", ("a\n", "a\nb\n", "a\nc\n"), "a\nc\nb\n"),
+            ("both add one line beside another the head added", ("a\n", "a\nx\nb\n", "a\nb\n"), "a\nb\nx\n"),
+            ("onto's last line has no newline", ("a\n", "a\nb\nx\n", "a\nb"), "a\nb\nx\n"),
+            ("both add the same line twice, the head once more", ("a\n", "a\nb\nb\nb\n", "a\nb\nb\n"), "a\nb\nb\nb\n"),
+            ("nothing added on onto", ("a\n", "a\nb\n", "a\n"), "a\nb\n"),
+        ]
+        for why, (base, head, onto), want in cases:
+            with self.subTest(why):
+                self.assertEqual(fix_pr_resolve.append_only(base, head, onto), want)
 
 
 class CiRulesTest(unittest.TestCase):

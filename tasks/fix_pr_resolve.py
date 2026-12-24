@@ -1,5 +1,6 @@
 """fix-pr --apply's text work: a conflicted file's hunks, the trimmed window a model merges, the prompts and the checked replies; no git, no model call (ADR-0059)."""
 
+import collections
 import json
 import re
 from dataclasses import dataclass, field
@@ -197,9 +198,17 @@ def apply_edits(texts: dict, found: list) -> dict:
 
 
 def append_only(base: str, head: str, onto: str) -> str:
-    """onto's lines, then the lines the head added to base, in the head's order."""
+    """onto's lines, then the lines the head added to base that onto did not add too, in the head's order."""
     kept = base.splitlines(keepends=True)
-    added = [x for x in head.splitlines(keepends=True) if x not in kept]
+    theirs = collections.Counter(x.rstrip("\r\n") for x in onto.splitlines(keepends=True) if x not in kept)
+    added = []
+    for x in head.splitlines(keepends=True):
+        if x in kept:
+            continue
+        if theirs[x.rstrip("\r\n")] > 0:
+            theirs[x.rstrip("\r\n")] -= 1
+            continue
+        added.append(x)
     text = onto if onto.endswith("\n") or not onto else onto + "\n"
     return text + "".join(added)
 

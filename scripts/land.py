@@ -266,7 +266,7 @@ def main(argv: Optional[List[str]] = None, run: Run = main_pull._run, pull: Call
             lander.drop(args.branch)
         else:
             print("\n".join(lander.status()))
-    except (Refused, TimeoutError) as exc:
+    except (Refused, TimeoutError, lq.QueueError) as exc:
         print(f"refused: {exc}", flush=True)
         return 1
     return 0

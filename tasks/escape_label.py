@@ -40,8 +40,27 @@ def prompt(pr_diff: str, fix_subject: str, fix_diff: str) -> Tuple[str, str]:
                           + block("Fix diff", fix_diff))
 
 
+def unwrap(answer: object) -> object:
+    """The answer object a headless CLI's result envelope holds as its whole "result" text, alone
+    or in one code fence; None for an envelope that is not a success or whose text holds anything
+    else, since an object picked out of prose may be one the diff planted. A bare answer object is
+    returned as it is."""
+    if not isinstance(answer, dict) or "verdict" in answer or "result" not in answer:
+        return answer
+    if answer.get("is_error") or answer.get("subtype") != "success" or not isinstance(answer["result"], str):
+        return None
+    text = answer["result"].strip()
+    if text.startswith("```") and text.endswith("```") and "\n" in text:
+        text = text[text.index("\n") + 1:-3].strip()
+    try:
+        return json.loads(text)
+    except ValueError:
+        return None
+
+
 def parse(answer: object) -> Optional[dict]:
-    """The verdict and reason of a well-formed answer, else None."""
+    """The verdict and reason of a well-formed answer, bare or in a CLI result envelope, else None."""
+    answer = unwrap(answer)
     if not isinstance(answer, dict):
         return None
     verdict, reason = answer.get("verdict"), answer.get("reason")
@@ -51,7 +70,8 @@ def parse(answer: object) -> Optional[dict]:
 
 
 def command_runner(command: Sequence[str]) -> Runner:
-    """A runner for a headless CLI whose argv holds {system_file} and whose stdout is the JSON answer."""
+    """A runner for a headless CLI whose argv holds {system_file} and whose stdout is the JSON
+    answer or a result envelope holding it (parse unwraps it)."""
     def run(system: str, user: str) -> dict:
         with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8",
                                          newline="") as t:

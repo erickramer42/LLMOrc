@@ -6,13 +6,14 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import ci, flake_history  # noqa: E402
-from tasks import flake_rerun, infra_rerun  # noqa: E402
+from tasks import ci_line, flake_rerun, infra_rerun  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 
 CASE = "J2534HealthTest.Fake"
@@ -116,6 +117,27 @@ class FlakeRerunTests(unittest.TestCase):
 
     def test_without_a_policy_a_real_failure_is_not_rerun(self):
         self.assertEqual(self.go(None), "")
+
+    def test_the_webhook_line_hook_gives_the_policy_the_run_s_commit_and_pull_requests(self):
+        payload = {"action": "completed", "workflow_run": {
+            "id": 11, "head_branch": "feat/x", "head_sha": "a" * 40, "conclusion": "failure", "run_attempt": 1,
+            "name": "CI", "pull_requests": [{"number": 7}]}}
+        for why, number, started in (("a pull request with no safety file", 7, [11]),
+                                     ("a pull request with a safety file", 8, [])):
+            with self.subTest(why):
+                self.setUp()
+                self.hub.pull_files = lambda n: ["src/safety/x.cpp"] if n == 8 else ["src/a.cpp"]
+                payload["workflow_run"]["pull_requests"] = [{"number": number}]
+                run = ci_line.run_of(payload)
+                with mock.patch.object(ci_line.flake_rerun, "for_project", return_value=self.flake()), \
+                        mock.patch.object(ci_line, "_reran", return_value=self.reran):
+                    got = ci_line.rerun(mock.Mock(), "demo", lambda: self.hub, run)
+                self.assertEqual((got, self.hub.reruns), (bool(started), started))
+        self.hub.commit_files = lambda sha: ["src/a.cpp"] if sha == "a" * 40 else None
+        with mock.patch.object(ci_line.flake_rerun, "for_project", return_value=self.flake()), \
+                mock.patch.object(ci_line, "_reran", return_value=self.reran):
+            self.assertTrue(ci_line.rerun(mock.Mock(), "demo", lambda: self.hub,
+                                          (11, "feat/x", "a" * 40, "failure", 1, "CI")))
 
 
 if __name__ == "__main__":
