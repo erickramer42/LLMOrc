@@ -20,11 +20,13 @@ from tasks import (
     dispatch_leave,
     dispatch_pause,
     dispatch_prepare,
+    dispatch_runtime,
     dispatch_source,
     dispatch_state,
     hidden_console,
     stop_writes,
 )
+from tasks.board import records_dir
 from tasks.dispatch_config import Config, DispatchError
 from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_job import JobError
@@ -36,14 +38,19 @@ REPORTED = ("merge-ready", "blocked", "stopped", "unfinished", "question", "done
 Notify = Callable[[str, str], str]
 
 
-def detach(cfg: Config, args: List[str], log: Path, popen: Callable = subprocess.Popen) -> int:
-    """`python -m tasks dispatch <args>` as a detached process that writes to the log; its pid."""
+def detach(cfg: Config, args: List[str], log: Path, popen: Callable = subprocess.Popen, root: Optional[Path] = None) -> int:
+    """`python -m tasks dispatch <args>` as a detached process that writes to the log, run from root (this checkout by
+    default); its pid. From another root it is told this process's projects file and records folder, which root has none of."""
     log.parent.mkdir(parents=True, exist_ok=True)
+    env = dispatch_env.process_env(cfg)
+    if root is not None:
+        env.setdefault("LLMORCH_PROJECTS_FILE", str(cfg.projects_file))
+        env.setdefault("LLMORCH_RECORDS_DIR", str(records_dir()))
     with log.open("ab") as out:
         def start(flags: int):
             return popen([sys.executable, "-m", "tasks", "dispatch", *args, "--project", cfg.project],
-                         cwd=str(REPO_ROOT), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
-                         creationflags=flags, close_fds=True, env=dispatch_env.process_env(cfg))
+                         cwd=str(root or REPO_ROOT), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                         creationflags=flags, close_fds=True, env=env)
         try:
             proc = start(hidden_console.flags(new_group=True, breakaway=True))
         except PermissionError:
@@ -51,22 +58,31 @@ def detach(cfg: Config, args: List[str], log: Path, popen: Callable = subprocess
     return proc.pid
 
 
-def spawn(cfg: Config, rec: dict, popen: Callable = subprocess.Popen) -> int:
-    """The runner for the job as a detached process; its pid."""
-    return detach(cfg, ["job", rec["item"]], cfg.state_dir / "logs" / f"{rec['item']}-{rec['round']}.runner.log", popen)
+def spawn(cfg: Config, rec: dict, popen: Callable = subprocess.Popen, pin: Optional[Callable[[Config], Path]] = None) -> int:
+    """The runner for the job as a detached process from its pinned snapshot, kept in the record's `runtime`; its pid. A fake
+    popen starts no process, so nothing is pinned for it unless the caller passes pin."""
+    pin = pin or (dispatch_runtime.pin if popen is subprocess.Popen else None)
+    root = pin(cfg) if pin else None
+    if root is not None:
+        rec["runtime"] = str(root)
+    return detach(cfg, ["job", rec["item"]], cfg.state_dir / "logs" / f"{rec['item']}-{rec['round']}.runner.log", popen, root)
 
 
 def launch(cfg: Config, rec: dict, popen: Callable = subprocess.Popen) -> bool:
-    """The record written as running and its runner spawned; a spawn that fails ends the record blocked, and False."""
+    """The record written as running and its runner spawned from its pinned snapshot; a spawn that fails ends the record
+    blocked, and False. Called under the start lock, which every snapshot's make and prune runs under."""
     dispatch_state.write(cfg.state_dir, rec)
     try:
         rec["runner_pid"] = spawn(cfg, rec, popen)
         rec["runner_start"] = lane_status.start_time(rec["runner_pid"])
     except OSError as exc:
-        rec.update(state="blocked", note=f"the runner could not start: {exc}", ended=dispatch_state.stamp())
+        rec.update(state="blocked", note=f"the runner could not start: {exc}", ended=dispatch_state.stamp(),
+                   **({"transient": True} if isinstance(exc, dispatch_runtime.PinError) else {}))
         dispatch_state.write(cfg.state_dir, rec)
         return False
     dispatch_state.write(cfg.state_dir, rec)
+    if rec.get("runtime"):
+        dispatch_runtime.prune(cfg, dispatch_state.read_all(cfg.state_dir), keep=[Path(rec["runtime"])])
     return True
 
 

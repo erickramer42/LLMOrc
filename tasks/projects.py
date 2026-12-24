@@ -154,6 +154,16 @@ def projects_path() -> Path:
     return here
 
 
+def profile_dir(project: str) -> Path:
+    """The project's profile folder: its profile in projects.json, resolved against that file, so a dispatch job that runs
+    from a pinned snapshot reads the main checkout's profile files, untracked ones too; else profiles/<project> here."""
+    try:
+        found = load_project(project).profile
+    except (ProjectError, OSError, ValueError):
+        found = None
+    return found or REPO_ROOT / "profiles" / project
+
+
 @dataclass(frozen=True)
 class Project:
     name: str

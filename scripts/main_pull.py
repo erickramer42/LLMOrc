@@ -136,7 +136,8 @@ def hold_pools():
 
 
 def live_runners() -> List[str]:
-    """Each live dispatch job of every project with a dispatch block, as `item of project (runner pid N)`."""
+    """Each live dispatch job of every project with a dispatch block that runs from this checkout and not from a pinned
+    snapshot (a runner started before snapshots, ADR-0143), as `item of project (runner pid N)`."""
     path = projects_path()
     try:
         projects = json.loads(path.read_text(encoding="utf-8"))["projects"] if path.is_file() else {}
@@ -149,7 +150,8 @@ def live_runners() -> List[str]:
             records = dispatch_state.read_all(dispatch_config.load(name, path).state_dir)
         except (dispatch_config.DispatchError, OSError) as exc:
             raise Refused(f"the dispatch records of {name} could not be read: {exc}") from None
-        found += [f"{r['item']} of {name} (runner pid {r['runner_pid']})" for r in records if dispatch_state.live(r)]
+        found += [f"{r['item']} of {name} (runner pid {r['runner_pid']})" for r in records
+                  if not r.get("runtime") and dispatch_state.live(r)]
     return found
 
 
@@ -169,9 +171,10 @@ def _summary(head: str, target: str, run_id: int, changed: List[str],
 
 
 def pull(run: Run = _run, hold: Hold = hold_pools, idle: bool = False, runners: Optional[Runners] = None) -> str:
-    """Pulls, or raises Refused; returns the summary line. A live dispatch
-    runner refuses it, since the files under its job change on the merge;
-    with idle, any claimed task refuses it too."""
+    """Pulls, or raises Refused; returns the summary line. A dispatch job
+    runs from its own pinned snapshot, so a running one does not refuse it;
+    one that runs from this checkout does, since the files under it change
+    on the merge. With idle, any claimed task refuses it too."""
     branch = _out(run, ["git", "symbolic-ref", "--short", "HEAD"])
     if branch != BRANCH:
         raise Refused(f"the checkout is on {branch}, not {BRANCH}")
@@ -191,8 +194,8 @@ def pull(run: Run = _run, hold: Hold = hold_pools, idle: bool = False, runners: 
     board = [p for p in changed if p in BOARD_CODE]
     running = (runners or live_runners)()
     if running:
-        raise Refused(f"dispatch job {', '.join(running)} is running, and its runner and client read this "
-                      "checkout's files: pull once it ends")
+        raise Refused(f"dispatch job {', '.join(running)} runs from this checkout, not a pinned snapshot, and its "
+                      "runner and client read this checkout's files: pull once it ends")
     with hold() if board else contextlib.nullcontext():
         held = claimed(run) if idle or restart or board else []
         if idle and held:
@@ -203,7 +206,7 @@ def pull(run: Run = _run, hold: Hold = hold_pools, idle: bool = False, runners: 
 
 def when_green(run: Run = _run, hold: Hold = hold_pools, runners: Optional[Runners] = None) -> str:
     """Waits once on origin/dev's newest push run of CI, then pulls when it
-    passed and no task is claimed or dispatch job runs; returns a line led by pulled, red or deferred."""
+    passed and no task is claimed or dispatch job runs from this checkout; returns a line led by pulled, red or deferred."""
     if os.environ.get("LLMORC_MAIN_PULL") != "1":
         return "deferred: LLMORC_MAIN_PULL=1 is not set, so this run may not move the checkout"
     try:
@@ -242,7 +245,8 @@ def main(argv: Optional[List[str]] = None, run: Run = _run, hold: Hold = hold_po
          send: Callable[[Path, str], str] = tell, runners: Optional[Runners] = None) -> int:
     parser = argparse.ArgumentParser(
         description=f"Fast-forward this checkout's {BRANCH} to origin/{BRANCH} once that "
-                    "commit's push CI run passed; refuses while a dispatch job's runner is live, "
+                    "commit's push CI run passed; refuses while a dispatch job runs from this checkout "
+                    "rather than its pinned snapshot, "
                     "refuses a change to the board's code while a worker-pool pass runs, and names "
                     "the tasks claimed through the MCP servers. Prints one line.")
     parser.add_argument("--when-green", action="store_true",
