@@ -35,7 +35,7 @@
       "id": "script-in-shell-string",
       "tools": ["shell"],
       "match": "\\bpython[\\d.]*(?:\\.exe)?(?:\\s[^\\n]*)?\\s-c\\s+\\\"[^\\\"\\n]*[\\\\`$]|\\bpython[\\d.]*(?:\\.exe)?\\b[^\\n]*(?<!<)<<(?!'')",
-      "message": "a script with a backslash, backtick, dollar sign or apostrophe breaks in a -c string or in a heredoc whose delimiter is bare: quote the delimiter (python - <<'EOF'), whose body the shell passes untouched, or write the script to a scratch file with the Write tool and run the file"
+      "message": "a script with a backslash, backtick, dollar sign or apostrophe breaks in a -c string or in a heredoc whose delimiter is not one plain word in quotes: write python - <<'EOF' (letters, digits and underscores in one pair of quotes, outside a -c string, eval or a heredoc a shell reads), whose body the shell passes untouched, or write the script to a scratch file with the Write tool and run the file"
     },
     {
       "id": "sed-in-place",
@@ -67,8 +67,9 @@
       "id": "pr-body-inline",
       "tools": ["shell"],
       "match": "\\bgh(?:\\.exe)?[\\\"']?(?:\\s+(?:-R|--repo)(?:\\s+|=)\\S+)?\\s+pr\\s+create\\b",
-      "unless": "\\bpr\\s+create\\b(?:[^;&|\\n]|\\d*[<>]&\\d*-?|&>>?)*(?:--body-file\\b|\\s-F\\s)|\\bpr\\s+create\\b(?:[^;&|\\n]|\\d*[<>]&\\d*-?|&>>?)*?\\s(?:--body|-b)(?:=|\\s+)(?:\"[^\"`$\\n]*\"|'[^'`$\\n]*'|[^\\s\"'`$;&|()]+)(?=\\s|$|[;&|)])",
-      "message": "write the pull request text to a file and pass --body-file (a one-line --body with no backtick, dollar sign or newline also passes): an inline body breaks on quotes and backticks and can carry a default footer"
+      "unless": "\\bpr\\s+create\\b(?:[^;&|\\n]|\\d*[<>]&\\d*-?|&>>?)*(?:--body-file\\b|\\s-F\\s)|\\A(?=[^`$\\\\\\n]*\\Z)(?![^\\n]*[<>]\\()[^\\n]*?\\bpr\\s+create\\b[^\\n]*?\\s(?:--body|-b)(?:=|\\s)",
+      "unless_each": true,
+      "message": "write the pull request text to a file and pass --body-file (an inline --body passes only when its gh pr create command holds no backtick, dollar sign, backslash, newline or process substitution): an inline body breaks on quotes and backticks and can carry a default footer"
     }
   ]
 }

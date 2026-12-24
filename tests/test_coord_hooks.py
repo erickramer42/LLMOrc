@@ -229,7 +229,7 @@ class DenyRulesTests(unittest.TestCase):
             ("python - <<'EOF'\nprint(\"$HOME\\n\")\nEOF", None),
             ("python - << 'EOF'\nprint(1)\nEOF", None),
             ("python - <<\"EOF\"\nprint('$x')\nEOF", None),
-            ("python - <<\\EOF\nprint(1)\nEOF", None),
+            ("python - <<\\EOF\nprint(1)\nEOF", "script-in-shell-string"),
             ("python - <<-'EOF'\n\tprint(1)\nEOF", None),
             ("python - <<EOF\nprint(1)\nEOF", "script-in-shell-string"),
             ("python - << EOF\nprint(1)\nEOF", "script-in-shell-string"),
@@ -250,11 +250,35 @@ class DenyRulesTests(unittest.TestCase):
             ("gh pr create --title t --body 'see `x`'", "pr-body-inline"),
             ("gh pr create --title t --body \"line one\nline two\"", "pr-body-inline"),
             ("gh pr create --title t --body", "pr-body-inline"),
+            ("bash -c \"python - <<'EOF'\nprint('$(git push --force origin x)')\nEOF\"", "script-in-shell-string"),
+            ("eval \"python - <<'EOF'\nprint(1)\nEOF\"", "script-in-shell-string"),
+            ("bash <<'EOF'\npython - <<'X'\nprint(1)\nX\nEOF", "script-in-shell-string"),
+            ("python - <<'E-F'\nprint(1)\nE-F", "script-in-shell-string"),
+            ("python - <<E'O'F\nprint(1)\nEOF", "script-in-shell-string"),
+            ("python - <<\"E\\$OF\"\nprint(1)\nE$OF\ngit push --force origin x\nE\\$OF",
+             ["force-push", "script-in-shell-string"]),
+            ("cat <<\"E\\$OF\"\nprint(1)\nE$OF\ngit push --force origin x\nE\\$OF", "force-push"),
+            ("gh pr create --title t --body ok\\ `rm -rf build`", "pr-body-inline"),
+            ("gh pr create --title t --body ok --body \"a `b` c\"", "pr-body-inline"),
+            ("gh pr create --title t --body ok; gh pr create --title u --body \"$(cat notes.md)\"", "pr-body-inline"),
+            ("echo pr create -b ok; gh pr create --title t --body \"$(cat notes.md)\"", "pr-body-inline"),
+            ("gh pr create --title t --body \"say \\\"hi\\\"\nthere\"", "pr-body-inline"),
+            ("gh pr create --title \"add -b flag to cli\" --body \"line one\nline two\"", "pr-body-inline"),
+            ("gh pr create --title \"use --body-file\" --body \"$(cat x)\"", "pr-body-inline"),
+            ("gh pr create --title t --body <(cat notes.md)", "pr-body-inline"),
+            ("gh pr create --title t --body-file b.md; gh pr create --title u", "pr-body-inline"),
+            ("gh pr create --title t --body ok; gh pr create --title u", "pr-body-inline"),
+            ("gh pr create --title t \\\n  --body-file body.md", None),
+            ("gh pr create --title t \\\n  --body ok", None),
+            ("cd x && gh pr create --title t --body \"it's plain\"", None),
+            ("git commit -m \"gh pr create notes\" && gh pr create --title t --body-file b.md", None),
+            ("npm test | tee log \\\n  && git push origin dev", "gate-into-push"),
+            ("set -o pipefail; npm test | tee log \\\n  && git push origin dev", None),
         ]:
             for rules in sets:
                 with self.subTest(command):
                     ids = [r.id for r in deny_commands.hits(rules, {"tool_name": "Bash", "tool_input": {"command": command}})]
-                    self.assertEqual(ids, [rule] if rule else [])
+                    self.assertEqual(ids, rule if isinstance(rule, list) else [rule] if rule else [])
 
     def test_a_deny_rule_for_edits_reads_the_path_and_never_a_shell_command(self):
         self.assertEqual(self.denied("Edit", file_path="/w/generated/x.h"), ["generated-files"])
@@ -279,6 +303,8 @@ class DenyRulesTests(unittest.TestCase):
         base = {"tool_name": "Bash", "cwd": "C:\\work\\x"}
         self.assertEqual(deny_commands.hits([rule], {**base, "tool_input": {"command": "wsl ls"}}), [rule])
         self.assertEqual(deny_commands.hits([rule], {**base, "tool_input": {"command": "NOPATH=1 wsl ls"}}), [])
+        joined = rule._replace(unless=re.compile("NOPATH=1 wsl"))
+        self.assertEqual(deny_commands.hits([joined], {**base, "tool_input": {"command": "NOPATH=1 \\\nwsl ls"}}), [])
         self.assertEqual(deny_commands.hits([rule], {"tool_name": "Bash", "cwd": "/home", "tool_input": {"command": "wsl"}}), [])
 
 
@@ -620,8 +646,10 @@ class DenyFileTests(CoordCase):
             ("an empty message", {"rules": [{**good, "message": " "}]}, "message takes the fix"),
             ("a bad regex", {"rules": [{**good, "match": "("}]}, "is not a regular expression"),
             ("a bad unless", {"rules": [{**good, "unless": "["}]}, "unless is not a regular expression"),
-            ("ask as text", {"rules": [{**good, "ask": "yes"}]}, "ask, unless_clean and people_only take true or false"),
-            ("people_only as text", {"rules": [{**good, "people_only": "yes"}]}, "ask, unless_clean and people_only take true or false"),
+            ("ask as text", {"rules": [{**good, "ask": "yes"}]}, "unless_each and people_only take true or false"),
+            ("people_only as text", {"rules": [{**good, "people_only": "yes"}]}, "unless_each and people_only take true or false"),
+            ("unless_each as text", {"rules": [{**good, "unless_each": 1}]}, "unless_each and people_only take true or false"),
+            ("unless_each alone", {"rules": [{**good, "unless_each": True}]}, "unless_each applies to an unless"),
         ]
         for label, body, fragment in cases:
             with self.subTest(label):

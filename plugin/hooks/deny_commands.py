@@ -20,7 +20,8 @@ SHELL_TOOLS = ("Bash", "PowerShell")
 EDIT_TOOLS = ("Edit", "Write", "NotebookEdit", "MultiEdit")
 GROUPS = {"shell": SHELL_TOOLS, "edit": EDIT_TOOLS}
 JOB_ENV = "LLMORCH_JOB_DENY_FILE"
-FIELDS = {"id", "tools", "match", "unless", "cwd", "message", "ask", "unless_clean", "people_only"}
+FIELDS = {"id", "tools", "match", "unless", "cwd", "message", "ask", "unless_clean", "unless_each", "people_only"}
+FLAGS = ("ask", "unless_clean", "unless_each", "people_only")
 
 
 class DenyFileError(ValueError):
@@ -36,6 +37,7 @@ class Rule(NamedTuple):
     cwd: Optional["re.Pattern[str]"] = None
     unless_clean: bool = False
     people_only: bool = False
+    unless_each: bool = False
 
 
 def _regex(value, where: str, key: str) -> "re.Pattern[str]":
@@ -50,8 +52,8 @@ def _regex(value, where: str, key: str) -> "re.Pattern[str]":
 def _rule(raw, index: int, seen: set) -> Rule:
     where = f"rule {index + 1}"
     if not isinstance(raw, dict) or set(raw) - FIELDS or not {"id", "tools", "match", "message"} <= set(raw):
-        raise DenyFileError(f"{where}: takes id, tools, match and message, and optional unless, cwd, unless_clean "
-                            "and people_only")
+        raise DenyFileError(f"{where}: takes id, tools, match and message, and optional unless, cwd, unless_clean, "
+                            "unless_each and people_only")
     name = raw["id"]
     if not isinstance(name, str) or not name.strip() or name in seen:
         raise DenyFileError(f"{where}: id takes a name no other rule has")
@@ -63,12 +65,14 @@ def _rule(raw, index: int, seen: set) -> Rule:
                             "(Edit, Write, NotebookEdit, MultiEdit)")
     if not isinstance(raw["message"], str) or not raw["message"].strip():
         raise DenyFileError(f"{where}: message takes the fix, in one sentence, shown with the refusal")
-    if any(not isinstance(raw.get(k, False), bool) for k in ("ask", "unless_clean", "people_only")):
-        raise DenyFileError(f"{where}: ask, unless_clean and people_only take true or false")
+    if any(not isinstance(raw.get(k, False), bool) for k in FLAGS):
+        raise DenyFileError(f"{where}: ask, unless_clean, unless_each and people_only take true or false")
+    if raw.get("unless_each") and "unless" not in raw:
+        raise DenyFileError(f"{where}: unless_each applies to an unless; add one or drop unless_each")
     optional = {k: _regex(raw[k], where, k) for k in ("unless", "cwd") if k in raw}
     return Rule(name, tuple(dict.fromkeys(t for g in tools for t in GROUPS[g])), _regex(raw["match"], where, "match"),
                 raw["message"].strip(), unless_clean=raw.get("unless_clean", False),
-                people_only=raw.get("people_only", False), **optional)
+                people_only=raw.get("people_only", False), unless_each=raw.get("unless_each", False), **optional)
 
 
 def load_rules(path: Path) -> List[Rule]:
@@ -359,11 +363,30 @@ UNREAD = Rule("shell-text-open", SHELL_TOOLS, re.compile(r"(?!)"),
               "it as the shell would: close it, or write the text to a file and pass the file")
 
 
-def _hit(rule: Rule, texts: Tuple[str, ...], given: str) -> bool:
+def _each_clear(rule: Rule, given: str, powershell: bool) -> bool:
+    """Whether the rule's unless clears every command of the command as written that a reading of it matches, in that
+    command as written and in each command of each of its readings, and some command matches."""
+    found = False
+    for part in shell_text.commands(given):
+        texts = [t for t in shell_text.read(part, powershell).texts if rule.match.search(t)]
+        if not texts:
+            continue
+        found = True
+        if not rule.unless.search(part):
+            return False
+        if any(rule.match.search(c) and not rule.unless.search(c) for t in texts for c in shell_text.commands(t)):
+            return False
+    return found
+
+
+def _hit(rule: Rule, texts: Tuple[str, ...], given: str, powershell: bool = False) -> bool:
     """Whether a text matches the rule and its unless does not clear it; an unless clears a hit only when it also matches
-    the command as written."""
+    the command as written, its backslash-newlines joined, and with unless_each only when it clears each command the
+    rule matches, read on its own."""
+    if rule.unless_each:
+        return any(rule.match.search(t) for t in texts) and not _each_clear(rule, given, powershell)
     # trap: the readings blank quoted text, so a newline in a quoted body shows only as written
-    written = rule.unless is None or bool(rule.unless.search(given))
+    written = rule.unless is None or bool(rule.unless.search(shell_text.CONTINUATION.sub("", given)))
     return any(rule.match.search(t) and not (rule.unless and rule.unless.search(t) and written) for t in texts)
 
 
@@ -376,7 +399,8 @@ def hits(rules: List[Rule], data: dict) -> List[Rule]:
     here = common.text(data.get("cwd")).replace("\\", "/")
     job = bool(os.environ.get(JOB_ENV, "").strip())
     live = [r for r in rules if tool in r.tools and not (job and r.people_only)]
-    found = [r for r in live if _hit(r, reading.texts, given) and (r.cwd is None or r.cwd.search(here))]
+    ps = tool == "PowerShell"
+    found = [r for r in live if _hit(r, reading.texts, given, ps) and (r.cwd is None or r.cwd.search(here))]
     if live and not reading.closed:
         found.append(UNREAD)
     return [r for r in found if not (r.unless_clean and paths_clean(given, common.text(data.get("cwd"))))]

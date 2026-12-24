@@ -93,3 +93,5 @@ holds their history).
 - **#20** Say what the engineer does with a correctness violation.
 - **#21** The bridge fixture's proposal contradicts its diff.
 - **#25** Function signatures in the Python index (a pack-format change).
+- **#38** The shell reading misses a substitution the outer shell runs inside a double-quoted `-c` string, under single
+  quotes or in a quoted heredoc body there, so `bash -c "echo '$(git push --force origin x)'"` passes the deny rules.

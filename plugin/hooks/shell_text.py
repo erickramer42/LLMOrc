@@ -19,6 +19,7 @@ PIPE_INTO_SHELL = re.compile(r"(?<!\|)\|(?!\|)&?\s*(?:[({]\s*|(?:sudo|env|exec|c
 STOPS = re.compile(r"[;\n]|(?<![|<>])&(?!>)")
 LETTERS = re.compile(r"[a-z]*", re.I)
 HEREDOC_START = re.compile(r"<<(-?)[ \t]*")
+PLAIN_DELIMITER = re.compile(r"'\w+'|\"\w+\"", re.A)
 WORD_END = frozenset(" \t\r\n;&|<>()")
 CMD_FLAGS = frozenset(["/c", "//c", "/k", "//k"])
 REDIRECT = re.compile(r"(?:\d+|\*)?(?:[<>]&(?:\d+-?|-)?|&>>?)|>\|")
@@ -107,14 +108,16 @@ class _Head(NamedTuple):
     word: str
     tabs: bool
     quoted: bool
+    plain: bool
 
 
 def _head(text: str, i: int) -> Optional[_Head]:
     """The heredoc head at text[i]: the index after it, its delimiter as the shell reads the whole word (quotes and
     escapes removed, so `E"O"F` is `EOF` and `E+F` stays whole; a `$'...'` part decoded and a `$"..."` part read as `"..."`,
     so `$'EOF'` is `EOF`, and a NUL ending the word, so `$'EOF\0x'` is `EOF`; a `$(...)` or backtick part kept as written),
-    whether leading tabs are stripped, and whether any
-    part of the word was quoted; None when no word follows."""
+    whether leading tabs are stripped, whether any part of the word was quoted, and whether the word is one plain word
+    in one pair of quotes, as `'EOF'`; None when no word follows. In a double-quoted part a backslash before `$`, a
+    backtick, `"` or a backslash drops, so `"E\\$OF"` is `E$OF`."""
     start = HEREDOC_START.match(text, i)
     if start is None:
         return None
@@ -136,10 +139,10 @@ def _head(text: str, i: int) -> Optional[_Head]:
             word.append(text[j:end + 1])
             j = end + 1
         elif c in "'\"":
-            end = text.find(c, j + 1)
+            end = text.find(c, j + 1) if c == "'" else _quote_end(text, j, False)
             if end < 0 or "\n" in text[j:end]:
                 return None
-            word.append(text[j + 1:end])
+            word.append(text[j + 1:end] if c == "'" else QUOTED_ESCAPE.sub(r"\1", text[j + 1:end]))
             quoted, j = True, end + 1
         elif c == "\\" and j + 1 < len(text) and text[j + 1] != "\n":
             word.append(text[j + 1])
@@ -149,7 +152,8 @@ def _head(text: str, i: int) -> Optional[_Head]:
             j += 1
     if not word:
         return None
-    return _Head(j, "".join(word).split("\0", 1)[0], start.group(1) == "-", quoted)
+    plain = bool(PLAIN_DELIMITER.fullmatch(text, start.end(), j))
+    return _Head(j, "".join(word).split("\0", 1)[0], start.group(1) == "-", quoted, plain)
 
 
 def _arith_end(text: str, i: int) -> int:
@@ -392,6 +396,7 @@ class _Scan:
         self.s, self.ps, self.targets, self.unescape = text, powershell, targets, unescape
         self.expand_live, self.all_live = expand_live or all_live, all_live
         self.lift, self.cmd, self.joined = lift, cmd, joined
+        self.outer = False
         self.lifted: List[str] = []
         self.substituted = self.coded = False
         self.out: List[str] = []
@@ -416,13 +421,16 @@ class _Scan:
         self.emit(self.s[start:])
         self.i = len(self.s)
 
-    def sub(self, text: str, expand: bool = False, everything: bool = False, mode: str = "") -> str:
+    def sub(self, text: str, expand: bool = False, everything: bool = False, mode: str = "",
+            outer: bool = False) -> str:
         """The live text of code inside the command, read as the shell of mode reads it ("ps", "cmd" or "sh"; "" for this
         one); a quote it leaves open keeps its rest as written but does not mark the command open, since a quoted string
-        is read as code by its words alone."""
+        is read as code by its words alone. outer marks code that an outer shell reads first, a string or heredoc body
+        given to a shell or eval."""
         ps, cmd = (mode == "ps", mode == "cmd") if mode else (self.ps, self.cmd)
         scan = _Scan(text, ps, self.targets, expand or self.expand_live, everything, self.unescape, self.lift, cmd,
                      self.joined)
+        scan.outer = outer or self.outer
         if self.joined:
             scan.walk()
             found = "".join(scan.out)
@@ -441,7 +449,7 @@ class _Scan:
         mode = "" if self.all_live or self.seen.has("eval") else self.seen.shell_mode()
         if ps_quoted and mode in ("sh", "cmd"):
             text = _ps_unescape(text)
-        return self.sub(text, True, mode=mode)
+        return self.sub(text, True, mode=mode, outer=True)
 
     def code_string(self, quote: str, text: str, close: str, ps_quoted: bool = False) -> None:
         """A string the shell runs, its code between newlines, or with joined its code alone, as eval joins the parts of a
@@ -720,10 +728,13 @@ class _Scan:
         return self.shells[k][1] <= (self.lines[j] if j < len(self.lines) else len(self.s))
 
     def heredoc(self, head: _Head) -> None:
+        """A heredoc head; one whose body no shell reads, a plain word in quotes outside a shell or eval string, reads
+        `<<''`, the mark a rule on heredocs lets through."""
         shell = self.seen.has("shell") or self.seen.has("eval") or self.shell_ahead(head.end)
         self.pending.append((head.word, head.tabs, head.quoted, shell))
         width = head.end - self.i - 2
-        self.emit("<<" + ("''" + " " * (width - 2) if head.quoted else " " * width))
+        inert = head.plain and not (shell or self.outer)
+        self.emit("<<" + ("''" + " " * (width - 2) if inert else " " * width))
         self.i = head.end
 
     def bodies(self) -> None:
@@ -738,7 +749,7 @@ class _Scan:
                 self.open = self.heredoc_open = True
             body = s[self.i:end]
             if shell or end == len(s):
-                self.emit(self.sub(body) + "\n")
+                self.emit(self.sub(body, outer=shell) + "\n")
             elif not quoted:
                 self.emit(self.blanked_body(body) + "\n")
             self.i = after
@@ -887,6 +898,40 @@ def git_calls(text: str) -> str:
         out += [text[last:call.start()], "git"]
         last = pos
     return "".join(out) + text[last:]
+
+
+def _separator(text: str, i: int) -> bool:
+    c, before, after = text[i], text[i - 1:i], text[i + 1:i + 2]
+    if c == "&":
+        return before not in ("<", ">") and after != ">"
+    return c in ";\n" or c == "|" and before != ">"
+
+
+def commands(text: str) -> List[str]:
+    """The text as written cut into its commands at each `;`, `&`, `|` or newline outside quotes, with each
+    backslash-newline outside quotes joined and each comment dropped; a redirect's `&` or `|` (`2>&1`, `&>`, `>|`)
+    stays, and a quote left open runs to the end."""
+    out, part, i, n = [], [], 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == "\\":
+            part.append("" if text.startswith("\n", i + 1) else text[i:i + 2])
+            i += 2
+        elif c in "'\"":
+            end = text.find("'", i + 1) if c == "'" else _quote_end(text, i, False)
+            end = n - 1 if end < 0 else end
+            part.append(text[i:end + 1])
+            i = end + 1
+        elif c == "#" and (i == 0 or text[i - 1] in " \t\n;&|("):
+            end = text.find("\n", i)
+            i = n if end < 0 else end
+        elif _separator(text, i):
+            out.append("".join(part))
+            part, i = [], i + 1
+        else:
+            part.append(c)
+            i += 1
+    return out + ["".join(part)]
 
 
 def read(command: str, powershell: bool = False) -> Reading:
