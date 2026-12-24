@@ -4,6 +4,7 @@ reviewer alone, which sends the same first transcript as a debate, and
 the round-2 pair, which compares a candidate feedback format with a
 debate's own."""
 
+import contextvars
 import hashlib
 import json
 import logging
@@ -703,10 +704,11 @@ def _gate(setup: _Setup, reviewer: dict, review: Callable[[list], dict],
 
 
 def _start(fn, *args) -> Future:
-    """fn(*args) on a thread of its own, returning at once."""
+    """fn(*args) on a thread of its own, in a copy of the caller's context
+    (agent_client.requests_noted), returning at once."""
     pool = ThreadPoolExecutor(max_workers=1)
     try:
-        return pool.submit(fn, *args)
+        return pool.submit(contextvars.copy_context().run, fn, *args)
     finally:
         pool.shutdown(wait=False)
 

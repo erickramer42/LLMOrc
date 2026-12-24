@@ -23,6 +23,9 @@ try:
 except ImportError:
     TestClient = None
 
+from mcp.server.mcpserver.exceptions import ToolError  # noqa: E402
+
+from mcp_server.guard import AuditLog  # noqa: E402
 from mcp_server.http_server import WebRoutes  # noqa: E402
 from mcp_server.jobs import ReviewQueue  # noqa: E402
 from mcp_server.server import Settings, build_server  # noqa: E402
@@ -57,6 +60,7 @@ class WebTestCase(unittest.TestCase):
         server = build_server(Settings(records_dir=self.records, index_dir=self.tmp,
                                        tokens_file=store.path, projects_file=projects),
                               queue, transport="http")
+        self.server = server
         self.client = TestClient(build_web_app(server, store))
 
     def audit(self):
@@ -89,6 +93,24 @@ class WebTests(WebTestCase):
                                  ("alice", "POST", "ok", None), ("carol", "GET", "ok", None),
                                  ("bob", "GET", "tool_error", True),
                                  ("bob", "POST", "tool_error", None), ("bob", "GET", "ok", None)])
+
+    def test_an_id_that_climbs_out_of_the_tenants_folder_reads_nothing(self):
+        rid = "debate_20261223_120000_abcdef"
+        blue = self.records / "tenants" / "blue"
+        blue.mkdir(parents=True)
+        (blue / f"decision_{rid}.json").write_text(
+            json.dumps({"metadata": {"debate_id": rid}, "secret": "BLUE_ONLY"}), encoding="utf-8")
+        self.assertEqual(self.client.get(f"/api/reviews/{rid}", headers=self.red).status_code, 404)
+        for climb in ("%5C..%5C..%5Cblue%5Cdecision_", "..%5C..%5Cblue%5Cdecision_"):
+            for path in (f"/api/reviews/{climb}{rid}?record=true",
+                         f"/api/reviews/{climb}{rid}/events"):
+                got = self.client.get(path, headers=self.red)
+                self.assertEqual(got.status_code, 400, (path, got.text))
+                self.assertNotIn("BLUE_ONLY", got.text)
+                self.assertTrue(got.json()["detail"].startswith("not a review id"), got.text)
+        for climb in ("\\..\\..\\blue\\decision_", "/../../blue/decision_"):
+            with self.assertRaisesRegex(ToolError, "^not a review id"):
+                self.server.tribunal.describe(f"{climb}{rid}", True, "red", False)
 
     def test_the_event_stream_follows_the_review_to_its_end(self):
         rid = self.client.post("/api/reviews", json={"proposal": "p", "diff": DIFF},
@@ -212,12 +234,18 @@ class RoutingTests(unittest.TestCase):
         async def web(scope, receive, send):
             await send({"type": "http.response.start", "status": 200, "headers": []})
             await send({"type": "http.response.body", "body": b""})
-        client = TestClient(WebRoutes(mcp, web, ["good:8765"]))
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        log = Path(tmp.name) / "audit.jsonl"
+        client = TestClient(WebRoutes(mcp, web, ["good:8765"], AuditLog(log)))
         self.assertEqual(client.get("/api/reviews", headers={"Host": "good:8765"}).status_code,
                          200)
         self.assertEqual(client.get("/api/reviews", headers={"Host": "evil:8765"}).status_code,
                          421)
         self.assertEqual(client.get("/mcp", headers={"Host": "evil:8765"}).status_code, 299)
+        lines = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([(e["event"], e["status"], e["path"]) for e in lines],
+                         [("http_refused", 421, "/api/reviews")])
 
 
 if __name__ == "__main__":

@@ -164,10 +164,15 @@ its last round.
 - **Reclaim only after expiry.** A lease lapses when `lease_expires` is not
   after the claimer's clock, so the servers' clocks must agree to a small
   fraction of the lease (one host, or synced hosts). The lease is
-  `LLMORCH_LEASE_SECONDS` (900), longer than one agent call.
-- **Heartbeat.** Each round checkpoint and each agent call's progress event
-  moves the expiry to now plus the lease. No thread renews it, so a stuck
-  server stops renewing and its job lapses.
+  `LLMORCH_LEASE_SECONDS` (900), longer than one model request with the
+  pause after it (600 s and at most 120 s) and than one hosted check (300 s).
+  An agent call of three attempts can run past it, so the lease renews per
+  request, not per call.
+- **Heartbeat.** Each round checkpoint, each agent call's progress event,
+  each model request as it takes its slot and each hosted check as it starts
+  moves the expiry to now plus the lease. The debate's engineer thread
+  carries the job's renewal with it. No thread renews it, so a stuck server
+  stops renewing and its job lapses.
 - **Fencing token.** `lease_gen` is the token. A holder's every write
   (heartbeat, checkpoint, finish) names its holder and token in the WHERE
   clause, and zero changed rows means the lease is lost. A stale holder's

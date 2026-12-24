@@ -11,6 +11,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from llmorch import config, step_journal
 from llmorch.adjudication import HEDGE_PATTERNS, MIN_QUOTE_CHARS
+from llmorch.agent_client import note_request
 from llmorch.decisions import SUFFIX as DECISIONS_SUFFIX
 
 HOSTED_CHECK_VERSION = "hc1"
@@ -145,6 +146,7 @@ class Checker:
                     "cost": 0.0, "secs": 0.0}
         started = time.monotonic()
         out: dict = {"ok": False, "cost": 0.0}
+        note_request()
         try:
             obj = self.runner(system, user)
             out["cost"] = float(obj.get("total_cost_usd") or 0.0)

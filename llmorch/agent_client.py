@@ -5,6 +5,8 @@ vocabulary, so the debate never sees which served a call (ADR-0008). Retry
 notes go to the 'agent_client' logger as warnings; with no logging
 configured, Python prints them to stderr."""
 
+import contextlib
+import contextvars
 import copy
 import json
 import logging
@@ -43,6 +45,27 @@ _JITTER = random.Random()
 SLOTS = threading.BoundedSemaphore(MAX_INFLIGHT_CALLS)
 USED_OLLAMA_MODELS = set()
 UNLOAD_TIMEOUT_S = 15
+_ON_REQUEST: contextvars.ContextVar = contextvars.ContextVar("on_request", default=None)
+
+
+@contextlib.contextmanager
+def requests_noted(hook: Callable[[], None]):
+    """Within the block, hook() runs as each model request of this context
+    starts, its slot taken, and before each hosted check: a review job's
+    lease renews there (ADR-0073). A thread the debate starts copies the
+    context, so the engineer's requests reach the hook too."""
+    token = _ON_REQUEST.set(hook)
+    try:
+        yield
+    finally:
+        _ON_REQUEST.reset(token)
+
+
+def note_request() -> None:
+    """Tell the hook of requests_noted, if any, that a request starts."""
+    hook = _ON_REQUEST.get()
+    if hook is not None:
+        hook()
 FAILURE_TAIL_CHARS = 400  # how much of a failed reply telemetry keeps
 # An attempt that runs this long, or to the cap, keeps its whole thinking:
 # the material for telling a loop from a long search (backlog #19). About
@@ -250,6 +273,7 @@ def send_once(model: str, messages: List[dict], temperature: float,
             _attempt_stats(attempt, temperature, prompt_chars, waiting, {}, reason,
                            provider), slot_wait_s=round(time.monotonic() - waiting, 2))
     try:
+        note_request()
         started = time.monotonic()
         left = _left(deadline)
         timeout = REQUEST_TIMEOUT_S if left is None else max(1.0, min(REQUEST_TIMEOUT_S, left))

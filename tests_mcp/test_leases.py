@@ -5,6 +5,8 @@ import threading
 import time
 from unittest import mock
 
+from llmorch import agent_client, config, hosted_check
+from llmorch.config import MODELS
 from mcp_server import jobs
 from mcp_server.job_store import JobStore
 from mcp_server.jobs import ReviewQueue
@@ -159,6 +161,42 @@ class SharedQueueTests(ServerTestCase):
                          ("running", "rival", None))
         self.assertEqual(finished, [])
         self.assertNotIn(first.status(rid)["state"], ("done", "failed", "canceled"))
+
+    def test_each_model_request_renews_the_lease_so_a_long_call_keeps_its_job(self):
+        clock, rival, taken = Clock(), JobStore(self.records), []
+
+        def slow_attempt(*_a, **_k):
+            clock.now += LEASE * 0.75
+            taken.append(rival.claim(self.rid, "rival", clock.now + LEASE, clock.now,
+                                     "2026-12-23T00:00:00+00:00"))
+            return {}, {}, None, "read timed out", None
+
+        def slow_check(*_a):
+            slow_attempt()
+            return {"subtype": "error", "result": "timed out"}
+
+        def run(*a, **k):
+            self.rid = k["debate_id"]
+            checker = hosted_check.Checker(cap_usd=1.0, runner=slow_check)
+            agent_client.call_agent(MODELS["code_reviewer"], "system", "transcript", 0.0)
+            checker._call("system", "user")
+            return {}
+        first = self.queue(run, clock=clock)
+        with mock.patch.object(agent_client, "_attempt", slow_attempt), \
+                mock.patch.object(agent_client, "backoff_s", lambda _retry: 0.0), \
+                mock.patch.object(agent_client.gpu_guard, "closed", lambda: None), \
+                mock.patch.object(agent_client, "USED_OLLAMA_MODELS", set()):
+            first.start()
+            rid = first.submit("p", DIFF)
+            first.join()
+        self.assertEqual(taken, [None] * (agent_client.MAX_ATTEMPTS + 1))
+        row = first.store.get(rid)
+        self.assertEqual((row["state"], row["starts"]), ("done", 1))
+
+    def test_the_lease_outlasts_one_request_with_its_pause_and_one_hosted_check(self):
+        longest = max(config.REQUEST_TIMEOUT_S + 2 * agent_client.RETRY_BACKOFF_CAP_S,
+                      config.HOSTED_CHECK_TIMEOUT_S)
+        self.assertGreater(jobs.LEASE_SECONDS, longest)
 
     def test_a_cancel_reaches_a_job_another_server_runs(self):
         started, proceed = threading.Event(), threading.Event()
