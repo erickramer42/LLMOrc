@@ -104,7 +104,7 @@ FIX: Dict[str, str] = {
     "review label": "describe the problem itself, not a finding number",
     "attribution line": "delete the line; commits and pull requests carry no attribution",
     "marketing or generated-prose word": SLOP_FIX,
-    MODEL_NAME: "say what the step does or name the role (reviewer, tribunal); a name belongs in a code span or a config value",
+    MODEL_NAME: "say what the step does or name the role (reviewer, tribunal); a model named as a measured reviewer, or a config value, goes in a code span",
     "British spelling": "use the US spelling",
     "em dash": "use a comma, a colon, parentheses or a hyphen",
     "non-keyboard character": "type the keyboard replacement the label names",
@@ -256,7 +256,7 @@ def doc_rules(path: str, strict: bool = False) -> Optional[List[Tuple[str, str]]
         return None
     if is_record(p):
         return []
-    return HISTORY + (STRICT_HISTORY if strict else []) + REVIEW_LABELS + SLOP + MODEL_NAMES
+    return HISTORY + (STRICT_HISTORY if strict else []) + REVIEW_LABELS + SLOP
 
 
 def check_markdown(text: str, path: str = "doc.md", extra: Extra = NO_EXTRA,
