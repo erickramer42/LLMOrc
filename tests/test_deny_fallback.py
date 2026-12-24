@@ -58,7 +58,7 @@ class FallbackTests(CoordCase):
                     self.assertEqual(code, 2, (tool, ti))
                     self.assertIn(message, err)
 
-    def test_a_recorded_file_there_that_does_not_load_refuses_all_but_its_fix_and_a_gone_one_adds_no_rule(self):
+    def test_a_recorded_file_that_does_not_load_there_or_gone_refuses_all_but_its_fix_and_a_read(self):
         self.loaded()
         (self.tmp / "deny2.json").write_text(json.dumps({"rules": RULES[:1]}), encoding="utf-8")
         self.configure({**COORD, "deny_file": "deny2.json", "later_key": 1})
@@ -72,9 +72,15 @@ class FallbackTests(CoordCase):
                 found, _, err = run_hook(deny_commands, self.argv(), {"tool_name": tool, "tool_input": ti})
                 self.assertEqual(found, code, err)
                 self.assertIn("the last config that loaded named" if code else "", err)
-        (self.tmp / "deny.json").unlink()
-        self.assertEqual(self.call("Bash", command="make")[0], 0)
-        self.assertEqual(self.call("Bash", command="git push --force origin x")[0], 2)
+        (self.tmp / "deny.json").rename(self.tmp / "deny.bak")
+        for tool, ti, code in (("Bash", {"command": "make"}, 2), ("Bash", {"command": "rm -rf build"}, 2),
+                               ("Bash", {"command": "git status"}, 0), ("Write", {"file_path": str(self.tmp / "deny.json")}, 0),
+                               ("Edit", {"file_path": str(self.projects)}, 0),
+                               ("Edit", {"file_path": str(self.tmp / "deny2.json")}, 2)):
+            with self.subTest("gone", ti=ti):
+                found, _, err = run_hook(deny_commands, self.argv(), {"tool_name": tool, "tool_input": ti})
+                self.assertEqual(found, code, err)
+                self.assertIn("so restore or fix it" if code else "", err)
 
     def test_a_deny_file_key_deleted_from_a_config_that_loads_keeps_the_recorded_rules_until_the_file_is_gone(self):
         self.loaded()
@@ -201,7 +207,9 @@ class ImportTests(unittest.TestCase):
               ("plugin/hooks/last_good.py", lambda b: b + b"\n\x00\n", "SyntaxError"),
               ("tasks/router.py", lambda b: b + b"\nBROKEN = undefined_name_here\n", "NameError"),
               ("tasks/projects.py", lambda b: b.replace(b"class ProjectError", b"class ProjectErrorRenamed", 1), "ImportError"),
-              ("plugin/hooks/shell_text.py", None, "ImportError"))
+              ("plugin/hooks/shell_text.py", None, "ImportError"),
+              ("tasks/router.py", lambda b: b + b"\nfrom os import nothing_here\n", "ImportError"),
+              ("tasks/router.py", lambda b: b + b"\nopen('gone/x.txt')\n", "FileNotFoundError"))
 
     def hook(self, copy, tool, ti):
         env = {k: v for k, v in os.environ.items() if not k.startswith("LLMORCH_")}
@@ -223,7 +231,8 @@ class ImportTests(unittest.TestCase):
                          ("Bash", {"command": "git status; rm -rf x"}, 2), ("Edit", {"file_path": str(copy / "projects.json")}, 2),
                          ("Edit", {"file_path": str(copy / "tasks" / "other.py")}, 2), ("Bash", {"command": "git status"}, 0),
                          ("Bash", {"command": "git merge --abort"}, 0), ("Write", {"file_path": str(broken)}, 0),
-                         ("Edit", {"file_path": str(copy / "plugin" / "hooks" / "common.py")}, 0)]
+                         ("Edit", {"file_path": str(copy / "plugin" / "hooks" / "common.py")}, 0),
+                         ("Write", {"file_path": os.__file__}, 2), ("Write", {"file_path": str(copy / "gone" / "x.txt")}, 2)]
                 for tool, ti, code in cases:
                     with self.subTest(rel, kind=kind, ti=ti):
                         done = self.hook(copy, tool, ti)

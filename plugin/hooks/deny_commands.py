@@ -14,8 +14,68 @@ _HERE = Path(__file__).resolve().parent
 sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _HERE]
 sys.path.insert(0, str(_HERE.parents[1]))
 
-BARE_READ = re.compile(r"[ \t]*(?:(?:cat|ls|head|grep)(?:[ \t]+[\w./:=@~^,+-]+)*|git[ \t]+merge[ \t]+--abort|git[ \t]+"
-                       r"(?:status|diff|log|show)(?:[ \t]+(?!--(?:ou|op|ex|te)|-o)[\w./:=@~^,+-]+)*)[ \t]*")
+PLAIN_TOKEN = re.compile(r"[A-Za-z0-9_.,/:@^~=-]+")
+NUMBER = re.compile(r"[0-9]+")
+GIT_READ_FLAGS = {"status": {"-s", "--short", "-b"}, "diff": {"--stat", "--name-only", "--cached"},
+                  "log": {"--oneline", "-n"}, "show": {"--stat", "--name-only"}}
+
+
+def _plain_path(word: str) -> bool:
+    return not any(part.startswith("-") for part in word.split(","))
+
+
+def _git_reads(args: List[str]) -> bool:
+    if args == ["merge", "--abort"]:
+        return True
+    if not args or args[0] not in GIT_READ_FLAGS:
+        return False
+    flags, i = GIT_READ_FLAGS[args[0]], 1
+    while i < len(args):
+        word = args[i]
+        if args[0] == "log" and word == "-n":
+            if i + 1 >= len(args) or not NUMBER.fullmatch(args[i + 1]):
+                return False
+            i += 2
+            continue
+        counted = args[0] == "log" and word.startswith("-") and NUMBER.fullmatch(word[1:]) is not None
+        if not (word in flags or counted or _plain_path(word)):
+            return False
+        i += 1
+    return True
+
+
+def _head_reads(args: List[str]) -> bool:
+    i = 0
+    while i < len(args):
+        if args[i] == "-n":
+            if i + 1 >= len(args) or not NUMBER.fullmatch(args[i + 1]):
+                return False
+            i += 2
+        elif _plain_path(args[i]):
+            i += 1
+        else:
+            return False
+    return True
+
+
+def plain_read(command: str, powershell: bool = False) -> bool:
+    """Whether a shell command only reads, by a whitelist: one command, its name a bare cat, ls, head or git, every word a
+    plain token (letters, digits and _.,/:@^~=-, so no variable, brace, quote, redirect, separator or escape), no path
+    starting with -, and for git only status (-s, --short, -b), diff (--stat, --name-only, --cached), log (--oneline,
+    -n N, -N), show (--stat, --name-only) or merge --abort; head also takes -n N."""
+    words = [w for w in re.split(r"[ \t]+", command) if w]
+    if not words or not all(PLAIN_TOKEN.fullmatch(w) for w in words):
+        return False
+    if powershell and any(w.startswith("@") for w in words):
+        return False
+    name, args = words[0], words[1:]
+    if name in ("cat", "ls"):
+        return all(_plain_path(a) for a in args)
+    if name == "head":
+        return _head_reads(args)
+    return name == "git" and _git_reads(args)
+
+
 HOOK_MODULES = ("plugin/__init__.py", "plugin/hooks/__init__.py", "plugin/hooks/common.py", "plugin/hooks/deny_commands.py",
                 "plugin/hooks/lane_session.py", "plugin/hooks/last_good.py", "plugin/hooks/prompt_alert.py",
                 "plugin/hooks/shell_text.py", "tasks/__init__.py", "tasks/lane_docs.py", "tasks/pipe_inbox.py",
@@ -44,40 +104,38 @@ def _imported_file(error: ImportError) -> Optional[str]:
     return None
 
 
-def _named_file(error: BaseException) -> Optional[str]:
-    """The file an import error points at: its filename, else a hook module holding a NUL byte for a syntax error, the
-    module an ImportError names, or the innermost frame of its traceback inside the repository."""
-    named = getattr(error, "filename", None)
-    if isinstance(named, str) and named:
-        return named
+def _named_file(error: BaseException) -> Optional[Path]:
+    """The hook module an import error points at: the first of its filename, a hook module holding a NUL byte for a
+    syntax error, the module an ImportError names, and the frames of its traceback from the innermost out, that is one of
+    HOOK_MODULES inside the repository; None when none is."""
+    candidates = [getattr(error, "filename", None)]
     if isinstance(error, (SyntaxError, ValueError)):
         for path in _module_paths():
             try:
-                if b"\0" in path.read_bytes():
-                    return str(path)
+                candidates += [str(path)] if b"\0" in path.read_bytes() else []
             except OSError:
                 continue
-    found = _imported_file(error) if isinstance(error, ImportError) else None
-    if found is not None:
-        return found
-    frames = [f.filename for f in traceback.extract_tb(error.__traceback__) if _in_repo(f.filename)]
-    return frames[-1] if frames else None
+    candidates += [_imported_file(error)] if isinstance(error, ImportError) else []
+    candidates += [f.filename for f in reversed(traceback.extract_tb(error.__traceback__))]
+    modules = _module_paths()
+    for name in candidates:
+        if isinstance(name, str) and name and _in_repo(name) and Path(name).resolve() in modules:
+            return Path(name).resolve()
+    return None
 
 
 def _passes_unimported(error: BaseException, raw: str) -> bool:
-    """Whether a call may run while the hook's own code does not import: an edit of the file the import error names or of
-    any module the hook imports, or a shell command plain enough to read without that code (git status, diff, log or
-    show, git merge --abort, cat, ls, head or grep, with no quote, variable, redirect or separator)."""
+    """Whether a call may run while the hook's own code does not import: an edit of one of the modules the hook imports,
+    or a shell command plain_read passes."""
     try:
         data = json.loads(raw)
         tool, given = data["tool_name"], data["tool_input"]
         if tool in ("Bash", "PowerShell"):
-            return isinstance(given["command"], str) and BARE_READ.fullmatch(given["command"]) is not None
-        named, path = _named_file(error), given.get("file_path") or given.get("notebook_path")
+            return isinstance(given["command"], str) and plain_read(given["command"], tool == "PowerShell")
+        path = given.get("file_path") or given.get("notebook_path")
         if tool not in ("Edit", "Write", "NotebookEdit", "MultiEdit") or not isinstance(path, str) or not path:
             return False
-        allowed = _module_paths() + ([Path(named).resolve()] if named is not None and not Path(named).is_dir() else [])
-        return Path(path).resolve() in allowed
+        return _in_repo(path) and Path(path).resolve() in _module_paths()
     except Exception:  # trap: any shape of call the plain reading cannot follow is refused
         return False
 
@@ -92,7 +150,7 @@ def _unimported(error: BaseException) -> None:
     named = _named_file(error)
     fix = f"edit {named}" if named is not None else "edit the hook module the error names"
     print(f"denied: the deny hook cannot import its code ({type(error).__name__}: {error}), so nothing runs until it is "
-          f"fixed but a plain git status, diff, log or show, git merge --abort, cat, ls, head or grep and an edit of a "
+          f"fixed but a plain git status, diff, log or show, git merge --abort, cat, ls or head and an edit of a "
           f"module the hook imports: {fix}, or run git "
           "merge --abort in a terminal outside the agent", file=sys.stderr)
     sys.exit(2)
@@ -506,41 +564,13 @@ def _fixing(data: dict, files: List[Path]) -> bool:
     return data.get("tool_name") in EDIT_TOOLS and any(path and Path(path).resolve() == f.resolve() for f in files)
 
 
-READ_ONLY = {"cat", "ls", "head", "grep"}
-GIT_READ = {"status", "log", "diff", "show"}
 WRITES = re.compile(r"[<>]|--output|--ext-diff|--textconv|--open-files-in-pager")
 QUIET_REDIRECT = re.compile(r"\d?>&\d|\d?>>?\s*/dev/null")
-UNREADABLE = re.compile(r"[<>'\"`]")
-GIT_WRITING = ("--out", "--op", "--ext", "--te", "-o")
-
-
-def _reads(words: List[str]) -> bool:
-    name = os.path.basename(words[0].replace("\\", "/")).lower()
-    name = name[:-4] if name.endswith(".exe") else name
-    if name != "git":
-        return name in READ_ONLY
-    i = 1
-    while i + 1 < len(words) and words[i] == "-C":
-        i += 2
-    return i < len(words) and words[i] in GIT_READ and not any(w.startswith(GIT_WRITING) for w in words[i + 1:])
-
-
-def read_only(command: str, powershell: bool = False) -> bool:
-    """Whether every command in the line only reads: git status, log, diff or show, cat, ls, head and grep, with no
-    quote, redirect or Bash escape anywhere (each can spell a write the check cannot read) and no git option that can
-    write."""
-    if UNREADABLE.search(command) or (not powershell and "\\" in command):
-        return False
-    text = shell_text.live(command, powershell, targets=True)
-    if WRITES.search(text):
-        return False
-    steps = [w for w in (seg.split() for seg in re.split(r"[;&|\n()`]+", text)) if w]
-    return bool(steps) and all(_reads(w) for w in steps)
 
 
 def _reading(data: dict) -> bool:
     tool = data.get("tool_name")
-    return tool in SHELL_TOOLS and read_only(subject(tool, common.tool_input(data)), tool == "PowerShell")
+    return tool in SHELL_TOOLS and plain_read(subject(tool, common.tool_input(data)), tool == "PowerShell")
 
 
 def _named_now(ns) -> Optional[Path]:
@@ -556,16 +586,17 @@ def _named_now(ns) -> Optional[Path]:
 
 def _usable(paths: List[Path], recorded: Optional[Path], note: str) -> Tuple[List[Rule], str]:
     """The rules of each of the fallback's deny files that loads, with the note naming each other one: a file only the
-    broken config names, or a recorded one no longer there, adds no rule. Raises BrokenRecord when the recorded file is
-    there but does not load, and DenyFileError when none of them loads."""
+    broken config names adds no rule when it does not load. Raises BrokenRecord when the recorded file does not load,
+    there or gone, and DenyFileError when none of them loads."""
     rules: List[Rule] = []
     failed: List[str] = []
     for path in paths:
         try:
             rules.extend(load_rules(path))
         except DenyFileError as exc:
-            if path == recorded and os.path.lexists(path):
-                raise BrokenRecord(f"{exc}; it is the deny file the last config that loaded named, so fix it", path) from None
+            if path == recorded:
+                raise BrokenRecord(f"{exc}; it is the deny file the last config that loaded named, so restore or fix it",
+                                   path) from None
             failed.append(str(exc))
     if paths and len(failed) == len(paths):
         raise DenyFileError("; ".join(failed))

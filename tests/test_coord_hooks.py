@@ -746,18 +746,21 @@ class LastGoodTests(CoordCase):
                 self.assertIn("last config that loaded", err)
         self.assertEqual(self.call("Bash", command="make")[0], 0)
 
-    def test_a_deny_file_renamed_in_the_edit_that_broke_the_config_is_read_under_its_new_name(self):
+    def test_a_deny_file_renamed_in_the_edit_that_broke_the_config_refuses_until_the_config_loads_naming_it(self):
         self.loaded()
         os.replace(self.tmp / "deny.json", self.tmp / "deny-new.json")
         self.configure({**self.COORD, "deny_file": "deny-new.json", "later_key": 1})
-        self.assertEqual(self.call("Bash", command="make")[0], 0)
-        self.assertEqual(self.call("Bash", command="git push --force origin x")[0], 2)
-        (self.tmp / "deny-new.json").unlink()
         code, _, err = self.call("Bash", command="make")
         self.assertEqual(code, 2)
         self.assertIn("cannot read its rules", err)
         self.assertIn("projects.json does not load", err)
-        self.assertIn("config-check", err)
+        self.assertIn("so restore or fix it", err)
+        self.assertEqual(self.call("Bash", command="git status")[0], 0)
+        self.assertEqual(self.call("Edit", file_path=str(self.projects))[0], 0)
+        self.assertEqual(self.call("Write", file_path=str(self.tmp / "deny.json"))[0], 0)
+        self.configure({**self.COORD, "deny_file": "deny-new.json"})
+        self.assertEqual(self.call("Bash", command="make")[0], 0)
+        self.assertEqual(self.call("Bash", command="git push --force origin x")[0], 2)
 
     def test_without_a_record_or_a_named_deny_file_a_broken_config_still_refuses_naming_projects_json(self):
         self.write({"rules": [self.RULE]})
