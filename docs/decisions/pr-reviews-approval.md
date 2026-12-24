@@ -234,7 +234,8 @@ answered concerns: a model's label and an author's prose still settle nothing al
   `rule <path#anchor>` or `accepted`, with `file:line` inside the blocker's quoted lines at the head (for `fixed`, at the
   parent of the fix).
 - **What verifies each form.** `fixed`: the commit is one commit of the pull request and its quote is gone or changed
-  there and at the head, so a later commit that puts the quote back undoes the fix. `test`: the file is under the project's `test_paths` and the line is one the pull request adds or changes. `rule`:
+  there and at the head, so a later commit that puts the quote back undoes the fix; a file git cannot read at the parent, the fix or the head
+  settles nothing, and only a file git lists as absent counts as gone. `test`: the file is under the project's `test_paths` and the line is one the pull request adds or changes. `rule`:
   the file exists in the project, the anchor is one of its headings, and the file names the blocker's file or its own
   directory (not one above it), or its `paths:` globs match it. `accepted`: the comment's author is the configured owner
   login; with none configured, nothing is accepted. A line that fails is kept as unverified with why and settles nothing.

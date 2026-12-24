@@ -12,7 +12,7 @@ for p in (TESTS.parent, TESTS):
 
 from tasks import pr_hand_check, pr_review, pr_settled  # noqa: E402
 from tasks.pr_review import APPROVE, REQUEST_CHANGES  # noqa: E402
-from tasks.projects import load_project  # noqa: E402
+from tasks.projects import ProjectError, load_project  # noqa: E402
 from test_pr_review import NEW_LINE, PullTestCase, blocker, view  # noqa: E402
 from test_tasks import _git  # noqa: E402
 
@@ -127,6 +127,47 @@ class VerifyTests(SettledCase):
                 self.assertEqual(hit, named)
                 self.assertEqual(bool(evidence), why == "fixed at")
                 self.assertIn(why, evidence.get("reason") or reason)
+
+    def test_a_fix_settles_nothing_at_a_commit_git_cannot_read_and_settles_a_file_git_lists_gone(self):
+        fixed = self.commit(self.head, {"core/a.cpp": "int count = 0;\n"})
+        root = self.tmp / "proj"
+        _git(root, "rm", "-q", "core/a.cpp")
+        _git(root, "commit", "-q", "-m", "drop a.cpp")
+        dropped = _git(root, "rev-parse", "HEAD")
+        cases = [
+            ("the fix's parent", fixed, fixed + "^", "git cannot read core/a.cpp before"),
+            ("the fix", dropped, fixed, f"git cannot read core/a.cpp at {fixed[:12]}"),
+            ("the head", dropped, dropped, f"git cannot read core/a.cpp at {dropped[:12]}"),
+            ("no commit, the file gone at the head", dropped, None, "fixed at"),
+        ]
+        row = {"comment": "c1", "author": "dev-a", "file": "core/a.cpp", "line": 2,
+               "form": "fixed", "arg": fixed}
+        for name, head, bad, why in cases:
+            with self.subTest(name):
+                proj = Unreadable(self.proj, bad)
+                hit, evidence, reason = pr_settled.verify(
+                    proj, {"base": self.base, "head": head}, row, blocker())
+                self.assertEqual((hit, bool(evidence)), (True, why == "fixed at"))
+                self.assertIn(why, evidence.get("reason") or reason)
+
+
+class Unreadable:
+
+    def __init__(self, proj, commit):
+        self._proj, self._commit = proj, commit
+
+    def __getattr__(self, name):
+        return getattr(self._proj, name)
+
+    def show(self, commit, path):
+        if commit == self._commit:
+            raise ProjectError("git show timed out after 30 s")
+        return self._proj.show(commit, path)
+
+    def git(self, *args, **kw):
+        if args[:1] == ("ls-tree",) and self._commit in args:
+            raise ProjectError("git ls-tree timed out after 30 s")
+        return self._proj.git(*args, **kw)
 
 
 class RuleAreaTests(SettledCase):
