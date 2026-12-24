@@ -350,7 +350,9 @@ class Runner(unittest.TestCase):
 
     def test_a_job_with_no_pull_request_is_blocked_and_reported(self):
         out, _ = self.go(FakeHub())
-        self.assertEqual((out["state"], out["note"]), ("blocked", "no pull request for the branch"))
+        self.assertEqual(out["state"], "blocked")
+        self.assertTrue(out["note"].startswith("no pull request for the branch: the branch "))
+        self.assertIn("next: ", out["note"])
         self.assertEqual(len(self.sent), 1)
 
 
