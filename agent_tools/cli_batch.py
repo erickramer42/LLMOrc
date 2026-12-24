@@ -29,7 +29,7 @@ def batch_command(args) -> int:
         proj = _lane_project(args.project, github=not args.lanes)
         ref = trunk_ref(proj)
         wanted = [f"#{n.strip().lstrip('#')}" for n in args.prs.split(",") if n.strip()] if args.prs else None
-        found = batch_pick.read_lanes(proj, ref) if args.lanes else batch_pick.read_prs(proj)
+        found = batch_pick.read_lanes(proj, ref) if args.lanes else batch_pick.read_prs(proj, ref)
         chosen = batch_pick.pick(batch_pick.guard(found, verify_paths(proj)), wanted)
     except (batch_pick.BatchError, lane_config.LaneConfigError, precheck.PrecheckError, OSError, ValueError) as exc:
         print(f"cannot batch: {exc}", file=sys.stderr)
@@ -101,13 +101,20 @@ def apply(proj, members: List[batch_pick.Member], ref: str, args, runner=None) -
 
 
 def red(whole: batch_run.Integration, merged: List[batch_pick.Member]) -> int:
-    """A red batch run again once; still red, its breaking members found by halves, each named by a red run."""
+    """A red batch run again once; still red, the trunk verified alone, and with the trunk green its breaking members
+    found by halves, each named by a red run."""
     again = whole.verify(merged)
     _say(again.lines)
     if again.state != batch_run.FAIL:
         print("batch red, then " + ("green on a rerun: flaky, so no member is named and no pass is written"
                                     if again.ok else "could not run on a rerun: no member is named"))
         return 1 if again.ok else 2
+    trunk = whole.verify([])
+    _say(trunk.lines)
+    if not trunk.ok:
+        print(f"batch could not run: the trunk {whole.trunk[:12]} alone is {'red' if trunk.state == batch_run.FAIL else 'not verified'},"
+              " so no member is named")
+        return 2
 
     def part(members_: List[batch_pick.Member]) -> str:
         found = whole.verify(members_)

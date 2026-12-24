@@ -120,3 +120,6 @@ holds their history).
   is refused), so a stop or a hard kill of the step ends it. The job cannot allow breakaway: Git Bash then starts
   every native child outside the job, and the step's tree escapes. A fix starts the runner from outside the job, by
   WMI `Win32_Process.Create` or a parent-process attribute naming a process outside it.
+- **#44** `agent_tools batch` names a single-member half on one red run, with no confirming rerun, so one flaky red names a passing pull request.
+- **#45** `agent_tools batch` leaves out only a member that changes a verify script's folder; one changing `CMakeLists.txt`, `CMakePresets.json` or `tests/data` can still mask another member's failure.
+- **#46** `job-no-batch-apply` does not see `--$A` with `A=pply`, so a job's shell variable can still spell `--apply`.

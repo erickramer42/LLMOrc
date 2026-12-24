@@ -1,4 +1,4 @@
-"""Which ready changes one integration verify can hold: open pull requests or queued lanes on disjoint areas, read through gh (the user's own login, reads only) and local git; it writes nothing."""
+"""Which ready changes one integration verify can hold: open pull requests or queued lanes on disjoint areas, read through gh (the user's own login, reads only) and local git; it writes no ref, a missing head fetched by its pull ref."""
 
 import json
 import os
@@ -16,7 +16,7 @@ from tasks.pr_followups import area
 from tasks.pr_github import USER_DROPS
 
 MIN, MAX = 2, 4
-LIST_FIELDS = "number,headRefOid,headRefName,isDraft,files,latestReviews"
+LIST_FIELDS = "number,headRefOid,headRefName,baseRefName,isDraft,latestReviews"
 MAX_PULLS = 100
 
 
@@ -71,15 +71,19 @@ def pick(candidates: List[Tuple[Member, str]], wanted: Optional[List[str]] = Non
 
 
 def pr_candidate(row: dict, green: Callable[[str], str], approved: Callable[[int, str, list], str], tag: str,
-                 tops: Dict[str, str]) -> Tuple[Member, str]:
-    """One open pull request as a member, with why it cannot be batched ("" when it can): a draft, a head whose CI is
-    not green, or why `approved` says it is not ready at that head."""
+                 tops: Dict[str, str], trunk: str, files: Optional[Tuple[str, ...]]) -> Tuple[Member, str]:
+    """One open pull request as a member, its files those its head changes against the trunk (what the merge takes),
+    with why it cannot be batched ("" when it can): a draft, a base other than the trunk, a head not readable here,
+    a head whose CI is not green, or why `approved` says it is not ready at that head."""
     number, head = int(row["number"]), row["headRefOid"]
-    files = tuple(sorted(f["path"] for f in row.get("files") or []))
-    member = Member(f"#{number}", "pr", head, row.get("headRefName") or "", files, areas_of(files, tag),
+    member = Member(f"#{number}", "pr", head, row.get("headRefName") or "", files or (), areas_of(files or (), tag),
                     tops.get(head, ""), pr=number)
     if row.get("isDraft"):
         return member, "a draft"
+    if row.get("baseRefName") != trunk:
+        return member, f"based on {row.get('baseRefName') or 'no branch'}, not the trunk {trunk}"
+    if files is None:
+        return member, f"cannot read {head[:12]} here to diff it against the trunk"
     red = green(head)
     if red:
         return member, red
@@ -180,7 +184,25 @@ def _tags(name: str) -> Dict[int, str]:
     return {int(r["pr"]): r.get("area") or "" for r in dispatch_state.latest_per_pr(recs)}
 
 
-def read_prs(proj, run=user_run) -> List[Tuple[Member, str]]:
+def fetch_head(root, number: int, head: str) -> bool:
+    """Whether the head is readable here, fetched first from origin by its pull ref, writing no ref or FETCH_HEAD,
+    when it is not."""
+    if _git(root, ["cat-file", "-e", f"{head}^{{commit}}"])[0] == 0:
+        return True
+    _git(root, ["fetch", "--no-tags", "--no-write-fetch-head", "origin", f"refs/pull/{number}/head"])
+    return _git(root, ["cat-file", "-e", f"{head}^{{commit}}"])[0] == 0
+
+
+def trunk_files(root, trunk_ref: str, number: int, head: str) -> Optional[Tuple[str, ...]]:
+    """The files the head changes against its merge base with the trunk, read locally; None when the head cannot be
+    read here."""
+    if not fetch_head(root, number, head):
+        return None
+    code, out = _git(root, ["diff", "--name-only", "--no-renames", f"{trunk_ref}...{head}"])
+    return tuple(sorted(line for line in out.splitlines() if line.strip())) if code == 0 else None
+
+
+def read_prs(proj, trunk_ref: str, run=user_run) -> List[Tuple[Member, str]]:
     """The project's open pull requests as candidates, lowest number first."""
     if not proj.github:
         raise BatchError(f"project {proj.name} names no github repository in projects.json")
@@ -194,7 +216,10 @@ def read_prs(proj, run=user_run) -> List[Tuple[Member, str]]:
     green = _ci(prs.Gh(proj.github, run), proj.unrun_cancels)
     approved = _approval(proj.github, board, records / "pr_reviews")
     tags, tops = _tags(proj.name), heads(proj.root)
-    return [pr_candidate(r, green, approved, tags.get(int(r["number"]), ""), tops) for r in rows]
+    trunk = trunk_ref.removeprefix("origin/")
+    return [pr_candidate(r, green, approved, tags.get(int(r["number"]), ""), tops, trunk,
+                         trunk_files(proj.root, trunk_ref, int(r["number"]), r["headRefOid"])
+                         if r.get("baseRefName") == trunk else ()) for r in rows]
 
 
 def queued_trees(verify_dir: Optional[Path], now: Optional[float] = None) -> set:

@@ -3,10 +3,12 @@
 import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
+import json
 import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -29,9 +31,9 @@ def git(repo, *args):
                           check=True, capture_output=True, text=True).stdout.strip()
 
 
-def row(number, files, draft=False):
-    return {"number": number, "headRefOid": f"{number:040x}", "headRefName": f"feat/{number}", "isDraft": draft,
-            "files": [{"path": f} for f in files], "latestReviews": []}
+def row(number, files, draft=False, base="main"):
+    return {"number": number, "headRefOid": f"{number:040x}", "headRefName": f"feat/{number}", "baseRefName": base,
+            "isDraft": draft, "latestReviews": [], "_files": tuple(files)}
 
 
 def member(name, *files, top="", head=None):
@@ -50,7 +52,8 @@ class Selection(unittest.TestCase):
         def approved(number, head, latest):
             return "not approved" if number in unready else ""
 
-        return [batch_pick.pr_candidate(r, green, approved, (tags or {}).get(r["number"], ""), {}) for r in rows]
+        return [batch_pick.pr_candidate(r, green, approved, (tags or {}).get(r["number"], ""), {}, "main", r["_files"])
+                for r in rows]
 
     def test_a_dry_run_takes_green_approved_pull_requests_on_disjoint_areas_and_says_why_it_leaves_the_rest(self):
         rows = [row(1, ["core/a.cpp"]), row(2, ["app/x.qml"], draft=True), row(3, ["cli/m.cpp"]),
@@ -143,7 +146,7 @@ class Script:
     """A stand-in for the integration's verify: each call answers the next state the script names for its members."""
 
     def __init__(self, answer):
-        self.answer, self.asked = answer, []
+        self.answer, self.asked, self.trunk = answer, [], "t" * 40
 
     def verify(self, members):
         names = [m.name for m in members]
@@ -162,7 +165,8 @@ class Bisect(unittest.TestCase):
     def test_both_halves_are_bisected_and_only_a_member_red_on_its_own_run_is_named(self):
         status, asked, said = self.run_red(lambda names, _: FAIL if {"#1", "#4"} & set(names) else PASS)
         self.assertEqual(status, 1)
-        self.assertEqual(asked, [["#1", "#2", "#3", "#4"], ["#1", "#2"], ["#3", "#4"], ["#1"], ["#2"], ["#3"], ["#4"]])
+        self.assertEqual(asked, [["#1", "#2", "#3", "#4"], [], ["#1", "#2"], ["#3", "#4"], ["#1"], ["#2"], ["#3"],
+                                 ["#4"]])
         self.assertEqual([s.split(";")[0] for s in said], ["batch red: #1 fails the verify on its own",
                                                            "batch red: #4 fails the verify on its own"])
 
@@ -172,9 +176,17 @@ class Bisect(unittest.TestCase):
         self.assertIn("flaky", said[0])
 
     def test_a_step_that_could_not_run_names_nobody(self):
-        status, asked, said = self.run_red(lambda names, n: ERROR if n == 3 else FAIL)
+        status, asked, said = self.run_red(lambda names, n: ERROR if n == 4 else PASS if not names else FAIL)
         self.assertEqual(status, 2)
         self.assertEqual(said, ["batch red, and the bisect stopped: a verify of #3, #4 could not run; no member is named"])
+
+    def test_a_red_trunk_alone_makes_the_batch_could_not_run_and_names_nobody(self):
+        status, asked, said = self.run_red(lambda names, _: FAIL)
+        self.assertEqual((status, asked, said), (2, [["#1", "#2", "#3", "#4"], []], []))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            cli_batch.red(Script(lambda names, _: FAIL), [member("#1"), member("#2")])
+        self.assertIn(f"batch could not run: the trunk {'t' * 12} alone is red, so no member is named", out.getvalue())
 
     def test_members_that_pass_apart_and_fail_together_are_named_together(self):
         status, _, said = self.run_red(lambda names, _: FAIL if len(names) == 2 else PASS, count=2)
@@ -197,6 +209,7 @@ class Repo(unittest.TestCase):
 
     def commit(self, name, text, repo=None):
         repo = repo or self.root
+        (Path(repo) / name).parent.mkdir(parents=True, exist_ok=True)
         (Path(repo) / name).write_text(text, encoding="utf-8")
         git(repo, "add", name)
         git(repo, "commit", "-q", "-m", name)
@@ -228,6 +241,44 @@ class Integration(Repo):
         self.assertEqual(found.batch, Path(trees[0][0]).name)
         self.assertFalse(Path(trees[0][0]).exists())
         self.assertEqual(git(self.root, "rev-parse", "origin/main"), self.trunk)
+
+
+    def test_no_members_verify_the_trunk_alone(self):
+        state, seen = self.dir / "state", []
+        state.mkdir()
+        found = batch_run.Integration(str(self.root), state, self.trunk,
+                                      lambda tree, _: seen.append(git(tree, "rev-parse", "HEAD")) or 1).verify([])
+        self.assertEqual((found.state, seen), (FAIL, [self.trunk]))
+        self.assertIn("verify of the trunk alone", found.lines[-1])
+
+    def test_a_pull_request_reads_its_files_against_the_trunk_and_one_on_another_base_is_left_out(self):
+        parent = self.branch("p", "scripts/verify.sh", "rewritten\n")
+        child_tree = self.dir / "c"
+        git(self.root, "worktree", "add", "-q", "-b", "feat/c", str(child_tree), parent.head)
+        child = self.commit("core.txt", "c\n", child_tree)
+        rows = [{"number": 1, "headRefOid": child, "headRefName": "feat/c", "baseRefName": "main", "isDraft": False,
+                 "latestReviews": []},
+                {"number": 2, "headRefOid": child, "headRefName": "feat/c", "baseRefName": "feat/p", "isDraft": False,
+                 "latestReviews": []}]
+        listed = subprocess.CompletedProcess([], 0, json.dumps(rows).encode("utf-8"), b"")
+        proj = types.SimpleNamespace(github="o/p", name="p", root=self.root, unrun_cancels=())
+        with mock.patch.object(batch_pick, "_ci", return_value=lambda head: ""), \
+                mock.patch.object(batch_pick, "_approval", return_value=lambda n, h, latest: ""), \
+                mock.patch.object(batch_pick, "_tags", return_value={}):
+            found = batch_pick.read_prs(proj, "main", run=lambda argv, **kw: listed)
+        self.assertEqual([(m.files, why) for m, why in found],
+                         [(("core.txt", "scripts/verify.sh"), ""), ((), "based on feat/p, not the trunk main")])
+        left = batch_pick.guard(found[:1], ("scripts/",))
+        self.assertEqual(left[0][1], "changes scripts/verify.sh, under what the verify runs")
+
+
+class Plain(unittest.TestCase):
+    def test_the_batch_check_runner_ends_a_hung_command_by_its_timer_and_never_sleeps(self):
+        with mock.patch.object(turn, "PLAIN_S", 0.5), mock.patch("time.sleep", side_effect=AssertionError("slept")):
+            started = time.monotonic()
+            code, _ = turn._plain([sys.executable, "-c", "import time; time.sleep(30)"], ".")
+        self.assertNotEqual(code, 0)
+        self.assertLess(time.monotonic() - started, 20)
 
 
 class Passes(Repo):

@@ -35,6 +35,7 @@ STEP_CHARS = 100
 SKIPPABLE = ("split", "build")
 WATCH_S = 0.25
 LENT_WATCH_S = 0.02
+PLAIN_S = 300.0
 
 
 TurnError = build_lock.TurnError
@@ -335,9 +336,16 @@ def _none(key: str, run: Run) -> int:
 
 
 def _plain(argv: list[str], cwd: str, env: dict | None = None) -> tuple[int, str]:
-    """precheck's runner without a timeout: a POSIX wait with one polls time.sleep, which a wait for the lock owns."""
-    done = subprocess.run(argv, cwd=cwd, capture_output=True, check=False)
-    return done.returncode, (done.stdout + done.stderr).decode("utf-8", "replace")
+    """precheck's runner bounded by a timer that kills the command after PLAIN_S, not by a timed wait: a POSIX wait with
+    a timeout polls time.sleep, which a wait for the lock owns."""
+    child = subprocess.Popen(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    timer = threading.Timer(PLAIN_S, child.kill)
+    timer.start()
+    try:
+        out, err = child.communicate()
+    finally:
+        timer.cancel()
+    return child.returncode, (out + err).decode("utf-8", "replace")
 
 
 def _try_git(cwd: str, *args: str) -> Optional[str]:

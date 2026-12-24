@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
 from agent_tools import precheck, precheck_hook, precheck_pass
-from agent_tools.batch_pick import MIN, Member
+from agent_tools.batch_pick import MIN, Member, fetch_head
 
 IDENT = ["-c", "user.name=agent_tools batch", "-c", "user.email=batch@localhost"]
 PASS, FAIL, ERROR = "pass", "fail", "could not run"
@@ -53,17 +53,11 @@ def merge(tree: str, members: List[Member], run: Git = git) -> Tuple[List[Member
     return merged, lines
 
 
-def fetch(root: str, members: List[Member], run: Git = git) -> List[str]:
+def fetch(root: str, members: List[Member]) -> List[str]:
     """Each pull request head this clone lacks, fetched from origin by its pull ref without writing a ref or
     FETCH_HEAD; a line for each head still missing."""
-    lines = []
-    for member in members:
-        if run(root, ["cat-file", "-e", f"{member.head}^{{commit}}"])[0] == 0 or member.pr is None:
-            continue
-        run(root, ["fetch", "--no-tags", "--no-write-fetch-head", "origin", f"refs/pull/{member.pr}/head"])
-        if run(root, ["cat-file", "-e", f"{member.head}^{{commit}}"])[0] != 0:
-            lines.append(f"{member.name}: cannot read {member.head[:12]} after a fetch of refs/pull/{member.pr}/head")
-    return lines
+    return [f"{m.name}: cannot read {m.head[:12]} after a fetch of refs/pull/{m.pr}/head"
+            for m in members if m.pr is not None and not fetch_head(root, m.pr, m.head)]
 
 
 def state_of(rc: int) -> str:
@@ -83,7 +77,7 @@ class Integration:
 
     def verify(self, members: List[Member]) -> Result:
         """The members merged onto the trunk in a new worktree and the verify run there once when every member
-        merges (at least MIN for a whole batch); the worktree removed after."""
+        merges (at least MIN for a whole batch), or on the trunk alone for no members; the worktree removed after."""
         self.count += 1
         tree = self.state / f"batch-{int(time.time())}-{self.count}"
         code, out = self.run(self.root, ["worktree", "add", "--detach", str(tree), self.trunk])
@@ -91,9 +85,9 @@ class Integration:
             raise RunError(f"cannot add the integration worktree {tree}: {out.strip()[:200]}")
         try:
             merged, lines = merge(str(tree), members, self.run)
-            if len(merged) < min(MIN, len(members)) or not merged:
+            if members and (len(merged) < min(MIN, len(members)) or not merged):
                 return Result(ERROR, merged, lines + ["too few members merge onto the trunk to verify them together"])
-            names = ", ".join(m.name for m in merged)
+            names = ", ".join(m.name for m in merged) or "the trunk alone"
             rc = self.turn(str(tree), self.state / f"{tree.name}.result")
             return Result(state_of(rc), merged, lines + [f"verify of {names} on {self.trunk[:12]}: exit {rc}"], tree.name)
         finally:
