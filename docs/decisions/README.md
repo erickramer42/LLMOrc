@@ -23,6 +23,7 @@ How this repository records decisions, checks its comments and Markdown (size, c
 - A Lane Is Told What Became of a Push Whose Client Died During the Precheck, and the Parity Build Is Capped (0149)
 - A Changed Command-Line File Must Touch Its Doc, Known Gaps Are a Baseline, and the Command Reference Prints on Demand (0153)
 - The Jobs of One Area Share a Batch Branch and One Pull Request (0169)
+- A Pool of Fixed Worktree Paths Keeps Each Build Folder Warm Under the Key It Was Configured With (0171)
 
 ## [Pull Request Reviews](pr-reviews.md)
 
