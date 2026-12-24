@@ -33,6 +33,13 @@ class Docs(NamedTuple):
     timeout_min: int = 5
 
 
+class Pool(NamedTuple):
+    size: int
+    build_dirs: Tuple[str, ...]
+    key_files: Tuple[str, ...] = ()
+    key_command: Tuple[str, ...] = ()
+
+
 class Config(NamedTuple):
     project: str
     repo: Path
@@ -50,6 +57,7 @@ class Config(NamedTuple):
     fix_rounds: int = 2
     max_open: int = 4
     batch_max: int = 1
+    per_area: int = 1
     deny_file: Optional[Path] = None
     report_to: Optional[str] = None
     role_env: Optional[str] = None
@@ -75,6 +83,7 @@ class Config(NamedTuple):
     fix_models: Tuple[str, ...] = ()
     docs: Optional[Docs] = None
     area_trees: bool = False
+    warm_pool: Optional[Pool] = None
 
     def budget(self, key: str) -> Optional[float]:
         return dict(self.budgets).get(key)
@@ -184,6 +193,28 @@ def _areas(entry: dict, name: str) -> bool:
     return value
 
 
+def _rel(value) -> bool:
+    return isinstance(value, str) and bool(value.strip()) and not Path(value).anchor and ".." not in Path(value).parts
+
+
+def _pool(value, name: str) -> Optional[Pool]:
+    problem = (f"project {name!r}: dispatch.warm_pool takes {{\"size\": <whole number, 1 or more>, \"build_dirs\": [<build folders in the "
+               "worktree>], \"key_files\": [<files whose contents key a build folder>] (optional), \"key_command\": [<program>, "
+               "<argument>...] (optional: its output joins the key, {main} names the main checkout)}")
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) - {"size", "build_dirs", "key_files", "key_command"}:
+        raise DispatchError(problem)
+    size, dirs, files, command = value.get("size"), value.get("build_dirs"), value.get("key_files", []), value.get("key_command", [])
+    if isinstance(size, bool) or not isinstance(size, int) or size < 1:
+        raise DispatchError(problem)
+    if not (isinstance(dirs, list) and dirs and all(_rel(d) for d in dirs) and isinstance(files, list) and all(_rel(f) for f in files)):
+        raise DispatchError(problem)
+    if not (isinstance(command, list) and all(isinstance(w, str) and w for w in command)):
+        raise DispatchError(problem)
+    return Pool(size, tuple(dirs), tuple(files), tuple(command))
+
+
 def _system_program(program: str, system: Optional[Path] = None) -> Optional[Path]:
     """The file in Windows' System32 folder that a bare program name starts, which the OS finds ahead of PATH; None for a name with a
     folder in it, off Windows (when `system` is not given) or when System32 holds no such file."""
@@ -275,8 +306,8 @@ def _admission(value, name: str) -> Tuple[bool, Optional[str]]:
 
 def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: Optional[Path] = None) -> Config:
     keys = ("client", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
-            "budgets", "prices", "fix_rounds", "max_open", "batch_max", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "task_note",
-            "pause_fill", "prepare", "admission", "fix_models", "docs", "area_trees")
+            "budgets", "prices", "fix_rounds", "max_open", "batch_max", "per_area", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "task_note",
+            "pause_fill", "prepare", "admission", "fix_models", "docs", "area_trees", "warm_pool")
     name = proj.name
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client", "settings_flag"} <= set(entry):
         raise DispatchError(f"project {name!r}: dispatch takes client, settings_flag, worktree_root and optional {', '.join(k for k in keys if k not in ('worktree_root', 'client', 'settings_flag'))}")
@@ -306,9 +337,9 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
         worktree_root=_path(entry, "worktree_root", base, name),
         max_jobs=_count(entry, "max_jobs", 2, name), lane_name=_word(entry, "lane_name", "dispatch", name),
         trunk=_word(entry, "trunk", "main", name, r"[\w./-]+"), min_free_gb=_free(entry, name), wait_gpu=_gpu(entry, name), task_note=_note(entry.get("task_note"), name),
-        pause_fill=_pause(entry, name), area_trees=_areas(entry, name), prepare=_prepare(entry.get("prepare"), name),
+        pause_fill=_pause(entry, name), area_trees=_areas(entry, name), warm_pool=_pool(entry.get("warm_pool"), name), prepare=_prepare(entry.get("prepare"), name),
         allowed_tools=_tools(entry.get("allowed_tools"), name), budgets=_budgets(entry.get("budgets"), name), prices=_prices(entry.get("prices"), name),
-        fix_rounds=_count(entry, "fix_rounds", 2, name), max_open=_count(entry, "max_open", 4, name), batch_max=_count(entry, "batch_max", 1, name),
+        fix_rounds=_count(entry, "fix_rounds", 2, name), max_open=_count(entry, "max_open", 4, name), batch_max=_count(entry, "batch_max", 1, name), per_area=_count(entry, "per_area", 1, name),
         deny_file=_path(entry, "deny_file", base, name) if deny else None,
         report_to=report or (coord.coordinator if coord else None),
         role_env=coord.role_env if coord else None,

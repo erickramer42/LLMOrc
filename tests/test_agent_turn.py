@@ -183,6 +183,38 @@ class LockTests(LockCase):
         (queue / f"0300-{LIVE}").write_text("/w/x\n", encoding="utf-8")
         self.assertEqual(q.first_ticket().name, f"0300-{LIVE}")
 
+    def test_a_ticket_ahead_whose_pid_is_another_process_now_is_taken_over_once_past_the_grace(self):
+        """A run killed while it waited leaves its ticket, and Windows gives its pid to another process: the waiter
+        behind it takes the free lock and says so, while a pid that started before the ticket (or within the grace)
+        is the run that wrote it."""
+        cases = [("started a minute after the ticket", 60.0, True), ("within the grace", 1.0, False),
+                 ("before the ticket", -60.0, False)]
+        for label, after_s, taken in cases:
+            with self.subTest(label):
+                self.ghost_ticket(after_s, taken)
+
+    def ghost_ticket(self, after_s: float, taken: bool) -> None:
+        shutil.rmtree(self.root / "verify.queue", ignore_errors=True)
+        queue = self.root / "verify.queue"
+        queue.mkdir()
+        stamp = time.time_ns() - 600 * 10 ** 9
+        (queue / f"{stamp}-w{LIVE + 1}-{LIVE + 1}").write_text("/w/killed\n", encoding="utf-8")
+        began = stamp // 100 + test_lock.FILETIME_EPOCH + int(after_s * 10 ** 7)
+        said = []
+        q = test_lock.Queue(self.root, "verify", test_lock.Who(LIVE, LIVE, "/w/a", 3600.0), is_alive=alive,
+                            sleep=self.fail_sleep, windows=True, table=lambda: None,
+                            start_of=lambda pid: began if pid == LIVE + 1 else None)
+        if not taken:
+            with self.assertRaisesRegex(AssertionError, "waited"):
+                q.take_lock(False, "", said.append)
+            q.release()
+            return
+        q.take_lock(False, "", said.append)
+        self.assertEqual(said, [f"turn: took the verify line over from /w/killed: its ticket names pid {LIVE + 1}, "
+                                f"another process since, so the run that wrote it is gone"])
+        self.assertEqual(test_lock.Queue.listed(queue), [])
+        q.release()
+
     def test_a_ticket_ends_in_the_shell_pid_so_the_shell_scripts_see_it_alive(self):
         me = test_lock.who("/w/a", env={"AGENT_TOOLS_TURN_SHELL_PID": "77"})
         self.assertEqual((me.pid, me.winpid), (77, os.getpid()))

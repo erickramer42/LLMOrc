@@ -212,6 +212,29 @@
   "turn": {
     "min_free_gb": 10,
     "min_free_wait_s": 900,
+    "build_paths": [
+      "**/*.c",
+      "**/*.cc",
+      "**/*.cpp",
+      "**/*.cxx",
+      "**/*.m",
+      "**/*.mm",
+      "**/*.h",
+      "**/*.hh",
+      "**/*.hpp",
+      "**/*.hxx",
+      "**/*.inc",
+      "**/*.def",
+      "**/*.rc",
+      "**/*.in",
+      "**/CMakeLists.txt",
+      "**/*.cmake",
+      "app/**",
+      "third_party/**",
+      "scripts/api_check.py",
+      "scripts/ecuio_exports.py",
+      "scripts/ninja_deps.py"
+    ],
     "slots": {
       "build": {
         "count": 2,
@@ -221,6 +244,9 @@
           "HAVNE_BUILD_JOBS": "{jobs}",
           "_CL_": "-MP{jobs}"
         }
+      },
+      "wsl": {
+        "counts_in": "build"
       }
     },
     "queues": {

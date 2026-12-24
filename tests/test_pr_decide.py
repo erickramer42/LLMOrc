@@ -71,6 +71,18 @@ class DecideTest(unittest.TestCase):
         as_json = review.as_json(self.report())["items"]
         self.assertEqual([i["decision"] for i in as_json].count(out["decision"]), 1)
 
+    def test_a_decision_attaches_to_its_item_whatever_its_quote_state(self):
+        """A person decides an item whose quote is gone at the head (pr-decide keys the decision by file and quote):
+        the review shows it decided under that id, never as open, and a second decision on it is refused."""
+        items = self.report().items
+        gone = next(i for i in items if i.state in (review.QUOTE_GONE, review.FILE_GONE))
+        number = items.index(gone) + 1
+        out = self.decide(number)
+        item = self.report().items[number - 1]
+        self.assertEqual((item.state, item.decision, out["line"]), (review.DECIDED, out["decision"], None))
+        with self.assertRaisesRegex(pr_decide.DecideError, "already decided"):
+            self.decide(number, "again")
+
     def test_a_decided_item_is_skipped_by_the_brief_and_the_held_items_of_a_job(self):
         number = self.report().items.index(self.holding()[0]) + 1
         pull = dispatch_hub._pull(raw_pull(number=126, head=self.sha))

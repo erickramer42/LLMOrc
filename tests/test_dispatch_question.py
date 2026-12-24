@@ -213,7 +213,7 @@ class Answer(unittest.TestCase):
                 mock.patch.object(dispatch_run, "start_gate", return_value=gate), \
                 mock.patch("tasks.dispatch_state.runner_alive", return_value=True):
             started = dispatch.fill(self.cfg, said.append, popen=self.popen, run=lambda cmd, **k: completed(), free=lambda: 64.0,
-                                    notify=lambda key, text: text, **kw)
+                                    notify=kw.pop("notify", lambda key, text: text), **kw)
         return started, said
 
     def test_fill_gives_the_slot_to_a_kept_answer_before_a_new_item_and_holds_new_items_while_it_waits(self):
@@ -231,6 +231,23 @@ class Answer(unittest.TestCase):
         self.assertIn("x answered as dispatch1", "\n".join(said))
         self.assertEqual((by_item["x"]["round"], by_item["x"]["answer"], by_item["x"]["question"]), (2, "the lock first", ASKED))
         self.assertEqual(self.popen.call_count, 1)
+
+    def test_a_question_whose_line_did_not_go_out_is_told_on_the_next_fill_once(self):
+        sent = []
+
+        def notify(key, text, ok):
+            sent.append((key, text))
+            return f"noted: {text}" if ok else f"notify: the line for {key} is unsent, pipe closed"
+        rec = self.record()
+        dispatch_run.notice(self.cfg, rec, lambda key, text: notify(key, text, False))
+        self.assertNotIn("told", rec)
+        dispatch_state.write(self.cfg.state_dir, rec)
+        for _ in range(2):
+            self.fill([], notify=lambda key, text: notify(key, text, True))
+        self.assertEqual([k for k, _ in sent], ["dispatch:x:1:question"] * 2)
+        self.assertIn(f"question: {ASKED}", sent[-1][1])
+        self.assertIn('dispatch answer x --text "<answer>" --project demo', sent[-1][1])
+        self.assertTrue(dispatch_state.latest(dispatch_state.read_all(self.cfg.state_dir), "x")["told"])
 
     def test_a_scheduled_fill_with_a_kept_answer_does_not_return_early(self):
         self.cfg = make_config(self.root, max_jobs=1)
