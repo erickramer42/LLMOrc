@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -150,59 +151,98 @@ class RunsUnderSh(unittest.TestCase):
         for name in ("__init__", "precheck", "precheck_hook"):
             (self.tool / f"{name}.py").write_text("", encoding="utf-8")
         (self.tool / "__main__.py").write_text(
-            "import sys\nopen(sys.argv[0] + '.in', 'w').write(sys.stdin.read())\nsys.exit(int(open(sys.argv[0] + '.code').read()))\n",
+            "import sys\nopen(sys.argv[0] + '.in', 'w').write(sys.stdin.read())\nopen(sys.argv[0] + '.calls', 'a').write('x\\n')\nsys.exit(int(open(sys.argv[0] + '.code').read()))\n",
             encoding="utf-8")
         self.hooks = root / "hooks"
         self.hooks.mkdir()
         self.root = (root / "tool").as_posix()
 
-    def run_hook(self, local_code, tool_code, env_root=None, mode=0o755, args=("origin", "url"), cwd=None):
+    def run_hook(self, local_code, tool_code, env_root=None, mode=0o755, args=("origin", "url"), cwd=None,
+                 lines="refs/heads/x a refs/heads/x b\n"):
         text = precheck_hook.hook_text("havne", self.root)
         (self.hooks / "pre-push").write_text(text, encoding="utf-8", newline="\n")
         (self.hooks / "pre-push.local").write_text(
-            f'#!/bin/sh\ncat > "$0.in"\nexit {local_code}\n', encoding="utf-8", newline="\n")
+            f'#!/bin/sh\ncat > "$0.in"\necho x >> "$0.calls"\nexit {local_code}\n', encoding="utf-8", newline="\n")
         (self.hooks / "pre-push.local").chmod(mode)
         (self.tool / "__main__.py.code").write_text(str(tool_code), encoding="utf-8")
         env = dict(os.environ)
         env.pop("LLMORC_DIR", None)
         if env_root:
             env["LLMORC_DIR"] = env_root
-        return subprocess.run(["sh", str(self.hooks / "pre-push"), *args], input="refs/heads/x a refs/heads/x b\n",
+        return subprocess.run(["sh", str(self.hooks / "pre-push"), *args], input=lines,
                               text=True, capture_output=True, env=env, cwd=cwd or self.dir.name, check=False)
 
-    def test_only_a_pushurl_after_the_first_that_differs_from_the_fetch_url_skips_the_checks(self):
+    def repo(self):
+        return str(Path(git_repo(Path(tempfile.mkdtemp(dir=self.dir.name)))))
+
+    def calls(self):
+        def count(path):
+            return len(path.read_text(encoding="utf-8").split()) if path.exists() else 0
+
+        return count(self.hooks / "pre-push.local.calls"), count(self.tool / "__main__.py.calls")
+
+    def verdicts(self, repo):
+        return Path(repo) / ".git" / "precheck-verdicts"
+
+    def test_every_push_url_of_the_same_refs_gets_the_first_run_s_verdict(self):
         github = "git@github.com:o/havne.git"
-        https = "https://github.com/o/havne"
         backup = "backup@backup.example:git/havne.git"
-        fork = "git@github.com:someone/havne.git"
+        orders = [("github then backup", (github, backup)), ("backup then github", (backup, github)),
+                  ("github twice in two spellings", (github, "https://github.com/o/havne"))]
+        for name, urls in orders:
+            for tool, want, again in ((5, 5, 1), (0, 0, 0)):
+                with self.subTest(name, tool=tool):
+                    repo = self.repo()
+                    for leftover in self.hooks.glob("pre-push.local.*"):
+                        leftover.unlink()
+                    (self.tool / "__main__.py.calls").unlink(missing_ok=True)
+                    first = self.run_hook(0, tool, args=("origin", urls[0]), cwd=repo)
+                    self.assertEqual(first.returncode, want, first.stderr)
+                    second = self.run_hook(0, 5 - tool, args=("origin", urls[1]), cwd=repo)
+                    self.assertEqual(second.returncode, again, second.stderr)
+                    self.assertEqual(self.calls(), (1, 1))
+                    if again:
+                        self.assertIn("failed the checks a moment ago", second.stderr)
+
+    def test_a_changed_local_sha_or_an_old_verdict_runs_the_checks_again(self):
+        line = "refs/heads/x {} refs/heads/x {}\n"
         cases = [
-            ("second pushurl", github, [github, backup], backup, False),
-            ("first pushurl", github, [github, backup], github, True),
-            ("first pushurl spelled unlike the url", https, [github, backup], github, True),
-            ("second pushurl when the first is spelled unlike the url", https, [github, backup], backup, False),
-            ("another remote's url", github, [github, backup], fork, True),
-            ("single pushurl equal to the url", github, [github], github, True),
-            ("no pushurl", github, [], github, True),
-            ("url that is no pushurl", github, [github, backup], https, True),
-            ("empty url", github, [github, backup], "", True),
-            ("no url argument", github, [github, backup], None, True),
-            ("no origin remote", None, [], backup, True),
+            ("same local sha, other remote sha", line.format("a", "b"), line.format("a", "c"), 0, (1, 1)),
+            ("other local sha", line.format("a", "b"), line.format("d", "b"), 0, (2, 2)),
+            ("other local ref", line.format("a", "b"), "refs/heads/y a refs/heads/y b\n", 0, (2, 2)),
+            ("verdict past 15 minutes", line.format("a", "b"), line.format("a", "b"), 16 * 60, (2, 2)),
+            ("verdict just under 15 minutes", line.format("a", "b"), line.format("a", "b"), 14 * 60, (1, 1)),
         ]
-        for name, url, pushurls, pushed, runs in cases:
+        for name, first, second, age, want in cases:
             with self.subTest(name):
-                repo = Path(git_repo(Path(tempfile.mkdtemp(dir=self.dir.name))))
-                if url:
-                    subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", url], check=True)
-                for pushurl in pushurls:
-                    subprocess.run(["git", "-C", str(repo), "config", "--add", "remote.origin.pushurl", pushurl],
-                                   check=True)
-                for leftover in (self.hooks / "pre-push.local.in", self.tool / "__main__.py.in"):
-                    leftover.unlink(missing_ok=True)
-                args = ("origin",) if pushed is None else ("origin", pushed)
-                done = self.run_hook(0, 0, args=args, cwd=str(repo))
+                repo = self.repo()
+                for leftover in self.hooks.glob("pre-push.local.*"):
+                    leftover.unlink()
+                (self.tool / "__main__.py.calls").unlink(missing_ok=True)
+                self.run_hook(0, 0, cwd=repo, lines=first)
+                for stored in self.verdicts(repo).iterdir():
+                    then = time.time() - age
+                    os.utime(stored, (then, then))
+                done = self.run_hook(0, 0, cwd=repo, lines=second)
                 self.assertEqual(done.returncode, 0, done.stderr)
-                self.assertEqual((self.hooks / "pre-push.local.in").exists(), runs)
-                self.assertEqual((self.tool / "__main__.py.in").exists(), runs)
+                self.assertEqual(self.calls(), want)
+
+    def test_a_verdict_older_than_a_day_is_pruned_and_a_fresh_one_is_kept(self):
+        repo = self.repo()
+        store = self.verdicts(repo)
+        store.mkdir()
+        for name, age in (("old", 25 * 3600), ("recent", 3600)):
+            (store / name).write_text("pass\n", encoding="utf-8")
+            os.utime(store / name, (time.time() - age,) * 2)
+        self.run_hook(0, 0, cwd=repo)
+        self.assertTrue((store / "recent").exists())
+        self.assertFalse((store / "old").exists())
+        self.assertEqual(len(list(store.iterdir())), 2)
+
+    def test_without_a_git_repository_nothing_is_stored_and_every_run_checks(self):
+        for _ in range(2):
+            self.assertEqual(self.run_hook(0, 0).returncode, 0)
+        self.assertEqual(self.calls(), (2, 2))
 
     def test_stdin_reaches_both_hooks_and_either_failure_fails_the_push(self):
         for local, tool, want in ((0, 0, 0), (3, 0, 3), (0, 5, 5)):
