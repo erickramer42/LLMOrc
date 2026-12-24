@@ -223,7 +223,7 @@ class Reader(unittest.TestCase):
 
     def test_hunks_carry_paths_and_lines(self):
         diff = make_diff([(" ", "a"), ("-", "b"), ("+", "c")], path="p/q.cpp")
-        self.assertEqual(diff_reader.hunks(diff), [diff_reader.Hunk("p/q.cpp", "p/q.cpp", [(" ", "a"), ("-", "b"), ("+", "c")])])
+        self.assertEqual(diff_reader.hunks(diff), [diff_reader.Hunk("p/q.cpp", "p/q.cpp", [(" ", "a"), ("-", "b"), ("+", "c")], 1)])
 
 
 class Wiring(unittest.TestCase):
