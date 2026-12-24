@@ -9,7 +9,7 @@
     {
       "id": "push-main-or-tags",
       "tools": ["shell"],
-      "match": "\\bgit\\b[^;&|\\n]*\\spush\\b[^;&|\\n]*(?:(?:^|[\\s:+]|refs/heads/)main(?=[\\s;&|]|$)|--tags|--follow-tags|--mirror\\b|--all\\b|--prune\\b|refs/tags|--delete\\s+(?:\\S+\\s+)?main\\b)",
+      "match": "\\bgit\\b[^;&|\\n]*\\spush\\b[^;&|\\n]*(?:(?:^|[\\s:+]|refs/heads/)main(?=[\\s;&|'\"]|$)|--tags|--follow-tags|--mirror\\b|--all\\b|--prune\\b|refs/tags|--delete\\s+(?:\\S+\\s+)?main\\b)",
       "message": "no push of main, tags, every branch (--all, --mirror) or a deletion (--delete main, --prune): those are the owner's"
     },
     {

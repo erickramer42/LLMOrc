@@ -6,6 +6,7 @@ from typing import List, NamedTuple, Optional, Set, Tuple
 
 KEEP = frozenset("\\$`")
 SEPARATORS = re.compile(r"[;&|\n(`]")
+SEPARATOR_ONLY = re.compile(r"[\s;&|]*")
 SHELL_NAME = r"(?:bash|sh|zsh|dash|ksh|mksh|ash|yash|fish|csh|tcsh|pwsh|powershell|cmd)(?:\.exe)?"
 EVAL_NAME = r"(?:eval|iex|invoke-expression)"
 WSL_NAME = r"wsl(?:\.exe)?"
@@ -435,6 +436,14 @@ class _Scan:
             text = _ps_unescape(text)
         return self.sub(text, True, mode=mode)
 
+    def code_string(self, quote: str, text: str, close: str, ps_quoted: bool = False) -> None:
+        """A string the shell runs, its code between newlines; an empty or separator-only one stays as its text, so a word
+        it ends keeps the boundary the shell reads."""
+        if SEPARATOR_ONLY.fullmatch(text):
+            self.emit(text, word=True)
+        else:
+            self.emit(quote + "\n" + self.code(text, ps_quoted) + "\n" + close, word=True)
+
     def substitution(self, code: str, mark: str) -> str:
         """The text a substitution's code leaves in place: the code between newlines, or with lift a blank where it stood
         and the code after the whole command, so the words around it stay one command; each after the substitution's
@@ -504,7 +513,7 @@ class _Scan:
             return
         inner = s[i + 1:end]
         if self.string_is_code(end + 1):
-            self.emit("'\n" + self.code(inner) + "\n'", word=True)
+            self.code_string("'", inner, "'")
         elif self.string_is_target():
             self.emit("'" + inner + "'")
         else:
@@ -532,7 +541,7 @@ class _Scan:
         inner = s[i + 1:end] if self.ps else CONTINUATION.sub("", s[i + 1:end])
         if self.string_is_code(end + 1):
             code = inner if self.ps else re.sub(r'\\(["\\$`])', r"\1", inner)
-            self.emit('"\n' + self.code(code, self.ps) + '\n"', word=True)
+            self.code_string('"', code, '"', self.ps)
         elif self.string_is_target():
             self.emit(s[i:end + 1])
         elif not self.targets and ("$(" in inner or "`" in inner and not self.ps) and not self.literal_space(inner):
@@ -590,7 +599,7 @@ class _Scan:
         raw = s[self.i + 2:i]
         text = _ansi(raw)
         if self.string_is_code(i + 1):
-            self.emit("$'\n" + self.code(text) + "\n'", word=True)
+            self.code_string("$'", text, "'")
         elif self.targets or any(c.isspace() for c in text):
             self.emit("$'" + _blank(raw) + "'")
         else:

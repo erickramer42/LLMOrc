@@ -130,6 +130,7 @@ ALLOWED = [
     "echo x > f\ngit rev-parse --git-path hooks", "echo $((1 + (2 * 3)))", "((i = (1) + 2))",
     "echo $((1 + 2)) 'a; git push origin main'", "bash --rcfile cmd -c \"git commit -m 'a -n b'\"",
     "for ((i = 0; i < 3; i++)); do git status; done", "cat <<$'EOF\\0x'\nhi\nEOF\ngit status",
+    "git push -u origin HEAD", "git push origin dispatch/main-fix", "git push origin maintenance",
 ]
 ALLOWED_POWERSHELL = ["bash -c \"echo `$HOME; git status\"", "cmd /c \"git log -n 1\"", "git commit -m \"a`tb\""]
 READ_AS_RUN = [
@@ -167,6 +168,15 @@ READ_AS_RUN = [
     ("PowerShell", "cmd /c \"git pu`sh -f\"", "force-push"),
     ("PowerShell", "cmd /c \"git push origin ma`in\"", "job-no-trunk-or-tag-push"),
     ("Bash", "bash -c \"cat <<\\$'EOF\\0x'\nhi\nEOF\ngit push -f\"", "force-push"),
+    ("Bash", "eval \"cmd //c \"git push origin main\"\"", "job-no-trunk-or-tag-push"),
+    ("Bash", "eval \"cmd //c \"git push origin main\"\"", "push-main-or-tags"),
+    ("Bash", "eval \"cmd //c \"git push origin main\"\" ", "job-no-trunk-or-tag-push"),
+    ("Bash", "x=1; eval \"cmd //c \"git push origin main\"\"", "job-no-trunk-or-tag-push"),
+    ("Bash", "eval \"cmd //c \"git push origin main\";\"", "job-no-trunk-or-tag-push"),
+    ("Bash", "cd /tmp && eval \"cmd //c \"git push origin main\"\" # done", "push-main-or-tags"),
+    ("Bash", "eval \"cmd //c \"git push origin master\"\"", "job-no-trunk-or-tag-push"),
+    ("Bash", "eval \"cmd //c \"git push origin dev\";\"", "job-no-trunk-or-tag-push"),
+    ("Bash", "eval 'cmd //c 'git push origin dev''", "job-no-trunk-or-tag-push"),
 ]
 
 
