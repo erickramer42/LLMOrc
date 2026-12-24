@@ -60,8 +60,9 @@ def new_record(item_id: str, kind: str, text: str, model: str, effort: str, safe
 
 
 def is_docs(rec: dict) -> bool:
-    """Whether the job is a docs job: its line is tagged docs or sits in area=docs."""
-    return bool(rec.get("docs")) or rec.get("area") == "docs"
+    """Whether the job is a docs job: its line is tagged docs or sits in area=docs, unless a fix round turned it into a code job
+    (`docs_turned`: its diff was not docs-only, so it prepares, builds and verifies in full)."""
+    return not rec.get("docs_turned") and (bool(rec.get("docs")) or rec.get("area") == "docs")
 
 
 def write(state_dir: Path, rec: dict, sleep: Callable[[float], None] = time.sleep) -> None:
@@ -156,6 +157,8 @@ def carry(new: dict, rec: dict) -> dict:
     """A later round of the same job keeps its branch, its batch, the branch it was cut from, and the batch it left with the
     head of the earlier members' commits."""
     new.update(branch=rec["branch"], batch=rec.get("batch"), base=rec.get("base"), docs=bool(rec.get("docs")))
+    if rec.get("docs_turned"):
+        new["docs_turned"] = True
     if rec.get("left_batch"):
         new.update(left_batch=rec["left_batch"], left_from=rec.get("left_from"))
     return new

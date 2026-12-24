@@ -15,6 +15,7 @@ from tasks import (
     dispatch_batch,
     dispatch_batch_run,
     dispatch_config,
+    dispatch_docs,
     dispatch_drop,
     dispatch_end,
     dispatch_env,
@@ -331,6 +332,9 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
         return _reread(cfg, hub, rec, others, number, say, notify, asked)
     if rec["state"] == "unverified":
         say(dispatch_run.recheck(cfg, hub, rec, records, others, notify, popen))
+        return 0
+    if asked and dispatch_docs.not_docs_only(rec):
+        say(dispatch_run.start_fix(cfg, hub, rec, records, dispatch_docs.turn_to_code(rec, {}), notify, popen, extra, asked))
         return 0
     changes = dispatch_end.handle(cfg, hub, rec, others, asked, takes and dispatch_own.stays(rec))
     problem = changes.get("trouble")

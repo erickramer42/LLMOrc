@@ -447,6 +447,7 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     new = dispatch_state.new_record(rec["item"], "fix", rec["text"], model, _raised(first["effort"], rnd),
                                     False, rec["area"], rec["round"] + 1, rec.get("intent"))
     dispatch_state.carry(new, rec)
+    dispatch_docs.turn_to_code(rec, new)
     new.update(pr=rec["pr"], head=rec["head"], lane=rec["lane"], note=problem, prev_worktree=rec.get("worktree"), **scope,
                **({"fix_asked": True} if asked and not scope else {}))
     if not launch(cfg, new, popen):
