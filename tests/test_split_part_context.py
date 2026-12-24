@@ -169,7 +169,7 @@ class PartContextTests(base.SplitTestCase):
         with self.assertRaisesRegex(TaskError, "elsewhere goes with whole"):
             self.post_read(elsewhere=["core/b.cpp"])
         self.assertNotIn("elsewhere", kinds.spec(kinds.LARGE_DIFF_READ, "ld13")["instructions"])
-        self.assertEqual(kinds.LARGE_DIFF_READ_VERSION, "ld14")
+        self.assertEqual(kinds.LARGE_DIFF_READ_VERSION, "ld15")
         self.assertEqual((worker_pool.POOL_PROMPT_VERSION, worker_pool.CACHE_ORDER_PROMPT_VERSION),
                          ("wp9", "wp9-diff-first"))
 

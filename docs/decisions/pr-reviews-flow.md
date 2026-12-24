@@ -254,7 +254,7 @@ sent once as `#<n> <head8> | merge-ready: approved and green | <pass line>`. A p
   waiter stays. A `gh` failure keeps the waiter and exits 1. Each result its own session took is also copied to the
   project's inbox, and a copy no pipe takes is retried (ADR-0082).
 
-**Versions.** `review_rules` `r16`; blocker checks `bc1`; `second_read` `sr4`; `large_diff_read` `ld14` (ADR-0117,
+**Versions.** `review_rules` `r16`; blocker checks `bc1`; `second_read` `sr4`; `large_diff_read` `ld15` (ADR-0117,
 ADR-0137; the board keeps earlier instructions for reads in flight); the pool's prompt `wp9`. No rule here changes
 `JUDGE_VERSION`.
 

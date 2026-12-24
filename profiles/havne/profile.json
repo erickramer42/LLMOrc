@@ -1,7 +1,7 @@
 {
   "name": "havne",
   "comments": "forbidden",
-  "prompt_version": "v11.3-design-intent",
+  "prompt_version": "v11.4-marked-intent",
   "texts": {
     "reviewer": "reviewer.txt",
     "impl_scope": "impl_scope.txt",
