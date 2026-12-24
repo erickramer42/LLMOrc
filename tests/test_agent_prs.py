@@ -117,6 +117,18 @@ class LinesTest(Run):
             "review REQUEST_CHANGES at c3c3c3c3 (not the head) | hold: waiting on a design call",
             "#9 b2b2b2b2 move: owner BLOCKED | red 0 | 1 pending | review APPROVE at the head"])
 
+    def test_a_review_held_for_its_text_reads_as_held_and_not_posted_with_its_text_hold(self):
+        record(self.records, 9, HEAD9, "APPROVE", text_held=True, held_body="A robust fix.")
+        (self.records / "text_holds.json").write_text(json.dumps({"app": {"7": {
+            "head": HEAD7, "what": "the comment", "digest": "d", "released": "d", "waits": "checks failed"}}}),
+            encoding="utf-8")
+        _, out, _, _ = self.run_prs("--project", "app")
+        seven, nine = out.splitlines()[1:]
+        self.assertIn("| hold: text check: the comment held for a person at a1a1a1a1a1a1", seven)
+        self.assertIn("move: reviewer", nine)
+        self.assertIn("review APPROVE held for its text at the head, not posted | hold: text check: the APPROVE",
+                      nine)
+
     def test_the_project_excuses_its_unrun_cancels_and_a_bare_repo_excuses_none(self):
         _, out, _, _ = self.run_prs("--project", "app")
         self.assertIn("red 1: tidy | 0 pending, 1 excused", out)
@@ -195,6 +207,7 @@ class WhoseTest(unittest.TestCase):
             ("red, even approved at the head", pull("APPROVE", failed=["tidy=failure"]), "author"),
             ("held for the owner", pull(hold=pr_escalate.HOLD + "decide it"), "owner"),
             ("held otherwise", pull("APPROVE", hold="a design call"), "reviewer"),
+            ("an approval held for its text", pull("APPROVE", text_held=True), "reviewer"),
             ("approved at the head", pull("APPROVE"), "owner"),
             ("approved with auto-merge set", pull("APPROVE", auto_merge=True), "checks"),
             ("changes requested at the head", pull("REQUEST_CHANGES"), "author"),

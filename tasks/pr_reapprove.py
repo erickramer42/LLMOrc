@@ -88,6 +88,9 @@ def _fix_base(proj: Project, posted: List[dict], head: str) -> dict:
     if record["review"]["event"] != APPROVE:
         raise NotEligible(f"the latest review this head descends from, at {record['head'][:12]}, "
                           f"is a {record['review']['event']}: run pr-submit")
+    if record["review"].get("text_held"):
+        raise NotEligible(f"the APPROVE at {record['head'][:12]} never posted, its text held for a person: "
+                          "run pr-submit")
     return record
 
 
@@ -256,6 +259,9 @@ def reapprove(board: Board, project: str, number: int, gh: Optional[GitHub] = No
         prior = same[0] if same else _fix_base(proj, _posted(board, proj.github, number), head)
     except ProjectError as exc:
         raise TaskError(f"{exc}; fetch the pull request's head into the clone") from None
+    if same and same[0]["review"]["event"] == APPROVE and same[0]["review"].get("text_held"):
+        raise NotEligible(f"the APPROVE at {prior['head'][:12]} never posted, its text held for a person: "
+                          "run pr-submit")
     if same and same[0]["review"]["event"] != APPROVE:
         kept = pr_patch_id.keep(board, proj, gh, number, head, same[2], prior, same[1])
         if kept:

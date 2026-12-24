@@ -324,8 +324,9 @@ def _save(path: Path, record: dict) -> None:
 def _post(gh: GitHub, proj: Project, number: int, head: str, event: str, body: str, kept: bool = True) -> dict:
     """The posted review. One the text check holds is the posted review as its record keeps it, with the body
     actually posted (the fixed words in place of a REQUEST_CHANGES, nothing for another event), text_held and the
-    held body, so every reader of the records sees what it would see had the review posted; text_release posts
-    the held body once a person releases it. A review kept nowhere as a record's review (kept False) raises
+    held body, so every reader of the records sees what it would see had the review posted; once a person releases
+    it, its route runs again (text_release) and the text check lets that body through. A review kept nowhere as a
+    record's review (kept False) raises
     TextHeld instead, its route run again once released."""
     _denied(proj, body)
     try:

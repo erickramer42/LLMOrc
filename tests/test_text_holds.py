@@ -19,14 +19,15 @@ from tasks import (  # noqa: E402
     dispatch_state,
     post_text,
     pr_armed_approval,
-    pr_carry,
     pr_github,
+    pr_hand_check,
     pr_labels,
+    pr_reapprove,
     pr_review,
     pr_watch,
-    text_release,
 )
 from tasks.pr_review import APPROVE, COMMENT, REQUEST_CHANGES  # noqa: E402
+from tasks.projects import load_project  # noqa: E402
 from test_pr_labels import NAMES, LabelGh  # noqa: E402
 from test_pr_review import PullTestCase, blocker  # noqa: E402
 from test_tasks import _git  # noqa: E402
@@ -317,34 +318,60 @@ class HeldTexts(PullTestCase):
         self.answer(first.split()[3], [blocker(severity="concern", claim=WORDY)])
         self.assertIn("held: text check: the APPROVE review", self.watch()[0])
 
-    def test_a_released_approval_waits_where_a_first_post_would_not_approve_and_posts_once_it_would(self):
+    def record(self):
+        path = pr_review.record_path(self.board, "owner/demo", 5, self.head)
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def test_a_released_approval_waits_on_the_heads_step_run_again_and_posts_when_that_step_does(self):
         self.held_approve()
         self.fake.pull["auto_merge"] = None
         pr_watch.hold(self.board, "demo", 5, None)
-        records, red = self.board.dir.parent, {"statuses": [{"context": "ci-result", "state": "failure"}]}
-        green = self.fake.status
-        steps = [("a red head", lambda: setattr(self.fake, "status", red), "failed ci-result=failure"),
-                 ("a draft", lambda: (setattr(self.fake, "status", green), self.fake.pull.update(draft=True)),
-                  "#5 is a draft"),
-                 ("a label since", lambda: (self.fake.pull.update(draft=False),
-                                            self.fake.pull.update(labels=[{"name": "safety"}])), "labeled safety")]
-        for name, change, why in steps:
-            with self.subTest(name):
-                change()
-                line, = pr_watch.watch_once(self.board, "demo", self.gh, drafts=True)
-                self.assertIn(f"not posted: the released APPROVE at {self.head[:12]} waits", line)
-                self.assertNotIn("ready", line)
-                said = post_text.holding(records, "demo", 5, self.head)
-                self.assertIn(why, said)
-                self.assertIn("it posts once that passes, and the release stands until then or until the head moves",
-                              said)
-                self.assertEqual(pr_watch.hold(self.board, "demo", 5, None), {})
-                self.assertEqual(post_text.holding(records, "demo", 5, self.head), said)
-                self.assertEqual(self.dispatch()[0]["state"], "held")
-                self.assertEqual(self.posted(), [])
-        self.fake.pull["labels"] = []
+        records, green = self.board.dir.parent, self.fake.status
+        self.fake.status = RED
+        line, = self.watch()
+        self.assertIn(f"not posted: the released APPROVE at {self.head[:12]} waits, as a first post would: "
+                      "checks failed", line)
+        self.assertNotIn("ready", line)
+        said = post_text.holding(records, "demo", 5, self.head)
+        self.assertIn("released, not posted, the step at this head said: ", said)
+        self.assertIn("pr-hold --project demo --pr 5 --release` again, once no hand or label reason is left, ends",
+                      said)
+        self.assertTrue(pr_review.text_held(self.record()))
+        self.assertEqual((self.dispatch()[0]["state"], self.posted()), ("held", []))
+        self.fake.status = green
         self.assertIn("posted: APPROVE", self.watch()[0])
         self.assertEqual(([e for e, _ in self.posted()], post_text.entry(records, "demo", 5)), ([APPROVE], None))
+
+    def test_a_released_approval_the_heads_step_now_decides_otherwise_is_not_posted_and_that_step_holds_its_own(self):
+        changes = [("a draft", lambda: self.fake.pull.update(draft=True)),
+                   ("a label since", lambda: self.fake.pull.update(labels=[{"name": "safety"}]))]
+        for name, change in changes:
+            with self.subTest(name):
+                self.doCleanups()
+                self.setUp()
+                self.held_approve()
+                pr_watch.hold(self.board, "demo", 5, None)
+                change()
+                line, = pr_watch.watch_once(self.board, "demo", self.gh, drafts=True)
+                self.assertIn("held: text check: the COMMENT review", line)
+                self.assertEqual(self.posted(), [])
+                self.assertEqual((self.record()["review"]["event"], post_text.entry(self.board.dir.parent, "demo", 5)
+                                  .get("released")), (COMMENT, None))
+
+    def test_a_released_approval_whose_blocker_a_hand_check_then_confirms_is_not_posted(self):
+        self.configure(hand_check_blockers=True)
+        proj = load_project("demo", self.projects)
+        first, = self.watch()
+        self.answer(first.split()[3], [blocker(claim=WORDY)])
+        self.watch()
+        pr_hand_check.check_blocker(self.board, proj, 5, self.head, 0, "refuted", "count is bounded by the guard",
+                                    "int count = 0;")
+        self.assertIn("held: text check: the APPROVE review", self.watch()[0])
+        pr_watch.hold(self.board, "demo", 5, None)
+        pr_hand_check.check_blocker(self.board, proj, 5, self.head, 0, "confirmed", "count passes the guard",
+                                    "int count = 0;")
+        self.assertIn("held: text check: the REQUEST_CHANGES review", self.watch()[0])
+        self.assertEqual(self.posted(), [(REQUEST_CHANGES, post_text.fixed(5))])
 
     def test_a_released_owner_armed_approval_waits_once_the_owner_turns_auto_merge_off(self):
         self.configure(owner="the-owner")
@@ -356,10 +383,10 @@ class HeldTexts(PullTestCase):
             self.assertIn("held: text check: the APPROVE review", self.watch()[0])
             self.fake.pull["auto_merge"] = None
             pr_watch.hold(self.board, "demo", 5, None)
-            self.assertIn("waits, as a first post would: GitHub names no one who armed auto-merge", self.watch()[0])
+            self.assertIn("waits, as a first post would: the owner's arming no longer stands", self.watch()[0])
             self.assertEqual([e for e, _ in self.posted()], [COMMENT])
             self.fake.pull["auto_merge"] = {"merge_method": "merge", "enabled_by": {"login": "the-owner"}}
-            self.assertIn("posted: APPROVE", self.watch()[0])
+            self.assertIn("owner-armed approval posted at", self.watch()[0])
         self.assertEqual([e for e, _ in self.posted()], [COMMENT, APPROVE])
 
     def test_a_held_retraction_is_kept_so_a_clean_title_after_its_release_posts_the_approval_again(self):
@@ -387,12 +414,21 @@ class HeldTexts(PullTestCase):
         pr_watch._text_held(self.board, pr_review.github_project(self.board, "demo"), pull,
                             held_error("A robust retraction."))
         pr_watch.hold(self.board, "demo", 5, None)
-        self.assertIn("no step at this head posts the released text", self.watch()[0])
-        said = post_text.holding(records, "demo", 5, self.head)
-        self.assertIn("pr-hold --project demo --pr 5 --release` again ends the hold", said)
+        self.assertIn("released, not posted, the step at this head said: reviewed: APPROVE", self.watch()[0])
         self.assertEqual(pr_watch.hold(self.board, "demo", 5, None), {})
         self.assertEqual((post_text.holding(records, "demo", 5, self.head), [e for e, _ in self.posted()]),
                          (None, [APPROVE]))
+
+    def test_a_second_release_of_a_waiting_approval_ends_its_hold_and_drops_the_held_text(self):
+        self.held_approve()
+        pr_watch.hold(self.board, "demo", 5, None)
+        self.fake.status = RED
+        self.assertIn("waits, as a first post would", self.watch()[0])
+        self.assertEqual(pr_watch.hold(self.board, "demo", 5, None), {})
+        self.assertEqual((post_text.entry(self.board.dir.parent, "demo", 5), self.record()["review"]), (None, None))
+        self.fake.status = {"statuses": [{"context": "ci-result", "state": "success"}]}
+        self.assertIn("held: text check: the APPROVE review", self.watch()[0])
+        self.assertEqual(self.posted(), [])
 
     def test_a_released_approval_takes_the_first_post_decision_from_the_snapshot_the_pass_took_at_its_start(self):
         self.held_approve()
@@ -405,34 +441,22 @@ class HeldTexts(PullTestCase):
             return real(board, *args, **kw)
         with mock.patch.object(pr_labels, "handle", side_effect=cleared):
             line, = self.watch()
-        self.assertIn("waits, as a first post would: the checks", line)
+        self.assertIn("waits, as a first post would: checks failed", line)
         self.assertEqual(self.posted(), [])
 
-    def test_a_released_approval_waits_once_its_reader_is_no_longer_one_of_the_projects_workers(self):
+    def test_a_released_approval_whose_reader_left_the_projects_workers_errs_as_a_first_post_does(self):
         self.held_approve()
         self.configure(workers=["someone-else"])
         pr_watch.hold(self.board, "demo", 5, None)
-        self.assertIn("waits, as a first post would: #5 was read by lumo, not one of demo's workers", self.watch()[0])
+        self.assertIn("error: #5 was read by lumo, not one of demo's workers", self.watch()[0])
         self.assertEqual(self.posted(), [])
+        self.assertTrue(pr_review.text_held(self.record()))
 
-    def test_a_released_reapproval_waits_on_a_label_with_no_carry_and_on_reviews_contesting_its_carry(self):
-        self.held_approve()
-        proj, old = pr_review.github_project(self.board, "demo"), "f" * 40
-        contested = "review 9 requests changes at ffffffffffff"
-        cases = [("labeled, no carry", ["safety"], None, None, "labeled safety, where a first post at this head reads"),
-                 ("labeled, carried, contested", ["safety"], {"rule": "merges"}, contested, contested),
-                 ("carried, contested", [], {"rule": "merges"}, contested, contested),
-                 ("labeled, carried", ["safety"], {"rule": "merges"}, None, ""),
-                 ("no label, no carry", [], None, None, "")]
-        for name, labels, carried, refused, want in cases:
-            with self.subTest(name):
-                self.fake.pull["labels"] = [{"name": n} for n in labels]
-                record = {"reapproved_from": old, "task_id": None, "review": {"event": APPROVE, "held_body": "x"},
-                          **({"carried": carried} if carried else {})}
-                with mock.patch.object(pr_carry, "refusal", return_value=refused) as carry:
-                    got = text_release.refusal(self.board, proj, self.gh, 5, self.head, record)
-                self.assertTrue(want in got if want else got == "", got)
-                self.assertEqual(carry.call_args[0][-1] if carry.called else None, old if carried else None)
+    def test_a_new_head_is_never_reapproved_from_an_approval_held_for_its_text(self):
+        posted = [{"head": "a" * 40, "review": {"event": APPROVE, "posted_utc": "x", "text_held": True}}]
+        proj = mock.Mock(git=lambda *args: "a" * 40 if args[0] == "merge-base" else "1")
+        with self.assertRaisesRegex(pr_reapprove.NotEligible, "never posted, its text held"):
+            pr_reapprove._fix_base(proj, posted, "b" * 40)
 
     def test_the_dispatcher_holds_a_head_whose_record_keeps_its_review_held_with_no_held_text_left(self):
         self.held_approve()

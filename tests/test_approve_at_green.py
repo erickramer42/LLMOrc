@@ -314,7 +314,7 @@ class ApproveAtGreenTests(PullTestCase):
                       pr_watch.watch_once(self.board, "demo", self.gh)[0])
         self.assertEqual(self.fake.posted, [])
         self.configure(approval_rule=RULE)
-        self.assertIn("posted: APPROVE", pr_watch.watch_once(self.board, "demo", self.gh)[0])
+        self.assertIn(f"approved #5 at {self.head[:12]}", pr_watch.watch_once(self.board, "demo", self.gh)[0])
         self.assertEqual([(p["event"], p["body"]) for p in self.fake.posted], [(APPROVE, wordy)])
 
     def test_a_clean_approval_over_a_held_comment_clears_that_hold_once_released(self):

@@ -29,6 +29,8 @@ class TextHeld(Exception):
         self.what, self.text, self.findings = what, text, list(findings)
         self.standing: Optional[dict] = None
         self.at: Optional[Tuple[str, int, str]] = None
+        self.before: Optional[dict] = None
+        self.before_known = False
         first = self.findings[0]
         super().__init__(f"{what} held for a person, nothing posted: {len(self.findings)} text findings, "
                          f"line {first.line} {first.rule}")
@@ -128,7 +130,9 @@ def _write(records: Path, data: dict) -> None:
 
 
 def record(records: Path, project: str, number: int, head: str, held: TextHeld) -> str:
-    """Keeps the held text, with each finding and its fix, under the project and pull request: the newest hold only.
+    """Keeps the held text, with each finding and its fix, under the project and pull request: the newest hold only,
+    with the head record as it was before the held post (before, when the holder knew it; kept from the hold it
+    replaces when that held the same text at the same head).
     A file that cannot be read is moved aside to text_holds.json.bad (a stamped name when that is taken) and started
     again, so it never stops a hold, and holding() then holds every pull request until a person removes it; the note
     saying so, or ""."""
@@ -141,10 +145,15 @@ def record(records: Path, project: str, number: int, head: str, held: TextHeld) 
             bad = bad.with_name(f"{bad.name}-{now.strftime('%Y%m%dT%H%M%S%f')}")
         path(records).replace(bad)
         data, note = {}, f"; {exc}, kept as {bad.name}"
-    data.setdefault(project, {})[str(number)] = {
-        "head": head, "what": held.what, "held_utc": now.isoformat(timespec="seconds"),
-        "findings": [{"line": f.line, "rule": f.rule, "text": f.text, "fix": f.fix} for f in held.findings],
-        "text": held.text, "digest": digest(held.text), **({"standing": held.standing} if held.standing else {})}
+    old = data.get(project, {}).get(str(number)) or {}
+    new = {"head": head, "what": held.what, "held_utc": now.isoformat(timespec="seconds"),
+           "findings": [{"line": f.line, "rule": f.rule, "text": f.text, "fix": f.fix} for f in held.findings],
+           "text": held.text, "digest": digest(held.text), **({"standing": held.standing} if held.standing else {})}
+    if held.before_known:
+        new["before"] = held.before
+    elif "before" in old and (old.get("digest"), old.get("head")) == (new["digest"], head):
+        new["before"] = old["before"]
+    data.setdefault(project, {})[str(number)] = new
     _write(records, data)
     return note
 
@@ -159,26 +168,24 @@ def release(records: Path, project: str, number: int) -> None:
         _write(records, data)
 
 
-def waits(records: Path, project: str, number: int, why: Optional[str], ends: bool = False) -> None:
-    """Keeps on a released hold why no step posts its text now (holding says it), or drops that with why None; ends
-    when no step at the head posts the text at all, so a second release ends the hold (end_released)."""
+def waits(records: Path, project: str, number: int, why: Optional[str]) -> None:
+    """Keeps on a released hold what the head's step did instead of posting its text (holding says it), or drops that
+    with why None."""
     data = load(records)
     found = data.get(project, {}).get(str(number))
-    if not found or not found.get("released"):
-        return
-    kept = {k: v for k, v in found.items() if k not in ("waits", "ends")}
-    new = {**kept, **({"waits": why} if why else {}), **({"ends": True} if why and ends else {})}
-    if new != found:
-        data[project][str(number)] = new
+    if found and found.get("released") and found.get("waits") != why:
+        if why:
+            found["waits"] = why
+        else:
+            found.pop("waits", None)
         _write(records, data)
 
 
 def end_released(records: Path, project: str, number: int) -> bool:
-    """Clears the pull request's hold when a person released it already and no step at its head posts the text (waits
-    with ends), which a second release asks; whether it did. A release a step waits on stands until its text posts or
-    the head moves."""
+    """Clears the pull request's hold when a person released it already, which a second release asks; whether it
+    did."""
     found = load(records).get(project, {}).get(str(number))
-    if not found or not found.get("released") or not found.get("ends"):
+    if not found or not found.get("released"):
         return False
     clear(records, project, number)
     return True
@@ -275,12 +282,11 @@ def holding(records: Path, project: str, number: int, head: str, shown: Optional
     if not found:
         return _record_held(shown, head)
     pending = "; released, held until that review posts" if found.get("released") else ""
-    if found.get("released") and found.get("waits") and found.get("ends"):
-        pending = (f"; released, not posted while {found['waits']}: "
-                   f"`python -m tasks pr-hold --project {project} --pr {number} --release` again ends the hold")
-    elif found.get("released") and found.get("waits"):
-        pending = (f"; released, not posted while {found['waits']}: it posts once that passes, and the release "
-                   "stands until then or until the head moves")
+    if found.get("released") and found.get("waits"):
+        pending = (f"; released, not posted, the step at this head said: {found['waits']}; it posts when that step "
+                   "posts this very text, and "
+                   f"`python -m tasks pr-hold --project {project} --pr {number} --release` again, once no hand or "
+                   "label reason is left, ends the hold and drops the held text")
     return f"{TEXT}{found.get('what')} held for a person at {str(found.get('head'))[:12]}{pending}"
 
 

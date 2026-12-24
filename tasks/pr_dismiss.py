@@ -47,7 +47,7 @@ def _no_blocker(board: Board, proj: Project, record: dict, view: dict) -> bool:
 
 def _stale(board: Board, repo: str, number: int, record: dict) -> Dict[int, str]:
     """Each REQUEST_CHANGES the records hold, at any head, posted before the
-    head's review: its id and head, a fixed-words one posted for a held review (text_release.post_released) as well."""
+    head's review: its id and head, a fixed-words one posted for a held review (fixed) as well."""
     posted = record["review"]["posted_utc"]
     out = {}
     for _, other in pr_review.pr_records(board, repo, number):
