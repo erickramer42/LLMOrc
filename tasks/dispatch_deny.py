@@ -48,6 +48,9 @@ def builtin(trunk: str) -> List[dict]:
          "message": VERDICT_TOLD},
         {"id": "job-no-verdict-store-edit", "tools": ["edit"], "match": VERDICT_STORE,
          "message": VERDICT_TOLD},
+        {"id": "job-no-batch-apply", "tools": ["shell"], "match": r"(?i)\bagent_tools\b[^\n]*\bbatch\b[^\n;&|]*--apply\b",
+         "message": "never run agent_tools batch --apply: its passes skip a later verify and precheck; a job verifies "
+                    "its own tree with the project's verify"},
         {"id": "job-no-git-config-indirection", "tools": ["shell"], "match": CONFIG_INDIRECTION,
          "message": "never set a git alias, include a config file, set a push refspec or push.default, set GIT_CONFIG_*, HOME, "
                     "USERPROFILE or XDG_CONFIG_HOME, or build a git config key from a variable: each carries a hook skip or a "

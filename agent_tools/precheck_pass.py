@@ -1,4 +1,4 @@
-"""The pre-push pass a push's other URLs reuse: precheck stores one only when it checked every pushed ref, keyed by what it checked."""
+"""The passes a later run reuses, keyed by what was checked: precheck's pre-push pass for a push's other URLs, and a batch verify's pass for each member's own verify."""
 
 import hashlib
 import json
@@ -32,14 +32,10 @@ def scope(project: str, section: dict, compile_db: str, tool_root: str) -> dict:
             "tool": os.path.normcase(str(Path(tool_root).resolve()))}
 
 
-def where(repo: str, lines: List[str], run: precheck.Runner = precheck.run_process,
-          checker: Optional[dict] = None) -> Optional[Path]:
-    """The pass file of these refs at this checkout's HEAD and base under this checker; None unless all are checked."""
-    refs = [precheck_hook.parse(line) for line in lines if line.strip()]
+def _state(run: precheck.Runner, repo: str) -> Optional[Tuple[str, str, str, str]]:
+    """(HEAD, resolved toplevel, git common directory, base) of a checkout whose tree matches HEAD; None otherwise."""
     try:
         head = _git(run, repo, ["rev-parse", "--verify", "HEAD^{commit}"])
-        if not refs or any(ref is None or ref[1] != head for ref in refs):
-            return None
         if _git(run, repo, ["status", "--porcelain", "--untracked-files=normal"]):
             return None
         top = os.path.normcase(str(Path(_git(run, repo, ["rev-parse", "--show-toplevel"])).resolve()))
@@ -47,11 +43,48 @@ def where(repo: str, lines: List[str], run: precheck.Runner = precheck.run_proce
         base, checked, _ = precheck.resolve_range(run, repo, f"{precheck_hook.DEFAULT_BASE}..{head}")
     except precheck.PrecheckError:
         return None
-    if checked != head:
+    return (head, top, common, base) if checked == head else None
+
+
+def _file(common: str, key: dict) -> Path:
+    return Path(common) / FOLDER / hashlib.sha256(json.dumps(key, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def where(repo: str, lines: List[str], run: precheck.Runner = precheck.run_process,
+          checker: Optional[dict] = None) -> Optional[Path]:
+    """The pass file of these refs at this checkout's HEAD and base under this checker; None unless all are checked."""
+    refs = [precheck_hook.parse(line) for line in lines if line.strip()]
+    found = _state(run, repo) if refs and all(ref is not None for ref in refs) else None
+    if found is None or any(ref[1] != found[0] for ref in refs):
         return None
-    key = {"refs": [ref[:3] for ref in refs], "head": head, "top": top, "base": base, "checker": checker or {}}
-    digest = hashlib.sha256(json.dumps(key, sort_keys=True).encode("utf-8")).hexdigest()
-    return Path(common) / FOLDER / digest
+    head, top, common, base = found
+    return _file(common, {"refs": [ref[:3] for ref in refs], "head": head, "top": top, "base": base,
+                          "checker": checker or {}})
+
+
+def verified(repo: str, checker: dict, head: str, run: precheck.Runner = precheck.run_process) -> Optional[Path]:
+    """The batch verify pass file of this checkout at `head` and its base under a verify scope, keyed as a push's pass
+    with no refs; None when HEAD is another commit or the tree differs from it."""
+    found = _state(run, repo)
+    if found is None or found[0] != head:
+        return None
+    _, top, common, base = found
+    return _file(common, {"refs": [], "head": head, "top": top, "base": base, "checker": checker})
+
+
+def verify_scope(project: str, queue: str, mode: str, extra: List[str], config: dict, tool_root: str) -> dict:
+    """What a batch verify ran: the project, the turn queue, its mode and arguments, a sha256 of the queue's commands
+    and environment, and the tool's root."""
+    text = json.dumps(config, sort_keys=True, default=str)
+    return {"project": project, "verify": queue, "mode": mode, "extra": list(extra),
+            "config": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+            "tool": os.path.normcase(str(Path(tool_root).resolve()))}
+
+
+def keep(path: Path, now: float) -> None:
+    """Stores a pass at the path and prunes its folder of passes older than a day."""
+    _keep(path, now)
+    _prune(path.parent, now)
 
 
 def stamp(path: Path) -> Optional[float]:

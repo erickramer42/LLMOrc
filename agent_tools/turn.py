@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -18,6 +19,8 @@ from agent_tools import (
     lane_config,
     lane_status,
     mutants,
+    precheck_hook,
+    precheck_pass,
     proc_tree,
     test_lock,
     turn_locks,
@@ -47,6 +50,7 @@ class Plan:
     rule: build_slots.Rule = field(default_factory=build_slots.Rule)
     rules: dict = field(default_factory=dict)
     route: dict | None = None
+    pass_s: float = float(precheck_pass.WINDOW)
 
 
 def load(proj, queue: str | None) -> tuple[Path, Plan]:
@@ -97,11 +101,14 @@ def load(proj, queue: str | None) -> tuple[Path, Plan]:
         rules = build_slots.parse(section.get("slots"), queues)
     except build_slots.SlotError as exc:
         raise TurnError(str(exc)) from None
+    kept = section.get("batch_pass_s", precheck_pass.WINDOW)
+    if isinstance(kept, bool) or not isinstance(kept, (int, float)) or kept <= 0:
+        raise TurnError("turn.batch_pass_s is a number of seconds above 0: how long a batch verify's pass holds")
     root = lane_status.configured_dir(proj, "verify_dir")
     if root is None:
         raise TurnError("lanes.json has no status.verify_dir: set the state folder the lock lives in")
     return root, Plan(name, commands, None if passes is None else tuple(passes), dict(env), float(stale), float(floor),
-                      float(wait), rules[entry.get("slot", build_slots.DEFAULT)], rules, entry.get("route"))
+                      float(wait), rules[entry.get("slot", build_slots.DEFAULT)], rules, entry.get("route"), float(kept))
 
 
 def slot_rules(proj) -> dict:
@@ -141,6 +148,8 @@ class Run:
     mode: str
     steps: list = field(default_factory=list)
     rc: int = 0
+    skip: object = None
+    reused: str = ""
 
 
 def build_args(extra: list[str], passes: tuple | None) -> list[str]:
@@ -183,7 +192,12 @@ def execute(q: test_lock.Queue, argv: list[str], cwd: str, env: dict, run: Run, 
     """The command run with the locks marked as its pid, its line and exit added to the run's steps; with `watch`,
     stopped as soon as the test lock `q` holds is lent to a nested build that is gone without taking it back. A stop
     (an interrupt, a stop signal, this process ending) ends the command's whole tree, a wsl.exe script's Linux
-    processes too (`proc_tree`)."""
+    processes too (`proc_tree`). A run whose `skip` finds a batch verify's pass for the tree runs no command from then on."""
+    if run.skip is not None:
+        run.reused = run.reused or run.skip()
+        if run.reused:
+            run.steps.append(f"{' '.join(argv)[:STEP_CHARS]} not run: {run.reused}")
+            return 0
     try:
         tree = proc_tree.start(mutants.with_git_bash(argv), cwd, env, popen)
     except (OSError, mutants.PlanError) as exc:
@@ -224,13 +238,13 @@ def _text(argv: list[str]) -> str:
 
 def turn(q: test_lock.Queue, plan: Plan, mode: str, extra: list[str], cwd: str, branch: str, env: dict,
          popen=proc_tree.popen, say=print, build: build_lock.BuildLock | None = None,
-         with_build: bool = False) -> Run:
+         with_build: bool = False, skip=None) -> Run:
     """The mode's steps: split (build in the build slot, then the test command locked), whole (the slot, its memory
     floor and the test lock together), build, tests, run (with_build: the slot too) or build-lock (extra alone in the
     build slot). The slot is the queue's own; a step that needs both takes them together, so it never holds one while
-    it waits on the other."""
+    it waits on the other. `skip` (batch_skip's) is asked as each step starts, once its locks are held."""
     cmd = plan.commands
-    run = Run(mode)
+    run = Run(mode, skip=skip)
     prio = _priority(q, branch, env)
     slot = build or slot_lock(q, plan, env)
     if prio:
@@ -295,7 +309,7 @@ def turn(q: test_lock.Queue, plan: Plan, mode: str, extra: list[str], cwd: str, 
         run.rc = locked(cmd["test"] + extra)
     else:
         built = slotted(cmd["build"] + build_args(extra, plan.build_passes)) if "build" in cmd else 0
-        run.rc = built or locked(cmd["test"] + extra)
+        run.rc = built or (0 if run.reused else locked(cmd["test"] + extra))
     return run
 
 
@@ -351,6 +365,35 @@ def project_build_lock(proj, tree: str, branch: str | None = None, environ: dict
     return slot_lock(q, plan, env, plan.rules[slot or build_slots.DEFAULT], priority=_priority(q, found, env))
 
 
+BATCH_MODES = ("split", "whole")
+
+
+def batch_scope(project: str, plan: Plan, mode: str, extra: list[str]) -> dict:
+    """The scope a batch verify's pass is keyed by: the queue's commands and environment as lanes.json holds them,
+    before any placeholder is filled, so the integration tree and a member's tree read the same."""
+    return precheck_pass.verify_scope(project, plan.queue, mode, extra, {"commands": plan.commands, "env": plan.env},
+                                      precheck_hook.own_root())
+
+
+def batch_skip(project: str, plan: Plan, mode: str, extra: list[str], top: str, clock=time.time):
+    """A check that names the fresh batch verify pass holding the tree's HEAD under this run's scope (a full run's
+    holds a `--changed` run too), or says ""; None for a mode that verifies nothing a batch ran."""
+    if mode not in BATCH_MODES:
+        return None
+    scopes = [batch_scope(project, plan, mode, given) for given in ([extra, []] if extra == ["--changed"] else [extra])]
+
+    def held() -> str:
+        head = _git(top, "rev-parse", "HEAD")
+        for scope in scopes:
+            path = precheck_pass.verified(top, scope, head) if head else None
+            when = precheck_pass.stamp(path) if path is not None else None
+            if when is not None and precheck_pass.fresh(path, clock(), int(plan.pass_s)):
+                return f"a batch verify passed {head[:12]} at this base {int(clock() - when)} s ago"
+        return ""
+
+    return held
+
+
 def command(args, proj, route=None) -> int:
     """Exit: the last command's status; 2 when the config or the checkout cannot be used; 130 when interrupted. `route`
     may serve the run from another queue's slot and return its Run, or None for the queue's own steps."""
@@ -364,6 +407,7 @@ def command(args, proj, route=None) -> int:
     extra = extra[1:] if extra[:1] == ["--"] else extra
     if mode in ("run", "build-lock") and not extra:
         raise TurnError(f"--{'run' if mode == 'run' else 'build-lock'} needs a command after --")
+    skip = batch_skip(getattr(proj, "name", ""), plan, mode, extra, top)
     where = places(top, main_tree(top), tempfile.gettempdir())
     plan.commands = {k: [expand(w, where) for w in v] for k, v in plan.commands.items()}
     env = {**os.environ, **{k: expand(v, where) for k, v in plan.env.items()}}
@@ -374,8 +418,13 @@ def command(args, proj, route=None) -> int:
         Path(args.result).unlink(missing_ok=True)
     run = Run(mode)
     try:
-        routed = route(proj, q, plan, mode, extra, top, branch, env, slot) if route else None
-        run = routed or turn(q, plan, mode, extra, top, branch, env, say=build_lock.say_stderr, build=slot)
+        run.reused = skip() if skip else ""
+        if run.reused:
+            run.steps.append(f"not run: {run.reused}")
+        else:
+            routed = route(proj, q, plan, mode, extra, top, branch, env, slot) if route else None
+            run = routed or turn(q, plan, mode, extra, top, branch, env, say=build_lock.say_stderr, build=slot,
+                                 skip=skip)
     except KeyboardInterrupt:
         run.rc = 130
     except Exception:

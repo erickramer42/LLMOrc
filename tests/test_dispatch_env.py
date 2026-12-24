@@ -151,6 +151,16 @@ class DenyRules(unittest.TestCase):
                     self.assertEqual("job-no-verdict-store-edit" in found, hit)
                     self.assertNotIn("job-no-verdict-store", found)
 
+    def test_a_job_never_runs_a_batch_verify_that_writes_passes(self):
+        _, rules = self.rules()
+        for command, hit in (("python -m agent_tools batch --project havne --apply", True),
+                             ("python X:/tools/agent_tools batch --lanes --changed --apply", True),
+                             ("python -m agent_tools batch --project havne", False),
+                             ("python -m agent_tools turn --apply-later", False)):
+            for tool in ("Bash", "PowerShell"):
+                with self.subTest(command=command, tool=tool):
+                    self.assertEqual("job-no-batch-apply" in self.ids(rules, tool, command), hit)
+
     def test_the_havne_find_from_root_rule_hits_a_root_and_passes_a_path_below_it(self):
         cfg = make_config(self.root, deny_file=ROOT_DENY)
         rules = deny_commands.load_rules(dispatch_deny.write(cfg, self.root / "deny.json"))
