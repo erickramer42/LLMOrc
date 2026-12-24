@@ -596,7 +596,7 @@ def _hand_check(board: Board, args) -> dict:
 
 
 def _board_command(board: Board, args) -> dict:
-    job_guard.refuse_command(args.command, getattr(args, "refuted", None))
+    job_guard.refuse_command(args.command, args)
     if args.command == "submit":
         payload = {"files": args.files, "question": args.question}
         if args.findings:

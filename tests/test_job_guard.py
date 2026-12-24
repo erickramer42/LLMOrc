@@ -17,7 +17,16 @@ for p in (TESTS.parent, TESTS):
         sys.path.insert(0, str(p))
 
 from plugin.hooks import deny_commands  # noqa: E402
-from tasks import dispatch_job, job_guard, pr_decide, pr_hand_check, pr_hold_clear, pr_review, pr_rules  # noqa: E402
+from tasks import (  # noqa: E402
+    dispatch_job,
+    job_guard,
+    pr_decide,
+    pr_hand_check,
+    pr_hold_clear,
+    pr_review,
+    pr_rules,
+    pr_watch,
+)
 from tasks.__main__ import main as tasks_main  # noqa: E402
 from tasks.projects import load_project  # noqa: E402
 from test_pr_review import NEW_LINE, PullTestCase, blocker  # noqa: E402
@@ -47,17 +56,26 @@ class JobGuardTests(PullTestCase):
                  "--reason", "bounded", "--quote", NEW_LINE],
                 ["pr-decide", *common, "--item", "1", "--why", "x"],
                 ["pr-hold-clear", *common, "--item", "1", "--reason", "x", "--quote", NEW_LINE],
-                ["pr-review", *common, "--refuted", "0=bounded"]]
+                ["pr-review", *common, "--refuted", "0=bounded"],
+                ["pr-review", *common, "--confirmed", "0=read it"],
+                ["pr-review", *common, "--read-in-full", "all", "--how", "read both whole"],
+                ["pr-hold", *common, "--release"]]
 
     def test_every_route_to_a_persons_record_refuses_a_job_and_writes_nothing(self):
         proj = load_project("demo", self.projects)
+        pr_watch.hold(self.board, "demo", 5, "owner reads it first")
+        pr_watch.hold(self.board, "demo", 6, "label hold")
         direct = [lambda: pr_hand_check.record(self.board, "owner/demo", 5, self.head, "ok", []),
                   lambda: pr_hand_check.check_blocker(self.board, proj, 5, self.head, 0, pr_hand_check.REFUTED,
                                                       "bounded", NEW_LINE),
                   lambda: pr_decide.decide("demo", 5, 1, "x"),
                   lambda: pr_hold_clear.clear("demo", 5, 1, "x", NEW_LINE),
                   lambda: pr_rules.refutations(self.board, {"state": "done"}, {}, {0: "bounded"}, set()),
-                  lambda: pr_review.review(self.board, "demo", 5, self.gh, refuted={0: "bounded"})]
+                  lambda: pr_review.review(self.board, "demo", 5, self.gh, refuted={0: "bounded"}),
+                  lambda: pr_review.review(self.board, "demo", 5, self.gh, confirmed={0: "read it"}),
+                  lambda: pr_review.review(self.board, "demo", 5, self.gh, read_by_hand=(["all"], "read it")),
+                  lambda: pr_rules.hand_read(proj, {}, {}, (["all"], "read it")),
+                  lambda: pr_watch.hold(self.board, "demo", 5, None)]
         for i, call in enumerate(direct):
             with self.subTest(route="direct call", n=i), mock.patch.dict(os.environ, self.job):
                 with self.assertRaisesRegex(job_guard.JobRefused, REFUSED):
@@ -81,6 +99,8 @@ class JobGuardTests(PullTestCase):
                                      text=True, encoding="utf-8", timeout=120)
                 self.assertNotEqual(run.returncode, 0)
                 self.assertIn(REFUSED, getattr(run, stream))
+        with mock.patch.dict(os.environ, self.job):
+            self.assertEqual(pr_watch.hold(self.board, "demo", 6, None), {5: "owner reads it first"})
         check = pr_hand_check.read(self.board, "owner/demo", 5, self.head) or {}
         self.assertEqual((check.get("findings"), check.get("body")), (None, None))
         self.assertEqual(self.fake.posted, [])

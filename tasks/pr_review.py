@@ -11,6 +11,7 @@ from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 from agent_tools import prose_tells
 from llmorch import hosted_check
 from tasks import (
+    job_guard,
     kinds,
     pr_answers,
     pr_carry,
@@ -752,7 +753,7 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     gh = gh or GitHub(proj.github)
     pull, path, record = _at_head(board, proj, gh, number)
     head = pull["head"]
-    confirmed, refuted = confirmed or {}, refuted or {}
+    confirmed, refuted = job_guard.hand_inputs(confirmed, refuted, read_by_hand)
     again = pr_hosted.needs_review(record)
     if record["review"] and not (confirmed or refuted or reread or read_by_hand or full_read or again):
         return record

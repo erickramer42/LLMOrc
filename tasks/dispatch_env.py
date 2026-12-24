@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Callable, NamedTuple, Optional
 
 from plugin import settings_hooks
-from tasks import dispatch_deny
+from tasks import dispatch_deny, job_guard
 from tasks.dispatch_config import Config
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -104,6 +104,7 @@ def build(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
     root = resolve(cfg, run)
     args = f'--project {cfg.project} --projects-file "{cfg.projects_file.as_posix()}"'
     data, _ = settings_hooks.merge({}, settings_hooks.wanted(root.as_posix(), args, True, False))
+    data["env"] = {job_guard.ENV: str(files.deny)}
     minutes = cfg.budget("max_tool_min")
     if minutes:
         ms = str(CLIENT_TOOL_CEILING_MIN * 60_000)

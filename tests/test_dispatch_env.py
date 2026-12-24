@@ -13,7 +13,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from plugin.hooks import deny_commands  # noqa: E402
-from tasks import dispatch, dispatch_deny, dispatch_env, dispatch_run, dispatch_state  # noqa: E402
+from tasks import dispatch, dispatch_deny, dispatch_env, dispatch_run, dispatch_state, job_guard  # noqa: E402
 from tests.dispatch_fakes import completed, make_config  # noqa: E402
 
 HIT = [
@@ -189,6 +189,7 @@ class JobFiles(unittest.TestCase):
                 files = dispatch_env.build(make_config(self.root, budgets=budgets), self.rec, self.git)
                 env = json.loads(files.settings.read_text(encoding="utf-8")).get("env", {})
                 self.assertEqual((env.get("BASH_MAX_TIMEOUT_MS"), env.get("BASH_DEFAULT_TIMEOUT_MS")), (want, want))
+                self.assertEqual(env.get(job_guard.ENV), str(files.deny))
 
     def test_each_unresolved_source_refuses(self):
         cases = [("no coordination block", dict(coordinated=False), "no coordination block"),

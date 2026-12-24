@@ -1,7 +1,7 @@
-"""A person's own records refuse a dispatcher job: a job runs with LLMORCH_JOB_DENY_FILE set (dispatch_job.env), so a hand check, a decision, a hold clear or a refutation by hand written under it is refused, whatever route called the writer."""
+"""A person's own records refuse a dispatcher job: a job runs with LLMORCH_JOB_DENY_FILE set (dispatch_job.env), so a hand check, a decision, a hold clear, a check, read or refutation by hand, or the release of a person's hold written under it is refused, whatever route called the writer."""
 
 import os
-from typing import Optional
+from typing import Dict, Optional, Tuple
 
 from tasks.board import TaskError
 
@@ -24,7 +24,18 @@ def refuse(what: str) -> None:
                          "so nothing was written")
 
 
-def refuse_command(command: str, refuted: Optional[object] = None) -> None:
-    """refuse for a command that writes a person's record: HAND_COMMANDS, and pr-review with --refuted."""
-    if command in HAND_COMMANDS or (command == "pr-review" and refuted):
+def refuse_command(command: str, args: object) -> None:
+    """refuse for a command that writes a person's record: HAND_COMMANDS, and pr-review with --refuted,
+    --confirmed or --read-in-full."""
+    by_hand = any(getattr(args, k, None) for k in ("refuted", "confirmed", "read_in_full"))
+    if command in HAND_COMMANDS or (command == "pr-review" and by_hand):
         refuse(f"`{command}`")
+
+
+def hand_inputs(confirmed: Optional[Dict[int, str]], refuted: Optional[Dict[int, str]],
+                read_by_hand: Optional[Tuple[list, str]]) -> Tuple[Dict[int, str], Dict[int, str]]:
+    """The checks and refutations given by hand to a review, as dicts; any of them, or a read by hand,
+    refuses a dispatcher job."""
+    if confirmed or refuted or read_by_hand is not None:
+        refuse("a check, a refutation or a full read by hand")
+    return confirmed or {}, refuted or {}

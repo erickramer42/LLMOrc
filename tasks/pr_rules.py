@@ -573,7 +573,10 @@ def hand_read(proj: Project, record: dict, view: dict,
               given: Optional[Tuple[List[str], str]]) -> Tuple[Optional[dict], List[str]]:
     """The full read by hand at this head with nothing found, given now or
     kept on the posted review, as its files and how, and the files the read
-    had in part that it does not name; `all` names every file of the read's diff."""
+    had in part that it does not name; `all` names every file of the read's diff. A read given under a
+    dispatcher job is refused (job_guard)."""
+    if given is not None:
+        job_guard.refuse("a full read by hand")
     if given is None:
         kept = (record.get("review") or {}).get("read_by_hand")
         if not kept:

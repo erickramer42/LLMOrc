@@ -97,4 +97,5 @@ holds their history).
   the writers refuse a job (`job_guard`), but a job that copies or redirects a file there writes a person's row, and
   a refuted row with source `hand` frees its blocker. It is the same gap as the dispatcher's writable action record;
   the job deny rules cannot hold against a job running as that user, and the structural fix is a separate
-  dispatcher account or a sandbox around the job.
+  dispatcher account or a sandbox around the job. The guard on `LLMORCH_JOB_DENY_FILE` is a fence, not a boundary:
+  a job that edits its own environment passes it, the same power as writing the files.
