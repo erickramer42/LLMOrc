@@ -129,6 +129,10 @@ main is also told to the project's session.
   (id to attempt, the newest 200, claimed under `<name>.reran.json.lock` before GitHub is asked), that `pr_ci`,
   `main_ci` and the line hook all read and claim, so a run one of them reran is never rerun by another; a lock or write
   that fails is no rerun. An older `reran` in `<name>.ci_runs.json` or `<name>.main_ci.json` is read into it once.
+  A run past its first attempt is never rerun, whatever the record holds: it was rerun already, by a watcher or by
+  hand. On main a run is rerun only while it is of main's head: `main_ci` reads `git/ref/heads/main` just before the
+  claim, and a run of an older commit, or any run when the head cannot be read, is left as it is and its red told
+  (2026-12-23: a superseded head's rerun holds main's concurrency group and queues the newest push).
 - **One flaky-case rerun** (2026-12-19). A project whose `coordination` block has `safety_globs` and a `notify.inbox_file`
   also reruns once a red run whose failed jobs are all real and name failed ctest cases (`tasks/flake_rerun.py`), when
   agent_tools `flake-history` shows each case intermittent on main (a red followed by a pass in the last 20 commits). The

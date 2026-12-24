@@ -219,6 +219,13 @@ class GitHub:
             raise TaskError(f"gh api GET {path} failed: {detail}")
         return (out.stdout or b"").decode("utf-8", "replace")
 
+    def branch_head(self, branch: str) -> str:
+        """The branch's head commit as GitHub has it now; raises when GitHub names none."""
+        sha = ((self._api(f"git/ref/heads/{quote(branch)}") or {}).get("object") or {}).get("sha")
+        if not isinstance(sha, str) or not sha:
+            raise TaskError(f"gh api GET git/ref/heads/{branch} named no commit")
+        return sha
+
     def rerun_failed(self, run_id: int) -> None:
         """Reruns the run's failed jobs (the one write the CI watchers make)."""
         self._api(f"actions/runs/{int(run_id)}/rerun-failed-jobs", "POST")

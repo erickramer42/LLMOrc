@@ -268,9 +268,11 @@ def unreported(decided: list, state: dict) -> List[int]:
 
 def _rerun(gh: GitHub, state: dict, decided: list, i: int) -> str:
     """Reruns the failed jobs of decided[i] once when it is red on infrastructure alone and
-    counts it told, its result to come; STARTED when it did, WAIT when a log is not yet readable."""
+    main's head on GitHub is its commit, and counts it told, its result to come; STARTED when
+    it did, WAIT when a log is not yet readable."""
     sha, said, newest = decided[i]
-    got = infra_rerun.try_rerun(gh, state["reran"], newest, flake=state.get("flake")) if said == RED else ""
+    got = infra_rerun.try_rerun(gh, state["reran"], newest, flake=state.get("flake"),
+                                head=lambda: gh.branch_head(BRANCH)) if said == RED else ""
     if got == infra_rerun.STARTED:
         state.setdefault("rerun_wait", []).append(sha)
         state["reported"], state["told"] = sha, RED
