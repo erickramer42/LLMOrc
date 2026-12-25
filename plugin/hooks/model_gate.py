@@ -80,6 +80,17 @@ def decide(data: dict, rule: CoordinationRule) -> Tuple[str, bool]:
     return (blocked(wrong) if wrong else ""), have_model is not None
 
 
+def rejudge(data: dict, ns) -> bool:
+    """Whether the first prompt's model still differs from the session's latest model (a /model after the block clears it)."""
+    try:
+        rule = common.load(ns)
+    except ProjectError:
+        return False
+    path = Path(common.text(data.get("transcript_path")))
+    prompt, _ = first_turn(path)
+    return bool(mismatch(prompt, rule, lane_session.settings_in(path)[0], None))
+
+
 def main(argv=None, environ: Optional[Dict[str, str]] = None) -> int:
     ns = common.parse(argv)
     data = common.stdin_json()
@@ -91,6 +102,12 @@ def main(argv=None, environ: Optional[Dict[str, str]] = None) -> int:
         except OSError:
             return 0
         if said == OK:
+            return 0
+        if not rejudge(data, ns):
+            try:
+                done.write_text(OK, encoding="utf-8")
+            except OSError:
+                pass
             return 0
         print(said, file=sys.stderr)
         return 2
