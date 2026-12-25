@@ -100,8 +100,13 @@ def _named(projects_file: Path, read: Path, project: str, block: str, strict: bo
                                 "unknown: fix it") from None
         return None
     try:
-        named = data["projects"][project][block]["deny_file"]
-    except Exception:  # trap: valid JSON of a shape this code does not know names no deny file here; the pinned name applies
+        named = data["projects"][project].get(block, {}).get("deny_file")
+        if named is not None and not isinstance(named, str):
+            raise TypeError(f"{block}.deny_file is not a path")
+    except Exception as exc:  # trap: a live entry of any wrong shape leaves its deny files unknown, so a snapshot refuses
+        if strict:
+            raise LiveFileError(f"the live projects file {read} has no usable {project!r} entry ({type(exc).__name__}: "
+                                f"{exc}), so the deny files it names are unknown: fix it") from None
         return None
     return (projects_file.parent / Path(named).expanduser()).resolve() if isinstance(named, str) and named.strip() else None
 

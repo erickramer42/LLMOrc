@@ -234,29 +234,21 @@ def _rule(raw, index: int, seen: set) -> Rule:
 
 
 def load_rules(path: Path) -> List[Rule]:
-    """The rules of a deny file; raises DenyFileError naming the fix. In a runtime snapshot that holds a copy of it, the
-    rules of the live file and the copy both apply, and the copy's alone, with a line on stderr, when the live one is JSON
-    of a newer format; a live one missing, unreadable or not JSON raises, as outside a snapshot (tasks/profile_pin.py)."""
+    """The rules of a deny file; raises DenyFileError naming the fix. In a runtime snapshot each rule of the live file
+    that this code reads applies, with the rules of its snapshot copy when there is one, and a live rule of a newer format
+    (its known fields pass and it carries a key this code does not know) is left out with a stderr line; any other fault
+    of the live file raises, as outside a snapshot (tasks/profile_pin.py)."""
     live, *pinned = profile_pin.deny_versions(path)
-    if not pinned:
-        return _file_rules(live)
-    try:
-        kept = _file_rules(pinned[0])
-    except DenyFileError:
-        return _file_rules(live)
-    try:
-        return list(dict.fromkeys(_file_rules(live) + kept))
-    except NewerFormat as exc:
-        print(f"deny: the live deny file {live} is of a format this code does not read ({exc}), so its snapshot copy's "
-              "rules apply", file=sys.stderr)
-        return kept
+    rules = _file_rules(live, profile_pin.in_snapshot())
+    for copy in pinned:
+        try:
+            rules += _file_rules(copy)
+        except DenyFileError:
+            continue
+    return list(dict.fromkeys(rules))
 
 
-class NewerFormat(DenyFileError):
-    """A deny file that is JSON but whose shape or rules this code rejects, as a newer format may be."""
-
-
-def _file_rules(path: Path) -> List[Rule]:
+def _file_rules(path: Path, newer_ok: bool = False) -> List[Rule]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -265,32 +257,29 @@ def _file_rules(path: Path) -> List[Rule]:
         raise DenyFileError(f"cannot read {path}: {type(exc).__name__}: {exc}; fix the JSON") from None
     raw = data.get("rules") if isinstance(data, dict) else None
     if not isinstance(raw, list):
-        raise NewerFormat(f"{path} takes {{\"rules\": [...]}}; see plugin/hooks/deny.example.json")
+        raise DenyFileError(f"{path} takes {{\"rules\": [...]}}; see plugin/hooks/deny.example.json")
     seen: set = set()
-    try:
-        return [_rule(r, i, seen) for i, r in enumerate(raw)]
-    except Exception as exc:  # trap: any rule the checks above miss is a deny file error, so its fix goes through
-        raise NewerFormat(f"{path}: {exc}") from None
-
-
-def _merged_rules(path: Path) -> List[Rule]:
-    """A snapshot job's merged deny file, written at its start: each rule this code reads, and a stderr line for each it
-    does not, a live dispatch.deny_file rule of a newer format, which applies as its snapshot copy through job_rules."""
-    try:
-        return _file_rules(path)
-    except NewerFormat as exc:
-        data, why = json.loads(path.read_text(encoding="utf-8")), exc
-    raw = data.get("rules") if isinstance(data, dict) else None
-    if not isinstance(raw, list):
-        raise why
     rules: List[Rule] = []
     for i, r in enumerate(raw):
         try:
-            rules.append(_rule(r, i, set()))
-        except Exception as exc:  # trap: a rule of a newer format is left out here; its snapshot copy still applies
-            print(f"deny: {path} rule {i + 1} is of a format this code does not read ({exc}), so it is left out",
-                  file=sys.stderr)
+            rules.append(_rule(r, i, seen))
+        except Exception as exc:  # trap: any rule the checks above miss is a deny file error, so its fix goes through
+            if not (newer_ok and _newer(r, i, seen)):
+                raise DenyFileError(f"{path}: {exc}") from None
+            print(f"deny: {path} rule {i + 1} has a key this code does not know ({exc}), so it is left out", file=sys.stderr)
     return rules
+
+
+def _newer(raw, index: int, seen: set) -> bool:
+    """Whether a rejected rule is of a newer format: an object with a key this code does not know, whose known fields
+    pass as a rule; its id stays taken."""
+    if not isinstance(raw, dict) or not set(raw) - FIELDS:
+        return False
+    try:
+        _rule({k: v for k, v in raw.items() if k in FIELDS}, index, seen)
+    except Exception:  # trap: a known field that fails is a fault of the file, not a newer format
+        return False
+    return True
 
 
 def job_rules(ns=None) -> List[Rule]:
@@ -307,7 +296,7 @@ def job_rules(ns=None) -> List[Rule]:
     rules: List[Rule] = []
     for path in [Path(named), *project]:
         try:
-            rules.extend(_merged_rules(path) if path == Path(named) and profile_pin.in_snapshot() else load_rules(path))
+            rules.extend(load_rules(path))
         except DenyFileError as exc:
             raise BrokenRecord(f"{exc}; it is a deny file of the job ({JOB_ENV} or dispatch.deny_file), so fix it",
                                path) from None

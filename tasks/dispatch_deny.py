@@ -2,7 +2,6 @@
 
 import json
 import re
-import sys
 from pathlib import Path
 from typing import List
 
@@ -176,27 +175,17 @@ def _unique(rule: dict, ids: set) -> dict:
     return {**rule, "id": new}
 
 
-class NewerFormat(ValueError):
-    """A job deny file that is JSON but whose shape this code rejects, as a newer format may be."""
-
-
 def _project_rules(path: Path, taken: set) -> List[dict]:
-    """The project's job rules from path: in a runtime snapshot that holds a copy of it, the live file's and the copy's,
-    and the copy's alone, with a line on stderr, when the live one is JSON of a newer format; a live one missing,
-    unreadable or not JSON raises, as outside a snapshot (tasks/profile_pin.py)."""
+    """The project's job rules from path: the live file's, which raises on any fault, and in a runtime snapshot that holds
+    a copy of it the copy's too; the job's hook reads each rule and leaves out one of a newer format (tasks/profile_pin.py)."""
     live, *pinned = profile_pin.deny_versions(path)
-    if not pinned:
-        return _file_rules(live, taken)
-    try:
-        kept = _file_rules(pinned[0], taken)
-    except ValueError:
-        return _file_rules(live, taken)
-    try:
-        return _file_rules(live, taken) + kept
-    except NewerFormat as exc:
-        print(f"deny: the live job deny file {live} is of a format this code does not read ({exc}), so its snapshot copy's "
-              "rules apply", file=sys.stderr)
-        return kept
+    rules = _file_rules(live, taken)
+    for copy in pinned:
+        try:
+            rules += _file_rules(copy, taken)
+        except ValueError:
+            continue
+    return rules
 
 
 def _file_rules(path: Path, taken: set) -> List[dict]:
@@ -206,10 +195,10 @@ def _file_rules(path: Path, taken: set) -> List[dict]:
         raise ValueError(f"cannot read the job deny file {path}: {exc}; fix the JSON") from None
     extra = data.get("rules") if isinstance(data, dict) else None
     if not isinstance(extra, list) or not all(isinstance(r, dict) for r in extra):
-        raise NewerFormat(f"{path} takes {{\"rules\": [...]}}; fix it")
+        raise ValueError(f"{path} takes {{\"rules\": [...]}}; fix it")
     clash = next((r.get("id") for r in extra if r.get("id") in taken), None)
     if clash:
-        raise NewerFormat(f"{path}: the id {clash!r} is a built-in job rule; rename it")
+        raise ValueError(f"{path}: the id {clash!r} is a built-in job rule; rename it")
     return extra
 
 
