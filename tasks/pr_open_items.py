@@ -1,4 +1,4 @@
-"""The review items open at a pull request's head, which hold pr-watch's APPROVE there (ADR-0174); GitHub, records, git."""
+"""The review items open at a pull request's head, which hold pr-watch's APPROVE there (ADR-0175); GitHub, records, git."""
 
 from pathlib import Path
 from typing import Iterable, List, NamedTuple, Optional, Sequence, Tuple
@@ -124,6 +124,7 @@ def gate(board: Board, proj: Project, gh: GitHub, number: int, head: str, event:
 
 
 def keep(review_row: dict, hold: Optional[dict]) -> None:
+    review_row.update(pr_rules.GATED)
     if hold:
         review_row["items_hold"] = hold
 
@@ -147,7 +148,7 @@ def reapprove(board: Board, proj: Project, gh: GitHub, number: int, head: str, p
         raise NotGreen(head, got)
     posted = pr_review._post(gh, proj, number, head, APPROVE, CLOSED + "\n\n" + hold["approve_body"])
     record.setdefault("earlier", []).append(old)
-    record["review"] = {**posted, "followups": old.get("followups") or [], **pr_rules.rules_of(old)}
+    record["review"] = {**posted, "followups": old.get("followups") or [], **pr_rules.rules_of(old), **pr_rules.GATED}
     pr_review._save(path, record)
     return f"reapproved: {head[:12]} again, the review items that held it are closed"
 
@@ -155,9 +156,10 @@ def reapprove(board: Board, proj: Project, gh: GitHub, number: int, head: str, p
 def withdraw(board: Board, proj: Project, gh: GitHub, number: int, head: str, path: Path, record: dict) -> str:
     """pr-watch's step for a head with an APPROVE: an item open at the head since dismisses that APPROVE and posts a
     COMMENT naming the items, or a REQUEST_CHANGES naming them when the dismissal fails, so no approval stands while an
-    item is open. "" while none is open or the items cannot be read, which leaves the approval as it is."""
+    item is open. "" while none is open or the items cannot be read, and for an APPROVE no gate passed (posted
+    before the gate), which leaves the approval as it is: the pull request's next head is gated."""
     old = record["review"]
-    if old["event"] != APPROVE:
+    if old["event"] != APPROVE or not old.get("items_gate"):
         return ""
     try:
         items = open_items(board, proj, gh, number, head, concerns=not old.get("armed_by"))
@@ -178,6 +180,7 @@ def withdraw(board: Board, proj: Project, gh: GitHub, number: int, head: str, pa
         kept, what = [old, posted], f"posted: REQUEST_CHANGES at {head[:12]} over APPROVE {old['id']} (dismissal failed: {exc})"
         posted = pr_review._post(gh, proj, number, head, REQUEST_CHANGES, body)
     record.setdefault("earlier", []).extend(kept)
-    record["review"] = {**posted, "items_hold": hold, "followups": old.get("followups") or [], **pr_rules.rules_of(old)}
+    record["review"] = {**posted, "items_hold": hold, "followups": old.get("followups") or [], **pr_rules.rules_of(old),
+                        **pr_rules.GATED}
     pr_review._save(path, record)
     return f"{what}: {len(items)} review items opened after it"

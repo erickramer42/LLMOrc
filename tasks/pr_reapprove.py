@@ -298,7 +298,7 @@ def reapprove(board: Board, project: str, number: int, gh: Optional[GitHub] = No
               "created_utc": _now(), "task_id": None, "reapproved_from": prior["head"],
               "concern_files": files,
               "review": {**_post(gh, proj, number, head, APPROVE, say(got.passed_text())),
-                         **pr_rules.rules_of(prior["review"])}}
+                         **pr_rules.rules_of(prior["review"]), **pr_rules.GATED}}
     _note(record, note)
     if stale:
         record["replaced_read"] = stale.get("task_id")

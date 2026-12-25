@@ -134,7 +134,7 @@ def step(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
         body = BODY.format(head=head[:12], owner=proj.owner, passed=passed)
         posted = pr_review._post(gh, proj, number, head, pr_review.APPROVE, body)
     record.setdefault("earlier", []).append(review)
-    record["review"] = {**posted, "armed_by": pull["armed_by"], **pr_rules.rules_of(review)}
+    record["review"] = {**posted, "armed_by": pull["armed_by"], **pr_rules.rules_of(review), **pr_rules.GATED}
     pr_review._save(path, record)
     pr_owner_approval.record(board, proj.github, number, head,
                              {"via": "auto-merge", "armed_by": pull["armed_by"],

@@ -197,12 +197,12 @@ class PullTestCase(BoardTestCase):
         self.board.submit_result(task_id, "lumo", items, note)
 
     def answer_decided(self, task_id, items, note="Read core/a.cpp (full).", kinds=("concern",)):
-        """answer, each item of the kinds decided by the owner (ADR-0158), so it holds no approval (ADR-0174)."""
+        """answer, each item of the kinds decided by the owner (ADR-0158), so it holds no approval (ADR-0175)."""
         self.answer(task_id, items, note)
         self.decide(*(i for i in items if i.get("severity") in kinds))
 
     def decide(self, *items, number=5):
-        """Each item of the pull request decided by the owner (ADR-0158), so it holds no approval (ADR-0174)."""
+        """Each item of the pull request decided by the owner (ADR-0158), so it holds no approval (ADR-0175)."""
         for k, item in enumerate(items):
             review_decided.save("owner/demo", number, {"file": item["file"], "quote": item["quote"], "id": f"12-25-{k}",
                                                    "why": "kept as it is", "utc": "2026-12-25T00:00:00Z"},

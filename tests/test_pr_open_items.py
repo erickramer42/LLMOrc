@@ -1,4 +1,4 @@
-"""pr-watch's APPROVE held, withdrawn and posted again by the review items open at the head (ADR-0174), on a fake gh."""
+"""pr-watch's APPROVE held, withdrawn and posted again by the review items open at the head (ADR-0175), on a fake gh."""
 
 import clean_env  # noqa: F401  # isort: skip
 import json
@@ -119,6 +119,30 @@ class AfterTests(PullTestCase):
         self.fake.review_threads = [{"resolved": False}]
         line, = pr_watch.watch_once(self.board, "demo", self.gh)
         self.assertIn("dismissing APPROVE", line)
+
+    def test_an_approve_posted_before_the_gate_stands_until_the_next_head_is_gated(self):
+        path, record = self.approved()
+        del record["review"]["items_gate"]
+        path.write_text(json.dumps(record), encoding="utf-8")
+        self.fake.review_threads = [{"resolved": False}]
+        pr_watch.watch_once(self.board, "demo", self.gh)
+        self.assertEqual((self.fake.dismissed, self.fake.posted[-1]["event"]), ([], APPROVE))
+        self.fake.pull["head"]["sha"] = self.head = self.commit_on(self.head, "core/a.cpp", "int later = 1;\n")
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.answer(rec["task_id"], [])
+        got = pr_review.review(self.board, "demo", 5, self.gh, require_checks=True)["review"]
+        self.assertEqual((got["event"], got["items_gate"]), (COMMENT, "g1"))
+        self.assertIn("(thread): a review thread someone opened is not resolved", got["body"])
+
+    def test_a_shadow_reads_concerns_hold_nothing(self):
+        path, record = self.approved()
+        row = {**CONCERN, "finding": 1, "route": "lumo", "verdict": "upheld"}
+        record["shadow"] = {"version": "sh1", "items": [row]}
+        record["shadow_copies"] = [{"pattern": "stdio*", "task_id": "task_copy", "eligible": True,
+                                    "answer": {"blockers": [], "concerns": [CONCERN]}}]
+        path.write_text(json.dumps(record), encoding="utf-8")
+        self.assertEqual(pr_open_items.open_items(self.board, self.project(), self.gh, 5, self.head), [])
+        self.assertEqual(pr_open_items.withdraw(self.board, self.project(), self.gh, 5, self.head, path, record), "")
 
     def project(self):
         return pr_review.github_project(self.board, "demo")

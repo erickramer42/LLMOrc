@@ -72,12 +72,7 @@ When a pull request head gets a read and of what kind, what holds a review, and 
 - After the First Posted Review, Every Concern Is a Follow-Up (0092)
 - Full Reads Accumulate Coverage, and Files Left Unread Get a Follow-Up Read Before the Review Posts (0093)
 - A Signed Comment Approves One Head (0108)
-
-## [Pull Request Review Holds](pr-reviews-holds.md)
-
-What holds pr-watch's APPROVE at a pull request's head: the review items open there and how they close.
-
-- No APPROVE Posts While a Review Item Is Open at the Head (0174)
+- No APPROVE Posts While a Review Item Is Open at the Head (0175)
 
 ## [Pull Request Approval at Green](pr-reviews-approval.md)
 
