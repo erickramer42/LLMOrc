@@ -25,6 +25,7 @@ from agent_tools import (
     round_digest,
     start,
     tidy,
+    tidy_schedule,
     turn,
     turn_route,
     ui_run,
@@ -169,8 +170,29 @@ def _reap_section(proj, do_apply: bool, verbose: bool) -> tuple[list[str], int]:
         return [f"reap: skipped, {exc}"], 0
 
 
+def scheduled_command(args) -> int:
+    proj = None
+    try:
+        proj = review.project(args.project)
+        lines, failed = tidy_schedule.run_pass(proj, args.apply, args.verbose)
+    except (tidy_schedule.ScheduleError, review.ReviewError, OSError, UnicodeDecodeError) as exc:
+        print(f"cannot run the scheduled tidy: {exc}", file=sys.stderr)
+        if args.apply and proj is not None:
+            prune.log(proj.name, [f"scheduled tidy: cannot run: {exc}"])
+        return 2
+    if args.json:
+        return _json({"project": proj.name, "lines": lines, "failed": failed}, 1 if failed else 0)
+    print("\n".join(lines))
+    return 1 if failed else 0
+
+
 def tidy_command(args) -> int:
-    if args.prune:
+    if args.scheduled and args.reap:
+        print("--scheduled never reaps: drop --reap", file=sys.stderr)
+        return 2
+    if args.scheduled:
+        return scheduled_command(args)
+    if args.prune or args.install:
         return prune_command(args)
     try:
         proj = review.project(args.project)

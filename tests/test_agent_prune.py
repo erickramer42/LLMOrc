@@ -593,7 +593,7 @@ class CommandTests(Case):
         self.assertIn("schtasks /Create /F /TN \"llmorch prune havne\"", out)
         self.assertIn("conhost.exe", out)
         self.assertIn("--headless", out)
-        self.assertIn("prune --project havne --apply", out)
+        self.assertIn("tidy --scheduled --project havne --apply", out)
         self.assertIn('prune --project havne --branch "$branch" --apply', out)
 
     def test_the_task_xml_is_daily_and_hidden(self):
