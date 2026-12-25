@@ -115,6 +115,7 @@ class KeptWork(Base):
             ("a lost job with a pull request", job(state="lost", fault="lost", pr=7, head=HEAD), "fix", "lost", None),
             ("a tool-stopped fix round", job(kind="fix", round=1, state="stopped", stop="tool", pr=7, head=HEAD, stop_call="Bash t"), "fix", "tool", "Bash t"),
             ("a retried round that faulted again", job(state="failed", fault="failed", retry="fresh", round=1), "task", "failed", None),
+            ("a fix round stopped on its uncommitted work", job(kind="fix", round=1, state="stopped", stop="uncommitted", pr=7, head=HEAD), "fix", "uncommitted", None),
         ]
         for name, rec, kind, stop, avoid in cases:
             with self.subTest(name):
@@ -135,6 +136,9 @@ class KeptWork(Base):
             ("a clean tree retries fresh", [job(state="lost", fault="lost")], {"dirty": False, "ahead": 0}, "running"),
             ("a block on a cause that passes", [job(state="blocked", transient=True)], {}, "unfinished"),
             ("a safety job with a pull request", [job(state="lost", fault="lost", pr=7, head=HEAD, safety=True)], {}, "unfinished"),
+            ("a safety job stopped on its uncommitted work", [job(state="stopped", stop="uncommitted", pr=7, head=HEAD, safety=True)], {}, "stopped"),
+            ("a stop on uncommitted work after the continued round",
+             [job(state="stopped", stop="wall", continued="wall"), job(kind="fix", round=1, state="stopped", stop="uncommitted", pr=7, head=HEAD)], {}, "stopped"),
             ("a tool stop left unfinished whose tree is gone", [job(state="unfinished", stop="tool", worktree=str(self.root / "gone"))], {}, None),
             ("an unfinished exit with no fault", [job(state="unfinished")], {}, None),
             ("a pull request that cannot be disarmed", [job(state="lost", fault="lost", pr=7, head=HEAD)], {"hub": FakeHub(raw_pull(armed=True), disarm_works=False)}, None),
@@ -156,6 +160,42 @@ class KeptWork(Base):
         fix = job(kind="fix", pr=7, continued="tool", note="continued by the dispatcher after its tool budget")
         self.assertEqual(dispatch_job.fix_lead(self.cfg, fix), (
             "this round is due: continued by the dispatcher after its tool budget", dispatch_job.CONTINUED.format(stop="tool")))
+        kept = job(kind="fix", pr=7, continued="uncommitted", note="n")
+        self.assertEqual(dispatch_job.fix_lead(self.cfg, kept), ("this round is due: n", dispatch_job.KEPT))
+        took = job(kind="fix", pr=7, kept_work=str(self.tree), note="held")
+        self.assertEqual(dispatch_job.fix_lead(self.cfg, took), ("this round is due: held", dispatch_job.RESUMED))
+
+    def test_a_fix_round_takes_the_tree_that_holds_its_branch_and_its_uncommitted_work(self):
+        area = self.cfg.worktree_root / "dispatch-area.tests"
+        area.mkdir(parents=True)
+        mine = self.root / "mine"
+        listed = f"worktree {self.cfg.repo}\nbranch refs/heads/main\n\nworktree {area}\nbranch refs/heads/dispatch/x\n"
+        fresh = self.cfg.worktree_root / "dispatch-x-2"
+        cases = [
+            ("its record names the tree", str(area), "dispatch/x", listed, area),
+            ("its record names no tree and the area tree holds the branch", None, "dispatch/x", listed, area),
+            ("the tree stands on another branch", str(area), "dispatch/y", listed, None),
+            ("only a tree outside the dispatcher's holds the branch", None, "dispatch/x", listed.replace(str(area), str(mine)), fresh),
+        ]
+        for name, prev, branch, listing, want in cases:
+            with self.subTest(name):
+                calls = []
+
+                def git(cmd, calls=calls, branch=branch, listing=listing, **kw):
+                    calls.append(cmd)
+                    if "status" in cmd:
+                        return completed(" M a.py\n")
+                    if "--show-toplevel" in cmd:
+                        return completed(f"{cmd[2]}\n")
+                    return completed(branch + "\n" if "--abbrev-ref" in cmd else listing if "list" in cmd else "")
+                rec = job(kind="fix", round=2, pr=7, head=HEAD, prev_worktree=prev)
+                if want is None:
+                    with self.assertRaisesRegex(dispatch_job.JobError, "has uncommitted work: finish it there"):
+                        dispatch_job.make_worktree(self.cfg, rec, git)
+                    continue
+                self.assertEqual(dispatch_job.make_worktree(self.cfg, rec, git), want)
+                self.assertEqual(rec.get("kept_work"), str(area) if want == area else None)
+                self.assertFalse(any("remove" in c or str(mine) in c for c in calls))
 
     def test_a_failed_exit_with_uncommitted_work_keeps_its_fault_so_the_next_fill_continues_it(self):
         self.cfg.repo.mkdir(parents=True)
@@ -179,9 +219,12 @@ class Causes(Base):
         second = job(state="blocked", transient=True, retry="resume", round=1,
                      note="the job could not run: git worktree failed: error: failed to delete 'x'")
         recs = self.retry([first, second], dirty=False)
-        self.assertEqual(recs[-1]["note"], "blocked again after one retry: the job could not run: git worktree failed: "
-                                           "error: failed to delete 'x'")
+        once = "blocked again after one retry: the job could not run: git worktree failed: error: failed to delete 'x'"
+        self.assertEqual(recs[-1]["note"], once)
         self.assertIn("failed to delete", self.sent[-1])
+        self.assertEqual(self.retry(recs, dirty=False)[-1]["note"], once)
+        stacked = {**recs[-1], "note": "blocked again after one retry: " + once}
+        self.assertEqual(self.retry([recs[0], stacked], dirty=False)[-1]["note"], once)
         self.popen.assert_not_called()
 
     def test_a_lost_record_carries_the_last_line_of_its_runner_log(self):
