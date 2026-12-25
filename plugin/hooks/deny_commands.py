@@ -73,7 +73,7 @@ def plain_read(command: str, powershell: bool = False) -> bool:
 
 
 HOOK_MODULES = ("plugin/__init__.py", "plugin/hooks/__init__.py", "plugin/hooks/common.py", "plugin/hooks/deny_commands.py",
-                "plugin/hooks/deny_rules.py", "plugin/hooks/last_good.py", "plugin/hooks/shell_text.py", "tasks/__init__.py", "tasks/lane_docs.py",
+                "plugin/hooks/deny_rules.py", "plugin/hooks/dispatch_live.py", "plugin/hooks/last_good.py", "plugin/hooks/shell_text.py", "tasks/__init__.py", "tasks/lane_docs.py",
                 "tasks/profile_pin.py", "tasks/projects.py", "tasks/projects_ask.py", "tasks/projects_coordination.py", "tasks/route_rules.py",
                 "tasks/router.py", "tasks/skills_config.py", "tasks/sweeps_rule.py")
 

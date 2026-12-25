@@ -31,7 +31,17 @@
       ],
       "match": "\\bgit\\b[^;&|\\n]*\\spush\\b[^;&|\\n]*(?:^|[\\s:+]|refs/heads/)dispatch/",
       "people_only": true,
-      "message": "a dispatch/* branch is the dispatcher's: post a review from the owner login on the pull request and the dispatcher's fix round takes it (#50, ADR-0143)"
+      "live_branch": true,
+      "message": "a dispatch/* branch takes no push while the dispatcher has a live job on it: wait for the job, or post a review from the owner login on the pull request and the dispatcher's fix round takes it (#50, ADR-0143)"
+    },
+    {
+      "id": "push-dispatch-branch-forced",
+      "tools": [
+        "shell"
+      ],
+      "match": "\\bgit\\b[^;&|\\n]*\\spush\\b(?=[^;&|\\n]*(?:^|[\\s:+]|refs/heads/)dispatch/)(?=[^;&|\\n]*(?:\\s--force|\\s--delete\\b|\\s-[a-zA-Z]*[fd][a-zA-Z]*(?=\\s|$)|\\s[\"']?[+:]\\S))",
+      "people_only": true,
+      "message": "never force, rewrite or delete a dispatch/* branch (--force, --force-with-lease, -f, a + refspec, --delete, :branch): push a plain fast-forward while no job is live on it (ADR-0143)"
     },
     {
       "id": "no-verify",
