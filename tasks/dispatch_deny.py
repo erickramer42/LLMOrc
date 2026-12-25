@@ -32,6 +32,11 @@ TAG_REF = r"(?i)\bgit\b[^\n;&|]*\b(?:fetch|pull|update-ref|symbolic-ref|replace|
 VERDICT_STORE = r"(?i)precheck-verdicts"
 VERDICT_TOLD = ("never read or write the pre-push verdict store (precheck-verdicts in the git directory): a stored pass "
                 "skips the checks; fix what the hook refused")
+OWNER_SKIP = r"(?i)--owner-skip(?![\w-])|precheck-owner-skip"
+OWNER_SKIP_FILE = r"(?i)precheck-owner-skip"
+OWNER_SKIP_TOLD = ("never set the owner's precheck skip (precheck --owner-skip) or name its file (precheck-owner-skip.json "
+                   "in the git directory): a person decides when local verify is waived; precheck --owner-skip-clear is "
+                   "allowed")
 STOP = "a dispatcher job opens a draft pull request and stops; the dispatcher arms and readies it after its checks"
 
 
@@ -71,6 +76,8 @@ def builtin(trunk: str) -> List[dict]:
          "message": VERDICT_TOLD},
         {"id": "job-no-verdict-store-edit", "tools": ["edit"], "match": VERDICT_STORE,
          "message": VERDICT_TOLD},
+        {"id": "job-no-owner-skip", "tools": ["shell"], "match": OWNER_SKIP, "message": OWNER_SKIP_TOLD},
+        {"id": "job-no-owner-skip-edit", "tools": ["edit"], "match": OWNER_SKIP_FILE, "message": OWNER_SKIP_TOLD},
         {"id": "job-no-batch-apply", "tools": ["shell"], "match": r"(?is)^(?=.*\bagent_tools\b.*\bbatch\b)(?=.*(?:^|[\s\"'=])--a)",
          "message": "never run agent_tools batch --apply: its passes skip a later verify and precheck; a job verifies "
                     "its own tree with the project's verify"},
