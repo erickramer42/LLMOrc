@@ -161,7 +161,7 @@ beside them as leaked; a later corpus measurement samples 5 runs per fixture.
 
 ## M-42: The Tribunal's Shadow Reads of Havne Pull Requests
 
-Status: Registered, not run; sampling starts when the pool's shadow-only mode is built (amendment of 2026-12-11).
+Status: Recorded; precision and recall missed; it does not ship and the copies are off.
 Registered: 424b3931dae16b0055827b574c85b84b11c1a3a5
 
 Question: the local tribunal answers Havne pull request reads as a shadow board worker
@@ -182,12 +182,25 @@ diffs under its input limit, in a later measured step, and never approves alone.
 the pool has fewer than 10 valid blockers on the sampled heads: the sample extends to 45 answered heads once. Otherwise it does not
 ship and the copies stay off.
 
-Result: Not run.
-Decision: None yet.
+Result: scored 2026-12-25 on labels committed in `a62a7d1ed78f7dc53ce10b8075800375f5e14042` before scoring (27 blockers, each
+valid or false from the code at its head, `eval_harness/m42_labels.json`). Copies answered in order: 69 of 573 posted, the other
+504 withdrawn when their pull request merged or still open; none failed or timed out. The first 30 answered heads (2026-12-13
+06:52 to 2026-12-14 07:42 UTC) hold 23 tribunal blockers (0.77 per head) and 4 pool blockers, all 4 valid; the pool's reads of
+those heads end at $90.12 of its $100 sample. Precision 0 of 23 (0%): 7 ask for locks on one-thread state, 6 claim a fault the code
+already handles, 10 are generic (a null check behind a checked caller, no timeout, a pre-existing regex, C linkage for internal
+C++, a static engine each case re-initializes, a correct `CLONE_PIDFD` flag). Recall 0 of 4: no tribunal blocker describes a pool valid one (a lapsed key's floor, a fake's
+unreset counters, a gate regex that captures a gtest summary line, a schema line that disagrees with the code). With under 10
+pool valid blockers the sample extends to 45 answered heads once; heads 31 to 45 add no blocker on either side, so the counts
+stand. Heads 27 to 30 ran judge `j14-gates-on`, not `j11-addressed-text`; none holds a blocker. Against the prediction: 0.77 blockers
+per head held; under 10% failed held; median debate 5.9 minutes held; precision and recall missed below their ranges; under
+the earlier switch 34 of 55 posted reads were eligible for a copy (62%), within range.
+
+Decision: does not ship. Havne's `shadow_readers` in projects.json drops `tribunal*` and keeps `stdio*`; `tribunal_shadow` is
+unset. The local shadow checker is `LLMORCH_SHADOW_CHECKERS`, an environment setting outside that block, and is not changed here.
 
 ## M-43: Would Lumo Alone Have Approved a Bug?
 
-Status: Registered, not scored; scoring starts 2026-12-17 00:00 local.
+Status: Recorded; 5 misses in 75 scored; it does not ship.
 Registered: 0c772141e61af76a55a57db8f7a086c48e3d525e
 
 Question: would a head Lumo passes alone hold a bug? Rule: Lumo approves a head when its reads cover every changed file in full (no
@@ -204,8 +217,20 @@ Ship rule: ships when at least 20 pull requests are scored and none is a miss: L
 with no miss. Undecided when fewer than 20 are scored: the window extends by 7 days once. Otherwise it does not ship, and each miss
 is recorded with its class.
 
-Result: Not run.
-Decision: None yet.
+Result: scored 2026-12-25 on labels committed in `a62a7d1ed78f7dc53ce10b8075800375f5e14042` (`eval_harness/m43_labels.json`),
+written before any Lumo read was opened. Sample: 84 pull requests without a `safety` or `abi` label (93 had a Lumo read in the
+window). Candidates, 69: each pull request commit after the first Lumo-read head (30) and each `fix:` commit on main within 7
+days of the merge whose removed lines blame to it (39); a fix that only adds lines is not found. Labels: 17 `bug`, 52 `not`; the
+9 candidates that the escape loop's labels also cover agree with them. Scored: 75 of 84 (89%); 9 have no head whose Lumo reads
+are whole and blocker-free. Misses, 5 (6.7%): #165 (logic: a feature map script lost controls and miscounted braces in
+single-quoted strings, fixed on the pull request), #190 (generated file: the Python bindings lacked the recording file names,
+fixed on the pull request, which closed unmerged), #199 (test-wrong: a golden lacked a service the CLI prints), #207 (CI script:
+the coverage skip list left a group unclosed, so nothing was skipped, fixed on main 0be0999), #277 (test-wrong: a property test
+started a recover run at plan index -1). Against the prediction: scored share held; misses held (2 to 6); does not ship held;
+the sample, 84, ran above 40 to 70.
+
+Decision: does not ship. Lumo alone approves nothing; routing is unchanged, and the five misses stand as its classes: logic,
+generated file, two wrong tests, a CI script.
 
 ## M-44: Opus on Corpus v2
 

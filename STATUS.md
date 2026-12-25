@@ -40,8 +40,8 @@ Open measurements, each registered in ADR-0002 with its prediction before any sa
 - **61st:** the pool's prompt cache ordering (`pool.cache_order`, ADR-0130); baseline from 2026-12-16, alternating on and off from 2026-12-24 ([M-61](docs/decisions/measurements-61-64.md#m-61-prompt-cache-ordering-of-the-pools-reads-cost-per-read)).
 - **54th:** the hosted blocker check on pull request reads, live since 2026-12-14; stops at 80 blockers, 2026-12-28 or $35; labels pending.
 - **56th:** Lumo and the local model checking the same blockers in shadow, scored against M-54's labels; on until M-54 stops; labels pending ([M-56](docs/decisions/measurements-55-60.md#m-56-cheap-blocker-checkers-in-shadow-beside-the-hosted-check)).
-- **42nd:** the local tribunal's shadow reads of 30 Havne pull request heads; registered, sampling needs the worker pool on.
-- **43rd:** whether Lumo alone would have approved a bug; scoring from 2026-12-17; ships only with no miss in at least 20 pull requests.
+- **42nd:** the local tribunal's shadow reads of Havne pull request heads; recorded 2026-12-25, missed: precision 0 of 23, recall 0 of 4 over 45 answered heads; the tribunal copies are off ([M-42](docs/decisions/measurements-37-47.md#m-42-the-tribunals-shadow-reads-of-havne-pull-requests)).
+- **43rd:** whether Lumo alone would have approved a bug; recorded 2026-12-25, missed: 5 misses in 75 scored pull requests; Lumo-only approval does not ship ([M-43](docs/decisions/measurements-37-47.md#m-43-would-lumo-alone-have-approved-a-bug)).
 - **35th:** two first readers and frozen code against review churn; live since 2026-12-11.
 - **36th:** two quotes per blocker and a second model's check against Lumo's false blockers; mode A/B undecided, neither ships.
 - **32nd, 33rd, 34th:** Havne's context per call, delta re-reads, re-read refutations; samples accruing.
