@@ -10,7 +10,16 @@ import sys
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
-from agent_tools import generated_files, mutants, precheck_checks, proc_tree, stale_pins, ui_screens, weakened_tests
+from agent_tools import (
+    generated_files,
+    mutants,
+    precheck_caps,
+    precheck_checks,
+    proc_tree,
+    stale_pins,
+    ui_screens,
+    weakened_tests,
+)
 
 WORKFLOW = ".github/workflows/ci.yml"
 NOT_READ = "not read: git diff failed"
@@ -525,7 +534,7 @@ def _generated_result(repo: str, spec: dict, strict: bool, run: Runner) -> Resul
 def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] = None, tidy: bool = True,
           compile_db: str = "", soft: bool = False, test_paths: Tuple[str, ...] = (),
           generated: Optional[dict] = None, checks: Optional[List[dict]] = None,
-          ui_sources: Optional[List[dict]] = None, ui_flows: Optional[List[dict]] = None, screens: Optional[List[dict]] = None) -> List[Result]:
+          ui_sources: Optional[List[dict]] = None, ui_flows: Optional[List[dict]] = None, screens: Optional[List[dict]] = None, caps: Optional[dict] = None) -> List[Result]:
     env = dict(os.environ) if env is None else env
     base, head, notes = resolve_range(run, repo, spec)
     workflow = _read(repo, WORKFLOW)
@@ -544,6 +553,9 @@ def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] =
     weakened = weakened_check(repo, base, head, run, test_paths)
     if weakened:
         results.append(weakened)
+    sized = caps_check(repo, base, head, run, caps)
+    if sized:
+        results.append(sized)
     prose = precheck_checks.prose_check_result(repo, base, head, run, Result)
     if prose:
         results.append(prose)
@@ -554,6 +566,20 @@ def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] =
     if tidy and _read(repo, TIDY_SCRIPT):
         results.append(tidy_check(repo, base, head, run, env, compile_db, soft))
     return results
+
+
+def caps_check(repo: str, base: str, head: str, run: Runner, opts: Optional[dict] = None) -> Optional[Result]:
+    """A failure (a warning when the project sets caps to warn) for each file, doc page or function the range adds or
+    grows past a size cap; a note when the range cannot be read."""
+    def show(rev: str, path: str) -> Optional[str]:
+        code, out = run(["git", "--no-optional-locks", "-C", repo, "show", f"{rev}:{path}"], repo, None)
+        return out if code == 0 else None
+
+    try:
+        files = changed_files(run, repo, base, head)
+    except PrecheckError:
+        return Result("size-caps", "note", [NOT_READ])
+    return precheck_caps.check(repo, files, base, head, show, opts, Result)
 
 
 def _without_workflow(repo: str, base: str, head: str, run: Runner, checks: Optional[List[dict]]) -> List[Result]:

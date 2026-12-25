@@ -39,6 +39,8 @@
     "log_dir": "{tmp}/havne-logs/{tree}"
   },
   "precheck": {
+    "caps_files": "scripts/filelength_check.py",
+    "caps_functions": "scripts/tidy-size-baseline.txt",
     "screens": [
       {
         "name": "consent",
