@@ -98,6 +98,18 @@ class Resume(Base):
                          ("fix", 7, ["a.py:3"], "keep the api", 1))
         self.assertEqual(dispatch_m68.record_steps("x", [new]), [])
 
+    def test_a_lost_round_on_an_armed_pull_request_is_disarmed_before_it_resumes_and_not_resumed_while_still_armed(self):
+        for works in (True, False):
+            with self.subTest(disarm_works=works):
+                self.cfg = make_config(self.root, state_dir=self.root / f"armed-{works}")
+                self.popen.reset_mock()
+                self.lost(kind="fix", round=1, pr=7, head="a" * 40)
+                hub = FakeHub(raw_pull(armed=True))
+                hub.disarm_works = works
+                recs = self.retry(hub)
+                self.assertIn("disarm 7", hub.calls)
+                self.assertEqual((bool(recs[-1].get("resumes")), self.popen.called), (works, works))
+
     def test_resumes_stop_at_resume_max_then_the_one_retry_holds_as_before(self):
         self.cfg = make_config(self.root, resume_max=1)
         self.lost(resumes=1, retry="reuse", round=1)
@@ -113,6 +125,7 @@ class Resume(Base):
             ("on a detached head", {}, {"branch": ""}),
             ("no worktree", {"worktree": None}, {}),
             ("a safety job with a pull request", {"safety": True, "pr": 7}, {}),
+            ("a safety job whose branch has a pull request not on its record", {"safety": True}, {}),
             ("its pull request is merged", {"pr": 7}, {"hub": FakeHub(raw_pull(state="MERGED"))}),
             ("its pull request cannot be read", {"pr": 8}, {}),
             ("a runner that never recorded a pid", {"runner_pid": None, "note": dispatch_state.NO_PID}, {}),

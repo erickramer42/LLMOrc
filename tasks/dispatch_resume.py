@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 from typing import Callable, List, Optional, Set
 
-from tasks import dispatch_gate, dispatch_hold, dispatch_job, dispatch_run, dispatch_state, stop_writes
+from tasks import dispatch_end, dispatch_gate, dispatch_hold, dispatch_job, dispatch_run, dispatch_state, stop_writes
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_notify import notifier
@@ -46,6 +46,14 @@ def refusal(cfg: Config, hub: Hub, rec: dict, records: List[dict], run: Callable
         return f"resumed {cfg.resume_max} times already (resume_max)"
     if crashed(cfg, rec):
         return "its runner ended on its own error"
+    if rec["safety"] and not rec.get("pr"):
+        try:
+            opened = hub.for_branch(rec["branch"])
+        except HubError as exc:
+            return f"a safety job whose branch's pull requests cannot be read: {exc}"
+        if opened:
+            dispatch_end.find_pull(cfg, hub, rec)
+            return f"a safety job whose branch has pull request #{opened[0]} is never resumed"
     if rec["safety"] and rec.get("pr"):
         return "a safety job with a pull request is never resumed"
     tree = rec.get("worktree")
@@ -68,9 +76,14 @@ def refusal(cfg: Config, hub: Hub, rec: dict, records: List[dict], run: Callable
     return ""
 
 
-def resume_one(cfg: Config, rec: dict, records: List[dict], notify: dispatch_run.Notify, popen: Callable) -> str:
-    """The lost job's next round in its own worktree, with its kind, text, model, effort and pull request; it is no retry, and
-    a round that was the one retry passes that on. The caller holds the start lock and has passed the start gate."""
+def resume_one(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatch_run.Notify, popen: Callable) -> str:
+    """The lost job's next round in its own worktree, with its kind, text, model, effort and pull request, disarmed first; it is
+    no retry, and a round that was the one retry passes that on. The caller holds the start lock and has passed the start gate."""
+    if rec.get("pr"):
+        try:
+            dispatch_end.disarm_confirmed(hub, rec["pr"])
+        except dispatch_end.NotUnarmed as exc:
+            return f"{rec['item']}: not resumed: {exc}"
     count = (rec.get("resumes") or 0) + 1
     new = dispatch_state.new_record(rec["item"], rec["kind"], rec["text"], rec["model"], rec["effort"], rec["safety"],
                                     rec["area"], rec["round"] + 1, rec.get("intent"), rec.get("report", False))
@@ -106,7 +119,7 @@ def resume_all(cfg: Config, hub: Hub, records: List[dict], notify: dispatch_run.
         if waits:
             say(f"{rec['item']}: its resume waits: {waits}")
             continue
-        say(resume_one(cfg, rec, records, notify, popen))
+        say(resume_one(cfg, hub, rec, records, notify, popen))
     return taken
 
 

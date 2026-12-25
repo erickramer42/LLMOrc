@@ -113,6 +113,8 @@ def _again(cfg: Config, hub: Hub, rec: dict, records: List[dict], passed: str, p
     dispatch_state.carry(new, rec)
     new.update(pr=rec.get("pr"), head=rec.get("head"), lane=f"{cfg.lane_name}{dispatch_state.lane_number(records)}", retry=mode,
                prev_worktree=rec.get("worktree"), note=note, **marks)
+    if dispatch_state.record_path(cfg.state_dir, new).exists():
+        return f"{rec['item']}: no prepare restart: round {new['round']} has started already"
     records.append(new)
     if not dispatch_run.launch(cfg, new, popen):
         return f"{rec['item']}: no prepare restart: {new['note']}"

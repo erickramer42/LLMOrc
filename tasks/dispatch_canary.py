@@ -15,6 +15,7 @@ from tasks.dispatch_job import JobError
 
 FILE = "prepare-canary.json"
 ITEM = "prepare-canary"
+LOST_RUNS = 3
 
 
 def path(cfg: Config) -> Path:
@@ -90,8 +91,10 @@ def gate(cfg: Config, run: Callable = subprocess.run, popen: Callable = subproce
     if state.get("key") == now and state.get("state") == "passed":
         return None
     due = _retry_at(cfg, state)
-    if state.get("key") == now and state.get("state") == "failed" and due and datetime.now().astimezone() < due:
-        return (f"the prepare canary failed on a fresh tree of origin/{cfg.trunk} at {str(state.get('trunk'))[:9]}: {state.get('error')}; "
+    spent = state.get("state") == "lost" and state.get("lost_runs", 0) >= LOST_RUNS
+    if state.get("key") == now and (state.get("state") == "failed" or spent) and due and datetime.now().astimezone() < due:
+        how = f"was lost {state.get('lost_runs')} times in a row" if spent else "failed"
+        return (f"the prepare canary {how} on a fresh tree of origin/{cfg.trunk} at {str(state.get('trunk'))[:9]}: {state.get('error')}; "
                 f"it runs again at the first fill after {due.isoformat(timespec='minutes')}, or sooner when the dispatch.prepare block, "
                 "the trunk's prepare files or the runtime snapshot change")
     started = _start(cfg, now, state, popen)
@@ -120,7 +123,7 @@ def _log(cfg: Config) -> Path:
 
 def _start(cfg: Config, now: str, was: dict, popen: Callable) -> str:
     token = dispatch_state.stamp()
-    keep = {"open": _open(was)}
+    keep = {"open": _open(was), "lost_runs": was.get("lost_runs", 0) if (was.get("key"), was.get("state")) == (now, "lost") else 0}
     _write(cfg, {"key": now, "state": "running", "at": token, **keep})
     try:
         pid = dispatch_run.detach(cfg, ["canary"], _log(cfg), popen)
@@ -175,7 +178,9 @@ def run_canary(cfg: Config, proj, run: Callable = subprocess.run) -> dict:
     finally:
         _clear(cfg, tree, run)
     state.update(outcome, ended=dispatch_state.stamp(), pid=None)
-    state["open"] = _open(state) if outcome["state"] == "passed" else None if outcome["state"] == "failed" else state.get("open")
+    state["lost_runs"] = state.get("lost_runs", 0) + 1 if outcome["state"] == "lost" else 0
+    spent = state["lost_runs"] >= LOST_RUNS
+    state["open"] = _open(state) if outcome["state"] == "passed" else None if outcome["state"] == "failed" or spent else state.get("open")
     _write(cfg, state)
     return state
 

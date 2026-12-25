@@ -1,6 +1,7 @@
 """The settled ends of a job: done with no change, a hold on a named item, and a kept tree the trunk changed under."""
 
 import clean_env  # noqa: F401  # isort: skip
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -213,6 +214,8 @@ class Moved(Base):
                 return completed("src/a.py\n")
             if "log" in cmd:
                 return completed("abc1234\n")
+            if "--absolute-git-dir" in cmd:
+                return completed(str(tree) + "\n")
             if "merge" in cmd and "--abort" not in cmd:
                 return completed("", merge_code)
             return completed("")
@@ -233,6 +236,34 @@ class Moved(Base):
         self.assertEqual((len(recs), recs[0]["state"], recs[0]["trunk_moved"]), (1, "unfinished", ["abc1234"]))
         self.assertEqual([c[-1] for c in self.calls if "merge" in c], [f"origin/{self.cfg.trunk}", "--abort"])
         self.popen.assert_not_called()
+
+    def test_a_tree_with_its_own_unconcluded_merge_keeps_its_staged_resolution_and_is_held(self):
+        tree = self.root / "real"
+        tree.mkdir()
+
+        def git(*args):
+            return subprocess.run(["git", "-C", str(tree), *args], capture_output=True, text=True, check=False)
+
+        git("init", "-q", "-b", "main")
+        git("config", "user.email", "a@b.c")
+        git("config", "user.name", "t")
+        (tree / "f.txt").write_text("one\ntwo\n")
+        git("add", ".")
+        git("commit", "-q", "-m", "base")
+        git("checkout", "-q", "-b", "job")
+        (tree / "f.txt").write_text("one\nJOB\n")
+        git("commit", "-q", "-am", "job")
+        git("checkout", "-q", "main")
+        (tree / "f.txt").write_text("one\nTRUNK\n")
+        git("commit", "-q", "-am", "trunk")
+        git("update-ref", f"refs/remotes/origin/{self.cfg.trunk}", "main")
+        git("checkout", "-q", "job")
+        git("merge", "--no-edit", f"origin/{self.cfg.trunk}")
+        (tree / "f.txt").write_text("one\nRESOLVED\n")
+        git("add", "f.txt")
+        self.assertFalse(dispatch_done.merge_trunk(self.cfg, {"worktree": str(tree)}))
+        self.assertEqual(((tree / "f.txt").read_text(), git("diff", "--cached", "--name-only").stdout.strip()), ("one\nRESOLVED\n", "f.txt"))
+        self.assertTrue((tree / ".git" / "MERGE_HEAD").exists())
 
     def test_a_wall_stop_is_never_merged_with_the_trunk(self):
         self.retry(self.stopped(), True)
