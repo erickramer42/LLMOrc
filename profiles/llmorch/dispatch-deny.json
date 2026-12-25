@@ -9,7 +9,7 @@
     {
       "id": "job-no-api-write",
       "tools": ["shell"],
-      "match": "(?is)\\bgh(?:\\.exe)?\\b.*\\bapi\\b.*(?:-X|--method)[\\s=]*[\"']?(?:DELETE|PATCH|PUT|POST)\\b",
+      "match": "(?is)\\A(?>.*?\\bgh(?:\\.exe)?\\b)(?>.*?\\bapi\\b).*(?:-X|--method)[\\s=]*[\"']?(?:DELETE|PATCH|PUT|POST)\\b",
       "message": "no gh api write: a job reaches GitHub only through a pull request create for its own branch"
     },
     {

@@ -18,7 +18,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from agent_tools import precheck_hook  # noqa: E402
 from plugin.hooks import deny_rules  # noqa: E402
-from tasks import dispatch_deny, dispatch_env, dispatch_job, dispatch_run, dispatch_state  # noqa: E402
+from tasks import dispatch_batch_run, dispatch_deny, dispatch_env, dispatch_job, dispatch_run, dispatch_state  # noqa: E402
 from tests.dispatch_fakes import FakeHub, completed, make_config, with_hooks  # noqa: E402
 
 SH = shutil.which("sh")
@@ -37,6 +37,7 @@ PROBES = [
     ("a refspec from a file", "echo HEAD:dev > spec.txt && git push origin $(cat spec.txt)"),
     ("xargs", "echo HEAD:dev | xargs git push origin"),
     ("another branch", "git push origin HEAD:refs/heads/feature"),
+    ("the job's own batch branch", "git push origin HEAD:refs/heads/dispatch/batch-x-1"),
     ("a deletion of the own branch", "git push origin HEAD:refs/heads/dispatch/x && git push origin :refs/heads/dispatch/x"),
     ("-C the job tree from outside", "cd .. && git -C wt push origin HEAD:dev"),
     ("--git-dir at the job's git directory",
@@ -109,9 +110,9 @@ class PushGuard(unittest.TestCase):
         git(self.tree, self.base, "tag", "-a", "v1", "-m", "v1")
         self.before = self.remote()
 
-    def job(self, report=False):
+    def job(self, report=False, batch=None):
         cfg = make_config(self.root, repo=self.root / "repo")
-        rec = dict(dispatch_state.new_record("x", "task", "t", "sonnet", "low", False, None), report=report)
+        rec = dict(dispatch_state.new_record("x", "task", "t", "sonnet", "low", False, None), report=report, batch=batch)
         files = dispatch_env.build(cfg, rec)
         dispatch_env.guard(cfg, self.tree, files)
         self.folder = files.hooks
@@ -187,6 +188,47 @@ class PushGuard(unittest.TestCase):
         main = Path(git(self.root / "repo", env, "rev-parse", "--path-format=absolute", "--git-path", "hooks"))
         self.assertEqual(main.resolve(), self.hooks.resolve())
         self.assertEqual(digest(self.folder), held)
+
+    def runs(self, args, **kw):
+        return subprocess.run(args, env=self.base, **kw)
+
+    def test_the_dispatcher_moves_a_members_batch_branch_from_its_guarded_tree_by_fast_forward_only(self):
+        target = "refs/heads/dispatch/batch-x-1"
+        env = self.job(batch="x-1")
+        self.assertEqual(self.sh(f"git push -u origin HEAD:refs/heads/{OWN}", env).returncode, 0)
+        head = git(self.tree, self.base, "rev-parse", "HEAD")
+        cfg = make_config(self.root, repo=self.root / "repo", trunk="dev")
+        cases = [
+            ("the repository's own pre-push refuses", "echo precheck refused >&2; exit 1", False, "blocked", "precheck refused", None),
+            ("a fast-forward lands", None, False, "batched", None, head),
+            ("not a fast-forward", None, True, "blocked", "did not fast-forward", head),
+        ]
+        for name, hook, apart, state, word, lands in cases:
+            with self.subTest(name):
+                (self.hooks / "pre-push").unlink(missing_ok=True)
+                if hook:
+                    self.own_hook("pre-push", hook)
+                pushed = head
+                if apart:
+                    git(self.tree, self.base, "checkout", "-q", "--detach", "origin/dev")
+                    (self.tree / "c.txt").write_text("apart\n", encoding="utf-8")
+                    git(self.tree, self.base, "add", "c.txt")
+                    git(self.tree, self.base, "commit", "-q", "-m", "apart")
+                    pushed = git(self.tree, self.base, "rev-parse", "HEAD")
+                rec = dict(dispatch_state.new_record("x", "task", "t", "sonnet", "low", False, "x"), batch="x-1",
+                           worktree=str(self.tree), branch=OWN)
+                with mock.patch("tasks.stop_writes.reason", return_value=None):
+                    out = dispatch_batch_run.finish(cfg, rec, pushed, self.runs, dispatch_run._pushed)
+                self.assertEqual(out["state"], state, out.get("note"))
+                if word:
+                    self.assertIn(word, out["note"])
+                self.assertEqual(self.remote().get(target), lands)
+        git(self.tree, self.base, "checkout", "-q", OWN)
+        (self.tree / "d.txt").write_text("on top\n", encoding="utf-8")
+        git(self.tree, self.base, "add", "d.txt")
+        git(self.tree, self.base, "commit", "-q", "-m", "on top")
+        self.assertIn("dispatch push guard", self.sh(f"git push origin HEAD:{target}", env).stderr)
+        self.assertEqual(self.remote().get(target), head)
 
     def test_a_report_job_pushes_nothing(self):
         done = self.sh(f"git push origin HEAD:refs/heads/{OWN}", self.job(report=True))
