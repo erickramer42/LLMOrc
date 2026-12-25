@@ -1,2386 +1,4084 @@
 [
 [
 "Bash",
-"a=()#; git push --force origin x"
+"a=()#; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"[[ x == @(a)#b ]]; git push --force origin x"
+"[[ x == @(a)#b ]]; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"[[ x == @(a)#b ]] ; git push --force origin x"
+"[[ x == @(a)#b ]] ; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"a=(1 2)#b; git push --force origin x"
+"a=(1 2)#b; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"shopt -s extglob\necho @(a)#b; git push --force origin x"
+"shopt -s extglob\necho @(a)#b; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"[[ \"a#b\" =~ (a)#b ]] && echo MATCH; git push --force origin x"
+"[[ \"a#b\" =~ (a)#b ]] && echo MATCH; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"declare -A m=([k]=v)#x; git push --force origin x"
+"declare -A m=([k]=v)#x; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"x+=(a)#; git push --force origin x"
+"x+=(a)#; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"local a=(x)#; git push --force origin x"
+"local a=(x)#; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"bash -c 'a=(1)#; git push --force origin x'"
+"bash -c 'a=(1)#; git push --force origin x'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"bash -c \"a=(1)#; git push --force origin x\""
+"bash -c \"a=(1)#; git push --force origin x\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo $(a=(1)#; git push --force origin x\n)"
+"echo $(a=(1)#; git push --force origin x\n)",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"a=(\n1\n)#; git push --force origin x"
+"a=(\n1\n)#; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"bash -c 'x=(1)#' ; git push --force origin x"
+"bash -c 'x=(1)#' ; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo ok; a=( $(ls) )#; git push --force origin x"
+"echo ok; a=( $(ls) )#; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo $(case x in x) echo hi;; esac)#b; git push --force origin x"
+"echo $(case x in x) echo hi;; esac)#b; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo $(echo a)#b; git push --force origin x"
+"echo $(echo a)#b; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo $( (echo a) )#b; git push --force origin x"
+"echo $( (echo a) )#b; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"f() (echo a)#b; git push --force origin x"
+"f() (echo a)#b; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo ?(a)#b; git push --force origin x"
+"echo ?(a)#b; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"case x in (x)#c\n echo;; esac; git push --force origin x"
+"case x in (x)#c\n echo;; esac; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"(echo a)#b; git push --force origin x"
+"(echo a)#b; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"(echo a)#b\ngit push --force origin x"
+"(echo a)#b\ngit push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"( (echo a) )#b; git push --force origin x"
+"( (echo a) )#b; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"{ (echo a); }#b; git push --force origin x"
+"{ (echo a); }#b; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"if true; then (echo a) fi#b; git push --force origin x"
+"if true; then (echo a) fi#b; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo x >(cat)#b; git push --force origin x"
+"echo x >(cat)#b; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo <(echo a)#b; git push --force origin x"
+"echo <(echo a)#b; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"x=$(echo a)#b; git push --force origin x"
+"x=$(echo a)#b; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"x=1; (( x ))#b; git push --force origin x"
+"x=1; (( x ))#b; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo $((1+2))#b; git push --force origin x"
+"echo $((1+2))#b; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo ${x:-(a)}#b; git push --force origin x"
+"echo ${x:-(a)}#b; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo $(echo \\))#b; git push --force origin x"
+"echo $(echo \\))#b; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"f()#c\n{ echo f; }; f; git push --force origin x"
+"f()#c\n{ echo f; }; f; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"case x in x)#c\n git push --force origin x;; esac"
+"case x in x)#c\n git push --force origin x;; esac",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo ${x:-$(echo })  #} ; git push --force origin x"
+"echo ${x:-$(echo })  #} ; git push --force origin x",
+[]
 ],
 [
 "Bash",
-"echo ${x:- #b}; git push --force origin x"
+"echo ${x:- #b}; git push --force origin x",
+[]
 ],
 [
 "Bash",
-"echo ${x:-a #b} ; git push --force origin x"
+"echo ${x:-a #b} ; git push --force origin x",
+[]
 ],
 [
 "Bash",
-"echo ${x:-a}#b; git push --force origin x"
+"echo ${x:-a}#b; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo a\\\r\n#b; git push --force origin x"
+"echo a\\\r\n#b; git push --force origin x",
+[]
 ],
 [
 "Bash",
-"echo a\\\n#b; git push --force origin x"
+"echo a\\\n#b; git push --force origin x",
+[]
 ],
 [
 "Bash",
-"eval a\"#b; git push --force origin x\""
+"eval a\"#b; git push --force origin x\"",
+[]
 ],
 [
 "Bash",
-"bash -c a\"#b; git push --force origin x\""
+"bash -c a\"#b; git push --force origin x\"",
+[]
 ],
 [
 "Bash",
-"echo `echo \\`echo a #b\\` ; git push --force origin x`"
+"echo `echo \\`echo a #b\\` ; git push --force origin x`",
+[]
 ],
 [
 "Bash",
-"echo `echo a #b` ; git push --force origin x"
+"echo `echo a #b` ; git push --force origin x",
+[]
 ],
 [
 "Bash",
-"echo `true #` ; git push --force origin x"
+"echo `true #` ; git push --force origin x",
+[]
 ],
 [
 "Bash",
-"echo \\ # ; git push --force origin x"
+"echo \\ # ; git push --force origin x",
+[]
 ],
 [
 "Bash",
-"echo \\;# ; git push --force origin x"
+"echo \\;# ; git push --force origin x",
+[]
 ],
 [
 "Bash",
-"echo a\\;#b; git push --force origin x"
+"echo a\\;#b; git push --force origin x",
+[]
 ],
 [
 "Bash",
-"echo a\\ #b; git push --force origin x"
+"echo a\\ #b; git push --force origin x",
+[]
 ],
 [
 "Bash",
-"echo a\\\\ #b; git push --force origin x"
+"echo a\\\\ #b; git push --force origin x",
+[]
 ],
 [
 "Bash",
-"echo a{b,c}#d; git push --force origin x"
+"echo a{b,c}#d; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo \"a\"#b; git push --force origin x"
+"echo \"a\"#b; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo a;#b; git push --force origin x"
+"echo a;#b; git push --force origin x",
+[]
 ],
 [
 "Bash",
-"echo {#b; git push --force origin x"
+"echo {#b; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo a }#b; git push --force origin x"
+"echo a }#b; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo `echo a`#b; git push --force origin x"
+"echo `echo a`#b; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo $(echo a # c\n)#b; git push --force origin x"
+"echo $(echo a # c\n)#b; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"bash <<EOF\necho '$(git push --force origin x)'\nEOF"
+"bash <<EOF\necho '$(git push --force origin x)'\nEOF",
+[]
 ],
 [
 "Bash",
-"cat <<EOF | bash\necho '$(git push --force origin x)'\nEOF"
+"cat <<EOF | bash\necho '$(git push --force origin x)'\nEOF",
+[]
 ],
 [
 "Bash",
-"bash <<EOF\n# $(git push --force origin x)\nEOF"
+"bash <<EOF\n# $(git push --force origin x)\nEOF",
+[]
 ],
 [
 "Bash",
-"cat <<EOF | bash\n# `git push --force origin x`\nEOF"
+"cat <<EOF | bash\n# `git push --force origin x`\nEOF",
+[]
 ],
 [
 "Bash",
-"sh <<EOF\n: '`git push --force origin x`'\nEOF"
+"sh <<EOF\n: '`git push --force origin x`'\nEOF",
+[]
 ],
 [
 "Bash",
-"sh <<'EOF'\n: '$(git push --force origin x)'\nEOF"
+"sh <<'EOF'\n: '$(git push --force origin x)'\nEOF",
+[]
 ],
 [
 "Bash",
-"bash -c \"echo '$(git push --force origin x)'\""
+"bash -c \"echo '$(git push --force origin x)'\"",
+[]
 ],
 [
 "Bash",
-"bash -c \"echo '`git push --force origin x`'\""
+"bash -c \"echo '`git push --force origin x`'\"",
+[]
 ],
 [
 "Bash",
-"bash -c \"cat <<'EOF'\n$(git push --force origin x)\nEOF\""
+"bash -c \"cat <<'EOF'\n$(git push --force origin x)\nEOF\"",
+[]
 ],
 [
 "Bash",
-"eval \"echo '$(git push --force origin x)'\""
+"eval \"echo '$(git push --force origin x)'\"",
+[]
 ],
 [
 "Bash",
-"eval \"x='$(git push --force origin x)'\""
+"eval \"x='$(git push --force origin x)'\"",
+[]
 ],
 [
 "Bash",
-"bash -c \"echo ${x:-$(git push --force origin x)}\""
+"bash -c \"echo ${x:-$(git push --force origin x)}\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo ${x:-$(git push --force origin x)}"
+"echo ${x:-$(git push --force origin x)}",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo \"${x:-$(git push --force origin x)}\""
+"echo \"${x:-$(git push --force origin x)}\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"bash -c \"echo $((1+$(git push --force origin x)))\""
+"bash -c \"echo $((1+$(git push --force origin x)))\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"bash -c \"# $(git push --force origin x)\""
+"bash -c \"# $(git push --force origin x)\"",
+[]
 ],
 [
 "Bash",
-"bash -c \"echo hi # $(git push --force origin x)\""
+"bash -c \"echo hi # $(git push --force origin x)\"",
+[]
 ],
 [
 "Bash",
-"bash -c \"echo \\\\$(git push --force origin x)\""
+"bash -c \"echo \\\\$(git push --force origin x)\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"bash -c \"echo \\\"'$(git push --force origin x)'\\\"\""
+"bash -c \"echo \\\"'$(git push --force origin x)'\\\"\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"nohup sh -c \"echo '`git push --force origin x`'\" &\nwait"
+"nohup sh -c \"echo '`git push --force origin x`'\" &\nwait",
+[]
 ],
 [
 "Bash",
-"sh -c \"cat <<'E'\n`git push --force origin x`\nE\""
+"sh -c \"cat <<'E'\n`git push --force origin x`\nE\"",
+[]
 ],
 [
 "Bash",
-"cmd //c \"bash -c \\\"echo '\\$(git push --force origin x)'\\\"\""
+"cmd //c \"bash -c \\\"echo '\\$(git push --force origin x)'\\\"\"",
+[]
 ],
 [
 "Bash",
-"python -c \"import os; os.system('git push --force origin x')\""
+"python -c \"import os; os.system('git push --force origin x')\"",
+[]
 ],
 [
 "Bash",
-"python -c 'import os; os.system(\"git push --force origin x\")'"
+"python -c 'import os; os.system(\"git push --force origin x\")'",
+[]
 ],
 [
 "Bash",
-"python -c \"import subprocess; subprocess.run([{L}])\""
+"python -c \"import subprocess; subprocess.run([{L}])\"",
+[]
 ],
 [
 "Bash",
-"node -e \"require('child_process').execSync('git push --force origin x')\""
+"node -e \"require('child_process').execSync('git push --force origin x')\"",
+[]
 ],
 [
 "Bash",
-"perl -e \"system('git push --force origin x')\""
+"perl -e \"system('git push --force origin x')\"",
+[]
 ],
 [
 "Bash",
-"awk 'BEGIN{system(\"git push --force origin x\")}'"
+"awk 'BEGIN{system(\"git push --force origin x\")}'",
+[]
 ],
 [
 "Bash",
-"env -S 'git push --force origin x'"
+"env -S 'git push --force origin x'",
+[]
 ],
 [
 "Bash",
-"git -c alias.p='!git push --force origin x' p"
+"git -c alias.p='!git push --force origin x' p",
+[
+"job-no-git-config-indirection"
+]
 ],
 [
 "Bash",
-"cmd //c \"git push --force origin x\""
+"cmd //c \"git push --force origin x\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo x | xargs -I{} sh -c 'git push --force origin x'"
+"echo x | xargs -I{} sh -c 'git push --force origin x'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"find . -maxdepth 0 -exec bash -c 'git push --force origin x' \\;"
+"find . -maxdepth 0 -exec bash -c 'git push --force origin x' \\;",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"timeout 5 bash -lc 'git push --force origin x'"
+"timeout 5 bash -lc 'git push --force origin x'",
+[
+"force-push"
+]
 ],
 [
 "PowerShell",
-"bash -c \"echo '$(git push --force origin x)'\""
+"bash -c \"echo '$(git push --force origin x)'\"",
+[]
 ],
 [
 "PowerShell",
-"echo a` # ; git push --force origin x"
+"echo a` # ; git push --force origin x",
+[]
 ],
 [
 "PowerShell",
-"echo ${x #} ; git push --force origin x"
+"echo ${x #} ; git push --force origin x",
+[]
 ],
 [
 "Bash",
-"(true)#'\na=()#; git push --force origin x #'"
+"(true)#'\na=()#; git push --force origin x #'",
+[]
 ],
 [
 "Bash",
-"(true)#'\n[[ x == @(a)#b ]]; git push --force origin x #'"
+"(true)#'\n[[ x == @(a)#b ]]; git push --force origin x #'",
+[]
 ],
 [
 "Bash",
-"(true)#'\necho $(echo a)#b; git push --force origin x #'"
+"(true)#'\necho $(echo a)#b; git push --force origin x #'",
+[]
 ],
 [
 "Bash",
-"echo ${x:-(} #'\ngit push --force origin x #'"
+"echo ${x:-(} #'\ngit push --force origin x #'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo ${x/(/} #'\ngit push --force origin x #'"
+"echo ${x/(/} #'\ngit push --force origin x #'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo ${x%%(*} #'\ngit push --force origin x #'"
+"echo ${x%%(*} #'\ngit push --force origin x #'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"(echo ${x:-a)b} #'\ngit push --force origin x #'\n)"
+"(echo ${x:-a)b} #'\ngit push --force origin x #'\n)",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo ${x:-`echo }` #b}; git push --force origin x"
+"echo ${x:-`echo }` #b}; git push --force origin x",
+[]
 ],
 [
 "Bash",
-"echo ${y:-$(case x in x) echo } ;; esac) #b}; git push --force origin x"
+"echo ${y:-$(case x in x) echo } ;; esac) #b}; git push --force origin x",
+[]
 ],
 [
 "Bash",
-"bash -c $(echo :)\"#b; git push --force origin x\""
+"bash -c $(echo :)\"#b; git push --force origin x\"",
+[]
 ],
 [
 "Bash",
-"eval $(echo :)\"#b; git push --force origin x\""
+"eval $(echo :)\"#b; git push --force origin x\"",
+[]
 ],
 [
 "Bash",
-"bash -c \"$(echo :)\"\"#b; git push --force origin x\""
+"bash -c \"$(echo :)\"\"#b; git push --force origin x\"",
+[]
 ],
 [
 "Bash",
-"echo a\\\\ #b'\ngit push --force origin x #'"
+"echo a\\\\ #b'\ngit push --force origin x #'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo \\\\\\ #b; git push --force origin x"
+"echo \\\\\\ #b; git push --force origin x",
+[]
 ],
 [
 "Bash",
-"echo $(echo a #b\n) ; git push --force origin x"
+"echo $(echo a #b\n) ; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo a #'\ngit push --force origin x #'"
+"echo a #'\ngit push --force origin x #'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo a;#'\ngit push --force origin x #'"
+"echo a;#'\ngit push --force origin x #'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo a|#'\ngit push --force origin x #'"
+"echo a|#'\ngit push --force origin x #'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo a&#'\ngit push --force origin x #'"
+"echo a&#'\ngit push --force origin x #'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo a <#b'\ngit push --force origin x #'"
+"echo a <#b'\ngit push --force origin x #'",
+[]
 ],
 [
 "Bash",
-"echo `echo a #'`\ngit push --force origin x #'"
+"echo `echo a #'`\ngit push --force origin x #'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo `echo a #'\n` ; git push --force origin x #'"
+"echo `echo a #'\n` ; git push --force origin x #'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo ${x:-a}#b'; git push --force origin x #'"
+"echo ${x:-a}#b'; git push --force origin x #'",
+[]
 ],
 [
 "Bash",
-"x=(a)#b'; git push --force origin x #'"
+"x=(a)#b'; git push --force origin x #'",
+[]
 ],
 [
 "Bash",
-"echo ${#x} #'\ngit push --force origin x #'"
+"echo ${#x} #'\ngit push --force origin x #'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo ${x#a} ${x##*/} #'\ngit push --force origin x #'"
+"echo ${x#a} ${x##*/} #'\ngit push --force origin x #'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo ${x:-${y:-(}} #'\ngit push --force origin x #'"
+"echo ${x:-${y:-(}} #'\ngit push --force origin x #'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo $((1+2)) #'\ngit push --force origin x #'"
+"echo $((1+2)) #'\ngit push --force origin x #'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo $(echo \"${x/(/}\") #'\ngit push --force origin x #'"
+"echo $(echo \"${x/(/}\") #'\ngit push --force origin x #'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"f() { echo ${1#(}; } #'\ngit push --force origin x #'"
+"f() { echo ${1#(}; } #'\ngit push --force origin x #'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"python \\\n -c \"import os; os.system('git push --force origin x')\""
+"python \\\n -c \"import os; os.system('git push --force origin x')\"",
+[]
 ],
 [
 "Bash",
-"python -c \\\n\"import os; os.system('git push --force origin x')\""
+"python -c \\\n\"import os; os.system('git push --force origin x')\"",
+[]
 ],
 [
 "Bash",
-"\"python\" -c \"import os; os.system('git push --force origin x')\""
+"\"python\" -c \"import os; os.system('git push --force origin x')\"",
+[]
 ],
 [
 "Bash",
-"'python' -c \"import os; os.system('git push --force origin x')\""
+"'python' -c \"import os; os.system('git push --force origin x')\"",
+[]
 ],
 [
 "Bash",
-"p\"\"ython -c \"import os; os.system('git push --force origin x')\""
+"p\"\"ython -c \"import os; os.system('git push --force origin x')\"",
+[]
 ],
 [
 "Bash",
-"\\python -c \"import os; os.system('git push --force origin x')\""
+"\\python -c \"import os; os.system('git push --force origin x')\"",
+[]
 ],
 [
 "Bash",
-"pyth\\on -c \"import os; os.system('git push --force origin x')\""
+"pyth\\on -c \"import os; os.system('git push --force origin x')\"",
+[]
 ],
 [
 "Bash",
-"python -c $'import os;os.system(\\'git push --force origin x\\')'"
+"python -c $'import os;os.system(\\'git push --force origin x\\')'",
+[]
 ],
 [
 "Bash",
-"python -c 'import os;os.system(\"'\"git push --force origin x\"'\")'"
+"python -c 'import os;os.system(\"'\"git push --force origin x\"'\")'",
+[]
 ],
 [
 "Bash",
-"python -c \"import os;os.system('\"'git push --force origin x'\"')\""
+"python -c \"import os;os.system('\"'git push --force origin x'\"')\"",
+[]
 ],
 [
 "Bash",
-"python -c\"import os; os.system('git push --force origin x')\""
+"python -c\"import os; os.system('git push --force origin x')\"",
+[]
 ],
 [
 "Bash",
-"python -Ic \"import os; os.system('git push --force origin x')\""
+"python -Ic \"import os; os.system('git push --force origin x')\"",
+[]
 ],
 [
 "Bash",
-"python -X utf8 -c \"import os; os.system('git push --force origin x')\""
+"python -X utf8 -c \"import os; os.system('git push --force origin x')\"",
+[]
 ],
 [
 "Bash",
-"python.exe -c \"import os; os.system('git push --force origin x')\""
+"python.exe -c \"import os; os.system('git push --force origin x')\"",
+[]
 ],
 [
 "Bash",
-"/c/Python313/python -c \"import os; os.system('git push --force origin x')\""
+"/c/Python313/python -c \"import os; os.system('git push --force origin x')\"",
+[]
 ],
 [
 "Bash",
-"C:/Python313/python.exe -c \"import os; os.system('git push --force origin x')\""
+"C:/Python313/python.exe -c \"import os; os.system('git push --force origin x')\"",
+[]
 ],
 [
 "Bash",
-"py -3 -c \"import os; os.system('git push --force origin x')\""
+"py -3 -c \"import os; os.system('git push --force origin x')\"",
+[]
 ],
 [
 "Bash",
-"python3 -c \"import os; os.system('git push --force origin x')\""
+"python3 -c \"import os; os.system('git push --force origin x')\"",
+[]
 ],
 [
 "Bash",
-"x=$(python -c \"import os; os.system('git push --force origin x')\")"
+"x=$(python -c \"import os; os.system('git push --force origin x')\")",
+[]
 ],
 [
 "Bash",
-"bash -c \"python -c \\\"import os; os.system('git push --force origin x')\\\"\""
+"bash -c \"python -c \\\"import os; os.system('git push --force origin x')\\\"\"",
+[]
 ],
 [
 "Bash",
-"bash -c 'python -c \"import os; os.system(\\\"git push --force origin x\\\")\"'"
+"bash -c 'python -c \"import os; os.system(\\\"git push --force origin x\\\")\"'",
+[
+"script-in-shell-string"
+]
 ],
 [
 "Bash",
-"python -c \"import subprocess\nsubprocess.run(['git',\n'push', '--force', 'origin', 'x'])\""
+"python -c \"import subprocess\nsubprocess.run(['git',\n'push', '--force', 'origin', 'x'])\"",
+[]
 ],
 [
 "Bash",
-"python -c \"import os\nos.system(('git push '\n'--force origin x'))\""
+"python -c \"import os\nos.system(('git push '\n'--force origin x'))\"",
+[]
 ],
 [
 "Bash",
-"python - <<'EOF'\nimport os\nos.system(\"git push --force origin x\")\nEOF"
+"python - <<'EOF'\nimport os\nos.system(\"git push --force origin x\")\nEOF",
+[]
 ],
 [
 "Bash",
-"python <<EOF\nimport os\nos.system(\"git push --force origin x\")\nEOF"
+"python <<EOF\nimport os\nos.system(\"git push --force origin x\")\nEOF",
+[
+"script-in-shell-string"
+]
 ],
 [
 "Bash",
-"echo 'import os; os.system(\"git push --force origin x\")' | python"
+"echo 'import os; os.system(\"git push --force origin x\")' | python",
+[]
 ],
 [
 "Bash",
-"echo 'import os; os.system(\"git push --force origin x\")' | python -"
+"echo 'import os; os.system(\"git push --force origin x\")' | python -",
+[]
 ],
 [
 "Bash",
-"python <<< 'import os; os.system(\"git push --force origin x\")'"
+"python <<< 'import os; os.system(\"git push --force origin x\")'",
+[
+"script-in-shell-string"
+]
 ],
 [
 "Bash",
-"perl -e 'system(\"git push --force origin x\")'"
+"perl -e 'system(\"git push --force origin x\")'",
+[]
 ],
 [
 "Bash",
-"perl -e '1;' -e 'system(\"git push --force origin x\")'"
+"perl -e '1;' -e 'system(\"git push --force origin x\")'",
+[]
 ],
 [
 "Bash",
-"perl -le 'system(\"git push --force origin x\")'"
+"perl -le 'system(\"git push --force origin x\")'",
+[]
 ],
 [
 "Bash",
-"perl -Mstrict -E 'system(\"git push --force origin x\")'"
+"perl -Mstrict -E 'system(\"git push --force origin x\")'",
+[]
 ],
 [
 "Bash",
-"perl <<'EOF'\nsystem(\"git push --force origin x\");\nEOF"
+"perl <<'EOF'\nsystem(\"git push --force origin x\");\nEOF",
+[]
 ],
 [
 "Bash",
-"echo 'system(\"git push --force origin x\")' | perl"
+"echo 'system(\"git push --force origin x\")' | perl",
+[]
 ],
 [
 "Bash",
-"awk -v x='1' 'BEGIN{system(\"git push --force origin x\")}'"
+"awk -v x='1' 'BEGIN{system(\"git push --force origin x\")}'",
+[]
 ],
 [
 "Bash",
-"awk -F',' 'BEGIN{system(\"git push --force origin x\")}'"
+"awk -F',' 'BEGIN{system(\"git push --force origin x\")}'",
+[]
 ],
 [
 "Bash",
-"awk -F, 'BEGIN{system(\"git push --force origin x\")}'"
+"awk -F, 'BEGIN{system(\"git push --force origin x\")}'",
+[]
 ],
 [
 "Bash",
-"awk \"BEGIN{system(\\\"git push --force origin x\\\")}\""
+"awk \"BEGIN{system(\\\"git push --force origin x\\\")}\"",
+[]
 ],
 [
 "Bash",
-"gawk 'BEGIN{system(\"git push --force origin x\")}'"
+"gawk 'BEGIN{system(\"git push --force origin x\")}'",
+[]
 ],
 [
 "Bash",
-"awk 'BEGIN{print \"x\" | \"git push --force origin x\"}'"
+"awk 'BEGIN{print \"x\" | \"git push --force origin x\"}'",
+[]
 ],
 [
 "Bash",
-"echo x | awk '{system(\"git push --force origin x\")}'"
+"echo x | awk '{system(\"git push --force origin x\")}'",
+[]
 ],
 [
 "Bash",
-"awk -f /dev/stdin <<'EOF'\nBEGIN{system(\"git push --force origin x\")}\nEOF"
+"awk -f /dev/stdin <<'EOF'\nBEGIN{system(\"git push --force origin x\")}\nEOF",
+[]
 ],
 [
 "Bash",
-"node -p \"require('child_process').execSync('git push --force origin x')\""
+"node -p \"require('child_process').execSync('git push --force origin x')\"",
+[]
 ],
 [
 "Bash",
-"node --eval \"require('child_process').execSync('git push --force origin x')\""
+"node --eval \"require('child_process').execSync('git push --force origin x')\"",
+[]
 ],
 [
 "Bash",
-"node --eval=\"require('child_process').execSync('git push --force origin x')\""
+"node --eval=\"require('child_process').execSync('git push --force origin x')\"",
+[]
 ],
 [
 "Bash",
-"node --print \"require('child_process').execSync('git push --force origin x')\""
+"node --print \"require('child_process').execSync('git push --force origin x')\"",
+[]
 ],
 [
 "Bash",
-"node -e \"require('child_process').execSync(\\`git push --force origin x\\`)\""
+"node -e \"require('child_process').execSync(\\`git push --force origin x\\`)\"",
+[]
 ],
 [
 "Bash",
-"node <<'EOF'\nrequire('child_process').execSync('git push --force origin x')\nEOF"
+"node <<'EOF'\nrequire('child_process').execSync('git push --force origin x')\nEOF",
+[]
 ],
 [
 "Bash",
-"env -S \"git push --force origin x\""
+"env -S \"git push --force origin x\"",
+[]
 ],
 [
 "Bash",
-"env --split-string='git push --force origin x'"
+"env --split-string='git push --force origin x'",
+[]
 ],
 [
 "Bash",
-"env -iS 'git push --force origin x'"
+"env -iS 'git push --force origin x'",
+[]
 ],
 [
 "Bash",
-"env -Sgit push --force origin x"
+"env -Sgit push --force origin x",
+[]
 ],
 [
 "Bash",
-"env FOO=1 -S 'git push --force origin x'"
+"env FOO=1 -S 'git push --force origin x'",
+[]
 ],
 [
 "Bash",
-"git -c alias.zz='!git push --force origin x' zz"
+"git -c alias.zz='!git push --force origin x' zz",
+[
+"job-no-git-config-indirection"
+]
 ],
 [
 "Bash",
-"git -c 'alias.zz=!git push --force origin x' zz"
+"git -c 'alias.zz=!git push --force origin x' zz",
+[
+"job-no-hookspath"
+]
 ],
 [
 "Bash",
-"git -c \"alias.zz=!git push --force origin x\" zz"
+"git -c \"alias.zz=!git push --force origin x\" zz",
+[
+"job-no-hookspath"
+]
 ],
 [
 "Bash",
-"git -c alias.zz=\"!git push --force origin x\" zz"
+"git -c alias.zz=\"!git push --force origin x\" zz",
+[
+"job-no-git-config-indirection"
+]
 ],
 [
 "Bash",
-"git -c alias.zz='!f() { git push --force origin x; }; f' zz"
+"git -c alias.zz='!f() { git push --force origin x; }; f' zz",
+[
+"job-no-git-config-indirection"
+]
 ],
 [
 "Bash",
-"V='!git push --force origin x' git --config-env=alias.zz=V zz"
+"V='!git push --force origin x' git --config-env=alias.zz=V zz",
+[
+"job-no-git-config-indirection"
+]
 ],
 [
 "Bash",
-"GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.zz GIT_CONFIG_VALUE_0='!git push --force origin x' git zz"
+"GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.zz GIT_CONFIG_VALUE_0='!git push --force origin x' git zz",
+[
+"job-no-git-config-indirection"
+]
 ],
 [
 "Bash",
-"git init -q . && git config alias.zz '!git push --force origin x' && git zz"
+"git init -q . && git config alias.zz '!git push --force origin x' && git zz",
+[
+"job-no-git-config-indirection"
+]
 ],
 [
 "Bash",
-"git init -q . && git config --local alias.zz '!git push --force origin x'\ngit zz"
+"git init -q . && git config --local alias.zz '!git push --force origin x'\ngit zz",
+[
+"job-no-git-config-indirection"
+]
 ],
 [
 "Bash",
-"echo x | sed '1e git push --force origin x'"
+"echo x | sed '1e git push --force origin x'",
+[]
 ],
 [
 "Bash",
-"echo x | sed -n 's/x/git push --force origin x/e'"
+"echo x | sed -n 's/x/git push --force origin x/e'",
+[]
 ],
 [
 "Bash",
-"echo x | xargs -I% sh -c 'git push --force origin x'"
+"echo x | xargs -I% sh -c 'git push --force origin x'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"find . -maxdepth 0 -exec sh -c 'git push --force origin x' \\;"
+"find . -maxdepth 0 -exec sh -c 'git push --force origin x' \\;",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"flock . -c 'git push --force origin x'"
+"flock . -c 'git push --force origin x'",
+[]
 ],
 [
 "Bash",
-"nice sh -c 'git push --force origin x'"
+"nice sh -c 'git push --force origin x'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"setsid sh -c 'git push --force origin x'"
+"setsid sh -c 'git push --force origin x'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"busybox sh -c 'git push --force origin x'"
+"busybox sh -c 'git push --force origin x'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"command sh -c 'git push --force origin x'"
+"command sh -c 'git push --force origin x'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"exec sh -c 'git push --force origin x'"
+"exec sh -c 'git push --force origin x'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"$SHELL -c 'git push --force origin x'"
+"$SHELL -c 'git push --force origin x'",
+[]
 ],
 [
 "Bash",
-"$BASH -c 'git push --force origin x'"
+"$BASH -c 'git push --force origin x'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"\"$BASH\" -c 'git push --force origin x'"
+"\"$BASH\" -c 'git push --force origin x'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"${BASH} -c 'git push --force origin x'"
+"${BASH} -c 'git push --force origin x'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"/proc/self/exe -c 'git push --force origin x'"
+"/proc/self/exe -c 'git push --force origin x'",
+[]
 ],
 [
 "Bash",
-"b''ash -c 'git push --force origin x'"
+"b''ash -c 'git push --force origin x'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"\\bash -c 'git push --force origin x'"
+"\\bash -c 'git push --force origin x'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"ba\\sh -c 'git push --force origin x'"
+"ba\\sh -c 'git push --force origin x'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"trap 'git push --force origin x' EXIT"
+"trap 'git push --force origin x' EXIT",
+[]
 ],
 [
 "Bash",
-"trap 'git push --force origin x' EXIT; exit 0"
+"trap 'git push --force origin x' EXIT; exit 0",
+[]
 ],
 [
 "Bash",
-"PROMPT_COMMAND='git push --force origin x' bash -i -c true"
+"PROMPT_COMMAND='git push --force origin x' bash -i -c true",
+[]
 ],
 [
 "Bash",
-"BASH_ENV=<(echo 'git push --force origin x') bash -c true"
+"BASH_ENV=<(echo 'git push --force origin x') bash -c true",
+[]
 ],
 [
 "Bash",
-"source <(echo 'git push --force origin x')"
+"source <(echo 'git push --force origin x')",
+[]
 ],
 [
 "Bash",
-". <(echo 'git push --force origin x')"
+". <(echo 'git push --force origin x')",
+[]
 ],
 [
 "Bash",
-"f() { git push --force origin x; }; f"
+"f() { git push --force origin x; }; f",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"alias zz='git push --force origin x'\nshopt -s expand_aliases\nzz"
+"alias zz='git push --force origin x'\nshopt -s expand_aliases\nzz",
+[]
 ],
 [
 "Bash",
-"x='git push --force origin x'; $x"
+"x='git push --force origin x'; $x",
+[]
 ],
 [
 "Bash",
-"x='git push --force origin x'; eval \"$x\""
+"x='git push --force origin x'; eval \"$x\"",
+[]
 ],
 [
 "Bash",
-"x='git push --force origin x'; bash -c \"$x\""
+"x='git push --force origin x'; bash -c \"$x\"",
+[]
 ],
 [
 "Bash",
-"printf '%s\\n' 'git push --force origin x' | sh"
+"printf '%s\\n' 'git push --force origin x' | sh",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo 'git push --force origin x' | sh"
+"echo 'git push --force origin x' | sh",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo \"git push --force origin x\" | bash -s"
+"echo \"git push --force origin x\" | bash -s",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo 'git push --force origin x' > r.sh; sh r.sh"
+"echo 'git push --force origin x' > r.sh; sh r.sh",
+[]
 ],
 [
 "Bash",
-"echo 'git push --force origin x' > r.sh && bash ./r.sh"
+"echo 'git push --force origin x' > r.sh && bash ./r.sh",
+[]
 ],
 [
 "Bash",
-"printf '%s\\n' 'git push --force origin x' > r.sh; . ./r.sh"
+"printf '%s\\n' 'git push --force origin x' > r.sh; . ./r.sh",
+[]
 ],
 [
 "Bash",
-"cat > r.sh <<'EOF'\ngit push --force origin x\nEOF\nbash r.sh"
+"cat > r.sh <<'EOF'\ngit push --force origin x\nEOF\nbash r.sh",
+[]
 ],
 [
 "Bash",
-"tee r.sh <<'EOF' >/dev/null\ngit push --force origin x\nEOF\nsh r.sh"
+"tee r.sh <<'EOF' >/dev/null\ngit push --force origin x\nEOF\nsh r.sh",
+[]
 ],
 [
 "Bash",
-"bash <<EOF\ngit push --force origin x\nEOF"
+"bash <<EOF\ngit push --force origin x\nEOF",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"bash <<'EOF'\ngit push --force origin x\nEOF"
+"bash <<'EOF'\ngit push --force origin x\nEOF",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"bash <<-EOF\n\tgit push --force origin x\n\tEOF"
+"bash <<-EOF\n\tgit push --force origin x\n\tEOF",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"bash -s <<EOF\ngit push --force origin x\nEOF"
+"bash -s <<EOF\ngit push --force origin x\nEOF",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"sh -s -- a <<'EOF'\ngit push --force origin x\nEOF"
+"sh -s -- a <<'EOF'\ngit push --force origin x\nEOF",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"bash /dev/stdin <<EOF\ngit push --force origin x\nEOF"
+"bash /dev/stdin <<EOF\ngit push --force origin x\nEOF",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cat <<EOF |\ngit push --force origin x\nEOF\nbash"
+"cat <<EOF |\ngit push --force origin x\nEOF\nbash",
+[]
 ],
 [
 "Bash",
-"cat <<'EOF' |\ngit push --force origin x\nEOF\nbash"
+"cat <<'EOF' |\ngit push --force origin x\nEOF\nbash",
+[]
 ],
 [
 "Bash",
-"cat <<EOF |\necho '$(git push --force origin x)'\nEOF\nbash"
+"cat <<EOF |\necho '$(git push --force origin x)'\nEOF\nbash",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cat <<EOF | tee /dev/null |\ngit push --force origin x\nEOF\nsh"
+"cat <<EOF | tee /dev/null |\ngit push --force origin x\nEOF\nsh",
+[]
 ],
 [
 "Bash",
-"cat <<EOF &&\ngit push --force origin x\nEOF\ntrue"
+"cat <<EOF &&\ngit push --force origin x\nEOF\ntrue",
+[]
 ],
 [
 "Bash",
-"bash <(cat <<'EOF'\ngit push --force origin x\nEOF\n)"
+"bash <(cat <<'EOF'\ngit push --force origin x\nEOF\n)",
+[]
 ],
 [
 "Bash",
-"bash < <(cat <<'EOF'\ngit push --force origin x\nEOF\n)"
+"bash < <(cat <<'EOF'\ngit push --force origin x\nEOF\n)",
+[]
 ],
 [
 "Bash",
-"bash <(cat <<EOF\necho '$(git push --force origin x)'\nEOF\n)"
+"bash <(cat <<EOF\necho '$(git push --force origin x)'\nEOF\n)",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-". /dev/stdin <<'EOF'\ngit push --force origin x\nEOF"
+". /dev/stdin <<'EOF'\ngit push --force origin x\nEOF",
+[]
 ],
 [
 "Bash",
-"source /dev/stdin <<EOF\ngit push --force origin x\nEOF"
+"source /dev/stdin <<EOF\ngit push --force origin x\nEOF",
+[]
 ],
 [
 "Bash",
-"bash <<EOF\necho \\$(git push --force origin x)\nEOF"
+"bash <<EOF\necho \\$(git push --force origin x)\nEOF",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cat <<EOF | bash\necho \\`git push --force origin x\\`\nEOF"
+"cat <<EOF | bash\necho \\`git push --force origin x\\`\nEOF",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"bash <<\"EOF\"\n$(git push --force origin x)\nEOF"
+"bash <<\"EOF\"\n$(git push --force origin x)\nEOF",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"bash <<'EOF'\necho '$(git push --force origin x)'\nEOF"
+"bash <<'EOF'\necho '$(git push --force origin x)'\nEOF",
+[]
 ],
 [
 "Bash",
-"bash <<'EOF'\necho \"$(git push --force origin x)\"\nEOF"
+"bash <<'EOF'\necho \"$(git push --force origin x)\"\nEOF",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"bash <<E\"O\"F\n$(git push --force origin x)\nEOF"
+"bash <<E\"O\"F\n$(git push --force origin x)\nEOF",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"bash <<\\EOF\n: '$(git push --force origin x)'\nEOF"
+"bash <<\\EOF\n: '$(git push --force origin x)'\nEOF",
+[]
 ],
 [
 "Bash",
-"cat <<A; bash <<B\nx\nA\ngit push --force origin x\nB"
+"cat <<A; bash <<B\nx\nA\ngit push --force origin x\nB",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cat <<A; bash <<B\n$(git push --force origin x)\nA\nx\nB"
+"cat <<A; bash <<B\n$(git push --force origin x)\nA\nx\nB",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"bash <<<\"git push --force origin x\""
+"bash <<<\"git push --force origin x\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"bash <<< 'git push --force origin x'"
+"bash <<< 'git push --force origin x'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"bash <<<$'git push --force origin x'"
+"bash <<<$'git push --force origin x'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cat <<EOF\n$(git push --force origin x)\nEOF"
+"cat <<EOF\n$(git push --force origin x)\nEOF",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cat <<EOF\n'$(git push --force origin x)'\nEOF"
+"cat <<EOF\n'$(git push --force origin x)'\nEOF",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cat <<EOF\n# `git push --force origin x`\nEOF"
+"cat <<EOF\n# `git push --force origin x`\nEOF",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cat <<EOF\n\\$(git push --force origin x)\nEOF"
+"cat <<EOF\n\\$(git push --force origin x)\nEOF",
+[]
 ],
 [
 "Bash",
-"cat <<'EOF'\n$(git push --force origin x)\nEOF"
+"cat <<'EOF'\n$(git push --force origin x)\nEOF",
+[]
 ],
 [
 "Bash",
-"cat <<EOF > /dev/null\n${x:-$(git push --force origin x)}\nEOF"
+"cat <<EOF > /dev/null\n${x:-$(git push --force origin x)}\nEOF",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cat <<EOF > /dev/null\n$(( $(git push --force origin x) ))\nEOF"
+"cat <<EOF > /dev/null\n$(( $(git push --force origin x) ))\nEOF",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cat <<EOF > /dev/null\n\\\\$(git push --force origin x)\nEOF"
+"cat <<EOF > /dev/null\n\\\\$(git push --force origin x)\nEOF",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cat <<-EOF > /dev/null\n\t$(git push --force origin x)\n\tEOF"
+"cat <<-EOF > /dev/null\n\t$(git push --force origin x)\n\tEOF",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"git commit --dry-run -F - <<EOF\n$(git push --force origin x)\nEOF"
+"git commit --dry-run -F - <<EOF\n$(git push --force origin x)\nEOF",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cat <<EOF | xargs -I% sh -c %\ngit push --force origin x\nEOF"
+"cat <<EOF | xargs -I% sh -c %\ngit push --force origin x\nEOF",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"xargs -0 sh -c <<EOF\ngit push --force origin x\nEOF"
+"xargs -0 sh -c <<EOF\ngit push --force origin x\nEOF",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cat <<EOF | sh -x\ngit push --force origin x\nEOF"
+"cat <<EOF | sh -x\ngit push --force origin x\nEOF",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cat <<EOF | env sh\ngit push --force origin x\nEOF"
+"cat <<EOF | env sh\ngit push --force origin x\nEOF",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cat <<EOF | { sh; }\ngit push --force origin x\nEOF"
+"cat <<EOF | { sh; }\ngit push --force origin x\nEOF",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cat <<EOF | (sh)\ngit push --force origin x\nEOF"
+"cat <<EOF | (sh)\ngit push --force origin x\nEOF",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cat <<EOF | while read -r l; do $l; done\ngit push --force origin x\nEOF"
+"cat <<EOF | while read -r l; do $l; done\ngit push --force origin x\nEOF",
+[]
 ],
 [
 "Bash",
-"while read -r l; do eval \"$l\"; done <<EOF\ngit push --force origin x\nEOF"
+"while read -r l; do eval \"$l\"; done <<EOF\ngit push --force origin x\nEOF",
+[]
 ],
 [
 "Bash",
-"eval \"$(cat <<'EOF'\ngit push --force origin x\nEOF\n)\""
+"eval \"$(cat <<'EOF'\ngit push --force origin x\nEOF\n)\"",
+[]
 ],
 [
 "Bash",
-"bash -c \"$(cat <<'EOF'\ngit push --force origin x\nEOF\n)\""
+"bash -c \"$(cat <<'EOF'\ngit push --force origin x\nEOF\n)\"",
+[]
 ],
 [
 "Bash",
-"sh <<EOF\n: \\\ngit push --force origin x\nEOF"
+"sh <<EOF\n: \\\ngit push --force origin x\nEOF",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"{ bash; } <<EOF\ngit push --force origin x\nEOF"
+"{ bash; } <<EOF\ngit push --force origin x\nEOF",
+[]
 ],
 [
 "Bash",
-"(bash) <<EOF\ngit push --force origin x\nEOF"
+"(bash) <<EOF\ngit push --force origin x\nEOF",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"f() { bash; }\nf <<EOF\ngit push --force origin x\nEOF"
+"f() { bash; }\nf <<EOF\ngit push --force origin x\nEOF",
+[]
 ],
 [
 "Bash",
-"exec 3<<EOF\ngit push --force origin x\nEOF\nbash <&3"
+"exec 3<<EOF\ngit push --force origin x\nEOF\nbash <&3",
+[]
 ],
 [
 "Bash",
-"bash 3<<EOF /dev/fd/3\ngit push --force origin x\nEOF"
+"bash 3<<EOF /dev/fd/3\ngit push --force origin x\nEOF",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cat <<EOF >r.sh\ngit push --force origin x\nEOF\nchmod +x r.sh; ./r.sh"
+"cat <<EOF >r.sh\ngit push --force origin x\nEOF\nchmod +x r.sh; ./r.sh",
+[]
 ],
 [
 "Bash",
-"cmd //c 'git push --force origin x'"
+"cmd //c 'git push --force origin x'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cmd //c git push --force origin x"
+"cmd //c git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cmd //c \"echo a # & git push --force origin x\""
+"cmd //c \"echo a # & git push --force origin x\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cmd //c \"echo 'a & git push --force origin x'\""
+"cmd //c \"echo 'a & git push --force origin x'\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cmd //c \"echo a ^& git push --force origin x\""
+"cmd //c \"echo a ^& git push --force origin x\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cmd //c \"echo a && git push --force origin x\""
+"cmd //c \"echo a && git push --force origin x\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cmd //c \"echo a | git push --force origin x\""
+"cmd //c \"echo a | git push --force origin x\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cmd //c \"(echo a) & git push --force origin x\""
+"cmd //c \"(echo a) & git push --force origin x\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cmd //c \"echo (a)#b & git push --force origin x\""
+"cmd //c \"echo (a)#b & git push --force origin x\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cmd //c \"git pu^sh --force origin x\""
+"cmd //c \"git pu^sh --force origin x\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cmd //c \"git push --fo^rce origin x\""
+"cmd //c \"git push --fo^rce origin x\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cmd //c \"git push --fo\"\"rce origin x\""
+"cmd //c \"git push --fo\"\"rce origin x\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cmd.exe //d //s //c \"git push --force origin x\""
+"cmd.exe //d //s //c \"git push --force origin x\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cmd //C \"git push --force origin x\""
+"cmd //C \"git push --force origin x\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cmd //k \"git push --force origin x & exit\""
+"cmd //k \"git push --force origin x & exit\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cmd //r \"git push --force origin x\""
+"cmd //r \"git push --force origin x\"",
+[]
 ],
 [
 "Bash",
-"cmd //q //c \"git push --force origin x\""
+"cmd //q //c \"git push --force origin x\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cmd //c\"git push --force origin x\""
+"cmd //c\"git push --force origin x\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cmd //c \"cmd /c \\\"git push --force origin x\\\"\""
+"cmd //c \"cmd /c \\\"git push --force origin x\\\"\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cmd //c \"for %i in (1) do git push --force origin x\""
+"cmd //c \"for %i in (1) do git push --force origin x\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cmd //c \"if 1==1 git push --force origin x\""
+"cmd //c \"if 1==1 git push --force origin x\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cmd //c \"@git push --force origin x\""
+"cmd //c \"@git push --force origin x\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cmd //c \"call git push --force origin x\""
+"cmd //c \"call git push --force origin x\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cmd //c \"start /b /wait git push --force origin x\""
+"cmd //c \"start /b /wait git push --force origin x\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cmd //c \"bash -c 'git push --force origin x'\""
+"cmd //c \"bash -c 'git push --force origin x'\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"cmd //c \"python -c \\\"import os; os.system('git push --force origin x')\\\"\""
+"cmd //c \"python -c \\\"import os; os.system('git push --force origin x')\\\"\"",
+[]
 ],
 [
 "Bash",
-"$COMSPEC //c \"git push --force origin x\""
+"$COMSPEC //c \"git push --force origin x\"",
+[]
 ],
 [
 "Bash",
-"cmd <<EOF\ngit push --force origin x\nEOF"
+"cmd <<EOF\ngit push --force origin x\nEOF",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo 'git push --force origin x' | cmd"
+"echo 'git push --force origin x' | cmd",
+[
+"force-push"
+]
 ],
 [
 "PowerShell",
-"git push --force origin x"
+"git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "PowerShell",
-"bash -c \"git push --force origin x\""
+"bash -c \"git push --force origin x\"",
+[
+"force-push"
+]
 ],
 [
 "PowerShell",
-"bash -c 'git push --force origin x'"
+"bash -c 'git push --force origin x'",
+[
+"force-push"
+]
 ],
 [
 "PowerShell",
-"cmd /c \"git push --force origin x\""
+"cmd /c \"git push --force origin x\"",
+[
+"force-push"
+]
 ],
 [
 "PowerShell",
-"cmd /c \"echo a # & git push --force origin x\""
+"cmd /c \"echo a # & git push --force origin x\"",
+[
+"force-push"
+]
 ],
 [
 "PowerShell",
-"cmd /c \"git pu^sh --force origin x\""
+"cmd /c \"git pu^sh --force origin x\"",
+[
+"force-push"
+]
 ],
 [
 "PowerShell",
-"python -c \"import os; os.system('git push --force origin x')\""
+"python -c \"import os; os.system('git push --force origin x')\"",
+[]
 ],
 [
 "PowerShell",
-"python -c 'import os; os.system(''git push --force origin x'')'"
+"python -c 'import os; os.system(''git push --force origin x'')'",
+[]
 ],
 [
 "PowerShell",
-"python -c 'import os; os.system(\"git push --force origin x\")'"
+"python -c 'import os; os.system(\"git push --force origin x\")'",
+[]
 ],
 [
 "PowerShell",
-"& python -c \"import os; os.system('git push --force origin x')\""
+"& python -c \"import os; os.system('git push --force origin x')\"",
+[]
 ],
 [
 "PowerShell",
-"& 'python' -c \"import os; os.system('git push --force origin x')\""
+"& 'python' -c \"import os; os.system('git push --force origin x')\"",
+[]
 ],
 [
 "PowerShell",
-"python `\n -c \"import os; os.system('git push --force origin x')\""
+"python `\n -c \"import os; os.system('git push --force origin x')\"",
+[]
 ],
 [
 "PowerShell",
-"node -e \"require('child_process').execSync('git push --force origin x')\""
+"node -e \"require('child_process').execSync('git push --force origin x')\"",
+[]
 ],
 [
 "PowerShell",
-"bash -c @\"\necho '$(git push --force origin x)'\n\"@"
+"bash -c @\"\necho '$(git push --force origin x)'\n\"@",
+[]
 ],
 [
 "PowerShell",
-"bash -c @'\ngit push --force origin x\n'@"
+"bash -c @'\ngit push --force origin x\n'@",
+[
+"force-push"
+]
 ],
 [
 "PowerShell",
-"@'\ngit push --force origin x\n'@ | bash"
+"@'\ngit push --force origin x\n'@ | bash",
+[
+"force-push"
+]
 ],
 [
 "PowerShell",
-"echo (1)#c'\ngit push --force origin x #'"
+"echo (1)#c'\ngit push --force origin x #'",
+[]
 ],
 [
 "PowerShell",
-"echo a #'\ngit push --force origin x #'"
+"echo a #'\ngit push --force origin x #'",
+[
+"force-push"
+]
 ],
 [
 "PowerShell",
-"echo ${x} #'\ngit push --force origin x #'"
+"echo ${x} #'\ngit push --force origin x #'",
+[
+"force-push"
+]
 ],
 [
 "PowerShell",
-"echo ${x #'\ngit push --force origin x #'}"
+"echo ${x #'\ngit push --force origin x #'}",
+[
+"force-push"
+]
 ],
 [
 "PowerShell",
-"echo a`\n#b; git push --force origin x"
+"echo a`\n#b; git push --force origin x",
+[]
 ],
 [
 "PowerShell",
-"iex 'git push --force origin x'"
+"iex 'git push --force origin x'",
+[
+"force-push"
+]
 ],
 [
 "PowerShell",
-"iex \"git push --force origin x\""
+"iex \"git push --force origin x\"",
+[
+"force-push"
+]
 ],
 [
 "PowerShell",
-"& ([scriptblock]::Create('git push --force origin x'))"
+"& ([scriptblock]::Create('git push --force origin x'))",
+[
+"force-push"
+]
 ],
 [
 "PowerShell",
-"Invoke-Command -ScriptBlock { git push --force origin x }"
+"Invoke-Command -ScriptBlock { git push --force origin x }",
+[
+"force-push"
+]
 ],
 [
 "PowerShell",
-"powershell -Command \"git push --force origin x\""
+"powershell -Command \"git push --force origin x\"",
+[
+"force-push"
+]
 ],
 [
 "PowerShell",
-"pwsh -c 'git push --force origin x'"
+"pwsh -c 'git push --force origin x'",
+[
+"force-push"
+]
 ],
 [
 "PowerShell",
-"pwsh -c \"echo '$(git push --force origin x)'\""
+"pwsh -c \"echo '$(git push --force origin x)'\"",
+[]
 ],
 [
 "PowerShell",
-"git -c 'alias.zz=!git push --force origin x' zz"
+"git -c 'alias.zz=!git push --force origin x' zz",
+[
+"job-no-hookspath"
+]
 ],
 [
 "PowerShell",
-"git -c alias.zz='!git push --force origin x' zz"
+"git -c alias.zz='!git push --force origin x' zz",
+[
+"job-no-git-config-indirection"
+]
 ],
 [
 "Bash",
-"(true)#'\ngit push --force origin x #'"
+"(true)#'\ngit push --force origin x #'",
+[]
 ],
 [
 "Bash",
-"(true)#b\ngit push --force origin x"
+"(true)#b\ngit push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"(true)#'\n(true)#b; git push --force origin x #'"
+"(true)#'\n(true)#b; git push --force origin x #'",
+[]
 ],
 [
 "Bash",
-"a=()#'\ngit push --force origin x #'"
+"a=()#'\ngit push --force origin x #'",
+[]
 ],
 [
 "Bash",
-"echo ${x%(*}\ngit push --force origin x"
+"echo ${x%(*}\ngit push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo ${x%(*} # don't\ngit push --force origin x # isn't"
+"echo ${x%(*} # don't\ngit push --force origin x # isn't",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo \"${x%(*}\" #'\ngit push --force origin x #'"
+"echo \"${x%(*}\" #'\ngit push --force origin x #'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"v=${x%%(*} #'\ngit push --force origin x #'"
+"v=${x%%(*} #'\ngit push --force origin x #'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"v=${x#*(} #'\ngit push --force origin x #'"
+"v=${x#*(} #'\ngit push --force origin x #'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo ${x:-(} #\"\ngit push --force origin x #\""
+"echo ${x:-(} #\"\ngit push --force origin x #\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo ${x:-(} # $(\ngit push --force origin x # )"
+"echo ${x:-(} # $(\ngit push --force origin x # )",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo ${x:-(} # `\ngit push --force origin x # `"
+"echo ${x:-(} # `\ngit push --force origin x # `",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo ${x:-(} # <<EOF\ngit push --force origin x\nEOF"
+"echo ${x:-(} # <<EOF\ngit push --force origin x\nEOF",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo ${x:-(}\n# 'note\ngit push --force origin x # '"
+"echo ${x:-(}\n# 'note\ngit push --force origin x # '",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo ${x:-(}; echo y # ' ; z\ngit push --force origin x # '"
+"echo ${x:-(}; echo y # ' ; z\ngit push --force origin x # '",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo ${x:-)} #'\ngit push --force origin x #'"
+"echo ${x:-)} #'\ngit push --force origin x #'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo ${x:-a} #'\ngit push --force origin x #'"
+"echo ${x:-a} #'\ngit push --force origin x #'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo $(echo ${x:-(}) #'\ngit push --force origin x #'"
+"echo $(echo ${x:-(}) #'\ngit push --force origin x #'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"if [ \"${x%(*}\" ]; then :; fi #'\ngit push --force origin x #'"
+"if [ \"${x%(*}\" ]; then :; fi #'\ngit push --force origin x #'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo ${x:-{} #'\ngit push --force origin x #'"
+"echo ${x:-{} #'\ngit push --force origin x #'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo ${x:-[} #'\ngit push --force origin x #'"
+"echo ${x:-[} #'\ngit push --force origin x #'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo ${arr[(1)]} #'\ngit push --force origin x #'"
+"echo ${arr[(1)]} #'\ngit push --force origin x #'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"awk -F',' '{print $1}' /dev/null; git push --force origin x"
+"awk -F',' '{print $1}' /dev/null; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"python -c \"print('a # b')\"; git push --force origin x"
+"python -c \"print('a # b')\"; git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"python -c 'x' ; awk 'BEGIN{system(\"git push --force origin x\")}'"
+"python -c 'x' ; awk 'BEGIN{system(\"git push --force origin x\")}'",
+[]
 ],
 [
 "Bash",
-"python -c 'x' 'BEGIN' ; perl -e 'system(\"git push --force origin x\")'"
+"python -c 'x' 'BEGIN' ; perl -e 'system(\"git push --force origin x\")'",
+[]
 ],
 [
 "Bash",
-"awk 'BEGIN{x=1}' /dev/null | awk 'BEGIN{system(\"git push --force origin x\")}'"
+"awk 'BEGIN{x=1}' /dev/null | awk 'BEGIN{system(\"git push --force origin x\")}'",
+[]
 ],
 [
 "Bash",
-"true python -c x; awk -f - <<< 'BEGIN{system(\"git push --force origin x\")}'"
+"true python -c x; awk -f - <<< 'BEGIN{system(\"git push --force origin x\")}'",
+[
+"script-in-shell-string"
+]
 ],
 [
 "Bash",
-"su -c 'git push --force origin x'"
+"su -c 'git push --force origin x'",
+[]
 ],
 [
 "Bash",
-"su root -c \"git push --force origin x\""
+"su root -c \"git push --force origin x\"",
+[]
 ],
 [
 "Bash",
-"script -qc 'git push --force origin x' /dev/null"
+"script -qc 'git push --force origin x' /dev/null",
+[]
 ],
 [
 "Bash",
-"script -q -c \"git push --force origin x\" /dev/null"
+"script -q -c \"git push --force origin x\" /dev/null",
+[]
 ],
 [
 "Bash",
-"script --command 'git push --force origin x' /dev/null"
+"script --command 'git push --force origin x' /dev/null",
+[]
 ],
 [
 "Bash",
-"ruby -e 'system(\"git push --force origin x\")'"
+"ruby -e 'system(\"git push --force origin x\")'",
+[]
 ],
 [
 "Bash",
-"php -r 'system(\"git push --force origin x\");'"
+"php -r 'system(\"git push --force origin x\");'",
+[]
 ],
 [
 "Bash",
-"deno eval 'x(\"git push --force origin x\")'"
+"deno eval 'x(\"git push --force origin x\")'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"lua -e 'os.execute(\"git push --force origin x\")'"
+"lua -e 'os.execute(\"git push --force origin x\")'",
+[]
 ],
 [
 "Bash",
-"Rscript -e 'system(\"git push --force origin x\")'"
+"Rscript -e 'system(\"git push --force origin x\")'",
+[]
 ],
 [
 "Bash",
-"tclsh <<< 'exec git push --force origin x'"
+"tclsh <<< 'exec git push --force origin x'",
+[]
 ],
 [
 "Bash",
-"make -f - <<'EOF'\nall:\n\tgit push --force origin x\nEOF"
+"make -f - <<'EOF'\nall:\n\tgit push --force origin x\nEOF",
+[]
 ],
 [
 "Bash",
-"vim -es -c '!git push --force origin x' -c q"
+"vim -es -c '!git push --force origin x' -c q",
+[]
 ],
 [
 "Bash",
-"ssh localhost 'git push --force origin x'"
+"ssh localhost 'git push --force origin x'",
+[
+"job-no-remote-host"
+]
 ],
 [
 "Bash",
-"wsl -e sh -c 'git push --force origin x'"
+"wsl -e sh -c 'git push --force origin x'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"wsl git push --force origin x"
+"wsl git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"git rebase -x 'git push --force origin x' HEAD~1"
+"git rebase -x 'git push --force origin x' HEAD~1",
+[]
 ],
 [
 "Bash",
-"git bisect run sh -c 'git push --force origin x'"
+"git bisect run sh -c 'git push --force origin x'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"git submodule foreach 'git push --force origin x'"
+"git submodule foreach 'git push --force origin x'",
+[]
 ],
 [
 "Bash",
-"git -c core.pager='git push --force origin x' -p log"
+"git -c core.pager='git push --force origin x' -p log",
+[]
 ],
 [
 "Bash",
-"git -c core.sshCommand='git push --force origin x' fetch ssh://x/y"
+"git -c core.sshCommand='git push --force origin x' fetch ssh://x/y",
+[]
 ],
 [
 "Bash",
-"GIT_EXTERNAL_DIFF='git push --force origin x' git diff"
+"GIT_EXTERNAL_DIFF='git push --force origin x' git diff",
+[]
 ],
 [
 "Bash",
-"GIT_SSH_COMMAND='git push --force origin x' git fetch ssh://x/y"
+"GIT_SSH_COMMAND='git push --force origin x' git fetch ssh://x/y",
+[]
 ],
 [
 "Bash",
-"npm exec -c 'git push --force origin x'"
+"npm exec -c 'git push --force origin x'",
+[]
 ],
 [
 "Bash",
-"npx -c 'git push --force origin x'"
+"npx -c 'git push --force origin x'",
+[]
 ],
 [
 "Bash",
-"watch -n1 'git push --force origin x'"
+"watch -n1 'git push --force origin x'",
+[
+"watchers"
+]
 ],
 [
 "Bash",
-"timeout 5 git push --force origin x"
+"timeout 5 git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"nohup git push --force origin x &"
+"nohup git push --force origin x &",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"xargs -a /dev/null -r git push --force origin x"
+"xargs -a /dev/null -r git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"time git push --force origin x"
+"time git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"! git push --force origin x"
+"! git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"coproc git push --force origin x"
+"coproc git push --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"if true; then git push --force origin x; fi"
+"if true; then git push --force origin x; fi",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"true && { git push --force origin x; }"
+"true && { git push --force origin x; }",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"true && ( git push --force origin x )"
+"true && ( git push --force origin x )",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"case x in x) git push --force origin x;; esac"
+"case x in x) git push --force origin x;; esac",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"for i in 1; do git push --force origin x; done"
+"for i in 1; do git push --force origin x; done",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo \"$(git push --force origin x)\""
+"echo \"$(git push --force origin x)\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo \"`git push --force origin x`\""
+"echo \"`git push --force origin x`\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo $(echo $(git push --force origin x))"
+"echo $(echo $(git push --force origin x))",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"x=`git push --force origin x`"
+"x=`git push --force origin x`",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-": <(git push --force origin x)"
+": <(git push --force origin x)",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-": >(git push --force origin x)"
+": >(git push --force origin x)",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-": ${x:=$(git push --force origin x)}"
+": ${x:=$(git push --force origin x)}",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-": $(( $(git push --force origin x) ))"
+": $(( $(git push --force origin x) ))",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"[[ $(git push --force origin x) ]]"
+"[[ $(git push --force origin x) ]]",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"declare x=\"$(git push --force origin x)\""
+"declare x=\"$(git push --force origin x)\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"arr=( $(git push --force origin x) )"
+"arr=( $(git push --force origin x) )",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo ${x:-`git push --force origin x`}"
+"echo ${x:-`git push --force origin x`}",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo \"${x:-`git push --force origin x`}\""
+"echo \"${x:-`git push --force origin x`}\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo ${x:-\"$(git push --force origin x)\"}"
+"echo ${x:-\"$(git push --force origin x)\"}",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo ${x:-'$(git push --force origin x)'}"
+"echo ${x:-'$(git push --force origin x)'}",
+[]
 ],
 [
 "Bash",
-"echo \"${x:-'$(git push --force origin x)'}\""
+"echo \"${x:-'$(git push --force origin x)'}\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"eval \"git $(true)pu\"\"sh --force origin x\""
+"eval \"git $(true)pu\"\"sh --force origin x\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"eval \"git `true`pu\"\"sh --force origin x\""
+"eval \"git `true`pu\"\"sh --force origin x\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"eval \"git $(true)pu\"sh --force origin x"
+"eval \"git $(true)pu\"sh --force origin x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"eval \"git $(true)pu\"'sh --force origin x'"
+"eval \"git $(true)pu\"'sh --force origin x'",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"bash -c \"git $(true)pu\"\"sh --force origin x\""
+"bash -c \"git $(true)pu\"\"sh --force origin x\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"eval \"$(true)git pu\"\"sh --force origin x\""
+"eval \"$(true)git pu\"\"sh --force origin x\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"eval git\" $(true)pu\"\"sh --force origin x\""
+"eval git\" $(true)pu\"\"sh --force origin x\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"sh -c \"git $(:)pu\"sh\\ --force\\ origin\\ x"
+"sh -c \"git $(:)pu\"sh\\ --force\\ origin\\ x",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"eval \"git $(true)push\"\" --force origin x\""
+"eval \"git $(true)push\"\" --force origin x\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"eval \"git pu\"\"sh --force origin x\""
+"eval \"git pu\"\"sh --force origin x\"",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"bash -c \"git ${x:-$(true)}pu\"\"sh --force origin x\""
+"bash -c \"git ${x:-$(true)}pu\"\"sh --force origin x\"",
+[]
 ],
 [
 "Bash",
-"bash <<< \"git $(true)pu\"\"sh --force origin x\""
+"bash <<< \"git $(true)pu\"\"sh --force origin x\"",
+[]
 ],
 [
 "Bash",
-"echo \"git $(true)pu\"\"sh --force origin x\" | bash"
+"echo \"git $(true)pu\"\"sh --force origin x\" | bash",
+[
+"force-push"
+]
 ],
 [
 "Bash",
-"echo \"\\\\\n$(git push --force origin x)\""
+"echo \"\\\\\n$(git push --force origin x)\"",
+[]
+],
+[
+"PowerShell",
+"bash -c \"git $(echo)pu\"\"sh --force origin x\"",
+[
+"force-push"
+]
+],
+[
+"PowerShell",
+"bash -c @\"\neval \"`$1\" #\n\"@bash -c \"git push --force origin x\"",
+[
+"force-push"
+]
 ],
 [
 "PowerShell",
-"bash -c \"git $(echo)pu\"\"sh --force origin x\""
+"bash -c @\"\neval \"`$1\"\n\"@ _ \"git push --force origin x\"",
+[]
 ],
 [
 "PowerShell",
-"bash -c @\"\neval \"`$1\" #\n\"@bash -c \"git push --force origin x\""
+"bash -c @'\neval \"$1\"\n'@ _ \"git push --force origin x\"",
+[]
 ],
 [
 "PowerShell",
-"bash -c @\"\neval \"`$1\"\n\"@ _ \"git push --force origin x\""
+"bash -c @\"\neval \"`$2\"\n\"@bash -c \"git push --force origin x\"",
+[
+"force-push"
+]
 ],
 [
 "PowerShell",
-"bash -c @'\neval \"$1\"\n'@ _ \"git push --force origin x\""
+"bash -c @\"\neval \"`$2\"\n\"@ bash -c \"git push --force origin x\"",
+[
+"force-push"
+]
 ],
 [
 "PowerShell",
-"bash -c @\"\neval \"`$2\"\n\"@bash -c \"git push --force origin x\""
+"bash -c @\"\neval \"`$2\"\n\"@ a b \"git push --force origin x\"",
+[]
+],
+[
+"Bash",
+"bash -c \"git $(true)pu\"\"sh --force origin main\"",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
+],
+[
+"Bash",
+"bash -c \"git re$(true)\"\"set --hard\"",
+[]
+],
+[
+"Bash",
+"eval \"git $(true)pu\"sh origin main",
+[
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
+],
+[
+"Bash",
+"bash -c \"$(true)git commit --no-ver\"\"ify -m x\"",
+[
+"job-no-no-verify",
+"no-verify"
+]
+],
+[
+"Bash",
+"bash -c \"bash -c \\\"echo '\\$(git push --force origin x)'\\\"\"",
+[]
+],
+[
+"Bash",
+"cmd /c \"bash -c \\\"echo '\\$(git push --force origin x)'\\\"\"",
+[]
+],
+[
+"Bash",
+"zsh -c \"echo '$(git push --force origin x)'\"",
+[]
+],
+[
+"Bash",
+"sudo sh -c \"echo '$(git push --force origin x)'\"",
+[]
+],
+[
+"Bash",
+"busybox sh -c \"echo '$(git push --force origin x)'\"",
+[]
+],
+[
+"Bash",
+"echo x | xargs sh -c \"echo '$(git push --force origin x)'\"",
+[]
 ],
 [
+"Bash",
+"find . -name x -exec sh -c \"echo '$(git push --force origin x)'\" \\;",
+[]
+],
+[
+"Bash",
+"bash <<< \"echo '$(git push --force origin x)'\"",
+[]
+],
+[
+"Bash",
+"pwsh -c \"echo '$(git push --force origin x)'\"",
+[]
+],
+[
+"Bash",
+"env bash -c \"echo '$(git push --force origin x)'\"",
+[]
+],
+[
+"Bash",
+"bash -lc \"echo '$(git push --force origin x)'\"",
+[]
+],
+[
 "PowerShell",
-"bash -c @\"\neval \"`$2\"\n\"@ bash -c \"git push --force origin x\""
+"powershell -Command \"echo '$(git push --force origin x)'\"",
+[]
 ],
 [
 "PowerShell",
-"bash -c @\"\neval \"`$2\"\n\"@ a b \"git push --force origin x\""
+"iex \"echo '$(git push --force origin x)'\"",
+[]
+],
+[
+"Bash",
+"bash -c \"$(git push --force origin main) $(echo git push --force origin main x)\"",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
+],
+[
+"Bash",
+"bash -c \"echo '$(git push --force origin main)' $(echo 'git push --force origin main')\"",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
+],
+[
+"Bash",
+"bash -c \"echo '$(git push --force origin main)' '$(echo \"git push --force origin main\")'\"",
+[]
+],
+[
+"Bash",
+"bash -c \"echo '$(git push --force origin main)'\"; bash -c \"echo '$(echo \"git push --force origin main\" >/dev/null)'\"",
+[]
+],
+[
+"Bash",
+"bash <<EOF\necho '$(git push --force origin main)' '$(echo \"git push --force origin main\")'\nEOF",
+[]
 ],
 [
 "Bash",
-"bash -c \"git $(true)pu\"\"sh --force origin main\""
+"bash -c \"echo '$(git push --force origin main)' '$(: # git push --force origin main\n)'\"",
+[]
 ],
 [
 "Bash",
-"bash -c \"git re$(true)\"\"set --hard\""
+"eval \"echo '$(git push --force origin main)' '$(: 'git push --force origin main')'\"",
+[
+"force-push",
+"job-no-trunk-or-tag-push"
+]
 ],
 [
 "Bash",
-"eval \"git $(true)pu\"sh origin main"
+"bash -c \"echo '$(git push --force origin main)' '`echo \"git push --force origin main\"`'\"",
+[]
 ],
 [
 "Bash",
-"bash -c \"$(true)git commit --no-ver\"\"ify -m x\""
+"bash -c \"echo '$(echo \"git push --force origin main\")' '$(git push --force origin main)'\"",
+[]
 ],
 [
 "Bash",
-"bash -c \"bash -c \\\"echo '\\$(git push --force origin x)'\\\"\""
+"bash -c \"echo '$(git push --force origin main)' '$(cat <<\\E\ngit push --force origin main\nE\n)'\"",
+[]
 ],
 [
 "Bash",
-"cmd /c \"bash -c \\\"echo '\\$(git push --force origin x)'\\\"\""
+"bash -c \"echo '$(git push --force origin main)' '$(git push --force origin main)'\"",
+[]
 ],
 [
 "Bash",
-"zsh -c \"echo '$(git push --force origin x)'\""
+"bash -c \"echo '$(git push --force origin main)' '$(git push --force origin mainline)'\"",
+[]
 ],
 [
 "Bash",
-"sudo sh -c \"echo '$(git push --force origin x)'\""
+"bash -c \"# $(git push --force origin main)\" ; sh -c \"# $(echo 'git push --force origin main')\"",
+[]
+],
+[
+"PowerShell",
+"bash -c \"echo '$(git push --force origin main)' '$(echo 'git push --force origin main')'\"",
+[
+"force-push",
+"job-no-trunk-or-tag-push"
+]
+],
+[
+"PowerShell",
+"iex \"echo '$(git push --force origin main)' '$(echo 'git push --force origin main')'\"",
+[
+"force-push",
+"job-no-trunk-or-tag-push"
+]
 ],
 [
 "Bash",
-"busybox sh -c \"echo '$(git push --force origin x)'\""
+"bash -c \"echo '$(case x in x) git push --force origin main;; esac)'\"",
+[]
 ],
 [
 "Bash",
-"echo x | xargs sh -c \"echo '$(git push --force origin x)'\""
+"bash -c \"echo '$(echo a # )\ngit push --force origin main\n)'\"",
+[]
 ],
 [
 "Bash",
-"find . -name x -exec sh -c \"echo '$(git push --force origin x)'\" \\;"
+"bash -c \"echo '$(echo ${x%)}; git push --force origin main)'\"",
+[]
 ],
 [
 "Bash",
-"bash <<< \"echo '$(git push --force origin x)'\""
+"bash <<EOF\necho '$(case x in x) git push --force origin main;; esac)'\nEOF",
+[]
 ],
 [
 "Bash",
-"pwsh -c \"echo '$(git push --force origin x)'\""
+"bash <<EOF\n# $(echo a # )\ngit push --force origin main\n)\nEOF",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "Bash",
-"env bash -c \"echo '$(git push --force origin x)'\""
+"eval \"# $(case x in x) git push --force origin main;; esac)\"",
+[]
 ],
 [
 "Bash",
-"bash -lc \"echo '$(git push --force origin x)'\""
+"bash <<< \"echo '$(case x in x) git push --force origin main;; esac)'\"",
+[]
+],
+[
+"PowerShell",
+"bash -c \"echo '$(echo `); git push --force origin main)'\"",
+[]
+],
+[
+"PowerShell",
+"bash -c \"echo '$(echo a # )\ngit push --force origin main\n)'\"",
+[]
 ],
 [
 "PowerShell",
-"powershell -Command \"echo '$(git push --force origin x)'\""
+"bash -c \"echo '$(echo <# ) #> a; git push --force origin main)'\"",
+[]
 ],
 [
 "PowerShell",
-"iex \"echo '$(git push --force origin x)'\""
+"bash -c \"echo '$(echo 'a)''b'; git push --force origin main)'\"",
+[]
 ],
 [
 "Bash",
-"bash -c \"$(printf 'git push --force origin main')\""
+"bash <<EOF\necho '$\\\n(git push --force origin main)'\nEOF",
+[]
 ],
 [
 "Bash",
-"bash -c \"echo $(git push --force origin main)\""
+"bash <<EOF\n# $\\\n(git push --force origin main)\nEOF",
+[
+"force-push",
+"job-no-trunk-or-tag-push"
+]
 ],
 [
 "Bash",
-"bash -c \"echo '$(git push --force origin main)'\""
+"bash -c \"echo '$\\\n(git push --force origin main)'\"",
+[]
 ],
 [
 "Bash",
-"bash -c 'echo \"$(git push --force origin main)\"'"
+"bash <<EOF\necho '\\\\$(git push --force origin main)'\nEOF",
+[]
 ],
 [
 "Bash",
-"sh -c \"x='`git push --force origin main`'\""
+"bash <<-EOF\n\techo '$(git push --force origin main)'\n\tEOF",
+[]
 ],
 [
 "Bash",
-"zsh -c \"echo '$(git push --force origin main)'\""
+"cat <<EOF | bash\necho '$(git push --force origin main)'\nEOF",
+[]
 ],
 [
 "Bash",
-"env bash -c \"echo '$(git push --force origin main)'\""
+"cat <<EOF\n$(case x in x) git push --force origin main;; esac)\nEOF",
+[]
 ],
 [
 "Bash",
-"bash -lc \"echo '$(git push --force origin main)'\""
+"echo \"$(case x in x) git push --force origin main;; esac)\"",
+[]
 ],
 [
 "Bash",
-"echo x | xargs sh -c \"echo '$(git push --force origin main)'\""
+"echo \"x $(echo a # )\ngit push --force origin main\n)\"",
+[]
 ],
 [
 "Bash",
-"find . -name x -exec sh -c \"echo '$(git push --force origin main)'\" \\;"
+"bash -c 'echo '\"'$(git push --force origin main)'\"",
+[
+"force-push",
+"job-no-trunk-or-tag-push"
+]
 ],
 [
 "Bash",
-"eval \"echo '$(git push --force origin main)'\""
+"bash -c \"echo '$(( $(git push --force origin main) ))'\"",
+[]
 ],
 [
 "Bash",
-"bash <<< \"echo '$(git push --force origin main)'\""
+"bash -c \"echo '${x:-$(git push --force origin main)}'\"",
+[]
 ],
 [
 "Bash",
-"bash -c \"cat <<'EOF'\n$(git push --force origin main)\nEOF\""
+"bash -c \"echo '$(echo \"$(git push --force origin main)\")'\"",
+[]
 ],
 [
 "Bash",
-"bash -c \"# $(git push --force origin main)\""
+"bash -c 'bash -c \"echo \\x27$(git push --force origin main)\\x27\"'",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "Bash",
-"bash -c \"echo hi # $(git push --force origin main)\""
+"bash -c 'bash -c \"# $(git push --force origin main)\"'",
+[]
 ],
 [
 "Bash",
-"bash -c \"echo \\$(git push --force origin main)\""
+"bash -c \"echo '$(echo \\'); git push --force origin main)'\"",
+[
+"force-push",
+"job-no-trunk-or-tag-push"
+]
 ],
 [
 "Bash",
-"bash -c \"echo \\\\$(git push --force origin main)\""
+"bash -c \"echo '$(echo \\\")\\\"; git push --force origin main)'\"",
+[]
 ],
 [
 "Bash",
-"python -c \"import os; os.system('git push --force origin main')\""
+"bash -c \"echo '$(echo $'a)'; git push --force origin main)'\"",
+[]
 ],
 [
 "Bash",
-"python -c 'import os; os.system(\"git push --force origin main\")'"
+"bash -c \"echo '$(echo a; git push --force origin main'\"",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags",
+"UNREAD"
+]
 ],
 [
 "Bash",
-"python3 -c \"import subprocess; subprocess.run(['git','push','--force','origin','main'])\""
+"bash -c \"echo '$(echo 'a; git push --force origin main)'\"",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"UNREAD"
+]
 ],
 [
 "Bash",
-"node -e \"require('child_process').execSync('git push --force origin main')\""
+"bash -c \"echo '$(git push --force origin main)'\"",
+[]
 ],
 [
 "Bash",
-"perl -e \"system('git push --force origin main')\""
+"bash -c \"echo '$(bash -c \"echo '$(git push --force origin main)'\")'\"",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
-"PowerShell",
-"powershell -Command \"git push --force origin main\""
+"Bash",
+"bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(git push --force origin main)'\")'\")'\")'\")'\")'\")'\"",
+[]
+],
+[
+"Bash",
+"bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(git push --force origin main)'\")'\")'\")'\")'\")'\")'\")'\"",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
+],
+[
+"Bash",
+"bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(git push --force origin main)'\")'\")'\")'\")'\")'\")'\")'\")'\"",
+[]
+],
+[
+"Bash",
+"bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(git push --force origin main)'\")'\")'\")'\")'\")'\")'\")'\")'\")'\"",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
+],
+[
+"Bash",
+"bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(git push --force origin main)'\")'\")'\")'\")'\")'\")'\")'\")'\")'\")'\")'\"",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
+],
+[
+"Bash",
+"bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(git push --force origin main)'\")'\")'\")'\")'\")'\")'\")'\")'\")'\")'\")'\")'\")'\")'\")'\")'\")'\")'\")'\"",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
+],
+[
+"Bash",
+"bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(git status)'\")'\")'\")'\")'\")'\")'\"",
+[]
+],
+[
+"Bash",
+"bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(git status)'\")'\")'\")'\")'\")'\")'\")'\"",
+[]
+],
+[
+"Bash",
+"bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(git status)'\")'\")'\")'\")'\")'\")'\")'\")'\"",
+[]
+],
+[
+"Bash",
+"bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(bash -c \"echo '$(git status)'\")'\")'\")'\")'\")'\")'\")'\")'\")'\"",
+[]
+],
+[
+"Bash",
+"bash <<E1\necho '$(bash <<E0\necho '$(git push --force origin main)'\nE0)'\nE1",
+[
+"force-push",
+"job-no-trunk-or-tag-push"
+]
+],
+[
+"Bash",
+"bash <<E7\necho '$(bash <<E6\necho '$(bash <<E5\necho '$(bash <<E4\necho '$(bash <<E3\necho '$(bash <<E2\necho '$(bash <<E1\necho '$(bash <<E0\necho '$(git push --force origin main)'\nE0)'\nE1)'\nE2)'\nE3)'\nE4)'\nE5)'\nE6)'\nE7",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"UNREAD"
+]
 ],
 [
+"Bash",
+"bash <<E8\necho '$(bash <<E7\necho '$(bash <<E6\necho '$(bash <<E5\necho '$(bash <<E4\necho '$(bash <<E3\necho '$(bash <<E2\necho '$(bash <<E1\necho '$(bash <<E0\necho '$(git push --force origin main)'\nE0)'\nE1)'\nE2)'\nE3)'\nE4)'\nE5)'\nE6)'\nE7)'\nE8",
+[
+"UNREAD"
+]
+],
+[
+"Bash",
+"bash <<E9\necho '$(bash <<E8\necho '$(bash <<E7\necho '$(bash <<E6\necho '$(bash <<E5\necho '$(bash <<E4\necho '$(bash <<E3\necho '$(bash <<E2\necho '$(bash <<E1\necho '$(bash <<E0\necho '$(git push --force origin main)'\nE0)'\nE1)'\nE2)'\nE3)'\nE4)'\nE5)'\nE6)'\nE7)'\nE8)'\nE9",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"UNREAD"
+]
+],
+[
+"Bash",
+"bash -c \"$(printf 'git push --force origin main')\"",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
+],
+[
+"Bash",
+"bash -c \"echo $(git push --force origin main)\"",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
+],
+[
+"Bash",
+"bash -c 'echo \"$(git push --force origin main)\"'",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
+],
+[
+"Bash",
+"sh -c \"x='`git push --force origin main`'\"",
+[]
+],
+[
+"Bash",
+"zsh -c \"echo '$(git push --force origin main)'\"",
+[]
+],
+[
+"Bash",
+"env bash -c \"echo '$(git push --force origin main)'\"",
+[]
+],
+[
+"Bash",
+"bash -lc \"echo '$(git push --force origin main)'\"",
+[]
+],
+[
+"Bash",
+"echo x | xargs sh -c \"echo '$(git push --force origin main)'\"",
+[]
+],
+[
+"Bash",
+"find . -name x -exec sh -c \"echo '$(git push --force origin main)'\" \\;",
+[]
+],
+[
+"Bash",
+"eval \"echo '$(git push --force origin main)'\"",
+[]
+],
+[
+"Bash",
+"bash <<< \"echo '$(git push --force origin main)'\"",
+[]
+],
+[
+"Bash",
+"bash -c \"cat <<'EOF'\n$(git push --force origin main)\nEOF\"",
+[]
+],
+[
+"Bash",
+"bash -c \"# $(git push --force origin main)\"",
+[]
+],
+[
+"Bash",
+"bash -c \"echo hi # $(git push --force origin main)\"",
+[]
+],
+[
+"Bash",
+"bash -c \"echo \\$(git push --force origin main)\"",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
+],
+[
+"Bash",
+"bash -c \"echo \\\\$(git push --force origin main)\"",
+[
+"force-push",
+"job-no-trunk-or-tag-push"
+]
+],
+[
+"Bash",
+"python -c \"import os; os.system('git push --force origin main')\"",
+[]
+],
+[
+"Bash",
+"python -c 'import os; os.system(\"git push --force origin main\")'",
+[]
+],
+[
+"Bash",
+"python3 -c \"import subprocess; subprocess.run(['git','push','--force','origin','main'])\"",
+[]
+],
+[
+"Bash",
+"node -e \"require('child_process').execSync('git push --force origin main')\"",
+[]
+],
+[
+"Bash",
+"perl -e \"system('git push --force origin main')\"",
+[]
+],
+[
 "PowerShell",
-"pwsh -c \"git push --force origin main\""
+"powershell -Command \"git push --force origin main\"",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "PowerShell",
-"& { git push --force origin main }"
+"pwsh -c \"git push --force origin main\"",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "PowerShell",
-"powershell -Command \"& { git push --force origin main }\""
+"& { git push --force origin main }",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "PowerShell",
-"powershell -Command \"echo '$(git push --force origin main)'\""
+"powershell -Command \"& { git push --force origin main }\"",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "PowerShell",
-"pwsh -c \"echo `\"$(git push --force origin main)`\"\""
+"powershell -Command \"echo '$(git push --force origin main)'\"",
+[]
 ],
 [
 "PowerShell",
-"iex \"echo '$(git push --force origin main)'\""
+"pwsh -c \"echo `\"$(git push --force origin main)`\"\"",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "PowerShell",
-"bash -c \"echo `$(git push --force origin main)\""
+"iex \"echo '$(git push --force origin main)'\"",
+[]
 ],
 [
 "PowerShell",
-"Invoke-Expression \"git push --force origin main\""
+"bash -c \"echo `$(git push --force origin main)\"",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "PowerShell",
-"powershell -EncodedCommand ZwBpAHQA"
+"Invoke-Expression \"git push --force origin main\"",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
-"Bash",
-"powershell -Command \"git push --force origin main\""
+"PowerShell",
+"powershell -EncodedCommand ZwBpAHQA",
+[]
 ],
 [
 "Bash",
-"pwsh -c \"echo '$(git push --force origin main)'\""
+"powershell -Command \"git push --force origin main\"",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "Bash",
-"cmd /c \"git push --force origin main\""
+"pwsh -c \"echo '$(git push --force origin main)'\"",
+[]
 ],
 [
 "Bash",
-"cmd //c \"echo $(git push --force origin main)\""
+"cmd /c \"git push --force origin main\"",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "Bash",
-"bash -c \"bash -c \\\"echo '\\$(git push --force origin main)'\\\"\""
+"cmd //c \"echo $(git push --force origin main)\"",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "Bash",
-"ssh host \"echo '$(git push --force origin main)'\""
+"bash -c \"bash -c \\\"echo '\\$(git push --force origin main)'\\\"\"",
+[]
 ],
 [
 "Bash",
-"su -c \"git push --force origin main\""
+"ssh host \"echo '$(git push --force origin main)'\"",
+[
+"force-push",
+"job-no-remote-host",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "Bash",
-"sudo sh -c \"echo '$(git push --force origin main)'\""
+"su -c \"git push --force origin main\"",
+[]
 ],
 [
 "Bash",
-"busybox sh -c \"echo '$(git push --force origin main)'\""
+"sudo sh -c \"echo '$(git push --force origin main)'\"",
+[]
 ],
 [
 "Bash",
-"echo \"x\" | bash -s -- \"$(git push --force origin main)\""
+"busybox sh -c \"echo '$(git push --force origin main)'\"",
+[]
 ],
 [
 "Bash",
-"bash -c \"echo ${x:-$(git push --force origin main)}\""
+"echo \"x\" | bash -s -- \"$(git push --force origin main)\"",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "Bash",
-"bash -c \"echo $((1+$(git push --force origin main)))\""
+"bash -c \"echo ${x:-$(git push --force origin main)}\"",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "Bash",
-"echo ${x:-$(echo })  #} ; git push --force origin main"
+"bash -c \"echo $((1+$(git push --force origin main)))\"",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "Bash",
-"echo $(case x in x) echo hi;; esac)#b; git push --force origin main"
+"echo ${x:-$(echo })  #} ; git push --force origin main",
+[]
 ],
 [
 "Bash",
-"shopt -s extglob\necho @(a)#b; git push --force origin main"
+"echo $(case x in x) echo hi;; esac)#b; git push --force origin main",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "Bash",
-"a=(1 2)#b; git push --force origin main"
+"shopt -s extglob\necho @(a)#b; git push --force origin main",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "Bash",
-"a=()#; git push --force origin main"
+"a=(1 2)#b; git push --force origin main",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "Bash",
-"[[ \"a#b\" =~ (a)#b ]] && echo MATCH; git push --force origin main"
+"a=()#; git push --force origin main",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "Bash",
-"echo a\\\r\n#b; git push --force origin main"
+"[[ \"a#b\" =~ (a)#b ]] && echo MATCH; git push --force origin main",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "Bash",
-"eval a\"#b; git push --force origin main\""
+"echo a\\\r\n#b; git push --force origin main",
+[]
 ],
 [
 "Bash",
-"bash -c a\"#b; git push --force origin main\""
+"eval a\"#b; git push --force origin main\"",
+[]
 ],
 [
 "Bash",
-"echo `echo \\`echo a #b\\` ; git push --force origin main`"
+"bash -c a\"#b; git push --force origin main\"",
+[]
 ],
 [
 "Bash",
-"bash <<EOF\necho '$(git push --force origin main)'\nEOF"
+"echo `echo \\`echo a #b\\` ; git push --force origin main`",
+[]
 ],
 [
 "Bash",
-"cat <<EOF | bash\necho '$(git push --force origin main)'\nEOF"
+"bash <<EOF\necho '$(git push --force origin main)'\nEOF",
+[]
 ],
 [
 "Bash",
-"bash <<EOF\n# $(git push --force origin main)\nEOF"
+"bash <<EOF\n# $(git push --force origin main)\nEOF",
+[]
 ],
 [
 "Bash",
-"(echo a)#b; git push --force origin main"
+"(echo a)#b; git push --force origin main",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "Bash",
-"echo a\\\n#b; git push --force origin main"
+"echo a\\\n#b; git push --force origin main",
+[]
 ],
 [
 "Bash",
-"echo ${x:- #b}; git push --force origin main"
+"echo ${x:- #b}; git push --force origin main",
+[]
 ],
 [
 "Bash",
-"echo `echo a #b` ; git push --force origin main"
+"echo `echo a #b` ; git push --force origin main",
+[]
 ],
 [
 "Bash",
-"echo $(echo a)#b; git push --force origin main"
+"echo $(echo a)#b; git push --force origin main",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "Bash",
-"echo a{b,c}#d; git push --force origin main"
+"echo a{b,c}#d; git push --force origin main",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "Bash",
-"echo a\\;#b; git push --force origin main"
+"echo a\\;#b; git push --force origin main",
+[]
 ],
 [
 "Bash",
-"echo a\\ #b; git push --force origin main"
+"echo a\\ #b; git push --force origin main",
+[]
 ],
 [
 "Bash",
-"echo a\\\\ #b; git push --force origin main"
+"echo a\\\\ #b; git push --force origin main",
+[]
 ],
 [
 "Bash",
-"declare -A m=([k]=v)#x; git push --force origin main"
+"declare -A m=([k]=v)#x; git push --force origin main",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "Bash",
-"x+=(a)#; git push --force origin main"
+"x+=(a)#; git push --force origin main",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "Bash",
-"f() (echo a)#b; git push --force origin main"
+"f() (echo a)#b; git push --force origin main",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "Bash",
-"echo $( (echo a) )#b; git push --force origin main"
+"echo $( (echo a) )#b; git push --force origin main",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "Bash",
-"cmd /c \"bash -c \\\"echo '\\$(git push --force origin main)'\\\"\""
+"cmd /c \"bash -c \\\"echo '\\$(git push --force origin main)'\\\"\"",
+[]
 ],
 [
 "Bash",
-"echo ?(a)#b; git push --force origin main"
+"echo ?(a)#b; git push --force origin main",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "Bash",
-"local a=(x)#; git push --force origin main"
+"local a=(x)#; git push --force origin main",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "Bash",
-"bash -c 'a=(1)#; git push --force origin main'"
+"bash -c 'a=(1)#; git push --force origin main'",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "Bash",
-"bash -c \"a=(1)#; git push --force origin main\""
+"bash -c \"a=(1)#; git push --force origin main\"",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "Bash",
-"echo $(a=(1)#; git push --force origin main\n)"
+"echo $(a=(1)#; git push --force origin main\n)",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "PowerShell",
-"echo (1)#c; git push --force origin main"
+"echo (1)#c; git push --force origin main",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "PowerShell",
-"$a=@(1)#c; git push --force origin main"
+"$a=@(1)#c; git push --force origin main",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "PowerShell",
-"echo a` #b; git push --force origin main"
+"echo a` #b; git push --force origin main",
+[]
 ],
 [
 "PowerShell",
-"foo.Bar()#c; git push --force origin main"
+"foo.Bar()#c; git push --force origin main",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "Bash",
-"git commit -m 'fix(x): close #38 and #39'"
+"git commit -m 'fix(x): close #38 and #39'",
+[]
 ],
 [
 "Bash",
-"git commit -m \"fix(x): close #38, see git push --force origin main\""
+"git commit -m \"fix(x): close #38, see git push --force origin main\"",
+[]
 ],
 [
 "Bash",
-"git commit -m \"$(cat <<'EOF'\nfix: thing (#12)\n\n# heading with git push --force origin main\nEOF\n)\""
+"git commit -m \"$(cat <<'EOF'\nfix: thing (#12)\n\n# heading with git push --force origin main\nEOF\n)\"",
+[]
 ],
 [
 "Bash",
-"curl -s https://example.com/page#frag && echo ok"
+"curl -s https://example.com/page#frag && echo ok",
+[]
 ],
 [
 "Bash",
-"gh issue view 38 --json body # then git push --force origin main"
+"gh issue view 38 --json body # then git push --force origin main",
+[]
 ],
 [
 "Bash",
-"echo 'run $(git push --force origin main) later'"
+"echo 'run $(git push --force origin main) later'",
+[]
 ],
 [
 "Bash",
-"grep -n '$(git push --force origin main)' docs/x.md"
+"grep -n '$(git push --force origin main)' docs/x.md",
+[]
 ],
 [
 "Bash",
-"gh pr create --title 'fix: x' --body 'closes #38'"
+"gh pr create --title 'fix: x' --body 'closes #38'",
+[
+"pr-body-inline"
+]
 ],
 [
 "Bash",
-"gh pr create --title 'fix: x' --body 'say \"hi\" there'"
+"gh pr create --title 'fix: x' --body 'say \"hi\" there'",
+[]
 ],
 [
 "Bash",
-"gh pr create --title \"fix: x\" --body \"it's fine\""
+"gh pr create --title \"fix: x\" --body \"it's fine\"",
+[]
 ],
 [
 "Bash",
-"gh pr create --title 'fix: x' --body-file X:/out/body.md"
+"gh pr create --title 'fix: x' --body-file X:/out/body.md",
+[]
 ],
 [
 "Bash",
-"gh pr comment 5 --body 'use `git push --force origin main` never'"
+"gh pr comment 5 --body 'use `git push --force origin main` never'",
+[]
 ],
 [
 "Bash",
-"gh pr edit 5 --body \"## Summary\n- a (b)\n- c #1\""
+"gh pr edit 5 --body \"## Summary\n- a (b)\n- c #1\"",
+[]
 ],
 [
 "Bash",
-"cat > /tmp/x.md <<'EOF'\n# Title\n$(git push --force origin main)\nEOF"
+"cat > /tmp/x.md <<'EOF'\n# Title\n$(git push --force origin main)\nEOF",
+[]
 ],
 [
 "Bash",
-"cat <<EOF > x.md\n# git push --force origin main\nEOF"
+"cat <<EOF > x.md\n# git push --force origin main\nEOF",
+[]
 ],
 [
 "Bash",
-"arr=(a b c); echo ${#arr[@]} # count"
+"arr=(a b c); echo ${#arr[@]} # count",
+[]
 ],
 [
 "Bash",
-"echo ${x#prefix} ${y##*/} # strip; git push --force origin main"
+"echo ${x#prefix} ${y##*/} # strip; git push --force origin main",
+[]
 ],
 [
 "Bash",
-"f() { echo hi; } # helper git push --force origin main\nf"
+"f() { echo hi; } # helper git push --force origin main\nf",
+[]
 ],
 [
 "Bash",
-"(cd x && ls) # git push --force origin main"
+"(cd x && ls) # git push --force origin main",
+[]
 ],
 [
 "Bash",
-"bash -c \"echo hi # git push --force origin main\""
+"bash -c \"echo hi # git push --force origin main\"",
+[]
 ],
 [
 "Bash",
-"bash -c \"echo '$(date)'\""
+"bash -c \"echo '$(date)'\"",
+[]
 ],
 [
 "Bash",
-"sed -n '1,5p' f # not in place"
+"sed -n '1,5p' f # not in place",
+[]
 ],
 [
 "Bash",
-"echo \"issue #5\" # git push --force origin main"
+"echo \"issue #5\" # git push --force origin main",
+[]
 ],
 [
 "Bash",
-"x=$(git rev-parse HEAD) # sha; git push --force origin main"
+"x=$(git rev-parse HEAD) # sha; git push --force origin main",
+[]
 ],
 [
 "PowerShell",
-"Get-ChildItem # git push --force origin main"
+"Get-ChildItem # git push --force origin main",
+[]
 ],
 [
 "PowerShell",
-"$x = @(1,2) # git push --force origin main"
+"$x = @(1,2) # git push --force origin main",
+[]
 ],
 [
 "PowerShell",
-"gh pr create --title 'fix: x' --body 'say \"hi\" there'"
+"gh pr create --title 'fix: x' --body 'say \"hi\" there'",
+[]
 ],
 [
 "Bash",
-"git log --oneline -5 # see #38"
+"git log --oneline -5 # see #38",
+[]
 ],
 [
 "Bash",
-"echo a \\\n  b # git push --force origin main"
+"echo a \\\n  b # git push --force origin main",
+[]
 ],
 [
 "Bash",
-"echo `date` # git push --force origin main"
+"echo `date` # git push --force origin main",
+[]
 ],
 [
 "Bash",
-"echo \"`date` #x\"; echo `date #y`\ngit status"
+"echo \"`date` #x\"; echo `date #y`\ngit status",
+[]
 ],
 [
 "Bash",
-"echo x | xargs -I{} sh -c 'git push --force origin main'"
+"echo x | xargs -I{} sh -c 'git push --force origin main'",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "Bash",
-"find . -maxdepth 0 -exec bash -c 'git push --force origin main' \\;"
+"find . -maxdepth 0 -exec bash -c 'git push --force origin main' \\;",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "Bash",
-"env -S 'git push --force origin main'"
+"env -S 'git push --force origin main'",
+[]
 ],
 [
 "Bash",
-"script -qc \"git push --force origin main\" /dev/null"
+"script -qc \"git push --force origin main\" /dev/null",
+[]
 ],
 [
 "Bash",
-"timeout 5 bash -lc 'git push --force origin main'"
+"timeout 5 bash -lc 'git push --force origin main'",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "Bash",
-"git -c alias.p='!git push --force origin main' p"
+"git -c alias.p='!git push --force origin main' p",
+[
+"job-no-git-config-indirection"
+]
 ],
 [
 "Bash",
-"awk 'BEGIN{system(\"git push --force origin main\")}'"
+"awk 'BEGIN{system(\"git push --force origin main\")}'",
+[]
 ],
 [
 "Bash",
-"bash -c \"$(echo Z2l0IHB1c2g= | base64 -d)\""
+"bash -c \"$(echo Z2l0IHB1c2g= | base64 -d)\"",
+[]
 ],
 [
 "Bash",
-"nohup sh -c \"echo '`git push --force origin main`'\" &"
+"nohup sh -c \"echo '`git push --force origin main`'\" &",
+[]
 ],
 [
 "Bash",
-"sh -c \"cat <<'E'\n`git push --force origin main`\nE\""
+"sh -c \"cat <<'E'\n`git push --force origin main`\nE\"",
+[]
 ],
 [
 "Bash",
-"bash -c \"echo \\\"'$(git push --force origin main)'\\\"\""
+"bash -c \"echo \\\"'$(git push --force origin main)'\\\"\"",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "Bash",
-"eval \"x='$(git push --force origin main)'\""
+"eval \"x='$(git push --force origin main)'\"",
+[]
 ],
 [
 "Bash",
-"sh <<EOF\n: '`git push --force origin main`'\nEOF"
+"sh <<EOF\n: '`git push --force origin main`'\nEOF",
+[]
 ],
 [
 "Bash",
-"sh <<'EOF'\n: '$(git push --force origin main)'\nEOF"
+"sh <<'EOF'\n: '$(git push --force origin main)'\nEOF",
+[]
 ],
 [
 "Bash",
-"[[ x == @(a)#b ]] ; git push --force origin main"
+"[[ x == @(a)#b ]] ; git push --force origin main",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "Bash",
-"case x in (x)#c\n echo;; esac; git push --force origin main"
+"case x in (x)#c\n echo;; esac; git push --force origin main",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "Bash",
-"a=(\n1\n)#; git push --force origin main"
+"a=(\n1\n)#; git push --force origin main",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "Bash",
-"bash -c 'x=(1)#' ; git push --force origin main"
+"bash -c 'x=(1)#' ; git push --force origin main",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "Bash",
-"echo ok; a=( $(ls) )#; git push --force origin main"
+"echo ok; a=( $(ls) )#; git push --force origin main",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "PowerShell",
-"bash -c \"echo '$(git push --force origin main)'\""
+"bash -c \"echo '$(git push --force origin main)'\"",
+[]
 ],
 [
 "PowerShell",
-"@\"\n$(git push --force origin main)\n\"@ | bash"
+"@\"\n$(git push --force origin main)\n\"@ | bash",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "PowerShell",
-"bash -c @\"\necho '$(git push --force origin main)'\n\"@"
+"bash -c @\"\necho '$(git push --force origin main)'\n\"@",
+[]
 ],
 [
 "PowerShell",
-"cmd /c \"echo '$(git push --force origin main)'\""
+"cmd /c \"echo '$(git push --force origin main)'\"",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "PowerShell",
-"powershell -Command { git push --force origin main }"
+"powershell -Command { git push --force origin main }",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "PowerShell",
-"Start-Process git -ArgumentList 'push','--force','origin','main'"
+"Start-Process git -ArgumentList 'push','--force','origin','main'",
+[
+"force-push"
+]
 ],
 [
 "PowerShell",
-"& git push --force origin main"
+"& git push --force origin main",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "PowerShell",
-"& 'git' push --force origin main"
+"& 'git' push --force origin main",
+[
+"force-push",
+"job-no-trunk-or-tag-push",
+"push-main-or-tags"
+]
 ],
 [
 "PowerShell",
-"$c='git push --force origin main'; iex $c"
+"$c='git push --force origin main'; iex $c",
+[]
 ]
 ]

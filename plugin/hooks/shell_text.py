@@ -40,6 +40,7 @@ SPACE_RUNS = re.compile(r"(\s+)|\S+")
 TEE = re.compile(r"\btee$")
 NESTED = -2
 MAX_DEPTH = 8
+SIMPLE = re.compile(r"[\w \t./:,=+%@~-]*")
 PS_TICK = re.compile(r"`(u\{[0-9a-fA-F]{1,6}\}|.)", re.S)
 PS_SIMPLE = {"0": "\0", "a": "\a", "b": "\b", "e": "\x1b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
 VALUE_BEFORE = re.compile(r"[<>=]")
@@ -250,7 +251,8 @@ def _paren_end(text: str, i: int) -> int:
     return -1
 
 
-def _substitutions(text: str, powershell: bool) -> List[str]:
+@functools.lru_cache(maxsize=1024)
+def _substitutions(text: str, powershell: bool) -> Tuple[str, ...]:
     """The code of each `$(...)` (and, for bash, backtick) substitution written in text, outermost only, read through
     any quote or comment, as a double-quoted string or unquoted heredoc body holds them before the shell expands it."""
     found, i = [], 0
@@ -263,7 +265,7 @@ def _substitutions(text: str, powershell: bool) -> List[str]:
             i = len(text) if end < 0 else end + 1
         else:
             i += 2 if text[i] == escape else 1
-    return found
+    return tuple(found)
 
 
 @functools.lru_cache(maxsize=8192)
@@ -415,7 +417,7 @@ class _Scan:
         self.expand_live, self.all_live = expand_live or all_live, all_live
         self.lift, self.cmd, self.joined = lift, cmd, joined
         self.lifted: List[str] = []
-        self.extras: List[str] = []
+        self.extras: List[Tuple[str, int]] = []
         self.substituted = self.coded = False
         self.out: List[str] = []
         self.seen = _Seen()
@@ -439,10 +441,10 @@ class _Scan:
         self.emit(self.s[start:])
         self.i = len(self.s)
 
-    def sub(self, text: str, expand: bool = False, everything: bool = False, mode: str = "") -> str:
+    def sub(self, text: str, expand: bool = False, everything: bool = False, mode: str = "", nested: bool = False) -> str:
         """The live text of code inside the command, read as the shell of mode reads it ("ps", "cmd" or "sh"; "" for this
         one); a quote it leaves open keeps its rest as written but does not mark the command open, since a quoted string
-        is read as code by its words alone."""
+        is read as code by its words alone. nested: the code is a substitution's, so the extras it finds sit a level deeper."""
         ps, cmd = (mode == "ps", mode == "cmd") if mode else (self.ps, self.cmd)
         scan = _Scan(text, ps, self.targets, expand or self.expand_live, everything, self.unescape, self.lift, cmd,
                      self.joined)
@@ -454,7 +456,7 @@ class _Scan:
             found = scan.run()
         self.substituted = self.substituted or scan.substituted
         self.coded = self.coded or scan.coded
-        self.extras += scan.extras
+        self.extras += [(code, level + nested) for code, level in scan.extras]
         if scan.heredoc_open:
             self.open = self.heredoc_open = True
         return found
@@ -538,7 +540,7 @@ class _Scan:
         if end < 0:
             self.open = True
             return text[i:], len(text)
-        return self.substitution(self.sub(text[i + kind:end]), text[i]), end + 1
+        return self.substitution(self.sub(text[i + kind:end], nested=True), text[i]), end + 1
 
     def single(self) -> None:
         s, i = self.s, self.i
@@ -577,7 +579,7 @@ class _Scan:
         if self.string_is_code(end + 1):
             code = inner if self.ps else re.sub(r'\\(["\\$`])', r"\1", inner)
             self.code_string('"', code, '"', self.ps)
-            self.extras += _substitutions(inner, self.ps)
+            self.extras += [(code, 1) for code in _substitutions(inner, self.ps)]
         elif self.string_is_target():
             self.emit(s[i:end + 1])
         elif not self.targets and ("$(" in inner or "`" in inner and not self.ps) and not self.literal_space(inner):
@@ -652,7 +654,7 @@ class _Scan:
         inner = self.s[head.end():close.start()]
         if self.string_is_code(close.end()):
             self.emit("@" + quote + "\n" + self.code(inner) + "\n" + quote + "@")
-            self.extras += _substitutions(inner, self.ps) if quote == '"' else []
+            self.extras += [(code, 1) for code in _substitutions(inner, self.ps)] if quote == '"' else []
         else:
             self.emit("@" + quote + (self.blanked(inner) if quote == '"' else _blank(inner)) + quote + "@")
         self.i = close.end()
@@ -689,7 +691,7 @@ class _Scan:
         if end < 0:
             self.rest(i)
             return
-        self.emit(self.substitution(self.sub(s[i + kind:end], True, True), s[i]), word=True)
+        self.emit(self.substitution(self.sub(s[i + kind:end], True, True, nested=True), s[i]), word=True)
         self.i = end + 1
 
     def process_substitution(self) -> None:
@@ -699,7 +701,7 @@ class _Scan:
         if end < 0:
             self.rest(self.i)
             return
-        self.lifted.append(self.sub(self.s[self.i + 2:end], True, True))
+        self.lifted.append(self.sub(self.s[self.i + 2:end], True, True, nested=True))
         self.emit(" ")
         self.i = end + 1
 
@@ -764,10 +766,10 @@ class _Scan:
             body = s[self.i:end]
             if shell or end == len(s):
                 self.emit(self.sub(body) + "\n")
-            if shell and not quoted:
-                self.extras += _substitutions(body, self.ps)
             elif not quoted:
                 self.emit(self.blanked_body(body) + "\n")
+            if shell and not quoted:
+                self.extras += [(code, 1) for code in _substitutions(body, self.ps)]
             self.i = after
         self.pending = []
 
@@ -919,33 +921,29 @@ def git_calls(text: str) -> str:
 def read(command: str, powershell: bool = False) -> Reading:
     """The live texts of _read, and of each substitution the shell expands in a string it then runs as code or in an
     unquoted heredoc body fed to a shell (where quotes inside do not stop it), each read on its own as a separate command,
-    so these only add texts. Only the outermost of those a reading finds are read (the reading of each finds the ones
-    inside it), so each nesting level is read once; closed is False when they nest deeper than MAX_DEPTH."""
+    so these only add texts. Each distinct code is read once, at the depth of the substitutions around it; when they
+    nest deeper than MAX_DEPTH, closed is False and the reading stops there, since the command is refused anyway."""
     texts, closed, pending, seen = [], True, [(command, 0)], set()
     while pending:
         code, depth = pending.pop()
-        if depth > MAX_DEPTH:
-            closed = False
-            continue
-        reading, extras = _read(code, powershell)
+        reading, extras = _simple(code) if depth and SIMPLE.fullmatch(code) else _read(code, powershell)
         texts += reading.texts
         closed = closed and (reading.closed or depth > 0)
-        fresh = _outermost([extra for extra in dict.fromkeys(extras) if extra not in seen])
-        seen.update(fresh)
-        pending += [(extra, depth + 1) for extra in fresh]
+        if any(depth + level > MAX_DEPTH for _, level in extras):
+            return Reading(tuple(dict.fromkeys(texts)), False)
+        for extra, level in extras:
+            if extra not in seen:
+                seen.add(extra)
+                pending.append((extra, depth + level))
     return Reading(tuple(dict.fromkeys(texts)), closed)
 
-
-def _outermost(codes: List[str]) -> List[str]:
-    """The codes no other one holds, longest first, so a nested substitution waits for the reading of the one around it."""
-    kept: List[str] = []
-    for code in sorted(codes, key=len, reverse=True):
-        if not any(code in other for other in kept):
-            kept.append(code)
-    return kept
+def _simple(command: str) -> Tuple[Reading, List[Tuple[str, int]]]:
+    """_read of a command of words alone (no quote, escape, substitution, redirect, separator or comment), which is the
+    command itself and its git calls, without the scans."""
+    return Reading(tuple(dict.fromkeys((command, git_calls(command)))), True), []
 
 
-def _read(command: str, powershell: bool = False) -> Tuple[Reading, List[str]]:
+def _read(command: str, powershell: bool = False) -> Tuple[Reading, List[Tuple[str, int]]]:
     """The live texts a deny rule matches: the command with each escape outside quotes as written (a Windows path keeps its
     backslashes) and with each one read as the shell reads it; when a quoted word holds a substitution, each again with
     the substitution's code moved after the command, so the words around it stay one command; when a string is code, each

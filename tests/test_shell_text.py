@@ -1,10 +1,12 @@
 import clean_env  # noqa: F401  # isort: skip
 import json
+import tempfile
 import time
 import unittest
 from pathlib import Path
 
 from plugin.hooks import deny_rules, shell_text
+from tasks import dispatch_deny
 from tests.coord_support import EXAMPLE_DENY, CoordCase, run_hook
 
 HEREDOC_COMMIT = "git commit -m \"$(cat <<'EOF'\ndon't use sed -i or git push -f\nEOF\n)\""
@@ -144,11 +146,28 @@ LONG = [" ".join(["'a b'"] * 3000), "echo " + " ".join(['"ab"'] * 3000), "echo "
 PROBES = Path(__file__).resolve().parent.parent / "docs" / "fixtures" / "shell_probes.json"
 
 
+PROBE_RULES = ("plugin/hooks/deny.example.json", "profiles/havne/coordination-deny.json", "profiles/havne/dispatch-deny.json",
+               "profiles/llmorch/dispatch-deny.json")
+
+
 def nested(depth: int) -> str:
     text = "git push --force origin x"
-    for level in range(depth):
-        text = f"bash <<E{level}\n: '$({text}\n)'\nE{level}\n"
+    for _ in range(depth):
+        text = 'eval "$(' + text + ')"'
     return text
+
+
+def probe_rules(folder: Path) -> list:
+    """The rules the review probes were read under on dev: the built-in job rules and the shipped deny files, first id wins."""
+    built = folder / "builtin.json"
+    built.write_text(json.dumps({"rules": dispatch_deny.builtin("dev")}), encoding="utf-8")
+    rules, seen = [], set()
+    for path in [built] + [PROBES.parent.parent.parent / name for name in PROBE_RULES]:
+        for rule in deny_rules.load_rules(path):
+            if rule.id not in seen:
+                seen.add(rule.id)
+                rules.append(rule)
+    return rules
 
 
 class ShellTextTests(CoordCase):
@@ -189,13 +208,26 @@ class ShellTextTests(CoordCase):
 
 class ExtraReadingTests(unittest.TestCase):
 
-    def test_the_extra_reading_only_adds_texts_over_every_review_probe(self):
-        for tool, command in json.loads(PROBES.read_text(encoding="utf-8")):
+    def setUp(self):
+        self.rules = deny_rules.load_rules(EXAMPLE_DENY)
+
+    def test_every_review_probe_dev_refuses_is_still_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rules = probe_rules(Path(tmp))
+        for tool, command, on_dev in json.loads(PROBES.read_text(encoding="utf-8")):
             with self.subTest(command[:60], tool=tool):
-                base = shell_text._read(command, tool == "PowerShell")[0]
-                whole = shell_text.read(command, tool == "PowerShell")
-                self.assertLessEqual(set(base.texts), set(whole.texts))
-                self.assertFalse(whole.closed and not base.closed)
+                reading = shell_text.read(command, tool == "PowerShell")
+                found = {r.id for r in rules if tool in r.tools and deny_rules._hit(r, reading.texts, command)}
+                self.assertLessEqual(set(on_dev), found | ({"UNREAD"} if not reading.closed else set()))
+
+    def test_a_substitution_another_one_quotes_is_still_read(self):
+        command = "bash -c \"echo '$(git push --force origin x)' '$(echo \"git push --force origin x\")'\""
+        found = deny_rules.hits(self.rules, {"tool_name": "Bash", "tool_input": {"command": command}})
+        self.assertIn("force-push", [r.id for r in found])
+
+    def test_a_heredoc_left_open_reads_its_body_once(self):
+        text = shell_text.read("cat <<EOF\n$(git push --force origin x)").texts[0]
+        self.assertEqual(text.count("git push --force"), 1)
 
     def test_substitutions_nested_past_the_cap_are_refused(self):
         self.assertTrue(shell_text.read(nested(shell_text.MAX_DEPTH)).closed)

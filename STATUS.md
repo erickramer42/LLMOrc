@@ -135,5 +135,10 @@ holds their history).
   at green posts over the unposted REQUEST_CHANGES (`tasks/text_stand_in.py` `unwritten`, `tasks/post_text.py`).
 - **#51** After a failed stand-in write, a release and one pass at another head, which clears the held-texts entry,
   a force push back lets the approval at green post at the first head (`tasks/text_stand_in.py` `unwritten`).
-- **#52** The deny reading refuses `cmd /c "bash -c \"echo '\$(...)'\""` with a rule hit inside, though nothing runs it:
+- **#55** The deny reading refuses `cmd /c "bash -c \"echo '\$(...)'\""` with a rule hit inside, though nothing runs it:
   the substitutions of a string cmd passes on are read as the outer shell's.
+- **#56** A substitution's code is cut at the first `)` the scanner takes as its end (`plugin/hooks/shell_text.py`
+  `_paren_end`), so a `case ... )` pattern, a `# )` comment or `${x%)}` inside it ends it early and the rest passes
+  unread, in the added reading and in the command's own.
+- **#57** The added reading takes an unquoted heredoc body fed to a shell without joining its backslash continuations,
+  so a substitution split across a continuation is read in pieces.
