@@ -11,6 +11,7 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -50,17 +51,17 @@ class Known(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(precheck_known.known(str(self.repo), lines, "", []), want)
 
-    def test_a_sha_with_a_record_in_the_tree_or_the_common_dir_is_known_only_through_a_configured_template(self):
+    def test_a_sha_with_a_record_in_the_main_checkout_only_is_known_and_a_worktrees_own_record_is_not(self):
         pushed = [line("refs/heads/main", self.sha)]
         records = ["Testing/land/merged/{sha}"]
         linked = self.repo.parent / "linked"
         git(self.repo, "worktree", "add", "-q", "-b", "side", str(linked))
         self.assertIsNone(precheck_known.known(str(linked), pushed, "origin", records))
-        for folder in (linked, self.repo):
+        for folder, want in ((linked, False), (self.repo, True)):
             record = folder / "Testing" / "land" / "merged" / self.sha
             record.parent.mkdir(parents=True, exist_ok=True)
             record.write_text("", encoding="utf-8")
-            self.assertTrue(precheck_known.known(str(linked), pushed, "origin", records), folder)
+            self.assertEqual(bool(precheck_known.known(str(linked), pushed, "origin", records)), want, folder)
             self.assertIsNone(precheck_known.known(str(linked), pushed, "origin", []))
             record.unlink()
 
@@ -163,6 +164,34 @@ class HookWiring(unittest.TestCase):
         git(self.work, "push", "-q", "origin", "--delete", "feat")
         self.assertTrue(self.wait_for(lambda: not self.has(self.sky, "refs/heads/feat")))
         self.assertFalse(self.has(self.gh, "refs/heads/feat"))
+
+    def test_the_mirror_forces_a_rewritten_side_branch_but_never_main_dev_the_default_branch_or_a_tag(self):
+        names = ("main", "dev", "side", "trunk")
+        for target in (self.gh, self.sky):
+            git(self.work, "push", "-q", "--no-verify", target.as_posix(), *[f"main:{n}" for n in names if n != "main"], "main")
+            git(self.work, "tag", "-f", "v1")
+            git(self.work, "push", "-q", "--no-verify", "-f", target.as_posix(), "v1")
+        git(self.work, "fetch", "-q", "origin")
+        git(self.work, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+        old = git(self.work, "rev-parse", "HEAD")
+        git(self.work, "commit", "-q", "--amend", "--allow-empty", "-m", "rewritten")
+        new = git(self.work, "rev-parse", "HEAD")
+        git(self.work, "tag", "-f", "v1")
+        git(self.work, "config", "precheck.mirror", "sky")
+        git(self.work, "push", "-q", "-f", "origin", *[f"main:{n}" for n in names], "v1")
+        self.assertTrue(self.wait_for(lambda: git(self.sky, "rev-parse", "side") == new))
+        time.sleep(1)
+        for ref in ("main", "dev", "trunk", "v1"):
+            self.assertEqual(git(self.sky, "rev-parse", ref), old, ref)
+            self.assertEqual(git(self.gh, "rev-parse", ref), new, ref)
+
+    def test_a_ref_origin_never_took_is_named_in_the_mirror_log_when_the_wait_ends(self):
+        git(self.work, "config", "precheck.mirror", "sky")
+        with mock.patch.dict("os.environ", {"PRECHECK_MIRROR_WAIT": "1"}):
+            git(self.work, "push", "-q", self.gh.as_posix(), "main:lost")
+            log = self.work / ".git" / "precheck-mirror.log"
+            self.assertTrue(self.wait_for(lambda: log.exists() and "refs/heads/lost" in log.read_text(encoding="utf-8")))
+        self.assertFalse(self.has(self.sky, "refs/heads/lost"))
 
     def test_nothing_reaches_the_mirror_when_the_hook_refuses_or_no_mirror_is_set(self):
         git(self.work, "push", "-q", "origin", "main:plain")

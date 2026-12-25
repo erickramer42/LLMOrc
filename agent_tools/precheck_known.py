@@ -15,21 +15,17 @@ def deleting(lines: List[str]) -> bool:
     return bool(refs) and all(ref is not None and ref[1] == precheck_hook.ZERO for ref in refs)
 
 
-def _roots(repo: str, run: precheck.Runner) -> List[Path]:
-    roots = []
-    for args, up in ((["--show-toplevel"], False), (["--path-format=absolute", "--git-common-dir"], True)):
-        code, out = run(["git", "--no-optional-locks", "-C", repo, "rev-parse", *args], repo, None)
-        if code == 0 and out.strip():
-            roots.append(Path(out.strip()).parent if up else Path(out.strip()))
-    return roots
+def _main_checkout(repo: str, run: precheck.Runner) -> Optional[Path]:
+    code, out = run(["git", "--no-optional-locks", "-C", repo, "rev-parse", "--path-format=absolute",
+                     "--git-common-dir"], repo, None)
+    return Path(out.strip()).parent if code == 0 and out.strip() else None
 
 
 def recorded(repo: str, sha: str, records: List[str], run: precheck.Runner) -> bool:
-    """True when a record template names a file for this sha under the checkout or the git directory's parent."""
-    if not records:
-        return False
-    return any(os.path.isfile(root / template.replace("{sha}", sha)) for root in _roots(repo, run)
-               for template in records)
+    """True when a record template names a file for this sha under the main checkout (the git common directory's
+    parent); a worktree's own tree never counts, since a dispatch job writes there."""
+    root = _main_checkout(repo, run) if records else None
+    return root is not None and any(os.path.isfile(root / template.replace("{sha}", sha)) for template in records)
 
 
 def held(repo: str, remote: str, ref: str, sha: str, run: precheck.Runner) -> bool:

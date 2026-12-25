@@ -71,7 +71,7 @@ def precheck(proj) -> dict:
     test_paths, the git globs that name its test files, and generated, the files a generator writes with the command
     that checks each one (generated_files.py), parity, the CI-first checks and their mode (parity_config.py), and
     checks, the {name, argv} commands that stand in for a repository's missing CI workflow, and passed_records, path
-    templates with {sha} (under the checkout or the git directory's parent) whose file marks a commit another tool
+    templates with {sha} (under the main checkout, the git common directory's parent) whose file marks a commit another tool
     already verified, so a push of it skips the pre-push checks."""
     section = _paths(proj, "precheck", "compile_db", lists=("test_paths", "passed_records"),
                      raw=("generated", "parity", "checks", "screens"))
