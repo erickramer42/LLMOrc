@@ -85,6 +85,16 @@ def failures(results: List[precheck.Result]) -> Dict[str, str]:
     return out
 
 
+def faults(results: List[precheck.Result]) -> Dict[str, str]:
+    """Each check that did not run (a tool fault, no lane's to fix): its key to the text for the inbox."""
+    out = {}
+    for r in results:
+        if r.status == "error":
+            first = r.detail[0] if r.detail else "did not run"
+            out[f"{r.name}|{first}"] = f"{r.name}: {first}"
+    return out
+
+
 def new_failures(before: Optional[dict], now: Dict[str, str]) -> List[str]:
     """The texts of failures the pull request did not have at its previous check."""
     known = set((before or {}).get("failing") or [])
@@ -129,10 +139,23 @@ def run(board: Board, project: str, main: str, github: Callable[[], GitHub], inb
         fresh = new_failures(before, now)
         sent = send(board, project, pull, main, fresh, inbox, lines) if fresh else True
         failing = list(now) if sent else [k for k in now if k in set((before or {}).get("failing") or [])]
-        seen[key] = {"main": main if sent else None, "head": pull["head"], "failing": failing}
+        broken = faults(results)
+        known = set((before or {}).get("faults") or [])
+        fresh_faults = [t for k, t in broken.items() if k not in known]
+        told = report_faults(pull, main, fresh_faults, inbox, lines) if fresh_faults else True
+        kept = list(broken) if told else [k for k in broken if k in known]
+        seen[key] = {"main": main if sent and told else None, "head": pull["head"], "failing": failing, "faults": kept}
     where.parent.mkdir(parents=True, exist_ok=True)
     pr_ci.write_file(where, json.dumps({"pulls": seen}, indent=2, ensure_ascii=False))
     return lines
+
+
+def report_faults(pull: dict, main: str, fresh: List[str], inbox: Optional[Path], lines: List[str]) -> bool:
+    where = f"#{pull['number']} {pull['head'][:8]} merged with main {main[:8]}"
+    text = f"tool fault, precheck of {where}: " + "; ".join(fresh)
+    why = pr_ci.send_texts(inbox, [text]) if inbox else "no notify.inbox_file"
+    lines.append(f"sent: {text}" if not why else f"precheck #{pull['number']}: fault unsent, {why}")
+    return not why
 
 
 def send(board: Board, project: str, pull: dict, main: str, fresh: List[str], inbox: Optional[Path],

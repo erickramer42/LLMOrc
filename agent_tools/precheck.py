@@ -210,6 +210,16 @@ def _first_lines(out: str) -> List[str]:
     return lines[:FIRST_LINES] + ([f"... {len(lines) - FIRST_LINES} more lines"] if len(lines) > FIRST_LINES else [])
 
 
+def script_result(name: str, code: int, out: str) -> Result:
+    """pass on exit 0; fail with the output's first lines; error, never a pass, on a nonzero exit with nothing to read."""
+    if code == 0:
+        return Result(name, "pass", [])
+    shown = _first_lines(out)
+    if not shown:
+        return Result(name, "error", [f"did not run: exit {code}; no output"])
+    return Result(name, "fail", shown)
+
+
 def tidy_dirs(text: str) -> Tuple[str, ...]:
     """The folders scripts/tidy.sh checks, read from its file filter."""
     match = re.search(r"grep -E '/\(([\w|]+)\)/", text)
@@ -544,7 +554,7 @@ def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] =
         results += lost
         for name, argv in commands:
             code, out = run(argv, repo, None)
-            results.append(Result(name, "pass" if code == 0 else "fail", [] if code == 0 else _first_lines(out)))
+            results.append(script_result(name, code, out))
     else:
         results += _without_workflow(repo, base, head, run, checks)
     pins = stale_check(repo, base, head, run)
@@ -594,7 +604,7 @@ def _without_workflow(repo: str, base: str, head: str, run: Runner, checks: Opti
 
 
 def failed(results: List[Result]) -> bool:
-    return any(r.status == "fail" for r in results)
+    return any(r.status in ("fail", "error") for r in results)
 
 
 def describe(results: List[Result]) -> List[str]:
