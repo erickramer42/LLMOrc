@@ -427,7 +427,7 @@ class ImportTests(CoordCase):
              "except SystemExit:\n    pass\n" + PRINT)
     ALLOWED = {"__main__", "plugin", "plugin.hooks", "plugin.hooks.common", "tasks", "tasks.projects", "tasks.route_rules",
                "tasks.router", "tasks.pipe_inbox", "plugin.coord_text", "tasks.root_files", "plugin.hooks.lane_session",
-               "tasks.skills_config", "tasks.hidden_console", "tasks.lane_docs",
+               "tasks.skills_config", "tasks.hidden_console", "tasks.lane_docs", "tasks.profile_pin",
                "tasks.projects_ask", "tasks.projects_coordination", "plugin.hooks.self_serve", "plugin.hooks.prompt_alert", "plugin.hooks.shell_text", "plugin.hooks.last_good",
                "plugin.hooks.deny_rules", "plugin.hooks.deny_commands"}
 

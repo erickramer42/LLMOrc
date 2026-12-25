@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from agent_tools import VERSION
+from tasks import profile_pin
 from tasks.projects import ProjectError, projects_path
 
 
@@ -57,7 +58,7 @@ class Context:
 def entries() -> dict:
     path = projects_path()
     try:
-        return json.loads(path.read_text(encoding="utf-8")).get("projects", {})
+        return json.loads(profile_pin.read_path(path).read_text(encoding="utf-8")).get("projects", {})
     except (OSError, ValueError):
         raise RuleChecksError(f"cannot read {path}: copy examples/projects.example.json and name your projects") from None
 
@@ -95,7 +96,7 @@ def project_checks(args, root: Path) -> dict:
     if not isinstance(rel, str) or not rel.strip():
         raise RuleChecksError(f'{name} has no rule_checks file: add "rule_checks": "<path>.py" to its entry in '
                               f"projects.json, a Python file that defines CHECKS")
-    return checks_of((projects_path().parent / rel.strip()).resolve())
+    return checks_of(profile_pin.read_path((projects_path().parent / rel.strip()).resolve()))
 
 
 def load_root(project: str) -> Path:

@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 from typing import List
 
+from tasks import profile_pin
 from tasks.dispatch_config import Config
 from tasks.pr_github import JOB_VAR, TOKEN_VAR
 
@@ -152,19 +153,54 @@ def merged(cfg: Config, safety: bool = False, report: bool = False, batch: bool 
                    "message": "a report job pushes nothing: put the report in the final message"},
                   {"id": "job-report-no-pr-create", "tools": ["shell"], "match": r"(?i)\bpr\s+create\b",
                    "message": "a report job opens no pull request: put the report in the final message"}]
-    if cfg.deny_file:
-        try:
-            extra = json.loads(cfg.deny_file.read_text(encoding="utf-8")).get("rules")
-        except (OSError, ValueError, AttributeError) as exc:
-            raise ValueError(f"cannot read the job deny file {cfg.deny_file}: {exc}; fix the JSON") from None
-        if not isinstance(extra, list) or not all(isinstance(r, dict) for r in extra):
-            raise ValueError(f"{cfg.deny_file} takes {{\"rules\": [...]}}; fix it")
-        taken = {r["id"] for r in rules}
-        clash = next((r.get("id") for r in extra if r.get("id") in taken), None)
-        if clash:
-            raise ValueError(f"{cfg.deny_file}: the id {clash!r} is a built-in job rule; rename it")
-        rules += extra
+    where = getattr(cfg, "projects_file", None)
+    named = profile_pin.live_deny_name(where, cfg.project, "dispatch") if where else None
+    taken = {r["id"] for r in rules}
+    for path in dict.fromkeys(p for p in (cfg.deny_file, named) if p):
+        for rule in _project_rules(path, taken):
+            if rule not in rules:
+                rules.append(_unique(rule, {r.get("id") for r in rules}))
     return {"rules": rules}
+
+
+def _unique(rule: dict, ids: set) -> dict:
+    """The rule, under an id no rule before it has: a second version of one id is `<id>-pinned`, a third `<id>-pinned-2`."""
+    name = rule.get("id")
+    if name not in ids:
+        return rule
+    n, new = 1, f"{name}-pinned"
+    while new in ids:
+        n += 1
+        new = f"{name}-pinned-{n}"
+    return {**rule, "id": new}
+
+
+def _project_rules(path: Path, taken: set) -> List[dict]:
+    """The project's job rules from path: the live file's, which raises when it does not load, is not an object of a list of
+    rule objects or repeats a built-in id, and in a runtime snapshot that holds a copy of it the copy's too; each rule's
+    own fields are checked only by the job's hook, which leaves out one of a newer format (tasks/profile_pin.py)."""
+    live, *pinned = profile_pin.deny_versions(path)
+    rules = _file_rules(live, taken)
+    for copy in pinned:
+        try:
+            rules += _file_rules(copy, taken)
+        except ValueError:
+            continue
+    return rules
+
+
+def _file_rules(path: Path, taken: set) -> List[dict]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"cannot read the job deny file {path}: {exc}; fix the JSON") from None
+    extra = data.get("rules") if isinstance(data, dict) else None
+    if not isinstance(extra, list) or not all(isinstance(r, dict) for r in extra):
+        raise ValueError(f"{path} takes {{\"rules\": [...]}}; fix it")
+    clash = next((r.get("id") for r in extra if r.get("id") in taken), None)
+    if clash:
+        raise ValueError(f"{path}: the id {clash!r} is a built-in job rule; rename it")
+    return extra
 
 
 def write(cfg: Config, path: Path, safety: bool = False, report: bool = False, batch: bool = False, branch: str = "") -> Path:

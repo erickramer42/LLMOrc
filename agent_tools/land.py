@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
 from agent_tools import affected, health, importers, owner, review, roadmap
-from tasks import stop_writes
+from tasks import profile_pin, stop_writes
 from tasks.board import records_dir
 from tasks.projects import projects_path
 
@@ -43,7 +43,7 @@ class Config:
 def config(proj) -> Config:
     """The project's land block in projects.json: worktree, the commit worktree's folder, services, each {name, match, task} (a command-line fragment to stop and the scheduled task that starts it again), and restart_on, the path prefixes whose change restarts them."""
     try:
-        entry = json.loads(projects_path().read_text(encoding="utf-8"))["projects"][proj.name]
+        entry = json.loads(profile_pin.read_path(projects_path()).read_text(encoding="utf-8"))["projects"][proj.name]
     except (OSError, ValueError, KeyError):
         raise LandError(f"cannot read {proj.name}'s entry in projects.json") from None
     block = entry.get("land")
