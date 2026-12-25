@@ -1,4 +1,4 @@
-"""Fast-forwards the main checkout to origin/dev once that commit's push CI run passed; runs git, gh and `python -m tasks list`, holds the worker pools' locks, and tells a session through pr_notify."""
+"""Fast-forwards the main checkout to the newest origin/dev commit whose push CI run passed; runs git, gh and `python -m tasks list`, holds the worker pools' locks, and tells a session through pr_notify."""
 
 import argparse
 import contextlib
@@ -7,7 +7,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import Callable, ContextManager, List, Optional
+from typing import Callable, ContextManager, List, Optional, Tuple
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
@@ -105,6 +105,28 @@ def ci_run(run: Run, sha: str) -> int:
     return latest["databaseId"]
 
 
+def newest_green(run: Run, head: str, target: str) -> Tuple[str, int]:
+    """The newest commit in head..target whose push run of CI passed, with that run's id.
+    The walk starts at the oldest commit and stops at the first red run, so nothing at or
+    past it is chosen; a commit with no finished run is passed over toward newer ones.
+    Refused when no commit qualifies, naming the red run or the target's state."""
+    shas = _out(run, ["git", "rev-list", "--reverse", "--topo-order", f"{head}..{target}"]).split()
+    best, red = None, None
+    for sha in shas:
+        latest = newest_run(run, sha)
+        if latest is None or latest.get("status") != "completed":
+            continue
+        if latest.get("conclusion") != "success":
+            red = f"CI run {latest['databaseId']} for {sha[:12]} is {latest.get('conclusion')}"
+            break
+        best = (sha, latest["databaseId"])
+    if best is None:
+        if red is None:
+            ci_run(run, target)
+        raise Refused(red or f"no passed push CI run in {head[:12]}..{target[:12]}")
+    return best
+
+
 def claimed(run: Run) -> List[str]:
     """Each claimed task as `id (worker)`."""
     out = _json(run, [sys.executable, "-m", "tasks", "list", "--state", "claimed",
@@ -157,10 +179,12 @@ def live_runners() -> List[str]:
 
 
 def _summary(head: str, target: str, run_id: int, changed: List[str],
-             restart: List[str], board: List[str], held: List[str]) -> str:
+             restart: List[str], board: List[str], held: List[str], origin: str = "") -> str:
     parts = [f"pulled {head[:12]}..{target[:12]} ({len(changed)} files, CI run {run_id} passed)",
              f"restart the MCP servers for {', '.join(restart)}" if restart
              else "no server restart"]
+    if origin and origin != target:
+        parts.append(f"origin/{BRANCH} is at {origin[:12]}, still without a passed CI run")
     if board:
         parts.append(f"board code changed ({', '.join(board)}): servers reload it")
     if held:
@@ -172,7 +196,9 @@ def _summary(head: str, target: str, run_id: int, changed: List[str],
 
 
 def pull(run: Run = _run, hold: Hold = hold_pools, idle: bool = False, runners: Optional[Runners] = None) -> str:
-    """Pulls, or raises Refused; returns the summary line. A dispatch job
+    """Pulls, or raises Refused; returns the summary line. The target is the
+    newest commit up to origin/dev whose push CI run passed, with no red run
+    on a commit before it (newest_green). A dispatch job
     runs from its own pinned snapshot, so a running one does not refuse it;
     one that runs from this checkout does, since the files under it change
     on the merge. With idle, any claimed task refuses it too."""
@@ -189,7 +215,8 @@ def pull(run: Run = _run, hold: Hold = hold_pools, idle: bool = False, runners: 
         raise Refused(f"origin/{BRANCH} {target[:12]} is not a fast-forward of {head[:12]}")
     if ancestor.returncode != 0:
         raise Refused(f"git merge-base failed: exit {ancestor.returncode}")
-    run_id = ci_run(run, target)
+    origin = target
+    target, run_id = newest_green(run, head, origin)
     changed = _out(run, ["git", "diff", "--no-renames", "--name-only", head, target]).splitlines()
     restart = [p for p in changed if p in RESTART_FILES]
     board = [p for p in changed if p in BOARD_CODE]
@@ -202,7 +229,7 @@ def pull(run: Run = _run, hold: Hold = hold_pools, idle: bool = False, runners: 
         if idle and held:
             raise Refused(f"claims in flight: {', '.join(held)}")
         _out(run, ["git", "merge", "--ff-only", target], dict(os.environ, LLMORC_MAIN_PULL="1"))
-    return _summary(head, target, run_id, changed, restart, board, held)
+    return _summary(head, target, run_id, changed, restart, board, held, origin)
 
 
 def when_green(run: Run = _run, hold: Hold = hold_pools, runners: Optional[Runners] = None) -> str:
@@ -245,8 +272,8 @@ def tell(inbox: Path, text: str) -> str:
 def main(argv: Optional[List[str]] = None, run: Run = _run, hold: Hold = hold_pools,
          send: Callable[[Path, str], str] = tell, runners: Optional[Runners] = None) -> int:
     parser = argparse.ArgumentParser(
-        description=f"Fast-forward this checkout's {BRANCH} to origin/{BRANCH} once that "
-                    "commit's push CI run passed; refuses while a dispatch job runs from this checkout "
+        description=f"Fast-forward this checkout's {BRANCH} to the newest origin/{BRANCH} "
+                    "commit whose push CI run passed, with no red run on a commit before it; refuses while a dispatch job runs from this checkout "
                     "rather than its pinned snapshot, "
                     "refuses a change to the board's code while a worker-pool pass runs, and names "
                     "the tasks claimed through the MCP servers. Prints one line.")
