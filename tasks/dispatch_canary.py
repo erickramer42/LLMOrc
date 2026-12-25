@@ -9,7 +9,15 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from agent_tools import build_lock, lane_status
-from tasks import dispatch_env, dispatch_job, dispatch_prepare, dispatch_run, dispatch_state, profile_pin
+from tasks import (
+    dispatch_env,
+    dispatch_job,
+    dispatch_prepare,
+    dispatch_run,
+    dispatch_runtime,
+    dispatch_state,
+    profile_pin,
+)
 from tasks.dispatch_config import Config, DispatchError, live_prepare
 from tasks.dispatch_job import JobError
 
@@ -69,12 +77,12 @@ def holding(cfg: Config) -> list:
     return [Path(state["root"])] if state.get("state") == "running" and state.get("root") and _alive(state) else []
 
 
-def key(cfg: Config, run: Callable = subprocess.run) -> Optional[str]:
+def key(cfg: Config, run: Callable = subprocess.run, own: bool = False) -> Optional[str]:
     """A short hash of the dispatch.prepare block, the git object of each prepare file at origin/<trunk> and the orchestrator checkout's
-    HEAD (the sha a runner's snapshot pins); None when git cannot read one of them."""
+    HEAD (the sha a runner's snapshot pins), or with `own` the HEAD of the code this process runs; None when git cannot read one of them."""
     parts = [dispatch_prepare.fingerprint(cfg)]
     parts += [_rev(run, cfg.repo, f"origin/{cfg.trunk}:{p}") for p in watched(cfg)]
-    parts.append(_rev(run, dispatch_env.main_root(dispatch_env.REPO_ROOT, run), "HEAD"))
+    parts.append(_rev(run, dispatch_env.REPO_ROOT if own else dispatch_env.main_root(dispatch_env.REPO_ROOT, run), "HEAD"))
     if None in parts:
         return None
     return hashlib.sha256(json.dumps(parts).encode("utf-8")).hexdigest()[:16]
@@ -145,8 +153,8 @@ def _start(cfg: Config, now: str, was: dict, popen: Callable, run: Callable) -> 
     token = dispatch_state.stamp()
     keep = {"open": _open(was), "lost_runs": was.get("lost_runs", 0) if (was.get("key"), was.get("state")) == (now, "lost") else 0}
     _write(cfg, {"key": now, "state": "running", "at": token, **keep})
-    root = dispatch_env.main_root(dispatch_env.REPO_ROOT, run)
     try:
+        root = dispatch_runtime.pin(cfg, run)
         pid = dispatch_run.detach(cfg, ["canary"], _log(cfg), popen, root)
     except OSError as exc:
         _write(cfg, {"key": now, "state": "lost", "at": token, "error": f"the canary could not start: {exc}", **keep})
@@ -166,15 +174,6 @@ def _git(cfg: Config, run: Callable, *args: str) -> subprocess.CompletedProcess:
 def _clear(cfg: Config, tree: Path, run: Callable) -> None:
     _git(cfg, run, "worktree", "remove", "--force", str(tree))
     _git(cfg, run, "worktree", "prune")
-
-
-def _own_code(run: Callable) -> None:
-    """JobError unless the code this process runs is the orchestrator checkout's HEAD, the sha the key names: a pass is then the
-    HEAD's own, and a canary started from an older runtime snapshot is lost and runs again."""
-    mine = _rev(run, dispatch_env.REPO_ROOT, "HEAD")
-    head = _rev(run, dispatch_env.main_root(dispatch_env.REPO_ROOT, run), "HEAD")
-    if mine is None or mine != head:
-        raise JobError(f"the canary ran code at {str(mine)[:9]}, not the orchestrator checkout's HEAD {str(head)[:9]}; the next fill runs it again")
 
 
 def _fresh(cfg: Config, tree: Path, trunk: str, run: Callable) -> None:
@@ -200,8 +199,7 @@ def run_canary(cfg: Config, proj, run: Callable = subprocess.run) -> dict:
         trunk = dispatch_prepare.trunk_head(cfg, cfg.repo, run)
         if trunk is None:
             raise JobError(f"origin/{cfg.trunk} cannot be read")
-        outcome.update(key=key(cfg, run) or state.get("key"), trunk=trunk)
-        _own_code(run)
+        outcome.update(key=key(cfg, run, own=True) or state.get("key"), trunk=trunk)
         _fresh(cfg, tree, trunk, run)
         dispatch_prepare.execute(cfg, proj, {"item": ITEM, "branch": cfg.trunk}, tree, run)
         outcome.update(state="passed", error="")

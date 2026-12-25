@@ -64,6 +64,7 @@ class Base(unittest.TestCase):
                          ("tasks.dispatch.lines_of", {"return_value": []}), ("tasks.dispatch.load_project", {}),
                          ("tasks.dispatch_prepare.shutil.which", {"return_value": "/bin/bash"}),
                          ("tasks.dispatch_canary.lane_status.start_time", {"return_value": 7}),
+                         ("tasks.dispatch_canary.dispatch_runtime.pin", {"return_value": self.root / "snapshot"}),
                          ("tasks.dispatch_canary.dispatch_state.alive_pid", {"side_effect": lambda pid: self.alive["pid"]})):
             patcher = mock.patch(name, **kw)
             patcher.start()

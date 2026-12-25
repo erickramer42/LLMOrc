@@ -31,7 +31,7 @@ class Source(Base):
                 self.assertEqual(dispatch_canary.read(self.cfg)["key"], main_key)
                 self.cfg.state_dir.joinpath(dispatch_canary.FILE).unlink()
 
-    def test_a_pass_is_the_code_of_the_checkouts_head(self):
+    def test_a_pass_is_keyed_by_the_code_it_ran_and_a_main_checkout_that_moved_does_not_change_it(self):
         main = str(MAIN)
 
         def runner(head):
@@ -41,15 +41,18 @@ class Source(Base):
                 return self.git(args, **kw)
             return run
 
-        for name, head, state in (("same code", "c" * 40, "passed"), ("older snapshot", "d" * 40, "lost")):
+        for name, head, current in (("main unmoved", "c" * 40, True), ("main moved during the run", "d" * 40, False)):
             with self.subTest(name), mock.patch("tasks.dispatch_canary.dispatch_env.main_root", return_value=MAIN):
                 self.cfg.state_dir.joinpath(dispatch_canary.FILE).unlink(missing_ok=True)
-                self.assertEqual(dispatch_canary.run_canary(self.cfg, None, runner(head))["state"], state)
+                state = dispatch_canary.run_canary(self.cfg, None, runner(head))
+                self.assertEqual(state["state"], "passed")
+                self.assertEqual(state["key"], dispatch_canary.key(self.cfg, self.git))
+                self.assertEqual(state["key"] == dispatch_canary.key(self.cfg, runner(head)), current)
 
-    def test_the_canary_starts_from_the_main_checkout_and_prune_keeps_its_tree_while_it_runs(self):
-        with mock.patch("tasks.dispatch_canary.dispatch_env.main_root", return_value=MAIN):
-            self.gate()
-        self.assertEqual(self.popen.call_args.kwargs["cwd"], str(MAIN))
+    def test_the_canary_starts_from_the_snapshot_at_the_checkouts_head_and_prune_keeps_it_while_it_runs(self):
+        self.gate()
+        self.assertEqual(self.popen.call_args.kwargs["cwd"], str(self.root / "snapshot"))
+        self.assertEqual(dispatch_canary.read(self.cfg)["root"], str(self.root / "snapshot"))
         base = dispatch_runtime.folder(self.cfg)
         tree = base / ("a" * 12)
         for running, kept in ((True, True), (False, False)):
