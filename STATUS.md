@@ -138,3 +138,8 @@ holds their history).
   sees a mix of live and pinned config.
 - **#55** In a runtime snapshot, a deleted live projects file lets a call through when no job marker and no
   last-good record is there; a dispatch job always sets the marker, so no job reaches this.
+- **#59** A snapshot's deny hook takes a typo of an optional rule key (`unles`, `unless_whol`, `cwdd`, `people_onl`,
+  `askk`) for a newer key and leaves the rule out, with no word at all for a `dispatch.deny_file` rule; a fix is an
+  allowlist of the known future keys, or a refusal on any key within edit distance 2 of a known one.
+- **#60** No test pins a non-string `deny_file` in the live projects entry refusing in a snapshot, or a left-out
+  newer-format rule's id staying taken, so both checks can be dropped with every test still passing.

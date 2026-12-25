@@ -176,8 +176,9 @@ def _unique(rule: dict, ids: set) -> dict:
 
 
 def _project_rules(path: Path, taken: set) -> List[dict]:
-    """The project's job rules from path: the live file's, which raises on any fault, and in a runtime snapshot that holds
-    a copy of it the copy's too; the job's hook reads each rule and leaves out one of a newer format (tasks/profile_pin.py)."""
+    """The project's job rules from path: the live file's, which raises when it does not load, is not an object of a list of
+    rule objects or repeats a built-in id, and in a runtime snapshot that holds a copy of it the copy's too; each rule's
+    own fields are checked only by the job's hook, which leaves out one of a newer format (tasks/profile_pin.py)."""
     live, *pinned = profile_pin.deny_versions(path)
     rules = _file_rules(live, taken)
     for copy in pinned:
