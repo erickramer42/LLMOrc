@@ -14,6 +14,7 @@ FOLDER = "precheck-verdicts"
 WINDOW = 900
 KEEP = 86400
 UNCHECKED = ("not checked", "not prechecked", "cannot read the pushed ref line")
+OID = "# branch.oid "
 Clock = Callable[[], float]
 PrePush = Callable[[List[str]], Tuple[int, List[str]]]
 
@@ -35,11 +36,16 @@ def scope(project: str, section: dict, compile_db: str, tool_root: str) -> dict:
 def _state(run: precheck.Runner, repo: str) -> Optional[Tuple[str, str, str, str]]:
     """(HEAD, resolved toplevel, git common directory, base) of a checkout whose tree matches HEAD; None otherwise."""
     try:
-        head = _git(run, repo, ["rev-parse", "--verify", "HEAD^{commit}"])
-        if _git(run, repo, ["status", "--porcelain", "--untracked-files=normal"]):
+        lines = _git(run, repo, ["status", "--porcelain=v2", "--branch", "--no-ahead-behind",
+                                 "--untracked-files=normal"]).splitlines()
+        head = next((line.removeprefix(OID) for line in lines if line.startswith(OID)), "")
+        if not precheck.COMMIT_ID.fullmatch(head) or any(not line.startswith("#") for line in lines):
             return None
-        top = os.path.normcase(str(Path(_git(run, repo, ["rev-parse", "--show-toplevel"])).resolve()))
-        common = _git(run, repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        where = _git(run, repo, ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"])
+        if len(where.splitlines()) != 2:
+            return None
+        found, common = where.splitlines()
+        top = os.path.normcase(str(Path(found).resolve()))
         base, checked, _ = precheck.resolve_range(run, repo, f"{precheck_hook.DEFAULT_BASE}..{head}")
     except precheck.PrecheckError:
         return None

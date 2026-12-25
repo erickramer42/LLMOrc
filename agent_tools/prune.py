@@ -113,11 +113,11 @@ def _rows(proj) -> list[tuple[str, str]]:
         raise PruneError(f"cannot read the coordination table, so no lane is known: {exc}") from None
 
 
-def _protected(root, trees: list[owner.Tree], pulls: list[dict], run) -> set[str]:
+def _protected(root, trees: list[owner.Tree], pulls: list[dict], run, trunk: str | None = None) -> set[str]:
     kept = set(ALWAYS_KEPT) | {p["baseRefName"] for p in pulls}
     kept |= {t.branch for t in trees[:1] if t.branch}
     try:
-        top = lane_status.trunk_name(root, run)
+        top = lane_status.trunk_name(root, run, trunk)
     except lane_status.LaneStatusError as exc:
         raise PruneError(str(exc)) from None
     if top:
@@ -282,11 +282,15 @@ def plan(proj, run=None, now: float | None = None, only: str | None = None, pull
     number_branch = {p["number"]: p["headRefName"] for p in found}
     held = lane_status.holdings(rows, trees, marks, number_branch.get)
     holders = {t.path: key for key, got in held.items() for t, _, _ in got}
-    protected = _protected(root, trees, found, run)
+    try:
+        trunk = lane_status.trunk(root, run)
+    except lane_status.LaneStatusError as exc:
+        raise PruneError(str(exc)) from None
+    protected = _protected(root, trees, found, run, trunk)
     answer = Plan(proj.name, root, worktrees=max(len(trees) - 1, 0), pulls=len(found))
     if len(found) >= MAX_PULLS:
         answer.note = f"gh returned {MAX_PULLS} pull requests, the limit: older branches count as having none"
-    landing = Landing(proj, root, lane_status.trunk(root, run), raw, holders, run, remote, rule)
+    landing = Landing(proj, root, trunk, raw, holders, run, remote, rule)
     if rule:
         answer.archive_dir = folder or records_dir() / "prune" / "archive" / proj.name
     for tree in trees[1:]:

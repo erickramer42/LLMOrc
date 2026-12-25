@@ -132,7 +132,7 @@ def _detail(proj, row: Row, run, now: float, is_alive, refs, halted: threading.E
     return row
 
 
-def _groups(proj, table, trees, branch_of, run) -> tuple[list[list[Row]], list[Row]]:
+def _groups(proj, table, trees, branch_of, run, top) -> tuple[list[list[Row]], list[Row]]:
     """Each Sessions row with its worktrees (lane_status.holdings) and those stacked on its own, then the
     worktrees no lane holds."""
     marks = lane_status.lane_marks(trees)
@@ -143,7 +143,6 @@ def _groups(proj, table, trees, branch_of, run) -> tuple[list[list[Row]], list[R
         groups.append([Row(status)] + [Row(s, primary=False) for s in status.stacked])
     taken = {t.path for got in held.values() for t, _, _ in got}
     spare = [t for t in trees[1:] if not t.prunable and t.path not in taken]
-    top = lane_status.trunk(proj.root, run)
     for group in groups:
         base = group[0].status
         if base.tree is None or top is None:
@@ -182,7 +181,8 @@ def read(proj, run=None, pulls=None, now: float | None = None, is_alive=lane_sta
         found, answer.pulls_note = [], str(exc)
     by_number = {p["number"]: p for p in found}
     by_branch = {p["headRefName"]: p for p in found}
-    groups, spare = _groups(proj, table, trees, {n: p["headRefName"] for n, p in by_number.items()}.get, run)
+    trunk = lane_status.trunk(proj.root, run)
+    groups, spare = _groups(proj, table, trees, {n: p["headRefName"] for n, p in by_number.items()}.get, run, trunk)
     refs = lane_status.read_refs(proj.root, run)
     halted = threading.Event()
     with ThreadPoolExecutor(WORKERS) as pool:
@@ -190,7 +190,7 @@ def read(proj, run=None, pulls=None, now: float | None = None, is_alive=lane_sta
                       [r for g in groups for r in g] + spare))
     answer.unnamed = len(spare)
     hours = float(lane_config.status(proj).get("quiet_hours", QUIET_HOURS))
-    top = lane_status.trunk_name(proj.root, run)
+    top = lane_status.trunk_name(proj.root, run, trunk)
     shown = spare if show_all else [r for r in spare if busy(r, now, hours, top)]
     answer.hidden = len(spare) - len(shown)
     answer.rows = [r for g in groups for r in _newest(g)] + _newest(shown)
