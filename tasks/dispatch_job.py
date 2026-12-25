@@ -59,7 +59,7 @@ TOOL_RULES = ("Tool rules; each of these is denied and costs a turn: write a fil
               f"{RULE_NO_VERIFY}; build and test only through the verify command the brief names (a wrapper it names, "
               "not the script under it), never by calling cmake or another build tool directly. To show a "
               "test fails without your fix, commit the fix first, then check the test against the parent in a second "
-              "worktree (git worktree add) or with git stash push -u -m <tag> and git stash apply; never git checkout "
+              "worktree (git worktree add), removed with git worktree remove --force when the check is done, or with git stash push -u -m <tag> and git stash apply; never git checkout "
               "or git restore over uncommitted work, which is refused.")
 STATE_NOTE = ("The coordination state folder is {path}, already set as ${name} in your environment: read it from there "
               "and never run `find` from a drive or filesystem root to look for it.")

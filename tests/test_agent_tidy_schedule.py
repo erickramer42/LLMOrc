@@ -6,6 +6,7 @@ import io
 import json
 import os
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -25,6 +26,12 @@ NONE = tidy_schedule.Holds([], [], [])
 
 
 class ScheduleCase(TidyCase):
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.object(tidy_schedule, "scratch_roots", return_value=[])
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def run_pass(self, apply=False, holds=NONE):
         return tidy_schedule.run_pass(self.proj, apply, True, self.gh, LATER, self.client, holds, self.pulls)
 
@@ -85,6 +92,47 @@ class RemovalTests(ScheduleCase):
         self.assertIn("uncommitted", line)
 
 
+class ThrowawayTests(ScheduleCase):
+    def spare(self, name, ref="main", dirty=True):
+        folder = self.dir / name
+        git(self.root, "worktree", "add", "-q", "--detach", str(folder), ref)
+        if dirty:
+            (folder / "tests_wip.py").write_text("x\n", encoding="utf-8")
+        self.pulls = []
+        return folder
+
+    def test_an_idle_dirty_detached_tree_on_the_trunk_goes_when_named_as_a_parent_check_or_under_a_temp_folder(self):
+        for name in ("fix158-parent", "r2-parent-x", "plain-tree"):
+            self.spare(name)
+        verdicts = self.verdicts()
+        self.assertIn("named like a parent-tree check", verdicts["fix158-parent"])
+        self.assertTrue(verdicts["r2-parent-x"].startswith("remove"), verdicts)
+        self.assertTrue(verdicts["plain-tree"].startswith("keep"), verdicts)
+        with mock.patch.object(tidy_schedule, "scratch_roots", return_value=[str(self.dir)]):
+            self.assertIn("under a temp folder", self.verdicts()["plain-tree"])
+        lines, failed = self.run_pass(apply=True)
+        self.assertEqual((failed, (self.dir / "fix158-parent").exists(), (self.dir / "r2-parent-x").exists(),
+                          (self.dir / "plain-tree").exists()), (0, False, False, True))
+
+    def test_a_throwaway_with_a_commit_the_trunk_lacks_or_not_idle_or_a_runtime_snapshot_stays(self):
+        folder, head = self.branch("feat/off")
+        off = self.spare("off-parent", head)
+        git(off, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "x", "--allow-empty")
+        fresh = self.spare("fresh-parent")
+        state = self.dir / "state"
+        snap = state / "runtime" / "abc-parent"
+        snap.parent.mkdir(parents=True)
+        git(self.root, "worktree", "add", "-q", "--detach", str(snap), "main")
+        cfg = mock.Mock(area_trees=False, warm_pool=False, state_dir=state)
+        holds = tidy_schedule.Holds([], [], [], cfg)
+        verdicts = self.verdicts(holds)
+        self.assertTrue(verdicts["off-parent"].startswith("keep"), verdicts)
+        self.assertTrue(verdicts["abc-parent"].startswith("keep"), verdicts)
+        lines, _ = tidy_schedule.run_pass(self.proj, False, True, self.gh, time.time() + 3600, self.client, holds, self.pulls)
+        self.assertTrue(any(row.startswith("keep worktree fresh-parent") for row in lines), lines)
+        self.assertTrue(fresh.exists())
+
+
 class GuardTests(ScheduleCase):
     def merged(self, name="feat/g", **kwargs):
         folder, head = self.branch(name, **kwargs)
@@ -128,7 +176,7 @@ class GuardTests(ScheduleCase):
         self.assertTrue(self.verdicts(later)["feat/g"].startswith("remove"))
 
     def test_a_dispatcher_kept_area_tree_and_a_pool_slot_stay_and_another_detached_tree_goes(self):
-        cfg = mock.Mock(area_trees=True, warm_pool=True, lane_name="dispatch", worktree_root=self.dir)
+        cfg = mock.Mock(area_trees=True, warm_pool=True, lane_name="dispatch", worktree_root=self.dir, state_dir=self.dir / "state")
         for name in ("dispatch-area.core", "dispatch-pool.2", "dispatch-other.x"):
             git(self.root, "worktree", "add", "-q", "--detach", str(self.dir / name), "main")
         self.pulls = []
