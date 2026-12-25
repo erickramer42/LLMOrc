@@ -71,7 +71,7 @@ rejected items (ADR-0031) and a wrong-worker answer is refused with the fix
   instructions and no ground for a verdict. Whole files have no hunks, so linkage
   does not apply.
 - `large_diff_read` (`ld15`): a submitter posts `--base` and `--commit` with an
-  optional question, files and `first` (changed files the diff lists first). The
+  optional question and files, and `tasks/pr_review.py` adds `first` (changed files the diff lists first). The
   board writes the diff (`git diff -M`, paths the project never lists left out) to
   `<records>/tasks/<task_id>/diff.patch`; the task lists every changed file that
   exists at the commit, the submitter's files, the always files and the matching
@@ -132,8 +132,9 @@ writes one line per task of its project finished since its `finished_cursor` (ke
 just before the listing, so none is skipped); a failed listing keeps the cursor.
 
 **Board code reloads.** The board hashes the code that decides a claim and checks an
-answer (`tasks/board.py`, `kinds.py`, `projects.py`, `adjudication.py`,
-`diff_reader.py`) at load and at each claim and answer. Before each board tool call
+answer (`tasks/board.py`, `board_split.py`, `board_records.py`, `board_files.py`,
+`board_context.py`, `board_moves.py`, `kinds.py`, `projects.py`, `quotes.py`,
+`llmorch/adjudication.py` and `llmorch/diff_reader.py`) at load and at each claim and answer. Before each board tool call
 the MCP server compares the hash on disk with its copy's and, when they differ,
 loads a fresh copy of those modules beside the originals, so reviews and running
 debates never see the new code. A call already running finishes on the copy it
