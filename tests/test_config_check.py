@@ -4,6 +4,7 @@ import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json
+import shutil
 import sys
 import tempfile
 import unittest
@@ -152,10 +153,12 @@ class ConfigCheckTests(unittest.TestCase):
     def test_a_dispatch_deny_file_the_jobs_cannot_use_is_a_finding(self):
         rule = {"id": "z", "tools": ["shell"], "match": "x", "message": "m"}
         (self.tmp / "clash.json").write_text(json.dumps({"rules": [{**rule, "id": "job-own-branch"}]}), encoding="utf-8")
+        (self.tmp / "sleep.json").write_text(json.dumps({"rules": [{**rule, "id": "job-no-long-sleep"}]}), encoding="utf-8")
         (self.tmp / "regex.json").write_text(json.dumps({"rules": [{**rule, "match": "("}]}), encoding="utf-8")
         (self.tmp / "good.json").write_text(json.dumps({"rules": [rule]}), encoding="utf-8")
         cases = [("missing", "none.json", "does not load"), ("not a deny file", "projects.json", "does not load"),
                  ("a built-in id", "clash.json", "repeats the built-in job rule id 'job-own-branch'"),
+                 ("the sleep rule id", "sleep.json", "repeats the built-in job rule id 'job-no-long-sleep'"),
                  ("a bad regex", "regex.json", "does not load"), ("good", "good.json", None)]
         for label, named, fragment in cases:
             with self.subTest(label):
@@ -165,6 +168,20 @@ class ConfigCheckTests(unittest.TestCase):
                 self.assertEqual(code, 0 if fragment is None else 1, out + err)
                 if fragment:
                     self.assertIn(f"dispatch.deny_file {named!r} {fragment}", out)
+
+    def test_built_in_rule_ids_that_cannot_be_read_are_a_finding_not_an_empty_set(self):
+        main = self.tmp / "main"
+        shutil.copytree(REPO_ROOT / "tasks", main / "tasks", ignore=shutil.ignore_patterns("__pycache__"))
+        (main / "tasks" / "dispatch_deny.py").unlink()
+        (self.tmp / "good.json").write_text(json.dumps({"rules": []}), encoding="utf-8")
+        self.write(demo={"root": ".", "github": "o/r", "dispatch": {"client": "agent", "settings_flag": "--settings",
+                                                                     "worktree_root": "wt", "deny_file": "good.json"}})
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(["config-check", "--main", str(main), "--projects-file", str(self.projects)])
+        self.assertEqual(code, 1, out.getvalue() + err.getvalue())
+        self.assertIn("the built-in job rule ids cannot be read", out.getvalue())
+        self.assertIn("dispatch.deny_file 'good.json' is not checked for a repeated id", out.getvalue())
 
     def test_a_projects_file_that_does_not_parse_cannot_be_checked(self):
         self.projects.write_text("{", encoding="utf-8")

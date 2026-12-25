@@ -15,6 +15,7 @@ from tasks.board import records_dir
 
 STOP_TIMEOUT_S = 30
 JOB = re.compile(r"(?i)\bdispatch\s+job\s+(\S+)")
+CANARY = re.compile(r"(?i)\bdispatch\s+canary\b")
 SPARED = frozenset({"conhost.exe", "openconsole.exe"})
 COMMAND_CHARS = 160
 NO_MSYS = "the MSYS process table cannot be read, so a pipeline's peers cannot be told apart"
@@ -45,6 +46,8 @@ def guarded(proc: Proc, guards: reap_guards.Guards) -> str | None:
         return "is a coding-agent client"
     if proc.pid in guards.pids:
         return guards.pids[proc.pid]
+    if CANARY.search(proc.command) and not guards.canary_known:
+        return "is a prepare canary and the canary files cannot all be read"
     job = JOB.search(proc.command)
     if job and not guards.jobs_known:
         return "is a dispatch job runner and the job records cannot all be read"

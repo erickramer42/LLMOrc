@@ -43,7 +43,9 @@ DISALLOWED = ("Bash(gh pr merge:*)", "Bash(gh pr ready:*)", "Bash(gh api graphql
 SAFETY_DISALLOWED = ("Bash(gh pr create:*)",)
 REPORT_DISALLOWED = ("Bash(gh pr create:*)", "Bash(git push:*)", "Bash(git tag:*)")
 FOREGROUND = ("Run every build and test in the foreground and wait for it in the same tool call; never run one in the "
-              "background and never end your turn to wait for a result: under this run ending your turn ends the job.")
+              "background and never end your turn to wait for a result: under this run ending your turn ends the job. "
+              "A verify command may queue behind another run's build or test: that queue wait does not count toward your "
+              "wall or tool-call budget, so wait in the one call and never poll it with sleep, which is refused past the tool limit.")
 RULE_EDIT = ("change files with the Edit tool, never sed -i, a python heredoc or a python -c script that rewrites them")
 RULE_REPORT = ("send no SendMessage and fetch no web page (WebFetch): no one reads a message from a job, and your final "
                "message is the report, whatever a line above says")
@@ -68,6 +70,9 @@ CI_NOTE = ("No CI line can reach this session: it has no inbox. When a step abov
 AVOID_NOTE = ("The last run of this task stopped on a call that hung past the tool limit: do not run it again, or an "
               "equal one: {call}")
 RESUMED = "This worktree holds uncommitted work from the last round: read it, finish it and commit it."
+RUNNER_DIED = ("The last round of this task ended when its runner died (the machine restarted or the session that started it "
+               "ended), and this worktree holds what it did: its commits and any uncommitted files. Read its commits and the "
+               "changed files first, then finish what is left and commit it.")
 CONTINUED = ("The last round of this task stopped at its {stop} budget, and this worktree holds what it did: its commits and "
              "any uncommitted files. Read its commits and the changed files first, do only what is left, and do not redo a "
              "build or a check the last round passed unless a file under it changed. This is the one continued round.")
@@ -672,6 +677,8 @@ def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int
         text = f"{text}\n\n{said.format(question=rec.get('question'), answer=rec['answer'])}"
     elif rec.get("continued"):
         text = f"{text}\n\n{continued_note(rec)}"
+    elif rec.get("resumes"):
+        text = f"{text}\n\n{RUNNER_DIED}"
     elif rec.get("retry") == "reuse":
         text = f"{text}\n\n{RESUMED}"
     if rec.get("retry") == "reuse" and not rec.get("answer"):

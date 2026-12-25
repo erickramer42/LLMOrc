@@ -157,6 +157,10 @@ class Prompt(unittest.TestCase):
         self.assertIn(other, out)
         self.assertTrue(out.endswith(dispatch_job.TOOL_RULES))
 
+    def test_the_foreground_rule_says_the_verify_queue_wait_is_not_budgeted_and_is_not_polled(self):
+        for part in ("queue wait does not count toward your wall or tool-call budget", "never poll it with sleep"):
+            self.assertIn(part, dispatch_job.FOREGROUND)
+
     def test_the_tool_rules_the_state_folder_and_an_avoided_call_follow_the_brief(self):
         text = dispatch_job.prompt("Task: x", (("HAVNE_STATE_DIR", "/s/state"),), "Bash find / -name a")
         for part in ("heredoc", "sed -i", "cmake", "commit the fix first", "second worktree", "never git checkout", "/s/state", "$HAVNE_STATE_DIR", "find / -name a"):

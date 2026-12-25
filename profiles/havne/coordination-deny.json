@@ -13,7 +13,7 @@
       "tools": [
         "shell"
       ],
-      "match": "\\bgit\\b[^;&|\\n]*\\spush\\b[^;&|\\n]*(?:(?<![\\w-])(?:--for(?:c(?:e(?:-[\\w-]*)?)?)?(?:=\\S*)?|-(?!-)[a-z]*f[a-z]*)(?![\\w-])|\\s\\+\\S)",
+      "match": "\\bgit\\b(?>[^;&|\\n]*?\\spush\\b)[^;&|\\n]*(?:(?<![\\w-])(?:--for(?:c(?:e(?:-[\\w-]*)?)?)?(?:=\\S*)?|-(?!-)[a-z]*f[a-z]*)(?![\\w-])|\\s\\+\\S)",
       "message": "no force push; rebase or merge instead"
     },
     {
@@ -46,7 +46,7 @@
       "tools": [
         "shell"
       ],
-      "match": "(?i)(?:Stop-Process|spps|taskkill|pkill|killall|kill)\\b[^;&|\\n]*\\bhavne(?:\\.exe)?(?![\\w-])|\\bGet-Process\\b[^;&\\n]*\\bhavne(?:\\.exe)?(?![\\w-])[^;&\\n]*(?:\\bStop-Process\\b|\\bspps\\b|\\bkill\\b|\\.Kill\\()|\\bpgrep\\b[^;&|\\n]*\\bhavne(?:\\.exe)?(?![\\w-])(?=[\\s\\S]*\\bkill\\b)|\\bkill\\b[\\s\\S]*\\bpgrep\\b[^;&|\\n]*\\bhavne(?:\\.exe)?(?![\\w-])",
+      "match": "(?i)(?:Stop-Process|spps|taskkill|pkill|killall|kill)\\b(?>[^;&|\\n]*?\\bhavne(?:\\.exe)?(?![\\w-]))|\\bGet-Process\\b(?>[^;&\\n]*?\\bhavne(?:\\.exe)?(?![\\w-]))[^;&\\n]*(?:\\bStop-Process\\b|\\bspps\\b|\\bkill\\b|\\.Kill\\()|\\bpgrep\\b[^;&|\\n]*\\bhavne(?:\\.exe)?(?![\\w-])(?=[\\s\\S]*\\bkill\\b)|\\A(?>[\\s\\S]*?\\bkill\\b)[\\s\\S]*?\\bpgrep\\b[^;&|\\n]*\\bhavne(?:\\.exe)?(?![\\w-])",
       "message": "stop Havne by PID (Get-CimInstance Win32_Process for the one you started), never by name: a copy in use may be running"
     },
     {

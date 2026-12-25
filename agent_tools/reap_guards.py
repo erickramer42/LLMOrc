@@ -1,4 +1,4 @@
-"""What keeps a parentless process from reap: the pids in each project's lock and ticket folders, the runners of live dispatch job records, and the allowlist of long-lived services (ADR-0181)."""
+"""What keeps a parentless process from reap: the pids in each project's lock and ticket folders, the runners of live dispatch job records, the running prepare canary, and the allowlist of long-lived services (ADR-0181)."""
 
 import json
 import os
@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from agent_tools import lane_config, lane_status, test_lock
-from tasks import dispatch_config, dispatch_state, services_install
+from tasks import dispatch_canary, dispatch_config, dispatch_state, services_install
 from tasks.projects import ProjectError, load_project, projects_path
 
 DEFAULTS = Path(__file__).with_name("reap.json")
@@ -23,11 +23,12 @@ class GuardError(Exception):
 
 @dataclass
 class Guards:
-    """The pids that stay with why, the live jobs' items, whether the job records could all be read, the service
+    """The pids that stay with why, the live jobs' items, whether the job records and the canary files could all be read, the service
     patterns, the process names reap may stop and the grace in seconds."""
     pids: dict[int, str] = field(default_factory=dict)
     jobs: set[str] = field(default_factory=set)
     jobs_known: bool = True
+    canary_known: bool = True
     keep: list[tuple[str, re.Pattern]] = field(default_factory=list)
     names: frozenset[str] = frozenset()
     grace_s: float = 600.0
@@ -143,11 +144,38 @@ def live_jobs(path: Path, notes: list[str]) -> tuple[dict[int, str], set[str], b
     return pids, items, known
 
 
+def canary_pids(path: Path) -> tuple[dict[int, str], bool]:
+    """The pid of every running prepare canary whose start time still matches, and whether every dispatch project's
+    canary file could be read; a running canary with no pid or start recorded yet is a doubt."""
+    pids: dict[int, str] = {}
+    known = True
+    for name in services_install.dispatch_projects(path):
+        try:
+            file = dispatch_canary.path(dispatch_config.load(name, path))
+            state = json.loads(file.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            continue
+        except (dispatch_config.DispatchError, OSError, ValueError):
+            known = False
+            continue
+        if not isinstance(state, dict):
+            known = False
+        elif state.get("state") == "running":
+            pid = state.get("pid")
+            if not isinstance(pid, int) or not state.get("start"):
+                known = False
+            elif dispatch_state.alive_pid(pid) and lane_status.start_time(pid) == state["start"]:
+                pids[pid] = f"runs the prepare canary of project {name}"
+    return pids, known
+
+
 def gather(proj, path: Path | None = None, table=test_lock.msys_table) -> Guards:
     """Every guard for one reap: the project's config, and the locks and job records of every project."""
     path = Path(path or projects_path())
     answer = Guards(**config(proj))
     locks = with_windows_pids(all_locks(path, answer.notes), table)
     runners, answer.jobs, answer.jobs_known = live_jobs(path, answer.notes)
-    answer.pids = {os.getpid(): "is this reap"} | runners | {pid: why for pid, why in locks.items() if pid not in runners}
+    canary, answer.canary_known = canary_pids(path)
+    answer.pids = ({os.getpid(): "is this reap"} | runners | canary
+                   | {pid: why for pid, why in locks.items() if pid not in runners and pid not in canary})
     return answer
