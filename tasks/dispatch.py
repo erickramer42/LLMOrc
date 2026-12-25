@@ -13,6 +13,7 @@ from tasks import (
     dispatch_admit,
     dispatch_batch,
     dispatch_batch_run,
+    dispatch_canary,
     dispatch_config,
     dispatch_docs,
     dispatch_drop,
@@ -44,7 +45,7 @@ from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_notify import notifier
 from tasks.projects import ProjectError, load_project
 
-ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "requeue", "stop", "resume", "answer", "mark", "m68", "nightly", "hold-arm", "hold-fill")
+ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "requeue", "stop", "resume", "answer", "mark", "m68", "nightly", "hold-arm", "hold-fill", "canary")
 Say = Callable[[str], None]
 WAIT_TEXT = {"slot": "on the build slot", "memory": "for memory", "test": "in the test line"}
 WAITING_NOW = {"slot": "the build slot, held by", "memory": "memory:", "test": "the test line, held by"}
@@ -168,7 +169,7 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
         except dispatch_job.JobError as exc:
             say(f"fill starts nothing: the trunk could not be fetched ({exc})")
             return 0
-        held = dispatch_prepare.check(cfg, run)
+        held = dispatch_prepare.check(cfg, run) or dispatch_canary.gate(cfg, run, popen)
         if held:
             say(f"fill starts nothing: {held}")
             return 0
@@ -308,6 +309,8 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
         say("fills paused: dispatch.pause_fill is on, so the webhook, a job's exit and the scheduled task start nothing; `dispatch fill` by hand does")
     if held := dispatch_prepare.barred(cfg):
         say(f"fills held: {held}")
+    if canary := dispatch_canary.line(cfg):
+        say(canary)
     say(("counts: " + dispatch_state.counts(records)) if records else "no jobs")
 
 
@@ -483,6 +486,8 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
             dispatch_requeue.requeue(cfg, args.target or "", args.why or "", say, args.dry_run)
         elif args.action == "stop":
             dispatch_stop.stop(cfg, args.target or "", args.why or "", say)
+        elif args.action == "canary":
+            return 0 if dispatch_canary.run_canary(cfg, load_project(cfg.project))["state"] == "passed" else 1
         else:
             return _runner(cfg, args.target)
     except (DispatchError, ProjectError, followups.FollowupsError, dispatch_job.JobError, HubError, OSError,
