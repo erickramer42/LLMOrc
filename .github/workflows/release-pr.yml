@@ -30,7 +30,7 @@ jobs:
           git log --first-parent origin/main..origin/dev --format=%s | python scripts/release_pr.py > body.md
           n=$(gh pr list --head dev --base main --state open --json number --jq '.[0].number // empty')
           if [ -z "$n" ]; then
-            gh pr create --head dev --base main --title "release: merge dev into main" --body-file body.md
+            gh pr create --head dev --base main --title "chore(release): merge dev into main" --body-file body.md
             n=$(gh pr list --head dev --base main --state open --json number --jq '.[0].number')
           else
             gh pr edit "$n" --body-file body.md

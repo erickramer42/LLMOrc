@@ -10,6 +10,14 @@ class BuildBodyTests(unittest.TestCase):
         self.assertIn("- fix(a): x (#1)\n- feat(b): y (#2)\n", body)
         self.assertNotIn("left out", body)
 
+    def test_merge_subjects_are_dropped(self):
+        body, left_out = release_pr.build_body(
+            ["Merge pull request #5 from x/session-1", "Merge branch 'dev'", "fix(a): x (#1)"]
+        )
+        self.assertEqual(left_out, 0)
+        self.assertNotIn("Merge", body)
+        self.assertIn("- fix(a): x (#1)\n", body)
+
     def test_cap_leaves_lines_out_and_says_how_many(self):
         subjects = [f"fix(a): change number {i} (#{i})" for i in range(500)]
         body, left_out = release_pr.build_body(subjects, cap=1000)

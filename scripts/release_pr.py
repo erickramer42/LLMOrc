@@ -4,6 +4,7 @@ import sys
 from typing import List, Tuple
 
 CAP = 60000
+SKIPPED = ("Merge pull request", "Merge branch")
 HEAD = "Squash-merged pull requests on dev since main:"
 
 
@@ -12,7 +13,7 @@ def omitted_line(count: int) -> str:
 
 
 def build_body(subjects: List[str], cap: int = CAP) -> Tuple[str, int]:
-    lines = [s.strip() for s in subjects if s.strip()]
+    lines = [s.strip() for s in subjects if s.strip() and not s.startswith(SKIPPED)]
     kept: List[str] = []
     used = len(HEAD) + 1
     reserve = len(omitted_line(len(lines))) + 2
