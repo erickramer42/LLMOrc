@@ -129,6 +129,7 @@ v3.
 ```sh
 pip install .
 python -m unittest discover -s tests      # no model needed
+python scripts/test_run.py               # the local run: the modules a change touches, in parallel; --all for every module
 python -m agent_tools ctest path/to/ctest.log
 
 # from this checkout (plugin/ lives here, not in the target repository):
