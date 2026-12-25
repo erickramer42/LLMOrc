@@ -18,6 +18,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+import git_template  # noqa: E402
 from agent_tools import __main__ as cli  # noqa: E402
 from agent_tools import drift_pr, prose_tells, weekly_cleanup  # noqa: E402
 
@@ -48,6 +49,18 @@ def commit(root: Path, files: dict, message: str, when: str = "") -> str:
     return git(root, "rev-parse", "HEAD")
 
 
+TEMPLATE = {}
+
+
+def _build_proj(folder: Path):
+    root = folder / "proj"
+    root.mkdir()
+    git(root, "init", "-q", "-b", "main")
+    git(root, "config", "user.name", "t")
+    git(root, "config", "user.email", "t@t")
+    return commit(root, OLD_FILES, "feat(x): start", OLD_DATE), commit(root, RECENT_FILES, "feat(x): recent work")
+
+
 class Project(unittest.TestCase):
     entry = {"root": "proj", "worktrees": ".wt", "weekly_cleanup": {"trunk": "main"}, "doc_check": {"docs": ["*.md"]}}
 
@@ -56,12 +69,8 @@ class Project(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.dir = Path(self.tmp.name)
         self.root = self.dir / "proj"
-        self.root.mkdir()
-        git(self.root, "init", "-q", "-b", "main")
-        git(self.root, "config", "user.name", "t")
-        git(self.root, "config", "user.email", "t@t")
-        self.base = commit(self.root, OLD_FILES, "feat(x): start", OLD_DATE)
-        self.head = commit(self.root, RECENT_FILES, "feat(x): recent work")
+        folder, (self.base, self.head) = git_template.build_once(TEMPLATE, "proj", _build_proj)
+        git_template.copy_into(folder, self.dir)
         self.records = self.dir / "records"
         self.records.mkdir()
         records = mock.patch.dict(os.environ, {"LLMORCH_RECORDS_DIR": str(self.records)})

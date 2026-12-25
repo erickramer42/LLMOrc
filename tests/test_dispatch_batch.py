@@ -197,7 +197,7 @@ class Close(Base):
 
 
 class Finish(Base):
-    def finish(self, pushed=HEAD, dirty="", count="2", push=(0, ""), back=HEAD, base=BRANCH, body="fix(x): b\n"):
+    def finish(self, pushed=HEAD, dirty="", count="2", push=(0, ""), back=HEAD, base=BRANCH, body="fix(x): b\n", hooks="/r/hooks"):
         tree = self.root / "tree"
         tree.mkdir(exist_ok=True)
         if body:
@@ -210,6 +210,8 @@ class Finish(Base):
                 return completed(dirty)
             if "rev-list" in cmd:
                 return completed(count)
+            if "--git-path" in cmd:
+                return completed(hooks)
             return completed("", *push) if "push" in cmd else completed()
 
         rec = member("b", "running", worktree=str(tree), base=base)
@@ -224,7 +226,7 @@ class Finish(Base):
         with mock.patch.object(dispatch_run, "_pushed", return_value=HEAD):
             out = self.finish()
         self.assertEqual((out["state"], out["head"], out["body"]), ("batched", HEAD, "fix(x): b"))
-        self.assertEqual(self.pushes()[0][-3:], ["push", "origin", f"{HEAD}:refs/heads/{BRANCH}"])
+        self.assertEqual(self.pushes()[0][-5:], ["-c", "core.hooksPath=/r/hooks", "push", "origin", f"{HEAD}:refs/heads/{BRANCH}"])
         self.assertFalse(any("force" in part or part.startswith("+") for part in self.pushes()[0]))
         self.assertIn(f"origin/{BRANCH}..{HEAD}", next(c for c in self.calls if "rev-list" in c))
         with mock.patch.object(dispatch_run, "_pushed", return_value=HEAD):
@@ -241,6 +243,7 @@ class Finish(Base):
             ("not a fast-forward", dict(push=(1, "! [rejected] a -> b (non-fast-forward)")), "did not fast-forward", False, 1),
             ("the network is down", dict(push=(128, "could not resolve host")), "did not fast-forward", True, 1),
             ("the branch reads back elsewhere", dict(back=OTHER), "moved:", None, 1),
+            ("the repository's hooks folder is unread", dict(hooks=""), "cannot read the hooks folder", True, 0),
         ]
         for name, kw, word, transient, pushes in cases:
             with self.subTest(name):

@@ -14,6 +14,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
+import git_template  # noqa: E402
 from tasks import pr_escapes  # noqa: E402
 from tasks.projects import Project, ProjectError  # noqa: E402
 
@@ -23,9 +24,10 @@ IDENT = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
 
 
 class Repo:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, init: bool = True):
         self.root = root
-        self.git("init", "-q", "-b", "main")
+        if init:
+            self.git("init", "-q", "-b", "main")
 
     def git(self, *args):
         out = subprocess.run(["git", "-C", str(self.root), *args], capture_output=True, check=True,
@@ -40,28 +42,40 @@ class Repo:
         return self.git("rev-parse", "HEAD")
 
 
+TEMPLATE = {}
+
+
+def _build_history(folder: Path) -> dict:
+    r = Repo(folder)
+    shas = {}
+    r.commit("chore: seed", seed="s\n")
+    shas["pr1"] = r.commit("feat(a): add a (#1)", a="a1\na2\na3\n")
+    shas["pr2"] = r.commit("feat(b): add b (#2)", b="b1\nb2\n")
+    r.git("checkout", "-q", "-b", "topic")
+    shas["branch"] = r.commit("feat(c): add c", c="c1\nc2\n")
+    r.git("checkout", "-q", "main")
+    r.git("merge", "-q", "--no-ff", "-m", "Merge pull request #3 from o/topic", "topic")
+    shas["fix_a"] = r.commit("fix(a): repair a2", a="a1\nA2\na3\n")
+    shas["chore_b"] = r.commit("chore(b): reword b", b="b1\nB2\n")
+    shas["add_only"] = r.commit("fix(b): append", b="b1\nB2\nb3\n")
+    shas["fix_c"] = r.commit("fix(c)!: repair c1 and a3 (#4)", c="C1\nc2\n", a="a1\nA2\nA3\n")
+    shas["fix_rm"] = r.commit("fix: drop c", c="")
+    (folder / "c").unlink()
+    r.commit("fix: remove file c (#5)")
+    return shas
+
+
 class EscapeTests(unittest.TestCase):
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.repo = Repo(Path(tmp.name))
+        folder, shas = git_template.build_once(TEMPLATE, "history", _build_history)
+        git_template.copy_into(folder, Path(tmp.name))
+        self.repo = Repo(Path(tmp.name), init=False)
         self.proj = Project(name="demo", root=Path(tmp.name))
-        r = self.repo
-        r.commit("chore: seed", seed="s\n")
-        self.pr1 = r.commit("feat(a): add a (#1)", a="a1\na2\na3\n")
-        self.pr2 = r.commit("feat(b): add b (#2)", b="b1\nb2\n")
-        r.git("checkout", "-q", "-b", "topic")
-        self.branch = r.commit("feat(c): add c", c="c1\nc2\n")
-        r.git("checkout", "-q", "main")
-        r.git("merge", "-q", "--no-ff", "-m", "Merge pull request #3 from o/topic", "topic")
-        self.fix_a = r.commit("fix(a): repair a2", a="a1\nA2\na3\n")
-        self.chore_b = r.commit("chore(b): reword b", b="b1\nB2\n")
-        self.add_only = r.commit("fix(b): append", b="b1\nB2\nb3\n")
-        self.fix_c = r.commit("fix(c)!: repair c1 and a3 (#4)", c="C1\nc2\n", a="a1\nA2\nA3\n")
-        self.fix_rm = r.commit("fix: drop c", c="")
-        (self.repo.root / "c").unlink()
-        r.commit("fix: remove file c (#5)")
+        for name, sha in shas.items():
+            setattr(self, name, sha)
 
     def found(self, approved):
         return pr_escapes.candidates(self.proj, "main", approved)

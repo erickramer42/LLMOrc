@@ -17,6 +17,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+import git_template  # noqa: E402
 from agent_tools import roadmap  # noqa: E402
 from tasks.projects import load_project  # noqa: E402
 from tests.test_agent_lanes import call  # noqa: E402
@@ -34,17 +35,37 @@ ITEMS = [item("one", 1), item("two", 2, detail="More about two."), item("three",
          item("old", 4, state="done", sha="a" * 40, done_utc="2026-12-01T00:00:00Z")]
 
 
+def _git(root: Path, *args) -> str:
+    return subprocess.run([*GIT, "-C", str(root), *args], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def _commit(root: Path, name: str) -> str:
+    (root / name).write_text(name, encoding="utf-8")
+    _git(root, "add", name)
+    _git(root, "commit", "-q", "-m", name)
+    return _git(root, "rev-parse", "HEAD")
+
+
+TEMPLATE = {}
+
+
+def _build_proj(folder: Path):
+    root = folder / "proj"
+    root.mkdir()
+    _git(root, "init", "-q")
+    landed = _commit(root, "landed.txt")
+    _git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+    return landed, _commit(root, "unlanded.txt")
+
+
 class RoadmapCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.dir = Path(self.tmp.name)
         self.root = self.dir / "proj"
-        self.root.mkdir()
-        self.git("init", "-q")
-        self.landed = self.commit("landed.txt")
-        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
-        self.unlanded = self.commit("unlanded.txt")
+        folder, (self.landed, self.unlanded) = git_template.build_once(TEMPLATE, "proj", _build_proj)
+        git_template.copy_into(folder, self.dir)
         self.file = self.root / "state" / "roadmap.json"
         self.file.parent.mkdir()
         self.save(ITEMS)
@@ -60,14 +81,10 @@ class RoadmapCase(unittest.TestCase):
         self.assertEqual(call("roadmap", "snapshot", "--coordinator", "--project", "p")[0], 0)
 
     def git(self, *args) -> str:
-        done = subprocess.run([*GIT, "-C", str(self.root), *args], capture_output=True, text=True, check=True)
-        return done.stdout.strip()
+        return _git(self.root, *args)
 
     def commit(self, name: str) -> str:
-        (self.root / name).write_text(name, encoding="utf-8")
-        self.git("add", name)
-        self.git("commit", "-q", "-m", name)
-        return self.git("rev-parse", "HEAD")
+        return _commit(self.root, name)
 
     def save(self, items: list):
         self.file.write_text(json.dumps({"version": 1, "items": items}), encoding="utf-8")
