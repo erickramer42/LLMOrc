@@ -13,6 +13,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from agent_tools import build_lock  # noqa: E402
 from tasks import dispatch, dispatch_config, dispatch_job, dispatch_prepare, dispatch_run, dispatch_state  # noqa: E402
 from tasks.dispatch_config import DispatchError, Prepare  # noqa: E402
 from tests import dispatch_fakes  # noqa: E402
@@ -107,6 +108,12 @@ class Prepare_(unittest.TestCase):
         self.assertIsNone(dispatch_config.parse(ok, proj, Path("."), Path("rec")).prepare)
 
 
+class Starved:
+    def held(self, priority, command, say=print):
+        raise build_lock.LowMemory("memory still low after 900 s (7.1 GB free, 10 needed; biggest holder: ollama qwen3 (14 GB)): "
+                                   "free memory or stop the holder, then rerun, or lower turn.min_free_gb (0 where memory cannot be read)")
+
+
 class Runner(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -144,6 +151,19 @@ class Runner(unittest.TestCase):
         self.assertIn("dispatch.prepare (seed) exited 1", out["note"])
         self.assertIn("no cmake", out["note"])
         self.assertEqual((out["prepare_failed"], out["prepare_trunk"]), (True, HEAD))
+
+    def test_a_memory_wait_that_runs_out_blocks_the_job_with_the_holder_and_is_no_lost_runner(self):
+        rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", False, None)
+        rec["lane"] = "dispatch1"
+        started = []
+        with mock.patch("tasks.dispatch_job.footer", return_value="You are dispatch1."), \
+                mock.patch("tasks.dispatch_prepare.turn.project_build_lock", return_value=Starved()):
+            out = dispatch_run.run_job(self.cfg, mock.Mock(), rec, FakeHub(), lambda key, text: text, run=self.git,
+                                       popen=lambda *a, **k: started.append(1), fill=lambda: None)
+        self.assertEqual((out["state"], started, self.events), ("blocked", [], []))
+        self.assertIn("ollama qwen3 (14 GB)", out["note"])
+        self.assertEqual((out["prepare_memory"], out["memory_need"], out["memory_holder"]), (True, 10.0, "ollama qwen3 (14 GB)"))
+        self.assertFalse(out.get("transient") or out.get("prepare_failed") or out.get("config"))
 
 
 class FakeTrunk:
