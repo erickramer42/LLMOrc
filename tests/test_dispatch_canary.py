@@ -1,0 +1,215 @@
+"""The prepare canary: fills hold on its failure, its key moves with the block, the prepare files and the runtime snapshot, and its pass restarts prepare-blocked jobs."""
+
+import clean_env  # noqa: F401  # isort: skip
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from tasks import dispatch, dispatch_canary, dispatch_config, dispatch_state  # noqa: E402
+from tasks.dispatch_config import DispatchError, Prepare  # noqa: E402
+from tests.dispatch_fakes import completed, make_config  # noqa: E402
+
+
+class Git:
+    """git and the prepare command as the canary and the fill read them: the trunk's head and files, the orchestrator's HEAD,
+    whether a worktree can be made and the command's exit code."""
+
+    def __init__(self):
+        self.trunk = "a" * 40
+        self.blobs = {"scripts/seed.sh": "1" * 40, "scripts/env.sh": "2" * 40}
+        self.orch = "c" * 40
+        self.code = 0
+        self.add_code = 0
+        self.calls = []
+
+    def __call__(self, args, **kw):
+        self.calls.append(list(args))
+        if args[0] != "git":
+            return completed("", self.code, "Configuring incomplete" if self.code else "")
+        if "rev-parse" in args and args[-1] == "HEAD":
+            return completed(self.orch + "\n") if self.orch else completed("", 1)
+        if "rev-parse" in args and args[-1] == "origin/main":
+            return completed(self.trunk + "\n")
+        if "rev-parse" in args and args[-1].startswith("origin/main:"):
+            blob = self.blobs.get(args[-1].split(":", 1)[1])
+            return completed(blob + "\n") if blob else completed("", 1)
+        if "cat-file" in args:
+            return completed("", 0 if args[-1].split(":", 1)[1] in self.blobs else 128)
+        if "ls-tree" in args:
+            return completed(f"100755 blob x\t{args[-1]}\n")
+        if "worktree" in args and "add" in args:
+            return completed("", self.add_code, "fatal: no room" if self.add_code else "")
+        if "rev-list" in args:
+            return completed("0\n")
+        return completed("")
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.cfg = make_config(self.root, prepare=Prepare(("bash", "{tree}/scripts/seed.sh"), (), 5, ("scripts/env.sh",)))
+        self.git = Git()
+        self.said = []
+        self.alive = {"pid": False}
+        for name, kw in (("tasks.stop_writes.reason", {"return_value": None}), ("tasks.dispatch_end.held_items", {"return_value": []}),
+                         ("tasks.dispatch.lines_of", {"return_value": []}), ("tasks.dispatch.load_project", {}),
+                         ("tasks.dispatch_prepare.shutil.which", {"return_value": "/bin/bash"}),
+                         ("tasks.dispatch_canary.lane_status.start_time", {"return_value": 7}),
+                         ("tasks.dispatch_canary.dispatch_state.alive_pid", {"side_effect": lambda pid: self.alive["pid"]})):
+            patcher = mock.patch(name, **kw)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.popen = mock.Mock(return_value=mock.Mock(pid=101))
+
+    def spawned(self, what):
+        return [c for c in self.popen.call_args_list if what in c.args[0]]
+
+    def gate(self):
+        return dispatch_canary.gate(self.cfg, self.git, self.popen)
+
+    def canary(self):
+        return dispatch_canary.run_canary(self.cfg, None, self.git)
+
+
+class Key(Base):
+    def test_the_key_moves_with_the_block_a_prepare_file_or_the_runtime_snapshot_and_not_with_a_trunk_move(self):
+        first = dispatch_canary.key(self.cfg, self.git)
+        self.git.trunk = "b" * 40
+        self.assertEqual(dispatch_canary.key(self.cfg, self.git), first)
+        for change in (lambda: self.git.blobs.update({"scripts/seed.sh": "3" * 40}), lambda: self.git.blobs.update({"scripts/env.sh": "4" * 40}),
+                       lambda: setattr(self.git, "orch", "d" * 40),
+                       lambda: setattr(self, "cfg", self.cfg._replace(prepare=self.cfg.prepare._replace(timeout_min=9)))):
+            before = dispatch_canary.key(self.cfg, self.git)
+            change()
+            self.assertNotEqual(dispatch_canary.key(self.cfg, self.git), before)
+
+    def test_an_unreadable_key_holds_and_starts_nothing(self):
+        self.git.orch = None
+        self.assertIn("key cannot be read", self.gate())
+        self.assertEqual(self.popen.call_count, 0)
+
+    def test_watch_takes_trunk_paths_and_refuses_others(self):
+        proj = mock.Mock(github="o/p", coordination=None)
+        proj.name = "p"
+        ok = {"client": "c", "settings_flag": "--s", "worktree_root": "w"}
+        cfg = dispatch_config.parse({**ok, "prepare": {"command": ["C:/Git/bin/bash.exe", "s.sh"], "watch": ["scripts"]}}, proj, Path("."), Path("rec"))
+        self.assertEqual(cfg.prepare.watch, ("scripts",))
+        for bad in (["/abs"], ["../up"], "scripts", [""]):
+            with self.subTest(bad), self.assertRaises(DispatchError):
+                dispatch_config.parse({**ok, "prepare": {"command": ["C:/Git/bin/bash.exe"], "watch": bad}}, proj, Path("."), Path("rec"))
+
+
+class Gate(Base):
+    def test_no_pass_on_record_starts_one_canary_and_holds_until_it_passes(self):
+        held = self.gate()
+        self.assertIn("the prepare canary starts on a fresh tree of origin/main", held)
+        self.assertEqual(len(self.spawned("canary")), 1)
+        self.alive["pid"] = True
+        self.assertIn("the prepare canary runs since", self.gate())
+        self.assertEqual(len(self.spawned("canary")), 1)
+        self.alive["pid"] = False
+        self.assertEqual(self.canary()["state"], "passed")
+        self.assertIsNone(self.gate())
+        self.assertEqual(len(self.spawned("canary")), 1)
+
+    def test_any_nonzero_exit_fails_it_and_holds_until_the_key_changes(self):
+        self.gate()
+        self.git.code = 1
+        state = self.canary()
+        self.assertEqual(state["state"], "failed")
+        self.assertIn("exited 1", state["error"])
+        for _ in range(2):
+            held = self.gate()
+            self.assertIn("the prepare canary failed on a fresh tree of origin/main", held)
+            self.assertIn("Configuring incomplete", held)
+        self.git.trunk = "b" * 40
+        self.assertIn("the prepare canary failed", self.gate())
+        self.assertEqual(len(self.spawned("canary")), 1)
+        self.git.orch = "d" * 40
+        self.assertIn("starts", self.gate())
+        self.assertEqual(len(self.spawned("canary")), 2)
+
+    def test_a_canary_that_could_not_make_its_tree_or_died_runs_again_and_never_passes(self):
+        self.gate()
+        self.git.add_code = 128
+        self.assertEqual(self.canary()["state"], "lost")
+        self.assertIn("its last run was lost", self.gate())
+        self.assertEqual(len(self.spawned("canary")), 2)
+        self.assertIn("starts", self.gate())
+        self.assertEqual(len(self.spawned("canary")), 3)
+
+    def test_the_canary_runs_the_command_in_a_fresh_tree_of_the_trunk_head_and_removes_it(self):
+        self.gate()
+        self.canary()
+        tree = str(self.cfg.worktree_root / "dispatch-prepare-canary")
+        add = next(c for c in self.git.calls if "add" in c and "worktree" in c)
+        self.assertEqual(add[-3:], ["--detach", tree, "a" * 40])
+        ran = next(c for c in self.git.calls if c[0] == "bash")
+        self.assertEqual(ran[1], (self.cfg.worktree_root / "dispatch-prepare-canary").as_posix() + "/scripts/seed.sh")
+        removed = [i for i, c in enumerate(self.git.calls) if "remove" in c and c[-1] == tree]
+        self.assertGreater(removed[-1], self.git.calls.index(ran))
+
+
+class Restart(Base):
+    def block(self, item, **kw):
+        rec = dispatch_state.new_record(item, "task", f"do {item}", "sonnet", "high", False, None)
+        rec.update(state="blocked", note="the job could not run: dispatch.prepare (bash) exited 1: msvc_env: no vcvars64.bat",
+                   prepare_failed=True, prepare_trunk="a" * 40, **kw)
+        dispatch_state.write(self.cfg.state_dir, rec)
+        return rec
+
+    def fill(self):
+        self.said.clear()
+        dispatch.fill(self.cfg, self.said.append, popen=self.popen, run=self.git, free=lambda: 64.0)
+        return len(self.spawned("job"))
+
+    def latest(self, item):
+        return dispatch_state.latest(dispatch_state.read_all(self.cfg.state_dir), item)
+
+    def test_a_pass_restarts_every_job_blocked_on_prepare_once_and_a_trunk_move_restarts_none(self):
+        self.block("x")
+        self.block("y", prepare_retry="b" * 40)
+        self.assertEqual(self.fill(), 0)
+        self.git.code = 1
+        self.canary()
+        self.git.trunk = "b" * 40
+        self.assertEqual(self.fill(), 0)
+        self.assertTrue(any(s.startswith("2 job(s) blocked on dispatch.prepare wait: the prepare canary failed") for s in self.said))
+        self.git.code = 0
+        self.git.blobs["scripts/env.sh"] = "5" * 40
+        self.assertEqual(self.fill(), 0)
+        self.canary()
+        self.assertEqual(self.fill(), 2)
+        passed = dispatch_canary.passed(self.cfg)
+        for item in ("x", "y"):
+            again = self.latest(item)
+            self.assertEqual((again["round"], again["retry"], again["prepare_canary"]), (1, "fresh", passed))
+            again.update(state="blocked", prepare_failed=True, prepare_trunk="b" * 40)
+            dispatch_state.write(self.cfg.state_dir, again)
+        self.assertTrue(any(s.startswith("x restarted as dispatch") and "the prepare canary passed at" in s for s in self.said))
+        self.git.trunk = "c" * 40
+        self.assertEqual(self.fill(), 2)
+        self.git.orch = "e" * 40
+        self.assertEqual(self.fill(), 2)
+        self.canary()
+        self.assertEqual(self.fill(), 4)
+
+    def test_status_names_the_canary_state(self):
+        self.gate()
+        self.git.code = 1
+        self.canary()
+        lines = []
+        dispatch.status(self.cfg, lines.append)
+        self.assertTrue(any(s.startswith("prepare canary: failed at") and "exited 1" in s for s in lines))
+
+
+if __name__ == "__main__":
+    unittest.main()

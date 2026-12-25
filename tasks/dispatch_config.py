@@ -26,6 +26,7 @@ class Prepare(NamedTuple):
     command: Tuple[str, ...]
     skip_if: Tuple[str, ...] = ()
     timeout_min: int = 90
+    watch: Tuple[str, ...] = ()
 
 
 class Docs(NamedTuple):
@@ -234,24 +235,25 @@ def _system_program(program: str, system: Optional[Path] = None) -> Optional[Pat
 def _prepare(value, name: str) -> Optional[Prepare]:
     problem = (f"project {name!r}: dispatch.prepare takes {{\"command\": [<program>, <argument>...] (the placeholders {{tree}} and {{main}} "
                "name the job's worktree and the main checkout), \"skip_if\": [<paths in the worktree>] (optional: any that exists means "
-               "the build tree is there and is reused), \"timeout_min\": <whole minutes> (optional, default 90)}")
+               "the build tree is there and is reused), \"timeout_min\": <whole minutes> (optional, default 90), \"watch\": [<paths at the trunk>] "
+               "(optional: files or folders whose change runs the prepare canary again)}")
     if value is None:
         return None
-    if not isinstance(value, dict) or set(value) - {"command", "skip_if", "timeout_min"}:
+    if not isinstance(value, dict) or set(value) - {"command", "skip_if", "timeout_min", "watch"}:
         raise DispatchError(problem)
-    command, skip, minutes = value.get("command"), value.get("skip_if", []), value.get("timeout_min", 90)
+    command, skip, minutes, watch = value.get("command"), value.get("skip_if", []), value.get("timeout_min", 90), value.get("watch", [])
     if not (isinstance(command, list) and command and all(isinstance(w, str) and w for w in command)):
         raise DispatchError(problem)
     shadow = _system_program(command[0])
     if shadow:
         raise DispatchError(f"project {name!r}: dispatch.prepare command starts with the bare name {command[0]!r}, which Windows resolves to "
                             f"{shadow} before it looks on PATH (bash.exe there is WSL, not Git Bash): give the program's full path")
-    if not (isinstance(skip, list) and all(isinstance(w, str) and w.strip() and not Path(w).anchor and ".." not in Path(w).parts
-                                            for w in skip)):
+    if not all(isinstance(paths, list) and all(isinstance(w, str) and w.strip() and not Path(w).anchor and ".." not in Path(w).parts
+                                                for w in paths) for paths in (skip, watch)):
         raise DispatchError(problem)
     if isinstance(minutes, bool) or not isinstance(minutes, int) or minutes < 1:
         raise DispatchError(problem)
-    return Prepare(tuple(command), tuple(skip), minutes)
+    return Prepare(tuple(command), tuple(skip), minutes, tuple(watch))
 
 
 def _docs(value, name: str) -> Optional[Docs]:

@@ -75,7 +75,7 @@ def stale(cfg: Config, rec: dict, tree: Path, run: Callable = subprocess.run) ->
     if rec.get("retry") not in ("reuse", "resume") and rec["kind"] != "fix":
         return None
     command = list(cfg.prepare.command)
-    gone = next((w for i in _files(command) if (w := command[i]).startswith("{tree}/") and not (tree / w.split("/", 1)[1]).is_file()), None)
+    gone = next((w for i in files(command) if (w := command[i]).startswith("{tree}/") and not (tree / w.split("/", 1)[1]).is_file()), None)
     if gone is None or problem(cfg, run):
         return None
     ref = f"origin/{cfg.trunk}"
@@ -96,13 +96,13 @@ def prepare(cfg: Config, proj, rec: dict, tree: Path, run: Callable = subprocess
     if said:
         raise Stale(said)
     try:
-        return _run(cfg, proj, rec, tree, run)
+        return execute(cfg, proj, rec, tree, run)
     except Failed as exc:
         exc.trunk = trunk_head(cfg, tree, run)
         raise
 
 
-def _run(cfg: Config, proj, rec: dict, tree: Path, run: Callable) -> str:
+def execute(cfg: Config, proj, rec: dict, tree: Path, run: Callable) -> str:
     words = argv(cfg, tree, run)
     with _slot(proj, tree, rec):
         try:
@@ -189,7 +189,7 @@ def _is_shell(program: str) -> bool:
     return name.removesuffix(".exe") in SHELLS
 
 
-def _files(command: list) -> dict:
+def files(command: list) -> dict:
     """The words of the command read as files of the trunk, by index, each with whether it needs the exec bit: the program does, and so does
     nothing else; a shell's script (its first word that is no option) is read by the shell, so it needs to exist and no more. Every other word
     (a -D flag, `{tree}/build` the tree's own output) is no file the trunk must hold."""
@@ -208,7 +208,7 @@ def problem(cfg: Config, run: Callable = subprocess.run) -> Optional[str]:
     program = command[0]
     if not program.startswith(PLACES) and not (shutil.which(program) or Path(program).is_file()):
         return f"the program {program} is not an existing file (give its full path)"
-    for index, need_exec in _files(command).items():
+    for index, need_exec in files(command).items():
         if command[index].startswith(PLACES):
             wrong = _tracked(cfg, run, command[index], need_exec)
             if wrong:
