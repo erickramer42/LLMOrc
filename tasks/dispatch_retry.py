@@ -10,6 +10,7 @@ from tasks import (
     dispatch_end,
     dispatch_gate,
     dispatch_job,
+    dispatch_resume,
     dispatch_run,
     dispatch_source,
     dispatch_state,
@@ -77,7 +78,9 @@ def paused(records: List[dict]) -> List[dict]:
 
 
 def retried(records: List[dict], rec: dict) -> bool:
-    """Whether the faulted record is itself the one automatic retry; a person's resume is not."""
+    """Whether the faulted record is itself the one automatic retry, or a resumed round of it; a person's resume is not."""
+    if rec.get("retry_spent"):
+        return True
     return rec.get("retry") in ("fresh", "resume")
 
 
@@ -425,7 +428,10 @@ def retry_all(cfg: Config, hub: Optional[Hub], records: List[dict], notify: disp
               machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait) -> None:
     """Retries each faulted item once while a slot is free and the machine gate (the GPU) is open; a second fault is blocked and reported; a faulted job whose pull request is merged or closed is settled, not retried."""
     hub = hub or Hub(cfg.github, acts=cfg.state_dir)
+    resumed = dispatch_resume.resume_all(cfg, hub, records, notify, say, popen, run, free, machine)
     for rec in [*faulted(records), *paused(records)]:
+        if rec["item"] in resumed:
+            continue
         if rec["state"] in ENDS and dispatch_end.find_pull(cfg, hub, rec):
             say(f"{rec['item']}: its branch has pull request #{rec['pr']}, taken as the job's")
         if rec.get("pr") and _settled(cfg, hub, rec, notify, say, run, records):

@@ -11,6 +11,7 @@ from agent_tools import build_lock, lane_config, lane_status
 from tasks import (
     dispatch_batch_run,
     dispatch_budget,
+    dispatch_detach,
     dispatch_docs,
     dispatch_done,
     dispatch_end,
@@ -42,16 +43,20 @@ Notify = Callable[[str, str], str]
 
 def detach(cfg: Config, args: List[str], log: Path, popen: Callable = subprocess.Popen, root: Optional[Path] = None) -> int:
     """`python -m tasks dispatch <args>` as a detached process that writes to the log, run from root (this checkout by
-    default); its pid. From another root it is told this process's projects file and records folder, which root has none of."""
+    default); its pid. From another root it is told this process's projects file and records folder, which root has none of.
+    A real start goes through a middle process that exits at once, so the process is outside the caller's tree."""
     log.parent.mkdir(parents=True, exist_ok=True)
     env = dispatch_env.process_env(cfg)
     if root is not None:
         env.setdefault("LLMORCH_PROJECTS_FILE", str(cfg.projects_file))
         env.setdefault("LLMORCH_RECORDS_DIR", str(records_dir()))
+    argv = [sys.executable, "-m", "tasks", "dispatch", *args, "--project", cfg.project]
+    if popen is subprocess.Popen:
+        return dispatch_detach.start(argv, log, str(root or REPO_ROOT), env, hidden_console.flags(new_group=True, breakaway=True),
+                                     hidden_console.flags(new_group=True))
     with log.open("ab") as out:
         def start(flags: int):
-            return popen([sys.executable, "-m", "tasks", "dispatch", *args, "--project", cfg.project],
-                         cwd=str(root or REPO_ROOT), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+            return popen(argv, cwd=str(root or REPO_ROOT), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                          creationflags=flags, close_fds=True, env=env)
         try:
             proc = start(hidden_console.flags(new_group=True, breakaway=True))
