@@ -2,7 +2,9 @@
 
 import json
 import os
+import re
 import subprocess
+import time
 from collections import Counter
 from typing import Dict, Iterable, List, NamedTuple, Optional, Tuple
 from urllib.parse import quote
@@ -13,6 +15,9 @@ from tasks.board import TaskError
 TOKEN_VAR = "LLMORC_GH_TOKEN"
 USER_DROPS = ("GH_TOKEN", "GITHUB_TOKEN", TOKEN_VAR)
 JOB_VAR = "LLMORCH_JOB_DENY_FILE"
+GH_TIMEOUT_S = 120.0
+GH_BACKOFF_S = 300.0
+RATE_LIMITED = re.compile(r"rate limit|HTTP 429\b", re.IGNORECASE)
 PASSED_CHECKS = {"success", "neutral", "skipped"}
 PULL_REQUEST_EVENTS = ("pull_request", "pull_request_target")
 
@@ -136,16 +141,31 @@ class GitHub:
         if not user and not token.strip():
             raise TaskError(f"set {TOKEN_VAR} to the reviewing account's token")
         self.repo, self._token, self._run = repo, (None if user else token), run
+        self._down: Optional[Tuple[str, float]] = None
 
     def _call(self, args: List[str], data: Optional[bytes] = None, user: bool = False):
+        """gh's answer, within GH_TIMEOUT_S. A timeout, or a refusal for a rate limit, makes
+        every call of this client for GH_BACKOFF_S a TaskError that runs no gh, so a pass
+        ends or moves on without asking GitHub again and the next pass tries."""
+        what = " ".join(a for a in args if not a.startswith("-"))[:200]
+        if self._down and time.monotonic() < self._down[1]:
+            raise TaskError(f"gh api {what} not run: {self._down[0]}; a later pass asks again")
         env = {k: v for k, v in os.environ.items() if k not in USER_DROPS}
         if self._token is not None and not user:
             env["GH_TOKEN"] = self._token
         try:
-            return self._run(["gh", "api", *args], input=data, capture_output=True, env=env,
-                             check=False)
+            out = self._run(["gh", "api", *args], input=data, capture_output=True, env=env,
+                            check=False, timeout=GH_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            self._down = (f"gh timed out after {GH_TIMEOUT_S:g} s", time.monotonic() + GH_BACKOFF_S)
+            raise TaskError(f"gh api {what} timed out after {GH_TIMEOUT_S:g} s") from None
         except OSError as exc:
             raise TaskError(f"gh could not run: {exc}") from None
+        err = getattr(out, "stderr", None) or b""
+        if out.returncode != 0 and RATE_LIMITED.search(err.decode("utf-8", "replace")
+                                                       if isinstance(err, bytes) else str(err)):
+            self._down = ("GitHub refused a call for a rate limit", time.monotonic() + GH_BACKOFF_S)
+        return out
 
     def _gh(self, args: List[str], what: str, data: Optional[bytes] = None, user: bool = False) -> bytes:
         out = self._call(args, data, user)

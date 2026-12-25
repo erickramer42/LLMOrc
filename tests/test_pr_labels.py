@@ -34,7 +34,7 @@ class LabelGh(FakeGh):
         self.comments, self.removed, self.closed = [], [], {}
         self.remove_error = None
 
-    def __call__(self, args, input=None, capture_output=True, env=None, check=False):
+    def __call__(self, args, input=None, capture_output=True, env=None, check=False, timeout=None):
         path = args[4]
         ok = lambda body: pr_github.subprocess.CompletedProcess(args, 0, json.dumps(body).encode(), b"")  # noqa: E731
         if args[3] == "DELETE":
