@@ -4,7 +4,7 @@ import subprocess
 from pathlib import Path
 from typing import Callable, List, Optional
 
-from tasks import dispatch_batch, dispatch_job, dispatch_push_guard, dispatch_state, stop_writes
+from tasks import dispatch_batch, dispatch_job, dispatch_push_guard, dispatch_readback, dispatch_state, stop_writes
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import Hub, HubError
 from tasks.stop_writes import WritesStopped
@@ -45,15 +45,19 @@ def _forward(cfg: Config, tree: Path, head: str, target: str, run: Callable) -> 
                    f"{head}:refs/heads/{target}"], capture_output=True, text=True, encoding="utf-8", check=False,
                   timeout=dispatch_job.PUSH_S)
     except (OSError, subprocess.TimeoutExpired) as exc:
-        return f"git push did not finish ({type(exc).__name__})"
-    return None if out.returncode == 0 else " ".join((out.stderr or "git push failed").split())[:NOTE_CHARS]
+        return None if dispatch_readback.holds(tree, target, head, run) else f"git push did not finish ({type(exc).__name__})"
+    if out.returncode == 0 or dispatch_readback.holds(tree, target, head, run):
+        return None
+    return " ".join((out.stderr or "git push failed").split())[:NOTE_CHARS]
 
 
-def finish(cfg: Config, rec: dict, pushed: Optional[str], run: Callable, head_of: Callable) -> dict:
+def finish(cfg: Config, rec: dict, pushed: Optional[str], run: Callable, head_of: Callable, landed: bool = False) -> dict:
     """A batch member's end: `batched` once its pushed head has a commit of its own, its tree is clean and the batch branch
-    fast-forwarded to that head and reads back there; else blocked with the reason, the batch branch not moved."""
+    fast-forwarded to that head and reads back there; else blocked with the reason, the batch branch not moved. A push that
+    timed out or failed counts as done when origin's batch branch holds the head; `landed` skips the push for a member whose
+    earlier push is known to have landed (`dispatch recheck`)."""
     tree = Path(rec["worktree"])
-    text = take_body(tree, rec)
+    text = rec.get("body") if landed and rec.get("body") else take_body(tree, rec)
     target = dispatch_batch.branch(rec["batch"])
     if not pushed:
         return {"state": "blocked", "note": "the batch job pushed no branch"}
@@ -65,15 +69,35 @@ def finish(cfg: Config, rec: dict, pushed: Optional[str], run: Callable, head_of
     why = stop_writes.reason(project=cfg.project, repo=cfg.github)
     if why:
         return {"state": "blocked", "head": pushed, "note": f"the batch branch {target} was not moved: {why}"}
-    failed = _forward(cfg, tree, pushed, target, run)
+    failed = None if landed else _forward(cfg, tree, pushed, target, run)
     if failed:
-        return {"state": "blocked", "head": pushed, "transient": "rejected" not in failed,
+        return {"state": "blocked", "head": pushed, "transient": "rejected" not in failed, "body": text,
                 "note": f"the batch branch {target} did not fast-forward to {pushed[:7]}: {failed}"}
     now = head_of(tree, target, run)
     if now != pushed:
         return {"state": "blocked", "head": pushed,
                 "note": f"moved: the batch branch head {str(now)[:7]} is not the job's push {pushed[:7]}"}
     return {"state": dispatch_batch.DONE, "head": pushed, "body": text, "note": None}
+
+
+def recheck(cfg: Config, rec: dict, run: Callable, head_of: Callable) -> str:
+    """A member blocked because its push to the batch branch did not finish, whose head origin's batch branch now holds and
+    whose tree is clean, finished as `batched` with `finish`'s checks and no agent; the line saying what happened. The record
+    is written only when it ends batched, and no retry is counted (ADR-0143, Push guard)."""
+    item = rec["item"]
+    target = dispatch_batch.branch(rec["batch"]) if rec.get("batch") else ""
+    note = str(rec.get("note") or "")
+    if rec["kind"] != "task" or rec["state"] != "blocked" or not target or not rec.get("head") or not rec.get("worktree") \
+            or "did not fast-forward" not in note or "git push did not finish" not in note:
+        return f"{item}: not a batch member blocked on a push that did not finish: no recheck"
+    if not dispatch_readback.holds(Path(rec["worktree"]), target, rec["head"], run):
+        return f"{item}: {target} does not hold {rec['head'][:7]} on origin: no recheck, the retry pushes it again"
+    changes = finish(cfg, rec, rec["head"], run, head_of, landed=True)
+    if changes["state"] != dispatch_batch.DONE:
+        return f"{item}: still blocked: {changes.get('note')}"
+    rec.update(changes, transient=None, rechecked=dispatch_state.stamp())
+    dispatch_state.write(cfg.state_dir, rec)
+    return f"{item}: batched at {rec['head'][:7]} after a recheck of the batch branch"
 
 
 def title(good: List[dict]) -> str:

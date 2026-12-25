@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import BinaryIO, Callable, List, NamedTuple, Optional, Tuple
 
 from agent_tools import brief, brief_deep, mutants, turn_route
-from tasks import dispatch_budget, dispatch_docs, dispatch_env, dispatch_pool, dispatch_state
+from tasks import dispatch_budget, dispatch_docs, dispatch_env, dispatch_pool, dispatch_readback, dispatch_state
 from tasks.dispatch_config import Config
 from tasks.dispatch_env import Files
 from tasks.pr_github import JOB_VAR
@@ -921,13 +921,18 @@ def _end(proc, kill: Callable) -> None:
 
 
 def push_branch(tree: Path, branch: str, run: Callable = subprocess.run) -> bool:
-    """The worktree's commits pushed to the job branch; False when git refuses or does not answer."""
+    """The worktree's commits pushed to the job branch; False when git refuses or does not answer and the remote does not hold HEAD."""
     try:
         out = run(["git", "-C", str(tree), "push", "origin", f"HEAD:refs/heads/{branch}"], capture_output=True,
                   text=True, encoding="utf-8", check=False, timeout=PUSH_S)
     except (OSError, subprocess.TimeoutExpired):
-        return False
-    return out.returncode == 0
+        return _landed(tree, branch, run)
+    return out.returncode == 0 or _landed(tree, branch, run)
+
+
+def _landed(tree: Path, branch: str, run: Callable) -> bool:
+    head = dispatch_readback.head_of(tree, run)
+    return bool(head) and dispatch_readback.holds(tree, branch, head, run)
 
 
 def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Path, files: Files,

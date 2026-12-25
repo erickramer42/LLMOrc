@@ -22,9 +22,9 @@ SINCE = "cc5d704"
 LOG_ENV = "LLMORCH_M68_LOG"
 REACHED = ("merge-ready", "armed", "merged")
 OPEN = ("running", "draft", "ready", "held", "batched")
-KINDS = ("fix", "resume", "drop", "answer", "slug re-tag", "push")
+KINDS = ("fix", "resume", "drop", "answer", "slug re-tag", "push", "recheck")
 NAMES = (("slug re-tag", r"\bslug|re ?tag|\btag"), ("fix", r"\bfix"), ("resume", r"\bresum"), ("drop", r"\bdrop"),
-         ("answer", r"\banswer"), ("push", r"\bpush"), ("arm", r"\barm"))
+         ("answer", r"\banswer"), ("recheck", r"\brecheck"), ("push", r"\bpush"), ("arm", r"\barm"))
 Say = Callable[[str], None]
 
 
@@ -117,6 +117,8 @@ def record_steps(item: str, rounds: List[dict]) -> List[Step]:
             out.append(Step(item, "answer" if rec.get("answer") else "resume", ["records"], f"round {rec['round']}"))
         if rec.get("taken"):
             out.append(Step(item, "fix", ["records"], f"round {rec['round']}, its pull request taken by a person's dispatch fix"))
+        if rec.get("rechecked"):
+            out.append(Step(item, "recheck", ["records"], f"round {rec['round']}, a person's dispatch recheck"))
         if rec["state"] == "dropped":
             out.append(Step(item, "drop", ["records"], str(rec.get("dropped_why") or "")))
         if str(rec.get("note") or "").startswith("moved:"):
