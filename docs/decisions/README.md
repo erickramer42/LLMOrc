@@ -4,7 +4,7 @@
 
 ## [Repo Process](repo-process.md)
 
-How this repository records decisions, checks its comments and Markdown (size, command-to-doc map, gaps), lints its Python, pulls main when green, guards the main checkout's refs, stops every outward write with one switch, describes another codebase as a profile, scores a codebase's legibility to agents and runs queued roadmap items as headless jobs.
+How this repository records decisions, checks its comments and Markdown (size, command-to-doc map, gaps), lints its Python, pulls main when green, guards the main checkout's refs, stops every outward write with one switch, describes another codebase as a profile and scores a codebase's legibility to agents.
 
 - ADRs Are Entries in Area Files, and One Check Accepts Both Forms (0067)
 - ADR Size Cap (0018)
@@ -17,11 +17,16 @@ How this repository records decisions, checks its comments and Markdown (size, c
 - Ruff Lints the Python in CI (0099)
 - One Switch Stops Every Outward Write (0103)
 - A Codebase's Legibility to Agents in Seven Pass or Fail Metrics (0109)
-- A Dispatcher Runs Queued Roadmap Items as Headless Jobs, Each Ending Merge-Ready (0143)
 - A Recorded Hand Check Lands Its Branch When CI Is Green, With No Model (0144)
 - A Session's Fixed Context Is Counted From Its Sources, With No Model (0145)
 - A Lane Is Told What Became of a Push Whose Client Died During the Precheck, and the Parity Build Is Capped (0149)
 - A Changed Command-Line File Must Touch Its Doc, Known Gaps Are a Baseline, and the Command Reference Prints on Demand (0153)
+
+## [Dispatch](dispatch.md)
+
+How a dispatcher runs queued roadmap items as headless jobs, each ending merge-ready, how the jobs of one area share a batch branch and one pull request, and how a pool of fixed worktree paths keeps each build folder warm.
+
+- A Dispatcher Runs Queued Roadmap Items as Headless Jobs, Each Ending Merge-Ready (0143)
 - The Jobs of One Area Share a Batch Branch and One Pull Request (0169)
 - A Pool of Fixed Worktree Paths Keeps Each Build Folder Warm Under the Key It Was Configured With (0172)
 

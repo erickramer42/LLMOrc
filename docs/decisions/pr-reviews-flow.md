@@ -48,7 +48,7 @@ armed and closed under the user's login. A job reads no token from the stored us
 the user, and its deny rules refuse a command naming the token's variable (only a lone grep in the worktree passes), a user
 registry read, `env -i`, `gh pr review`, a `gh api` reviews write or one built from variables, a web request carrying
 `gh auth token`, and any touch of the action record. The dispatcher's and pr-watch's own actions are recorded, and an
-arm is told from the owner's, as [ADR-0143](repo-process.md#adr-0143-a-dispatcher-runs-queued-roadmap-items-as-headless-jobs-each-ending-merge-ready)
+arm is told from the owner's, as [ADR-0143](dispatch.md#adr-0143-a-dispatcher-runs-queued-roadmap-items-as-headless-jobs-each-ending-merge-ready)
 says. A known gap: the Havne lanes' coordination deny rules still have a lane arm with
 `GH_TOKEN=$LLMORC_GH_TOKEN gh pr merge --auto`, the one place the account arms; that file is Havne's to change. `tasks/pr_review.py`
 joins the network exceptions through `gh` only; the head and base must already be in the project's clone.
