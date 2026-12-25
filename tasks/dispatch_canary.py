@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import subprocess
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -86,10 +87,21 @@ def gate(cfg: Config, run: Callable = subprocess.run, popen: Callable = subproce
         return f"the prepare canary runs since {state.get('at')} (pid {state.get('pid')}, log {_log(cfg)}); fills hold until it passes"
     if state.get("key") == now and state.get("state") == "passed":
         return None
-    if state.get("key") == now and state.get("state") == "failed":
+    due = _retry_at(cfg, state)
+    if state.get("key") == now and state.get("state") == "failed" and due and datetime.now().astimezone() < due:
         return (f"the prepare canary failed on a fresh tree of origin/{cfg.trunk} at {str(state.get('trunk'))[:9]}: {state.get('error')}; "
-                f"it runs again when the dispatch.prepare block, the trunk's prepare files or the runtime snapshot change, or delete {path(cfg)}")
+                f"it runs again at the first fill after {due.isoformat(timespec='minutes')}, or sooner when the dispatch.prepare block, "
+                "the trunk's prepare files or the runtime snapshot change")
     return _start(cfg, now, state, popen)
+
+
+def _retry_at(cfg: Config, state: dict) -> Optional[datetime]:
+    """When a failed canary may run again under the same key: canary_retry_min after its end; None when its end cannot be read."""
+    try:
+        ended = datetime.fromisoformat(str(state.get("ended")))
+    except ValueError:
+        return None
+    return (ended if ended.tzinfo else ended.astimezone()) + timedelta(minutes=cfg.prepare.canary_retry_min)
 
 
 def _log(cfg: Config) -> Path:
@@ -107,7 +119,7 @@ def _start(cfg: Config, now: str, was: dict, popen: Callable) -> str:
     state = read(cfg)
     if state.get("at") == token and state.get("state") == "running":
         _write(cfg, {**state, "pid": pid, "start": lane_status.start_time(pid)})
-    lost = f" (its last run was lost: {was['error']})" if was.get("state") == "lost" and was.get("error") else ""
+    lost = f" (its last run was {was['state']}: {was['error']})" if was.get("state") in ("lost", "failed") and was.get("error") else ""
     return (f"the prepare canary starts on a fresh tree of origin/{cfg.trunk} (key {now}){lost}; fills hold until it passes, "
             f"log {_log(cfg)}")
 

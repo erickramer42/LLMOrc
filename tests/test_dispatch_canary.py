@@ -4,6 +4,7 @@ import clean_env  # noqa: F401  # isort: skip
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -136,6 +137,36 @@ class Gate(Base):
         self.git.orch = "d" * 40
         self.assertIn("starts", self.gate())
         self.assertEqual(len(self.spawned("canary")), 2)
+
+    def test_a_failure_under_the_same_key_runs_again_once_canary_retry_min_has_passed_and_holds_meanwhile(self):
+        self.cfg = self.cfg._replace(prepare=self.cfg.prepare._replace(canary_retry_min=30))
+        self.gate()
+        self.git.code = 1
+        self.canary()
+        state = dispatch_canary.read(self.cfg)
+        for age, starts in ((29, False), (31, True)):
+            with self.subTest(age=age):
+                ended = datetime.now().astimezone() - timedelta(minutes=age)
+                dispatch_canary._write(self.cfg, {**state, "ended": ended.isoformat(timespec="seconds")})
+                count = len(self.spawned("canary"))
+                held = self.gate()
+                self.assertEqual(len(self.spawned("canary")), count + starts)
+                if starts:
+                    self.assertIn("the prepare canary starts", held)
+                    self.assertIn("its last run was failed", held)
+                else:
+                    self.assertIn(f"runs again at the first fill after {(ended + timedelta(minutes=30)).isoformat(timespec='minutes')}", held)
+
+    def test_canary_retry_min_takes_whole_minutes_of_at_least_5(self):
+        proj = mock.Mock(github="o/p", coordination=None)
+        proj.name = "p"
+        ok = {"client": "c", "settings_flag": "--s", "worktree_root": "w"}
+        block = {"command": ["C:/Git/bin/bash.exe"]}
+        self.assertEqual(dispatch_config.parse({**ok, "prepare": block}, proj, Path("."), Path("rec")).prepare.canary_retry_min, 30)
+        self.assertEqual(dispatch_config.parse({**ok, "prepare": {**block, "canary_retry_min": 5}}, proj, Path("."), Path("rec")).prepare.canary_retry_min, 5)
+        for bad in (4, 0, True, 7.5, "30"):
+            with self.subTest(bad), self.assertRaises(DispatchError):
+                dispatch_config.parse({**ok, "prepare": {**block, "canary_retry_min": bad}}, proj, Path("."), Path("rec"))
 
     def test_a_canary_that_could_not_make_its_tree_or_died_runs_again_and_never_passes(self):
         self.gate()
