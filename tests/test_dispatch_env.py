@@ -242,7 +242,7 @@ class JobFiles(unittest.TestCase):
         self.rec = dispatch_state.new_record("x", "task", "t", "sonnet", "low", False, None)
 
     def git(self, *a, **k):
-        return completed("")
+        return completed(str(self.root / "hooks") if "--git-path" in a[0] else "")
 
     def test_build_writes_the_hooks_and_the_merged_deny_file(self):
         cfg = make_config(self.root)

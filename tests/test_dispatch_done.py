@@ -11,7 +11,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from tasks import dispatch_done, dispatch_m68, dispatch_queue, dispatch_retry, dispatch_run, dispatch_state  # noqa: E402
-from tests.dispatch_fakes import FakeClient, FakeHub, completed, raw_pull  # noqa: E402
+from tests.dispatch_fakes import FakeClient, FakeHub, completed, raw_pull, with_hooks  # noqa: E402
 from tests.dispatch_fakes import result as result_event  # noqa: E402
 from tests.test_dispatch_unattended import Base, job  # noqa: E402
 
@@ -42,7 +42,8 @@ class NoChange(Base):
                 mock.patch("tasks.dispatch_run._pushed", return_value=HEAD if pushed else None):
             return dispatch_run.run_job(self.cfg, mock.Mock(profile=None), rec,
                                         FakeHub(raw_pull(draft=draft, branch="dispatch/x" if opened else "dispatch/other")),
-                                        self.notify, run=git, popen=lambda *a, **k: FakeClient(events), fill=lambda: None)
+                                        self.notify, run=with_hooks(git, self.cfg.repo / "hooks"),
+                                        popen=lambda *a, **k: FakeClient(events), fill=lambda: None)
 
     def test_a_clean_result_with_no_commit_and_no_pull_request_settles_as_done_and_lets_the_worktree_go(self):
         out = self.go([finished(NOTHING)])

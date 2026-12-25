@@ -131,3 +131,7 @@ holds their history).
   at green posts over the unposted REQUEST_CHANGES (`tasks/text_stand_in.py` `unwritten`, `tasks/post_text.py`).
 - **#51** After a failed stand-in write, a release and one pass at another head, which clears the held-texts entry,
   a force push back lets the approval at green post at the first head (`tasks/text_stand_in.py` `unwritten`).
+- **#52** A dispatcher job's push guard rests on `core.hooksPath` in the job's environment, so a program that starts git
+  with a cleared or rebuilt environment (a written script's `subprocess.run(..., env={})`) runs no guard, and no deny
+  rule reads the script. The structural fix is a guard the job cannot drop, for example a remote branch ruleset its
+  credential cannot bypass.

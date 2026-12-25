@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -17,6 +18,7 @@ for p in (REPO_ROOT, REPO_ROOT / "tests"):
 from eval_harness import common, corpus  # noqa: E402
 from llmorch import debate, profiles  # noqa: E402
 from plugin.hooks import deny_commands  # noqa: E402
+from tasks import dispatch_deny  # noqa: E402
 
 FOLDER = REPO_ROOT / "profiles" / "llmorch"
 MANIFEST = REPO_ROOT / "docs" / "fixtures" / "corpus_llmorc.json"
@@ -26,6 +28,14 @@ PILOT_BUGS = ("check_runs_stale_counted", "fix_base_latest_posted", "check_runs_
               "finish_visible_before_metrics", "refusal_logged_after_response",
               "window_start_by_commit_time")
 
+
+def job_rules():
+    """The rules a llmorch job runs under: the built-in job rules and the profile's own."""
+    profile = json.loads((FOLDER / "dispatch-deny.json").read_text(encoding="utf-8"))["rules"]
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "deny.json"
+        path.write_text(json.dumps({"rules": dispatch_deny.builtin("dev") + profile}), encoding="utf-8")
+        return deny_commands.load_rules(path)
 
 class LlmorchProfileTests(unittest.TestCase):
     def setUp(self):
@@ -128,7 +138,7 @@ class DispatchDenyNoVerifyTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.rules = deny_commands.load_rules(FOLDER / "dispatch-deny.json")
+        cls.rules = job_rules()
 
     def hit(self, tool, command):
         return self.RULE in [r.id for r in deny_commands.hits(self.rules, {"tool_name": tool, "tool_input": {"command": command}})]
@@ -166,7 +176,7 @@ class DispatchDenyHooksPathTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.rules = deny_commands.load_rules(FOLDER / "dispatch-deny.json")
+        cls.rules = job_rules()
 
     def hit(self, tool, command):
         return self.RULE in [r.id for r in deny_commands.hits(self.rules, {"tool_name": tool, "tool_input": {"command": command}})]

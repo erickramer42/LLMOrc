@@ -9,7 +9,7 @@
     {
       "id": "job-no-api-write",
       "tools": ["shell"],
-      "match": "(?is)\\bgh(?:\\.exe)?\\b.*\\bapi\\b.*(?:-X|--method)\\s*(?:DELETE|PATCH|PUT|POST)\\b",
+      "match": "(?is)\\bgh(?:\\.exe)?\\b.*\\bapi\\b.*(?:-X|--method)[\\s=]*[\"']?(?:DELETE|PATCH|PUT|POST)\\b",
       "message": "no gh api write: a job reaches GitHub only through a pull request create for its own branch"
     },
     {
@@ -25,12 +25,6 @@
       "message": "no edit in the main checkout: change files only in your own worktree"
     },
     {
-      "id": "job-no-no-verify",
-      "tools": ["shell"],
-      "match": "(?i)\\bgit\\b[^\\n;&|]*--no-v(?:e(?:r(?:i(?:fy?)?)?)?)?(?![\\w-])|\\bgit(?:\\s+-[Cc]\\s+\\S+|\\s+-\\S+)*\\s+commit\\b[^\\n;&|]*\\s-(?-i:[abd-lno-sv-zABDEG-RT-Z]*n[a-zA-Z]*)(?![\\w-])",
-      "message": "never --no-verify, any abbreviation of it, or git commit -n: fix what the hook refused"
-    },
-    {
       "id": "job-no-plumbing-commit",
       "tools": ["shell"],
       "match": "(?i)\\bgit(?:\\.exe)?[\"']?(?:\\s+-[Cc]\\s*(?:\"[^\"\\n]*\"|'[^'\\n]*'|\\$\\((?:[^()\\n]|\\([^()\\n]*\\))*\\)|`[^`\\n]*`|[^\\s;&|()\"'`])+|\\s+--(?:git-dir|work-tree|namespace|super-prefix|attr-source|config-env)(?:=|\\s+)(?:\"[^\"\\n]*\"|'[^'\\n]*'|\\$\\((?:[^()\\n]|\\([^()\\n]*\\))*\\)|`[^`\\n]*`|[^\\s;&|()\"'`])+|\\s+-(?![Cc]|--(?:git-dir|work-tree|namespace|super-prefix|attr-source|config-env)(?![\\w-]))(?:(?:\"[^\"\\n]*\"|'[^'\\n]*'|\\$\\((?:[^()\\n]|\\([^()\\n]*\\))*\\)|`[^`\\n]*`|[^\\s;&|()\"'`])+)?)*\\s+[\"']?(?:commit-tree|update-ref|fast-import|mktag)\\b",
@@ -41,12 +35,6 @@
       "tools": ["shell"],
       "match": "(?i)(?:(?<![\\w.-])(?:rm|rmdir|mv|cp|ln|chmod|chown|attrib|icacls|unlink|truncate|install|tee|del|erase|rd|ren|rename|move|copy|xcopy|robocopy|ri|mi|rni|remove-item|move-item|rename-item|copy-item|set-content|add-content|clear-content|out-file|new-item|set-itemproperty)(?:\\.exe)?(?![\\w.-])|>)[^\\n;&|]*?(?:\\.git\\b[^\\s;&|]*[\\\\/]hooks\\b|--git-path\\s+hooks\\b|(?:(?<=[ \\t>=])\"[^\\s\"]*|(?<=[ \\t]))\\n[^\\n]*(?:--git-path\\s+hooks\\b|--(?:absolute-)?git-(?:common-)?dir\\b[^\\n]*\\n[^\\s;&|]*[\\\\/]hooks\\b))",
       "message": "never move, remove, overwrite or change the mode of the hooks in the git directory: fix what the hook refused"
-    },
-    {
-      "id": "job-no-hookspath",
-      "tools": ["shell"],
-      "match": "(?i)\\bgit\\b[^\\n;&|]*(?:\\s-c\\s*|--config-env[=\\s]\\s*|\\bconfig\\b[^\\n;&|]*\\s)[\"']?core\\.hookspath\\b|\\bGIT_CONFIG_(?:KEY_\\d+|PARAMETERS)\\b[^\\n;&|]*\\bcore\\.hookspath\\b|\\bgit\\b[^\\n;&|]*\\s-c\\s*([\"'])\\s+\\1",
-      "message": "never point git at another hooks directory (git -c core.hooksPath, git config core.hooksPath, GIT_CONFIG_KEY_n, or a quoted git -c value with a space, whose key cannot be read): fix what the hook refused"
     },
     {
       "id": "job-no-live-model-orchestrator",

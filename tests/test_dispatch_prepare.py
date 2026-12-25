@@ -15,7 +15,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from tasks import dispatch, dispatch_config, dispatch_job, dispatch_prepare, dispatch_run, dispatch_state  # noqa: E402
 from tasks.dispatch_config import DispatchError, Prepare  # noqa: E402
-from tests.dispatch_fakes import FakeClient, FakeHub, assistant, completed, make_config  # noqa: E402
+from tests.dispatch_fakes import FakeClient, FakeHub, assistant, completed, make_config, with_hooks  # noqa: E402
 
 HEAD = "a" * 40
 
@@ -488,7 +488,8 @@ class StaleTree(unittest.TestCase):
         started = []
         with mock.patch("tasks.dispatch_job.footer", return_value="You are dispatch1."), \
                 mock.patch("tasks.dispatch_leave.rebase", return_value=None):
-            out = dispatch_run.run_job(self.cfg, mock.Mock(), rec, FakeHub(), lambda key, text: text, run=self.run_git,
+            out = dispatch_run.run_job(self.cfg, mock.Mock(), rec, FakeHub(), lambda key, text: text,
+                                       run=with_hooks(self.run_git, self.cfg.repo / "hooks"),
                                        popen=lambda *a, **k: started.append(1), fill=lambda: None)
         self.assertEqual((out["state"], out["prepare_stale"], started, self.ran), ("unfinished", True, [], []))
         self.assertTrue(any("worktree" in c and "lock" in c for c in self.trunk.calls))

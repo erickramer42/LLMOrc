@@ -16,7 +16,7 @@ if str(REPO_ROOT) not in sys.path:
 from agent_tools import brief_deep, brief_pr, ci, owner, review  # noqa: E402
 from tasks import dispatch, dispatch_job, dispatch_m68, dispatch_retry, dispatch_run, dispatch_state  # noqa: E402
 from tasks.dispatch_config import DispatchError  # noqa: E402
-from tests.dispatch_fakes import FakeClient, FakeHub, assistant, completed, make_config, raw_pull, result  # noqa: E402
+from tests.dispatch_fakes import FakeClient, FakeHub, assistant, completed, make_config, raw_pull, result, with_hooks  # noqa: E402
 
 HEAD, NEXT = "a" * 40, "b" * 40
 TEXT_EVENT = {"type": "system", "subtype": "notice", "message": "the client says something in plain text"}
@@ -165,7 +165,8 @@ class KeptWork(Base):
             return completed(" M a.py\n" if "status" in args else "", 1 if "rev-parse" in args else 0)
         with mock.patch("tasks.dispatch_job.footer", return_value="You are dispatch1.\n\nTask: x"), \
                 mock.patch("tasks.dispatch_job.time.monotonic", lambda: 0.0):
-            out = dispatch_run.run_job(self.cfg, mock.Mock(), job(), FakeHub(), self.notify, run=git,
+            out = dispatch_run.run_job(self.cfg, mock.Mock(), job(), FakeHub(), self.notify,
+                                       run=with_hooks(git, self.cfg.repo / "hooks"),
                                        popen=lambda *a, **k: FakeClient([assistant("m")], code=1), fill=lambda: None)
         self.assertEqual((out["state"], out["fault"], dispatch_retry.pause(out)), ("unfinished", "failed", "failed"))
         self.assertEqual(dispatch_retry.paused([out]), [out])

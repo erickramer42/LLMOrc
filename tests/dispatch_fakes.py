@@ -199,6 +199,13 @@ def completed(out: str = "", code: int = 0, err: str = "") -> subprocess.Complet
     return subprocess.CompletedProcess([], code, out, err)
 
 
+def with_hooks(run, folder: Path):
+    """The fake git run, answering the push guard's read of the repository's hooks folder with the folder."""
+    def answer(args, *rest, **kw):
+        return completed(str(folder)) if "--git-path" in args else run(args, *rest, **kw)
+    return answer
+
+
 def good_evidence(**kw):
     """pr-watch's labeled full read by a pool worker, posted as an approval at the default head."""
     base = dict(head="a" * 40, labels=["safety"], read="full", event="APPROVE", clean_draft=False, done=True, in_part=[],
