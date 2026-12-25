@@ -1,7 +1,10 @@
-"""The size caps a pushed range must keep: a file under 1,000 lines, a function under 80, a doc page under its path's cap from the project's docs-size script; only a file or function the range adds or grows is judged."""
+"""The size caps a pushed range must keep: a file under 1,000 lines, a function under 80, a doc page under its path's cap from the project's docs-size script; only a file or function the range adds or grows is judged, and the project's own file-length script and function baseline exempt what they exempt."""
 
 import ast
+import json
 import re
+import subprocess
+import sys
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -13,15 +16,37 @@ CPP_EXT = (".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl")
 SKIPPED = ("third_party/",)
 FIX = "split by purpose in a moves-only commit"
 SHOWN = 12
+CHILD_SECONDS = 30
+KEYS = ("caps", "caps_files", "caps_functions")
 BLOCK_WORDS = {"namespace", "class", "struct", "union", "enum", "if", "for", "while", "switch", "else", "do", "try",
                "catch", "extern"}
 WORD = re.compile(r"[A-Za-z_]\w*")
 NAME = re.compile(r"([~\w:]+)\s*\(")
+FILES_CHILD = (
+    "import importlib.util, json, sys\n"
+    "spec = importlib.util.spec_from_file_location('caps_files', sys.argv[1])\n"
+    "module = importlib.util.module_from_spec(spec)\n"
+    "spec.loader.exec_module(module)\n"
+    "test = getattr(module, 'exempt', lambda path: False)\n"
+    "print(json.dumps({'limit': int(getattr(module, 'LIMIT', 0)), 'baseline': str(getattr(module, 'BASELINE', '')),\n"
+    "                  'exempt': [p for p in sys.argv[2:] if test(p)]}))\n"
+)
 Show = Callable[[str, str], Optional[str]]
 
 
-def problem(value) -> str:
-    return "" if value in SETTINGS else f"caps is one of {', '.join(SETTINGS)}"
+def problem(section: dict) -> str:
+    if section.get("caps", "fail") not in SETTINGS:
+        return f"caps is one of {', '.join(SETTINGS)}"
+    for key in KEYS[1:]:
+        value = section.get(key, "")
+        if value and (value.startswith(("/", "\\")) or ":" in value or ".." in value.replace("\\", "/").split("/")):
+            return f"{key} is a path inside the checkout, with no .. and no drive"
+    return ""
+
+
+def options(section: dict) -> dict:
+    return {"mode": section.get("caps", "fail"), "files": section.get("caps_files", ""),
+            "functions": section.get("caps_functions", "")}
 
 
 def python_functions(text: str) -> Dict[str, int]:
@@ -105,36 +130,84 @@ def _rule(repo: str, files: List[str]):
         return None
 
 
-def _file_cap(path: str, rule) -> Tuple[int, str]:
+def _baseline(repo: str, rel: str) -> Dict[str, List[Tuple[str, int]]]:
+    """A project's baseline file: one `<path> TAB <lines>` or `<path> TAB <function> TAB <lines> ...` row each."""
+    rows: Dict[str, List[Tuple[str, int]]] = {}
+    try:
+        text = (Path(repo) / rel).read_text(encoding="utf-8")
+    except OSError:
+        return rows
+    for line in text.splitlines():
+        parts = line.rstrip("\r").split("\t")
+        if not line.strip() or line.startswith("#") or len(parts) < 2:
+            continue
+        fields = [p for p in parts[1:] if p.isdigit()]
+        function = parts[1] if not parts[1].isdigit() else ""
+        if fields:
+            rows.setdefault(parts[0], []).append((function, int(fields[0])))
+    return rows
+
+
+class FileRule:
+    """The project's own file-length script, read in an isolated child: its LIMIT, the files it exempts and its baseline."""
+
+    def __init__(self, repo: str, script: str, files: List[str]):
+        self.limit, self.exempt, self.baseline = FILE_CAP, set(), {}
+        if not script:
+            return
+        argv = [sys.executable, "-I", "-c", FILES_CHILD, str(Path(repo) / script), *files]
+        try:
+            done = subprocess.run(argv, cwd=repo, capture_output=True, text=True, check=False, timeout=CHILD_SECONDS)
+            found = json.loads(done.stdout.strip().splitlines()[-1]) if done.returncode == 0 else {}
+        except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+            found = {}
+        self.limit = found.get("limit") or FILE_CAP
+        self.exempt = set(found.get("exempt", ()))
+        self.baseline = {p: rows[0][1] for p, rows in _baseline(repo, found.get("baseline", "")).items()}
+
+
+def _file_cap(path: str, rule, files: FileRule) -> Tuple[int, str]:
     if path.endswith(".md"):
         return (rule.limit(path), "doc page") if rule and rule.counted(path) else (0, "")
-    return (FILE_CAP, "file") if path.endswith(PYTHON_EXT + CPP_EXT) else (0, "")
+    if path in files.exempt:
+        return 0, ""
+    return (files.limit, "file") if path.endswith(PYTHON_EXT + CPP_EXT) else (0, "")
 
 
-def violations(repo: str, files: List[str], base: str, head: str, show: Show) -> List[str]:
+def _length(text: str) -> int:
+    return text.count("\n") + (1 if text and not text.endswith("\n") else 0)
+
+
+def violations(repo: str, files: List[str], base: str, head: str, show: Show, opts: Optional[dict] = None) -> List[str]:
     """One line per file, doc page or function the range adds or grows past a cap, each naming the cap and the fix."""
+    opts = opts or {}
     rule = _rule(repo, files)
+    sources = FileRule(repo, opts.get("files", ""), files)
+    listed = _baseline(repo, opts.get("functions", "")) if opts.get("functions") else {}
     found = []
     for path in sorted(files):
         now = None if path.startswith(SKIPPED) else show(head, path)
         if now is None:
             continue
         before = show(base, path) or ""
-        cap, kind = _file_cap(path, rule)
-        if cap and now.count("\n") > cap and now.count("\n") > before.count("\n"):
-            found.append(f"{path}: {now.count(chr(10))} lines, over the {kind} cap of {cap} and grown from "
-                         f"{before.count(chr(10))}: {FIX}")
+        cap, kind = _file_cap(path, rule, sources)
+        allowed = max(sources.baseline.get(path, 0), 0)
+        if cap and _length(now) > max(cap, allowed) and _length(now) > _length(before):
+            found.append(f"{path}: {_length(now)} lines, over the {kind} cap of {max(cap, allowed)} and grown from "
+                         f"{_length(before)}: {FIX}")
         for name, size, old in _grown(_functions(path, now), _functions(path, before)):
-            grown = f" and grown from {old}" if old else ""
-            found.append(f"{path}: {name} is {size} lines, over the function cap of {FUNCTION_CAP}{grown}: {FIX}")
+            room = max([n for fn, n in listed.get(path, []) if fn.split("::")[-1] == name.split("::")[-1]] or [0])
+            if size > room:
+                grown = f" and grown from {old}" if old else ""
+                found.append(f"{path}: {name} is {size} lines, over the function cap of {FUNCTION_CAP}{grown}: {FIX}")
     return found
 
 
-def check(repo: str, files: List[str], base: str, head: str, show: Show, setting: str, make: Callable) -> Optional[object]:
+def check(repo: str, files: List[str], base: str, head: str, show: Show, opts: Optional[dict], make: Callable) -> Optional[object]:
     """A failure (a warning when the project sets caps to warn) naming each file, doc page or function the range
-    pushes past a cap; None when none."""
-    found = violations(repo, files, base, head, show)
+    pushes past a cap its own scripts do not exempt; None when none."""
+    found = violations(repo, files, base, head, show, opts)
     if not found:
         return None
     detail = found[:SHOWN] + ([f"... {len(found) - SHOWN} more"] if len(found) > SHOWN else [])
-    return make("size-caps", "warn" if setting == "warn" else "fail", detail)
+    return make("size-caps", "warn" if (opts or {}).get("mode") == "warn" else "fail", detail)

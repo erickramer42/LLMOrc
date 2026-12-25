@@ -534,7 +534,7 @@ def _generated_result(repo: str, spec: dict, strict: bool, run: Runner) -> Resul
 def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] = None, tidy: bool = True,
           compile_db: str = "", soft: bool = False, test_paths: Tuple[str, ...] = (),
           generated: Optional[dict] = None, checks: Optional[List[dict]] = None,
-          ui_sources: Optional[List[dict]] = None, ui_flows: Optional[List[dict]] = None, screens: Optional[List[dict]] = None, caps: str = "fail") -> List[Result]:
+          ui_sources: Optional[List[dict]] = None, ui_flows: Optional[List[dict]] = None, screens: Optional[List[dict]] = None, caps: Optional[dict] = None) -> List[Result]:
     env = dict(os.environ) if env is None else env
     base, head, notes = resolve_range(run, repo, spec)
     workflow = _read(repo, WORKFLOW)
@@ -568,7 +568,7 @@ def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] =
     return results
 
 
-def caps_check(repo: str, base: str, head: str, run: Runner, setting: str = "fail") -> Optional[Result]:
+def caps_check(repo: str, base: str, head: str, run: Runner, opts: Optional[dict] = None) -> Optional[Result]:
     """A failure (a warning when the project sets caps to warn) for each file, doc page or function the range adds or
     grows past a size cap; a note when the range cannot be read."""
     def show(rev: str, path: str) -> Optional[str]:
@@ -579,7 +579,7 @@ def caps_check(repo: str, base: str, head: str, run: Runner, setting: str = "fai
         files = changed_files(run, repo, base, head)
     except PrecheckError:
         return Result("size-caps", "note", [NOT_READ])
-    return precheck_caps.check(repo, files, base, head, show, setting, Result)
+    return precheck_caps.check(repo, files, base, head, show, opts, Result)
 
 
 def _without_workflow(repo: str, base: str, head: str, run: Runner, checks: Optional[List[dict]]) -> List[Result]:

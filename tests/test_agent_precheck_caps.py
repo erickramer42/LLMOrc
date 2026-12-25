@@ -53,10 +53,10 @@ class Caps(unittest.TestCase):
         self.git("commit", "-q", "-m", message)
         return self.git("rev-parse", "HEAD")
 
-    def judged(self, before, after, setting="fail"):
+    def judged(self, before, after, opts=None):
         base = self.commit({"scripts/docs_size.py": DOCS_SIZE, **before}, "base")
         head = self.commit(after, "head")
-        return precheck.caps_check(str(self.repo), base, head, precheck.run_process, setting)
+        return precheck.caps_check(str(self.repo), base, head, precheck.run_process, opts)
 
     def test_what_the_range_adds_or_grows_past_a_cap(self):
         cases = {
@@ -97,17 +97,38 @@ class Caps(unittest.TestCase):
         for setting, status in (("fail", "fail"), ("warn", "warn")):
             with self.subTest(setting):
                 self.setUp()
-                self.assertEqual(self.judged({}, {"a.py": lines(1001)}, setting).status, status)
+                self.assertEqual(self.judged({}, {"a.py": lines(1001)}, {"mode": setting}).status, status)
 
     def test_a_failed_size_result_fails_the_precheck(self):
         self.assertTrue(precheck.failed([precheck.Result("size-caps", "fail", ["x"])]))
         self.assertFalse(precheck.failed([precheck.Result("size-caps", "warn", ["x"])]))
 
     def test_the_setting_is_read_from_the_precheck_section(self):
-        cases = {"fail": "", "warn": "", "off": "caps is one of fail, warn", 3: "caps is one of fail, warn"}
+        cases = {"fail": "", "warn": "", "off": "caps is one of fail, warn"}
         for value, bad in cases.items():
             with self.subTest(value):
-                self.assertEqual(precheck_caps.problem(value), bad)
+                self.assertEqual(precheck_caps.problem({"caps": value}), bad)
+        self.assertIn("inside the checkout", precheck_caps.problem({"caps_files": "../x.py"}))
+        self.assertEqual(precheck_caps.options({"caps_files": "s.py"}), {"mode": "fail", "files": "s.py", "functions": ""})
+
+    def test_what_the_project_exempts_or_baselines_passes(self):
+        script = "LIMIT = 500\nBASELINE = 'scripts/base.txt'\n\n\ndef exempt(path):\n    return path.startswith('gen/')\n"
+        files = {"scripts/lencheck.py": script, "scripts/base.txt": "# rows\nlisted.py\t700\n",
+                 "scripts/fn.txt": "# rows\nh.cpp\tBig\t95\t-\n"}
+        opts = {"mode": "fail", "files": "scripts/lencheck.py", "functions": "scripts/fn.txt"}
+        cases = {
+            "an exempt file grown past the cap": ({"gen/a.py": lines(600)}, {"gen/a.py": lines(900)}, True),
+            "a baselined file grown within its number": ({"listed.py": lines(600)}, {"listed.py": lines(700)}, True),
+            "a baselined file grown past its number": ({"listed.py": lines(600)}, {"listed.py": lines(701)}, False),
+            "an unlisted file past the project's own limit": ({"n.py": lines(400)}, {"n.py": lines(501)}, False),
+            "a listed function grown within its number": ({"h.cpp": cpp_function("Big", 85)}, {"h.cpp": cpp_function("Big", 95)}, True),
+            "a listed function grown past its number": ({"h.cpp": cpp_function("Big", 85)}, {"h.cpp": cpp_function("Big", 96)}, False),
+        }
+        for name, (before, after, passes) in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                result = self.judged({**files, **before}, after, opts)
+                self.assertEqual(result is None, passes, result)
 
     def test_lanes_json_takes_caps(self):
         for value, ok in (("warn", True), ("loud", False)):
