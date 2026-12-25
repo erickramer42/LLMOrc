@@ -1,6 +1,7 @@
 """Batches: the jobs of one area on one batch branch, the one pull request at the batch's close, and what never batches."""
 
 import clean_env  # noqa: F401  # isort: skip
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -197,7 +198,7 @@ class Close(Base):
 
 
 class Finish(Base):
-    def finish(self, pushed=HEAD, dirty="", count="2", push=(0, ""), back=HEAD, base=BRANCH, body="fix(x): b\n", hooks="/r/hooks"):
+    def finish(self, pushed=HEAD, dirty="", count="2", push=(0, ""), back=HEAD, base=BRANCH, body="fix(x): b\n", hooks="/r/hooks", held=""):
         tree = self.root / "tree"
         tree.mkdir(exist_ok=True)
         if body:
@@ -212,6 +213,10 @@ class Finish(Base):
                 return completed(count)
             if "--git-path" in cmd:
                 return completed(hooks)
+            if "ls-remote" in cmd:
+                return completed(f"{held}\trefs/heads/{BRANCH}\n" if held else "")
+            if "push" in cmd and isinstance(push, Exception):
+                raise push
             return completed("", *push) if "push" in cmd else completed()
 
         rec = member("b", "running", worktree=str(tree), base=base)
@@ -233,6 +238,44 @@ class Finish(Base):
             first = self.finish(base=None, body="")
         self.assertEqual(first["body"], "do b")
         self.assertIn(f"origin/main..{HEAD}", next(c for c in self.calls if "rev-list" in c))
+
+    def test_a_push_that_timed_out_or_failed_counts_when_origin_holds_the_head(self):
+        timeout = subprocess.TimeoutExpired(["git", "push"], 120)
+        cases = [("timed out", timeout, HEAD, "batched"), ("failed", (1, "hook failed"), HEAD, "batched"),
+                 ("timed out, origin behind", timeout, OTHER, "blocked"), ("timed out, unread", timeout, "", "blocked")]
+        for name, push, held, state in cases:
+            with self.subTest(name), mock.patch.object(dispatch_run, "_pushed", return_value=HEAD):
+                out = self.finish(push=push, held=held)
+            self.assertEqual((out["state"], out.get("transient")), (state, True if state == "blocked" else None))
+            self.assertEqual(len(self.pushes()), 1)
+
+    def test_recheck_finishes_a_member_blocked_on_a_push_that_did_not_finish_without_a_new_push_or_agent(self):
+        tree = self.root / "tree"
+        tree.mkdir()
+        note = f"the batch branch {BRANCH} did not fast-forward to aaaaaaa: git push did not finish (TimeoutExpired)"
+        rec = member("b", "blocked", worktree=str(tree), base=BRANCH, note=note, transient=True, body="fix(x): kept")
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append(cmd)
+            if "ls-remote" in cmd:
+                return completed(f"{self.held}\trefs/heads/{BRANCH}\n")
+            return completed("2" if "rev-list" in cmd else "")
+
+        self.held = OTHER
+        with mock.patch.object(dispatch_run, "_pushed", return_value=HEAD):
+            line = dispatch_batch_run.recheck(self.cfg, dict(rec), run, dispatch_run._pushed)
+        self.assertIn("does not hold", line)
+        self.assertNotIn("b", self.disk())
+        self.held = HEAD
+        with mock.patch.object(dispatch_run, "_pushed", return_value=HEAD):
+            dispatch_batch_run.recheck(self.cfg, rec, run, dispatch_run._pushed)
+        self.assertFalse([c for c in calls if "push" in c])
+        got = self.disk()["b"]
+        self.assertEqual((got["state"], got["body"], got["transient"], bool(got["rechecked"])), ("batched", "fix(x): kept", None, True))
+        other = member("c", "blocked", worktree=str(tree), note="the batch job pushed no branch")
+        self.assertIn("no recheck", dispatch_batch_run.recheck(self.cfg, other, run, dispatch_run._pushed))
+        self.assertEqual(dispatch_m68.record_steps("b", [got])[0].kind, "recheck")
 
     def test_the_batch_branch_is_not_moved_when_the_member_did_not_end_well(self):
         cases = [

@@ -149,6 +149,17 @@ class ClientRun(unittest.TestCase):
         self.assertEqual(pushes[0][-3:], ["push", "origin", "HEAD:refs/heads/dispatch/x"][-3:])
         self.assertFalse(dispatch_job.push_branch(self.root, "b", lambda *a, **k: completed(code=1)))
 
+    def test_a_branch_push_that_timed_out_counts_when_origin_holds_head(self):
+        def run(cmd, **kw):
+            if "push" in cmd:
+                raise subprocess.TimeoutExpired(cmd, 1)
+            return completed("c" * 40 + "\trefs/heads/b\n" if "ls-remote" in cmd else "c" * 40 + "\n")
+        self.assertTrue(dispatch_job.push_branch(self.root, "b", run))
+
+        def behind(cmd, **kw):
+            return completed("d" * 40 + "\trefs/heads/b\n") if "ls-remote" in cmd else run(cmd)
+        self.assertFalse(dispatch_job.push_branch(self.root, "b", behind))
+
 
 class Stops(unittest.TestCase):
     def setUp(self):
