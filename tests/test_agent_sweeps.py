@@ -250,7 +250,7 @@ class InstallTests(unittest.TestCase):
         files = dict(plans[1].files)
         self.assertIn("OnCalendar=*-*-* 03:45:00", files["llmorch-sweep-demo-docs.timer"])
         self.assertIn("Persistent=true", files["llmorch-sweep-demo-docs.timer"])
-        self.assertIn("ExecStart=python3 -m agent_tools sweeps run docs --project demo", files["llmorch-sweep-demo-docs.service"])
+        self.assertIn(f"ExecStart={schedule_os.python_for('linux')} -m agent_tools sweeps run docs --project demo", files["llmorch-sweep-demo-docs.service"])
         self.assertIn("systemctl --user enable --now llmorch-sweep-demo-docs.timer", plans[1].commands)
         self.assertTrue(any(n.startswith("crontab fallback") and "45 3 * * * cd " in n for n in plans[1].notes))
         self.assertIn("OnCalendar=*-*-* 07:00:00", dict(plans[2].files)["llmorch-sweep-demo-open-prs.timer"])
