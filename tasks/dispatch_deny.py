@@ -78,7 +78,7 @@ def builtin(trunk: str) -> List[dict]:
          "message": VERDICT_TOLD},
         {"id": "job-no-owner-skip", "tools": ["shell"], "match": OWNER_SKIP, "message": OWNER_SKIP_TOLD},
         {"id": "job-no-owner-skip-edit", "tools": ["edit"], "match": OWNER_SKIP_FILE, "message": OWNER_SKIP_TOLD},
-        {"id": "job-no-batch-apply", "tools": ["shell"], "match": r"(?is)^(?=.*\bagent_tools\b.*\bbatch\b)(?=.*(?:^|[\s\"'=])--a)",
+        {"id": "job-no-batch-apply", "tools": ["shell"], "match": r"(?is)\A(?=.*\bagent_tools\b.*\bbatch\b)(?=.*(?:^|[\s\"'=])--a)",
          "message": "never run agent_tools batch --apply: its passes skip a later verify and precheck; a job verifies "
                     "its own tree with the project's verify"},
         {"id": "job-no-git-config-indirection", "tools": ["shell"], "match": CONFIG_INDIRECTION,
@@ -111,7 +111,7 @@ def review_token_rules() -> List[dict]:
          "match": r"(?is)\bgh(?:\.exe)?\b[^\n]*\bapi\b(?=[^\n]*[$`%])(?=[^\n]*" + WRITE_FLAG + ")",
          "message": f"no gh api write whose path or fields are built from variables (it may post a review): {REVIEW_ONLY}"},
         {"id": "job-no-user-token-request", "tools": ["shell"],
-         "match": r"(?is)(?=.*\bgh(?:\.exe)?\s+auth\s+token\b)(?=.*(?:\bcurl\b|\bwget\b|Invoke-(?:WebRequest|RestMethod)|\birm\b|\biwr\b|authorization))",
+         "match": r"(?is)\A(?=.*\bgh(?:\.exe)?\s+auth\s+token\b)(?=.*(?:\bcurl\b|\bwget\b|Invoke-(?:WebRequest|RestMethod)|\birm\b|\biwr\b|authorization))",
          "message": f"no web request carrying the token gh auth token prints: {REVIEW_ONLY}"},
         {"id": "job-no-registry-read", "tools": ["shell"],
          "match": r"(?i)\b(?:HKCU|HKEY_CURRENT_USER|HKEY_USERS|HKU)\b|\bwinreg\b|Microsoft\.Win32|\bRegistry\]?::"

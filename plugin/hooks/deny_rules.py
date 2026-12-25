@@ -7,7 +7,7 @@ import shlex
 import subprocess
 import sys
 from pathlib import Path
-from typing import List, NamedTuple, Optional, Set, Tuple
+from typing import Dict, List, NamedTuple, Optional, Set, Tuple
 
 from plugin.hooks import common, last_good, shell_text
 from plugin.hooks.deny_commands import plain_read
@@ -305,9 +305,19 @@ def _split(command: str) -> Optional[List[str]]:
     return parts + ["".join(current)]
 
 
-def _steps(command: str) -> Optional[List[Tuple[str, bool]]]:
-    """The commands of a line, each with whether it surely runs before the next and only && follows it, so that none after
-    it runs if it fails or was skipped; None when a cd may not hold for a command after it: a line with a cd and a pipe,
+class Step(NamedTuple):
+    """One command of a line: only && joins it to the one before (it runs only when that one succeeded), no || before
+    it in its list leaves it in doubt (sure), it starts a list (after nothing, a ; or a newline) and no pipe or
+    background job takes it out of this shell (local)."""
+    text: str
+    joined: bool
+    sure: bool
+    starts: bool
+    local: bool
+
+
+def _steps(command: str) -> Optional[List[Step]]:
+    """The commands of a line, as Steps; None when a cd may not hold for a command after it: a line with a cd and a pipe,
     a background job or an ||, a cd an && makes depend on a command before it with a command after it that runs either
     way, or a PowerShell location command; or when the line cannot be split as the shell splits it."""
     if OTHER_MOVE.search(command):
@@ -317,7 +327,7 @@ def _steps(command: str) -> Optional[List[Tuple[str, bool]]]:
         return None
     if MOVE_WORD.search(command) and any(s in ("|", "||", "&") for s in parts[1::2]):
         return None
-    steps: List[Tuple[str, bool]] = []
+    steps: List[Step] = []
     between: List[str] = []
     last_move = ored = False
     for k, part in enumerate(parts):
@@ -331,7 +341,8 @@ def _steps(command: str) -> Optional[List[Tuple[str, bool]]]:
         move = part.split()[0] in MOVES
         if move and "&&" in between and not last_move and not anded:
             return None
-        steps.append((part, anded))
+        after = parts[k + 1] if k + 1 < len(parts) else ""
+        steps.append(Step(part, between == ["&&"], not ored, set(between) <= {";", "\n"}, after not in ("|", "&")))
         between, last_move = [], move
     return steps
 
@@ -343,62 +354,137 @@ def _keeps_fresh(git: List[str], here: str, fresh: Set[str], segment: str) -> bo
             and not WRITES.search(QUIET_REDIRECT.sub(" ", segment)))
 
 
+ASSIGNMENT = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=([\w./:@+,-]*)")
+EXPANSION = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))")
+
+
+def _assigned(segment: str) -> Optional[Dict[str, str]]:
+    """The variables a command of plain assignments alone sets, each to a value the shell does not expand (no $, ~,
+    quote-held space, glob or separator); None for any other command and for one that sets a GIT_ variable."""
+    if any(c in segment for c in "$`\\(){}"):
+        return None
+    try:
+        words = shlex.split(segment)
+    except ValueError:
+        return None
+    found = [ASSIGNMENT.fullmatch(w) for w in words]
+    if not words or not all(found) or any(m.group(1).upper().startswith("GIT_") for m in found):
+        return None
+    return {m.group(1): m.group(2) for m in found}
+
+
+def _expanded(segment: str, values: Dict[str, str]) -> str:
+    """The command with each $NAME or ${NAME} of a variable the line set earlier written as its value, outside single
+    quotes, where the shell leaves it as written."""
+    parts, i, single, double = [], 0, False, False
+    while i < len(segment):
+        found = None if single else EXPANSION.match(segment, i)
+        name = found and (found.group(1) or found.group(2))
+        if found and name in values:
+            parts.append(values[name])
+            i = found.end()
+            continue
+        c = segment[i]
+        single = not single if c == "'" and not double else single
+        double = not double if c == '"' and not single else double
+        parts.append(c)
+        i += 1
+    return "".join(parts)
+
+
+class _Walk:
+    """What paths_clean carries along a line: where it runs, the trees a git worktree add made, the variables the line
+    set (kept: set at the start of a list; chained: set behind an &&, which hold only while && joins what follows), and
+    the restores it found with the trees to check."""
+
+    def __init__(self, cwd: str):
+        self.here: Optional[str] = cwd if cwd and os.path.isdir(cwd) else None
+        self.checks: List[Tuple[str, List[str]]] = []
+        self.fresh: Set[str] = set()
+        self.kept: Dict[str, str] = {}
+        self.chained: Dict[str, str] = {}
+        self.restores = 0
+
+    def forget(self) -> None:
+        """Another command, which may write a tree or set a variable."""
+        self.fresh.clear()
+        self.kept.clear()
+        self.chained.clear()
+
+    def assign(self, step: Step, found: Dict[str, str]) -> None:
+        for name, value in found.items():
+            self.kept.pop(name, None)
+            self.chained.pop(name, None)
+            if step.local and step.sure and (step.starts or step.joined):
+                (self.kept if step.starts else self.chained)[name] = value
+
+    def step(self, step: Step) -> bool:
+        """Reads one command; False when the check cannot follow it."""
+        segment = step.text
+        if not step.joined:
+            self.fresh.clear()
+            self.chained.clear()
+        found = _assigned(segment)
+        if found is not None:
+            self.assign(step, found)
+            return True
+        if "git" not in segment.lower() and not MOVE_WORD.search(segment) and not re.search(r"[(){}`]|GIT_", segment):
+            self.forget()
+            return True
+        if "\\" in segment:
+            return False
+        try:
+            words = [_git_word(w) for w in shlex.split(_expanded(segment, {**self.kept, **self.chained}))]
+        except ValueError:
+            return False
+        if any("${" in w for w in words):
+            self.kept.clear()
+            self.chained.clear()
+        if not words:
+            return True
+        if _unfollowed(words):
+            return False
+        if words[0] in MOVES:
+            if words[0] == "popd" or len(words) != 2 or self.here is None:
+                return False
+            self.here = _in(self.here, words[1], self.fresh)
+            return self.here is not None
+        if "git" not in words:
+            self.forget()
+            return True
+        return self.here is not None and self.git(words[words.index("git"):], segment, step.sure)
+
+    def git(self, git: List[str], segment: str, sure: bool) -> bool:
+        made = _added(git, self.here, self.fresh)
+        if made is not None:
+            self.fresh.update([made] if sure else [])
+            return True
+        if not _keeps_fresh(git, self.here, self.fresh, segment):
+            self.fresh.clear()
+        if not {"checkout", "restore"} & set(git):
+            return True
+        found = _restored(git, self.here, self.fresh)
+        if found is None or any(_expands(p) for p in found[1]):
+            return False
+        self.restores += 1
+        if not _fresh(found[0], self.fresh):
+            self.checks.append(found)
+        return True
+
+
 def paths_clean(command: str, cwd: str) -> bool:
     """Whether no git checkout or restore in the command can lose uncommitted work: each lands in a tree a git worktree
     add made earlier in the command, at a path that is empty now, joined to it by && alone and with only checkouts,
     restores, reads and cds between; or every path it names, or its whole tree when it names none it can tell, has no
-    uncommitted change to a tracked file, read where it runs. An untracked file does not count, nor does a path a
-    merge, rebase or cherry-pick left unmerged."""
-    here: Optional[str] = cwd if cwd and os.path.isdir(cwd) else None
-    checks: List[Tuple[str, List[str]]] = []
-    fresh: Set[str] = set()
-    restores = 0
+    uncommitted change to a tracked file, read where it runs. A tree may be named by a variable the line set to a plain
+    value. An untracked file does not count, nor does a path a merge, rebase or cherry-pick left unmerged."""
     steps = _steps(command)
     if steps is None:
         return False
-    for segment, anded in steps:
-        if "git" not in segment.lower() and not MOVE_WORD.search(segment) and not re.search(r"[(){}`]|GIT_", segment):
-            fresh.clear()
-            continue
-        if "\\" in segment:
-            return False
-        try:
-            words = [_git_word(w) for w in shlex.split(segment)]
-        except ValueError:
-            return False
-        if not words:
-            continue
-        if _unfollowed(words):
-            return False
-        if words[0] in MOVES:
-            if words[0] == "popd" or len(words) != 2 or here is None:
-                return False
-            here = _in(here, words[1], fresh)
-            if here is None:
-                return False
-        elif "git" in words:
-            if here is None:
-                return False
-            git = words[words.index("git"):]
-            made = _added(git, here, fresh)
-            if made is not None:
-                fresh.update([made] if anded else [])
-                continue
-            if not _keeps_fresh(git, here, fresh, segment):
-                fresh.clear()
-            if not {"checkout", "restore"} & set(git):
-                continue
-            found = _restored(git, here, fresh)
-            if found is None or any(_expands(p) for p in found[1]):
-                return False
-            restores += 1
-            if not _fresh(found[0], fresh):
-                checks.append(found)
-        else:
-            fresh.clear()
-    if not restores:
+    walk = _Walk(cwd)
+    if not all(walk.step(step) for step in steps) or not walk.restores:
         return False
-    for where, paths in checks:
+    for where, paths in walk.checks:
         try:
             done = subprocess.run(["git", "-C", where, "status", "--porcelain", "--untracked-files=no", "--", *paths],
                                   capture_output=True, text=True, timeout=10)
@@ -409,9 +495,30 @@ def paths_clean(command: str, cwd: str) -> bool:
     return True
 
 
-UNREAD = Rule("shell-text-open", SHELL_TOOLS, re.compile(r"(?!)"),
+NEVER = re.compile(r"(?!)")
+UNREAD = Rule("shell-text-open", SHELL_TOOLS, NEVER,
               "this command leaves a quote, here-string, block comment or substitution open, so the deny rules cannot read "
               "it as the shell would: close it, or write the text to a file and pass the file")
+MAX_COMMAND, MAX_SIMPLE, MAX_COMMANDS = 65536, 2000, 512
+SPLIT = "more than the deny rules read in time: split it into smaller calls, or write the text to a file and pass the file"
+DEEP = Rule("shell-text-deep", SHELL_TOOLS, NEVER,
+            f"this command nests quotes, substitutions or arithmetic more than {shell_text.MAX_DEPTH} deep, {SPLIT}")
+LONG = Rule("shell-text-long", SHELL_TOOLS, NEVER, f"this command is over {MAX_COMMAND:,} characters, {SPLIT}")
+LONG_ONE = Rule("shell-text-long-command", SHELL_TOOLS, NEVER,
+                f"one command in this call is over {MAX_SIMPLE:,} characters (a run of spaces counted once), {SPLIT}")
+MANY = Rule("shell-text-many", SHELL_TOOLS, NEVER, f"this call holds over {MAX_COMMANDS} commands, {SPLIT}")
+COMMAND_END = re.compile(r"[;&|\n]+")
+SPACES = re.compile(r"\s+")
+
+
+def _over(texts: Tuple[str, ...]) -> Optional[Rule]:
+    """The size limit a reading passes, which no rule is matched past: a command over MAX_SIMPLE characters, a run of
+    whitespace counted once, or over MAX_COMMANDS commands."""
+    if texts and len(COMMAND_END.findall(texts[0])) >= MAX_COMMANDS:
+        return MANY
+    if any(len(SPACES.sub(" ", part)) > MAX_SIMPLE for text in texts for part in COMMAND_END.split(text)):
+        return LONG_ONE
+    return None
 
 
 def _hit(rule: Rule, texts: Tuple[str, ...], given: str) -> bool:
@@ -424,16 +531,23 @@ def _hit(rule: Rule, texts: Tuple[str, ...], given: str) -> bool:
 
 def hits(rules: List[Rule], data: dict) -> List[Rule]:
     """The rules a call hits; a shell command is matched as written and as the shell reads its escapes, a hit in either
-    counting, and one left open hits UNREAD when any rule reads its tool."""
+    counting, and one left open hits UNREAD (DEEP when nested too deep) when any rule reads its tool. A shell command
+    over a size limit hits that limit's rule alone, matched against no other."""
     tool = data.get("tool_name", "")
     given = subject(tool, common.tool_input(data))
-    reading = shell_text.read(given, tool == "PowerShell") if tool in SHELL_TOOLS else shell_text.Reading((given,), True)
-    here = common.text(data.get("cwd")).replace("\\", "/")
     job = bool(os.environ.get(JOB_ENV, "").strip())
     live = [r for r in rules if tool in r.tools and not (job and r.people_only)]
+    shell = tool in SHELL_TOOLS and bool(live)
+    if shell and len(given) > MAX_COMMAND:
+        return [LONG]
+    reading = shell_text.read(given, tool == "PowerShell") if tool in SHELL_TOOLS else shell_text.Reading((given,), True)
+    over = _over(reading.texts) if shell else None
+    if over is not None:
+        return [DEEP if reading.deep else over]
+    here = common.text(data.get("cwd")).replace("\\", "/")
     found = [r for r in live if _hit(r, reading.texts, given) and (r.cwd is None or r.cwd.search(here))]
     if live and not reading.closed:
-        found.append(UNREAD)
+        found.append(DEEP if reading.deep else UNREAD)
     return [r for r in found if not (r.unless_clean and paths_clean(given, common.text(data.get("cwd"))))]
 
 

@@ -40,6 +40,7 @@ SPACE_RUNS = re.compile(r"(\s+)|\S+")
 TEE = re.compile(r"\btee$")
 NESTED = -2
 MAX_DEPTH = 8
+MARKS = re.compile(r"""[$()'"`\\]""")
 SIMPLE = re.compile(r"[\w \t./:,=+%@~-]*")
 PS_TICK = re.compile(r"`(u\{[0-9a-fA-F]{1,6}\}|.)", re.S)
 PS_SIMPLE = {"0": "\0", "a": "\a", "b": "\b", "e": "\x1b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
@@ -47,6 +48,25 @@ VALUE_BEFORE = re.compile(r"[<>=]")
 EVENTS = re.compile(r"[;&|\n(`)]")
 COMMAND_STATE = ("found", "nonblank", "name", "shell", "value", "reopen", "flag", "flag_letters", "flag_c")
 WORD_FED = "_"
+_LEVEL, _UNCLOSED = [0], {}
+
+
+class TooDeep(Exception):
+    """Quotes, substitutions and arithmetic nested past MAX_DEPTH, which the scanner refuses instead of recursing on."""
+
+
+def _nest(scan):
+    """A scanner that recurses into the constructs it passes, counted, so one nested past MAX_DEPTH raises TooDeep."""
+    @functools.wraps(scan)
+    def counted(text: str, i: int) -> int:
+        _LEVEL[0] += 1
+        try:
+            if _LEVEL[0] > MAX_DEPTH:
+                raise TooDeep()
+            return scan(text, i)
+        finally:
+            _LEVEL[0] -= 1
+    return counted
 
 
 def _blank(text: str) -> str:
@@ -157,12 +177,16 @@ def _head(text: str, i: int) -> Optional[_Head]:
 
 
 @functools.lru_cache(maxsize=8192)
+@_nest
 def _arith_end(text: str, i: int) -> int:
     """The index after the `))` closing an arithmetic `$((` or `((` whose text starts at i, or -1 when none closes it; a
     `<<` in it is a shift, and a double quote or substitution in it is passed whole. NESTED when the inner parenthesis
     closes before the outer one, as `((a); b)`, which bash reads as nested subshells or a substitution holding one, and
-    when a single quote (no arithmetic holds one, as `$'\''` shows) leaves it in doubt, so its text is read as code."""
-    depth = 2
+    when a single quote (no arithmetic holds one, as `$'\''` shows) leaves it in doubt, so its text is read as code. Each
+    `((` after one left unclosed reads as unclosed too, unscanned: read as code, the command open, which refuses most."""
+    if _UNCLOSED.get(text, len(text) + 1) <= i:
+        return -1
+    depth, start = 2, i
     while i < len(text):
         c = text[i]
         if c == "\\":
@@ -182,6 +206,9 @@ def _arith_end(text: str, i: int) -> int:
             if depth == 1:
                 return i + 2 if text.startswith(")", i + 1) else NESTED
         i += 1
+    if len(_UNCLOSED) >= 512:
+        _UNCLOSED.clear()
+    _UNCLOSED[text] = min(start, _UNCLOSED.get(text, start))
     return -1
 
 
@@ -211,6 +238,7 @@ def _ps_unescape(text: str) -> str:
 
 
 @functools.lru_cache(maxsize=8192)
+@_nest
 def _paren_end(text: str, i: int) -> int:
     """The index of the parenthesis closing the one just before i, or -1."""
     depth, pending = 1, []
@@ -314,7 +342,7 @@ class _Seen:
         for found in EVENTS.finditer(piece):
             k, c = found.start(), found.group()
             before = piece[k - 1] if k else self.last
-            if c in "&|" and before in "<>" or piece.startswith("&>", k):
+            if c in "&|" and before and before in "<>" or piece.startswith("&>", k):
                 continue
             self.grow(piece[pos:k + (c == ")")])
             pos = k + 1
@@ -868,12 +896,16 @@ class _Scan:
 class Reading(NamedTuple):
     texts: Tuple[str, ...]
     closed: bool
+    deep: bool = False
 
 
 def live(command: str, powershell: bool = False, targets: bool = False, expand_live: bool = False, all_live: bool = False) -> str:
     """The command with its inert text blanked; targets keeps a quoted word right after a redirect or tee.
-    expand_live keeps the quoted words of its substitutions, all_live every quoted word."""
-    return _Scan(command, powershell, targets, expand_live, all_live).run()
+    expand_live keeps the quoted words of its substitutions, all_live every quoted word; one too deep stays as written."""
+    try:
+        return _Scan(command, powershell, targets, expand_live, all_live).run()
+    except TooDeep:
+        return command
 
 
 GIT_CALL = re.compile(r"""(?i)(?<![\w.$-])(?:(["'])(?:[^"'\n]*[\\/])?git(?:\.exe)?\1|(?:[^\s;&|"'()<>]*[\\/])?git(?:\.exe)?)(?=\s)""")
@@ -922,15 +954,18 @@ def read(command: str, powershell: bool = False) -> Reading:
     """The live texts of _read, and of each substitution the shell expands in a string it then runs as code or in an
     unquoted heredoc body fed to a shell (where quotes inside do not stop it), each read on its own as a separate command,
     so these only add texts. Each distinct code is read once, at the depth of the substitutions around it; when they
-    nest deeper than MAX_DEPTH, closed is False and the reading stops there, since the command is refused anyway."""
+    nest past MAX_DEPTH, or quotes in one code do (read as written, marks blanked), it stops: closed False, deep True."""
     texts, closed, pending, seen = [], True, [(command, 0)], set()
     while pending:
         code, depth = pending.pop()
-        reading, extras = _simple(code) if depth and SIMPLE.fullmatch(code) else _read(code, powershell)
+        try:
+            reading, extras = _simple(code) if depth and SIMPLE.fullmatch(code) else _read(code, powershell)
+        except TooDeep:
+            return Reading(tuple(dict.fromkeys(texts + [code, git_calls(MARKS.sub(" ", code))])), False, True)
         texts += reading.texts
         closed = closed and (reading.closed or depth > 0)
         if any(depth + level > MAX_DEPTH for _, level in extras):
-            return Reading(tuple(dict.fromkeys(texts)), False)
+            return Reading(tuple(dict.fromkeys(texts)), False, True)
         for extra, level in extras:
             if extra not in seen:
                 seen.add(extra)

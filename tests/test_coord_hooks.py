@@ -532,6 +532,33 @@ class RestoreCleanTrackedTests(unittest.TestCase):
             with self.subTest(command):
                 self.assertEqual(self.asks(command), asks)
 
+    def test_a_tree_named_by_a_variable_the_command_sets_is_followed_and_a_tree_with_changes_still_asks(self):
+        here, tree, new = self.here.as_posix(), self.tree.as_posix(), (self.here.parent / "parent").as_posix()
+        (self.here / "b.txt").write_text("y\n", encoding="utf-8")
+        (self.tree / "c.txt").write_text("y\n", encoding="utf-8")
+        add = f"git -C {here} worktree add -q --detach"
+        for command, asks in [
+            (f"W={new}; {add} $W HEAD && git -C $W checkout -q HEAD -- b.txt && echo done; echo x", False),
+            (f'cd {here} && P={new} && git worktree add -q --detach "$P" HEAD && git -C "$P" checkout HEAD -- b.txt; ls', False),
+            (f"cd {here} && W={new} && git worktree add --detach $W HEAD && cd ${{W}} && git checkout HEAD -- b.txt", False),
+            (f'T={tree}; git -C "$T" checkout HEAD -- a.txt', False),
+            (f"{add} {new} HEAD && git -C {new} checkout HEAD -- b.txt; echo done", False),
+            (f'T={tree}; git -C "$T" checkout HEAD -- c.txt', True),
+            (f"W={tree}; {add} {new} HEAD && git -C $W checkout HEAD -- c.txt", True),
+            (f"W={new}; {add} $W HEAD; git -C $W checkout HEAD -- b.txt", True),
+            (f'true && W={new}; {add} {new} HEAD && git -C "$W" checkout HEAD -- b.txt', True),
+            (f"W={new} | true; {add} {new} HEAD && git -C $W checkout HEAD -- b.txt", True),
+            (f"false || W={new}; {add} {new} HEAD && git -C $W checkout HEAD -- b.txt", True),
+            (f"W={new}; read W; {add} {new} HEAD && git -C $W checkout HEAD -- b.txt", True),
+            (f"W={new}; {add} $W HEAD && git -C '$W' checkout HEAD -- b.txt", True),
+            (f"W={new}; true && W={tree}; {add} {new} HEAD && git -C $W checkout HEAD -- c.txt", True),
+            (f"W={new}; {add} {new} HEAD && git -C $Wx checkout HEAD -- b.txt", True),
+            (f"W=; {add} {new} HEAD && git -C \"$W\" checkout HEAD -- b.txt", True),
+            (f"{add} {new} HEAD; git -C {new} checkout HEAD -- b.txt", True),
+        ]:
+            with self.subTest(command):
+                self.assertEqual(self.asks(command), asks)
+
     def test_a_conflicted_path_in_a_merge_or_rebase_does_not_ask(self):
         for rebase in (False, True):
             with self.subTest(rebase=rebase):

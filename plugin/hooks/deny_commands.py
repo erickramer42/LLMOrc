@@ -2,10 +2,11 @@
 
 import json
 import re
+import signal
 import sys
 import traceback
 from pathlib import Path
-from typing import List, Optional
+from typing import Callable, List, Optional
 
 _HERE = Path(__file__).resolve().parent
 
@@ -164,7 +165,52 @@ def __getattr__(name: str):
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
+DEADLINE = 3.0
+LATE = (f"denied: the deny hook did not finish reading this command within {DEADLINE:g} seconds, so it refuses it: split "
+        "it into smaller calls, or write the text to a file and pass the file")
+
+
+def _interrupt(signum, frame) -> None:
+    raise KeyboardInterrupt
+
+
+def _arm(seconds: float) -> Callable[[], None]:
+    """A timer that raises KeyboardInterrupt in the hook after seconds, inside a regular expression search too, and the
+    call that disarms it, after which an interrupt is ignored: SIGALRM where the platform has it, else a Windows
+    timer-queue timer that calls PyErr_SetInterrupt (64-bit only); none elsewhere, which leaves the size limits."""
+    if hasattr(signal, "setitimer"):
+        signal.signal(signal.SIGALRM, _interrupt)
+        signal.setitimer(signal.ITIMER_REAL, seconds)
+        return lambda: (signal.setitimer(signal.ITIMER_REAL, 0), signal.signal(signal.SIGALRM, signal.SIG_IGN))
+    if sys.platform != "win32" or sys.maxsize <= 2 ** 32:
+        return lambda: None
+    import ctypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateTimerQueueTimer.argtypes = [ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p, ctypes.c_void_p,
+                                             ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong]
+    kernel.DeleteTimerQueueTimer.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    handle = ctypes.c_void_p()
+    target = ctypes.cast(ctypes.pythonapi.PyErr_SetInterrupt, ctypes.c_void_p)
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    if not kernel.CreateTimerQueueTimer(ctypes.byref(handle), None, target, None, int(seconds * 1000), 0, 0):
+        return lambda: None
+    return lambda: (signal.signal(signal.SIGINT, signal.SIG_IGN), kernel.DeleteTimerQueueTimer(None, handle, None))
+
+
 def main() -> int:
+    """The hook, refusing the call when it runs past DEADLINE seconds (a slow rule or a long command)."""
+    disarm = _arm(DEADLINE)
+    try:
+        code = _decide()
+        disarm()
+    except KeyboardInterrupt:
+        disarm()
+        print(LATE, file=sys.stderr)
+        return 2
+    return code
+
+
+def _decide() -> int:
     sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _HERE]
     sys.path.insert(0, str(_HERE.parents[1]))
     try:
