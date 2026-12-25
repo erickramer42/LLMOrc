@@ -92,7 +92,7 @@ def _retry_of_blocked(rec: dict, records: list, run: Callable) -> tuple:
     """(the blocked round, the retry round, the refusal) when the newest record is a retry of a blocked round: the retry must
     be a stop by a person with no push and no commit past the blocked round's head. Not a retry: (rec, None, "")."""
     before = next((r for r in records if r["item"] == rec["item"] and r["round"] == rec["round"] - 1), None)
-    if before is None or before["state"] != "blocked" or not str(rec.get("retry") or "") or "retry after blocked" not in str(rec.get("note") or ""):
+    if before is None or before["state"] != "blocked" or rec.get("retry") not in dispatch_state.AUTO_RETRIES:
         return rec, None, ""
     item, head = rec["item"], before.get("head") or ""
     if rec["state"] != "stopped" or rec.get("stop") != dispatch_stop.STOP:
