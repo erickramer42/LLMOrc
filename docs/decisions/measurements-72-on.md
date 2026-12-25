@@ -63,7 +63,7 @@ days if fewer than 20 start; fix, retry and resume rounds count toward their ite
 recorded and its sample is closed. LLMOrchestrator's own dispatch items are not in the sample.
 
 Round cap: `dispatch.round_cap` (ADR-0143) lands when the pull request of branch fix/dispatch-round-cap merges to dev; items
-started after that merge run under the cap of 3 fix rounds a lineage.
+started after that merge run under the cap of 3 fix rounds a lineage. The canary's single key source and code check and the scheduled fill's retries, restarts and resumes with no free slot (ADR-0143) land at the merge of the pull request of branch fix/dispatch-13-14-20.
 
 Counts, exclusions and measures: as M-70, unchanged. An item is unattended when its pull request reaches merge-ready with no manual
 `dispatch fix`, `resume`, `drop`, `answer`, slug re-tag, push or close by a person; the hold-arm hand check, and the review that

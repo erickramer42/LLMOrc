@@ -356,6 +356,15 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
         report_lines=coord.report_lines if coord else 6)
 
 
+def live_prepare(cfg: Config) -> Optional[Prepare]:
+    """The dispatch.prepare block of the live projects file, read from the file itself and not from a runtime snapshot's copy."""
+    try:
+        entry = json.loads(Path(cfg.projects_file).read_text(encoding="utf-8"))["projects"][cfg.project]["dispatch"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise DispatchError(f"project {cfg.project!r}: the live projects file cannot be read: {exc}") from None
+    return _prepare(entry.get("prepare"), cfg.project)
+
+
 def load(name: str, path: Optional[Path] = None) -> Config:
     path = Path(path or projects_path())
     try:
