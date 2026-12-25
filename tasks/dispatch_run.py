@@ -11,11 +11,13 @@ from agent_tools import build_lock, lane_config, lane_status
 from tasks import (
     dispatch_batch_run,
     dispatch_budget,
+    dispatch_detach,
     dispatch_docs,
     dispatch_done,
     dispatch_end,
     dispatch_env,
     dispatch_gate,
+    dispatch_hc,
     dispatch_hold,
     dispatch_job,
     dispatch_leave,
@@ -43,16 +45,20 @@ Notify = Callable[[str, str], str]
 
 def detach(cfg: Config, args: List[str], log: Path, popen: Callable = subprocess.Popen, root: Optional[Path] = None) -> int:
     """`python -m tasks dispatch <args>` as a detached process that writes to the log, run from root (this checkout by
-    default); its pid. From another root it is told this process's projects file and records folder, which root has none of."""
+    default); its pid. From another root it is told this process's projects file and records folder, which root has none of.
+    A real start goes through a middle process that exits at once, so the process is outside the caller's tree."""
     log.parent.mkdir(parents=True, exist_ok=True)
     env = dispatch_env.process_env(cfg)
     if root is not None:
         env.setdefault("LLMORCH_PROJECTS_FILE", str(cfg.projects_file))
         env.setdefault("LLMORCH_RECORDS_DIR", str(records_dir()))
+    argv = [sys.executable, "-m", "tasks", "dispatch", *args, "--project", cfg.project]
+    if popen is subprocess.Popen:
+        return dispatch_detach.start(argv, log, str(root or REPO_ROOT), env, hidden_console.flags(new_group=True, breakaway=True),
+                                     hidden_console.flags(new_group=True))
     with log.open("ab") as out:
         def start(flags: int):
-            return popen([sys.executable, "-m", "tasks", "dispatch", *args, "--project", cfg.project],
-                         cwd=str(root or REPO_ROOT), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+            return popen(argv, cwd=str(root or REPO_ROOT), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                          creationflags=flags, close_fds=True, env=env)
         try:
             proc = start(hidden_console.flags(new_group=True, breakaway=True))
@@ -474,7 +480,10 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     if settled:
         dispatch_end.update(cfg.state_dir, rec, settled)
         return f"#{rec['pr']}: nothing to fix, {rec['state']}"
-    if len(fixes) >= cfg.fix_rounds and not scope:
+    hand = {} if extra or asked else dispatch_hc.fields(cfg, hub, rec, list(known), fixes, problem)
+    if isinstance(hand, str):
+        return _hand_held(cfg, rec, hand)
+    if len(fixes) >= cfg.fix_rounds and not scope and not hand.get("extra_round"):
         rec.update(state="blocked", stop="fix_rounds", note=f"{problem} after {cfg.fix_rounds} fix rounds")
         dispatch_state.write(cfg.state_dir, rec)
         notice(cfg, rec, notify)
@@ -490,9 +499,18 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
                                     False, rec["area"], rec["round"] + 1, rec.get("intent"))
     dispatch_state.carry(new, rec)
     dispatch_docs.turn_to_code(rec, new)
-    new.update(pr=rec["pr"], head=rec["head"], lane=rec["lane"], note=problem, prev_worktree=rec.get("worktree"), **scope,
-               **({"fix_asked": True} if asked and not scope else {}))
+    new.update(pr=rec["pr"], head=rec["head"], lane=rec["lane"], note=problem, due=problem, prev_worktree=rec.get("worktree"),
+               **scope, **hand, **({"fix_asked": True} if asked and not scope else {}))
     if not launch(cfg, new, popen):
         return f"no fix job for #{rec['pr']}: {new['note']}"
     on = f" on {model}" if model != rec["model"] else ""
-    return f"fix job {rnd} for #{rec['pr']} started{on}{' as the extra round' if scope.get('extra_round') else ''}: {problem}"
+    how = (" as the extra round" if new.get("extra_round") else "") + (" on a posted hand check" if hand else "")
+    return f"fix job {rnd} for #{rec['pr']} started{on}{how}: {problem}"
+
+
+def _hand_held(cfg: Config, rec: dict, why: str) -> str:
+    """A round whose only cause is a hand check that starts none: the record is held for a person, written once."""
+    if (rec["state"], rec.get("note")) != ("held", why) and rec["state"] not in ("blocked", "stopped"):
+        rec.update(state="held", note=why)
+        dispatch_state.write(cfg.state_dir, rec)
+    return f"no fix job for #{rec['pr']}: {why}"

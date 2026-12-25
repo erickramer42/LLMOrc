@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
-from tasks import dispatch_state
+from tasks import dispatch_hc, dispatch_state
 from tasks.dispatch_config import Config, DispatchError
 from tasks.dispatch_hub import HubError
 
@@ -104,15 +104,16 @@ def state_of(rec: dict, alive: Callable[[int], bool]) -> str:
 
 
 def record_steps(item: str, rounds: List[dict]) -> List[Step]:
-    """The hand steps the records show; a `retry` of fresh or resume, a continued round and a round on a lean no one
-    answered are the dispatcher's, any other `reuse` a person's, as is a fix round a person's `dispatch fix` started."""
+    """The hand steps the records show; a `retry` of fresh or resume, a continued round, a resumed round of a lost job and a
+    round on a lean no one answered are the dispatcher's, any other `reuse` a person's, as is a fix round a person's
+    `dispatch fix` started."""
     out = []
     for rec in rounds:
-        if rec["kind"] == "fix" and "owner_note" in rec:
+        if rec["kind"] == "fix" and "owner_note" in rec and not rec.get("resumes"):
             out.append(Step(item, "fix", ["records"], f"round {rec['round']}, {'extra round' if rec.get('extra_round') else 'a round on a note'}"))
         elif rec["kind"] == "fix" and rec.get("fix_asked"):
             out.append(Step(item, "fix", ["records"], f"round {rec['round']}, started by a person's dispatch fix"))
-        if rec.get("retry") == "reuse" and not rec.get("continued") and not rec.get("by_lean"):
+        if rec.get("retry") == "reuse" and not rec.get("continued") and not rec.get("by_lean") and not rec.get("resumes"):
             out.append(Step(item, "answer" if rec.get("answer") else "resume", ["records"], f"round {rec['round']}"))
         if rec.get("taken"):
             out.append(Step(item, "fix", ["records"], f"round {rec['round']}, its pull request taken by a person's dispatch fix"))
@@ -303,6 +304,12 @@ def arm_line(groups: Dict[str, List[dict]], sample: Sample, entries: Entries) ->
     return f"arms, not counted under M-68: {len(found)}" + (": " + "; ".join(found) if found else "")
 
 
+def hand_line(groups: Dict[str, List[dict]], sample: Sample) -> str:
+    """Fix rounds a posted hand check started on a sampled item: reported, never counted, since no person ran a command."""
+    found = [f"{i} round {r['round']}" for i in sample.items for r in groups[i] if r.get("started_by") == dispatch_hc.STARTED_BY]
+    return f"fix rounds a posted hand check started, not counted under M-68: {len(found)}" + (": " + "; ".join(found) if found else "")
+
+
 def log_lines(path: str, entries: Entries, steps: Dict[str, List[Step]]) -> List[str]:
     if not path:
         return [f"no hand-step log given (--log or {LOG_ENV}): steps come from the records and GitHub only"]
@@ -333,5 +340,6 @@ def report(cfg: Config, say: Say, since: str = SINCE, log: Optional[str] = None,
         say("no job records there: run from the checkout whose records folder holds them (a worktree without projects.json reads its own empty one)")
     for row in rows:
         say(row.line())
-    for line in [*total_lines(rows, sample), arm_line(groups, sample, entries), *log_lines(log, entries, steps), *notes]:
+    for line in [*total_lines(rows, sample), arm_line(groups, sample, entries), hand_line(groups, sample), *log_lines(log, entries, steps),
+                 *notes]:
         say(line)

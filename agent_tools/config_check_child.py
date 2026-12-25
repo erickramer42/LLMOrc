@@ -173,16 +173,17 @@ def _deny_problem(root: Path, where: Path, label: str, taken: frozenset = frozen
     return ""
 
 
-def _builtin_ids(root: Path) -> frozenset:
-    """The ids of the checkout's built-in job rules, which a dispatch.deny_file rule may not repeat."""
+def _builtin_ids(root: Path) -> tuple[frozenset, str | None]:
+    """The ids of the checkout's built-in job rules, which a dispatch.deny_file rule may not repeat, and the error that
+    left them unread, or None."""
     try:
         sys.path.insert(0, str(root))
         from tasks import dispatch_deny
-        cfg = argparse.Namespace(trunk="main", deny_file=None)
+        cfg = argparse.Namespace(trunk="main", deny_file=None, budget=lambda key: 1.0)
         rules = dispatch_deny.merged(cfg, safety=True, branch="dispatch/x")["rules"] + dispatch_deny.merged(cfg, report=True)["rules"]
-        return frozenset(r["id"] for r in rules)
-    except Exception:
-        return frozenset()
+        return frozenset(r["id"] for r in rules), None
+    except Exception as exc:
+        return frozenset(), f"{type(exc).__name__}: {exc}"
 
 
 def _had_coordination(root: Path, path: Path, name: str) -> bool:
@@ -276,6 +277,9 @@ def _entry_problems(ctx: dict, name: str, entry: dict, read: set) -> list:
     if isinstance(named, str) and named.strip():
         problems.append(_deny_problem(root, (path.parent / Path(named).expanduser()).resolve(), f"dispatch.deny_file {named!r}",
                                       ctx["builtin_ids"]))
+        if ctx["builtin_error"]:
+            problems.append(f"the built-in job rule ids cannot be read ({ctx['builtin_error']}), so dispatch.deny_file {named!r} "
+                            "is not checked for a repeated id: fix the checkout's tasks/dispatch_deny.py")
     return [p for p in problems if p]
 
 
@@ -338,9 +342,10 @@ def main(argv) -> int:
         "the hooks under the new name" for name, where in sorted(hooks.items()) if name not in entries]
     if found:
         report.append(_item(path.name, problems=found))
+    builtin, builtin_error = _builtin_ids(root)
     ctx = {"root": root, "path": path, "projects": projects, "dispatch": dispatch, "words": _quoted_words(root),
            "coordination_keys": _coordination_keys(root), "installed": hooks, "deny_installed": deny,
-           "builtin_ids": _builtin_ids(root)}
+           "builtin_ids": builtin, "builtin_error": builtin_error}
     for name in argv[3:] or list(entries):
         try:
             report.append(_project(ctx, name, entries))
