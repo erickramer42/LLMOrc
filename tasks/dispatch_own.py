@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Optional
 
-from tasks import dispatch_end, dispatch_state, dispatch_stop
+from tasks import dispatch_batch, dispatch_end, dispatch_state, dispatch_stop
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import Hub, HubError
 
@@ -75,9 +75,36 @@ def lifted(rec: dict, changes: dict, asked: bool = False) -> dict:
 
 
 def by_branch(cfg: Config, hub: Hub, records: list, branch: str) -> Optional[dict]:
-    """The ended job on this branch with no pull request on record that now has an open one, which its record takes; None
-    when the branch is no such job's or has no open pull request."""
+    """The ended job on this branch, or the batch member on its batch branch, with no pull request on record that now has an
+    open one, which its record takes; None when the branch is no such job's or has no open pull request."""
     for rec in dispatch_state.latest_per_item(records):
-        if rec["branch"] == branch and rec["state"] in FOUND and dispatch_end.find_pull(cfg, hub, rec):
+        if rec["state"] not in FOUND:
+            continue
+        if rec.get("batch") and _batch_pull(cfg, hub, records, rec, branch):
+            return rec
+        if rec["branch"] == branch and dispatch_end.find_pull(cfg, hub, rec):
             return rec
     return None
+
+
+def _batch_pull(cfg: Config, hub: Hub, records: list, rec: dict, branch: str) -> bool:
+    """An ended batch member takes the open pull request of its own branch, or of its batch branch when it is the batch's one
+    member with no pull request, and leaves the batch as a member that ended another way does at a fill; on the batch branch
+    that branch becomes the record's. False for any other branch and when GitHub cannot be read."""
+    target = dispatch_batch.branch(rec["batch"])
+    if branch not in (rec["branch"], target) or rec["kind"] != "task" or rec.get("pr") or rec.get("report"):
+        return False
+    if branch == target and [r["item"] for r in dispatch_batch.forming(records).get(rec["batch"], [])] != [rec["item"]]:
+        return False
+    try:
+        numbers = hub.for_branch(branch)
+        pull = hub.view(numbers[0]) if numbers else None
+    except HubError:
+        return False
+    if pull is None:
+        return False
+    rec.update(pr=pull["number"], head=pull["head"], found_pr=True, batch=None, left_batch=rec["batch"])
+    if branch != rec["branch"]:
+        rec.update(member_branch=rec["branch"], branch=branch)
+    dispatch_state.write(cfg.state_dir, rec)
+    return True
