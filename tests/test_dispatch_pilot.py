@@ -235,8 +235,10 @@ class Stops(unittest.TestCase):
                 self.assertIn(note, out["note"])
 
     def test_a_round_that_ends_at_its_pull_request_with_uncommitted_work_is_stopped_on_it_and_locked(self):
-        for name, kind, end in (("a task at its draft", "task", {}),
-                                ("a fix round its end armed", "fix", {"state": "armed", "note": "auto-merge armed"})):
+        for name, kind, end, safety in (("a task at its draft", "task", {}, False),
+                                        ("a fix round its end armed", "fix", {"state": "armed", "note": "auto-merge armed"}, False),
+                                        ("a safety task at its draft", "task", {}, True),
+                                        ("a safety fix round its end armed", "fix", {"state": "armed", "note": "auto-merge armed"}, True)):
             with self.subTest(name):
                 calls, hub = [], FakeHub(raw_pull(draft=kind == "task", armed=bool(end), branch="dispatch/x"))
 
@@ -244,12 +246,14 @@ class Stops(unittest.TestCase):
                     calls.append(args)
                     return completed(" ?? stray.txt") if "status" in args else self.git(args, **kw)
                 with mock.patch("tasks.dispatch_end.handle", return_value=end):
-                    out = self.go(hub, [assistant("m1", 10), result_event()], run=git, kind=kind)
+                    out = self.go(hub, [assistant("m1", 10), result_event()], run=git, kind=kind, safety=safety)
                 self.assertEqual((out["state"], out["stop"], out["pr"]), ("stopped", dispatch_job.KEPT_STOP, 7))
                 self.assertIn("with uncommitted work in", out["note"])
                 self.assertTrue(any("lock" in c for c in calls))
-                self.assertEqual(("disarm 7" in hub.calls, hub.pulls[7]["autoMergeRequest"]), (bool(end), None))
+                disarmed = bool(end) and not safety
+                self.assertEqual(("disarm 7" in hub.calls, hub.pulls[7]["autoMergeRequest"] is None), (disarmed, disarmed or not end))
                 self.assertEqual(dispatch_retry.pause(out), dispatch_job.KEPT_STOP)
+                self.assertEqual(dispatch_retry._budget_fix(out), not safety)
 
     def test_a_clean_exit_with_no_pull_request_stays_blocked(self):
         out = self.go(FakeHub(), [assistant("m1", 10), result_event()])

@@ -272,15 +272,18 @@ class Restart(Base):
         self.assertEqual((again["round"], again["retry"], again["memory_restart"]), (1, "fresh", True))
         self.assertIn("ollama qwen3 (14 GB)", again["note"])
         self.assertFalse(dispatch_retry.retried([again], again))
+        told = []
         for jobs in (2, 2):
             again.update(state="blocked", prepare_memory=True, memory_need=10.0, memory_holder="h")
             dispatch_state.write(self.cfg.state_dir, again)
             self.said.clear()
-            dispatch.fill(self.cfg, self.said.append, popen=self.popen, run=self.git, free=lambda: 64.0)
+            dispatch.fill(self.cfg, self.said.append, popen=self.popen, run=self.git, free=lambda: 64.0,
+                          notify=lambda key, text: told.append((key, text)) or text)
             self.assertEqual(len(self.spawned("job")), jobs)
             again = self.latest("x")
         self.assertEqual(again["state"], "blocked")
         self.assertTrue(any("blocked on memory 3 times" in s for s in self.said))
+        self.assertEqual(told, [("dispatch:x:memory-spent", "x: blocked on memory 3 times, past 2 restarts: drop it or retry by hand")])
 
     def test_a_memory_block_waits_while_a_failing_prepare_holds_fills(self):
         self.gate()

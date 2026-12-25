@@ -143,7 +143,7 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
                 return 0
             dispatch_retry.retry_all(cfg, hub, records, notify or notifier(cfg), say, popen, run, free, machine)
             dispatch_reprepare.retry(cfg, hub, records, say, popen, run, free, machine)
-            dispatch_reprepare.memory_retry(cfg, hub, records, say, popen, run, free, machine)
+            dispatch_reprepare.memory_retry(cfg, hub, records, say, popen, run, free, machine, notify or notifier(cfg))
             queue = queue_of(cfg)
             dispatch_batch_run.settle(cfg, records, queue.items, hub, notify or notifier(cfg), say, _waits_retry(records),
                                       queue.landed)
