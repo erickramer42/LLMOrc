@@ -174,3 +174,9 @@ holds their history).
   that finds nothing approves the head.
 - **#65** The job guard in `pr_watch.hold` reads only the `label ` prefix, so a job's `pr-hold --release` over a label
   hold joined by a text hold marks the held text released.
+- **#66** A stand-in for a held APPROVE that names no `review_rules` is never stale (`pr_rules.stale_rules`), so
+  when it keeps a blocker a settled line demoted as a concern, the next head's delta read carries the concern and
+  approves once the text is released.
+- **#67** `pr_watch` stamps the current `review_rules` on every stand-in, an empty one included, so `as_posted`
+  pairs it with an older record's standing and `stale_rules` reads that record as current (reached through
+  `pr_review`'s held post).
