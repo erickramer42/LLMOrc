@@ -141,6 +141,28 @@ class Caps(unittest.TestCase):
                     with self.assertRaises(lane_config.LaneConfigError):
                         lane_config.precheck(proj)
 
+    def test_a_clang_tidy_project_judges_its_tidy_folders_against_its_baseline(self):
+        baseline = ("# Functions allowed past clang-tidy's size thresholds\n"
+                    "app/bridge/bridge_diagnostics_text.cpp\tchannelDiagnosticsText\t106\t-\n"
+                    "app/bridge/bridge_sessioninfo.cpp\tsessionInfoText\t125\t41\n")
+        tidy = "find . | tr '\\\\' '/' | grep -E '/(core|surrogate|cli|app)/|/third_party/wamr_port\\.c$' | grep -E x\n"
+        files = {"scripts/tidy.sh": tidy, "scripts/tidy-size-baseline.txt": baseline}
+        opts = {"mode": "fail", "files": "", "functions": "scripts/tidy-size-baseline.txt"}
+        listed, other = "app/bridge/bridge_diagnostics_text.cpp", "app/bridge/new_text.cpp"
+        cases = {
+            "a listed function grown to its number": (listed, "channelDiagnosticsText", 100, 106, True),
+            "a listed function grown past its number": (listed, "channelDiagnosticsText", 100, 107, False),
+            "an unlisted function grown past 80": (other, "newText", 70, 90, False),
+            "a function outside the tidy folders": ("tests/core/x_test.cpp", "TEST", 70, 120, True),
+            "a Python function in a tidy project": ("scripts/tool.py", "tool", 70, 120, True),
+        }
+        for name, (path, function, small, big, passes) in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                make = py_function if path.endswith(".py") else cpp_function
+                result = self.judged({**files, path: make(function, small)}, {path: make(function, big)}, opts)
+                self.assertEqual(result is None, passes, result)
+
 
 if __name__ == "__main__":
     unittest.main()

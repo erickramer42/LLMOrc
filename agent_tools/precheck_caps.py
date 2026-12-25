@@ -114,7 +114,21 @@ def _grown(now: Dict[str, int], before: Dict[str, int]) -> List[Tuple[str, int, 
             if size > FUNCTION_CAP and size > old.get(key.split("@")[0], 0)]
 
 
-def _functions(path: str, text: str) -> Dict[str, int]:
+def _scope(repo: str, enabled: bool) -> Tuple[str, ...]:
+    """The top folders the project's clang-tidy judges for function size, from its scripts/tidy.sh; empty when the
+    project has no baseline or no readable filter, which leaves every folder judged."""
+    from agent_tools import precheck
+    if not enabled:
+        return ()
+    try:
+        return precheck.tidy_dirs((Path(repo) / precheck.TIDY_SCRIPT).read_text(encoding="utf-8"))
+    except (OSError, precheck.PrecheckError):
+        return ()
+
+
+def _functions(path: str, text: str, scope: Tuple[str, ...] = ()) -> Dict[str, int]:
+    if scope and (path.split("/")[0] not in scope or not path.endswith(CPP_EXT)):
+        return {}
     if path.endswith(PYTHON_EXT):
         return python_functions(text)
     return cpp_functions(text) if path.endswith(CPP_EXT) else {}
@@ -183,6 +197,7 @@ def violations(repo: str, files: List[str], base: str, head: str, show: Show, op
     opts = opts or {}
     rule = _rule(repo, files)
     sources = FileRule(repo, opts.get("files", ""), files)
+    scope = _scope(repo, bool(opts.get("functions")))
     listed = _baseline(repo, opts.get("functions", "")) if opts.get("functions") else {}
     found = []
     for path in sorted(files):
@@ -195,7 +210,7 @@ def violations(repo: str, files: List[str], base: str, head: str, show: Show, op
         if cap and _length(now) > max(cap, allowed) and _length(now) > _length(before):
             found.append(f"{path}: {_length(now)} lines, over the {kind} cap of {max(cap, allowed)} and grown from "
                          f"{_length(before)}: {FIX}")
-        for name, size, old in _grown(_functions(path, now), _functions(path, before)):
+        for name, size, old in _grown(_functions(path, now, scope), _functions(path, before, scope)):
             room = max([n for fn, n in listed.get(path, []) if fn.split("::")[-1] == name.split("::")[-1]] or [0])
             if size > room:
                 grown = f" and grown from {old}" if old else ""
