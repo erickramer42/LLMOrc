@@ -1,6 +1,6 @@
-# Measurements 65 to 71
+# Measurements 65 to 69
 
-The measurements M-65 to M-71: each prediction as registered, the result and the decision.
+The measurements M-65 to M-69: each prediction as registered, the result and the decision.
 
 ## M-65: The Dispatcher's Headless Jobs on Mid-Size Roadmap Items, Merge-Ready Rate and Tokens per Item
 
@@ -131,7 +131,7 @@ slug re-tag 1, push 5); found by records 9, github 5. Blocked 1, lost 1, unverif
 unfinished 1, dropped 4, closed 1; open 2. Recovered by the dispatcher with no person: 0.
 
 Decision: missed. The dispatcher is rewritten from the intervention causes, and the successor
-[M-70](#m-70-dispatcher-jobs-that-finish-unattended-after-the-intervention-fixes) is registered before those fixes land.
+[M-70](measurements-70-71.md#m-70-dispatcher-jobs-that-finish-unattended-after-the-intervention-fixes) is registered before those fixes land.
 dispatch-llmorch is on hold for M-70's result; the ship rule's drop is not applied, and M-70's miss rule is another round of
 dispatcher fixes, not a drop.
 
@@ -206,91 +206,3 @@ conditions fail.
 Decision: not a candidate; the setting stays off by default and corpus v3 stays unopened. Questions 2 and 4 led to no valid stored
 blocker and question 3 to one; three of the seven valid demoted items are checklist finds the evidence check demoted, and with
 them stored mean recall would be 0.345, still under 0.35.
-
-## M-70: Dispatcher Jobs That Finish Unattended After the Intervention Fixes
-
-Status: Registered 2026-12-22 and amended three times on 2026-12-23, before any sample; the sample starts with the first Havne
-dispatch item started after both the dispatcher bug fixes (arm method, denial guard, auto-resume) and the fix-round inputs (hand-
-check comment, review body, failing check log) are live in the main checkout. A fix that lands mid-sample is named in the result
-with its commit.
-Registered: 5574c38adb38d1b79b611a00b3146ac432a3d313
-Amended: 0043e782f92e946dae65d687c0d27f24a7169259
-Amended: 42525ef5e786b7b09022808fd25c36c23bc4c95f
-Amended: 2fea171348193618b61975da8ddb59e5e3a88997
-
-Question: with the causes of [M-68](#m-68-dispatcher-jobs-that-finish-unattended-after-the-self-recovery-fixes)'s first ten items
-fixed in the dispatcher, do Havne's dispatch jobs reach a mergeable pull request with no person stepping in, often enough to keep
-the dispatcher on for this repository?
-
-Sample: Havne dispatch items (ADR-0143) started after the fixes land, the first 20, or every item started within 14 days if fewer
-than 20 start; fix, retry and resume rounds count toward their item. Absolute only, no lane baseline. M-68 is recorded and
-its sample is closed. LLMOrchestrator's own dispatch items, running since 2026-12-23, are not in the sample;
-`python -m tasks dispatch m68 --project llmorch` reports them on their own lines with no ship rule.
-
-Counts: as M-68. An item is unattended when its pull request reaches merge-ready with no manual `dispatch fix`, `resume`, `drop`,
-`answer`, slug re-tag, push or close by a person; the hold-arm hand check, and the review that posts its findings, are not interventions.
-Retries, resumes and fix rounds the dispatcher starts itself are not interventions. Two shares are reported: the M-68 rule share
-(unattended over all items) and the counted share (unattended over counted items).
-
-Excluded outcomes (closed list, fixed before any sample): an item leaves the counted denominator only when it ends in one of these,
-each a person's call that no dispatcher change could have prevented: (a) a scope question whose answer is a person's decision, and
-the job did not take its own lean as the answer; (b) a lane or a person takes the branch or the item while the job runs, and the job
-had no fault on record at that point (no red check, held item, stall or budget stop); (c) a policy question the brief could not
-have answered. An outcome the dispatcher could have caught stays counted: a change closed by a hand check on its quality, a
-takeover of a stuck or failing job, a dropped or blocked item, a lost job, an arm failure, a no-change finish, a wait on another
-item, a question about where a named input lives. A batch of items that share one cause counts once, in the denominator and in the faults.
-
-Measures: both shares; the dispatcher fault count (counted items that ended in a fault the dispatcher owns, a shared cause counted
-once); interventions by kind and by cause; blocked, lost and unverified counts; for each cause M-68's first
-ten items showed (a person's review never in a fix brief, a fix round on a run still in progress, a fix round's cold build, a
-retry started beside a live round, a wall stop with no resume), whether it recurs.
-
-Prediction (2026-12-23, before any sample): counted share 35 to 65%, central 50% (9 of 18 counted); dispatcher fault count 0 to 2,
-central 1; the M-68 rule share 30 to 60% of 20, within a few points of the counted share. Basis: replaying M-68's first 20 items
-with every fix gives 6 certain and 11 at best unattended; of M-68's seven items that ended in a person's call or a settled
-state, the closed list moves out one or two (core-tidies' scope question; plugin-howto-data's policy question if the brief could
-not have answered it), while the quality close (test-only-observers), the takeover of a failing job (phone-slice), the wall stop
-(boot-triage) and the three settled states stay counted, leaving 18 or 19 counted; the most common intervention is a push by a
-person after a hand check.
-
-Ship rule: 20 items; a counted share of 70% or more with a fault count of 0 or 1 keeps the dispatcher on for this repository
-(roadmap item dispatch-llmorch). Below 70%, or with 2 or more faults, dispatch-llmorch goes back on hold, the result lists each
-intervention and fault with its cause, and a successor measurement is registered before another round of fixes lands.
-
-## M-71: Releasing a Hosted-Supported Blocker From the Hand Check, on M-54's Labels
-
-Status: Registered 2026-12-22; scored at M-54's stop, as no label exists before 2026-12-28. The primary score is the release rule `rl2`, set 2026-12-23 before any label, under the prediction and ship rule as registered; `rl1` is scored beside it in the same replay and reported apart, to show what the stricter rule costs. Measure (3) counts rl2's quote tie with the located-quote check and its reason shape with the hedge re-read. Amended 2026-12-24, before any label: `rl5` and `rl6` are scored in the same replay and reported apart, under rl6's own prediction and ship rule below; the primary score, prediction and ship rule stay rl2's.
-Registered: 687e4874f0ad157fe8565653d499468e556ac0fc
-Amended: 474bf243ea027b7de7d1a77ac60c5056ed550a05
-Amended: ffdc8bb4d1ebe7ca6a411e801462baf2472b5ef7
-
-Question: of the blockers the release rule of [ADR-0167](review-pipeline-checks.md#adr-0167-a-blocker-the-hosted-check-supports-posts-without-a-hand-check-off-by-default) would post with no hand check, how many are valid? It releases a blocker whose final hosted row is `supported` with its quote located in a changed file and tied to the blocker (within 20 lines of the blocker's quote in its own file, or holding a code identifier its claim names) and an unhedged one-line reason of at least three words, unless a veto keeps the hand check (a safety label or glob, addressed text, G1 or G2, a passing repro, a missing or failed row); a standing blocker's checks read the read that raised it. It only turns "waiting: hand check" into a REQUEST_CHANGES.
-[M-54](measurements-48-59.md#m-54-the-hosted-blocker-check-on-pull-request-reads-live) scores the check, not this set.
-
-Design: a second score over M-54's blind labels at M-54's stop, as [M-63](measurements-61-64.md#m-63-a-written-repro-of-a-stored-havne-blocker-run-at-its-head-on-m-54s-labels) rides on them: no new sample, label, model call or GPU; the release reads stored rows and files, so a replay equals the live decision. The replay runs `pr_release.decide` under `rl2` and again under `rl1` (its `version`, with `pr_verify._facts` under `rl1` reading a standing blocker's delta read, as rl1 did). It runs again under `rl5` and under `rl6`.
-
-Release rule rl6: rl5 with one more tie, the hosted quote held to the blocker's anchored hunk. Every rl5 check stands, so rl6 releases only what rl5 releases. The record stores no anchor today, only the blocker's file, quote and claim, the raising read's diff and the diff at this head, so the replay derives it: (a) the anchor is the hunk of the blocker's own file in the raising read's diff (`Facts.diff`) where `adjudication.quote_location` finds the blocker's quote, as the judge found it; a quote found in no hunk of that file, in more than one, or on a hunk's before side only has no anchor and holds; (b) at this head the blocker's quote starts exactly once in its own file (`pr_release._starts` over the head file), else it holds; (c) the anchored hunk at this head is the hunk of the blocker's file in the diff at this head (`Facts.checked`) whose new-side span, lines `start` to `start + count - 1` of its `@@ +start,count @@` header, holds that start, and no such hunk holds; (d) near is rl5's: a start of the hosted quote in the blocker's own file within `NEAR_LINES` (20) lines of the blocker's quote's start; (e) the hosted quote ties when some near start has every line of the quote, from that start through its last line, inside the anchored hunk's span; a near start outside the span, or a quote that runs past the span's end, holds with its own reason in `release`. Code that stores the anchor reads it, and on M-71's records, which carry none, gives the decisions (a) to (e) give.
-
-Sample: M-54's arm A blockers at its stop (80, or what 2026-12-28 gives; about 48 supported and 18 on pull requests with no `safety` or `abi` label at the 12-22 mix), each with M-54's blind label (valid or false). The would-release set is every blocker with a final `supported` row that passes the release's own checks (located quote, unhedged reason, no veto but the label and the globs), labeled pull requests included, since the label decides where the rule applies, not how well the checker judges. The live set is the would-release blockers with no safety label and no safety-globbed file.
-
-Measures: (1) would-release precision, valid over would-release, with its Wilson 95% lower bound, and the same for the live release set (pull requests with no label) apart; (2) the share of supported blockers released, and the share of today's hand checks the live release frees; (3) per veto, the supported blockers it keeps held and their valid share; (4) each false release, by reader and defect; (5) false releases on a safety-globbed file (a bug if any); (6) the standing blockers at later heads that would take the extra hosted call, and what it costs, counted from the records; (7) (1) to (3) under `rl1`, reported apart with no bar; (8) (1) to (3) under `rl5` and under `rl6`, reported apart, and each blocker rl5 releases that rl6 holds, with its label, the step of (a) to (e) that holds it and the hosted quote's lines against the anchored hunk's span.
-
-Prediction (2026-12-22, before any label exists): (1) would-release precision 75 to 90%, the live set 75 to 90%; the lower bound
-over 40 or more clears 60% (36 of 48, 40 of 48 for 70%); (2) 75 to 90% of supported blockers pass the release's own checks, and
-the live release frees 25 to 45% of all supported ones, about 12 of 32 at today's counts; (3) the located-quote check holds back 0
-to 15% of supported blockers, the hedge re-read 0 to 5%, addressed text 0 to 2, G1 and G2 together 0 to 5 and a passing repro 0
-(M-63 had 0 passing repros among 20 reachable blockers); the held ones are valid 0 to 60%, below the released set's; (4) at most 1 in 5
-released is false, and each false one is a claim about behavior the quote does not show, not a missing quote; (5) 0; (6) fewer
-than 1 per 2 blockers released. Basis: [M-51](measurements-48-59.md#m-51-opus-checks-each-stored-blocker-of-the-local-reader)
-supported 74 of 247 and 69 were valid (93%), [M-30](measurements-25-36.md#m-30-are-the-boards-passed-findings-right) passed 8 of 9;
-at least 2 of the 19 supported blockers with a hand row already read as refuted by hand, so a precision near 90% is not expected.
-
-Ship rule, with at least 20 valid in the would-release set (fewer: undecided, and the labeling is extended): a Wilson 95% lower
-bound of at least 60% on the would-release set, the bar of M-30, and no false release on a safety-globbed file: `hosted_release` goes
-on in Havne's `projects.json` for its pull requests with no `safety` or `abi` label, after the owner's change of the setting.
-Below the bar, or a safety-globbed false release: it stays off, and the result lists each false release by reader and defect.
-The live set's own precision is reported, not a second bar.
-
-Prediction, rl6 (2026-12-24, before any label exists): rl6 releases 0 to 2 fewer blockers than rl5 on M-71's set, and every blocker rl6 holds that rl5 releases is one whose hosted quote is outside the anchored hunk.
-
-Ship rule, rl6: rl6's valid share of releases is not below rl5's. Met: rl6 is the release rule the code ships. Not met: rl5 stays the default, and the result lists each valid blocker rl6 holds with the step of (a) to (e) that holds it.
