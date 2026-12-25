@@ -329,6 +329,13 @@ class Hub:
             self._gh("pr", "merge", str(number), "--repo", self.repo, "--disable-auto")
             self._note(number, dispatch_acts.DISARM, head, ref)
 
+    def draft(self, number: int) -> None:
+        """Turns the pull request back to a draft, recorded as an edit once gh says it did."""
+        stop_writes.check("dispatch draft", repo=self.repo)
+        self._can_note(dispatch_acts.EDIT)
+        self._gh("pr", "ready", str(number), "--repo", self.repo, "--undo")
+        self._note(number, dispatch_acts.EDIT)
+
     def _with_body(self, text: str, *args: str) -> str:
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "body.md")

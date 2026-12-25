@@ -150,7 +150,7 @@ class RoundCap(Base):
                 key, text = self.sent[0]
                 self.assertEqual(text.splitlines(), [
                     "x #7 blocked: round cap reached: 3 fix rounds ran (dispatch.round_cap), no path starts another",
-                    *middle, "next: it goes to an Opus lane by hand; the dispatcher starts no further round for it"])
+                    *middle, "next: owner decision: `dispatch fix 7 --extra --project demo` runs one more round; the dispatcher starts no further round by itself"])
                 self.assertLessEqual(len(text.splitlines()), lines)
 
     def test_a_launch_of_a_fourth_fix_round_is_refused_whatever_built_it(self):
@@ -199,6 +199,47 @@ class RetryCaps(Base):
         why = dispatch_resume.refusal(self.cfg, FakeHub(), again, [first, again], self.git)
         self.assertEqual(why, "resumed 1 times already (resume_max)")
         self.assertEqual(dispatch_resume.refusal(self.cfg, FakeHub(), again, [again], lambda cmd, **kw: completed("dispatch/y\n")), "")
+
+
+class ExtraRound(Base):
+    def blocked(self):
+        self.lineage(3, state="ready")
+        rec = dispatch_state.latest(dispatch_state.read_all(self.cfg.state_dir), "x")
+        with mock.patch.object(dispatch_run, "start_gate", return_value=None):
+            dispatch_cap.block(self.cfg, rec, self.notify, FakeHub(raw_pull()))
+        return dispatch_state.latest(dispatch_state.read_all(self.cfg.state_dir), "x")
+
+    def extra(self, asked: bool) -> str:
+        rec = self.blocked()
+        with mock.patch.object(dispatch_run, "start_gate", return_value=None):
+            return dispatch_run.start_fix(self.cfg, FakeHub(raw_pull()), rec, dispatch_state.read_all(self.cfg.state_dir), "held: x",
+                                          self.notify, self.popen, {"only": [], "note": "go on"}, asked)
+
+    def test_the_cap_ends_blocked_on_an_owner_decision_naming_the_extra_round_and_no_lane(self):
+        rec = self.blocked()
+        self.assertEqual((rec["state"], rec["stop"]), ("blocked", "round_cap"))
+        self.assertIn("dispatch fix 7 --extra --project demo", rec["note"])
+        self.assertNotIn("lane", self.sent[0][1].lower())
+
+    def test_a_person_s_extra_round_runs_past_the_cap_once_and_the_cap_holds_again_after_it(self):
+        self.assertIn("started", self.extra(True))
+        recs = dispatch_state.read_all(self.cfg.state_dir)
+        latest = dispatch_state.latest(recs, "x")
+        self.assertTrue(latest["cap_extra"])
+        latest.update(state="ready", client_started=True)
+        self.assertTrue(dispatch_cap.reached(self.cfg, recs, "x"))
+
+    def test_an_event_or_a_resume_gets_no_extra_round_only_the_asked_one_does(self):
+        self.assertIn("round cap reached", self.extra(False))
+        self.popen.assert_not_called()
+
+    def test_the_extra_flag_is_an_alias_of_extra_round(self):
+        import argparse
+
+        parser = argparse.ArgumentParser()
+        dispatch.add_parser(parser.add_subparsers())
+        args = parser.parse_args(["dispatch", "fix", "7", "--project", "demo", "--extra"])
+        self.assertTrue(args.extra_round)
 
 
 if __name__ == "__main__":

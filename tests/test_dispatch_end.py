@@ -318,11 +318,13 @@ class FixRoute(unittest.TestCase):
         self.assertEqual(order, [])
         self.assertEqual(dispatch_state.read_all(self.cfg.state_dir), [])
 
-    def test_a_safety_pull_request_is_never_auto_fixed(self):
+    def test_a_safety_pull_request_gets_a_fix_round_that_stays_a_safety_record(self):
         hub = FakeHub(raw_pull())
         out, order = self.start(hub, job(safety=True))
-        self.assertIn("never auto-fixed", out)
-        self.assertEqual((order, hub.calls), ([], []))
+        self.assertIn("fix job 1 for #7 started", out)
+        self.assertEqual(len(order), 1)
+        fix = [r for r in dispatch_state.read_all(self.cfg.state_dir) if r["kind"] == "fix"][0]
+        self.assertTrue(fix["safety"])
 
     def test_the_rounds_cap_ends_blocked_with_one_report_and_the_second_round_raises_effort(self):
         first = dispatch_state.new_record("x", "fix", "do x", "sonnet", "high", False, None, 1)
@@ -565,7 +567,7 @@ class Events(unittest.TestCase):
         self.assertIn("fix job 1 for #7 started: held: 1 review items hold at the head: " + line, self.said[0])
         self.assertIn("ready", self.said[1])
 
-    def test_a_held_item_counts_against_fix_rounds_and_never_fixes_a_safety_pull_request(self):
+    def test_a_held_item_counts_against_fix_rounds_for_a_safety_pull_request_too(self):
         with mock.patch.object(dispatch_end, "held_items", return_value=["blocker a.py:1: x"]):
             fixes = [dispatch_state.new_record("x", "fix", "do x", "sonnet", "high", False, None, n) for n in (1, 2)]
             for rec in fixes:
@@ -574,7 +576,7 @@ class Events(unittest.TestCase):
             self.assertIn("blocked: held: 1 review items", self.said[-1])
             self.popen.assert_not_called()
             self.handle(7, FakeHub(raw_pull()), job(state="ready", safety=True))
-            self.assertIn("never auto-fixed", self.said[-1])
+            self.assertIn("blocked: held: 1 review items", self.said[-1])
 
     def test_held_items_are_the_holding_ones_of_the_latest_review_at_the_head_blockers_first_and_unreadable_records_hold_nothing(self):
         items = [review.Item("nit", "b.py", "q", "nit claim", "h", True, review.HOLDS, 3),

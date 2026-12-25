@@ -1,4 +1,4 @@
-"""A job that stops on a budget commits its work to its job branch, mirrored to the backup remote and never pushed to origin; a hook that refuses the commit leaves the tree as it was, and a resumed round is told of the commit."""
+"""A job that ends with work commits it to its job branch, mirrored to the backup remote and pushed to origin; a hook that refuses the commit leaves the tree as it was, and a resumed round is told of the commit."""
 
 import clean_env  # noqa: F401  # isort: skip
 import subprocess
@@ -41,6 +41,8 @@ class Stopped(unittest.TestCase):
         (self.tree / "a.txt").write_text("one\n", encoding="utf-8")
         git(self.tree, "add", "a.txt")
         git(self.tree, "commit", "-q", "-m", "chore(x): start")
+        git(self.tree, "push", "-q", "origin", "HEAD:refs/heads/main")
+        git(self.tree, "fetch", "-q", "origin")
         (self.tree / "a.txt").write_text("two\n", encoding="utf-8")
         (self.tree / "new.txt").write_text("new\n", encoding="utf-8")
         (self.tree / dispatch_job.BODY_FILE).write_text("body\n", encoding="utf-8")
@@ -52,7 +54,7 @@ class Stopped(unittest.TestCase):
     def kept(self, changes, **rec):
         return dispatch_run._kept(self.cfg, FakeHub(), job(branch=BRANCH, **rec), changes, self.tree, subprocess.run)
 
-    def test_each_budget_kind_commits_the_work_and_mirrors_it_but_never_pushes_to_origin(self):
+    def test_each_budget_kind_commits_the_work_and_mirrors_it_and_pushes_it_to_origin(self):
         for kind in dispatch_wip.KINDS:
             with self.subTest(kind):
                 self.setUp()
@@ -65,27 +67,30 @@ class Stopped(unittest.TestCase):
                 self.assertEqual(git(self.tree, "status", "--porcelain"), f"?? {dispatch_job.BODY_FILE}")
                 self.assertEqual(git(self.backup, "rev-parse", BRANCH), out["wip"])
                 self.assertEqual(out["wip_mirror"], "backup")
-                self.assertEqual(git(self.origin, "branch", "--list"), "")
+                self.assertEqual(git(self.origin, "rev-parse", BRANCH), out["wip"])
+                self.assertEqual(out["rescued"], out["wip"])
                 self.assertEqual(out["state"], "unfinished")
 
-    def test_no_backup_remote_means_a_local_commit_only(self):
+    def test_no_backup_remote_means_a_commit_pushed_to_origin_only(self):
         out = self.kept({"state": "stopped", "stop": "wall"})
         self.assertEqual((bool(out["wip"]), "wip_mirror" in out), (True, False))
-        self.assertEqual(git(self.origin, "branch", "--list"), "")
+        self.assertEqual(git(self.origin, "rev-parse", BRANCH), out["wip"])
 
-    def test_a_backup_push_that_fails_is_recorded_and_the_commit_stays(self):
+    def test_a_backup_push_that_fails_is_recorded_and_origin_still_holds_the_commit(self):
         self.mirror()
         git(self.tree, "remote", "set-url", "backup", str(self.root / "missing.git"))
         out = self.kept({"state": "stopped", "stop": "wall"})
         self.assertTrue(out["wip"] and out["wip_mirror"].startswith("failed:"))
-        self.assertEqual(git(self.origin, "branch", "--list"), "")
+        self.assertEqual(git(self.origin, "rev-parse", BRANCH), out["wip"])
 
-    def test_the_stop_writes_switch_holds_the_mirror_push_but_not_the_local_commit(self):
+    def test_the_stop_writes_switch_holds_both_pushes_but_not_the_local_commit(self):
         self.mirror()
         with mock.patch("tasks.stop_writes.reason", return_value="a person set it"):
             out = self.kept({"state": "stopped", "stop": "wall"})
         self.assertTrue(out["wip"] and "a person set it" in out["wip_mirror"])
+        self.assertIn("a person set it", out["rescue_failed"])
         self.assertEqual(git(self.backup, "branch", "--list"), "")
+        self.assertEqual(git(self.origin, "branch", "--list", BRANCH), "")
 
     def test_a_hook_that_refuses_the_commit_is_recorded_and_the_tree_stays_as_it_is(self):
         self.mirror()
@@ -100,26 +105,33 @@ class Stopped(unittest.TestCase):
         self.assertIn("refused by the hook", out["wip_refused"])
         self.assertIn("the work stays uncommitted", out["note"])
         self.assertNotIn("wip", out)
-        self.assertEqual(git(self.backup, "branch", "--list"), "")
+        self.assertEqual(git(self.backup, "rev-parse", BRANCH), before)
 
-    def test_a_stop_that_is_no_budget_or_a_clean_tree_commits_nothing(self):
+    def test_every_end_that_strands_work_commits_it_and_a_report_job_or_a_clean_tree_commits_nothing(self):
         before = git(self.tree, "rev-parse", "HEAD")
-        for name, changes, rec in (("a person", {"state": "stopped", "stop": "person"}, {}),
-                                   ("a report job", {"state": "stopped", "stop": "wall"}, {"report": True}),
-                                   ("no stop", {"state": "draft"}, {})):
-            with self.subTest(name):
-                self.assertNotIn("wip", self.kept(changes, **rec))
-                self.assertEqual(git(self.tree, "rev-parse", "HEAD"), before)
+        self.assertNotIn("wip", self.kept({"state": "stopped", "stop": "wall"}, report=True))
+        self.assertEqual(git(self.tree, "rev-parse", "HEAD"), before)
+        for state in ("held", "blocked", "failed", "lost", "question"):
+            with self.subTest(state):
+                self.setUp()
+                out = self.kept({"state": state, "note": "n"})
+                self.assertEqual(git(self.tree, "log", "-1", "--format=%s"), f"wip(x): stopped at {state}")
+                self.assertEqual(git(self.origin, "rev-parse", BRANCH), out["wip"])
+        self.setUp()
+        before = git(self.tree, "rev-parse", "HEAD")
         git(self.tree, "add", "-A", "--", ".", f":(exclude){dispatch_job.BODY_FILE}")
         git(self.tree, "commit", "-q", "-m", "chore(x): all")
         self.assertEqual(dispatch_wip.save(self.cfg, job(branch=BRANCH), {"stop": "wall"}, self.tree), {})
 
-    def test_the_wip_commit_counts_as_work_until_origin_holds_it(self):
+    def test_the_wip_commit_counts_as_work_until_a_real_commit_lies_over_it(self):
         out = self.kept({"state": "stopped", "stop": "wall"})
         self.assertTrue(out["wip"])
         self.assertEqual((dispatch_unpushed.changed(self.tree), dispatch_job.dirty(self.tree)), (False, True))
-        git(self.tree, "push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}")
         git(self.tree, "fetch", "-q", "origin")
+        self.assertTrue(dispatch_job.dirty(self.tree))
+        (self.tree / "more.txt").write_text("m\n", encoding="utf-8")
+        git(self.tree, "add", "more.txt")
+        git(self.tree, "commit", "-q", "-m", "fix(x): more")
         self.assertFalse(dispatch_job.dirty(self.tree))
 
     def test_a_fix_round_that_pushed_nothing_over_the_wip_commit_is_never_armed_and_is_stopped_on_it(self):

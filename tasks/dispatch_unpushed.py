@@ -1,4 +1,4 @@
-"""A worktree holds work its branch lacks: changed paths, or the WIP stop commit a budget-stopped job left until origin holds it."""
+"""A worktree holds work its branch lacks: changed paths, or a WIP stop commit at HEAD, which no round arms its pull request over."""
 
 import subprocess
 from pathlib import Path
@@ -20,14 +20,11 @@ def changed(tree: Path, run: Callable = subprocess.run) -> bool:
 
 
 def held(tree: Path, run: Callable = subprocess.run) -> bool:
-    """Whether the worktree's HEAD is a WIP stop commit no origin branch holds yet; false when git cannot say it is one."""
+    """Whether the worktree's HEAD is a WIP stop commit, pushed or not; false when git cannot say it is one."""
     out = _git(tree, run, "log", "-1", "--format=%s")
-    if out.returncode != 0 or not (out.stdout or "").startswith(SUBJECT_PREFIX):
-        return False
-    on = _git(tree, run, "branch", "-r", "--contains", "HEAD", "--list", "origin/*")
-    return on.returncode != 0 or not (on.stdout or "").strip()
+    return out.returncode == 0 and (out.stdout or "").startswith(SUBJECT_PREFIX)
 
 
 def dirty(tree: Path, run: Callable = subprocess.run) -> bool:
-    """Whether the worktree holds work its branch lacks: `changed` paths, or a WIP stop commit origin does not hold yet."""
+    """Whether the worktree holds work its branch lacks: `changed` paths, or a WIP stop commit at HEAD."""
     return changed(tree, run) or held(tree, run)
