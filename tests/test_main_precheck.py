@@ -289,6 +289,18 @@ class MainPrecheck(unittest.TestCase):
                 main_precheck.run(Board(Path(self.tmp.name) / f"b{expect}" / "tasks"), "havne", old, lambda: gh, inbox, check=only_caps)
             self.assertEqual(len(self.sent), expect, self.sent)
 
+    def test_the_head_read_is_the_watched_branch_not_the_default_branch(self):
+        self.clone.commit("a\n")
+        self.clone.git("checkout", "-q", "-b", "other")
+        other = self.clone.commit("b\n")
+        self.clone.git("checkout", "-q", "main")
+        watched = self.clone.git("rev-parse", "main")
+        self.clone.git("symbolic-ref", "HEAD", "refs/heads/other")
+        proj = self.clone.project()
+        with mock.patch.object(main_precheck, "remote_url", return_value=str(self.clone.root)):
+            self.assertEqual(main_precheck.trunk_head(proj, "0" * 40, "main"), watched)
+            self.assertEqual(main_precheck.trunk_head(proj, "0" * 40, "other"), other)
+
 
 if __name__ == "__main__":
     unittest.main()

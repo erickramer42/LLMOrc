@@ -28,10 +28,10 @@ def remote_url(proj: Project) -> str:
     return f"https://github.com/{proj.github}.git"
 
 
-def trunk_head(proj: Project, known: str) -> str:
-    """The remote's current default-branch head, its objects fetched when the clone lacks them; the known commit when the remote cannot be read."""
+def trunk_head(proj: Project, known: str, branch: str = "main") -> str:
+    """The remote's current head of the branch the main runs watch, its objects fetched when the clone lacks them; the known commit when the remote cannot be read."""
     try:
-        listed = proj.git("ls-remote", remote_url(proj), "HEAD").split()
+        listed = proj.git("ls-remote", remote_url(proj), f"refs/heads/{branch}").split()
         tip = listed[0] if listed else ""
         if not pr_ci.SHA.match(tip):
             return known
@@ -132,7 +132,7 @@ def new_failures(before: Optional[dict], now: Dict[str, str]) -> List[str]:
 
 
 def run(board: Board, project: str, main: str, github: Callable[[], GitHub], inbox: Optional[Path],
-        check: Optional[Checker] = None, conflict: Optional[Callable] = None) -> List[str]:
+        check: Optional[Checker] = None, conflict: Optional[Callable] = None, branch: str = "main") -> List[str]:
     """Checks every open pull request merged with main, once per (main, head); messages the lane
     registered on the branch, else the project's inbox, for each new failure, one message per pull
     request; a pull request that conflicts goes to conflict(board, project, proj, pull, main, inbox) ->
@@ -142,7 +142,7 @@ def run(board: Board, project: str, main: str, github: Callable[[], GitHub], inb
     check = check or checker_for(proj)
     pulls = gh.pulls()
     lines = pr_review.fetch(proj, pulls)
-    main = trunk_head(proj, main)
+    main = trunk_head(proj, main, branch)
     try:
         proj.resolve(main)
     except ProjectError:
