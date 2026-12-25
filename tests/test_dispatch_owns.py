@@ -456,6 +456,7 @@ class DeepBrief(Base):
 
 class NotePast(Base):
     def test_a_note_past_the_cap_is_the_one_extra_round(self):
+        self.cfg = self.cfg._replace(round_cap=10)
         fixes = [job(kind="fix", round=n, pr=7, head=HEAD, state="blocked") for n in (1, 2)]
         self.handle(FakeHub(raw_pull()), *fixes, extra={"only": [], "note": "one more thing"})
         self.assertEqual(self.disk()[-1]["extra_round"], True)
