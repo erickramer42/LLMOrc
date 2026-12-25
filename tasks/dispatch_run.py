@@ -142,7 +142,9 @@ def _finish(cfg: Config, hub: Hub, rec: dict, pushed: Optional[str], run: Callab
         return dispatch_docs.refuse(cfg, rec, found, Path(rec["worktree"] or "."), run) or found
     rec["head"] = pushed or rec["head"]
     open_others = dispatch_end.others(hub, dispatch_state.read_all(cfg.state_dir), rec)
-    return {"note": None, **(dispatch_end.handle(cfg, hub, rec, open_others) or {"state": "draft"})}
+    tree = rec.get("worktree")
+    look = bool(tree) and not rec.get("report") and dispatch_job.dirty(Path(tree), run)
+    return {"note": None, **(dispatch_end.handle(cfg, hub, rec, open_others, look=look) or {"state": "draft"})}
 
 
 def _reported(cfg: Config, rec: dict, tree: Path, log: Path, run: Callable) -> dict:
@@ -269,7 +271,7 @@ def _kept(cfg: Config, hub: Hub, rec: dict, changes: dict, tree: Path, run: Call
     elif mine and pr and changes.get("state") in KEEPS and dispatch_job.dirty(tree, run):
         out = {"state": "stopped", "stop": dispatch_job.KEPT_STOP,
                "note": _unfinished_note(changes, tree, "kept there for one continued round or a fix round")}
-        if changes["state"] in ("armed", "merge-ready") and not rec["safety"]:
+        if not rec["safety"]:
             try:
                 dispatch_end.disarm_confirmed(hub, pr)
             except dispatch_end.NotUnarmed as exc:

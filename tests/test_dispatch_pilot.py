@@ -255,6 +255,15 @@ class Stops(unittest.TestCase):
                 self.assertEqual(dispatch_retry.pause(out), dispatch_job.KEPT_STOP)
                 self.assertEqual(dispatch_retry._budget_fix(out), not safety)
 
+    def test_a_fix_round_that_ends_on_a_green_pull_request_with_uncommitted_work_is_never_armed(self):
+        hub = FakeHub(raw_pull(branch="dispatch/x"))
+
+        def git(args, **kw):
+            return completed(" ?? stray.txt") if "status" in args else self.git(args, **kw)
+        out = self.go(hub, [assistant("m1", 10), result_event()], run=git, kind="fix")
+        self.assertEqual((out["state"], out["stop"], "arm 7" in hub.calls, hub.pulls[7]["autoMergeRequest"]),
+                         ("stopped", dispatch_job.KEPT_STOP, False, None))
+
     def test_a_clean_exit_with_no_pull_request_stays_blocked(self):
         out = self.go(FakeHub(), [assistant("m1", 10), result_event()])
         self.assertEqual(out["state"], "blocked")
