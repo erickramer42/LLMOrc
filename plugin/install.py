@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional, Tuple
 
 from agent_tools import precheck, trunk
-from plugin import clients, commit_msg_hook, coord_text, exclude, permissions, seed, settings_hooks
+from plugin import clients, commit_msg_hook, coord_text, exclude, permissions, seed, settings_hooks, skill_defaults
 from plugin.hooks import deny_rules
 from tasks import pr_notify, profile_init
 from tasks.board import Board
@@ -156,11 +156,13 @@ def skills_dirs(spec: dict, names: Optional[List[str]] = None) -> List[str]:
 
 
 def planned_files(spec: dict, root: Path, llmorch: str, project: str, names: Optional[List[str]] = None,
-                  state: RepoState = DEFAULT_STATE) -> Dict[Path, str]:
-    """Each skill file's target path and rendered text, in the folders of the chosen clients."""
+                  state: RepoState = DEFAULT_STATE, config: Optional[dict] = None) -> Dict[Path, str]:
+    """Each skill file's target path and rendered text, in the folders of the chosen clients; a skill with a `config` key takes its defaults and the project's block."""
     out = {}
     for skill in spec["skills"]:
         text = render((PLUGIN_DIR / skill["source"]).read_text(encoding="utf-8"), llmorch, project, state).rstrip("\n")
+        if "config" in skill:
+            text = skill_defaults.render(text, skill["config"], state.files, (config or {}).get(skill["config"]))
         for folder in skills_dirs(spec, names):
             out[root / folder / skill["name"] / "SKILL.md"] = f"{text}\n\n{SKILL_MARKER}\n"
     return out
@@ -209,9 +211,19 @@ def _place(files: Dict[Path, str], root: Path, adopt: bool = False) -> Dict[str,
     return done
 
 
-def stale_skills(root: Path, spec: dict, project: str, names: List[str]) -> Tuple[List[str], List[str]]:
+def skill_config(project: str, projects_file: Path) -> dict:
+    """The project's `skills` blocks as skill name to key-value dict; empty when the project does not load."""
+    try:
+        return {k: dict(v) for k, v in load_project(project, projects_file).skills}
+    except (ProjectError, OSError, ValueError):
+        return {}
+
+
+def stale_skills(root: Path, spec: dict, project: str, names: List[str],
+                 projects_file: Optional[Path] = None) -> Tuple[List[str], List[str]]:
     """The skill files at the plugin's paths that differ from its copy now: (marked, unmarked)."""
-    planned = planned_files(spec, root, _relative(REPO_ROOT, root), project, names, repo_state(root))
+    config = skill_config(project, Path(projects_file or projects_path()))
+    planned = planned_files(spec, root, _relative(REPO_ROOT, root), project, names, repo_state(root), config)
     marked, unmarked = [], []
     for path, text in planned.items():
         have = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else text
@@ -320,7 +332,7 @@ def install(repo: str, name: Optional[str] = None, projects_file: Optional[Path]
     project, entry = _profile(root, name, projects_file, profiles_dir, local_review)
     plans = _client_plans(spec, root, names, mcp_entry(spec, llmorch, project, projects_file))
     state = repo_state(root)
-    placed = planned_files(spec, root, llmorch, project, names, state)
+    placed = planned_files(spec, root, llmorch, project, names, state, skill_config(project, projects_file))
     files = _place(placed, root, adopt)
     for path, text, _ in plans.values():
         if text is not None:
