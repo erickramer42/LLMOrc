@@ -162,8 +162,10 @@ class Moved(Base):
 
     def retry(self, rec, moved):
         self.keep(rec)
+        self.calls = []
 
         def git(cmd, **k):
+            self.calls.append(cmd)
             if "rev-list" in cmd:
                 return completed("2\n")
             if "diff" in cmd:
@@ -197,6 +199,44 @@ class Moved(Base):
             dispatch_retry.resume(self.cfg, "x", first, popen=self.popen, run=lambda cmd, **k: completed(""))
         recs = self.disk()
         self.assertEqual((len(recs), recs[-1]["retry"], recs[-1].get("trunk_moved")), (2, "reuse", None))
+
+    def tool_stop(self, merge_code):
+        tree = self.root / "tree"
+        tree.mkdir(exist_ok=True)
+        rec = job(pr=None, head=None, state="unfinished", stop="tool", worktree=str(tree))
+        self.keep(rec)
+        self.calls = []
+
+        def git(cmd, **k):
+            self.calls.append(cmd)
+            if "diff" in cmd:
+                return completed("src/a.py\n")
+            if "log" in cmd:
+                return completed("abc1234\n")
+            if "merge" in cmd and "--abort" not in cmd:
+                return completed("", merge_code)
+            return completed("")
+
+        dispatch_retry.retry_all(self.cfg, FakeHub(), [rec], self.notify, self.said.append, self.popen, git,
+                                 lambda: 64.0, lambda cfg: None)
+        return self.disk()
+
+    def test_a_tool_stop_whose_files_the_trunk_changed_is_merged_with_the_trunk_when_clean_and_continued_once(self):
+        recs = self.tool_stop(0)
+        merges = [c for c in self.calls if "merge" in c]
+        self.assertEqual((len(recs), recs[-1]["continued"], recs[-1].get("trunk_moved")), (2, "tool", None))
+        self.assertEqual([m[-1] for m in merges], [f"origin/{self.cfg.trunk}"])
+        self.assertIn("merged clean", recs[-1]["note"])
+
+    def test_a_tool_stop_whose_merge_with_the_trunk_conflicts_is_undone_and_held(self):
+        recs = self.tool_stop(1)
+        self.assertEqual((len(recs), recs[0]["state"], recs[0]["trunk_moved"]), (1, "unfinished", ["abc1234"]))
+        self.assertEqual([c[-1] for c in self.calls if "merge" in c], [f"origin/{self.cfg.trunk}", "--abort"])
+        self.popen.assert_not_called()
+
+    def test_a_wall_stop_is_never_merged_with_the_trunk(self):
+        self.retry(self.stopped(), True)
+        self.assertEqual([c for c in self.calls if "merge" in c], [])
 
     def test_the_same_stop_with_no_trunk_change_on_its_files_is_continued(self):
         recs = self.retry(self.stopped(), False)

@@ -180,7 +180,8 @@ def _continue(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dis
     if rec["state"] == "stopped" and stop in PAUSES and not _ahead(cfg, rec, run):
         return f"{rec['item']}: not continued after {after}: its branch has no commit"
     moved = [] if rec.get("pr") else dispatch_done.trunk_changed(cfg, rec, run)
-    if moved:
+    merged = bool(moved) and stop == "tool" and dispatch_done.merge_trunk(cfg, rec, run)
+    if moved and not merged:
         dispatch_job.keep_worktree(cfg, Path(rec["worktree"]), run)
         rec.update(state="unfinished", trunk_moved=moved[:5], note=f"{rec['state']} ({stop}); the trunk changed its files since ({', '.join(moved[:5])}): "
                    f"check the item still holds, then `dispatch resume {rec['item']} --project {cfg.project}` continues it in {rec['worktree']}")
@@ -196,7 +197,8 @@ def _continue(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dis
                                     rec["safety"], rec["area"], rec["round"] + 1, rec.get("intent"), rec.get("report", False))
     dispatch_state.carry(new, rec)
     new.update(pr=rec.get("pr"), head=rec.get("head"), lane=f"{cfg.lane_name}{dispatch_state.lane_number(records)}",
-               retry="reuse", prev_worktree=rec["worktree"], continued=stop, note=f"continued by the dispatcher after {after}",
+               retry="reuse", prev_worktree=rec["worktree"], continued=stop,
+               note=f"continued by the dispatcher after {after}" + ("; the trunk, merged clean into the tree first" if merged else ""),
                resume_note=rec.get("resume_note"),
                avoid_call=rec.get("stop_call") if stop == "tool" else None)
     records.append(new)

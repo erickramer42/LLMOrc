@@ -71,3 +71,14 @@ def trunk_changed(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Lis
 def needs(text: str, own: str, known: set, merged: set, together: set) -> Optional[str]:
     """The item a line says it `needs` that exists and has no merged pull request yet; the first one, else None."""
     return next((w for w in (m.lower() for m in NEEDS.findall(text)) if w != own and w in known and w not in merged and w not in together), None)
+
+
+def merge_trunk(cfg: Config, rec: dict, run: Callable = subprocess.run) -> bool:
+    """Whether the trunk's head merged into the kept tree with no conflict; a merge git refuses or stops on is undone, so the tree stays as it was."""
+    tree = str(rec.get("worktree"))
+    out = run(["git", "-C", tree, "merge", "--no-edit", "--no-verify", f"origin/{cfg.trunk}"],
+              capture_output=True, text=True, encoding="utf-8", check=False)
+    if out.returncode == 0:
+        return True
+    run(["git", "-C", tree, "merge", "--abort"], capture_output=True, text=True, encoding="utf-8", check=False)
+    return False
