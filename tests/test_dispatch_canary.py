@@ -12,9 +12,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from tasks import dispatch, dispatch_canary, dispatch_config, dispatch_retry, dispatch_state  # noqa: E402
+from tasks import dispatch, dispatch_canary, dispatch_config, dispatch_reprepare, dispatch_retry, dispatch_state  # noqa: E402
 from tasks.dispatch_config import DispatchError, Prepare  # noqa: E402
-from tests.dispatch_fakes import completed, make_config  # noqa: E402
+from tests.dispatch_fakes import FakeHub, completed, make_config, raw_pull  # noqa: E402
 
 
 class Git:
@@ -300,6 +300,35 @@ class Restart(Base):
         lines = []
         dispatch.status(self.cfg, lines.append)
         self.assertTrue(any(s.startswith("prepare canary: failed at") and "exited 1" in s for s in lines))
+
+    def test_a_kept_fix_round_started_in_a_fill_is_not_started_again_by_the_prepare_restart(self):
+        self.gate()
+        self.canary()
+        first = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", False, None)
+        first.update(state="held", pr=7, head="a" * 40, ended=dispatch_state.stamp(), lane="dispatch1", client_started=True)
+        dispatch_state.write(self.cfg.state_dir, first)
+        fix = dispatch_state.new_record("x", "fix", "do x", "sonnet", "high", False, None, 1)
+        fix.update(state="blocked", pr=7, head="a" * 40, ended=dispatch_state.stamp(), lane="dispatch1", client_started=False,
+                   note="the job could not run: dispatch.prepare (bash) exited 1", prepare_failed=True, prepare_trunk="a" * 40,
+                   fix_due="red", fix_due_asked=True)
+        dispatch_state.write(self.cfg.state_dir, fix)
+        hub = FakeHub(raw_pull(number=7, head="a" * 40, branch="dispatch/x"))
+        def run(args, **kw):
+            return completed("3\n") if args[0] == "git" and "rev-list" in args else self.git(args, **kw)
+
+        dispatch.fill(self.cfg, self.said.append, popen=self.popen, run=run, free=lambda: 64.0, hub=hub, notify=lambda key, text: "")
+        recs = [r for r in dispatch_state.read_all(self.cfg.state_dir) if r["item"] == "x"]
+        self.assertEqual(len(self.spawned("job")), 1)
+        self.assertEqual([(r["round"], r["kind"], r.get("retry"), r.get("fix_asked")) for r in recs][-1], (2, "fix", None, True))
+
+    def test_a_prepare_restart_never_writes_over_a_round_already_on_disk(self):
+        rec = self.block("x")
+        later = dispatch_state.new_record("x", "fix", "do x", "sonnet", "high", False, None, 1)
+        later.update(state="running", note="kept")
+        dispatch_state.write(self.cfg.state_dir, later)
+        said = dispatch_reprepare._again(self.cfg, FakeHub(), rec, [rec], "k@2026-12-25T01:00:00", self.popen, self.git)
+        self.assertIn("has started already", said)
+        self.assertEqual((len(self.spawned("job")), self.latest("x")["note"]), (0, "kept"))
 
 
 if __name__ == "__main__":
