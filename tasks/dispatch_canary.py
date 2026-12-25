@@ -9,8 +9,16 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from agent_tools import build_lock, lane_status
-from tasks import dispatch_env, dispatch_job, dispatch_prepare, dispatch_run, dispatch_state
-from tasks.dispatch_config import Config
+from tasks import (
+    dispatch_env,
+    dispatch_job,
+    dispatch_prepare,
+    dispatch_run,
+    dispatch_runtime,
+    dispatch_state,
+    profile_pin,
+)
+from tasks.dispatch_config import Config, DispatchError, live_prepare
 from tasks.dispatch_job import JobError
 
 FILE = "prepare-canary.json"
@@ -52,12 +60,29 @@ def watched(cfg: Config) -> list:
     return named + [p for p in cfg.prepare.watch if p not in named]
 
 
-def key(cfg: Config, run: Callable = subprocess.run) -> Optional[str]:
+def live(cfg: Config) -> Optional[Config]:
+    """The config with the dispatch.prepare block of the live projects file, so a runner's pinned copy and the main checkout key the
+    canary alike; the config itself outside a runtime snapshot, None when the live file cannot be read."""
+    if profile_pin.read_path(cfg.projects_file) == cfg.projects_file:
+        return cfg
+    try:
+        return cfg._replace(prepare=live_prepare(cfg))
+    except DispatchError:
+        return None
+
+
+def holding(cfg: Config) -> list:
+    """The folder a running canary's process runs from, which prune keeps; empty when none runs."""
+    state = read(cfg)
+    return [Path(state["root"])] if state.get("state") == "running" and state.get("root") and _alive(state) else []
+
+
+def key(cfg: Config, run: Callable = subprocess.run, own: bool = False) -> Optional[str]:
     """A short hash of the dispatch.prepare block, the git object of each prepare file at origin/<trunk> and the orchestrator checkout's
-    HEAD (the sha a runner's snapshot pins); None when git cannot read one of them."""
+    HEAD (the sha a runner's snapshot pins), or with `own` the HEAD of the code this process runs; None when git cannot read one of them."""
     parts = [dispatch_prepare.fingerprint(cfg)]
     parts += [_rev(run, cfg.repo, f"origin/{cfg.trunk}:{p}") for p in watched(cfg)]
-    parts.append(_rev(run, dispatch_env.main_root(dispatch_env.REPO_ROOT, run), "HEAD"))
+    parts.append(_rev(run, dispatch_env.REPO_ROOT if own else dispatch_env.main_root(dispatch_env.REPO_ROOT, run), "HEAD"))
     if None in parts:
         return None
     return hashlib.sha256(json.dumps(parts).encode("utf-8")).hexdigest()[:16]
@@ -77,6 +102,9 @@ def passed(cfg: Config) -> Optional[str]:
 def gate(cfg: Config, run: Callable = subprocess.run, popen: Callable = subprocess.Popen) -> Optional[str]:
     """The hold text while the canary has not passed for the current key, None once it has or nothing is configured. With no pass or
     failure on record for the key and no canary running, it starts one. The caller holds the start lock, after the trunk's fetch."""
+    cfg = live(cfg)
+    if cfg is None:
+        return "the prepare canary's key cannot be read (the live projects file cannot be read); the next fill reads it again"
     if cfg.prepare is None:
         return None
     now = key(cfg, run)
@@ -97,7 +125,7 @@ def gate(cfg: Config, run: Callable = subprocess.run, popen: Callable = subproce
         return (f"the prepare canary {how} on a fresh tree of origin/{cfg.trunk} at {str(state.get('trunk'))[:9]}: {state.get('error')}; "
                 f"it runs again at the first fill after {due.isoformat(timespec='minutes')}, or sooner when the dispatch.prepare block, "
                 "the trunk's prepare files or the runtime snapshot change")
-    started = _start(cfg, now, state, popen)
+    started = _start(cfg, now, state, popen, run)
     return None if read(cfg).get("open") else started
 
 
@@ -121,18 +149,19 @@ def _log(cfg: Config) -> Path:
     return cfg.state_dir / "logs" / f"{ITEM}.runner.log"
 
 
-def _start(cfg: Config, now: str, was: dict, popen: Callable) -> str:
+def _start(cfg: Config, now: str, was: dict, popen: Callable, run: Callable) -> str:
     token = dispatch_state.stamp()
     keep = {"open": _open(was), "lost_runs": was.get("lost_runs", 0) if (was.get("key"), was.get("state")) == (now, "lost") else 0}
     _write(cfg, {"key": now, "state": "running", "at": token, **keep})
     try:
-        pid = dispatch_run.detach(cfg, ["canary"], _log(cfg), popen)
+        root = dispatch_runtime.pin(cfg, run)
+        pid = dispatch_run.detach(cfg, ["canary"], _log(cfg), popen, root)
     except OSError as exc:
         _write(cfg, {"key": now, "state": "lost", "at": token, "error": f"the canary could not start: {exc}", **keep})
         return f"the prepare canary could not start ({exc}); the next fill starts it again"
     state = read(cfg)
     if state.get("at") == token and state.get("state") == "running":
-        _write(cfg, {**state, "pid": pid, "start": lane_status.start_time(pid)})
+        _write(cfg, {**state, "pid": pid, "start": lane_status.start_time(pid), "root": str(root)})
     lost = f" (its last run was {was['state']}: {was['error']})" if was.get("state") in ("lost", "failed") and was.get("error") else ""
     return (f"the prepare canary starts on a fresh tree of origin/{cfg.trunk} (key {now}){lost}; fills hold until it passes, "
             f"log {_log(cfg)}")
@@ -163,11 +192,14 @@ def run_canary(cfg: Config, proj, run: Callable = subprocess.run) -> dict:
     tree = cfg.worktree_root / f"{cfg.lane_name}-{ITEM}"
     outcome = {"state": "lost", "error": "the canary ended before it ran"}
     try:
+        cfg = live(cfg)
+        if cfg is None:
+            raise JobError("the live projects file cannot be read")
         dispatch_job.fetch(cfg, run=run)
         trunk = dispatch_prepare.trunk_head(cfg, cfg.repo, run)
         if trunk is None:
             raise JobError(f"origin/{cfg.trunk} cannot be read")
-        outcome.update(key=key(cfg, run) or state.get("key"), trunk=trunk)
+        outcome.update(key=key(cfg, run, own=True) or state.get("key"), trunk=trunk)
         _fresh(cfg, tree, trunk, run)
         dispatch_prepare.execute(cfg, proj, {"item": ITEM, "branch": cfg.trunk}, tree, run)
         outcome.update(state="passed", error="")

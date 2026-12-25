@@ -59,6 +59,7 @@ class Config(NamedTuple):
     prices: Tuple[Tuple[str, Tuple[Tuple[str, float], ...]], ...] = ()
     fix_rounds: int = 2
     resume_max: int = 2
+    round_cap: int = 3
     max_open: int = 4
     batch_max: int = 1
     per_area: int = 1
@@ -313,7 +314,7 @@ def _admission(value, name: str) -> Tuple[bool, Optional[str]]:
 
 def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: Optional[Path] = None) -> Config:
     keys = ("client", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
-            "budgets", "prices", "fix_rounds", "resume_max", "max_open", "batch_max", "per_area", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "task_note",
+            "budgets", "prices", "fix_rounds", "round_cap", "resume_max", "max_open", "batch_max", "per_area", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "task_note",
             "pause_fill", "prepare", "admission", "fix_models", "docs", "area_trees", "warm_pool")
     name = proj.name
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client", "settings_flag"} <= set(entry):
@@ -346,13 +347,22 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
         trunk=_word(entry, "trunk", "main", name, r"[\w./-]+"), min_free_gb=_free(entry, name), wait_gpu=_gpu(entry, name), task_note=_note(entry.get("task_note"), name),
         pause_fill=_pause(entry, name), area_trees=_areas(entry, name), warm_pool=_pool(entry.get("warm_pool"), name), prepare=_prepare(entry.get("prepare"), name),
         allowed_tools=_tools(entry.get("allowed_tools"), name), budgets=_budgets(entry.get("budgets"), name), prices=_prices(entry.get("prices"), name),
-        fix_rounds=_count(entry, "fix_rounds", 2, name), resume_max=_count(entry, "resume_max", 2, name), max_open=_count(entry, "max_open", 4, name), batch_max=_count(entry, "batch_max", 1, name), per_area=_count(entry, "per_area", 1, name),
+        fix_rounds=_count(entry, "fix_rounds", 2, name), round_cap=_count(entry, "round_cap", 3, name), resume_max=_count(entry, "resume_max", 2, name), max_open=_count(entry, "max_open", 4, name), batch_max=_count(entry, "batch_max", 1, name), per_area=_count(entry, "per_area", 1, name),
         deny_file=_path(entry, "deny_file", base, name) if deny else None,
         report_to=report or (coord.coordinator if coord else None),
         role_env=coord.role_env if coord else None,
         state_env=((name.upper().replace("-", "_") + "_STATE_DIR", str(coord.state_dir)),) if coord else (),
         safety_globs=coord.safety_globs if coord else (), safety_label=coord.safety_label if coord else None,
         report_lines=coord.report_lines if coord else 6)
+
+
+def live_prepare(cfg: Config) -> Optional[Prepare]:
+    """The dispatch.prepare block of the live projects file, read from the file itself and not from a runtime snapshot's copy."""
+    try:
+        entry = json.loads(Path(cfg.projects_file).read_text(encoding="utf-8"))["projects"][cfg.project]["dispatch"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise DispatchError(f"project {cfg.project!r}: the live projects file cannot be read: {exc}") from None
+    return _prepare(entry.get("prepare"), cfg.project)
 
 
 def load(name: str, path: Optional[Path] = None) -> Config:

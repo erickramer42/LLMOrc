@@ -145,7 +145,7 @@ def attempt(project: str, proj: Project, pull: dict, main: str, check: main_prec
 
 
 def handle(board: Board, project: str, proj: Project, pull: dict, main: str, inbox: Optional[Path],
-           check: main_precheck.Checker = main_precheck.cheap) -> Tuple[List[str], bool]:
+           check: Optional[main_precheck.Checker] = None) -> Tuple[List[str], bool]:
     """Acts on a pull request found conflicting with main, once per head: (log lines, settled).
     A pull request not settled (an unsent message, a failed try under TRIES) is tried again."""
     where, key = state_path(board, project), str(pull["number"])
@@ -156,7 +156,7 @@ def handle(board: Board, project: str, proj: Project, pull: dict, main: str, inb
         return [], True
     tries, lines, settled = int(prior.get("tries") or 0), [], True
     try:
-        log, message = attempt(project, proj, pull, main, check)
+        log, message = attempt(project, proj, pull, main, check or main_precheck.checker_for(proj))
         lines.append(log)
     except (ProjectError, conflicts.ConflictsError, precheck.PrecheckError, OSError) as exc:
         tries, settled = tries + 1, False

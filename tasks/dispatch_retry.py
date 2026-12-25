@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
 from tasks import (
+    dispatch_cap,
     dispatch_done,
     dispatch_end,
     dispatch_gate,
@@ -138,7 +139,10 @@ def start(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatc
     """One retry of a faulted job, or its block when it was retried before; a job paused at its wall or token budget, one with
     a pull request stopped on uncommitted work, or one whose lost, failed or tool-stopped round left uncommitted work, is
     continued once in its own worktree instead (never a
-    safety job with a pull request, whose push would void its cold read); what happened, said in a line."""
+    safety job with a pull request, whose push would void its cold read); a job with a pull request whose lineage is at its
+    round cap is blocked instead of any of these; what happened, said in a line."""
+    if rec.get("pr") and dispatch_cap.reached(cfg, records, rec["item"]):
+        return dispatch_cap.block(cfg, rec, notify, hub)
     if pause(rec):
         return _continue(cfg, hub, rec, records, notify, popen, run, pause(rec))
     kept = rec.get("worktree")
@@ -318,7 +322,10 @@ def _new_round(cfg: Config, rec: dict, popen: Callable, note: str, verb: str, **
 
 
 def _round(cfg: Config, rec: dict, popen: Callable, note: str, verb: str, disk: List[dict], **fields) -> str:
-    """The next round of a task in the kept worktree; the caller holds the start lock and has passed the start gate."""
+    """The next round of a task in the kept worktree, or its block when the job has a pull request and its lineage is at its
+    round cap; the caller holds the start lock and has passed the start gate."""
+    if rec.get("pr") and dispatch_cap.reached(cfg, disk, rec["item"]):
+        return dispatch_cap.block(cfg, rec)
     kept = rec["worktree"]
     new = dispatch_state.new_record(rec["item"], "task", rec["text"], rec["model"], rec["effort"], rec["safety"],
                                     rec["area"], rec["round"] + 1, rec.get("intent"), rec.get("report", False))

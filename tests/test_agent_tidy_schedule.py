@@ -319,7 +319,7 @@ class CommandTests(ScheduleCase):
         self.assertIn("never reaps", err)
 
     def test_install_prints_the_scheduled_task_and_registers_nothing(self):
-        status, out, _ = self.call("--install")
+        status, out, _ = self.call("--install", "--os", "windows")
         self.assertEqual(status, 0)
         self.assertIn('schtasks /Create /F /TN "llmorch prune havne"', out)
         self.assertIn("tidy --scheduled --project havne --apply", out)

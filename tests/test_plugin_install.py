@@ -49,17 +49,17 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(json.loads(self.projects.read_text(encoding="utf-8"))["projects"]["toy-repo"]["root"],
                          "Toy Repo")
         skills = sorted(p.relative_to(self.repo).as_posix() for p in self.repo.rglob("SKILL.md"))
-        self.assertEqual(skills, [f"{SKILLS}/llmorch-{s}/SKILL.md" for s in ("pre-land", "precheck", "review-pr")])
+        self.assertEqual(skills, [f"{SKILLS}/llmorch-{s}/SKILL.md" for s in ("docs", "pre-land", "precheck", "review-pr", "review")])
         texts = [(self.repo / s).read_text(encoding="utf-8") for s in skills]
         self.assertFalse(any("{llmorch}" in t or "{project}" in t for t in texts))
-        self.assertTrue(all("--project toy-repo" in t for t in texts))
+        self.assertTrue(all("--project toy-repo" in t for s, t in zip(skills, texts) if "-docs/" not in s and "-review/" not in s))
         entry = json.loads((self.repo / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]["llmorch"]
         self.assertEqual(entry["env"], {"LLMORCH_PROJECTS_FILE": self.projects.resolve().as_posix()})
         self.assertTrue(entry["args"][0].endswith("/mcp_server"))
         before = self.snapshot()
         again = self.install(name="other")
         self.assertEqual((again["project"], again["entry"], again["mcp"]["mcp-json"]["llmorch"]), ("toy-repo", "unchanged", "unchanged"))
-        self.assertEqual(len(again["skills"]["unchanged"]), 3)
+        self.assertEqual(len(again["skills"]["unchanged"]), 5)
         self.assertEqual(self.snapshot(), before)
 
     def test_existing_files_and_entries_are_kept_and_other_servers_merged(self):

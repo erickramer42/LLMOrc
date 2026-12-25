@@ -10,7 +10,9 @@
   "skills": [
     {"name": "llmorch-review-pr", "source": "skills/review-pr/SKILL.md"},
     {"name": "llmorch-precheck", "source": "skills/precheck/SKILL.md"},
-    {"name": "llmorch-pre-land", "source": "skills/pre-land/SKILL.md"}
+    {"name": "llmorch-pre-land", "source": "skills/pre-land/SKILL.md"},
+    {"name": "llmorch-docs", "source": "skills/docs/SKILL.md", "config": "docs"},
+    {"name": "llmorch-review", "source": "skills/review/SKILL.md", "config": "review"}
   ],
   "mcpServers": {
     "llmorch": {"type": "stdio", "command": "python", "args": ["{llmorch}/mcp_server"]}

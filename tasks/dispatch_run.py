@@ -11,6 +11,7 @@ from agent_tools import build_lock, lane_config, lane_status
 from tasks import (
     dispatch_batch_run,
     dispatch_budget,
+    dispatch_cap,
     dispatch_detach,
     dispatch_docs,
     dispatch_done,
@@ -80,7 +81,13 @@ def spawn(cfg: Config, rec: dict, popen: Callable = subprocess.Popen, pin: Optio
 
 def launch(cfg: Config, rec: dict, popen: Callable = subprocess.Popen) -> bool:
     """The record written as running and its runner spawned from its pinned snapshot; a spawn that fails ends the record
-    blocked, and False. Called under the start lock, which every snapshot's make and prune runs under."""
+    blocked, and False; so does a fix round of a lineage at its round cap, whatever path built it. Called under the start
+    lock, which every snapshot's make and prune runs under."""
+    if rec["kind"] == "fix" and dispatch_cap.reached(cfg, dispatch_state.read_all(cfg.state_dir), rec["item"]):
+        rec.update(state="blocked", stop=dispatch_state.ROUND_CAP, note=f"{dispatch_cap.reason(cfg)}: {dispatch_cap.HAND}",
+                   ended=dispatch_state.stamp(), client_started=False)
+        dispatch_state.write(cfg.state_dir, rec)
+        return False
     dispatch_state.write(cfg.state_dir, rec)
     try:
         rec["runner_pid"] = spawn(cfg, rec, popen)
@@ -481,11 +488,14 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     known = {(r["item"], r["round"]): r for r in [*records, *disk]}.values()
     fixes = [r for r in known if r["item"] == rec["item"] and r["kind"] == "fix" and not r.get("retry") and not r.get("config")
              and dispatch_state.spent(r)]
-    scope = _scope(hub, cfg, rec, fixes, extra) if extra else {}
+    capped = dispatch_cap.reached(cfg, list(known), rec["item"])
+    scope = _scope(hub, cfg, rec, fixes, extra) if extra and not capped else {}
     settled = None if scope else _unneeded(cfg, hub, rec, problem)
     if settled:
         dispatch_end.update(cfg.state_dir, rec, settled)
         return f"#{rec['pr']}: nothing to fix, {rec['state']}"
+    if capped:
+        return f"no fix job for #{rec['pr']}: " + dispatch_cap.block(cfg, rec, notify, hub)
     hand = {} if extra or asked else dispatch_hc.fields(cfg, hub, rec, list(known), fixes, problem)
     if isinstance(hand, str):
         return _hand_held(cfg, rec, hand)

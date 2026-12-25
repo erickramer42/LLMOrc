@@ -126,14 +126,16 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
          machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait, scheduled: bool = False,
          admission: Optional[dispatch_admit.Admission] = None) -> int:
     """Starts a runner for each item that has a free slot and passes admission; returns the number started. A scheduled run
-    reads the queue and the job records first and returns at once when no queued item has a free slot."""
+    reads the queue and the job records first; with no queued item in a free slot it still settles the records and runs the
+    retries, restarts and resumes, and starts nothing."""
     admission = admission or dispatch_admit.Admission(cfg, hub)
     why = stop_writes.reason(project=cfg.project, repo=cfg.github)
     if why and not dry:
         say(f"fill starts nothing: {why}")
         return 0
-    if scheduled and (dispatch_hold.fill_paused(cfg) or not slot_free(cfg)):
+    if scheduled and dispatch_hold.fill_paused(cfg):
         return 0
+    idle = scheduled and not slot_free(cfg)
     with dispatch_state.start_lock(cfg.state_dir):
         records = dispatch_state.read_all(cfg.state_dir)
         if not dry:
@@ -147,6 +149,8 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
             dispatch_retry.retry_all(cfg, hub, records, notify or notifier(cfg), say, popen, run, free, machine)
             dispatch_reprepare.retry(cfg, hub, records, say, popen, run, free, machine)
             dispatch_reprepare.memory_retry(cfg, hub, records, say, popen, run, free, machine, notify or notifier(cfg))
+            if idle:
+                return 0
             queue = queue_of(cfg)
             dispatch_batch_run.settle(cfg, records, queue.items, hub, notify or notifier(cfg), say, _waits_retry(records),
                                       queue.landed)

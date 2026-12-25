@@ -75,14 +75,16 @@ def _pin_profile(cfg: Config, tree: Path) -> None:
 
 def prune(cfg: Config, records: List[dict], run: Callable = subprocess.run, root: Optional[Path] = None,
           keep: Iterable[Path] = (), live: Callable[[dict], bool] = dispatch_state.live) -> List[Path]:
-    """Each snapshot no live job's record names removed, the one this process runs from kept; the removed ones. A snapshot
+    """Each snapshot no live job's record names removed, the one this process runs from and the one a running prepare canary runs from kept; the removed ones. A snapshot
     that cannot be removed now (a file in it still open) stays for the next prune; its logs folder is copied to runtime-logs/ in
     the state folder first, since the agent tools write their logs under the root they run from."""
+    from tasks import dispatch_canary
+
     base = folder(cfg)
     if not base.is_dir():
         return []
     used = {Path(r["runtime"]).resolve() for r in records if r.get("runtime") and live(r)}
-    used |= {Path(p).resolve() for p in keep} | {dispatch_env.REPO_ROOT.resolve()}
+    used |= {Path(p).resolve() for p in (*keep, *dispatch_canary.holding(cfg))} | {dispatch_env.REPO_ROOT.resolve()}
     trees = [t for t in sorted(base.iterdir()) if t.is_dir() and t.resolve() not in used]
     if not trees:
         return []

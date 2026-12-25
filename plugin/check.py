@@ -134,7 +134,7 @@ def check(repo: str, project: Optional[str] = None, fixture_path: Path = FIXTURE
             "unlayered": unlayered(root, project, projects_file), "commit_msg_hook": _hook(root),
             "attribution": attribution(root, install.manifest()),
             "hooks": stale_hooks(root, project, projects_file),
-            "skills": skills(root, install.manifest(), project, list(entries))}
+            "skills": skills(root, install.manifest(), project, list(entries), projects_file)}
 
 
 def stale_hooks(root: Path, project: str, projects_file: Path) -> Dict[str, object]:
@@ -159,9 +159,9 @@ def attribution(root: Path, spec: dict, user: Optional[Path] = None) -> Dict[str
         "note": "neither the project's settings nor yours set attribution: run install, or install --user-attribution-off"})}
 
 
-def skills(root: Path, spec: dict, project: str, names: List[str]) -> Dict[str, object]:
+def skills(root: Path, spec: dict, project: str, names: List[str], projects_file: Optional[Path] = None) -> Dict[str, object]:
     """The skill files at the plugin's paths that differ from its copy, marked (stale) and unmarked; a report with the fix when any does."""
-    stale, unmarked = install.stale_skills(root, spec, project, names)
+    stale, unmarked = install.stale_skills(root, spec, project, names, projects_file)
     return {"stale": stale, "unmarked": unmarked,
             **({"note": "an installed skill differs from the plugin's copy: rerun plugin install"} if stale else {}),
             **({"unmarked_note": "an unmarked skill file differs from the plugin's copy: rerun plugin install --adopt"} if unmarked else {})}

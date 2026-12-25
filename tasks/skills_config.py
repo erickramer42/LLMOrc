@@ -11,9 +11,9 @@ MANIFEST = Path(__file__).resolve().parent.parent / "plugin" / "plugin.json"
 
 
 def known() -> Tuple[str, ...]:
-    """The config names the manifest's coordination skills read."""
-    items = json.loads(MANIFEST.read_text(encoding="utf-8"))["coordination"]["skills"]
-    return tuple(i["config"] for i in items if "config" in i)
+    """The config names the manifest's skills read: the coordination skills and the install skills."""
+    spec = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    return tuple(i["config"] for i in [*spec["coordination"]["skills"], *spec["skills"]] if "config" in i)
 
 
 def parse(entry, name: str) -> Config:
