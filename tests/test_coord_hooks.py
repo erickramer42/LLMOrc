@@ -725,8 +725,8 @@ class DenyFileTests(CoordCase):
             ("a bad regex", {"rules": [{**good, "match": "("}]}, "is not a regular expression"),
             ("a bad unless", {"rules": [{**good, "unless": "["}]}, "unless is not a regular expression"),
             ("a bad unless_whole", {"rules": [{**good, "unless_whole": "("}]}, "unless_whole is not a regular expression"),
-            ("ask as text", {"rules": [{**good, "ask": "yes"}]}, "unless_clean and people_only take true or false"),
-            ("people_only as text", {"rules": [{**good, "people_only": "yes"}]}, "unless_clean and people_only take true or false"),
+            ("ask as text", {"rules": [{**good, "ask": "yes"}]}, "people_only and live_branch take true or false"),
+            ("people_only as text", {"rules": [{**good, "people_only": "yes"}]}, "people_only and live_branch take true or false"),
         ]
         for label, body, fragment in cases:
             with self.subTest(label):
