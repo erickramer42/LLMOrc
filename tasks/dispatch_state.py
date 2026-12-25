@@ -107,7 +107,7 @@ def read_all(state_dir: Path) -> List[dict]:
             if isinstance(rec, dict) and {"item", "round", "state"} <= set(rec):
                 out.append(rec)
     by_round = {(r["item"], r["round"]): r for r in out}
-    out = [r for r in out if not void(r, by_round.get((r["item"], r["round"] - 1)))]
+    out = [r for r in out if not void(r, by_round.get((r["item"], r["round"] - 1))) and r.get("settled_under") is None]
     return sorted(out, key=lambda r: (r.get("started") or "", r["round"]))
 
 

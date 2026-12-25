@@ -1,6 +1,7 @@
 """Batches: the jobs of one area on one batch branch, the one pull request at the batch's close, and what never batches."""
 
 import clean_env  # noqa: F401  # isort: skip
+import json
 import subprocess
 import sys
 import tempfile
@@ -276,6 +277,49 @@ class Finish(Base):
         other = member("c", "blocked", worktree=str(tree), note="the batch job pushed no branch")
         self.assertIn("no recheck", dispatch_batch_run.recheck(self.cfg, other, run, dispatch_run._pushed))
         self.assertEqual(dispatch_m68.record_steps("b", [got])[0].kind, "recheck")
+
+    def test_recheck_takes_the_blocked_round_under_a_retry_a_person_stopped_and_settles_the_retry(self):
+        tree, retry_tree = self.root / "tree", self.root / "retry"
+        tree.mkdir()
+        retry_tree.mkdir()
+        note = f"the batch branch {BRANCH} did not fast-forward to aaaaaaa: git push did not finish (TimeoutExpired)"
+        ahead = {"n": "0"}
+
+        def run(cmd, **kw):
+            if "ls-remote" in cmd:
+                return completed(f"{HEAD}\trefs/heads/{BRANCH}\n")
+            if "rev-list" in cmd:
+                return completed(ahead["n"] if cmd[-1].endswith("..HEAD") else "2")
+            return completed("")
+
+        cases = [
+            ("a person's stop", {}, "batched"),
+            ("failed, not stopped", dict(state="failed"), "not stopped by a person"),
+            ("a tool stop", dict(stop="tool"), "not stopped by a person"),
+            ("another head", dict(moved=OTHER), "pushed or committed"),
+            ("a commit past the head", dict(ahead="3"), "pushed or committed"),
+        ]
+        for name, change, want in cases:
+            with self.subTest(name):
+                ahead["n"] = change.pop("ahead", "0")
+                first = member("b", "blocked", worktree=str(tree), base=BRANCH, note=note, transient=True, body="fix(x): kept")
+                second = member("b", "stopped", round=1, worktree=str(retry_tree), base=BRANCH, retry="fresh",
+                                note="retry after blocked", minute=5)
+                second.update(stop="person", head=HEAD)
+                second.update({k: v for k, v in change.items() if k != "moved"}, **({"head": change["moved"]} if "moved" in change else {}))
+                for rec in (first, second):
+                    dispatch_state.write(self.cfg.state_dir, rec)
+                with mock.patch.object(dispatch_run, "_pushed", return_value=HEAD):
+                    line = dispatch_batch_run.recheck(self.cfg, dict(second), run, dispatch_run._pushed, [first, second])
+                round_one = json.loads(dispatch_state.record_path(self.cfg.state_dir, second).read_text(encoding="utf-8"))
+                if want == "batched":
+                    self.assertIn("batched at", line)
+                    self.assertEqual((self.disk()["b"]["state"], self.disk()["b"]["round"]), ("batched", 0))
+                    self.assertEqual((round_one["state"], round_one["settled_under"]), ("dropped", 0))
+                    self.assertEqual([r["item"] for r in dispatch_batch.forming(dispatch_state.read_all(self.cfg.state_dir))["x-1"]], ["b"])
+                else:
+                    self.assertIn(want, line)
+                    self.assertEqual((self.disk()["b"]["state"], round_one["state"]), (change.get("state", "stopped"), change.get("state", "stopped")))
 
     def test_the_batch_branch_is_not_moved_when_the_member_did_not_end_well(self):
         cases = [
