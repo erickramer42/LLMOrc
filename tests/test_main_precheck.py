@@ -167,6 +167,36 @@ class MainPrecheck(unittest.TestCase):
         self.run_once(main)
         self.assertEqual(len(self.sent), 1)
 
+    def test_a_check_that_did_not_run_goes_to_the_inbox_once_and_to_no_lane(self):
+        def silent(repo, main):
+            def runner(argv, cwd, env):
+                return (1, "") if any(w.endswith("docs_lint.py") for w in argv) else (0, "")
+            return precheck.check(repo, f"{main}..HEAD", run=runner, env={}, tidy=False)
+
+        cases = [("empty", precheck.Result("docs_lint", "error", ["did not run: exit 1; no output"]), 0, 1),
+                 ("a finding", precheck.Result("docs_lint", "fail", ["a.md:1: bad"]), 1, 0)]
+        for name, result, failing, faulty in cases:
+            with self.subTest(name):
+                self.assertEqual(len(main_precheck.failures([result])), failing)
+                self.assertEqual(len(main_precheck.faults([result])), faulty)
+        main, _ = self.setup_prs(10, 11, 11)
+        gh = SimpleNamespace(pulls=lambda: self.pulls)
+        inbox = Path(self.tmp.name) / "inbox.json"
+        with mock.patch.object(main_precheck.pr_review, "github_project", return_value=self.clone.project()), \
+                mock.patch.object(main_precheck.pr_review, "fetch", return_value=[]), \
+                mock.patch.object(main_precheck.pr_ci, "lane_waiters", return_value=["llmorc2"]) as waiters, \
+                mock.patch.object(main_precheck.pr_ci, "deliver", side_effect=AssertionError("a lane got it")), \
+                mock.patch.object(main_precheck.pr_ci, "send_texts",
+                                  side_effect=lambda w, texts: self.sent.extend(texts) or ""):
+            main_precheck.run(self.board, "havne", main, lambda: gh, inbox, check=silent)
+            again = self.clone.commit("z\n", "docs/other.md")
+            main_precheck.run(self.board, "havne", again, lambda: gh, inbox, check=silent)
+        self.assertEqual(len(self.sent), 1, self.sent)
+        self.assertIn("tool fault", self.sent[0])
+        self.assertIn("#250", self.sent[0])
+        self.assertIn("docs_lint", self.sent[0])
+        waiters.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
