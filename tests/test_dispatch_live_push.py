@@ -70,6 +70,7 @@ class LivePushTests(CoordCase):
             "git push origin +dispatch/x", "git push origin +HEAD:dispatch/x", "git push origin +HEAD:refs/heads/dispatch/x",
             "git push origin --delete dispatch/x", "git push -d origin dispatch/x", "git push origin :dispatch/x",
             "git push origin :refs/heads/dispatch/x", "git push origin 'dispatch/x' --force",
+            "git push --mirror origin dispatch/x", "git push origin --mirror dispatch/x", "git push --prune origin dispatch/x",
         ]:
             with self.subTest(command):
                 code, err = self.push(command)
@@ -78,7 +79,7 @@ class LivePushTests(CoordCase):
 
     def test_a_plain_push_to_a_branch_with_no_live_job_is_allowed(self):
         self.project()
-        for command in ["git push origin dispatch/x", "git push -u origin HEAD:dispatch/x", "git push origin HEAD:refs/heads/dispatch/x",
+        for command in ["git push origin dispatch/x", "git push origin HEAD:dispatch/x", "git push -u origin HEAD:dispatch/x", "git push origin HEAD:refs/heads/dispatch/x",
                         "git push origin feat/x -u", "git push origin dispatch/x && ls -d ."]:
             with self.subTest(command):
                 self.assertEqual(self.push(command)[0], 0, command)

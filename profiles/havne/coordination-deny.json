@@ -39,7 +39,7 @@
       "tools": [
         "shell"
       ],
-      "match": "\\bgit\\b[^;&|\\n]*\\spush\\b(?=[^;&|\\n]*(?:^|[\\s:+]|refs/heads/)dispatch/)(?=[^;&|\\n]*(?:\\s--force|\\s--delete\\b|\\s-[a-zA-Z]*[fd][a-zA-Z]*(?=\\s|$)|\\s[\"']?[+:]\\S))",
+      "match": "\\bgit\\b[^;&|\\n]*\\spush\\b(?=[^;&|\\n]*(?:^|[\\s:+]|refs/heads/)dispatch/)(?=[^;&|\\n]*(?:\\s--(?:force|mirror|prune)|\\s--delete\\b|\\s-[a-zA-Z]*[fd][a-zA-Z]*(?=\\s|$)|\\s[\"']?[+:]\\S))",
       "people_only": true,
       "message": "never force, rewrite or delete a dispatch/* branch (--force, --force-with-lease, -f, a + refspec, --delete, :branch): push a plain fast-forward while no job is live on it (ADR-0143)"
     },
