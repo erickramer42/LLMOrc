@@ -45,3 +45,36 @@ two of the three checklist-only classes (`count_under_error`, `start_before_gui_
 runs each. All met: the setting is a candidate for one measurement on corpus v3 (held out), nothing ships from this entry, and j16
 stays inside the setting. Otherwise not a candidate, and the result says per cause (the two fact lines, question 5's gating, j16)
 what it changed against M-69, so a fix that did not work can be cut alone.
+
+## M-73: Dispatcher Jobs That Finish Unattended After the Prepare Fix
+
+Status: Registered 2026-12-24, before any sample. The sample starts with the first Havne dispatch item started after the prepare
+canary (a failed `dispatch.prepare` holds new starts and restarts the jobs it blocked with no person's step) is live in the main
+checkout. No sample yet. The result is recorded once all 20 items have an outcome or a person's step.
+Registered: pending
+
+Question: with the prepare cause of [M-70](measurements-70-71.md#m-70-dispatcher-jobs-that-finish-unattended-after-the-intervention-fixes)'s
+first 20 items fixed in the dispatcher, do Havne's dispatch jobs reach a mergeable pull request with no person stepping in, often
+enough to take dispatch-llmorch off hold?
+
+Sample: Havne dispatch items (ADR-0143) started after the prepare canary is live, the first 20, or every item started within 14
+days if fewer than 20 start; fix, retry and resume rounds count toward their item. Absolute only, no lane baseline. M-70 is
+recorded and its sample is closed. LLMOrchestrator's own dispatch items are not in the sample.
+
+Counts, exclusions and measures: as M-70, unchanged. An item is unattended when its pull request reaches merge-ready with no manual
+`dispatch fix`, `resume`, `drop`, `answer`, slug re-tag, push or close by a person; the hold-arm hand check, and the review that
+posts its findings, are not interventions; retries, resumes and fix rounds the dispatcher starts itself are not. Two shares are
+reported: the M-68 rule share (unattended over all items) and the counted share (unattended over counted items). The closed list of
+excluded outcomes (a) to (c), the outcomes that stay counted and the one-count rule for a shared cause are M-70's. The dispatcher
+fault count, interventions by kind and by cause, blocked, lost and unverified counts, and whether each cause M-70 showed recurs
+(a failed `dispatch.prepare`, a round that ends with uncommitted work, a tool stop on a wait loop, a docs job whose diff is not
+docs-only) are reported.
+
+Prediction (2026-12-24, before any sample): counted share 40 to 70%; dispatcher fault count 0 to 2. Basis: in M-70 one shared
+cause, a failed `dispatch.prepare`, stood behind 12 of 20 items and 62 of 75 interventions; with the canary those items restart with
+no person's step, so most of them join the unattended group, while the dirty-tree draft, the wait-loop stop and the docs job
+remain as faults the canary does not touch.
+
+Ship rule: 20 items; a counted share of 70% or more with a fault count of 0 or 1 takes dispatch-llmorch off hold (roadmap item
+dispatch-llmorch). Below 70%, or with 2 or more faults, it stays on hold, the result lists each intervention and fault with its
+cause, and a successor measurement is registered before another round of fixes lands.

@@ -122,6 +122,7 @@ The measurements M-70 and M-71: each prediction as registered, the result and th
 The measurements from M-72: each prediction as registered, the result and the decision.
 
 - The Combined Local Reader With Flow Facts and a Comment-Tolerant Quote Match on Corpus v2 (M-72)
+- Dispatcher Jobs That Finish Unattended After the Prepare Fix (M-73)
 
 ## Measurements
 
