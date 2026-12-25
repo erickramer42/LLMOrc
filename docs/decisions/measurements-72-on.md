@@ -49,15 +49,16 @@ what it changed against M-69, so a fix that did not work can be cut alone.
 ## M-73: Dispatcher Jobs That Finish Unattended After the Prepare Fix
 
 Status: Registered 2026-12-24, before any sample. The sample starts with the first Havne dispatch item started after the prepare
-canary (a failed `dispatch.prepare` holds new starts and restarts the jobs it blocked with no person's step) is live in the main
-checkout. No sample yet. The result is recorded once all 20 items have an outcome or a person's step.
+canary (a failed `dispatch.prepare` holds new starts and restarts the jobs it blocked with no person's step) is live: its pull
+request is merged to dev and the main checkout is pulled to it. The result records that commit and the first item's start time.
+No sample yet. The result is recorded once all 20 items have an outcome or a person's step.
 Registered: pending
 
 Question: with the prepare cause of [M-70](measurements-70-71.md#m-70-dispatcher-jobs-that-finish-unattended-after-the-intervention-fixes)'s
 first 20 items fixed in the dispatcher, do Havne's dispatch jobs reach a mergeable pull request with no person stepping in, often
 enough to take dispatch-llmorch off hold?
 
-Sample: Havne dispatch items (ADR-0143) started after the prepare canary is live, the first 20, or every item started within 14
+Sample: Havne dispatch items (ADR-0143) started after the prepare canary is live (its pull request merged to dev and the main checkout pulled to it), the first 20, or every item started within 14
 days if fewer than 20 start; fix, retry and resume rounds count toward their item. Absolute only, no lane baseline. M-70 is
 recorded and its sample is closed. LLMOrchestrator's own dispatch items are not in the sample.
 
