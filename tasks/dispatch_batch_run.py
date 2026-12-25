@@ -4,7 +4,7 @@ import subprocess
 from pathlib import Path
 from typing import Callable, List, Optional
 
-from tasks import dispatch_batch, dispatch_job, dispatch_state, stop_writes
+from tasks import dispatch_batch, dispatch_job, dispatch_push_guard, dispatch_state, stop_writes
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import Hub, HubError
 from tasks.stop_writes import WritesStopped
@@ -32,11 +32,18 @@ def _own_commits(tree: Path, since: str, head: str, run: Callable) -> Optional[i
     return int(text) if out.returncode == 0 and text.isdigit() else None
 
 
-def _forward(tree: Path, head: str, target: str, run: Callable) -> Optional[str]:
-    """The batch branch pushed to the head with no force, so git refuses anything but a fast-forward; the failure, or None."""
+def _forward(cfg: Config, tree: Path, head: str, target: str, run: Callable) -> Optional[str]:
+    """The batch branch pushed to the head with no force, so git refuses anything but a fast-forward; the failure, or None.
+    The runner pushes from the member's tree with the repository's own hooks in place of the job's push guard, which refuses
+    every ref but the job's own branch, the batch branch included (ADR-0143, Push guard)."""
     try:
-        out = run(["git", "-C", str(tree), "push", "origin", f"{head}:refs/heads/{target}"], capture_output=True, text=True,
-                  encoding="utf-8", check=False, timeout=dispatch_job.PUSH_S)
+        hooks = dispatch_push_guard.own_hooks(cfg.repo, run)
+    except dispatch_push_guard.GuardError as exc:
+        return str(exc)
+    try:
+        out = run(["git", "-C", str(tree), "-c", f"core.hooksPath={hooks.as_posix()}", "push", "origin",
+                   f"{head}:refs/heads/{target}"], capture_output=True, text=True, encoding="utf-8", check=False,
+                  timeout=dispatch_job.PUSH_S)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return f"git push did not finish ({type(exc).__name__})"
     return None if out.returncode == 0 else " ".join((out.stderr or "git push failed").split())[:NOTE_CHARS]
@@ -58,7 +65,7 @@ def finish(cfg: Config, rec: dict, pushed: Optional[str], run: Callable, head_of
     why = stop_writes.reason(project=cfg.project, repo=cfg.github)
     if why:
         return {"state": "blocked", "head": pushed, "note": f"the batch branch {target} was not moved: {why}"}
-    failed = _forward(tree, pushed, target, run)
+    failed = _forward(cfg, tree, pushed, target, run)
     if failed:
         return {"state": "blocked", "head": pushed, "transient": "rejected" not in failed,
                 "note": f"the batch branch {target} did not fast-forward to {pushed[:7]}: {failed}"}
