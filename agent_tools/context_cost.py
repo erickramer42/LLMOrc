@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from agent_tools import VERSION, review
+from tasks import profile_pin
 from tasks.projects import ProjectError, load_project, projects_path
 
 BYTES_PER_TOKEN = 4
@@ -44,7 +45,7 @@ def load_config(args) -> tuple[dict, Path, str]:
         return cfg, Path(args.root or "."), Path(args.config).name
     try:
         proj = load_project(args.project) if args.project else review.project(None)
-        entry = json.loads(projects_path().read_text(encoding="utf-8"))["projects"][proj.name]
+        entry = json.loads(profile_pin.read_path(projects_path()).read_text(encoding="utf-8"))["projects"][proj.name]
     except (OSError, ValueError, KeyError, review.ReviewError, ProjectError) as exc:
         raise ContextCostError(f"cannot read the project's entry in projects.json: {exc}") from None
     block = entry.get("context_cost")

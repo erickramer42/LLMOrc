@@ -78,8 +78,8 @@ def plain_read(command: str, powershell: bool = False) -> bool:
 
 HOOK_MODULES = ("plugin/__init__.py", "plugin/hooks/__init__.py", "plugin/hooks/common.py", "plugin/hooks/deny_commands.py",
                 "plugin/hooks/last_good.py", "plugin/hooks/shell_text.py", "tasks/__init__.py", "tasks/lane_docs.py",
-                "tasks/projects.py", "tasks/projects_ask.py", "tasks/projects_coordination.py", "tasks/route_rules.py",
-                "tasks/router.py", "tasks/skills_config.py")
+                "tasks/profile_pin.py", "tasks/projects.py", "tasks/projects_ask.py", "tasks/projects_coordination.py",
+                "tasks/route_rules.py", "tasks/router.py", "tasks/skills_config.py")
 
 
 def _module_paths() -> List[Path]:
@@ -162,6 +162,7 @@ def _unimported(error: BaseException) -> None:
 
 try:
     from plugin.hooks import common, last_good, shell_text
+    from tasks import profile_pin
     from tasks.projects import ProjectError
 except Exception as _exc:  # trap: a module that does not import (a conflict marker) exits 1 and the call runs unread
     _unimported(_exc)
@@ -233,7 +234,21 @@ def _rule(raw, index: int, seen: set) -> Rule:
 
 
 def load_rules(path: Path) -> List[Rule]:
-    """The rules of a deny file; raises DenyFileError naming the fix."""
+    """The rules of a deny file; raises DenyFileError naming the fix. In a runtime snapshot each rule of the live file
+    that this code reads applies, with the rules of its snapshot copy when there is one, and a live rule of a newer format
+    (its known fields pass and it carries a key this code does not know) is left out with a stderr line; any other fault
+    of the live file raises, as outside a snapshot (tasks/profile_pin.py)."""
+    live, *pinned = profile_pin.deny_versions(path)
+    rules = _file_rules(live, profile_pin.in_snapshot())
+    for copy in pinned:
+        try:
+            rules += _file_rules(copy)
+        except DenyFileError:
+            continue
+    return list(dict.fromkeys(rules))
+
+
+def _file_rules(path: Path, newer_ok: bool = False) -> List[Rule]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -244,21 +259,48 @@ def load_rules(path: Path) -> List[Rule]:
     if not isinstance(raw, list):
         raise DenyFileError(f"{path} takes {{\"rules\": [...]}}; see plugin/hooks/deny.example.json")
     seen: set = set()
+    rules: List[Rule] = []
+    for i, r in enumerate(raw):
+        try:
+            rules.append(_rule(r, i, seen))
+        except Exception as exc:  # trap: any rule the checks above miss is a deny file error, so its fix goes through
+            if not (newer_ok and _newer(r, i, seen)):
+                raise DenyFileError(f"{path}: {exc}") from None
+            print(f"deny: {path} rule {i + 1} has a key this code does not know ({exc}), so it is left out", file=sys.stderr)
+    return rules
+
+
+def _newer(raw, index: int, seen: set) -> bool:
+    """Whether a rejected rule is of a newer format: an object with a key this code does not know, whose known fields
+    pass as a rule; its id stays taken."""
+    if not isinstance(raw, dict) or not set(raw) - FIELDS:
+        return False
     try:
-        return [_rule(r, i, seen) for i, r in enumerate(raw)]
-    except Exception as exc:  # trap: any rule the checks above miss is a deny file error, so its fix goes through
-        raise DenyFileError(f"{path}: {exc}") from None
+        _rule({k: v for k, v in raw.items() if k in FIELDS}, index, seen)
+    except Exception:  # trap: a known field that fails is a fault of the file, not a newer format
+        return False
+    return True
 
 
-def job_rules() -> List[Rule]:
-    """The extra rules of a dispatcher job: the deny file its runner names in LLMORCH_JOB_DENY_FILE, else none."""
+def job_rules(ns=None) -> List[Rule]:
+    """The extra rules of a dispatcher job: the deny file its runner names in LLMORCH_JOB_DENY_FILE, written at its start,
+    and the project's dispatch.deny_file read again on each call, as the live projects file and its snapshot copy name it,
+    so a rule added since the start applies; none outside a job."""
     named = os.environ.get(JOB_ENV, "").strip()
     if not named:
         return []
     try:
-        return load_rules(Path(named))
-    except DenyFileError as exc:
-        raise BrokenRecord(f"{exc}; it is the job's deny file {JOB_ENV} names, so fix it", Path(named)) from None
+        project = [] if ns is None else profile_pin.deny_names(common.projects_file(ns), ns.project, "dispatch")
+    except profile_pin.LiveFileError as exc:
+        raise ProjectError(str(exc)) from None
+    rules: List[Rule] = []
+    for path in [Path(named), *project]:
+        try:
+            rules.extend(load_rules(path))
+        except DenyFileError as exc:
+            raise BrokenRecord(f"{exc}; it is a deny file of the job ({JOB_ENV} or dispatch.deny_file), so fix it",
+                               path) from None
+    return list(dict.fromkeys(rules))
 
 
 def subject(tool: str, tool_input: dict) -> str:
@@ -580,7 +622,7 @@ def _named_now(ns) -> Optional[Path]:
     coordination.deny_file, resolved as the loader resolves it), or None when the file does not parse or names none."""
     try:
         path = common.projects_file(ns)
-        named = json.loads(path.read_text(encoding="utf-8"))["projects"][ns.project]["coordination"]["deny_file"]
+        named = json.loads(profile_pin.read_path(path).read_text(encoding="utf-8"))["projects"][ns.project]["coordination"]["deny_file"]
         return (path.parent / Path(named).expanduser()).resolve() if isinstance(named, str) and named.strip() else None
     except Exception:  # trap: any shape of a broken file only means it names no deny file the hook can read
         return None
@@ -647,12 +689,17 @@ def _deny_files(ns) -> Found:
         return Found(found, (f"{name} does not load ({why}); these deny rules come from the deny files the last config "
                              f"that loaded and the broken one name, so run agent_tools config-check and fix {name}"),
                      recorded, True)
-    if rule.deny_file is None:
+    try:
+        live = profile_pin.live_deny_name(common.projects_file(ns), ns.project, "coordination")
+    except profile_pin.LiveFileError as exc:
+        raise ProjectError(str(exc)) from None
+    if rule.deny_file is None and live is None:
         dropped = _dropped(ns, name)
         if dropped is not None:
             return dropped
-    last_good.remember(ns, rule.deny_file)
-    return Found([rule.deny_file] if rule.deny_file is not None else [])
+    if not profile_pin.in_snapshot():
+        last_good.remember(ns, rule.deny_file)
+    return Found([p for p in dict.fromkeys((rule.deny_file, live)) if p is not None])
 
 
 def _decide(ns, data: dict) -> int:
@@ -666,7 +713,7 @@ def _decide(ns, data: dict) -> int:
             rules, note = _usable(found.paths, found.recorded, note)
         else:
             rules = [r for path in found.paths for r in load_rules(path)]
-        return answer(hits(rules + job_rules(), data), note)
+        return answer(hits(rules + job_rules(ns), data), note)
     except (ProjectError, DenyFileError) as exc:
         fixes = [files[0], exc.path] if isinstance(exc, BrokenRecord) else files
         if _fixing(data, fixes) or _reading(data):

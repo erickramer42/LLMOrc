@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, Optional, Tuple
 
+from tasks import profile_pin
 from tasks.projects import ProjectError
 
 SOCKET_VAR, TOKEN_VAR = "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN"
@@ -16,7 +17,7 @@ LANE_FILE = "agent_tools-lane"
 
 def notify_entry(projects_file: Path, project: str) -> Optional[dict]:
     try:
-        return json.loads(Path(projects_file).read_text(encoding="utf-8"))["projects"][project].get("notify")
+        return json.loads(profile_pin.read_path(Path(projects_file)).read_text(encoding="utf-8"))["projects"][project].get("notify")
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
 

@@ -131,3 +131,15 @@ holds their history).
   at green posts over the unposted REQUEST_CHANGES (`tasks/text_stand_in.py` `unwritten`, `tasks/post_text.py`).
 - **#51** After a failed stand-in write, a release and one pass at another head, which clears the held-texts entry,
   a force push back lets the approval at green post at the first head (`tasks/text_stand_in.py` `unwritten`).
+- **#52** No deny rule names a runtime snapshot's `.dispatch-profile` copies, so a job can `cp` onto them in llmorch and
+  write them in any way in havne.
+- **#53** Some projects-file readers skip the snapshot copy (`agent_tools/review.py`, `health.py`, `prs.py`, `start.py`,
+  `tasks/pool_budget.py`, `cost_view.py`, `pr_stall.py`, `llmorch/gpu_task.py`, `plugin/hooks/last_good.py`), so a job
+  sees a mix of live and pinned config.
+- **#55** In a runtime snapshot, a deleted live projects file lets a call through when no job marker and no
+  last-good record is there; a dispatch job always sets the marker, so no job reaches this.
+- **#59** A snapshot's deny hook takes a typo of an optional rule key (`unles`, `unless_whol`, `cwdd`, `people_onl`,
+  `askk`) for a newer key and leaves the rule out, with no word at all for a `dispatch.deny_file` rule; a fix is an
+  allowlist of the known future keys, or a refusal on any key within edit distance 2 of a known one.
+- **#60** No test pins a non-string `deny_file` in the live projects entry refusing in a snapshot, or a left-out
+  newer-format rule's id staying taken, so both checks can be dropped with every test still passing.
