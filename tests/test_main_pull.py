@@ -231,30 +231,42 @@ class MainPullTests(unittest.TestCase):
 
     def test_pulls_to_the_newest_commit_whose_run_passed(self):
         shas = ["c" * 40, "d" * 40, TARGET]
+        pend = ("in_progress", "")
         cases = [
-            ("newest pending", ("pending", "passed", "passed"), shas[1], None),
-            ("red in between", ("passed", "red", "passed"), shas[0], None),
+            ("newest pending", ("code", "code", "pending"), shas[1], None),
+            ("red then a tested green clears it", ("code", "red", "code"), shas[2], None),
             ("all pending", ("pending", "pending", "pending"), None, "CI run 12 for bbbbbbbbbbbb is in_progress"),
-            ("newest passed", ("passed", "passed", "passed"), shas[2], None),
-            ("oldest red", ("passed", "passed", "red"), None, "CI run 10 for cccccccccccc is failure"),
-            ("pending below red", ("passed", "red", "pending"), None, "CI run 11 for dddddddddddd is failure"),
-            ("none yet", ("none", "passed", "none"), shas[1], None),
+            ("newest passed", ("code", "code", "code"), shas[2], None),
+            ("cancelled then a tested green clears it", ("cancelled", "none", "code"), shas[2], None),
+            ("newest red leaves the older green", ("code", "code", "red"), shas[1], None),
+            ("only red", ("red", "pending", "pending"), None, "CI run 10 for cccccccccccc is failure"),
+            ("none yet", ("none", "code", "none"), shas[1], None),
+            ("pending code then docs only", ("code", "pending", "docs"), shas[0], None),
+            ("unrun code then docs only", ("code", "none", "docs"), shas[0], None),
+            ("cancelled code then docs only", ("code", "cancelled", "docs"), shas[0], None),
+            ("red code then docs only", ("code", "red", "docs"), shas[0], None),
+            ("docs only with nothing open", ("code", "docs", "docs"), shas[2], None),
+            ("cancelled alone", ("cancelled", "cancelled", "cancelled"), None, "CI run 12 for bbbbbbbbbbbb is cancelled"),
         ]
-        runs = {"passed": ("completed", "success"), "red": ("completed", "failure"),
-                "pending": ("in_progress", "")}
+        runs = {"code": ("completed", "success"), "docs": ("completed", "success"), "red": ("completed", "failure"),
+                "pending": pend, "cancelled": ("completed", "cancelled")}
         for name, heads, want, refused in cases:
             with self.subTest(name):
-                newest_first = dict(zip(reversed(shas), heads))
                 rows = {sha: [{"databaseId": 10 + i, "status": runs[state][0], "conclusion": runs[state][1],
                                "headSha": sha}]
-                        for i, sha in enumerate(shas) if (state := newest_first[sha]) in runs}
+                        for i, (sha, state) in enumerate(zip(shas, heads)) if state in runs}
+                core = {str(10 + i): ("success" if state == "code" else "skipped") for i, state in enumerate(heads)}
                 run = FakeRun()
                 run.replies[("git", "rev-list")] = (0, "\n".join(shas))
                 inner = run.__call__
 
-                def gh(args, env=None, rows=rows, inner=inner):
+                def gh(args, env=None, rows=rows, inner=inner, core=core):
                     if args[:3] == ["gh", "run", "list"]:
                         return subprocess.CompletedProcess(args, 0, json.dumps(rows.get(args[4], [])), "")
+                    if args[:3] == ["gh", "run", "view"]:
+                        jobs = [{"name": "changes", "conclusion": "success"},
+                                {"name": "core (3.13)", "conclusion": core[args[3]]}]
+                        return subprocess.CompletedProcess(args, 0, json.dumps({"jobs": jobs}), "")
                     return inner(args, env)
                 if refused:
                     with self.assertRaises(main_pull.Refused) as caught:
@@ -266,7 +278,22 @@ class MainPullTests(unittest.TestCase):
                     merged = [args[-1] for args, _ in run.calls if args[:3] == ["git", "merge", "--ff-only"]]
                     self.assertEqual(merged, [want])
                     self.assertTrue(line.startswith(f"pulled aaaaaaaaaaaa..{want[:12]} "), line)
-                    self.assertEqual("still without a passed CI run" in line, want != TARGET)
+                    self.assertEqual(f"origin/dev is at {TARGET[:12]}" in line, want != TARGET)
+
+    def test_the_summary_names_the_origin_commit_state(self):
+        cases = [
+            ("passed", {"databaseId": 9, "status": "completed", "conclusion": "success"}, "has CI run 9 passed, but an earlier commit"),
+            ("red", {"databaseId": 9, "status": "completed", "conclusion": "failure"}, "has CI run 9 failure"),
+            ("running", {"databaseId": 9, "status": "in_progress", "conclusion": ""}, "has CI run 9 in_progress"),
+            ("none", None, "has no push CI run"),
+        ]
+        for name, row, want in cases:
+            with self.subTest(name):
+                rows = [dict(row, headSha=TARGET)] if row else []
+                run = lambda args, env=None, rows=rows: subprocess.CompletedProcess(args, 0, json.dumps(rows), "")
+                text = main_pull._summary(HEAD, "c" * 40, 5, [], [], [], [], TARGET, main_pull.origin_state(run, TARGET))
+                self.assertIn(f"origin/dev is at {TARGET[:12]}, which {want}", text)
+                self.assertNotIn("still without", text)
 
     def test_when_green_waits_once_and_pulls_only_green_and_unclaimed(self):
         running = json.dumps([dict(GREEN[0], status="in_progress", conclusion="")])

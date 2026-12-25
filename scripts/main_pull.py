@@ -105,26 +105,55 @@ def ci_run(run: Run, sha: str) -> int:
     return latest["databaseId"]
 
 
+def tested_code(run: Run, run_id: int) -> bool:
+    """Whether the run's core job ran, so the run tested the tree and not only the docs."""
+    view = _json(run, ["gh", "run", "view", str(run_id), "--json", "jobs"])
+    jobs = view.get("jobs") if isinstance(view, dict) else None
+    return any(str(j.get("name", "")).startswith("core") and j.get("conclusion") not in ("skipped", None, "")
+               for j in jobs or [] if isinstance(j, dict))
+
+
 def newest_green(run: Run, head: str, target: str) -> Tuple[str, int]:
     """The newest commit in head..target whose push run of CI passed, with that run's id.
-    The walk starts at the oldest commit and stops at the first red run, so nothing at or
-    past it is chosen; a commit with no finished run is passed over toward newer ones.
+    The walk starts at the oldest commit. A commit with no run, an unfinished run, a
+    canceled run or a red run stays open until a later green run that tested the code
+    (its core job ran) clears it, since that run tested the tree holding it. A green run
+    that skipped the code jobs is chosen only with nothing open before it.
     Refused when no commit qualifies, naming the red run or the target's state."""
     shas = _out(run, ["git", "rev-list", "--reverse", "--topo-order", f"{head}..{target}"]).split()
-    best, red = None, None
+    best, opened, red = None, [], None
     for sha in shas:
         latest = newest_run(run, sha)
-        if latest is None or latest.get("status") != "completed":
-            continue
-        if latest.get("conclusion") != "success":
+        if latest is None:
+            opened.append(f"no push CI run for {sha[:12]}")
+        elif latest.get("status") != "completed":
+            opened.append(f"CI run {latest['databaseId']} for {sha[:12]} is {latest.get('status')}")
+        elif latest.get("conclusion") == "cancelled":
+            opened.append(f"CI run {latest['databaseId']} for {sha[:12]} is cancelled")
+        elif latest.get("conclusion") != "success":
             red = f"CI run {latest['databaseId']} for {sha[:12]} is {latest.get('conclusion')}"
-            break
-        best = (sha, latest["databaseId"])
+            opened.append(red)
+        elif not opened:
+            best = (sha, latest["databaseId"])
+        elif tested_code(run, latest["databaseId"]):
+            best, opened, red = (sha, latest["databaseId"]), [], None
     if best is None:
-        if red is None:
+        if not opened:
             ci_run(run, target)
-        raise Refused(red or f"no passed push CI run in {head[:12]}..{target[:12]}")
+        raise Refused(red or (opened[-1] if opened else f"no passed push CI run in {head[:12]}..{target[:12]}"))
     return best
+
+
+def origin_state(run: Run, origin: str) -> str:
+    """What stands between the newest commit and a pull to it."""
+    latest = newest_run(run, origin)
+    if latest is None:
+        return "has no push CI run"
+    if latest.get("status") != "completed":
+        return f"has CI run {latest['databaseId']} {latest.get('status')}"
+    if latest.get("conclusion") == "success":
+        return f"has CI run {latest['databaseId']} passed, but an earlier commit's code is untested or red"
+    return f"has CI run {latest['databaseId']} {latest.get('conclusion')}"
 
 
 def claimed(run: Run) -> List[str]:
@@ -179,12 +208,12 @@ def live_runners() -> List[str]:
 
 
 def _summary(head: str, target: str, run_id: int, changed: List[str],
-             restart: List[str], board: List[str], held: List[str], origin: str = "") -> str:
+             restart: List[str], board: List[str], held: List[str], origin: str = "", state: str = "") -> str:
     parts = [f"pulled {head[:12]}..{target[:12]} ({len(changed)} files, CI run {run_id} passed)",
              f"restart the MCP servers for {', '.join(restart)}" if restart
              else "no server restart"]
     if origin and origin != target:
-        parts.append(f"origin/{BRANCH} is at {origin[:12]}, still without a passed CI run")
+        parts.append(f"origin/{BRANCH} is at {origin[:12]}, which {state}")
     if board:
         parts.append(f"board code changed ({', '.join(board)}): servers reload it")
     if held:
@@ -197,8 +226,8 @@ def _summary(head: str, target: str, run_id: int, changed: List[str],
 
 def pull(run: Run = _run, hold: Hold = hold_pools, idle: bool = False, runners: Optional[Runners] = None) -> str:
     """Pulls, or raises Refused; returns the summary line. The target is the
-    newest commit up to origin/dev whose push CI run passed, with no red run
-    on a commit before it (newest_green). A dispatch job
+    newest commit up to origin/dev whose push CI run passed, with no earlier
+    commit left red, canceled or untested (newest_green). A dispatch job
     runs from its own pinned snapshot, so a running one does not refuse it;
     one that runs from this checkout does, since the files under it change
     on the merge. With idle, any claimed task refuses it too."""
@@ -229,7 +258,8 @@ def pull(run: Run = _run, hold: Hold = hold_pools, idle: bool = False, runners: 
         if idle and held:
             raise Refused(f"claims in flight: {', '.join(held)}")
         _out(run, ["git", "merge", "--ff-only", target], dict(os.environ, LLMORC_MAIN_PULL="1"))
-    return _summary(head, target, run_id, changed, restart, board, held, origin)
+    state = origin_state(run, origin) if origin != target else ""
+    return _summary(head, target, run_id, changed, restart, board, held, origin, state)
 
 
 def when_green(run: Run = _run, hold: Hold = hold_pools, runners: Optional[Runners] = None) -> str:
@@ -273,7 +303,7 @@ def main(argv: Optional[List[str]] = None, run: Run = _run, hold: Hold = hold_po
          send: Callable[[Path, str], str] = tell, runners: Optional[Runners] = None) -> int:
     parser = argparse.ArgumentParser(
         description=f"Fast-forward this checkout's {BRANCH} to the newest origin/{BRANCH} "
-                    "commit whose push CI run passed, with no red run on a commit before it; refuses while a dispatch job runs from this checkout "
+                    "commit whose push CI run passed, with no earlier commit left red, canceled or untested; refuses while a dispatch job runs from this checkout "
                     "rather than its pinned snapshot, "
                     "refuses a change to the board's code while a worker-pool pass runs, and names "
                     "the tasks claimed through the MCP servers. Prints one line.")
