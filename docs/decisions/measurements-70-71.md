@@ -87,15 +87,16 @@ of 20; with no `--since` it reads M-68's sample.
 - M-68's causes: a person's review never in a fix brief does not recur (each finding reached its brief whole, through a person's
   `dispatch fix --note`); a fix round on a run still in progress does not recur (`red: a check failed while others still run; the
   fix round waits for the run to end`); a fix round's cold build does not recur, and the prepare step that builds the tree fails
-  instead; a retry beside a live round is not seen, the near case being a round on a tree an earlier round left dirty; a wall
+  instead, on 18 items; a retry beside a live round is not seen, the near case being a round on a tree an earlier round left dirty; a wall
   stop with no resume does not recur (elm327-pty-emulator: `continued by the dispatcher after its wall budget`), and a tool stop
   with no resume recurs once (app-write-flow-1223).
 - Fixes that land mid-sample: e47cb52 (docs jobs), bb64975 (area trees), 0028acc (date read), b313ebe (a docs job's fix round),
   99416ee, c1e7b93 (prepare checked against the trunk), e7d8fe6 (Windows names for Git Bash), 1377b8a (requeue), 3be0fc6 and
   496f487; Havne's #479 and #500 change the prepare script.
 
-Decision: missed. Another round of dispatcher fixes is made from the causes above, and a successor measurement is registered
-before it lands; the dispatcher stays on.
+Decision: missed. dispatch-llmorch stays on hold, and the dispatcher stays on for Havne. The next round of dispatcher fixes is
+made from the causes above, the prepare cause first: a failed `dispatch.prepare` holds new starts and restarts the jobs it
+blocked with no person's step. A successor measurement is registered before that round lands.
 
 ## M-71: Releasing a Hosted-Supported Blocker From the Hand Check, on M-54's Labels
 
