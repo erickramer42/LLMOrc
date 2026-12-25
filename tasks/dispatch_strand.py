@@ -1,0 +1,102 @@
+"""A job's work is never left only in its worktree: commits (and, for a lost job, a tree with changes) are pushed to its own dispatch branch on origin when the job ends, and again by a sweep for a job found dead later (ADR-0143)."""
+
+import subprocess
+from pathlib import Path
+from typing import Callable, List, Optional
+
+from tasks import dispatch_end, dispatch_state, dispatch_unpushed, dispatch_wip, stop_writes
+from tasks.dispatch_config import Config
+from tasks.dispatch_hub import Hub, HubError
+
+STRAND = ("stopped", "held", "blocked", "failed", "unfinished", "lost", "question")
+SHOWN = 300
+
+
+def _git(tree: Path, run: Callable, *args: str):
+    return run(["git", "-C", str(tree), *args], capture_output=True, text=True, encoding="utf-8", check=False)
+
+
+def _said(out) -> str:
+    return " ".join(((out.stderr or "") + " " + (out.stdout or "")).split())[:SHOWN] or f"git exited {out.returncode}"
+
+
+def _out(tree: Path, run: Callable, *args: str) -> str:
+    got = _git(tree, run, *args)
+    return (got.stdout or "").strip() if got.returncode == 0 else ""
+
+
+def ahead(cfg: Config, tree: Path, branch: str, run: Callable = subprocess.run) -> Optional[bool]:
+    """Whether the worktree's HEAD holds commits origin's copy of the branch lacks (past the trunk when origin has no copy of it);
+    None when git cannot say."""
+    _git(tree, run, "fetch", "--quiet", "origin", branch)
+    if _git(tree, run, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}").returncode == 0:
+        code = _git(tree, run, "merge-base", "--is-ancestor", "HEAD", f"origin/{branch}").returncode
+        return None if code not in (0, 1) else code == 1
+    count = _out(tree, run, "rev-list", "--count", f"origin/{cfg.trunk}..HEAD")
+    return int(count) > 0 if count.isdigit() else None
+
+
+def push(cfg: Config, hub: Optional[Hub], rec: dict, tree: Path, run: Callable = subprocess.run) -> dict:
+    """The record's change for ending a job with its HEAD kept: the branch mirrored to the backup remote when `precheck.mirror`
+    is set (`wip_mirror`), then pushed to origin (see `_origin`)."""
+    if not tree.is_dir() or rec.get("report"):
+        return {}
+    mirrored = dispatch_wip.mirror(cfg, tree, rec["branch"], run)
+    return {**({"wip_mirror": mirrored} if mirrored else {}), **_origin(cfg, hub, rec, tree, run)}
+
+
+def _origin(cfg: Config, hub: Optional[Hub], rec: dict, tree: Path, run: Callable) -> dict:
+    """The record's change for pushing the worktree's HEAD to origin's `dispatch/*` branch of the job: `rescued` (the sha) and
+    `rescued_at`, or `rescue_failed` with why; nothing when origin already holds the commits. The job's pull request is
+    unarmed first (a push to it would merge unreviewed commits) and turned back to a draft when the pushed head is a WIP commit."""
+    behind = ahead(cfg, tree, rec["branch"], run)
+    if not behind:
+        return {} if behind is not None else {"rescue_failed": "git could not tell whether origin holds the commits"}
+    pr = rec.get("pr")
+    try:
+        stop_writes.check("dispatch rescue push", repo=str(cfg.repo))
+        if pr and hub:
+            dispatch_end.disarm_confirmed(hub, pr)
+    except (stop_writes.WritesStopped, dispatch_end.NotUnarmed) as exc:
+        return {"rescue_failed": f"not pushed: {exc}"}
+    sent = _git(tree, run, "push", "--no-verify", "--quiet", "origin", f"HEAD:refs/heads/{rec['branch']}")
+    if sent.returncode != 0:
+        return {"rescue_failed": f"push to origin failed: {_said(sent)}"}
+    out = {"rescued": _out(tree, run, "rev-parse", "HEAD"), "rescued_at": dispatch_state.stamp()}
+    if pr and hub and _out(tree, run, "log", "-1", "--format=%s").startswith(dispatch_unpushed.SUBJECT_PREFIX):
+        try:
+            hub.draft(pr)
+        except (HubError, stop_writes.WritesStopped) as exc:
+            out["rescue_draft_failed"] = str(exc)
+    return out
+
+
+def sweep(cfg: Config, records: List[dict], hub: Optional[Hub], say: Callable[[str], object], run: Callable = subprocess.run) -> List[dict]:
+    """No model: each item's latest record that ended with its process dead (not running, no live record of the item) and a
+    worktree whose commits origin lacks is pushed as a job's end pushes; a lost job's tree with changes is committed first.
+    Each rescue is recorded on the record and said; a worktree seen at the same head is not read again."""
+    saved = []
+    for rec in dispatch_state.latest_per_item(records):
+        tree = Path(rec["worktree"]) if rec.get("worktree") else None
+        if rec["state"] not in STRAND or not tree or not tree.is_dir() or rec.get("report") or rec.get("batch"):
+            continue
+        if any(r["item"] == rec["item"] and dispatch_state.live(r) for r in records):
+            continue
+        head = _out(tree, run, "rev-parse", "HEAD")
+        if not head or rec.get("rescue_seen") == head:
+            continue
+        changes = {}
+        if rec["state"] == "lost":
+            changes.update(dispatch_wip.save(cfg, rec, {"state": "lost", "stop": rec.get("stop")}, tree, run))
+        changes.update(push(cfg, hub, rec, tree, run))
+        rec.update(changes)
+        if not changes.get("rescue_failed"):
+            rec.pop("rescue_failed", None)
+            rec["rescue_seen"] = _out(tree, run, "rev-parse", "HEAD")
+        dispatch_state.write(cfg.state_dir, rec)
+        if changes.get("rescued"):
+            saved.append(rec)
+            say(f"{rec['item']}: rescued {changes['rescued'][:7]} to origin/{rec['branch']} (the job was {rec['state']})")
+        elif changes.get("rescue_failed"):
+            say(f"{rec['item']}: not rescued: {changes['rescue_failed']}")
+    return saved

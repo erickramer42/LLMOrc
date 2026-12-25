@@ -264,9 +264,10 @@ def spent(rec: dict) -> bool:
 
 def fix_rounds_run(records: List[dict], item: str) -> int:
     """The fix rounds the item's lineage ran, whatever started them (an event, a hand check, a retry, a restart, a resume or a
-    person): each spent fix record of the item id once, so a requeued item, whose old records take another id, starts at 0."""
+    person): each spent fix record of the item id once, so a requeued item, whose old records take another id, starts at 0; a
+    round that only merged the trunk (`merge_main`) is not counted."""
     seen = {r["round"]: r for r in records if r["item"] == item}
-    return sum(1 for r in seen.values() if r["kind"] == "fix" and not r.get("config") and spent(r))
+    return sum(1 for r in seen.values() if r["kind"] == "fix" and not r.get("config") and not r.get("merge_main") and spent(r))
 
 
 def resumes_run(records: List[dict], item: str) -> int:

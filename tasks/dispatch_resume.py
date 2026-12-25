@@ -13,6 +13,7 @@ from tasks import (
     dispatch_job,
     dispatch_run,
     dispatch_state,
+    dispatch_strand,
     stop_writes,
 )
 from tasks.dispatch_config import Config
@@ -161,6 +162,8 @@ def command(cfg: Config, say: Say, install: bool = False, hub: Optional[Hub] = N
         records = dispatch_state.read_all(cfg.state_dir)
         for rec in dispatch_state.reap_lost(cfg.state_dir, records):
             say(f"{rec['item']} lost: its runner died")
-        resume_all(cfg, hub or Hub(cfg.github, acts=cfg.state_dir), records, notify or notifier(cfg), say, popen, run,
+        hub = hub or Hub(cfg.github, acts=cfg.state_dir)
+        dispatch_strand.sweep(cfg, records, hub, say, run)
+        resume_all(cfg, hub, records, notify or notifier(cfg), say, popen, run,
                    free, machine)
     return 0
