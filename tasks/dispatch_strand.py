@@ -90,7 +90,9 @@ def sweep(cfg: Config, records: List[dict], hub: Optional[Hub], say: Callable[[s
             changes.update(dispatch_wip.save(cfg, rec, {"state": "lost", "stop": rec.get("stop")}, tree, run))
         changes.update(push(cfg, hub, rec, tree, run))
         rec.update(changes)
-        rec["rescue_seen"] = _out(tree, run, "rev-parse", "HEAD")
+        if not changes.get("rescue_failed"):
+            rec.pop("rescue_failed", None)
+            rec["rescue_seen"] = _out(tree, run, "rev-parse", "HEAD")
         dispatch_state.write(cfg.state_dir, rec)
         if changes.get("rescued"):
             saved.append(rec)

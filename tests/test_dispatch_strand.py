@@ -14,7 +14,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from tasks import dispatch, dispatch_merge, dispatch_prune, dispatch_run, dispatch_state, dispatch_strand  # noqa: E402
+from tasks import dispatch, dispatch_end, dispatch_merge, dispatch_prune, dispatch_run, dispatch_state, dispatch_strand  # noqa: E402
 from tasks.dispatch_hub import HubError  # noqa: E402
 from tests.dispatch_fakes import FakeHub, make_config, raw_pull  # noqa: E402
 from tests.test_dispatch_owns import job  # noqa: E402
@@ -161,6 +161,18 @@ class Sweep(Repos):
         git(tree, "push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}")
         self.assertEqual(self.run_sweep(self.dead(tree))[0], [])
 
+    def test_a_push_that_failed_is_tried_again_by_the_next_sweep(self):
+        tree = self.tree()
+        head = self.commit(tree, "w.txt")
+        rec = self.dead(tree)
+        good = git(self.repo, "remote", "get-url", "origin")
+        git(self.repo, "remote", "set-url", "origin", str(self.root / "missing.git"))
+        found, said = self.run_sweep(rec)
+        self.assertEqual((found, "rescue_seen" in rec, "not rescued" in said[0]), ([], False, True))
+        git(self.repo, "remote", "set-url", "origin", good)
+        found, _ = self.run_sweep(rec)
+        self.assertEqual((len(found), self.holds(self.origin), "rescue_failed" in rec), (1, head, False))
+
     def test_the_fill_path_sweeps_dead_jobs_and_runs_the_prune_at_most_once_in_its_window(self):
         tree = self.tree()
         head = self.commit(tree, "w.txt")
@@ -204,6 +216,20 @@ class Merging(Repos):
         self.assertEqual(git(self.origin, "rev-list", "--count", "--merges", BRANCH), "1")
         self.assertEqual(rec["merged_main"], self.holds(self.origin))
         self.assertEqual([r for r in dispatch_state.read_all(self.cfg.state_dir) if r["kind"] == "fix"], [])
+
+    def test_the_pull_request_the_merge_unarmed_is_armed_again_by_the_event_handler_when_green_and_never_when_wip_or_safety(self):
+        self.commit(self.repo, "t.txt", "trunk\n", "chore(x): trunk")
+        git(self.repo, "push", "-q", "origin", "main")
+        self.hub = FakeHub(raw_pull(armed=True, mergeable="CONFLICTING", head=self.holds(self.origin)))
+        rec = job(branch=BRANCH, pr=7, head=self.holds(self.origin), state="armed")
+        self.assertIn("no model", dispatch_run.start_fix(self.cfg, self.hub, rec, [rec], "conflict", self.notify, self.popen))
+        self.assertEqual(rec["state"], "ready")
+        for label, pull, safety in (("green", {}, False), ("draft", {"isDraft": True}, False), ("safety", {}, True)):
+            with self.subTest(label), mock.patch("tasks.dispatch_hold.arm_held", return_value=None):
+                self.hub.pulls[7].update({"autoMergeRequest": None, "mergeable": "MERGEABLE", "headRefOid": rec["head"], "isDraft": False, **pull})
+                self.hub.calls.clear()
+                dispatch_end.handle(self.cfg, self.hub, {**rec, "safety": safety}, [])
+                self.assertEqual("arm 7" in self.hub.calls, label == "green")
 
     def test_a_real_conflict_is_still_a_model_fix_round_and_the_branch_is_untouched(self):
         self.commit(self.repo, "w.txt", "other\n", "chore(x): clash")
@@ -266,7 +292,8 @@ class Prune(Repos):
     def test_a_merged_pull_request_deletes_the_branch_its_worktree_and_the_local_branch(self):
         branch, tree = self.branch()
         rec = self.record(branch, tree, state="merged", pr=7)
-        verdicts = dispatch_prune.apply(self.cfg, [rec], FakeHub(raw_pull(state="MERGED", branch=branch)), self.said.append)
+        merged = raw_pull(state="MERGED", branch=branch, head=git(tree, "rev-parse", "HEAD"))
+        verdicts = dispatch_prune.apply(self.cfg, [rec], FakeHub(merged), self.said.append)
         self.assertEqual([v.delete for v in verdicts], [True])
         self.assertEqual((self.holds(self.origin, branch), tree.exists(), tried(self.repo, "rev-parse", "--verify", "--quiet", branch)), ("", False, 1))
 
@@ -327,10 +354,22 @@ class Prune(Repos):
         branch, tree = self.branch(back=True)
         self.commit(tree, "late.txt")
         rec = self.record(branch, tree, state="merged", pr=7)
-        self.hub = FakeHub(raw_pull(state="MERGED", branch=branch))
+        self.hub = FakeHub(raw_pull(state="MERGED", branch=branch, head=git(self.repo, "rev-parse", f"origin/{branch}")))
         said = self.judge(rec)[branch]
         self.assertFalse(said.delete)
         self.assertIn("local branch", said.why)
+
+    def test_a_merged_branch_with_commits_pushed_after_the_merge_is_kept_unless_the_backup_holds_them(self):
+        branch, tree = self.branch(back=True)
+        merged_head = git(tree, "rev-parse", "HEAD")
+        self.commit(tree, "after.txt")
+        git(tree, "push", "-q", "origin", f"HEAD:refs/heads/{branch}")
+        rec = self.record(branch, tree, state="merged", pr=7)
+        self.hub = FakeHub(raw_pull(state="MERGED", branch=branch, head=merged_head))
+        kept = self.judge(rec)[branch]
+        self.assertEqual((kept.delete, kept.why), (False, "kept: commits after the merge"))
+        git(tree, "push", "-q", "backup", f"HEAD:refs/heads/{branch}")
+        self.assertTrue(self.judge(rec)[branch].delete)
 
     def test_the_dry_run_deletes_nothing_and_the_stop_switch_holds_the_apply(self):
         branch, tree = self.branch(commits=0)

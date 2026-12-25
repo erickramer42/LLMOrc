@@ -57,6 +57,8 @@ def merge(cfg: Config, hub: Hub, rec: dict, run: Callable = subprocess.run) -> O
         _git(cfg.repo, run, "worktree", "remove", "--force", str(scratch))
         shutil.rmtree(scratch, ignore_errors=True)
     rec.update(merged_main=sha, merged_main_at=dispatch_state.stamp(), head=sha)
+    if rec["state"] in ("armed", "merge-ready"):
+        rec["state"] = "ready"
     dispatch_state.write(cfg.state_dir, rec)
     return f"#{rec['pr']}: origin/{cfg.trunk} merged into {branch} at {sha[:7]} and pushed, no model"
 

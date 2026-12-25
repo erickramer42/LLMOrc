@@ -49,10 +49,12 @@ def _held(cfg: Config, tips: List[str], remotes: List[str], run: Callable, trunk
 
 
 def _pulls(hub: Hub, recs: List[dict], branch: str) -> tuple:
-    """(merged, open numbers) for the branch from its records and GitHub; HubError when it cannot be read."""
+    """(merged, open numbers, the heads of the merged pull requests) for the branch from its records and GitHub; HubError when it
+    cannot be read."""
     opened = hub.for_branch(branch)
-    states = {hub.view(n)["state"] for n in {r["pr"] for r in recs if r.get("pr")} | set(opened)}
-    return "MERGED" in states or any(r["state"] == "merged" for r in recs), opened
+    pulls = [hub.view(n) for n in sorted({r["pr"] for r in recs if r.get("pr")} | set(opened))]
+    heads = {p["head"] for p in pulls if p["state"] == "MERGED"}
+    return bool(heads) or any(r["state"] == "merged" for r in recs), opened, heads
 
 
 def judge(cfg: Config, records: List[dict], hub: Hub, branch: str, stamp: int, run: Callable = subprocess.run) -> Verdict:
@@ -63,7 +65,7 @@ def judge(cfg: Config, records: List[dict], hub: Hub, branch: str, stamp: int, r
     if any(r["state"] in ("running", "queued") or r.get("queued") for r in recs):
         return Verdict(branch, False, "kept: a live job")
     try:
-        merged, opened = _pulls(hub, recs, branch)
+        merged, opened, heads = _pulls(hub, recs, branch)
     except HubError as exc:
         return Verdict(branch, False, f"kept: its pull request state cannot be read: {exc}")
     if opened:
@@ -72,6 +74,9 @@ def judge(cfg: Config, records: List[dict], hub: Hub, branch: str, stamp: int, r
     remotes = [m for m in (mirror(cfg, run),) if m]
     tips = [f"origin/{branch}", *([f"refs/heads/{branch}"] if local else [])]
     if merged:
+        tip = (_lines(cfg.repo, run, "rev-parse", tips[0]) or [""])[0]
+        if tip not in heads and (not remotes or _held(cfg, [tips[0]], remotes, run, False) != 0):
+            return Verdict(branch, False, "kept: commits after the merge")
         lost = _held(cfg, tips[1:], ["origin", *remotes], run, True) if local else 0
         return Verdict(branch, True, "pull request merged") if lost == 0 else Verdict(branch, False, "kept: its local branch has commits origin and the backup lack")
     off = _held(cfg, tips, [], run, True)
