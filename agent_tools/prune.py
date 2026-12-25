@@ -38,6 +38,7 @@ class Item:
     remote: str = ""
     archive: str = ""
     ref: str = ""
+    force: bool = False
 
 
 @dataclass
@@ -408,6 +409,7 @@ def line(item: Item) -> str:
     tag = f"; tag {item.tag} first, its tip is on no remote ref" if item.tag else ""
     tag += f"; {item.archive}: its changes are saved first" if item.archive else ""
     tag += f"; tip kept as {item.ref}" if item.ref else ""
+    tag += "; any uncommitted files go with it" if item.force else ""
     far = f"; also delete {REMOTE}/{item.branch} at {item.remote[:8]}" if item.remote else ""
     verb = "remove" if item.act else "keep"
     return f"{verb} {item.kind} {item.name}{where}: {item.reason}{tag}{far}"
@@ -436,7 +438,7 @@ def _steps(item: Item, answer: Plan, run) -> list[tuple[str, list[str], str]]:
         steps.append((f"cleared the saved changes of {item.path}", ["reset", "--hard", "-q"], item.path))
         steps.append(("", ["clean", "-fdq"], item.path))
     if item.path:
-        steps.append((f"removed worktree {item.path}", ["worktree", "remove", item.path], root))
+        steps.append((f"removed worktree {item.path}", ["worktree", "remove", *(["--force"] if item.force else []), item.path], root))
     if item.branch:
         steps.append((f"deleted branch {item.branch} at {item.head[:8]}", ["branch", "-D", "--", item.branch], root))
     if item.remote:
@@ -462,7 +464,7 @@ def apply(answer: Plan, run=None) -> tuple[list[str], int]:
     run = run or subprocess.run
     done, failed = [], 0
     for item in (i for i in answer.items if i.act):
-        dirty = None if item.archive else (_dirty(item.path, run) if item.path else None)
+        dirty = None if item.archive or item.force else (_dirty(item.path, run) if item.path else None)
         if dirty:
             done.append(f"skipped {item.kind} {item.name}: {dirty} now")
             failed += 1
