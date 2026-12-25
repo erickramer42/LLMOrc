@@ -1,4 +1,4 @@
-"""Each job blocked on its failed dispatch.prepare starts again once per pass of the prepare canary, with no person's step (ADR-0143)."""
+"""Jobs blocked on dispatch.prepare start again with no person's step: after a canary pass, or when memory frees within a budget (ADR-0143)."""
 
 import subprocess
 from typing import Callable, List, Optional
@@ -32,16 +32,7 @@ def retry(cfg: Config, hub: Optional[Hub], records: List[dict], say: Say, popen:
     passed since the job last started on a pass; a job that fails again under the same pass stays blocked until the next. Each start or
     wait said in a line. The caller holds the start lock."""
     due = blocked(records)
-    if not due:
-        return
-    try:
-        dispatch_job.fetch(cfg, run=run)
-    except JobError as exc:
-        say(f"{len(due)} job(s) blocked on dispatch.prepare wait: the trunk could not be fetched ({exc})")
-        return
-    held = dispatch_prepare.check(cfg, run) or dispatch_canary.gate(cfg, run, popen)
-    if held:
-        say(f"{len(due)} job(s) blocked on dispatch.prepare wait: {held}")
+    if not due or _held(cfg, len(due), say, popen, run):
         return
     passed = dispatch_canary.passed(cfg)
     for rec in [r for r in due if passed and r.get("prepare_canary") != passed]:
@@ -55,20 +46,71 @@ def retry(cfg: Config, hub: Optional[Hub], records: List[dict], say: Say, popen:
             say(f"{rec['item']}: no prepare restart: {exc}")
 
 
-def _again(cfg: Config, hub: Hub, rec: dict, records: List[dict], passed: str, popen: Callable, run: Callable) -> str:
+def _held(cfg: Config, count: int, say: Say, popen: Callable, run: Callable) -> bool:
+    try:
+        dispatch_job.fetch(cfg, run=run)
+    except JobError as exc:
+        say(f"{count} job(s) blocked on dispatch.prepare wait: the trunk could not be fetched ({exc})")
+        return True
+    held = dispatch_prepare.check(cfg, run) or dispatch_canary.gate(cfg, run, popen)
+    if held:
+        say(f"{count} job(s) blocked on dispatch.prepare wait: {held}")
+    return bool(held)
+
+
+def memory_blocked(records: List[dict]) -> List[dict]:
+    """The latest record of each item when it is blocked on a memory wait in dispatch.prepare that ran out."""
+    return [r for r in dispatch_state.latest_per_item(records) if r["state"] == "blocked" and r.get("prepare_memory")]
+
+
+def memory_retry(cfg: Config, hub: Optional[Hub], records: List[dict], say: Say, popen: Callable = subprocess.Popen,
+                 run: Callable = subprocess.run, free: Callable = dispatch_job.free_gb,
+                 machine: Callable = dispatch_gate.machine_wait) -> None:
+    """Starts each job blocked on a memory wait once the start gate is open and free memory reaches the GB the build needed; an item
+    that has been blocked on memory more than fix_rounds times stays blocked, said. The caller holds the start lock."""
+    due = memory_blocked(records)
+    if not due or _held(cfg, len(due), say, popen, run):
+        return
+    for rec in due:
+        spent = sum(1 for r in records if r["item"] == rec["item"] and r.get("prepare_memory"))
+        if spent > cfg.fix_rounds:
+            say(f"{rec['item']}: blocked on memory {spent} times, past {cfg.fix_rounds} restarts: drop it or retry by hand")
+            continue
+        waits = dispatch_run.start_gate(cfg, records, free, machine)
+        room, need = free(), rec.get("memory_need")
+        if not waits and need and not (isinstance(room, (int, float)) and room >= need):
+            shown = f"{room:.1f} GB" if isinstance(room, (int, float)) else "unread"
+            waits = f"free memory {shown} is under the {need:g} GB the build needs, held by {rec.get('memory_holder')}"
+        if waits:
+            say(f"{rec['item']}: its prepare restart waits for memory: {waits}")
+            continue
+        try:
+            say(_again(cfg, hub or Hub(cfg.github, acts=cfg.state_dir), rec, records, "", popen, run, memory=True))
+        except (JobError, OSError, dispatch_end.NotUnarmed) as exc:
+            say(f"{rec['item']}: no prepare restart: {exc}")
+
+
+def _again(cfg: Config, hub: Hub, rec: dict, records: List[dict], passed: str, popen: Callable, run: Callable, memory: bool = False) -> str:
+    if memory:
+        held = rec.get("memory_holder") or "an unread holder"
+        note = f"restart after dispatch.prepare gave up waiting for memory (held by {held}): memory freed"
+        marks = {"memory_restart": True}
+        done = f"dispatch.prepare gave up waiting for memory (held by {held}) and memory freed; a new memory wait blocks it again, within the budget"
+    else:
+        was = rec["prepare_trunk"][:9] if rec.get("prepare_trunk") else "an unread trunk head"
+        at = passed.split("@", 1)[1]
+        note = f"restart after dispatch.prepare failed at {was}: the prepare canary passed at {at}"
+        marks = {"prepare_canary": passed}
+        done = f"dispatch.prepare failed at {was} and the prepare canary passed at {at}; a failure under the same pass stays blocked"
     kind, mode = dispatch_retry.how(cfg, rec, run)
     if rec.get("pr"):
         dispatch_end.disarm_confirmed(hub, rec["pr"])
-    was = rec["prepare_trunk"][:9] if rec.get("prepare_trunk") else "an unread trunk head"
-    at = passed.split("@", 1)[1]
     new = dispatch_state.new_record(rec["item"], kind, rec["text"], rec["model"], rec["effort"], rec["safety"], rec["area"],
                                     rec["round"] + 1, rec.get("intent"), rec.get("report", False))
     dispatch_state.carry(new, rec)
     new.update(pr=rec.get("pr"), head=rec.get("head"), lane=f"{cfg.lane_name}{dispatch_state.lane_number(records)}", retry=mode,
-               prev_worktree=rec.get("worktree"), prepare_canary=passed,
-               note=f"restart after dispatch.prepare failed at {was}: the prepare canary passed at {at}")
+               prev_worktree=rec.get("worktree"), note=note, **marks)
     records.append(new)
     if not dispatch_run.launch(cfg, new, popen):
         return f"{rec['item']}: no prepare restart: {new['note']}"
-    return (f"{rec['item']} restarted as {new['lane']}: dispatch.prepare failed at {was} and the prepare canary passed at {at}; "
-            "a failure under the same pass stays blocked")
+    return f"{rec['item']} restarted as {new['lane']}: {done}"
