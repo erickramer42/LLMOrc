@@ -12,7 +12,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import post_text, pr_dismiss, pr_patch_id, pr_reapprove, pr_review, pr_watch, text_stand_in  # noqa: E402
+from tasks import post_text, pr_dismiss, pr_patch_id, pr_reapprove, pr_review, pr_rules, pr_watch, text_stand_in  # noqa: E402,E501
 from tasks.pr_review import APPROVE, COMMENT, REQUEST_CHANGES  # noqa: E402
 from test_pr_review import PullTestCase, blocker  # noqa: E402
 from test_text_holds import ATTRIBUTED, REFUSED  # noqa: E402
@@ -49,6 +49,17 @@ class StandIns(PullTestCase):
                                                         "body": post_text.fixed(5)}))
         proj = mock.Mock(git=lambda *a: "m", patch_id=lambda base, head: ("p", 1))
         self.assertIsNone(pr_patch_id.match(self.board, proj, "owner/demo", 5, H2, "main"))
+
+    def test_a_stand_in_names_the_review_rules_it_was_held_under_so_its_standing_carries(self):
+        self.save(HA)
+        pr_watch._text_held(self.board, pr_review.github_project(self.board, "demo"), {"number": 5, "head": HA},
+                            self.held(REQUEST_CHANGES, {"event": REQUEST_CHANGES, "id": 9, "posted_utc": "x",
+                                                        "body": post_text.fixed(5)}))
+        record = json.loads(pr_review.record_path(self.board, "owner/demo", 5, HA).read_text(encoding="utf-8"))
+        shown = text_stand_in.as_posted(record)
+        self.assertEqual((shown["review"]["review_rules"], pr_rules.stale_rules(shown)), (pr_rules.REVIEW_RULES, False))
+        self.assertFalse(pr_rules.stale_rules({"review": {"text_held": True}}))
+        self.assertTrue(pr_rules.stale_rules({"review": {"text_held": True, "review_rules": "r18"}}))
 
     def test_the_dismissal_finds_every_nested_fixed_words_review(self):
         nested = {"event": REQUEST_CHANGES, "id": 8, "posted_utc": "2026-12-24T00:00:02Z",

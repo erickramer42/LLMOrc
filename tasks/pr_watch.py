@@ -30,6 +30,7 @@ from tasks import (
     pr_repro,
     pr_reread,
     pr_review,
+    pr_rules,
     pr_settle,
     pr_verify,
     stop_writes,
@@ -135,7 +136,8 @@ def _stand_in(board: Board, proj: Project, pull: dict, held: post_text.TextHeld)
     if not held.event or not path.is_file():
         return
     record = json.loads(path.read_text(encoding="utf-8"))
-    text_stand_in.keep(record, held.event, held.what, held.standing, pr_review._now(), held.items)
+    text_stand_in.keep(record, held.event, held.what, held.standing, pr_review._now(), held.items,
+                       pr_rules.REVIEW_RULES)
     pr_review._save(path, record)
 
 

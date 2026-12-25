@@ -146,3 +146,5 @@ holds their history).
 - **#54** A pull request's standing is carried only on a delta read (ADR-0024): a full read after a merge commit, a
   head that does not descend from the last read, or a push past the size line drops an earlier blocker, so a reader
   that finds nothing approves the head.
+- **#55** The job guard in `pr_watch.hold` reads only the `label ` prefix, so a job's `pr-hold --release` over a label
+  hold joined by a text hold marks the held text released.

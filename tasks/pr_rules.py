@@ -123,8 +123,12 @@ def plan(proj: Project, records: List[dict], head: str, state_of: Callable[[dict
 def stale_rules(record: dict) -> bool:
     """Whether the record's posted review predates review rules r19, or names none: before r19 a
     settled comment could keep a blocker as a concern, so its standing is not carried and its
-    approval is not taken (ADR-0094)."""
-    rules = str((record.get("review") or {}).get("review_rules") or "")
+    approval is not taken (ADR-0094). A held text's stand-in records the rules it was written
+    under (text_stand_in.keep); one that names none keeps its standing, as its blockers stand."""
+    review = record.get("review") or {}
+    rules = str(review.get("review_rules") or "")
+    if review.get("text_held") and not rules:
+        return False
     return not (rules[1:].isdigit() and int(rules[1:]) >= SETTLED_RULES)
 
 

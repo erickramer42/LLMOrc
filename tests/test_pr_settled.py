@@ -10,7 +10,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import pr_armed_approval, pr_dismiss, pr_hand_check, pr_review, pr_settled  # noqa: E402
+from tasks import pr_armed_approval, pr_dismiss, pr_hand_check, pr_labels, pr_reapprove, pr_review, pr_settled, pr_watch  # noqa: E402,E501
 from tasks.pr_review import APPROVE, COMMENT, REQUEST_CHANGES  # noqa: E402
 from tasks.projects import ProjectError, load_project  # noqa: E402
 from test_pr_review import NEW_LINE, PullTestCase, blocker, view  # noqa: E402
@@ -306,6 +306,42 @@ class SettleFlowTests(SettledCase):
 
 
 class CarryTests(SettledCase):
+
+    def old_approval(self):
+        self.read_at(self.head, [])
+        pr_review.review(self.board, "demo", 5, self.gh)
+        where = pr_review.record_path(self.board, "owner/demo", 5, self.head)
+        record = json.loads(where.read_text(encoding="utf-8"))
+        record["review"]["review_rules"] = "r18"
+        where.write_text(json.dumps(record), encoding="utf-8")
+
+    def test_an_approval_under_older_review_rules_is_never_carried_and_a_re_read_is_full(self):
+        for how in ("rebase", "merge main", "re-read label"):
+            with self.subTest(how=how):
+                self.setUp()
+                root = self.tmp / "proj"
+                self.old_approval()
+                if how == "rebase":
+                    _git(root, "checkout", "-q", "-B", "fix", self.main_tip)
+                    _git(root, "cherry-pick", self.head)
+                elif how == "merge main":
+                    _git(root, "checkout", "-q", "-B", "fix", self.head)
+                    _git(root, "merge", "-q", "--no-edit", self.main_tip)
+                else:
+                    self.commit(self.head, {"core/b.cpp": "int z;\n"})
+                self.fake.pull["head"]["sha"] = later = _git(root, "rev-parse", "HEAD")
+                self.fake.pull["base"]["sha"] = self.main_tip
+                if how == "re-read label":
+                    pull = pr_review._open_pull(self.gh, 5)
+                    self.assertIsNone(pr_reapprove.delta_since_approval(self.board, self.proj, 5, pull))
+                    self.assertRegex(pr_labels._reread(self.board, self.proj, self.gh, pull, {}, False, False),
+                                     r"\(full\)$")
+                else:
+                    with self.assertRaisesRegex(pr_reapprove.NotEligible, "predates review rules r19"):
+                        pr_reapprove.reapprove(self.board, "demo", 5, self.gh)
+                    self.assertRegex(pr_watch.watch_once(self.board, "demo", self.gh)[0], r"^#5 submitted: read ")
+                record = json.loads(pr_review.record_path(self.board, "owner/demo", 5, later).read_text(encoding="utf-8"))
+                self.assertEqual((record["read"], [p["event"] for p in self.fake.posted]), ("full", [APPROVE]))
 
     def test_a_settled_line_carries_to_a_later_head_as_no_refutation_so_its_blocker_stands(self):
         self.fake.pull["labels"] = [{"name": "safety"}]

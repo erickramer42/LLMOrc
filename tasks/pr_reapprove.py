@@ -118,13 +118,15 @@ def delta_since_approval(board: Board, proj: Project, number: int, pull: dict) -
     merge base with the base branch is what the delta runs from); None when
     the last review is no such approval or the change since it passes the
     plan's size line (FULL_LINES, half the pull request's lines), or the
-    approval is unsettled (pr_hosted.unsettled), so the plan decides."""
+    approval is unsettled (pr_hosted.unsettled) or predates the review rules
+    (pr_rules.stale_rules), so the plan decides."""
     try:
         head = proj.resolve(pull["head"])
         posted = _posted(board, proj.github, number)
         prior = posted[0] if posted else None
         if (not prior or prior["review"]["event"] != APPROVE or prior["head"] == head
-                or pr_hosted.unsettled(prior) or proj.git("merge-base", prior["head"], head).strip() != prior["head"]):
+                or pr_hosted.unsettled(prior) or pr_rules.stale_rules(prior)
+                or proj.git("merge-base", prior["head"], head).strip() != prior["head"]):
             return None
         base = proj.git("merge-base", proj.resolve(pull["base"]), head).strip()
         auto = pr_carry.merged_with(proj, prior["head"], base)
@@ -266,6 +268,9 @@ def reapprove(board: Board, project: str, number: int, gh: Optional[GitHub] = No
     if pr_hosted.unsettled(prior):
         raise NotEligible(f"the review at {prior['head'][:12]} stands on a blocker a hosted "
                           "answer demoted or a blocker it holds: run pr-submit")
+    if pr_rules.stale_rules(prior):
+        raise NotEligible(f"the review at {prior['head'][:12]} predates review rules {pr_rules.REVIEW_RULES}: "
+                          "run pr-submit")
     if same and same[0]["review"]["event"] != APPROVE:
         kept = pr_patch_id.keep(board, proj, gh, number, head, same[2], prior, same[1])
         if kept:
