@@ -211,7 +211,7 @@ def _continue(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dis
     new.update(pr=rec.get("pr"), head=rec.get("head"), lane=f"{cfg.lane_name}{dispatch_state.lane_number(records)}",
                retry="reuse", prev_worktree=rec["worktree"], continued=stop,
                note=f"continued by the dispatcher after {after}" + ("; the trunk, merged clean into the tree first" if merged else ""),
-               resume_note=rec.get("resume_note"),
+               resume_note=rec.get("resume_note"), wip=rec.get("wip"),
                avoid_call=rec.get("stop_call") if stop == "tool" else None)
     records.append(new)
     if not dispatch_run.launch(cfg, new, popen):

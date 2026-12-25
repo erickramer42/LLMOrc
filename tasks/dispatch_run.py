@@ -26,6 +26,7 @@ from tasks import (
     dispatch_runtime,
     dispatch_source,
     dispatch_state,
+    dispatch_wip,
     hidden_console,
     stop_writes,
 )
@@ -265,6 +266,8 @@ def _kept(cfg: Config, hub: Hub, rec: dict, changes: dict, tree: Path, run: Call
     once; the worktree is locked either way. A question keeps
     its worktree locked, and a reused or taken worktree left clean is unlocked."""
     out: dict = {}
+    wip = dispatch_wip.save(cfg, rec, changes, tree, run)
+    changes.update(wip)
     pr, mine = changes.get("pr") or rec.get("pr"), not rec.get("report")
     if mine and not pr and dispatch_job.dirty(tree, run):
         out = {"state": "unfinished", "note": _unfinished_note(changes, tree)}
@@ -282,7 +285,7 @@ def _kept(cfg: Config, hub: Hub, rec: dict, changes: dict, tree: Path, run: Call
         dispatch_job.keep_worktree(cfg, tree, run)
     elif (rec.get("retry") == "reuse" or rec.get("kept_work")) and not dispatch_job.dirty(tree, run):
         dispatch_job.release_worktree(cfg, tree, run)
-    return out
+    return {**wip, **out}
 
 
 def _close(cfg: Config, rec: dict, changes: dict, started: float, notify: Notify, fill: Callable[[], object]) -> dict:

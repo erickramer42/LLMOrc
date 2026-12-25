@@ -80,6 +80,8 @@ ENDED = ("The last round of this task ended with no result ({how}), and this wor
          "any uncommitted files. Read its commits and the changed files first, finish what is left and commit it. This is "
          "the one continued round.")
 ENDS = {"lost": "its runner died", "failed": "its client exited with no result"}
+WIP_NOTE = ("The last commit on this branch is a WIP stop commit the runner made when that round stopped, with the work it left "
+            "uncommitted: continue from it, and leave the work in real commits.")
 KEPT_STOP = "uncommitted"
 KEPT = ("The last round of this pull request ended with uncommitted work in this worktree, which the pull request does not "
         "have. Read the changed files first, finish what is left, commit it and push it. This is the one continued round.")
@@ -645,6 +647,7 @@ def continued_note(rec: dict) -> str:
     it ended with uncommitted work its pull request lacks, and what that round said is left when it ended on a `RESUME:` line."""
     stop = rec["continued"]
     text = ENDED.format(how=ENDS[stop]) if stop in ENDS else KEPT if stop == KEPT_STOP else CONTINUED.format(stop=stop)
+    text = f"{text} {WIP_NOTE}" if rec.get("wip") else text
     return f"{text} {LEFT.format(left=rec['resume_note'])}" if rec.get("resume_note") else text
 
 

@@ -80,7 +80,7 @@ class MarkdownTest(unittest.TestCase):
 
 class MessageTest(unittest.TestCase):
     def test_the_subject_must_be_a_scoped_conventional_commit_with_a_verb(self):
-        for text, want in [("feat(x): add a thing\n", []), ("Add a thing\n", [(1, prose_tells.SUBJECT_NAME)]),
+        for text, want in [("feat(x): add a thing\n", []), ("wip(x): stopped at wall\n", []),("Add a thing\n", [(1, prose_tells.SUBJECT_NAME)]),
                            ("feat(x): the thing\n", [(1, prose_tells.NOUN_NAME)]), ("Merge branch x\n", [])]:
             with self.subTest(text):
                 self.assertEqual(rules(prose_tells.check_message(text)), want)

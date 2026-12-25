@@ -32,7 +32,7 @@ REVIEW_LABELS = [
     (r"\bfindings? \d+", "review label"),
     (r"\breview (?:item|finding)s? \d+", "review label"),
 ]
-CC_TYPES = "feat|fix|docs|test|refactor|perf|build|ci|chore|style|revert"
+CC_TYPES = "feat|fix|docs|test|refactor|perf|build|ci|chore|style|revert|wip"
 CC_SUBJECT = re.compile(rf"^(?:{CC_TYPES})\([a-z0-9][a-z0-9._/-]*\)!?: \S")
 CC_EXEMPT = re.compile(r"^(?:Merge |Revert \"|fixup! |squash! |amend! )")
 SCISSORS = "# ------------------------ >8 ------------------------"
