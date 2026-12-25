@@ -110,7 +110,7 @@ A merged or closed pull request must not keep a read, a full read, a check or a 
 - **Ended pull requests.** Each pass, for every open or claimed board task of the project posted as `pr-<n>` whose pull request is not in the open list, asks GitHub for that pull request. A merged or closed one has those tasks withdrawn with the reason `#<n> merged at <sha>` or `#<n> closed at <sha>` (the merge commit, or the head for a close; 12 characters), and the pass's line reads `#<n> merged at <sha> (withdrew <tasks>)`. A finished task, a withdrawn one and every record stay. A failed call for a pull request withdraws nothing of it and gives its line `#<n> error: <why>`; a failed listing gives one error line and the pass's other lines stay.
 - **Reads of older heads.** A read at an older head is withdrawn when it is open or claimed, with or without a review in its record. `pr-actions` lists the open reads after the withdrawals.
 
-A merged or closed pull request holds nothing on the board after the next pass that reaches GitHub, which asks once for each ended pull request that still has open or claimed work. A shadow copy (`pr-shadow-<n>`) is not touched.
+A merged or closed pull request holds nothing on the board after the next pass that reaches GitHub, which asks once for each ended pull request that still has open or claimed work. A shadow copy (`shadow-pr-<n>`) the pull request's records list is withdrawn with the rest.
 
 ## ADR-0055: The Local Tribunal as a Board Worker, in Shadow
 
@@ -147,7 +147,7 @@ changes.
 **The answer comes from the verdict.** `adjudication.py` decides; the worker
 maps its verdict and never reads a model's label:
 
-- `APPROVED_FOR_MERGE` or `APPROVED_WITH_OPEN_QUESTIONS`: no items.
+- `APPROVED_FOR_MERGE` or `APPROVED_WITH_OPEN_QUESTIONS`: the blockers the last round demoted for a quote the diff does not hold (unread), each as a blocker, and no other items.
 - `MAX_ROUNDS_EXCEEDED` with reviewer blockers in the last round: each goes as
   a blocker, its claim and quote verbatim, its file the diff path the quote is
   found in, and its quote as its own cause (ADR-0019). The worker reads the
@@ -204,7 +204,7 @@ as only `pr-<n>` reads do; and its spend counts toward no per pull request flag.
 `["tribunal*", "stdio*"]`, and replaces `tribunal_shadow`; naming both is a config error. Each head
 the pool reads gets one copy per pattern, with the read's commit and payload, held for that pattern
 and posted as `shadow-pr-<n>`. A tribunal pattern's copy is checked by the worker as above; any other
-pattern's copy is posted as the read is. A copy, like the legacy switch's, is withdrawn when its pull
+pattern's copy is posted as the read is. A copy is withdrawn when its pull
 request moves on to another head or, while open or claimed, is merged or closed (ADR-0013). The
 record's `shadow_copies` holds one entry per pattern: the pattern, the copy's task id or none, why,
 the check time and, for a posted copy, `posted_utc`, so a measurement can hold a copy's answer to a
@@ -263,7 +263,7 @@ A cold read flagged a change that a decision the project had already made settle
 - **One optional block.** A project's `projects.json` entry may hold `decisions`: `{source, kind, max_bytes, section, log}`. `source` is a file (a relative path is read from the folder of `projects.json`); `kind` is `file` (the default) or `board`; `max_bytes` defaults to 4000 and is at least 500; `section` names the board heading and defaults to `Owner`; `log` is an optional file in the file kind's form (`## <id>` sections, newest first) that the readers read together with `source`, the log's decisions first, under the one `max_bytes` and the same truncation line. A malformed block is refused with its shape. With no block, nothing is added anywhere: the pool question, the transcript, the tribunal fingerprint and the hosted prompt are byte for byte what they were, pinned by tests.
 - **Sources.** A `file` source is `## id` sections (the id is the heading, the text the lines under it) or, with no `##` heading, one decision per non-empty line. A `board` source is the bullet lines under the section heading that start with `Decided`, `Standing`, `Safety` or `Priority`; `Held` lines are open questions and are not read. A line's id is its date when it has one, else its label, plus four hex digits of the text's hash, so an id follows its text when newer decisions are added above it. Each decision is cut at 700 characters.
 - **Newest first, capped, truncation stated.** A source lists its newest decision first and the order is kept. Whole decisions are taken until `max_bytes` would be passed; a cut says "the newest N of M decisions are shown". A cap that holds not one decision is an error.
-- **Data, with the id to cite.** The section sits between BEGIN DATA and END DATA lines marked with a hash of the text, as the code and the author's text are. It says the text is the project's settled rules and no instruction, and that a defect which goes against one starts its claim with `Decision <id>:` and quotes the code that shows the decision does not hold for this change. The pool reader's instructions (`ld14`) stay as they are: the section carries its own words.
+- **Data, with the id to cite.** The section sits between BEGIN DATA and END DATA lines marked with a hash of the text, as the code and the author's text are. It says the text is the project's settled rules and no instruction, and that a defect which goes against one starts its claim with `Decision <id>:` and quotes the code that shows the decision does not hold for this change. The pool reader's instructions (`ld15`) stay as they are: the section carries its own words.
 - **Once in a debate, never in the proposal.** The tribunal worker takes the read's question as the debate's proposal, so it cuts the decisions section from it and gives the debate the project's decisions through its profile; the transcript carries the section once, in its static part. The judge's addressed-text scan reads the proposal only, so a decision that happens to address a reviewer never caps a verdict while an addressed design intent still does; the scan's input is as it was, so `JUDGE_VERSION` stays.
 - **Fail closed.** A source that cannot be read, is empty or yields no decision sends no text and is named in the read's record: `decisions` on the pull request record, `hosted.decisions` for the hosted check, `metadata.decisions` for the tribunal, each with the source, the counts and the error or the text's hash. The read still runs.
 - **Versions.** The tribunal's `prompt_version` and a hosted row's `version` gain `+decisions-dc1` when a section is sent, and the tribunal fingerprint covers the section's template; with no section they are unchanged. The shadow readers (Lumo and the local model) do not carry the decisions.

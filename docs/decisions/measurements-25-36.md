@@ -73,7 +73,7 @@ Q: P_all 0.55-0.75, 85% or more of quotes verify, hedge demotes 20-40%, D -0.10 
 N: 70% or more `quote`, D -0.10 to +0.10, fails. L arm Q: P_all 0.30-0.50, 20-40% of quotes fail, D at least 0.20,
 holds. L arm N: 70% or more `quote`, fails. R_all S 0.50 or more, L 0.25-0.45; trigger fires.
 
-Result: 158 records `coach_artifacts/measurement_outside_*.json`, 695 findings labeled, judge
+Result: 158 records `measurement_outside_*.json` (not kept), 695 findings labeled, judge
 `j11-addressed-text`:
 
 | | n | P_all | P_kept | D | R_all | R_kept | Claim |
@@ -111,7 +111,7 @@ Decision: `second_read` is the baseline; `large_diff_read` is built next.
 
 ## M-28: Lumo's Read of a Large Merge
 
-Status: Registered, not run. The kind is built (`large_diff_read`, now `ld2`); no sample has been taken.
+Status: Registered, not run. The kind is built (`large_diff_read`, then `ld2`); no sample has been taken.
 Registered: 50e830a95e9be1dc298ef4ee7c07b9f013b6672f
 
 Question: Can Lumo produce findings worth checking on a merge a session would otherwise read? Sample: the next

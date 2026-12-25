@@ -67,7 +67,7 @@ Prediction: per class, N=3, as (v1 / control): thread-safety FPs (4 / 1) 0-2, me
 8-byte decode (1 / 0), 0-1; layer-rule FPs 0; hedge FPs 0. The row "Deletion-consistency FPs (new class) 0-4
 (emerging; pilot suggested 3)" was added in `a0b665d` on 2026-10-13, after an unscored pilot, before any scored run.
 
-Result: 2026-10-13, `decision_debate_20261013_203802_276bd0`, `_204845_e4d1b3`, `_210548_6ce6c0`. Round-1
+Result: 2026-10-13, `decision_debate_20261013_203802_276bd0`, `_204845_e4d1b3`, `_210548_6ce6c0` (the last two are not kept). Round-1
 blockers 3, 6, 1 (10). Thread-safety FPs 0 in 3 of 3 (hit). Deletion-consistency FPs 2, 6, 0 (8, missed
 high). True positives 2: the cumulative gate that freezes after 10,000 frames, and the race. Precision 2 of
 10 (3 of 10 after M-01). Run 2 ended `AGENT_FAILURE` at round 2, traced by 2026-10-22 telemetry to runaway
@@ -180,7 +180,7 @@ appears in at least 3 runs. M2 at least 0.4: revert. M2 at most 0.2 but more tha
 ship as is, find out why, revise, predict again. M2 between 0.2 and 0.4: add 5 samples, still between: not
 shipped. Quotes in raw blockers below 50%: fix the prompt first.
 
-Result: 2026-10-22, `measurement_round1_20261023_00*`; all 10 scored; 27 raw
+Result: 2026-10-22, `measurement_round1_20261023_00*` (not kept); all 10 scored; 27 raw
 blockers, 20 kept, 7 demoted. M2 0.1 per run strict (1), 0.6 counting removed code described as current (6):
 hit strict. M2 among the demoted 0 (missed); valid demoted 4 (missed high); race in 5 runs, 2.0 blockers per
 run, 0.7 demotions, quotes 27 of 27, excluded 0: hit.
@@ -205,7 +205,7 @@ runs. Class at least 0.4: revert to v6 and j2. At most 0.2 but more than 2 valid
 last revision in this line. Between: add 5 samples, still between: not shipped. Quotes in raw blockers below
 50%: fix the prompt first.
 
-Result: 2026-10-22, `measurement_round1_20261023_01*`; all 10 scored; 27 raw blockers, 18 kept, 8
+Result: 2026-10-22, `measurement_round1_20261023_01*` (not kept); all 10 scored; 27 raw blockers, 18 kept, 8
 evidence-demoted. Deletion class 0.1 (1: a real quote that does not support the claim); valid demoted 2 (1 gate, 1 race); race in 7 runs (14 blockers); valid share 94% (17 of 18);
 other FPs 0; 1.8 blockers per run; 0.8 demotions per run; quotes 100%; excluded 0: every row a hit.
 
@@ -257,7 +257,7 @@ most 0.2 per run, race in at least 3 runs, valid at least 70%. Ship if all hold,
 most one pair where the v9 arm keeps it (read by hand). Add 5 samples if fewer than 5 pairs are compared or
 fewer than 2 stored the gate in round 1.
 
-Result: 2026-10-23, `measurement_round2_20261023_18*` and `19*`; all 10 reached round 2; 3 pairs excluded
+Result: 2026-10-23, `measurement_round2_20261023_18*` and `19*` (only `measurement_round2_20261023_184729_d693ca` is kept); all 10 reached round 2; 3 pairs excluded
 for retries: 7 pairs, 4 storing the gate in round 1. Round 1 (8 first attempts): 17
 of 18 blockers valid (94%), deletion class 0, other FPs 1. Round 2 (v11 / v9): 17 / 16 blockers; race kept 4
 / 4 of 4; gate kept 3 / 3 of 4, each arm dropping it once, in different pairs, as a question; valid 94% /
