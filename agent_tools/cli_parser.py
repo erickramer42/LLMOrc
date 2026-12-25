@@ -150,6 +150,16 @@ def _add_range_commands(sub) -> None:
     wc.add_argument("--kind", choices=("prose", "dead-code", "docs"), default="prose", help="the one fix kind on the branch: prose (keyboard characters, renamed pins), docs (a moved path, a renamed flag or subcommand, a drifted count, each only when its finding clears) or dead-code (static functions nothing references and unused includes, kept when the unit still compiles; needs weekly_cleanup.compile_db or compile_cmd)")
     wc.add_argument("--install", action="store_true", help="print the schtasks line for a nightly drift pass; registers nothing")
     wc.add_argument("--body-file", help="write the pull request body here instead of printing it")
+    sw = sub.add_parser("sweeps", help="Scheduled headless cleanup sweeps from the project's sweeps block: run one with its skip rules, open the pull requests of pushed sweep branches, print the per-OS schedule; registers nothing")
+    sw.nested = sw.add_subparsers(dest="sweeps_cmd", required=True)
+    swr = sw.nested.add_parser("run", help="run one sweep headless unless a skip rule holds, then open the pull requests of unopened sweep branches")
+    swr.add_argument("name", help="the sweep's name in the project's sweeps.entries")
+    swo = sw.nested.add_parser("open-prs", help="open a pull request for each pushed sweep branch that has none, through sweeps.land")
+    swi = sw.nested.add_parser("install", help="print the scheduled jobs for one OS (Windows task XML and schtasks lines, systemd user units and a crontab line, a launchd plist); registers nothing")
+    swi.add_argument("--os", choices=("windows", "linux", "macos"), help="the target OS (default: this one)")
+    swi.add_argument("--out", help="also write each file here in its OS's encoding (task XML as UTF-16 LE with a BOM)")
+    for each in (swr, swo, swi):
+        each.add_argument("--project", required=True, help="the projects.json project with a sweeps block")
     br = sub.add_parser("backup-remote", help="Pair a project with a backup git host: a bare repository there mirroring GitHub on a cron line, a backup remote and two push URLs in the clone; a dry run unless --apply")
     br.add_argument("--project", required=True, help="the projects.json project (needs github)")
     br.add_argument("--host", required=True, help="the backup host, such as user@backup-host")
@@ -258,6 +268,7 @@ def _add_lane_commands(sub) -> None:
     pr.add_argument("--branch", help="only this branch")
     pr.add_argument("--remote", action="store_true", help="also delete the origin branch of each branch no pull request names whose tip the trunk holds")
     pr.add_argument("--install", action="store_true", help="print the nightly scheduled task and the land hook line; registers nothing")
+    pr.add_argument("--os", choices=("windows", "linux", "macos"), help="with --install: the target OS (default: this one)")
     td = sub.add_parser("tidy", help="Clutter agents leave: untracked files at the repository root, idle worktrees and "
                                      "expired out folder files, a dry run by default")
     td.add_argument("--project", help="the projects.json project (default: the one with github)")
@@ -269,6 +280,7 @@ def _add_lane_commands(sub) -> None:
     td.add_argument("--branch", help="with --prune: only this branch")
     td.add_argument("--remote", action="store_true", help="with --prune: also delete the origin branch of each branch no pull request names whose tip the trunk holds")
     td.add_argument("--install", action="store_true", help="print the nightly scheduled task (tidy --scheduled --apply) and the land hook line; registers nothing")
+    td.add_argument("--os", choices=("windows", "linux", "macos"), help="with --install: the target OS (default: this one)")
     td.add_argument("--scheduled", action="store_true", help="the nightly pass: finished worktrees and their local and origin branches, "
                                                               "kept when dirty, unpushed, stashed or held by a live lane, session, running dispatch job or build lock; "
                                                               "never main, dev or the default branch, never --force, never reap; --apply removes them")
