@@ -52,6 +52,7 @@ class Repo:
 
     def __init__(self, base: Path):
         self.base, self.root, self.trees = base, base / "proj", base / "trees"
+        self.git_dirs = {}
         git(base, "init", "-q", "--bare", "origin.git")
         self.root.mkdir()
         git(self.root, "init", "-q")
@@ -82,6 +83,12 @@ class Repo:
             git(path, "push", "-q", "origin", branch)
         for n in range(after):
             git(path, "commit", "-q", "--allow-empty", "-m", f"after {n}")
+
+    def git_dir(self, path: Path) -> Path | None:
+        """The worktree's git directory, read once: the shared worktrees never move."""
+        if self.git_dirs.get(path) is None:
+            self.git_dirs[path] = lane_status.git_dir(path)
+        return self.git_dirs[path]
 
 
 SHARED = {}
@@ -138,7 +145,7 @@ class Case(unittest.TestCase):
 
     def clear_markers(self):
         for path in self.repo.trees.iterdir():
-            where = lane_status.git_dir(path)
+            where = self.repo.git_dir(path)
             for name in (lane_status.MARKER, lane_status.LANE_FILE):
                 if where is not None and (where / name).exists():
                     (where / name).unlink()
@@ -164,10 +171,10 @@ class Case(unittest.TestCase):
         return status, out.getvalue(), err.getvalue()
 
     def mark(self, folder: str, lane: str):
-        (lane_status.git_dir(self.repo.trees / folder) / lane_status.LANE_FILE).write_text(f"{lane}\n", encoding="utf-8")
+        (self.repo.git_dir(self.repo.trees / folder) / lane_status.LANE_FILE).write_text(f"{lane}\n", encoding="utf-8")
 
     def marker(self, folder: str, pid: int, kind: str = "push", started: str = DATE, text: str | None = None):
-        where = lane_status.git_dir(self.repo.trees / folder)
+        where = self.repo.git_dir(self.repo.trees / folder)
         (where / lane_status.MARKER).write_text(text if text is not None else json.dumps(
             {"pid": pid, "kind": kind, "range": "origin/main..HEAD", "started": started}), encoding="utf-8")
 

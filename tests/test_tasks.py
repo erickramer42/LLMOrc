@@ -19,6 +19,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+import git_reads  # noqa: E402
 import git_template  # noqa: E402
 from llmorch import adjudication  # noqa: E402
 from tasks import __main__ as cli  # noqa: E402
@@ -40,12 +41,12 @@ def _git(cwd, *args):
 TEMPLATE = {}
 
 
-def make_project(tmp: Path):
+def make_project(tmp: Path, key: str = "project", build=None):
     """A repository whose rules and denylist are git-ignored, a worktree at
     a second commit, and a projects.json naming it. (projects file, base
     commit, work commit, worktree path). The repository is built once per
-    process and copied."""
-    folder, (base, head) = git_template.build_once(TEMPLATE, "project", _build_project)
+    process for each key, by build when given, and copied."""
+    folder, (base, head, *_) = git_template.build_once(TEMPLATE, key, build or _build_project)
     git_template.copy_into(folder, tmp)
     projects = tmp / "projects.json"
     projects.write_text(json.dumps({"projects": {"demo": {
@@ -87,14 +88,16 @@ def item(**kw):
 
 
 class BoardTestCase(unittest.TestCase):
+    FIXTURE = ("project", _build_project)
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
-        self.projects, self.base, self.head, self.work = make_project(self.tmp)
+        self.projects, self.base, self.head, self.work = make_project(self.tmp, *self.FIXTURE)
         self.board = Board(self.tmp / "records" / "tasks", self.projects)
         self.addCleanup(self._remove_worktree)
+        git_reads.answer_once(self)
 
     def _remove_worktree(self):
         with contextlib.suppress(Exception):

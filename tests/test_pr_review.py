@@ -17,7 +17,7 @@ for p in (TESTS.parent, TESTS):
 from tasks import kinds, post_text, pr_github, pr_reapprove, pr_review, pr_rules  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.pr_review import APPROVE, COMMENT, REQUEST_CHANGES  # noqa: E402
-from test_tasks import BoardTestCase, _git  # noqa: E402
+from test_tasks import TEMPLATE, BoardTestCase, _build_project, _git  # noqa: E402
 
 NEW_LINE = "void tick() { if (count < 10) count++; }"
 TOKEN = "ghp_test_token_value"
@@ -155,8 +155,18 @@ class DecideTests(unittest.TestCase):
         self.assertTrue(approve.endswith("No defects found."))
 
 
+def _build_moved_on(tmp: Path):
+    base, head = _build_project(tmp)
+    root = tmp / "proj"
+    (root / "NOTES.md").write_text("main moved on\n", encoding="utf-8")
+    _git(root, "add", "NOTES.md")
+    _git(root, "commit", "-q", "-m", "main moves on")
+    return base, head, _git(root, "rev-parse", "HEAD")
+
+
 class PullTestCase(BoardTestCase):
     """A project with a github repository, main moved on past the base, and a fake gh."""
+    FIXTURE = ("moved on", _build_moved_on)
 
     def setUp(self):
         super().setUp()
@@ -164,11 +174,7 @@ class PullTestCase(BoardTestCase):
         data["projects"]["demo"]["github"] = "owner/demo"
         data["projects"]["demo"]["hand_check_blockers"] = False
         self.projects.write_text(json.dumps(data), encoding="utf-8")
-        root = self.tmp / "proj"
-        (root / "NOTES.md").write_text("main moved on\n", encoding="utf-8")
-        _git(root, "add", "NOTES.md")
-        _git(root, "commit", "-q", "-m", "main moves on")
-        self.main_tip = _git(root, "rev-parse", "HEAD")
+        self.main_tip = TEMPLATE["moved on"][1][2]
         self.fake = FakeGh(self.head, self.main_tip)
         self.gh = pr_github.GitHub("owner/demo", token=TOKEN, run=self.fake)
 
