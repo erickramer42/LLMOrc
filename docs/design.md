@@ -196,7 +196,7 @@ The directions planned next. Each paragraph says what the direction is and why, 
 
 ### Self-hosted development
 
-The dispatcher runs queued roadmap items as headless jobs that each end merge-ready ([ADR-0143](decisions/repo-process.md)). Planned: it runs this repository's own roadmap items, each from a board item to a merged pull request, with no person stepping in, as the `dispatch-llmorch` job. A pull request that a project labels safety stays owner-armed: the dispatcher leaves it merge-ready and never arms its merge. The job is gated on the share of unattended jobs the dispatcher must reach before it takes this repository's own work: [M-68](decisions/measurements-61-on.md) and [M-70](decisions/measurements-61-on.md) each reached 10% against the 70% line, and M-70's successor is registered before the next round of dispatcher fixes lands. Until then the lanes develop this repository by hand.
+The dispatcher runs queued roadmap items as headless jobs that each end merge-ready ([ADR-0143](decisions/repo-process.md)). Planned: it runs this repository's own roadmap items, each from a board item to a merged pull request, with no person stepping in, as the `dispatch-llmorch` job. A pull request that a project labels safety stays owner-armed: the dispatcher leaves it merge-ready and never arms its merge. The job is gated on the share of unattended jobs the dispatcher must reach before it takes this repository's own work: [M-68](decisions/measurements-61-on.md) and [M-70](decisions/measurements-70-71.md) each reached 10% against the 70% line, and M-70's successor is registered before the next round of dispatcher fixes lands. Until then the lanes develop this repository by hand.
 
 ### Cheap readers first
 
