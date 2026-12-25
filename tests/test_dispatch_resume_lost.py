@@ -1,0 +1,182 @@
+"""The resume pass of a job whose runner died, and the runner's start outside the caller's process tree (ADR-0143)."""
+
+import clean_env  # noqa: F401  # isort: skip
+import os
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from agent_tools import lane_status  # noqa: E402
+from tasks import (  # noqa: E402
+    dispatch_detach,
+    dispatch_job,
+    dispatch_m68,
+    dispatch_resume,
+    dispatch_retry,
+    dispatch_run,
+    dispatch_state,
+)
+from tests.dispatch_fakes import FakeHub, completed, make_config, raw_pull  # noqa: E402
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.cfg = make_config(self.root)
+        self.tree = self.root / "trees" / "dispatch-x-0"
+        self.tree.mkdir(parents=True)
+        self.sent, self.said = [], []
+        self.popen = mock.Mock(return_value=SimpleNamespace(pid=4242))
+        patcher = mock.patch("tasks.stop_writes.reason", return_value=None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def notify(self, key, text):
+        self.sent.append(text)
+        return text
+
+    def lost(self, **kw):
+        rec = dispatch_state.new_record("x", kw.pop("kind", "task"), "do x", "sonnet", "high", kw.pop("safety", False), None,
+                                        kw.pop("round", 0))
+        rec.update({"state": "lost", "fault": "lost", "runner_pid": 999999, "worktree": str(self.tree), "lane": "dispatch1",
+                    "note": dispatch_state.LOST, "ended": "2026-12-24T23:10:00-06:00", **kw})
+        dispatch_state.write(self.cfg.state_dir, rec)
+        return rec
+
+    def run_git(self, branch="dispatch/x"):
+        def run(cmd, **kw):
+            if "symbolic-ref" in cmd:
+                return completed(f"{branch}\n" if branch else "", 0 if branch else 1)
+            return completed("2\n" if "rev-list" in cmd else "")
+        return run
+
+    def retry(self, hub=None, branch="dispatch/x", held=None):
+        dispatch_retry.retry_all(self.cfg, hub or FakeHub(raw_pull()), dispatch_state.read_all(self.cfg.state_dir), self.notify,
+                                 self.said.append, self.popen, self.run_git(branch), lambda: 64.0, lambda cfg: held)
+        return dispatch_state.read_all(self.cfg.state_dir)
+
+
+class Resume(Base):
+    def test_a_lost_job_is_resumed_in_its_own_worktree_as_the_dispatchers_round(self):
+        first = self.lost()
+        old, new = self.retry()
+        self.assertEqual((old["state"], old["round"]), ("lost", 0))
+        self.assertEqual((new["round"], new["kind"], new["retry"], new["prev_worktree"], new["resumes"], new["state"]),
+                         (1, "task", "reuse", str(self.tree), 1, "running"))
+        self.assertNotIn("retry_spent", new)
+        self.assertIn("after its runner died (1 of 2)", self.sent[-1])
+        self.assertEqual(dispatch_m68.record_steps("x", [first, new]), [])
+        with mock.patch("agent_tools.brief.build", side_effect=lambda proj, lane, task_file: Path(task_file).read_text(encoding="utf-8")):
+            text = dispatch_job.footer(None, self.cfg, new, "dispatch1", self.tree)
+        self.assertIn(dispatch_job.RUNNER_DIED, text)
+        self.assertNotIn(dispatch_job.RESUMED, text)
+
+    def test_a_lost_retry_is_resumed_and_its_resumed_round_still_counts_as_the_one_retry(self):
+        self.lost(round=1, retry="fresh")
+        new = self.retry()[-1]
+        self.assertEqual((new["resumes"], new["retry_spent"]), (1, True))
+        self.assertFalse(any("blocked" in line for line in self.said + self.sent), self.said)
+        new.update(state="failed", fault="failed", note="the client exited 1 with no result")
+        dispatch_state.write(self.cfg.state_dir, new)
+        self.assertTrue(dispatch_retry.retried([], new))
+        self.assertEqual(self.retry()[-1]["state"], "blocked")
+
+    def test_a_lost_fix_round_resumes_on_its_open_pull_request_with_its_scope(self):
+        self.lost(kind="fix", round=1, pr=7, head="a" * 40, only=["a.py:3"], owner_note="keep the api")
+        new = self.retry()[-1]
+        self.assertEqual((new["kind"], new["pr"], new["only"], new["owner_note"], new["resumes"]),
+                         ("fix", 7, ["a.py:3"], "keep the api", 1))
+        self.assertEqual(dispatch_m68.record_steps("x", [new]), [])
+
+    def test_resumes_stop_at_resume_max_then_the_one_retry_holds_as_before(self):
+        self.cfg = make_config(self.root, resume_max=1)
+        self.lost(resumes=1, retry="reuse", round=1)
+        new = self.retry(FakeHub())[-1]
+        self.assertEqual((new["round"], new["retry"], new.get("resumes")), (2, "resume", None))
+        self.assertTrue(any("not resumed: resumed 1 times already" in line for line in self.said), self.said)
+        self.assertEqual(make_config(self.root).resume_max, 2)
+
+    def test_what_is_not_resumed(self):
+        cases = [
+            ("its runner ended on its own error", {}, {"crash": True}),
+            ("on another branch", {}, {"branch": "dev"}),
+            ("on a detached head", {}, {"branch": ""}),
+            ("no worktree", {"worktree": None}, {}),
+            ("a safety job with a pull request", {"safety": True, "pr": 7}, {}),
+            ("its pull request is merged", {"pr": 7}, {"hub": FakeHub(raw_pull(state="MERGED"))}),
+            ("its pull request cannot be read", {"pr": 8}, {}),
+            ("a runner that never recorded a pid", {"runner_pid": None, "note": dispatch_state.NO_PID}, {}),
+        ]
+        for name, fields, how in cases:
+            with self.subTest(name):
+                self.cfg = make_config(self.root, state_dir=self.root / name.replace(" ", "-"))
+                rec = self.lost(**fields)
+                if how.get("crash"):
+                    log = self.cfg.state_dir / "logs" / "x-0.runner.log"
+                    log.parent.mkdir(parents=True, exist_ok=True)
+                    log.write_text("Traceback (most recent call last):\n  File x\nKeyError: 'pr'\n", encoding="utf-8")
+                branch = how.get("branch", "dispatch/x")
+                self.assertTrue(dispatch_resume.refusal(self.cfg, how.get("hub") or FakeHub(raw_pull()), rec, [rec],
+                                                        self.run_git(branch)) or not dispatch_resume.lost([rec]))
+                self.assertFalse(any(r.get("resumes") for r in self.retry(how.get("hub"), branch)))
+
+    def test_a_resume_the_start_gate_holds_waits_and_the_one_retry_pass_leaves_it(self):
+        self.lost(round=1, retry="fresh")
+        recs = self.retry(held="the build slot is held")
+        self.assertEqual([(r["round"], r["state"]) for r in recs], [(1, "lost")])
+        self.assertIn("x: its resume waits: the build slot is held", self.said)
+
+
+class ResumeLost(Base):
+    def test_the_action_reaps_a_dead_runner_and_resumes_its_job(self):
+        self.lost(state="running", fault=None, note=None, ended=None)
+        dispatch_resume.command(self.cfg, self.said.append, hub=FakeHub(), notify=self.notify, popen=self.popen,
+                                run=self.run_git(), free=lambda: 64.0, machine=lambda cfg: None)
+        old, new = dispatch_state.read_all(self.cfg.state_dir)
+        self.assertEqual((old["state"], new["state"], new["resumes"]), ("lost", "running", 1))
+        self.assertEqual(self.said[0], "x lost: its runner died")
+
+    def test_install_prints_the_logon_task_and_starts_nothing(self):
+        self.lost()
+        self.assertEqual(dispatch_resume.command(self.cfg, self.said.append, install=True, popen=self.popen), 0)
+        self.assertEqual(len(self.said), 1)
+        self.assertIn('schtasks /Create /TN "llmorch dispatch-resume demo" /SC ONLOGON', self.said[0])
+        self.assertIn("dispatch resume-lost --project demo", self.said[0])
+        self.popen.assert_not_called()
+        self.assertEqual(len(dispatch_state.read_all(self.cfg.state_dir)), 1)
+
+
+class Detach(Base):
+    def test_a_runner_starts_outside_the_callers_process_tree(self):
+        log = self.root / "child.log"
+        pid = dispatch_detach.start([sys.executable, "-c", "import os; print(os.getppid(), flush=True)"],
+                                    log, str(self.root), dict(os.environ), 0, 0)
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and (lane_status.alive(pid) or not log.read_text(encoding="utf-8").strip()):
+            time.sleep(0.1)
+        parent = int(log.read_text(encoding="utf-8").split()[0])
+        self.assertNotIn(parent, (os.getpid(), 0))
+        self.assertNotEqual(pid, parent)
+
+    def test_a_real_start_goes_through_the_middle_process_and_one_that_gives_no_pid_is_an_os_error(self):
+        with mock.patch.object(dispatch_detach, "start", return_value=77) as start:
+            self.assertEqual(dispatch_run.detach(self.cfg, ["fill"], self.root / "fill.log"), 77)
+        argv, log, cwd = start.call_args.args[:3]
+        self.assertEqual((argv[1:5], log, cwd), (["-m", "tasks", "dispatch", "fill"], self.root / "fill.log", str(dispatch_run.REPO_ROOT)))
+        mute = mock.Mock(return_value=mock.Mock(communicate=mock.Mock(return_value=(b"", b"no python")), returncode=1))
+        with self.assertRaisesRegex(OSError, r"gave no pid \(exit 1\): no python"):
+            dispatch_detach.start(["x"], self.root / "l.log", str(self.root), {}, 0, 0, popen=mute)
+
+
+if __name__ == "__main__":
+    unittest.main()

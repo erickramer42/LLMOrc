@@ -31,6 +31,7 @@ from tasks import (
     dispatch_queue,
     dispatch_reprepare,
     dispatch_requeue,
+    dispatch_resume,
     dispatch_retry,
     dispatch_run,
     dispatch_runtime,
@@ -46,7 +47,7 @@ from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_notify import notifier
 from tasks.projects import ProjectError, load_project
 
-ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "requeue", "stop", "resume", "answer", "mark", "m68", "nightly", "hold-arm", "hold-fill", "canary")
+ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "requeue", "stop", "resume", "answer", "mark", "m68", "nightly", "hold-arm", "hold-fill", "canary", "resume-lost")
 Say = Callable[[str], None]
 WAIT_TEXT = {"slot": "on the build slot", "memory": "for memory", "test": "in the test line"}
 WAITING_NOW = {"slot": "the build slot, held by", "memory": "memory:", "test": "the test line, held by"}
@@ -77,6 +78,8 @@ def add_parser(sub) -> None:
     d.add_argument("--clear", action="store_true", help="mark: remove the mark")
     d.add_argument("--scheduled", action="store_true",
                    help="fill: the repeating task's run, which does nothing unless a queued item has a free slot")
+    d.add_argument("--install", action="store_true",
+                   help="resume-lost: print the schtasks command of its logon task, run nothing")
     d.add_argument("--close", action="store_true", help="drop: also close the job's open pull request (without it the pull request stays open)")
     d.add_argument("--dry-run", action="store_true", help="fill: print the plan and the command lines, start nothing; drop, requeue: print what would change, write nothing")
 
@@ -493,6 +496,8 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
             dispatch_requeue.requeue(cfg, args.target or "", args.why or "", say, args.dry_run)
         elif args.action == "stop":
             dispatch_stop.stop(cfg, args.target or "", args.why or "", say)
+        elif args.action == "resume-lost":
+            return dispatch_resume.command(cfg, say, args.install)
         elif args.action == "canary":
             return 0 if dispatch_canary.run_canary(cfg, load_project(cfg.project))["state"] == "passed" else 1
         else:
