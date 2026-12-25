@@ -16,8 +16,9 @@ def _git(cwd, *args) -> str:
                            *args], cwd=cwd, check=True, capture_output=True).stdout.decode("utf-8", "replace")
 
 
-def _commit(root: Path, message: str) -> str:
-    _git(root, "add", "-A")
+def _commit(root: Path, message: str, add: bool = True) -> str:
+    if add:
+        _git(root, "add", "-A")
     _git(root, "commit", "-q", "--allow-empty", "-m", message)
     return _git(root, "rev-parse", "HEAD").strip()
 
@@ -45,8 +46,7 @@ class ReadsTest(unittest.TestCase):
                           "new.txt": ""})
         _git(cls.root, "add", "-A")
         _git(cls.root, "update-index", "--chmod=+x", "\u00e9.txt")
-        second = _commit(cls.root, "two")
-        cls.commits = [first, second, _commit(cls.root, "empty")]
+        cls.commits = [first, _commit(cls.root, "two", add=False), _commit(cls.root, "empty", add=False)]
         projects = Path(cls.tmp.name) / "projects.json"
         projects.write_text(json.dumps({"projects": {"p": {"root": str(cls.root), "never": ["local/"]}}}),
                             encoding="utf-8")
