@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Dict, List
 
-from tasks import pr_hand_check, pr_pair, pr_review, pr_rules, pr_verify
+from tasks import post_text, pr_hand_check, pr_pair, pr_review, pr_rules, pr_verify, text_stand_in
 from tasks.board import DONE, Board, TaskError, _now
 from tasks.pr_github import GitHub
 from tasks.projects import Project
@@ -47,11 +47,13 @@ def _no_blocker(board: Board, proj: Project, record: dict, view: dict) -> bool:
 
 def _stale(board: Board, repo: str, number: int, record: dict) -> Dict[int, str]:
     """Each REQUEST_CHANGES the records hold, at any head, posted before the
-    head's review: its id and head."""
+    head's review: its id and head, each fixed-words one posted for a held review (fixed, at any depth, and a
+    stand-in's) as well."""
     posted = record["review"]["posted_utc"]
     out = {}
     for _, other in pr_review.pr_records(board, repo, number):
-        for review in [other.get("review") or {}] + list(other.get("earlier") or []):
+        kept = [other.get("review"), text_stand_in.held(other)] + list(other.get("earlier") or [])
+        for review in (r for top in kept for r in text_stand_in.chain(top)):
             if (review.get("event") == pr_review.REQUEST_CHANGES and review.get("id")
                     and review["posted_utc"] < posted):
                 out[int(review["id"])] = other["head"]
@@ -79,10 +81,12 @@ def _dismiss(gh: GitHub, number: int, record: dict, stale: Dict[int, str],
     if not me:
         raise TaskError(f"review {review['id']} is not listed on #{number}")
     message = MESSAGE.format(id=review["id"], event=review["event"], head=record["head"][:12])
+    post_text.check(f"the dismissal message at {record['head'][:12]}", message)
     for r in listed:
         if (r.get("id") in stale and r.get("state") == "CHANGES_REQUESTED"
                 and (r.get("user") or {}).get("login") == me):
             gh.dismiss_review(number, r["id"], message)
+            post_text.sent(message)
             done.append({"id": r["id"], "head": stale[r["id"]], "dismissed_utc": _now()})
 
 

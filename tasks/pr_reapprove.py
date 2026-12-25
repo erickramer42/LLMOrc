@@ -15,6 +15,7 @@ from tasks import (
     pr_route,
     pr_rules,
     pr_settled,
+    text_stand_in,
 )
 from tasks.board import Board, TaskError, _now
 from tasks.pr_github import GitHub, NotGreen
@@ -51,9 +52,10 @@ class Resolution(NotEligible):
 
 
 def _posted(board: Board, repo: str, number: int) -> List[dict]:
-    """This pull request's records with a posted review, latest first."""
-    return sorted((r for _, r in pr_records(board, repo, number) if r.get("review")),
-                  key=lambda r: r["review"]["posted_utc"], reverse=True)
+    """This pull request's records with a posted review, latest first, a review held for its text read in place of
+    the posted one (text_stand_in.as_posted), so an approval never carries past it."""
+    shown = (text_stand_in.as_posted(r) for _, r in pr_records(board, repo, number))
+    return sorted((r for r in shown if r.get("review")), key=lambda r: r["review"]["posted_utc"], reverse=True)
 
 
 def _concern_files(board: Board, proj: Project, record: dict) -> List[str]:
@@ -88,6 +90,9 @@ def _fix_base(proj: Project, posted: List[dict], head: str) -> dict:
     if record["review"]["event"] != APPROVE:
         raise NotEligible(f"the latest review this head descends from, at {record['head'][:12]}, "
                           f"is a {record['review']['event']}: run pr-submit")
+    if record["review"].get("text_held"):
+        raise NotEligible(f"the APPROVE at {record['head'][:12]} never posted, its text held for a person: "
+                          "run pr-submit")
     return record
 
 

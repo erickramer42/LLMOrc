@@ -174,7 +174,7 @@ class WriteSites(Switch):
 
     def test_restack_push_and_open_pull(self):
         run = Recorder()
-        plan = mock.Mock(tip="a" * 40, name="n")
+        plan = mock.Mock(tip="a" * 40, name="n", old={"number": 3, "title": "fix: keep it", "body": "Keeps it."})
         with mock.patch.object(restack, "_git") as git, mock.patch.object(restack, "_remote_ref", return_value=""):
             self.refused(lambda: restack.push("repo", plan, "origin", REPO), git.mock_calls)
         self.refused(lambda: restack.open_pull(REPO, plan, run=run), run.calls)
@@ -207,7 +207,7 @@ class WriteSites(Switch):
         board, gh = mock.Mock(), mock.Mock()
         gh.pulls.return_value = [pull]
         with mock.patch.object(pr_watch.pr_review, "github_project"), mock.patch.object(pr_watch, "holds", return_value={}), \
-                mock.patch.object(pr_watch, "_step", side_effect=stop_writes.WritesStopped("review refused: x")), \
+                mock.patch.object(pr_watch, "_guarded_step", side_effect=stop_writes.WritesStopped("review refused: x")), \
                 mock.patch.object(pr_watch, "_withdraw_ended", return_value=[]), mock.patch.object(pr_watch, "shadows"), \
                 mock.patch.object(pr_watch, "_withdraw_old_shadows", return_value=[]), \
                 mock.patch.object(pr_watch, "_merged_told", return_value=[]), \

@@ -2,6 +2,7 @@
 
 from typing import List, NamedTuple, Optional
 
+from tasks import text_stand_in
 from tasks.board import Board, TaskError
 from tasks.pr_github import GitHub
 from tasks.pr_rules import matches, pr_records
@@ -87,7 +88,12 @@ def merged_with(proj: Project, ours: str, theirs: str) -> str:
 def refusal(board: Board, gh: GitHub, repo: str, number: int, old: str) -> Optional[str]:
     """Why the reviews GitHub lists at old stop a carry, or None: one that
     requests changes there, or one dismissed there other than an approval a
-    push made stale or a REQUEST_CHANGES this account dismissed (pr_dismiss)."""
+    push made stale or a REQUEST_CHANGES this account dismissed (pr_dismiss), or a COMMENT or REQUEST_CHANGES
+    held for its text there (text_stand_in), which stops it as the posted one would."""
+    unposted = next((text_stand_in.refusal(r) for _, r in pr_records(board, repo, number)
+                     if r.get("head") == old and text_stand_in.refusal(r)), None)
+    if unposted:
+        return unposted
     ours = {int(d["id"]) for _, r in pr_records(board, repo, number)
             for review in [r.get("review") or {}] + list(r.get("earlier") or [])
             for d in review.get("dismissed") or []}

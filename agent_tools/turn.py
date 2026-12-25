@@ -37,6 +37,8 @@ WATCH_S = 0.25
 LENT_WATCH_S = 0.02
 PLAIN_S = 300.0
 ALWAYS_BUILD = "AGENT_TOOLS_TURN_ALWAYS_BUILD"
+GIT_VALUED = ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--exec-path")
+PUSH_STEP = "no lock taken: a push's pre-push precheck takes the build slot and the test lock for a step that needs them"
 
 
 TurnError = build_lock.TurnError
@@ -158,6 +160,20 @@ class Run:
     batch: dict = field(default_factory=dict)
 
 
+def pushes(argv: list[str]) -> bool:
+    """Whether the command is a `git push` (git's own options before the subcommand skipped): its pre-push precheck
+    decides which steps run and each turn among them takes its own locks, so the push itself waits on none."""
+    if not argv or re.split(r"[\\/]", argv[0])[-1].lower() not in ("git", "git.exe"):
+        return False
+    words = iter(argv[1:])
+    for word in words:
+        if word in GIT_VALUED:
+            next(words, None)
+        elif not word.startswith("-"):
+            return word == "push"
+    return False
+
+
 def build_args(extra: list[str], passes: tuple | None) -> list[str]:
     return list(extra) if passes is None else [a for a in extra if a in passes]
 
@@ -246,9 +262,10 @@ def turn(q: test_lock.Queue, plan: Plan, mode: str, extra: list[str], cwd: str, 
          popen=proc_tree.popen, say=print, build: build_lock.BuildLock | None = None,
          with_build: bool = False, skip=None) -> Run:
     """The mode's steps: split (build in the build slot, then the test command locked), whole (the slot, its memory
-    floor and the test lock together), build, tests, run (with_build: the slot too) or build-lock (extra alone in the
-    build slot). The slot is the queue's own; a step that needs both takes them together, so it never holds one while
-    it waits on the other. `skip` (batch_skip's) is asked as each step starts, once its locks are held."""
+    floor and the test lock together), build, tests, run (with_build: the slot too; a `git push` takes neither,
+    `pushes`) or build-lock (extra alone in the build slot). The slot is the queue's own; a step that needs both
+    takes them together, so it never holds one while it waits on the other. `skip` (batch_skip's) is asked as each
+    step starts, once its locks are held."""
     cmd = plan.commands
     run = Run(mode, skip=skip)
     prio = _priority(q, branch, env)
@@ -292,7 +309,10 @@ def turn(q: test_lock.Queue, plan: Plan, mode: str, extra: list[str], cwd: str, 
         with slot.held(prio, _text(argv), say):
             return execute(slot.q, argv, cwd, slot.child_env(env), run, popen, slot.pool_queues())
 
-    if mode == "run":
+    if mode == "run" and not with_build and pushes(extra):
+        run.steps.append(PUSH_STEP)
+        run.rc = execute(q, extra, cwd, env, run, popen)
+    elif mode == "run":
         run.rc = locked(extra, " (run)", with_build)
     elif mode == "whole":
         run.rc = locked(cmd.get("whole", cmd["test"]) + extra, " (whole)", True)

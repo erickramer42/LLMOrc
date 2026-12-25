@@ -20,6 +20,7 @@ from agent_tools import (
     owner,
     prune,
     prune_install,
+    reap,
     review,
     round_digest,
     start,
@@ -160,6 +161,14 @@ def prune_command(args) -> int:
     return 1 if failed else 0
 
 
+def _reap_section(proj, do_apply: bool, verbose: bool) -> tuple[list[str], int]:
+    """tidy's reap section: the dry run's lines, stops only with --apply --reap; a table that cannot be read is one line."""
+    try:
+        return reap.run(proj, do_apply, verbose)
+    except reap.ReapError as exc:
+        return [f"reap: skipped, {exc}"], 0
+
+
 def tidy_command(args) -> int:
     if args.prune:
         return prune_command(args)
@@ -175,6 +184,9 @@ def tidy_command(args) -> int:
     except (tidy.TidyError, review.ReviewError, OSError, UnicodeDecodeError) as exc:
         print(f"cannot tidy: {exc}", file=sys.stderr)
         return 2
+    reaped, bad = _reap_section(proj, args.apply and args.reap, args.verbose)
+    lines += reaped
+    failed += bad
     if args.json:
         return _json({"project": proj.name, "lines": lines, "failed": failed}, 1 if failed else 0)
     print(chr(10).join(lines))

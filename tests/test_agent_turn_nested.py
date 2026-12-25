@@ -1,4 +1,4 @@
-"""agent_tools turn: a turn nested in a command that holds the test lock, a pre-push precheck under `turn --run -- git push`, runs under that hold or lends it, and never waits on the run it sits inside; a stale or forged marker takes nothing."""
+"""agent_tools turn: a turn nested in a command that holds the test lock runs under that hold or lends it, and never waits on the run it sits inside; a stale or forged marker takes nothing; `turn --run -- git push` holds no lock, so its pre-push precheck waits only for a step that needs one."""
 
 import clean_env  # noqa: F401  # isort: skip
 import shutil
@@ -66,9 +66,10 @@ class NestedCase(LockCase):
             q.release()
             slot.drop()
 
-    def parent(self, child) -> tuple:
-        """`turn --run -- git push` holding the verify lock, its command running `child(env)` in a thread as the
-        pre-push hook does, joined within DEADLINE_S plus a second: (the turn's exit, the child's result or error)."""
+    def parent(self, child, argv=("bash", "scripts/verify.sh")) -> tuple:
+        """`turn --run -- <argv>` holding the verify lock (a push holds none), its command running `child(env)` in a
+        thread as a hook does, joined within DEADLINE_S plus a second: (the turn's exit, the child's result or error,
+        whether the verify lock was the parent's then)."""
         q = self.line("verify", LIVE, self.fail_sleep)
         got = {}
 
@@ -78,7 +79,7 @@ class NestedCase(LockCase):
                     got["rc"] = child(env)
                 except Exception as exc:
                     got["rc"] = exc
-                got["own"] = q.owns(q.held)
+                got["own"] = q.held is not None and q.owns(q.held)
 
             def wait():
                 worker = threading.Thread(target=hook, daemon=True)
@@ -87,16 +88,61 @@ class NestedCase(LockCase):
                 got.setdefault("rc", "hung")
             return Done(4242, before=wait)
 
-        rc = turn.turn(q, turn.Plan("verify", {"test": ["t"]}), "run", ["git", "push"], ".", "f", {}, popen,
-                       self.said.append).rc
-        q.release()
+        try:
+            rc = turn.turn(q, turn.Plan("verify", {"test": ["t"]}), "run", list(argv), ".", "f", {}, popen,
+                           self.said.append).rc
+        finally:
+            q.release()
         return rc, got
 
 
-class PrePushTests(NestedCase):
+class PushTests(NestedCase):
+    def busy(self) -> list:
+        return [self.holder(name, winpid=OTHER) for name in ("verify.lock", "linux.lock", "build.lock")]
+
+    def test_a_push_waits_on_no_lock_while_other_runs_hold_the_build_slot_and_the_test_locks(self):
+        """A docs-only push or one whose stored pass holds runs no turn step in its precheck: `turn --run -- git push`
+        runs it at once, holding nothing and marking nothing, while every lock is another run's; a command that is not
+        a push still waits."""
+        self.busy()
+        cases = ((["git", "push", "origin", "HEAD"], True), (["git", "-C", "/w/a", "push"], True),
+                 (["C:/Program Files/Git/cmd/git.exe", "--no-pager", "push"], True), (["git", "status"], False),
+                 (["bash", "-c", "git push"], False))
+        for argv, push in cases:
+            with self.subTest(argv=argv):
+                seen = []
+                if not push:
+                    with self.assertRaisesRegex(AssertionError, "waited"):
+                        self.parent(lambda env: 0, argv)
+                    continue
+                rc, got = self.parent(lambda env, s=seen: s.append(env.get(test_lock.MARKER)) or 0, argv)
+                self.assertEqual((rc, got, seen), (0, {"rc": 0, "own": False}, [None]))
+        self.assertEqual([test_lock.file_text(self.root / f / "winpid") for f in ("verify.lock", "build.lock")],
+                         [str(OTHER), str(OTHER)])
+
+    def test_a_push_whose_precheck_builds_waits_for_the_slot_and_the_test_lock(self):
+        """The parity build in a push's precheck, a linux turn with the build slot: it waits while another run holds
+        the slot and the linux test lock, and runs once both are free."""
+        held, polls = self.busy(), []
+        wait = self.bounded(polls)
+
+        def sleep(_):
+            if len(polls) == 1:
+                for folder in held[1:]:
+                    shutil.rmtree(folder)
+            wait(_)
+
+        seen = []
+        rc, got = self.parent(lambda env: self.nested("linux", env, True, sleep, seen), ["git", "push"])
+        self.assertEqual((rc, got, len(polls) >= 2), (0, {"rc": 0, "own": False}, True))
+        self.assertEqual(len(seen), 1)
+
+
+class HolderTests(NestedCase):
     def test_a_turn_nested_in_a_holder_of_its_own_test_lock_runs_under_that_hold_at_once(self):
-        """The pre-push precheck shape: the parent holds the test lock and waits on its command; the nested turn on
-        the same queue, a build with it or not, runs inside that hold with no wait and leaves the lock the parent's."""
+        """A verify command under the test lock: the parent holds the test lock and waits on its command; the nested
+        turn on the same queue, a build with it or not, runs inside that hold with no wait and leaves the lock the
+        parent's."""
         for with_build in (False, True):
             with self.subTest(with_build=with_build):
                 polls, seen = [], []
@@ -106,7 +152,7 @@ class PrePushTests(NestedCase):
                 self.assertFalse((self.root / "build.lock").exists())
 
     def test_a_turn_nested_in_a_holder_of_another_queues_test_lock_lends_it_while_it_waits_and_runs(self):
-        """mutate-changed's linux run in a pre-push precheck under a verify holder, the linux lock busy: the verify
+        """mutate-changed's linux run in a command under a verify holder, the linux lock busy: the verify
         line runs meanwhile, and the lock is the parent's again once the nested run ends."""
         busy = self.holder("linux.lock", winpid=OTHER)
         other, taken, polls = self.line("verify", OTHER, self.fail_sleep), [], []
