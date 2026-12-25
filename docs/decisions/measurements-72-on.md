@@ -52,7 +52,7 @@ Status: Registered 2026-12-24, before any sample. The sample starts with the fir
 canary (a failed `dispatch.prepare` holds new starts and restarts the jobs it blocked with no person's step) is live: its pull
 request is merged to dev and the main checkout is pulled to it. The result records that commit and the first item's start time.
 No sample yet. The result is recorded once all 20 items have an outcome or a person's step.
-Registered: pending
+Registered: 95b84168810c9b7a376ea82536d530eb61c915a1
 
 Question: with the prepare cause of [M-70](measurements-70-71.md#m-70-dispatcher-jobs-that-finish-unattended-after-the-intervention-fixes)'s
 first 20 items fixed in the dispatcher, do Havne's dispatch jobs reach a mergeable pull request with no person stepping in, often
