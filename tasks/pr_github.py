@@ -464,6 +464,38 @@ class GitHub:
             return None
         return at if isinstance(at, str) else None
 
+    def review_threads(self, number: int) -> List[dict]:
+        """Each review thread on the pull request: resolved or not, its path and line, and its first comment's author and
+        body; a TaskError when GitHub's answer lacks the threads, so a caller never reads a failed read as none."""
+        owner, _, name = self.repo.partition("/")
+        out: List[dict] = []
+        after: Optional[str] = None
+        while True:
+            page = self._threads_page(owner, name, int(number), after)
+            out += [{"resolved": t.get("isResolved") is True, "path": t.get("path") or "", "line": t.get("line"),
+                     "author": ((((t.get("comments") or {}).get("nodes") or [{}])[0].get("author") or {})
+                                .get("login") or ""),
+                     "body": (((t.get("comments") or {}).get("nodes") or [{}])[0].get("body") or "")}
+                    for t in page["nodes"]]
+            if not (page.get("pageInfo") or {}).get("hasNextPage"):
+                return out
+            after = page["pageInfo"]["endCursor"]
+
+    def _threads_page(self, owner: str, name: str, number: int, after: Optional[str]) -> dict:
+        query = ("query($owner: String!, $name: String!, $n: Int!, $after: String) { repository(owner: $owner, "
+                 "name: $name) { pullRequest(number: $n) { reviewThreads(first: 100, after: $after) { pageInfo "
+                 "{ hasNextPage endCursor } nodes { isResolved path line comments(first: 1) { nodes { author "
+                 "{ login } body } } } } } } }")
+        args = ["graphql", "-f", f"query={query}", "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"n={number}"]
+        out = self._gh(args + (["-f", f"after={after}"] if after else []), f"graphql #{number} review threads")
+        try:
+            page = json.loads(out.decode("utf-8") or "null")["data"]["repository"]["pullRequest"]["reviewThreads"]
+            if not isinstance(page["nodes"], list):
+                raise TypeError("no list of threads")
+        except (ValueError, KeyError, TypeError) as exc:
+            raise TaskError(f"GitHub gave no review threads for #{number}: {exc}") from None
+        return page
+
     def reviews(self, number: int) -> List[dict]:
         """Every review on the pull request, as GitHub lists them."""
         out, page = [], 1

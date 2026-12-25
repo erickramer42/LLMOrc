@@ -99,6 +99,26 @@ class OpenItemsTest(unittest.TestCase):
                 self.assertEqual({(i.file, i.head[:8]) for i in items}, expected)
                 self.assertTrue(all(i.latest for i in items))
 
+    def test_from_r13_a_later_read_closes_no_concern_by_silence_or_a_follow_up(self):
+        concern = {"severity": "concern", "file": "a.py", "quote": "x = 1", "claim": "x is never read."}
+        block = {"severity": "blocker", "file": "a.py", "quote": "y = 2", "claim": "y overflows."}
+
+        def later(rules, read, followups=()):
+            row = {"head": "b" * 40, "read": read, "standing": [],
+                   "review": {"posted_utc": "2", "followups": list(followups), **rules}}
+            return row | ({"earlier_findings": [concern, block]} if read == "delta" else {})
+        cases = [("r19 full read", later({"review_rules": "r19"}, "full"), {"a.py x = 1"}),
+                 ("r12 full read", later({"review_rules": "r12"}, "full"), set()),
+                 ("unnamed rules", later({}, "full"), set()),
+                 ("r19 delta read, dropped", later({"review_rules": "r19"}, "delta"), set()),
+                 ("r19 delta read, a follow-up", later({"review_rules": "r19"}, "delta", [concern]), {"a.py x = 1"})]
+        first = {"head": "a" * 40, "read": "full", "standing": [concern, block],
+                 "review": {"posted_utc": "1", "review_rules": "r19"}}
+        for name, second, expected in cases:
+            with self.subTest(name):
+                items = review.open_items([first, second])
+                self.assertEqual({f"{i.file} {i.quote}" for i in items}, expected)
+
     def test_a_refutation_closes_an_item_the_delta_read_was_not_handed(self):
         def unhanded(refuted: bool):
             def change(name, record):

@@ -28,7 +28,7 @@ class RebaseTests(PullTestCase):
         self.read = pr_review.submit(self.board, "demo", 5, self.gh)
 
     def review_as(self, items):
-        self.answer(self.read["task_id"], items)
+        self.answer_decided(self.read["task_id"], items)
         return pr_review.review(self.board, "demo", 5, self.gh)["review"]
 
     def rebased(self, extra=None):

@@ -221,7 +221,8 @@ review a COMMENT, or on a `safety` or `abi` pull request a hold for the owner, r
   not hold this one". It posts under "Follow-ups (these do not hold this review):" (ADR-0036). A concern the other
   follow-up rules already name keeps its own reason. A blocker a check, a hosted check or a hand check kept as a
   concern is one too, so a later head's review holds only blockers.
-- **What stays.** The first review keeps its concerns, and a blocker or an unverified finding holds as before. A read
+- **What stays.** The first review keeps its concerns, which hold its APPROVE until they close (ADR-0174), and a
+  blocker or an unverified finding holds as before. A read
   with no blocker then takes the no-concern path: on a `safety` or `abi` pull request no concern is left to go to the
   owner (ADR-0035), so the read approves when every changed file was read in full. A concern confirmed by hand still
   goes to the owner.

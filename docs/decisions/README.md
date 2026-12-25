@@ -72,6 +72,12 @@ When a pull request head gets a read and of what kind, what holds a review, and 
 - Full Reads Accumulate Coverage, and Files Left Unread Get a Follow-Up Read Before the Review Posts (0093)
 - A Signed Comment Approves One Head (0108)
 
+## [Pull Request Review Holds](pr-reviews-holds.md)
+
+What holds pr-watch's APPROVE at a pull request's head: the review items open there and how they close.
+
+- No APPROVE Posts While a Review Item Is Open at the Head (0174)
+
 ## [Pull Request Approval at Green](pr-reviews-approval.md)
 
 How `scripts/approve_at_green.py` approves a hand-checked head once its checks finish, the standing rule that permits it, how a red main is told apart from the author's red, how a settled comment settles a held blocker, and when an approval carries across a merge of main.

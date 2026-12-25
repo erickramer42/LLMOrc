@@ -19,6 +19,7 @@ from tasks import (
     pr_hosted,
     pr_intent,
     pr_moves,
+    pr_open_items,
     pr_pair,
     pr_route,
     pr_rules,
@@ -168,12 +169,13 @@ def attribution_digest(matches: List[Tuple[str, str]]) -> str:
     return hashlib.sha256(json.dumps(matches).encode("utf-8")).hexdigest()
 
 
-def recheck(gh: GitHub, proj: Project, number: int, head: str, path: Path,
+def recheck(board: Board, gh: GitHub, proj: Project, number: int, head: str, path: Path,
             record: dict) -> Optional[str]:
     """For a head with an APPROVE: refused text found since posts one
     REQUEST_CHANGES naming it, and once the text is gone the approval is
-    posted again from the same read, with every check passed. The line for
-    what was done or still holds, or None when the text stays clean."""
+    posted again from the same read, with every check passed and no review
+    item open (pr_open_items). The line for what was done or still holds, or
+    None when the text stays clean."""
     hold = record.get("attribution_hold")
     try:
         check_attribution(gh, proj, number)
@@ -189,6 +191,9 @@ def recheck(gh: GitHub, proj: Project, number: int, head: str, path: Path,
     got = gh.checks(head, proj.unrun_cancels)
     if not got.green:
         raise NotGreen(head, got)
+    held = pr_open_items.refusal(board, proj, gh, number, head)
+    if held:
+        return f"blocked: the refused text is gone, and the approval is not posted again: {held}"
     body = ("The refused text is gone, so the approval of this head from the same read "
             "stands again.\n\n" + record["review"]["body"])
     posted = _post(gh, proj, number, head, APPROVE, body)
@@ -763,11 +768,12 @@ def _review(board: Board, project: str, number: int, gh: GitHub,
         record.setdefault("earlier", []).append(record["review"])
     record["worker"] = view.get("worker")
     extra = _extra_lines(board, proj, number, rows, show, hand, view, why) + carried
-    record["review"] = _post_standing(gh, proj, number, head, event,
-                                      render(view, event, why, show, checked, gone, extra, reread, kept,
-                                             moved=pr_moves.lines(record)),
-                                      pr_rules.standing_items(view, gone + dropped, rows.get("unread_quotes") or []),
-                                      again or pr_hosted.marked(record))
+    standing = pr_rules.standing_items(view, gone + dropped, rows.get("unread_quotes") or [])
+    event, body, hold = pr_open_items.gate(board, proj, gh, number, head, event, render(
+        view, event, why, show, checked, gone, extra, reread, kept, moved=pr_moves.lines(record)),
+        pr_open_items.pending(record, standing, rows, gone + dropped))
+    record["review"] = _post_standing(gh, proj, number, head, event, body, standing, again or pr_hosted.marked(record))
+    pr_open_items.keep(record["review"], hold)
     text_stand_in.replaced(record)
     pr_rules.keep_refuted(record, in_part, gone, reread, hand, kept)
     pr_rules.keep(board, record, view, rows, gone + dropped)
