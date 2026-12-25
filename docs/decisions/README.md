@@ -175,7 +175,6 @@ The model-free `agent_tools` package: its rules, the log digests, the usage log,
 - The Base Context Drops Text a Role Never Uses (0146)
 - Five Process Skills Are Plugin Skills, Filled From a Project's Config Block (0160)
 - The Prose Rules Also Read the Strings a Project's User-Facing Sources Hold (0162)
-- Scheduled Cleanup Sweeps Run From One Portable Command and Print Their Schedule for Each OS (0174)
 
 ## [Agent Tools: Pull Requests and CI](agent-tools-github.md)
 
@@ -229,6 +228,12 @@ The `agent_tools` commands that dry-run a merge, plan and apply a pull request's
 - One Health Digest of Every Project Reaches an Inbox Only When It Changes (0155)
 - Agent Clutter Is Tidied by Age and Owner, and Kept Out of Repository Roots (0156)
 - A Shell Search for a Symbol Gets One Line Naming the Where Call That Answers It (0157)
+
+## [Agent Tools: Scheduled Sweeps](agent-tools-schedule.md)
+
+The `agent_tools` command that runs the plugin's cleanup sweeps on a schedule and prints each OS's job definition, and the tidy install that shares its OS switch.
+
+- Scheduled Cleanup Sweeps Run From One Portable Command and Print Their Schedule for Each OS (0174)
 
 ## [Review Pipeline](review-pipeline.md)
 
