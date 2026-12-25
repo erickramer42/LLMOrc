@@ -43,7 +43,9 @@ DISALLOWED = ("Bash(gh pr merge:*)", "Bash(gh pr ready:*)", "Bash(gh api graphql
 SAFETY_DISALLOWED = ("Bash(gh pr create:*)",)
 REPORT_DISALLOWED = ("Bash(gh pr create:*)", "Bash(git push:*)", "Bash(git tag:*)")
 FOREGROUND = ("Run every build and test in the foreground and wait for it in the same tool call; never run one in the "
-              "background and never end your turn to wait for a result: under this run ending your turn ends the job.")
+              "background and never end your turn to wait for a result: under this run ending your turn ends the job. "
+              "A verify command may queue behind another run's build or test: that queue wait does not count toward your "
+              "wall or tool-call budget, so wait in the one call and never poll it with sleep, which is refused past the tool limit.")
 RULE_EDIT = ("change files with the Edit tool, never sed -i, a python heredoc or a python -c script that rewrites them")
 RULE_REPORT = ("send no SendMessage and fetch no web page (WebFetch): no one reads a message from a job, and your final "
                "message is the report, whatever a line above says")

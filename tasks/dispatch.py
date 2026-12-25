@@ -20,6 +20,7 @@ from tasks import (
     dispatch_end,
     dispatch_env,
     dispatch_gate,
+    dispatch_hc,
     dispatch_hold,
     dispatch_job,
     dispatch_m68,
@@ -350,7 +351,7 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
     extra = _with_blocker(rec, extra)
     others = dispatch_end.others(hub, records, rec)
     if reread or carried:
-        return _reread(cfg, hub, rec, others, number, say, notify, asked)
+        return _reread(cfg, hub, rec, others, number, say, notify, asked, records, popen)
     if rec["state"] == "unverified":
         say(dispatch_run.recheck(cfg, hub, rec, records, others, notify, popen))
         return 0
@@ -393,13 +394,18 @@ def _dropped_next(cfg: Config, records: List[dict], rec: dict, number: int) -> s
             f"or close #{number} (`gh pr close {number}`), or fix by hand on {rec['branch']}")
 
 
-def _reread(cfg: Config, hub: Hub, rec: dict, others: list, number: int, say: Say, notify, asked: bool = False) -> int:
+def _reread(cfg: Config, hub: Hub, rec: dict, others: list, number: int, say: Say, notify, asked: bool = False,
+            records: Optional[List[dict]] = None, popen: Callable = subprocess.Popen) -> int:
     """An ended job's pull request read again, when its block is one the pull request can lift or someone carried it on after
     the job's run ended short: with no trouble left the record takes the state the handler finds (a draft, ready, armed,
     merged or closed); otherwise it stays as it ended for a person, and no fix job starts. A rewritten head is adopted
-    only when a person asked."""
+    only when a person asked. A job blocked at the fix_rounds cap takes the one round past it from a posted hand check."""
     was = rec["state"]
     changes = dispatch_end.handle(cfg, hub, rec, others, asked)
+    hand = rec.get("stop") == "fix_rounds" and not asked and changes.get("trouble")
+    if hand and dispatch_hc.due(cfg, hub, rec, records or []):
+        say(dispatch_run.start_fix(cfg, hub, rec, records or [], str(changes["trouble"]), notify, popen))
+        return 0
     if changes.get("state") not in dispatch_end.LIFTED:
         say(f"#{number}: {was}: a person decides, no fix job")
         return 0

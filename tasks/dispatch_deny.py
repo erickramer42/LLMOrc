@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 from typing import List
 
-from tasks import profile_pin
+from tasks import dispatch_sleep, profile_pin
 from tasks.dispatch_config import Config
 from tasks.pr_github import JOB_VAR, TOKEN_VAR
 
@@ -237,7 +237,7 @@ def merged(cfg: Config, safety: bool = False, report: bool = False, batch: bool 
     """The built-in rules (a safety job's and a batch job's add no pull request create: the runner opens it; a report job's
     add no push and no pull request create; a job with a branch adds a push to its branch only) plus the project's
     job-only deny file, whose ids may not repeat a built-in one."""
-    rules = builtin(cfg.trunk)
+    rules = [*builtin(cfg.trunk), *dispatch_sleep.rules(cfg.budget("max_tool_min"))]
     if branch and not report:
         rules.append(own_branch(branch))
     if safety or batch:
