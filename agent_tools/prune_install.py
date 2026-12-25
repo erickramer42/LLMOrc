@@ -1,4 +1,4 @@
-"""The nightly scheduled task that runs prune --apply and the one-line hook for a land script, printed for the owner to register (ADR-0104)."""
+"""The nightly scheduled task that runs tidy --scheduled --apply and the one-line hook for a land script, printed for the owner to register (ADR-0104)."""
 
 import subprocess
 import sys
@@ -45,7 +45,7 @@ def task_name(project: str) -> str:
 
 def task_xml(project: str, python: str = sys.executable, folder: Path = REPO) -> str:
     """One daily task, one instance, no window, an hour at most, running the apply for the project."""
-    argv = ["--headless", python, "-m", "agent_tools", "tidy", "--prune", "--project", project, "--apply"]
+    argv = ["--headless", python, "-m", "agent_tools", "tidy", "--scheduled", "--project", project, "--apply"]
     return TEMPLATE.format(day=FIRST_DAY, at=AT, arguments=escape(subprocess.list2cmdline(argv)),
                            folder=escape(str(folder)))
 

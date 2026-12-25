@@ -267,7 +267,10 @@ def _add_lane_commands(sub) -> None:
     td.add_argument("--prune", action="store_true", help="instead: worktrees and local branches whose pull request is merged or closed (the prune command's rules; --apply removes them)")
     td.add_argument("--branch", help="with --prune: only this branch")
     td.add_argument("--remote", action="store_true", help="with --prune: also delete the origin branch of each branch no pull request names whose tip the trunk holds")
-    td.add_argument("--install", action="store_true", help="with --prune: print the nightly scheduled task and the land hook line; registers nothing")
+    td.add_argument("--install", action="store_true", help="print the nightly scheduled task (tidy --scheduled --apply) and the land hook line; registers nothing")
+    td.add_argument("--scheduled", action="store_true", help="the nightly pass: finished worktrees and their local and origin branches, "
+                                                              "kept when dirty, unpushed, stashed or held by a live lane, session, running dispatch job or build lock; "
+                                                              "never main, dev or the default branch, never --force, never reap; --apply removes them")
     td.add_argument("--reap", action="store_true", help="with --apply: also stop the processes the reap section lists")
     rp = sub.add_parser("reap", help="Processes a dead session left behind: parentless trees with no coding-agent client, live "
                                      "dispatch job, lock or listed service in them, past the grace; a dry run by default")

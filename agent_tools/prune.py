@@ -438,7 +438,7 @@ def _steps(item: Item, answer: Plan, run) -> list[tuple[str, list[str], str]]:
     if item.remote:
         lease = f"--force-with-lease=refs/heads/{item.branch}:{item.remote}"
         steps.append((f"deleted {REMOTE}/{item.branch} at {item.remote[:8]}",
-                      ["push", "--delete", lease, REMOTE, item.branch], root))
+                      ["push", "--delete", lease, REMOTE, f"refs/heads/{item.branch}"], root))
     return steps
 
 
