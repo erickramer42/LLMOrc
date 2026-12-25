@@ -11,6 +11,7 @@ from tasks.dispatch_config import Config
 NO_PULL = "no pull request for the branch"
 NOTE_CHARS = 200
 FILE_CAP = 60
+IN_PROGRESS = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")
 NEEDS = re.compile(r"\bneeds\s+([a-z0-9][a-z0-9-]*)", re.I)
 
 
@@ -73,9 +74,21 @@ def needs(text: str, own: str, known: set, merged: set, together: set) -> Option
     return next((w for w in (m.lower() for m in NEEDS.findall(text)) if w != own and w in known and w not in merged and w not in together), None)
 
 
+def in_progress(tree: str, run: Callable = subprocess.run) -> bool:
+    """Whether the tree holds an operation not yet concluded (a merge, cherry-pick, revert or rebase), or its git directory cannot be read."""
+    out = run(["git", "-C", tree, "rev-parse", "--absolute-git-dir"], capture_output=True, text=True, encoding="utf-8", check=False)
+    gitdir = (out.stdout or "").strip() if out.returncode == 0 else ""
+    if not gitdir:
+        return True
+    return any((Path(gitdir) / name).exists() for name in IN_PROGRESS)
+
+
 def merge_trunk(cfg: Config, rec: dict, run: Callable = subprocess.run) -> bool:
-    """Whether the trunk's head merged into the kept tree with no conflict; a merge git refuses or stops on is undone, so the tree stays as it was."""
+    """Whether the trunk's head merged into the kept tree with no conflict; a tree that already holds an operation of its own is never
+    merged nor aborted, and only a merge this call started is undone when git refuses or stops on it, so the tree stays as it was."""
     tree = str(rec.get("worktree"))
+    if in_progress(tree, run):
+        return False
     out = run(["git", "-C", tree, "merge", "--no-edit", "--no-verify", f"origin/{cfg.trunk}"],
               capture_output=True, text=True, encoding="utf-8", check=False)
     if out.returncode == 0:
