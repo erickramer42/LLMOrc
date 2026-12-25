@@ -11,11 +11,13 @@ from llmorch import config
 from tasks import (
     board_records,
     dispatch_event,
+    job_guard,
     post_text,
     pr_actions,
     pr_armed_approval,
     pr_dismiss,
     pr_full_read,
+    pr_hosted,
     pr_labels,
     pr_lane,
     pr_merged,
@@ -28,6 +30,7 @@ from tasks import (
     pr_repro,
     pr_reread,
     pr_review,
+    pr_rules,
     pr_settle,
     pr_verify,
     stop_writes,
@@ -64,10 +67,13 @@ def hold(board: Board, project: str, number: int, reason: Optional[str]) -> Dict
     the held text, so that the head's step may post that same text once, and keeps a hand or label reason in front of
     it, which a second release lifts; a held-texts file that cannot be read keeps the hold. A release with no hold set
     ends a text hold a person released already. A reason given over a text hold replaces the hand part and keeps the
-    text part."""
+    text part. A dispatcher job cannot release, re-reason or overwrite a person's hold (one whose reason
+    is not a label's, job_guard)."""
     if reason is not None and not reason.strip():
         raise TaskError("say why the pull request is held")
     was = holds(board, project).get(number, "")
+    if not (was or "label ").startswith("label "):
+        job_guard.refuse("a change to a person's hold")
     if reason is None and post_text.TEXT in was:
         try:
             post_text.release(board.dir.parent, project, number)
@@ -88,6 +94,8 @@ def _set_hold(board: Board, project: str, number: int, reason: Optional[str]) ->
     path = holds_path(board)
     data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     entries = data.setdefault(project, {})
+    if not entries.get(str(number), "label ").startswith("label "):
+        job_guard.refuse("a change to a person's hold")
     if reason is None:
         entries.pop(str(number), None)
     else:
@@ -128,7 +136,8 @@ def _stand_in(board: Board, proj: Project, pull: dict, held: post_text.TextHeld)
     if not held.event or not path.is_file():
         return
     record = json.loads(path.read_text(encoding="utf-8"))
-    text_stand_in.keep(record, held.event, held.what, held.standing, pr_review._now(), held.items)
+    text_stand_in.keep(record, held.event, held.what, held.standing, pr_review._now(), held.items,
+                       pr_rules.REVIEW_RULES)
     pr_review._save(path, record)
 
 
@@ -365,8 +374,8 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> st
             return (f"fetch: {head[:12]} is not in the clone "
                     f"(git fetch origin pull/{number}/head)")
         return _new_head(board, proj, gh, number, head)
-    record = json.loads(path.read_text(encoding="utf-8"))
-    if record["review"] and not text_stand_in.unposted(record):
+    record = pr_hosted.restored(json.loads(path.read_text(encoding="utf-8")))
+    if record["review"] and not text_stand_in.unposted(record) and not pr_hosted.again(board, proj.github, record):
         dismissed = pr_dismiss.step(board, proj, gh, number, path, record)
         return (_reviewed(board, proj, gh, number, head, path, record) + dismissed
                 + _blocked(board, proj, number, head, record))

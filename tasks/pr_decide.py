@@ -6,6 +6,7 @@ from typing import Optional
 
 from agent_tools import review, review_decided
 from llmorch import decisions
+from tasks import job_guard
 from tasks.board import TaskError
 
 CLAIM_CHARS = 220
@@ -25,7 +26,9 @@ def decide(project: str, number: int, item: int, why: str, head: Optional[str] =
            folder=None, today: Optional[str] = None) -> dict:
     """Records the decision on review item `item` (its number in agent_tools review) of the pull request:
     a row in the pr-decide record and a section in the project's decisions log (so the readers get it),
-    and the item marked decided so it stops holding. A board is never written: a board source needs a log."""
+    and the item marked decided so it stops holding. A board is never written: a board source needs a log.
+    A dispatcher job is refused (job_guard)."""
+    job_guard.refuse("a decision on a review item")
     if not why.strip():
         raise DecideError("say why: --why \"<the decision>\"")
     try:

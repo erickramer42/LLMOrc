@@ -26,8 +26,10 @@ from llmorch.adjudication import (
     MEASUREMENT_VERDICT,
     NO_INPUT_VERDICT,
     PAIR_VERDICT,
+    QUOTE,
     addressed_text,
     cap_addressed,
+    code_input,
     convergence_verdict,
     demote_hedged_blockers,
     demote_unverified_blockers,
@@ -49,7 +51,7 @@ from llmorch.config import (
     TEMPERATURE_EXPLORATION,
     TEMPERATURE_RETRY,
 )
-from llmorch.diff_reader import diff_paths, read_diff
+from llmorch.diff_reader import diff_paths
 from llmorch.pack_facts import PROMPT_SUFFIX
 from llmorch.profiles import Profile
 from llmorch.retrieval import CONTEXT_PATH, PACK_FORMAT_VERSION, build_context_pack
@@ -364,14 +366,13 @@ def _input_check(setup: _Setup, proposal: str, code_diff: str,
                  code_context: str) -> dict:
     """Whether the input can be reviewed, decided before any model call
     (judge j7). 'verdict' and 'reason' are set when it cannot:
-    - no context and no diff line of code (' ', '+' or '-'): there is no
-      code, so no model may approve it; a binary-only, mode-only or
-      headers-only diff counts as none (j18), since every blocker on it
-      would fail the evidence check;
     - a round-1 request estimated above NUM_CTX - NUM_PREDICT tokens: the
       reply might not get its full output cap, and past NUM_CTX Ollama may
       cut the prompt instead of failing, so the model would review part
-      of the diff.
+      of the diff. It is read first, whatever the input holds;
+    - no code to review (code_input, judge j30): no real changed line and
+      no context line a quote could take, so no model may approve it; a
+      real changed line, added or removed, is input whatever its size.
     The estimate covers the larger of the two agents' requests, so the
     measurements refuse exactly what a debate refuses. Later rounds grow
     by the feedback only and are not checked again: if one overflows, its
@@ -386,17 +387,17 @@ def _input_check(setup: _Setup, proposal: str, code_diff: str,
              "token_limit": NUM_CTX - NUM_PREDICT,
              "verdict": None, "reason": None,
              "addressed_text": addressed_text(code_diff, proposal)}
-    if not code_context.strip() and not any(
-            tag in (" ", "+", "-") for tag, _ in read_diff(code_diff)):
-        check.update(verdict=NO_INPUT_VERDICT, reason=(
-            "no context, and no diff or a diff without a code line (binary, "
-            "mode or headers only): there is no code to review"))
-    elif check["estimated_tokens"] > check["token_limit"]:
+    if check["estimated_tokens"] > check["token_limit"]:
         check.update(verdict=INPUT_TOO_LARGE_VERDICT, reason=(
             f"the round-1 request is {request_chars} chars, estimated at up to "
             f"{check['estimated_tokens']} tokens, over the limit of "
             f"{check['token_limit']} (NUM_CTX {NUM_CTX} - NUM_PREDICT "
             f"{NUM_PREDICT}); split the diff, or raise NUM_CTX"))
+    elif not code_input(code_diff, code_context):
+        check.update(verdict=NO_INPUT_VERDICT, reason=(
+            "no changed line of code and no context line to quote (no diff, or "
+            "binary, mode, header, brace, submodule or LFS pointer lines only): "
+            "there is no code to review"))
     return check
 
 
@@ -650,15 +651,13 @@ def _run_round(setup: _Setup, proposal: str, round_num: int,
         engineer = _start(_engineer_call, transcript, temperature,
                           telemetry["auto_engineer"], setup.profile.engineer)
     def review(log_to: list) -> dict:
-        return call_agent(MODELS["code_reviewer"], setup.reviewer_prompt,
-                          transcript, temperature, validate=_validate_reviewer,
-                          telemetry=log_to, provider=ROLE_PROVIDERS["code_reviewer"])
+        return call_agent(MODELS["code_reviewer"], setup.reviewer_prompt, transcript, temperature,
+                          validate=_validate_reviewer, telemetry=log_to, provider=ROLE_PROVIDERS["code_reviewer"])
     reviewer = review(telemetry["reviewer"])
 
-    # Guardrails: unquoted, then hedged blockers (before storing)
-    reviewer, unquoted = demote_unverified_blockers(reviewer, setup.evidence,
-                                                    "questions", setup.hunks,
-                                                    setup.symbols, addressed=True)
+    demoted: List[dict] = []
+    reviewer, unquoted = demote_unverified_blockers(reviewer, setup.evidence, "questions", setup.hunks,
+                                                    setup.symbols, addressed=True, details=demoted)
     reviewer, gate_stats = _gate(setup, reviewer, review, telemetry)
     reviewer, rev_demoted = demote_hedged_blockers(reviewer, "questions")
     entry = {"round": round_num, "reviewer": reviewer}
@@ -683,7 +682,8 @@ def _run_round(setup: _Setup, proposal: str, round_num: int,
                 transcript, temperature, telemetry["auto_engineer"], setup.profile.engineer)
 
     entry.update({
-        "evidence_demotions": {"reviewer_demoted": unquoted},
+        "evidence_demotions": {"reviewer_demoted": unquoted,
+                               "unread": [d["blocker"] for d in demoted if d["reason"] == QUOTE]},
         "hedge_demotions": hedge_stats,
         "telemetry": telemetry,
         "timestamp": datetime.now(timezone.utc).isoformat(),

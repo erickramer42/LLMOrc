@@ -71,8 +71,8 @@ blocker it raised outside the delta's lines was posted as a follow-up row.
 
 - **A gate blocker holds.** On a `safety` or `abi` pull request, a blocker the merged full read raised holds wherever
   its quote sits in the change. A blocker merged with the delta read's own (the full read's number named as `also`)
-  counts as the full read's. Its quote is checked as every finding's is, and a blocker check (`check_blockers`) still
-  demotes it to a concern when the check does not support it.
+  counts as the full read's. Its quote is checked as every finding's is, and a blocker check (`check_blockers`) keeps
+  it whatever the check answers.
 - **What stays.** A concern of the full read keeps the delta rule: outside the delta's lines it is a follow-up row. A
   blocker refuted by hand at an earlier head on unchanged lines (ADR-0026) is still a follow-up row. A record with
   `frozen_from` takes no delta rule, so there a gate blocker already held.

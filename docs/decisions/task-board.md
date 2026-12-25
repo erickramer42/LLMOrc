@@ -26,7 +26,7 @@ with MCP use `list_tasks`, `claim_task`, `submit_result`, `new_worker_name` and
 `rules_for_paths`. The core package never imports `mcp`. `claim_task` and
 `submit_result` need the review scope, `list_tasks` and `rules_for_paths` the read
 scope; none takes a review slot. An answer's items and note reach the audit log by
-hash and size only. Each record stamps `BOARD_VERSION` (`b30`), the kind's version
+hash and size only. Each record stamps `BOARD_VERSION` (`b31`), the kind's version
 and `JUDGE_VERSION`.
 
 **Projects.** A git-ignored `projects.json` names each project: its root, its rule
@@ -78,7 +78,10 @@ rejected items (ADR-0031) and a wrong-worker answer is refused with the fix
   rules. An empty diff, or one over 6,000 changed lines or 80 files, is refused at
   submit. The answer is findings `{finding, severity, file, quote, claim}`, severity
   `blocker` or `concern`; a blocker's claim must not hedge. Each quote is checked
-  against the file at the commit (a quote of a removed line fails), and when a quote
+  against the file at the commit (a quote of a removed line fails, unless the debate's evidence
+  check reads it: lines of a hunk that adds no line with a letter, digit or underscore, judge
+  `j32`, board `b31`, and a short quote, under 8 non-space characters a line, which
+  matches only a whole line the diff adds or removes), and when a quote
   overlaps a hunk the claim must name code of that hunk (`judge_file_finding`); a
   quote outside every hunk is not linked. An answer with no items carries a one-line
   note on what was read; without it the answer is sent back once, then fails. Every

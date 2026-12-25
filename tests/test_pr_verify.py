@@ -13,7 +13,6 @@ for p in (TESTS.parent, TESTS):
 from tasks import pool_budget, pr_review, pr_rules, pr_verify, pr_watch, worker_pool  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.pr_review import APPROVE, COMMENT, REQUEST_CHANGES  # noqa: E402
-from test_pr_reread import reply  # noqa: E402
 from test_pr_review import NEW_LINE, PullTestCase, blocker, view  # noqa: E402
 from test_tasks import BASE, _git  # noqa: E402
 from test_worker_pool import LIGHT, NOTE, POOL, STRONG, FakeCli  # noqa: E402
@@ -79,19 +78,21 @@ class CheckTests(PullTestCase):
         self.assertEqual((review["review_rules"], review["checks"][0]["verdict"],
                           review["checks"][0]["by_quote"]), (pr_rules.REVIEW_RULES, "supported", NEW_LINE))
 
-    def test_a_refuted_or_unclear_blocker_is_kept_as_a_concern_and_never_dropped(self):
+    def test_a_refuted_or_unclear_check_keeps_the_blocker_a_blocker(self):
         for name in ("refuted", "unclear"):
             with self.subTest(name):
                 self.setUp()
                 _, check = self.lumo_blocker()
                 self.pool(verdict(name))
-                self.assertEqual(self.watch(), f"#5 posted: {APPROVE} at {self.head[:12]}")
+                self.assertEqual(self.watch(), f"#5 posted: {REQUEST_CHANGES} at {self.head[:12]}")
                 body = self.fake.posted[-1]["body"]
-                self.assertNotIn("Blockers:", body)
-                self.assertIn("Concerns:\n\n- `core/a.cpp:", body)
-                self.assertIn(f"kept as a concern: check {check} answered {name}: {REASON}", body)
+                self.assertIn("Blockers:\n\n- `core/a.cpp:", body)
+                self.assertIn("Blockers checked by a second model (every blocker holds whatever the check "
+                              "answers):", body)
+                self.assertIn(f"holds: check {check} answered {name}, and a model's answer never drops a "
+                              f"blocker: {REASON}", body)
                 standing = self.record()["standing"]
-                self.assertEqual([s["severity"] for s in standing], ["concern"])
+                self.assertEqual([s["severity"] for s in standing], ["blocker"])
 
     def test_a_check_with_no_answer_in_the_wait_is_withdrawn_and_nothing_is_approved(self):
         _, check = self.lumo_blocker()
@@ -99,14 +100,12 @@ class CheckTests(PullTestCase):
         record["checks"]["until_utc"] = "2000-01-01T00:00:00Z"
         record["earlier_reads"] = [{}] * pr_review.FRESH_READS
         pr_review._save(pr_review.record_path(self.board, "owner/demo", 5, self.head), record)
-        self.assertEqual(self.watch(), f"#5 posted: {COMMENT} at {self.head[:12]}")
+        self.assertEqual(self.watch(), f"#5 posted: {REQUEST_CHANGES} at {self.head[:12]}")
         self.assertEqual(self.board.peek(check)["state"], "withdrawn")
         body = self.fake.posted[-1]["body"]
-        self.assertIn("check of a blocker gave no verdict, so it is kept as a concern", body)
-        self.assertIn(f"check {check} gave no verdict (withdrawn: no answer within the 60-minute "
+        self.assertIn("Blockers:\n\n- `core/a.cpp:", body)
+        self.assertIn(f"holds: check {check} gave no verdict (withdrawn: no answer within the 60-minute "
                       "wait)", body)
-        self.fake.threads["issues/5/comments"] += [reply(1)]
-        self.assertIn("submitted: re-read ", self.watch())
 
     def test_a_check_with_no_answer_at_a_later_head_dismisses_no_earlier_request_changes(self):
         self.lumo_blocker()
@@ -127,19 +126,10 @@ class CheckTests(PullTestCase):
         record["checks"]["until_utc"] = "2000-01-01T00:00:00Z"
         record["earlier_reads"] = [{}] * pr_review.FRESH_READS
         pr_review._save(path, record)
-        self.assertEqual(self.watch(), f"#5 posted: {COMMENT} at {later[:12]}")
-        self.assertRegex(self.watch(), rf"^#5 reviewed: {COMMENT} at {later[:12]}")
+        self.assertEqual(self.watch(), f"#5 posted: {REQUEST_CHANGES} at {later[:12]}")
+        self.assertRegex(self.watch(), rf"^#5 reviewed: {REQUEST_CHANGES} at {later[:12]}")
         self.assertEqual(([p["event"] for p in self.fake.posted], self.fake.dismissed),
-                         ([REQUEST_CHANGES, COMMENT], []))
-
-    def test_a_check_with_no_answer_first_gets_the_read_again(self):
-        self.lumo_blocker()
-        record = self.record()
-        record["checks"]["until_utc"] = "2000-01-01T00:00:00Z"
-        pr_review._save(pr_review.record_path(self.board, "owner/demo", 5, self.head), record)
-        self.assertRegex(self.watch(), r"^#5 submitted: read task_\S+ at \w+, replacing "
-                                       r"task_\S+ \(done, not approvable\)$")
-        self.assertEqual(self.fake.posted, [])
+                         ([REQUEST_CHANGES, REQUEST_CHANGES], []))
 
     def test_a_later_blocker_s_check_joins_the_checks_already_posted(self):
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
@@ -240,10 +230,10 @@ class FullReadCheckTests(PullTestCase):
         self.assertEqual(self.watch(), f"#5 waiting: checks {check['task_id']} until "
                                        f"{self.checks()['until_utc']}")
         worker_pool.run_pass(self.board, "demo", run=FakeCli(verdict("refuted")))
-        self.assertEqual(self.watch(), f"#5 posted: COMMENT at {self.head[:12]}")
+        self.assertEqual(self.watch(), f"#5 posted: {REQUEST_CHANGES} at {self.head[:12]}")
         body = self.fake.posted[-1]["body"]
-        self.assertNotIn("Blockers:", body)
-        self.assertIn(f"kept as a concern: check {check['task_id']} answered refuted", body)
+        self.assertIn("Blockers:", body)
+        self.assertIn(f"holds: check {check['task_id']} answered refuted", body)
 
     def test_a_push_withdraws_the_checks_of_a_reviewed_read_s_full_read(self):
         _, check = self.full_read_blocker()

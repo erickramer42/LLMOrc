@@ -24,7 +24,8 @@ def unposted(record: Optional[dict]) -> bool:
 def _shown(stand: dict) -> dict:
     fixed = stand.get("fixed") or {}
     return {"event": stand["event"], "id": fixed.get("id"), "posted_utc": stand["posted_utc"],
-            "body": fixed.get("body", ""), "text_held": True}
+            "body": fixed.get("body", ""), "text_held": True,
+            **({"review_rules": stand["review_rules"]} if stand.get("review_rules") else {})}
 
 
 def as_posted(record: dict) -> dict:
@@ -98,12 +99,13 @@ def attach(review: dict, fixed: Optional[dict]) -> None:
 
 
 def keep(record: dict, event: str, what: str, standing: Optional[dict], now: str,
-         items: Optional[List[dict]] = None) -> None:
+         items: Optional[List[dict]] = None, rules: str = "") -> None:
     """Writes the stand-in for the held review into the record, with the ids of the reviews posted then (known), the
     fixed-words review a held REQUEST_CHANGES posted, those of an earlier stand-in nested under it, and the items that
     stand after the held review (items, kept as standing; an earlier stand-in's when the held post gave none); with
     no posted review at the head a stand-in with a fixed-words review is the record's review too, marked text_held,
-    so its dismissal finds it, and the review route runs again from there."""
+    so its dismissal finds it, and the review route runs again from there. rules is the review rules version the
+    held review was decided under (pr_rules.REVIEW_RULES), which the stand-in carries as a posted review would."""
     old = held(record) or {}
     fixed = dict(standing) if standing else None
     if fixed:
@@ -113,7 +115,7 @@ def keep(record: dict, event: str, what: str, standing: Optional[dict], now: str
     own = {r.get("id") for r in chain(fixed)}
     record[KEY] = {"event": event, "what": what, "posted_utc": now,
                    "known": [i for i in ids({**record, KEY: None}) if i not in own],
-                   **({"fixed": fixed} if fixed else {})}
+                   **({"fixed": fixed} if fixed else {}), **({"review_rules": rules} if rules else {})}
     kept = items if items is not None else old.get("standing")
     if kept is not None:
         record[KEY]["standing"] = [dict(i) for i in kept]

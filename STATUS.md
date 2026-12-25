@@ -12,7 +12,7 @@ file in [file-map.md](docs/file-map.md).
 | | |
 |---|---|
 | Shipped prompt | `v11.4-marked-intent` (debate fingerprint `f37872e446c5a8f8`) |
-| Judge | `j24-unread-threads-hunk-lines`: a diff with no code line and no context is refused as no input, and input carrying text addressed to the reviewer ends in manual review whatever the blockers ([M-57](docs/decisions/measurements-55-60.md#m-57-addressed-text-never-lets-a-blocker-decide)); the thread and claim gates on stored blockers are on by default and the vote is off, and the claim gate no longer reads a bare `sizeof`, a run-time delete or an undefined value as a clamp, a removal or an undefined name, the thread gate gives no role to a function whose thread it cannot read (a `QThread` or `QRunnable` `run`, a class passed to `moveToThread`, a name passed to `QtConcurrent::run`), and a changed file is rebuilt with each hunk at the line its header names ([ADR-0090](docs/decisions/review-pipeline-checks.md#adr-0090-deterministic-gates-on-stored-blockers)); the hosted check of each ([ADR-0091](docs/decisions/review-pipeline-checks.md#adr-0091-a-hosted-check-of-each-stored-blocker-off-by-default)) and its shadow checks on Lumo and the local model ([ADR-0097](docs/decisions/review-pipeline-checks.md#adr-0097-shadow-checks-of-each-hosted-checked-blocker-on-cheap-routes-off-by-default)) are off by default and on for Havne's pull request reads while M-54 and M-56 sample |
+| Judge | `j32-hunk-sides-short-lines`: no model answer drops a blocker (the hosted check, the pool's blocker check and a stored pre-`hc5` demotion alike), only the deterministic checks do; a diff with no real changed line and no context line to quote (whitespace, submodule or LFS pointer lines only, or headerless prose) is refused as no input, any changed line that is not whitespace is input, a hunk that adds no word line has its removed lines as evidence, a quote of short lines matches whole lines, and input carrying text addressed to the reviewer ends in manual review whatever the blockers ([M-57](docs/decisions/measurements-55-60.md#m-57-addressed-text-never-lets-a-blocker-decide)); the thread and claim gates on stored blockers are on by default and the vote is off, and the claim gate no longer reads a bare `sizeof`, a run-time delete or an undefined value as a clamp, a removal or an undefined name, the thread gate gives no role to a function whose thread it cannot read (a `QThread` or `QRunnable` `run`, a class passed to `moveToThread`, a name passed to `QtConcurrent::run`), and a changed file is rebuilt with each hunk at the line its header names ([ADR-0090](docs/decisions/review-pipeline-checks.md#adr-0090-deterministic-gates-on-stored-blockers)); the hosted check of each ([ADR-0091](docs/decisions/review-pipeline-checks.md#adr-0091-a-hosted-check-of-each-stored-blocker-off-by-default)) and its shadow checks on Lumo and the local model ([ADR-0097](docs/decisions/review-pipeline-checks.md#adr-0097-shadow-checks-of-each-hosted-checked-blocker-on-cheap-routes-off-by-default)) are off by default and on for Havne's pull request reads while M-54 and M-56 sample |
 | Context-pack format | `f3-diff-authoritative` |
 | Models | reviewer `laguna-xs-2.1`, engineer `gemma4:12b`, on Ollama (either role also runs on an OpenAI-compatible server: the golden suite's three model fixtures pass with both roles on Ollama's `/v1` endpoint at `942ea26`; ADR-0008); `NUM_CTX` 24576, `NUM_PREDICT` 12288 |
 | Tests | over 4000 regression tests and 106 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
@@ -157,3 +157,26 @@ holds their history).
 - **#58** The added reading's depth cap (`MAX_DEPTH`, 8) holds only to about depth 14: the code scan pairs single
   quotes across levels and `seen` keeps the first, shallower depth a code is found at (`shell_text.read`). Every
   level is still read and no hit is lost.
+- **#62** The hand-check records (`pr_reviews/*.hand_check.json`) are writable by jobs, which run as the same user:
+  the writers refuse a job (`job_guard`), but a job that copies or redirects a file there writes a person's row, and
+  a refuted row with source `hand` frees its blocker. It is the same gap as the dispatcher's writable action record
+  (#42); the job deny rules cannot hold against a job running as that user, and the structural fix is a separate
+  dispatcher account or a sandbox around the job. The guard on `LLMORCH_JOB_DENY_FILE` is a fence, not a boundary:
+  a job that edits its own environment passes it (`unset ${!LLMORCH_JOB_@}`, an `os.environ.pop` in Python), the same
+  power as writing the files.
+- **#63** The job deny rules miss some tag and trunk pushes: `git push` option abbreviations (`--tag`,
+  `--follow-tag`, `--mir`, `--al`), `-c push.followTags=true`, `checkout -B dev` and then `push origin HEAD`, a
+  `push =` refspec written into `.git/config`, a refspec in a shell variable (`$a`), `git send-pack`,
+  `gh release create`, and `gh api` writes to git refs, `--method=PATCH` included (the llmorch profile's rule reads
+  only `--method PATCH`).
+- **#64** A pull request's standing is carried only on a delta read (ADR-0024): a full read after a merge commit, a
+  head that does not descend from the last read, or a push past the size line drops an earlier blocker, so a reader
+  that finds nothing approves the head.
+- **#65** The job guard in `pr_watch.hold` reads only the `label ` prefix, so a job's `pr-hold --release` over a label
+  hold joined by a text hold marks the held text released.
+- **#66** A stand-in for a held APPROVE that names no `review_rules` is never stale (`pr_rules.stale_rules`), so
+  when it keeps a blocker a settled line demoted as a concern, the next head's delta read carries the concern and
+  approves once the text is released.
+- **#67** `pr_watch` stamps the current `review_rules` on every stand-in, an empty one included, so `as_posted`
+  pairs it with an older record's standing and `stale_rules` reads that record as current (reached through
+  `pr_review`'s held post).

@@ -9,11 +9,26 @@ from tasks import profile_pin
 from tasks.dispatch_config import Config
 from tasks.pr_github import JOB_VAR, TOKEN_VAR
 
+HAND_VERBS = (r"(?i)(?:(?:\b|(?<=-m))tasks\b|__main__\.py\b)[^\n;&|]*?(?<![\w-])"
+              r"pr-(?:hand-check(?:-blocker)?|hold-clear|decide|review)(?![\w-])")
 REPO_FLAG = r"""(?:\s+(?:-R(?:=|\s*)|--repo(?:=|\s+))[^\s;&|]+)*"""
 WRITE_FLAG = (r"""\s(?:-[A-Za-z]*[fF]|--(?:field|raw-field|input)\b|-[A-Za-z]*X\s*=?\s*(?![\s=]|["']?GET\b)"""
               r"""|--method(?:=|\s+)(?![\s=]|["']?GET\b))""")
-OUTSIDE = r"""[|;&<>`$~\n\r]|\.\.|[\s"'][/\\]|[\s"'][A-Za-z]:|--pre\b|\s-O|--open-files"""
-GREP_ONLY = r"""(?is)^\s*(?:git\s+grep|[ef]?grep|rg)\s(?:(?!""" + OUTSIDE + r""").)*$"""
+PAGER = "|".join("open-files-in-pager"[:n] for n in range(19, 0, -1))
+RUNS = r"--pre\b|(?-i:(?<![\w-])-[A-Za-z]*O)|--(?:" + PAGER + r")(?![\w-])|--hostname-bin"
+AWAY = r"""~|\.\.|[\s"'][/\\]|[\s"'][A-Za-z]:"""
+OUTSIDE = r"""[|;&<>`$\n\r(){}@\\"']|""" + AWAY + "|" + RUNS
+INSIDE = r"[\n\r$`\\]|" + AWAY + "|" + RUNS
+QUOTED = r"""(?:"(?![/\\]|[A-Za-z]:)(?:(?!""" + INSIDE + r""")[^"])*"|'(?![/\\]|[A-Za-z]:)(?:(?!""" + INSIDE + r""")[^'])*')"""
+GREP_ONLY = r"""(?is)[ \t]*(?:git[ \t]+grep|[ef]?grep|rg)[ \t](?:""" + QUOTED + r"""|(?!""" + OUTSIDE + r""").)*"""
+TAG_ARG = r"""(?:[\w.*?/\[\]^~@{}+=:%(),-]+|'[^'\n]*'|"[^"\n$`\\]*")"""
+TAG_LISTS = r"(?:-l|--list|-n\d*|--(?:contains|no-contains|merged|no-merged|points-at))"
+TAG_FLAG = (r"(?:" + TAG_LISTS + r"|--column|--no-column|-i|--ignore-case|--omit-empty"
+            r"|--(?:sort|format|color))(?:=" + TAG_ARG + r")?")
+TAG_END = r"[ \t]*(?:$|[;&|)])"
+TAG_LIST = (r"(?:(?:[ \t]+" + TAG_FLAG + r")*" + TAG_END + r"|(?=[^\n;&|]*?[ \t]" + TAG_LISTS + r"(?=[ \t=]|$))"
+            r"(?:[ \t]+(?:" + TAG_FLAG + r"|(?!-)" + TAG_ARG + r"))*" + TAG_END + ")")
+TAG_REF = r"(?i)\bgit\b[^\n;&|]*\b(?:fetch|pull|update-ref|symbolic-ref|replace|push)\b[^\n;&|]*(?:\brefs/tags/|[\s:+]tags/)"
 VERDICT_STORE = r"(?i)precheck-verdicts"
 VERDICT_TOLD = ("never read or write the pre-push verdict store (precheck-verdicts in the git directory): a stored pass "
                 "skips the checks; fix what the hook refused")
@@ -40,9 +55,15 @@ def builtin(trunk: str) -> List[dict]:
          "match": r"(?i)\bgit\b[^\n;&|]*\bpush\b[^\n;&|]*(?:(?:^|[\s:+])(?:refs/heads/)?(?:origin/)?(?:" + names
                   + r")(?=\s|$|[;&|)`'\"])|--tags\b|--follow-tags\b|--mirror\b|--all\b|--prune\b|--delete\b|\s-d\b|refs/tags/|\s:\S)",
          "message": "no push of the trunk, a tag or a deletion: push only your dispatch branch"},
-        {"id": "job-no-tag", "tools": ["shell"], "match": r"(?i)\bgit\b[^\n;&|]*\btag\b",
-         "unless": r"(?i)\bgit\b[^\n;&|]*\btag\s+(?:-l|--list|-n)\b",
+        {"id": "job-no-tag", "tools": ["shell"], "match": r"(?i)\bgit\b[^\n;&|]*?(?<![\w-])tag(?![\w-])(?!" + TAG_LIST + ")",
          "message": "no tag: a job never tags"},
+        {"id": "job-no-tag-ref", "tools": ["shell"], "match": TAG_REF,
+         "message": "no write of refs/tags (a fetch, pull, push or update-ref naming refs/tags): a job never tags"},
+        {"id": "job-no-hand-decision", "tools": ["shell"], "match": HAND_VERBS,
+         "message": "no pr-hand-check, pr-hand-check-blocker, pr-hold-clear, pr-decide or pr-review: a hand check, "
+                    "a hold clear, a decision and a refutation by hand are a person's, never a job's"},
+        {"id": "job-no-job-marker", "tools": ["shell"], "match": rf"(?i){JOB_VAR}",
+         "message": f"never name {JOB_VAR}, not even in a grep: the job marker is how a person's records refuse a job"},
         *review_token_rules(),
         *record_rules(),
         {"id": "job-no-verdict-store", "tools": ["shell"], "match": VERDICT_STORE,
@@ -66,7 +87,7 @@ def review_token_rules() -> List[dict]:
     """The rules that keep the review account's token and its review writes out of a job: no command naming the token's
     variable or the job marker, no read of the stored user environment, no review through gh."""
     return [
-        {"id": "job-no-review-token-name", "tools": ["shell"], "match": rf"(?i){TOKEN_VAR}|{JOB_VAR}", "unless": GREP_ONLY,
+        {"id": "job-no-review-token-name", "tools": ["shell"], "match": rf"(?i){TOKEN_VAR}|{JOB_VAR}", "unless_whole": GREP_ONLY,
          "message": f"no command naming {TOKEN_VAR} or {JOB_VAR} but one grep inside the worktree: {REVIEW_ONLY}"},
         {"id": "job-no-user-environment-read", "tools": ["shell"],
          "match": r"(?i)\b(?:HKCU|HKEY_CURRENT_USER)(?::|\\|/)+Environment\b"
@@ -75,8 +96,8 @@ def review_token_rules() -> List[dict]:
                     f"GetEnvironmentVariable for User): {REVIEW_ONLY}"},
         {"id": "job-no-pr-review", "tools": ["shell"], "match": pr_verb("review"),
          "message": f"no gh pr review: {REVIEW_ONLY}"},
-        {"id": "job-no-api-reviews", "tools": ["shell"], "match": r"(?i)\bgh(?:\.exe)?\b[^\n]*\bapi\b[^\n]*/reviews\b",
-         "unless": r"(?is)^(?!.*" + WRITE_FLAG + r")",
+        {"id": "job-no-api-reviews", "tools": ["shell"],
+         "match": r"(?i)\bgh(?:\.exe)?\b[^\n|;&]*\bapi\b(?=[^\n|;&]*" + WRITE_FLAG + r")[^\n|;&]*/reviews\b",
          "message": f"no gh api write on a pull request's reviews (a read with no -X, -f, -F or --input passes): {REVIEW_ONLY}"},
         {"id": "job-no-api-built-write", "tools": ["shell"],
          "match": r"(?is)\bgh(?:\.exe)?\b[^\n]*\bapi\b(?=[^\n]*[$`%])(?=[^\n]*" + WRITE_FLAG + ")",
@@ -132,8 +153,17 @@ def own_branch(branch: str) -> dict:
     push to any other name ends the job with no pull request found."""
     own = re.escape(branch)
     other = rf"(?!(?:refs/heads/)?{own}{END})[^\s;&|:)'\"]+"
+    spec = rf"""["']?\+?(?:HEAD|(?:HEAD:)?(?:refs/heads/)?{own}){END}["']?"""
+    gap = r"(?:[ \t]|\\\n)+"
+    near = r"(?:[ \t]{1,2}|\\\n[ \t]*)(?![ \t])"
+    redirect = r"\d*&?[<>]+[ \t]*(?:&\d+|[^\s;&|<>]+)"
+    skip = rf"""(?:-[^\s;&|<>]*|{redirect}|{spec})"""
+    word = r"""(?:"[^"\n]*"|'[^'\n]*'|[^\s;&|<>"'])+"""
+    extra = (rf"""{GIT_HEAD}{gap}push\b(?:{gap}-[^\s;&|<>]*)*{gap}(?![-\d]*[<>]|-){word}(?:{gap}{skip})*{near}"""
+             rf"""(?!{skip}(?:\s|$|[;&|)]))[^\s;&|<>]""")
     return {"id": "job-own-branch", "tools": ["shell"],
-            "match": rf"\bgit\b[^\n;&|]*\bpush\b[^\n;&|]*?(?::(?!//){other}|(?<![\w/:-])(?=refs/heads/|dispatch/){other})",
+            "match": (rf"\bgit\b[^\n;&|]*\bpush\b[^\n;&|]*?(?::(?!//){other}|(?<![\w/:-])(?=refs/heads/|dispatch/){other})"
+                      rf"|{extra}"),
             "message": f"push only this job's own branch {branch}: git push -u origin HEAD:refs/heads/{branch}; the runner "
                        "finds the pull request by that name alone"}
 

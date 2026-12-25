@@ -245,14 +245,22 @@ answered concerns: a model's label and an author's prose still settle nothing al
   login; with none configured, nothing is accepted. A line that fails is kept as unverified with why and settles nothing.
 - **Where.** `tasks/pr_settled.py` runs in `pr_review.review` on a done read that holds a blocker, before the hand check
   gate. It keeps `<repo>_pr<n>_<head12>.settled.json` and writes the settled blocker's row into the head's hand check
-  (`pr_hand_check.settle`), so the gate keeps it as a concern and the review lists it as "settled by comment". A hand
+  (`pr_hand_check.settle`), so the review lists it as context, "settled by comment only". A
+  settled line alone never posts an APPROVE: the blocker stands until a person's hand check refutes it, and
+  while a settled row is all that refutes it the review is a COMMENT (`settled_only`) that shows the row as context and
+  dismisses no earlier REQUEST_CHANGES, and the blocker stays a blocker in `standing`, so the next head's delta read
+  carries it and owner-armed approval refuses the head. A person's hand check then has the head reviewed again
+  (`pr_hosted.settled_checked`). Every form is context only, the owner's `accepted` line included: a comment from the
+  owner's login is no proof a person wrote it, as dispatcher jobs post under that login. A hand
   check's own row for the finding stands over a settled comment. A read that is not done, or holds no blocker, settles
   nothing, so a failed or empty read never becomes an approval.
-- **Later heads.** The next read's record takes `settled_before`: each settled blocker as a refutation by hand, with the
-  lines it cites. A new finding on the same lines, unchanged since that head, is a follow-up row with why `settled at
+- **Later heads.** The next read's record takes `settled_before`: each settled blocker with the lines it cites, never
+  as a refutation by hand, so a blocker a settled line named stands at the next head. A new finding on the same lines, unchanged since that head, is a follow-up row with why `settled at
   <sha12>, unchanged: <how>` (ADR-0026's rule), a blocker included, so the read neither raises it as a hold nor holds on
   it. A `rule` line's file, when tracked at the next head, is added to the read's files so the reader sees what the rule
-  settles. The reader's prompt is unchanged; `review_rules` `r15`.
+  settles. The reader's prompt is unchanged; `review_rules` `r15`. A record whose review predates `r19` or names no
+  `review_rules` may hold a blocker a settled line made a concern, so it carries nothing: the next head gets a full read
+  and owner-armed approval refuses the head (`pr_rules.stale_rules`).
 
 ## ADR-0095: An Approval Carries Across a Merge of Main or a Rebase
 

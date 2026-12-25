@@ -174,6 +174,16 @@ class DiffReaderTests(unittest.TestCase):
         self.assertEqual(list(read_diff(diff)),
                          [("+++", "x.cpp"), ("-", "int gone;"), ("+", "int y;")])
 
+    def test_a_context_diff_changed_line_is_removed_then_added(self):
+        diff = ("*** a/core/x.cpp\n--- b/core/x.cpp\n***************\n*** 10,12 ****\n  int a = 0;\n"
+                "! n = total(0);\n  int c;\n--- 10,12 ----\n  int a = 0;\n! n = total(1);\n  int c;\n")
+        self.assertEqual(list(read_diff(diff)), [
+            ("---", "core/x.cpp"), (" ", " int a = 0;"), ("-", " n = total(0);"), (" ", " int c;"),
+            (" ", " int a = 0;"), ("+", " n = total(1);"), (" ", " int c;")])
+        self.assertEqual(adjudication.quote_location({"file": "core/x.cpp", "quote": "n = total(1);"},
+                                                     adjudication.evidence_sources(diff)),
+                         ("core/x.cpp", [3]))
+
     def test_header_paths(self):
         diff = ("--- a/old.c\t2026-10-23 10:00:00\n+++ b/new.c\t2026-10-23 10:00:01\n"
                 "--- a/gone.c\n+++ /dev/null\n--- /dev/null\n+++ added.c\n")
@@ -494,7 +504,7 @@ class LinkageTests(unittest.TestCase):
         finally:
             os.chdir(cwd)
             tmp.cleanup()
-        self.assertEqual(rec["metadata"]["judge_version"], "j24-unread-threads-hunk-lines")
+        self.assertEqual(rec["metadata"]["judge_version"], "j32-hunk-sides-short-lines")
         first = rec["outputs"]["round_history"][0]
         self.assertEqual(first["reviewer"]["blockers"], [])
         self.assertEqual(first["evidence_demotions"]["reviewer_demoted"], 1)
@@ -633,7 +643,7 @@ class JudgeCaseTests(unittest.TestCase):
         results = golden_tests.run_judge_unit_tests()
         self.assertEqual([(r["test_name"], r["outcome"]) for r in results
                           if not r["test_passed"]], [])
-        self.assertEqual(len(results), 13)
+        self.assertEqual(len(results), 15)
         # every outcome is pinned on a valid blocker and on a false one
         self.assertEqual({(r["expected"], r["valid"]) for r in results},
                          {(o, v) for o in ("kept", "quote", "link", "hedge")
@@ -690,7 +700,9 @@ class VerifyFindingsTests(unittest.TestCase):
             meta, inputs = rec["metadata"], rec["inputs"]
             diff_path = fixtures.get(inputs.get("diff_sha256"))
             if (replay.current_judge(rec) != "flinked" or diff_path is None
-                    or inputs.get("context_sha256") or not rec["outputs"]["round_history"]):
+                    or inputs.get("context_sha256") or not rec["outputs"]["round_history"]
+                    or any(adjudication._SIDE_BREAK in lines for lines in adjudication.evidence_sources(
+                        diff_path.read_text(encoding="utf-8")).values())):
                 continue
             index_file = meta["repo_context_pack"].get("index_file")
             symbols = (adjudication.index_symbols(json.loads(

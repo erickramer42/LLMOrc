@@ -65,7 +65,7 @@ from tasks.board_records import (
 from tasks.board_split import SPLIT
 from tasks.projects import CLAIM_MINUTES, Project, ProjectError, load_project
 
-BOARD_VERSION = "b30"
+BOARD_VERSION = "b31"
 TASK_ID = re.compile(r"task_\d{8}_\d{6}_[0-9a-f]{6}")
 ID_TRIES = 8
 MAX_ATTEMPTS = 2   # the answer, then one retry of its rejected items

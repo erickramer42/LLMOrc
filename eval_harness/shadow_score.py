@@ -54,11 +54,12 @@ def join(records: List[dict], board: Optional[Board] = None) -> Dict[str, Dict[s
 
 def _tally(labels: Dict[str, str], rows: Dict[str, dict]) -> dict:
     """One route's counts over its labeled rows with a verdict; a blocker
-    is kept unless its row is refuted or unclear, as the hosted step keeps it."""
+    is scored as dropped when its row is refuted or unclear (hosted_check.AGAINST),
+    the rule the hosted step applied before hc5 and the one the scored measurements read."""
     final = {k: r for k, r in rows.items() if r["verdict"] != PENDING}
     valid = [k for k in final if labels[k] == VALID]
     false = [k for k in final if labels[k] == FALSE]
-    demoted = {k for k, r in final.items() if r["verdict"] in hosted_check.DEMOTING}
+    demoted = {k for k, r in final.items() if r["verdict"] in hosted_check.AGAINST}
     answered = [k for k, r in final.items() if r["verdict"] in hosted_check.ANSWERS]
     right = [k for k in final if (k in demoted) == (labels[k] == FALSE)]
     answered_right = [k for k in answered if (final[k]["verdict"] == hosted_check.SUPPORTED)

@@ -14,11 +14,17 @@ from llmorch import local_reader, pack_facts
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "docs" / "fixtures"
 PROBE = """
+import hashlib
 import json
-from llmorch import adjudication, profiles, pack_facts, retrieval, reviewer_prompt
+from llmorch import adjudication, hosted_check, profiles, pack_facts, retrieval, reviewer_prompt
 p = profiles.load()
+INDEX = {"files": [{"path": "core/x.cpp", "layer": "core", "purpose": "Reads msg and delivers it."}],
+         "types": [], "constants": [], "callsites": []}
+TEXTS = [p.reviewer_prompt(False), p.reviewer_prompt(True), p.engineer, hosted_check.INSTRUCTIONS,
+         retrieval.build_context_pack(FLOW_DIFF, INDEX)[0]]
 print(json.dumps({"prompt": reviewer_prompt.PROMPT_VERSION, "pack": retrieval.PACK_FORMAT_VERSION,
                   "judge": adjudication.JUDGE_VERSION,
+                  "pinned": hashlib.sha256("\\0".join(TEXTS).encode("utf-8")).hexdigest(),
                   "reviewer": p.reviewer_prompt(False), "bare": p.reviewer + p.impl_scope,
                   "header": p.reviewer_prompt(True), "bare_header": p.reviewer + p.header_scope,
                   "lean": pack_facts.LEAN,
@@ -52,7 +58,8 @@ class SwitchTests(unittest.TestCase):
         got = probe()
         self.assertEqual((got["reviewer"], got["header"]), (got["bare"], got["bare_header"]))
         self.assertEqual((got["prompt"], got["pack"], got["lean"], got["judge"]),
-                         ("v11.4-marked-intent", "f3-diff-authoritative", False, "j24-unread-threads-hunk-lines"))
+                         ("v11.4-marked-intent", "f3-diff-authoritative", False, "j32-hunk-sides-short-lines"))
+        self.assertEqual(got["pinned"], "142ac5d0268352f7aaa02d1c6904a8b96fa73e132aa48e9f9a083555d922e867")
 
     def test_on_the_checklist_ends_the_prompt_and_the_versions_name_the_lean_pack(self):
         got = probe(LLMORCH_LOCAL_READER_COMBINED="1")
@@ -60,7 +67,7 @@ class SwitchTests(unittest.TestCase):
         self.assertEqual(got["header"], got["bare_header"] + "\n\n" + local_reader.CHECKLIST)
         self.assertEqual((got["prompt"], got["pack"], got["lean"], got["judge"]),
                          ("v11.4-marked-intent+combined4", "f10-diff-facts-lean-flow-hunk-lines", True,
-                          "j25-comment-state-hunk-lines"))
+                          "j33-comment-state-hunk-sides"))
 
     def test_on_wins_over_the_plain_facts_setting(self):
         got = probe(LLMORCH_LOCAL_READER_COMBINED="1", LLMORCH_PACK_FACTS="1")
