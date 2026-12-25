@@ -77,6 +77,9 @@ ENDED = ("The last round of this task ended with no result ({how}), and this wor
          "any uncommitted files. Read its commits and the changed files first, finish what is left and commit it. This is "
          "the one continued round.")
 ENDS = {"lost": "its runner died", "failed": "its client exited with no result"}
+KEPT_STOP = "uncommitted"
+KEPT = ("The last round of this pull request ended with uncommitted work in this worktree, which the pull request does not "
+        "have. Read the changed files first, finish what is left, commit it and push it. This is the one continued round.")
 LEFT = "Before it ended, the last round said what is left: {left}"
 UNCOMMITTED = "has uncommitted work"
 LOCKED = "is locked"
@@ -99,6 +102,7 @@ LEANED = ("No one answered your question ({question}) in time, so go on with you
           "committed work in this worktree.")
 QUESTION_LINE = re.compile(r"^QUESTION:\s*(\S.*)$", re.M)
 QUESTION_CAP = 300
+QUESTION_TAIL = 1
 LEAN = re.compile(r".*\blean\s+(\S.*?)[\s.]*$", re.I)
 LOG_CAP = 2_000_000
 WAIT_S = 30.0
@@ -255,9 +259,32 @@ def aside(cfg: Config, rec: dict, tree: str) -> Path:
     return new
 
 
+def _on_branch(tree: Path, branch: str, run: Callable) -> bool:
+    try:
+        return _git(tree, "rev-parse", "--abbrev-ref", "HEAD", run=run).strip() == branch
+    except Transient:
+        return False
+
+
+def branch_tree(cfg: Config, branch: str, run: Callable = subprocess.run) -> Optional[str]:
+    """The dispatcher's own worktree (in worktree_root, its folder named for the lane) that git lists with the branch checked
+    out; None when no such worktree holds it, so a person's worktree or another checkout's is never taken."""
+    out = run(["git", "-C", str(cfg.repo), "worktree", "list", "--porcelain"], capture_output=True, text=True,
+              encoding="utf-8", check=False)
+    tree = None
+    for line in (out.stdout if isinstance(out.stdout, str) else "").splitlines():
+        if line.startswith("worktree "):
+            tree = Path(line[9:])
+        elif (line == f"branch refs/heads/{branch}" and tree is not None and tree.name.startswith(f"{cfg.lane_name}-")
+              and tree.parent.resolve() == cfg.worktree_root.resolve()):
+            return str(tree)
+    return None
+
+
 def _retire(cfg: Config, rec: dict, before: str, run: Callable) -> Optional[Path]:
-    """The earlier round's worktree taken for this round (a fix round's clean one moved to the remote head) or removed; a folder
-    git no longer lists is moved aside without a read for work, and JobError when the worktree holds work."""
+    """The earlier round's worktree taken for this round (a fix round's clean one moved to the remote head, or its one with
+    uncommitted work on the branch taken as it is, with `kept_work` in the record) or removed; a folder git no longer lists
+    is moved aside without a read for work, and JobError when the worktree holds work and is not taken."""
     if leftover(Path(before), run):
         aside(cfg, rec, before)
         return None
@@ -266,6 +293,10 @@ def _retire(cfg: Config, rec: dict, before: str, run: Callable) -> Optional[Path
     if why == LOCKED and rec["kind"] == "fix" and _lock_spent(cfg, rec, before, run):
         release_worktree(cfg, Path(before), run)
         why = ""
+    if why == UNCOMMITTED and rec["kind"] == "fix" and _on_branch(Path(before), rec["branch"], run):
+        rec["kept_work"] = before
+        _forward(cfg, rec, Path(before), run)
+        return Path(before)
     if why:
         raise JobError(f"the earlier worktree {before} {why}: finish it there, nothing was removed")
     if rec["kind"] == "fix" and _warm(cfg, rec, Path(before), run):
@@ -413,9 +444,10 @@ def _joined(cfg: Config, rec: dict, tree: Path, run: Callable) -> bool:
 def make_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Path:
     """A fresh worktree on dispatch/<id> from the trunk's remote head (a later batch member's from the batch branch's, or the
     member before it's clean worktree taken at that head), or on the existing branch for a fix or a resumed retry;
-    a fix round takes the earlier round's clean worktree with its build files when it can be moved to the remote head, and any
-    other worktree an earlier round kept is removed first (an area's kept one detached), since a branch is checked out once;
-    with dispatch.area_trees a new task job of an area starts in the area's kept worktree (see _area_start), and with
+    a fix round takes the earlier round's clean worktree with its build files when it can be moved to the remote head, or its
+    worktree with uncommitted work as it is when it stands on the branch, and any other worktree an earlier round kept is
+    removed first (an area's kept one detached), since a branch is checked out once; a fix round whose record names no
+    earlier worktree takes the dispatcher's worktree that holds the branch (see branch_tree); with dispatch.area_trees a new task job of an area starts in the area's kept worktree (see _area_start), and with
     dispatch.warm_pool any other new task job starts in a free pool slot (see _pool_start)."""
     if rec.get("retry") == "reuse":
         kept = Path(rec.get("prev_worktree") or "")
@@ -428,6 +460,8 @@ def make_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Pat
     path = cfg.worktree_root / f"{cfg.lane_name}-{dispatch_state.tree_stem(rec)}-{rec['round']}"
     cfg.worktree_root.mkdir(parents=True, exist_ok=True)
     before = rec.get("prev_worktree")
+    if rec["kind"] == "fix" and not (before and Path(before).exists()):
+        before = branch_tree(cfg, rec["branch"], run) or before
     start = f"origin/{rec.get('base') or cfg.trunk}"
     if rec.get("base") and rec["kind"] == "task" and not rec.get("retry"):
         fetch(cfg, rec["base"], run)
@@ -604,20 +638,22 @@ def _strays(cfg: Config, rec: dict, tree: Path, run: Callable) -> str:
 
 
 def continued_note(rec: dict) -> str:
-    """What a continued round is told of the round before it: the budget it stopped at, or that it ended with no result, and
-    what that round said is left when it ended on a `RESUME:` line."""
+    """What a continued round is told of the round before it: the budget it stopped at, that it ended with no result, or that
+    it ended with uncommitted work its pull request lacks, and what that round said is left when it ended on a `RESUME:` line."""
     stop = rec["continued"]
-    text = ENDED.format(how=ENDS[stop]) if stop in ENDS else CONTINUED.format(stop=stop)
+    text = ENDED.format(how=ENDS[stop]) if stop in ENDS else KEPT if stop == KEPT_STOP else CONTINUED.format(stop=stop)
     return f"{text} {LEFT.format(left=rec['resume_note'])}" if rec.get("resume_note") else text
 
 
 def fix_lead(cfg: Config, rec: dict) -> Tuple[str, ...]:
     """The first lines of a fix round's brief: what the round is due for, from the record's note at its start, and for a
-    continued round what its worktree holds."""
+    continued round, or one that took an earlier round's worktree with uncommitted work, what its worktree holds."""
     due = " ".join(str(rec.get("note") or "").split())
     how = DUE.get(due, "").format(trunk=cfg.trunk)
     lines = [f"this round is due: {due}" + (f" ({how})" if how else "")] if due else []
-    return (*lines, continued_note(rec)) if rec.get("continued") else tuple(lines)
+    if rec.get("continued"):
+        return (*lines, continued_note(rec))
+    return (*lines, RESUMED) if rec.get("kept_work") else tuple(lines)
 
 
 def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int] = None,
@@ -684,12 +720,23 @@ def final(log: Path) -> List[str]:
 
 
 def asked(log: Path, report_to: Optional[str] = None) -> Optional[str]:
-    """The `QUESTION:` line that is the last line of the client's final message, else the last one in a message the client sent to `report_to`; None when it asked nothing or the stream ended in an error."""
-    message = final(log)
-    last = QUESTION_LINE.match(message[-1].strip()) if message else None
+    """The `QUESTION:` line that closes the client's final message (see _closing), else the last one in a message the client sent to `report_to`; None when it asked nothing or the stream ended in an error."""
+    last = _closing(final(log))
     if last:
-        return last.group(1).strip()[:QUESTION_CAP]
+        return last
     return _sent_question(log, report_to) if report_to and _clean_end(log) else None
+
+
+def _closing(message: List[str]) -> Optional[str]:
+    """The last `QUESTION:` line of the message when it is the message's last line, or ends its paragraph with at most
+    QUESTION_TAIL lines after the blank line, as a report of the push does; None when the message goes on past it."""
+    for i in range(len(message) - 1, -1, -1):
+        hit = QUESTION_LINE.match(message[i].strip())
+        if hit:
+            rest = [line.strip() for line in message[i + 1:]]
+            said = [line for line in rest if line]
+            return hit.group(1).strip()[:QUESTION_CAP] if not said or (not rest[0] and len(said) <= QUESTION_TAIL) else None
+    return None
 
 
 def lean_of(question: Optional[str]) -> Optional[str]:
