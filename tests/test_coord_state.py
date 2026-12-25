@@ -428,7 +428,8 @@ class ImportTests(CoordCase):
     ALLOWED = {"__main__", "plugin", "plugin.hooks", "plugin.hooks.common", "tasks", "tasks.projects", "tasks.route_rules",
                "tasks.router", "tasks.pipe_inbox", "plugin.coord_text", "tasks.root_files", "plugin.hooks.lane_session",
                "tasks.skills_config", "tasks.hidden_console", "tasks.lane_docs", "tasks.profile_pin",
-               "tasks.projects_ask", "tasks.projects_coordination", "plugin.hooks.self_serve", "plugin.hooks.prompt_alert", "plugin.hooks.shell_text", "plugin.hooks.last_good"}
+               "tasks.projects_ask", "tasks.projects_coordination", "plugin.hooks.self_serve", "plugin.hooks.prompt_alert", "plugin.hooks.shell_text", "plugin.hooks.last_good",
+               "plugin.hooks.deny_rules", "plugin.hooks.deny_commands"}
 
     def test_each_hook_script_runs_under_isolated_mode_importing_only_the_standard_library_and_the_light_modules(self):
         self.configure(notify={"inbox_file": str(self.tmp / "box.json")})

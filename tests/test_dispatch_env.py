@@ -16,7 +16,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from plugin.hooks import deny_commands  # noqa: E402
+from plugin.hooks import deny_rules  # noqa: E402
 from tasks import (  # noqa: E402
     dispatch,
     dispatch_acts,
@@ -117,10 +117,10 @@ class DenyRules(unittest.TestCase):
 
     def rules(self, **kw):
         cfg = make_config(self.root, **kw)
-        return cfg, deny_commands.load_rules(dispatch_deny.write(cfg, self.root / "deny.json"))
+        return cfg, deny_rules.load_rules(dispatch_deny.write(cfg, self.root / "deny.json"))
 
     def ids(self, rules, tool, command):
-        return [r.id for r in deny_commands.hits(rules, {"tool_name": tool, "tool_input": {"command": command}})]
+        return [r.id for r in deny_rules.hits(rules, {"tool_name": tool, "tool_input": {"command": command}})]
 
     def test_each_rule_hits_its_forms_in_bash_and_powershell(self):
         _, rules = self.rules()
@@ -147,7 +147,7 @@ class DenyRules(unittest.TestCase):
         for path, hit in edit:
             for tool in ("Edit", "Write", "MultiEdit"):
                 with self.subTest(path=path, tool=tool):
-                    found = [r.id for r in deny_commands.hits(rules, {"tool_name": tool, "tool_input": {"file_path": path}})]
+                    found = [r.id for r in deny_rules.hits(rules, {"tool_name": tool, "tool_input": {"file_path": path}})]
                     self.assertEqual("job-no-verdict-store-edit" in found, hit)
                     self.assertNotIn("job-no-verdict-store", found)
 
@@ -168,7 +168,7 @@ class DenyRules(unittest.TestCase):
 
     def test_the_havne_find_from_root_rule_hits_a_root_and_passes_a_path_below_it(self):
         cfg = make_config(self.root, deny_file=ROOT_DENY)
-        rules = deny_commands.load_rules(dispatch_deny.write(cfg, self.root / "deny.json"))
+        rules = deny_rules.load_rules(dispatch_deny.write(cfg, self.root / "deny.json"))
         for command, hit in FIND:
             for tool in ("Bash", "PowerShell"):
                 with self.subTest(command=command, tool=tool):
@@ -182,7 +182,7 @@ class DenyRules(unittest.TestCase):
                                  ("Bash", "command", "printf x | tee -a state/own-actions.jsonl"),
                                  ("PowerShell", "command", "Add-Content X:/s/own-actions.jsonl x")):
             with self.subTest(tool=tool):
-                found = [r.id for r in deny_commands.hits(rules, {"tool_name": tool, "tool_input": {key: value}})]
+                found = [r.id for r in deny_rules.hits(rules, {"tool_name": tool, "tool_input": {key: value}})]
                 self.assertTrue({"job-no-action-record-shell", "job-no-action-record-edit"} & set(found), found)
 
     def test_ordinary_job_commands_pass(self):
@@ -198,7 +198,7 @@ class DenyRules(unittest.TestCase):
 
     def test_a_push_to_a_branch_other_than_the_jobs_own_is_refused_naming_the_right_one(self):
         cfg = make_config(self.root, trunk="dev")
-        rules = deny_commands.load_rules(dispatch_deny.write(cfg, self.root / "deny.json", branch="dispatch/r2-tools-a"))
+        rules = deny_rules.load_rules(dispatch_deny.write(cfg, self.root / "deny.json", branch="dispatch/r2-tools-a"))
         other = ["git push -q -u origin HEAD:refs/heads/dispatch/r2-tools-a-fix 2>&1 | tail -3",
                  "git -C X:/trees/r2 push origin HEAD:dispatch/r2-tools-a-fix", "git push -u origin dispatch/other",
                  "git push origin refs/heads/feature-x", "git push origin HEAD:fix/r2", 'git push origin "HEAD:dispatch/r2-tools-ab"']

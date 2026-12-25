@@ -16,7 +16,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from plugin.hooks import deny_commands, last_good  # noqa: E402
+from plugin.hooks import deny_rules, last_good  # noqa: E402
 from tasks import dispatch_deny, dispatch_runtime, profile_pin  # noqa: E402
 from tasks.projects import ProjectError  # noqa: E402
 from tests.dispatch_fakes import make_config  # noqa: E402
@@ -64,7 +64,7 @@ class SnapshotDeny(unittest.TestCase):
         return mock.patch.object(profile_pin, "REPO_ROOT", self.tree)
 
     def hook_ids(self):
-        return [r.id for r in deny_commands.load_rules(self.hook)]
+        return [r.id for r in deny_rules.load_rules(self.hook)]
 
     def job_ids(self):
         return [r["id"] for r in dispatch_deny.merged(self.cfg)["rules"] if not r["id"].startswith("job-")]
@@ -89,7 +89,7 @@ class SnapshotDeny(unittest.TestCase):
             self.assertEqual(self.hook_ids(), ["added", "kept"])
             self.assertEqual(self.job_ids(), ["added", "newer", "kept"])
         self.assertIn(f"{self.hook} rule 2", self.err.getvalue())
-        with self.assertRaises(deny_commands.DenyFileError):
+        with self.assertRaises(deny_rules.DenyFileError):
             self.hook_ids()
 
     def test_a_live_deny_file_with_a_bad_rule_or_shape_or_no_json_refuses_in_a_snapshot(self):
@@ -98,34 +98,34 @@ class SnapshotDeny(unittest.TestCase):
                "a repeated id": self.rule("added")}
         for what, rule in bad.items():
             self.write_rules(self.hook, self.rule("added"), rule)
-            with self.subTest(what), self.in_snapshot(), self.assertRaises(deny_commands.DenyFileError):
+            with self.subTest(what), self.in_snapshot(), self.assertRaises(deny_rules.DenyFileError):
                 self.hook_ids()
         for broken in ('{"rules": {"newer": "shape"}}', "[]", "<<<<<<< HEAD\n{}", "{", None):
             for path in (self.hook, self.job):
                 path.unlink() if broken is None else path.write_text(broken, encoding="utf-8")
             with self.subTest(broken=broken), self.in_snapshot():
-                with self.assertRaises(deny_commands.DenyFileError):
-                    deny_commands.load_rules(self.hook)
+                with self.assertRaises(deny_rules.DenyFileError):
+                    deny_rules.load_rules(self.hook)
                 with self.assertRaises(ValueError):
                     dispatch_deny.merged(self.cfg)
 
     def test_a_broken_or_misshapen_live_projects_file_refuses_in_a_snapshot(self):
         for text in ("<<<<<<< HEAD\n{}", '{"projects": {"demo": {"coordination": "x", "dispatch": "y"}}}', '{"projects": {}}'):
             self.projects.write_text(text, encoding="utf-8")
-            with self.subTest(text), self.in_snapshot(), mock.patch.dict("os.environ", {deny_commands.JOB_ENV: str(self.job)}):
+            with self.subTest(text), self.in_snapshot(), mock.patch.dict("os.environ", {deny_rules.JOB_ENV: str(self.job)}):
                 with self.assertRaisesRegex(ProjectError, "live projects file"):
-                    deny_commands._deny_files(self.ns)
+                    deny_rules._deny_files(self.ns)
                 with self.assertRaisesRegex(ProjectError, "live projects file"):
-                    deny_commands.job_rules(self.ns)
+                    deny_rules.job_rules(self.ns)
                 with self.assertRaisesRegex(ValueError, "live projects file"):
                     dispatch_deny.merged(self.cfg)
 
     def test_a_snapshot_hook_never_writes_the_shared_last_good_record(self):
         record = last_good.path_for(self.ns)
         with self.in_snapshot():
-            deny_commands._deny_files(self.ns)
+            deny_rules._deny_files(self.ns)
         self.assertFalse(record.exists())
-        deny_commands._deny_files(self.ns)
+        deny_rules._deny_files(self.ns)
         self.assertTrue(record.exists())
 
     def test_each_deny_file_the_live_projects_file_names_since_the_pin_applies_and_is_read_on_each_call(self):
@@ -136,29 +136,29 @@ class SnapshotDeny(unittest.TestCase):
         self.write_projects()
         merged = self.root / "job-deny.json"
         merged.write_text('{"rules": []}', encoding="utf-8")
-        with self.in_snapshot(), mock.patch.dict("os.environ", {deny_commands.JOB_ENV: str(merged)}):
-            self.assertIn(coord.resolve(), deny_commands._deny_files(self.ns).paths)
+        with self.in_snapshot(), mock.patch.dict("os.environ", {deny_rules.JOB_ENV: str(merged)}):
+            self.assertIn(coord.resolve(), deny_rules._deny_files(self.ns).paths)
             self.assertIn("j-extra", self.job_ids())
-            self.assertEqual({r.id for r in deny_commands.job_rules(self.ns)}, {"kept", "j-extra"})
+            self.assertEqual({r.id for r in deny_rules.job_rules(self.ns)}, {"kept", "j-extra"})
             self.deny("extra-job.json", "j-extra", "j-later")
-            self.assertIn("j-later", {r.id for r in deny_commands.job_rules(self.ns)})
+            self.assertIn("j-later", {r.id for r in deny_rules.job_rules(self.ns)})
 
     def test_a_merged_job_rule_of_a_newer_format_is_left_out_in_a_snapshot_while_its_copy_applies(self):
         merged = self.root / "job-deny.json"
         rules = [{"id": "job-x", "tools": ["shell"], "match": "x", "message": "m."},
                  {"id": "added", "tools": ["shell"], "match": "y", "message": "m.", "newer_key": 1}]
         merged.write_text(json.dumps({"rules": rules}), encoding="utf-8")
-        with mock.patch.dict("os.environ", {deny_commands.JOB_ENV: str(merged)}):
-            with self.assertRaises(deny_commands.BrokenRecord):
-                deny_commands.job_rules(self.ns)
+        with mock.patch.dict("os.environ", {deny_rules.JOB_ENV: str(merged)}):
+            with self.assertRaises(deny_rules.BrokenRecord):
+                deny_rules.job_rules(self.ns)
             with self.in_snapshot(), redirect_stderr(self.err):
-                self.assertEqual({r.id for r in deny_commands.job_rules(self.ns)}, {"job-x", "kept"})
+                self.assertEqual({r.id for r in deny_rules.job_rules(self.ns)}, {"job-x", "kept"})
         self.assertIn("rule 2", self.err.getvalue())
         rules[1] = {"id": "added", "tools": ["shell"], "match": "(", "message": "m."}
         merged.write_text(json.dumps({"rules": rules}), encoding="utf-8")
-        with mock.patch.dict("os.environ", {deny_commands.JOB_ENV: str(merged)}), self.in_snapshot():
-            with self.assertRaises(deny_commands.BrokenRecord):
-                deny_commands.job_rules(self.ns)
+        with mock.patch.dict("os.environ", {deny_rules.JOB_ENV: str(merged)}), self.in_snapshot():
+            with self.assertRaises(deny_rules.BrokenRecord):
+                deny_rules.job_rules(self.ns)
 
     def test_three_versions_of_one_rule_id_get_three_ids(self):
         self.deny("dispatch-deny.json", "kept", match="b")

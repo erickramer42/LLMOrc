@@ -148,16 +148,16 @@ class Snapshots(unittest.TestCase):
             dispatch_config.load("demo", self.cfg.projects_file)
 
     def test_the_deny_file_is_read_from_the_snapshot_copy_and_the_live_files_from_the_main_checkout(self):
-        from plugin.hooks import deny_commands
+        from plugin.hooks import deny_rules
         tree = dispatch_runtime.pin(self.cfg, root=self.orc)
         deny, followups = (self.profile / "dispatch-deny.json").resolve(), (self.profile / "followups.json").resolve()
         deny.write_text(json.dumps({"rules": [{"id": "x", "tools": ["shell"], "match": "x", "message": "m.",
                                                "newer_key": "y"}]}), encoding="utf-8")
         followups.write_text('{"items": [1]}', encoding="utf-8")
-        with self.assertRaisesRegex(deny_commands.DenyFileError, "takes id, tools, match and message"):
-            deny_commands.load_rules(deny)
+        with self.assertRaisesRegex(deny_rules.DenyFileError, "takes id, tools, match and message"):
+            deny_rules.load_rules(deny)
         with mock.patch.object(profile_pin, "REPO_ROOT", tree):
-            self.assertEqual(deny_commands.load_rules(deny), [])
+            self.assertEqual(deny_rules.load_rules(deny), [])
             self.assertEqual(profile_pin.read_path(followups), followups)
             self.assertEqual(profile_pin.read_path(self.root / "elsewhere.json"), self.root / "elsewhere.json")
         self.assertFalse((tree / profile_pin.FOLDER / "demo" / "followups.json").exists())

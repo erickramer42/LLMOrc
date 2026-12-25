@@ -93,15 +93,19 @@ holds their history).
 - **#20** Say what the engineer does with a correctness violation.
 - **#21** The bridge fixture's proposal contradicts its diff.
 - **#25** Function signatures in the Python index (a pack-format change).
-- **#38** The shell reading misses a substitution the outer shell runs inside a double-quoted `-c` string, under single
-  quotes or in a quoted heredoc body there, so `bash -c "echo '$(git push --force origin x)'"` passes the deny rules.
-  Its comment reading also differs from the shell's after an escaped space, inside `${...}` or backticks and after
-  `)`, so `echo \ # ; git push --force origin x` passes. Under PowerShell 5.1 a single-quoted inline body holding `"`
-  and a space splits into extra gh flags (`--body-file <file>`, say); low, since `--body-file` passes anyway.
-- **#39** A conflict marker or other import failure in
-  `plugin/hooks/deny_commands.py` itself exits 1, so every call runs
-  unread; the fix is a small stdlib-only wrapper hook that imports
-  `deny_commands` and exits 2 on any import failure.
+- **#38** The deny reading still misses three kinds of code the shell runs, so a rule hit inside one passes.
+  Comments: a `#` that bash reads as part of a word after an escape (`\ #`, `\;#`, a backslash before a newline or
+  CRLF), after a `)` (`a=()#`, `@(a)#`, `x=(a)#`), inside `${...}` or backticks, after a glued quoted part of a `-c`
+  or `eval` string (`a"#b"`), and PowerShell's ``a` #`` and `${x #}`. Wrappers: code handed to `python -c`, `node -e`,
+  `perl -e`, `ruby`, `php`, `lua`, `Rscript`, `tclsh`, awk `system()`, sed `e`, `vim -c '!...'`, `make -f -`,
+  `su -c`, `script -c`, `flock -c`, `npm exec -c`, `npx -c`, `env -S`, `trap`, `PROMPT_COMMAND`, `BASH_ENV`,
+  `$SHELL -c` or `$COMSPEC`, and git's alias, `core.pager`, `core.sshCommand`, `rebase -x`, `submodule foreach`,
+  `GIT_EXTERNAL_DIFF` and `GIT_SSH_COMMAND`. Code built or moved at run time: a variable run as a command or passed
+  to `eval`, `bash -c` or `iex`; `source <(...)`; a script file written and then run; heredoc text piped into a shell
+  across a line break, through a read loop, a group, a function or a numbered descriptor; `cmd //r`;
+  `powershell -EncodedCommand`; `ssh host "..."`; `Start-Process -ArgumentList`.
+- **#39** A conflict marker or other break in `plugin/hooks/deny_commands.py` itself exits 1, so every call runs
+  unread; a break in `deny_rules.py` or the modules it imports refuses.
 - **#40** A dispatcher job runs as the same user, so it can write a pre-push pass for its own key under
   `precheck-verdicts` and push that HEAD unchecked; the job deny rules refuse the folder's name only. A job can also
   push with `LLMORC_DIR` at a missing folder, which lets the push through unchecked. A job can also write a batch
@@ -143,3 +147,13 @@ holds their history).
   allowlist of the known future keys, or a refusal on any key within edit distance 2 of a known one.
 - **#60** No test pins a non-string `deny_file` in the live projects entry refusing in a snapshot, or a left-out
   newer-format rule's id staying taken, so both checks can be dropped with every test still passing.
+- **#61** The deny reading refuses `cmd /c "bash -c \"echo '\$(...)'\""` with a rule hit inside, though nothing runs it:
+  the substitutions of a string cmd passes on are read as the outer shell's.
+- **#56** A substitution's code is cut at the first `)` the scanner takes as its end (`plugin/hooks/shell_text.py`
+  `_paren_end`), so a `case ... )` pattern, a `# )` comment or `${x%)}` inside it ends it early and the rest passes
+  unread, in the added reading and in the command's own.
+- **#57** The added reading takes an unquoted heredoc body fed to a shell without joining its backslash continuations,
+  so a substitution split across a continuation is read in pieces.
+- **#58** The added reading's depth cap (`MAX_DEPTH`, 8) holds only to about depth 14: the code scan pairs single
+  quotes across levels and `seen` keeps the first, shallower depth a code is found at (`shell_text.read`). Every
+  level is still read and no hit is lost.
