@@ -152,6 +152,24 @@ class DenyRules(unittest.TestCase):
                     self.assertEqual("job-no-verdict-store-edit" in found, hit)
                     self.assertNotIn("job-no-verdict-store", found)
 
+    def test_a_job_never_names_the_projects_passed_records_folder_in_a_command_or_a_file_path(self):
+        profile = self.root / "profile"
+        profile.mkdir()
+        (profile / "dispatch-deny.json").write_text('{"rules": []}', encoding="utf-8")
+        (profile / "lanes.json").write_text(
+            json.dumps({"precheck": {"passed_records": ["Testing/land/merged/{sha}"]}}), encoding="utf-8")
+        _, rules = self.rules(deny_file=profile / "dispatch-deny.json")
+        shell = [("touch Testing/land/merged/abc", True), ("echo x > Testing\\land\\merged\\abc", True),
+                 ("ls testing/LAND/merged", True), ("git push -u origin HEAD", False), ("ls Testing/verify", False)]
+        for command, hit in shell:
+            with self.subTest(command=command):
+                self.assertEqual("job-no-pass-records" in self.ids(rules, "Bash", command), hit)
+        for path, hit in (("X:/trees/h/Testing/land/merged/abc", True), ("X:/trees/h/src/a.py", False)):
+            found = [r.id for r in deny_rules.hits(rules, {"tool_name": "Write", "tool_input": {"file_path": path}})]
+            self.assertEqual("job-no-pass-records-edit" in found, hit, path)
+        _, bare = self.rules()
+        self.assertNotIn("job-no-pass-records", self.ids(bare, "Bash", "touch Testing/land/merged/abc"))
+
     def test_a_job_never_sets_the_owners_precheck_skip_or_names_its_file_but_may_clear_it(self):
         _, rules = self.rules()
         state = "X:/trees/h/.git/precheck-owner-skip.json"

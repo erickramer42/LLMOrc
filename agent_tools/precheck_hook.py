@@ -20,6 +20,40 @@ KEEPALIVE_OPTIONS = "-o ServerAliveInterval=15 -o ServerAliveCountMax=8"
 KEEPALIVE = f"ssh {KEEPALIVE_OPTIONS}"
 
 
+MIRROR_LINES = (
+    'MIRROR=$(git config --get precheck.mirror 2>/dev/null)',
+    'if [ "$status" = 0 ] && [ -n "$MIRROR" ] && [ "$MIRROR" != "$1" ]; then',
+    '    SPECS=$(while read -r lref lsha rref rsha; do',
+    '        case $lsha in *[!0]*) echo "$lsha:$rref";; *) echo ":$rref";; esac',
+    '    done < "$IN")',
+    '    LOG=$(git rev-parse --git-path precheck-mirror.log)',
+    '    SOURCE=$1',
+    '    DEF=$(git symbolic-ref -q --short "refs/remotes/$1/HEAD" 2>/dev/null); DEF=${DEF#*/}',
+    '    (',
+    '        i=0',
+    '        while :; do',
+    '            PUSH=""; WAIT=""',
+    '            for spec in $SPECS; do',
+    '                sha=${spec%%:*}; ref=${spec#*:}; force=+',
+    '                case $ref in refs/tags/*|refs/heads/main|refs/heads/dev) force=;; esac',
+    '                if [ -z "$sha" ] || { [ -n "$DEF" ] && [ "$ref" = "refs/heads/$DEF" ]; }; then force=; fi',
+    '                case $ref in',
+    '                    refs/heads/*)',
+    '                        cur=$(git rev-parse -q --verify "refs/remotes/$SOURCE/${ref#refs/heads/}" 2>/dev/null)',
+    '                        if [ "$cur" = "$sha" ]; then PUSH="$PUSH $force$spec"; else WAIT="$WAIT $ref"; fi;;',
+    '                    *) PUSH="$PUSH $force$spec";;',
+    '                esac',
+    '            done',
+    '            [ -z "$WAIT" ] || [ "$i" -ge "${PRECHECK_MIRROR_WAIT:-300}" ] && break',
+    '            i=$((i + 1)); sleep 1',
+    '        done',
+    '        [ -z "$WAIT" ] || echo "mirror: not sent to $MIRROR, $SOURCE never took:$WAIT"',
+    '        [ -z "$PUSH" ] || git push --no-verify -q "$MIRROR" $PUSH',
+    '    ) < /dev/null >> "$LOG" 2>&1 &',
+    "fi",
+)
+
+
 class Install(NamedTuple):
     path: Path
     text: str
@@ -42,7 +76,9 @@ def hook_text(project: str, root: str) -> str:
         f'    "$HERE/{LOCAL}" "$@" < "$IN" || status=$?',
         "fi",
         'PY=$(command -v python3 || command -v python)',
-        'if [ ! -d "$LLMORC_DIR" ]; then',
+        'if [ -s "$IN" ] && ! grep -qvE \'^[^ ]+ 0+ \' "$IN"; then',
+        "    :",
+        'elif [ ! -d "$LLMORC_DIR" ]; then',
         '    echo "precheck: no llmOrchestrator checkout at $LLMORC_DIR (set LLMORC_DIR); this push was not prechecked" >&2',
         'elif [ ! -f "$LLMORC_DIR/agent_tools/precheck.py" ]; then',
         '    echo "llmOrchestrator checkout broken: $LLMORC_DIR has no agent_tools/precheck.py (set LLMORC_DIR); push refused" >&2',
@@ -50,11 +86,12 @@ def hook_text(project: str, root: str) -> str:
         'elif ! WHY=$(PYTHONPATH="$LLMORC_DIR" "$PY" -c "import agent_tools.precheck_hook" 2>&1); then',
         '    echo "llmOrchestrator checkout broken: cannot import precheck from $LLMORC_DIR: $(printf %s "$WHY" | tail -n 1); push refused" >&2',
         "    status=1",
-        f'elif PYTHONPATH="$LLMORC_DIR" "$PY" -m agent_tools precheck --pre-push --reuse-only --project {project} < "$IN" 2>/dev/null; then',
+        f'elif PYTHONPATH="$LLMORC_DIR" "$PY" -m agent_tools precheck --pre-push --reuse-only --remote "$1" --project {project} < "$IN" 2>/dev/null; then',
         "    :",
         "else",
         f'    PYTHONPATH="$LLMORC_DIR" "$PY" -m agent_tools precheck --pre-push --project {project} < "$IN" || status=$?',
         "fi",
+        *MIRROR_LINES,
         'exit "$status"',
         ""])
 

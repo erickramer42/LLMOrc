@@ -45,7 +45,30 @@ def pr_verb(verbs: str) -> str:
     return r"(?i)\bpr" + REPO_FLAG + r"\s+(?:" + verbs + r")\b"
 
 
-def builtin(trunk: str) -> List[dict]:
+def record_folders(cfg: Config) -> List[str]:
+    """The folders of the project's precheck.passed_records templates, read from the lanes.json beside its deny file:
+    a file there marks a commit as verified, so a job never names the folder."""
+    lanes = Path(cfg.deny_file).parent / "lanes.json" if cfg.deny_file else None
+    try:
+        found = json.loads(lanes.read_text(encoding="utf-8"))["precheck"]["passed_records"] if lanes else []
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    folders = [t.replace("\\", "/").split("{sha}")[0].rstrip("/") or t.split("{sha}")[0]
+               for t in found if isinstance(t, str) and "{sha}" in t]
+    return list(dict.fromkeys(f for f in folders if f))
+
+
+def record_folder_rules(folders: List[str]) -> List[dict]:
+    if not folders:
+        return []
+    match = "(?i)" + "|".join(r"[\\/]+".join(re.escape(part) for part in f.split("/") if part) for f in folders)
+    told = ("never read or write a project's passed-commit record folder (" + ", ".join(folders) + "): a record skips "
+            "the pre-push checks; fix what the hook refused")
+    return [{"id": "job-no-pass-records", "tools": ["shell"], "match": match, "message": told},
+            {"id": "job-no-pass-records-edit", "tools": ["edit"], "match": match, "message": told}]
+
+
+def builtin(trunk: str, folders: List[str] = ()) -> List[dict]:
     """The always-on rules over shell and PowerShell commands, searched anywhere in a command so env prefixes, chains and call operators hit."""
     names = "|".join(dict.fromkeys(["main", "master", re.escape(trunk)]))
     return [
@@ -76,6 +99,7 @@ def builtin(trunk: str) -> List[dict]:
          "message": VERDICT_TOLD},
         {"id": "job-no-verdict-store-edit", "tools": ["edit"], "match": VERDICT_STORE,
          "message": VERDICT_TOLD},
+        *record_folder_rules(folders),
         {"id": "job-no-owner-skip", "tools": ["shell"], "match": OWNER_SKIP, "message": OWNER_SKIP_TOLD},
         {"id": "job-no-owner-skip-edit", "tools": ["edit"], "match": OWNER_SKIP_FILE, "message": OWNER_SKIP_TOLD},
         {"id": "job-no-batch-apply", "tools": ["shell"], "match": r"(?is)\A(?=.*\bagent_tools\b.*\bbatch\b)(?=.*(?:^|[\s\"'=])--a)",
@@ -237,7 +261,7 @@ def merged(cfg: Config, safety: bool = False, report: bool = False, batch: bool 
     """The built-in rules (a safety job's and a batch job's add no pull request create: the runner opens it; a report job's
     add no push and no pull request create; a job with a branch adds a push to its branch only) plus the project's
     job-only deny file, whose ids may not repeat a built-in one."""
-    rules = [*builtin(cfg.trunk), *dispatch_sleep.rules(cfg.budget("max_tool_min"))]
+    rules = [*builtin(cfg.trunk, record_folders(cfg)), *dispatch_sleep.rules(cfg.budget("max_tool_min"))]
     if branch and not report:
         rules.append(own_branch(branch))
     if safety or batch:

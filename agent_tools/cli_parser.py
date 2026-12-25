@@ -155,6 +155,7 @@ def _add_range_commands(sub) -> None:
     br.add_argument("--host", required=True, help="the backup host, such as user@backup-host")
     br.add_argument("--path", help="the bare repository under the host's home (default: git/<project>.git)")
     br.add_argument("--remote-name", help="the clone's backup remote (default: the host's first name label, else backup)")
+    br.add_argument("--mirror-hook", action="store_true", help="no backup push URL: set precheck.mirror, so the pre-push hook sends each pushed ref (deletes too) to the backup remote in the background once GitHub took it")
     br.add_argument("--apply", action="store_true", help="run each missing step; without it every step is printed with whether it is done")
 
 
@@ -463,7 +464,10 @@ def _add_board_commands(sub) -> None:
                     help="what the hook runs: read git's pushed refs on stdin; clang-tidy that cannot run is skipped")
     pc.add_argument("--reuse-only", action="store_true",
                     help="with --pre-push: exit 0 when a pass from the last 15 minutes holds these refs at this HEAD "
-                         "and base, else 1; checks nothing")
+                         "and base, a push only of deletes, or a sha the project's passed_records name or --remote "
+                         "already holds, else 1; checks nothing")
+    pc.add_argument("--remote", help="with --reuse-only: the remote git is pushing to; a branch whose remote-tracking "
+                                     "ref already holds the pushed sha is not checked again")
     pc.add_argument("--parity-report", action="store_true",
                     help="each logged local parity result beside CI's for the same sha, and how many agree")
     skip = pc.add_mutually_exclusive_group()
