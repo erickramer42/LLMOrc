@@ -251,6 +251,16 @@ def live(rec: dict, alive: Callable[[int], bool] = alive_pid) -> bool:
     return rec["state"] == "running" and bool(rec.get("runner_pid")) and runner_alive(rec, alive)
 
 
+def spent(rec: dict) -> bool:
+    """Whether the round counts toward fix_rounds and the extra round: only a start recorded as ending before its client
+    leaves it free, by `client_started` false or, on a record from before that field, a blocked end with `client_pid` present
+    and null; a record running, lost, with no `client_pid` key or with any pid counts."""
+    if "client_started" in rec:
+        return rec["client_started"] is not False
+    old_unstarted = rec.get("state") == "blocked" and bool(rec.get("ended")) and "client_pid" in rec and rec["client_pid"] is None
+    return not old_unstarted
+
+
 def runner_said(state_dir: Path, rec: dict) -> str:
     """The last line the job's runner wrote to its log, cut to SAID_CHARS: an exception's own line when it crashed; empty when
     the log is empty or gone."""

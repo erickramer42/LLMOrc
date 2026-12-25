@@ -57,7 +57,7 @@ When a pull request head gets a read and of what kind, what holds a review, and 
 - Settled Heads and Rare Full Reads (0024)
 - A Refutation Carries to Later Heads (0026)
 - The Gate's Full Read Holds Its Blockers Anywhere in the Change (0028)
-- Re-reviews Read the Author's Replies, Answered Concerns Rest, and a Third Round Is Held (0034)
+- Re-reviews Read the Author's Replies, Answered Concerns Rest, and a Third Round Goes to the Owner (0034)
 - Only a Blocker Requests Changes on a Safety or ABI Pull Request; Its Concerns Go to the Owner (0035)
 - A Review Lists Only What Is New (0036)
 - A Full Read by Hand Lifts the COMMENT on Files a Note Left Unnamed (0054)
@@ -148,7 +148,7 @@ The headless worker pool's budget, ledger and and reply parsing.
 
 ## [Agent Tools](agent-tools.md)
 
-The model-free `agent_tools` package: its rules, the log digests, the usage log, the run wrapper, the tests a change names, the moves check, a lane's start footer and coordination row and the lane and worktree holding a pull request's branch.
+The model-free `agent_tools` package: its rules, the log digests, the usage log, the run wrapper, the tests a change names, the moves check, a lane's start footer and coordination row and the local CI precheck.
 
 - Deterministic Tools for Hosted Agents (0007)
 - The Usage Log Names Its Caller (0053)

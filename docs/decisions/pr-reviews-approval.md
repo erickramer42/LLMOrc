@@ -183,7 +183,7 @@ hooks at once, with no model and no change to what each hook decides; the `ci-wa
   ADR-0084). A `push` to a branch other than `main` (not a delete or a tag) asks for a CI registration: when an open
   pull request has that branch at the pushed commit, the hook adds the inbox of the lane whose worktree holds the branch
   (ADR-0134), else the project's `notify.inbox_file`, as the `ci_waiters` line for the branch and commit, so a lane gets
-  its CI result with no `pr-ci` call; each head has one registration whichever of hook and poll comes first. A push with
+  its CI result with no `ci-wait` call; each head has one registration whichever of hook and poll comes first. A push with
   no open pull request at that commit, to `main`, of a tag or a delete is ignored; a project with no inbox is one error
   line. Any other event is ignored.
 - **Idempotent with the poll.** Every hook holds the lock of the poll that shares its state and decides from that state,

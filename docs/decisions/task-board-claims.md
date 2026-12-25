@@ -175,7 +175,7 @@ Strict priority starves the lower class while pull request reads keep arriving.
   not a pair's side) posted `pool.stale_minutes` (15) or more before the list, with
   no claim holding it, is listed to and claimable by the pool's workers whatever its
   `workers` list or reservation says. The pool's claim holds it for the pool as a
-  fallback (ADR-0042) whose entry carries `stale_minutes`. A claimed task is never
+  fallback (ADR-0022) whose entry carries `stale_minutes`. A claimed task is never
   taken, and a read the pool took once is not taken again after its fallback ends.
 - **Fail closed.** A task whose poster is not `pr-<n>` is second class; a post stamp
   that does not parse never ages. The action list keeps only pull request reads,
@@ -215,8 +215,8 @@ made a worktree by hand.
   and leaves the author's tree alone; without one it refuses for the changes. The
   rule files, hashes and checks do not move.
 
-`BOARD_VERSION` is `b30`: a claim record may carry `worktree`, a fallback
-`stale_minutes`. `b31` reads a quote of a hunk's removed lines as the debate's evidence check
+`BOARD_VERSION` is `b31`. From `b30` a claim record may carry `worktree`, a fallback
+`stale_minutes`, and `b31` reads a quote of a hunk's removed lines as the debate's evidence check
 does (ADR-0006's checks).
 
 ## ADR-0089: A Deterministic Keeper Keeps the Lumo Desktop App Working the Board

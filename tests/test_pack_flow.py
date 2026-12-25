@@ -88,6 +88,10 @@ class TotalFacts(unittest.TestCase):
     def test_a_changed_file_without_its_base_gets_no_total_line(self):
         self.assertEqual(flow([(" ", "int keep;")] + self.GATE + self.GROW), [])
 
+    def test_an_insertion_into_an_unread_base_gets_no_total_line(self):
+        self.assertEqual(flow(self.GATE + self.GROW), [])
+        self.assertEqual(len(flow(self.GATE + self.GROW, base="")), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

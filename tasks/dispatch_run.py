@@ -78,7 +78,7 @@ def launch(cfg: Config, rec: dict, popen: Callable = subprocess.Popen) -> bool:
         rec["runner_pid"] = spawn(cfg, rec, popen)
         rec["runner_start"] = lane_status.start_time(rec["runner_pid"])
     except OSError as exc:
-        rec.update(state="blocked", note=f"the runner could not start: {exc}", ended=dispatch_state.stamp(),
+        rec.update(state="blocked", note=f"the runner could not start: {exc}", ended=dispatch_state.stamp(), client_started=False,
                    **({"transient": True} if isinstance(exc, dispatch_runtime.PinError) else {}))
         dispatch_state.write(cfg.state_dir, rec)
         return False
@@ -252,6 +252,7 @@ def _unfinished_note(changes: dict, tree: Path) -> str:
 def _close(cfg: Config, rec: dict, changes: dict, started: float, notify: Notify, fill: Callable[[], object]) -> dict:
     changes["ended"] = dispatch_state.stamp()
     changes["wall_min"] = (time.monotonic() - started) / 60
+    changes["client_started"] = bool(rec.get("client_pid"))
     dispatch_end.update(cfg.state_dir, rec, changes)
     if rec["state"] in dispatch_source.NO_PULL and not rec.get("pr"):
         dispatch_source.settle(cfg, rec, rec["state"])
@@ -444,7 +445,8 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
         rec.pop("fix_due_asked", None)
         dispatch_state.write(cfg.state_dir, rec)
     known = {(r["item"], r["round"]): r for r in [*records, *disk]}.values()
-    fixes = [r for r in known if r["item"] == rec["item"] and r["kind"] == "fix" and not r.get("retry") and not r.get("config")]
+    fixes = [r for r in known if r["item"] == rec["item"] and r["kind"] == "fix" and not r.get("retry") and not r.get("config")
+             and dispatch_state.spent(r)]
     scope = _scope(hub, cfg, rec, fixes, extra) if extra else {}
     settled = None if scope else _unneeded(cfg, hub, rec, problem)
     if settled:
