@@ -55,6 +55,8 @@ class _Sources:
         files = {path: text}
         outcome = adjudication.judge_file_finding(finding, adjudication.file_sources(files),
                                                   adjudication.file_hunk_spans(self.diff, files))
+        if outcome == adjudication.QUOTE:
+            outcome = self._removed(finding, path)
         if outcome == adjudication.HEDGE and target["hedge_ok"]:
             return None
         return {adjudication.KEPT: None,
@@ -63,6 +65,19 @@ class _Sources:
                 adjudication.LINK: f"the {target['field']} names only code outside the "
                                    f"changed part the {what} is from",
                 }.get(outcome, "the item has no checkable content")
+
+    def _removed(self, finding: dict, path: str) -> str:
+        """judge_finding against the diff's own evidence for the file, so a quote of the lines a
+        hunk removes, which the debate's evidence check reads (judge j32), is read here too and not
+        rejected for missing from the file at the commit (board b31), and so is a short quote,
+        which matches only a whole line the diff adds or removes; QUOTE when it is not there."""
+        sources = {path: adjudication.evidence_sources(self.diff).get(path, [])}
+        where = adjudication.quote_location(finding, sources)
+        if where is None or not (adjudication.before_side(sources[path], where[1])
+                                 or adjudication.short_quote(finding.get("quote", ""))):
+            return adjudication.QUOTE
+        return adjudication.judge_finding(finding, sources, adjudication.hunk_identifiers(self.diff),
+                                          frozenset())
 
 
 def _index_context(proj: Project, commit: str, diff_text: str,
@@ -76,10 +91,29 @@ def _index_context(proj: Project, commit: str, diff_text: str,
     return {"files": found, "names": names}
 
 
+def _texts(value):
+    """Every string of a value as written: each key and string leaf of its
+    dicts and lists, never JSON-escaped, so a pattern with a backslash, a
+    quote or a newline matches the text the owner listed."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            yield from _texts(key)
+            yield from _texts(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from _texts(item)
+
+
 def _deny(proj: Project, value, what: str) -> None:
-    text = json.dumps(value, ensure_ascii=False)
+    texts = list(_texts(value))
+    try:  # trap: the leaves alone miss a number leaf and a pattern across a key and its value
+        texts.append(json.dumps(value, ensure_ascii=False, default=str))
+    except (TypeError, ValueError):
+        pass
     for pattern in proj.deny_patterns():
-        if pattern.search(text):
+        if any(pattern.search(text) for text in texts):
             raise TaskError(f"{what} matches {proj.name}'s denylist; nothing was sent")
 
 

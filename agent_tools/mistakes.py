@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional
 
 from agent_tools import review
+from tasks import profile_pin
 from tasks.board import records_dir
 from tasks.projects import ProjectError, load_project, projects_path
 
@@ -107,7 +108,7 @@ def load(name: Optional[str]):
     """(the project, its checked mistakes block)."""
     try:
         proj = load_project(name) if name else review.project(None)
-        entry = json.loads(projects_path().read_text(encoding="utf-8"))["projects"][proj.name]
+        entry = json.loads(profile_pin.read_path(projects_path()).read_text(encoding="utf-8"))["projects"][proj.name]
     except (OSError, ValueError, KeyError, review.ReviewError, ProjectError) as exc:
         raise MistakesError(f"cannot read the project's entry in projects.json: {exc}") from None
     if "mistakes" not in entry:

@@ -3,13 +3,15 @@
 import json
 import re
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
+from tasks import job_guard
 from tasks.board import DONE, Board, TaskError, _now
 from tasks.projects import Project, ProjectError
 
 FULL_SHA = re.compile(r"[0-9a-f]{40}")
 CONFIRMED, REFUTED = "confirmed", "refuted"
+HAND, SETTLED = "hand", "settled"
 WAITING = "waiting: hand check of "
 HELD_KEYS = ("finding", "file", "quote", "claim")
 NOTE = "split_note"
@@ -61,7 +63,9 @@ def record(board: Board, repo: str, number: int, head: str, body: str,
            blockers: List[str], unsettled_named: Tuple[int, ...] = ()) -> dict:
     """Writes the hand check of the full commit id head, replacing one there
     and keeping the blockers pr-watch holds there with their rows; held
-    blockers with no row and not named in unsettled_named refuse it."""
+    blockers with no row and not named in unsettled_named refuse it, and so
+    does a dispatcher job (job_guard)."""
+    job_guard.refuse("a hand check")
     _full(head)
     if not body.strip():
         raise TaskError("the hand check's body is empty")
@@ -106,14 +110,22 @@ def rows(check: Optional[dict]) -> Dict[int, dict]:
     return {r["finding"]: r for r in (check or {}).get("findings") or []}
 
 
+def refutes(row: Optional[dict]) -> bool:
+    """Whether a row refutes its blocker: refuted, by a person's hand check (source HAND) or by a
+    settled comment (source SETTLED, with its settled entry); a row naming no source refutes
+    nothing, as a row written past the commands has none."""
+    if not row or row.get("verdict") != REFUTED:
+        return False
+    return row.get("source") == HAND or (row.get("source") == SETTLED and "settled" in row)
+
+
 def unsettled(check: Optional[dict]) -> List[int]:
-    """The held blockers a hand check confirmed or has not checked yet."""
+    """The held blockers no row refutes (refutes): confirmed or not checked yet."""
     done = rows(check)
-    return sorted(b["finding"] for b in (check or {}).get("held") or []
-                  if done.get(b["finding"], {}).get("verdict") != REFUTED)
+    return sorted(b["finding"] for b in (check or {}).get("held") or [] if not refutes(done.get(b["finding"])))
 
 
-def _matched(check: Optional[dict], blockers: List[dict]) -> Dict[int, dict]:
+def matched(check: Optional[dict], blockers: List[dict]) -> Dict[int, dict]:
     """The checks of the blockers held with the same file and quote."""
     held = {b["finding"]: (b["file"], b["quote"]) for b in (check or {}).get("held") or []}
     done = rows(check)
@@ -152,25 +164,31 @@ def settle(board: Board, repo: str, record: dict, blocker: dict, row: dict) -> N
     check["held"] = sorted(held.values(), key=lambda b: b["finding"])
     check["findings"] = [r for r in check.get("findings") or []
                          if r["finding"] != blocker["finding"]] + [
-        {"finding": blocker["finding"], "verdict": REFUTED, "recorded_utc": _now(), **row}]
+        {"finding": blocker["finding"], "verdict": REFUTED, "recorded_utc": _now(), **row, "source": SETTLED}]
     check.setdefault("held_utc", _now())
     _write(board, check)
 
 
-def gate(board: Board, repo: str, record: dict, view: dict, checks: dict,
-         on: bool) -> Tuple[dict, dict, List[dict]]:
+def gate(board: Board, repo: str, record: dict, view: dict, checks: dict, on: bool,
+         release: Optional[Callable[[List[dict]], Tuple[dict, List[dict]]]] = None
+         ) -> Tuple[dict, dict, List[dict]]:
     """The view with each blocker a hand check at the record's head refuted
     kept as a concern, checks with the head's hand checks as hand, and, when on,
     the blockers with no check, kept held at the head. A blocker with no
-    check stays a blocker."""
+    check stays a blocker. release (ADR-0167) takes those blockers and returns the
+    entry the record keeps under release and the checks of the ones it frees, which
+    are not held and stay blockers."""
     if view["state"] != DONE:
         return view, checks, []
     check = read(board, repo, record["pr"], record["head"])
     result = view["result"]
-    done = _matched(check, result["blockers"])
-    blockers = [b for b in result["blockers"] if done.get(b["finding"], {}).get("verdict")
-                != REFUTED]
+    done = matched(check, result["blockers"])
+    blockers = [b for b in result["blockers"] if not refutes(done.get(b["finding"]))]
     waiting = [b for b in blockers if b["finding"] not in done] if on else []
+    if release and waiting:
+        record["release"], released = release(waiting)
+        checks = {**checks, "released": released}
+        waiting = [b for b in waiting if b["finding"] not in {c["finding"] for c in released}]
     notes = {(n["finding"], n["file"], n["quote"]): n["why"]
              for n in checks.get("split_notes") or []}
     waiting = [{**b, NOTE: notes[key]} if (key := (b["finding"], b["file"], b["quote"])) in notes
@@ -180,14 +198,15 @@ def gate(board: Board, repo: str, record: dict, view: dict, checks: dict,
     hand = [{"finding": b["finding"], "file": b["file"], "quote": b["quote"],
              **{k: done[b["finding"]][k] for k in ("verdict", "reason")},
              "by_file": done[b["finding"]]["file"], "by_quote": done[b["finding"]]["quote"],
-             **({"settled": done[b["finding"]]["settled"]} if "settled" in done[b["finding"]]
-                else {})}
+             **{k: done[b["finding"]][k] for k in ("settled", "source") if k in done[b["finding"]]}}
             for b in result["blockers"] if b["finding"] in done]
     if not hand:
         return view, checks, waiting
-    demoted = [{**b, "severity": "concern"} for b in result["blockers"] if b not in blockers]
+    settled = [b for b in result["blockers"] if b not in blockers and done[b["finding"]].get("source") == SETTLED]
+    demoted = [{**b, "severity": "concern"} for b in result["blockers"] if b not in blockers + settled]
     concerns = sorted(list(result["concerns"]) + demoted, key=lambda i: i["finding"])
-    return ({**view, "result": {**result, "blockers": blockers, "concerns": concerns}},
+    return ({**view, "result": {**result, "blockers": blockers, "concerns": concerns,
+                                **({"settled_only": settled} if settled else {})}},
             {**checks, "hand": hand}, waiting)
 
 
@@ -201,7 +220,9 @@ def check_blocker(board: Board, proj: Project, number: int, head: str, finding: 
     """Records a blocker pr-watch holds at the full commit id head as
     confirmed or refuted by hand, with a one-line reason and a quote found
     verbatim in the file at head, the blocker's own file by default; a row
-    for the finding there is replaced; returns the row and the findings still without one."""
+    for the finding there is replaced; returns the row and the findings still without one. A
+    dispatcher job is refused (job_guard)."""
+    job_guard.refuse("a hand check of a blocker")
     _full(head)
     if verdict not in (CONFIRMED, REFUTED):
         raise TaskError(f"the verdict is {CONFIRMED} or {REFUTED}")
@@ -221,7 +242,7 @@ def check_blocker(board: Board, proj: Project, number: int, head: str, finding: 
     if not quote.strip() or quote not in text:
         raise TaskError(f"the quote is not verbatim in {file} at {head[:12]}")
     row = {"finding": finding, "verdict": verdict, "reason": reason, "file": file,
-           "quote": quote, "recorded_utc": _now()}
+           "quote": quote, "recorded_utc": _now(), "source": HAND}
     check["findings"] = [r for r in check.get("findings") or [] if r["finding"] != finding]
     check["findings"].append(row)
     _write(board, check)
@@ -249,7 +270,7 @@ def _fenced(text: str) -> str:
 
 def line(check: dict) -> str:
     said = ("holds: confirmed by hand" if check["verdict"] == CONFIRMED
-            else "kept as a concern: settled by comment" if "settled" in check
+            else "stands until a hand check: settled by comment only" if "settled" in check
             else "kept as a concern: refuted by hand")
     out = f"{said} from `{check['by_file']}`: {check['reason']}"
     return f"{out}\n\n{_fenced(check['by_quote'])}" if check["by_quote"].strip() else out

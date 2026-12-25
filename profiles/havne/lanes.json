@@ -2,7 +2,7 @@
   "template": [
     "You are {lane}. SILENT TERMINAL from your first turn (owner): print nothing in your terminal: no plans, no progress, no \"waiting\" lines, no CI results, no recap, no reply to callbacks or harness nudges (end such turns with no text at all). Status goes to havne1 by SendMessage only (one line when waiting >15 min on CI or blocked). Your only terminal text ever is the last line: `Reported to havne1: <branch>@<sha>.`",
     "Read havne-state/coordination.md \"Now\", then do this one task: {task}",
-    "Tools (from {tools_dir}): agent_tools where <Symbol> before grep chains; build|ctest|tests <log> for failures; owner <PR> for the lane and worktree holding a branch; round for one digest of the coordination file, open pull requests and main CI; affected origin/main..HEAD for what to run. Verify scripts/verify.sh --changed plus the affected suites; changelog.d fragment if <cond>; no attribution lines. precheck (bare = origin/main..HEAD) before land.sh (a UI or consent change lists its screens: ui-run --build --cmake-option -DHAVNE_APP_GRAB=ON once, then ui-run --screen <name> grabs each PNG under the scratch dir and prints its path); land.sh pr on green, then gh pr merge N --auto --squash. Report to havne1 by SendMessage, 6 lines max."
+    "Tools (from {tools_dir}): agent_tools where <Symbol> before grep chains; build|ctest|tests <log> for failures; owner <PR> for the lane and worktree holding a branch; round for one digest of the coordination file, open pull requests and main CI; affected origin/main..HEAD for what to run. Verify with bash scripts/verify-turn.sh --changed plus the affected suites (it runs verify.sh in the build slot; a bare verify.sh is denied); changelog.d fragment if <cond>; no attribution lines. precheck (bare = origin/main..HEAD) before land.sh (a UI or consent change lists its screens: ui-run --build --cmake-option -DHAVNE_APP_GRAB=ON once, then ui-run --screen <name> grabs each PNG under the scratch dir and prints its path); land.sh pr on green, then gh pr merge N --auto --squash. Report to havne1 by SendMessage, 6 lines max."
   ],
   "board": {
     "file": "../havne-state/coordination.md",
@@ -212,6 +212,43 @@
   "turn": {
     "min_free_gb": 10,
     "min_free_wait_s": 900,
+    "build_paths": [
+      "**/*.c",
+      "**/*.cc",
+      "**/*.cpp",
+      "**/*.cxx",
+      "**/*.m",
+      "**/*.mm",
+      "**/*.h",
+      "**/*.hh",
+      "**/*.hpp",
+      "**/*.hxx",
+      "**/*.inc",
+      "**/*.def",
+      "**/*.rc",
+      "**/*.in",
+      "**/CMakeLists.txt",
+      "**/*.cmake",
+      "app/**",
+      "third_party/**",
+      "scripts/api_check.py",
+      "scripts/ecuio_exports.py",
+      "scripts/ninja_deps.py"
+    ],
+    "slots": {
+      "build": {
+        "count": 2,
+        "jobs": 8,
+        "until": "2026-12-25T02:00",
+        "env": {
+          "HAVNE_BUILD_JOBS": "{jobs}",
+          "_CL_": "-MP{jobs}"
+        }
+      },
+      "wsl": {
+        "counts_in": "build"
+      }
+    },
     "queues": {
       "verify": {
         "build": [
@@ -234,9 +271,43 @@
         ],
         "env": {
           "HAVNE_VS_DIR": "${HAVNE_VS_DIR:-C:/Program Files (x86)/Microsoft Visual Studio/18/BuildTools}"
+        },
+        "route": {
+          "queue": "linux",
+          "args": [
+            "--changed"
+          ],
+          "scope": [
+            "python3",
+            "-I",
+            "scripts/verify_scope.py",
+            "classify"
+          ],
+          "base": "origin/main",
+          "plans": {
+            "qml": "^QmlTest\\.",
+            "areas": ""
+          },
+          "never": "Cli|J2534|FakeFixture|Surrogate|Vcan",
+          "src_env": "HAVNE_WSL_SRC",
+          "sync": [
+            "bash",
+            "{main}/.claude/skills/linux/linux.sh",
+            "sync"
+          ],
+          "wsl": [
+            "wsl.exe",
+            "-e",
+            "bash",
+            "-lc"
+          ],
+          "jobs": 4,
+          "run": "cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=${HAVNE_WSL_QT:-$HOME/Qt/6.12.0/gcc_64} > /dev/null && cmake --build build -j {jobs} && ctest --test-dir build --output-on-failure --no-tests=error -j {jobs} -R {ctest}",
+          "log": "{tmp}/havne-logs/{tree}/wsl-gate.log"
         }
       },
       "linux": {
+        "slot": "wsl",
         "build": [
           "bash",
           "{main}/.claude/skills/linux/linux.sh",
@@ -293,6 +364,7 @@
       "HAVNE_WSL_SRC": "$HOME/src/{tree}"
     },
     "timeout_s": 3600,
+    "slot": "wsl",
     "fail_patterns": [
       "^FAILED: ",
       "^ninja: build stopped",

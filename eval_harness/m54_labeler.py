@@ -146,10 +146,13 @@ def label(item: dict, code: dict, runner: Runner = run_cli) -> dict:
                     + "\nIt came back: " + why + ". Answer again with one JSON object.\n")
             calls.append(_call(runner, system, back))
             ans = calls[-1].get("answer") if calls[-1]["ok"] else None
-            if ans is None or unsound(ans, mat):
+            if ans is not None and unsound(ans, mat):
                 ans = {"label": UNDECIDED, "quote": None, "reason": f"sent back, still unsound: {why}"}
-        row.update(label=ans["label"], status="answered", quote=ans.get("quote"),
-                   reason=ans.get("reason"))
+        if ans is None:
+            row.update(label=None, status="failed", error=calls[-1]["error"])
+        else:
+            row.update(label=ans["label"], status="answered", quote=ans.get("quote"),
+                       reason=ans.get("reason"))
     row.update(calls=len(calls), cost_usd=round(sum(c["cost"] for c in calls), 6),
                secs=round(sum(c["secs"] for c in calls), 1))
     return row

@@ -1,0 +1,97 @@
+"""The ends of a job that are settled states, not a pull request: done with no change, and a kept tree whose files the trunk changed since (ADR-0143)."""
+
+import re
+import subprocess
+from pathlib import Path
+from typing import Callable, List, Optional
+
+from tasks import dispatch_job
+from tasks.dispatch_config import Config
+
+NO_PULL = "no pull request for the branch"
+NOTE_CHARS = 200
+FILE_CAP = 60
+IN_PROGRESS = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")
+NEEDS = re.compile(r"\bneeds\s+([a-z0-9][a-z0-9-]*)", re.I)
+
+
+def _lines(tree: Path, run: Callable, *args: str) -> List[str]:
+    out = run(["git", "-C", str(tree), *args], capture_output=True, text=True, encoding="utf-8", check=False)
+    return [x for x in (out.stdout or "").splitlines() if x.strip()] if out.returncode == 0 else []
+
+
+def no_change(cfg: Config, rec: dict, changes: dict, pushed: Optional[str], tree: Path, log: Path, run: Callable = subprocess.run) -> Optional[str]:
+    """The note of a task that ended with a result and no change at all: no pull request, nothing pushed, no commit ahead of the
+    trunk, a clean tree, no denied tool and a final message; None for every other end. The message is the note, never the verdict."""
+    if rec["kind"] != "task" or rec.get("batch") or rec.get("report") or changes.get("state") != "blocked" or changes.get("note") != NO_PULL:
+        return None
+    if changes.get("denials") != 0:
+        return None
+    message = dispatch_job.final(log)
+    if not message or pushed or dispatch_job.dirty(tree, run):
+        return None
+    if rec.get("safety") and (tree / dispatch_job.BODY_FILE).exists():
+        return None  # trap: a safety task's body file means it meant to land, so unpushed is not no change
+    ahead = run(["git", "-C", str(tree), "rev-list", "--count", f"origin/{cfg.trunk}..HEAD"], capture_output=True, text=True, check=False)
+    if ahead.returncode != 0 or (ahead.stdout or "").strip() != "0":
+        return None
+    return f"no change: {message[0].strip()[:NOTE_CHARS]}"
+
+
+def no_pull_hint(cfg: Config, rec: dict, pushed: Optional[str], tree: Path, run: Callable = subprocess.run) -> str:
+    """The note of a job blocked with no pull request: the branch's remote head or that it was never pushed, the job's last commit
+    in its worktree, and the next command (open the pull request when it pushed, else `dispatch resume`)."""
+    out = run(["git", "-C", str(tree), "log", "-1", "--format=%h %s"], capture_output=True, text=True, check=False)
+    last = ((out.stdout or "").strip() if out.returncode == 0 else "")[:NOTE_CHARS] or "none readable"
+    if pushed:
+        where = f"the branch is on origin at {pushed[:7]}"
+        nxt = f"open the pull request: gh pr create --draft --head {rec['branch']}"
+    else:
+        where = "the branch was never pushed"
+        nxt = f"`dispatch resume {rec['item']} --project {cfg.project}`"
+    return f"{NO_PULL}: {where}; the job's last commit in {tree} is {last}; next: {nxt}"
+
+
+def trunk_changed(cfg: Config, rec: dict, run: Callable = subprocess.run) -> List[str]:
+    """The short shas of trunk commits since the job's worktree branched that touch a file the job changed or left uncommitted; empty
+    when the worktree is gone, the trunk cannot be read or no file overlaps."""
+    tree = rec.get("worktree")
+    if not tree or not Path(tree).is_dir():
+        return []
+    try:
+        dispatch_job.fetch(cfg, run=run)
+    except dispatch_job.JobError:
+        return []
+    files = {*_lines(Path(tree), run, "diff", "--name-only", f"origin/{cfg.trunk}...HEAD"),
+             *(line[3:].strip().strip('"') for line in _lines(Path(tree), run, "status", "--porcelain", "--untracked-files=all"))}
+    if not files:
+        return []
+    return _lines(Path(tree), run, "log", "--format=%h", f"HEAD..origin/{cfg.trunk}", "--", *sorted(files)[:FILE_CAP])
+
+
+def needs(text: str, own: str, known: set, merged: set, together: set) -> Optional[str]:
+    """The item a line says it `needs` that exists and has no merged pull request yet; the first one, else None."""
+    return next((w for w in (m.lower() for m in NEEDS.findall(text)) if w != own and w in known and w not in merged and w not in together), None)
+
+
+def in_progress(tree: str, run: Callable = subprocess.run) -> bool:
+    """Whether the tree holds an operation not yet concluded (a merge, cherry-pick, revert or rebase), or its git directory cannot be read."""
+    out = run(["git", "-C", tree, "rev-parse", "--absolute-git-dir"], capture_output=True, text=True, encoding="utf-8", check=False)
+    gitdir = (out.stdout or "").strip() if out.returncode == 0 else ""
+    if not gitdir:
+        return True
+    return any((Path(gitdir) / name).exists() for name in IN_PROGRESS)
+
+
+def merge_trunk(cfg: Config, rec: dict, run: Callable = subprocess.run) -> bool:
+    """Whether the trunk's head merged into the kept tree with no conflict; a tree that already holds an operation of its own is never
+    merged nor aborted, and only a merge this call started is undone when git refuses or stops on it, so the tree stays as it was."""
+    tree = str(rec.get("worktree"))
+    if in_progress(tree, run):
+        return False
+    out = run(["git", "-C", tree, "merge", "--no-edit", "--no-verify", f"origin/{cfg.trunk}"],
+              capture_output=True, text=True, encoding="utf-8", check=False)
+    if out.returncode == 0:
+        return True
+    run(["git", "-C", tree, "merge", "--abort"], capture_output=True, text=True, encoding="utf-8", check=False)
+    return False

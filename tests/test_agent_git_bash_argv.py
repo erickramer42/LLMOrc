@@ -10,7 +10,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from agent_tools import mutants, mutate_changed, precheck, preland, turn  # noqa: E402
+from agent_tools import mutants, mutate_changed, precheck, preland, proc_tree, turn  # noqa: E402
 
 GB = "C:/Program Files/Git/bin/bash.exe"
 WHERE = {"main": "E:/main", "tree": "E:/tree", "tmp": "E:/tmp"}
@@ -21,11 +21,11 @@ EXPANDED = [turn.expand(w, WHERE) for w in SYNC]
 def spawned(call, *args):
     seen = []
 
-    def run(argv, **kw):
+    def run(argv, *args, **kw):
         seen.append(list(argv))
         return subprocess.CompletedProcess(argv, 0, stdout=b"", stderr=b"")
 
-    with mock.patch.object(subprocess, "run", run):
+    with mock.patch.object(subprocess, "run", run), mock.patch.object(proc_tree, "run", run):
         call(*args)
     return seen[0]
 

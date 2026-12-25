@@ -144,6 +144,15 @@ class LockTests(LockCase):
         self.assertEqual(test_lock.parse_table(listing), {290396: 26616, 5: 77})
         self.assertIsNone(test_lock.parse_table(""))
 
+    def test_a_listing_no_row_of_which_parses_keeps_a_young_shell_script_holder_alive(self):
+        folder = self.holder(pid=4242)
+        me = test_lock.who("/w/a", env={}, windows=False)
+        for listing in ("garbage", "PID PPID\nnot a row\n"):
+            with self.subTest(listing):
+                self.assertIsNone(test_lock.parse_table(listing))
+                table = test_lock.parse_table(listing)
+                self.assertTrue(test_lock.holder_alive(folder, me, time.time(), lambda pid: False, True, lambda table=table: table))
+
     def test_a_live_holder_makes_a_run_wait_and_it_takes_the_lock_once_released(self):
         held = self.holder(winpid=LIVE)
         waits = []
@@ -173,6 +182,38 @@ class LockTests(LockCase):
         self.assertEqual(sorted(p.name for p in queue.iterdir()), [f"200-w{LIVE}-{DEAD}"])
         (queue / f"0300-{LIVE}").write_text("/w/x\n", encoding="utf-8")
         self.assertEqual(q.first_ticket().name, f"0300-{LIVE}")
+
+    def test_a_ticket_ahead_whose_pid_is_another_process_now_is_taken_over_once_past_the_grace(self):
+        """A run killed while it waited leaves its ticket, and Windows gives its pid to another process: the waiter
+        behind it takes the free lock and says so, while a pid that started before the ticket (or within the grace)
+        is the run that wrote it."""
+        cases = [("started a minute after the ticket", 60.0, True), ("within the grace", 1.0, False),
+                 ("before the ticket", -60.0, False)]
+        for label, after_s, taken in cases:
+            with self.subTest(label):
+                self.ghost_ticket(after_s, taken)
+
+    def ghost_ticket(self, after_s: float, taken: bool) -> None:
+        shutil.rmtree(self.root / "verify.queue", ignore_errors=True)
+        queue = self.root / "verify.queue"
+        queue.mkdir()
+        stamp = time.time_ns() - 600 * 10 ** 9
+        (queue / f"{stamp}-w{LIVE + 1}-{LIVE + 1}").write_text("/w/killed\n", encoding="utf-8")
+        began = stamp // 100 + test_lock.FILETIME_EPOCH + int(after_s * 10 ** 7)
+        said = []
+        q = test_lock.Queue(self.root, "verify", test_lock.Who(LIVE, LIVE, "/w/a", 3600.0), is_alive=alive,
+                            sleep=self.fail_sleep, windows=True, table=lambda: None,
+                            start_of=lambda pid: began if pid == LIVE + 1 else None)
+        if not taken:
+            with self.assertRaisesRegex(AssertionError, "waited"):
+                q.take_lock(False, "", said.append)
+            q.release()
+            return
+        q.take_lock(False, "", said.append)
+        self.assertEqual(said, [f"turn: took the verify line over from /w/killed: its ticket names pid {LIVE + 1}, "
+                                f"another process since, so the run that wrote it is gone"])
+        self.assertEqual(test_lock.Queue.listed(queue), [])
+        q.release()
 
     def test_a_ticket_ends_in_the_shell_pid_so_the_shell_scripts_see_it_alive(self):
         me = test_lock.who("/w/a", env={"AGENT_TOOLS_TURN_SHELL_PID": "77"})
@@ -231,13 +272,11 @@ class TurnTests(LockCase):
         _, seen = self.run_turn("split", plan, ["--no-devices", "--suite", "x"])
         self.assertEqual(seen[0][0], ["b", "--no-devices"])
 
-    def test_a_failed_build_skips_the_tests_and_its_exit_is_the_turns(self):
-        done, seen = self.run_turn("split", self.plan(), rcs={"b": 3})
-        self.assertEqual((done.rc, [s[0] for s in seen]), (3, [["b"]]))
-
-    def test_a_failed_seed_skips_the_test_command(self):
-        done, seen = self.run_turn("tests", self.plan(), rcs={"seed": 4})
-        self.assertEqual((done.rc, [s[0] for s in seen]), (4, [["seed"]]))
+    def test_a_failed_build_or_seed_skips_the_tests_and_its_exit_is_the_turns(self):
+        for mode, failing, rc in (("split", "b", 3), ("tests", "seed", 4)):
+            with self.subTest(mode):
+                done, seen = self.run_turn(mode, self.plan(), rcs={failing: rc})
+                self.assertEqual((done.rc, [s[0] for s in seen]), (rc, [[failing]]))
 
     def test_each_mode_runs_its_commands(self):
         cases = [("whole", self.plan(test=["t"], whole=["w"]), [], [["w"]]),
@@ -338,6 +377,17 @@ class CommandTests(ConfigTests):
                             sys.executable, "-c", "raise SystemExit(5)")
         self.assertEqual(status, 5)
         self.assertIn("status=fail", result.read_text(encoding="utf-8"))
+
+    def test_a_status_git_cannot_read_is_dirty_unknown_not_clean(self):
+        self.track()
+        result = self.dir / "result"
+        real = turn._try_git
+        status_failed = lambda cwd, *args: None if args[:1] == ("status",) else real(cwd, *args)
+        with mock.patch.object(turn, "_try_git", status_failed):
+            turn.write_result(str(result), str(self.root), turn.Run("split"))
+        text = result.read_text(encoding="utf-8")
+        self.assertIn("dirty=unknown", text)
+        self.assertNotIn("dirty=0", text)
 
     def test_havnes_lanes_json_turn_section_loads(self):
         config = json.loads((REPO_ROOT / "profiles" / "havne" / "lanes.json").read_text(encoding="utf-8"))

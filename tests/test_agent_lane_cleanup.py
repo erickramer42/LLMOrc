@@ -6,6 +6,7 @@ import io
 import json
 import sys
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
@@ -60,6 +61,8 @@ class CleanupTests(Case):
         extra_dir, _ = self.branch("feat/extra", extra=True)
         self.pulls = [pull(1, "feat/merged", "MERGED", merged), pull(2, "feat/extra", "MERGED", "0" * 40)]
         answer, rows = lane_cleanup.plan(self.proj, run=self.gh, now=NOW)
+        for row in rows:
+            row.item = replace(row.item, tag="x" if row.remove else "y")
         done, failed = lane_cleanup.apply(answer, rows, run=self.gh)
         self.assertEqual(failed, 0)
         self.assertFalse(folder.exists())

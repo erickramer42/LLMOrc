@@ -122,7 +122,20 @@ class Cases(unittest.TestCase):
         self.assertEqual((len(stale.hits), stale.more), (5, {"a frame count from 1 to 15": 3}))
 
     def test_a_diff_git_cannot_make_names_nothing(self):
-        self.assertEqual(stale_pins.find(lambda args: (128, ""), "b" * 40, "a" * 40), stale_pins.NONE)
+        text = 'check(r, "a frame count from 1 to 15");\n'
+        repo = TempRepo({"tests/test_a.cpp": text},
+                        patch("src/p.h", 'w = "a frame count from 1 to 15";', 'w = "a frame count from 1 to 99";'))
+        try:
+            self.assertEqual(len(repo.find().hits), 1)
+            got = stale_pins.find(lambda args: (128, repo.diff) if args[0] == "diff" else repo.run(args), "b" * 40, repo.head)
+        finally:
+            repo.close()
+        self.assertEqual(got.hits, [])
+
+    def test_a_diff_git_cannot_read_is_marked_unread(self):
+        got = stale_pins.find(lambda args: (128, ""), "b" * 40, "a" * 40)
+        self.assertTrue(got.unread)
+        self.assertFalse(stale_pins.NONE.unread)
 
 
 class Renames(unittest.TestCase):

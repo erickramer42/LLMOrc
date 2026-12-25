@@ -19,6 +19,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+import git_template  # noqa: E402
 from agent_tools import __main__ as cli  # noqa: E402
 from agent_tools import followups  # noqa: E402
 
@@ -70,25 +71,34 @@ def rows(answer: dict) -> dict:
     return {r.text: r for r in answer["rows"]}
 
 
+TEMPLATE = {}
+
+
+def _build_history(folder: Path) -> str:
+    work = folder / "work"
+    subprocess.run(["git", "init", "-q", "-b", "main", str(work)], check=True)
+    commit(work, {"base.txt": "base\n"}, "chore: base", "2026-10-01")
+    commit(work, {"ancient.h": "ancient_helper\n"}, "feat: ancient (#5)", "2026-10-20")
+    commit(work, {"old.h": "int old_helper;\n"}, "feat: old (#10)", "2026-12-01")
+    commit(work, {"j.cpp": "j\n"}, "feat: precondition (#265)", "2026-12-10")
+    commit(work, {"cap.h": "cap\n"}, "fix(core): cap the chain (#296)", "2026-12-13")
+    commit(work, {"flake.cpp": "flake\n"}, "test: the flake (#301)", "2026-12-13")
+    commit(work, {"win_utf8.h": "void copy_text();\n"}, "refactor: one helper (#300)", "2026-12-13")
+    commit(work, {"util.h": "util 1\n"}, "chore: touch util", "2026-12-13")
+    commit(work, {"other.cpp": "lonely_symbol();\n"}, "chore: name one symbol", "2026-12-13")
+    for i in range(3):
+        commit(work, {f"busy{i}.cpp": "busy_symbol();\n"}, f"chore: busy {i}", "2026-12-13")
+    commit(work, {"CHANGELOG.md": "entry\n"}, "docs: changelog", "2026-12-13")
+    return run(work, "rev-parse", "HEAD")
+
+
 class FollowupsTest(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
         self.work = self.root / "work"
-        subprocess.run(["git", "init", "-q", "-b", "main", str(self.work)], check=True)
-        commit(self.work, {"base.txt": "base\n"}, "chore: base", "2026-10-01")
-        commit(self.work, {"ancient.h": "ancient_helper\n"}, "feat: ancient (#5)", "2026-10-20")
-        commit(self.work, {"old.h": "int old_helper;\n"}, "feat: old (#10)", "2026-12-01")
-        commit(self.work, {"j.cpp": "j\n"}, "feat: precondition (#265)", "2026-12-10")
-        commit(self.work, {"cap.h": "cap\n"}, "fix(core): cap the chain (#296)", "2026-12-13")
-        commit(self.work, {"flake.cpp": "flake\n"}, "test: the flake (#301)", "2026-12-13")
-        commit(self.work, {"win_utf8.h": "void copy_text();\n"}, "refactor: one helper (#300)", "2026-12-13")
-        commit(self.work, {"util.h": "util 1\n"}, "chore: touch util", "2026-12-13")
-        commit(self.work, {"other.cpp": "lonely_symbol();\n"}, "chore: name one symbol", "2026-12-13")
-        for i in range(3):
-            commit(self.work, {f"busy{i}.cpp": "busy_symbol();\n"}, f"chore: busy {i}", "2026-12-13")
-        commit(self.work, {"CHANGELOG.md": "entry\n"}, "docs: changelog", "2026-12-13")
-        self.tip = run(self.work, "rev-parse", "HEAD")
+        folder, self.tip = git_template.build_once(TEMPLATE, "history", _build_history)
+        git_template.copy_into(folder, self.root)
         patcher = mock.patch.dict(os.environ, IDENTITY)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -156,6 +166,13 @@ class FollowupsTest(unittest.TestCase):
         self.assertEqual(cache.stat().st_mtime_ns, mtime)
         cache.write_bytes(b"not a cache")
         self.assertEqual(followups.history(str(self.work), new, since, cache), second)
+
+    def test_a_changed_line_that_holds_the_record_separator_stays_in_its_commit(self):
+        sha = commit(self.work, {"sep.cpp": "rest.find('\x1e');\nsplit_marker();\n", "tail.h": "tail\n"},
+                     "fix: split on the separator (#401)", "2026-12-14")
+        got = followups.history(str(self.work), sha, date(2026, 12, 14))
+        self.assertEqual([(c.pr, c.files) for c in got], [(401, ["sep.cpp", "tail.h"])])
+        self.assertIn("split_marker", got[0].changed)
 
     def test_a_pull_request_after_which_the_work_waits_is_named_not_counted(self):
         answer = self.build("## Follow-ups\n- J2534 on Linux 12-09 after #265 and #296: the items.\n")
@@ -314,6 +331,14 @@ class CommandTest(unittest.TestCase):
     def test_the_havne_profile_config_loads(self):
         cfg = followups.load_config("havne")
         self.assertEqual(cfg["section"], "^## Follow-ups")
+
+
+class LineDayTest(unittest.TestCase):
+    def test_a_utc_line_one_day_ahead_is_this_year(self):
+        today = date(2026, 12, 23)
+        self.assertEqual(followups.line_day("(run on 12-24 02:50Z)", today), date(2026, 12, 24))
+        self.assertEqual(followups.line_day("(run on 12-25)", today), date(2025, 12, 25))
+        self.assertEqual(followups.line_day("(run on 12-23)", today), date(2026, 12, 23))
 
 
 if __name__ == "__main__":

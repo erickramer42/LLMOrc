@@ -137,7 +137,7 @@ Result: 2026-10-24. Step 0: judge ceiling +0.137 recall, +0.136 FPs; hedged 6 an
 usable, 1 runaway, 0 of 5 recoverable valid restored (all declined), no false restored; exit 3,
 incapacity.
 
-Decision: The repair route (v12, v13, v13.1) is closed and the batch did not run. Debates stay v11.1, j8.
+Decision: The repair route (v12, v13, v13.1) is closed and the batch did not run. Debates stay v11.1, j8. `--variant v13.2` is v13.1's request without its empty CODE CONTEXT section, defined for a reuse of the runner and never run.
 
 ## M-19: Removal-Caused Defects Quoted in Round 1
 

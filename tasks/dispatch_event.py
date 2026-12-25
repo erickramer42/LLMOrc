@@ -1,12 +1,23 @@
 """A job pull request's events: a pr-watch pass or a CI line settles it or starts its fix job, and the CI line reaches report_to."""
 
+import subprocess
 from pathlib import Path
-from typing import List, Optional
+from typing import Callable, List, Optional
 
-from tasks import dispatch, dispatch_config, dispatch_job, dispatch_notify, dispatch_state, stop_writes
+from tasks import (
+    dispatch,
+    dispatch_config,
+    dispatch_hold,
+    dispatch_job,
+    dispatch_notify,
+    dispatch_own,
+    dispatch_run,
+    dispatch_state,
+    stop_writes,
+)
 from tasks.board import Board
 from tasks.dispatch_config import Config, DispatchError, NoDispatch
-from tasks.dispatch_hub import HubError
+from tasks.dispatch_hub import Hub, HubError
 from tasks.projects import projects_path
 
 
@@ -60,11 +71,30 @@ def report_line(board: Board, project: str, branch: str, key: str, text: str) ->
 
 
 def fire(board: Board, project: str, branch: str, held: bool) -> List[str]:
-    """What a finished run on a job's branch asks of the handler; nothing for another branch or a red run whose rerun is waiting."""
+    """What a finished run on a job's branch asks of the handler; nothing for another branch or a red run whose rerun is
+    waiting. An ended job with no pull request on record takes the open one of its branch first."""
     try:
         cfg = load(board, project)
     except DispatchError as exc:
         return [f"dispatch config: {exc}"]
     rec = by_branch(cfg, branch) if cfg and not held else None
+    if rec and not rec.get("pr"):
+        rec = dispatch_own.by_branch(cfg, Hub(cfg.github, acts=cfg.state_dir), dispatch_state.read_all(cfg.state_dir), branch)
     got = settle(board, cfg, rec["pr"]) if rec and rec.get("pr") else ""
     return [got] if got else []
+
+
+def start_fill(board: Board, project: str, popen: Callable = subprocess.Popen) -> List[str]:
+    """Starts `dispatch fill` as a detached process for a project with a dispatch block, at a pull request merged or closed;
+    nothing for another project or while its writes are stopped. fill takes the start lock, so a second one is harmless."""
+    try:
+        cfg = load(board, project)
+    except DispatchError as exc:
+        return [f"dispatch config: {exc}"]
+    if cfg is None or dispatch_hold.fill_paused(cfg) or stop_writes.reason(project=cfg.project, repo=cfg.github):
+        return []
+    try:
+        pid = dispatch_run.detach(cfg, ["fill"], cfg.state_dir / "logs" / "fill-event.log", popen)
+    except OSError as exc:
+        return [f"error: dispatch fill: {exc}"]
+    return [f"dispatch fill started (pid {pid})"]

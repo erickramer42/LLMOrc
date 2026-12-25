@@ -24,6 +24,8 @@ You are one of the lanes named {lane_prefix} and a number; {coordinator} coordin
 
 Run `agent_tools precheck origin/<trunk>..HEAD` before every push (the remote trunk, not a stale local one). Read a failing log with `build`, `ctest` or `tests <log>` and a red run with `ci <pr>`; find a symbol with `where <symbol>` before a grep chain. A merge of the trunk is pushed only after you build the conflicted files' targets and run their cases.
 
+A fix to a dispatcher job's pull request goes through `dispatch fix <pr> --note "<text>"`, never a push to the job's branch.
+
 ## Keep no notes
 
 {drafts_rule} The task lives in your start message and the state in your report. A gap you find and do not fix goes in your report as one line.

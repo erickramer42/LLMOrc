@@ -17,6 +17,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+import git_template  # noqa: E402
 from agent_tools import roadmap  # noqa: E402
 from tasks.projects import load_project  # noqa: E402
 from tests.test_agent_lanes import call  # noqa: E402
@@ -34,17 +35,37 @@ ITEMS = [item("one", 1), item("two", 2, detail="More about two."), item("three",
          item("old", 4, state="done", sha="a" * 40, done_utc="2026-12-01T00:00:00Z")]
 
 
+def _git(root: Path, *args) -> str:
+    return subprocess.run([*GIT, "-C", str(root), *args], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def _commit(root: Path, name: str) -> str:
+    (root / name).write_text(name, encoding="utf-8")
+    _git(root, "add", name)
+    _git(root, "commit", "-q", "-m", name)
+    return _git(root, "rev-parse", "HEAD")
+
+
+TEMPLATE = {}
+
+
+def _build_proj(folder: Path):
+    root = folder / "proj"
+    root.mkdir()
+    _git(root, "init", "-q")
+    landed = _commit(root, "landed.txt")
+    _git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+    return landed, _commit(root, "unlanded.txt")
+
+
 class RoadmapCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.dir = Path(self.tmp.name)
         self.root = self.dir / "proj"
-        self.root.mkdir()
-        self.git("init", "-q")
-        self.landed = self.commit("landed.txt")
-        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
-        self.unlanded = self.commit("unlanded.txt")
+        folder, (self.landed, self.unlanded) = git_template.build_once(TEMPLATE, "proj", _build_proj)
+        git_template.copy_into(folder, self.dir)
         self.file = self.root / "state" / "roadmap.json"
         self.file.parent.mkdir()
         self.save(ITEMS)
@@ -60,14 +81,10 @@ class RoadmapCase(unittest.TestCase):
         self.assertEqual(call("roadmap", "snapshot", "--coordinator", "--project", "p")[0], 0)
 
     def git(self, *args) -> str:
-        done = subprocess.run([*GIT, "-C", str(self.root), *args], capture_output=True, text=True, check=True)
-        return done.stdout.strip()
+        return _git(self.root, *args)
 
     def commit(self, name: str) -> str:
-        (self.root / name).write_text(name, encoding="utf-8")
-        self.git("add", name)
-        self.git("commit", "-q", "-m", name)
-        return self.git("rev-parse", "HEAD")
+        return _commit(self.root, name)
 
     def save(self, items: list):
         self.file.write_text(json.dumps({"version": 1, "items": items}), encoding="utf-8")
@@ -247,6 +264,32 @@ class TakeDoneTests(RoadmapCase):
         self.assertFalse(lock.exists())
 
 
+class StaleLockRaceTests(RoadmapCase):
+    def test_a_lane_that_took_the_lock_after_the_stale_look_keeps_it(self):
+        lock = self.file.with_name(self.file.name + ".lock")
+        lock.write_text("", encoding="utf-8")
+        old = time.time() - roadmap.LOCK_STALE_S - 5
+        os.utime(lock, (old, old))
+        real, once = roadmap.Path.stat, []
+
+        def stat_then_rival_takes_the_lock(path, *args, **kw):
+            seen = real(path, *args, **kw)
+            if path.name.endswith(".lock") and not once:
+                once.append(1)
+                path.unlink()
+                os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            return seen
+
+        entered = []
+        with mock.patch.object(roadmap.Path, "stat", stat_then_rival_takes_the_lock), \
+                mock.patch.object(roadmap, "LOCK_WAIT_S", 0.2):
+            with self.assertRaises(roadmap.RoadmapError):
+                with roadmap.locked(self.file):
+                    entered.append(1)
+        self.assertEqual(entered, [])
+        self.assertTrue(lock.exists())
+
+
 class CheckTests(RoadmapCase):
     def edit(self, fn):
         items = self.items()
@@ -422,15 +465,13 @@ class CoordinatorTests(RoadmapCase):
 
 
 class ConfigTests(RoadmapCase):
-    def test_a_project_without_a_roadmap_block_is_refused_with_the_fix(self):
-        status, _, err = call("roadmap", "list", "--project", "bare")
-        self.assertEqual(status, 2)
-        self.assertIn('needs a roadmap block in projects.json: {"file"', err)
-
-    def test_an_empty_trunk_is_refused(self):
-        status, _, err = call("roadmap", "list", "--project", "badtrunk")
-        self.assertEqual(status, 2)
-        self.assertIn('"trunk": "<optional ref', err)
+    def test_a_project_with_no_roadmap_block_or_an_empty_trunk_is_refused_with_the_fix(self):
+        for project, want in (("bare", 'needs a roadmap block in projects.json: {"file"'),
+                              ("badtrunk", '"trunk": "<optional ref')):
+            with self.subTest(project):
+                status, _, err = call("roadmap", "list", "--project", project)
+                self.assertEqual(status, 2)
+                self.assertIn(want, err)
 
     def test_a_missing_or_broken_file(self):
         cases = [("missing", None, "no roadmap.json"), ("not json", "{", "is not JSON"),

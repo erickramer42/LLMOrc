@@ -44,10 +44,14 @@ def _answer_shape(parsed):
     return None, "verdict must be supported, refuted or unclear"
 
 
-def local_runner(model: str) -> hosted_check.Runner:
-    """A hosted_check runner on the local model, its reply in the CLI's shape at no cost."""
+def local_runner(model: str, left: Optional[Callable[[], float]] = None) -> hosted_check.Runner:
+    """A hosted_check runner on the local model, its reply in the CLI's shape at no cost;
+    with left, each call's attempts, waits and pauses end within the seconds left gives as
+    the call starts, so a model that never answers costs the step no more than its budget."""
     def run(system: str, user: str) -> dict:
-        out = agent_client.call_agent(model, system, user, config.TEMPERATURE_RETRY, _answer_shape)
+        timeout = None if left is None else max(0.0, left())
+        out = agent_client.call_agent(model, system, user, config.TEMPERATURE_RETRY, _answer_shape,
+                                      timeout_s=timeout)
         if "failure_reason" in out:
             return {"is_error": True, "subtype": "error", "result": out["failure_reason"],
                     "total_cost_usd": 0.0}
@@ -136,8 +140,9 @@ def local_step(entry: dict, items: List[dict], source, save: Callable[[], None],
                clock: Callable[[], float] = time.monotonic, budget_s: Optional[float] = None) -> None:
     """Checks each hosted row's blocker, as the hosted check saw it, with no
     local row or a row to retry, on the local model, new blockers first,
-    inside the GPU guard; no blocker starts once budget_s is spent. A GPU
-    not quiet gives each new blocker a skipped row and costs no try."""
+    inside the GPU guard; no blocker starts once budget_s is spent, and the
+    local runner's model calls end when it is. A GPU not quiet gives each
+    new blocker a skipped row and costs no try."""
     todo = [i for i in items if due(_row(entry, i["finding"], LOCAL))]
     if not todo:
         return
@@ -146,7 +151,8 @@ def local_step(entry: dict, items: List[dict], source, save: Callable[[], None],
     started = clock()
     try:
         with (guarded or _guarded)():
-            checker = hosted_check.Checker(float("inf"), runner or local_runner(model))
+            checker = hosted_check.Checker(float("inf"), runner or local_runner(
+                model, lambda: budget - (clock() - started)))
             for item in sorted(todo, key=lambda i: _row(entry, i["finding"], LOCAL) is not None):
                 if clock() - started >= budget:
                     break
@@ -182,7 +188,7 @@ def step(record: dict, blockers: List[dict], save: Callable[[], None], lumo: Lum
     under the record's shadow entry. Never raises: an error is kept as the
     entry's error, and nothing else in the record changes."""
     routes = config.SHADOW_CHECKERS if routes is None else routes
-    seen = {i["finding"] for i in (record.get("hosted") or {}).get("items", [])}
+    seen = {i["finding"] for i in (record.get("hosted") or {}).get("items", []) if not i.get("standing")}
     todo = [b for b in blockers if b["finding"] in seen]
     if LUMO not in routes or not todo:
         return
@@ -196,7 +202,7 @@ def after_post(record: dict, source, save: Callable[[], None], lumo: Optional[Lu
     checks its hosted rows' blockers on the local model. Never raises, and
     changes nothing in the record but its shadow entry."""
     routes = config.SHADOW_CHECKERS if routes is None else routes
-    items = (record.get("hosted") or {}).get("items", [])
+    items = [i for i in (record.get("hosted") or {}).get("items", []) if not i.get("standing")]
     if not record.get("review") or not routes or not items:
         return
     entry = record.setdefault("shadow", {"version": SHADOW_VERSION, "items": []})

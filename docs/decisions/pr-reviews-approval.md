@@ -129,6 +129,10 @@ main is also told to the project's session.
   (id to attempt, the newest 200, claimed under `<name>.reran.json.lock` before GitHub is asked), that `pr_ci`,
   `main_ci` and the line hook all read and claim, so a run one of them reran is never rerun by another; a lock or write
   that fails is no rerun. An older `reran` in `<name>.ci_runs.json` or `<name>.main_ci.json` is read into it once.
+  A run past its first attempt is never rerun, whatever the record holds: it was rerun already, by a watcher or by
+  hand. On main a run is rerun only while it is of main's head: `main_ci` reads `git/ref/heads/main` just before the
+  claim, and a run of an older commit, or any run when the head cannot be read, is left as it is and its red told
+  (2026-12-23: a superseded head's rerun holds main's concurrency group and queues the newest push).
 - **One flaky-case rerun** (2026-12-19). A project whose `coordination` block has `safety_globs` and a `notify.inbox_file`
   also reruns once a red run whose failed jobs are all real and name failed ctest cases (`tasks/flake_rerun.py`), when
   agent_tools `flake-history` shows each case intermittent on main (a red followed by a pass in the last 20 commits). The
@@ -165,17 +169,21 @@ hooks at once, with no model and no change to what each hook decides; the `ci-wa
   so (`signed: false`) when it starts. A body over 5 MiB is a 413, one with no JSON object or no `X-GitHub-Event` or
   `X-GitHub-Delivery` header a 400, a repository other than the project's `github` is ignored.
 - **Dedupe** is by `X-GitHub-Delivery`: a delivery id queued, worked or among the last 500 kept in `<name>.webhook.json`
-  is answered 200 and not run. A hook that failed is logged, not retried; the poll covers it.
+  is answered 200 and not run, unless a line it sent was unsent (`pr_notify.unsent`): that delivery's id is not kept, so
+  a redelivery runs its hooks again. A hook that failed is logged, not retried; the poll covers it.
 - **Routing** (`route`) turns an event into hooks: `workflow_run` or `check_suite` on `main` (a push run) into
   `main_ci.poll`, on another branch and `completed` into `pr_ci.poll`; `pull_request_review` submitted, edited or
   dismissed into `pr_watch.watch_pull` (that pull request's step, then the withdrawals for ended ones, under the pr-watch
-  lock); `pull_request` closed into `watch_pull` and, when merged, `main_ci.poll`; `pull_request` synchronize, or a payload
+  lock); `pull_request` closed into `watch_pull` and, when merged, one line `#<number> merged at <merge commit>` (keyed
+  `#<number> <merge commit> merged`, the key of pr-watch's own merged line, so a second delivery or that pass sends
+  nothing more; the lane's copy has the key and ` lane`) to the inbox of the lane whose worktree holds the head branch, else
+  the project's `notify.inbox_file`, then `main_ci.poll`; `pull_request` synchronize, or a payload
   whose `mergeable_state` is `dirty`, on an open pull request based on main into `main_ci.precheck` with the payload's base
   commit, which runs `main_precheck.run` under the main lock with `main_conflicts.handle` as its conflict hook (ADR-0078,
   ADR-0084). A `push` to a branch other than `main` (not a delete or a tag) asks for a CI registration: when an open
   pull request has that branch at the pushed commit, the hook adds the inbox of the lane whose worktree holds the branch
   (ADR-0134), else the project's `notify.inbox_file`, as the `ci_waiters` line for the branch and commit, so a lane gets
-  its CI result with no `pr-ci` call; each head has one registration whichever of hook and poll comes first. A push with
+  its CI result with no `ci-wait` call; each head has one registration whichever of hook and poll comes first. A push with
   no open pull request at that commit, to `main`, of a tag or a delete is ignored; a project with no inbox is one error
   line. Any other event is ignored.
 - **Idempotent with the poll.** Every hook holds the lock of the poll that shares its state and decides from that state,
@@ -228,20 +236,31 @@ answered concerns: a model's label and an author's prose still settle nothing al
   `rule <path#anchor>` or `accepted`, with `file:line` inside the blocker's quoted lines at the head (for `fixed`, at the
   parent of the fix).
 - **What verifies each form.** `fixed`: the commit is one commit of the pull request and its quote is gone or changed
-  there. `test`: the file is under the project's `test_paths` and the line is one the pull request adds or changes. `rule`:
+  there and at the head, so a later commit that puts the quote back undoes the fix; gone means neither its whole lines nor
+  the board's own quote matcher find it in any file the board could read it from (the name, or a path either ends with), so
+  a line that only gains a trailing comment keeps the blocker; a file git cannot read at the parent, the fix or the head
+  settles nothing, and only a file git lists as absent counts as gone. `test`: the file is under the project's `test_paths` and the line is one the pull request adds or changes. `rule`:
   the file exists in the project, the anchor is one of its headings, and the file names the blocker's file or its own
   directory (not one above it), or its `paths:` globs match it. `accepted`: the comment's author is the configured owner
   login; with none configured, nothing is accepted. A line that fails is kept as unverified with why and settles nothing.
 - **Where.** `tasks/pr_settled.py` runs in `pr_review.review` on a done read that holds a blocker, before the hand check
   gate. It keeps `<repo>_pr<n>_<head12>.settled.json` and writes the settled blocker's row into the head's hand check
-  (`pr_hand_check.settle`), so the gate keeps it as a concern and the review lists it as "settled by comment". A hand
+  (`pr_hand_check.settle`), so the review lists it as context, "settled by comment only". A
+  settled line alone never posts an APPROVE: the blocker stands until a person's hand check refutes it, and
+  while a settled row is all that refutes it the review is a COMMENT (`settled_only`) that shows the row as context and
+  dismisses no earlier REQUEST_CHANGES, and the blocker stays a blocker in `standing`, so the next head's delta read
+  carries it and owner-armed approval refuses the head. A person's hand check then has the head reviewed again
+  (`pr_hosted.settled_checked`). Every form is context only, the owner's `accepted` line included: a comment from the
+  owner's login is no proof a person wrote it, as dispatcher jobs post under that login. A hand
   check's own row for the finding stands over a settled comment. A read that is not done, or holds no blocker, settles
   nothing, so a failed or empty read never becomes an approval.
-- **Later heads.** The next read's record takes `settled_before`: each settled blocker as a refutation by hand, with the
-  lines it cites. A new finding on the same lines, unchanged since that head, is a follow-up row with why `settled at
+- **Later heads.** The next read's record takes `settled_before`: each settled blocker with the lines it cites, never
+  as a refutation by hand, so a blocker a settled line named stands at the next head. A new finding on the same lines, unchanged since that head, is a follow-up row with why `settled at
   <sha12>, unchanged: <how>` (ADR-0026's rule), a blocker included, so the read neither raises it as a hold nor holds on
   it. A `rule` line's file, when tracked at the next head, is added to the read's files so the reader sees what the rule
-  settles. The reader's prompt is unchanged; `review_rules` `r15`.
+  settles. The reader's prompt is unchanged; `review_rules` `r15`. A record whose review predates `r19` or names no
+  `review_rules` may hold a blocker a settled line made a concern, so it carries nothing: the next head gets a full read
+  and owner-armed approval refuses the head (`pr_rules.stale_rules`).
 
 ## ADR-0095: An Approval Carries Across a Merge of Main or a Rebase
 

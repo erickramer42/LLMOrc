@@ -88,7 +88,7 @@ class RereadTests(PullTestCase):
         self.assertTrue(line.startswith("posted: COMMENT at ") and line.endswith("after the owner decided 1 concerns"), line)
         record = json.loads(self.path.read_text(encoding="utf-8"))
         self.assertTrue(pr_review.draft_clean(record["review"]))
-        self.assertIn("Concerns the owner decided after the review:", record["review"]["body"])
+        self.assertIn("Concerns decided by hand after the review:", record["review"]["body"])
         self.assertIsNone(self.step())
 
     def test_a_comment_over_the_review_cap_has_no_read_to_re_read(self):

@@ -1,0 +1,282 @@
+"""The settled ends of a job: done with no change, a hold on a named item, and a kept tree the trunk changed under."""
+
+import clean_env  # noqa: F401  # isort: skip
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from tasks import dispatch_done, dispatch_m68, dispatch_queue, dispatch_retry, dispatch_run, dispatch_state  # noqa: E402
+from tests import dispatch_fakes  # noqa: E402
+from tests.dispatch_fakes import FakeClient, FakeHub, completed, raw_pull, with_hooks  # noqa: E402
+from tests.dispatch_fakes import result as result_event  # noqa: E402
+from tests.test_dispatch_unattended import Base, job  # noqa: E402
+
+HEAD = "a" * 40
+NOTHING = "The seven cases already pass on the trunk, so no code change is needed."
+
+
+def finished(text):
+    return {**result_event(), "result": text}
+
+
+class NoChange(Base):
+    def go(self, events, ahead="0", dirty=False, pushed=False, opened=False, draft=True):
+        self.cfg.repo.mkdir(parents=True, exist_ok=True)
+        self.calls = []
+
+        def git(args, **kw):
+            self.calls.append(args)
+            if "add" in args:
+                Path(args[args.index("add") + 3]).mkdir(parents=True, exist_ok=True)
+            return completed(f"{ahead}\n" if "rev-list" in args else "")
+
+        rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", False, None)
+        rec["lane"] = "dispatch1"
+        with mock.patch("tasks.dispatch_job.footer", return_value="You are dispatch1.\n\nTask: x"), \
+                mock.patch("tasks.dispatch_budget.kill_tree", lambda p: None), \
+                mock.patch("tasks.dispatch_job.dirty", return_value=dirty), \
+                mock.patch("tasks.dispatch_run._pushed", return_value=HEAD if pushed else None):
+            return dispatch_run.run_job(self.cfg, mock.Mock(profile=None), rec,
+                                        FakeHub(raw_pull(draft=draft, branch="dispatch/x" if opened else "dispatch/other")),
+                                        self.notify, run=with_hooks(git, self.cfg.repo / "hooks"),
+                                        popen=lambda *a, **k: FakeClient(events), fill=lambda: None)
+
+    def test_a_clean_result_with_no_commit_and_no_pull_request_settles_as_done_and_lets_the_worktree_go(self):
+        out = self.go([finished(NOTHING)])
+        self.assertEqual((out["state"], out["pr"]), ("done", None))
+        self.assertEqual(out["note"], f"no change: {NOTHING}")
+        self.assertTrue(any("remove" in c for c in self.calls))
+        self.assertIn("done: no change", self.sent[0])
+        self.assertIn("drop its roadmap line", self.sent[0])
+
+    def test_any_sign_of_work_or_a_bad_end_is_not_done(self):
+        cases = [
+            ("a commit ahead of the trunk", {"ahead": "1"}, [finished(NOTHING)], "blocked"),
+            ("an uncommitted file", {"dirty": True}, [finished(NOTHING)], "unfinished"),
+            ("a push", {"pushed": True}, [finished(NOTHING)], "blocked"),
+            ("an opened draft", {"opened": True}, [finished(NOTHING)], "draft"),
+            ("an empty final message", {}, [finished("")], "blocked"),
+            ("an errored result", {}, [{**finished(NOTHING), "is_error": True}], "blocked"),
+            ("a denied tool", {}, [{**finished("I was denied every Edit and Bash call, so I changed nothing."),
+                                    "permission_denials": [{"tool_use_id": "t1", "tool_name": "Edit", "tool_input": {}}]}], "blocked"),
+            ("an opened pull request with no push", {"opened": True, "draft": False}, [finished(NOTHING)], "blocked"),
+        ]
+        for name, kw, events, state in cases:
+            with self.subTest(name):
+                self.assertEqual(self.go(events, **kw)["state"], state)
+
+    def test_a_blocked_job_with_no_pull_request_says_whether_it_pushed_and_what_to_run_next(self):
+        pushed = self.go([finished(NOTHING)], ahead="1", pushed=True)
+        self.assertEqual(pushed["state"], "blocked")
+        self.assertTrue(pushed["note"].startswith(f"{dispatch_done.NO_PULL}: the branch is on origin at {HEAD[:7]}; the job's last commit in "))
+        self.assertIn("next: open the pull request", pushed["note"])
+        unpushed = self.go([finished(NOTHING)], ahead="1")
+        self.assertIn("the branch was never pushed", unpushed["note"])
+        self.assertIn("next: `dispatch resume x --project", unpushed["note"])
+
+    def test_a_safety_task_that_wrote_its_body_and_pushed_nothing_is_not_done(self):
+        from tasks import dispatch_job
+        tree, log = self.root / "tree", self.root / "x.log"
+        tree.mkdir()
+        changes = {"state": "blocked", "note": dispatch_done.NO_PULL, "denials": 0}
+        git = mock.Mock(return_value=completed("0\n"))
+
+        def ended(safety):
+            rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", safety, None)
+            return dispatch_done.no_change(self.cfg, rec, changes, None, tree, log, git)
+
+        with mock.patch("tasks.dispatch_job.final", return_value=[NOTHING]), mock.patch("tasks.dispatch_job.dirty", return_value=False):
+            self.assertIn("no change", ended(True))
+            (tree / dispatch_job.BODY_FILE).write_text("body", encoding="utf-8")
+            self.assertIsNone(ended(True))
+            self.assertIn("no change", ended(False))
+
+    def test_a_done_record_is_not_a_merge_and_holds_its_item_from_the_queue(self):
+        rec = job(state="done", pr=None, head=None)
+        line = "do x [ready: sonnet high slug=x]"
+        items, _ = dispatch_queue.parse([line])
+        entries, have = dispatch_queue.plan(items, [rec], 3, 3)
+        self.assertEqual((entries, have), ([], ["x"]))
+        self.assertIn("done", dispatch_m68.dispatch_state.STATES)
+
+
+class RunnerMemory(Base):
+    def test_the_runners_own_memory_check_holds_the_start_when_the_read_fails_under_a_floor(self):
+        for name, free, floor, want in (("none", None, 8.0, "cannot be read"), ("nan", float("nan"), 8.0, "cannot be read"),
+                                        ("under", 2.0, 8.0, "under min_free_gb"), ("none with no floor", None, 0.0, None)):
+            with self.subTest(name):
+                cfg = self.cfg._replace(min_free_gb=floor)
+                rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", False, None)
+                rec["lane"] = "dispatch1"
+                popen = mock.Mock()
+                with mock.patch("tasks.dispatch_job.free_gb", return_value=free), \
+                        mock.patch("tasks.dispatch_run.dispatch_env.build", side_effect=dispatch_run.dispatch_env.EnvError("stop here")):
+                    out = dispatch_run.run_job(cfg, mock.Mock(profile=None), rec, FakeHub(raw_pull()), self.notify,
+                                               run=lambda *a, **k: completed(""), popen=popen, fill=lambda: None)
+                popen.assert_not_called()
+                self.assertEqual(out["state"], "blocked")
+                self.assertIn(want or "stop here", out["note"])
+                self.assertEqual(bool(out.get("transient")), want is not None)
+
+
+class Needs(unittest.TestCase):
+    def blockers(self, lines, records=()):
+        items, _ = dispatch_queue.parse(lines)
+        entries, _ = dispatch_queue.plan(items, list(records), 5, 5)
+        return {e.item.id: e.blocker for e in entries}
+
+    def test_a_line_that_needs_a_known_item_waits_until_that_item_merges(self):
+        lines = ["format 4 loader [ready: sonnet high slug=loader]",
+                 "plugins pack, needs loader first [ready: sonnet high slug=pack]"]
+        self.assertIn("needs loader", self.blockers(lines)["pack"])
+        merged = job(state="merged")
+        merged["item"] = "loader"
+        self.assertIsNone(self.blockers(lines[1:], [merged])["pack"])
+
+    def test_a_word_that_names_no_item_or_the_line_itself_or_a_line_with_after_holds_nothing(self):
+        cases = [
+            ("no such item", ["the pack needs a loader [ready: sonnet high slug=pack]"], None),
+            ("itself", ["pack needs pack [ready: sonnet high slug=pack]"], None),
+            ("an after tag decides", ["a [ready: sonnet high slug=a]", "b needs a [ready: sonnet high slug=b after=a]"], "waits for a: no merged"),
+        ]
+        for name, lines, said in cases:
+            with self.subTest(name):
+                blocker = self.blockers(lines)[dispatch_queue.parse(lines)[0][-1].id]
+                self.assertTrue(blocker is None if said is None else blocker.startswith(said), blocker)
+
+    def test_needs_reads_the_first_open_item(self):
+        self.assertEqual(dispatch_done.needs("it needs a and needs b", "z", {"a", "b"}, set(), set()), "a")
+        self.assertEqual(dispatch_done.needs("it needs a and needs b", "z", {"a", "b"}, {"a"}, set()), "b")
+
+
+class Moved(Base):
+    def stopped(self):
+        tree = self.root / "tree"
+        tree.mkdir(exist_ok=True)
+        return job(pr=None, head=None, state="stopped", stop="wall", worktree=str(tree))
+
+    def retry(self, rec, moved):
+        self.keep(rec)
+        self.calls = []
+
+        def git(cmd, **k):
+            self.calls.append(cmd)
+            if "rev-list" in cmd:
+                return completed("2\n")
+            if "diff" in cmd:
+                return completed("src/a.py\n")
+            if "log" in cmd:
+                return completed("abc1234\n" if moved else "")
+            return completed("")
+
+        dispatch_retry.retry_all(self.cfg, FakeHub(), [rec], self.notify, self.said.append, self.popen, git,
+                                 lambda: 64.0, lambda cfg: None)
+        return self.disk()
+
+    def test_a_wall_stop_whose_files_the_trunk_changed_is_kept_for_a_person_not_continued(self):
+        recs = self.retry(self.stopped(), True)
+        self.assertEqual((len(recs), recs[0]["state"], recs[0]["stop"], recs[0]["trunk_moved"]), (1, "unfinished", "wall", ["abc1234"]))
+        self.assertIn("dispatch resume x --project demo", recs[0]["note"])
+        self.assertIn("still holds", self.sent[-1])
+        self.popen.assert_not_called()
+
+    def test_a_second_fill_after_the_hold_neither_reads_the_trunk_nor_tells_again(self):
+        first = self.retry(self.stopped(), True)
+        told, calls = len(self.sent), []
+        dispatch_retry.retry_all(self.cfg, FakeHub(), first, self.notify, self.said.append, self.popen,
+                                 lambda cmd, **k: calls.append(cmd) or completed(""), lambda: 64.0, lambda cfg: None)
+        self.assertEqual((calls, len(self.sent), len(self.disk())), ([], told, 1))
+        self.assertEqual(dispatch_retry.paused(first), [])
+
+    def test_resume_continues_a_held_record_and_the_new_round_is_free_of_the_hold(self):
+        first = self.retry(self.stopped(), True)
+        with mock.patch("tasks.dispatch_retry.unpushed", return_value=True):
+            dispatch_retry.resume(self.cfg, "x", first, popen=self.popen, run=lambda cmd, **k: completed(""))
+        recs = self.disk()
+        self.assertEqual((len(recs), recs[-1]["retry"], recs[-1].get("trunk_moved")), (2, "reuse", None))
+
+    def tool_stop(self, merge_code):
+        tree = self.root / "tree"
+        tree.mkdir(exist_ok=True)
+        rec = job(pr=None, head=None, state="unfinished", stop="tool", worktree=str(tree))
+        self.keep(rec)
+        self.calls = []
+
+        def git(cmd, **k):
+            self.calls.append(cmd)
+            if "diff" in cmd:
+                return completed("src/a.py\n")
+            if "log" in cmd:
+                return completed("abc1234\n")
+            if "--absolute-git-dir" in cmd:
+                return completed(str(tree) + "\n")
+            if "merge" in cmd and "--abort" not in cmd:
+                return completed("", merge_code)
+            return completed("")
+
+        dispatch_retry.retry_all(self.cfg, FakeHub(), [rec], self.notify, self.said.append, self.popen, git,
+                                 lambda: 64.0, lambda cfg: None)
+        return self.disk()
+
+    def test_a_tool_stop_whose_files_the_trunk_changed_is_merged_with_the_trunk_when_clean_and_continued_once(self):
+        recs = self.tool_stop(0)
+        merges = [c for c in self.calls if "merge" in c]
+        self.assertEqual((len(recs), recs[-1]["continued"], recs[-1].get("trunk_moved")), (2, "tool", None))
+        self.assertEqual([m[-1] for m in merges], [f"origin/{self.cfg.trunk}"])
+        self.assertIn("merged clean", recs[-1]["note"])
+
+    def test_a_tool_stop_whose_merge_with_the_trunk_conflicts_is_undone_and_held(self):
+        recs = self.tool_stop(1)
+        self.assertEqual((len(recs), recs[0]["state"], recs[0]["trunk_moved"]), (1, "unfinished", ["abc1234"]))
+        self.assertEqual([c[-1] for c in self.calls if "merge" in c], [f"origin/{self.cfg.trunk}", "--abort"])
+        self.popen.assert_not_called()
+
+    def test_a_tree_with_its_own_unconcluded_merge_keeps_its_staged_resolution_and_is_held(self):
+        tree = self.root / "real"
+        tree.mkdir()
+
+        def git(*args):
+            return subprocess.run(["git", "-C", str(tree), *args], capture_output=True, text=True, check=False)
+
+        git("init", "-q", "-b", "main")
+        git("config", "user.email", "a@b.c")
+        git("config", "user.name", "t")
+        (tree / "f.txt").write_text("one\ntwo\n")
+        git("add", ".")
+        git("commit", "-q", "-m", "base")
+        git("checkout", "-q", "-b", "job")
+        (tree / "f.txt").write_text("one\nJOB\n")
+        git("commit", "-q", "-am", "job")
+        git("checkout", "-q", "main")
+        (tree / "f.txt").write_text("one\nTRUNK\n")
+        git("commit", "-q", "-am", "trunk")
+        git("update-ref", f"refs/remotes/origin/{self.cfg.trunk}", "main")
+        git("checkout", "-q", "job")
+        git("merge", "--no-edit", f"origin/{self.cfg.trunk}")
+        (tree / "f.txt").write_text("one\nRESOLVED\n")
+        git("add", "f.txt")
+        self.assertFalse(dispatch_done.merge_trunk(self.cfg, {"worktree": str(tree)}))
+        self.assertEqual(((tree / "f.txt").read_text(), git("diff", "--cached", "--name-only").stdout.strip()), ("one\nRESOLVED\n", "f.txt"))
+        self.assertTrue((tree / ".git" / "MERGE_HEAD").exists())
+
+    def test_a_wall_stop_is_never_merged_with_the_trunk(self):
+        self.retry(self.stopped(), True)
+        self.assertEqual([c for c in self.calls if "merge" in c], [])
+
+    def test_the_same_stop_with_no_trunk_change_on_its_files_is_continued(self):
+        recs = self.retry(self.stopped(), False)
+        self.assertEqual((len(recs), recs[-1]["continued"]), (2, "wall"))
+
+
+def setUpModule():
+    dispatch_fakes.unguarded()
+
+
+if __name__ == "__main__":
+    unittest.main()

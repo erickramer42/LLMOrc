@@ -1,4 +1,4 @@
-"""One lane's worktree, push state, verify slot and running precheck: git, the coordination table and local state files, read only."""
+"""One lane's worktree, push state, verify slot and running precheck: git, the coordination table and local state files, read only but for a dead waiter's queue ticket."""
 
 import ctypes
 import json
@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from agent_tools import board_rows, bounded, lane_config, owner
+from agent_tools import board_rows, bounded, build_slots, lane_config, owner
 
 MARKER = "agent_tools-precheck.json"
 LANE_FILE = "agent_tools-lane"
@@ -23,6 +23,7 @@ MSYS = re.compile(r"^/([a-zA-Z])(?=/|$)")
 LABEL = re.compile(r"\s+\([^()]*\)\s*$")
 MAX_LOOKUPS = 3
 STILL_ACTIVE = 259
+ACCESS_DENIED = 5
 TRUNKS = ("refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/remotes/origin/master")
 TRACK = re.compile(r"(ahead|behind) (\d+)")
 NOT_FOUND = "no worktree: its row names no branch, worktree folder, @sha or pull request a worktree holds"
@@ -78,6 +79,19 @@ def alive(pid: int) -> bool:
     except PermissionError:
         return True
     return True
+
+
+def denied(pid: int) -> bool:
+    """Whether Windows refuses this caller the pid's process (access denied), which says some process holds the pid even
+    though `alive` reads it as gone; False elsewhere and for a pid that does not exist."""
+    if os.name != "nt" or pid <= 0:
+        return False
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    handle = kernel.OpenProcess(0x1000, False, pid)
+    if handle:
+        kernel.CloseHandle(handle)
+        return False
+    return ctypes.get_last_error() == ACCESS_DENIED
 
 
 def start_time(pid: int) -> int | None:
@@ -244,19 +258,30 @@ def _holder(path: Path) -> tuple[str, float] | None:
         return None
 
 
-def waiting(verify_dir: Path | None) -> list[str]:
-    """The queue's tickets in turn order, each as the tree it names, empty for a ticket that names none."""
+def waiting(verify_dir: Path | None, is_alive=alive, now: float | None = None) -> list[str]:
+    """The queue's tickets in turn order, each as the tree it names, empty for a ticket that names none. A ticket
+    whose waiter is gone (the lock holder's liveness rule) is removed as it is read, so a killed waiter leaves no place."""
+    from agent_tools import test_lock  # trap: test_lock imports this module at load
     try:
         names = sorted(p.name for p in (verify_dir / "verify.queue").iterdir() if p.is_file())
     except (OSError, TypeError):
         return []
-    found = [_holder(verify_dir / "verify.queue" / name) for name in names]
+    now = time.time() if now is None else now
+    me = test_lock.Who(0, 0, "")
+    kept = []
+    for name in names:
+        path = verify_dir / "verify.queue" / name
+        if test_lock.ticket_alive(path, me, now, is_alive):
+            kept.append(name)
+        else:
+            test_lock.discard(path)
+    found = [_holder(verify_dir / "verify.queue" / name) for name in kept]
     return [native(f[0]) if f and f[0] else "" for f in found]
 
 
-def place(verify_dir: Path | None, tree_path: str) -> int | None:
+def place(verify_dir: Path | None, tree_path: str, is_alive=alive) -> int | None:
     """The worktree's 1-based place in the verify queue, None when no ticket names it."""
-    line = waiting(verify_dir)
+    line = waiting(verify_dir, is_alive)
     mine = native(tree_path)
     return line.index(mine) + 1 if mine in line else None
 
@@ -269,10 +294,10 @@ def lock_line(verify_dir: Path | None, now: float) -> str:
     return f"test lock: {Path(lock[0]).name} {age(now - lock[1])}" if lock and lock[0] else "test lock free"
 
 
-def build_holder(verify_dir: Path | None, now: float) -> str:
-    """The tree that holds the build lock and for how long, empty when it is free or not configured."""
-    build = _holder(verify_dir / "build.lock" / "tree") if verify_dir else None
-    return f"{Path(build[0]).name} {age(now - build[1])}" if build and build[0] else ""
+def build_holder(verify_dir: Path | None, now: float, folder: str = "build.lock") -> str:
+    """The tree that holds a build lock folder and for how long, empty when it is free or not configured."""
+    build = _holder(verify_dir / folder / "tree") if verify_dir else None
+    return f"{Path(build[0]).name or build[0]} {age(now - build[1])}" if build and build[0] else ""
 
 
 def verify_line(verify_dir: Path | None, tree_path: str, now: float, name_lock: bool = True) -> str:
@@ -284,9 +309,10 @@ def verify_line(verify_dir: Path | None, tree_path: str, now: float, name_lock: 
     held = []
     if lock and native(lock[0]) == mine:
         held.append(f"test lock {age(now - lock[1])}")
-    build = _holder(verify_dir / "build.lock" / "tree")
-    if build and native(build[0]) == mine:
-        held.append(f"build lock {age(now - build[1])}")
+    for slot, _, folder in build_slots.lock_folders(verify_dir):
+        build = _holder(folder / "tree")
+        if build and native(build[0]) == mine:
+            held.append(f"{build_slots.Rule(slot).label()} {age(now - build[1])}")
     queued = place(verify_dir, tree_path)
     if queued is not None:
         held.append(f"queued {queued} of {len(waiting(verify_dir))}")
@@ -386,9 +412,10 @@ def trunk(root, run=None) -> str | None:
     return None
 
 
-def trunk_name(root, run=None) -> str:
-    """The trunk as an upstream reads, origin/HEAD resolved to the branch it points at."""
-    top = trunk(root, run)
+def trunk_name(root, run=None, top: str | None = None) -> str:
+    """The trunk as an upstream reads, origin/HEAD resolved to the branch it points at; `top` is the trunk ref
+    when the caller has read it."""
+    top = top or trunk(root, run)
     if top is None:
         return ""
     code, out = _git(root, ["rev-parse", "--abbrev-ref", top], run)
@@ -398,6 +425,8 @@ def trunk_name(root, run=None) -> str:
 def stacked(root, base: owner.Tree, spare: list, run=None, top: str | None = None) -> list:
     """The spare worktrees on a branch stacked on the base's head or under it, none merged into the trunk."""
     top = top or trunk(root, run)
+    if not any(t.branch and t.path != base.path for t in spare):
+        return []
     if top is None or _git(root, ["merge-base", "--is-ancestor", base.head, top], run)[0] == 0:
         return []
     names = set()

@@ -72,9 +72,11 @@ class ShapeTests(unittest.TestCase):
         self.assertEqual(asked.replace(kinds.REPRO_ROW, ""), kinds.LD11_INSTRUCTIONS)
         self.assertEqual(asked.count(kinds.REPRO_ROW), 1)
         self.assertEqual(sha(kinds.LD11_INSTRUCTIONS), OLD_LD11_SHA)
-        self.assertEqual(kinds.LARGE_DIFF_READ_VERSION, "ld14")
+        self.assertEqual(kinds.LARGE_DIFF_READ_VERSION, "ld15")
         self.assertEqual(kinds.LD13_INSTRUCTIONS, kinds.LD12_INSTRUCTIONS + kinds.INTENT_PARAGRAPH)
-        self.assertEqual(kinds.LARGE_DIFF_READ_INSTRUCTIONS, kinds.LD13_INSTRUCTIONS + kinds.ELSEWHERE_PARAGRAPH)
+        self.assertEqual(kinds.LD14_INSTRUCTIONS, kinds.LD13_INSTRUCTIONS + kinds.ELSEWHERE_PARAGRAPH)
+        self.assertEqual(kinds.spec(kinds.LARGE_DIFF_READ, "ld14")["instructions"], kinds.LD14_INSTRUCTIONS)
+        self.assertIn(kinds.MARKED_INTENT, kinds.LARGE_DIFF_READ_INSTRUCTIONS)
         self.assertEqual(kinds.spec(kinds.LARGE_DIFF_READ, "ld13")["instructions"], kinds.LD13_INSTRUCTIONS)
         self.assertEqual(kinds.spec(kinds.LARGE_DIFF_READ, "ld12")["instructions"], kinds.LD12_INSTRUCTIONS)
         for version in ("ld9", "ld10", "ld11"):

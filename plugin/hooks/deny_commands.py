@@ -1,244 +1,223 @@
-"""PreToolUse hook on shell and edit tools: refuses what the project's deny file lists, each refusal naming the fix."""
+"""PreToolUse deny hook, standard library only: runs deny_rules, refusing all but a plain read or hook edit when it does not import."""
 
 import json
-import os
 import re
-import shlex
-import subprocess
+import signal
 import sys
+import traceback
 from pathlib import Path
-from typing import List, NamedTuple, Optional, Tuple
+from typing import Callable, List, Optional
 
 _HERE = Path(__file__).resolve().parent
-sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _HERE]
-sys.path.insert(0, str(_HERE.parents[1]))
 
-from plugin.hooks import common, prompt_alert  # noqa: E402
-from tasks.projects import ProjectError  # noqa: E402
-
-SHELL_TOOLS = ("Bash", "PowerShell")
-EDIT_TOOLS = ("Edit", "Write", "NotebookEdit", "MultiEdit")
-GROUPS = {"shell": SHELL_TOOLS, "edit": EDIT_TOOLS}
-JOB_ENV = "LLMORCH_JOB_DENY_FILE"
-FIELDS = {"id", "tools", "match", "unless", "cwd", "message", "ask", "unless_clean"}
+PLAIN_TOKEN = re.compile(r"[A-Za-z0-9_.,/:@^~=-]+")
+NUMBER = re.compile(r"[0-9]+")
+GIT_READ_FLAGS = {"status": {"-s", "--short", "-b"}, "diff": {"--stat", "--name-only", "--cached"},
+                  "log": {"--oneline", "-n"}, "show": {"--stat", "--name-only"}}
 
 
-class DenyFileError(ValueError):
-    """A deny file that cannot be used; the message names the fix."""
+def _plain_path(word: str) -> bool:
+    return not any(part.startswith("-") for part in word.split(","))
 
 
-class Rule(NamedTuple):
-    id: str
-    tools: Tuple[str, ...]
-    match: "re.Pattern[str]"
-    message: str
-    unless: Optional["re.Pattern[str]"] = None
-    cwd: Optional["re.Pattern[str]"] = None
-    ask: bool = False
-    unless_clean: bool = False
-
-
-def _regex(value, where: str, key: str) -> "re.Pattern[str]":
-    if not isinstance(value, str) or not value:
-        raise DenyFileError(f"{where}: {key} takes a regular expression")
-    try:
-        return re.compile(value, re.M)
-    except re.error as exc:
-        raise DenyFileError(f"{where}: {key} is not a regular expression ({exc}); fix it") from None
-
-
-def _rule(raw, index: int, seen: set) -> Rule:
-    where = f"rule {index + 1}"
-    if not isinstance(raw, dict) or set(raw) - FIELDS or not {"id", "tools", "match", "message"} <= set(raw):
-        raise DenyFileError(f"{where}: takes id, tools, match and message, and optional unless, cwd and ask")
-    name = raw["id"]
-    if not isinstance(name, str) or not name.strip() or name in seen:
-        raise DenyFileError(f"{where}: id takes a name no other rule has")
-    seen.add(name)
-    where = f"rule {name!r}"
-    tools = raw["tools"]
-    if not isinstance(tools, list) or not tools or any(t not in GROUPS for t in tools):
-        raise DenyFileError(f"{where}: tools takes a list of \"shell\" (Bash, PowerShell) and \"edit\" "
-                            "(Edit, Write, NotebookEdit, MultiEdit)")
-    if not isinstance(raw["message"], str) or not raw["message"].strip():
-        raise DenyFileError(f"{where}: message takes the fix, in one sentence, shown with the refusal")
-    if any(not isinstance(raw.get(k, False), bool) for k in ("ask", "unless_clean")):
-        raise DenyFileError(f"{where}: ask and unless_clean take true or false")
-    if raw.get("unless_clean") and not raw.get("ask"):
-        raise DenyFileError(f"{where}: unless_clean applies to an ask rule; set ask to true")
-    optional = {k: _regex(raw[k], where, k) for k in ("unless", "cwd") if k in raw}
-    return Rule(name, tuple(dict.fromkeys(t for g in tools for t in GROUPS[g])), _regex(raw["match"], where, "match"),
-                raw["message"].strip(), ask=raw.get("ask", False), unless_clean=raw.get("unless_clean", False), **optional)
-
-
-def load_rules(path: Path) -> List[Rule]:
-    """The rules of a deny file; raises DenyFileError naming the fix."""
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        raise DenyFileError(f"{path} does not exist: copy plugin/hooks/deny.example.json there and edit it") from None
-    except (OSError, ValueError) as exc:
-        raise DenyFileError(f"cannot read {path}: {exc}; fix the JSON") from None
-    raw = data.get("rules") if isinstance(data, dict) else None
-    if not isinstance(raw, list):
-        raise DenyFileError(f"{path} takes {{\"rules\": [...]}}; see plugin/hooks/deny.example.json")
-    seen: set = set()
-    try:
-        return [_rule(r, i, seen) for i, r in enumerate(raw)]
-    except DenyFileError as exc:
-        raise DenyFileError(f"{path}: {exc}") from None
-
-
-def job_rules() -> List[Rule]:
-    """The extra rules of a dispatcher job: the deny file its runner names in LLMORCH_JOB_DENY_FILE, else none."""
-    named = os.environ.get(JOB_ENV, "").strip()
-    return load_rules(Path(named)) if named else []
-
-
-def subject(tool: str, tool_input: dict) -> str:
-    if tool in SHELL_TOOLS:
-        return common.text(tool_input.get("command"))
-    return common.text(tool_input.get("file_path") or tool_input.get("notebook_path")).replace("\\", "/")
-
-
-SEGMENT = re.compile(r"[;&|\n]+")
-VALUE_OPTIONS = {"-s", "--source", "--pathspec-from-file"}
-REDIRECTING = ("--git-dir", "--work-tree")
-GIT_VALUE_OPTIONS = {"-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"}
-
-
-def _in(base: str, directory: str) -> Optional[str]:
-    if not directory or directory.startswith("~") or "$" in directory:
-        return None
-    full = os.path.normpath(os.path.join(base, directory))
-    return full if os.path.isdir(full) else None
-
-
-def _restored(words: List[str], base: str) -> Optional[Tuple[str, List[str]]]:
-    where, i = base, 1
-    while i < len(words) and words[i].startswith("-"):
-        if words[i] == "-C":
-            if i + 1 >= len(words):
-                return None
-            where = _in(where, words[i + 1])
-            if where is None:
-                return None
-            i += 2
-        elif words[i] in REDIRECTING or words[i].startswith(tuple(o + "=" for o in REDIRECTING)):
-            return None
-        elif words[i] in GIT_VALUE_OPTIONS:
-            i += 2
-        else:
-            i += 1
-    if i >= len(words) or words[i] not in ("checkout", "restore"):
-        return None
-    rest = words[i + 1:]
-    if "--" in rest:
-        return where, rest[rest.index("--") + 1:]
-    if words[i] == "checkout":
-        return where, []
-    paths, skip = [], False
-    for w in rest:
-        if skip:
-            skip = False
-        elif w in VALUE_OPTIONS:
-            skip = True
-        elif not w.startswith("-"):
-            paths.append(w)
-    return where, paths
-
-
-def paths_clean(command: str, cwd: str) -> bool:
-    """Whether every path a git checkout or restore in the command names has no uncommitted change, read where the command runs."""
-    here: Optional[str] = cwd if cwd and os.path.isdir(cwd) else None
-    checks: List[Tuple[str, List[str]]] = []
-    for segment in SEGMENT.split(command):
-        if "git" not in segment and not re.match(r"\s*(?:cd|pushd|popd)\b", segment):
-            continue
-        if "\\" in segment:
-            return False
-        try:
-            words = shlex.split(segment)
-        except ValueError:
-            return False
-        if not words:
-            continue
-        if words[0] in ("cd", "pushd", "popd"):
-            if words[0] == "popd" or len(words) != 2 or here is None:
-                return False
-            here = _in(here, words[1])
-            if here is None:
-                return False
-        elif "git" in words:
-            if here is None:
-                return False
-            git = words[words.index("git"):]
-            if not {"checkout", "restore"} & set(git):
-                continue
-            found = _restored(git, here)
-            if found is None or not found[1]:
-                return False
-            checks.append(found)
-    if not checks:
+def _git_reads(args: List[str]) -> bool:
+    if args == ["merge", "--abort"]:
+        return True
+    if not args or args[0] not in GIT_READ_FLAGS:
         return False
-    for where, paths in checks:
-        try:
-            done = subprocess.run(["git", "-C", where, "status", "--porcelain", "--", *paths], capture_output=True,
-                                  text=True, timeout=10)
-        except (OSError, subprocess.SubprocessError):
+    flags, i = GIT_READ_FLAGS[args[0]], 1
+    while i < len(args):
+        word = args[i]
+        if args[0] == "log" and word == "-n":
+            if i + 1 >= len(args) or not NUMBER.fullmatch(args[i + 1]):
+                return False
+            i += 2
+            continue
+        counted = args[0] == "log" and word.startswith("-") and NUMBER.fullmatch(word[1:]) is not None
+        if not (word in flags or counted or _plain_path(word)):
             return False
-        if done.returncode != 0 or done.stdout.strip():
+        i += 1
+    return True
+
+
+def _head_reads(args: List[str]) -> bool:
+    i = 0
+    while i < len(args):
+        if args[i] == "-n":
+            if i + 1 >= len(args) or not NUMBER.fullmatch(args[i + 1]):
+                return False
+            i += 2
+        elif _plain_path(args[i]):
+            i += 1
+        else:
             return False
     return True
 
 
-def hits(rules: List[Rule], data: dict) -> List[Rule]:
-    tool = data.get("tool_name", "")
-    text = subject(tool, common.tool_input(data))
-    here = common.text(data.get("cwd")).replace("\\", "/")
-    found = [r for r in rules if tool in r.tools and r.match.search(text) and not (r.unless and r.unless.search(text))
-             and (r.cwd is None or r.cwd.search(here))]
-    return [r for r in found if not (r.unless_clean and paths_clean(text, common.text(data.get("cwd"))))]
+def plain_read(command: str, powershell: bool = False) -> bool:
+    """Whether a shell command only reads, by a whitelist: one command, its name a bare cat, ls, head or git, every word a
+    plain token (letters, digits and _.,/:@^~=-, so no variable, brace, quote, redirect, separator or escape), no path
+    starting with -, and for git only status (-s, --short, -b), diff (--stat, --name-only, --cached), log (--oneline,
+    -n N, -N), show (--stat, --name-only) or merge --abort; head also takes -n N."""
+    words = [w for w in re.split(r"[ \t]+", command) if w]
+    if not words or not all(PLAIN_TOKEN.fullmatch(w) for w in words):
+        return False
+    if powershell and any(w.startswith("@") for w in words):
+        return False
+    name, args = words[0], words[1:]
+    if name in ("cat", "ls"):
+        return all(_plain_path(a) for a in args)
+    if name == "head":
+        return _head_reads(args)
+    return name == "git" and _git_reads(args)
 
 
-def answer(found: List[Rule], data: Optional[dict] = None, ns=None, environ=None) -> int:
-    denied = [r.message for r in found if not r.ask]
-    if denied:
-        print("denied: " + "; ".join(denied), file=sys.stderr)
-        return 2
-    if found:
-        if ns is not None:
-            what = subject(data.get("tool_name", ""), common.tool_input(data))
-            prompt_alert.notify(ns, data, "; ".join(r.message for r in found) + f" [{what}]", environ)
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask",
-                                                 "permissionDecisionReason": "; ".join(r.message for r in found)}}))
-    return 0
+HOOK_MODULES = ("plugin/__init__.py", "plugin/hooks/__init__.py", "plugin/hooks/common.py", "plugin/hooks/deny_commands.py",
+                "plugin/hooks/deny_rules.py", "plugin/hooks/last_good.py", "plugin/hooks/shell_text.py", "tasks/__init__.py", "tasks/lane_docs.py",
+                "tasks/profile_pin.py", "tasks/projects.py", "tasks/projects_ask.py", "tasks/projects_coordination.py", "tasks/route_rules.py",
+                "tasks/router.py", "tasks/skills_config.py")
 
 
-def _fixing(data: dict, files: List[Path]) -> bool:
-    """Whether the call edits one of the config files, which a broken config must still let through."""
-    path = subject(data.get("tool_name", ""), common.tool_input(data))
-    return data.get("tool_name") in EDIT_TOOLS and any(path and Path(path).resolve() == f.resolve() for f in files)
+def _module_paths() -> List[Path]:
+    return [(_HERE.parents[1] / m).resolve() for m in HOOK_MODULES]
 
 
-def main(argv=None, environ=None) -> int:
-    ns = common.parse(argv)
-    data = common.stdin_json()
-    if data.get("tool_name") not in SHELL_TOOLS + EDIT_TOOLS:
-        return 0
-    files = [common.projects_file(ns)]
+def _in_repo(name: str) -> bool:
     try:
-        rule = common.load(ns)
-        rules = []
-        if rule.deny_file is not None:
-            files.append(rule.deny_file)
-            rules = load_rules(rule.deny_file)
-        return answer(hits(rules + job_rules(), data), data, ns, environ)
-    except (ProjectError, DenyFileError) as exc:
-        if _fixing(data, files):
-            return 0
-        print(f"denied: the deny hook cannot read its rules, so nothing runs until they are fixed: {exc}", file=sys.stderr)
+        return Path(name).resolve().is_relative_to(_HERE.parents[1].resolve())
+    except (OSError, ValueError):
+        return False
+
+
+def _imported_file(error: ImportError) -> Optional[str]:
+    """The file an ImportError names: for a name a package lacks, the module of that name beside the package's
+    __init__.py, the name read from name_from or, before Python 3.12, from the message."""
+    named_from = getattr(error, "name_from", None)
+    if named_from is None:
+        said = re.match(r"cannot import name '([\w.]+)' from '", str(error))
+        named_from = said.group(1) if said else None
+    if isinstance(error.path, str) and error.path:
+        package = Path(error.path).name == "__init__.py" and isinstance(named_from, str) and bool(named_from)
+        return str(Path(error.path).with_name(f"{named_from}.py")) if package else error.path
+    if isinstance(error.name, str) and error.name:
+        return str(_HERE.parents[1].joinpath(*error.name.split(".")).with_suffix(".py"))
+    return None
+
+
+def _named_file(error: BaseException) -> Optional[Path]:
+    """The hook module an import error points at: the first of its filename, a hook module holding a NUL byte for a
+    syntax error, the module an ImportError names, and the frames of its traceback from the innermost out, that is one of
+    HOOK_MODULES inside the repository; None when none is."""
+    candidates = [getattr(error, "filename", None)]
+    if isinstance(error, (SyntaxError, ValueError)):
+        for path in _module_paths():
+            try:
+                candidates += [str(path)] if b"\0" in path.read_bytes() else []
+            except OSError:
+                continue
+    candidates += [_imported_file(error)] if isinstance(error, ImportError) else []
+    candidates += [f.filename for f in reversed(traceback.extract_tb(error.__traceback__))]
+    modules = _module_paths()
+    for name in candidates:
+        if isinstance(name, str) and name and _in_repo(name) and Path(name).resolve() in modules:
+            return Path(name).resolve()
+    return None
+
+
+def _passes_unimported(error: BaseException, raw: str) -> bool:
+    """Whether a call may run while the hook's own code does not import: an edit of one of the modules the hook imports,
+    or a shell command plain_read passes."""
+    try:
+        data = json.loads(raw)
+        tool, given = data["tool_name"], data["tool_input"]
+        if tool in ("Bash", "PowerShell"):
+            return isinstance(given["command"], str) and plain_read(given["command"], tool == "PowerShell")
+        path = given.get("file_path") or given.get("notebook_path")
+        if tool not in ("Edit", "Write", "NotebookEdit", "MultiEdit") or not isinstance(path, str) or not path:
+            return False
+        return _in_repo(path) and Path(path).resolve() in _module_paths()
+    except Exception:  # trap: any shape of call the plain reading cannot follow is refused
+        return False
+
+
+def _unimported(error: BaseException) -> None:
+    try:
+        raw = sys.stdin.read()
+    except Exception:  # trap: a stdin that cannot be read is refused
+        raw = ""
+    if _passes_unimported(error, raw):
+        sys.exit(0)
+    named = _named_file(error)
+    fix = f"edit {named}" if named is not None else "edit the hook module the error names"
+    print(f"denied: the deny hook cannot import its code ({type(error).__name__}: {error}), so nothing runs until it is "
+          f"fixed but a plain git status, diff, log or show, git merge --abort, cat, ls or head and an edit of a "
+          f"module the hook imports: {fix}, or run git "
+          "merge --abort in a terminal outside the agent", file=sys.stderr)
+    sys.exit(2)
+
+
+def __getattr__(name: str):
+    """The rules API by its older home (load_rules, DenyFileError), read from deny_rules, so a config-check child from an
+    older checkout still loads a deny file."""
+    if name in ("load_rules", "DenyFileError"):
+        from plugin.hooks import deny_rules
+        return getattr(deny_rules, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+DEADLINE = 3.0
+LATE = (f"denied: the deny hook did not finish reading this command within {DEADLINE:g} seconds, so it refuses it: split "
+        "it into smaller calls, or write the text to a file and pass the file")
+
+
+def _interrupt(signum, frame) -> None:
+    raise KeyboardInterrupt
+
+
+def _arm(seconds: float) -> Callable[[], None]:
+    """A timer that raises KeyboardInterrupt in the hook after seconds, inside a regular expression search too, and the
+    call that disarms it, after which an interrupt is ignored: SIGALRM where the platform has it, else a Windows
+    timer-queue timer that calls PyErr_SetInterrupt (64-bit only); none elsewhere, which leaves the size limits."""
+    if hasattr(signal, "setitimer"):
+        signal.signal(signal.SIGALRM, _interrupt)
+        signal.setitimer(signal.ITIMER_REAL, seconds)
+        return lambda: (signal.setitimer(signal.ITIMER_REAL, 0), signal.signal(signal.SIGALRM, signal.SIG_IGN))
+    if sys.platform != "win32" or sys.maxsize <= 2 ** 32:
+        return lambda: None
+    import ctypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateTimerQueueTimer.argtypes = [ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p, ctypes.c_void_p,
+                                             ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong]
+    kernel.DeleteTimerQueueTimer.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    handle = ctypes.c_void_p()
+    target = ctypes.cast(ctypes.pythonapi.PyErr_SetInterrupt, ctypes.c_void_p)
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    if not kernel.CreateTimerQueueTimer(ctypes.byref(handle), None, target, None, int(seconds * 1000), 0, 0):
+        return lambda: None
+    return lambda: (signal.signal(signal.SIGINT, signal.SIG_IGN), kernel.DeleteTimerQueueTimer(None, handle, None))
+
+
+def main() -> int:
+    """The hook, refusing the call when it runs past DEADLINE seconds (a slow rule or a long command)."""
+    disarm = _arm(DEADLINE)
+    try:
+        code = _decide()
+        disarm()
+    except KeyboardInterrupt:
+        disarm()
+        print(LATE, file=sys.stderr)
         return 2
+    return code
+
+
+def _decide() -> int:
+    sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _HERE]
+    sys.path.insert(0, str(_HERE.parents[1]))
+    try:
+        from plugin.hooks import deny_rules
+    except Exception as exc:  # trap: rules that do not compile or import would exit 1 and the call run unread
+        _unimported(exc)
+    return deny_rules.main()
 
 
 if __name__ == "__main__":

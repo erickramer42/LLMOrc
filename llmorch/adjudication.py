@@ -5,6 +5,8 @@ in CI."""
 import re
 from typing import Dict, FrozenSet, List, Optional, Set, Tuple
 
+from llmorch import local_reader
+from llmorch.diff_input import MIN_QUOTE_CHARS, after_lines, changed_lines, code_input  # noqa: F401
 from llmorch.diff_reader import DEV_NULL, IDENT, code_like, read_diff
 
 # Stamped into every decision record: a judge change alters final verdicts
@@ -26,7 +28,10 @@ from llmorch.diff_reader import DEV_NULL, IDENT, code_like, read_diff
 # also demotes a blocker whose claim names code identifiers, none of
 # which occurs in the hunk its quote comes from (claim-quote linkage;
 # ADR-0002, sixteenth measurement).
-JUDGE_VERSION = "j15-addressed-never-decides"
+JUDGE_VERSION = "j34-thread-starts-unknown"
+COMMENT_TOLERANT = local_reader.ENABLED
+if COMMENT_TOLERANT:
+    JUDGE_VERSION = "j35-comment-state-thread-starts"
 
 
 # Verdicts
@@ -300,9 +305,14 @@ def cap_addressed(verdict: str, addressed: List[dict]) -> str:
 CONTEXT_SOURCE = "<code context>"
 UNFILED_SOURCE = "<diff lines outside any file>"
 _ANY_FILE_SOURCES = (CONTEXT_SOURCE, UNFILED_SOURCE)
-MIN_QUOTE_CHARS = 8  # non-space characters in the longest quote line
 # Ends each hunk in a file's lines, so a quote cannot join two hunks.
 _HUNK_BREAK = "\x00"
+_SIDE_BREAK = "\x01"
+
+
+class ChangedLine(str):
+    """A source line a hunk adds or removes, as _hunk_side_lines marks it:
+    the only line a short whole-line quote matches (_whole_positions)."""
 
 _ELLIPSIS = re.compile(r"\.\.\.|…")
 _LINE_SUFFIX = re.compile(r"(?::\d+(?:-\d+)?)+$")
@@ -348,15 +358,70 @@ def _side_lines(code_diff: str, skip: str) -> Dict[str, List[str]]:
     return {p: [s for s in map(_squash, lines) if s] for p, lines in files.items()}
 
 
+def _word_added(lines) -> bool:
+    return any(tag == "+" and re.search(r"\w", text) for tag, text, *_ in lines)
+
+
+def _hunk_side_lines(code_diff: str) -> Dict[str, List[str]]:
+    """_side_lines with the sides chosen per hunk (judge j32): a hunk that
+    adds a line with a letter, digit or underscore reads as after the
+    change, and any other hunk (removals alone, or removals beside an added
+    blank line, a lone brace or an operator) reads as after the change,
+    then _SIDE_BREAK, then as before it, its removed lines in place. A
+    deleted file's hunks read as after the change alone when the diff adds
+    such a line anywhere, so they hold no line."""
+    words = _word_added(read_diff(code_diff))
+    files: Dict[str, List[str]] = {}
+    hunk: List[Tuple[str, str, List[str]]] = []
+    deleted: Set[str] = set()
+
+    def flush() -> None:
+        if not hunk:
+            return
+        after = _word_added(hunk) or (words and bool(set(hunk[0][2]) & deleted))
+        lines = [(t, x, ps) for t, x, ps in hunk if t != "-"]
+        if not after:
+            lines += [("", _SIDE_BREAK, hunk[0][2])] + [(t, x, ps) for t, x, ps in hunk if t != "+"]
+        for tag, text, paths in lines:
+            line = _squash(text)
+            for p in paths or [UNFILED_SOURCE]:
+                files.setdefault(p, []).append(ChangedLine(line) if tag in ("+", "-") else line)
+        hunk.clear()
+
+    for tag, text, paths in _walk(code_diff):
+        if tag in ("---", "+++", "@@"):
+            flush()
+        if tag in ("---", "+++"):
+            if tag == "+++" and text == DEV_NULL:
+                deleted.update(paths)
+            for p in paths:
+                files.setdefault(p, [])
+        elif tag == "@@":
+            for p in paths or [UNFILED_SOURCE]:
+                files.setdefault(p, []).append(_HUNK_BREAK)
+        else:
+            hunk.append((tag, text, list(paths)))
+    flush()
+    return {p: [s for s in lines if s] for p, lines in files.items()}
+
+
 def evidence_sources(code_diff: str, code_context: str = "") -> Dict[str, List[str]]:
     """What blocker quotes are checked against: each file's code as it
     reads after the change (context and added lines in order; removed
     lines are not evidence), as non-blank lines with whitespace collapsed,
-    keyed by path. A deleted file has no lines. A renamed file's lines are
+    keyed by path. A hunk that adds no line with a letter, digit or
+    underscore (removals alone, or beside an added blank line, brace or
+    operator) reads as after the change and also as its file did before
+    the change, removed lines in place, since a blocker on it has no other
+    changed line to quote and would otherwise fail the check whatever it
+    says (judge j30, per hunk since j32, _hunk_side_lines); a hunk that adds
+    such a line reads as after the change alone, so its removed lines are
+    not evidence. A deleted
+    file in a diff that adds such a line has no lines. A renamed file's lines are
     under both its paths. Lines before any file header, as in a diff
     without file headers, are under UNFILED_SOURCE. A '+++' header that
     does not follow a '---' starts a new file."""
-    sources = _side_lines(code_diff, "-")
+    sources = _hunk_side_lines(code_diff)
     if code_context:
         sources[CONTEXT_SOURCE] = [s for s in map(_squash, code_context.split("\n")) if s]
     return sources
@@ -390,17 +455,116 @@ def _quote_fragments(quote: str) -> List[List[str]]:
     or quotes removed and whitespace collapsed."""
     fragments = []
     for part in _ELLIPSIS.split(quote.strip().strip("`'\"")):
-        lines = []
-        for line in part.split("\n"):
-            s = line.strip()
-            if s[:1] in ("+", "-") and s[1:2] not in ("+", "-", ">", "="):
-                s = s[1:]
-            s = _squash(s)
-            if s:
-                lines.append(s)
+        lines = [s for s in map(_quote_line, part.split("\n")) if s]
         if lines:
             fragments.append(lines)
     return fragments
+
+
+def _quote_line(line: str) -> str:
+    s = line.strip()
+    if s[:1] in ("+", "-") and s[1:2] not in ("+", "-", ">", "="):
+        s = s[1:]
+    return _squash(s)
+
+
+def _code_left(line: str, inside: bool) -> Tuple[str, bool]:
+    """The line with its comments taken out, and whether a block comment
+    is open at its end; a string or char literal is code and opens none."""
+    out, i, n = [], 0, len(line)
+    while i < n:
+        two = line[i:i + 2]
+        if inside:
+            inside = two != "*/"
+            i += 1 if inside else 2
+        elif two == "/*":
+            inside, i = True, i + 2
+        elif two == "//":
+            break
+        elif line[i] in "\"'":
+            j = i + 1
+            while j < n and line[j] != line[i]:
+                j += 2 if line[j] == "\\" else 1
+            out.append(line[i:j + 1])
+            i = j + 1
+        else:
+            out.append(line[i])
+            i += 1
+    return "".join(out), inside
+
+
+def code_only(text: str) -> str:
+    """The text with its // and /* */ comments taken out, line by line,
+    the block-comment state carried; string and char literals stay."""
+    out, inside = [], False
+    for line in text.split("\n"):
+        code, inside = _code_left(line, inside)
+        out.append(code)
+    return "\n".join(out)
+
+
+_OTHER_COMMENT = re.compile(r"^\s*(?:#|\*(?:\s|/|$))")
+_LITERAL = re.compile(r"\"(?:\\.|[^\"\\\n])*\"?|'(?:\\.|[^'\\\n])*'?")
+
+
+def code_part(text: str) -> str:
+    """The text's code alone: code_only's, less every string and char
+    literal, every line that opens with '#' (a script comment or a
+    directive) or with '*' and a space (a block comment's middle line),
+    and a line's text before a '*/' it does not open (a block comment's
+    tail)."""
+    kept = []
+    for line in text.split("\n"):
+        close, open_ = line.find("*/"), line.find("/*")
+        if close >= 0 and not 0 <= open_ < close:
+            line = line[close + 2:]
+        kept.append("" if _OTHER_COMMENT.match(line) else line)
+    return "\n".join(_LITERAL.sub(" ", ln) for ln in code_only("\n".join(kept)).split("\n"))
+
+
+def comment_lines(lines: List[str]) -> List[bool]:
+    """Per collapsed line, whether it holds a comment and no code, with
+    the block-comment state carried from line to line: a line inside a
+    block comment or opening with // is a comment unless code follows the
+    comment's end; a line opening with */ closes a comment the lines
+    before it do not show; a hunk break starts outside any comment, and
+    outside one a line opening with '* ' is code."""
+    out, inside = [], False
+    for line in lines:
+        if line in (_HUNK_BREAK, _SIDE_BREAK):
+            out.append(False)
+            inside = False
+            continue
+        code, inside = _code_left(line, inside or line.startswith("*/"))
+        out.append(bool(line.strip()) and not code.strip())
+    return out
+
+
+def _code_fragments(quote: str) -> List[List[str]]:
+    """The quote's code lines as fragments for the comment-tolerant match
+    (judge j17): a comment-only line ends a fragment as an ellipsis does,
+    so a comment a reviewer wrote, changed or left out never decides the
+    match."""
+    fragments: List[List[str]] = [[]]
+    lines = [_quote_line(line) for line in quote.strip().strip("`'\"").split("\n")]
+    for s, comment in zip(lines, comment_lines(lines)):
+        if comment:
+            fragments.append([])
+            continue
+        for k, piece in enumerate(_ELLIPSIS.split(s)):
+            if k:
+                fragments.append([])
+            if piece.strip():
+                fragments[-1].append(_squash(piece))
+    return [f for f in fragments if f]
+
+
+def _code_positions(fragment: List[str], source: List[str]) -> Optional[List[int]]:
+    """_fragment_positions over the source's lines that are not
+    comment-only, as positions in the whole source."""
+    keep = [i for i, comment in enumerate(comment_lines(source)) if not comment]
+    spots = _fragment_positions(fragment, [source[i] for i in keep])
+    return None if spots is None else [keep[i] for i in spots]
 
 
 def _fragment_positions(fragment: List[str], source: List[str]) -> Optional[List[int]]:
@@ -424,23 +588,83 @@ def _fragment_positions(fragment: List[str], source: List[str]) -> Optional[List
             if s < at + len(joined) and s + len(source[i]) > at]
 
 
-def quote_location(evidence: Optional[dict], sources: Dict[str, List[str]]
-                   ) -> Optional[Tuple[str, List[int]]]:
+def _whole_positions(fragment: List[str], source: List[str]) -> Optional[List[int]]:
+    """The positions of consecutive source lines the fragment's lines equal
+    whole, at least one of them a line a hunk adds or removes
+    (ChangedLine), or None; a short quote matches only so (judge j32), any
+    line of it that holds a character other than whitespace, as a changed
+    line does (code_input), a lone brace or operator included, and never
+    context lines alone or a supplied context, where `}` or `i++;` would
+    stand for any claim."""
+    if not fragment or any(not q.strip() or q in (_HUNK_BREAK, _SIDE_BREAK) for q in fragment):
+        return None
+    k = len(fragment)
+    return next((list(range(j, j + k)) for j in range(len(source) - k + 1)
+                 if source[j:j + k] == fragment
+                 and any(isinstance(s, ChangedLine) for s in source[j:j + k])), None)
+
+
+def short_quote(quote: str) -> bool:
+    """Whether every line of the quote is under MIN_QUOTE_CHARS non-space
+    characters, so it matches only whole changed lines (_whole_positions)."""
+    fragments = _quote_fragments(quote)
+    return bool(fragments) and max(len(line.replace(" ", "")) for f in fragments for line in f) < MIN_QUOTE_CHARS
+
+
+def quote_location(evidence: Optional[dict], sources: Dict[str, List[str]],
+                   tolerant: Optional[bool] = None) -> Optional[Tuple[str, List[int]]]:
     """(source key, matched line positions) where the quote is found: in
     the file the evidence names, then in the sources any file name
-    reaches; None when it is not found or is too short to check."""
+    reaches; None when it is not found or is too short to check. A quote
+    whose every line is under MIN_QUOTE_CHARS is found only as whole source
+    lines (_whole_positions). With
+    tolerant (default COMMENT_TOLERANT, judge j17), a quote found nowhere
+    as written is matched once more on its code lines alone, against the
+    sources' code lines alone."""
     if not evidence:
         return None
-    fragments = _quote_fragments(evidence.get("quote", ""))
-    if not fragments or max(len(line.replace(" ", "")) for f in fragments
-                            for line in f) < MIN_QUOTE_CHARS:
-        return None
+    quote = evidence.get("quote", "")
     path = _match_file(evidence.get("file", ""), sources)
-    for p in ([path] if path else []) + [s for s in _ANY_FILE_SOURCES if s in sources]:
-        spots = [_fragment_positions(f, sources[p]) for f in fragments]
-        if all(s is not None for s in spots):
-            return p, sorted(set().union(*spots))
+    places = ([path] if path else []) + [s for s in _ANY_FILE_SOURCES if s in sources]
+    tolerant = COMMENT_TOLERANT if tolerant is None else tolerant
+    matchers = [(_quote_fragments(quote), _fragment_positions)]
+    if tolerant:
+        matchers.append((_code_fragments(quote), _code_positions))
+    for fragments, match in matchers:
+        if not fragments:
+            continue
+        if max(len(line.replace(" ", "")) for f in fragments for line in f) < MIN_QUOTE_CHARS:
+            if match is not _fragment_positions:
+                continue
+            match = _whole_positions
+        for p in places:
+            for source in _views(sources[p]):
+                spots = [match(f, source) for f in fragments]
+                if all(s is not None for s in spots):
+                    return p, sorted(set().union(*spots))
     return None
+
+
+def after_view(source: List[str]) -> List[str]:
+    """The source with each hunk's before side (_SIDE_BREAK up to the next
+    hunk break) as _SIDE_BREAK lines, so positions keep their meaning."""
+    out, before = [], False
+    for line in source:
+        before = line == _SIDE_BREAK or before and line != _HUNK_BREAK
+        out.append(_SIDE_BREAK if before else line)
+    return out
+
+
+def before_side(source: List[str], positions: List[int]) -> bool:
+    """Whether a matched line lies on a hunk's before side (after_view)."""
+    view = after_view(source)
+    return any(view[i] == _SIDE_BREAK for i in positions)
+
+
+def _views(source: List[str]) -> List[List[str]]:
+    """The source's after side, then, when it holds a hunk's before side,
+    the whole source: a quote is found after the change first."""
+    return [after_view(source), source] if _SIDE_BREAK in source else [source]
 
 
 # claim-quote linkage (judge j8)
@@ -643,7 +867,7 @@ def file_hunk_spans(code_diff: str, files: Dict[str, str]
     spans: Dict[str, List[Tuple[int, int, Set[str]]]] = {}
     for path, lines in file_sources(files).items():
         found, start, run, h = [], 0, [], 0
-        for line in after.get(path, []) + [_HUNK_BREAK]:
+        for line in [s for s in after_view(after.get(path, [])) if s != _SIDE_BREAK] + [_HUNK_BREAK]:
             if line != _HUNK_BREAK:
                 run.append(line)
                 continue

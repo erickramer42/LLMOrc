@@ -52,6 +52,7 @@ class Repo:
 
     def __init__(self, base: Path):
         self.base, self.root, self.trees = base, base / "proj", base / "trees"
+        self.git_dirs = {}
         git(base, "init", "-q", "--bare", "origin.git")
         self.root.mkdir()
         git(self.root, "init", "-q")
@@ -82,6 +83,12 @@ class Repo:
             git(path, "push", "-q", "origin", branch)
         for n in range(after):
             git(path, "commit", "-q", "--allow-empty", "-m", f"after {n}")
+
+    def git_dir(self, path: Path) -> Path | None:
+        """The worktree's git directory, read once: the shared worktrees never move."""
+        if self.git_dirs.get(path) is None:
+            self.git_dirs[path] = lane_status.git_dir(path)
+        return self.git_dirs[path]
 
 
 SHARED = {}
@@ -138,7 +145,7 @@ class Case(unittest.TestCase):
 
     def clear_markers(self):
         for path in self.repo.trees.iterdir():
-            where = lane_status.git_dir(path)
+            where = self.repo.git_dir(path)
             for name in (lane_status.MARKER, lane_status.LANE_FILE):
                 if where is not None and (where / name).exists():
                     (where / name).unlink()
@@ -164,15 +171,26 @@ class Case(unittest.TestCase):
         return status, out.getvalue(), err.getvalue()
 
     def mark(self, folder: str, lane: str):
-        (lane_status.git_dir(self.repo.trees / folder) / lane_status.LANE_FILE).write_text(f"{lane}\n", encoding="utf-8")
+        (self.repo.git_dir(self.repo.trees / folder) / lane_status.LANE_FILE).write_text(f"{lane}\n", encoding="utf-8")
 
     def marker(self, folder: str, pid: int, kind: str = "push", started: str = DATE, text: str | None = None):
-        where = lane_status.git_dir(self.repo.trees / folder)
+        where = self.repo.git_dir(self.repo.trees / folder)
         (where / lane_status.MARKER).write_text(text if text is not None else json.dumps(
             {"pid": pid, "kind": kind, "range": "origin/main..HEAD", "started": started}), encoding="utf-8")
 
 
 class LaneTest(Case):
+    def test_a_process_windows_refuses_us_is_denied_and_a_missing_or_opened_one_is_not(self):
+        for name, handle, error, want in (("refused", 0, lane_status.ACCESS_DENIED, True), ("missing", 0, 87, False),
+                                          ("opened", 9, 0, False)):
+            kernel = mock.Mock()
+            kernel.OpenProcess.return_value = handle
+            with self.subTest(name), mock.patch.object(lane_status.os, "name", "nt"), \
+                    mock.patch.object(lane_status.ctypes, "WinDLL", return_value=kernel, create=True), \
+                    mock.patch.object(lane_status.ctypes, "get_last_error", return_value=error, create=True):
+                self.assertEqual(lane_status.denied(4), want)
+        self.assertFalse(lane_status.denied(0))
+
     def test_each_lane_finds_its_worktree_and_its_push_state(self):
         table = [
             ("havne2", "fix/pushed in", "(by branch)", "pushed (origin/fix/pushed)"),
@@ -361,13 +379,31 @@ class LanesTest(Case):
     def test_a_queued_ticket_names_its_place_and_an_empty_ticket_still_counts(self):
         queue = self.verify / "verify.queue"
         queue.mkdir(parents=True)
-        (queue / "1000-11").write_text("", encoding="utf-8")
-        (queue / "2000-22").write_text(f"{msys(self.repo.trees / 'wt-ahead')}\n", encoding="utf-8")
+        me = os.getpid()
+        (queue / f"1000-w{me}-{me}").write_text("", encoding="utf-8")
+        (queue / f"2000-w{me}-{me}").write_text(f"{msys(self.repo.trees / 'wt-ahead')}\n", encoding="utf-8")
         answer = self.read()
         self.assertIn("| verify: queued 2 of 2 |", self.line(answer, "wt-ahead"))
         self.assertIn("; verify queue 2 (1 naming no tree); ", lanes.header(answer))
         self.assertEqual(next(r.queued for r in answer.rows if r.status.lane == "havne3"), 2)
         self.assertIn("| verify: queued 2 of 2 |", self.find("havne3")[1])
+
+    def test_a_killed_waiters_ticket_is_gone_on_the_next_read_and_a_live_one_stays(self):
+        queue = self.verify / "verify.queue"
+        queue.mkdir(parents=True)
+        dead = subprocess.Popen([sys.executable, "-c", ""])
+        dead.wait()
+        me = os.getpid()
+        ghost = queue / f"1000-w{dead.pid}-{dead.pid}"
+        live = queue / f"2000-w{me}-{me}"
+        ghost.write_text(f"{msys(self.repo.trees / 'wt-pushed')}\n", encoding="utf-8")
+        live.write_text(f"{msys(self.repo.trees / 'wt-ahead')}\n", encoding="utf-8")
+        answer = self.read()
+        self.assertEqual(len(answer.waiting), 1)
+        self.assertIn("| verify: queued 1 of 1 |", self.line(answer, "wt-ahead"))
+        self.assertFalse(ghost.exists())
+        self.assertTrue(live.exists())
+        self.assertEqual(len(self.read().waiting), 1)
 
     def test_a_worktree_two_rows_hold_is_listed_once_and_the_second_row_names_the_first(self):
         answer = self.read()

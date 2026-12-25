@@ -24,7 +24,12 @@ An approval means no blocker's quote is in the code, not that the change is corr
   COMMENT with the failure; a standing blocker is REQUEST_CHANGES with its file, line, quote and claim; a result with no
   item and no note, or one whose note leaves a changed file unnamed (the COMMENT names the files), is a COMMENT;
   anything else is an APPROVE with each concern as a line. A blocker stands only as ADR-0035 and the blocker check below
-  say. An unverified item, blocker or concern, is a follow-up row and alone never holds an approval.
+  say. An unverified concern is a follow-up row and never holds an approval alone. An unverified blocker whose quote the
+  board could not read at the commit (not in the file, a file not in the task or changed since the claim) is a COMMENT
+  listing it (`pr_rules.unread_blocker`, `review_rules` `r19`) and stands in the record for the next head's delta read.
+  The tribunal worker sends a blocker its debate demoted for a quote the diff lacks (`evidence_demotions` `unread`) as a
+  blocker of any shape (an unreadable field is the whole text, a missing file `(no file named)`), held the same way, so
+  the debate's approval is no APPROVE; one unverified for a hedge or a claim naming code outside its hunk is a follow-up row.
 - The review is posted with `commit_id` set to the reviewed head, so a later push leaves it on the older commit and the
   ruleset's "approval of the last push" holds. A head already reviewed is not posted again. The body passes the
   project's denylist first; a match posts nothing.
@@ -35,7 +40,17 @@ An approval means no blocker's quote is in the code, not that the change is corr
 **Identity and boundary.** Every GitHub call runs `gh api` with `GH_TOKEN` set from `LLMORC_GH_TOKEN` in that call's
 environment only, so other `gh` commands keep the user's login. The token is a classic one scoped to `public_repo` (a
 fine-grained token cannot reach a repository where the account is only a collaborator), never printed or written to a
-record; with no token the step refuses. The account only reviews: nothing here merges or pushes. `tasks/pr_review.py`
+record; with no token the step refuses. In the dispatcher and pr-watch the account only reviews: nothing it signs opens,
+pushes, readies, arms or merges; pr-watch readies and unlabels under the user's login (a label's answer comment stays the
+account's). The dispatcher never gives `gh` or a job that token (`LLMORC_GH_TOKEN`, and `GH_TOKEN` or `GITHUB_TOKEN` holding
+its or the stored value, are dropped, also before a prepare or docs command), so job pull requests are opened, edited,
+armed and closed under the user's login. A job reads no token from the stored user environment, runs `ci-wait --block` as
+the user, and its deny rules refuse a command naming the token's variable (only a lone grep in the worktree passes), a user
+registry read, `env -i`, `gh pr review`, a `gh api` reviews write or one built from variables, a web request carrying
+`gh auth token`, and any touch of the action record. The dispatcher's and pr-watch's own actions are recorded, and an
+arm is told from the owner's, as [ADR-0143](dispatch.md#adr-0143-a-dispatcher-runs-queued-roadmap-items-as-headless-jobs-each-ending-merge-ready)
+says. A known gap: the Havne lanes' coordination deny rules still have a lane arm with
+`GH_TOKEN=$LLMORC_GH_TOKEN gh pr merge --auto`, the one place the account arms; that file is Havne's to change. `tasks/pr_review.py`
 joins the network exceptions through `gh` only; the head and base must already be in the project's clone.
 
 **Hand checks.** Each is recorded on the review with its `HOW`, and only makes a review stricter or lifts a hold a
@@ -112,7 +127,7 @@ heading lines).
   line (blocking the merge under the code-owner rule). Once clean and green it approves again from the same read; the
   record keeps later approvals in `attribution_reviews`.
 
-**Classifying a read's findings** (`pr_rules`, `review_rules` `r16`). The verdict still comes from checked items and these rules.
+**Classifying a read's findings** (`pr_rules`, `review_rules` `r19`). The verdict still comes from checked items and these rules.
 
 - *Full and delta reads.* A first read is full; a later one is full or delta by ADR-0024. A delta read is the diff from
   the last done read's head plus the findings that stood, each answered `fixed`, `refuted` or `stands`; a `fixed` or
@@ -148,9 +163,10 @@ heading lines).
   claim, file, quote, the read's other changed files the claim names, and a question saying a reviewer raised it, held
   for the pool's workers on the pool's other model (strong for a light model's blocker, light otherwise, light for a
   stdio client). Rows go to `<records>/worker_pool/<name>.checks.jsonl` (`check_version` `bc1`); the record keeps
-  `checks`. A blocker holds only when its check answers `supported` with a quote that passed. `refuted`, `unclear` or no
-  verdict (failed, withdrawn, unverified, unanswered, never posted) keeps it as a concern, carried and refutable, and no
-  verdict also forbids an approval: a COMMENT saying so unless `--refuted` or `--confirmed` names it. The review waits
+  `checks`. Every blocker holds whatever its check answers (`review_rules` `r19`: a model's answer may keep a blocker,
+  never drop or demote one); `refuted`, `unclear` and no verdict (failed, withdrawn, unverified, unanswered, never
+  posted) are listed and change nothing, and a blocker a hand refutation drops still forbids an approval while its check
+  gave no verdict: a COMMENT saying so unless `--refuted` or `--confirmed` names it. The review waits
   as for a pair, then withdraws open checks, and lists each under "Blockers checked by a second model". Only new
   blockers are checked; checks count toward the pool's spend, and past the day cap a strong check may give no verdict.
 - *A re-read on the author's reply.* When the review at the head is a COMMENT or REQUEST_CHANGES from a done read with
@@ -186,7 +202,10 @@ whose review is not a REQUEST_CHANGES and rests on a done read at that head nami
 dismisses each REQUEST_CHANGES the records hold posted before the head's review and still CHANGES_REQUESTED on GitHub
 by the same account, with the message "Superseded by review N (EVENT) at <head>, a later review that found no blocker
 standing." A dismissal never approves. A failed read, a re-approval with no read and a read leaving a file unnamed
-dismiss nothing, nor does an `attribution_reviews` block. A failed dismissal is retried next pass.
+dismiss nothing, nor does a read that, after its checks, hand checks and kept refutations, still holds a blocker or a
+blocker whose second-model check gave no verdict (never cleared), nor does an `attribution_reviews` block. A failed dismissal is retried next pass.
+That read is weighed under the safety or abi labels the record holds and those the posted review read under, so a
+label added after the read keeps the blockers it holds.
 
 **The watch.** `pr-watch --project <name> [--once]` takes the next safe step per open pull request and prints one line
 each. It skips drafts unless `--drafts`, and the pull requests held with `pr-hold`. Steps: a head with no record gets its
@@ -253,7 +272,7 @@ sent once as `#<n> <head8> | merge-ready: approved and green | <pass line>`. A p
   waiter stays. A `gh` failure keeps the waiter and exits 1. Each result its own session took is also copied to the
   project's inbox, and a copy no pipe takes is retried (ADR-0082).
 
-**Versions.** `review_rules` `r16`; blocker checks `bc1`; `second_read` `sr4`; `large_diff_read` `ld14` (ADR-0117,
+**Versions.** `review_rules` `r19`; blocker checks `bc1`; `second_read` `sr4`; `large_diff_read` `ld15` (ADR-0117,
 ADR-0137; the board keeps earlier instructions for reads in flight); the pool's prompt `wp9`. No rule here changes
 `JUDGE_VERSION`.
 
@@ -271,3 +290,11 @@ A posted review's item can hold a pull request after a hand check shows the clai
 - **Not a watcher blocker.** An item of severity blocker is refused with a pointer to `pr-hand-check-blocker`; only the holds pr-watch did not post as blockers clear this way.
 - **Safety stays the owner's.** A pull request carrying the project's `coordination.safety_label`, or changing a file that matches its `safety_globs` (the test dispatch uses), is refused, and a pull request that cannot be read clears nothing, so this command never makes a safety pull request mergeable; the loop lands the others and leaves those to the owner.
 - **Versions.** No prompt, judge or evidence check changes; `PROMPT_VERSION` and `JUDGE_VERSION` stay.
+
+## Shadow Copies in Health and Their Age
+
+Follows the shadow copies of [ADR-0056](pr-reviews.md). The health digest lists shadow copies apart from the
+reads (count, oldest, the stdio route's hourly cap state) and never warns for one or names the pool
+fix: a copy is no stale read the pool may take. An open copy older than the project's
+`shadow_minutes` (default 360) is withdrawn by pr-watch with its age as the reason, so a route held
+at its cap cannot queue copies without end; a claimed copy stays with its reader.

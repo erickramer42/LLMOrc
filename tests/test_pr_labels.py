@@ -34,7 +34,7 @@ class LabelGh(FakeGh):
         self.comments, self.removed, self.closed = [], [], {}
         self.remove_error = None
 
-    def __call__(self, args, input=None, capture_output=True, env=None, check=False):
+    def __call__(self, args, input=None, capture_output=True, env=None, check=False, timeout=None):
         path = args[4]
         ok = lambda body: pr_github.subprocess.CompletedProcess(args, 0, json.dumps(body).encode(), b"")  # noqa: E731
         if args[3] == "DELETE":
@@ -146,6 +146,22 @@ class LabelTests(PullTestCase):
                          (5, True))
         self.watch()
         self.assertEqual((len(self.fake.comments), len(self.tasks())), (1, 1))
+
+    def test_a_label_is_taken_off_as_the_users_own_login_and_its_answer_comment_is_the_review_accounts(self):
+        seen, fake = [], self.fake
+
+        def run(args, input=None, **kw):
+            seen.append((args[3], args[4], kw["env"]))
+            return fake(args, input, **kw)
+        self.gh._run = run
+        self.label("hold")
+        with mock.patch.dict("os.environ", {"GH_TOKEN": TOKEN, pr_github.TOKEN_VAR: TOKEN}):
+            self.watch()
+        removed = [env for method, path, env in seen if method == "DELETE" and "/labels/" in path]
+        commented = [env for method, path, env in seen if method == "POST" and path.endswith("/comments")]
+        self.assertEqual((len(removed), len(commented)), (1, 1))
+        self.assertEqual([k for k in removed[0] if k in pr_github.USER_DROPS], [])
+        self.assertEqual(commented[0]["GH_TOKEN"], TOKEN)
 
     def test_a_pass_cut_short_after_the_act_finishes_the_answer_without_repeating_it(self):
         self.label("reread")

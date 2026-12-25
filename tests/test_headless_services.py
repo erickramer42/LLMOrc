@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
@@ -49,7 +50,7 @@ class Scheduler:
 
 class ServiceTasks(unittest.TestCase):
     def parse(self, name, **kw):
-        return ET.fromstring(services_install.definitions(PY, **kw)[name].replace('encoding="UTF-16"', ""))
+        return ET.fromstring(services_install.definitions(PY, **{"projects": ["havne"], **kw})[name].replace('encoding="UTF-16"', ""))
 
     def test_each_task_is_logon_repeating_one_instance_restarted_and_hidden(self):
         for name in ("llmorch lumo-keeper", "llmorch mcp-http"):
@@ -63,6 +64,24 @@ class ServiceTasks(unittest.TestCase):
             self.assertTrue(root.find("t:Actions/t:Exec/t:Arguments", NS).text.startswith("--headless "))
             self.assertEqual(root.find("t:Actions/t:Exec/t:WorkingDirectory", NS).text, str(services_install.REPO))
 
+    def test_each_repeating_task_also_has_a_time_trigger_from_install_that_repeats_with_no_end(self):
+        names = ("llmorch lumo-keeper", "llmorch mcp-http", "llmorch dispatch-fill havne")
+        for name, interval in zip(names, ("PT5M", "PT5M", "PT10M")):
+            root = self.parse(name, start="2026-12-23T10:05:00")
+            for kind in ("LogonTrigger", "TimeTrigger"):
+                self.assertEqual(root.find(f"t:Triggers/t:{kind}/t:Repetition/t:Interval", NS).text, interval)
+                self.assertIsNone(root.find(f"t:Triggers/t:{kind}/t:Repetition/t:Duration", NS))
+                self.assertEqual(root.find(f"t:Triggers/t:{kind}/t:Repetition/t:StopAtDurationEnd", NS).text, "false")
+                self.assertEqual(root.find(f"t:Triggers/t:{kind}/t:Enabled", NS).text, "true")
+            self.assertEqual(root.find("t:Triggers/t:TimeTrigger/t:StartBoundary", NS).text, "2026-12-23T10:05:00")
+            self.assertIsNone(root.find("t:Triggers/t:TimeTrigger/t:EndBoundary", NS))
+
+    def test_the_nightly_task_has_no_time_trigger_and_the_default_start_is_install_time(self):
+        self.assertIsNone(self.parse("llmorch dispatch-nightly havne").find("t:Triggers/t:TimeTrigger", NS))
+        self.assertEqual(services_install.start_boundary(datetime(2026, 12, 23, 10, 5, 7, 999)), "2026-12-23T10:05:07")
+        root = self.parse("llmorch lumo-keeper")
+        self.assertRegex(root.find("t:Triggers/t:TimeTrigger/t:StartBoundary", NS).text, r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$")
+
     def test_each_task_names_its_user_so_no_administrator_is_needed(self):
         for name in ("llmorch lumo-keeper", "llmorch mcp-http"):
             root = self.parse(name, user="HOST/me")
@@ -75,11 +94,39 @@ class ServiceTasks(unittest.TestCase):
         self.assertIn(f"{PY} ", keeper_args)
         self.assertTrue(self.parse("llmorch mcp-http").find("t:Actions/t:Exec/t:Arguments", NS).text.endswith("-m mcp_server --http"))
 
+    def test_a_dispatch_project_gets_one_fill_task_every_ten_minutes_one_instance_and_no_window(self):
+        defs = services_install.definitions(PY, projects=["havne", "other"])
+        self.assertEqual(list(defs), ["llmorch lumo-keeper", "llmorch mcp-http", "llmorch dispatch-fill havne", "llmorch dispatch-nightly havne",
+                                      "llmorch dispatch-fill other", "llmorch dispatch-nightly other"])
+        root = self.parse("llmorch dispatch-fill havne", projects=["havne"])
+        self.assertEqual(root.find("t:Triggers/t:LogonTrigger/t:Repetition/t:Interval", NS).text, "PT10M")
+        self.assertEqual(root.find("t:Settings/t:MultipleInstancesPolicy", NS).text, "IgnoreNew")
+        self.assertEqual(root.find("t:Actions/t:Exec/t:Command", NS).text, "conhost.exe")
+        self.assertTrue(root.find("t:Actions/t:Exec/t:Arguments", NS).text.endswith("run_tasks.py dispatch fill --project havne --scheduled"))
+
+    def test_a_dispatch_project_gets_a_daily_nightly_report_task_restarted_three_times_at_most(self):
+        root = self.parse("llmorch dispatch-nightly havne")
+        self.assertIsNone(root.find("t:Triggers/t:LogonTrigger", NS))
+        self.assertEqual(root.find("t:Triggers/t:CalendarTrigger/t:StartBoundary", NS).text, "2026-01-01T06:00:00")
+        self.assertEqual(root.find("t:Triggers/t:CalendarTrigger/t:ScheduleByDay/t:DaysInterval", NS).text, "1")
+        self.assertEqual(root.find("t:Settings/t:MultipleInstancesPolicy", NS).text, "IgnoreNew")
+        self.assertEqual(root.find("t:Settings/t:RestartOnFailure/t:Count", NS).text, "3")
+        self.assertTrue(root.find("t:Actions/t:Exec/t:Arguments", NS).text.endswith("run_tasks.py dispatch nightly --project havne --send"))
+
+    def test_the_projects_with_a_dispatch_block_are_read_from_the_projects_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "projects.json"
+            path.write_text(json.dumps({"projects": {"a": {"dispatch": {"worktree_root": "w"}}, "b": {}, "c": {"dispatch": {}}}}), encoding="utf-8")
+            self.assertEqual(services_install.dispatch_projects(path), ["a", "c"])
+            path.write_text("not json", encoding="utf-8")
+            self.assertEqual(services_install.dispatch_projects(path), [])
+            self.assertEqual(services_install.dispatch_projects(Path(tmp) / "none.json"), [])
+
     def test_dry_run_prints_and_apply_writes_utf16_xml_and_registers_each_task(self):
         run = mock.Mock(return_value=done(0, "SUCCESS: created"))
-        lines = services_install.install(False, PY, run=run)
+        lines = services_install.install(False, PY, run=run, projects=["havne"])
         run.assert_not_called()
-        self.assertEqual(len([line for line in lines if line.startswith("schtasks /Create /F /TN")]), 2)
+        self.assertEqual(len([line for line in lines if line.startswith("schtasks /Create /F /TN")]), 4)
         written = {}
 
         def read_xml(argv, **kw):
@@ -87,17 +134,18 @@ class ServiceTasks(unittest.TestCase):
             return done(0, "SUCCESS")
 
         with mock.patch.object(services_install, "WINDOWS", True):
-            services_install.install(True, PY, run=read_xml)
-        self.assertEqual(set(written), {"llmorch lumo-keeper", "llmorch mcp-http"})
+            services_install.install(True, PY, run=read_xml, projects=["havne"])
+        self.assertEqual(set(written), {"llmorch lumo-keeper", "llmorch mcp-http", "llmorch dispatch-fill havne",
+                                   "llmorch dispatch-nightly havne"})
         self.assertIn("RestartOnFailure", written["llmorch mcp-http"])
 
     def test_a_failed_task_is_raised_after_the_other_ran_and_apply_is_windows_only(self):
         run = mock.Mock(side_effect=[done(1, err="Access is denied"), done(0, "ok")])
         with mock.patch.object(services_install, "WINDOWS", True), self.assertRaisesRegex(TaskError, "lumo-keeper: Access is denied"):
-            services_install.install(True, PY, run=run)
+            services_install.install(True, PY, run=run, projects=[])
         self.assertEqual(run.call_count, 2)
         with mock.patch.object(services_install, "WINDOWS", False), self.assertRaisesRegex(TaskError, "Windows only"):
-            services_install.install(True, PY)
+            services_install.install(True, PY, projects=[])
 
     def test_the_cli_prints_the_definitions_and_reports_an_apply_error_as_json(self):
         out = io.StringIO()

@@ -1,0 +1,81 @@
+# Measurements 72 and after
+
+The measurements from M-72: each prediction as registered, the result and the decision.
+
+## M-72: The Combined Local Reader With Flow Facts and a Comment-Tolerant Quote Match on Corpus v2
+
+Status: Registered 2026-12-23 and amended once on 2026-12-23, before any sample: the count-before-status line quotes the call's
+code with its comments and strings blanked, so pack and prompt label move to `f9-diff-facts-lean-flow-code` and `+combined3`;
+prediction and ship rule are unchanged. No sample yet.
+Registered: db97ead368c42058f54b8d6c08ebf72ccca190ad
+Amended: 9fc1bff3db205a86d711abbc01f1bd46d94b089a
+
+Question: do the fixes for [M-69](measurements-61-on.md#m-69-the-combined-local-reader-on-corpus-v2)'s miss lift the combined local reader to M-69's
+ship rule on corpus v2? M-69's causes, from its records and labels: (1) the checklist questions with a DIFF FACTS line (1 and 5)
+found their bug in 5 of 5 runs, the three without one in at most 1 (`count_under_error` 0, `start_before_gui_owns` 1,
+`cumulative_gate_freeze` 0); (2) question 5, asked of every diff, drew 3 stored false blockers on `ecu_support` (`request[0]` of a
+fixed-size array) and 2 evidence-demoted ones on `scheduler`; (3) three valid items were evidence-demoted only for a comment their
+quote left out, added or rewrote (c34dc2 #e1 `count_under_error`, 098384 #e1 `start_before_gui_owns`, bf77a6 #e1
+`frame_count_race`).
+
+One configuration, `LLMORCH_LOCAL_READER_COMBINED=1` as
+[ADR-0166](pr-reviews.md#adr-0166-one-setting-combines-lean-computed-facts-a-class-checklist-and-a-comment-tolerant-quote-match-for-the-local-reader-off-by-default)
+reads: pack `f9-diff-facts-lean-flow-code`, which adds a count-before-status line and a running-total line (on corpus v1 and v2 they
+appear on `loader_count` and `marshaling` only); prompt label `+combined3`, where questions 2, 4 and 5 apply only where their fact
+line appears; judge `j16-comment-tolerant-quotes`. The rest as M-69: `LLMORCH_PACK_FACTS_REPO` naming the Havne clone, gates G1+G2,
+the M-41 first stage, 9 corpus v2 fixtures topped up to 5 first attempts each (retries excluded), 45 in all. Items are labeled from
+`corpus score`'s unlabeled listing before the labeled score runs, by an Opus-family model under M-69's rules, a bias the result
+carries. Every fix is fitted on v2, so a v2 number is tuned-on evidence, not held-out; corpus v3 stays unopened.
+
+Tuning (no model, exploratory): j16 replayed on the 819 labeled first attempts of corpus v1, M-41, M-46, M-48 and M-69 keeps 28
+more items past the evidence check, 7 valid (2 of them then hedge-demoted) and 21 false (3 hedge-demoted). On M-69's records alone
+it adds one valid stored blocker (098384, `start_before_gui_owns`) and one false one (f449ba): valid share 19 of 33 to 20 of 35,
+stored mean recall 0.291 to 0.309. The hedge units and judge cases pass with it on, 20 of 20.
+
+Prediction (before any sample): valid share of stored blockers, pooled, 50 to 75% (M-69 58%); mean recall over the eleven known
+bugs 0.32 to 0.45 (M-69 0.291); false blockers per run 0.15 to 0.45 (M-69 0.311); stored blockers per run on the two clean fixtures
+0.0 to 0.4 (M-69 0.40); per class, runs of 5 whose stored blocker finds the bug: `count_under_error` 1 to 4, `cumulative_gate_freeze`
+2 to 5, `start_before_gui_owns` 1 to 3, `backoff_overshoot` and `payload_length_unclamped` 4 or 5 each, `decode_length_8` and
+`frame_count_race` no lower than M-69's 3 and 2 minus one run each; stored blockers raising question 5 off `marshaling` in 0 to 2
+runs; the count-before-status line in every `loader_count` record, the running-total line in every `marshaling` record, and neither
+in any other record.
+
+Ship rule: M-69's: valid share at least 50%, mean recall over eleven at least 0.35, false blockers per run at most 0.6 and at least
+two of the three checklist-only classes (`count_under_error`, `start_before_gui_owns`, `cumulative_gate_freeze`) found in 2 or more
+runs each. All met: the setting is a candidate for one measurement on corpus v3 (held out), nothing ships from this entry, and j16
+stays inside the setting. Otherwise not a candidate, and the result says per cause (the two fact lines, question 5's gating, j16)
+what it changed against M-69, so a fix that did not work can be cut alone.
+
+## M-73: Dispatcher Jobs That Finish Unattended After the Prepare Fix
+
+Status: Registered 2026-12-24, before any sample. The sample starts with the first Havne dispatch item started after the prepare
+canary (a failed `dispatch.prepare` holds new starts and restarts the jobs it blocked with no person's step) is live: its pull
+request is merged to dev and the main checkout is pulled to it. The result records that commit and the first item's start time.
+No sample yet. The result is recorded once all 20 items have an outcome or a person's step.
+Registered: 95b84168810c9b7a376ea82536d530eb61c915a1
+
+Question: with the prepare cause of [M-70](measurements-70-71.md#m-70-dispatcher-jobs-that-finish-unattended-after-the-intervention-fixes)'s
+first 20 items fixed in the dispatcher, do Havne's dispatch jobs reach a mergeable pull request with no person stepping in, often
+enough to take dispatch-llmorch off hold?
+
+Sample: Havne dispatch items (ADR-0143) started after the prepare canary is live (its pull request merged to dev and the main checkout pulled to it), the first 20, or every item started within 14
+days if fewer than 20 start; fix, retry and resume rounds count toward their item. Absolute only, no lane baseline. M-70 is
+recorded and its sample is closed. LLMOrchestrator's own dispatch items are not in the sample.
+
+Counts, exclusions and measures: as M-70, unchanged. An item is unattended when its pull request reaches merge-ready with no manual
+`dispatch fix`, `resume`, `drop`, `answer`, slug re-tag, push or close by a person; the hold-arm hand check, and the review that
+posts its findings, are not interventions; retries, resumes and fix rounds the dispatcher starts itself are not. Two shares are
+reported: the M-68 rule share (unattended over all items) and the counted share (unattended over counted items). The closed list of
+excluded outcomes (a) to (c), the outcomes that stay counted and the one-count rule for a shared cause are M-70's. The dispatcher
+fault count, interventions by kind and by cause, blocked, lost and unverified counts, and whether each cause M-70 showed recurs
+(a failed `dispatch.prepare`, a round that ends with uncommitted work, a tool stop on a wait loop, a docs job whose diff is not
+docs-only) are reported.
+
+Prediction (2026-12-24, before any sample): counted share 40 to 70%; dispatcher fault count 0 to 2. Basis: in M-70 one shared
+cause, a failed `dispatch.prepare`, stood behind 12 of 20 items and 62 of 75 interventions; with the canary those items restart with
+no person's step, so most of them join the unattended group, while the dirty-tree draft, the wait-loop stop and the docs job
+remain as faults the canary does not touch.
+
+Ship rule: 20 items; a counted share of 70% or more with a fault count of 0 or 1 takes dispatch-llmorch off hold (roadmap item
+dispatch-llmorch). Below 70%, or with 2 or more faults, it stays on hold, the result lists each intervention and fault with its
+cause, and a successor measurement is registered before another round of fixes lands.

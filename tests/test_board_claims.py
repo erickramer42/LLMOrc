@@ -2,7 +2,10 @@
 
 import clean_env  # noqa: F401  # isort: skip
 import json
+import os
+import re
 import sys
+import time
 from pathlib import Path
 from unittest import mock
 
@@ -12,7 +15,7 @@ for p in (TESTS.parent, TESTS):
         sys.path.insert(0, str(p))
 
 from tasks import board as board_module  # noqa: E402
-from tasks import board_worktrees, pool_live, pr_service, worker_pool  # noqa: E402
+from tasks import board_files, board_worktrees, pool_live, pr_service, worker_pool  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.projects import ProjectError, SplitRule, load_project  # noqa: E402
 from test_tasks import FINDING, BoardTestCase, _git, at, item, stamp  # noqa: E402
@@ -66,6 +69,53 @@ class ClaimLeaseTests(BoardTestCase):
             self.board.claim(first, "stdio")
         self.assertEqual(inner[1:], ["another claim by stdio is under way; try again", "other"])
         self.assertEqual(self.record(first)["claim"]["worker"], "stdio")
+
+    def test_a_denylist_line_matches_the_text_as_written_not_json_escaped(self):
+        deny = self.tmp / "proj" / "local" / "deny.txt"
+        deny.write_text("corp\\\\alice\\\\notes\nsay \"hi\"\nline one\\nline two\n", encoding="utf-8")
+        for name, text in (("backslash", "the login corp\\alice\\notes leaks"), ("quote", 'they say "hi" here'),
+                           ("newline", "line one\nline two")):
+            with self.subTest(name), self.assertRaisesRegex(TaskError, "denylist"):
+                self.board.submit("second_read", "demo", self.head,
+                                  {"findings": [{**FINDING, "claim": text}]})
+        self.assertEqual(self.board.list(), [])
+
+    def test_a_denylist_line_also_meets_a_number_leaf_and_a_key_with_its_value(self):
+        proj = mock.Mock()
+        proj.name = "demo"
+        proj.deny_patterns.return_value = [re.compile("5551234567"), re.compile(r"password\W+hunter2")]
+        for name, value in (("number leaf", {"items": [{"line": 5551234567}]}), ("key and value", {"password": "hunter2"})):
+            with self.subTest(name), self.assertRaisesRegex(TaskError, "denylist"):
+                board_files._deny(proj, value, "the read")
+        board_files._deny(proj, {"items": [{"line": 12}], "note": "fine"}, "the read")
+
+    def test_a_lock_taken_over_as_stale_is_never_deleted_by_its_first_holder(self):
+        lock = self.tmp / "held.lock"
+        order = []
+        with board_module._lock_file(lock, "busy"):
+            old = lock.stat().st_mtime - board_module.LOCK_STALE_S - 1
+            os.utime(lock, (old, old))
+            second = board_module._lock_file(lock, "busy")
+            second.__enter__()
+            order.append(lock.read_text(encoding="ascii"))
+        self.assertTrue(lock.exists(), "the first holder's exit deleted the second holder's lock")
+        self.assertEqual(lock.read_text(encoding="ascii"), order[0])
+        with mock.patch.object(board_module, "LOCK_WAIT_S", 0.2), \
+                self.assertRaisesRegex(TaskError, "busy"):
+            with board_module._lock_file(lock, "busy"):
+                pass
+        second.__exit__(None, None, None)
+        self.assertFalse(lock.exists())
+
+    def test_a_live_holder_keeps_its_lock_fresh_past_the_stale_line(self):
+        lock = self.tmp / "held.lock"
+        with mock.patch.object(board_module, "LOCK_BEAT_S", 0.05):
+            with board_module._lock_file(lock, "busy"):
+                old = lock.stat().st_mtime - board_module.LOCK_STALE_S - 1
+                os.utime(lock, (old, old))
+                time.sleep(0.5)
+                self.assertLess(time.time() - lock.stat().st_mtime, board_module.LOCK_STALE_S)
+        self.assertFalse(lock.exists())
 
     def test_a_worker_lease_overrides_the_project_lease(self):
         for bad in ([], {"stdio": 0}, {"": 5}, {"stdio": "5"}):

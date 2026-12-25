@@ -90,6 +90,16 @@ class Calls(unittest.TestCase):
         m.feed(tool_done("c2"), 52 * MIN)
         self.assertIsNone(m.tripped(80 * MIN))
 
+    def test_a_tool_stop_names_the_call_that_hung_and_a_stop_record_keeps_it(self):
+        m = dispatch_budget.Monitor({"max_tool_min": 30.0}, 0.0)
+        m.feed(assistant("m1", 1, "Bash", {"command": "find / -name a"}, call_id="c1"), 0.0)
+        trip = m.tripped(31 * MIN)
+        self.assertEqual(trip.call, 'Bash {"command": "find / -name a"}')
+        with mock.patch("tasks.dispatch_run._holder", return_value=None):
+            self.assertEqual(dispatch_run._stopped(mock.Mock(), record(kind="fix"), trip)["stop_call"], trip.call)
+        m.feed(tool_done("c1"), 32 * MIN)
+        self.assertEqual(m.calls, {})
+
     def test_a_tool_stop_names_the_build_lock_holder(self):
         rec = record(kind="fix")
         trip = dispatch_budget.Trip("tool", "tool: one call pending")
@@ -177,9 +187,10 @@ class ResumeGate(unittest.TestCase):
 
     def resume(self, cfg):
         rec = record(state="unfinished", worktree=str(self.tree), lane="dispatch1", round=1)
+        dispatch_state.write(cfg.state_dir, rec)
         return dispatch_retry.resume(cfg, "x", [rec], self.popen)
 
-    def test_a_resume_waits_for_the_stop_switch_a_slot_and_memory(self):
+    def test_a_resume_is_kept_while_the_stop_switch_a_slot_or_memory_holds(self):
         busy = record(item="y", state="running", runner_pid=1)
         cases = (("stop-writes is on", {}, None, None), ("job slots", {"max_jobs": 1}, busy, None),
                  ("min_free_gb", {"min_free_gb": 8.0}, None, 2.0))
@@ -191,9 +202,9 @@ class ResumeGate(unittest.TestCase):
                 cfg = make_config(self.root, **kw)
                 if other:
                     dispatch_state.write(cfg.state_dir, other)
-                with self.assertRaises(JobError) as caught:
-                    self.resume(cfg)
-                self.assertIn(text, str(caught.exception))
+                said = self.resume(cfg)
+                self.assertIn("resume kept, it waits", said)
+                self.assertIn(text, said)
         self.popen.assert_not_called()
 
     def test_a_resume_that_passes_the_gate_starts_and_records_the_runner_start(self):

@@ -7,15 +7,29 @@ from typing import List, Optional
 from agent_tools import prose_check, prose_tells
 from tasks import stop_writes
 
-TEXT_FLAGS = ("-t", "-b", "-F", "-e", "-w", "--title", "--body", "--body-file", "--fill", "--editor", "--web", "--template")
+TEXT_FLAGS = ("-t", "-b", "-F", "-f", "-e", "-w", "-T", "--title", "--body", "--body-file", "--fill", "--editor",
+              "--web", "--template")
+VALUE_SHORTS = "aBHlmprR"
 FLAG_FIX = "pass the text with --title and --body-file only, so the rules read what posts"
+
+
+def _short_text(arg: str) -> bool:
+    """Whether a short-flag group sets text, read as gh reads it: each letter is a flag until one that takes a value,
+    whose value is the rest of the group, so `-dtNew` is -d -t New and `-Bdev` is -B dev."""
+    for c in arg[1:]:
+        if f"-{c}" in TEXT_FLAGS:
+            return True
+        if c in VALUE_SHORTS or not c.isalpha():
+            return False
+    return False
 
 
 def own_text_flag(gh_args: List[str]) -> Optional[str]:
     """The first extra flag that would set the title or body (or skip them) outside the checked text."""
     for arg in gh_args:
         flag = arg.split("=", 1)[0]
-        if flag in TEXT_FLAGS or flag.startswith("--fill") or (len(arg) > 2 and arg[:2] in ("-t", "-b", "-F")):
+        short = arg.startswith("-") and not arg.startswith("--") and _short_text(arg)
+        if flag in TEXT_FLAGS or flag.startswith("--fill") or short:
             return arg
     return None
 

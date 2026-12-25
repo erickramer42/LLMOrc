@@ -14,7 +14,8 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import pr_github, pr_ready, pr_review, pr_watch, stop_writes  # noqa: E402
+from tasks import dispatch_acts, pr_github, pr_ready, pr_review, pr_watch, stop_writes  # noqa: E402
+from tasks.dispatch_config import DispatchError  # noqa: E402
 from tasks.pr_github import Checks  # noqa: E402
 from tasks.projects import ProjectError, load_project  # noqa: E402
 from test_pr_review import FakeGh, PullTestCase, blocker  # noqa: E402
@@ -33,7 +34,7 @@ class DraftGh(FakeGh):
         self.pull["node_id"] = "PR_node"
         self.pull["draft"] = True
 
-    def __call__(self, args, input=None, capture_output=True, env=None, check=False):
+    def __call__(self, args, input=None, capture_output=True, env=None, check=False, timeout=None):
         if args[2] == "graphql":
             self.readied.append(args[-1])
             self.pull["draft"] = not self.ready_took
@@ -41,7 +42,7 @@ class DraftGh(FakeGh):
                 "pullRequest": {"isDraft": self.pull["draft"]}}}}
             return SimpleNamespace(returncode=0, stdout=json.dumps(body).encode(), stderr=b"")
         out = super().__call__(args, input, capture_output, env, check)
-        if self.move_to and args[-1].endswith("/status"):
+        if self.move_to and args[-1].partition("?")[0].endswith("/status"):
             self.pull["head"]["sha"] = self.move_to
         return out
 
@@ -100,11 +101,19 @@ class ConfigTests(PullTestCase):
         return load_project("demo", self.projects)
 
     def test_the_drafts_flag_and_the_light_checks_are_checked_when_the_project_loads(self):
-        proj = self.load(**DRAFTS)
-        self.assertEqual((proj.draft_ready, proj.light_checks), (True, (
-            ("scope", False), ("cited-tests", False), ("workflow-check", True))))
-        self.assertFalse(self.load(drafts=None).draft_ready)
+        light = (("scope", False), ("cited-tests", False), ("workflow-check", True))
+        cases = [("review_then_ready", True, True), ("review_only", True, False), (None, False, False)]
+        for value, reviewed, readies in cases:
+            with self.subTest(value):
+                proj = self.load(**{**DRAFTS, "drafts": value})
+                self.assertEqual((proj.draft_ready, proj.draft_readies), (reviewed, readies))
+                self.assertEqual(proj.light_checks, light)
+        self.configure(drafts=None, light_checks=[])
+        with self.assertRaisesRegex(ProjectError, 'drafts takes "review_then_ready" or "review_only"'):
+            self.load(drafts="always", light_checks=["scope"])
+        self.configure(drafts=None, light_checks=[])
         bad = [{"drafts": "always", "light_checks": ["scope"]}, {"drafts": "review_then_ready"},
+               {"drafts": "review_only"}, {"drafts": "review_only", "light_checks": []},
                {"drafts": "review_then_ready", "light_checks": []},
                {"drafts": "review_then_ready", "light_checks": [{"name": "scope", "skip": True}]},
                {"drafts": "review_then_ready", "light_checks": [{"name": "scope", "skipped_ok": 1}]},
@@ -154,6 +163,30 @@ class DraftFlowTests(PullTestCase):
         line, = self.watch()
         self.assertIn("made ready at", line)
         self.assertEqual(len(self.fake.readied), 1)
+
+    def test_the_ready_move_runs_as_the_users_own_login_and_is_on_the_dispatchers_record_first(self):
+        state, seen, fake = self.tmp / "dispatch-state", [], self.fake
+
+        def run(args, **kw):
+            seen.append((args[2], kw["env"]))
+            return fake(args, **kw)
+        self.gh._run = run
+        self.read_answered()
+        with mock.patch.dict("os.environ", {"GH_TOKEN": "t", pr_github.TOKEN_VAR: "t"}), \
+                mock.patch.object(dispatch_acts, "state_dir", return_value=state):
+            self.assertIn("ready: made ready", self.watch()[0])
+        graphql = [env for what, env in seen if what == "graphql"]
+        self.assertEqual(len(graphql), 1)
+        self.assertEqual([k for k in graphql[0] if k in pr_github.USER_DROPS], [])
+        self.assertTrue(all(env["GH_TOKEN"] == "t" for what, env in seen if what != "graphql"))
+        self.assertEqual([(a["pr"], a["head"], a["action"]) for a in dispatch_acts.read(state)], [(5, self.head, "ready")])
+
+    def test_a_ready_that_cannot_be_put_on_the_dispatchers_record_is_not_made(self):
+        self.read_answered()
+        with mock.patch.object(dispatch_acts, "state_dir", side_effect=DispatchError("bad dispatch block")):
+            line, = self.watch()
+        self.assertIn("not ready: the ready could not be put on the dispatcher's action record: bad dispatch block", line)
+        self.assertEqual(self.fake.readied, [])
 
     def test_a_ready_pull_request_is_then_approved_from_the_same_read(self):
         self.read_answered()
@@ -255,6 +288,45 @@ class DraftFlowTests(PullTestCase):
         line, = self.watch()
         self.assertIn("is a draft, which gets no approval", line)
         self.assertEqual(self.posted_events(), ["COMMENT", "APPROVE", "REQUEST_CHANGES"])
+
+    def test_review_only_reviews_a_draft_and_never_makes_it_ready(self):
+        self.configure(drafts="review_only")
+        self.read_answered()
+        self.assertEqual(self.watch(), [f"#5 posted: COMMENT at {self.head[:12]}"])
+        self.assertEqual((self.posted_events(), self.fake.readied), (["COMMENT"], []))
+        self.assertTrue(self.fake.pull["draft"])
+        self.assertNotIn("made_ready", self.record())
+        self.assertNotIn("ready:", self.watch()[0])
+        self.assertEqual(self.fake.readied, [])
+
+    def test_review_only_reviews_the_head_again_under_the_ready_rules_once_a_person_readies_it(self):
+        self.configure(drafts="review_only")
+        self.read_answered()
+        self.watch()
+        self.fake.pull["draft"] = False
+        self.assertEqual(self.watch(), [f"#5 posted: APPROVE at {self.head[:12]}"])
+        self.assertEqual(self.posted_events(), ["COMMENT", "APPROVE"])
+        self.assertEqual(self.record()["earlier"][0]["event"], "COMMENT")
+        self.assertEqual(self.fake.readied, [])
+
+    def test_a_blocker_on_a_review_only_draft_is_still_a_hold(self):
+        self.configure(drafts="review_only")
+        self.read_answered([blocker()])
+        self.watch()
+        self.assertEqual(self.posted_events(), ["REQUEST_CHANGES"])
+        self.assertEqual(self.fake.readied, [])
+
+    def test_a_draft_read_under_the_drafts_flag_alone_is_approved_once_a_person_readies_it(self):
+        self.configure(drafts=None, light_checks=[])
+        watch = lambda: pr_watch.watch_once(self.board, "demo", self.gh, drafts=True)  # noqa: E731
+        line, = watch()
+        self.assertRegex(line, rf"^#5 submitted: read {TASK} at {self.head[:12]}")
+        self.answer(line.split()[3], [blocker(severity="concern")])
+        self.assertEqual(watch(), [f"#5 posted: COMMENT at {self.head[:12]}"])
+        self.assertEqual(self.fake.readied, [])
+        self.fake.pull["draft"] = False
+        self.assertEqual(watch(), [f"#5 posted: APPROVE at {self.head[:12]}"])
+        self.assertEqual(self.posted_events(), ["COMMENT", "APPROVE"])
 
     def test_a_project_without_the_flag_still_skips_a_draft(self):
         self.configure(drafts=None, light_checks=[])

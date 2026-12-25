@@ -1,4 +1,4 @@
-"""A second model's check of each blocker a read holds (ADR-0013): one second_read per blocker for a pool worker of another model, and a blocker the check does not support kept as a concern, then the hosted check (ADR-0091) and its shadow checks (ADR-0097) beside it; the board and files only, no network but the hosted call in hosted_check and the shadows' local call in agent_client."""
+"""A second model's check of each blocker a read holds (ADR-0013): one second_read per blocker for a pool worker of another model, every blocker kept a blocker whatever the check answers (r19), then the hosted check (ADR-0091) and its shadow checks (ADR-0097) beside it; the board and files only, no network but the hosted call in hosted_check and the shadows' local call in agent_client."""
 
 import functools
 import json
@@ -9,9 +9,9 @@ from typing import Callable, Dict, List, Optional, Tuple
 from llmorch import config, decisions
 from llmorch.diff_reader import diff_paths
 from tasks import board as boards
-from tasks import kinds, pool_budget, pr_groups, pr_hand_check, pr_hosted, pr_rules, pr_shadow
+from tasks import kinds, pool_budget, pr_groups, pr_hand_check, pr_hosted, pr_release, pr_rules, pr_shadow
 from tasks.board import CLAIMED, DONE, OPEN, STAMP, Board, TaskError, _now
-from tasks.projects import PAIR_WAIT_MINUTES, Project, ProjectError, load_project
+from tasks.projects import PAIR_WAIT_MINUTES, Project, ProjectError, _glob, load_project
 
 CHECK_VERSION = "bc1"
 QUESTION = ("Another reviewer raised this finding as a blocker: code at this commit that is "
@@ -20,6 +20,7 @@ PENDING = (OPEN, CLAIMED)
 HOLDS = "supported"
 ANSWERED = ("supported", "refuted", "unclear")
 WORKTREE = "board-verify-{head}"
+MAX_EARLIER_READS = 20
 
 
 def ledger_path(board: Board, project: str) -> Path:
@@ -105,10 +106,123 @@ def _source(record: dict, finding: int) -> Tuple[str, int]:
     return tasks[finding // pr_rules.SIDE_B], finding % pr_rules.SIDE_B
 
 
+def _held(board: Board, proj: Project, record: dict, view: dict) -> List[dict]:
+    return pr_rules.apply(board, proj, record, view, False, set())[0]["result"]["blockers"]
+
+
 def due(board: Board, proj: Project, record: dict, view: dict) -> List[dict]:
     """The new blockers that hold the read under the review rules."""
-    held = pr_rules.apply(board, proj, record, view, False, set())[0]["result"]["blockers"]
-    return [b for b in held if pr_rules.is_new(b["finding"])]
+    return [b for b in _held(board, proj, record, view) if pr_rules.is_new(b["finding"])]
+
+
+def standing(board: Board, proj: Project, record: dict, view: dict) -> List[dict]:
+    """The blockers that hold the read from an earlier head and wait for a hand check at this one
+    (ADR-0167); the release reads their rows alone."""
+    held = _held(board, proj, record, view)
+    done = pr_hand_check.matched(pr_hand_check.read(board, proj.github, record["pr"], record["head"]), held)
+    return [b for b in held if not pr_rules.is_new(b["finding"]) and b["finding"] not in done]
+
+
+def _prior(board: Board, proj: Project, record: dict) -> Optional[dict]:
+    """The record at the head whose standing findings a delta read judged, if one was kept."""
+    head = record.get("delta_from")
+    return next((r for _, r in pr_rules.pr_records(board, proj.github, record["pr"])
+                 if head and r["head"] == head and "standing" in r), None)
+
+
+def _matches(board: Board, record: dict, blocker: dict) -> List[Tuple[str, int]]:
+    """Each read task of the record, and its number there, of a finding it made with the
+    blocker's file, quote and claim."""
+    ids = [record.get("task_id"), record.get("pair_task"), (record.get("full_read") or {}).get("task_id"),
+           *(record.get("group_tasks") or [])]
+    hits = []
+    for task_id in dict.fromkeys(i for i in ids if i):
+        result = board.peek(task_id).get("result") or {}
+        hits += [(task_id, f["finding"]) for f in (result.get("blockers") or []) + (result.get("concerns") or [])
+                 if pr_rules.is_new(f["finding"]) and all(f.get(k) == blocker[k] for k in ("file", "quote", "claim"))]
+    return hits
+
+
+def raiser(board: Board, proj: Project, record: dict, blocker: dict) -> Optional[Tuple[str, int]]:
+    """The read task that raised a blocker of the record's view, and its number there: the
+    record's own for a finding its read made; for an earlier finding a delta read judged, the read
+    at an earlier head that made a finding with its file, quote and claim, followed back through
+    the delta reads before it. None when no earlier record is kept or more than one finding matches."""
+    if pr_rules.is_new(blocker["finding"]):
+        return _source(record, blocker["finding"])
+    for _ in range(MAX_EARLIER_READS):
+        record = _prior(board, proj, record)
+        if record is None:
+            return None
+        hits = _matches(board, record, blocker)
+        if hits:
+            return hits[0] if len(hits) == 1 else None
+    return None
+
+
+def _facts(board: Board, proj: Project, record: dict,
+           version: str = pr_release.RELEASE_VERSION) -> Callable[[dict], pr_release.Facts]:
+    """Each blocker's release facts; under rl1 a standing blocker reads the read at this head, as
+    rl1 did, and no second diff."""
+    reads: Dict[str, Tuple[str, Dict[str, str]]] = {}
+
+    def read(task_id: str) -> Tuple[str, Dict[str, str]]:
+        if task_id not in reads:
+            diff = (board.dir / _task(board, task_id)["diff"]["path"]).read_text(encoding="utf-8")
+            texts = {}
+            for path in diff_paths(diff):
+                try:
+                    texts[path] = proj.show(record["head"], path)
+                except ProjectError:
+                    continue
+            reads[task_id] = diff, texts
+        return reads[task_id]
+
+    def facts_of(blocker: dict) -> pr_release.Facts:
+        task_id, number = _source(record, blocker["finding"])
+        raised = (task_id, number) if version == pr_release.RL1 else raiser(board, proj, record, blocker)
+        if raised is None:
+            raise LookupError("no one read at an earlier head raised the blocker")
+        source, at = board.source(*raised)
+        repro = next((r["status"] for r in (record.get("repro") or {}).get("items", [])
+                      if r["task_id"] == task_id and r["finding"] == number), None)
+        checked = "" if version == pr_release.RL1 else read(task_id)[0]
+        return pr_release.Facts(finder(_task(board, source), at)[0], *read(raised[0]), repro, checked)
+    return facts_of
+
+
+def _safety(proj: Project, record: dict, pull: dict, labeled: bool) -> bool:
+    """Whether the pull request carries a safety or abi label or the project's safety label, or
+    changes a file matching its safety_globs; a git failure is a safety pull request."""
+    rule = proj.coordination
+    try:
+        if labeled or (rule and rule.safety_label and rule.safety_label in pull["labels"]):
+            return True
+        if not rule or not rule.safety_globs:
+            return False
+        names = proj.git("diff", "--no-renames", "--name-only", "-z", record["base"], record["head"])
+        globs = [_glob(g) for g in rule.safety_globs]
+        return any(g.fullmatch(n) for n in names.split("\0") if n for g in globs)
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def release(board: Board, proj: Project, record: dict, pull: dict, labeled: bool,
+            waiting: List[dict]) -> Tuple[dict, List[dict]]:
+    """ADR-0167: the record's release entry for the blockers waiting for a hand check, and the
+    checks of those released; the hosted rows are the head's stored ones."""
+    items = pr_release.decide(record, waiting, proj.hosted_release, _facts(board, proj, record),
+                              _safety(proj, record, pull, labeled))
+    return {"version": pr_release.RELEASE_VERSION, "items": items}, pr_release.checks(waiting, items)
+
+
+def releaser(board: Board, proj: Project, record: dict, pull: dict, labeled: bool,
+             hand_gate: bool) -> Optional[Callable[[List[dict]], Tuple[dict, List[dict]]]]:
+    """The release for the hand-check gate, None unless the project names hosted_release workers,
+    the hosted check is on and a blocker with no hand check waits."""
+    if not (hand_gate and proj.hosted_release and config.HOSTED_CHECK):
+        return None
+    return functools.partial(release, board, proj, record, pull, labeled)
 
 
 def _hosted_source(board: Board, proj: Project, record: dict, blocker: dict) -> Tuple[str, str]:
@@ -188,9 +302,11 @@ def step(board: Board, proj: Project, record: dict, view: dict,
     left = []
     if view["state"] == DONE and config.HOSTED_CHECK:
         blockers = due(board, proj, record, view)
-        left = pr_hosted.step(record, blockers,
+        later = standing(board, proj, record, view) if proj.hosted_release and proj.hand_check_blockers else []
+        left = pr_hosted.step(record, blockers + later,
                               functools.partial(_hosted_source, board, proj, record), save,
-                              decided=decisions.load(proj.decisions))
+                              decided=decisions.load(proj.decisions),
+                              standing={b["finding"] for b in later})
         pr_shadow.step(record, blockers, save, lumo(board, proj, record))
     return _checks_step(board, proj, record, view, spec, save) or (
         f"waiting: hosted check of {len(left)} blockers at {record['head'][:12]}" if left else None)
@@ -254,10 +370,11 @@ def answer(board: Board, check: dict) -> dict:
 
 def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
           confirmed) -> Tuple[dict, dict]:
-    """pr_rules.apply, then each blocker with a check stays a blocker only
-    when its check supports it, and is otherwise a concern; rows gain each
-    check, and the result names in unchecked those whose check gave no
-    verdict. While a check is open or claimed, the view is claimed."""
+    """pr_rules.apply, then each blocker's check: every blocker stays a
+    blocker whatever its check answers (r19: a model's answer may keep a
+    blocker, never drop one); rows gain each check, and the result names in
+    unchecked those whose check gave no verdict. While a check is open or
+    claimed, the view is claimed."""
     view, rows = _apply_checks(board, proj, record, view, labeled, confirmed)
     return pr_hosted.apply(record, view, rows) if view["state"] == DONE else (view, rows)
 
@@ -273,19 +390,10 @@ def _apply_checks(board: Board, proj: Project, record: dict, view: dict, labeled
     pending = [a["task_id"] for a in answers.values() if a["verdict"] == "pending"]
     if pending:
         return {**view, "state": CLAIMED, "checking": pending}, rows
-    blockers, demoted, checks = [], [], []
-    for b in result["blockers"]:
-        got = answers.get(b["finding"])
-        if got is None or got["verdict"] == HOLDS:
-            blockers.append(b)
-        else:
-            demoted.append({**b, "severity": "concern"})
-        if got is not None:
-            checks.append({"finding": b["finding"], "file": b["file"], "quote": b["quote"], **got})
-    concerns = sorted(list(result["concerns"]) + demoted, key=lambda i: i["finding"])
+    checks = [{"finding": b["finding"], "file": b["file"], "quote": b["quote"], **answers[b["finding"]]}
+              for b in result["blockers"] if b["finding"] in answers]
     unchecked = [c["finding"] for c in checks if c["verdict"] not in ANSWERED]
-    return ({**view, "result": {**result, "blockers": blockers, "concerns": concerns,
-                                "unchecked": unchecked}}, {**rows, "checks": checks})
+    return {**view, "result": {**result, "unchecked": unchecked}}, {**rows, "checks": checks}
 
 
 def _check_line(check: dict) -> str:
@@ -293,9 +401,10 @@ def _check_line(check: dict) -> str:
     if check["verdict"] == HOLDS:
         return f"holds: check {task} supported it: {check['reason']}"
     if check["verdict"] in ANSWERED:
-        return f"kept as a concern: check {task} answered {check['verdict']}: {check['reason']}"
+        return (f"holds: check {task} answered {check['verdict']}, and a model's answer never drops "
+                f"a blocker: {check['reason']}")
     why = f": {check['reason']}" if check["reason"] else ""
-    return f"kept as a concern: check {task} gave no verdict ({check['verdict']}{why})"
+    return f"holds: check {task} gave no verdict ({check['verdict']}{why})"
 
 
 def body_lines(rows: dict, line_of) -> List[str]:
@@ -303,13 +412,17 @@ def body_lines(rows: dict, line_of) -> List[str]:
     hosted model and by hand."""
     out = pr_rules.body_lines(rows, line_of)
     if rows.get("checks"):
-        out += ["", "Blockers checked by a second model (a blocker holds only when the check "
-                    "supports it with a quote of its own):", ""]
+        out += ["", "Blockers checked by a second model (every blocker holds whatever the check "
+                    "answers):", ""]
         out += [f"- `{pr_rules._where(c, line_of)}`: {_check_line(c)}" for c in rows["checks"]]
     if rows.get("hosted"):
-        out += ["", "Blockers checked by a hosted model (a blocker holds unless its check "
-                    "refutes it or finds it unclear):", ""]
+        out += ["", "Blockers checked by a hosted model (every blocker holds whatever the check "
+                    "answers):", ""]
         out += [f"- `{pr_rules._where(c, line_of)}`: {pr_hosted.line(c)}" for c in rows["hosted"]]
+    if rows.get("released"):
+        out += ["", "Blockers the hosted check supported, posted without a hand check (its quote "
+                    "is in a changed file at this head):", ""]
+        out += [f"- `{pr_rules._where(c, line_of)}`: {pr_release.line(c)}" for c in rows["released"]]
     if rows.get("hand"):
         out += ["", "Blockers checked by hand at this head (a refuted one is kept as a "
                     "concern):", ""]

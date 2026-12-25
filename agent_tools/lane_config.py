@@ -70,17 +70,31 @@ def precheck(proj) -> dict:
     """The project's optional precheck section: compile_db, a path to the WSL build's compile_commands.json, and
     test_paths, the git globs that name its test files, and generated, the files a generator writes with the command
     that checks each one (generated_files.py), parity, the CI-first checks and their mode (parity_config.py), and
-    checks, the {name, argv} commands that stand in for a repository's missing CI workflow."""
-    section = _paths(proj, "precheck", "compile_db", lists=("test_paths",), raw=("generated", "parity", "checks", "screens"))
+    checks, the {name, argv} commands that stand in for a repository's missing CI workflow, and passed_records, path
+    templates with {sha} (under the main checkout, the git common directory's parent) whose file marks a commit another tool
+    already verified, so a push of it skips the pre-push checks."""
+    section = _paths(proj, "precheck", "compile_db", lists=("test_paths", "passed_records"),
+                     raw=("generated", "parity", "checks", "screens"))
     bad = generated_files.problem(section["generated"]) if "generated" in section else ""
     bad = bad or (parity_config.problem(section["parity"]) if "parity" in section else "")
     if not bad and "checks" in section and precheck_checks.problem(section["checks"]):
         bad = f"checks: {precheck_checks.problem(section['checks'])}"
     if not bad and "screens" in section:
         bad = f"screens: {ui_screens.problem(section['screens'])}" if ui_screens.problem(section["screens"]) else ""
+    for template in section.get("passed_records", []):
+        found = _record_problem(template)
+        bad = bad or (f"passed_records {template!r} {found}" if found else "")
     if bad:
         raise LaneConfigError(f"lanes.json: precheck.{bad}")
     return section
+
+
+def _record_problem(template: str) -> str:
+    if "{sha}" not in template:
+        return "needs {sha}, the pushed commit"
+    if template.startswith(("/", "\\")) or ":" in template or ".." in template.replace("\\", "/").split("/"):
+        return "must be a path inside the checkout, with no .. and no drive"
+    return ""
 
 
 def ui_sources(proj) -> list:
@@ -109,8 +123,14 @@ def status(proj) -> dict:
 
 def tidy(proj) -> dict:
     """The project's optional tidy section: out_dirs, the folders whose files expire (log_dir's parent when absent), and
-    days, out_days, the age in days at which clutter, an idle worktree or an out folder file goes."""
-    return _paths(proj, "tidy", numbers=("days", "out_days"), lists=("out_dirs",))
+    keep, fnmatch globs of branch and worktree folder names the scheduled pass never removes; days, out_days, the age in days at which clutter, an idle worktree or an out folder file goes."""
+    return _paths(proj, "tidy", numbers=("days", "out_days"), lists=("out_dirs", "keep"))
+
+
+def reap(proj) -> dict:
+    """The project's optional reap section: keep, more command line patterns of long-lived services that stay; names, the
+    process names reap may stop in place of its own list; grace_min, how old a parentless process is before it goes."""
+    return _paths(proj, "reap", numbers=("grace_min",), lists=("keep", "names"))
 
 
 def prune(proj) -> dict:
@@ -123,9 +143,14 @@ def _paths(proj, name: str, *keys: str, numbers: tuple = (), lists: tuple = (), 
     if path is None or not path.is_file():
         return {}
     try:
-        section = json.loads(path.read_text(encoding="utf-8")).get(name, {})
-    except (OSError, ValueError, AttributeError):
-        return {}
+        config = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise LaneConfigError(f"{path.name} cannot be read: {exc}") from None
+    except ValueError as exc:
+        raise LaneConfigError(f"{path.name} is not JSON: {exc}") from None
+    if not isinstance(config, dict):
+        raise LaneConfigError(f"{path.name} is an object with a template and a board")
+    section = config.get(name, {})
     if not isinstance(section, dict) or not all(k in raw or _valid(k, v, numbers, lists) for k, v in section.items()):
         raise LaneConfigError(f"{path.name}: {name} is an object of non-empty strings ({', '.join(keys)})"
                               + "".join(f" and a number above 0 ({n})" for n in numbers)

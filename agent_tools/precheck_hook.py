@@ -15,8 +15,43 @@ LOCAL = "pre-push.local"
 ZERO = "0" * 40
 NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
 DEFAULT_BASE = "origin/main"
+SHA = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 KEEPALIVE_OPTIONS = "-o ServerAliveInterval=15 -o ServerAliveCountMax=8"
 KEEPALIVE = f"ssh {KEEPALIVE_OPTIONS}"
+
+
+MIRROR_LINES = (
+    'MIRROR=$(git config --get precheck.mirror 2>/dev/null)',
+    'if [ "$status" = 0 ] && [ -n "$MIRROR" ] && [ "$MIRROR" != "$1" ]; then',
+    '    SPECS=$(while read -r lref lsha rref rsha; do',
+    '        case $lsha in *[!0]*) echo "$lsha:$rref";; *) echo ":$rref";; esac',
+    '    done < "$IN")',
+    '    LOG=$(git rev-parse --git-path precheck-mirror.log)',
+    '    SOURCE=$1',
+    '    DEF=$(git symbolic-ref -q --short "refs/remotes/$1/HEAD" 2>/dev/null); DEF=${DEF#*/}',
+    '    (',
+    '        i=0',
+    '        while :; do',
+    '            PUSH=""; WAIT=""',
+    '            for spec in $SPECS; do',
+    '                sha=${spec%%:*}; ref=${spec#*:}; force=+',
+    '                case $ref in refs/tags/*|refs/heads/main|refs/heads/dev) force=;; esac',
+    '                if [ -z "$sha" ] || { [ -n "$DEF" ] && [ "$ref" = "refs/heads/$DEF" ]; }; then force=; fi',
+    '                case $ref in',
+    '                    refs/heads/*)',
+    '                        cur=$(git rev-parse -q --verify "refs/remotes/$SOURCE/${ref#refs/heads/}" 2>/dev/null)',
+    '                        if [ "$cur" = "$sha" ]; then PUSH="$PUSH $force$spec"; else WAIT="$WAIT $ref"; fi;;',
+    '                    *) PUSH="$PUSH $force$spec";;',
+    '                esac',
+    '            done',
+    '            [ -z "$WAIT" ] || [ "$i" -ge "${PRECHECK_MIRROR_WAIT:-300}" ] && break',
+    '            i=$((i + 1)); sleep 1',
+    '        done',
+    '        [ -z "$WAIT" ] || echo "mirror: not sent to $MIRROR, $SOURCE never took:$WAIT"',
+    '        [ -z "$PUSH" ] || git push --no-verify -q "$MIRROR" $PUSH',
+    '    ) < /dev/null >> "$LOG" 2>&1 &',
+    "fi",
+)
 
 
 class Install(NamedTuple):
@@ -41,7 +76,9 @@ def hook_text(project: str, root: str) -> str:
         f'    "$HERE/{LOCAL}" "$@" < "$IN" || status=$?',
         "fi",
         'PY=$(command -v python3 || command -v python)',
-        'if [ ! -d "$LLMORC_DIR" ]; then',
+        'if [ -s "$IN" ] && ! grep -qvE \'^[^ ]+ 0+ \' "$IN"; then',
+        "    :",
+        'elif [ ! -d "$LLMORC_DIR" ]; then',
         '    echo "precheck: no llmOrchestrator checkout at $LLMORC_DIR (set LLMORC_DIR); this push was not prechecked" >&2',
         'elif [ ! -f "$LLMORC_DIR/agent_tools/precheck.py" ]; then',
         '    echo "llmOrchestrator checkout broken: $LLMORC_DIR has no agent_tools/precheck.py (set LLMORC_DIR); push refused" >&2',
@@ -49,9 +86,12 @@ def hook_text(project: str, root: str) -> str:
         'elif ! WHY=$(PYTHONPATH="$LLMORC_DIR" "$PY" -c "import agent_tools.precheck_hook" 2>&1); then',
         '    echo "llmOrchestrator checkout broken: cannot import precheck from $LLMORC_DIR: $(printf %s "$WHY" | tail -n 1); push refused" >&2',
         "    status=1",
+        f'elif PYTHONPATH="$LLMORC_DIR" "$PY" -m agent_tools precheck --pre-push --reuse-only --remote "$1" --project {project} < "$IN" 2>/dev/null; then',
+        "    :",
         "else",
         f'    PYTHONPATH="$LLMORC_DIR" "$PY" -m agent_tools precheck --pre-push --project {project} < "$IN" || status=$?',
         "fi",
+        *MIRROR_LINES,
         'exit "$status"',
         ""])
 
@@ -109,13 +149,23 @@ def install_hook(repo: str, project: str, apply: bool, run: precheck.Runner = pr
     return Install(path, text, True, f"wrote {path}" + (f"; moved the existing hook to {local.name}" if chain else ""))
 
 
+def parse(line: str) -> Optional[List[str]]:
+    """[local ref, local sha, remote ref, remote sha] of one pre-push stdin line, None when it is not one."""
+    parts = line.split()
+    return parts if len(parts) == 4 and SHA.match(parts[1]) and SHA.match(parts[3]) else None
+
+
+def unread(lines: List[str]) -> List[str]:
+    return [line for line in lines if line.strip() and parse(line) is None]
+
+
 def pushed_ranges(lines: List[str], head: str) -> Tuple[List[str], List[str]]:
     """(ranges to check, notes) from pre-push's stdin: only the checked-out head can be read, each from origin/main as CI does."""
     ranges: List[str] = []
-    notes: List[str] = []
+    notes = [f"cannot read the pushed ref line {line!r}: name the source as a branch or a sha" for line in unread(lines)]
     for line in lines:
-        parts = line.split()
-        if len(parts) != 4:
+        parts = parse(line)
+        if parts is None:
             continue
         ref, local = parts[0], parts[1]
         if local == ZERO:
@@ -139,7 +189,7 @@ def pre_push(repo: str, lines: List[str], compile_db: str = "", run: precheck.Ru
     if code != 0:
         raise precheck.PrecheckError(f"cannot read HEAD in {repo}: {out.strip()[:120]}")
     ranges, notes = pushed_ranges(lines, out.strip())
-    output, status = list(notes), 0
+    output, status = list(notes), 1 if unread(lines) else 0
     for spec in ranges:
         results = check(repo, spec, run, env, compile_db=compile_db, soft=True, test_paths=test_paths,
                         generated=generated, checks=checks, ui_sources=ui_sources, ui_flows=ui_flows,
@@ -148,7 +198,7 @@ def pre_push(repo: str, lines: List[str], compile_db: str = "", run: precheck.Ru
         output += precheck.describe(results)
         status = 1 if precheck.failed(results) else status
     if status:
-        output.append("push refused: fix the failed checks above (git push --no-verify skips this hook)")
+        output.append("push refused: fix the failed checks or the unread ref lines above (git push --no-verify skips this hook)")
     return status, output
 
 

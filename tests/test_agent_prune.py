@@ -19,6 +19,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+import git_template  # noqa: E402
 from agent_tools import __main__ as cli  # noqa: E402
 from agent_tools import prune, prune_install  # noqa: E402
 
@@ -37,22 +38,35 @@ def pull(number, branch, state, head="", base="main", cross=False):
             "isCrossRepository": cross}
 
 
+BOARD_ROWS = ["## Sessions", "", "| Session | Task |", "|---|---|", "| havne2 | feat/row: reading |"]
+TEMPLATE = {}
+
+
+def board_text(lines):
+    return "\n".join(lines) + "\n"
+
+
+def build_case(folder):
+    origin, root = folder / "origin.git", folder / "proj"
+    git(folder, "init", "-q", "--bare", "-b", "main", str(origin))
+    git(folder, "clone", "-q", str(origin), str(root))
+    git(root, "checkout", "-q", "-b", "main")
+    (root / ".gitignore").write_text("*.log\n", encoding="utf-8")
+    (root / "state").mkdir()
+    (root / "state" / "coordination.md").write_text(board_text(BOARD_ROWS), encoding="utf-8")
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "base")
+    git(root, "push", "-q", "origin", "main")
+    git(root, "remote", "set-head", "origin", "main")
+
+
 class Case(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.dir = Path(self.tmp.name).resolve()
         self.origin, self.root = self.dir / "origin.git", self.dir / "proj"
-        git(self.dir, "init", "-q", "--bare", "-b", "main", str(self.origin))
-        git(self.dir, "clone", "-q", str(self.origin), str(self.root))
-        git(self.root, "checkout", "-q", "-b", "main")
-        (self.root / ".gitignore").write_text("*.log\n", encoding="utf-8")
-        (self.root / "state").mkdir()
-        self.write_board(["## Sessions", "", "| Session | Task |", "|---|---|", "| havne2 | feat/row: reading |"])
-        git(self.root, "add", "-A")
-        git(self.root, "commit", "-qm", "base")
-        git(self.root, "push", "-q", "origin", "main")
-        git(self.root, "remote", "set-head", "origin", "main")
+        git_template.copy_into(git_template.build_once(TEMPLATE, "case", build_case)[0], self.dir)
         self.profile = self.dir / "profile"
         self.profile.mkdir()
         self.write_lanes()
@@ -60,7 +74,7 @@ class Case(unittest.TestCase):
         self.proj = SimpleNamespace(name="havne", root=self.root, github="o/p", profile=self.profile)
 
     def write_board(self, lines):
-        (self.root / "state" / "coordination.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        (self.root / "state" / "coordination.md").write_text(board_text(lines), encoding="utf-8")
 
     def write_lanes(self):
         (self.profile / "lanes.json").write_text(json.dumps({
@@ -239,6 +253,14 @@ class LandedByPushTests(Case):
     maxDiff = None
 
     def setup_landed(self):
+        if "landed" not in TEMPLATE:
+            self.build_landed()
+            git_template.snapshot(TEMPLATE, "landed", self.dir, self.pulls)
+            return
+        folder, self.pulls = TEMPLATE["landed"]
+        git_template.copy_into(folder, self.dir)
+
+    def build_landed(self):
         self.branch("feat/pushed")
         _, cherry = self.branch("feat/cherry", push=False)
         partial_dir, first = self.branch("feat/partial", push=False)
@@ -571,7 +593,7 @@ class CommandTests(Case):
         self.assertIn("schtasks /Create /F /TN \"llmorch prune havne\"", out)
         self.assertIn("conhost.exe", out)
         self.assertIn("--headless", out)
-        self.assertIn("prune --project havne --apply", out)
+        self.assertIn("tidy --scheduled --project havne --apply", out)
         self.assertIn('prune --project havne --branch "$branch" --apply', out)
 
     def test_the_task_xml_is_daily_and_hidden(self):

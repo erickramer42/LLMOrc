@@ -16,9 +16,11 @@ sys.path.insert(0, str(_PACKAGE.parent))
 from agent_tools import (  # noqa: E402
     VERSION,
     affected,
+    backup_remote,
     build_log,
     ci,
     ci_cost,
+    config_check,
     conflicts,
     context_cost,
     ctest_log,
@@ -44,6 +46,7 @@ from agent_tools import (  # noqa: E402
     preland,
     prs,
     pytest_log,
+    reap,
     release,
     release_plan,
     restack,
@@ -59,6 +62,7 @@ from agent_tools import (  # noqa: E402
     where,
     why,
 )
+from agent_tools.cli_batch import batch_command  # noqa: E402
 from agent_tools.cli_lanes import (  # noqa: E402
     _json,
     _lane_project,
@@ -500,7 +504,7 @@ def review_command(args) -> int:
     except (review.ReviewError, OSError, ValueError, KeyError, TypeError) as exc:
         print(f"cannot list review items: {exc}", file=sys.stderr)
         return 2
-    status = 1 if any(i.state == review.HOLDS for i in rep.items) else 0
+    status = 1 if any(i.state in review.UNSETTLED for i in rep.items) else 0
     running = args.pr in prs.fixing(proj)
     if args.json:
         return _json(review.as_json(rep) | {"fix_running": running, "digest": review.describe(rep)}, status)
@@ -765,8 +769,8 @@ def followups_command(args) -> int:
     try:
         proj = review.project(args.project)
         cfg = followups.load_config(proj.name, args.config)
-        answer = followups.build(str(proj.root), followups.roadmap_text(cfg), cfg, date.today(),
-                                 fetch=not args.no_fetch, cache=followups.cache_path(proj.name))
+        answer = followups.build_lines(str(proj.root), followups.read_lines(proj.name, cfg), cfg, date.today(),
+                                       fetch=not args.no_fetch, cache=followups.cache_path(proj.name))
     except (followups.FollowupsError, review.ReviewError, OSError, ValueError, KeyError, TypeError) as exc:
         print(f"cannot check the follow-ups: {exc}", file=sys.stderr)
         return 2
@@ -821,7 +825,7 @@ def dispatch(args) -> int:
             "fuzz": fuzz_command, "usage": usage_command, "run": run_command,
             "review": review_command,
             "affected": affected_command, "moves": moves_command, "unslop": unslop_command,
-            "prose-check": prose_check_command, "pr-create": pr_create_command, "weekly-cleanup": weekly_cleanup_command,
+            "prose-check": prose_check_command, "pr-create": pr_create_command, "weekly-cleanup": weekly_cleanup_command, "backup-remote": backup_remote.main,
             "conflicts": conflicts_command, "prs": prs_command,
             "release": release_command, "fix-pr": fix_pr_command,
             "flake-history": flake_history_command, "restack": restack_command, "land": land.main,
@@ -830,8 +834,8 @@ def dispatch(args) -> int:
             "precheck": precheck_command, "pre-land": lambda a: preland.main(a, lambda name: _lane_project(name, github=False)), "mutate-changed": lambda a: mutate_changed.main(a, _lane_project), "owner": owner_command, "adr-next": adr_next_command,
             "lane-status": lane_status_command, "lanes": lanes_command, "prune": prune_command, "tidy": tidy_command,
             "round": round_command, "turn": turn_command, "ui-run": ui_run_command, "health": health_command, "health-digest": health_digest_command,
-            "rules-map": rules_map.main, "context-cost": context_cost.main, "rule-check": rule_checks.main, "roadmap": roadmap.main, "measure": measure.main, "task-tokens": task_tokens.main, "mistakes": mistakes.main, "grades": grades.main, "router": router.main, "doc-check": doc_check.main, "features": features.main,
-            "start": start_command}[args.command](args)
+            "rules-map": rules_map.main, "context-cost": context_cost.main, "rule-check": rule_checks.main, "roadmap": roadmap.main, "measure": measure.main, "task-tokens": task_tokens.main, "mistakes": mistakes.main, "grades": grades.main, "router": router.main, "doc-check": doc_check.main, "config-check": config_check.main, "features": features.main,
+            "reap": reap.main, "start": start_command, "batch": batch_command}[args.command](args)
 
 
 def main(argv=None) -> int:

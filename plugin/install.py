@@ -11,7 +11,7 @@ from typing import Dict, List, NamedTuple, Optional, Tuple
 
 from agent_tools import precheck, trunk
 from plugin import clients, commit_msg_hook, coord_text, exclude, permissions, seed, settings_hooks
-from plugin.hooks import deny_commands
+from plugin.hooks import deny_rules
 from tasks import pr_notify, profile_init
 from tasks.board import Board
 from tasks.projects import REPO_ROOT, CoordinationRule, ProjectError, load_project, projects_path
@@ -510,8 +510,8 @@ def _wanted(root: Path, project: Optional[str], projects_file: Path,
     name, rule = _coordination(root, project, projects_file)
     if rule.deny_file is not None:
         try:
-            deny_commands.load_rules(rule.deny_file)
-        except deny_commands.DenyFileError as exc:
+            deny_rules.load_rules(rule.deny_file)
+        except deny_rules.DenyFileError as exc:
             raise InstallError(str(exc)) from None
     for pattern in replace:
         try:

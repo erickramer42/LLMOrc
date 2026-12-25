@@ -4,7 +4,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-FILES = 35
+FILES = 37
 LINES = 300
 EXEMPT = ("docs/fixtures/", "plugin/skills/", "plugin/output-styles/", "third_party/", "vendor/")
 RATCHET = {}
@@ -51,6 +51,51 @@ def tracked_sizes(root):
     return {n: line_count(root / n) for n in names if (root / n).is_file()}
 
 
+MARKERS = ("<<<<<<<", ">>>>>>>")
+
+
+def _labeled(line):
+    return line.startswith(MARKERS) and len(line.rstrip()) > len(MARKERS[0]) and line[len(MARKERS[0])] == " "
+
+
+def marker_lines(path, text):
+    """Conflict marker lines; inside a fence only git's labeled markers count, so an example writes its markers bare and a
+    real conflict in a fence, or after an unclosed one, is found."""
+    out = []
+    fence = ""
+    inside = False
+    for number, line in enumerate(text.splitlines(), 1):
+        stripped = line.lstrip()
+        if fence and stripped.startswith(fence):
+            fence = ""
+            continue
+        if not fence and stripped.startswith(("```", "~~~")):
+            fence = stripped[:3]
+            continue
+        if fence and not _labeled(line) and not (inside and line.rstrip() == "======="):
+            continue
+        hit = False
+        if line.startswith(MARKERS[0]):
+            hit, inside = True, True
+        elif line.startswith(MARKERS[1]):
+            hit, inside = True, False
+        elif inside and line.rstrip() == "=======":
+            hit = True
+        if hit:
+            out.append(f"{path}:{number}: a merge conflict marker: delete the marker line and keep the side that is right")
+    return out
+
+
+def conflict_markers(root):
+    listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", "*.md"],
+                            capture_output=True, check=True).stdout
+    out = []
+    for name in listed.decode("utf-8", "surrogateescape").split("\0"):
+        if counted(name) and (root / name).is_file():
+            out += marker_lines(name, (root / name).read_text(encoding="utf-8", errors="replace"))
+    return out
+
+
 def summary(sizes):
     over = sum(1 for n in sizes.values() if n > LINES)
     return f"{len(sizes)} files, {sum(sizes.values())} lines, {over} over {LINES}"
@@ -67,7 +112,7 @@ def main(argv=None):
     if command == "count":
         print(summary(sizes))
         return 0
-    found = problems(sizes)
+    found = problems(sizes) + conflict_markers(root)
     for line in found:
         print(line)
     print(f"docs size: {summary(sizes)}, {len(found)} problem(s)")

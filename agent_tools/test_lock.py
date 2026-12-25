@@ -4,12 +4,14 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
+import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from agent_tools import lane_status
+from agent_tools import build_slots, lane_status
 
 POLL_S = 5.0
 WINDOWS = os.name == "nt"
@@ -18,6 +20,13 @@ TICKET = re.compile(r"^(0?)(\d+)-(?:w\d+-)?(\d+)$")
 PS_ROW = re.compile(r"^\s*[A-Za-z]?\s*(\d+)\s+\d+\s+\d+\s+(\d+)\s")
 PS_PROGRAMS = ("ps", "C:/Program Files/Git/usr/bin/ps.exe")
 TABLE_TTL_S = 2.0
+REMOVE_TRIES = 50
+REMOVE_PAUSE_S = 0.02
+WRITE_S = 2.0
+TICKET_GRACE_S = 2.0
+FILETIME_EPOCH = 116444736000000000
+LAST = ("nonce", "turnpid")
+MARKER = "AGENT_TOOLS_TEST_LOCK"
 _memo: list = [0.0, None]
 _program: list = []
 
@@ -41,10 +50,11 @@ def _ps_output() -> str | None:
 
 
 def parse_table(text: str | None) -> dict[int, int] | None:
-    """{MSYS pid: Windows pid} from the MSYS `ps` listing; None when there is no listing."""
+    """{MSYS pid: Windows pid} from the MSYS `ps` listing; None when there is no listing or no row of it parses, so a
+    listing in another shape reads as no table, not as every shell-script holder gone."""
     if not text:
         return None
-    return {int(m.group(1)): int(m.group(2)) for m in map(PS_ROW.match, text.splitlines()) if m}
+    return {int(m.group(1)): int(m.group(2)) for m in map(PS_ROW.match, text.splitlines()) if m} or None
 
 
 def msys_table() -> dict[int, int] | None:
@@ -87,19 +97,89 @@ def _read_int(path: Path) -> int | None:
     return int(text) if text.isdigit() else None
 
 
+def write_file(path: Path, text: str, tries: int = REMOVE_TRIES) -> None:
+    """A holder file written whole: a dot-named file beside it first, then moved over it, tried again while a reader
+    has the old one open (Windows), so a reader sees the old line or the new one, never an empty or missing file."""
+    temp = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}")
+    temp.write_text(text, encoding="utf-8")
+    for _ in range(tries):
+        try:
+            os.replace(temp, path)
+            return
+        except PermissionError:
+            time.sleep(REMOVE_PAUSE_S)
+    temp.unlink(missing_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def write_start(folder: Path, pid: int, start_of=lane_status.start_time) -> None:
+    """The holder's `winstart` file, `<pid> <start time>` for the pid now in `winpid`; none when the start cannot be read."""
+    began = start_of(pid)
+    if began is None:
+        (folder / "winstart").unlink(missing_ok=True)
+        return
+    write_file(folder / "winstart", f"{pid} {began}\n")
+
+
+def _same_start(folder: Path, winpid: int, start_of) -> bool:
+    try:
+        pid, began = (folder / "winstart").read_text(encoding="utf-8").split()
+    except (OSError, ValueError):
+        return True
+    if pid != str(winpid):
+        return True
+    now = start_of(winpid)
+    return now is None or str(now) == began
+
+
 def holder_alive(folder: Path, me: Who, now: float, is_alive=lane_status.alive, windows: bool = WINDOWS,
-                 table=msys_table) -> bool:
-    """Whether the lock folder's holder runs: its `winpid` file first, whoever wrote it; only a holder with none is
-    judged by its pid, off Windows by the OS and on Windows by a fresh MSYS process table, never by `kill -0`."""
+                 table=msys_table, start_of=lane_status.start_time) -> bool:
+    """Whether the lock folder's holder runs: its `winpid` file first, whoever wrote it, and while `winstart` names that
+    pid, only at the start time written there, so a pid another process took is a gone holder; while `turnpid` names
+    the turn that took the lock and that turn runs at its start time, the holder lives too, so a command that just
+    exited before the turn wrote its own pid back is no gone holder. With no `winpid` to read: a folder that names its
+    turn in `turnpid` (a release's remnant, or a lock being written back) lives only while that turn runs and under
+    WRITE_S after the folder last changed; a `winpid` being written (there, unreadable, changed under WRITE_S ago)
+    lives, as does any folder with no `pid` to read under WRITE_S after it changed (one this tool or a shell script is
+    writing); past that a folder with no pid holds nothing: a release's remnant, a taker stopped before its first file
+    was moved in (a dot file alone), or a clear that left a file a reader had open. Any other holder is judged by its
+    pid, off Windows by the OS and on Windows by a fresh MSYS process table, never by `kill -0`."""
     winpid = _read_int(folder / "winpid")
     if winpid is not None:
-        return is_alive(winpid)
+        return (is_alive(winpid) and _same_start(folder, winpid, start_of)) or _turn_alive(folder, winpid, is_alive,
+                                                                                            start_of)
+    young = _young(folder, Who(0, 0, "", WRITE_S), now)
+    if file_text(folder / "turnpid").split()[:1]:
+        return young and _turn_alive(folder, 0, is_alive, start_of)
+    ours = bool(file_text(folder / "nonce")) or not _names(folder)
+    if (young and ours) or _young(folder / "winpid", Who(0, 0, "", WRITE_S), now):
+        return True
     pid = _read_int(folder / "pid")
     if pid is None:
-        return _young(folder, me, now)
+        return young
     if not windows:
         return is_alive(pid)
     return _msys_alive(pid, folder, me, now, table)
+
+
+def _names(folder: Path) -> list[str]:
+    try:
+        return [p.name for p in folder.iterdir()]
+    except OSError:
+        return []
+
+
+def _turn_alive(folder: Path, winpid: int, is_alive, start_of) -> bool:
+    """Whether the turn named in `turnpid` (`<pid> <start time>`, the start left out when it cannot be read), other
+    than the `winpid` already checked, runs at its start time."""
+    parts = file_text(folder / "turnpid").split()
+    if not parts or not parts[0].isdigit() or int(parts[0]) == winpid:
+        return False
+    pid = int(parts[0])
+    if not is_alive(pid):
+        return False
+    now = start_of(pid) if len(parts) > 1 else None
+    return now is None or str(now) == parts[1]
 
 
 def _msys_alive(pid: int, path: Path, me: Who, now: float, table) -> bool:
@@ -118,11 +198,25 @@ def _young(path: Path, me: Who, now: float) -> bool:
         return False
 
 
+def reused(name: str, pid: int, start_of) -> bool:
+    """Whether the Windows pid a ticket names is another process now: one that started more than TICKET_GRACE_S after
+    the ticket was written, so the run that wrote it is gone and its pid was given out again; False when the start
+    cannot be read or no reader is given."""
+    parsed = TICKET.match(name)
+    began = start_of(pid) if parsed and start_of else None
+    if began is None:
+        return False
+    return began > int(parsed.group(2)) // 100 + FILETIME_EPOCH + int(TICKET_GRACE_S * 10 ** 7)
+
+
 def ticket_alive(path: Path, me: Who, now: float, is_alive=lane_status.alive, windows: bool = WINDOWS,
-                 table=msys_table) -> bool:
+                 table=msys_table, start_of=None) -> bool:
+    """Whether the run that wrote a ticket still waits: by the Windows pid in its name, on Windows only while that pid
+    is still the process that wrote it (`reused`), else by the shell pid as the shell scripts check it."""
     found = WINPID.search(path.name)
     if found:
-        return is_alive(int(found.group(1)))
+        pid = int(found.group(1))
+        return is_alive(pid) and not (windows and reused(path.name, pid, start_of))
     parsed = TICKET.match(path.name)
     if parsed and not windows:
         return is_alive(int(parsed.group(3)))
@@ -144,11 +238,32 @@ class Queue:
     table: object = msys_table
     ticket: Path | None = None
     held: Path | None = None
+    last: Path | None = None
+    nonce: str = ""
+    child: str = ""
     said: list = field(default_factory=list)
+    room: object = None
+    start_of: object = lane_status.start_time
+    gone: list = field(default_factory=list)
 
     @property
     def lock(self) -> Path:
         return self.root / f"{self.name}.lock"
+
+    def places(self) -> int:
+        return max(1, self.room()) if self.room else 1
+
+    def lock_at(self, index: int) -> Path:
+        return self.root / build_slots.lock_name(self.name, index)
+
+    def locks(self) -> list[Path]:
+        """Every lock folder of this line on disk, a place past the room it has now included."""
+        stem = re.compile(rf"^{re.escape(self.name)}(?:\.(\d+))?\.lock$")
+        try:
+            found = [(int(m.group(1) or 1), p) for p in self.root.iterdir() if p.is_dir() and (m := stem.match(p.name))]
+        except OSError:
+            return []
+        return [p for _, p in sorted(found)]
 
     @property
     def queue(self) -> Path:
@@ -164,82 +279,277 @@ class Queue:
         except (OSError, IndexError):
             return ""
 
-    def first_ticket(self) -> Path | None:
-        """The oldest live ticket, a priority one (leading 0) first; a dead one is removed on the way."""
+    @property
+    def yields(self) -> Path:
+        """`<name>.yield`: the tickets of runs that wait on another lock and step out of this line meanwhile, each
+        under its own name so it goes back to the place it stood."""
+        return self.root / f"{self.name}.yield"
+
+    @staticmethod
+    def listed(folder: Path) -> list[str]:
+        """The ticket names in a line's folder, sorted; none when it cannot be read."""
         try:
-            names = sorted(p.name for p in self.queue.iterdir() if p.is_file())
+            return sorted(p.name for p in folder.iterdir() if p.is_file())
         except OSError:
-            return None
+            return []
+
+    def first_ticket(self) -> Path | None:
+        """The oldest live ticket, a priority one (leading 0) first, this run's own counted at its place even while
+        it stands aside; a ticket in `.yield` stands in no one's way, and a dead one there or in line is removed."""
+        names = self.listed(self.queue)
+        if self.ticket is not None and self.ticket.name not in names:
+            names = sorted(names + [self.ticket.name])
         now = self.clock()
+        for name in self.listed(self.yields):
+            if self.ticket is None or name != self.ticket.name:
+                path = self.yields / name
+                if not self.ticket_alive(path, now):
+                    discard(path)
         for name in names:
             path = self.queue / name
-            if path == self.ticket or ticket_alive(path, self.me, now, self.is_alive, self.windows, self.table):
+            if path == self.ticket:
                 return path
-            path.unlink(missing_ok=True)
+            if self.ticket_alive(path, now):
+                return path
+            discard(path)
         return None
 
+    def ticket_alive(self, path: Path, now: float) -> bool:
+        """Whether a ticket's run still waits; a ticket whose Windows pid is another process now is noted in `gone`,
+        so a waiter says it took the line over from it."""
+        if ticket_alive(path, self.me, now, self.is_alive, self.windows, self.table, self.start_of):
+            return True
+        found = WINPID.search(path.name)
+        if found and self.is_alive(int(found.group(1))):
+            self.gone.append(f"took the {self.name} line over from {file_text(path) or path.name}: its ticket names "
+                             f"pid {found.group(1)}, another process since, so the run that wrote it is gone")
+        return False
+
+    def say_gone(self, say) -> None:
+        """Each ticket this run removed because its pid is another process now, said once."""
+        for note in self.gone:
+            self.say_once(say, note, note)
+
+    def let_pass(self, on: bool) -> None:
+        """This run's ticket out of the line into `.yield`, its name kept, so every run behind it goes by, a shell
+        script's or an older version's too (on); or back in line at that place (off)."""
+        if self.ticket is None:
+            return
+        aside = self.yields / self.ticket.name
+        try:
+            if on and self.ticket.exists():
+                self.yields.mkdir(parents=True, exist_ok=True)
+                os.replace(self.ticket, aside)
+            elif not on and aside.exists():
+                os.replace(aside, self.ticket)
+        except OSError:
+            pass
+        if not on and not self.ticket.exists():
+            self.queue.mkdir(parents=True, exist_ok=True)
+            self.ticket.write_text(f"{self.me.tree}\n", encoding="utf-8")
+
+    def ready(self, priority: bool) -> bool:
+        """Whether `attempt` would take a place now: first in line and a place free; nothing is taken."""
+        if self.ticket is None or self.held_back(priority) or self.first_ticket() != self.ticket:
+            return False
+        return self.free_places() > 0
+
+    def free_places(self) -> int:
+        """The places no live holder holds now."""
+        return self.places() - sum(1 for folder in self.locks() if self.alive(folder))
+
+    def give_back(self) -> None:
+        """The place held handed to the next in line, and this run's ticket back where it stood."""
+        self.drop_lock()
+        if self.ticket is None and self.last is not None:
+            self.ticket = self.last
+            self.let_pass(False)
+
+    def alive(self, folder: Path) -> bool:
+        return holder_alive(folder, self.me, self.clock(), self.is_alive, self.windows, self.table, self.start_of)
+
+    def owns(self, folder: Path) -> bool:
+        """Whether the folder is still this run's: its `nonce` is the one this run wrote; with no `nonce` left (a
+        release that removed it last), only while no other holder's `winpid` is in it; a folder gone is no one's."""
+        if not folder.is_dir():
+            return False
+        found = file_text(folder / "nonce")
+        if found:
+            return found == self.nonce
+        winpid = file_text(folder / "winpid")
+        return not winpid or winpid in (str(self.me.winpid), self.child)
+
+    def files(self, label: str) -> dict:
+        """The holder's files, `nonce` first so a folder never stands without it while it has others."""
+        began = self.start_of(self.me.winpid)
+        found = {"nonce": self.nonce, "pid": str(self.me.pid), "winpid": str(self.me.winpid)}
+        if began is not None:
+            found["winstart"] = f"{self.me.winpid} {began}"
+        found["turnpid"] = f"{self.me.winpid}{'' if began is None else f' {began}'}"
+        found["tree"] = f"{self.me.tree}{label}"
+        if self.ticket is not None:
+            found["place"] = self.ticket.name
+        return found
+
+    def new_nonce(self) -> str:
+        return uuid.uuid4().hex
+
     def _take(self, folder: Path, label: str) -> bool:
-        if folder.is_dir() and not holder_alive(folder, self.me, self.clock(), self.is_alive, self.windows, self.table):
+        if folder.is_dir() and not self.alive(folder):
             shutil.rmtree(folder, ignore_errors=True)
         try:
             folder.mkdir(parents=True)
         except FileExistsError:
             return False
-        (folder / "pid").write_text(f"{self.me.pid}\n", encoding="utf-8")
-        (folder / "winpid").write_text(f"{self.me.winpid}\n", encoding="utf-8")
-        (folder / "tree").write_text(f"{self.me.tree}{label}\n", encoding="utf-8")
+        self.nonce, self.child = self.new_nonce(), ""
+        for key, text in self.files(label).items():
+            write_file(folder / key, f"{text}\n")
         return True
 
-    def take_lock(self, priority: bool, label: str = "", say=print, what: str = "test lock", command: str = "") -> None:
-        """Waits for the ticket's turn and the lock, held runs out first unless this run is a priority one. A
-        command is recorded with the holder and named in the waiting line, which repeats when the line changes."""
+    def _take_free(self, label: str) -> Path | None:
+        """A free place among those the line has now, taken; None while as many live holders as places hold the
+        line's folders, one past the places it has now counted."""
+        places, live = self.places(), 0
+        for folder in self.locks():
+            if self.alive(folder):
+                live += 1
+            else:
+                shutil.rmtree(folder, ignore_errors=True)
+        if live >= places:
+            return None
+        return next((f for f in map(self.lock_at, range(1, places + 1)) if self._take(f, label)), None)
+
+    def enter(self, priority: bool) -> None:
+        """This run's ticket, written at the end of the line (a priority one ahead of the plain ones)."""
         self.queue.mkdir(parents=True, exist_ok=True)
         stamp = time.time_ns()
         self.ticket = self.queue / f"{'0' if priority else ''}{stamp}-w{self.me.winpid}-{self.me.pid}"
         self.ticket.write_text(f"{self.me.tree}\n", encoding="utf-8")
+
+    def held_back(self, priority: bool) -> bool:
+        return not priority and self.hold.exists()
+
+    def attempt(self, priority: bool, label: str = "", command: str = "") -> bool:
+        """One try at the lock for a run that has a ticket, back in line first if it stood aside: True when it is
+        first in line and took a free place."""
+        self.let_pass(False)
+        os.utime(self.ticket)
+        if self.held_back(priority) or self.first_ticket() != self.ticket:
+            return False
+        taken = self._take_free(label)
+        if taken is None:
+            return False
+        if command:
+            (taken / "cmd").write_text(f"{command}\n", encoding="utf-8")
+        self.held = taken
+        discard(self.ticket)
+        self.last, self.ticket = self.ticket, None
+        return True
+
+    def waiting_text(self, detail: bool) -> str:
+        line = len(set(self.listed(self.queue)) | set(self.listed(self.yields)))
+        return f"{line} in line, held by {self.holder_text(detail)}"
+
+    @property
+    def marker(self) -> str:
+        """`<nonce>@<lock folder>` while this run holds a place, empty otherwise."""
+        return f"{self.nonce}@{self.held}" if self.held is not None and self.nonce else ""
+
+    def child_env(self, env: dict) -> dict:
+        """A command's environment under this lock: the marker a nested build reads to give the lock back while it
+        waits for a build slot or the memory floor."""
+        return {**env, MARKER: self.marker} if self.marker else dict(env)
+
+    def take_lock(self, priority: bool, label: str = "", say=print, what: str = "test lock", command: str = "",
+                  until=None) -> bool:
+        """Waits for the ticket's turn and the lock, held runs out first unless this run is a priority one: True once
+        taken; False, out of line, once `until()` holds while it waits. A command is recorded with the holder and
+        named in the waiting line, which repeats when the line changes."""
+        self.enter(priority)
         while True:
-            os.utime(self.ticket)
-            if not priority and self.hold.exists():
+            taken = self.attempt(priority, label, command)
+            self.say_gone(say)
+            if taken:
+                return True
+            if until is not None and until():
+                self.release()
+                return False
+            if self.held_back(priority):
                 self.say_once(say, "hold", f"held for a priority run ({file_text(self.hold)})")
-            elif self.first_ticket() == self.ticket and self._take(self.lock, label):
-                if command:
-                    (self.lock / "cmd").write_text(f"{command}\n", encoding="utf-8")
-                self.held = self.lock
-                self.ticket.unlink(missing_ok=True)
-                self.ticket = None
-                return
             else:
-                line = len(list(self.queue.iterdir())) if self.queue.is_dir() else 0
-                holder = self.holder_text(detail=bool(command))
-                self.say_once(say, f"lock {line} {holder}" if command else "lock",
-                          f"waiting for the {what} ({line} in line, held by {holder})")
+                text = self.waiting_text(bool(command))
+                self.say_once(say, f"lock {text}" if command else "lock", f"waiting for the {what} ({text})")
             (self.sleep or time.sleep)(POLL_S)
 
     def holder_text(self, detail: bool = False) -> str:
-        """The lock's holder: its tree, and with detail its command and the time it took the lock."""
-        tree = file_text(self.lock / "tree") or "nobody"
-        if not detail or tree == "nobody":
+        """The line's holders: each one's tree, and with detail its command and the time it took the lock."""
+        found = [text for text in (self._holder(folder, detail) for folder in self.locks()) if text]
+        return "; ".join(found) or "nobody"
+
+    def _holder(self, folder: Path, detail: bool) -> str:
+        tree = file_text(folder / "tree")
+        if not detail or not tree:
             return tree
-        command = file_text(self.lock / "cmd")
+        command = file_text(folder / "cmd")
         try:
-            since = datetime.fromtimestamp((self.lock / "tree").stat().st_mtime).strftime("%H:%M")
+            since = datetime.fromtimestamp((folder / "tree").stat().st_mtime).strftime("%H:%M")
         except OSError:
             return tree
         return f"{tree}{' ' + command if command else ''} since {since}"
 
     def mark(self, pid: int | None) -> None:
-        """The running child's pid as the holder's winpid while it runs, ours again after."""
-        if self.held is not None:
-            (self.held / "winpid").write_text(f"{pid or self.me.winpid}\n", encoding="utf-8")
+        """The running child's pid as the holder's winpid while it runs, ours again after, each with its start time;
+        a folder that is no longer this run's (its place lent to the line, taken over, or gone) is left alone. Each file
+        is written whole, so a waiter never reads the holder without a pid."""
+        if self.held is not None and self.owns(self.held):
+            self.child = str(pid) if pid else ""
+            try:
+                write_file(self.held / "winpid", f"{pid or self.me.winpid}\n")
+                write_start(self.held, pid or self.me.winpid, self.start_of)
+            except OSError:
+                pass
 
-    def drop_lock(self) -> None:
+    @property
+    def lent_to(self) -> Path:
+        """`<name>.lent`: for each place a holder lent to a build nested in its command, under the place's ticket name,
+        that build's `<pid> <start time>` (the start left out when it cannot be read) until it takes the place back."""
+        return self.root / f"{self.name}.lent"
+
+    def lend_lost(self) -> bool:
+        """Whether the place this run holds is no longer its own while no live nested build has it on loan: lent to a
+        build that was stopped before it took it back, or cleared by a waiter that read it dead. The loan record is
+        read before and after the folder: one there before and gone after is a build that took the place back meanwhile."""
+        if self.held is None or self.last is None:
+            return False
+        record = self.lent_to / self.last.name
+        before = file_text(record).split()
+        if self.owns(self.held):
+            return False
+        parts = file_text(record).split()
+        if before and not parts:
+            return False
+        if not parts or not parts[0].isdigit() or not self.is_alive(int(parts[0])):
+            return True
+        began = self.start_of(int(parts[0])) if len(parts) > 1 else None
+        return began is not None and str(began) != parts[1]
+
+    def drop_lock(self, say=None) -> None:
+        """The place held removed when it is still this run's; otherwise the ticket a nested run wrote back for it,
+        if any, goes instead, and so does the record of a loan."""
         if self.held is not None:
-            shutil.rmtree(self.held, ignore_errors=True)
+            if self.owns(self.held):
+                remove(self.held, self, say)
+            elif self.last is not None:
+                discard(self.last)
+                discard(self.yields / self.last.name)
+            if self.last is not None:
+                discard(self.lent_to / self.last.name)
             self.held = None
 
     def release(self) -> None:
         if self.ticket is not None:
-            self.ticket.unlink(missing_ok=True)
+            discard(self.ticket)
+            discard(self.yields / self.ticket.name)
             self.ticket = None
         self.drop_lock()
 
@@ -247,6 +557,136 @@ class Queue:
         if key not in self.said:
             self.said.append(key)
             say(f"turn: {text}")
+
+
+PLACE_NAME = re.compile(r"^(.+?)(?:\.\d+)?\.lock$")
+
+
+@dataclass
+class Lent(Queue):
+    """The test lock an enclosing command holds, seen from a nested run: given back to the line while the nested
+    run waits, then taken again at the same ticket place with the holder's own files, so the holder's marker, mark
+    and release work on it as before."""
+    saved: dict = field(default_factory=dict)
+    folder: Path | None = None
+    lender: str = ""
+
+    def new_nonce(self) -> str:
+        return self.nonce
+
+    def files(self, label: str) -> dict:
+        return {"nonce": self.nonce, **{k: v for k, v in self.saved.items() if k != "nonce"}}
+
+    def place(self) -> Path:
+        return self.queue / self.saved.get("place", "")
+
+    def give(self) -> None:
+        """The place handed to the line; the holder's ticket stands aside at the place it had, so it takes the lock
+        again ahead of the runs that came after it. The nested build is named in `<name>.lent` first, so the holder
+        can tell a loan from a place lost."""
+        self.ticket = self.place()
+        self.lent_to.mkdir(parents=True, exist_ok=True)
+        write_file(self.lent_to / self.ticket.name, f"{self.lender}\n")
+        self.yields.mkdir(parents=True, exist_ok=True)
+        (self.yields / self.ticket.name).write_text(f"{self.me.tree}\n", encoding="utf-8")
+        self.held = self.folder
+        self.drop_lock()
+
+    @property
+    def priority(self) -> bool:
+        """Whether the holder's ticket was a priority one (its name starts with `0`)."""
+        return self.saved.get("place", "").startswith("0")
+
+    def reclaim(self, say=print) -> None:
+        """The lock taken again for the holder at its place, with the holder's priority (so past a hold a priority
+        holder took it under), waiting in the test line alone."""
+        self.ticket = self.place()
+        while not self.attempt(self.priority):
+            self.say_gone(say)
+            self.say_once(say, "reclaim", f"taking the test lock back for {self.me.tree} ({self.waiting_text(True)})")
+            (self.sleep or time.sleep)(POLL_S)
+
+    def settle(self) -> None:
+        """The folder is the holder's again, or the holder's to clean up: this run keeps nothing of it, and the loan's
+        record goes."""
+        discard(self.lent_to / self.place().name)
+        self.held = self.ticket = self.last = None
+
+
+def lent(environ: dict, like: Queue) -> Lent | None:
+    """The test lock a command this run sits inside holds, from `AGENT_TOOLS_TEST_LOCK=<nonce>@<lock folder>`: only
+    while the folder holds that nonce, names its ticket place and its holder runs; None otherwise."""
+    nonce, _, path = environ.get(MARKER, "").partition("@")
+    folder = Path(path) if nonce and path else None
+    named = PLACE_NAME.match(folder.name) if folder else None
+    if named is None or file_text(folder / "nonce") != nonce:
+        return None
+    try:
+        saved = {p.name: file_text(p) for p in folder.iterdir() if p.is_file() and not p.name.startswith(".")}
+    except OSError:
+        return None
+    turn = saved.get("turnpid", "").split()[:1]
+    if not saved.get("place") or not turn or not turn[0].isdigit() or not saved.get("pid", "").isdigit():
+        return None
+    me = Who(int(saved["pid"]), int(turn[0]), saved.get("tree", "").split(" (")[0], like.me.stale_s)
+    began = like.start_of(like.me.winpid)
+    q = Lent(folder.parent, named.group(1), me, is_alive=like.is_alive, clock=like.clock, sleep=like.sleep,
+             windows=like.windows, table=like.table, start_of=like.start_of, nonce=nonce, saved=saved, folder=folder,
+             lender=f"{like.me.winpid}{'' if began is None else f' {began}'}")
+    return q if q.alive(folder) else None
+
+
+def _stderr(text: str) -> None:
+    print(text, file=sys.stderr)
+
+
+def remove(folder: Path, owner: "Queue", say=None, tries: int = REMOVE_TRIES) -> None:
+    """The lock folder gone, tried again while a file in it is open: on Windows a file another run is reading is not
+    deleted, and the folder left with this run's `winpid` in it would read as a live holder until the run ends. Its
+    `nonce` goes next to last and `turnpid` last, so what is left names the run that held it and is stale once that
+    run ends; each try first checks the folder is still the owner's, so a next holder's folder is never removed, and a
+    folder another run removed meanwhile ends the release; a folder still there after the tries is said on stderr."""
+    for _ in range(tries):
+        if not folder.is_dir() or not owner.owns(folder):
+            return
+        try:
+            _clear(folder)
+            os.rmdir(folder)
+            return
+        except FileNotFoundError:
+            return
+        except OSError:
+            time.sleep(REMOVE_PAUSE_S)
+    if folder.is_dir() and owner.owns(folder):
+        (say or _stderr)(f"turn: could not remove {folder} after {tries} tries; it reads as held at most until this "
+                         f"run ends")
+
+
+def discard(path: Path, tries: int = REMOVE_TRIES) -> None:
+    """A ticket or record file removed, tried again while a reader has it open (on Windows other runs read the
+    tickets in line each poll); a file still there after the tries stays, and the run goes on."""
+    for _ in range(tries):
+        try:
+            path.unlink(missing_ok=True)
+            return
+        except PermissionError:
+            time.sleep(REMOVE_PAUSE_S)
+        except OSError:
+            return
+
+
+def _clear(folder: Path) -> None:
+    """The folder's files removed, the ones in LAST after every other and in that order, each only once the files
+    before it are gone."""
+    for keep in (LAST, LAST[1:], ()):
+        for path in list(folder.iterdir()):
+            if path.name not in keep:
+                try:
+                    path.unlink() if path.is_file() else shutil.rmtree(path, ignore_errors=True)
+                except OSError:
+                    pass
+        if any(p.name not in keep for p in folder.iterdir()):
+            return
 
 
 def file_text(path: Path) -> str:

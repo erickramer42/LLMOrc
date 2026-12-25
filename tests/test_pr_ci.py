@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -43,7 +44,7 @@ class FakeRuns:
         self.runs, self.jobs, self.calls, self.status = [], {}, [], None
         self.logs, self.reruns = {}, []
 
-    def __call__(self, args, input=None, capture_output=True, env=None, check=False):
+    def __call__(self, args, input=None, capture_output=True, env=None, check=False, timeout=None):
         self.calls.append(list(args))
         path = args[-1]
         if "/jobs?" in path:
@@ -336,6 +337,26 @@ class ResultTests(CiTestCase):
         self.assertEqual(len(self.waiting()), 1)
         self.gh.status, self.gh.runs = None, [run(11, 1), run(12, 2)]
         self.assertEqual(self.poll(4), [f"sent: CI 11,12 dev@{SHA[:12]}: green"])
+
+    def test_a_gh_that_never_returns_or_is_rate_limited_gives_an_error_line_and_keeps_the_waiter(self):
+        def never(args, timeout=None, **kw):
+            if timeout is None:
+                raise AssertionError("a gh call with no timeout can block the pass for good")
+            raise subprocess.TimeoutExpired(args, timeout)
+
+        def limited(args, **kw):
+            return SimpleNamespace(returncode=1, stdout=b"",
+                                   stderr=b"You have exceeded a secondary rate limit (HTTP 403)")
+        self.wait()
+        self.wait(branch="feat/x")
+        for name, hang, want in (("never returns", never, "timed out after 120 s"),
+                                 ("rate limited", limited, "secondary rate limit")):
+            with self.subTest(name), mock.patch.object(self, "gh", mock.Mock(side_effect=hang)):
+                lines = self.poll()
+                self.assertEqual(len(lines), 2, lines)
+                self.assertIn(want, lines[0])
+                self.assertIn("not run", lines[1])
+                self.assertEqual((self.gh.call_count, len(self.waiting()), self.sent), (1, 2, []))
 
     def test_a_named_run_is_waited_on_alone(self):
         self.gh.runs = [run(11, 1), run(12, 2, status="queued")]

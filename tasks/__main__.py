@@ -11,14 +11,17 @@ from pathlib import Path
 from llmorch.profiles import ProfileError
 from tasks import (
     board_handoff,
+    ci_block,
     dispatch,
     escape_loop,
     gh_webhook,
     gh_webhook_service,
+    job_guard,
     keeper,
     main_ci,
     merge_review,
     pool_budget,
+    post_text,
     pr_actions,
     pr_ci,
     pr_decide,
@@ -132,7 +135,7 @@ def _pr_parsers(sub) -> None:
     pa = sub.add_parser("pr-reapprove", help="Approve fix commits that touch only an approval's concern files, "
                         "or a head the approval carries to across a merge of main")
     pd = sub.add_parser("pr-decide", help="Record an owner decision on a review item (ADR-0158): it joins the "
-                        "project's decided rules and stops holding; nothing is posted to GitHub")
+                        "pr-decide record and the decisions log and stops holding; nothing is written to the board or posted to GitHub")
     pd.add_argument("--item", type=int, required=True, help="the item's number in agent_tools review")
     pd.add_argument("--why", required=True, help="the decision, in one or two sentences")
     pc = sub.add_parser("pr-hold-clear", help="Clear a review item the coordinator refuted by hand at the head (ADR-0165); "
@@ -321,8 +324,12 @@ def _session_parsers(sub) -> None:
                     help="save it to this absolute path instead of notify.inbox_file")
     cw = sub.add_parser("ci-wait", help="Wait on the CI of a pushed commit (ADR-0013)")
     cw.add_argument("--project", required=True)
-    cw.add_argument("--session", required=True, metavar="INBOX_FILE",
-                    help="the waiting session's inbox file, as pr-notify-inbox --to saved it")
+    cw.add_argument("--session", metavar="INBOX_FILE",
+                    help="the waiting session's inbox file, as pr-notify-inbox --to saved it (required unless --block)")
+    cw.add_argument("--block", action="store_true",
+                    help="wait in this command and print the result, for a session with no inbox: exit 0 green, 1 red, 2 open")
+    cw.add_argument("--timeout-min", type=float, default=ci_block.TIMEOUT_MIN,
+                    help="--block: give up after this many minutes (default %(default)g)")
     cw.add_argument("--branch", required=True)
     cw.add_argument("--sha", required=True, help="the full commit pushed")
     cw.add_argument("--run-id", type=int, help="wait on this workflow run alone")
@@ -345,7 +352,7 @@ def _session_parsers(sub) -> None:
     lk.add_argument("--config", help="the keeper's JSON config (default lumo_keeper.json beside the repo)")
     lk.add_argument("--dry-run", action="store_true", help="decide and log, never act")
     lk.add_argument("--passes", type=int, help="with watch, stop after this many passes")
-    si = sub.add_parser("services-install", help="Print the scheduled tasks that run the Lumo keeper and the MCP HTTP server at logon, restarted on failure, one instance, no window (ADR-0089)")
+    si = sub.add_parser("services-install", help="Print the scheduled tasks that run the Lumo keeper, the MCP HTTP server and each dispatch project's fill, restarted on failure, one instance, no window (ADR-0089, ADR-0143)")
     si.add_argument("--config", help="the keeper's JSON config passed to its task")
     si.add_argument("--apply", action="store_true", help="register the tasks with schtasks (Windows)")
     vf = sub.add_parser("verify", help="Post a second model's check of each stored blocker")
@@ -358,7 +365,10 @@ def _watch(board: Board, args) -> int:
     """Prints each pass's lines; with --once, exits 1 when a line is an error."""
     while True:
         try:
-            lines = pr_watch.watch_once(board, args.project, drafts=args.drafts)
+            with pr_service.lock(pr_service.paths(board, args.project).lock):
+                lines = pr_watch.watch_once(board, args.project, drafts=args.drafts)
+        except pr_service.Busy as exc:
+            lines = [f"busy: {exc}; nothing posted"]
         except (TaskError, OSError, json.JSONDecodeError) as exc:
             lines = [f"error: {exc}"]
         print("\n".join(lines), flush=True)
@@ -501,10 +511,31 @@ def _ci_watch(board: Board, project: str) -> int:
     return 1 if failed else 0
 
 
+def _ci_block(board: Board, args) -> int:
+    if not pr_ci.SHA.match(args.sha) or not args.branch.strip():
+        print(json.dumps({"error": "--branch and the full 40-character lowercase --sha are needed"}))
+        return 1
+    secret = pr_service.token()
+    try:
+        repo = pr_review.github_project(board, args.project).github
+    except (TaskError, ProjectError, OSError) as exc:
+        print(json.dumps({"error": str(exc)}))
+        return 1
+    job = pr_service.in_job()
+    code, line = ci_block.block(lambda: GitHub(repo, user=True) if job else GitHub(repo, secret), args.branch, args.sha,
+                                args.run_id, args.dispatch, args.timeout_min)
+    print(pr_service.redact(line, secret))
+    return code
+
+
 def _ci(board: Board, args) -> int:
     if args.command == "ci-watch":
         return _ci_watch(board, args.project)
+    if args.block:
+        return _ci_block(board, args)
     try:
+        if not args.session:
+            raise TaskError("ci-wait needs --session <inbox file>, or --block to wait in the command")
         line = pr_ci.waiter(args.session, args.branch, args.sha, args.run_id, datetime.now(), args.dispatch)
         where = pr_ci.register(board, args.project, line)
     except (TaskError, OSError) as exc:
@@ -568,6 +599,7 @@ def _hand_check(board: Board, args) -> dict:
 
 
 def _board_command(board: Board, args) -> dict:
+    job_guard.refuse_command(args.command, args)
     if args.command == "submit":
         payload = {"files": args.files, "question": args.question}
         if args.findings:
@@ -676,6 +708,26 @@ def main(argv=None) -> int:
         return _ci(board, args)
     if args.command in ("stranded", "hand-off"):
         return _hand_off(board, args)
+    if args.command in REPORTS:
+        return _report(board, args)
+    try:
+        out = _board_command(board, args)
+    except post_text.TextHeld as exc:
+        if exc.at:
+            pr_watch.note_held(board, exc)
+        print(json.dumps({"error": str(exc), "held": [f._asdict() for f in exc.findings]}, indent=2, ensure_ascii=False))
+        return 1
+    except (TaskError, ProjectError, OSError, json.JSONDecodeError) as exc:
+        print(json.dumps({"error": str(exc)}))
+        return 1
+    print(json.dumps(out, indent=2, ensure_ascii=False))
+    return 1 if out.get("state") == "failed" or out.get("refused") else 0
+
+
+REPORTS = ("pr-scorecard", "escape-loop", "pr-actions")
+
+
+def _report(board: Board, args) -> int:
     if args.command == "pr-scorecard":
         try:
             print(pr_scorecard.run(board, args.project, args.since, args.json,
@@ -692,22 +744,14 @@ def main(argv=None) -> int:
             print(json.dumps({"error": str(exc)}))
             return 1
         return 0
-    if args.command == "pr-actions":
-        actions = pr_actions.read(pr_actions.path(board, args.project))
-        now = datetime.now().astimezone()
-        pool = pool_budget.current(board, args.project, now)
-        print("\n".join(pr_actions.show(actions, now, args.move, args.red,
-                                        pr_service.STALE_MINUTES,
-                                        main_ci.red_on_main(board, args.project))
-                        + ([pool_budget.describe(pool)] if pool else [])))
-        return 0 if actions else 1
-    try:
-        out = _board_command(board, args)
-    except (TaskError, ProjectError, OSError, json.JSONDecodeError) as exc:
-        print(json.dumps({"error": str(exc)}))
-        return 1
-    print(json.dumps(out, indent=2, ensure_ascii=False))
-    return 1 if out.get("state") == "failed" or out.get("refused") else 0
+    actions = pr_actions.read(pr_actions.path(board, args.project))
+    now = datetime.now().astimezone()
+    pool = pool_budget.current(board, args.project, now)
+    print("\n".join(pr_actions.show(actions, now, args.move, args.red,
+                                    pr_service.STALE_MINUTES,
+                                    main_ci.red_on_main(board, args.project))
+                    + ([pool_budget.describe(pool)] if pool else [])))
+    return 0 if actions else 1
 
 
 if __name__ == "__main__":

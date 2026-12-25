@@ -8,6 +8,7 @@ from typing import Callable, List, Optional, Tuple
 from tasks import (
     kinds,
     pr_carry,
+    pr_hosted,
     pr_intent,
     pr_moves,
     pr_pair,
@@ -15,6 +16,7 @@ from tasks import (
     pr_route,
     pr_rules,
     pr_settled,
+    text_stand_in,
 )
 from tasks.board import Board, TaskError, _now
 from tasks.pr_github import GitHub, NotGreen
@@ -51,9 +53,10 @@ class Resolution(NotEligible):
 
 
 def _posted(board: Board, repo: str, number: int) -> List[dict]:
-    """This pull request's records with a posted review, latest first."""
-    return sorted((r for _, r in pr_records(board, repo, number) if r.get("review")),
-                  key=lambda r: r["review"]["posted_utc"], reverse=True)
+    """This pull request's records with a posted review, latest first, a review held for its text read in place of
+    the posted one (text_stand_in.as_posted), so an approval never carries past it."""
+    shown = (text_stand_in.as_posted(r) for _, r in pr_records(board, repo, number))
+    return sorted((r for r in shown if r.get("review")), key=lambda r: r["review"]["posted_utc"], reverse=True)
 
 
 def _concern_files(board: Board, proj: Project, record: dict) -> List[str]:
@@ -88,6 +91,9 @@ def _fix_base(proj: Project, posted: List[dict], head: str) -> dict:
     if record["review"]["event"] != APPROVE:
         raise NotEligible(f"the latest review this head descends from, at {record['head'][:12]}, "
                           f"is a {record['review']['event']}: run pr-submit")
+    if record["review"].get("text_held"):
+        raise NotEligible(f"the APPROVE at {record['head'][:12]} never posted, its text held for a person: "
+                          "run pr-submit")
     return record
 
 
@@ -111,13 +117,15 @@ def delta_since_approval(board: Board, proj: Project, number: int, pull: dict) -
     as its merge-resolution hunks (the approved head merged with the head's
     merge base with the base branch is what the delta runs from); None when
     the last review is no such approval or the change since it passes the
-    plan's size line (FULL_LINES, half the pull request's lines), so the plan
-    decides."""
+    plan's size line (FULL_LINES, half the pull request's lines), or the
+    approval is unsettled (pr_hosted.unsettled) or predates the review rules
+    (pr_rules.stale_rules), so the plan decides."""
     try:
         head = proj.resolve(pull["head"])
         posted = _posted(board, proj.github, number)
         prior = posted[0] if posted else None
         if (not prior or prior["review"]["event"] != APPROVE or prior["head"] == head
+                or pr_hosted.unsettled(prior) or pr_rules.stale_rules(prior)
                 or proj.git("merge-base", prior["head"], head).strip() != prior["head"]):
             return None
         base = proj.git("merge-base", proj.resolve(pull["base"]), head).strip()
@@ -240,8 +248,9 @@ def reapprove(board: Board, project: str, number: int, gh: Optional[GitHub] = No
     (ADR-0095). A head with the patch-id of an earlier reviewed head, a
     rebase, takes that head's review: an approval re-posted at it, any other
     review kept in a record with no read (ADR-0095). Resolution when the carry
-    waits on a read of the head merge's conflict resolution; anything else
-    needs a full read from pr-submit."""
+    waits on a read of the head merge's conflict resolution; anything else,
+    an unsettled review of any event (pr_hosted.unsettled) included, needs a full read
+    from pr-submit."""
     proj = github_project(board, project)
     gh = gh or GitHub(proj.github)
     pull = _open_pull(gh, number)
@@ -256,6 +265,12 @@ def reapprove(board: Board, project: str, number: int, gh: Optional[GitHub] = No
         prior = same[0] if same else _fix_base(proj, _posted(board, proj.github, number), head)
     except ProjectError as exc:
         raise TaskError(f"{exc}; fetch the pull request's head into the clone") from None
+    if pr_hosted.unsettled(prior):
+        raise NotEligible(f"the review at {prior['head'][:12]} stands on a blocker a hosted "
+                          "answer demoted or a blocker it holds: run pr-submit")
+    if pr_rules.stale_rules(prior):
+        raise NotEligible(f"the review at {prior['head'][:12]} predates review rules {pr_rules.REVIEW_RULES}: "
+                          "run pr-submit")
     if same and same[0]["review"]["event"] != APPROVE:
         kept = pr_patch_id.keep(board, proj, gh, number, head, same[2], prior, same[1])
         if kept:
@@ -278,7 +293,8 @@ def reapprove(board: Board, project: str, number: int, gh: Optional[GitHub] = No
                                         read=False),
               "created_utc": _now(), "task_id": None, "reapproved_from": prior["head"],
               "concern_files": files,
-              "review": _post(gh, proj, number, head, APPROVE, say(got.passed_text()))}
+              "review": {**_post(gh, proj, number, head, APPROVE, say(got.passed_text())),
+                         **pr_rules.rules_of(prior["review"])}}
     _note(record, note)
     if stale:
         record["replaced_read"] = stale.get("task_id")
@@ -300,7 +316,10 @@ def _unposted(path: Path) -> Optional[dict]:
 
 
 def _retire(board: Board, stale: dict, number: int, head: str) -> None:
-    for task_id in (stale.get("task_id"), stale.get("pair_task")):
+    ids = [stale.get("task_id"), stale.get("pair_task"), *(stale.get("group_tasks") or []),
+           (stale.get("full_read") or {}).get("task_id"),
+           *(c["task_id"] for c in (stale.get("checks") or {}).get("items", []))]
+    for task_id in ids:
         if task_id:
             with contextlib.suppress(TaskError):
                 board.withdraw(task_id, f"#{number} at {head[:12]} carries an approval: re-approved with no read")

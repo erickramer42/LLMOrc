@@ -1,6 +1,7 @@
 """Tests of the hosted check of a pull request read's blockers (ADR-0091): supported, refuted, unclear, a failed call and the setting off, through pr-watch; no model."""
 
 import clean_env  # noqa: F401  # isort: skip
+import itertools
 import json
 import sys
 import unittest
@@ -13,10 +14,13 @@ for p in (TESTS.parent, TESTS):
         sys.path.insert(0, str(p))
 
 from llmorch import config, decisions, hosted_check  # noqa: E402
-from tasks import pr_hosted, pr_review, pr_watch  # noqa: E402
-from tasks.pr_review import APPROVE, REQUEST_CHANGES  # noqa: E402
+from tasks import pr_armed_approval, pr_hand_check, pr_hosted, pr_review, pr_rules, pr_watch  # noqa: E402
+from tasks.board import DONE  # noqa: E402
+from tasks.pr_review import REQUEST_CHANGES  # noqa: E402
+from tasks.projects import load_project  # noqa: E402
 from test_hosted_check import CLI_ERROR, GARBLED, REASON, TIMEOUT, Runner, cli  # noqa: E402
 from test_pr_review import NEW_LINE, PullTestCase, blocker  # noqa: E402
+from test_tasks import _git  # noqa: E402
 
 
 class HostedCheckTests(PullTestCase):
@@ -46,18 +50,167 @@ class HostedCheckTests(PullTestCase):
         self.assertEqual((item["finding"], item["verdict"], item["cost_usd"]), (0, "supported", 0.05))
         self.assertEqual(self.record()["hosted"]["summary"]["supported"], 1)
 
-    def test_a_refuted_or_unclear_blocker_becomes_a_concern_and_is_never_dropped(self):
+    def test_a_refuted_or_unclear_blocker_stays_a_blocker(self):
         for name in ("refuted", "unclear"):
             with self.subTest(name):
                 self.setUp()
                 self.blocked_read()
                 self.assertEqual(self.watch(cli(name, quote=NEW_LINE)),
-                                 f"#5 posted: {APPROVE} at {self.head[:12]}")
+                                 f"#5 posted: {REQUEST_CHANGES} at {self.head[:12]}")
                 body = self.fake.posted[-1]["body"]
-                self.assertNotIn("Blockers:\n", body)
-                self.assertIn("Concerns:\n\n- `core/a.cpp:", body)
-                self.assertIn(f"kept as a concern: the hosted check answered {name}: {REASON}", body)
-                self.assertEqual([s["severity"] for s in self.record()["standing"]], ["concern"])
+                self.assertIn("Blockers:\n", body)
+                self.assertIn(f"holds: the hosted check answered {name}, and a hosted answer never drops a "
+                              f"blocker: {REASON}", body)
+                self.assertEqual([s["severity"] for s in self.record()["standing"]], ["blocker"])
+
+    def test_a_stored_demoting_row_of_any_version_keeps_the_blocker(self):
+        b = blocker()
+        view = {"state": DONE, "result": {"blockers": [b], "concerns": []}}
+        for version in (*hosted_check.OLDER_VERSIONS, hosted_check.HOSTED_CHECK_VERSION):
+            with self.subTest(version):
+                row = {"finding": b["finding"], "version": version, "verdict": "refuted", "demoted": True,
+                       "reason": REASON}
+                out, rows = pr_hosted.apply({"hosted": {"items": [row]}}, view, {})
+                self.assertEqual(out, view)
+                self.assertEqual(len(rows["hosted"]), 1)
+
+    def old_demotion(self, **row):
+        path = pr_review.record_path(self.board, "owner/demo", 5, self.head)
+        record = self.record()
+        record["review"]["event"] = pr_review.APPROVE
+        record["standing"] = [{**s, "severity": "concern"} for s in record["standing"]]
+        record["hosted"]["items"] = [{**i, "version": "hc2", "verdict": "refuted", "demoted": True, **row}
+                                     for i in record["hosted"]["items"]]
+        pr_review._save(path, record)
+        return record
+
+    def test_a_review_posted_on_a_pre_hc5_demotion_is_read_as_a_blocker_and_reviewed_again(self):
+        self.blocked_read()
+        self.watch(cli("supported", quote=NEW_LINE))
+        raw = self.old_demotion()
+        self.assertEqual([s["severity"] for s in pr_hosted.restored(raw)["standing"]], ["blocker"])
+        self.assertEqual([s["severity"] for _, r in pr_rules.pr_records(self.board, "owner/demo", 5)
+                          for s in r["standing"]], ["blocker"])
+        proj = pr_review.github_project(self.board, "demo")
+        self.assertIn("reviewed again", pr_armed_approval._blocked(self.board, proj, raw))
+        self.assertEqual(self.watch(cli("supported", quote=NEW_LINE)),
+                         f"#5 posted: {REQUEST_CHANGES} at {self.head[:12]}")
+        record = self.record()
+        self.assertEqual((record["review"]["hosted_restored"], [s["severity"] for s in record["standing"]],
+                          record["hosted"]["items"][0]["was_demoted"]),
+                         (hosted_check.HOSTED_CHECK_VERSION, ["blocker"], "hc2"))
+        self.assertEqual(self.watch(cli("supported", quote=NEW_LINE)),
+                         f"#5 reviewed: {REQUEST_CHANGES} at {self.head[:12]}")
+        self.assertEqual([p["event"] for p in self.fake.posted], [REQUEST_CHANGES] * 2)
+
+    def test_an_approval_on_a_pre_hc5_demotion_carries_to_no_later_head(self):
+        self.blocked_read()
+        self.watch(cli("supported", quote=NEW_LINE))
+        approved = self.old_demotion()
+        self.assertTrue(pr_hosted.unsettled(approved))
+        self.assertEqual(pr_rules.plan(None, [approved], "f" * 40, lambda r: DONE)["read"], "full")
+        self.move_main("merge")
+        self.assertRegex(self.watch(cli("supported", quote=NEW_LINE)), r"^#5 submitted: read \S+ at ")
+        self.assertEqual((self.record()["read"], [p["event"] for p in self.fake.posted]),
+                         ("full", [REQUEST_CHANGES]))
+
+    def move_main(self, how):
+        root, h1 = self.tmp / "proj", self.head
+        _git(root, "checkout", "-q", "-B", "main2", self.main_tip)
+        (root / "OTHER.md").write_text("main moves again\n", encoding="utf-8")
+        _git(root, "add", "OTHER.md")
+        _git(root, "commit", "-qm", "main moves again")
+        self.fake.pull["base"]["sha"] = main2 = _git(root, "rev-parse", "HEAD")
+        _git(root, "checkout", "-q", "-B", "fix", h1)
+        _git(root, *(("merge", "-q", "--no-edit") if how == "merge" else ("rebase", "-q")), main2)
+        self.fake.pull["head"]["sha"] = self.head = _git(root, "rev-parse", "HEAD")
+        message = "merge main" if how == "merge" else "Count ticks"
+        self.fake.commits = ([*self.fake.commits] if how == "merge" else []) + [
+            {"sha": self.head, "commit": {"message": message}}]
+
+    def test_a_rebase_keeps_a_settled_review_with_its_rows_and_reads_an_unsettled_one_again(self):
+        self.blocked_read()
+        self.watch(cli("supported", quote=NEW_LINE))
+        rows = self.record()["hosted"]
+        self.move_main("rebase")
+        self.assertRegex(self.watch(cli("supported", quote=NEW_LINE)), rf"^#5 {REQUEST_CHANGES} kept, no new read")
+        self.assertEqual(self.record()["hosted"], rows)
+        self.setUp()
+        self.blocked_read()
+        self.watch(cli("supported", quote=NEW_LINE))
+        self.old_demotion()
+        record = self.record()
+        record["review"]["event"] = pr_review.COMMENT
+        pr_review._save(pr_review.record_path(self.board, "owner/demo", 5, self.head), record)
+        for listed in self.fake.threads["pulls/5/reviews"]:
+            listed["state"] = "COMMENTED"
+        self.move_main("rebase")
+        self.assertRegex(self.watch(cli("supported", quote=NEW_LINE)), r"^#5 submitted: read \S+ at ")
+        self.assertEqual(self.record()["read"], "full")
+
+    def test_a_blocker_a_person_refuted_after_the_hosted_row_stays_refuted(self):
+        self.configure(hand_check_blockers=True)
+        self.blocked_read()
+        self.watch(cli("supported", quote=NEW_LINE))
+        record = self.record()
+        record["review"] = {"event": pr_review.APPROVE, "id": 1, "posted_utc": "2026-12-01T00:00:00Z", "body": "old"}
+        record["standing"] = [{"finding": 0, "severity": "concern", "file": "core/a.cpp", "quote": NEW_LINE,
+                               "claim": blocker()["claim"]}]
+        record["hosted"]["items"] = [{**i, "version": "hc2", "verdict": "refuted", "demoted": True}
+                                     for i in record["hosted"]["items"]]
+        pr_review._save(pr_review.record_path(self.board, "owner/demo", 5, self.head), record)
+        self.watch(cli("refuted", quote=NEW_LINE))
+        pr_hand_check.check_blocker(self.board, load_project("demo", self.projects), 5, self.head, 0,
+                                    pr_hand_check.REFUTED, "count is bounded by the guard", NEW_LINE)
+        self.assertEqual(self.watch(cli("refuted", quote=NEW_LINE)),
+                         f"#5 posted: {pr_review.APPROVE} at {self.head[:12]}")
+        record = self.record()
+        self.assertEqual([s["severity"] for s in pr_hosted.restored(record)["standing"]], ["concern"])
+        self.assertFalse(pr_hosted.unsettled(record))
+        proj = pr_review.github_project(self.board, "demo")
+        self.assertEqual(pr_armed_approval._blocked(self.board, proj, record), "")
+
+    def test_a_review_replacing_a_restored_one_is_marked_so_it_posts_once(self):
+        stamps = (f"2026-12-24T12:{n // 60:02d}:{n % 60:02d}Z" for n in itertools.count())
+        with mock.patch.object(pr_review, "_now", side_effect=stamps):
+            self.blocked_read()
+            self.watch(cli("supported", quote=NEW_LINE))
+            self.old_demotion()
+            self.watch(cli("supported", quote=NEW_LINE))
+            out = pr_review.review(self.board, "demo", 5, self.gh, refuted={0: "the cap is the spec"})
+            self.assertEqual((out["review"]["event"], out["review"].get("hosted_restored")),
+                             (pr_review.APPROVE, hosted_check.HOSTED_CHECK_VERSION))
+            self.assertRegex(self.watch(cli("supported", quote=NEW_LINE)),
+                             rf"^#5 reviewed: {pr_review.APPROVE} at {self.head[:12]} \(dismissed \d+\)$")
+        self.assertEqual([p["event"] for p in self.fake.posted], [REQUEST_CHANGES] * 2 + [pr_review.APPROVE])
+        self.assertEqual(pr_hosted.decided(self.record()), {0})
+
+    def test_only_a_persons_refutation_of_that_finding_keeps_an_old_demotion_undone(self):
+        text = {n: pr_hosted.text_of(dict(blocker(), claim=f"claim {n}")) for n in range(6)}
+        record = {"review": {"event": pr_review.APPROVE, "hand_checks": [
+                      {"finding": 0, "verdict": "refuted", "source": "hand"},
+                      {"finding": 1, "verdict": "refuted", "source": "settled"},
+                      {"finding": 2, "verdict": "refuted"}, {"finding": 5, "verdict": "confirmed", "source": "hand"}],
+                  "refuted": [{"finding": 3, "source": "hand"}, {"finding": 4, "by": "task_x", "source": "hand"}]},
+                  "hosted": {"items": [{"finding": n, "blocker": text[n], "demoted": True} for n in range(6)]},
+                  "standing": [dict(blocker(), claim=f"claim {n}", severity="concern") for n in range(6)]}
+        self.assertEqual(pr_hosted.decided(record), {0, 3})
+        self.assertEqual([s["severity"] for s in pr_hosted.restored(record)["standing"]],
+                         ["concern", "blocker", "blocker", "concern", "blocker", "blocker"])
+
+    def test_hosted_rows_that_cannot_say_where_a_concern_came_from_get_the_head_reviewed_again(self):
+        for name, record in (("no demoted flag", {"hosted": {"items": [{"finding": 0, "version": "hc2"}]}}),
+                             ("no items", {"hosted": {"items": None}}),
+                             ("a demotion with no blocker text", {"hosted": {"items": [{"demoted": True}]}})):
+            with self.subTest(name):
+                self.assertTrue(pr_hosted.needs_review({**record, "review": {"event": pr_review.APPROVE}}))
+        self.assertFalse(pr_hosted.needs_review({"review": {"event": pr_review.APPROVE}}))
+        self.blocked_read()
+        self.watch(cli("supported", quote=NEW_LINE))
+        self.old_demotion(demoted=None)
+        self.assertEqual(self.watch(cli("supported", quote=NEW_LINE)),
+                         f"#5 posted: {REQUEST_CHANGES} at {self.head[:12]}")
+        self.assertRegex(self.watch(), rf"^#5 reviewed: {REQUEST_CHANGES} at {self.head[:12]}")
 
     def test_a_failed_check_holds_the_review_until_its_tries_are_spent_then_keeps_the_blocker(self):
         for name, answers in (("a timeout", [TIMEOUT, TIMEOUT]), ("garbled", [GARBLED, GARBLED])):
@@ -80,7 +233,7 @@ class HostedCheckTests(PullTestCase):
         self.assertEqual(self.watch(TIMEOUT, TIMEOUT),
                          f"#5 waiting: hosted check of 1 blockers at {self.head[:12]}")
         self.assertEqual(self.watch(cli("refuted", quote=NEW_LINE)),
-                         f"#5 posted: {APPROVE} at {self.head[:12]}")
+                         f"#5 posted: {REQUEST_CHANGES} at {self.head[:12]}")
         item = self.record()["hosted"]["items"][0]
         self.assertEqual((item["verdict"], item["attempts"], item["calls"]), ("refuted", 2, 3))
 
@@ -189,6 +342,28 @@ class RetryTests(unittest.TestCase):
                 self.assertEqual((item["verdict"], item["attempts"]), (verdict, attempts))
                 self.assertEqual(left, waiting)
                 self.assertEqual(len(record["hosted"]["items"]), 1)
+
+    def test_a_stored_row_of_an_older_version_decides_nothing_and_is_checked_again(self):
+        b = blocker()
+        for version in ("hc1", "hc2", "hc2" + decisions.SUFFIX, "hc3"):
+            with self.subTest(version):
+                old = {"finding": b["finding"], "version": version, "blocker": pr_hosted.text_of(b),
+                       "verdict": "refuted", "demoted": True, "quote": "not in the diff",
+                       "reason": "it might be fine", "calls": 1, "cost_usd": 0.04, "secs": 1.0, "attempts": 1}
+                record = {"hosted": {"version": version, "items": [dict(old)], "spent_usd": 0.04}}
+                view = {"state": DONE, "result": {"blockers": [b], "concerns": []}}
+                got, rows = pr_hosted.apply(record, view, {})
+                self.assertEqual((len(got["result"]["blockers"]), len(got["result"]["concerns"])), (1, 0))
+                self.assertEqual(rows["hosted"][0]["verdict"], "stale")
+                self.assertIn(version, pr_hosted.line(rows["hosted"][0]))
+                self.assertEqual(pr_hosted.waiting(record["hosted"], [b]), [b])
+                runner, left = run_step(record, [b], OK)
+                item = record["hosted"]["items"][0]
+                self.assertEqual((len(runner.calls), item["version"], item["verdict"], item["attempts"], left),
+                                 (1, hosted_check.HOSTED_CHECK_VERSION, "supported", 1, []))
+                self.assertEqual(record["hosted"]["version"], hosted_check.HOSTED_CHECK_VERSION)
+                got, _ = pr_hosted.apply(record, view, {})
+                self.assertEqual(len(got["result"]["blockers"]), 1)
 
     def test_a_row_still_waiting_is_returned_and_one_with_no_tries_left_is_not(self):
         record = {}

@@ -31,7 +31,7 @@ REPAIR_DIFF = ("--- a/app/x.cpp\n+++ b/app/x.cpp\n"
 
 class ShippedPromptTests(unittest.TestCase):
     def test_debates_keep_the_v11_3_prompt_and_fingerprint(self):
-        self.assertEqual(debate.PROMPT_VERSION, "v11.3-design-intent")
+        self.assertEqual(debate.PROMPT_VERSION, "v11.4-marked-intent")
         # v14 (0e64900137072695), v15 (d0a576d5de90cb90, pack f4) and v16
         # (dbb1ed45156230be, per-file layer notes) were measured and not
         # shipped (ADR-0002, nineteenth to twenty-first measurements).
@@ -40,7 +40,7 @@ class ShippedPromptTests(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()):
             setup = debate._prepare(diff, "", False)
         self.assertEqual(debate._run_settings(setup, "debate", 3, {})["prompt_fingerprint"],
-                         "1b471637a32f88eb")
+                         "f37872e446c5a8f8")
 
 
 class RepairV13Tests(NoSleep):
@@ -114,6 +114,17 @@ class RepairV13Tests(NoSleep):
         fence = debate.text_sha256(f"{REPAIR_DIFF}\x00")[:16]
         self.assertIn(f"<<<BEGIN DATA {fence}>>>\n{REPAIR_DIFF}", user)
         self.assertTrue(user.endswith(v13[v13.index("\nFINDINGS TO QUOTE"):]))
+
+    def test_the_v13_2_request_sends_no_empty_code_context(self):
+        setup, offered = self.offer()
+        v13_1 = repair.repair_request_v13(setup, REPAIR_DIFF, offered, repair.REPAIR_V13_1_VERSION)
+        user = repair.repair_request_v13(setup, REPAIR_DIFF, offered, repair.REPAIR_V13_2_VERSION)
+        self.assertIn("(none provided)", v13_1)
+        for gone in ("CODE CONTEXT", "(none provided)", setup.layer_note, "material under review"):
+            self.assertNotIn(gone, user)
+        fence = debate.text_sha256(f"{REPAIR_DIFF}\x00")[:16]
+        self.assertIn(f"CODE DIFF:\n<<<BEGIN DATA {fence}>>>\n{REPAIR_DIFF}\n<<<END DATA {fence}>>>\n", user)
+        self.assertTrue(user.endswith(v13_1[v13_1.index("\nFINDINGS TO QUOTE"):]))
 
     def test_the_v12_request_is_unchanged_without_a_diff(self):
         setup, offered = self.offer()
@@ -304,7 +315,7 @@ class RepairCallTests(NoSleep):
         # a template edit changes it.
         self.assertEqual({v: repair.repair_fingerprint(v) for v in repair.VARIANTS},
                          {"v12": "42661b01253e5b13", "v13": "09a782e33e7aa6d6",
-                          "v13.1": "71b3eb178777e3af"})
+                          "v13.1": "71b3eb178777e3af", "v13.2": "2d82f937eb44c194"})
         with mock.patch.object(repair, "REPAIR_TEMPLATE", repair.REPAIR_TEMPLATE + " "):
             self.assertNotEqual(repair.repair_fingerprint("v12"), "42661b01253e5b13")
 

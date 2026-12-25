@@ -3,7 +3,7 @@
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 
 from agent_tools import ci
 from tasks import pr_service, stop_writes
@@ -160,23 +160,40 @@ def _verdict(gh: GitHub, runs: List[dict], now: datetime) -> str:
     return WAIT if UNREAD in kinds else ci.INFRA
 
 
+def _superseded(runs: List[dict], head: Optional[Callable[[], str]]) -> bool:
+    """True when head names the branch's commit now and a run is of another, or
+    head cannot be read."""
+    if head is None:
+        return False
+    try:
+        now = head()
+    except TaskError:
+        return True
+    return any(r.get("head_sha") != now for r in runs)
+
+
 def try_rerun(gh: GitHub, reran: Reran, newest: List[dict], now: Optional[datetime] = None,
-              flake=None) -> str:
+              flake=None, head: Optional[Callable[[], str]] = None) -> str:
     """Reruns the failed jobs of each failed run once when every failed job is
     infra; STARTED when a rerun started, WAIT when it would but for a log GitHub
-    has not yet made readable (the caller decides nothing yet), else "". Each run
-    id is claimed in the shared record before GitHub is asked, so a restart or
-    another watcher never reruns a run twice. A failure that is not infra is rerun
-    the same way when flake (flake_rerun.Flake) finds every failed case flaky on
-    main, and the flake's root-cause task goes once the rerun has started."""
+    has not yet made readable (the caller decides nothing yet), else "". A run is
+    rerun at most once whatever its attempt: one past its first was rerun already,
+    by a watcher or by hand, and each run id is claimed in the shared record before
+    GitHub is asked, so a restart or another watcher never reruns it again. With
+    head (the branch's commit, read from GitHub just before the claim), a run of
+    any other commit is left as it is: a superseded commit's rerun would hold the
+    branch's concurrency group and queue the newest push. A failure that is not
+    infra is rerun the same way when flake (flake_rerun.Flake) finds every failed
+    case flaky on main, and the flake's root-cause task goes once the rerun has
+    started."""
     runs = failed(newest)
-    if not runs or any(str(r["id"]) in reran for r in runs):
+    if not runs or any(str(r["id"]) in reran or _attempt(r) > 1 for r in runs):
         return ""
     got = _verdict(gh, runs, now or _now())
     found = flake.check(runs) if flake is not None and got == "" else None
     if got != ci.INFRA and found is None:
         return got
-    if not reran.claim(runs):
+    if _superseded(runs, head) or not reran.claim(runs):
         return ""
     started = []
     for r in runs:

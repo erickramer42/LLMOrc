@@ -106,8 +106,6 @@ class BuildContextPack(unittest.TestCase):
         self.assertIn("truncated", text.lower())
 
     def test_report_counts_what_the_model_sees(self):
-        # Code review 2026-10-23: the report counted every match, so a
-        # capped or truncated pack read as if it showed them all.
         index = dict(self.INDEX, types=[
             {"name": f"type_{i}_t", "kind": "struct", "members": [],
              "def_file": "core/t.h"} for i in range(rc.MAX_TYPES + 5)])

@@ -3,16 +3,21 @@
 import json
 import re
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 from llmorch import config
 from tasks import (
+    board_records,
     dispatch_event,
+    job_guard,
+    post_text,
     pr_actions,
     pr_armed_approval,
     pr_dismiss,
     pr_full_read,
+    pr_hosted,
     pr_labels,
     pr_lane,
     pr_merged,
@@ -25,9 +30,13 @@ from tasks import (
     pr_repro,
     pr_reread,
     pr_review,
+    pr_rules,
     pr_settle,
+    pr_shadow,
     pr_verify,
     stop_writes,
+    text_release,
+    text_stand_in,
 )
 from tasks.board import CLAIMED, FAILED, OPEN, WITHDRAWN, Board, TaskError
 from tasks.pr_carry import NoCarry
@@ -38,12 +47,13 @@ from tasks.pr_review import Attributed
 from tasks.projects import Project, ProjectError
 
 SHADOW_BY_PR = re.compile(r"shadow-pr-(\d+)")
+SHADOW_CALLER = board_records.SHADOW_CALLER
 NAMES_PR = re.compile(r"(?<![\w])pr-(\d+)(?!\d)")
 READY = "; " + pr_actions.READY
 
 
 def holds_path(board: Board) -> Path:
-    return board.dir.parent / "pr_holds.json"
+    return board.dir.parent / post_text.HOLDS
 
 
 def holds(board: Board, project: str) -> Dict[int, str]:
@@ -54,12 +64,39 @@ def holds(board: Board, project: str) -> Dict[int, str]:
 
 
 def hold(board: Board, project: str, number: int, reason: Optional[str]) -> Dict[int, str]:
-    """Holds a pull request with a reason, or releases it when the reason is None."""
+    """Holds a pull request with a reason, or releases it when the reason is None. A release of a text hold releases
+    the held text, so that the head's step may post that same text once, and keeps a hand or label reason in front of
+    it, which a second release lifts; a held-texts file that cannot be read keeps the hold. A release with no hold set
+    ends a text hold a person released already. A reason given over a text hold replaces the hand part and keeps the
+    text part. A dispatcher job cannot release, re-reason or overwrite a person's hold (one whose reason
+    is not a label's, job_guard)."""
     if reason is not None and not reason.strip():
         raise TaskError("say why the pull request is held")
+    was = holds(board, project).get(number, "")
+    if not (was or "label ").startswith("label "):
+        job_guard.refuse("a change to a person's hold")
+    if reason is None and post_text.TEXT in was:
+        try:
+            post_text.release(board.dir.parent, project, number)
+        except (OSError, ValueError) as exc:
+            raise TaskError(f"the hold stays: {exc}; read the file, then remove it") from None
+        reason = post_text.hand_part(was) or None
+    elif reason is not None and post_text.TEXT in was:
+        reason = post_text.joined(reason, was[was.find(post_text.TEXT):])
+    elif reason is None and not was:
+        try:
+            post_text.end_released(board.dir.parent, project, number)
+        except (OSError, ValueError) as exc:
+            raise TaskError(f"the hold stays: {exc}; read the file, then remove it") from None
+    return _set_hold(board, project, number, reason)
+
+
+def _set_hold(board: Board, project: str, number: int, reason: Optional[str]) -> Dict[int, str]:
     path = holds_path(board)
     data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     entries = data.setdefault(project, {})
+    if not entries.get(str(number), "label ").startswith("label "):
+        job_guard.refuse("a change to a person's hold")
     if reason is None:
         entries.pop(str(number), None)
     else:
@@ -67,6 +104,69 @@ def hold(board: Board, project: str, number: int, reason: Optional[str]) -> Dict
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     return holds(board, project)
+
+
+def _text_held(board: Board, proj: Project, pull: dict, held: post_text.TextHeld) -> str:
+    """A post the text check held: its text recorded and the pull request held for a person, so later passes
+    post nothing until the hold is released; the step's text. The hold is written first and keeps a hand or label
+    reason in front; then a held review's stand-in in the head record (_stand_in), so the head is not approvable
+    whatever comes after, and last the held-texts entry. A file that cannot be read or written never stops the
+    others and is named in the text, the hold then refusing an approval (text_stand_in.refusal_or_hold)."""
+    number = pull["number"]
+    why = post_text.reason(held)
+    if held.standing:
+        why += f"; a REQUEST_CHANGES in fixed words is posted in its place (review {held.standing['id']})"
+    _set_hold(board, proj.name, number, post_text.joined(holds(board, proj.name).get(number), why))
+    try:
+        held.over = ((_head_record(board, proj, pull) or {}).get("review") or {}).get("id")
+        _stand_in(board, proj, pull, held)
+    except (OSError, ValueError) as exc:
+        why += f"; {pr_review.record_path(board, proj.github, number, pull['head']).name} not written: {exc}"
+    try:
+        why += post_text.record(board.dir.parent, proj.name, number, pull["head"], held)
+    except (OSError, ValueError) as exc:
+        why += f"; {post_text.FILE} not written: {exc}"
+    return f"held: {why}"
+
+
+def _stand_in(board: Board, proj: Project, pull: dict, held: post_text.TextHeld) -> None:
+    """Keeps the held review's stand-in in the head record beside the review that stands (text_stand_in), which every
+    approve and carry path reads as the posted event, its fixed-words review included for its dismissal; the routes
+    still run from the posted review, so the one that held runs again."""
+    path = pr_review.record_path(board, proj.github, pull["number"], pull["head"])
+    if not held.event or not path.is_file():
+        return
+    record = json.loads(path.read_text(encoding="utf-8"))
+    text_stand_in.keep(record, held.event, held.what, held.standing, pr_review._now(), held.items,
+                       pr_rules.REVIEW_RULES)
+    pr_review._save(path, record)
+
+
+def note_held(board: Board, held: post_text.TextHeld) -> str:
+    """The hold of a review held outside a pass, as _text_held writes it."""
+    project, number, head = held.at
+    return _text_held(board, pr_review.github_project(board, project), {"number": number, "head": head}, held)
+
+
+def _guarded_step(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int, str], drafts: bool) -> str:
+    """One pull request's step with the text a person released passing check; a text hold stays at a new head, so
+    only a person's release lifts it, never a job's push. A post the text check holds raises TextHeld, which the
+    pass records (_text_held), the head record left as the step saved it before that post but for the held review's
+    stand-in (text_stand_in)."""
+    with post_text.released(board.dir.parent, proj.name, pull["number"], pull["head"],
+                            _head_record(board, proj, pull)):
+        line = _step(board, proj, gh, pull, held, drafts)
+    return line + text_release.unrouted(board, proj, pull, line)
+
+
+def _head_record(board: Board, proj: Project, pull: dict) -> Optional[dict]:
+    """The review record at the head, None when there is none or it cannot be read."""
+    path = pr_review.record_path(board, proj.github, pull["number"], pull["head"])
+    try:
+        record = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+    except (OSError, ValueError):
+        return None
+    return record if isinstance(record, dict) else None
 
 
 def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
@@ -91,7 +191,9 @@ def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
     add(pr_review.fetch(proj, pulls) if fetch else [])
     for pull in pulls:
         try:
-            step = _step(board, proj, gh, pull, held, drafts)
+            step = _guarded_step(board, proj, gh, pull, held, drafts)
+        except post_text.TextHeld as exc:
+            step = _text_held(board, proj, pull, exc)
         except (TaskError, ProjectError) as exc:
             step = f"error: {exc}"
         except stop_writes.WritesStopped as exc:
@@ -100,9 +202,10 @@ def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
         if steps is not None:
             steps[pull["number"]] = {"head": pull["head"], "draft": pull["draft"], "step": step}
     add(_withdraw_ended(board, proj, gh, {pull["number"] for pull in pulls}))
+    add(_withdraw_old_shadows(board, proj))
     add(_merged_told(board, proj, gh, {pull["number"] for pull in pulls}))
     add(_closed_labels(board, proj, gh))
-    shadows(board, proj, pulls)
+    add(shadows(board, proj, pulls))
     add(repros(board, proj, pulls))
     add(pr_review.prune_worktrees(board, proj) + pr_settle.prune(board, proj))
     return lines
@@ -118,24 +221,41 @@ def _entry_saver(path: Path, record: dict, key: str = "shadow") -> Callable[[], 
 
 
 def shadows(board: Board, proj: Project, pulls: List[dict],
-            clock: Callable[[], float] = time.monotonic) -> None:
+            clock: Callable[[], float] = time.monotonic) -> List[str]:
     """After every pull request's step of a pass, the shadow checks of each
     open head whose review has posted (ADR-0097), within one shadow budget
-    for the pass; off unless LLMORCH_SHADOW_CHECKERS names a route."""
+    for the pass that also bounds each local model call; off unless
+    LLMORCH_SHADOW_CHECKERS names a route. One line per head whose shadow
+    work ended in a timeout or an error, naming it."""
     if not config.SHADOW_CHECKERS:
-        return
-    started = clock()
+        return []
+    started, lines = clock(), []
     for pull in pulls:
         left = config.SHADOW_STEP_BUDGET_S - (clock() - started)
         if left <= 0:
-            return
+            break
         path = pr_review.record_path(board, proj.github, pull["number"], pull["head"])
         try:
             record = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
         except (OSError, ValueError):
             continue
         if record.get("review") and (record.get("hosted") or {}).get("items"):
+            before = _shadow_faults(record)
             pr_verify.shadows_after(board, proj, record, _entry_saver(path, record), left)
+            lines += [f"#{pull['number']} shadow: {why}"
+                      for key, why in _shadow_faults(record).items() if key not in before]
+    return lines
+
+
+def _shadow_faults(record: dict) -> Dict[str, str]:
+    """The shadow entry's error and each local row that timed out, keyed by
+    their content, so a pass names only the ones it made."""
+    entry = record.get("shadow") or {}
+    faults = {json.dumps(entry["error"]): f"error: {entry['error']}"} if entry.get("error") else {}
+    for row in entry.get("items", []):
+        if row.get("route") == pr_shadow.LOCAL and "timeout" in str(row.get("error") or ""):
+            faults[json.dumps(row, sort_keys=True)] = f"finding {row['finding']} local check: {row['error']}"
+    return faults
 
 
 def repros(board: Board, proj: Project, pulls: List[dict],
@@ -173,7 +293,9 @@ def watch_pull(board: Board, project: str, number: int, gh: Optional[GitHub] = N
     lines = pr_review.fetch(proj, mine) if mine else []
     for pull in mine:
         try:
-            step = _step(board, proj, gh, pull, held, drafts)
+            step = _guarded_step(board, proj, gh, pull, held, drafts)
+        except post_text.TextHeld as exc:
+            step = _text_held(board, proj, pull, exc)
         except (TaskError, ProjectError) as exc:
             step = f"error: {exc}"
         except stop_writes.WritesStopped as exc:
@@ -253,7 +375,7 @@ def _ready(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
     path = pr_review.record_path(board, proj.github, pull["number"], pull["head"])
     record = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     if (record.get("review") or {}).get("event") != pr_review.APPROVE or record.get(
-            "attribution_hold"):
+            "attribution_hold") or text_stand_in.held(record):
         return ""
     try:
         return READY if gh.checks(pull["head"], proj.unrun_cancels).green else ""
@@ -270,8 +392,8 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> st
             return (f"fetch: {head[:12]} is not in the clone "
                     f"(git fetch origin pull/{number}/head)")
         return _new_head(board, proj, gh, number, head)
-    record = json.loads(path.read_text(encoding="utf-8"))
-    if record["review"]:
+    record = pr_hosted.restored(json.loads(path.read_text(encoding="utf-8")))
+    if record["review"] and not text_stand_in.unposted(record) and not pr_hosted.again(board, proj.github, record):
         dismissed = pr_dismiss.step(board, proj, gh, number, path, record)
         return (_reviewed(board, proj, gh, number, head, path, record) + dismissed
                 + _blocked(board, proj, number, head, record))
@@ -358,14 +480,20 @@ def _blocked(board: Board, proj: Project, number: int, head: str, record: dict) 
 
 def _attributed(board: Board, proj: Project, gh: GitHub, number: int, head: str,
                 matches: list) -> str:
-    """Posts the COMMENT naming the refused lines, unless the same lines were named last time."""
+    """Posts the COMMENT naming the refused lines, unless the same lines were named last time, and keeps it in the
+    head record's attribution reviews, where a stand-in of that COMMENT held for its text sees it posted."""
     where = ", ".join(w for w, _ in matches)
     digest = pr_review.attribution_digest(matches)
     path = board.dir.parent / "pr_attribution.json"
     data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     if data.get(proj.name, {}).get(str(number)) == digest:
         return f"blocked: refused text in {where}; the comment naming it is posted"
-    pr_review.post_attribution(gh, proj, number, head, matches)
+    posted = pr_review.post_attribution(gh, proj, number, head, matches)
+    at = pr_review.record_path(board, proj.github, number, head)
+    if at.is_file():
+        record = json.loads(at.read_text(encoding="utf-8"))
+        record.setdefault("attribution_reviews", []).append(posted)
+        pr_review._save(at, record)
     data.setdefault(proj.name, {})[str(number)] = digest
     path.write_text(json.dumps(data, indent=2), encoding="utf-8")
     return f"blocked: refused text in {where}; posted COMMENT at {head[:12]}"
@@ -472,7 +600,8 @@ def _withdraw_superseded(board: Board, proj: Project, number: int, head: str) ->
         ids = [(record.get("full_read") or {}).get("task_id")]
         ids += [c["task_id"] for c in (record.get("checks") or {}).get("items", [])]
         ids += [c["task_id"] for c in record.get("shadow_copies") or []]
-        if pr_pair.is_union(record) or board.peek(record["task_id"])["state"] in (OPEN, CLAIMED):
+        if (pr_pair.is_union(record) or record.get("group_tasks")
+                or pr_pair.state(board, record) in (OPEN, CLAIMED)):
             ids += [record["task_id"], record.get("pair_task"), *(record.get("group_tasks") or [])]
         for task_id in filter(None, ids):
             if board.peek(task_id)["state"] in (OPEN, CLAIMED):
@@ -485,6 +614,30 @@ def _copy_ids(board: Board, proj: Project, number: int) -> set:
     """The task ids of the shadow copies the pull request's records list."""
     return {c["task_id"] for _, record in pr_review.pr_records(board, proj.github, number)
             for c in record.get("shadow_copies") or [] if c.get("task_id")}
+
+
+def _withdraw_old_shadows(board: Board, proj: Project, now: Optional[datetime] = None) -> List[str]:
+    """Withdraws each open shadow copy posted proj.shadow_minutes or more ago,
+    with its age as the reason, so a route held at its cap cannot queue copies
+    without end (ADR-0056); a claimed copy is being answered and stays."""
+    now = now or datetime.now(timezone.utc)
+    try:
+        rows = board.list(OPEN, limit=1_000_000, poster="*shadow*")
+    except (TaskError, OSError, json.JSONDecodeError) as exc:
+        return [f"error: old shadow copies: {exc}"]
+    gone = []
+    for row in rows:
+        if (row["project"] != proj.name or not SHADOW_CALLER.fullmatch(row["poster"])
+                or not board_records._aged(row["created_utc"], now, proj.shadow_minutes)):
+            continue
+        try:
+            board.withdraw(row["task_id"], f"shadow copy unanswered for {proj.shadow_minutes} min "
+                           f"(shadow_minutes); posted {row['created_utc']}")
+            gone.append(row["task_id"])
+        except TaskError:
+            continue
+    return [f"withdrew {len(gone)} shadow {'copy' if len(gone) == 1 else 'copies'} "
+            f"older than {proj.shadow_minutes} min ({', '.join(gone)})"] if gone else []
 
 
 def _withdraw_ended(board: Board, proj: Project, gh: GitHub, live: set) -> List[str]:

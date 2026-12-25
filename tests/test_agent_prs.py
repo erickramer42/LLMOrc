@@ -18,7 +18,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from agent_tools import __main__ as cli  # noqa: E402
 from agent_tools import prs  # noqa: E402
-from tasks import pr_escalate  # noqa: E402
+from tasks import dispatch_state, pr_escalate  # noqa: E402
 from tasks.pr_github import Checks  # noqa: E402
 
 GITHUB = "owner/app"
@@ -53,7 +53,7 @@ class FakeGh:
         if args[1:3] == ["pr", "list"]:
             return self._ok(self.pulls)
         path = args[4].split(f"repos/{GITHUB}/", 1)[1]
-        if path.endswith("/status"):
+        if path.partition("?")[0].endswith("/status"):
             return self._ok({"statuses": []})
         if "/check-runs?" in path:
             runs = RUNS.get(path.split("/")[1], [])
@@ -117,6 +117,18 @@ class LinesTest(Run):
             "review REQUEST_CHANGES at c3c3c3c3 (not the head) | hold: waiting on a design call",
             "#9 b2b2b2b2 move: owner BLOCKED | red 0 | 1 pending | review APPROVE at the head"])
 
+    def test_a_review_held_for_its_text_reads_as_held_and_not_posted_with_its_text_hold(self):
+        record(self.records, 9, HEAD9, "REQUEST_CHANGES", text_held=True, id=4)
+        (self.records / "text_holds.json").write_text(json.dumps({"app": {
+            "7": {"head": HEAD7, "what": "the comment", "digest": "d", "released": "d", "waits": "checks failed"},
+            "9": {"head": HEAD9, "what": "the REQUEST_CHANGES review", "digest": "e"}}}), encoding="utf-8")
+        _, out, _, _ = self.run_prs("--project", "app")
+        seven, nine = out.splitlines()[1:]
+        self.assertIn("| hold: text check: the comment held for a person at a1a1a1a1a1a1", seven)
+        self.assertIn("move: reviewer", nine)
+        self.assertIn("review REQUEST_CHANGES held for its text at the head, not posted | hold: text check: the "
+                      "REQUEST_CHA", nine)
+
     def test_the_project_excuses_its_unrun_cancels_and_a_bare_repo_excuses_none(self):
         _, out, _, _ = self.run_prs("--project", "app")
         self.assertIn("red 1: tidy | 0 pending, 1 excused", out)
@@ -126,7 +138,12 @@ class LinesTest(Run):
         self.assertIn("no project names it", out.splitlines()[0])
 
     def test_a_pull_request_with_a_live_dispatch_job_says_fix_round_running(self):
-        with mock.patch.object(prs, "fixing", return_value={7}):
+        state_dir = self.dir / "dispatch"
+        for item, pr, state in (("fix-seven", 7, "running"), ("fix-nine", 9, "finished")):
+            rec = dispatch_state.new_record(item, "fix", "t", "m", "low", False, None) | {
+                "pr": pr, "state": state, "runner_pid": os.getpid()}
+            dispatch_state.write(state_dir, rec)
+        with mock.patch.object(prs.dispatch_config, "load", return_value=SimpleNamespace(state_dir=state_dir)):
             _, out, _, _ = self.run_prs("--project", "app")
             _, js, _, _ = self.run_prs("--project", "app", "--json")
         lines = out.splitlines()
@@ -190,6 +207,7 @@ class WhoseTest(unittest.TestCase):
             ("red, even approved at the head", pull("APPROVE", failed=["tidy=failure"]), "author"),
             ("held for the owner", pull(hold=pr_escalate.HOLD + "decide it"), "owner"),
             ("held otherwise", pull("APPROVE", hold="a design call"), "reviewer"),
+            ("an approval held for its text", pull("APPROVE", text_held=True), "reviewer"),
             ("approved at the head", pull("APPROVE"), "owner"),
             ("approved with auto-merge set", pull("APPROVE", auto_merge=True), "checks"),
             ("changes requested at the head", pull("REQUEST_CHANGES"), "author"),

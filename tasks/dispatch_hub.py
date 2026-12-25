@@ -1,23 +1,57 @@
-"""The dispatcher's reads and writes of GitHub through the gh command line; each write checks the stop-writes switch first."""
+"""The dispatcher's GitHub reads and writes through gh; a write checks the prose rules of its text, then stop-writes."""
 
+import contextlib
 import json
 import os
 import re
 import subprocess
 import tempfile
-from typing import Callable, List, Optional
+from pathlib import Path
+from typing import Callable, Iterator, List, Optional, Tuple
 
-from tasks import stop_writes
-from tasks.pr_github import TOKEN_VAR
+from agent_tools import person_review, prose_tells
+from tasks import dispatch_acts, dispatch_env, stop_writes
 
-FIELDS = ("number,state,isDraft,headRefOid,headRefName,files,labels,body,autoMergeRequest,mergeable,"
-          "reviewDecision,statusCheckRollup")
+FIELDS = ("number,state,isDraft,headRefOid,headRefName,files,changedFiles,labels,body,autoMergeRequest,mergeable,"
+          "reviewDecision,statusCheckRollup,author")
 FAILING = ("FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ERROR", "ACTION_REQUIRED")
 PASSING = ("SUCCESS", "SKIPPED", "NEUTRAL")
+STANDING = ("APPROVED", "CHANGES_REQUESTED", "DISMISSED")
+PER_PAGE = 100
+MAX_PAGES = 10
+OPEN_LIMIT = 100
+GH_TIMEOUT_S = 120
 
 
 class HubError(OSError):
     """GitHub could not be read or written; the message says what gh answered."""
+
+
+class TextHeld(HubError):
+    """Text the prose rules hit, held for a person: gh was not run, so nothing posted. A HubError, so every caller's
+    path for a write that failed records it (a blocked job, a drop refused) instead of going on as if it posted."""
+
+    def __init__(self, what: str, findings: List[Tuple[str, prose_tells.Finding]]):
+        self.what, self.findings = what, list(findings)
+        shown = "; ".join(f"{where} line {f.line} {f.rule}: {f.text.strip()[:80]}" for where, f in self.findings[:3])
+        more = f"; {len(self.findings) - 3} more" if len(self.findings) > 3 else ""
+        super().__init__(f"{what} held for a person, nothing posted: {len(self.findings)} text findings: {shown}{more}")
+
+
+def _pull_text(what: str, title: Optional[str], body: str) -> None:
+    """The message rules of a pull request's text over the title, if one, and the body (prose_tells.check_message);
+    the title's Conventional Commits form is left to the pull request text check in CI."""
+    found = [("title", f) for f in prose_tells.check_message(title, subject=False, git_comments=False)] if title else []
+    found += [("body", f) for f in prose_tells.check_message(body, subject=False, git_comments=False)]
+    if found:
+        raise TextHeld(what, found)
+
+
+def _comment_text(what: str, text: str) -> None:
+    """The review rules over a comment (prose_tells.check_review)."""
+    found = [("comment", f) for f in prose_tells.check_review(text)]
+    if found:
+        raise TextHeld(what, found)
 
 
 class Pull(dict):
@@ -31,59 +65,269 @@ class Pull(dict):
             return "pending"
         return "green"
 
+    @property
+    def running(self) -> bool:
+        """Whether a check has not finished, so a failed one may not be all its run will fail."""
+        return any(c.get("status", "COMPLETED") != "COMPLETED" or c.get("state") == "PENDING" for c in self["rollup"])
+
 
 def _armed_by(request: Optional[dict]) -> Optional[str]:
     who = (request or {}).get("enabledBy")
     return who.get("login") if isinstance(who, dict) else who
 
 
+def _login(who: object) -> Optional[str]:
+    login = who.get("login") if isinstance(who, dict) else None
+    return login if isinstance(login, str) and login else None
+
+
+def _number(entry: dict) -> int:
+    number = entry["number"]
+    if not isinstance(number, int) or isinstance(number, bool):
+        raise TypeError("number")
+    return number
+
+
 def _pull(raw: dict) -> Pull:
     return Pull(number=raw["number"], state=raw["state"], draft=bool(raw.get("isDraft")), head=raw.get("headRefOid"),
                 branch=raw.get("headRefName"), files=[f["path"] for f in raw.get("files") or []],
                 labels=[lab["name"] for lab in raw.get("labels") or []], body=raw.get("body") or "",
-                armed=bool(raw.get("autoMergeRequest")), armed_by=_armed_by(raw.get("autoMergeRequest")), mergeable=raw.get("mergeable"),
-                review=raw.get("reviewDecision") or "", rollup=raw.get("statusCheckRollup") or [])
+                armed=bool(raw.get("autoMergeRequest")), armed_by=_armed_by(raw.get("autoMergeRequest")),
+                armed_at=(raw.get("autoMergeRequest") or {}).get("enabledAt"), mergeable=raw.get("mergeable"),
+                review=raw.get("reviewDecision") or "", rollup=raw.get("statusCheckRollup") or [], author=_login(raw.get("author")))
 
 
 class Hub:
-    def __init__(self, repo: str, run: Callable = subprocess.run, token: Optional[str] = None):
-        self.repo, self._run = repo, run
-        self._env = {k: v for k, v in os.environ.items() if k != "GITHUB_TOKEN"}
-        token = os.environ.get(TOKEN_VAR, "") if token is None else token
-        if token.strip():
-            self._env["GH_TOKEN"] = token
+    def __init__(self, repo: str, run: Callable = subprocess.run, acts: Optional[Path] = None):
+        """acts is the dispatcher's state folder, where each pull request write is recorded (dispatch_acts); a write with
+        none refuses, since GitHub would name the user's login for it and a reader would take it for a person's."""
+        self.repo, self._run, self.acts = repo, run, acts
+        # trap: the review account's token never reaches gh here, so every pull request write is the user's own login
+        self._env = {k: v for k, v in os.environ.items() if k not in dispatch_env.GH_TOKEN_VARS}
+        if acts is not None:
+            with contextlib.suppress(OSError):
+                dispatch_acts.begin(acts)
 
     def _gh(self, *args: str) -> str:
         try:
-            out = self._run(["gh", *args], capture_output=True, env=self._env, check=False, text=True, encoding="utf-8")
+            out = self._run(["gh", *args], capture_output=True, env=self._env, check=False, text=True, encoding="utf-8",
+                            timeout=GH_TIMEOUT_S)
         except OSError as exc:
             raise HubError(f"gh could not run: {exc}") from None
+        except subprocess.TimeoutExpired:
+            raise HubError(f"gh {' '.join(args[:2])} gave no answer in {GH_TIMEOUT_S} s") from None
         if out.returncode != 0:
             raise HubError(f"gh {' '.join(args[:2])} failed: {(out.stderr or '').strip()[:300]}")
         return out.stdout or ""
 
     def view(self, number: int) -> Pull:
+        """The pull request; HubError when gh shows fewer changed files than it counts, since the safety globs read them all."""
         try:
-            return _pull(json.loads(self._gh("pr", "view", str(number), "--repo", self.repo, "--json", FIELDS)))
-        except (ValueError, KeyError) as exc:
+            raw = json.loads(self._gh("pr", "view", str(number), "--repo", self.repo, "--json", FIELDS))
+            pull = _pull(raw)
+        except (ValueError, KeyError, TypeError) as exc:
             raise HubError(f"gh pr view {number}: unreadable answer ({type(exc).__name__})") from None
+        count = raw.get("changedFiles")
+        if not isinstance(count, int) or len(pull["files"]) < count:
+            raise HubError(f"gh pr view {number}: {len(pull['files'])} of {count} changed files listed, so the safety globs "
+                           "cannot read them all: a person checks and arms it")
+        return pull
+
+    def merge_sha(self, number: int) -> str:
+        """The commit a merged pull request landed as."""
+        try:
+            sha = json.loads(self._gh("pr", "view", str(number), "--repo", self.repo, "--json", "mergeCommit"))["mergeCommit"]["oid"]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise HubError(f"gh pr view {number}: no merge commit in the answer ({type(exc).__name__})") from None
+        if not isinstance(sha, str) or not sha:
+            raise HubError(f"gh pr view {number}: no merge commit in the answer")
+        return sha
+
+    def _listed(self, what: str, *args: str) -> List[dict]:
+        """gh's answer as a list of objects; HubError for an empty answer, other JSON or an entry that is not an object, since
+        each would read as no entry at all."""
+        try:
+            listed = json.loads(self._gh(*args))
+        except ValueError:
+            listed = None
+        if not isinstance(listed, list) or not all(isinstance(e, dict) for e in listed):
+            raise HubError(f"{what}: unreadable answer (not a list of objects): a person checks it")
+        return listed
+
+    def _pages(self, what: str, path: str) -> List[dict]:
+        """Every entry of a paged REST list, page by page until a short page; HubError past MAX_PAGES, where the newest would be cut."""
+        found: List[dict] = []
+        for page in range(1, MAX_PAGES + 1):
+            listed = self._listed(what, "api", "-X", "GET", f"{path}?per_page={PER_PAGE}&page={page}")
+            found.extend(listed)
+            if len(listed) < PER_PAGE:
+                return found
+        raise HubError(f"{what}: more than {MAX_PAGES * PER_PAGE} entries, so the newest may be unread: a person checks it")
 
     def for_branch(self, branch: str) -> List[int]:
         """The numbers of the open pull requests whose head is the branch."""
+        listed = self._listed("gh pr list", "pr", "list", "--repo", self.repo, "--head", branch, "--state", "open", "--json", "number")
         try:
-            listed = json.loads(self._gh("pr", "list", "--repo", self.repo, "--head", branch, "--state", "open",
-                                         "--json", "number") or "[]")
-            return [p["number"] for p in listed]
-        except (ValueError, KeyError, TypeError) as exc:
+            return [_number(p) for p in listed]
+        except (KeyError, TypeError) as exc:
             raise HubError(f"gh pr list: unreadable answer ({type(exc).__name__})") from None
 
-    def arm(self, number: int) -> None:
+    def open_pulls(self) -> List[dict]:
+        """Every open pull request as its number, branch and changed files; HubError when the list reaches its limit, since the
+        rest would read as none."""
+        listed = self._listed("gh pr list", "pr", "list", "--repo", self.repo, "--state", "open", "--limit", str(OPEN_LIMIT),
+                              "--json", "number,headRefName,files,changedFiles")
+        if len(listed) >= OPEN_LIMIT:
+            raise HubError(f"gh pr list: {len(listed)} open pull requests reach the limit {OPEN_LIMIT}, so some may be unread: "
+                           "close some or a person checks")
+        for p in listed:
+            count, seen = p.get("changedFiles"), p.get("files")
+            if not isinstance(count, int) or not isinstance(seen, list) or len(seen) < count:
+                raise HubError(f"gh pr list: pull request {p.get('number')} lists {len(seen) if isinstance(seen, list) else 0} of "
+                               f"{count} changed files, so its files cannot all be read: a person checks")
+        try:
+            return [{"number": _number(p), "branch": p.get("headRefName") or "", "files": [f["path"] for f in p.get("files") or []]}
+                    for p in listed]
+        except (KeyError, TypeError) as exc:
+            raise HubError(f"gh pr list: unreadable answer ({type(exc).__name__})") from None
+
+    def own(self) -> List[dict]:
+        """The pull request actions on record in the state folder (dispatch_acts); HubError when they cannot be read, since a
+        lost record would read an action of the dispatcher's as a person's."""
+        if self.acts is None:
+            raise HubError("no dispatcher state folder is set, so its own pull request actions cannot be told from a person's")
+        try:
+            return dispatch_acts.read(self.acts)
+        except FileNotFoundError:
+            raise HubError(f"the dispatcher's action record {dispatch_acts.path(self.acts)} is missing, so its own pull request "
+                           "actions cannot be told from a person's") from None
+        except OSError as exc:
+            raise HubError(f"the dispatcher's action record: {exc}") from None
+
+    def _can_note(self, action: str) -> None:
+        if self.acts is None:
+            raise HubError(f"dispatch {action}: no dispatcher state folder is set to record it in, so it is not taken")
+
+    def _note(self, number: int, action: str, head: Optional[str] = None, ref: Optional[str] = None,
+              at: Optional[str] = None) -> str:
+        self._can_note(action)
+        try:
+            return dispatch_acts.record(self.acts, number, head, action, ref=ref, at=at)
+        except OSError as exc:
+            raise HubError(f"dispatch {action} on #{number}: the dispatcher's action record could not be written: {exc}") from None
+
+    def readied_by(self, number: int) -> List[Tuple[str, Optional[str]]]:
+        """(login, time) for each mark of the pull request ready for review, oldest event first. HubError for a ready event
+        with no actor login, since it would read as no one readying it."""
+        what = f"gh api issues/{number}/events"
+        found = []
+        for event in self._pages(what, f"repos/{self.repo}/issues/{int(number)}/events"):
+            if event.get("event") != "ready_for_review":
+                continue
+            login = _login(event.get("actor"))
+            if not login:
+                raise HubError(f"{what}: a ready_for_review event names no actor login: a person checks it")
+            at = event.get("created_at")
+            found.append((login, at if isinstance(at, str) else None))
+        return found
+
+    def person_reviews(self, number: int, login: str, head: str) -> List[dict]:
+        """The login's reviews at the head that comment or ask for changes, each with its inline comments."""
+        base = f"repos/{self.repo}/pulls/{int(number)}"
+        reviews = self._pages(f"gh api pulls/{number}/reviews", f"{base}/reviews")
+        if not person_review.at_head(reviews, [], login, head):
+            return []
+        return person_review.at_head(reviews, self._pages(f"gh api pulls/{number}/comments", f"{base}/comments"), login, head)
+
+    def change_heads(self, number: int) -> List[str]:
+        """The head each reviewer's standing request for changes was made at: a reviewer's newest approval, request or dismissal
+        decides, a comment does not. HubError for a standing review with no reviewer login or a request with no head, since either
+        would read as no request at the head."""
+        what = f"gh api pulls/{number}/reviews"
+        latest = {}
+        for r in self._pages(what, f"repos/{self.repo}/pulls/{int(number)}/reviews"):
+            if r.get("state") not in STANDING:
+                continue
+            who = (r.get("user") if isinstance(r.get("user"), dict) else {}).get("login")
+            if not isinstance(who, str) or not who:
+                raise HubError(f"{what}: a {r['state']} review names no reviewer login: a person checks it")
+            latest[who] = r
+        heads = [r.get("commit_id") for r in latest.values() if r["state"] == "CHANGES_REQUESTED"]
+        if not all(isinstance(h, str) and h for h in heads):
+            raise HubError(f"{what}: a request for changes names no head commit: a person checks it")
+        return heads
+
+    def commits(self, number: int) -> List[Tuple[str, str]]:
+        """The pull request's commits as (sha, committed date), oldest first."""
+        try:
+            raw = json.loads(self._gh("pr", "view", str(number), "--repo", self.repo, "--json", "commits"))
+            return [(c["oid"], c["committedDate"]) for c in raw["commits"]]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise HubError(f"gh pr view {number}: unreadable answer ({type(exc).__name__})") from None
+
+    def _auto(self, number: int) -> Tuple[bool, Optional[str]]:
+        """Whether GitHub shows the pull request's auto-merge armed, and its arm time; HubError when it cannot be read or
+        names an armed request with no readable time."""
+        try:
+            request = json.loads(self._gh("pr", "view", str(number), "--repo", self.repo, "--json", "autoMergeRequest"))[
+                "autoMergeRequest"]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise HubError(f"gh pr view {number}: unreadable auto-merge answer ({type(exc).__name__})") from None
+        if not request:
+            return False, None
+        at = request.get("enabledAt") if isinstance(request, dict) else None
+        if not isinstance(at, str) or dispatch_acts._at(at) is None:
+            raise HubError(f"gh pr view {number}: auto-merge is armed with no readable arm time")
+        return True, at
+
+    def arm(self, number: int, method: str = "merge", head: Optional[str] = None) -> None:
+        """Arms auto-merge, recorded first, so an arm that lands while its record is lost cannot happen, then reads GitHub's
+        arm time back onto a confirm line, which is what makes the arm the dispatcher's. When gh fails, the read-back
+        decides: not armed is recorded void, armed is confirmed, and an unreadable state leaves the arm live and
+        unconfirmed, which reads as unknown."""
         stop_writes.check("dispatch arm", repo=self.repo)
-        self._gh("pr", "merge", str(number), "--repo", self.repo, "--auto", "--merge")
+        with self._pr_lock(number, dispatch_acts.ARM):
+            mark = self._note(number, dispatch_acts.ARM, head)
+            try:
+                self._gh("pr", "merge", str(number), "--repo", self.repo, "--auto", f"--{method}")
+            except HubError:
+                with contextlib.suppress(HubError):
+                    armed, at = self._auto(number)
+                    self._note(number, dispatch_acts.CONFIRM if armed else dispatch_acts.VOID, head, mark, at)
+                raise
+            with contextlib.suppress(HubError):
+                armed, at = self._auto(number)
+                if armed:
+                    self._note(number, dispatch_acts.CONFIRM, head, mark, at)
+
+    @contextlib.contextmanager
+    def _pr_lock(self, number: int, action: str) -> Iterator[None]:
+        """The pull request's lock across an arm or disarm and its read-back; HubError, and no action, when another
+        dispatcher process holds it past dispatch_acts.ARM_LOCK_WAIT_S."""
+        self._can_note(action)
+        with contextlib.ExitStack() as stack:
+            try:
+                stack.enter_context(dispatch_acts.arm_lock(self.acts, number))
+            except OSError as exc:
+                raise HubError(f"dispatch {action} on #{number}: its pull request lock was not taken within "
+                               f"{dispatch_acts.ARM_LOCK_WAIT_S:.0f} s, so it is not taken: {exc}") from None
+            yield
+
+    def _last_arm(self, number: int) -> Tuple[Optional[str], Optional[str]]:
+        try:
+            arms = dispatch_acts.live_arms(self.own(), number)
+        except HubError:
+            return None, None
+        return (arms[-1].get("id"), arms[-1].get("head")) if arms else (None, None)
 
     def disarm(self, number: int) -> None:
+        """Turns auto-merge off, recorded once gh says it did and naming the recorded arm it ends, so a failed disarm leaves the
+        arm on record as the dispatcher's and a disarm line naming no arm ends none."""
         stop_writes.check("dispatch disarm", repo=self.repo)
-        self._gh("pr", "merge", str(number), "--repo", self.repo, "--disable-auto")
+        with self._pr_lock(number, dispatch_acts.DISARM):
+            ref, head = self._last_arm(number)
+            self._gh("pr", "merge", str(number), "--repo", self.repo, "--disable-auto")
+            self._note(number, dispatch_acts.DISARM, head, ref)
 
     def _with_body(self, text: str, *args: str) -> str:
         with tempfile.TemporaryDirectory() as folder:
@@ -93,20 +337,37 @@ class Hub:
             return self._gh(*args, "--body-file", path)
 
     def create(self, branch: str, title: str, body: str, base: str, labels: List[str]) -> int:
-        """A draft pull request for the branch with the labels; its number."""
+        """A draft pull request for the branch with the labels; its number. A title or body the rules hit raises TextHeld."""
+        _pull_text(f"the pull request for {branch}", title, body)
         stop_writes.check("dispatch create", repo=self.repo)
+        self._can_note(dispatch_acts.CREATE)
         extra = [a for label in labels for a in ("--label", label)]
         out = self._with_body(body, "pr", "create", "--repo", self.repo, "--head", branch, "--base", base,
                               "--title", title, "--draft", *extra)
         found = re.search(r"/pull/(\d+)", out)
         if not found:
             raise HubError(f"gh pr create: no pull request number in the answer: {out.strip()[:200]}")
+        self._note(int(found.group(1)), dispatch_acts.CREATE)
         return int(found.group(1))
+
+    def close(self, number: int, comment: str) -> None:
+        """Closes the pull request with the comment; a comment the rules hit raises TextHeld and leaves it open."""
+        _comment_text(f"the comment closing #{number}", comment)
+        stop_writes.check("dispatch close", repo=self.repo)
+        self._can_note(dispatch_acts.CLOSE)
+        self._gh("pr", "close", str(number), "--repo", self.repo, "--comment", comment)
+        self._note(number, dispatch_acts.CLOSE)
 
     def label(self, number: int, name: str) -> None:
         stop_writes.check("dispatch label", repo=self.repo)
+        self._can_note(dispatch_acts.LABEL)
         self._gh("pr", "edit", str(number), "--repo", self.repo, "--add-label", name)
+        self._note(number, dispatch_acts.LABEL)
 
     def edit_body(self, number: int, body: str) -> None:
+        """Writes the pull request's body; a body the rules hit raises TextHeld and the old body stays."""
+        _pull_text(f"the body of #{number}", None, body)
         stop_writes.check("dispatch edit body", repo=self.repo)
+        self._can_note(dispatch_acts.EDIT)
         self._with_body(body, "pr", "edit", str(number), "--repo", self.repo)
+        self._note(number, dispatch_acts.EDIT)

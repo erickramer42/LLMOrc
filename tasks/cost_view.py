@@ -8,7 +8,7 @@ from statistics import median
 from typing import Dict, List, Optional
 
 from scripts import token_burn
-from tasks import pool_budget
+from tasks import pool_budget, profile_pin
 from tasks.board import Board, TaskError
 from tasks.board_records import _finished_utc
 from tasks.projects import projects_path
@@ -111,7 +111,7 @@ def projects(board: Board) -> dict:
 def pool_prefix(board: Board, project: str) -> Optional[str]:
     """The prefix of the project's pool workers' names, None without a pool."""
     try:
-        entry = json.loads(Path(board.projects_file or projects_path()).read_text(
+        entry = json.loads(profile_pin.read_path(Path(board.projects_file or projects_path())).read_text(
             encoding="utf-8"))["projects"][project]["pool"]["workers"]
     except (OSError, ValueError, KeyError, TypeError):
         return None

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from agent_tools import VERSION
+from tasks import profile_pin
 from tasks.projects import ProjectError, projects_path
 
 
@@ -34,6 +35,8 @@ class Context:
         """Tracked files with a suffix (a git checkout) or else every file not in a build, vendor or git folder."""
         if (self.root / ".git").exists():
             done = subprocess.run(["git", "ls-files", "-z"], cwd=self.root, capture_output=True, check=False)
+            if done.returncode:
+                raise ValueError(f"cannot list the files of {self.root}: {done.stderr.decode('utf-8', 'replace').strip()}")
             names = [n for n in done.stdout.decode("utf-8", "replace").split("\0") if n]
         else:
             names = [p.relative_to(self.root).as_posix() for p in sorted(self.root.rglob("*"))
@@ -55,7 +58,7 @@ class Context:
 def entries() -> dict:
     path = projects_path()
     try:
-        return json.loads(path.read_text(encoding="utf-8")).get("projects", {})
+        return json.loads(profile_pin.read_path(path).read_text(encoding="utf-8")).get("projects", {})
     except (OSError, ValueError):
         raise RuleChecksError(f"cannot read {path}: copy examples/projects.example.json and name your projects") from None
 
@@ -93,7 +96,7 @@ def project_checks(args, root: Path) -> dict:
     if not isinstance(rel, str) or not rel.strip():
         raise RuleChecksError(f'{name} has no rule_checks file: add "rule_checks": "<path>.py" to its entry in '
                               f"projects.json, a Python file that defines CHECKS")
-    return checks_of((projects_path().parent / rel.strip()).resolve())
+    return checks_of(profile_pin.read_path((projects_path().parent / rel.strip()).resolve()))
 
 
 def load_root(project: str) -> Path:

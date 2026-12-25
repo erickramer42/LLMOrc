@@ -6,12 +6,13 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from llmorch.diff_reader import IDENT, code_like
-from tasks import kinds, pr_split_claims
+from tasks import job_guard, kinds, pr_hand_check, pr_hosted, pr_split_claims, text_stand_in
 from tasks.board import DONE, Board, TaskError
 from tasks.projects import Project, ProjectError, _glob
 from tasks.quotes import quote_lines
 
-REVIEW_RULES = "r17"
+REVIEW_RULES = "r19"
+SETTLED_RULES = 19
 AFTER_FIRST = "a concern after the first posted review does not hold this one"
 SIDE_B = 2 * kinds.MAX_FINDINGS
 SCOPED = 2 * SIDE_B
@@ -90,8 +91,12 @@ def plan(proj: Project, records: List[dict], head: str, state_of: Callable[[dict
     the findings that stood after it; full when that head is not an ancestor,
     the commits since it hold a merge or change nothing, it kept no standing
     list, or the changed lines since the last done and reviewed full read pass
-    FULL_LINES or half of the pull request's pr_lines."""
-    reads = [r for r in records if r.get("task_id") and r["head"] != head]
+    FULL_LINES or half of the pull request's pr_lines. The findings are read
+    with every pre-hc5 hosted demotion undone (pr_hosted.restored), and a
+    last read whose posted review stands on such a demotion, or whose hosted
+    rows cannot say where a concern came from (pr_hosted.needs_review),
+    or whose review predates review rules r19 (stale_rules), gives a full read."""
+    reads = [text_stand_in.as_posted(r) for r in records if r.get("task_id") and r["head"] != head]
     number = len(reads) + 1
     full = {"read": "full", "round": number}
     if number == 1 or labeled:
@@ -100,7 +105,9 @@ def plan(proj: Project, records: List[dict], head: str, state_of: Callable[[dict
     kept = [r for r in done if "standing" in r]
     if not kept:
         return full
-    last = max(kept, key=_latest)
+    last = pr_hosted.restored(max(kept, key=_latest))
+    if pr_hosted.stale_demotions(last)[1] or pr_hosted.needs_review(last) or stale_rules(last):
+        return full
     try:
         if (proj.git("merge-base", last["head"], head).strip() != last["head"]
                 or proj.git("rev-list", "--merges", f"{last['head']}..{head}").strip()
@@ -111,6 +118,24 @@ def plan(proj: Project, records: List[dict], head: str, state_of: Callable[[dict
         return full
     return {"read": "delta", "round": number, "delta_from": last["head"],
             "earlier_findings": [{k: f[k] for k in STANDING_KEYS} for f in last["standing"]]}
+
+
+def stale_rules(record: dict) -> bool:
+    """Whether the record's posted review predates review rules r19, or names none: before r19 a
+    settled comment could keep a blocker as a concern, so its standing is not carried and its
+    approval is not taken (ADR-0094). A held text's stand-in records the rules it was written
+    under (text_stand_in.keep); one that names none keeps its standing, as its blockers stand."""
+    review = record.get("review") or {}
+    rules = str(review.get("review_rules") or "")
+    if review.get("text_held") and not rules:
+        return False
+    return not (rules[1:].isdigit() and int(rules[1:]) >= SETTLED_RULES)
+
+
+def rules_of(review: dict) -> dict:
+    """The review rules field of a review whose standing a later approval carries as it stood (a re-approval or an
+    owner-armed approval), so stale_rules reads that approval as current as the review it carries."""
+    return {"review_rules": review["review_rules"]} if review.get("review_rules") else {}
 
 
 def _latest(record: dict) -> Tuple[str, int]:
@@ -132,6 +157,17 @@ def _grown(proj: Project, done: List[dict], head: str, pr_lines: int) -> bool:
         return True
     lines = proj.diff(max(fulls, key=_latest)["head"], head)[2]
     return lines > FULL_LINES or 2 * lines > pr_lines > 0
+
+
+QUOTE_UNREAD = re.compile(r"^the \w+ is not in |^'.*' is not one of the task's |could not be read: |"
+                          r"changed since the claim; its quotes cannot be checked$")
+
+
+def unread_blocker(item: Optional[dict], why: str) -> bool:
+    """Whether an unverified finding is a blocker the board left unverified only because its quote
+    could not be read at the commit (r19), which holds the review as an unchecked quote does; a
+    hedge or a claim naming code outside its hunk releases it."""
+    return item is not None and item.get("severity") == "blocker" and bool(QUOTE_UNREAD.search(why))
 
 
 def is_new(finding: int) -> bool:
@@ -325,12 +361,14 @@ def _earlier(record: dict, result: dict) -> Tuple[List[dict], List[dict]]:
 
 
 def pr_records(board: Board, repo: str, number: Optional[int] = None) -> List[Tuple[Path, dict]]:
-    """The records of one pull request, or of every one, with their paths."""
+    """The records of one pull request, or of every one, with their paths, each read with its
+    pre-hc5 hosted demotions undone (pr_hosted.restored)."""
     folder = board.dir.parent / "pr_reviews"
     pr = str(number) if number is not None else r"\d+"
     name = re.compile(rf"{re.escape(repo.replace('/', '__'))}_pr{pr}_[0-9a-f]{{12}}[.]json")
     paths = sorted(folder.iterdir()) if folder.is_dir() else []
-    return [(p, json.loads(p.read_text(encoding="utf-8"))) for p in paths if name.fullmatch(p.name)]
+    return [(p, pr_hosted.restored(json.loads(p.read_text(encoding="utf-8"))))
+            for p in paths if name.fullmatch(p.name)]
 
 
 def posted_before(board: Board, record: dict) -> bool:
@@ -364,7 +402,10 @@ def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
           confirmed) -> Tuple[dict, dict]:
     """The view whose result holds only what holds the review under r3, and
     the rows: follow-ups (new findings that do not hold, unverified ones
-    not confirmed) and earlier findings dropped."""
+    not confirmed) and earlier findings dropped. A new blocker unverified
+    only for its quote (unread_blocker) is no follow-up: it stays in the
+    result's unverified, so the review is no approval (r19), and the rows
+    list it under unread_quotes."""
     if view["state"] != DONE:
         return view, {"followups": [], "dropped": []}
     result = view["result"]
@@ -388,9 +429,12 @@ def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
                                     "why": note})
             why = why or (AFTER_FIRST if later and key == "concerns" else None)
             (followups.append({**item, "why": why}) if why else held[key].append(item))
+    unread = []
     for u in result.get("unverified") or []:
         item = sent(board, view, u)
-        if is_new(u["finding"]) and u["finding"] not in confirmed and item:
+        if is_new(u["finding"]) and unread_blocker(item, u["why"]):
+            unread.append({**item, "why": u["why"]})
+        elif is_new(u["finding"]) and u["finding"] not in confirmed and item:
             followups.append({**item, "why": f"unverified: {u['why']}"})
     stand, dropped = _earlier(record, result)
     held["blockers"] += [f for f in stand if f["severity"] == "blocker"]
@@ -400,10 +444,12 @@ def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
                 followups.append({**f, "why": AFTER_FIRST})
         elif f["severity"] == "concern":
             held["concerns"].append(f)
-    kept = [u for u in result.get("unverified") or [] if u["finding"] in confirmed]
+    held_quotes = {u["finding"] for u in unread}
+    kept = [u for u in result.get("unverified") or [] if u["finding"] in set(confirmed) | held_quotes]
     return ({**view, "result": {**result, **held, "unverified": kept}},
             {"followups": followups, "dropped": dropped, **({"split_notes": split_notes}
-                                                            if split_notes else {})})
+                                                            if split_notes else {}),
+             **({"unread_quotes": unread} if unread else {})})
 
 
 def after_first(board: Board, record: dict, view: dict, rows: dict) -> Tuple[dict, dict]:
@@ -426,7 +472,9 @@ def refutations(board: Board, view: dict, record: dict, refuted: Dict[int, str],
     that holds it refuted by hand at the head with how: those given, and
     those the posted review kept by hand; and each concern that holds it a
     re-read dropped at the head, with the posted review's row. A blocker
-    drops only by hand or as fixed."""
+    drops only by hand or as fixed. A refutation given under a dispatcher job is refused (job_guard)."""
+    if refuted:
+        job_guard.refuse("a refutation by hand")
     rows = (record.get("review") or {}).get("refuted") or []
     kept = {r["finding"]: r["how"] for r in rows if "by" not in r}
     refuted = {**kept, **refuted}
@@ -479,6 +527,10 @@ def body_lines(rows: dict, line_of) -> List[str]:
     if len(new) < len(rows["followups"]):
         out += ["", f"Follow-ups found again from the last review: "
                     f"{len(rows['followups']) - len(new)}, listed at {link}"]
+    if rows.get("unread_quotes"):
+        out += ["", "Blockers whose quote the board could not read at this head (each holds this "
+                    "review):", ""]
+        out += [f"- `{f['file']}`: {f['claim']} ({f['why']})" for f in rows["unread_quotes"]]
     if rows["dropped"]:
         out += ["", "Earlier findings this push fixed or refuted:", ""]
         out += [f"- `{_where(f, line_of)}`: {f['claim']} {f['by']['verdict'].capitalize()}: "
@@ -503,18 +555,28 @@ def _brief(item: dict) -> dict:
     return {k: item[k] for k in STANDING_KEYS}
 
 
+def _source(prior: Optional[dict]) -> dict:
+    """A refutation's source: by hand (pr_hand_check.HAND) when given at this review, else the
+    source of the row the review before it kept, none when that row names none."""
+    if prior is None:
+        return {"source": pr_hand_check.HAND}
+    return {"source": prior["source"]} if "source" in prior else {}
+
+
 def keep_refuted(record: dict, in_part: List[str], gone: List[Tuple[dict, str]],
                  reread: Optional[Tuple[str, List[Tuple[dict, dict]]]],
                  hand: Optional[dict] = None, earlier: Sequence[Tuple[dict, dict]] = ()) -> None:
     """Keeps on the posted review the files read in part, the full read by
-    hand, and each refuted finding with how and its standing keys as item, a
+    hand, and each refuted finding with how, its source (_source) and its standing keys as item, a
     re-read's with its task, quote and reason, those of earlier re-reads at
     the head included; marks the re-read posted."""
     if in_part:
         record["review"]["read_in_part"] = in_part
     if hand:
         record["review"]["read_by_hand"] = hand
-    rows = [{"finding": i["finding"], "how": how, "item": _brief(i)} for i, how in gone]
+    before = {r["finding"]: r for r in ((record.get("earlier") or [{}])[-1].get("refuted") or []) if "by" not in r}
+    rows = [{"finding": i["finding"], "how": how, "item": _brief(i), **_source(before.get(i["finding"]))}
+            for i, how in gone]
     rows += [{**r, "item": _brief(c)} for c, r in earlier]
     if reread:
         rows += [{"finding": c["finding"], "how": f"re-read {reread[0]}: {r['reason']}",
@@ -530,7 +592,10 @@ def hand_read(proj: Project, record: dict, view: dict,
               given: Optional[Tuple[List[str], str]]) -> Tuple[Optional[dict], List[str]]:
     """The full read by hand at this head with nothing found, given now or
     kept on the posted review, as its files and how, and the files the read
-    had in part that it does not name; `all` names every file of the read's diff."""
+    had in part that it does not name; `all` names every file of the read's diff. A read given under a
+    dispatcher job is refused (job_guard)."""
+    if given is not None:
+        job_guard.refuse("a full read by hand")
     if given is None:
         kept = (record.get("review") or {}).get("read_by_hand")
         if not kept:
@@ -596,9 +661,21 @@ def followups_path(board: Board, repo: str) -> Path:
     return board.dir.parent / "pr_reviews" / f"{repo.replace('/', '__')}.followups.jsonl"
 
 
+def standing_items(view: dict, gone: List[Tuple[dict, str]], unread: Sequence[dict] = ()) -> List[dict]:
+    """The blockers and concerns that stand after the review, the refuted ones (gone) left out, as a record keeps
+    them (standing) for the next head's delta read: a blocker only a settled comment refuted (settled_only, ADR-0094)
+    and a blocker whose quote could not be read (unread) included."""
+    refuted = {i["finding"] for i, _ in gone}
+    result = view.get("result") or {}
+    found = (result.get("blockers") or []) + (result.get("settled_only") or []) + (result.get("concerns") or [])
+    return [{k: f[k] for k in STANDING_KEYS} for f in found + list(unread) if f["finding"] not in refuted]
+
+
 def keep(board: Board, record: dict, view: dict, rows: dict, gone: List[Tuple[dict, str]]) -> None:
     """Keeps the rules, the follow-ups, the blockers' checks and what stands
-    on the posted review's record, and appends each follow-up for the hand
+    on the posted review's record (a blocker whose quote could not be read
+    included, so a later delta read carries it, and a blocker only a settled comment
+    refuted, kept a blocker, ADR-0094), and appends each follow-up for the hand
     labels (ADR-0002, Thirty-Third Measurement)."""
     record["review"]["review_rules"] = REVIEW_RULES
     if rows.get("checks"):
@@ -610,11 +687,7 @@ def keep(board: Board, record: dict, view: dict, rows: dict, gone: List[Tuple[di
     record["review"]["followups"] = [{k: f.get(k) for k in ("finding", "severity", "file",
                                                             "quote", "claim", "why")}
                                      for f in rows["followups"]]
-    refuted = {i["finding"] for i, _ in gone}
-    result = view.get("result") or {}
-    record["standing"] = [{k: f[k] for k in STANDING_KEYS}
-                          for f in (result.get("blockers") or []) + (result.get("concerns") or [])
-                          if f["finding"] not in refuted]
+    record["standing"] = standing_items(view, gone, rows.get("unread_quotes") or [])
     if not rows["followups"]:
         return
     where = followups_path(board, record["repo"])

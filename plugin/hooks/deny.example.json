@@ -3,19 +3,19 @@
     {
       "id": "force-push",
       "tools": ["shell"],
-      "match": "\\bgit\\b[^;&|\\n]*\\spush\\b[^;&|\\n]*(?:(?<![\\w-])(?:--force(?:-with-lease)?(?:=\\S*)?|-(?!-)[a-z]*f[a-z]*)(?![\\w-])|\\s\\+\\S)",
+      "match": "\\bgit\\b(?>[^;&|\\n]*?\\spush\\b)[^;&|\\n]*(?:(?<![\\w-])(?:--for(?:c(?:e(?:-[\\w-]*)?)?)?(?:=\\S*)?|-(?!-)[a-z]*f[a-z]*)(?![\\w-])|\\s\\+\\S)",
       "message": "no force push; rebase or merge instead"
     },
     {
       "id": "push-main-or-tags",
       "tools": ["shell"],
-      "match": "\\bgit\\b[^;&|\\n]*\\spush\\b[^;&|\\n]*(?:(?:^|[\\s:+]|refs/heads/)main(?=[\\s;&|]|$)|--tags|--follow-tags|refs/tags|--delete\\s+(?:\\S+\\s+)?main\\b)",
-      "message": "no push of main, tags or a deleted main: those are the owner's"
+      "match": "\\bgit\\b[^;&|\\n]*\\spush\\b[^;&|\\n]*(?:(?:^|[\\s:+]|refs/heads/)main(?=[\\s;&|'\"]|$)|--tags|--follow-tags|--mirror\\b|--all\\b|--prune\\b|refs/tags|--delete\\s+(?:\\S+\\s+)?main\\b)",
+      "message": "no push of main, tags, every branch (--all, --mirror) or a deletion (--delete main, --prune): those are the owner's"
     },
     {
       "id": "no-verify",
       "tools": ["shell"],
-      "match": "\\bgit\\b[^;&|\\n]*--no-verify\\b",
+      "match": "\\bgit\\b[^;&|\\n]*--no-veri(?:fy?)?\\b|\\bgit(?:\\s+-[Cc]\\s+\\S+|\\s+-\\S+)*\\s+commit\\b[^;&|\\n]*\\s-[a-zA-Z]*n[a-zA-Z]*(?![\\w-])",
       "message": "never --no-verify; fix what the hook refused"
     },
     {
@@ -35,7 +35,8 @@
       "id": "script-in-shell-string",
       "tools": ["shell"],
       "match": "\\bpython[\\d.]*(?:\\.exe)?(?:\\s[^\\n]*)?\\s-c\\s+\\\"[^\\\"\\n]*[\\\\`$]|\\bpython[\\d.]*(?:\\.exe)?\\b[^\\n]*<<",
-      "message": "a script with a backslash, backtick, dollar sign or apostrophe breaks in a shell string or heredoc: write it to a scratch file with the Write tool and run the file"
+      "message": "a script with a backslash, backtick, dollar sign or apostrophe breaks in a -c string or a heredoc: write the whole command as python - <<'EOF', the body, and EOF alone on the last line (one word of letters, digits and underscores in quotes, nothing else on the first line but an optional cd <path> &&), or write the script to a scratch file with the Write tool and run the file",
+      "unless_whole": "(?s)(?!.*[\\r\\x00])(?:cd[ \\t]+[A-Za-z0-9_./:-]+[ \\t]+&&[ \\t]+)?(?:python3?|py)(?:[ \\t]+-[IPu])*(?:[ \\t]+-)?[ \\t]+<<(['\\\"])([A-Za-z_][A-Za-z0-9_]*)\\1\\n(?:(?!\\2\\n)[^\\n]*\\n)*\\2"
     },
     {
       "id": "sed-in-place",
@@ -46,29 +47,41 @@
     {
       "id": "watchers",
       "tools": ["shell"],
-      "match": "\\bgh\\s+run\\s+watch\\b|\\bgh\\b[^;&|\\n]*--watch\\b|(?:^|[;&|(]\\s*)watch\\s",
+      "match": "\\bgh\\s+run\\s+watch\\b|\\bgh\\b[^;&|\\n]*--watch\\b|\\bgh\\b[^;&|\\n]*\\schecks\\b[^;&|\\n]*\\s-w\\b|(?:^|[;&|(]\\s*)watch\\s",
       "message": "no watchers or polling loops: end the turn and wake on the CI callback or message"
     },
     {
       "id": "kill-by-name",
       "tools": ["shell"],
-      "match": "(?i)(?:^|[;&|(]\\s*)(?:taskkill\\b[^;&|\\n]*/im\\b|pkill\\b|killall\\b|Stop-Process\\b[^;&|\\n]*-Name\\b)",
+      "match": "(?i)(?:^|[;&|(`]\\s*)(?:taskkill\\b[^;&|\\n]*/im\\b|pkill\\b|killall\\b|Stop-Process\\b[^;&|\\n]*-Name\\b)",
       "message": "stop a process you started by its PID (Get-CimInstance Win32_Process shows the command line), never by name: another session may run the same program"
     },
     {
       "id": "restore-by-checkout",
       "tools": ["shell"],
-      "match": "\\bgit\\s+(?:(?:-[Cc]|--(?:git-dir|work-tree|namespace|exec-path))(?:\\s+|=)\\S+\\s+|--?[\\w-]+(?:=\\S+)?\\s+)*(?:checkout\\s+(?:[^;&|\\n]*\\s)?--\\s+\\S|restore\\s+(?!(?:--staged|-S)\\b)[^;&|\\n]*\\S)",
-      "message": "this discards uncommitted work: restore from your own backup copy of the file, or commit or stash first",
-      "ask": true,
+      "match": "\\bgit\\s+(?:(?:-[Cc]|--(?:git-dir|work-tree|namespace|exec-path))(?:\\s+|=)\\S+\\s+|--?[\\w-]+(?:=\\S+)?\\s+)*(?:checkout\\s+(?:[^;&|\\n]*\\s)?--\\s+\\S|restore\\s+(?!(?:--staged|-S)\\b(?![^;&|\\n]*\\s(?:--worktree\\b|-[A-Za-z]*W)))[^;&|\\n]*\\S)",
+      "message": "refused because it discards uncommitted work; do the same safely: set the change aside in its own call with git stash push -- <path> (or commit it) and run this command again, which passes once the path has no uncommitted change; or keep a copy and write the old text over the file: cp <path> <path>.bak && git show <ref>:<path> > <path>; to see a test fail with a fix reverted, use python -m agent_tools mutants",
       "unless_clean": true
     },
     {
       "id": "pr-body-inline",
       "tools": ["shell"],
-      "match": "\\bgh\\s+pr\\s+create\\b",
-      "unless": "--body-file\\b|\\s-F\\s",
-      "message": "write the pull request text to a file and pass --body-file: an inline body breaks on quotes and backticks and can carry a default footer"
+      "match": "\\bgh(?:\\.exe)?[\\\"']?(?:\\s+(?:-R|--repo)(?:\\s+|=)\\S+)?\\s+pr\\s+create\\b",
+      "unless": "\\bpr\\s+create\\b(?:[^;&|\\n]|\\d*[<>]&\\d*-?|&>>?)*(?:--body-file\\b|\\s-F\\s)",
+      "message": "write the pull request text to a file and pass --body-file: an inline body breaks on quotes and backticks and can carry a default footer; an inline --body passes only as one gh pr create command on its own (an optional cd <path> && first) with no ; & | # ` $ < > ( ) { } % backslash or newline, and no double quote inside single quotes",
+      "unless_whole": "(?:cd[ \\t]+[A-Za-z0-9_./:-]+[ \\t]+&&[ \\t]+|env[ \\t]+-u[ \\t]+GH_TOKEN[ \\t]+)?gh[ \\t]+pr[ \\t]+create(?:[ \\t]+(?:--(?:title|base|head|assignee|label|milestone|project|reviewer|template|repo|recover)(?:[ \\t]+|=)(?:[A-Za-z0-9_.,:/+=-]|'(?:[^\\x00-\\x1f\\x7f-\\uffff'\\\"`;&|#$%<>(){}\\\\])*'|\\\"(?:[^\\x00-\\x1f\\x7f-\\uffff'\\\"`;&|#$%<>(){}\\\\]|')*\\\")+|-[tBHalmprTR][ \\t]+(?:[A-Za-z0-9_.,:/+=-]|'(?:[^\\x00-\\x1f\\x7f-\\uffff'\\\"`;&|#$%<>(){}\\\\])*'|\\\"(?:[^\\x00-\\x1f\\x7f-\\uffff'\\\"`;&|#$%<>(){}\\\\]|')*\\\")+|--(?:draft|dry-run|editor|fill|fill-first|fill-verbose|no-maintainer-edit|web)|-[defw]))*[ \\t]+(?:--body(?:[ \\t]+|=)(?:[A-Za-z0-9_.,:/+=-]|'(?:[^\\x00-\\x1f\\x7f-\\uffff'\\\"`;&|#$%<>(){}\\\\])*'|\\\"(?:[^\\x00-\\x1f\\x7f-\\uffff'\\\"`;&|#$%<>(){}\\\\]|')*\\\")+|-b[ \\t]+(?:[A-Za-z0-9_.,:/+=-]|'(?:[^\\x00-\\x1f\\x7f-\\uffff'\\\"`;&|#$%<>(){}\\\\])*'|\\\"(?:[^\\x00-\\x1f\\x7f-\\uffff'\\\"`;&|#$%<>(){}\\\\]|')*\\\")+)(?:[ \\t]+(?:--(?:title|base|head|assignee|label|milestone|project|reviewer|template|repo|recover)(?:[ \\t]+|=)(?:[A-Za-z0-9_.,:/+=-]|'(?:[^\\x00-\\x1f\\x7f-\\uffff'\\\"`;&|#$%<>(){}\\\\])*'|\\\"(?:[^\\x00-\\x1f\\x7f-\\uffff'\\\"`;&|#$%<>(){}\\\\]|')*\\\")+|-[tBHalmprTR][ \\t]+(?:[A-Za-z0-9_.,:/+=-]|'(?:[^\\x00-\\x1f\\x7f-\\uffff'\\\"`;&|#$%<>(){}\\\\])*'|\\\"(?:[^\\x00-\\x1f\\x7f-\\uffff'\\\"`;&|#$%<>(){}\\\\]|')*\\\")+|--(?:draft|dry-run|editor|fill|fill-first|fill-verbose|no-maintainer-edit|web)|-[defw]))*[ \\t]*"
+    },
+    {
+      "id": "owner-precheck-skip",
+      "tools": ["shell"],
+      "match": "(?i)--owner-skip(?![\\w-])|precheck-owner-skip",
+      "message": "never set the owner's precheck skip (precheck --owner-skip) or name its file (precheck-owner-skip.json in the git directory): a person decides when local verify is waived; precheck --owner-skip-clear is allowed"
+    },
+    {
+      "id": "owner-precheck-skip-file",
+      "tools": ["edit"],
+      "match": "(?i)precheck-owner-skip",
+      "message": "never set the owner's precheck skip (precheck --owner-skip) or name its file (precheck-owner-skip.json in the git directory): a person decides when local verify is waived; precheck --owner-skip-clear is allowed"
     }
   ]
 }

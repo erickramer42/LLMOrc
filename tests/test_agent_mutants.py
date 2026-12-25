@@ -4,6 +4,7 @@ import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -17,7 +18,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import __main__ as cli  # noqa: E402
-from agent_tools import mutants  # noqa: E402
+from agent_tools import mutants, runlog  # noqa: E402
 
 SOURCE = "def limit(x):\n    return x < 10\n"
 
@@ -42,6 +43,8 @@ print()
 print(('100% tests passed, 0' if ok else '0% tests passed, 1') + ' tests failed out of 1')
 sys.exit(0 if ok else 8)
 """
+
+HANG = TEST.replace("ok = ", "import time\nif ns['limit'](10):\n    time.sleep(300)\nok = ")
 
 PASS_THROUGH_LOCK = [sys.executable, "-c",
                      "import subprocess, sys; sys.exit(subprocess.call(sys.argv[1:]))"]
@@ -125,19 +128,73 @@ class MutantsTest(unittest.TestCase):
         self.assertIn("does not pass unmutated: KILLED", out[-1])
         self.assertEqual(len(out), 1)
 
-    def test_a_dead_runs_backup_blocks_runs_until_recovered(self):
+    def test_a_killed_run_is_put_back_byte_identical_at_the_next_start(self):
+        self.write_plan([{"old": "x < 10", "new": "x <= 10"}], test=HANG)
+        flags = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+        proc = subprocess.Popen([sys.executable, str(REPO_ROOT / "agent_tools"), "mutants", str(self.plan_file),
+                                 "--worktree", str(self.root)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **flags)
+        self.addCleanup(proc.wait)
+        deadline = time.monotonic() + 120
+        while self.source.read_bytes() == SOURCE.encode() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        runlog.kill_tree(proc)
+        proc.wait()
+        self.assertNotEqual(self.source.read_bytes(), SOURCE.encode())
+        self.assertTrue((mutants.state_dir(self.root) / "pending.json").exists())
+        out, status = self.run_plan([{"old": "x < 10", "new": "x <= 10"}])
+        self.assertEqual(status, 0, out)
+        self.assertIn("a killed run left a mutant: restored src/calc.py (mutant M1) and touched it", out)
+        self.assert_restored()
+
+    def test_a_file_edited_after_a_kill_is_refused_and_recover_overwrites_it(self):
         plan = self.write_plan([{"old": "x < 10", "new": "x <= 10"}])
-        mutants._backup(plan, plan.mutants[0], SOURCE.encode())
-        self.source.write_bytes(b"def limit(x):\n    return x <= 10\n")
+        mutants._backup(plan, plan.mutants[0], SOURCE.encode(), mutants._mutated(plan.mutants[0], SOURCE.encode()))
+        edited = b"def limit(x):\n    return x < 11\n"
+        self.source.write_bytes(edited)
         with contextlib.redirect_stderr(io.StringIO()) as err:
             status = cli.main(["mutants", str(self.plan_file), "--worktree", str(self.root)])
         self.assertEqual(status, 3)
-        self.assertIn("RESTORE FAILED: a backup from a run that died", err.getvalue())
+        self.assertIn("RESTORE FAILED: src/calc.py was edited after a killed run", err.getvalue())
+        self.assertEqual(self.source.read_bytes(), edited)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.assertEqual(cli.main(["mutants", "--recover", "--worktree", str(self.root)]), 0)
         self.assertIn("restored src/calc.py (mutant M1)", out.getvalue())
         self.assert_restored()
+
+    def test_a_live_planter_or_an_unreadable_journal_is_refused_and_recover_names_the_folder(self):
+        plan = self.write_plan([{"old": "x < 10", "new": "x <= 10"}])
+        mutated = mutants._mutated(plan.mutants[0], SOURCE.encode())
+        pending = mutants.state_dir(self.root) / "pending.json"
+        for name, change, force, says in (
+                ("this live run", None, False, "still runs"),
+                ("a reused pid", {"started": -1}, False, None),
+                ("truncated", "{\"file\": \"src/c", False, "cannot be read"),
+                ("truncated, recover", "{\"file\": \"src/c", True, "cannot be read")):
+            with self.subTest(name):
+                mutants._backup(plan, plan.mutants[0], SOURCE.encode(), mutated)
+                self.source.write_bytes(mutated)
+                if isinstance(change, dict):
+                    pending.write_text(json.dumps({**json.loads(pending.read_text(encoding="utf-8")), **change}), encoding="utf-8")
+                elif change:
+                    pending.write_text(change, encoding="utf-8")
+                if says:
+                    with self.assertRaisesRegex(mutants.RestoreError, says):
+                        mutants.restore_pending(self.root, force)
+                    self.assertEqual(self.source.read_bytes(), mutated)
+                else:
+                    self.assertIn("restored src/calc.py", mutants.restore_pending(self.root))
+                    self.assert_restored()
+                for leftover in mutants.state_dir(self.root).glob("pending.*"):
+                    leftover.unlink()
+        self.source.write_bytes(SOURCE.encode())
+
+    def test_a_planter_windows_will_not_open_for_us_still_runs(self):
+        info = {"pid": 4, "started": None}
+        for alive, denied, want in ((False, False, False), (False, True, True), (True, False, True)):
+            with self.subTest(alive=alive, denied=denied), mock.patch.object(mutants.lane_status, "alive", return_value=alive), \
+                    mock.patch.object(mutants.lane_status, "denied", return_value=denied):
+                self.assertEqual(mutants._planter_runs(info), want)
 
     def test_a_multi_line_mutant_applies_to_a_crlf_file(self):
         crlf = SOURCE.replace("\n", "\r\n").encode()

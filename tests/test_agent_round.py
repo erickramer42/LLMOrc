@@ -20,6 +20,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from agent_tools import __main__ as cli  # noqa: E402
 from agent_tools import owner, round_digest, round_orphans  # noqa: E402
+from tasks import dispatch_state  # noqa: E402
 from tasks.projects import load_project  # noqa: E402
 
 NOW = datetime(2026, 12, 12, 17, 0, tzinfo=timezone.utc)
@@ -116,6 +117,9 @@ class FakeGh:
 class FakeRepo:
     commit = PRS[250][1]
 
+    def at(self, commit):
+        return self
+
     def lines(self, path):
         return None if path == "gone.cpp" else ["int x;", "the quoted code", "int y;"]
 
@@ -171,7 +175,7 @@ class DigestTest(Case):
     def test_every_part_reads_in_order(self):
         digest, fake = self.build()
         text = "\n".join(digest.lines())
-        self.assertEqual([s.name for s in digest.sections], ["prompts", "now", "sessions", "queue", "prs", "main", "orphans", "drift"])
+        self.assertEqual([s.name for s in digest.sections], ["questions", "prompts", "now", "sessions", "queue", "prs", "main", "orphans", "drift"])
         self.assertIn("v0.9.1 released", text)
         self.assertIn("havne2: 12-12: #257 REQUEST_CHANGES fix", text)
         self.assertIn("queue: not read (no action list yet", text)
@@ -187,8 +191,8 @@ class DigestTest(Case):
     def test_the_board_parts_print_only_with_board_and_a_quiet_prompts_part_prints_nothing(self):
         digest = round_digest.build(self.proj, self.records, FakeGh(), NOW)
         self.assertEqual([s.name for s in digest.sections],
-                         ["prompts", "queue", "prs", "main", "orphans", "drift"])
-        self.assertFalse([x for x in digest.lines() if x.startswith(("prompts", "now", "sessions"))])
+                         ["questions", "prompts", "queue", "prs", "main", "orphans", "drift"])
+        self.assertFalse([x for x in digest.lines() if x.startswith(("questions", "prompts", "now", "sessions"))])
 
     def test_drift_names_listed_open_pull_requests_github_closed_and_open_ones_without_a_lane(self):
         digest, fake = self.build()
@@ -215,6 +219,21 @@ class DigestTest(Case):
             "project": "havne", "written_utc": "2026-12-12T16:59:00Z", "items": [item]}), encoding="utf-8")
         queue = self.sections(self.build()[0])["queue"].lines
         self.assertEqual(queue, ["red: o/p#250 on author for 2 h 30 min: fix it; reviewed: REQUEST_CHANGES"])
+
+
+class QuestionTest(Case):
+    def test_a_dispatch_job_waiting_on_an_answer_heads_the_round_with_its_question_and_answer_command(self):
+        state = self.dir / "dispatch"
+        for item, rnd, kind, extra in (("uds", 0, "question", {}), ("leaned", 0, "question", {"queued": {"verb": "answer"}}),
+                                       ("done", 0, "merged", {}), ("uds", 1, "question", {})):
+            rec = dispatch_state.new_record(item, "task", "t", "sonnet", "high", False, None, rnd)
+            rec.update(state=kind, question=f"{item} which one? lean A", asked="2026-12-12T09:00:00-06:00", **extra)
+            dispatch_state.write(state, rec)
+        with mock.patch.object(round_digest.dispatch_config, "load", return_value=SimpleNamespace(state_dir=state, project="havne")):
+            digest, _ = self.build()
+        self.assertEqual(digest.lines()[1], 'questions: uds asked 2 h 0 min ago: uds which one? lean A; answer: '
+                                            'python -m tasks dispatch answer uds --text "<answer>" --project havne')
+        self.assertEqual(self.sections(self.build()[0])["questions"].lines, [])
 
 
 class StaleQueueTest(Case):
@@ -277,7 +296,7 @@ class BudgetTest(Case):
         answer = json.loads(out.getvalue())
         self.assertEqual((status, answer["version"], answer["project"]), (0, cli.VERSION, "havne"))
         self.assertEqual([s["name"] for s in answer["sections"]],
-                         ["prompts", "queue", "prs", "main", "orphans", "drift"])
+                         ["questions", "prompts", "queue", "prs", "main", "orphans", "drift"])
         self.assertLessEqual(answer["bytes"], round_digest.BUDGET)
 
 
@@ -416,6 +435,27 @@ class OrphanSourceTest(unittest.TestCase):
                 got = round_orphans.branch_lines(heads, pulls, {"feat/landed"}, {"main", "dev"}, green)
                 self.assertEqual(got, want)
 
+    def test_sweep_branches_with_no_pull_request_whatever_their_ci(self):
+        sha = {n: c * 40 for n, c in (("dedupe", "a"), ("red", "b"), ("none", "c"), ("run", "d"), ("fresh", "e"))}
+        heads = {"chore/dedupe-2026-12-22": sha["dedupe"], "chore/llmorch-prune-tests-x": sha["red"],
+                 "chore/dead-code-y": sha["none"], "chore/dedupe-run": sha["run"], "chore/dedupe-fresh": sha["fresh"],
+                 "chore/dedupe-open": sha["dedupe"], "chore/dedupe-landed": sha["dedupe"], "feat/other": sha["none"]}
+        runs = [ok("CI", sha["dedupe"]), ok("CI", sha["red"], conclusion="failure"), ok("CI", sha["run"], status="queued", conclusion=None)]
+        when = {name: 1000 for name in heads} | {"chore/dedupe-fresh": 9500}
+        pulls = [{"headRefName": "chore/dedupe-open", "baseRefName": "dev"}]
+        got = round_orphans.sweep_lines(heads, pulls, {"chore/dedupe-landed"}, runs, when, 10000.0, lambda n: f"land.sh pr {n}")
+        self.assertEqual(got, [
+            "sweep branch chore/dead-code-y at cccccccc, CI none, no pull request: land.sh pr chore/dead-code-y",
+            "sweep branch chore/dedupe-2026-12-22 at aaaaaaaa, CI green, no pull request: land.sh pr chore/dedupe-2026-12-22",
+            "sweep branch chore/dedupe-run at dddddddd, CI running, no pull request: land.sh pr chore/dedupe-run",
+            "sweep branch chore/llmorch-prune-tests-x at bbbbbbbb, CI red, no pull request: land.sh pr chore/llmorch-prune-tests-x"])
+
+    def test_open_command_comes_from_the_sweep_skill_config(self):
+        cmd = "`tools/land.sh pr <branch> --title <the commit subject> --body <file>`"
+        proj = type("P", (), {"skills": ((round_orphans.SWEEP_SKILL, (("pr_cmd", cmd),)),)})()
+        self.assertEqual(round_orphans.open_command(proj, "chore/dedupe-x"), "tools/land.sh pr chore/dedupe-x")
+        self.assertEqual(round_orphans.open_command(type("P", (), {"skills": ()})(), "b"), "open a pull request for b")
+
     def test_dirty_worktrees_no_one_holds(self):
         trees = [tree("/main"), tree("/w/a"), tree("/w/b"), tree("/w/c"), tree("/w/d"), tree("/w/e", prunable=True), tree("/w/f")]
         dirty = {p: "2 uncommitted paths" for p in ("/w/a", "/w/b", "/w/c", "/w/d", "/w/e", "/w/f")}
@@ -423,17 +463,23 @@ class OrphanSourceTest(unittest.TestCase):
         got = round_orphans.worktree_lines(trees, dirty, {"/w/b"}, idle, 6.0, {"/w/c"})
         self.assertEqual(got, ["worktree a 2 uncommitted paths, idle 30 h: commit it or run prune --auto"])
         self.assertEqual(round_orphans.worktree_lines(trees, {}, set(), idle, 6.0, set()), [])
+        for spelling in ("\\w\\c", "/w/c/"):
+            with self.subTest(spelling=spelling):
+                got = round_orphans.worktree_lines(trees, dirty, {"/w/b"}, idle, 6.0, {spelling})
+                self.assertEqual(got, ["worktree a 2 uncommitted paths, idle 30 h: commit it or run prune --auto"])
 
     def test_ended_dispatch_records_with_no_pull_request(self):
         def rec(item, rnd, state, pr=None, note=None, tree=None):
             return {"item": item, "round": rnd, "state": state, "pr": pr, "note": note, "worktree": tree}
         records = [rec("a", 0, "blocked"), rec("b", 0, "failed", note="red"), rec("b", 1, "draft", pr=7),
                    rec("c", 0, "stopped", pr=9), rec("d", 0, "running"), rec("e", 0, "merged"), rec("f", 0, "unverified"),
-                   rec("g", 0, "unfinished", tree="/w/g"), rec("h", 0, "unfinished", pr=3, tree="/w/h")]
+                   rec("g", 0, "unfinished", tree="/w/g"), rec("h", 0, "unfinished", pr=3, tree="/w/h"),
+                   rec("i", 0, "question", note="X or Y? lean X"), rec("j", 0, "question", note="old"), rec("j", 1, "draft", pr=4)]
         self.assertEqual(round_orphans.job_lines(records), [
             "job a blocked, no pull request: read its log and run dispatch fix or drop it",
             "job f unverified, no pull request: read its log and run dispatch fix or drop it",
-            "job g unfinished, no pull request: finish it in /w/g"])
+            "job g unfinished, no pull request: finish it in /w/g",
+            "job i question (X or Y? lean X), no pull request: answer it: dispatch answer i --text <answer>"])
 
     def test_archives_with_saved_changes_that_no_branch_resumed(self):
         refs = {"refs/archive/feat/x": "1" * 40, "refs/archive/feat/y-20261220": "2" * 40, "refs/archive/feat/z": "3" * 40,

@@ -11,11 +11,12 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from agent_tools import VERSION, lane_status, review
+from agent_tools import VERSION, lane_status, review, stale_lock
+from tasks import dispatch_queue, profile_pin
 from tasks.projects import ProjectError, load_project, projects_path
 
 STATES = ("open", "doing", "done")
-FIXED = ("id", "rank", "title", "tags", "size", "detail")
+FIXED = ("id", "rank", "title", "tags", "size", "detail", "ready")
 LANE_FIELDS = ("state", "lane", "sha", "taken_utc", "done_utc")
 SIZES = ("S", "S-M", "M", "M-L", "L")
 LOCK_WAIT_S = 15.0
@@ -24,6 +25,7 @@ REPLACE_WAIT_S = 5.0
 ASK = "ask the coordinator"
 FILLER = frozenset({"a", "an", "the", "of", "for", "to", "and", "in", "on", "with", "is", "are"})
 SLUG_WORDS = 4
+TAG_FORM = "<model> <effort> [safety] [report] [docs] [area=<word>] [slug=<word>] [after=<id>] [size=<S..L>]"
 
 
 class RoadmapError(Exception):
@@ -42,7 +44,7 @@ class Config:
 def config(proj) -> Config:
     """The project's roadmap block in projects.json: file, a path inside the root, and trunk, the ref a done sha must be on."""
     try:
-        entry = json.loads(projects_path().read_text(encoding="utf-8"))["projects"][proj.name]
+        entry = json.loads(profile_pin.read_path(projects_path()).read_text(encoding="utf-8"))["projects"][proj.name]
     except (OSError, ValueError, KeyError):
         raise RoadmapError(f"cannot read {proj.name}'s entry in projects.json") from None
     block = entry.get("roadmap")
@@ -115,10 +117,8 @@ def locked(path: Path):
             os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
             break
         except (FileExistsError, PermissionError):
-            with contextlib.suppress(OSError):
-                if time.time() - lock.stat().st_mtime > LOCK_STALE_S:
-                    lock.unlink()
-                    continue
+            if stale_lock.break_stale(lock, LOCK_STALE_S):
+                continue
             if time.monotonic() > deadline:
                 raise RoadmapError(f"{lock.name} is held by another lane: retry, or delete it if no lane runs "
                                    f"roadmap") from None
@@ -153,6 +153,8 @@ def item_problems(item, at: int) -> list[str]:
         out.append(f"{name}: tags is a list of non-empty strings")
     if item.get("size") not in SIZES:
         out.append(f"{name}: size is one of {', '.join(SIZES)}")
+    if "ready" in item:
+        out += [f"{name}: the ready tag queues nothing ({why}): {ASK}" for why in ready_problems(item)]
     if item.get("state") not in STATES:
         return out + [f"{name}: state is one of {', '.join(STATES)}: {ASK}"]
     state = item["state"]
@@ -164,6 +166,19 @@ def item_problems(item, at: int) -> list[str]:
     if state == "open":
         out += [f"{name}: an open item has {f}: {ASK}" for f in LANE_FIELDS[1:] if item.get(f)]
     return out
+
+
+def text(item: dict) -> str:
+    """What a dispatch job reads of an item: its title, then its detail."""
+    return " ".join(p for p in (item.get("title"), item.get("detail")) if _text(p))
+
+
+def ready_problems(item: dict) -> list[str]:
+    """Why an item's ready tag would not queue it: the dispatcher's own reading of the tag with the item's text."""
+    if not _text(item.get("ready")):
+        return [f"write it as {TAG_FORM}"]
+    _, problem = dispatch_queue.tagged(0, str(item.get("id")), text(item), item["ready"])
+    return [problem.fix] if problem else []
 
 
 def shape_problems(items: list) -> list[str]:
@@ -275,6 +290,34 @@ def done(cfg: Config, key: str, sha: str, clock=now_utc, run=None) -> dict:
     return _mutate(cfg, change, run=run)
 
 
+def release(cfg: Config, key: str, lanes: set, run=None) -> dict:
+    """A doing item a dispatch job held put back to open when the job ends with nothing landed; refused when another lane
+    holds it."""
+    def change(items):
+        item = _item(items, key)
+        if item["state"] != "doing" or item.get("lane") not in lanes:
+            who = f" by {item['lane']}" if item.get("lane") else ""
+            raise RoadmapError(f"{key} is {item['state']}{who}, not held by {', '.join(sorted(lanes))}: {ASK}")
+        item.update(state="open", lane=None, taken_utc=None)
+        return dict(item)
+    return _mutate(cfg, change, run=run)
+
+
+def ready(cfg: Config, key: str, tag: str | None) -> dict:
+    """The coordinator queues an open item for the dispatcher with a ready tag, checked the way the dispatcher reads it; no
+    tag clears it."""
+    def change(items):
+        item = _item(items, key)
+        if tag is None:
+            item.pop("ready", None)
+            return dict(item)
+        if item["state"] != "open":
+            raise RoadmapError(f"{key} is {item['state']}: only an open item is queued")
+        item["ready"] = " ".join(tag.split())
+        return dict(item)
+    return _mutate(cfg, change, coordinator=True)
+
+
 def _insert(items: list, key: str, title: str, rank: int, tags: list, size: str, detail: str = "") -> dict:
     if any(i["id"] == key for i in items):
         raise RoadmapError(f"{key} exists: pick a new id")
@@ -354,7 +397,7 @@ def line(item: dict) -> str:
     who = f" {item['lane']}" if item.get("lane") else ""
     sha = f" {item['sha'][:10]}" if item.get("sha") else ""
     return (f"{item['rank']:>3} {item['id']}  [{item['state']}{who}{sha}]  {item['title']} "
-            f"({item['size']}; {', '.join(item['tags'])})")
+            f"({item['size']}; {', '.join(item['tags'])})" + (f" ready: {item['ready']}" if item.get("ready") else ""))
 
 
 def listing(items: list, state: str | None) -> list[dict]:
@@ -393,12 +436,17 @@ def _run(args, cfg: Config) -> tuple[object, list[str]]:
     if action == "rank":
         item = move(cfg, args.id, args.rank)
         return item, [f"{item['id']} is now rank {item['rank']}"]
+    if action == "ready":
+        if not args.clear and not (args.tag or "").strip():
+            raise RoadmapError(f'roadmap ready needs a tag, "{TAG_FORM}", or --clear')
+        item = ready(cfg, args.id, None if args.clear else args.tag)
+        return item, [f"{item['id']}: ready {item['ready']}" if item.get("ready") else f"{item['id']}: not queued"]
     count = snapshot(cfg)
     return count, [f"snapshot saved: {count} items"]
 
 
 NEEDS = {"take": ("id", "lane"), "done": ("id", "sha"), "add": ("id", "title", "rank", "size"),
-         "intake": ("title", "size", "tags"), "rank": ("id", "rank")}
+         "intake": ("title", "size", "tags"), "rank": ("id", "rank"), "ready": ("id",)}
 
 
 def main(args) -> int:
@@ -416,7 +464,7 @@ def main(args) -> int:
         payload, lines = _run(args, cfg)
     except (RoadmapError, lane_status.LaneStatusError) as exc:
         print(f"cannot {args.action} the roadmap: {exc}", file=sys.stderr)
-        return 1 if args.action in ("take", "done", "add", "intake", "rank") else 2
+        return 1 if args.action in ("take", "done", "add", "intake", "rank", "ready") else 2
     if args.json:
         print(json.dumps({"version": VERSION, "project": proj.name, "action": args.action, "result": payload},
                          indent=1))

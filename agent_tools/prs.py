@@ -8,11 +8,11 @@ from pathlib import Path
 from agent_tools import review
 from agent_tools.logtext import shorten
 from agent_tools.runlog import fit
-from tasks import dispatch_config, dispatch_state, pr_escalate, pr_pair, pr_watch
+from tasks import dispatch_config, dispatch_state, post_text, pr_escalate, pr_pair, pr_watch, text_stand_in
 from tasks.board import FAILED, Board, TaskError, records_dir
 from tasks.pr_actions import AUTHOR, CHECKS, OWNER, REVIEWER
 from tasks.pr_github import Checks, GitHub
-from tasks.pr_review import APPROVE, COMMENT, REQUEST_CHANGES
+from tasks.pr_review import APPROVE, COMMENT, REQUEST_CHANGES, record_path
 from tasks.projects import ProjectError, load_project, projects_path
 
 MAX_PULLS = 100
@@ -32,7 +32,7 @@ class Gh(GitHub):
     def __init__(self, repo: str, run=None):
         self.repo, self._token, self._run, self.read_bytes = repo, "", run or subprocess.run, 0
 
-    def _call(self, args, data=None):
+    def _call(self, args, data=None, user=False):
         if data is not None or list(args[:2]) != ["-X", "GET"]:
             raise TaskError(f"prs only reads: refused gh api {' '.join(args[:3])}")
         try:
@@ -76,6 +76,10 @@ class Pull:
     @property
     def at_head(self) -> bool:
         return bool(self.record) and self.record["head"] == self.head
+
+    @property
+    def text_held(self) -> bool:
+        return self.at_head and bool(self.record["review"].get("text_held"))
 
     @property
     def event(self) -> str | None:
@@ -123,6 +127,8 @@ def whose(pull: Pull) -> str:
         return AUTHOR
     if pull.hold is not None:
         return OWNER if pull.hold.startswith(pr_escalate.HOLD) else REVIEWER
+    if pull.text_held:
+        return REVIEWER
     if pull.at_head:
         review_ = pull.record["review"]
         if pull.event == APPROVE:
@@ -146,6 +152,17 @@ def _failed_read(board: Board, record: dict | None) -> bool:
         return False
 
 
+def _held_at(board: Board, repo: str, number: int, head: str) -> dict | None:
+    """The head's record with the review held for its text read in place of the posted one (text_stand_in), or
+    None when the head keeps no such review."""
+    path = record_path(board, repo, number, head)
+    try:
+        here = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+    except (OSError, ValueError):
+        return None
+    return text_stand_in.as_posted(here) if text_stand_in.held(here) else None
+
+
 def report(gh: Gh, proj, records: Path | None = None) -> Report:
     records = records or records_dir()
     board = Board(records / "tasks")
@@ -156,15 +173,26 @@ def report(gh: Gh, proj, records: Path | None = None) -> Report:
     for row in gh.open_pulls():
         number, head = int(row["number"]), row["headRefOid"]
         posted = review.posted(gh.repo, number, records / "pr_reviews")
-        record = posted[-1] if posted else None
+        record = _held_at(board, gh.repo, number, head) or (posted[-1] if posted else None)
         pull = Pull(number, head, bool(row.get("isDraft")), row.get("mergeStateStatus") or "UNKNOWN",
-                    gh.checks(head, cancels), record, holds.get(number))
+                    gh.checks(head, cancels), record, _hold(records, proj, holds, number, head, record))
         pull.failed_read = pull.at_head and _failed_read(board, record)
         pull.auto_merge = bool(row.get("autoMergeRequest"))
         pull.fix_running = number in busy
         pull.move = whose(pull)
         pulls.append(pull)
     return Report(gh.repo, proj.name if proj else None, pulls)
+
+
+def _hold(records: Path, proj, holds: dict, number: int, head: str, record: dict | None) -> str | None:
+    """The board hold, else the text hold post_text.holding reads (a held text, or a released one not yet posted), a
+    held-texts file that cannot be read counted as one."""
+    if holds.get(number) or not proj:
+        return holds.get(number)
+    try:
+        return post_text.holding(records, proj.name, number, head, record)
+    except (OSError, ValueError) as exc:
+        return f"{post_text.TEXT}the held texts cannot be read: {exc}"
 
 
 def fixing(proj) -> set[int]:
@@ -196,6 +224,8 @@ def _review(pull: Pull) -> str:
         return "no recorded review"
     if not pull.at_head:
         return f"review {pull.event} at {pull.record['head'][:8]} (not the head)"
+    if pull.text_held:
+        return f"review {pull.event} held for its text at the head, not posted"
     refused = " (refused text)" if pull.record.get("attribution_hold") else ""
     failed = " (read failed)" if pull.failed_read else ""
     return f"review {pull.event} at the head{refused}{failed}"
@@ -233,5 +263,6 @@ def as_json(rep: Report) -> dict:
                            "event": p.event, "head": p.record["head"], "at_head": p.at_head,
                            "posted_utc": p.record["review"]["posted_utc"],
                            "refused_text": p.at_head and bool(p.record.get("attribution_hold")),
+                           "text_held": p.text_held,
                            "read_failed": p.failed_read}}
                       for p in rep.pulls]}

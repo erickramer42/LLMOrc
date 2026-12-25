@@ -10,10 +10,14 @@ from datetime import date, timedelta
 from functools import cached_property
 from pathlib import Path
 
+from agent_tools import roadmap
 from agent_tools.logtext import shorten
+from tasks.projects import ProjectError, load_project, profile_dir
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 REQUIRED = ("roadmap", "section", "item", "trunk", "default_days", "max_days", "common", "ignore_files")
+MARKDOWN_KEYS = ("roadmap", "section", "item")
+MARKDOWN, ROADMAP = "markdown", "roadmap"
 LANDED, MAYBE, OPEN = "likely-landed", "maybe", "open"
 TEXT_WIDTH = 80
 SHOWN = 3
@@ -38,6 +42,7 @@ MERGE_SUBJECT = re.compile(r"\(#(\d+)\)\s*$|^Merge pull request #(\d+)")
 PR_SUFFIX = re.compile(r"\s*\(#\d+\)\s*$")
 WORD = re.compile(r"\w+")
 RECORD, FIELD = "\x1e", "\x1f"
+START = re.compile(RECORD + "(?=[0-9a-f]{40}" + FIELD + ")")
 CACHE_VERSION = 1
 
 
@@ -93,11 +98,12 @@ class Row:
 
 
 def config_path(project: str, given: str | None = None) -> Path:
-    return Path(given) if given else REPO_ROOT / "profiles" / project / "followups.json"
+    return Path(given) if given else profile_dir(project) / "followups.json"
 
 
 def load_config(project: str, given: str | None = None) -> dict:
-    """The project's followups.json, checked: the roadmap path, the section and item regexes and the windows."""
+    """The project's followups.json, checked: the roadmap path, the section and item regexes and the windows; with source
+    roadmap, the items come from the project's roadmap file and the path and regexes are not needed."""
     path = config_path(project, given)
     try:
         cfg = json.loads(path.read_text(encoding="utf-8"))
@@ -105,10 +111,14 @@ def load_config(project: str, given: str | None = None) -> dict:
         raise FollowupsError(f"no followups config for {project}: {exc}") from None
     if not isinstance(cfg, dict):
         raise FollowupsError(f"{path.name} is an object")
-    missing = [k for k in REQUIRED if k not in cfg]
+    if cfg.get("source", MARKDOWN) not in (MARKDOWN, ROADMAP):
+        raise FollowupsError(f"{path.name}: source is {MARKDOWN} (a roadmap file's section) or {ROADMAP} (the project's "
+                             f"agent_tools roadmap)")
+    markdown = cfg.get("source", MARKDOWN) == MARKDOWN
+    missing = [k for k in REQUIRED if k not in cfg and (markdown or k not in MARKDOWN_KEYS)]
     if missing:
         raise FollowupsError(f"{path.name} lacks {', '.join(missing)}")
-    for key in ("section", "item"):
+    for key in ("section", "item") if markdown else ():
         try:
             re.compile(cfg[key])
         except re.error as exc:
@@ -129,6 +139,25 @@ def roadmap_text(cfg: dict) -> str:
         return Path(path).read_text(encoding="utf-8")
     except OSError as exc:
         raise FollowupsError(f"cannot read the roadmap: {exc}") from None
+
+
+def roadmap_rows(project: str) -> list:
+    """The items of the project's roadmap file (its projects.json roadmap block), refused while the file has a problem."""
+    try:
+        rows = roadmap.read(roadmap.config(load_project(project)).file)
+    except (roadmap.RoadmapError, ProjectError) as exc:
+        raise FollowupsError(f"cannot read the roadmap: {exc}") from None
+    found = roadmap.shape_problems(rows)
+    if found:
+        raise FollowupsError(roadmap.refusal("the roadmap has problems, so nothing is read", found))
+    return rows
+
+
+def read_lines(project: str, cfg: dict) -> list:
+    """The follow-up lines: the configured section's items, or each open roadmap item's text with source roadmap."""
+    if cfg.get("source", MARKDOWN) == MARKDOWN:
+        return items(roadmap_text(cfg), cfg)
+    return [roadmap.text(r) for r in sorted(roadmap_rows(project), key=lambda r: r["rank"]) if r["state"] == "open"]
 
 
 def items(text: str, cfg: dict) -> list:
@@ -159,13 +188,13 @@ def items(text: str, cfg: dict) -> list:
 
 def line_day(text: str, today: date) -> date | None:
     """The latest date the line names: 2026-12-14, or 12-14 in the current year (the last one if
-    that is still ahead)."""
+    that is more than a day ahead: a UTC line can read one day past the local date)."""
     days = []
     for y, m, d in ISO_DAY.findall(text):
         days.append(_make(int(y), int(m), int(d)))
     for m, d in MONTH_DAY.findall(text):
         found = _make(today.year, int(m), int(d))
-        if found and found > today:
+        if found and found > today + timedelta(days=1):
             found = _make(today.year - 1, int(m), int(d))
         days.append(found)
     days = [d for d in days if d]
@@ -299,13 +328,15 @@ def _parse(record: str) -> tuple:
 
 def _fetch(repo: str, shas: list) -> dict:
     """The parsed commits among shas (a commit's text and changed lines never change): one git log
-    -p over the ones asked for, in no walk."""
+    -p over the ones asked for, in no walk; a record starts at the separator before a full sha, so
+    a changed line that holds the separator stays in its commit."""
+
     if not shas:
         return {}
     raw = _git(repo, ["log", "--no-walk=unsorted", "--stdin", "-p", "-U0", "--no-color", "--no-renames",
                       "--no-ext-diff", f"--format={RECORD}%H{FIELD}%h{FIELD}%cs{FIELD}%s{FIELD}%b{FIELD}"],
                stdin="".join(f"{s}\n" for s in shas).encode())
-    return dict(_parse(r) for r in raw.decode("utf-8", "replace").split(RECORD)[1:])
+    return dict(_parse(r) for r in START.split(raw.decode("utf-8", "replace"))[1:])
 
 
 def history(repo: str, tip: str, since: date, cache: Path | None = None) -> list:
@@ -415,7 +446,12 @@ def judge(repo: str, text: str, cites: Cites, since: date, commits: list, tip: s
 def build(repo: str, text: str, cfg: dict, today: date, remote: str = "origin", fetch: bool = True,
           cache: Path | None = None) -> dict:
     """Every follow-up line's row and the trunk read."""
-    lines = items(text, cfg)
+    return build_lines(repo, items(text, cfg), cfg, today, remote, fetch, cache)
+
+
+def build_lines(repo: str, lines: list, cfg: dict, today: date, remote: str = "origin", fetch: bool = True,
+                cache: Path | None = None) -> dict:
+    """Each given follow-up line's row and the trunk read."""
     cites = [extract(line, today) for line in lines]
     floor = today - timedelta(days=cfg["max_days"])
     starts = [max(c.day, floor) if c.day else today - timedelta(days=cfg["default_days"]) for c in cites]

@@ -150,6 +150,25 @@ class OrderTests(LandCase):
         self.assertEqual([(r["branch"], r["sha"]) for r in self.queue()], [("feat/b", B), ("feat/a", C)])
         self.assertIn("feat/b@" + B[:12], self.main("status", "--project", "demo")[1])
 
+    def test_an_unreadable_queue_is_refused_and_left_as_it_is(self):
+        self.check("feat/a", A)
+        self.check("feat/b", B, "llmorc3", "lane3.json")
+        where = land_queue.folder(self.board, "demo") / "queue.json"
+        whole = where.read_bytes()
+        for name, body in (("truncated", whole[:-5]), ("not a queue", b'{"queue": {}, "lanes": {}}'),
+                           ("a row without its fields", b'{"queue": [{"branch": "feat/a"}], "lanes": {}}')):
+            with self.subTest(name):
+                where.write_bytes(body)
+                for args in (("event", "--project", "demo", "--conclusion", "success", "feat/other", C),
+                             ("drop", "--project", "demo", "feat/a"), ("status", "--project", "demo")):
+                    rc, out = self.main(*args)
+                    self.assertEqual((rc, "refused:" in out, "unreadable" in out or "does not hold" in out),
+                                     (1, True, True), args)
+                    self.assertEqual(where.read_bytes(), body)
+                self.assertTrue(land_queue.waiting(self.board, "demo"))
+        where.unlink()
+        self.assertEqual((self.queue(), land_queue.waiting(self.board, "demo")), ([], False))
+
     def test_only_the_head_is_worked_and_the_next_begins_when_it_ends(self):
         self.git.runs[("feat/b", B)] = [row(9, "success", sha=B)]
         self.check("feat/a", A)
@@ -373,8 +392,8 @@ class RefusalTests(LandCase):
 
 class HookTests(LandCase):
 
-    def run_of(self, branch="feat/a", sha=A, conclusion="success"):
-        return (5, branch, sha, conclusion, 1)
+    def run_of(self, branch="feat/a", sha=A, conclusion="success", name="CI", path=land_event.WORKFLOW_PATH):
+        return (5, branch, sha, conclusion, 1, name, (), path)
 
     def log(self):
         where = land_queue.log_path(self.board, "demo")
@@ -404,6 +423,29 @@ class HookTests(LandCase):
         self.assertEqual(calls[0][1], land_queue.log_path(self.board, "demo"))
         self.assertEqual(started.method_calls, [])
 
+    def test_a_run_of_another_workflow_file_starts_nothing_and_never_lands_the_head(self):
+        self.check()
+        calls = []
+        other = ".github/workflows/pr-text.yml"
+        for conclusion in ("success", "failure"):
+            for name, run in (("another file named CI", self.run_of(conclusion=conclusion, path=other)),
+                              ("a run with no file path", self.run_of(conclusion=conclusion)[:6])):
+                with self.subTest(name, conclusion=conclusion):
+                    got = land_event.fire(self.board, "demo", lambda: mock.Mock(red_jobs=lambda _: []), run,
+                                          lambda *a: calls.append(a))
+                    self.assertEqual((got, calls), ([], []))
+        self.assertEqual((self.git.pushes(), [r["stage"] for r in self.queue()]), ([], [land_queue.CI]))
+        self.projects_with(ci_workflow="Tests")
+        land_event.fire(self.board, "demo", None, self.run_of(name="Tests", path=other), lambda *a: calls.append(a))
+        land_event.fire(self.board, "demo", None, self.run_of(name="Tests"), lambda *a: calls.append(a))
+        self.assertEqual([c[0][-2:] for c in calls], [["feat/a", A]])
+        self.assertEqual(land_event.WORKFLOW_FILE, land.main_pull.WORKFLOW)
+
+    def projects_with(self, **notify):
+        projects = self.tmp / "projects.json"
+        projects.write_text(json.dumps({"projects": {"demo": {
+            "root": ".", "github": "o/demo", "notify": {"inbox_file": "coord.json", **notify}}}}), encoding="utf-8")
+
     def test_a_start_that_fails_is_returned_and_recorded_in_the_land_log(self):
         self.check()
 
@@ -429,11 +471,11 @@ class HookTests(LandCase):
         self.check()
         reran = infra_rerun.Reran(pr_ci._file(self.board, "demo", "reran.json"))
         self.assertTrue(reran.claim([{"id": 5, "run_attempt": 1}]))
-        calls = []
+        calls, path = [], land_event.WORKFLOW_PATH
         cases = [("the red attempt being rerun", self.run_of(conclusion="failure"), 0),
-                 ("its red attempt after the rerun", (5, "feat/a", A, "failure", 2), 1),
-                 ("its green attempt after the rerun", (5, "feat/a", A, "success", 2), 1),
-                 ("a red run no rerun was started for", (6, "feat/a", A, "failure", 1), 1)]
+                 ("its red attempt after the rerun", (5, "feat/a", A, "failure", 2, "CI", (), path), 1),
+                 ("its green attempt after the rerun", (5, "feat/a", A, "success", 2, "CI", (), path), 1),
+                 ("a red run no rerun was started for", (6, "feat/a", A, "failure", 1, "CI", (), path), 1)]
         for name, run, starts in cases:
             with self.subTest(name):
                 calls.clear()

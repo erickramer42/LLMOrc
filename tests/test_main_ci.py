@@ -57,10 +57,20 @@ class FakeGh:
         self.open_pulls = []
         self.strict, self.not_ready = False, 0
         self.sha_runs = []
+        self.head, self.head_refused = None, False
+        self.heads = {}
 
-    def __call__(self, args, input=None, capture_output=True, env=None, check=False):
+    def __call__(self, args, input=None, capture_output=True, env=None, check=False, timeout=None):
         self.calls.append(list(args))
         path = args[-1]
+        if "/git/ref/heads/" in path:
+            if self.head_refused:
+                return SimpleNamespace(returncode=1, stdout=b"", stderr=b"gh: HTTP 502")
+            branch = path.split("/git/ref/heads/")[1]
+            pushed = sorted(self.runs, key=lambda r: r["created_at"])
+            head = (self.head if branch == "main" else None) or self.heads.get(branch) \
+                or (pushed[-1]["head_sha"] if pushed else "")
+            return self.ok(json.dumps({"ref": "refs/heads/main", "object": {"type": "commit", "sha": head}}))
         if "/jobs?" in path:
             jobs = self.jobs[int(path.split("/runs/")[1].split("/")[0])]
             return self.ok(json.dumps({"total_count": len(jobs), "jobs": jobs}))
@@ -308,6 +318,50 @@ class InfraRerunTests(MainCiTestCase):
             got = [self.poll() for _ in range(3)]
             self.assertEqual(self.gh.reruns, [])
             self.assertTrue(any(g and g[0].startswith(f"sent: main red from {B[:12]}") for g in got), got)
+
+    def test_only_a_run_of_main_s_newest_head_is_rerun(self):
+        infra, canceled = [job(501, "android")], [job(501, "macos", "cancelled")]
+        red, green = f"sent: main red from {B[:12]}", f"sent: main green at {A[:12]}"
+        cases = [
+            ("infra at the newest head", infra, None, False, [12], None),
+            ("canceled jobs at the newest head", canceled, None, False, [12], green),
+            ("infra, main moved on before its runs were listed", infra, C, False, [], red),
+            ("canceled jobs, main moved on before its runs were listed", canceled, C, False, [], green),
+            ("infra, main's head unreadable", infra, None, True, [], red),
+        ]
+        for name, jobs, head, refused, want, told in cases:
+            with self.subTest(name):
+                self.again()
+                self.red_b(jobs, {501: INFRA_LOG})
+                self.gh.head, self.gh.head_refused = head, refused
+                got = self.poll()
+                self.assertEqual(self.gh.reruns, want)
+                if told:
+                    self.assertTrue(got and got[0].startswith(told), got)
+                else:
+                    self.assertEqual(got, [])
+
+    def test_a_run_is_rerun_at_most_once_whatever_its_attempt_or_the_record_holds(self):
+        infra, canceled = [job(501, "android")], [job(501, "macos", "cancelled")]
+        cases = [
+            ("a first attempt", infra, 1, {}, [12]),
+            ("a second attempt, its record lost", infra, 2, {}, []),
+            ("a canceled third attempt, its record lost", canceled, 3, {}, []),
+            ("a seventh attempt, the record at its third", canceled, 7, {"12": 3}, []),
+            ("a first attempt the record already holds", infra, 1, {"12": 1}, []),
+        ]
+        for name, jobs, attempt, record, want in cases:
+            with self.subTest(name):
+                self.again()
+                self.red_b(jobs, {501: INFRA_LOG})
+                self.gh.runs[1]["run_attempt"] = attempt
+                if record:
+                    where = self.tmp / "records" / "pr_watch" / "demo.reran.json"
+                    where.parent.mkdir(parents=True, exist_ok=True)
+                    where.write_text(json.dumps(record), encoding="utf-8")
+                self.poll()
+                self.poll()
+                self.assertEqual(self.gh.reruns, want)
 
     def test_a_second_pass_or_a_restart_never_reruns_a_run_twice(self):
         self.red_b([job(501, "android")], {501: INFRA_LOG})

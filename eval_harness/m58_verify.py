@@ -71,7 +71,10 @@ def dry_run(proj: Project, listing: List[dict], say: Callable[[str], None] = pri
             say(f"    {command}")
 
 
-def _ship(catch: float, false_fail: int, mean_usd: Optional[float]) -> str:
+def _ship(catch: float, false_fail: int, mean_usd: Optional[float], clean_missing: int = 0, buggy_missing: int = 0) -> str:
+    if clean_missing or buggy_missing:
+        return (f"undecided: {buggy_missing} listed buggy and {clean_missing} listed clean heads have no row; every "
+                f"listed head is scored first")
     if catch >= GATE_CATCH and false_fail <= MAX_FALSE_FAIL and mean_usd is not None and mean_usd < MAX_MEAN_USD:
         return "gate: the verifier becomes an approval gate"
     if catch >= PILOT_CATCH and false_fail <= MAX_FALSE_FAIL:
@@ -83,7 +86,8 @@ def _ship(catch: float, false_fail: int, mean_usd: Optional[float]) -> str:
 
 def score(rows: List[dict], listing: List[dict], labels: Dict[str, bool]) -> dict:
     """The registered measures over the first row of each listed head; a head with no row is listed
-    as missing, and an unlabeled catch as unlabeled."""
+    as missing, and an unlabeled catch as unlabeled; no ship branch is picked while any listed head
+    has no row, since a missing buggy head would shrink the catch denominator."""
     first: Dict[str, dict] = {}
     for r in rows:
         first.setdefault(r["head"], r)
@@ -104,7 +108,9 @@ def score(rows: List[dict], listing: List[dict], labels: Dict[str, bool]) -> dic
             "median_wall_s": statistics.median(walls) if walls else None,
             "infra": [{"head": r["head"], "arm": r["arm"], "infra": r["infra"]} for r in runs if r["infra"]],
             "missing": [h["head"] for h in listing if h["head"] not in first],
-            "ship": _ship(catch, false_fail, mean_usd)}
+            "ship": _ship(catch, false_fail, mean_usd,
+                          sum(h["arm"] == CLEAN and h["head"] not in first for h in listing),
+                          sum(h["arm"] == BUGGY and h["head"] not in first for h in listing))}
 
 
 def report(s: dict) -> List[str]:

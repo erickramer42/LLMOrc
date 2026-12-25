@@ -138,7 +138,7 @@ class WriteSites(Switch):
     def refused(self, call, calls):
         with self.assertRaises(stop_writes.WritesStopped):
             call()
-        self.assertEqual(calls, [])
+        self.assertEqual(calls() if callable(calls) else calls, [])
 
     def test_github_writes(self):
         run = Recorder()
@@ -164,8 +164,8 @@ class WriteSites(Switch):
         self.assertEqual(len(run.calls), 1)
 
     def test_a_session_message(self):
-        with mock.patch("builtins.open") as opened, mock.patch("socket.socket") as sock:
-            self.refused(lambda: pr_notify.send("pipe", b"x"), opened.mock_calls + sock.mock_calls)
+        with mock.patch.object(pr_notify, "open", create=True) as opened, mock.patch("socket.socket") as sock:
+            self.refused(lambda: pr_notify.send("pipe", b"x"), lambda: opened.mock_calls + sock.mock_calls)
 
     def test_a_push_of_fix_pr(self):
         run = Recorder()
@@ -174,7 +174,7 @@ class WriteSites(Switch):
 
     def test_restack_push_and_open_pull(self):
         run = Recorder()
-        plan = mock.Mock(tip="a" * 40, name="n")
+        plan = mock.Mock(tip="a" * 40, name="n", old={"number": 3, "title": "fix: keep it", "body": "Keeps it."})
         with mock.patch.object(restack, "_git") as git, mock.patch.object(restack, "_remote_ref", return_value=""):
             self.refused(lambda: restack.push("repo", plan, "origin", REPO), git.mock_calls)
         self.refused(lambda: restack.open_pull(REPO, plan, run=run), run.calls)
@@ -184,7 +184,7 @@ class WriteSites(Switch):
         proj.name = "widgets"
         with mock.patch.object(main_conflicts, "_bytes") as raw:
             self.refused(lambda: main_conflicts._push(proj, Path("."), {"branch": "b", "head": "h"}, "c"),
-                         raw.mock_calls + proj.git.mock_calls)
+                         lambda: raw.mock_calls + proj.git.mock_calls)
 
     def test_the_keeper_types_and_clicks_nothing(self):
         cfg = mock.Mock(page_url_part="", input_selector="i", new_chat_selector="n", new_chat_url="u")
@@ -207,8 +207,9 @@ class WriteSites(Switch):
         board, gh = mock.Mock(), mock.Mock()
         gh.pulls.return_value = [pull]
         with mock.patch.object(pr_watch.pr_review, "github_project"), mock.patch.object(pr_watch, "holds", return_value={}), \
-                mock.patch.object(pr_watch, "_step", side_effect=stop_writes.WritesStopped("review refused: x")), \
+                mock.patch.object(pr_watch, "_guarded_step", side_effect=stop_writes.WritesStopped("review refused: x")), \
                 mock.patch.object(pr_watch, "_withdraw_ended", return_value=[]), mock.patch.object(pr_watch, "shadows"), \
+                mock.patch.object(pr_watch, "_withdraw_old_shadows", return_value=[]), \
                 mock.patch.object(pr_watch, "_merged_told", return_value=[]), \
                 mock.patch.object(pr_watch, "repros", return_value=[]), \
                 mock.patch.object(pr_watch.pr_review, "prune_worktrees", return_value=[]), \

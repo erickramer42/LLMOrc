@@ -1,12 +1,17 @@
 """A project's `dispatch` block in projects.json, checked."""
 
 import json
+import os
 import re
+from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple, Optional, Tuple
 
+from tasks import profile_pin
 from tasks.board import records_dir
 from tasks.projects import Project, ProjectError, load_project, projects_path
+
+SIZES = ("S", "S-M", "M", "M-L", "L")
 
 
 class DispatchError(ValueError):
@@ -15,6 +20,27 @@ class DispatchError(ValueError):
 
 class NoDispatch(DispatchError):
     """The project has no dispatch block, so it has no dispatcher."""
+
+
+class Prepare(NamedTuple):
+    command: Tuple[str, ...]
+    skip_if: Tuple[str, ...] = ()
+    timeout_min: int = 90
+    watch: Tuple[str, ...] = ()
+    canary_retry_min: int = 30
+
+
+class Docs(NamedTuple):
+    only: Tuple[str, ...]
+    lint: Tuple[str, ...] = ()
+    timeout_min: int = 5
+
+
+class Pool(NamedTuple):
+    size: int
+    build_dirs: Tuple[str, ...]
+    key_files: Tuple[str, ...] = ()
+    key_command: Tuple[str, ...] = ()
 
 
 class Config(NamedTuple):
@@ -32,7 +58,10 @@ class Config(NamedTuple):
     budgets: Tuple[Tuple[str, float], ...] = ()
     prices: Tuple[Tuple[str, Tuple[Tuple[str, float], ...]], ...] = ()
     fix_rounds: int = 2
+    resume_max: int = 2
     max_open: int = 4
+    batch_max: int = 1
+    per_area: int = 1
     deny_file: Optional[Path] = None
     report_to: Optional[str] = None
     role_env: Optional[str] = None
@@ -44,12 +73,30 @@ class Config(NamedTuple):
     mcp_flag: Optional[str] = None
     projects_file: Path = Path("projects.json")
     arm: str = "auto"
+    merge_method: str = "merge"
     owner: Optional[str] = None
     cold_wait_min: int = 120
+    lean_after_min: Optional[int] = None
     state_env: Tuple[Tuple[str, str], ...] = ()
+    wait_gpu: bool = False
+    task_note: Optional[Tuple[str, datetime]] = None
+    pause_fill: bool = False
+    prepare: Optional[Prepare] = None
+    done_when: bool = False
+    max_size: Optional[str] = None
+    fix_models: Tuple[str, ...] = ()
+    docs: Optional[Docs] = None
+    area_trees: bool = False
+    warm_pool: Optional[Pool] = None
 
     def budget(self, key: str) -> Optional[float]:
         return dict(self.budgets).get(key)
+
+    def stepped(self, model: str) -> str:
+        """The model one step up `fix_models` from this one, an entry being a lower-case part of its name; the model itself
+        when it is the last entry or none."""
+        name = (model or "").lower()
+        return next((self.fix_models[i + 1] for i, step in enumerate(self.fix_models[:-1]) if step in name), model)
 
 
 def _client(entry: dict, name: str) -> str:
@@ -127,9 +174,147 @@ def _free(entry: dict, name: str) -> float:
     return float(value)
 
 
+def _gpu(entry: dict, name: str) -> bool:
+    value = entry.get("wait_gpu", False)
+    if not isinstance(value, bool):
+        raise DispatchError(f"project {name!r}: dispatch.wait_gpu takes true (a start waits while an Ollama model is loaded) or false (the default)")
+    return value
+
+
+def _pause(entry: dict, name: str) -> bool:
+    value = entry.get("pause_fill", False)
+    if not isinstance(value, bool):
+        raise DispatchError(f"project {name!r}: dispatch.pause_fill takes true (the webhook, a job's exit and the scheduled task start no fill; "
+                            "a hand `dispatch fill` still does) or false (the default)")
+    return value
+
+
+def _areas(entry: dict, name: str) -> bool:
+    value = entry.get("area_trees", False)
+    if not isinstance(value, bool):
+        raise DispatchError(f"project {name!r}: dispatch.area_trees takes true (a task job of an area starts in the area's kept "
+                            "worktree, its build files kept) or false (the default: a fresh worktree per job)")
+    return value
+
+
+def _rel(value) -> bool:
+    return isinstance(value, str) and bool(value.strip()) and not Path(value).anchor and ".." not in Path(value).parts
+
+
+def _pool(value, name: str) -> Optional[Pool]:
+    problem = (f"project {name!r}: dispatch.warm_pool takes {{\"size\": <whole number, 1 or more>, \"build_dirs\": [<build folders in the "
+               "worktree>], \"key_files\": [<files whose contents key a build folder>] (optional), \"key_command\": [<program>, "
+               "<argument>...] (optional: its output joins the key, {main} names the main checkout)}")
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) - {"size", "build_dirs", "key_files", "key_command"}:
+        raise DispatchError(problem)
+    size, dirs, files, command = value.get("size"), value.get("build_dirs"), value.get("key_files", []), value.get("key_command", [])
+    if isinstance(size, bool) or not isinstance(size, int) or size < 1:
+        raise DispatchError(problem)
+    if not (isinstance(dirs, list) and dirs and all(_rel(d) for d in dirs) and isinstance(files, list) and all(_rel(f) for f in files)):
+        raise DispatchError(problem)
+    if not (isinstance(command, list) and all(isinstance(w, str) and w for w in command)):
+        raise DispatchError(problem)
+    return Pool(size, tuple(dirs), tuple(files), tuple(command))
+
+
+def _system_program(program: str, system: Optional[Path] = None) -> Optional[Path]:
+    """The file in Windows' System32 folder that a bare program name starts, which the OS finds ahead of PATH; None for a name with a
+    folder in it, off Windows (when `system` is not given) or when System32 holds no such file."""
+    if re.search(r"[\\/:]", program):
+        return None
+    if system is None:
+        if os.name != "nt":
+            return None
+        system = Path(os.environ.get("SystemRoot") or r"C:\Windows") / "System32"
+    for file in ((program,) if "." in program else (program + ".exe", program + ".com")):
+        if (system / file).is_file():
+            return system / file
+    return None
+
+
+def _prepare(value, name: str) -> Optional[Prepare]:
+    problem = (f"project {name!r}: dispatch.prepare takes {{\"command\": [<program>, <argument>...] (the placeholders {{tree}} and {{main}} "
+               "name the job's worktree and the main checkout), \"skip_if\": [<paths in the worktree>] (optional: any that exists means "
+               "the build tree is there and is reused), \"timeout_min\": <whole minutes> (optional, default 90), \"watch\": [<paths at the trunk>] "
+               "(optional: files or folders whose change runs the prepare canary again), \"canary_retry_min\": <whole minutes, at least 5> "
+               "(optional, default 30: a failed canary runs again that long after it ended)}")
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) - {"command", "skip_if", "timeout_min", "watch", "canary_retry_min"}:
+        raise DispatchError(problem)
+    command, skip, minutes, watch = value.get("command"), value.get("skip_if", []), value.get("timeout_min", 90), value.get("watch", [])
+    if not (isinstance(command, list) and command and all(isinstance(w, str) and w for w in command)):
+        raise DispatchError(problem)
+    shadow = _system_program(command[0])
+    if shadow:
+        raise DispatchError(f"project {name!r}: dispatch.prepare command starts with the bare name {command[0]!r}, which Windows resolves to "
+                            f"{shadow} before it looks on PATH (bash.exe there is WSL, not Git Bash): give the program's full path")
+    if not all(isinstance(paths, list) and all(isinstance(w, str) and w.strip() and not Path(w).anchor and ".." not in Path(w).parts
+                                                for w in paths) for paths in (skip, watch)):
+        raise DispatchError(problem)
+    retry = value.get("canary_retry_min", 30)
+    if any(isinstance(m, bool) or not isinstance(m, int) or m < low for m, low in ((minutes, 1), (retry, 5))):
+        raise DispatchError(problem)
+    return Prepare(tuple(command), tuple(skip), minutes, tuple(watch), retry)
+
+
+def _docs(value, name: str) -> Optional[Docs]:
+    problem = (f"project {name!r}: dispatch.docs takes {{\"only\": [<program>, <argument>...] (the project's docs-only rule, run in the job's "
+               "worktree with {base} and {head} filled; it prints a line docs_only=true when the diff is docs alone), \"lint\": "
+               "[<program>, <argument>...] (optional: the docs lint the job's brief names), \"timeout_min\": <whole minutes> (optional, default 5)}")
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) - {"only", "lint", "timeout_min"}:
+        raise DispatchError(problem)
+    only, lint, minutes = value.get("only"), value.get("lint", []), value.get("timeout_min", 5)
+    words = (lambda v: isinstance(v, list) and all(isinstance(w, str) and w for w in v))
+    if not (words(only) and only and words(lint)) or isinstance(minutes, bool) or not isinstance(minutes, int) or minutes < 1:
+        raise DispatchError(problem)
+    return Docs(tuple(only), tuple(lint), minutes)
+
+
+def _note(value, name: str) -> Optional[Tuple[str, datetime]]:
+    problem = (f"project {name!r}: dispatch.task_note takes {{\"text\": <a line for each job's brief>, "
+               "\"until\": <an ISO date and time, local when it has no offset>}}")
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) != {"text", "until"} or not isinstance(value["text"], str) or not value["text"].strip():
+        raise DispatchError(problem)
+    try:
+        until = datetime.fromisoformat(str(value["until"]))
+    except ValueError:
+        raise DispatchError(problem) from None
+    return value["text"].strip(), until if until.tzinfo else until.astimezone()
+
+
+def _models(value, name: str) -> Tuple[str, ...]:
+    """The fix_models list: each fix round after a pull request's first runs on the model one step up from the round before."""
+    if value is None:
+        return ()
+    if (not isinstance(value, list) or len(value) < 2 or len(set(value)) != len(value)
+            or not all(isinstance(m, str) and re.fullmatch(r"[a-z][a-z0-9.-]*", m) for m in value)):
+        raise DispatchError(f"project {name!r}: dispatch.fix_models takes a list of two or more model names, weakest first, such as "
+                            "[\"sonnet\", \"opus\"]: a fix round after the first runs on the one after its job's")
+    return tuple(value)
+
+
+def _admission(value, name: str) -> Tuple[bool, Optional[str]]:
+    """(done_when, max_size) of the admission block: what a queued line must carry before a job starts on it."""
+    if value is None:
+        return False, None
+    if (not isinstance(value, dict) or set(value) - {"done_when", "max_size"} or not isinstance(value.get("done_when", False), bool)
+            or value.get("max_size", SIZES[0]) not in SIZES):
+        raise DispatchError(f"project {name!r}: dispatch.admission takes \"done_when\": true (a queued line says 'Done when: <text>') "
+                            f"and \"max_size\": one of {', '.join(SIZES)} (the tag's size= is at most this)")
+    return value.get("done_when", False), value.get("max_size")
+
+
 def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: Optional[Path] = None) -> Config:
     keys = ("client", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
-            "budgets", "prices", "fix_rounds", "max_open", "deny_file", "report_to", "arm", "cold_wait_min")
+            "budgets", "prices", "fix_rounds", "resume_max", "max_open", "batch_max", "per_area", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "task_note",
+            "pause_fill", "prepare", "admission", "fix_models", "docs", "area_trees", "warm_pool")
     name = proj.name
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client", "settings_flag"} <= set(entry):
         raise DispatchError(f"project {name!r}: dispatch takes client, settings_flag, worktree_root and optional {', '.join(k for k in keys if k not in ('worktree_root', 'client', 'settings_flag'))}")
@@ -144,17 +329,24 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
     if arm not in ("auto", "hold"):
         raise DispatchError(f"project {name!r}: dispatch.arm takes auto (arm a clear job pull request) or hold "
                             "(leave it unarmed and tell report_to to check it)")
+    method = entry.get("merge_method", "merge")
+    if method not in ("merge", "squash", "rebase"):
+        raise DispatchError(f"project {name!r}: dispatch.merge_method takes merge, squash or rebase, whichever the repository allows")
+    done_when, max_size = _admission(entry.get("admission"), name)
     return Config(
-        project=name, arm=arm, owner=proj.owner, cold_wait_min=_count(entry, "cold_wait_min", 120, name), repo=proj.root, github=proj.github, client=_client(entry, name),
+        done_when=done_when, max_size=max_size, fix_models=_models(entry.get("fix_models"), name), docs=_docs(entry.get("docs"), name),
+        project=name, arm=arm, merge_method=method, owner=proj.owner, cold_wait_min=_count(entry, "cold_wait_min", 120, name),
+        lean_after_min=_count(entry, "lean_after_min", 1, name) if "lean_after_min" in entry else None, repo=proj.root, github=proj.github, client=_client(entry, name),
         settings_flag=_flag(entry, "settings_flag", name),
         mcp_flag=_flag(entry, "mcp_flag", name, False) or None, coordinated=coord is not None,
         projects_file=projects_file or base / "projects.json",
         state_dir=_path(entry, "state_dir", base, name, records / "dispatch" / name),
         worktree_root=_path(entry, "worktree_root", base, name),
         max_jobs=_count(entry, "max_jobs", 2, name), lane_name=_word(entry, "lane_name", "dispatch", name),
-        trunk=_word(entry, "trunk", "main", name, r"[\w./-]+"), min_free_gb=_free(entry, name),
+        trunk=_word(entry, "trunk", "main", name, r"[\w./-]+"), min_free_gb=_free(entry, name), wait_gpu=_gpu(entry, name), task_note=_note(entry.get("task_note"), name),
+        pause_fill=_pause(entry, name), area_trees=_areas(entry, name), warm_pool=_pool(entry.get("warm_pool"), name), prepare=_prepare(entry.get("prepare"), name),
         allowed_tools=_tools(entry.get("allowed_tools"), name), budgets=_budgets(entry.get("budgets"), name), prices=_prices(entry.get("prices"), name),
-        fix_rounds=_count(entry, "fix_rounds", 2, name), max_open=_count(entry, "max_open", 4, name),
+        fix_rounds=_count(entry, "fix_rounds", 2, name), resume_max=_count(entry, "resume_max", 2, name), max_open=_count(entry, "max_open", 4, name), batch_max=_count(entry, "batch_max", 1, name), per_area=_count(entry, "per_area", 1, name),
         deny_file=_path(entry, "deny_file", base, name) if deny else None,
         report_to=report or (coord.coordinator if coord else None),
         role_env=coord.role_env if coord else None,
@@ -167,7 +359,7 @@ def load(name: str, path: Optional[Path] = None) -> Config:
     path = Path(path or projects_path())
     try:
         proj = load_project(name, path)
-        entry = json.loads(path.read_text(encoding="utf-8"))["projects"][name].get("dispatch")
+        entry = json.loads(profile_pin.read_path(path).read_text(encoding="utf-8"))["projects"][name].get("dispatch")
     except (ProjectError, OSError, ValueError, KeyError) as exc:
         raise DispatchError(str(exc)) from None
     if entry is None:

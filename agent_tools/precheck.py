@@ -10,9 +10,10 @@ import sys
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
-from agent_tools import generated_files, mutants, precheck_checks, stale_pins, ui_screens, weakened_tests
+from agent_tools import generated_files, mutants, precheck_checks, proc_tree, stale_pins, ui_screens, weakened_tests
 
 WORKFLOW = ".github/workflows/ci.yml"
+NOT_READ = "not read: git diff failed"
 TIDY_SCRIPT = "scripts/tidy.sh"
 TIDY_PIN = ".github/clang-tidy-requirements.txt"
 TREES = ("build-tidy-qt", "build-tidy")
@@ -31,6 +32,7 @@ DIAGNOSTIC = re.compile(r"(warning|error): ")
 DIAGNOSTIC_AT = re.compile(r"^(.+?):(\d+):\d+: (warning|error): ")
 HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@")
 JOB = re.compile(r"^  ([A-Za-z0-9_-]+):\s*$")
+COMMIT_ID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 INCLUDE = re.compile(r'#\s*include\s*[<"]([^>"]+)[>"]')
 CI_LINE = re.compile(r"python3? (?:(-[PI]) )?(scripts/\w+\.py)([^|)&;\n]*)")
 Runner = Callable[[List[str], str, Optional[dict]], Tuple[int, str]]
@@ -47,11 +49,11 @@ class Result(NamedTuple):
 
 
 def run_process(argv: List[str], cwd: str, env: Optional[dict] = None) -> Tuple[int, str]:
-    """Exit status (127 when the program is missing, 124 on a timeout) and stdout and stderr together."""
+    """Exit status (127 when the program is missing, 124 on a timeout) and stdout and stderr together; a timeout, an
+    interrupt or a stop signal ends the command's whole tree, a wsl.exe script's Linux processes too."""
     full = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", **(env or {})}
     try:
-        done = subprocess.run(mutants.with_git_bash(argv), cwd=cwd, env=full, stdin=subprocess.DEVNULL, capture_output=True,
-                              timeout=TIMEOUT, check=False)
+        done = proc_tree.run(mutants.with_git_bash(argv), cwd, full, TIMEOUT)
     except FileNotFoundError:
         return 127, f"{argv[0]}: not found"
     except mutants.PlanError as exc:
@@ -109,6 +111,18 @@ def _fresher(run: Runner, repo: str, ref: str) -> Optional[Tuple[str, int]]:
     return remote, int(ahead or 0)
 
 
+def commits(run: Runner, repo: str, refs: List[str]) -> List[str]:
+    """The commit id of each ref, read in one rev-parse; when that does not answer one id each, a
+    `rev-parse --verify` of each in turn, so a ref that does not resolve fails with that error."""
+    if not any(ref.startswith("-") for ref in refs):
+        code, out = run(["git", "--no-optional-locks", "-C", repo, "rev-parse", *(f"{r}^{{commit}}" for r in refs)],
+                        repo, None)
+        found = out.split()
+        if code == 0 and len(found) == len(refs) and all(COMMIT_ID.fullmatch(f) for f in found):
+            return found
+    return [_git(run, repo, ["rev-parse", "--verify", f"{r}^{{commit}}"]).strip() for r in refs]
+
+
 def resolve_range(run: Runner, repo: str, spec: str) -> Tuple[str, str, List[str]]:
     """(base, head, notes): the commit ids of A..B, A read from origin/A when the local branch A is behind it,
     then from the merge-base of A and B, so files a merge brought in from A are not the change's.
@@ -124,8 +138,7 @@ def resolve_range(run: Runner, repo: str, spec: str) -> Tuple[str, str, List[str
         notes.append(f"{parts[0]} is {fresher[1]} commits behind {fresher[0]}: read {fresher[0]} as the base "
                      "(no fetch: fetch to refresh it)")
         parts[0] = fresher[0]
-    base, head, here = (_git(run, repo, ["rev-parse", "--verify", f"{r}^{{commit}}"]).strip()
-                        for r in (*parts, "HEAD"))
+    base, head, here = commits(run, repo, [*parts, "HEAD"])
     if head != here:
         raise PrecheckError(f"{parts[1]} is not the checkout's HEAD in {repo}: check it out, or pass the "
                             "worktree that has it with --repo")
@@ -465,6 +478,8 @@ def _run_tidy(repo: str, binary: str, database: Dict[str, str], targets: List[st
 def stale_check(repo: str, base: str, head: str, run: Runner) -> Optional[Result]:
     """A warning naming each test line that still holds a literal the range removed; None when none does."""
     stale = stale_pins.find(lambda args: run(["git", "--no-optional-locks", "-C", repo, *args], repo, None), base, head)
+    if stale.unread:
+        return Result("stale-pins", "note", [NOT_READ])
     return Result("stale-pins", "warn", stale_pins.describe(stale)) if stale.hits else None
 
 
@@ -475,6 +490,8 @@ def weakened_check(repo: str, base: str, head: str, run: Runner, test_paths: Tup
         return run(["git", "--no-optional-locks", "-C", repo, *args], repo, None)
 
     found = weakened_tests.find(git, base, head, test_paths)
+    if found is None:
+        return Result("weakened-tests", "note", [NOT_READ])
     if not found:
         return None
     reasons = weakened_tests.pruned(git, base, head)

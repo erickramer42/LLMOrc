@@ -476,12 +476,6 @@
       "blob": "4ac1cef36cd7a647015a6571c162d17cc1c621e4"
     },
     {
-      "path": "docs/mcp-clients.md",
-      "purpose": "Documentation",
-      "layer": "meta",
-      "blob": "f1d57395337684b08ab55e6dd4d7ebeb22456035"
-    },
-    {
       "path": "docs/portability_guide.md",
       "purpose": "Documentation",
       "layer": "meta",

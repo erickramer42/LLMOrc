@@ -86,6 +86,7 @@ class World:
         self.tested = True
         self.release_runs = []
         self.devices = b"List of devices attached\n"
+        self.adb_missing = False
         self.pr_states = {}
         self.titled = []
         self.calls = []
@@ -100,6 +101,8 @@ class World:
             raise AssertionError(f"a write command was reached: {argv}")
         self.calls.append(argv)
         if argv[0] == "adb":
+            if self.adb_missing:
+                raise FileNotFoundError("adb")
             return ok(self.devices)
         if argv[1:3] == ["pr", "list"]:
             return ok(self._pulls(argv))
@@ -227,6 +230,21 @@ class StepsTest(Run):
         self.assertEqual(self.status(self.plan())["final_tag"], "ready")
         self.world.devices += b"R58M\tdevice\n"
         self.assertEqual(self.status(self.plan())["phone"], "ready")
+
+    def test_a_device_check_that_cannot_run_is_red_and_holds_the_final_tag(self):
+        self.cleared()
+        self.world.merge()
+        self.world.tags["v1.1.0-rc1"] = RELEASE
+        self.world.release_runs = [ci_run(RELEASE) | {"headBranch": "v1.1.0-rc1"}]
+        plan = self.plan()
+        state = json.loads(plan.state_file.read_text(encoding="utf-8"))
+        state["done"]["rc_verify"] = {"why": "verified"}
+        plan.state_file.write_text(json.dumps(state), encoding="utf-8")
+        self.world.adb_missing = True
+        plan = self.plan()
+        self.assertEqual(self.status(plan)["phone"], "red")
+        self.assertEqual(self.status(plan)["final_tag"], "waiting")
+        self.assertEqual(release_plan.exit_status(plan), 1)
 
     def test_a_release_pr_off_another_branch_is_found_by_its_exact_title(self):
         pr = {"number": 4, "headRefName": "chore/v110-release", "isDraft": False,

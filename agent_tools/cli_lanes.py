@@ -20,11 +20,14 @@ from agent_tools import (
     owner,
     prune,
     prune_install,
+    reap,
     review,
     round_digest,
     start,
     tidy,
+    tidy_schedule,
     turn,
+    turn_route,
     ui_run,
 )
 from tasks.board import records_dir
@@ -159,8 +162,37 @@ def prune_command(args) -> int:
     return 1 if failed else 0
 
 
+def _reap_section(proj, do_apply: bool, verbose: bool) -> tuple[list[str], int]:
+    """tidy's reap section: the dry run's lines, stops only with --apply --reap; a table that cannot be read is one line."""
+    try:
+        return reap.run(proj, do_apply, verbose)
+    except reap.ReapError as exc:
+        return [f"reap: skipped, {exc}"], 0
+
+
+def scheduled_command(args) -> int:
+    proj = None
+    try:
+        proj = review.project(args.project)
+        lines, failed = tidy_schedule.run_pass(proj, args.apply, args.verbose)
+    except (tidy_schedule.ScheduleError, review.ReviewError, OSError, UnicodeDecodeError) as exc:
+        print(f"cannot run the scheduled tidy: {exc}", file=sys.stderr)
+        if args.apply and proj is not None:
+            prune.log(proj.name, [f"scheduled tidy: cannot run: {exc}"])
+        return 2
+    if args.json:
+        return _json({"project": proj.name, "lines": lines, "failed": failed}, 1 if failed else 0)
+    print("\n".join(lines))
+    return 1 if failed else 0
+
+
 def tidy_command(args) -> int:
-    if args.prune:
+    if args.scheduled and args.reap:
+        print("--scheduled never reaps: drop --reap", file=sys.stderr)
+        return 2
+    if args.scheduled:
+        return scheduled_command(args)
+    if args.prune or args.install:
         return prune_command(args)
     try:
         proj = review.project(args.project)
@@ -174,6 +206,9 @@ def tidy_command(args) -> int:
     except (tidy.TidyError, review.ReviewError, OSError, UnicodeDecodeError) as exc:
         print(f"cannot tidy: {exc}", file=sys.stderr)
         return 2
+    reaped, bad = _reap_section(proj, args.apply and args.reap, args.verbose)
+    lines += reaped
+    failed += bad
     if args.json:
         return _json({"project": proj.name, "lines": lines, "failed": failed}, 1 if failed else 0)
     print(chr(10).join(lines))
@@ -182,7 +217,7 @@ def tidy_command(args) -> int:
 
 def turn_command(args) -> int:
     try:
-        return turn.command(args, _lane_project(args.project))
+        return turn_route.command(args, _lane_project(args.project))
     except (turn.TurnError, lane_config.LaneConfigError, OSError) as exc:
         print(f"cannot take a turn: {exc}", file=sys.stderr)
         return 2

@@ -1,0 +1,186 @@
+"""The passes a later run reuses, keyed by what was checked: precheck's pre-push pass for a push's other URLs, and a batch verify's pass for each member's own verify."""
+
+import hashlib
+import json
+import os
+import tempfile
+import time
+from pathlib import Path
+from typing import Callable, List, Optional, Tuple
+
+from . import precheck, precheck_hook
+
+FOLDER = "precheck-verdicts"
+WINDOW = 900
+KEEP = 86400
+UNCHECKED = ("not checked", "not prechecked", "cannot read the pushed ref line")
+OID = "# branch.oid "
+Clock = Callable[[], float]
+PrePush = Callable[[List[str]], Tuple[int, List[str]]]
+
+
+def _git(run: precheck.Runner, repo: str, args: List[str]) -> str:
+    code, out = run(["git", "--no-optional-locks", "-C", repo, *args], repo, None)
+    if code != 0:
+        raise precheck.PrecheckError(f"git {args[0]} failed in {repo}")
+    return out.strip()
+
+
+def scope(project: str, section: dict, compile_db: str, tool_root: str) -> dict:
+    """What does the checking: the project, a sha256 of its precheck section and compile database, the tool's root."""
+    config = json.dumps({"precheck": section, "compile_db": compile_db}, sort_keys=True, default=str)
+    return {"project": project, "config": hashlib.sha256(config.encode("utf-8")).hexdigest(),
+            "tool": os.path.normcase(str(Path(tool_root).resolve()))}
+
+
+def _state(run: precheck.Runner, repo: str) -> Optional[Tuple[str, str, str, str]]:
+    """(HEAD, resolved toplevel, git common directory, base) of a checkout whose tree matches HEAD; None otherwise."""
+    try:
+        lines = _git(run, repo, ["status", "--porcelain=v2", "--branch", "--no-ahead-behind",
+                                 "--untracked-files=normal"]).splitlines()
+        head = next((line.removeprefix(OID) for line in lines if line.startswith(OID)), "")
+        if not precheck.COMMIT_ID.fullmatch(head) or any(not line.startswith("#") for line in lines):
+            return None
+        where = _git(run, repo, ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"])
+        if len(where.splitlines()) != 2:
+            return None
+        found, common = where.splitlines()
+        top = os.path.normcase(str(Path(found).resolve()))
+        base, checked, _ = precheck.resolve_range(run, repo, f"{precheck_hook.DEFAULT_BASE}..{head}")
+    except precheck.PrecheckError:
+        return None
+    return (head, top, common, base) if checked == head else None
+
+
+def _file(common: str, key: dict) -> Path:
+    return Path(common) / FOLDER / hashlib.sha256(json.dumps(key, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def where(repo: str, lines: List[str], run: precheck.Runner = precheck.run_process,
+          checker: Optional[dict] = None) -> Optional[Path]:
+    """The pass file of these refs at this checkout's HEAD and base under this checker; None unless all are checked."""
+    refs = [precheck_hook.parse(line) for line in lines if line.strip()]
+    found = _state(run, repo) if refs and all(ref is not None for ref in refs) else None
+    if found is None or any(ref[1] != found[0] for ref in refs):
+        return None
+    head, top, common, base = found
+    return _file(common, {"refs": [ref[:3] for ref in refs], "head": head, "top": top, "base": base,
+                          "checker": checker or {}})
+
+
+def verified(repo: str, checker: dict, head: str, run: precheck.Runner = precheck.run_process) -> Optional[Path]:
+    """The batch verify pass file of this checkout at `head` and its base under a verify scope, keyed as a push's pass
+    with no refs; None when HEAD is another commit or the tree differs from it."""
+    found = _state(run, repo)
+    if found is None or found[0] != head:
+        return None
+    _, top, common, base = found
+    return _file(common, {"refs": [], "head": head, "top": top, "base": base, "checker": checker})
+
+
+def verify_scope(project: str, queue: str, mode: str, extra: List[str], config: dict, tool_root: str) -> dict:
+    """What a batch verify ran: the project, the turn queue, its mode and arguments, a sha256 of the queue's commands
+    and environment, and the tool's root."""
+    text = json.dumps(config, sort_keys=True, default=str)
+    return {"project": project, "verify": queue, "mode": mode, "extra": list(extra),
+            "config": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+            "tool": os.path.normcase(str(Path(tool_root).resolve()))}
+
+
+def keep(path: Path, now: float, detail: Optional[dict] = None) -> None:
+    """Stores a pass at the path, `detail` as one JSON line under it, and prunes its folder of passes older than a day."""
+    _keep(path, now, detail)
+    _prune(path.parent, now)
+
+
+def drop(path: Optional[Path]) -> None:
+    if path is not None:
+        _drop(path)
+
+
+def _lines(path: Path) -> List[str]:
+    try:
+        return path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+
+
+def stamp(path: Path) -> Optional[float]:
+    word, _, when = ((_lines(path) or [""])[0]).strip().partition(" ")
+    try:
+        return float(when) if word == "pass" else None
+    except ValueError:
+        return None
+
+
+def detail(path: Path) -> dict:
+    """The JSON line a batch pass keeps under its first line; empty when there is none or it does not parse."""
+    found = _lines(path)[1:2]
+    try:
+        value = json.loads(found[0]) if found else {}
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def fresh(path: Path, now: float, window: int = WINDOW) -> bool:
+    when = stamp(path)
+    return when is not None and 0 <= now - when <= window
+
+
+def reuse(repo: str, lines: List[str], run: precheck.Runner = precheck.run_process, clock: Clock = time.time,
+          scope: Optional[dict] = None) -> bool:
+    path = where(repo, lines, run, scope)
+    return path is not None and fresh(path, clock())
+
+
+def guarded(repo: str, lines: List[str], pre_push: PrePush, run: precheck.Runner = precheck.run_process,
+            clock: Clock = time.time, scope: Optional[dict] = None) -> Tuple[int, List[str]]:
+    """pre_push's (status, output), storing a pass only when it passed every pushed ref with HEAD and base unchanged."""
+    before = where(repo, lines, run, scope)
+    status, output = pre_push(lines)
+    after = where(repo, lines, run, scope)
+    whole = not any(word in line for line in output for word in UNCHECKED)
+    if status == 0 and whole and before is not None and before == after:
+        _keep(after, clock())
+    else:
+        for path in {before, after} - {None}:
+            _drop(path)
+    for path in {before, after} - {None}:
+        _prune(path.parent, clock())
+    return status, output
+
+
+def _keep(path: Path, now: float, detail: Optional[dict] = None) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handle, temp = tempfile.mkstemp(dir=path.parent, prefix=".tmp.")
+        with os.fdopen(handle, "w", encoding="utf-8") as out:
+            out.write(f"pass {int(now)}\n" + (json.dumps(detail, sort_keys=True) + "\n" if detail else ""))
+        os.replace(temp, path)
+    except OSError:
+        _drop(path)
+
+
+def _drop(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _prune(folder: Path, now: float) -> None:
+    try:
+        names = list(folder.iterdir())
+    except OSError:
+        return
+    for path in names:
+        if path.name.startswith("."):
+            try:
+                stale = not 0 <= now - path.stat().st_mtime <= KEEP
+            except OSError:
+                continue
+        else:
+            stale = not fresh(path, now, KEEP)
+        if stale:
+            _drop(path)

@@ -215,7 +215,7 @@ reads of one commit, which share the kind's instructions and the diff, share a l
 prefix, and the reads of one pull request head on one model run in turn, so the second
 starts after the first has written the cache. Groups of different heads and models still
 run side by side. The text is the same, only its order differs: a pass health records
-`prompt_version` `wp8-diff-first` and each ledger row `cache_order: true`. A re-read prompt
+`prompt_version` `wp9-diff-first` and each ledger row `cache_order: true`. A re-read prompt
 has no diff and is unchanged.
 
 **Bounds.** The shared part is the diff and the instructions; the files, which differ per

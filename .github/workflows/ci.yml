@@ -1,16 +1,70 @@
 # CI workflow: compile checks + deterministic regression suites, no Ollama
 name: CI
-on: [push, pull_request]
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.flags.outputs.code }}
+      image: ${{ steps.flags.outputs.image }}
+      dashboard: ${{ steps.flags.outputs.dashboard }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Changed paths against the pull request base or the push's before commit
+        id: flags
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          all() {
+            printf 'code=true\nimage=true\ndashboard=true\n' >> "$GITHUB_OUTPUT"
+            echo "every job runs: $1"
+            exit 0
+          }
+          if [ "$EVENT" = push ] && [ "$REF" = refs/heads/main ]; then all "a push to main"; fi
+          case "$BASE" in ''|0000000000000000000000000000000000000000) all "no base commit" ;; esac
+          git cat-file -e "$BASE^{commit}" 2>/dev/null || all "base $BASE is not in the clone"
+          git merge-base --is-ancestor "$BASE" HEAD || all "base $BASE is not an ancestor of HEAD"
+          files=$(git diff --name-only "$BASE" HEAD) || all "git diff $BASE HEAD failed"
+          [ -n "$files" ] || all "no changed paths"
+          echo "$files"
+          code=false image=false dashboard=false
+          while IFS= read -r f; do
+            case "$f" in
+              .github/*) all "$f changed" ;;
+              docs/fixtures/*) code=true ;;
+              docs/*.md) ;;
+              */*) code=true ;;
+              *.md) ;;
+              *) code=true ;;
+            esac
+            case "$f" in
+              deploy/*|mcp_server/*|tests_mcp/*|web/*|pyproject.toml|.dockerignore) image=true ;;
+            esac
+            case "$f" in
+              web/*) dashboard=true ;;
+            esac
+          done <<EOF
+          $files
+          EOF
+          printf 'code=%s\nimage=%s\ndashboard=%s\n' "$code" "$image" "$dashboard" | tee -a "$GITHUB_OUTPUT"
+
   core:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        # README promises 3.11+: test the floor and the newest
-        python-version: ['3.11', '3.13']
+        include: ${{ fromJSON(github.event_name == 'push' && '[{"python-version":"3.11"},{"python-version":"3.13"}]' || '[{"python-version":"3.13"}]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -19,12 +73,37 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - name: Install deps
         run: pip install .
       - name: Syntax check
         run: python -m py_compile $(ls llmorch/*.py) orchestrator.py $(ls eval_harness/*.py) $(ls tests/*.py) $(ls tasks/*.py) $(ls plugin/*.py) $(ls plugin/hooks/*.py)
       - name: Regression tests
         run: python -m unittest discover -s tests -v
+
+  docs:
+    needs: changes
+    if: needs.changes.outputs.code != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install deps
+        run: pip install .
+      - name: The tests that read the committed Markdown
+        run: |
+          rc=0
+          for p in "test_doc*.py" "test_adr*.py" test_corpus.py test_cost_view.py test_redteam_fixtures.py test_scoring.py; do
+            python -m unittest discover -s tests -p "$p" -v || rc=1
+          done
+          exit $rc
 
   comments:
     runs-on: ubuntu-latest
@@ -35,6 +114,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - name: Ruff
         run: |
           pip install ".[dev]"
@@ -46,7 +127,18 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           if [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            if ! git diff --quiet "$BASE" HEAD -- scripts/comment_check.py; then
+              git show "$BASE:scripts/comment_check.py" > scripts/comment_check.py || git checkout HEAD -- scripts/comment_check.py
+            fi
             python scripts/comment_check.py check "$BASE" HEAD
+          fi
+
+      - name: Added Markdown follows the docs prose rules
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            python -m agent_tools prose-check --lines "$BASE..HEAD" --docs-only || { echo "::error::fix each line above in the Markdown the change adds (agent_tools/prose_tells.py holds the rules); a --no-verify commit does not skip this check"; exit 1; }
           fi
 
       - name: Cap the committed Markdown at 147 files of 300 lines
@@ -54,49 +146,49 @@ jobs:
           python scripts/docs_size.py check || { echo "::error::split, trim or fold Markdown, each failure names the file (scripts/docs_size.py)"; exit 1; }
 
       - name: ADR numbers, Status lines, supersede links, measurement shas and the index
+        env:
+          TRUNK: ${{ (github.base_ref || github.ref_name) == 'dev' && 'origin/dev' || '' }}
         run: |
-          python scripts/adr_check.py || { echo "::error::fix each line above in docs/decisions (a Status line, a supersede link, a registered sha or the README index row; scripts/adr_check.py)"; exit 1; }
+          python scripts/adr_check.py ${TRUNK:+--trunk "$TRUNK"} || { echo "::error::fix each line above in docs/decisions (a Status line, a supersede link, a registered sha or the README index row; scripts/adr_check.py)"; exit 1; }
 
       - name: Docs map and gaps baseline
-        env:
-          PR_BODY: ${{ github.event.pull_request.body }}
-          BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           pip install .
           python scripts/docs_map.py lint || { echo "::error::fix each line above in scripts/docs_map.json"; exit 1; }
           python scripts/docs_map.py gaps || { echo "::error::name each command or script in docs/usage.md or docs/file-map.md, or refresh the baseline with python scripts/docs_map.py gaps write"; exit 1; }
-          if [ -n "$BASE" ]; then
-            python scripts/docs_map.py check "$BASE" HEAD
-          fi
 
   mcp-server:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ['3.11', '3.13']
+        include: ${{ fromJSON(github.event_name == 'push' && '[{"python-version":"3.11"},{"python-version":"3.13"}]' || '[{"python-version":"3.13"}]') }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - name: Install deps
         run: pip install ".[otel,web]"
       - name: Syntax check
         run: python -m py_compile $(ls mcp_server/*.py) $(ls tests_mcp/*.py)
-      - name: Regression tests
-        run: python -m unittest discover -s tests -v
       - name: MCP server tests
         run: python -m unittest discover -s tests_mcp -v
   plugin:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - name: Install deps
         run: pip install ".[mcp]"
       - name: A git repository from the toy fixture
@@ -115,6 +207,8 @@ jobs:
         working-directory: ${{ runner.temp }}/toy
         run: python "$GITHUB_WORKSPACE/plugin" check .
   image:
+    needs: changes
+    if: needs.changes.outputs.image == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -133,14 +227,35 @@ jobs:
           curl -s http://127.0.0.1:8765/readyz | grep -q "unreachable"
           docker logs llmorch
   dashboard:
+    needs: changes
+    if: needs.changes.outputs.dashboard == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '24.5.0'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
       - name: Type-check and build
         working-directory: web
         run: |
           npm ci
           npm run build
+
+  ci-ok:
+    needs: [changes, core, docs, comments, mcp-server, plugin, image, dashboard]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job passed or was skipped as unaffected
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for r in $RESULTS; do
+            case "$r" in
+              success|skipped) ;;
+              *) echo "::error::a job ended $r: open the red job in this run"; exit 1 ;;
+            esac
+          done

@@ -12,6 +12,7 @@ from pathlib import Path
 
 from agent_tools import VERSION, review
 from agent_tools.logtext import shorten
+from tasks import profile_pin
 from tasks.projects import ProjectError, load_project, projects_path
 
 PROSE = "prose"
@@ -100,7 +101,7 @@ def split(file: str, text: str) -> list[Rule]:
 def config(proj) -> Config:
     """The project's rules_map block in projects.json: agent_doc, a path inside the root, and map, the map file's path."""
     try:
-        entry = json.loads(projects_path().read_text(encoding="utf-8"))["projects"][proj.name]
+        entry = json.loads(profile_pin.read_path(projects_path()).read_text(encoding="utf-8"))["projects"][proj.name]
     except (OSError, ValueError, KeyError):
         raise RulesMapError(f"cannot read {proj.name}'s entry in projects.json") from None
     block = entry.get("rules_map")

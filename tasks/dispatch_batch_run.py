@@ -1,0 +1,183 @@
+"""A batch at a member's exit and at a fill: the batch branch moved to the member's push, a member that ended another way taken out, and the one draft pull request opened when the batch closes (ADR-0169)."""
+
+import subprocess
+from pathlib import Path
+from typing import Callable, List, Optional
+
+from tasks import (
+    dispatch_batch,
+    dispatch_job,
+    dispatch_push_guard,
+    dispatch_readback,
+    dispatch_state,
+    dispatch_stop,
+    stop_writes,
+)
+from tasks.dispatch_config import Config
+from tasks.dispatch_hub import Hub, HubError
+from tasks.stop_writes import WritesStopped
+
+Say = Callable[[str], None]
+TITLE_CHARS = 100
+NOTE_CHARS = 200
+
+
+def take_body(tree: Path, rec: dict) -> str:
+    """The member's part of the pull request body, read from its body file and the file removed; the item's text when it wrote none."""
+    path = tree / dispatch_job.BODY_FILE
+    try:
+        text = path.read_text(encoding="utf-8").strip()
+        path.unlink()
+    except OSError:
+        text = ""
+    return text or rec["text"]
+
+
+def _own_commits(tree: Path, since: str, head: str, run: Callable) -> Optional[int]:
+    out = run(["git", "-C", str(tree), "rev-list", "--count", f"{since}..{head}"], capture_output=True, text=True,
+              encoding="utf-8", check=False)
+    text = (out.stdout or "").strip()
+    return int(text) if out.returncode == 0 and text.isdigit() else None
+
+
+def _forward(cfg: Config, tree: Path, head: str, target: str, run: Callable) -> Optional[str]:
+    """The batch branch pushed to the head with no force, so git refuses anything but a fast-forward; the failure, or None.
+    The runner pushes from the member's tree with the repository's own hooks in place of the job's push guard, which refuses
+    every ref but the job's own branch, the batch branch included (ADR-0143, Push guard)."""
+    try:
+        hooks = dispatch_push_guard.own_hooks(cfg.repo, run)
+    except dispatch_push_guard.GuardError as exc:
+        return str(exc)
+    try:
+        out = run(["git", "-C", str(tree), "-c", f"core.hooksPath={hooks.as_posix()}", "push", "origin",
+                   f"{head}:refs/heads/{target}"], capture_output=True, text=True, encoding="utf-8", check=False,
+                  timeout=dispatch_job.PUSH_S)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return None if dispatch_readback.holds(tree, target, head, run) else f"git push did not finish ({type(exc).__name__})"
+    if out.returncode == 0 or dispatch_readback.holds(tree, target, head, run):
+        return None
+    return " ".join((out.stderr or "git push failed").split())[:NOTE_CHARS]
+
+
+def finish(cfg: Config, rec: dict, pushed: Optional[str], run: Callable, head_of: Callable, landed: bool = False) -> dict:
+    """A batch member's end: `batched` once its pushed head has a commit of its own, its tree is clean and the batch branch
+    fast-forwarded to that head and reads back there; else blocked with the reason, the batch branch not moved. A push that
+    timed out or failed counts as done when origin's batch branch holds the head; `landed` skips the push for a member whose
+    earlier push is known to have landed (`dispatch recheck`)."""
+    tree = Path(rec["worktree"])
+    text = rec.get("body") if landed and rec.get("body") else take_body(tree, rec)
+    target = dispatch_batch.branch(rec["batch"])
+    if not pushed:
+        return {"state": "blocked", "note": "the batch job pushed no branch"}
+    if dispatch_job.dirty(tree, run):
+        return {"state": "blocked", "head": pushed, "note": f"the batch branch {target} was not moved"}
+    since = f"origin/{rec.get('base') or cfg.trunk}"
+    if _own_commits(tree, since, pushed, run) == 0:
+        return {"state": "blocked", "head": pushed, "note": f"the batch job pushed no commit of its own past {since}"}
+    why = stop_writes.reason(project=cfg.project, repo=cfg.github)
+    if why:
+        return {"state": "blocked", "head": pushed, "note": f"the batch branch {target} was not moved: {why}"}
+    failed = None if landed else _forward(cfg, tree, pushed, target, run)
+    if failed:
+        return {"state": "blocked", "head": pushed, "transient": "rejected" not in failed, "body": text,
+                "note": f"the batch branch {target} did not fast-forward to {pushed[:7]}: {failed}"}
+    now = head_of(tree, target, run)
+    if now != pushed:
+        return {"state": "blocked", "head": pushed,
+                "note": f"moved: the batch branch head {str(now)[:7]} is not the job's push {pushed[:7]}"}
+    return {"state": dispatch_batch.DONE, "head": pushed, "body": text, "note": None}
+
+
+def _retry_of_blocked(rec: dict, records: list, run: Callable) -> tuple:
+    """(the blocked round, the retry round, the refusal) when the newest record is a retry of a blocked round: the retry must
+    be a stop by a person with no push and no commit past the blocked round's head. Not a retry: (rec, None, "")."""
+    before = next((r for r in records if r["item"] == rec["item"] and r["round"] == rec["round"] - 1), None)
+    if before is None or before["state"] != "blocked" or rec.get("retry") not in dispatch_state.AUTO_RETRIES:
+        return rec, None, ""
+    item, head = rec["item"], before.get("head") or ""
+    if rec["state"] != "stopped" or rec.get("stop") != dispatch_stop.STOP:
+        return rec, None, f"{item}: its retry round {rec['round']} is {rec['state']}, not stopped by a person: no recheck"
+    tree = rec.get("worktree")
+    ahead = _own_commits(Path(tree), head, "HEAD", run) if tree and Path(tree).is_dir() else 0
+    if rec.get("head") != before.get("head") or ahead != 0:
+        return rec, None, f"{item}: its retry round {rec['round']} pushed or committed past {head[:7]}: no recheck, read it first"
+    return before, rec, ""
+
+
+def recheck(cfg: Config, rec: dict, run: Callable, head_of: Callable, records: Optional[list] = None) -> str:
+    """A member blocked because its push to the batch branch did not finish, whose head origin's batch branch now holds and
+    whose tree is clean, finished as `batched` with `finish`'s checks and no agent; the line saying what happened. The record
+    is written only when it ends batched, and no retry is counted. When the newest record is the automatic retry of that
+    blocked round, stopped by a person with no push and no commit past the blocked head, the blocked round is rechecked and
+    the retry round is written `dropped`, settled under it and out of the reads (ADR-0143, Push guard)."""
+    rec, retry, refused = _retry_of_blocked(rec, records or [], run)
+    if refused:
+        return refused
+    item = rec["item"]
+    target = dispatch_batch.branch(rec["batch"]) if rec.get("batch") else ""
+    note = str(rec.get("note") or "")
+    if rec["kind"] != "task" or rec["state"] != "blocked" or not target or not rec.get("head") or not rec.get("worktree") \
+            or "did not fast-forward" not in note or "git push did not finish" not in note:
+        return f"{item}: not a batch member blocked on a push that did not finish: no recheck"
+    if not dispatch_readback.holds(Path(rec["worktree"]), target, rec["head"], run):
+        return f"{item}: {target} does not hold {rec['head'][:7]} on origin: no recheck, the retry pushes it again"
+    changes = finish(cfg, rec, rec["head"], run, head_of, landed=True)
+    if changes["state"] != dispatch_batch.DONE:
+        return f"{item}: still blocked: {changes.get('note')}"
+    rec.update(changes, transient=None, rechecked=dispatch_state.stamp())
+    dispatch_state.write(cfg.state_dir, rec)
+    if retry is not None:
+        retry.update(state="dropped", dropped_why=f"settled under round {rec['round']} by its recheck", dropped=dispatch_state.stamp(),
+                     settled_under=rec["round"])
+        dispatch_state.write(cfg.state_dir, retry)
+    return f"{item}: batched at {rec['head'][:7]} after a recheck of the batch branch"
+
+
+def title(good: List[dict]) -> str:
+    """The first member's title, the first line of its body part, with the count of the other members."""
+    text = good[0].get("body") or good[0]["item"]
+    first = next((ln.strip("# ").strip() for ln in text.splitlines() if ln.strip("# ").strip()), good[0]["item"])
+    more = f" (+{len(good) - 1} more)" if len(good) > 1 else ""
+    return first[:TITLE_CHARS - len(more)] + more
+
+
+def body(good: List[dict]) -> str:
+    return "\n\n".join(f"## {r['item']}\n\n{(r.get('body') or r['text']).strip()}" for r in good) + "\n"
+
+
+def open_pull(cfg: Config, hub: Hub, batch: str, good: List[dict], notify: Optional[Callable], say: Say) -> Optional[int]:
+    """The batch's one draft pull request, from the batch branch: opened, or the open one of that branch taken. Every member's
+    record gets its number, and the newest member's becomes the pull request's record: `draft`, on the batch branch, which
+    starts from the trunk, so a later round of it compares against the trunk."""
+    target = dispatch_batch.branch(batch)
+    lead = good[-1]
+    try:
+        found = hub.for_branch(target)
+        number = found[0] if found else hub.create(target, title(good), body(good), cfg.trunk, [])
+    except (HubError, WritesStopped) as exc:
+        say(f"batch {batch}: its pull request is not open yet: {exc}")
+        return None
+    names = ", ".join(r["item"] for r in good)
+    for rec in good:
+        rec["pr"] = number
+        if rec is lead:
+            rec.update(state="draft", member_branch=rec["branch"], branch=target, base=None, note=None)
+            if notify:
+                notify(f"dispatch:batch:{batch}:draft", f"batch {batch} #{number} draft: {names}")
+                rec["reported"] = dispatch_state.stamp()
+        dispatch_state.write(cfg.state_dir, rec)
+    say(f"batch {batch}: #{number} draft for {names}")
+    return number
+
+
+def settle(cfg: Config, records: List[dict], items: list, hub: Optional[Hub], notify: Optional[Callable], say: Say,
+           waits: tuple = (), landed: frozenset = frozenset()) -> None:
+    """Each batch with no job at work: a member that did not end batched leaves it and goes on as a job of its own on its own
+    branch, and a batch that closes gets its pull request for the members before that one."""
+    for verdict in dispatch_batch.review(records, items, cfg.batch_max, waits, landed=landed):
+        for rec in verdict.left:
+            rec.update(batch=None, left_batch=verdict.batch, left_from=verdict.good[-1].get("head") if verdict.good else None)
+            dispatch_state.write(cfg.state_dir, rec)
+            say(f"{rec['item']} left batch {verdict.batch} ({rec['state']}): it goes on as a job of its own on {rec['branch']}")
+        if verdict.close and verdict.good and hub is not None:
+            open_pull(cfg, hub, verdict.batch, verdict.good, notify, say)

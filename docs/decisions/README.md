@@ -4,7 +4,7 @@
 
 ## [Repo Process](repo-process.md)
 
-How this repository records decisions, checks its comments and Markdown (size, command-to-doc map, gaps), lints its Python, pulls main when green, guards the main checkout's refs, stops every outward write with one switch, describes another codebase as a profile, installs into another repository (with its coordination hooks), scores a codebase's legibility to agents and runs queued roadmap items as headless jobs.
+How this repository records decisions, checks its comments and Markdown (size, command-to-doc map, gaps), lints its Python, pulls main when green, guards the main checkout's refs, stops every outward write with one switch, describes another codebase as a profile and scores a codebase's legibility to agents.
 
 - ADRs Are Entries in Area Files, and One Check Accepts Both Forms (0067)
 - ADR Size Cap (0018)
@@ -17,13 +17,18 @@ How this repository records decisions, checks its comments and Markdown (size, c
 - Ruff Lints the Python in CI (0099)
 - One Switch Stops Every Outward Write (0103)
 - A Codebase's Legibility to Agents in Seven Pass or Fail Metrics (0109)
-- One Command Installs LLMOrc Into Another Repository (0119)
-- The Plugin Installs a Project's Coordination Hooks Into Its Client Settings (0138)
-- A Dispatcher Runs Queued Roadmap Items as Headless Jobs, Each Ending Merge-Ready (0143)
 - A Recorded Hand Check Lands Its Branch When CI Is Green, With No Model (0144)
 - A Session's Fixed Context Is Counted From Its Sources, With No Model (0145)
 - A Lane Is Told What Became of a Push Whose Client Died During the Precheck, and the Parity Build Is Capped (0149)
 - A Changed Command-Line File Must Touch Its Doc, Known Gaps Are a Baseline, and the Command Reference Prints on Demand (0153)
+
+## [Dispatch](dispatch.md)
+
+How a dispatcher runs queued roadmap items as headless jobs, each ending merge-ready, how the jobs of one area share a batch branch and one pull request, and how a pool of fixed worktree paths keeps each build folder warm.
+
+- A Dispatcher Runs Queued Roadmap Items as Headless Jobs, Each Ending Merge-Ready (0143)
+- The Jobs of One Area Share a Batch Branch and One Pull Request (0169)
+- A Pool of Fixed Worktree Paths Keeps Each Build Folder Warm Under the Key It Was Configured With (0172)
 
 ## [Pull Request Reviews](pr-reviews.md)
 
@@ -31,7 +36,7 @@ How pull request reads are ordered, flagged and withdrawn, how reviews are count
 
 - A Scorecard Computed from the Stored Records (0068)
 - Computed Facts in the Reviewer's Pack, Off by Default (0069)
-- One Setting Combines Lean Computed Facts and a Class Checklist for the Local Reader, Off by Default (0166)
+- One Setting Combines Lean Computed Facts, a Class Checklist and a Comment-Tolerant Quote Match for the Local Reader, Off by Default (0166)
 - The Escape Loop Runs From Two Scheduled Commands, With a Labeler Off by Default (0161)
 - Pull Request Reads First (0021)
 - A Per-PR Flag, Not a Cap (0045)
@@ -57,7 +62,7 @@ When a pull request head gets a read and of what kind, what holds a review, and 
 - Settled Heads and Rare Full Reads (0024)
 - A Refutation Carries to Later Heads (0026)
 - The Gate's Full Read Holds Its Blockers Anywhere in the Change (0028)
-- Re-reviews Read the Author's Replies, Answered Concerns Rest, and a Third Round Is Held (0034)
+- Re-reviews Read the Author's Replies, Answered Concerns Rest, and a Third Round Goes to the Owner (0034)
 - Only a Blocker Requests Changes on a Safety or ABI Pull Request; Its Concerns Go to the Owner (0035)
 - A Review Lists Only What Is New (0036)
 - A Full Read by Hand Lifts the COMMENT on Files a Note Left Unnamed (0054)
@@ -90,11 +95,13 @@ The MCP server itself: package boundary, transports, tokens, audit log, durable 
 
 ## [MCP Deployment and Web API](mcp-web-and-deploy.md)
 
-How the MCP server is packaged and probed, the web API and dashboard it serves beside the MCP endpoint, and the job leases that let several servers share one store.
+How the MCP server is packaged and probed, the web API and dashboard it serves beside the MCP endpoint, the job leases that let several servers share one store, and how one command installs LLMOrc into another repository with its coordination hooks.
 
 - Containers, Probes and Example Deployment (0014)
 - A Web API and Dashboard Beside the MCP Endpoint (0015)
 - Job Leases so Several Servers Share One Job Store (0073)
+- One Command Installs LLMOrc Into Another Repository (0119)
+- The Plugin Installs a Project's Coordination Hooks Into Its Client Settings (0138)
 
 ## [Task Board](task-board.md)
 
@@ -146,7 +153,7 @@ The headless worker pool's budget, ledger and and reply parsing.
 
 ## [Agent Tools](agent-tools.md)
 
-The model-free `agent_tools` package: its rules, the log digests, the usage log, the run wrapper, the tests a change names, the moves check, a lane's start footer and coordination row and the lane and worktree holding a pull request's branch.
+The model-free `agent_tools` package: its rules, the log digests, the usage log, the run wrapper, the tests a change names, the moves check, a lane's start footer and coordination row and the local CI precheck.
 
 - Deterministic Tools for Hosted Agents (0007)
 - The Usage Log Names Its Caller (0053)
@@ -170,7 +177,7 @@ The model-free `agent_tools` package: its rules, the log digests, the usage log,
 
 ## [Agent Tools: Pull Requests and CI](agent-tools-github.md)
 
-The `agent_tools` commands that read a pull request's CI, its open review items, the open pull request list, a pull request's CI cost and a test's CI history, and the CI waiter a dispatched run registers.
+The `agent_tools` commands that read a pull request's CI, its open review items, the open pull request list, a pull request's CI cost and a test's CI history, the CI waiter a dispatched run registers and the pairing of a project with a backup git host.
 
 - A Pull Request's Failing CI Jobs for Agents (0027)
 - Each Failed CI Job's First Error With Its Context (0038)
@@ -183,14 +190,14 @@ The `agent_tools` commands that read a pull request's CI, its open review items,
 - A Project Can Get One Inbox Line for Each Finished Workflow Run of Its Repository, From the Webhook (0134)
 - A Project's Pull Requests Stay Draft Until a Review at the Head Holds Nothing (0135)
 - One Machine-Wide Build Slot Keeps Builds From Running Beside Each Other (0139)
+- Build Slots Have Places and Names, and a Scoped Turn Takes the First Free Slot That Can Serve It (0168)
+- A Turn Takes the Build Slot, Its Memory Floor and the Test Lock Together, Never One While It Waits on Another (0170)
+- One Command Pairs a Project With a Backup Git Host, and a Rerun Changes Nothing (0171)
 - A Range That Deletes a Test Case or Loosens an Assertion Is a Warning in Precheck (0140)
 - A Range That Touches a Generated File's Inputs Runs the Project's Own Check for It in Precheck (0141)
 - A Push Goes Out Only When What CI Checks First Passed Locally: Suites With Coverage, the Diff-Coverage Judge, the Mutation Gate (0142)
 - A Project's Repeated Mistakes Are Mined From Its Own Records, Each as a Proposed Check (0147)
 - A Pull Request's CI Cost on One Read (0148)
-- A Check That Fails the Same Way Again and Again Prints a Prompt to Test the Premise, With No Model (0151)
-- A Start, a Brief and a Report Are Checked for Their Shape, and a Lane's Model Against the Start, With No Model (0159)
-- A UI Flow Has a Word Budget, and Contract Phrasing in Its Strings Is Flagged (0163)
 - One Command Lands a Lane's Branch on dev (0164)
 
 ## [Agent Tools: Merges, Fixes and Releases](agent-tools-fixes.md)
@@ -223,17 +230,20 @@ The `agent_tools` commands that dry-run a merge, plan and apply a pull request's
 
 ## [Review Pipeline](review-pipeline.md)
 
-The two local agents, their models, and the deterministic adjudication over their replies: the judge rules, the input checks, the golden suite routing, the runaway diagnostic and how model calls reach a server and overlap.
+The two local agents, their models, and the deterministic adjudication over their replies: the judge rules, the input checks, the golden suite routing, the runaway diagnostic, how model calls reach a server and overlap, the prompt to test the premise after a repeated failure, the shape check on a start, a brief and a report, and a UI flow's word budget.
 
 - Agent Tribunal Model Selection (0001)
 - Rule-Based Adjudication and False-Positive Remediation (0002)
 - Provider Adapter: Ollama and the OpenAI Chat Completions API (0008)
 - Concurrent Agent Calls (0017)
 - A Live-Model Run Waits for a Quiet GPU by Day and Unloads Its Models When It Ends (0088)
+- A Check That Fails the Same Way Again and Again Prints a Prompt to Test the Premise, With No Model (0151)
+- A Start, a Brief and a Report Are Checked for Their Shape, and a Lane's Model Against the Start, With No Model (0159)
+- A UI Flow Has a Word Budget, and Contract Phrasing in Its Strings Is Flagged (0163)
 
 ## [Review Pipeline Checks](review-pipeline-checks.md)
 
-The guardrails applied to findings that did not come from a debate (other reviewers' findings, injected text in the reviewed code, a task-board blocker's cause), the gates on a debate's stored blockers, and a hosted check of each stored blocker with its shadows on cheap routes, and the commands run at a head: a blocker's repro and the executable verifier of a change.
+The guardrails applied to findings that did not come from a debate (other reviewers' findings, injected text in the reviewed code, a task-board blocker's cause), the gates on a debate's stored blockers, a hosted check of each stored blocker with its shadows on cheap routes and the release of a blocker it supports from the hand check, and the commands run at a head: a blocker's repro and the executable verifier of a change.
 
 - Checking Other Reviewers' Findings (0005)
 - Prompt-Injection Cases Against the Deterministic Layer (0011)
@@ -241,6 +251,7 @@ The guardrails applied to findings that did not come from a debate (other review
 - Deterministic Gates on Stored Blockers (0090)
 - A Hosted Check of Each Stored Blocker, Off by Default (0091)
 - Shadow Checks of Each Hosted-Checked Blocker on Cheap Routes, Off by Default (0097)
+- A Blocker the Hosted Check Supports Posts Without a Hand Check, Off by Default (0167)
 - A Blocker May Carry a Repro the Board Runs at the Head, in Shadow (0105)
 - A Paid Multi-Step Job Keeps a Step Journal and Replays the Steps That Match (0110)
 - An Executable Verifier Runs a Head's Tests and One Worker-Written Probe, Off Until M-58 Clears (0111)

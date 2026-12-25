@@ -1,4 +1,6 @@
 import clean_env  # noqa: F401  # isort: skip
+import contextlib
+import io
 import json
 import os
 import stat
@@ -8,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from plugin.hooks import ci_inbox, prompt_alert, state_check
+from plugin.hooks import ci_inbox, common, prompt_alert, state_check
 from tasks import projects
 from tests.coord_support import REAL_NOTICE, CoordCase, run_hook
 
@@ -314,7 +316,7 @@ class PromptAlertTests(CoordCase):
                     self.assertIn("lane3 waits on a permission prompt", shown.call_args.args[1])
 
     def test_the_desktop_notice_is_a_hidden_toast_on_windows_only_and_honors_the_opt_out(self):
-        with mock.patch.dict(os.environ), mock.patch("subprocess.Popen") as popen:
+        with mock.patch.dict(os.environ), mock.patch("subprocess.run", return_value=mock.Mock(returncode=0)) as popen:
             os.environ.pop("LLMORCH_NO_DESKTOP_NOTICE", None)
             for platform, calls in [("win32", 1), ("linux", 0)]:
                 popen.reset_mock()
@@ -332,6 +334,77 @@ class PromptAlertTests(CoordCase):
             with mock.patch("sys.platform", "win32"):
                 REAL_NOTICE("t", "x")
             popen.assert_not_called()
+
+    def test_a_toast_that_hangs_or_fails_costs_one_stderr_line_and_is_bounded(self):
+        failed = mock.Mock(returncode=1, stderr="no  toast\nhere")
+        cases = [("hang", subprocess.TimeoutExpired("powershell", 10), "no answer in 10 seconds"),
+                 ("missing", FileNotFoundError("powershell"), "powershell"),
+                 ("exit", failed, "no toast here")]
+        for name, effect, want in cases:
+            with self.subTest(name), mock.patch.dict(os.environ), mock.patch("sys.platform", "win32"):
+                os.environ.pop("LLMORCH_NO_DESKTOP_NOTICE", None)
+                run = mock.Mock(side_effect=effect) if isinstance(effect, Exception) else mock.Mock(return_value=effect)
+                with mock.patch("subprocess.run", run), contextlib.redirect_stderr(io.StringIO()) as err:
+                    REAL_NOTICE("t", "x")
+                self.assertEqual(run.call_args.kwargs["timeout"], common.NOTICE_SECONDS)
+                self.assertEqual(err.getvalue().count("\n"), 1)
+                self.assertIn(want, err.getvalue())
+
+    def transcript(self, *rows):
+        path = self.tmp / "session.jsonl"
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        return str(path)
+
+    def test_the_alert_names_the_lane_by_its_role_then_its_lane_mark_then_its_session_name_then_its_folder(self):
+        main = self.tmp / "main"
+        (main / ".git").mkdir(parents=True)
+        named, renamed = {"type": "agent-name", "agentName": "lane-4"}, {"type": "custom-title", "customTitle": "side work"}
+        cases = [("role", {"LANE_ROLE": "lane7"}, "lane5", [named], "lane7"), ("mark", {}, "lane5", [named], "lane5"),
+                 ("session", {}, None, [named, {"type": "user"}], "lane4"), ("renamed", {}, None, [named, renamed], "side work"),
+                 ("unnamed", {}, None, [{"type": "user"}], "main"), ("folder", {}, None, None, "main")]
+        for name, env, mark, rows, who in cases:
+            with self.subTest(name):
+                (main / ".git" / "agent_tools-lane").unlink(missing_ok=True)
+                if mark:
+                    (main / ".git" / "agent_tools-lane").write_text(mark + "\n", encoding="utf-8")
+                data = {**self.DATA, "cwd": str(main), **({"transcript_path": self.transcript(*rows)} if rows else {})}
+                _, calls = self.run_alert(env, data=data, notify={"inbox_file": str(self.tmp / "box.json")})
+                self.assertEqual(len(calls), 1)
+                self.assertTrue(calls[0].args[1][0].startswith(f"{who} waits"), calls[0].args[1][0])
+
+    def test_a_prompt_notice_carries_the_open_call_from_the_transcript_and_none_when_it_holds_none(self):
+        def call(key, tool, **given):
+            return {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": key, "name": tool, "input": given}]}}
+
+        def result(key):
+            return {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": key, "content": "ok"}]}}
+
+        restore = call("t2", "Bash", command="cd wt/lane3 &&\n  git checkout -- a.py")
+        cases = [("the open command", [call("t1", "Read", file_path="a.py"), result("t1"), restore], " [cd wt/lane3 && git checkout -- a.py]"),
+                 ("the first of two open", [restore, call("t3", "Bash", command="ls")], " [cd wt/lane3 && git checkout -- a.py]"),
+                 ("an edit by tool and path", [call("t4", "Edit", file_path="wt\\a.py")], " [Edit wt/a.py]"),
+                 ("a tool with no target", [call("t5", "ExitPlanMode")], " [ExitPlanMode]"),
+                 ("a side thread's call is not it", [{**restore, "isSidechain": True}], ""),
+                 ("an answered call", [restore, result("t2")], ""),
+                 ("a later message closes it", [restore, {"type": "user", "message": {"content": "go on"}}], ""),
+                 ("no transcript", None, "")]
+        for name, rows, call_text in cases:
+            with self.subTest(name):
+                data = {**self.DATA, "transcript_path": self.transcript(*rows) if rows else str(self.tmp / "none.jsonl")}
+                _, calls = self.run_alert(data=data, notify={"inbox_file": str(self.tmp / "box.json")})
+                self.assertEqual(len(calls), 1)
+                self.assertTrue(calls[0].args[1][0].endswith(": " + self.DATA["message"] + call_text), calls[0].args[1][0])
+
+    def test_a_long_reason_never_costs_the_line_its_command_and_a_long_command_is_cut_with_a_mark(self):
+        reason, command = "this discards uncommitted work: " + "restore from your own backup copy " * 12, "cd wt/lane3 && git checkout -- a.py"
+        said = prompt_alert.line(self.DATA, reason, "lane3", command)
+        self.assertTrue(said.startswith("lane3 waits on a permission prompt (report it to the owner; never answer it): this discards"), said)
+        self.assertTrue(said.endswith(f" [{command}]"), said)
+        self.assertEqual(len(said), prompt_alert.LINE_CHARS)
+        long = prompt_alert.line(self.DATA, reason, "lane3", "x" * 500)
+        self.assertTrue(long.endswith(" [" + "x" * (prompt_alert.COMMAND_CHARS - 3) + "...]"), long)
+        self.assertEqual(len(long), prompt_alert.LINE_CHARS)
+        self.assertTrue(prompt_alert.line(self.DATA, "careful", "lane3").endswith(": careful"))
 
     def test_the_script_sends_under_isolated_mode_with_only_the_standard_library(self):
         inbox = self.tmp / "box.json"
@@ -354,8 +427,9 @@ class ImportTests(CoordCase):
              "except SystemExit:\n    pass\n" + PRINT)
     ALLOWED = {"__main__", "plugin", "plugin.hooks", "plugin.hooks.common", "tasks", "tasks.projects", "tasks.route_rules",
                "tasks.router", "tasks.pipe_inbox", "plugin.coord_text", "tasks.root_files", "plugin.hooks.lane_session",
-               "tasks.skills_config", "tasks.hidden_console", "tasks.lane_docs",
-               "tasks.projects_ask", "plugin.hooks.self_serve", "plugin.hooks.prompt_alert"}
+               "tasks.skills_config", "tasks.hidden_console", "tasks.lane_docs", "tasks.profile_pin",
+               "tasks.projects_ask", "tasks.projects_coordination", "plugin.hooks.self_serve", "plugin.hooks.prompt_alert", "plugin.hooks.shell_text", "plugin.hooks.last_good",
+               "plugin.hooks.deny_rules", "plugin.hooks.deny_commands"}
 
     def test_each_hook_script_runs_under_isolated_mode_importing_only_the_standard_library_and_the_light_modules(self):
         self.configure(notify={"inbox_file": str(self.tmp / "box.json")})

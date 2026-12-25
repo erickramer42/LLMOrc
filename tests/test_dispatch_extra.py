@@ -13,7 +13,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import brief_pr, owner, review  # noqa: E402
-from tasks import dispatch, dispatch_end, dispatch_job, dispatch_state, pr_hand_check  # noqa: E402
+from tasks import dispatch, dispatch_end, dispatch_env, dispatch_job, dispatch_run, dispatch_state, pr_hand_check  # noqa: E402
 from tasks.board import Board  # noqa: E402
 from tasks.dispatch_config import DispatchError  # noqa: E402
 from tests.dispatch_fakes import FakeHub, make_config, raw_pull  # noqa: E402
@@ -56,6 +56,50 @@ class ExtraRound(unittest.TestCase):
             self.extra()
         self.assertEqual(len(self.fixes()), 3)
 
+    def failed_start(self, rnd, why):
+        rec = dispatch_state.new_record("x", "fix", "do x", "sonnet", "high", False, "tests", rnd)
+        rec.update(pr=7, head="a" * 40, lane="dispatch1", extra_round=True)
+        with mock.patch.object(dispatch_job, "free_gb", return_value=64.0), \
+                mock.patch.object(dispatch_env, "build", return_value=SimpleNamespace(deny=None)), \
+                mock.patch.object(dispatch_job, "make_worktree", side_effect=dispatch_job.JobError(why)):
+            dispatch_run.run_job(self.cfg, mock.Mock(), rec, FakeHub(raw_pull(review="APPROVED")),
+                                 lambda key, text: None)
+        return rec
+
+    def test_only_a_round_whose_client_started_spends_the_extra_round(self):
+        dirty = "the earlier worktree dispatch-area.tests has uncommitted work: finish it there, nothing was removed"
+        held = "the branch dispatch/x is held by the worktree dispatch-area.tests"
+        old = ("client_started",)
+        ran = "had its extra round"
+        for name, change, drop, said in (
+                ("failed starts before the client", {}, (), "started as the extra round"),
+                ("old-shape failed starts with a null client_pid", {}, old, "started as the extra round"),
+                ("a round whose client ran", {"client_started": True, "client_pid": 88}, (), ran),
+                ("an old-shape round whose client ran", {"client_pid": 88}, old, ran),
+                ("a start that cannot be told", {}, ("client_started", "client_pid"), ran)):
+            with self.subTest(name):
+                self.setUp()
+                self.popen.reset_mock()
+                ends = [self.failed_start(3, dirty), self.failed_start(4, held)]
+                self.assertEqual([(r["state"], r["client_started"], r["client_pid"]) for r in ends], [("blocked", False, None)] * 2)
+                self.assertIn("uncommitted work", ends[0]["note"])
+                for end in ends:
+                    end.update(change)
+                    for key in drop:
+                        end.pop(key)
+                    dispatch_state.write(self.cfg.state_dir, end)
+                if said.startswith("started"):
+                    self.assertEqual(self.extra(), 0)
+                    self.assertIn(said, self.said[-1])
+                    self.popen.assert_called_once()
+                else:
+                    with self.assertRaisesRegex(DispatchError, said):
+                        self.extra()
+                    self.popen.assert_not_called()
+        unread = dispatch_state.new_record("x", "fix", "do x", "sonnet", "high", False, None, 5)
+        for state, ended in (("running", None), ("lost", "2026-12-24T10:00:00")):
+            self.assertTrue(dispatch_state.spent({**unread, "state": state, "ended": ended}), state)
+
     def test_a_name_that_does_not_hold_is_refused_and_a_plain_fix_still_stops_at_the_cap(self):
         with self.assertRaisesRegex(DispatchError, r"c\.py:9 is not a review item holding"):
             self.extra(["c.py:9"])
@@ -91,7 +135,7 @@ class ExtraRound(unittest.TestCase):
         rec.update(only=["a.py:1"], owner_note="n")
         with mock.patch.object(dispatch_job.brief, "build", return_value="b") as build:
             dispatch_job.footer(object(), self.cfg, rec, "lane", Path("."), 7)
-        build.assert_called_once_with(mock.ANY, "lane", pr=7, only=["a.py:1"], note="n")
+        build.assert_called_once_with(mock.ANY, "lane", pr=7, only=["a.py:1"], note="n", deep=mock.ANY)
 
     def test_a_note_alone_starts_the_extra_round_when_no_item_holds(self):
         with mock.patch.object(dispatch_end, "held_items", return_value=[]):
@@ -122,6 +166,32 @@ class ExtraRound(unittest.TestCase):
         with mock.patch.object(dispatch.dispatch_config, "load", return_value=self.cfg), \
                 mock.patch("sys.stderr"):
             self.assertEqual(dispatch.command(args, self.said.append), 1)
+
+    def test_a_note_over_the_limit_is_refused_at_the_command_naming_the_limit(self):
+        limit = brief_pr.NOTE_LIMIT
+        for note, code in (("x" * limit, 0), ("x" * (limit + 1), 1)):
+            args = SimpleNamespace(action="fix", target="7", project="demo", only=None, note=note, extra_round=False)
+            with mock.patch.object(dispatch.dispatch_config, "load", return_value=self.cfg), \
+                    mock.patch.object(dispatch, "handle_pull", return_value=0) as handle, \
+                    mock.patch("sys.stderr") as err:
+                self.assertEqual(dispatch.command(args, self.said.append), code)
+            self.assertEqual(handle.called, code == 0)
+            if code:
+                self.assertIn(f"limit of {limit}", "".join(str(c.args[0]) for c in err.write.call_args_list))
+
+    def test_a_long_note_reaches_the_brief_whole_with_its_lines(self):
+        note = "\n".join(f"{n}. item {n} " + "w" * 150 for n in range(1, 13))
+        answer = SimpleNamespace(pr=7, state="open", head="a" * 40, title="t", branch="dispatch/x", holders=[],
+                                 cross_repo=False)
+        with mock.patch.object(review, "report", return_value=SimpleNamespace(items=[])), \
+                mock.patch.object(review, "repo_at"), mock.patch.object(owner, "find", return_value=answer), \
+                mock.patch.object(owner, "where", return_value="tree"), \
+                mock.patch.object(brief_pr, "ci_lines", return_value=[]):
+            text = brief_pr.task(SimpleNamespace(github="o/demo"), 7, None, None, note)
+        self.assertLess(len(note), brief_pr.NOTE_LIMIT)
+        for n in range(1, 13):
+            self.assertIn(f"item {n} " + "w" * 150, text)
+        self.assertNotIn("...", text)
 
 
 class HandBlocker(unittest.TestCase):
@@ -160,6 +230,25 @@ class HandBlocker(unittest.TestCase):
             missed = brief_pr.task(SimpleNamespace(github="o/demo"), 7, None, ["x.py:1"], "")
         self.assertIn("blocker docs/adr/writes.md:253: the claim is wrong", scoped)
         self.assertNotIn("writes.md", missed)
+
+
+class RoadmapVariable(unittest.TestCase):
+    def test_plan_and_fill_read_a_roadmap_path_whose_state_variable_is_unset(self):
+        for action in ("plan", "fill"):
+            for env in ({}, {"DEMO_STATE_DIR": ""}):
+                with self.subTest(action=action, env=env), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    (root / "state").mkdir()
+                    (root / "state" / "roadmap.md").write_text("- [ready: sonnet low] x\n", encoding="utf-8")
+                    cfg = make_config(root, state_env=(("DEMO_STATE_DIR", str(root / "state")),))
+                    said, read = [], []
+                    args = SimpleNamespace(action=action, project="demo", dry_run=True, scheduled=False)
+                    with mock.patch.dict("os.environ", env, clear=True), \
+                            mock.patch.object(dispatch.dispatch_config, "load", return_value=cfg), \
+                            mock.patch.object(dispatch.followups, "load_config", return_value={"roadmap": "$DEMO_STATE_DIR/roadmap.md"}), \
+                            mock.patch.object(dispatch.followups, "items", side_effect=lambda text, c, sink=read: sink.append(text) or []):
+                        self.assertEqual(dispatch.command(args, said.append), 0)
+                    self.assertEqual(read, ["- [ready: sonnet low] x\n"])
 
 
 if __name__ == "__main__":

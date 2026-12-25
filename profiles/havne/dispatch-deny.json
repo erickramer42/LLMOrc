@@ -19,6 +19,12 @@
       "message": "a dispatcher job never reaches a bench or adapter host; hand the step to havne1"
     },
     {
+      "id": "job-no-find-from-root",
+      "tools": ["shell"],
+      "match": "(?i)(?:^|[;&|(]\\s*|\\s)find(?:\\.exe)?\\s+(?:-\\w+\\s+)*(?:/|/mnt/[a-z]|/[a-z]|[a-z]:)[\\\\/]?(?=\\s|$|[;&|)])",
+      "message": "find from a drive or filesystem root runs for the whole tool budget: the coordination state folder is $HAVNE_STATE_DIR, already set, so read it from there"
+    },
+    {
       "id": "job-no-ecu-private-shell",
       "tools": ["shell"],
       "match": "(?i)ecu-private",

@@ -116,6 +116,47 @@ class TribunalWorkerTests(BoardTestCase, NoSleep):
         self.assertEqual({k: sent[k] for k in ("claim", "file", "quote", "cause_file", "cause")},
                          {**BLOCKER, "cause_file": "core/a.cpp", "cause": NEW_LINE})
 
+    def test_a_blocker_quoting_a_removed_guard_reaches_the_board_and_one_the_debate_demotes_holds_unverified(self):
+        guard = "if (count >= limit_of(dev)) return;"
+        before = "#include <dev.h>\nint count = 0;\nvoid tick(struct dev *dev) {\n    " + guard + "\n    count++;\n}\n"
+        gone = {"claim": "The diff removes the limit_of guard, so count passes the limit of dev.",
+                "file": "core/a.cpp", "quote": guard}
+        for added, verdict, blockers, why in (
+                ("", debate.MAX_ROUNDS_VERDICT, [guard], []),
+                ("    // tidy up\n", tribunal_worker.APPROVED_WITH_OPEN_QUESTIONS, [],
+                 ["the quote is not in core/a.cpp at "])):
+            with self.subTest(added=added):
+                (self.work / "core" / "a.cpp").write_text(before, encoding="utf-8")
+                _git(self.work, "commit", "-q", "-am", "with a guard")
+                base = _git(self.work, "rev-parse", "HEAD")
+                (self.work / "core" / "a.cpp").write_text(before.replace("    " + guard + "\n", added),
+                                                          encoding="utf-8")
+                _git(self.work, "commit", "-q", "-am", "drop the guard")
+                head = _git(self.work, "rev-parse", "HEAD")
+                task_id = self.board.submit(kinds.LARGE_DIFF_READ, "demo", head, {"base": base},
+                                            workers=["tribunal*"])["task_id"]
+                out, _ = self.run_once(*[reviewer(gone), ENGINEER_CLEAN] * debate.MAX_DEBATE_ROUNDS)
+                self.assertEqual((out["read"]["verdict"], out["read"]["outcome"], out["read"].get("rejected")),
+                                 (verdict, "done", None), out)
+                result = self.record(task_id)["result"]
+                self.assertEqual(([b["quote"] for b in result["blockers"]],
+                                  [u["why"][:34] for u in result["unverified"]]), (blockers, why))
+
+    def test_a_demoted_blocker_of_any_shape_reaches_the_board_and_holds_unverified(self):
+        missing = dict(BLOCKER, quote="tick(42);")
+        for name, sent, why in (("an extra key", dict(missing, severity="high"), "the quote is not in core/a.cpp"),
+                                ("no file", {k: v for k, v in missing.items() if k != "file"},
+                                 f"{tribunal_worker.NO_FILE!r} is not one of the task's"),
+                                ("a plain string", CLAIM, f"{tribunal_worker.NO_FILE!r} is not one of the task's")):
+            with self.subTest(name):
+                task_id = self.post()
+                out, _ = self.run_once(*[reviewer(sent), ENGINEER_CLEAN] * debate.MAX_DEBATE_ROUNDS)
+                self.assertEqual((out["read"]["verdict"], out["read"]["outcome"]),
+                                 (tribunal_worker.APPROVED_WITH_OPEN_QUESTIONS, "done"), out)
+                result = self.record(task_id)["result"]
+                self.assertEqual((result["blockers"], [u["why"][:len(why)] for u in result["unverified"]]),
+                                 ([], [why]))
+
     def test_a_blocker_s_repro_goes_to_the_board_and_changes_nothing_the_debate_decides(self):
         repro = {"command": "python tick.py might", "cwd": "core"}
         sent = {}

@@ -342,7 +342,9 @@ class Tribunal:
     def describe(self, record_id: str, include_record: bool = False,
                  tenant: str = LOCAL_TENANT, admin: bool = True) -> dict:
         """A review's state: live job, finished record, or marker, as the
-        tenant sees it; another tenant's review is an unknown one."""
+        tenant sees it; another tenant's review is an unknown one. An id
+        that is not a review id is refused before any path is built from it."""
+        _check_id(record_id)
         dirs = self._dirs(tenant, admin)
         live = self.queue.status(record_id)
         if live is not None and not (admin or job_tenant(live) == tenant):

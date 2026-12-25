@@ -36,6 +36,11 @@ PORT = 8775
 Action = Tuple[str, Optional[object]]
 MAIN_CI, PR_CI, PRECHECK, WATCH, REGISTER = "main_ci", "pr_ci", "precheck", "watch", "register"
 CI_LINE = "ci_line"
+MERGED_LINE = "merged_line"
+MERGED_AT = "merged_at"
+MERGED_KEY = "merged-line pr {}"
+TITLE_CAP = 120
+FILL = "fill"
 BRANCH_REF = "refs/heads/"
 REVIEW_ACTIONS = {"submitted", "edited", "dismissed"}
 
@@ -73,7 +78,10 @@ def _pull_actions(action: str, payload: dict) -> List[Action]:
     if not isinstance(number, int):
         return []
     if action == "closed":
-        return [(WATCH, number)] + ([(MAIN_CI, None)] if pull.get("merged") else [])
+        merged = pull.get("merged") is True
+        sha = str(pull.get("merge_commit_sha") or "")
+        told = (number, sha if pr_ci.SHA.match(sha) else "", str((pull.get("head") or {}).get("ref") or ""))
+        return [(WATCH, number)] + ([(MERGED_AT, told), (MAIN_CI, None)] if merged else []) + [(FILL, None)]
     base = pull.get("base") or {}
     conflicting = pull.get("mergeable_state") == "dirty" or pull.get("mergeable") is False
     if (action == "synchronize" or conflicting) and pull.get("state", "open") == "open" \
@@ -97,8 +105,12 @@ def route(event: str, payload: dict, line_only: bool = False) -> List[Action]:
         if event == "pull_request":
             pull = payload.get("pull_request") or {}
             number = pull.get("number")
-            merged = payload.get("action") == "closed" and pull.get("merged") is True
-            return [(WATCH, number)] if merged and isinstance(number, int) else []
+            if payload.get("action") != "closed":
+                return []
+            merged = pull.get("merged") is True and isinstance(number, int)
+            title = " ".join(str(pull.get("title") or "").split())[:TITLE_CAP]
+            who = " ".join(str((pull.get("merged_by") or {}).get("login") or "").split())
+            return ([(WATCH, number), (MERGED_LINE, (number, title, who))] if merged else []) + [(FILL, None)]
         run = ci_line.run_of(payload) if event == "workflow_run" else None
         return [(CI_LINE, run)] if run else []
     action = str(payload.get("action") or "")
@@ -137,6 +149,31 @@ def _register(board: Board, project: str, github: Callable[[], GitHub], branch: 
     return [f"registered: CI of {branch}@{sha[:12]}"]
 
 
+def _merged_at(board: Board, project: str, number: int, sha: str, branch: str) -> List[str]:
+    """Tells one line per merge, '#N merged at <merge sha>', to the inbox of the lane whose worktree holds
+    the branch, else the project's inbox; a lane that got it (or whose inbox cannot be read) is not the only
+    one told: the project's inbox, the coordinator's, hears it once too, so the session that orders merges
+    always knows, even when the lane is cleared or gone. Nothing for an inbox not set or a line sent before.
+    The project's inbox line has the key of pr-watch's merged line (pr_notify.merged_key), so a merge that
+    pass told is not told again here and the other way round; the lane's copy has that key and LANE_COPY, which
+    pr-watch also keeps when it sends the lane its own copy."""
+    lane = lane_route.inbox_of(board, project)(branch) if branch else None
+    lane = lane if lane and lane.is_file() else None
+    text = f"#{number} merged at {sha[:12]}" if sha else f"#{number} merged"
+    key = pr_notify.merged_key(number, sha) if sha else MERGED_KEY.format(number)
+    if lane is None:
+        got = [pr_notify.note(board, project, key, text)]
+    else:
+        got = [pr_notify.note(board, project, key + pr_notify.LANE_COPY, text, to=lambda b, p: lane)]
+        try:
+            where = pr_notify.inbox_file(board, project)
+        except ProjectError as exc:
+            return [x for x in got if x] + [f"notify: {exc}"]
+        if where is not None and where != lane:
+            got.append(pr_notify.note(board, project, key, text))
+    return [x for x in got if x]
+
+
 def _hook(board: Board, project: str, github: Callable[[], GitHub], name: str, arg) -> List[str]:
     if name == MAIN_CI:
         return main_ci.poll(board, project, github)
@@ -146,6 +183,14 @@ def _hook(board: Board, project: str, github: Callable[[], GitHub], name: str, a
         return main_ci.precheck(board, project, github, arg)
     if name == REGISTER:
         return _register(board, project, github, *arg)
+    if name == FILL:
+        return dispatch_event.start_fill(board, project)
+    if name == MERGED_LINE:
+        text = " ".join(x for x in (f"merged #{arg[0]}", arg[1], f"by {arg[2]}" if arg[2] else "") if x)
+        got = pr_notify.note(board, project, MERGED_KEY.format(arg[0]), text)
+        return [got] if got else []
+    if name == MERGED_AT:
+        return _merged_at(board, project, *arg)
     if name == CI_LINE:
         return (ci_line.announce(board, project, github, arg) + land_event.fire(board, project, github, arg)
                 + dispatch_event.fire(board, project, arg[1], ci_line.held(board, project, arg)))
@@ -229,16 +274,21 @@ class Receiver:
         except queue.Empty:
             return None
         lines = dispatch(self.board, self.project, actions, self.github)
+        unsent = any(pr_notify.unsent(x) for x in lines)
         with self.lock:
             self.pending.pop(delivery, None)
-            self.done = (self.done + [delivery])[-DELIVERIES_KEPT:]
-            where = state_path(self.board, self.project)
-            where.parent.mkdir(parents=True, exist_ok=True)
-            pr_ci.write_file(where, json.dumps({"delivered": self.done}, indent=2))
+            if not unsent:
+                self.done = (self.done + [delivery])[-DELIVERIES_KEPT:]
+                where = state_path(self.board, self.project)
+                where.parent.mkdir(parents=True, exist_ok=True)
+                pr_ci.write_file(where, json.dumps({"delivered": self.done}, indent=2))
             self._mark()
         stamp = datetime.now().astimezone().isoformat(timespec="seconds")
         out = [f"{stamp} webhook {event} {delivery[:8]}: {pr_service.redact(x, self.redact)}"
                for x in lines or ["no lines"]]
+        if unsent:
+            out.append(f"{stamp} webhook {event} {delivery[:8]}: a line is unsent, so a redelivery of "
+                       "this delivery runs its hooks again")
         pr_service.append_log(pr_ci.log_path(self.board, self.project), out)
         return lines
 

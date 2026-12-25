@@ -42,8 +42,8 @@ a recurrence vote over more reviewer samples is off
 ([ADR-0090](decisions/review-pipeline-checks.md#adr-0090-deterministic-gates-on-stored-blockers)).
 With a hosted command set, the hosted check (`hosted_check.py`) sends
 each remaining blocker alone, with the diff and the pack, to a hosted
-model with tools off; a refuted or unclear answer makes it a question,
-and a failed call or the spend cap keeps it a blocker
+model with tools off; no answer drops a blocker, so every verdict, a
+failed call and the spend cap keep it a blocker
 ([ADR-0091](decisions/review-pipeline-checks.md#adr-0091-a-hosted-check-of-each-stored-blocker-off-by-default)).
 Each step records its demotions in the round entry, and neither
 approves: the verdict is derived from what remains.
@@ -60,12 +60,15 @@ approves: the verdict is derived from what remains.
   readers, refutations by hand, and stale REQUEST_CHANGES dismissed
   ([ADR-0013](decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board));
   with the hosted check set, a review waits until each blocker has its
-  check, and a refuted or unclear one posts as a concern (ADR-0091);
+  check, and every blocker still posts as a blocker (ADR-0091);
+  with a project's `hosted_release` set, a supported blocker of a named
+  worker posts with no hand check unless a safety label or glob, a gate or
+  addressed text keeps it (ADR-0167);
   shadow checks on Lumo and the local model sit beside it and change
   nothing (ADR-0097). A `safety` or `abi` pull request gets a full read
   of every head (ADR-0024), after the first posted review every concern
-  is a follow-up (ADR-0092), a settled comment settles a held blocker
-  only when code verifies it (ADR-0094), and an approval carries across
+  is a follow-up (ADR-0092), an author's settled comment code verifies
+  is context, never an approval (ADR-0094), and an approval carries across
   a merge of main or a rebase (ADR-0095).
 - **The MCP server** serves reviews as queued, resumable jobs with
   scoped tokens, tenants, an audit log and metrics, and checks another
@@ -89,7 +92,7 @@ approves: the verdict is derived from what remains.
 - **The plugin** installs the tribunal's skills, its projects.json entry
   and the MCP entry into another repository in one command, for each
   client's own config file
-  ([ADR-0119](decisions/repo-process.md#adr-0119-one-command-installs-llmorc-into-another-repository)).
+  ([ADR-0119](decisions/mcp-web-and-deploy.md#adr-0119-one-command-installs-llmorc-into-another-repository)).
 
 ## The layers
 
@@ -186,3 +189,109 @@ cheaper or larger-window models; code before models; and measure, fix
 per failure class, re-measure, publish the misses with the wins.
 Adapting the tribunal to another codebase:
 [portability_guide.md](portability_guide.md).
+
+## Roadmap
+
+The directions planned next. Each paragraph says what the direction is and why, and points to the ADRs and measurements that hold what is built. Anything described as planned does not exist yet.
+
+### Self-hosted development
+
+The dispatcher runs queued roadmap items as headless jobs that each end merge-ready ([ADR-0143](decisions/dispatch.md)). Planned: it runs this repository's own roadmap items, each from a board item to a merged pull request, with no person stepping in, as the `dispatch-llmorch` job. A pull request that a project labels safety stays owner-armed: the dispatcher leaves it merge-ready and never arms its merge. The job is gated on the share of unattended jobs the dispatcher must reach before it takes this repository's own work: [M-68](decisions/measurements-61-on.md) and [M-70](decisions/measurements-70-71.md) each reached 10% against the 70% line, and M-70's successor is registered before the next round of dispatcher fixes lands. Until then the lanes develop this repository by hand.
+
+### Cheap readers first
+
+Low-cost and free models read a change first. Deterministic tools and supplied facts (a quoted cause for each blocker, computed facts in the reader's pack, an index of the code) raise them toward frontier accuracy, and a frontier model checks only what survives. The pool, its prompt ordering and the quote check are built ([ADR-0019](decisions/review-pipeline-checks.md), [ADR-0069](decisions/pr-reviews.md), [ADR-0130](decisions/task-board-splits.md)); measurements such as [M-50](decisions/measurements-48-59.md) and [M-60](decisions/measurements-55-60.md) decide which reads can move down a tier. The goal is frontier-level findings at close to zero cost per read.
+
+### Reliable systems from unreliable models
+
+A single model is wrong often enough that no verdict rests on its label. The direction is a dependable result built from unreliable parts: detectors (the hedge check, the verbatim evidence check), isolation (each agent critiques on its own, and deterministic code decides) and diverse redundancy (a second model or a second quote before a claim counts). The review pipeline holds the built part ([review-pipeline.md](decisions/review-pipeline.md), [review-pipeline-checks.md](decisions/review-pipeline-checks.md)); measurements such as [M-36](decisions/measurements-25-36.md) record what each guard catches and misses. Planned: the same pattern for more kinds of work than review.
+
+### Free large-context hosted models as pool workers
+
+A hosted assistant with a large context window and no per-token cost can read changes that exceed a local model's window. The Lumo route does this over a `stdio` worker kept running by a deterministic keeper ([ADR-0089](decisions/task-board-claims.md)), and [M-28](decisions/measurements-25-36.md) and [M-50](decisions/measurements-48-59.md) measure its reads. It is weaker than a frontier reader, so its findings pass the same checks. Planned: such models become ordinary pool workers beside the local and priced ones, chosen from the stored data.
+
+### Portable packaging
+
+Any repository adopts review, the board, lanes and hooks as project config rather than code changes. Profiles describe another codebase ([ADR-0016](decisions/repo-process.md)), one command installs the plugin into a repository ([ADR-0119](decisions/repo-process.md)) and the plugin installs a project's coordination hooks ([ADR-0138](decisions/repo-process.md)); the [portability guide](portability_guide.md) walks through a new project. Planned: remove the remaining Havne-specific defaults so a project's configuration replaces all of them.
+
+### Self-healing worker pools
+
+A pool should recover from a dead worker with no person. Claims carry a lease ([ADR-0022](decisions/task-board-claims.md)), and a pool claim whose pass no longer runs ends and counts against the retry cap. Planned: every claim expires when its pass dies ([ADR-0022](decisions/task-board-claims.md)), retries stay capped, and the pool reports what it recovered, so a stalled read returns to the queue without a restart.
+
+A dispatcher job that ends blocked gets the same recovery. The owner approves one extra fix round with `dispatch fix <pr> --extra-round`, and the dispatcher runs it as a fix job on the same branch with the blocker as its brief, so a blocked job returns to merge-ready without a lane taking it over by hand.
+
+### UI copy review
+
+Interface strings carry repeated warnings and legal boilerplate that a reviewer should flag. `precheck` already warns on per-string rules, flow word budgets and risk phrases ([agent-tools-github.md](decisions/agent-tools-github.md)). A reviewer prompt note that flags these in a diff is built behind `LLMORCH_UI_COPY_PROMPT` and stays off: [M-67](decisions/measurements-61-on.md#m-67-a-reviewer-prompt-that-flags-repeated-warnings-and-legal-boilerplate-in-ui-copy) found it flags 85% of seeded problems against 40%, but 10 of 20 clean controls were flagged where the rule allows 1.
+
+### Proof that a test failed first
+
+A test that passes with and without the fix pins nothing. The direction is a land that proves each new test earned its place. The precheck already warns on a range that deletes a test case or loosens an assertion ([ADR-0140](decisions/agent-tools-github.md)), and a blocker may carry a repro the board runs at the head ([ADR-0105](decisions/review-pipeline-checks.md)). Planned: at land, revert the non-test part of the change and require the new tests to fail, so a test that still passes blocks the land.
+
+### Lanes run land's own checks first
+
+A lane that reports before the checks the landing runs finds the failure one round later. `land` runs a fixed check set before it pushes ([ADR-0164](decisions/agent-tools-github.md)), and `precheck` runs a project's cheap CI checks locally ([ADR-0078](decisions/agent-tools.md), [ADR-0142](decisions/agent-tools-github.md)). Planned: a lane runs land's own check set, from the same config, before it reports, so a branch reaches the coordinator already passing what the landing would run.
+
+### Model and effort suggested from recorded outcomes
+
+The model and effort for a task are chosen by hand today. A router already picks the reader per class from measured cells ([ADR-0128](decisions/agent-tools-fixes.md)), a pull request's CI cost reads on one line ([ADR-0148](decisions/agent-tools-github.md)), and a lane's model is checked against its start ([ADR-0159](decisions/agent-tools-github.md)). Planned: a suggestion of model and effort per task from the recorded outcomes of similar tasks (size, files touched, fix rounds, cost), computed from stored data with no model.
+
+### File-disjoint task splits and conflict prediction
+
+Lanes that edit the same files collide at land. A merge's conflicts can be dry-run ([ADR-0047](decisions/agent-tools-fixes.md)) and a landing rebuilds them ([ADR-0113](decisions/agent-tools-fixes.md)), but only after both branches exist. Planned: split a task list into file-disjoint tasks and predict which queued tasks conflict before dispatch, so lanes that would collide run one after the other.
+
+### A deterministic coordinator loop
+
+A coordinator's round is mostly reading and routing. One digest covers a round ([ADR-0081](decisions/agent-tools.md)), one command lands a branch ([ADR-0164](decisions/agent-tools-github.md)) and the board holds the work ([ADR-0006](decisions/task-board.md)). Planned: a loop of round, land and board that runs in code and calls a model only to judge a diff or answer a lane's question.
+
+The coordinator clears a review hold it has refuted by hand when the hold is not a blocker the pull request watcher posted: `pr-hand-check-blocker` takes only those ([ADR-0013](decisions/pr-reviews-flow.md)) and the owner-only decision command is not the coordinator's. `pr-hold-clear` records the refuting quote and the head it was read at, and a new head reopens the hold ([ADR-0165](decisions/pr-reviews-flow.md)). A pull request that a project labels safety stays owner-armed: the loop lands the others and leaves those to the owner.
+
+### Requests between projects
+
+Projects on one machine ask each other for changes by message, and the request is easy to lose. The board holds work between agents ([ADR-0006](decisions/task-board.md)) and hands tasks to named workers ([ADR-0042](decisions/task-board-claims.md)). Planned: a request to another project is filed on the receiving project's board and tracked until the sha that answers it lands.
+
+### Review backed by a simulated ECU, a replay and screenshots
+
+A read of a diff cannot show what a program does against a device. An executable verifier runs a head's tests and a probe ([ADR-0111](decisions/review-pipeline-checks.md)). Planned: review backed by Havne's simulated ECU or a recorded replay, so a blocker on protocol behavior carries a run, and screenshot review on the app's grab hook, so a blocker on the interface carries an image.
+
+### Domain fact packs for cheap readers
+
+A cheap reader misses what a specialist knows, such as ISO-TP framing or the order of J2534 calls. Computed facts already go into the reader's pack ([ADR-0069](decisions/pr-reviews.md)) and a feature index is read from a ref by rule ([ADR-0132](decisions/agent-tools-fixes.md)). Planned: reviewed fact packs per domain, added to the pack when a change touches that domain, so a cheap reader checks against the protocol and not its memory.
+
+## MCP client compatibility
+
+Which MCP clients have been run against the server
+([ADR-0003](decisions/mcp-server.md#adr-0003-mcp-server),
+[ADR-0004](decisions/mcp-server.md#adr-0004-mcp-server-over-http-tokens-audit-log-and-limits)). A row comes from a
+dated run, never from a client's documentation. Setup is in
+[usage.md](usage.md#mcp-server).
+
+| Client | Its MCP library | Transports | Server | Date | Result |
+|---|---|---|---|---|---|
+| Python SDK client (`tests_mcp/`) | `mcp` 2.3.0 | in-process, stdio, HTTP | every version | each CI run | Every tool, resource and refusal |
+| MCP Inspector 2.13.0, CLI mode | `@modelcontextprotocol/client` 2.4.0 | stdio, HTTP | 0.2.0, 0.2.1 | 2026-11-19 | 18 of 18 checks as designed |
+| Lumo Desktop 0.5.9 | `rmcp` 3.5.1 (from its source) | stdio | 0.2.1 | 2026-11-19 | 4 of 4 prompts as designed, one tool call each |
+
+None of these runs took a review through to a model verdict; each check
+stopped before a model call or used the fake model. Lumo has since
+answered task board reads through the same connector.
+
+What the runs showed:
+
+- **Tokens are given, not discovered.** An OAuth-first client treats a
+  401 as a sign-in prompt; a client must hold its token before it
+  connects ([ADR-0004](decisions/mcp-server.md#adr-0004-mcp-server-over-http-tokens-audit-log-and-limits), "Bearer tokens").
+- **Both handshakes work.** The Inspector and Lumo use the initialize
+  handshake and a session; the Python SDK client uses the stateless
+  protocol.
+- **A stdio server lives as long as the app.** Lumo Desktop keeps one
+  server process until it quits, so after a server update restart the
+  app, not only the connector. A change to the board's code alone needs
+  no restart: the server reloads it before its next board call.
+- **The record, not the chat reply, is the verdict.** Lumo relayed the
+  server's results and errors as given, but added guesses of its own
+  around them.
+- **Lumo reads tools only** (no resources or progress notifications),
+  times a call out after 60 s, and runs its model on Proton's servers,
+  so tool results leave the machine (from its source at `bd5e2c6`, read
+  2026-11-19).

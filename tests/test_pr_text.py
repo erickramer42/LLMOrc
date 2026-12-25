@@ -99,12 +99,20 @@ class PrCreateTest(unittest.TestCase):
                 self.assertIn("fix:", shown)
 
     def test_a_flag_that_sets_the_text_outside_the_check_is_refused(self):
-        for flag in (["--body", "x"], ["-b", "x"], ["--body=x"], ["--fill"], ["--fill-first"], ["--web"], ["-F", "f"], ["-tx"]):
+        for flag in (["--body", "x"], ["-b", "x"], ["--body=x"], ["--fill"], ["--fill-first"], ["--web"], ["-F", "f"], ["-tx"],
+                     ["-f"], ["-T", "x"], ["-df"]):
             with self.subTest(flag):
                 with contextlib.redirect_stderr(io.StringIO()):
                     status, run = self.create(gh_args=flag)
                 self.assertEqual(status, 1)
                 run.assert_not_called()
+
+    def test_a_short_flag_group_is_read_as_gh_reads_it(self):
+        for args, refused in ((["-dtNew: title"], True), (["-dF./body.md"], True), (["-dbtext with spaces"], True),
+                              (["-dw"], True), (["-Bdev"], False), (["-lbug"], False), (["-Hfeature"], False),
+                              (["-rbob"], False), (["-dBfeature-t"], False), (["-d", "-Bdev"], False)):
+            with self.subTest(args):
+                self.assertEqual(pr_create.own_text_flag(args) is not None, refused)
 
     def test_a_stopped_writes_switch_refuses_and_a_gh_failure_is_exit_1(self):
         run = mock.Mock()

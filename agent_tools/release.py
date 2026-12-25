@@ -8,7 +8,8 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+from tasks.projects import profile_dir
+
 VERSION_RE = re.compile(r"\d+\.\d+\.\d+")
 MAX_LIST = 100
 REQUIRED = ("trunk", "roadmap", "section", "open_item", "before_tag", "ci_workflow",
@@ -45,7 +46,7 @@ def _expand(text: str) -> str:
 
 
 def config_path(project: str, given: str | None = None) -> Path:
-    return Path(given) if given else REPO_ROOT / "profiles" / project / "release.json"
+    return Path(given) if given else profile_dir(project) / "release.json"
 
 
 def load_config(project: str, given: str | None = None) -> dict:

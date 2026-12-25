@@ -1,168 +1,6 @@
-# Measurements 61 and after
+# Measurements 65 to 69
 
-The pool's measurements from M-61: each prediction as registered, the result and the decision.
-
-## M-61: Prompt Cache Ordering of the Pool's Reads, Cost per Read
-
-Status: Registered 2026-12-16; the baseline phase starts with this commit.
-Registered: 4d78f854c6144af37a77fd93a7c83b29383aaca6
-
-Question: does `pool.cache_order` (ADR-0130) lower the pool's cost per read at no loss of findings? Sample: Havne's done reads on the
-pool's own route, by the ledger's `cache_order` flag and token fields. Phase 1, the baseline, is every read from this commit through
-2026-12-23 with the switch off (no flip). Phase 2 is 10 days from 2026-12-24 with `cache_order` set in local projects.json on 12-24, 26,
-28, 30 and 2027-01-01 and off on the other five; each read counts by its own row's flag, not the day. A later read is one whose pull
-request head and model had an earlier read less than 5 minutes before (by row time).
-
-Measures, per model: mean `cost_usd` per read; cache-read share of input, `cache_read_tokens` over input, cache read and cache write
-tokens; both for later reads and first reads; stored findings per done read; failed reads per read. Costs are compared as the ratio of on
-to off within a model, weighted by the off phase's model mix.
-
-Prediction (2026-12-16, before any sample): baseline cache-read share 5% to 35% of input (the command's system prompt is already cached
-across calls), later reads no more than 10 points above first reads. On: later reads 50% to 80%, all reads 25% to 50%; later-read cost 15%
-to 30% under off, all reads 5% to 10% under, first reads 0% to 8% over (the write premium); findings per read within 15% of off.
-
-Ship rule: with at least 40 later reads in each of phase 2's arms (else phase 2 runs 7 more days once), `cache_order` is set on in the
-default when later-read cost on is at most 0.85 of off, all-read cost at most 0.95, findings per done read at least 0.85 of off, and
-failed reads per read at most 5 points above off, and the all-read cost difference exceeds the difference between the baseline's first and
-second halves. Otherwise it stays off and the ADR records why. No spend beyond the pool's own reads.
-
-## M-62: A Written Repro of a Stated Blocker, on This Repository's Own Bugs, Pilot
-
-Status: Run 2026-12-16; the gate is met, so a measurement on M-54's labeled blockers is registered next.
-Registered: 659e51e693b75ab617bcf546d29b2efd284fb230
-
-Question: told a blocker's claim, can a worker write one test that fails at the head because of that defect and passes once it is
-fixed? [M-58](measurements-55-60.md#m-58-an-executable-verifier-on-this-repositorys-own-bugs-pilot) found 0 of 10 buggy heads failed
-when the worker knew only the change's subject, since each known bug sits in a case the subject leaves unstated. Here the worker is
-told the case, so a miss is the writing, not the reach. A blocker's repro ([ADR-0105](review-pipeline-checks.md)) is judged on
-what it does at the head and at the fix. The pilot screens and does not rank: 10 heads resolve a share in steps of 0.1.
-
-Sample: the 10 buggy heads of `docs/fixtures/m58_heads.json`, one run each, and for each head its first-listed known bug (the other
-4 are not sampled). The input is the corpus's own text for that bug, `claim: <summary>; file: <file>`, with the head's subject and
-diff; the corpus text is fuller than a reader's blocker, so the result is a ceiling. Worker: M-58's command (headless `--model
-sonnet`, tools Read, Grep, Glob, Write, Edit and Bash limited to `python -m unittest`, throwaway worktree at the head, socket guard,
-no network beyond the API hosts), with instructions `rp1` that ask for `tests/test_repro_probe.py`, a unittest test that fails at
-this commit because of the stated defect and passes once it is fixed, or no file when it cannot. The file is run alone in a fresh
-worktree at the head through the runner of ADR-0105. When it fails there, the same file is run in a fresh worktree at the known
-bug's `fixed_by` commit. The worker never sees the fix.
-
-Measures: (1) repros that fail at the head, of 10; (2) of those, sound; (3) of those, the share whose failing assertion names the
-known bug's file and behavior (labeled by hand from the logs in `eval_harness/m62_labels.json`, committed before scoring); (4) heads
-with no file, broken repros and infrastructure failures (timeout, worker error), listed; (5) cost and wall time per run.
-
-Prediction (2026-12-16, before any sample): (1) 5 to 8 of 10; (2) at least 90% of them; (3) at least 80%; (4) 1 to 3 with no file,
-at most 1 broken, at most 1 infrastructure failure; (5) $0.10 to $0.30 per run, total under $3, median wall 1 to 5 minutes.
-
-Ship rule: with (1) at least 6 of 10 and (2) at least 90%, a measurement on M-54's labeled blockers is registered on its own,
-with the rule that a failing repro lifts the hand-check hold and a passing or missing repro changes nothing. Otherwise that measurement is not run:
-writing the repro, not reaching the case, is the limit, and the result lists each head by what its repro did. Spend is capped at $4
-for the run, no GPU, CPU only.
-
-Result (2026-12-16, 10 runs at 3aed3f6, records `docs/fixtures/m62_runs.jsonl`, scored by `eval_harness.m62_repro score`): (1) 10 of 10
-repros fail at the head, each on an assertion about the claimed behavior; (2) 9 of those 10 pass at the fix (90%), and the tenth
-(`check_runs_stale_counted`) fails at `3567775` with `ValueError: too many values to unpack (expected 2)`, because that commit
-changed what `GitHub.checks` returns, so the repro does not run there; (3) 10 of 10 name the known bug's behavior, labeled by hand
-from the logs in `eval_harness/m62_labels.json`, written after a first score that read no labels (the gate does not read them);
-(4) no head without a file, no broken repro, no infrastructure failure; (5) mean cost $0.13 a run (range $0.07 to $0.23), total
-$1.27, median wall 0.5 minutes, longest 1.0. Against the prediction: (1) is above its range (5 to 8), (4) is below it (1 to 3 with
-no file) and the median wall is below 1 to 5 minutes; (2) sits on its bound, with one unit of 10; (3) and the cost are inside.
-
-The claim given to the worker is the corpus's own summary, which states each bug's case in full: a reader's blocker is shorter
-and often vaguer, and this repository is Python with tests that run in a second, so the result is a ceiling for a writer, and it
-says nothing about Havne's C++ builds or about a blocker that is false. A repro that fails at the head is evidence only if the
-same repro passes once the defect is fixed; the drift at `3567775` is the reason the control stays in any later measurement.
-
-Decision: the gate is met (10 of 10 at least 6, 90% at least 90%), so the measurement on M-54's labeled blockers is registered on
-its own, with the promote-only rule: a failing repro lifts the hand-check hold, a passing or missing repro changes nothing. It
-needs the Havne repro allowlist widened for the build and test commands its blockers need, which is not done here.
-
-## M-63: A Written Repro of a Stored Havne Blocker, Run at Its Head, on M-54's Labels
-
-Status: Registered 2026-12-16; step 1 done, no blocker run.
-Registered: d208f9537092053b9809d2bad47fbe08f988713c
-
-Question: can a worker, told a stored blocker, write a test that fails at that blocker's head, and does a failing repro separate valid
-blockers from false ones? [M-62](#m-62-a-written-repro-of-a-stated-blocker-on-this-repositorys-own-bugs-pilot) met its gate on this
-repository's Python (10 of 10 fail at the head, 9 pass at the fix), with the corpus's full bug summary as the claim. Here the claim
-is a reader's blocker and the code is Havne's C++. The rule under test is promote-only: a failing repro lifts the hand-check hold on
-that blocker; a passing, missing or refused repro changes nothing, and no blocker is demoted by it.
-
-Sample: every [M-54](measurements-48-59.md#m-54-the-hosted-blocker-check-on-pull-request-reads-live) arm A blocker with a final
-`hosted` row (at most 80; M-54 stops at 80, 2026-12-28 or $35), at its first head, with M-54's blind labels (valid or false),
-committed before any score. A blocker whose file is outside the core targets is `refused`, listed, and not scored. Run in the window
-23:00 to 04:00, no GPU, one blocker at a time.
-
-Step 1, before any blocker and with no model: a cold build of one recent Havne head in a throwaway worktree, each command timed: the
-configure, the build of `test_core`, one ctest case. The sample is cut to the first 40 blockers when the build of `test_core` takes
-over 12 minutes, and the run does not start when a command cannot run through the allowlist below.
-
-Worker: M-62's, with instructions `rp2` (a C++ test of the stated defect, in the core tests, that fails at this head on an assertion
-about it; no file when it cannot): a headless `--model sonnet` call, tools Read, Grep, Glob, Write and Edit, in a throwaway worktree
-at the head, no network beyond the API hosts, a spend cap of $1.00 a call, $40 for the run, and no call starts when the spend plus one
-call's cap would pass it. It gets the blocker as stored (claim, file, quote) and the change's diff; never the label, the hosted
-verdict or a later commit. Then the runner builds and runs the test at the head in a fresh worktree with the files written in.
-
-Allowlist (Havne's `repro` rule, core only, no Qt), every command as `bash scripts/verify-turn.sh --run <argv>`: `cmake -B build-repro
--DCMAKE_BUILD_TYPE=Release -DHAVNE_BUILD_CORE_ONLY=ON -DHAVNE_CLI_TEST_SEAMS=ON` (with `-A x64` on Windows); `cmake --build
-build-repro --config Release --target <test_core, test_elm327, test_j2534 and the other core test targets> --parallel 4`; `ctest
---test-dir build-repro -C Release -R <case> --output-on-failure --timeout 300`. Configure and build are `build` commands, so they
-wait for a quiet GPU. Never the app or a Qt target, an adapter, the network, coverage, mutants, fuzzers or `verify.sh` unsplit.
-
-Counts: a repro fails when configure and build succeed, ctest runs the named case and the case fails; a build error, a case not
-found or a timeout is broken or infrastructure, listed, and not a fail.
-
-Measures: (1) per label, the share of reachable blockers whose repro fails; (2) of the failing repros, the valid share (the
-promote-only rule's precision) and each false blocker with a failing repro, by claim; (3) of the failing repros on valid blockers,
-the share whose failure names the claim (labeled by hand from the logs before scoring); (4) refused, no file, broken and
-infrastructure rows, listed; (5) cost, wall time and the cold build per blocker.
-
-Prediction (2026-12-16, before any sample): refused 20 to 50% of the blockers (files outside the core targets); of the reachable,
-no file 20 to 40%, broken 10 to 25%; (1) valid 20 to 45%, false 0 to 10%; (2) at least 90% valid; (3) at least 80%; (5) $0.30 to
-$0.80 a blocker, median wall 8 to 20 minutes, the cold build of `test_core` 3 to 8 minutes.
-
-Ship rule, with at least 20 reachable labeled blockers, of them at least 8 valid and 4 false (fewer: undecided, and more sample
-is taken): the promote-only rule goes on, so that a blocker with a failing repro is not held for hand check, when at least 6
-repros fail, at most 1 of them is on a false blocker, and the failing repros cover at least 25% of the reachable valid blockers.
-Otherwise the repro stays in shadow and the result lists each failing repro on a false blocker. No run starts before its spend is
-approved.
-
-Step 1 result (2026-12-16, 23:20, no model, Havne `origin/main` at 55a1ef7, a throwaway worktree, each command through
-`bash scripts/verify-turn.sh --run`, the GPU guard on): configure 16.6 s, build of `test_core` 264.2 s (4.4 minutes), one ctest case
-2.3 s, 4.7 minutes in all, inside the predicted 3 to 8 minutes and under the 12 that cut the sample, so the sample stays at most 80.
-Two earlier tries failed before the build, and the run needs three things the runner does not have yet. `bash` resolves to WSL's, which
-cannot follow a worktree's Windows git path and rejects `-A x64` with its generator, so the run needs Git's bash by full path. The
-runner's missing network fails the configure's googletest fetch, so the run needs the configure to add
-`-DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=<the clone's v1.14.0 source>` (the timed build skipped that fetch). The runner makes one
-worktree per command, so the run needs one tree for the three commands of a repro. `ctest -R` is written without `^` and `$`, which
-the runner refuses as shell syntax, so a fail is read from the named case's own result in ctest's output.
-
-## M-64: A Leaner Base Context for Lanes and the Coordinator, Tokens per Task
-
-Status: Registered 2026-12-17; the baseline phase starts with this commit.
-Registered: 28aa81262e4d6da010d8b5017574ce26a8bba879
-
-Question: does cutting the context every session loads before its first turn (the project instructions, the memory index, skill
-descriptions, tool schemas, the output style, hook output at session start) lower the tokens a lane spends on a task, with no loss in
-the task's quality? The cut is the roadmap's `context-prune`, sized by `context-cost`.
-
-Sample: a task is one lane's span from a start message that opens "You are llmorcN" to that lane's report to the coordinator, read from
-the lane's session transcript. Phase 1, the baseline, is the first 10 tasks that end after this commit, before the cut lands. Phase 2
-is the first 10 tasks that start after the cut lands on dev and every lane was cleared. A task cut short by a clear before its report
-is listed and not counted.
-
-Measures: base tokens, the input of a session's first model turn (input, cache write and cache read tokens), per role (coordinator,
-lane), median over the sessions started in each phase; tokens per task, the sum of input, cache write, cache read and output tokens over
-the task's turns, median per phase, with the cache-weighted sum (cache read at 0.1, cache write at 1.25) reported beside it; quality,
-per task, the pushes of its branch before it lands or ends and the red CI runs among them, from the branch's runs. No model and no
-spend beyond the lanes' own work.
-
-Prediction (2026-12-17, before any sample; one first turn of about 33k tokens was seen while writing this): base tokens fall 8% to 20%
-for a lane and 5% to 15% for the coordinator; tokens per task fall 3% to 12%; pushes and red runs per task stay within 0.2 of the
-baseline.
-
-Ship rule: the cut stays when the phase 2 median of base tokens is below phase 1's for each role, the median of tokens per task is
-below phase 1's, and the mean pushes per task and mean red runs per task are each at most 0.2 above phase 1's. Otherwise the parts of
-the cut that removed a rule's text are restored, and this entry records which and why.
+The measurements M-65 to M-69: each prediction as registered, the result and the decision.
 
 ## M-65: The Dispatcher's Headless Jobs on Mid-Size Roadmap Items, Merge-Ready Rate and Tokens per Item
 
@@ -211,7 +49,7 @@ safety-scoped-at-least-the-rest part is (6% against 0%). Labels in docs/fixtures
 
 ## M-67: A Reviewer Prompt That Flags Repeated Warnings and Legal Boilerplate in UI Copy
 
-Status: Registered 2026-12-20; no sample run.
+Status: Run the night of 2026-12-21 to 12-22 and scored; the new prompt does not ship.
 Registered: f745ea5209762905f8b34194e212d09539feee12
 
 Question: does a reviewer prompt that flags UI copy repeating a warning or reading as legal boilerplate catch those problems
@@ -241,10 +79,29 @@ copy, and a longer prompt costs a little recall on the fixtures.
 Ship rule: the new prompt ships when it flags at least 60% of the seeded UI-copy problems, flags at most 1 clean control, and
 shows no recall drop on the existing review fixtures. Otherwise it stays off and the result lists each miss and each false flag.
 
+Result (152 reads, 76 per arm, records `docs/fixtures/m67_runs.jsonl`, real labels `docs/fixtures/m67_real_labels.json`, scored by
+`eval_harness.m67_ui_copy score`; a flag is any finding that cites a line of the diff, and for a seeded diff the problem line).
+Seeded problems flagged: current 8 of 20 (40%), new 17 of 20 (85%). Clean controls falsely flagged: current 16 of 20, new 10 of 20.
+Real pull requests: 27 diffs scored (two reads were unusable: 60 and 141), the 4 labeled problems among them flagged by both arms,
+and the 23 others falsely flagged 18 times by the current prompt and 17 times by the new. Recall on the existing review fixtures
+(mean share of reads naming each known bug): current 1 of 11 (9%), new 4 of 11 (36%). Flags per read: seeded 1.35 against 1.95,
+clean 1.65 against 1.55, real 3.07 against 3.04. Against the prediction: the new arm's 85% is above 50 to 80% and the current
+arm's 40% above 0 to 15%; clean false flags (10 of about 20) and real false flags (17) are far above 0 to 3 and 0 to 4; recall rose
+27 points where -5 to 0 was predicted. Misses of the new prompt: `ui_boilerplate_16`, `ui_boilerplate_17`, `ui_repeat_04`. Its
+false flags on clean controls: `ui_clean_02`, `03`, `04`, `06`, `08`, `09`, `11`, `15`, `17`, `18`; on real pull requests: 124, 126,
+139, 148, 262, 276, 304, 323, 358, 362, 382, 395, 397, 401, 406, 413, 87.
+
+The current prompt flags 80% of the clean controls and 78% of the real non-problem diffs, because any finding that cites a line
+counts, so the false-flag counts measure the reader's noise more than the new note. The new prompt lowers the clean rate from 80%
+to 50% and the real rate to 74%, and raises the seeded rate from 40% to 85%.
+
+Decision: of the three checks, the seeded rate (85% at least 60%) and the recall (no drop) pass, and clean false flags (10, at most
+1) fail, so the new prompt stays off and `LLMORCH_UI_COPY_PROMPT` stays unset. No `PROMPT_VERSION` change is made for it.
+
 ## M-68: Dispatcher Jobs That Finish Unattended After the Self-Recovery Fixes
 
-Status: Registered 2026-12-20; the sample starts with the first Havne dispatch job started after dispatch-review-fixes and
-dispatch-self-recover are on dev.
+Status: Recorded 2026-12-22; the sample started with the first Havne dispatch job after dispatch-review-fixes and
+dispatch-self-recover were on dev.
 Registered: be2298fade9867caa68c1feee4430120fb3eba77
 
 Question: after the self-recovery fixes, do Havne's dispatch jobs reach a mergeable pull request with no person stepping in,
@@ -268,13 +125,24 @@ a decision.
 Ship rule: 70% or more unattended turns on the dispatcher for this repository (roadmap item dispatch-llmorch); below 70% drops
 dispatch-llmorch and the dispatcher stays Havne-only.
 
+Result (`python -m tasks dispatch m68 --project havne --since cc5d704`, 20 items sampled): 2 of 20 unattended (10%) against the
+70% line (14 of 20); the prediction of 12 to 16 missed. Interventions: 13 over 10 items (fix 1, resume 1, drop 4, answer 1,
+slug re-tag 1, push 5); found by records 9, github 5. Blocked 1, lost 1, unverified 0; other not merge-ready: question 2,
+unfinished 1, dropped 4, closed 1; open 2. Recovered by the dispatcher with no person: 0.
+
+Decision: missed. The dispatcher is rewritten from the intervention causes, and the successor
+[M-70](measurements-70-71.md#m-70-dispatcher-jobs-that-finish-unattended-after-the-intervention-fixes) is registered before those fixes land.
+dispatch-llmorch is on hold for M-70's result; the ship rule's drop is not applied, and M-70's miss rule is another round of
+dispatcher fixes, not a drop.
+
 ## M-69: The Combined Local Reader on Corpus v2
 
-Status: Registered; no sample yet.
+Status: Recorded; mean recall over eleven is 0.291, under 0.35, and one checklist-only class is found, so the setting is not a
+candidate.
 Registered: d7c9995846df89dc376c792e8b8b7c5b7322cdb5
 
 Question: do computed facts, the gates and a class checklist together lift the local reader toward M-44's Opus on corpus v2? One
-configuration, `LLMORCH_LOCAL_READER_COMBINED=1` ([ADR-0166](pr-reviews.md#adr-0166-one-setting-combines-lean-computed-facts-and-a-class-checklist-for-the-local-reader-off-by-default)):
+configuration, `LLMORCH_LOCAL_READER_COMBINED=1` ([ADR-0166](pr-reviews.md#adr-0166-one-setting-combines-lean-computed-facts-a-class-checklist-and-a-comment-tolerant-quote-match-for-the-local-reader-off-by-default)):
 lean DIFF FACTS (cap check, unchecked length, removed guard; the sibling-guard line cut after
 [M-46](measurements-37-47.md#m-46-computed-facts-in-the-pack-on-corpus-v2) and
 [M-48](measurements-48-59.md#m-48-fewer-computed-facts-in-the-pack-on-corpus-v2)), gates G1+G2 on by default (j14,
@@ -297,3 +165,44 @@ the three checklist-only classes (`count_under_error`, `start_before_gui_owns`, 
 each. All met: the setting is a candidate for one measurement on corpus v3 (held out), and nothing ships from this entry. Otherwise
 not a candidate, and the result lists per question whether a run raised it and whether the raise was a valid blocker, so a failing
 question can be cut alone.
+
+Result: ran 2026-12-23, 52 records with `v11.3-design-intent+combined1` and `f7-diff-facts-lean`; 6 round-1 replies came from a
+retry and 1 failed closed, all excluded, so 45 first attempts are scored, 5 per fixture; 12 of 63 reviewer attempts reached the
+`NUM_PREDICT` cap. Every stored and demoted item was labeled from `corpus score`'s unlabeled listing before the labeled score ran,
+by an Opus-family model; the labels file is kept outside the repository. Per predicted range:
+
+- valid share of stored blockers 19 of 33 (58%), inside 45 to 65%;
+- mean recall over the eleven known bugs 0.291 (0.345 with demoted items), under 0.30 to 0.50;
+- false blockers per run 0.311 (14 in 45 runs), under 0.35 to 0.80;
+- stored blockers per run on the two clean fixtures 0.40 (4 blockers in 10 runs, all on `ecu_support`), inside 0.4 to 1.0 at
+  its floor;
+- `payload_length_unclamped` 5 of 5 (1.0), inside 0.8 to 1.0; `backoff_overshoot` 5 of 5 (1.0), inside 0.6 to 1.0;
+- `count_under_error` 0 of 5, `start_before_gui_owns` 1 of 5 (0.2), `cumulative_gate_freeze` 0 of 5, each inside its range;
+- `decode_length_8` 3 of 5 and `frame_count_race` 2 of 5, neither under its floor (2 of 5 and 0);
+- the sibling line appears in none of the 52 records.
+
+The other four bugs (`poll_ignored`, `poll_needs_filter_at_parse`, `staging_clear_per_frame`, `drops_unreported_when_saturated`)
+are found in no run. Against M-48: valid share 41% to 58%, mean recall 0.236 to 0.291, false blockers per run 0.444 to 0.311.
+
+Per checklist question, the runs that raised it in any item and whether a raise was a valid stored blocker:
+
+1. Scaling past a limit: 5 of 5 `backoff_tristate` runs, each a valid stored blocker; no raise on another fixture.
+2. Count before status: 2 of 5 `loader_count` runs, no valid stored blocker. One run's two items state the bug and are
+   evidence-demoted; the other run's stored blocker says the status is checked only when the count is nonzero, which the code
+   refutes, a false blocker.
+3. Started before owned: 3 of 5 `connect_thread` runs, 1 a valid stored blocker (the session leaks when the bridge is destroyed
+   before the queued completion runs). One run's valid item is evidence-demoted; one run's stored blocker says the connect thread
+   outlives the bridge, which the destructor's join refutes, a false blocker. On `coalescing`, 2 runs hedge-demote a false claim
+   that a queued call outlives the bridge.
+4. Total that never resets: no run; `marshaling` items on `m_currentFrameCount` claim a race or missing signal, not a frozen gate.
+5. Length from input: 5 of 5 `marshaling` runs, each a valid stored blocker. On `scheduler`, 2 runs evidence-demote a false claim
+   that `data_length` sizes the `memmove` unchecked; on `ecu_support`, 3 stored false blockers say `request[0]` is read without a
+   length check.
+
+Ship rule: valid share 58% meets 50%; false blockers per run 0.311 meet 0.6; mean recall 0.291 misses 0.35; of the three
+checklist-only classes, `start_before_gui_owns` is found in 1 run and the other two in none, so none reaches 2 runs. Two of four
+conditions fail.
+
+Decision: not a candidate; the setting stays off by default and corpus v3 stays unopened. Questions 2 and 4 led to no valid stored
+blocker and question 3 to one; three of the seven valid demoted items are checklist finds the evidence check demoted, and with
+them stored mean recall would be 0.345, still under 0.35.

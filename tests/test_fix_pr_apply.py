@@ -141,6 +141,8 @@ class ApplyTest(unittest.TestCase):
         cases = [
             ("a step over the input cap is left to a hand", {**APPLY_CFG, "input_cap": 100}, None,
              None, "over the 100 cap"),
+            ("past the model call cap", {**APPLY_CFG, "max_model_calls": 1}, None, None,
+             "model calls"),
             ("a reply holding a conflict marker", APPLY_CFG, fake_ask("<<<<<<< x\n"), None,
              "conflict marker"),
             ("a red gate", {**APPLY_CFG, "gate": {"tests": "x", "build_only": "raise SystemExit(3)"}},

@@ -1,7 +1,11 @@
 """The dispatcher's pilot parts: budget stops, the one retry, CI lines and pr-watch for job pull requests, report_to routing and the arm switch."""
 
 import clean_env  # noqa: F401  # isort: skip
+import contextlib
+import io
 import itertools
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -29,6 +33,7 @@ from tasks import (  # noqa: E402
 )
 from tasks.dispatch_env import Files  # noqa: E402
 from tasks.dispatch_job import JobError  # noqa: E402
+from tests import dispatch_fakes  # noqa: E402
 from tests.dispatch_fakes import (  # noqa: E402
     FakeClient,
     FakeHub,
@@ -42,6 +47,7 @@ from tests.dispatch_fakes import (  # noqa: E402
 from tests.dispatch_fakes import result as result_event  # noqa: E402
 
 HEAD = "a" * 40
+OTHER = "dispatch/other"
 MIN = 60.0
 
 
@@ -143,6 +149,17 @@ class ClientRun(unittest.TestCase):
         self.assertEqual(pushes[0][-3:], ["push", "origin", "HEAD:refs/heads/dispatch/x"][-3:])
         self.assertFalse(dispatch_job.push_branch(self.root, "b", lambda *a, **k: completed(code=1)))
 
+    def test_a_branch_push_that_timed_out_counts_when_origin_holds_head(self):
+        def run(cmd, **kw):
+            if "push" in cmd:
+                raise subprocess.TimeoutExpired(cmd, 1)
+            return completed("c" * 40 + "\trefs/heads/b\n" if "ls-remote" in cmd else "c" * 40 + "\n")
+        self.assertTrue(dispatch_job.push_branch(self.root, "b", run))
+
+        def behind(cmd, **kw):
+            return completed("d" * 40 + "\trefs/heads/b\n") if "ls-remote" in cmd else run(cmd)
+        self.assertFalse(dispatch_job.push_branch(self.root, "b", behind))
+
 
 class Stops(unittest.TestCase):
     def setUp(self):
@@ -162,9 +179,9 @@ class Stops(unittest.TestCase):
             Path(args[args.index("add") + 3]).mkdir(parents=True, exist_ok=True)
         return completed()
 
-    def go(self, hub, events, run=None):
-        rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", False, None)
-        rec["lane"] = "dispatch1"
+    def go(self, hub, events, run=None, safety=False, kind="task"):
+        rec = dispatch_state.new_record("x", kind, "do x", "sonnet", "high", safety, None, intent="keep the gate closed." if safety else None)
+        rec.update(lane="dispatch1", **({"pr": 7, "head": HEAD} if kind == "fix" else {}))
         proc = FakeClient(events, code=1)
         with mock.patch("tasks.dispatch_job.footer", return_value="You are dispatch1.\n\nTask: x"), \
                 mock.patch("tasks.dispatch_budget.kill_tree", lambda p: None), \
@@ -205,18 +222,58 @@ class Stops(unittest.TestCase):
             return self.git(args, **kw)
         out = self.go(FakeHub(), [assistant("m1", 80)], run=git)
         self.assertEqual((out["state"], out["stop"]), ("unfinished", "tokens"))
-        self.assertIn("stopped (tokens) with uncommitted work", out["note"])
+        self.assertIn("stopped (tokens: 80 is over max_tokens 50) with uncommitted work", out["note"])
         self.assertTrue(any("lock" in c for c in calls))
 
-    def test_a_draft_end_with_a_dirty_tree_stays_draft_and_is_not_locked(self):
-        calls = []
+    def test_a_safety_draft_github_refuses_keeps_its_reason_and_the_body_file_alone_leaves_it_blocked(self):
+        body = dispatch_job.BODY_FILE
+        refused = "the safety pull request could not be opened: gh pr create failed: refused"
+        cases = (("the body file only", f"?? {body}\n", "blocked", refused),
+                 ("the body file and a stray file", f"?? {body}\n?? stray.txt\n", "unfinished", f"blocked ({refused}) with uncommitted work in "))
+        for name, status, state, note in cases:
+            with self.subTest(name):
+                def git(args, status=status, **kw):
+                    if "status" in args:
+                        return completed(status)
+                    out = self.git(args, **kw)
+                    if "add" in args:
+                        (Path(args[args.index("add") + 3]) / body).write_text("# Gate\n\nHow it keeps the intent.", encoding="utf-8")
+                    return out
+                hub = FakeHub()
+                hub.create_fails = True
+                out = self.go(hub, [assistant("m1", 10), result_event()], run=git, safety=True)
+                self.assertEqual((out["state"], out["pr"]), (state, None))
+                self.assertIn(note, out["note"])
+
+    def test_a_round_that_ends_at_its_pull_request_with_uncommitted_work_is_stopped_on_it_and_locked(self):
+        for name, kind, end, safety in (("a task at its draft", "task", {}, False),
+                                        ("a fix round its end armed", "fix", {"state": "armed", "note": "auto-merge armed"}, False),
+                                        ("a safety task at its draft", "task", {}, True),
+                                        ("a safety fix round its end armed", "fix", {"state": "armed", "note": "auto-merge armed"}, True)):
+            with self.subTest(name):
+                calls, hub = [], FakeHub(raw_pull(draft=kind == "task", armed=bool(end), branch="dispatch/x"))
+
+                def git(args, calls=calls, **kw):
+                    calls.append(args)
+                    return completed(" ?? stray.txt") if "status" in args else self.git(args, **kw)
+                with mock.patch("tasks.dispatch_end.handle", return_value=end):
+                    out = self.go(hub, [assistant("m1", 10), result_event()], run=git, kind=kind, safety=safety)
+                self.assertEqual((out["state"], out["stop"], out["pr"]), ("stopped", dispatch_job.KEPT_STOP, 7))
+                self.assertIn("with uncommitted work in", out["note"])
+                self.assertTrue(any("lock" in c for c in calls))
+                disarmed = bool(end) and not safety
+                self.assertEqual(("disarm 7" in hub.calls, hub.pulls[7]["autoMergeRequest"] is None), (disarmed, disarmed or not end))
+                self.assertEqual(dispatch_retry.pause(out), dispatch_job.KEPT_STOP)
+                self.assertEqual(dispatch_retry._budget_fix(out), not safety)
+
+    def test_a_fix_round_that_ends_on_a_green_pull_request_with_uncommitted_work_is_never_armed(self):
+        hub = FakeHub(raw_pull(branch="dispatch/x"))
 
         def git(args, **kw):
-            calls.append(args)
             return completed(" ?? stray.txt") if "status" in args else self.git(args, **kw)
-        out = self.go(FakeHub(raw_pull(draft=True, branch="dispatch/x")), [assistant("m1", 10), result_event()], run=git)
-        self.assertEqual(out["state"], "draft")
-        self.assertFalse(any("lock" in c for c in calls))
+        out = self.go(hub, [assistant("m1", 10), result_event()], run=git, kind="fix")
+        self.assertEqual((out["state"], out["stop"], "arm 7" in hub.calls, hub.pulls[7]["autoMergeRequest"]),
+                         ("stopped", dispatch_job.KEPT_STOP, False, None))
 
     def test_a_clean_exit_with_no_pull_request_stays_blocked(self):
         out = self.go(FakeHub(), [assistant("m1", 10), result_event()])
@@ -255,7 +312,7 @@ class Stops(unittest.TestCase):
         recs = [job(stop="tokens"), job(stop="tokens", round=1), job(fault="lost", round=2), job(fault="unverified", round=3),
                 job(hand_armed=True, round=4, rechecks=2)]
         self.assertEqual(dispatch_state.counts(recs),
-                         "lost 1, unverified 1, failed 0; stops: tokens 2; armed after a hand check 1; armed by the owner 0; rechecks 2")
+                         "lost 1, unverified 1, failed 0; stops: tokens 2; armed after a hand check 1; armed by the owner 0; answered by a person 0; rechecks 2")
 
 
 class Retry(unittest.TestCase):
@@ -280,8 +337,8 @@ class Retry(unittest.TestCase):
     def retry(self, records, ahead=0, hub=None):
         for r in records:
             dispatch_state.write(self.cfg.state_dir, r)
-        dispatch_retry.retry_all(self.cfg, hub or FakeHub(raw_pull()), records, self.notify, self.said.append, self.popen,
-                                 self.run_git(ahead))
+        dispatch_retry.retry_all(self.cfg, hub or FakeHub(raw_pull(branch=OTHER)), records, self.notify, self.said.append,
+                                 self.popen, self.run_git(ahead))
         return dispatch_state.read_all(self.cfg.state_dir)
 
     def test_a_faulted_job_whose_pull_request_is_merged_or_closed_is_settled_not_retried(self):
@@ -292,6 +349,19 @@ class Retry(unittest.TestCase):
                 self.assertEqual([r["state"] for r in recs], [state.lower()])
                 self.popen.assert_not_called()
                 self.assertIn(f"is {state.lower()}: no retry", self.said[-1])
+
+    def test_a_retry_waits_while_the_build_slot_or_the_gpu_is_held(self):
+        for held in ("the build slot is held by other-tree 3m", "the GPU holds ollama x 9 GB", None):
+            with self.subTest(held=held):
+                self.popen.reset_mock()
+                self.said.clear()
+                lost = job(state="lost", fault="lost", pr=None, head=None)
+                dispatch_state.write(self.cfg.state_dir, lost)
+                dispatch_retry.retry_all(self.cfg, FakeHub(raw_pull(branch=OTHER)), [lost], self.notify, self.said.append,
+                                         self.popen, self.run_git(0), machine=lambda cfg, why=held: why)
+                self.assertEqual(self.popen.called, held is None)
+                if held:
+                    self.assertEqual(self.said, [f"x: its retry waits: {held}"])
 
     def test_a_lost_job_with_no_commits_restarts_fresh_and_keeps_its_fault(self):
         lost = job(state="lost", fault="lost", pr=None, head=None, worktree="/old")
@@ -322,8 +392,9 @@ class Retry(unittest.TestCase):
     def test_only_a_tool_stop_is_retried_and_twice_is_a_build_lock_block(self):
         for stop in ("tokens", "wall", "stall", "repeat"):
             self.assertEqual(dispatch_retry.faulted([job(state="stopped", stop=stop)]), [])
-        recs = self.retry([job(state="stopped", stop="tool", pr=None)])
+        recs = self.retry([job(state="stopped", stop="tool", pr=None, stop_call="Bash find /")])
         self.assertEqual(recs[-1]["retry"], "fresh")
+        self.assertEqual(recs[-1]["avoid_call"], "Bash find /")
         for holder, note in (("tree-a 5m", "build lock held by tree-a 5m"),
                              (None, "a tool call pending too long, the build lock free")):
             again = self.retry([recs[0], job(state="stopped", stop="tool", pr=None, retry="fresh", round=1, holder=holder)])
@@ -389,32 +460,54 @@ class Retry(unittest.TestCase):
         dispatch_job.remove_worktree(self.cfg, {"worktree": str(tree)}, lambda c, **k: calls.append(c) or completed())
         self.assertEqual(calls[-1][-3:], ["remove", "--force", str(tree)])
 
-    def test_a_retry_of_a_faulted_job_whose_tree_has_work_is_unfinished_and_locked(self):
+    def test_a_retry_of_a_faulted_job_whose_tree_has_work_and_had_its_continued_round_is_unfinished_and_locked(self):
         tree = self.root / "kept"
         tree.mkdir()
-        rec = job(state="failed", pr=None, worktree=str(tree), round=0)
+        rec = job(state="failed", pr=None, worktree=str(tree), round=1)
         calls, told = [], []
 
         def run(cmd, **kw):
             calls.append(cmd)
             return completed(" M a.py") if "status" in cmd else completed()
-        out = dispatch_retry.start(self.cfg, FakeHub(), rec, [rec], lambda k, t: told.append(t) or t, mock.Mock(), run)
+        before = job(state="stopped", stop="wall", pr=None, continued="wall", round=0)
+        out = dispatch_retry.start(self.cfg, FakeHub(), rec, [before, rec], lambda k, t: told.append(t) or t, mock.Mock(), run)
         self.assertEqual(rec["state"], "unfinished")
         self.assertIn("no retry", out)
         self.assertTrue(any("lock" in c for c in calls))
         self.assertTrue(told)
 
-    def test_fill_reports_a_lost_job_and_retries_it(self):
-        records = job(state="running", runner_pid=99999, pr=None)
-        dispatch_state.write(self.cfg.state_dir, records)
-        with mock.patch("agent_tools.lane_status.alive", return_value=False), \
-                mock.patch("tasks.dispatch.lines_of", return_value=[]), \
-                mock.patch("tasks.stop_writes.reason", return_value=None):
-            dispatch.fill(self.cfg, self.said.append, popen=self.popen, run=self.run_git(0), hub=FakeHub(),
-                          notify=self.notify)
-        self.assertIn("x lost: its runner died", self.sent[0])
-        recs = dispatch_state.read_all(self.cfg.state_dir)
-        self.assertEqual([(r["state"], r["fault"], r.get("retry")) for r in recs], [("lost", "lost", None), ("running", None, "fresh")])
+    def test_a_fix_retry_keeps_a_tree_with_unpushed_commits_and_any_other_retry_goes_on(self):
+        for pr, unpushed, kept in ((7, 2, True), (7, 0, False), (None, 2, False)):
+            with self.subTest(pr=pr, unpushed=unpushed):
+                tree = self.root / f"kept-{pr}-{unpushed}"
+                tree.mkdir(exist_ok=True)
+                rec = job(state="failed", pr=pr, worktree=str(tree), round=0)
+
+                def run(cmd, tree=tree, unpushed=unpushed, **kw):
+                    if "rev-list" in cmd:
+                        return completed(f"{unpushed if str(tree) in cmd else 3}\n")
+                    return completed("")
+                out = dispatch_retry.start(self.cfg, FakeHub(raw_pull()), rec, [rec], self.notify, self.popen, run)
+                self.assertEqual("has unpushed commits" in out, kept)
+                self.assertEqual(rec["state"], "unfinished" if kept else "failed")
+
+    def test_fill_reports_a_lost_job_and_retries_it_unless_its_own_gate_holds(self):
+        for held, want in ((None, [("lost", "lost", None), ("running", None, "fresh")]),
+                           ("the build slot is held by other-tree 3m", [("lost", "lost", None)])):
+            with self.subTest(held=held):
+                shutil.rmtree(self.cfg.state_dir, ignore_errors=True)
+                self.popen.reset_mock()
+                self.said.clear()
+                dispatch_state.write(self.cfg.state_dir, job(state="running", runner_pid=99999, pr=None))
+                with mock.patch("agent_tools.lane_status.alive", return_value=False), \
+                        mock.patch("tasks.dispatch.lines_of", return_value=[]), \
+                        mock.patch("tasks.stop_writes.reason", return_value=None):
+                    dispatch.fill(self.cfg, self.said.append, popen=self.popen, run=self.run_git(0), hub=FakeHub(),
+                                  notify=self.notify, machine=lambda cfg, why=held: why)
+                self.assertIn("x lost: its runner died", self.sent[-1])
+                recs = dispatch_state.read_all(self.cfg.state_dir)
+                self.assertEqual([(r["state"], r["fault"], r.get("retry")) for r in recs], want)
+                self.assertEqual(any("its retry waits" in line for line in self.said), held is not None)
 
 
 class Routing(unittest.TestCase):
@@ -436,6 +529,17 @@ class Routing(unittest.TestCase):
         call = self.sends(self.root)
         self.assertEqual(call.args[3], "x #7 draft")
         self.assertEqual(call.kwargs["to"](None, "demo"), inbox)
+
+    def test_a_session_inbox_whose_pipe_does_not_answer_hands_the_line_to_the_project_inbox(self):
+        inbox = self.root / ".claude" / "demo-inbox" / "lane1.json"
+        inbox.parent.mkdir(parents=True)
+        inbox.write_text("{}", encoding="utf-8")
+        answers = ["notify: the line for key is unsent, pipe closed (FileNotFoundError)", "noted: for lane1"]
+        with mock.patch("tasks.pr_notify.note", side_effect=answers) as note:
+            said = dispatch_notify.notifier(self.cfg, mock.Mock(), self.root)("key", "x asked")
+        self.assertEqual(said, "noted: for lane1")
+        self.assertEqual(note.call_args_list[1].args[3], "for lane1 (its inbox does not answer): x asked")
+        self.assertNotIn("to", note.call_args_list[1].kwargs)
 
     def test_with_no_inbox_for_the_name_the_project_inbox_gets_the_line_naming_the_session(self):
         call = self.sends(self.root)
@@ -481,6 +585,28 @@ class Events(unittest.TestCase):
             out, handle = self.fire(branch, held)
             self.assertEqual(out, [])
             handle.assert_not_called()
+
+    def test_a_merge_or_close_starts_one_detached_fill_only_where_it_can_run(self):
+        cases = [
+            ("a dispatch project", True, None, "dispatch fill started (pid 4242)", 1),
+            ("a project with no dispatch block", False, None, None, 0),
+            ("writes stopped", True, "stop-writes is set", None, 0),
+        ]
+        for what, has_block, stopped, want, spawned in cases:
+            with self.subTest(what):
+                popen = mock.Mock(return_value=mock.Mock(pid=4242))
+                with mock.patch.object(dispatch_event, "load", return_value=self.cfg if has_block else None), \
+                        mock.patch.object(dispatch_event.stop_writes, "reason", return_value=stopped):
+                    out = dispatch_event.start_fill(mock.Mock(), "demo", popen)
+                self.assertEqual(out, [want] if want else [])
+                self.assertEqual(popen.call_count, spawned)
+                if spawned:
+                    self.assertEqual(popen.call_args.args[0][-4:], ["dispatch", "fill", "--project", self.cfg.project])
+
+    def test_the_webhook_fill_hook_runs_the_dispatch_event(self):
+        with mock.patch.object(dispatch_event, "start_fill", return_value=["f"]) as start:
+            self.assertEqual(gh_webhook._hook(mock.Mock(), "demo", mock.Mock(), gh_webhook.FILL, None), ["f"])
+        start.assert_called_once()
 
     def test_the_webhook_hook_for_a_ci_line_runs_the_dispatch_event_with_the_runs_branch_and_hold(self):
         run = (5, "dispatch/x", HEAD, "failure", 1, "CI")
@@ -560,6 +686,92 @@ class ArmHold(unittest.TestCase):
         self.assertIn("auto", str(ctx.exception))
         entry["arm"] = "hold"
         self.assertEqual(dispatch_config.parse(entry, proj, Path(self.tmp.name), Path(self.tmp.name)).arm, "hold")
+
+
+class MergeMethodConfig(unittest.TestCase):
+    def test_merge_method_takes_merge_squash_or_rebase_and_defaults_to_merge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = mock.Mock(github="o/demo", coordination=None)
+            proj.name = "demo"
+            base = {"client": "agent", "settings_flag": "--settings", "worktree_root": "t"}
+            parse = lambda extra: dispatch_config.parse({**base, **extra}, proj, Path(tmp), Path(tmp))
+            self.assertEqual(parse({}).merge_method, "merge")
+            for method in ("merge", "squash", "rebase"):
+                self.assertEqual(parse({"merge_method": method}).merge_method, method)
+            for bad in ("Squash", "ff", "", None):
+                with self.assertRaises(dispatch_config.DispatchError) as ctx:
+                    parse({"merge_method": bad})
+                self.assertIn("merge, squash or rebase", str(ctx.exception))
+
+
+class LeftoverFolder(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.main = self.root / "repo"
+        self.main.mkdir()
+        self.cfg = make_config(self.root, repo=self.main, worktree_root=self.main / "trees")
+        git = ["git", "-C", str(self.main), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        (self.main / "a.py").write_text("a = 1\n", encoding="utf-8")
+        for args in (["init", "-q"], ["add", "."], ["commit", "-q", "-m", "base"]):
+            subprocess.run(git + args, check=True, capture_output=True)
+        (self.main / "a.py").write_text("a = 2\n", encoding="utf-8")
+        self.left = self.main / "trees" / "dispatch-x-0"
+        self.left.mkdir(parents=True)
+        (self.left / "build.log").write_text("held open\n", encoding="utf-8")
+
+    def test_a_folder_git_no_longer_lists_is_moved_aside_not_read_as_the_main_checkouts_uncommitted_work(self):
+        self.assertTrue(dispatch_job.leftover(self.left))
+        rec = {"worktree": str(self.left), "round": 0}
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            dispatch_job.remove_worktree(self.cfg, rec)
+        moved = self.left.with_name("dispatch-x-0-orphan-0")
+        self.assertEqual((self.left.exists(), (moved / "build.log").read_text(encoding="utf-8")), (False, "held open\n"))
+        self.assertEqual(rec["orphan"], str(moved))
+        self.assertIn("moved aside", err.getvalue())
+        self.assertEqual((self.main / "a.py").read_text(encoding="utf-8"), "a = 2\n")
+
+    def test_a_folder_that_cannot_be_moved_aside_keeps_its_files_and_raises(self):
+        with mock.patch.object(Path, "rename", side_effect=PermissionError("in use")):
+            with self.assertRaises(JobError) as ctx:
+                dispatch_job.remove_worktree(self.cfg, {"worktree": str(self.left), "round": 0})
+        self.assertIn("a folder git no longer lists", str(ctx.exception))
+        self.assertTrue((self.left / "build.log").exists())
+
+    def test_status_names_an_orphan_folder_until_it_is_gone(self):
+        rec = job(state="merged", worktree=str(self.left), round=0)
+        with contextlib.redirect_stderr(io.StringIO()):
+            dispatch_job.remove_worktree(self.cfg, rec)
+        lines = []
+        with mock.patch("tasks.dispatch_state.read_all", return_value=[rec]), mock.patch("tasks.dispatch_state.reap_lost"):
+            dispatch.status(self.cfg, lines.append, waiting=lambda r: None)
+            shutil.rmtree(rec["orphan"])
+            dispatch.status(self.cfg, lines.append, waiting=lambda r: None)
+        self.assertIn("orphan folder", lines[0])
+        self.assertNotIn("orphan folder", lines[1])
+
+    def test_the_next_round_moves_the_earlier_leftover_aside_instead_of_refusing_on_the_main_checkouts_status(self):
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append(cmd)
+            return subprocess.run(cmd, **kw) if "rev-parse" in cmd or "status" in cmd else completed()
+        rec = job(kind="task", retry="fresh", prev_worktree=str(self.left), round=1)
+        with contextlib.redirect_stderr(io.StringIO()):
+            dispatch_job.make_worktree(self.cfg, rec, run)
+        self.assertFalse(self.left.exists())
+        self.assertTrue(Path(rec["orphan"]).is_dir())
+        self.assertTrue(any("add" in c for c in calls))
+
+    def test_a_real_worktree_is_not_a_leftover(self):
+        tree = self.main / "trees" / "real"
+        subprocess.run(["git", "-C", str(self.main), "worktree", "add", "-q", "-b", "wt", str(tree)], check=True, capture_output=True)
+        self.assertFalse(dispatch_job.leftover(tree))
+
+
+def setUpModule():
+    dispatch_fakes.unguarded()
 
 
 if __name__ == "__main__":

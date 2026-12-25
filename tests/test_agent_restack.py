@@ -162,6 +162,20 @@ class RestackTest(unittest.TestCase):
             self.assertIn(line, out)
         self.assertEqual(self.refs(), before)
 
+    def test_push_and_open_pull_refuse_text_the_message_rules_hit_and_run_no_git_or_gh(self):
+        run = mock.Mock()
+        for name, old in (("a title", {"number": 3, "title": "A robust fix", "body": "Keeps it."}),
+                          ("a body", {"number": 3, "title": "fix: keep it", "body": "Generated " + "with an AI tool"})):
+            plan = SimpleNamespace(old=old, onto="dev", name="x-2", tip="a" * 40)
+            for step, args in ((restack.open_pull, ("o/r", plan, run)), (restack.push, ("repo", plan, "origin", "o/r"))):
+                with self.subTest(name), mock.patch.object(restack.stop_writes, "check"), \
+                        mock.patch.object(restack, "_git") as git_run, mock.patch.object(restack, "_remote_ref") as ref, \
+                        self.assertRaisesRegex(restack.RestackError, "refused, nothing pushed or opened: .*fix the text of #3"):
+                    step(*args)
+                git_run.assert_not_called()
+                ref.assert_not_called()
+        run.assert_not_called()
+
     def test_apply_pushes_a_fresh_branch_and_opens_the_pull_request_with_the_old_text(self):
         self.stack()
         self.squash()

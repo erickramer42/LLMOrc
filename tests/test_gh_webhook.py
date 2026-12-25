@@ -22,7 +22,7 @@ from tasks import __main__ as cli  # noqa: E402
 from tasks import gh_webhook, main_ci, main_conflicts, main_precheck, pr_ci, pr_notify, pr_review, pr_service, pr_watch  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.pr_github import GitHub  # noqa: E402
-from test_main_ci import A, B, C, MainCiTestCase, run  # noqa: E402
+from test_main_ci import T0, A, B, C, MainCiTestCase, run  # noqa: E402
 
 FIXTURES = TESTS.parent / "docs" / "fixtures" / "webhook"
 EVENT_OF = {"workflow_run": "workflow_run", "check_suite": "check_suite",
@@ -52,7 +52,7 @@ def body_of(name: str) -> bytes:
 class RouteTests(unittest.TestCase):
 
     def test_each_event_asks_for_its_hooks(self):
-        main, ci, pre, watch = gh_webhook.MAIN_CI, gh_webhook.PR_CI, gh_webhook.PRECHECK, gh_webhook.WATCH
+        main, ci, pre, watch, fill = gh_webhook.MAIN_CI, gh_webhook.PR_CI, gh_webhook.PRECHECK, gh_webhook.WATCH, gh_webhook.FILL
         cases = [
             ("a main push run, any action", "workflow_run_main_completed", [(main, None)]),
             ("a main push run starting", "workflow_run_main_requested", [(main, None)]),
@@ -62,8 +62,9 @@ class RouteTests(unittest.TestCase):
             ("a branch check suite", "check_suite_branch_completed", [(ci, None)]),
             ("a review submitted", "pull_request_review_submitted", [(watch, 256)]),
             ("a review dismissed", "pull_request_review_dismissed", [(watch, 256)]),
-            ("a merge", "pull_request_closed_merged", [(watch, 256), (main, None)]),
-            ("a close without a merge", "pull_request_closed_unmerged", [(watch, 257)]),
+            ("a merge", "pull_request_closed_merged",
+             [(watch, 256), (gh_webhook.MERGED_AT, (256, "", "feat/x")), (main, None), (fill, None)]),
+            ("a close without a merge", "pull_request_closed_unmerged", [(watch, 257), (fill, None)]),
             ("a new head", "pull_request_synchronize", [(pre, MAIN_SHA)]),
             ("a pull request GitHub calls dirty", "pull_request_dirty", [(pre, MAIN_SHA)]),
             ("an opened pull request", "pull_request_opened", []),
@@ -80,6 +81,13 @@ class RouteTests(unittest.TestCase):
                 payload = fixture("pull_request_synchronize")
                 edit(payload["pull_request"])
                 self.assertEqual(gh_webhook.route("pull_request", payload), [])
+
+    def test_a_merge_asks_for_one_line_naming_its_merge_commit_and_its_branch(self):
+        payload = fixture("pull_request_closed_merged")
+        payload["pull_request"]["merge_commit_sha"] = MAIN_SHA
+        got = gh_webhook.route("pull_request", payload)
+        self.assertIn((gh_webhook.MERGED_AT, (256, MAIN_SHA, "feat/x")), got)
+        self.assertNotIn(gh_webhook.MERGED_AT, [n for n, _ in gh_webhook.route("pull_request", fixture("pull_request_closed_unmerged"))])
 
     def test_an_event_no_hook_reads_asks_for_nothing(self):
         self.assertEqual(gh_webhook.route("ping", {"zen": "x"}), [])
@@ -207,16 +215,19 @@ class DispatchTests(ReceiverCase):
                 if arg:
                     self.assertEqual(hooked.call_args.args[arg[0]], arg[1])
 
-    def test_a_merge_steps_the_pull_request_and_polls_main(self):
+    def test_a_merge_steps_the_pull_request_tells_its_merge_and_polls_main(self):
         with mock.patch.object(pr_watch, "watch_pull", return_value=["#256 merged"]) as watch, \
+                mock.patch.object(pr_notify, "note", return_value="noted: #256 merged") as note, \
                 mock.patch.object(main_ci, "poll", return_value=["polled"]) as poll:
             _, lines = self.run_event("pull_request_closed_merged")
-        self.assertEqual(lines, ["#256 merged", "polled"])
+        self.assertEqual(lines, ["#256 merged", "noted: #256 merged", "polled"])
         self.assertEqual(watch.call_args.args[2], 256)
+        self.assertEqual(note.call_args.args[1:], ("demo", "merged-line pr 256", "#256 merged"))
         poll.assert_called_once()
 
     def test_a_hook_another_pass_holds_is_one_line_and_the_rest_still_run(self):
         with mock.patch.object(pr_watch, "watch_pull", side_effect=pr_service.Busy("another pass holds x.lock")), \
+                mock.patch.object(pr_notify, "note", return_value=""), \
                 mock.patch.object(main_ci, "poll", return_value=["polled"]):
             _, lines = self.run_event("pull_request_closed_merged")
         self.assertEqual(lines, ["skipped: watch 256, another pass holds x.lock", "polled"])
@@ -267,6 +278,61 @@ class HooksTests(ReceiverCase):
         self.assertEqual([c.args[3]["number"] for c in step.call_args_list], [256])
         self.assertEqual(ended.call_args.args[3], {255, 256})
         self.assertEqual(fetched.call_args.args[1], [pulls[1]])
+
+    def merged_at(self, arg, lane):
+        """Runs the merged-at hook with the lane inbox given (None: no lane holds the branch); returns the lines and (address, text) sent."""
+        told = []
+        with mock.patch.object(gh_webhook.lane_route, "inbox_of", return_value=lambda branch: lane), \
+                mock.patch.object(pr_notify, "send",
+                                  side_effect=lambda a, d: told.append((a, json.loads(d.splitlines()[1])["message"]["content"]))):
+            return gh_webhook._hook(self.board, "demo", self.github, gh_webhook.MERGED_AT, arg), told
+
+    def test_the_merged_at_line_goes_to_the_lane_and_once_to_the_project_inbox(self):
+        lane = self.tmp / "lane.inbox.json"
+        pr_notify.write_inbox(lane, {pr_notify.SOCKET_VAR: "pipe-lane", pr_notify.TOKEN_VAR: "tok"}, T0)
+        text = f"#256 merged at {MAIN_SHA[:12]}"
+        lines, told = self.merged_at((256, MAIN_SHA, "feat/x"), lane)
+        self.assertEqual(told, [("pipe-lane", text), ("pipe-havne1", text)])
+        self.assertEqual(lines, [f"noted: {text}"] * 2)
+        self.assertEqual(self.merged_at((256, MAIN_SHA, "feat/x"), lane), ([], []))
+
+    def test_a_merge_pr_watch_told_is_not_told_again_by_the_webhook_and_the_other_way_round(self):
+        lane = self.tmp / "lane.inbox.json"
+        pr_notify.write_inbox(lane, {pr_notify.SOCKET_VAR: "pipe-lane", pr_notify.TOKEN_VAR: "tok"}, T0)
+        mark = pr_notify.merged_key(256, MAIN_SHA)
+        pr_notify.tell(self.board, "demo", mark)
+        pr_notify.tell(self.board, "demo", mark + pr_notify.LANE_COPY)
+        self.assertEqual(self.merged_at((256, MAIN_SHA, "feat/x"), lane), ([], []))
+        lines, told = self.merged_at((257, MAIN_SHA, "feat/x"), lane)
+        self.assertEqual(len(told), 2)
+        self.assertTrue(pr_notify.told(self.board, "demo", pr_notify.merged_key(257, MAIN_SHA)))
+        self.assertEqual(pr_notify.note(self.board, "demo", pr_notify.merged_key(257, MAIN_SHA), "again"), "")
+
+    def test_the_merged_at_line_goes_to_the_lane_holding_the_branch_else_the_project_inbox(self):
+        text = f"#257 merged at {MAIN_SHA[:12]}"
+        for what, lane, number in [("a lane without a file", self.tmp / "missing.json", 257), ("no lane", None, 258)]:
+            with self.subTest(what):
+                lines, told = self.merged_at((number, MAIN_SHA, "gone/y"), lane)
+                self.assertEqual(told, [("pipe-havne1", text.replace("257", str(number)))])
+                self.assertEqual(self.merged_at((number, MAIN_SHA, "gone/y"), lane), ([], []))
+
+    def test_a_lane_that_cannot_be_written_does_not_keep_the_coordinator_from_hearing(self):
+        lane = self.tmp / "lane.inbox.json"
+        pr_notify.write_inbox(lane, {pr_notify.SOCKET_VAR: "pipe-lane", pr_notify.TOKEN_VAR: "tok"}, T0)
+        text = f"#256 merged at {MAIN_SHA[:12]}"
+        told = []
+
+        def send(address, data):
+            if address == "pipe-lane":
+                raise FileNotFoundError(2, "gone")
+            told.append(address)
+        with mock.patch.object(gh_webhook.lane_route, "inbox_of", return_value=lambda branch: lane), \
+                mock.patch.object(pr_notify, "send", side_effect=send):
+            lines = gh_webhook._hook(self.board, "demo", self.github, gh_webhook.MERGED_AT, (256, MAIN_SHA, "feat/x"))
+        self.assertEqual(told, ["pipe-havne1"])
+        self.assertEqual(len(lines), 2)
+        self.assertIn("unsent", lines[0])
+        self.assertEqual(lines[1], f"noted: {text}")
 
     def test_watch_pull_of_a_pull_request_no_longer_open_only_withdraws(self):
         fake = mock.Mock(pulls=mock.Mock(return_value=[]))

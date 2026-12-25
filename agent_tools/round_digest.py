@@ -9,7 +9,7 @@ from pathlib import Path
 
 from agent_tools import board_rows, ci, lane_config, owner, prompt_wait, prs, prune, review, round_orphans
 from agent_tools.logtext import shorten
-from tasks import pr_actions, pr_service
+from tasks import dispatch_config, dispatch_state, pr_actions, pr_service, profile_pin
 from tasks.board import Board, TaskError
 from tasks.projects import projects_path
 
@@ -24,7 +24,8 @@ SESSION_LINES = 6
 ITEMS_SHOWN = 3
 DRIFT_LOOKUPS = 8
 MAIN = "main"
-QUIET = ("prompts",)
+QUIET = ("questions", "prompts")
+QUESTION_CHARS = 90
 BOARD_PARTS = ("now", "sessions")
 CUT_ORDER = ("now", "sessions", "queue", "prs", "main", "orphans", "drift")
 FAILS = (prune.PruneError, ci.CiError, review.ReviewError, prs.PrsError, owner.OwnerError, lane_config.LaneConfigError,
@@ -155,10 +156,12 @@ def holding(ctx: Context, row: dict) -> str:
     except FAILS as exc:
         return f"items not read ({shorten(' '.join(str(exc).split()), 40)})"
     where = [f"{i.file}:{i.line}" for i in sorted(rep.items, key=lambda i: i.severity != "blocker") if i.state == review.HOLDS]
+    stale = sum(i.state == review.STALE for i in rep.items)
+    said = f", {stale} stale at head" if stale else ""
     if not where:
-        return "no items hold"
+        return f"no items hold{said}"
     more = f" +{len(where) - ITEMS_SHOWN}" if len(where) > ITEMS_SHOWN else ""
-    return "holds " + ", ".join(where[:ITEMS_SHOWN]) + more
+    return "holds " + ", ".join(where[:ITEMS_SHOWN]) + more + said
 
 
 def _ci(ctx: Context, row: dict) -> tuple[str, str]:
@@ -315,12 +318,34 @@ def _lanes(ctx: Context) -> None:
 
 
 def prompt_lines(ctx: Context) -> list[str]:
-    entry = json.loads(projects_path().read_text(encoding="utf-8"))["projects"][ctx.proj.name]
+    entry = json.loads(profile_pin.read_path(projects_path()).read_text(encoding="utf-8"))["projects"][ctx.proj.name]
     block = entry.get("task_tokens")
     if not isinstance(block, dict) or not isinstance(block.get("transcripts"), list):
         return []
     found = prompt_wait.waiting(block["transcripts"], str(block.get("opener") or ""), ctx.now)
     return [shorten(x, LINE_CHARS) for x in found]
+
+
+def _asked_for(stamp: str, now: datetime) -> str:
+    try:
+        minutes = int((now - datetime.fromisoformat(stamp)).total_seconds() // 60)
+    except (TypeError, ValueError):
+        return "asked"
+    return f"asked {minutes // 60} h {minutes % 60} min ago" if minutes >= 60 else f"asked {minutes} min ago"
+
+
+def question_lines(ctx: Context) -> list[str]:
+    """Each dispatch job of the project waiting on a person's answer: the item, how long it has waited, its question and the
+    answer command; none when the project has no dispatcher. Never cut for the budget."""
+    try:
+        cfg = dispatch_config.load(ctx.proj.name)
+    except dispatch_config.DispatchError:
+        return []
+    asked = [r for r in dispatch_state.latest_per_item(dispatch_state.read_all(cfg.state_dir))
+             if r["state"] == "question" and not r.get("queued")]
+    return [f"{r['item']} {_asked_for(r.get('asked') or '', ctx.now)}: {shorten(' '.join(str(r.get('question') or '').split()), QUESTION_CHARS)}; "
+            f'answer: python -m tasks dispatch answer {r["item"]} --text "<answer>" --project {cfg.project}'
+            for r in sorted(asked, key=lambda r: r.get("asked") or "")]
 
 
 def _part(name: str, reader, ctx: Context) -> Section:
@@ -358,7 +383,7 @@ def build(proj, records: Path, run=None, now: datetime | None = None, board: boo
         ctx.pulls_error = _why(exc)
     if ctx.board_lines and ctx.pulls:
         _lanes(ctx)
-    parts = (("prompts", prompt_lines), ("now", now_lines), ("sessions", session_lines), ("queue", queue_lines),
+    parts = (("questions", question_lines), ("prompts", prompt_lines), ("now", now_lines), ("sessions", session_lines), ("queue", queue_lines),
              ("prs", pull_lines), ("main", main_lines), ("orphans", orphan_lines), ("drift", drift_lines))
     sections = [_part(name, reader, ctx) for name, reader in parts if board or name not in BOARD_PARTS]
     by_name = {s.name: s for s in sections}

@@ -18,7 +18,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Dict, List, NamedTuple, Optional, Tuple
 
 from tasks import lane_docs as lane_docs_rule
-from tasks import projects_ask, route_rules, router, skills_config
+from tasks import profile_pin, route_rules, router, skills_config
+from tasks.projects_coordination import CoordinationRule, _coordination_rule
 from tasks.route_rules import RouteRule
 from tasks.router import Rule as RouterRule
 
@@ -27,7 +28,9 @@ if TYPE_CHECKING:
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SHA = re.compile(r"[0-9a-f]{7,40}")
+BATCH_FOUND = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})? [a-z]+ \d+")
 CLAIM_MINUTES = 60
+SHADOW_MINUTES = 360
 PAIR_WAIT_MINUTES = 60
 STALE_READ_MINUTES = 15
 PART_FILES = 4
@@ -105,88 +108,6 @@ class ReproRule(NamedTuple):
         return any(argv[:len(p)] == list(p) for p in self.build)
 
 
-class CoordinationRule(NamedTuple):
-    """What the plugin's coordination hooks read (ADR-0138): lanes are named
-    lane_prefix and a number, the coordinator is never gated, state_dir holds
-    the board file whose rows say which lane is cleared (status_column names
-    the table column that says it, else the row's words do), allowed lists
-    the globs of the files kept in state_dir with max_lines, max_bytes and
-    file_bytes capping them, deny_file is the project's list of denied
-    commands and paths, role_env and role_value name the environment variable
-    that marks the coordinator's session, and replaces lists regular
-    expressions of a project's own hook commands that an install removes.
-    The text half reads report_lines, landing ("lane": the lane lands on the
-    coordinator's word; "coordinator": the lane ends merge-ready and the
-    coordinator queues the merge; "merge_ready": the lane opens the pull
-    request, arms auto-merge on one that is not a safety pull request and
-    fixes its own reds, holds and conflicts), scratch_dir (the one folder
-    where drafts may live, else none; scratch_command and scratch_env name
-    instead a command run in the repository at install, or an environment
-    variable read then, that gives the folder), safety_globs and
-    safety_label (what marks a safety pull request: a changed file matching
-    a glob, or the label) and explain_in_full (an asked-for explanation is
-    not cut short), coordinator_hand_check (the coordinator hand-checks every
-    diff before it lands) and coordinator_arms_non_safety (under merge_ready,
-    the coordinator arms auto-merge on approved non-safety pull requests in
-    its sweep and the lane does not) and premise_after (the failures of one
-    check on one branch before the premise hook speaks, ADR-0151), start_silent
-    (a start and a helper's brief carry the silent-terminal rule) and start_model
-    (a start names its model and effort; ADR-0159)."""
-    lane_prefix: str
-    coordinator: str
-    state_dir: Path
-    board_file: str = "coordination.md"
-    allowed: Tuple[str, ...] = ("coordination.md",)
-    max_lines: Tuple[Tuple[str, int], ...] = (("coordination.md", 40),)
-    max_bytes: int = 1_000_000
-    file_bytes: Tuple[Tuple[str, int], ...] = ()
-    status_column: Optional[str] = None
-    deny_file: Optional[Path] = None
-    role_env: Optional[str] = None
-    role_value: Optional[str] = None
-    replaces: Tuple[str, ...] = ()
-    report_lines: int = 6
-    landing: str = "lane"
-    scratch_dir: Optional[str] = None
-    explain_in_full: bool = False
-    scratch_command: Optional[str] = None
-    scratch_env: Optional[str] = None
-    safety_globs: Tuple[str, ...] = ()
-    safety_label: Optional[str] = None
-    coordinator_hand_check: bool = False
-    coordinator_arms_non_safety: bool = False
-    premise_after: int = 3
-    start_silent: bool = True
-    start_model: bool = False
-    clients: Tuple[str, ...] = ()
-    ask_first_to: Optional[str] = None
-    ask_first: Tuple[str, ...] = ()
-
-    def allows(self, rel: str) -> bool:
-        return any(_glob(a).fullmatch(rel) for a in self.allowed)
-
-    def holds(self, parts: Tuple[str, ...]) -> bool:
-        """Whether an allowed glob can match a file inside the folder named by parts."""
-        for pattern in self.allowed:
-            segs = pattern.split("/")
-            if "**" not in segs and len(segs) <= len(parts):
-                continue
-            for seg, part in zip(segs, parts):
-                if seg == "**":
-                    return True
-                if not _glob(seg).fullmatch(part):
-                    break
-            else:
-                return True
-        return False
-
-    def line_cap(self, rel: str) -> Optional[int]:
-        return dict(self.max_lines).get(rel)
-
-    def byte_cap(self, rel: str) -> int:
-        return dict(self.file_bytes).get(rel, self.max_bytes)
-
-
 STDIO = "stdio"
 
 
@@ -235,6 +156,17 @@ def projects_path() -> Path:
     return here
 
 
+def profile_dir(project: str) -> Path:
+    """The project's live profile folder, for the files a job reads live (profile_pin.LIVE_FILES): its profile in projects.json,
+    resolved against that file, so a dispatch job that runs from a pinned snapshot reads the main checkout's, untracked ones
+    too; else profiles/<project> here."""
+    try:
+        found = load_project(project).live_profile
+    except (ProjectError, OSError, ValueError):
+        found = None
+    return found or REPO_ROOT / "profiles" / project
+
+
 @dataclass(frozen=True)
 class Project:
     name: str
@@ -263,9 +195,12 @@ class Project:
     index_reads: bool = False
     tribunal_shadow: bool = False
     shadow_readers: Tuple[str, ...] = ()
+    shadow_minutes: int = SHADOW_MINUTES
     approval_rule: Optional[str] = None
     hand_check_blockers: bool = True
+    hosted_release: Tuple[str, ...] = ()
     draft_ready: bool = False
+    draft_readies: bool = False
     light_checks: Tuple[Tuple[str, bool], ...] = ()
     owner: Optional[str] = None
     pr_labels: Tuple[Tuple[str, str], ...] = ()
@@ -277,6 +212,8 @@ class Project:
     decisions: Optional["decided.Rule"] = None
     skills: Tuple[Tuple[str, Tuple[Tuple[str, str], ...]], ...] = ()
     lane_docs: Optional[lane_docs_rule.LaneDocs] = None
+    review_followups: str = "off"
+    live_profile: Optional[Path] = None
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
 
     def lease(self, worker: str) -> int:
@@ -306,13 +243,13 @@ class Project:
         return isinstance(spec, dict) and spec.get("comments") == "forbidden"
 
     def git(self, *args: str, cwd: Optional[Path] = None, ok: Tuple[int, ...] = (0,),
-            timeout: float = GIT_TIMEOUT_S) -> str:
-        """git's output; an exit status other than 0 and ok's, or a run past
+            timeout: float = GIT_TIMEOUT_S, stdin: Optional[bytes] = None) -> str:
+        """git's output, stdin given as its input; an exit status other than 0 and ok's, or a run past
         timeout seconds (the process is killed), is a ProjectError."""
         try:
             # --no-optional-locks: status never rewrites the index of a tree others build in
             out = subprocess.run(["git", "--no-optional-locks", "-C", str(cwd or self.root), *args],
-                                 capture_output=True, check=True, timeout=timeout)
+                                 capture_output=True, check=True, timeout=timeout, input=stdin)
         except subprocess.TimeoutExpired:
             raise ProjectError(f"git {' '.join(args[:2])} timed out after {timeout:g} s") from None
         except subprocess.CalledProcessError as exc:
@@ -368,6 +305,21 @@ class Project:
         except ProjectError:
             return False
 
+    def tracked_paths(self, commit: str, paths: List[str]) -> List[str]:
+        """The paths the commit has, in order, read in one `cat-file --batch-check`; a path that cannot
+        be one input line, or a batch that does not answer each line, is read by tracked."""
+        lined = [p for p in paths if "\n" not in p and "\r" not in p]
+        found = {}
+        if lined:
+            try:
+                out = self.git("cat-file", "--batch-check",
+                               stdin="".join(f"{commit}:{p}\n" for p in lined).encode("utf-8")).splitlines()
+            except ProjectError:
+                out = []
+            if len(out) == len(lined):
+                found = {p: bool(BATCH_FOUND.fullmatch(line)) for p, line in zip(lined, out)}
+        return [p for p in paths if (found[p] if p in found else self.tracked(commit, p))]
+
     def show(self, commit: str, path: str) -> str:
         return self.git("show", f"{commit}:{path}")
 
@@ -378,12 +330,12 @@ class Project:
         changed lines, files)."""
         spec = (["--"] + ([f":(literal){p}" for p in paths] if paths is not None else ["."])
                 + [f":(exclude){n.rstrip('/')}" for n in self.never])
-        stat = self.git("diff", "-M", "--shortstat", base, head, *spec)
+        out = self.git("diff", "-M", "--no-color", "--no-ext-diff", "-z", "--raw", "--shortstat", "-p",
+                       base, head, *spec)
+        text, names, stat = _diff_parts(out)
         files, lines = (sum(int(n) for n in re.findall(rf"(\d+) {word}", stat))
                         for word in ("files? changed", "(?:insertion|deletion)"))
-        names = self.git("diff", "-M", "-z", "--name-only", "--diff-filter=d", base, head, *spec)
-        text = self.git("diff", "-M", "--no-color", "--no-ext-diff", base, head, *spec)
-        return text, [n for n in names.split("\0") if n], lines, files
+        return text, names, lines, files
 
     def patch_id(self, base: str, head: str) -> Tuple[str, List[str]]:
         """git patch-id --stable of the change from base to head, and its
@@ -458,6 +410,29 @@ class Project:
         return out
 
 
+def _diff_parts(out: str) -> Tuple[str, List[str], str]:
+    """(the patch, the paths present at head, the --shortstat line) of one `git diff -z --raw --shortstat -p`:
+    raw records, then the stat line, then a NUL before the patch."""
+    pos, names = 0, []
+    while out.startswith(":", pos):
+        end = out.index("\0", pos)
+        status = out[pos:end].rsplit(" ", 1)[-1][:1]
+        paths = []
+        for _ in range(2 if status in ("R", "C") else 1):
+            start, end = end + 1, out.index("\0", end + 1)
+            paths.append(out[start:end])
+        if status != "D":
+            names.append(paths[-1])
+        pos = end + 1
+    stat = ""
+    if out.startswith(" ", pos):
+        end = out.index("\n", pos)
+        stat, pos = out[pos:end], end + 1
+    if out.startswith("\0", pos):
+        pos += 1
+    return out[pos:], [n for n in names if n], stat
+
+
 def relative_path(path: str) -> str:
     """A path relative to a project's root, or ProjectError when it leaves it."""
     p = path.replace("\\", "/").strip()
@@ -523,12 +498,13 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
     path = Path(path or projects_path())
     if not path.is_file():
         raise ProjectError(f"no {path.name}: copy examples/projects.example.json and name your projects")
-    entry = json.loads(path.read_text(encoding="utf-8")).get("projects", {}).get(name)
+    entry = json.loads(profile_pin.read_path(path).read_text(encoding="utf-8")).get("projects", {}).get(name)
     if not isinstance(entry, dict) or "root" not in entry:
         raise ProjectError(f"no project {name!r} in {path.name}")
     root = Path(entry["root"])
     root = root if root.is_absolute() else (path.parent / root)
     rules, deny, trees = entry.get("rules"), entry.get("denylist"), entry.get("worktrees")
+    live = (path.parent / entry["profile"]).resolve() if entry.get("profile") else None
     return Project(name=name, root=root.resolve(), rules=Path(rules) if rules else None,
                    always=tuple(entry.get("always", [])),
                    denylist=Path(deny) if deny else None, never=tuple(entry.get("never", [])),
@@ -538,8 +514,7 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    pair=_pair_rule(entry.get("pair"), name),
                    split=_split_rule(entry.get("split"), name),
                    moves=_moves_rule(entry.get("moves", {}), name),
-                   profile=(path.parent / entry["profile"]).resolve()
-                   if entry.get("profile") else None,
+                   profile=profile_pin.copy_of(name, live) or live, live_profile=live,
                    claim_minutes=_claim_minutes(entry.get("claim_minutes", CLAIM_MINUTES), name),
                    worker_claim_minutes=_worker_leases(entry.get("worker_claim_minutes", {}), name),
                    pool_workers=_pool_workers(entry.get("pool")),
@@ -557,10 +532,14 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    tribunal_shadow=_flag(entry.get("tribunal_shadow", False), "tribunal_shadow",
                                          name),
                    shadow_readers=_shadow_readers(entry, name),
+                   shadow_minutes=_claim_minutes(entry.get("shadow_minutes", SHADOW_MINUTES), name,
+                                                 "shadow_minutes"),
                    approval_rule=_approval_rule(entry.get("approval_rule"), name),
                    hand_check_blockers=_flag(entry.get("hand_check_blockers", True),
                                              "hand_check_blockers", name),
+                   hosted_release=_texts(entry.get("hosted_release", []), "hosted_release", name),
                    draft_ready=_drafts(entry, name),
+                   draft_readies=entry.get("drafts") == "review_then_ready",
                    light_checks=_light_checks(entry, name),
                    owner=_login(entry.get("owner"), name),
                    pr_labels=_pr_labels(entry.get("pr_labels"), name),
@@ -571,7 +550,15 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    coordination=_coordination_rule(entry.get("coordination"), name, path.parent),
                    decisions=_decisions_rule(entry.get("decisions"), name, path.parent),
                    skills=_skills(entry.get("skills"), name),
-                   lane_docs=_lane_docs(entry.get("lane_docs"), name))
+                   lane_docs=_lane_docs(entry.get("lane_docs"), name),
+                   review_followups=_review_followups(entry.get("review_followups", "off"), name))
+
+
+def _review_followups(value, name: str) -> str:
+    """off, tagged or untagged: whether a merge's review follow-ups become Follow-ups bullets, with a ready tag or not."""
+    if value not in ("off", "tagged", "untagged"):
+        raise ProjectError(f"{name}: review_followups is off, tagged or untagged")
+    return value
 
 
 def _lane_docs(entry, name: str):
@@ -595,16 +582,19 @@ def _decisions_rule(entry, name: str, base: Path) -> Optional["decided.Rule"]:
         return None
     from llmorch import decisions as decided
     why = (f"project {name!r}: decisions takes source (a file path), kind ({', '.join(decided.KINDS)}), "
-           f"max_bytes ({decided.MIN_MAX_BYTES} or more) and, for a board, section")
+           f"max_bytes ({decided.MIN_MAX_BYTES} or more), log (a file path) and, for a board, section")
     if not isinstance(entry, dict) or not isinstance(entry.get("source"), str) or not entry["source"]:
         raise ProjectError(why)
     kind, size, section = entry.get("kind", "file"), entry.get("max_bytes", decided.DEFAULT_MAX_BYTES),         entry.get("section", decided.BOARD_SECTION)
-    if (set(entry) - {"source", "kind", "max_bytes", "section"} or kind not in decided.KINDS
+    log = entry.get("log")
+    if (set(entry) - {"source", "kind", "max_bytes", "section", "log"} or kind not in decided.KINDS
             or not isinstance(size, int) or isinstance(size, bool) or size < decided.MIN_MAX_BYTES
-            or not isinstance(section, str) or not section):
+            or not isinstance(section, str) or not section
+            or (log is not None and (not isinstance(log, str) or not log))):
         raise ProjectError(why)
     source = Path(entry["source"])
-    return decided.Rule(source if source.is_absolute() else base / source, kind, size, section)
+    return decided.Rule(source if source.is_absolute() else base / source, kind, size, section,
+                        None if log is None else (Path(log) if Path(log).is_absolute() else base / log))
 
 
 def _route_rule(value, name: str) -> Optional[RouteRule]:
@@ -707,12 +697,13 @@ def _flag(value, key: str, name: str) -> bool:
 
 
 def _drafts(entry: dict, name: str) -> bool:
-    """Whether pull requests stay draft until a clean review (ADR-0135); it needs light_checks."""
+    """Whether pr-watch reviews draft pull requests (ADR-0135): review_then_ready also makes a clean
+    one ready, review_only never does; both need light_checks."""
     value = entry.get("drafts")
     if value is None:
         return False
-    if value != "review_then_ready":
-        raise ProjectError(f"project {name!r}: drafts takes \"review_then_ready\"")
+    if value not in ("review_then_ready", "review_only"):
+        raise ProjectError(f"project {name!r}: drafts takes \"review_then_ready\" or \"review_only\"")
     if not entry.get("light_checks"):
         raise ProjectError(f"project {name!r}: drafts needs light_checks, the checks a draft must pass")
     return True
@@ -845,167 +836,6 @@ def _added_args(value, name: str) -> Tuple[Tuple[Tuple[str, ...], Tuple[str, ...
         raise ProjectError(why)
     return tuple((_prefixes([e["after"]], "args", name)[0], tuple(_texts(e["add"], "repro.args.add", name)))
                  for e in value)
-
-
-def _board_names(value, board_file: str, name: str) -> Tuple[str, ...]:
-    why = (f"project {name!r}: coordination.board.allowed takes a list of globs of the files kept in the "
-           "state folder (* within a folder, ** across folders, no leading / or ..) and must list "
-           f"board.file ({board_file!r}) because the start gate reads it")
-    if not isinstance(value, list) or not all(
-            isinstance(n, str) and n and "\\" not in n and not n.startswith("/") and not n.endswith("/")
-            and ".." not in n.split("/") for n in value) or board_file not in value:
-        raise ProjectError(why)
-    return tuple(dict.fromkeys(value))
-
-
-def _sizes(value, key: str, allowed: Tuple[str, ...], name: str) -> Tuple[Tuple[str, int], ...]:
-    if not isinstance(value, dict) or any(
-            not isinstance(k, str) or not any(_glob(a).fullmatch(k) for a in allowed)
-            or isinstance(v, bool) or not isinstance(v, int) or v < 1 for k, v in value.items()):
-        raise ProjectError(f"project {name!r}: coordination.board.{key} maps a file the board.allowed "
-                           "globs match to a whole number, 1 or more")
-    return tuple(value.items())
-
-
-def _board_limits(board, name: str) -> dict:
-    keys = ("file", "allowed", "status_column", "max_lines", "max_bytes", "file_bytes")
-    if not isinstance(board, dict) or set(board) - set(keys):
-        raise ProjectError(f"project {name!r}: coordination.board takes {', '.join(keys)}, each optional")
-    file = board.get("file", "coordination.md")
-    if not isinstance(file, str) or not file.endswith(".md") or "/" in file or "\\" in file:
-        raise ProjectError(f"project {name!r}: coordination.board.file takes the board's file name in "
-                           "the state folder, ending .md")
-    allowed = _board_names(board.get("allowed", [file]), file, name)
-    column = board.get("status_column")
-    if column is not None and (not isinstance(column, str) or not column.strip()):
-        raise ProjectError(f"project {name!r}: coordination.board.status_column takes the board table's "
-                           "header name for the column that says cleared")
-    size = board.get("max_bytes", 1_000_000)
-    if isinstance(size, bool) or not isinstance(size, int) or size < 1:
-        raise ProjectError(f"project {name!r}: coordination.board.max_bytes takes a whole number, 1 or more")
-    return {"board_file": file, "allowed": allowed, "status_column": column and column.strip(),
-            "max_lines": _sizes(board.get("max_lines", {file: 40}), "max_lines", allowed, name),
-            "max_bytes": size, "file_bytes": _sizes(board.get("file_bytes", {}), "file_bytes", allowed, name)}
-
-
-def _role(entry: dict, coordinator: str, name: str) -> dict:
-    env, value = entry.get("role_env"), entry.get("role_value", coordinator)
-    if env is None and "role_value" not in entry:
-        return {}
-    if not isinstance(env, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", env) \
-            or not isinstance(value, str) or not value:
-        raise ProjectError(f"project {name!r}: coordination.role_env takes the name of an environment "
-                           "variable and role_value the text it holds in the coordinator's session "
-                           "(default: coordinator); role_value needs role_env")
-    return {"role_env": env, "role_value": value}
-
-
-def _replaces(value, name: str) -> Tuple[str, ...]:
-    out = _texts(value, "coordination.replaces", name)
-    for pattern in out:
-        try:
-            re.compile(pattern)
-        except re.error as exc:
-            raise ProjectError(f"project {name!r}: coordination.replaces entry {pattern!r} is not a "
-                               f"regular expression ({exc}); it matches a hook command to remove") from None
-    return out
-
-
-def _coordination_rule(entry, name: str, base: Path) -> Optional[CoordinationRule]:
-    if entry is None:
-        return None
-    keys = ("lane_prefix", "coordinator", "state_dir", "board", "deny_file", "role_env", "role_value", "replaces",
-            "report_lines", "landing", "scratch_dir", "explain_in_full", "safety_globs", "safety_label",
-            "coordinator_hand_check", "coordinator_arms_non_safety", "premise_after", "start_silent", "start_model", "clients", "ask_first")
-    if not isinstance(entry, dict) or set(entry) - set(keys) or not {"lane_prefix", "coordinator", "state_dir"} <= set(entry):
-        raise ProjectError(f"project {name!r}: coordination takes lane_prefix, coordinator and state_dir, "
-                           "and optional board, deny_file, role_env, role_value, replaces, report_lines, landing, "
-                           "scratch_dir, explain_in_full, safety_globs, safety_label, coordinator_hand_check, "
-                           "coordinator_arms_non_safety, premise_after, start_silent, start_model, clients and ask_first")
-    clients = entry.get("clients", [])
-    if not isinstance(clients, list) or not all(isinstance(c, str) and c for c in clients):
-        raise ProjectError(f"project {name!r}: coordination.clients takes a list of client names, for example [\"mcp-json\"]; "
-                           "the coordinator and lane skills are written only into those clients' skill folders (default: every client's)")
-    after = entry.get("premise_after", 3)
-    if isinstance(after, bool) or not isinstance(after, int) or after < 2:
-        raise ProjectError(f"project {name!r}: coordination.premise_after takes a whole number, 2 or more, "
-                           "the failures of one check on one branch before the premise hook speaks (default 3)")
-    lines = entry.get("report_lines", 6)
-    if isinstance(lines, bool) or not isinstance(lines, int) or lines < 1:
-        raise ProjectError(f"project {name!r}: coordination.report_lines takes a whole number, 1 or more, "
-                           "the most lines a lane's report to the coordinator has (default 6)")
-    texts = _coordination_text_options(entry, name)
-    prefix, coordinator = entry["lane_prefix"], entry["coordinator"]
-    if not isinstance(prefix, str) or not re.fullmatch(r"[a-z]+", prefix):
-        raise ProjectError(f"project {name!r}: coordination.lane_prefix takes lower-case letters, "
-                           "\"lane\" for lanes named lane1, lane2")
-    if not isinstance(coordinator, str) or not re.fullmatch(prefix + r"\d*", coordinator):
-        raise ProjectError(f"project {name!r}: coordination.coordinator takes the coordinator's lane "
-                           f"name, {prefix!r} and an optional number, for example \"{prefix}1\"")
-    for key in ("state_dir", "deny_file"):
-        value = entry.get(key, "x")
-        if not isinstance(value, str) or not value.strip():
-            raise ProjectError(f"project {name!r}: coordination.{key} takes a path, relative to the "
-                               "projects file or absolute")
-    deny = entry.get("deny_file")
-    return CoordinationRule(prefix, coordinator, (base / Path(entry["state_dir"]).expanduser()).resolve(),
-                            **_board_limits(entry.get("board", {}), name),
-                            deny_file=(base / Path(deny).expanduser()).resolve() if deny else None,
-                            replaces=_replaces(entry.get("replaces", []), name), report_lines=lines, premise_after=after, clients=tuple(dict.fromkeys(clients)), **texts, **projects_ask.parse(entry, name),
-                            **_role(entry, coordinator, name))
-
-
-def _coordination_text_options(entry: dict, name: str) -> dict:
-    landing, scratch, full = entry.get("landing", "lane"), entry.get("scratch_dir"), entry.get("explain_in_full", False)
-    if landing not in ("lane", "coordinator", "merge_ready"):
-        raise ProjectError(f"project {name!r}: coordination.landing takes \"lane\" (the lane lands on the "
-                           "coordinator's word), \"coordinator\" (the lane ends merge-ready) or \"merge_ready\" "
-                           "(the lane opens the pull request and arms auto-merge on a non-safety one)")
-    if not isinstance(full, bool):
-        raise ProjectError(f"project {name!r}: coordination.explain_in_full takes true or false")
-    return {"landing": landing, "explain_in_full": full, **_scratch_option(scratch, name), **_safety_options(entry, name),
-            **_coordinator_knobs(entry, landing, name)}
-
-
-def _coordinator_knobs(entry: dict, landing: str, name: str) -> dict:
-    out = {}
-    for key, default in (("coordinator_hand_check", False), ("coordinator_arms_non_safety", False),
-                         ("start_silent", True), ("start_model", False)):
-        value = entry.get(key, default)
-        if not isinstance(value, bool):
-            raise ProjectError(f"project {name!r}: coordination.{key} takes true or false")
-        out[key] = value
-    if out["coordinator_arms_non_safety"] and landing != "merge_ready":
-        raise ProjectError(f"project {name!r}: coordination.coordinator_arms_non_safety takes true only with "
-                           "landing \"merge_ready\"; set landing to \"merge_ready\" or leave the knob out")
-    return out
-
-
-def _scratch_option(scratch, name: str) -> dict:
-    why = (f"project {name!r}: coordination.scratch_dir takes the one folder where drafts may live, "
-           "{\"command\": \"<shell command run in the repository at install, whose last output line is the "
-           "folder>\"} or {\"env\": \"<variable read at install>\"}, or is left out for none")
-    if scratch is None:
-        return {}
-    if isinstance(scratch, dict):
-        kind, value = next(iter(scratch.items())) if len(scratch) == 1 else (None, None)
-        if kind not in ("command", "env") or not isinstance(value, str) or not value.strip():
-            raise ProjectError(why)
-        return {"scratch_command" if kind == "command" else "scratch_env": value.strip()}
-    if not isinstance(scratch, str) or not scratch.strip():
-        raise ProjectError(why)
-    return {"scratch_dir": scratch}
-
-
-def _safety_options(entry: dict, name: str) -> dict:
-    globs, label = entry.get("safety_globs", []), entry.get("safety_label")
-    if not isinstance(globs, list) or not all(isinstance(g, str) and g.strip() for g in globs):
-        raise ProjectError(f"project {name!r}: coordination.safety_globs takes a list of globs, each a path "
-                           "pattern that marks a pull request touching it as a safety pull request")
-    if label is not None and (not isinstance(label, str) or not label.strip()):
-        raise ProjectError(f"project {name!r}: coordination.safety_label takes the pull request label that "
-                           "marks a safety pull request, or is left out")
-    return {"safety_globs": tuple(globs), "safety_label": label}
 
 
 def _split_rule(entry, name: str) -> Optional[SplitRule]:

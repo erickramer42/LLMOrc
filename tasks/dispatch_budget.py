@@ -8,6 +8,9 @@ from typing import Dict, NamedTuple, Optional
 
 REPEAT = 8
 PUSH_LEAD_MIN = 3.0
+PAUSE_SHARE = 0.9
+PAUSE_LEAD_MIN = 5.0
+PAUSE_MARK = "budget pause:"
 SUBAGENT_TOOLS = ("Task", "Agent")
 USAGE = ("input_tokens", "output_tokens", "cache_creation_input_tokens")
 CACHE_READ = "cache_read_input_tokens"
@@ -18,6 +21,7 @@ PRICED = {"input": "input_tokens", "output": "output_tokens", "cache_read": CACH
 class Trip(NamedTuple):
     kind: str
     text: str
+    call: str = ""
 
 
 def _num(value) -> int:
@@ -45,11 +49,36 @@ class Monitor:
         self.budgets, self.start, self.last, self.prices = budgets, now, now, prices or {}
         self.by_message: Dict[str, Dict[str, int]] = {}
         self.pending: Dict[str, float] = {}
+        self.pending_idle: Dict[str, float] = {}
+        self.calls: Dict[str, str] = {}
         self.delegated: set = set()
+        self.waits: Dict[str, float] = {}
+        self.wait_kind: Optional[str] = None
+        self.wait_since = 0.0
         self.background = 0
         self.signature: Optional[str] = None
         self.repeats = 0
         self.pushed = False
+        self.paused = False
+
+    def observe(self, now: float, kind: Optional[str]) -> None:
+        """What the job's pending call waits on at this time: `slot`, `memory`, `test` or None; the time spent in either is kept apart from work."""
+        if kind == self.wait_kind:
+            return
+        if self.wait_kind:
+            self.waits[self.wait_kind] = self.waits.get(self.wait_kind, 0.0) + now - self.wait_since
+        self.wait_kind, self.wait_since = kind, now
+
+    def idle(self, now: float) -> float:
+        """Seconds spent waiting on the build slot or the memory floor so far, the wait in progress included."""
+        return sum(self.waits.values()) + (now - self.wait_since if self.wait_kind else 0.0)
+
+    def waited_min(self, now: float) -> Dict[str, float]:
+        """Minutes waited per kind, the wait in progress included."""
+        out = dict(self.waits)
+        if self.wait_kind:
+            out[self.wait_kind] = out.get(self.wait_kind, 0.0) + now - self.wait_since
+        return {k: round(v / 60, 1) for k, v in out.items() if v > 0}
 
     def _sum(self, keys) -> int:
         return sum(m.get(k, 0) for m in self.by_message.values() for k in keys)
@@ -84,6 +113,10 @@ class Monitor:
             for block in _blocks(message):
                 if block.get("type") == "tool_result":
                     self.pending.pop(str(block.get("tool_use_id")), None)
+                    self.pending_idle.pop(str(block.get("tool_use_id")), None)
+                    self.calls.pop(str(block.get("tool_use_id")), None)
+            if not self.pending:
+                self.observe(now, None)
 
     def _assistant(self, message: dict, now: float) -> None:
         usage = message.get("usage") if isinstance(message.get("usage"), dict) else {}
@@ -93,19 +126,39 @@ class Monitor:
             if block.get("type") != "tool_use":
                 continue
             self.pending[str(block.get("id"))] = now
+            self.pending_idle[str(block.get("id"))] = self.idle(now)
             if block.get("name") in SUBAGENT_TOOLS:
                 self.delegated.add(str(block.get("id")))
             signature = f"{block.get('name')} {json.dumps(block.get('input'), sort_keys=True, default=str)}"
+            self.calls[str(block.get("id"))] = signature
             self.repeats = self.repeats + 1 if signature == self.signature else 1
             self.signature = signature
+
+    def worked_min(self, now: float) -> float:
+        """Minutes since the start, less the time spent waiting on the build slot or the memory floor."""
+        return (now - self.start - self.idle(now)) / 60
 
     def push_due(self, now: float) -> bool:
         """True once, PUSH_LEAD_MIN (at most half of max_wall_min) before the wall budget ends, so the job branch is pushed first."""
         wall = self.budgets.get("max_wall_min")
-        if self.pushed or not wall or (now - self.start) / 60 < wall - min(PUSH_LEAD_MIN, wall / 2):
+        if self.pushed or not wall or self.worked_min(now) < wall - min(PUSH_LEAD_MIN, wall / 2):
             return False
         self.pushed = True
         return True
+
+    def pause_due(self, now: float) -> Optional[str]:
+        """`tokens` or `wall`, once: the budget the job is in the last tenth of (for the wall PAUSE_LEAD_MIN at least, half the
+        budget at most), which is when it is told to wind up; None before that and after the one telling."""
+        if self.paused:
+            return None
+        tokens, wall = self.budgets.get("max_tokens"), self.budgets.get("max_wall_min")
+        kind = None
+        if tokens and self.tokens >= tokens * PAUSE_SHARE:
+            kind = "tokens"
+        elif wall and self.worked_min(now) >= wall - min(max(wall * (1 - PAUSE_SHARE), PAUSE_LEAD_MIN), wall / 2):
+            kind = "wall"
+        self.paused = kind is not None
+        return kind
 
     def tripped(self, now: float) -> Optional[Trip]:
         """The first budget the stream has passed at this time, or None; the stall timer is idle while a tool call is pending or a background task the client started runs."""
@@ -115,13 +168,14 @@ class Monitor:
         spent = self.cost_est
         if b.get("max_cost_usd") and spent is not None and spent > b["max_cost_usd"]:
             return Trip("cost", f"cost: an estimated ${spent:.2f} is over max_cost_usd {b['max_cost_usd']:g}")
-        if b.get("max_wall_min") and (now - self.start) / 60 > b["max_wall_min"]:
+        if b.get("max_wall_min") and self.worked_min(now) > b["max_wall_min"]:
             return Trip("wall", f"wall: over max_wall_min {b['max_wall_min']:g}")
         if self.repeats >= REPEAT:
             return Trip("repeat", f"repeat: the same tool call {self.repeats} times in a row")
-        calls = [t for k, t in self.pending.items() if k not in self.delegated]
-        if calls and b.get("max_tool_min") and (now - min(calls)) / 60 > b["max_tool_min"]:
-            return Trip("tool", f"tool: one call pending over max_tool_min {b['max_tool_min']:g}")
+        idle = self.idle(now)
+        calls = {k: now - t - (idle - self.pending_idle.get(k, idle)) for k, t in self.pending.items() if k not in self.delegated}
+        if calls and b.get("max_tool_min") and max(calls.values()) / 60 > b["max_tool_min"]:
+            return Trip("tool", f"tool: one call pending over max_tool_min {b['max_tool_min']:g}", self.calls.get(max(calls, key=calls.get), ""))
         if not self.pending and not self.background and b.get("stall_min") and (now - self.last) / 60 > b["stall_min"]:
             return Trip("stall", f"stall: no stream event for over stall_min {b['stall_min']:g}")
         return None

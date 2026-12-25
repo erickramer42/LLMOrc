@@ -19,7 +19,7 @@ if str(REPO_ROOT) not in sys.path:
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from agent_tools import __main__ as cli  # noqa: E402
-from agent_tools import tidy  # noqa: E402
+from agent_tools import reap_table, tidy  # noqa: E402
 from tasks import stop_writes  # noqa: E402
 from test_agent_prune import Case, git, pull  # noqa: E402
 
@@ -158,7 +158,7 @@ class WorktreeTests(TidyCase):
         self.assertIn("ran git worktree prune", done)
 
     def test_a_recent_commit_a_lane_file_a_live_session_or_an_open_pull_request_keeps_it(self):
-        recent_dir, _ = self.branch("feat/recent")
+        self.branch("feat/recent")
         lane_dir, _ = self.branch("feat/lane")
         lane_file = Path(git(lane_dir, "rev-parse", "--absolute-git-dir")) / "agent_tools-lane"
         lane_file.write_text("havne3", encoding="utf-8")
@@ -171,9 +171,9 @@ class WorktreeTests(TidyCase):
         self.assertEqual(kept["feat/lane"], "its lane file names havne3")
         self.assertEqual(kept["feat/live"], "a session wrote a transcript here in the last day")
         self.assertEqual(kept["feat/open"], "pull request #1 is open")
-        self.assertEqual(self.acts(self.plan()), {"feat/recent": self.acts(self.plan())["feat/recent"]})
+        self.assertEqual(self.acts(self.plan()), {"feat/recent": "no pull request on this branch, no commit for 30 days "
+                                                                  "and no lane holds it; the branch stays"})
         self.assertRegex(self.kept(self.plan(now=time.time()))["feat/recent"], r"a commit 0\.0 days ago, under 7")
-        self.assertTrue(recent_dir.exists())
 
     def test_a_lane_file_older_than_days_no_longer_holds_a_merged_worktree(self):
         lane_dir, head = self.branch("feat/old")
@@ -332,6 +332,34 @@ class CommandTests(TidyCase):
         patch = mock.patch("agent_tools.tidy.live_session", return_value=None)
         patch.start()
         self.addCleanup(patch.stop)
+        self.table = []
+        self.stopped = []
+        for patch in (mock.patch("agent_tools.reap.read_table", lambda: self.table),
+                      mock.patch("agent_tools.reap.read_msys", return_value={}),
+                      mock.patch("agent_tools.reap.stop_pid", self.stopped.append)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def orphan(self):
+        stamp = int((time.time() - 3000) * 1000)
+        self.table = [{"ProcessId": 30, "ParentProcessId": 9999, "Name": "bash.exe", "CommandLine": "bash -c x",
+                       "CreationDate": f"/Date({stamp})/", "WorkingSetSize": 0}]
+
+    def test_the_reap_section_is_listed_and_stops_only_with_apply_and_reap(self):
+        self.orphan()
+        for argv, stopped in [((), []), (("--apply",), []), (("--apply", "--reap"), [30])]:
+            with self.subTest(argv):
+                self.stopped.clear()
+                status, out, _ = self.call(*argv)
+                self.assertEqual((status, self.stopped), (0, stopped))
+                self.assertIn("reap: 1 orphaned trees (1 processes, 0 MB)", out)
+                self.assertIn("reap 30 bash.exe 0 MB 50 min", out)
+
+    def test_a_process_table_that_cannot_be_read_is_one_line_and_tidy_goes_on(self):
+        with mock.patch("agent_tools.reap.read_table", side_effect=reap_table.ReapError("the process table is empty")):
+            status, out, _ = self.call()
+        self.assertEqual(status, 0)
+        self.assertIn("reap: skipped, the process table is empty", out)
 
     def call(self, *argv):
         out, err = io.StringIO(), io.StringIO()

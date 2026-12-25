@@ -1,6 +1,7 @@
 """One JSON record per dispatcher job, written whole, and the lock that guards a start."""
 
 import contextlib
+import ctypes
 import hashlib
 import json
 import os
@@ -12,12 +13,23 @@ from typing import Callable, Iterator, List, Optional
 
 from agent_tools import lane_status
 
-STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "blocked", "unfinished", "stopped", "lost", "failed",
-          "unverified", "merged", "closed", "dropped")
+STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "blocked", "unfinished", "question", "stopped", "lost", "failed",
+          "unverified", "merged", "closed", "dropped", "stale", "reported", "batched", "done")
+SETTLED = ("merged", "closed", "dropped", "stale", "reported", "done")
 LOCK_WAIT_S = 30.0
 LOCK_STALE_S = 1800.0
 REPLACE_TRIES = 20
 REPLACE_WAIT_S = 0.05
+AUTO_RETRIES = ("fresh", "resume")
+ACCESS_DENIED = 5
+BEAT_S = 60.0
+BEAT_FRESH_S = 300.0
+SAID_CHARS = 200
+LOST = "its runner died"
+NO_PID = "its runner never recorded a pid: the start that wrote the record ended before the spawn"
+PIDLESS_GRACE_S = 300.0
+STREAM_TAIL = 400_000
+CALL_CHARS = 100
 
 
 def alive_pid(pid: int) -> bool:
@@ -37,14 +49,21 @@ def record_path(state_dir: Path, rec: dict) -> Path:
 
 
 def new_record(item_id: str, kind: str, text: str, model: str, effort: str, safety: bool, area: Optional[str],
-               rnd: int = 0, intent: Optional[str] = None) -> dict:
+               rnd: int = 0, intent: Optional[str] = None, report: bool = False, docs: bool = False) -> dict:
     return {"item": item_id, "kind": kind, "text": text, "hash": hashlib.sha256(text.encode("utf-8")).hexdigest()[:12],
             "model": model, "effort": effort, "safety": safety, "area": area, "round": rnd,
             "branch": f"dispatch/{item_id}", "worktree": None, "runner_pid": None, "runner_start": None, "client_pid": None,
             "started": stamp(), "ended": None, "state": "running", "tokens": 0, "cache_read_tokens": 0, "cost": 0.0, "cost_est": False, "wall_min": 0.0,
             "pr": None, "head": None, "lane": None, "log": None, "reported": None, "note": None, "stop": None, "denials": 0, "first_denial": None,
             "fault": None, "holder": None, "retry": None, "prev_worktree": None, "hand_armed": False, "rechecks": 0, "recheck_told": False,
-            "intent": intent, "owner_armed": False, "cold_wait_told": False, "cold_wait_since": None}
+            "waits": {}, "wait_min": 0.0, "intent": intent, "owner_armed": False, "question": None, "answer": None, "cold_wait_told": False, "cold_wait_since": None, "report": report,
+            "batch": None, "base": None, "docs": docs}
+
+
+def is_docs(rec: dict) -> bool:
+    """Whether the job is a docs job: its line is tagged docs or sits in area=docs, unless a fix round turned it into a code job
+    (`docs_turned`: its diff was not docs-only, so it prepares, builds and verifies in full)."""
+    return not rec.get("docs_turned") and (bool(rec.get("docs")) or rec.get("area") == "docs")
 
 
 def write(state_dir: Path, rec: dict, sleep: Callable[[float], None] = time.sleep) -> None:
@@ -64,14 +83,31 @@ def write(state_dir: Path, rec: dict, sleep: Callable[[float], None] = time.slee
             sleep(REPLACE_WAIT_S)
 
 
+def _later(one: Optional[str], other: Optional[str]) -> bool:
+    try:
+        return datetime.fromisoformat(str(one)) > datetime.fromisoformat(str(other))
+    except (ValueError, TypeError):
+        return False
+
+
+def void(rec: dict, before: Optional[dict]) -> bool:
+    """Whether the record is an ended automatic retry that began while the round it retries still ran: that round's record says
+    running, or ended after the retry started. Its start rests on a wrong lost verdict; one that still runs is a live job."""
+    if rec.get("retry") not in AUTO_RETRIES or before is None or rec["state"] == "running":
+        return False
+    return before["state"] == "running" or _later(before.get("ended"), rec.get("started"))
+
+
 def read_all(state_dir: Path) -> List[dict]:
-    """Every job record, oldest start first; a file that does not parse is skipped."""
+    """Every job record, oldest start first; a file that does not parse is skipped, and so is a void retry."""
     out = []
     for path in sorted(jobs_dir(state_dir).glob("*.json")):
         with contextlib.suppress(OSError, ValueError):
             rec = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(rec, dict) and {"item", "round", "state"} <= set(rec):
                 out.append(rec)
+    by_round = {(r["item"], r["round"]): r for r in out}
+    out = [r for r in out if not void(r, by_round.get((r["item"], r["round"] - 1))) and r.get("settled_under") is None]
     return sorted(out, key=lambda r: (r.get("started") or "", r["round"]))
 
 
@@ -80,18 +116,78 @@ def latest(records: List[dict], item_id: str) -> Optional[dict]:
     return max(found, key=lambda r: r["round"]) if found else None
 
 
+def latest_per_item(records: List[dict]) -> List[dict]:
+    """The highest-round record of each item: a round an answer or a fix round replaced is not its state."""
+    found: dict = {}
+    for r in records:
+        if r["item"] not in found or r["round"] >= found[r["item"]]["round"]:
+            found[r["item"]] = r
+    return list(found.values())
+
+
+def newest(rec: dict) -> tuple:
+    """The order of the records of one pull request: by start, then by round. A batch's members share a pull request and
+    each counts rounds from 0, so the round alone does not order them."""
+    return (rec.get("started") or "", rec["round"])
+
+
 def for_pr(records: List[dict], number: int) -> Optional[dict]:
+    """The pull request's newest record: its last fix round, else the task that opened it or the batch member that pushed last."""
     found = [r for r in records if r.get("pr") == number]
-    return max(found, key=lambda r: r["round"]) if found else None
+    return max(found, key=newest) if found else None
 
 
 def latest_per_pr(records: List[dict]) -> List[dict]:
-    """The highest-round record of each pull request, so a task round and its fix rounds count once."""
+    """The newest record of each pull request, so a task round, its fix rounds and a batch's members count once."""
     found: dict = {}
     for r in records:
-        if r.get("pr") and (r["pr"] not in found or r["round"] >= found[r["pr"]]["round"]):
+        if r.get("pr") and (r["pr"] not in found or newest(r) >= newest(found[r["pr"]])):
             found[r["pr"]] = r
     return list(found.values())
+
+
+CAP_SKIPS = ("folded", "held")
+
+
+def cap_skipped(records: List[dict]) -> set:
+    """The pull requests that a record of theirs marks folded or held for merge order: max_open does not count them."""
+    return {r["pr"] for r in records if r.get("pr") and r.get("cap_skip") in CAP_SKIPS}
+
+
+def branch_for(item_id: str, records: List[dict]) -> str:
+    """The branch a new job of the item works on: dispatch/<id>, or the first dispatch/<id>-<n> (n from 2) no record has used, so
+    a requeued item never starts on the branch its superseded job left."""
+    used = {r.get("branch") for r in records}
+    branch, n = f"dispatch/{item_id}", 1
+    while branch in used:
+        n += 1
+        branch = f"dispatch/{item_id}-{n}"
+    return branch
+
+
+def tree_stem(rec: dict) -> str:
+    """What a job's worktree folder is named for: its item, or the item with the -<n> of a requeued job's branch."""
+    tail = str(rec.get("branch") or "").removeprefix("dispatch/")
+    return tail if tail.startswith(f"{rec['item']}-") and tail[len(rec["item"]) + 1:].isdigit() else rec["item"]
+
+
+def carry(new: dict, rec: dict) -> dict:
+    """A later round of the same job keeps its branch, its batch, the branch it was cut from, and the batch it left with the
+    head of the earlier members' commits."""
+    new.update(branch=rec["branch"], batch=rec.get("batch"), base=rec.get("base"), docs=bool(rec.get("docs")))
+    if rec.get("docs_turned"):
+        new["docs_turned"] = True
+    if rec.get("left_batch"):
+        new.update(left_batch=rec["left_batch"], left_from=rec.get("left_from"))
+    return new
+
+
+def hand_over(state_dir: Path, records: List[dict], tree: str, rec: dict) -> None:
+    """The worktree a batch member took from the member before it belongs to the new record only."""
+    for other in records:
+        if other.get("worktree") == tree and other["item"] != rec["item"]:
+            other["worktree"] = None
+            write(state_dir, other)
 
 
 def lane_number(records: List[dict]) -> int:
@@ -108,18 +204,44 @@ def counts(records: List[dict]) -> str:
         if r.get("stop"):
             stops[r["stop"]] = stops.get(r["stop"], 0) + 1
     said = ", ".join(f"{k} {v}" for k, v in sorted(stops.items())) or "none"
+    leaned = sum(1 for r in records if r.get("by_lean"))
+    lean = f"answered on the lean {leaned}; " if leaned else ""
     return (f"lost {fault['lost']}, unverified {fault['unverified']}, failed {fault['failed']}; stops: {said}; "
             f"armed after a hand check {sum(1 for r in records if r.get('hand_armed'))}; "
             f"armed by the owner {sum(1 for r in records if r.get('owner_armed'))}; "
+            f"answered by a person {sum(1 for r in records if r.get('answer') and not r.get('by_lean'))}; "
+            f"{lean}"
             f"rechecks {sum(r.get('rechecks') or 0 for r in records)}")
 
 
+def refused(pid: int) -> bool:
+    """Whether Windows refuses this caller the pid's process, which says some process holds the pid."""
+    if os.name != "nt" or pid <= 0:
+        return False
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    handle = kernel.OpenProcess(0x1000, False, pid)
+    if handle:
+        kernel.CloseHandle(handle)
+        return False
+    return ctypes.get_last_error() == ACCESS_DENIED
+
+
+def beating(rec: dict, clock: Callable[[], float] = time.time) -> bool:
+    """Whether the job's stream log, which its runner touches while the client runs, changed within BEAT_FRESH_S."""
+    try:
+        return clock() - os.path.getmtime(rec["log"]) <= BEAT_FRESH_S
+    except (OSError, KeyError, TypeError):
+        return False
+
+
 def runner_alive(rec: dict, alive: Callable[[int], bool] = alive_pid,
-                 start_of: Optional[Callable[[int], Optional[int]]] = None) -> bool:
-    """The runner's pid runs and, when the record has its start time, is the same process (a reused pid is not)."""
+                 start_of: Optional[Callable[[int], Optional[int]]] = None,
+                 denied: Optional[Callable[[int], bool]] = None) -> bool:
+    """The runner's pid runs and, when the record has its start time, is the same process (a reused pid is not); a pid this
+    caller may not open counts only while the job's stream log is fresh, since a reused pid can be refused too."""
     pid = rec["runner_pid"]
     if not alive(pid):
-        return False
+        return (denied or refused)(pid) and beating(rec)
     began = rec.get("runner_start")
     now = (start_of or lane_status.start_time)(pid) if began else None
     return now is None or now == began
@@ -129,12 +251,86 @@ def live(rec: dict, alive: Callable[[int], bool] = alive_pid) -> bool:
     return rec["state"] == "running" and bool(rec.get("runner_pid")) and runner_alive(rec, alive)
 
 
+def spent(rec: dict) -> bool:
+    """Whether the round counts toward fix_rounds and the extra round: only a start recorded as ending before its client
+    leaves it free, by `client_started` false or, on a record from before that field, a blocked end with `client_pid` present
+    and null; a record running, lost, with no `client_pid` key or with any pid counts."""
+    if "client_started" in rec:
+        return rec["client_started"] is not False
+    old_unstarted = rec.get("state") == "blocked" and bool(rec.get("ended")) and "client_pid" in rec and rec["client_pid"] is None
+    return not old_unstarted
+
+
+def runner_said(state_dir: Path, rec: dict) -> str:
+    """The last line the job's runner wrote to its log, cut to SAID_CHARS: an exception's own line when it crashed; empty when
+    the log is empty or gone."""
+    log = state_dir / "logs" / f"{rec['item']}-{rec['round']}.runner.log"
+    try:
+        lines = [x.strip() for x in log.read_text(encoding="utf-8", errors="replace").splitlines() if x.strip()]
+    except OSError:
+        return ""
+    return lines[-1][:SAID_CHARS] if lines else ""
+
+
+def _call(block: dict) -> str:
+    args = block.get("input") if isinstance(block.get("input"), dict) else {}
+    what = " ".join(str(args.get("command") or args.get("file_path") or "").split())
+    return f"{block.get('name')} {what}".strip()[:CALL_CHARS]
+
+
+def stream_end(rec: dict) -> str:
+    """Where a dead runner's stream log ends: its last event's type, the tool call still pending there, and when the log was
+    last touched (the runner touches it every BEAT_S); empty when the log is gone or holds no event."""
+    try:
+        path = Path(rec["log"])
+        lines = path.read_bytes()[-STREAM_TAIL:].splitlines()
+        at = datetime.fromtimestamp(path.stat().st_mtime).astimezone().isoformat(timespec="seconds")
+    except (OSError, KeyError, TypeError):
+        return ""
+    last, pending = "", {}
+    for line in lines:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict) or not event.get("type"):
+            continue
+        last = "/".join(str(x) for x in (event["type"], event.get("subtype")) if x)
+        message = event.get("message") if isinstance(event.get("message"), dict) else {}
+        for block in message.get("content") if isinstance(message.get("content"), list) else []:
+            if isinstance(block, dict) and block.get("type") == "tool_use":
+                pending[block.get("id")] = _call(block)
+            elif isinstance(block, dict) and block.get("type") == "tool_result":
+                pending.pop(block.get("tool_use_id"), None)
+    if not last:
+        return ""
+    call = f", pending: {list(pending.values())[-1]}" if pending else ""
+    return f"its stream ends on {last}{call}, last touched {at}"
+
+
+def _older(when: Optional[str], seconds: float) -> bool:
+    """Whether the stamp is more than the seconds ago; a stamp that cannot be read counts as older."""
+    try:
+        return (datetime.now().astimezone() - datetime.fromisoformat(str(when))).total_seconds() > seconds
+    except (TypeError, ValueError):
+        return True
+
+
 def reap_lost(state_dir: Path, records: List[dict], alive: Callable[[int], bool] = alive_pid) -> List[dict]:
-    """Records that say running with a dead runner become lost (read once, through the OS); returns those."""
+    """Records that say running with a dead runner become lost (read once, through the OS), the runner log's last line and
+    where the job's stream ends in the note, as does one with no runner pid started over PIDLESS_GRACE_S ago; returns those."""
     lost = []
     for rec in records:
-        if rec["state"] == "running" and rec.get("runner_pid") and not runner_alive(rec, alive):
-            rec.update(state="lost", fault="lost", note="its runner died", ended=stamp())
+        if rec["state"] != "running":
+            continue
+        if not rec.get("runner_pid") and _older(rec.get("started"), PIDLESS_GRACE_S):
+            rec.update(state="lost", fault="lost", note=NO_PID, ended=stamp())
+            write(state_dir, rec)
+            lost.append(rec)
+        elif rec.get("runner_pid") and not runner_alive(rec, alive):
+            said, end = runner_said(state_dir, rec), stream_end(rec)
+            note = LOST + (f"; its log ends: {said}" if said else "") + (f"; {end}" if end else "")
+            rec.update(state="lost", fault="lost", note=note, ended=stamp())
             write(state_dir, rec)
             lost.append(rec)
     return lost

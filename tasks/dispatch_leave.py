@@ -1,0 +1,67 @@
+"""A member that left a batch, once the batch has merged: its branch rebased off the earlier members' commits (ADR-0169)."""
+
+import subprocess
+from pathlib import Path
+from typing import Callable, List
+
+from tasks import dispatch_job, stop_writes
+from tasks.dispatch_config import Config
+from tasks.dispatch_job import JobError
+
+
+def due(rec: dict, records: List[dict]) -> bool:
+    """Whether the record left a batch after members that pushed to the batch branch, and the batch has merged."""
+    left = rec.get("left_batch")
+    return bool(left and rec.get("left_from")) and any(r.get("batch") == left and r["state"] == "merged" for r in records)
+
+
+def _git(tree: Path, *args: str, run: Callable) -> subprocess.CompletedProcess:
+    try:
+        return run(["git", "-C", str(tree), *args], capture_output=True, text=True, encoding="utf-8", check=False,
+                   timeout=dispatch_job.PUSH_S)
+    except subprocess.TimeoutExpired:
+        raise dispatch_job.Transient(f"git {args[0]} did not finish") from None
+
+
+def _failed(out: subprocess.CompletedProcess) -> str:
+    return " ".join(((out.stderr or "") + (out.stdout or "")).split())[:300]
+
+
+def _remote_head(tree: Path, branch: str, run: Callable) -> List[str]:
+    """The remote branch's head, empty when it was never pushed; JobError, nothing rebased, when it cannot be read or holds
+    a commit the local branch does not, since the forced push would erase it."""
+    remote = _git(tree, "ls-remote", "origin", f"refs/heads/{branch}", run=run)
+    if remote.returncode != 0:
+        raise JobError(f"{branch} was not rebased: the remote could not be read: {_failed(remote)}")
+    held = remote.stdout.split()[:1]
+    if held and _git(tree, "merge-base", "--is-ancestor", held[0], "HEAD", run=run).returncode != 0:
+        raise JobError(f"{branch} was not rebased: the remote branch has commits the job did not push; "
+                       f"fetch them into {tree}, rebase by hand and resume")
+    return held
+
+
+def rebase(cfg: Config, rec: dict, tree: Path, records: List[dict], run: Callable = subprocess.run) -> str:
+    """When the batch this record left has merged, its branch moved onto the trunk without the batch's commits and the remote
+    branch replaced under a lease on the head it had; returns a line saying so, or an empty string when none is due or the
+    tree holds uncommitted work (the round goes on, the rebase waits for a clean one). JobError ends the job blocked, a
+    conflict after `git rebase --abort`, so the tree is as it was."""
+    if not due(rec, records) or dispatch_job.dirty(tree, run):
+        return ""
+    branch, target = rec["branch"], f"origin/{cfg.trunk}"
+    why = stop_writes.reason(project=cfg.project, repo=cfg.github)
+    if why:
+        raise JobError(f"{branch} was not rebased onto {target}: {why}")
+    dispatch_job.fetch(cfg, run=run)
+    held = _remote_head(tree, branch, run)
+    out = _git(tree, "rebase", "--onto", target, rec["left_from"], run=run)
+    if out.returncode != 0:
+        _git(tree, "rebase", "--abort", run=run)
+        raise JobError(f"{branch} does not rebase onto {target} now that batch {rec['left_batch']} merged "
+                       f"({_failed(out) or 'git rebase failed'}): rebase it by hand and resume")
+    if held:
+        pushed = _git(tree, "push", f"--force-with-lease=refs/heads/{branch}:{held[0]}", "origin",
+                      f"HEAD:refs/heads/{branch}", run=run)
+        if pushed.returncode != 0:
+            raise JobError(f"{branch} was rebased in {tree} but the push to replace it failed: {_failed(pushed)}")
+    rec.update(left_from=None, base=None)
+    return f"{branch} rebased onto {target}: batch {rec['left_batch']} merged"

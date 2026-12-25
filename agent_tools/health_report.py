@@ -60,20 +60,18 @@ def _row_problems(report: Report, row: Row) -> list:
     return out
 
 
-SHADOW_PREFIX = "shadow-pr-"
-
-
 def _read_problems(report: Report, down: set) -> list:
-    old = [r for r in report.reads if (r["age_minutes"] or 0) > report.cfg.read_minutes
-           and not str(r.get("poster") or "").startswith(SHADOW_PREFIX)]
+    """Problems of the real reads only: a shadow copy is listed apart and never warns (ADR-0056)."""
+    real = [r for r in report.reads if not r["shadow"]]
+    old = [r for r in real if (r["age_minutes"] or 0) > report.cfg.read_minutes]
     out = []
     if old:
         first = max(old, key=lambda r: r["age_minutes"] or 0)
-        out.append(Problem(WARN, "reads", f"{len(old)} of {_n(len(report.reads), 'read')} wait past {report.cfg.read_minutes:g} min; "
+        out.append(Problem(WARN, "reads", f"{len(old)} of {_n(len(real), 'read')} wait past {report.cfg.read_minutes:g} min; "
                            f"oldest {first['task_id']} {first['age_minutes']} min", f"mcp_records/tasks/{first['task_id']}.json",
                            "start the worker it is held for, or let the pool take it after pool.stale_minutes"))
     for service in sorted(down):
-        held = [r for r in report.reads if service in r["services"]]
+        held = [r for r in real if service in r["services"]]
         if held:
             where, fix = _where(report, service)
             out.append(Problem(WARN, "reads", f"{_n(len(held), 'read')} held for {service}, which is down", where, fix))
@@ -133,14 +131,34 @@ def _read_line(r: dict) -> str:
     return f"  {r['task_id']} {who} at {r['head']} {r['age_minutes']}m, held for {held}"
 
 
+def shadows(report: Report) -> dict:
+    """The shadow copies waiting, apart from the real reads: count, oldest and the route's hourly cap (ADR-0056)."""
+    copies = [r for r in report.reads if r["shadow"]]
+    oldest = max(copies, key=lambda r: r["age_minutes"] or 0, default=None)
+    return {"count": len(copies), "oldest_task_id": oldest["task_id"] if oldest else None,
+            "oldest_minutes": oldest["age_minutes"] if oldest else None, "route": report.shadow_cap}
+
+
+def shadow_line(report: Report) -> str:
+    info, cap = shadows(report), report.shadow_cap
+    text = f"shadow copies waiting: {info['count']}"
+    if info["count"]:
+        text += f", oldest {info['oldest_task_id']} {info['oldest_minutes']}m"
+    if cap:
+        text += f"; route {cap['route']} {cap['used']} of {cap['max']} actions this hour" + (", at its cap" if cap["at_cap"] else "")
+    return text + "; withdrawn by pr-watch after shadow_minutes"
+
+
 def describe(report: Report) -> list:
     lines = [f"health {report.project} {report.now.strftime('%Y-%m-%d %H:%M %z')}",
              f"  {'service':<16}{'state':<8}{'last pass':<12}{'age':<8}{'period':<8}result"]
     lines += [_row_line(report, row) for row in report.rows]
-    held = [r for r in report.reads if (r["age_minutes"] or 0) > report.cfg.read_minutes]
-    lines.append(f"reads waiting: {len(report.reads)}, {len(held)} past {report.cfg.read_minutes:g} min")
-    lines += [_read_line(r) for r in report.reads[:5]]
-    lines += [f"  ... {len(report.reads) - 5} more" for _ in report.reads[5:6]]
+    real = [r for r in report.reads if not r["shadow"]]
+    held = [r for r in real if (r["age_minutes"] or 0) > report.cfg.read_minutes]
+    lines.append(f"reads waiting: {len(real)}, {len(held)} past {report.cfg.read_minutes:g} min")
+    lines += [_read_line(r) for r in real[:5]]
+    lines += [f"  ... {len(real) - 5} more" for _ in real[5:6]]
+    lines.append(shadow_line(report))
     stop = report.keeper_stop
     lines.append("keeper STOP: " + (f"set, takes out {stop['route']}" + (f" ({stop['text']})" if stop["text"] else "") if stop else "none"))
     b = report.budget
@@ -157,6 +175,6 @@ def as_json(report: Report) -> dict:
             "services": [{"service": r.service, "state": r.state, "last": r.last.isoformat() if r.last else None,
                           "age_minutes": health._age(report.now, r.last), "period_minutes": r.period,
                           "result": r.result, "detail": r.detail} for r in report.rows],
-            "reads": report.reads, "keeper_stop": report.keeper_stop, "stop_writes": report.stop_writes,
+            "reads": [r for r in report.reads if not r["shadow"]], "shadows": shadows(report), "keeper_stop": report.keeper_stop, "stop_writes": report.stop_writes,
             "budget": report.budget, "holds": {str(n): why for n, why in report.holds.items()},
             "problems": [p.__dict__ for p in report.problems]}

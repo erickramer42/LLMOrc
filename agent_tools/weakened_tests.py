@@ -175,12 +175,13 @@ def loosened(found: List[Hunk]) -> List[Weakened]:
     return out
 
 
-def find(git: Git, base: str, head: str, test_paths: Tuple[str, ...] = ()) -> List[Weakened]:
-    """The weakenings in the test files of base..head, named by `test_paths` (git globs) else the usual test paths."""
+def find(git: Git, base: str, head: str, test_paths: Tuple[str, ...] = ()) -> Optional[List[Weakened]]:
+    """The weakenings in the test files of base..head, named by `test_paths` (git globs) else the usual test paths;
+    None when git cannot read the diff."""
     specs = tuple(f":(glob){p}" for p in test_paths) or TEST_PATHS
     code, diff = git(["diff", "-U0", "--no-renames", "--no-color", base, head, "--", *specs])
     if code != 0:
-        return []
+        return None
     found = hunks(diff)
     return removed_cases(found) + loosened(found) + fewer_assertions(found)
 

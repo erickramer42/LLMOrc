@@ -1,15 +1,26 @@
 """What a job's pull request is after its client exits: the draft check, the safety check, arming and disarming, all read from GitHub."""
 
+import json
 import re
+import subprocess
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
-from agent_tools import review
-from tasks import dispatch_cold, dispatch_state, pr_hand_check
-from tasks.board import Board
+from agent_tools import person_review, review
+from tasks import (
+    dispatch_acts,
+    dispatch_cold,
+    dispatch_hold,
+    dispatch_state,
+    post_text,
+    pr_hand_check,
+    pr_review,
+    text_stand_in,
+)
+from tasks.board import Board, records_dir
 from tasks.dispatch_config import Config
-from tasks.dispatch_hub import Hub, HubError, Pull
+from tasks.dispatch_hub import FAILING, Hub, HubError, Pull
 from tasks.dispatch_job import BODY_FILE
 from tasks.projects import _glob
 from tasks.stop_writes import WritesStopped
@@ -21,7 +32,15 @@ FAULTS = ("lost", "failed", "unverified")
 ITEMS_QUOTED = 3
 CLAIM_CHARS = 90
 UNREAD = (review.ReviewError, OSError, ValueError, KeyError, TypeError)
-HOLD = "hold"
+HELD = "arm held: check it, then arm it"
+TEXT_HELD = "held for a person, no fix job: "
+RED_RUNNING = "red: a check failed while others still run; the fix round waits for the run to end"
+REREAD = ("moved:", "no auto-merge")
+LIFTED = ("draft", "ready", "armed", "merge-ready", "merged", "closed")
+
+class BadRecord(HubError):
+    """The dispatcher's action record has an unreadable line that may be the pull request's."""
+
 
 class ReviewUnread(RuntimeError):
     """The posted review's records or the head could not be read, so nothing may be armed past them."""
@@ -89,6 +108,19 @@ def trouble(pull: Pull) -> Optional[str]:
     return None
 
 
+def trouble_now(hub: Hub, pull: Pull) -> Optional[str]:
+    """trouble(pull), except that a request for changes made at an earlier head is not trouble: the fix round pushed past it, so
+    only a new review lifts it and a model round has nothing to fix; unread or unknown heads leave it as trouble."""
+    problem = trouble(pull)
+    if problem != "held" or pull["mergeable"] == "CONFLICTING":
+        return problem
+    try:
+        heads = hub.change_heads(pull["number"])
+    except HubError:
+        return problem
+    return None if heads and pull["head"] not in heads else problem
+
+
 def _hand_blockers(cfg: Config, pull: Pull) -> List[str]:
     try:
         found = pr_hand_check.open_blockers(Board(), cfg.github, pull["number"], pull["head"])
@@ -98,9 +130,26 @@ def _hand_blockers(cfg: Config, pull: Pull) -> List[str]:
 
 
 def held_items(cfg: Config, pull: Pull) -> List[str]:
-    """The items that hold at the pull request's head, one line each, blockers first: those of the latest posted review at that head and the blockers its hand check left open; ReviewUnread when the records, the project or the head cannot be read."""
-    items = [*_review_items(cfg, pull), *_hand_blockers(cfg, pull)]
+    """The items that hold at the pull request's head, one line each, blockers first: a text the text check held at that head (post_text), those of the latest posted review at that head and the blockers its hand check left open; ReviewUnread when the records, the project or the head cannot be read."""
+    items = [*_text_hold(cfg, pull), *_review_items(cfg, pull), *_hand_blockers(cfg, pull)]
     return sorted(items, key=lambda line: not line.startswith("blocker"))
+
+
+def _text_hold(cfg: Config, pull: Pull) -> List[str]:
+    """A review or comment the text check held at the head never posted, so GitHub's review state does not show it:
+    the hold's text, unless the head's record shows the released text posted, else a COMMENT or REQUEST_CHANGES the
+    head's record keeps held (text_stand_in), which no review has posted since."""
+    try:
+        records = records_dir()
+        path = pr_review.record_path(Board(records / "tasks"), cfg.github, pull["number"], pull["head"])
+        shown = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+        shown = shown if isinstance(shown, dict) else None
+        unposted = text_stand_in.refusal(shown)
+        why = post_text.holding(records, cfg.project, pull["number"], pull["head"], shown) or (
+            f"{post_text.TEXT}{unposted}" if unposted else None)
+    except UNREAD as exc:
+        raise ReviewUnread(f"the held texts: {exc}") from None
+    return [f"blocker {why[:CLAIM_CHARS]}"] if why else []
 
 
 def _review_items(cfg: Config, pull: Pull) -> List[str]:
@@ -125,10 +174,41 @@ def held_problem(cfg: Config, pull: Pull) -> Optional[str]:
     return f"held: {len(items)} review items hold at the head: " + "; ".join(items[:ITEMS_QUOTED]) + more
 
 
+def person_problem(cfg: Config, hub: Hub, pull: Pull) -> Optional[str]:
+    """held, with its first words, when the owner's login posted a review at the head that comments or asks for changes; None
+    otherwise, and for a project with no owner login. ReviewUnread when GitHub cannot be read."""
+    if not cfg.owner:
+        return None
+    try:
+        found = hub.person_reviews(pull["number"], cfg.owner, pull["head"])
+        found = person_review.not_ours(found, review.posted(cfg.github, pull["number"])) if found else []
+    except (HubError, *UNREAD) as exc:
+        raise ReviewUnread(str(exc)) from None
+    if not found:
+        return None
+    return f"held: a person's review at the head asks for changes: {person_review.first_words(found, CLAIM_CHARS)}"
+
+
 def overlapping(pull: Pull, others: List[Pull]) -> Optional[int]:
-    """The number of another open job pull request that changes one of the same files."""
+    """The number of another open job pull request that changes one of the same files, or that could not be read."""
     mine = set(pull["files"])
-    return next((o["number"] for o in others if o["number"] != pull["number"] and mine & set(o["files"])), None)
+    return next((o["number"] for o in others if o["number"] != pull["number"] and (o.get("unread") or mine & set(o["files"]))), None)
+
+
+def others(hub: Hub, records: List[dict], rec: dict) -> List[Pull]:
+    """The open pull requests of the other items' jobs, whatever state their records are in, as GitHub shows them; one
+    GitHub cannot read is kept as `unread`, so the overlap hold counts it."""
+    out = []
+    for other in dispatch_state.latest_per_pr(records):
+        if other["item"] != rec["item"] and other["state"] not in ("merged", "closed", "dropped"):
+            try:
+                pull = hub.view(other["pr"])
+            except HubError:
+                out.append(Pull(number=other["pr"], state="OPEN", files=[], unread=True))
+                continue
+            if pull["state"] == "OPEN":
+                out.append(pull)
+    return out
 
 
 def disarm_confirmed(hub: Hub, number: int) -> None:
@@ -142,7 +222,22 @@ def disarm_confirmed(hub: Hub, number: int) -> None:
         raise NotUnarmed(f"auto-merge on #{number} could not be confirmed off: {exc}") from None
 
 
-def open_safety(cfg: Config, hub: Hub, rec: dict) -> Optional[dict]:
+_CHANGE = re.compile(r"^(fix|feat)(\([^)]*\))?!?:")
+
+
+def _title(cfg: Config, rec: dict, run: Callable) -> str:
+    """The first fix or feat subject of the branch's own commits, else its first subject, else the item id."""
+    try:
+        out = run(["git", "-C", str(rec["worktree"]), "log", "--reverse", "--format=%s", f"origin/{cfg.trunk}..{rec['branch']}"],
+                  capture_output=True, text=True, check=False)
+        subjects = [x.strip() for x in (out.stdout or "").splitlines() if x.strip()] if out.returncode == 0 else []
+    except (OSError, subprocess.SubprocessError):
+        subjects = []
+    pick = next((x for x in subjects if _CHANGE.match(x)), subjects[0] if subjects else rec["item"])
+    return pick[:100]
+
+
+def open_safety(cfg: Config, hub: Hub, rec: dict, run: Callable = subprocess.run) -> Optional[dict]:
     """A safety job's draft pull request opened by the runner with the label and the intent line first, read back; None when it is open or cannot be read, else the blocked change."""
     try:
         if hub.for_branch(rec["branch"]):
@@ -156,7 +251,7 @@ def open_safety(cfg: Config, hub: Hub, rec: dict) -> Optional[dict]:
         return {"state": "blocked", "note": f"safety job wrote no pull request body at {path}"}
     if not rec.get("intent") or not text:
         return {"state": "blocked", "note": "safety job has no Design intent or no body text"}
-    title = next((ln.strip("# ").strip() for ln in text.splitlines() if ln.strip("# ").strip()), rec["item"])[:100]
+    title = _title(cfg, rec, run)
     try:
         number = hub.create(rec["branch"], title, wanted_body(text, rec, None), cfg.trunk, [cfg.safety_label] if cfg.safety_label else [])
         pull = hub.view(number)
@@ -166,6 +261,23 @@ def open_safety(cfg: Config, hub: Hub, rec: dict) -> Optional[dict]:
         return {"state": "blocked", "pr": number, "note": f"#{number} did not read back as a labeled draft with the Design intent first"}
     path.unlink(missing_ok=True)
     return None
+
+
+def readied_by_people(hub: Hub, pull: Pull) -> List[str]:
+    """The logins of the ready events a person made, oldest first: none on the dispatcher's or pr-watch's action record,
+    and, on a pull request the dispatcher did not open, none by its author, the job agent's login. A pull request with no
+    author login has none."""
+    number, author = pull["number"], pull["author"]
+    if not author:
+        return []
+    own = hub.own()
+    if own.unreadable(number):
+        raise BadRecord(f"#{number}: the dispatcher's action record has a line that is not a record and may be this pull "
+                        f"request's, so its ready cannot be told from a person's: fix or remove the line in "
+                        f"{dispatch_acts.FILE}")
+    ours = dispatch_acts.opened(own, number)
+    return [who for who, at in hub.readied_by(number)
+            if not dispatch_acts.readied(own, number, at) and (ours or who != author)]
 
 
 def end_check(hub: Hub, rec: dict) -> dict:
@@ -178,6 +290,16 @@ def end_check(hub: Hub, rec: dict) -> dict:
     if pull is None:
         return {"state": "blocked", "note": "no pull request for the branch"}
     if not pull["draft"]:
+        try:
+            people = readied_by_people(hub, pull)
+        except BadRecord as exc:
+            return {"state": "unverified", "note": str(exc)}
+        except HubError as exc:
+            return {"state": "unverified", "note": f"GitHub could not be read: {exc}"}
+        if people:
+            return {"state": "done", "pr": pull["number"], "head": pull["head"], "readied_by": people[-1],
+                    "note": f"#{pull['number']} readied by {people[-1]}",
+                    "settled": f"{people[-1]} readied #{pull['number']}: it is theirs to merge; settle its roadmap item by hand"}
         return {"state": "blocked", "note": f"#{pull['number']} is not a draft at exit"}
     return {"state": "draft", "pr": pull["number"], "head": pull["head"], "note": None}
 
@@ -221,6 +343,16 @@ def _safety(cfg: Config, hub: Hub, rec: dict, pull: Pull, safety: bool) -> dict:
     if verdict.gap:
         return _disarmed(hub, pull, {"state": "ready" if verdict.waiting else "blocked", "note": f"safety pull request: {verdict.gap}"})
     cold = {"cold_read": verdict.reader}
+    try:
+        own = hub.own() if pull["armed"] else dispatch_acts.Acts()
+    except HubError as exc:
+        return {"state": "blocked", "note": f"safety: who armed it cannot be told: {exc}", **cold}
+    who = dispatch_acts.who_armed(own, pull["number"], pull.get("armed_at")) if pull["armed"] else ""
+    if who == dispatch_acts.UNKNOWN:
+        why = dispatch_acts.why_unknown(own, pull["number"], pull.get("armed_at"))
+        return {"state": "blocked", "note": f"safety: who armed it cannot be told: {why}; a person checks it", **cold}
+    if who == dispatch_acts.OURS:
+        return _disarmed(hub, pull, {"state": "held", "note": "safety: armed by the dispatcher, not the owner; disarmed", **cold})
     if pull["armed"] and pull["armed_by"] and pull["armed_by"] == cfg.owner:
         return {"state": "merge-ready" if _clear(pull) else "armed", "note": "armed by the owner", "owner_armed": True, **cold}
     if pull["armed"]:
@@ -267,16 +399,19 @@ def settle(cfg: Config, hub: Hub, rec: dict, pull: Pull, others: List[Pull]) -> 
         return _safety(cfg, hub, rec, pull, safety)
     if pull["armed"]:
         out = {"state": "merge-ready" if _clear(pull) else "armed", "note": "auto-merge armed"}
-        if cfg.arm == HOLD and rec["state"] == "ready":
+        if dispatch_hold.arm_held(cfg) and rec["state"] == "ready":
             out["hand_armed"] = True
         return out
     other = overlapping(pull, others)
+    if other and any(o["number"] == other and o.get("unread") for o in others):
+        return {"state": "held", "note": f"overlap: #{other} could not be read, held until it can"}
     if other:
         return {"state": "held", "note": f"overlap: shares files with #{other}, held until it merges"}
-    if cfg.arm == HOLD:
-        return {"state": "ready", "note": "arm held: check it, then arm it"}
+    held = dispatch_hold.arm_held(cfg)
+    if held:
+        return {"state": "ready", "note": _held_note(held)}
     try:
-        hub.arm(pull["number"])
+        hub.arm(pull["number"], cfg.merge_method, pull["head"])
         if not hub.view(pull["number"])["armed"]:
             return {"state": "blocked", "note": "no auto-merge: GitHub did not report it armed"}
     except (HubError, WritesStopped) as exc:
@@ -284,23 +419,155 @@ def settle(cfg: Config, hub: Hub, rec: dict, pull: Pull, others: List[Pull]) -> 
     return {"state": "armed", "note": "auto-merge armed"}
 
 
-def handle(cfg: Config, hub: Hub, rec: dict, others: List[Pull]) -> Dict[str, object]:
-    """An event for a job's pull request: what changed in the record, or {} when nothing is due now."""
+def _held_note(held: str) -> str:
+    return HELD if held == dispatch_hold.DEFAULT["arm"] else f"arming {held}; it is armed when the hold is lifted"
+
+
+def disarm_held(cfg: Config, hub: Hub, say: Callable[[str], None]) -> None:
+    """Under the hold a project just set: auto-merge off, read back, on each armed job pull request that is not a safety
+    one, and its record back to `ready` so lifting the hold arms it again; one line each. A pull request the owner armed
+    or a safety one stays armed and is named; one GitHub refuses or cannot show stays armed, is said, and its record stays."""
+    held = dispatch_hold.arm_held(cfg) or ""
+    for rec in dispatch_state.latest_per_pr(dispatch_state.read_all(cfg.state_dir)):
+        if rec["state"] not in ("armed", "merge-ready"):
+            continue
+        name = f"#{rec['pr']} {rec['item']}"
+        if rec["safety"] or rec.get("owner_armed"):
+            say(f"{name}: armed by the owner, left armed: the owner disarms it")
+            continue
+        try:
+            if hub.view(rec["pr"])["state"] != "OPEN":
+                continue
+            disarm_confirmed(hub, rec["pr"])
+        except (HubError, NotUnarmed) as exc:
+            say(f"{name}: still armed: {exc}")
+            continue
+        rec.update(state="ready", note=_held_note(held))
+        dispatch_state.write(cfg.state_dir, rec)
+        say(f"{name}: auto-merge off, ready until the hold is lifted")
+
+
+def find_pull(cfg: Config, hub: Hub, rec: dict) -> bool:
+    """A task record with no pull request takes the open one of its branch, with its head, and is written: the job's own pull
+    request that its end check never read. False when the record has one, the branch has none or GitHub cannot be read."""
+    if rec.get("pr") or rec["kind"] != "task" or rec.get("report") or rec.get("batch"):
+        return False
+    try:
+        numbers = hub.for_branch(rec["branch"])
+        pull = hub.view(numbers[0]) if numbers else None
+    except HubError:
+        return False
+    if pull is None:
+        return False
+    rec.update(pr=pull["number"], head=pull["head"], found_pr=True)
+    dispatch_state.write(cfg.state_dir, rec)
+    return True
+
+
+def adopt(cfg: Config, hub: Hub, rec: dict, pull: Pull, rewrite: bool = False) -> bool:
+    """A head the job did not push becomes the record's when the job's last push is still a commit of the pull request under
+    it, so someone pushed on top of the job's work: the record keeps each such head in `adopted` and is written, and every
+    check then runs at the new head. False when the head is the record's, or the job's push is gone from the pull request (a
+    rewrite), or the commits cannot be read. With `rewrite`, a person's `dispatch fix`, a rewritten head is adopted too and
+    the record says so in `rewritten`."""
+    if not rec.get("head") or pull["head"] == rec["head"]:
+        return False
+    try:
+        shas = [sha for sha, _ in hub.commits(pull["number"])]
+    except HubError:
+        return False
+    on_top = rec["head"] in shas and pull["head"] in shas[shas.index(rec["head"]) + 1:]
+    if not on_top and not (rewrite and pull["head"] in shas):
+        return False
+    if not on_top:
+        rec["rewritten"] = True
+    rec.update(head=pull["head"], adopted=[*(rec.get("adopted") or []), pull["head"]])
+    dispatch_state.write(cfg.state_dir, rec)
+    return True
+
+
+def rereadable(rec: dict) -> bool:
+    """Whether a blocked record's block is one its pull request can lift by itself: the fix-round cap, a moved head, or an arm
+    GitHub refused. Any other block (a job that skipped the draft, a safety gap, a second fault) waits for a person."""
+    note = str(rec.get("note") or "")
+    return bool(rec.get("pr")) and (rec.get("stop") == "fix_rounds" or note.startswith(REREAD))
+
+
+def handle(cfg: Config, hub: Hub, rec: dict, others: List[Pull], rewrite: bool = False, look: bool = False) -> Dict[str, object]:
+    """An event for a job's pull request: what changed in the record, or {} when nothing is due now. A head someone pushed on
+    top of the job's is adopted first (a rewritten one too with `rewrite`), and the change then carries it. With `look`
+    only the trouble is read: nothing is labeled, written or armed, and {} means the pull request has none."""
     try:
         pull = hub.view(rec["pr"])
     except HubError as exc:
         return {"state": "unverified", "note": f"GitHub could not be read: {exc}"}
     if pull["state"] in ("MERGED", "CLOSED"):
         return {"state": pull["state"].lower(), "note": None}
+    took = adopt(cfg, hub, rec, pull, rewrite)
+    out = _text_held(cfg, hub, rec, pull, look) or _trouble(cfg, hub, pull) or (
+        {} if look else _draft(cfg, hub, rec, pull) if pull["draft"] else settle(cfg, hub, rec, pull, others))
+    return {**out, "head": rec["head"], "adopted": rec["adopted"]} if took else out
+
+
+def _text_held(cfg: Config, hub: Hub, rec: dict, pull: Pull, look: bool) -> Optional[Dict[str, object]]:
+    """A text the text check holds is held for a person: never trouble, so no fix job starts and no job's push lifts
+    it, and auto-merge goes off as a posted REQUEST_CHANGES turns it off before a fix job, released and pending
+    included; a safety pull request a person armed stays armed, as under a posted one. Records that cannot be read hold
+    it the same way."""
     try:
-        problem = trouble(pull) or held_problem(cfg, pull)
+        why = _text_hold(cfg, pull)
+    except ReviewUnread as exc:
+        why = [f"blocker {exc}"]
+    if not why:
+        return None
+    note = TEXT_HELD + why[0][len("blocker "):]
+    safety = rec["safety"] or cfg.safety_label in (pull["labels"] or ())
+    if pull["armed"] and not look and not (safety and pull["armed_by"] and pull["armed_by"] == cfg.owner):
+        try:
+            disarm_confirmed(hub, pull["number"])
+            note += "; auto-merge off"
+        except NotUnarmed as exc:
+            note += f"; still armed: {exc}"
+    return {"state": "held", "note": note}
+
+
+def _trouble(cfg: Config, hub: Hub, pull: Pull) -> Optional[Dict[str, object]]:
+    if pull.checks == "red" and pull.running:
+        return {"state": "held", "note": RED_RUNNING}
+    main, shared = _main_failed(cfg, pull)
+    rest = _without(pull, shared)
+    try:
+        problem = trouble_now(hub, rest) or held_problem(cfg, pull) or person_problem(cfg, hub, pull)
     except ReviewUnread as exc:
         return {"state": "held", "note": f"the review records could not be read, never armed: {exc}"}
-    if problem:
-        return {"state": "held", "note": problem, "trouble": problem}
-    if pull["draft"]:
-        return _draft(cfg, hub, rec, pull)
-    return settle(cfg, hub, rec, pull, others)
+    if not problem and shared:
+        return {"state": "held", "note": f"red only in {', '.join(shared)}, also red on main at {main['sha'][:12]}: "
+                                         f"main's, not this pull request's; no fix round"}
+    return {"state": "held", "note": problem, "trouble": problem} if problem else None
+
+
+def _main_failed(cfg: Config, pull: Pull) -> Tuple[Optional[dict], List[str]]:
+    """Main's red commit and the pull request's failed jobs that are red on it, none when main is green or unread."""
+    from tasks import main_ci
+
+    if pull.checks != "red":
+        return None, []
+    try:
+        main = main_ci.red_on_main(Board(), cfg.project)
+    except (OSError, ValueError):
+        return None, []
+    failed = [_job_name(c) for c in pull["rollup"] if (c.get("conclusion") or c.get("state")) in FAILING]
+    return main, [name for name in failed if main and name in main["jobs"]]
+
+
+def _job_name(check: dict) -> str:
+    return check.get("name") or check.get("context") or ""
+
+
+def _without(pull: Pull, jobs: List[str]) -> Pull:
+    if not jobs:
+        return pull
+    return Pull({**pull, "rollup": [c for c in pull["rollup"] if _job_name(c) not in jobs]})
 
 
 def report(rec: dict, cfg: Config) -> str:
@@ -314,7 +581,9 @@ def report(rec: dict, cfg: Config) -> str:
         said = "merge-ready (auto-merge armed)"
     else:
         said = f"{state}: {rec['note']}"
-    nxt = {"merge-ready": "arm it" if rec["safety"] else "merge it", "ready": "wait for its checks"}.get(
+    nxt = {"merge-ready": "arm it" if rec["safety"] else "merge it", "ready": "wait for its checks",
+           "done": rec.get("settled") or "drop its roadmap line",
+           "question": f'dispatch answer {rec["item"]} --text "<answer>" --project {cfg.project}'}.get(
         state, "read the job log and decide")
     pr = f"#{rec['pr']}" if rec.get("pr") else "none"
     denied = f", {rec['denials']} denied: {rec.get('first_denial')}" if rec.get("denials") else ""
@@ -325,6 +594,8 @@ def report(rec: dict, cfg: Config) -> str:
 
 def update(state_dir, rec: dict, changes: dict) -> dict:
     rec.update({k: v for k, v in changes.items() if k not in ("trouble", "cold_wait")})
+    if changes.get("state") in ("merged", "closed"):
+        rec["undisposed"] = True
     if rec["state"] in FAULTS:
         rec["fault"] = rec["state"]
     dispatch_state.write(state_dir, rec)

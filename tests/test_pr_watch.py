@@ -3,10 +3,12 @@
 import clean_env  # noqa: F401  # isort: skip
 import itertools
 import json
+import subprocess
 import sys
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 TESTS = Path(__file__).resolve().parent
@@ -14,7 +16,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import pr_actions, pr_github, pr_notify, pr_reapprove, pr_review, pr_watch  # noqa: E402
+from tasks import post_text, pr_actions, pr_github, pr_notify, pr_reapprove, pr_review, pr_watch  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.projects import ProjectError, load_project  # noqa: E402
 from test_pr_review import PullTestCase, blocker  # noqa: E402
@@ -69,6 +71,36 @@ class WatchTests(PullTestCase):
         self.assertRegex(lines[1], rf"^removed .*{tree}$")
         self.assertEqual([p["event"] for p in self.fake.posted], ["APPROVE"] * 3)
 
+    def test_a_gh_call_that_never_returns_or_is_refused_ends_the_step_with_a_line_and_no_post(self):
+        listing, calls = self.fake, []
+
+        def never(args, timeout=None, **kw):
+            if timeout is None:
+                raise AssertionError("a gh call with no timeout can block the pass for good")
+            raise subprocess.TimeoutExpired(args, timeout)
+
+        def refused(text):
+            return lambda args, **kw: SimpleNamespace(returncode=1, stdout=b"", stderr=text)
+        for name, hang, want, later in (
+                ("never returns", never, r"timed out after 120 s", 0),
+                ("rate limited", refused(b"gh: API rate limit exceeded (HTTP 403)"),
+                 r"failed: gh: API rate limit exceeded \(HTTP 403\)", 0),
+                ("secondary limit", refused(b"You have exceeded a secondary rate limit (HTTP 403)"),
+                 r"failed: You have exceeded a secondary rate limit \(HTTP 403\)", 0),
+                ("not found", refused(b"HTTP 404: Not Found"), r"failed: HTTP 404: Not Found", None)):
+            with self.subTest(name):
+                calls.clear()
+                gh = pr_github.GitHub("owner/demo", token="t", run=lambda args, hang=hang, **kw: (
+                    listing(args, **kw) if "pulls?state=open" in args[-1]
+                    else calls.append(args) or hang(args, **kw)))
+                lines = pr_watch.watch_once(self.board, "demo", gh)
+                self.assertRegex(lines[0], rf"^#5 error: gh api .*{want}$")
+                self.assertEqual(listing.posted, [])
+                if later is not None:
+                    self.assertEqual(len(calls) - 1, later)
+                    with self.assertRaisesRegex(TaskError, r"not run: .*a later pass asks again"):
+                        gh.pulls()
+
     def test_held_draft_and_unfetched_pull_requests_are_left_alone(self):
         pr_watch.hold(self.board, "demo", 5, "lane D lands first")
         self.assertEqual(self.watch(), ["#5 held: lane D lands first"])
@@ -90,6 +122,24 @@ class WatchTests(PullTestCase):
         self.assertEqual(self.watch(), [f"#5 held: lane D lands first (withdrew {task_id})"])
         self.assertEqual([t["state"] for t in self.board.list()], ["withdrawn"])
         self.assertEqual(self.fake.posted, [])
+
+    def test_a_review_the_text_check_hits_holds_the_pull_request_and_posts_nothing(self):
+        first, = self.watch()
+        task_id = first.split()[3]
+        self.answer(task_id, [blocker(severity="concern", claim="A robust counter.")])
+        line, = self.watch()
+        why = (f"text check: the APPROVE review at {self.head[:12]} held for a person, nothing posted: "
+               f"1 text findings, line 7 marketing or generated-prose word; the text is in {post_text.FILE}")
+        self.assertEqual(line, f"#5 held: {why}")
+        self.assertEqual(pr_watch.holds(self.board, "demo"), {5: why})
+        kept = json.loads(post_text.path(self.board.dir.parent).read_text(encoding="utf-8"))["demo"]["5"]
+        self.assertEqual((kept["head"], [f["rule"] for f in kept["findings"]]),
+                         (self.head, ["marketing or generated-prose word"]))
+        self.assertIn("A robust counter.", kept["text"])
+        self.assertEqual(self.watch(), [f"#5 held: {why}"])
+        repo = pr_review.github_project(self.board, "demo").github
+        record = json.loads(pr_review.record_path(self.board, repo, 5, self.head).read_text(encoding="utf-8"))
+        self.assertEqual((record["review"], self.fake.posted), (None, []))
 
     def test_a_covered_pull_request_is_read_twice_and_side_a_alone_posts(self):
         with self.assertRaisesRegex(TaskError, "no pair rule"):
@@ -644,6 +694,33 @@ class EndedPullTests(PullTestCase):
         states = self.states()
         self.assertEqual({states[i] for i in named}, {"withdrawn"})
         self.assertEqual({states[i] for i in other}, {"open"})
+
+    def age(self, task_id, hours):
+        path = self.board.dir / f"{task_id}.json"
+        record = json.loads(path.read_text(encoding="utf-8"))
+        then = datetime.now(timezone.utc) - timedelta(hours=hours)
+        record["created_utc"] = then.strftime("%Y-%m-%dT%H:%M:%SZ")
+        path.write_text(json.dumps(record), encoding="utf-8")
+
+    def test_an_open_shadow_copy_older_than_the_project_age_is_withdrawn_with_a_reason(self):
+        old = {c: self.second_read(c)["task_id"] for c in ("pr-5-shadow", "shadow-pr-5", "pr-shadow-5")}
+        young = self.second_read("shadow-pr-5")["task_id"]
+        real = self.second_read("pr-5-reader")["task_id"]
+        for task_id in (*old.values(), real):
+            self.age(task_id, 7)
+        self.age(young, 5)
+        self.watch()
+        states = self.states()
+        self.assertEqual({states[i] for i in old.values()}, {"withdrawn"})
+        self.assertEqual((states[young], states[real]), ("open", "open"))
+        self.assertIn("unanswered for 360 min", self.board.peek(old["shadow-pr-5"])["withdrawn"]["reason"])
+
+    def test_a_claimed_shadow_copy_is_left_to_its_reader(self):
+        copy = self.second_read("shadow-pr-5")["task_id"]
+        self.board.claim(copy, "lumo")
+        self.age(copy, 7)
+        self.watch()
+        self.assertEqual(self.states()[copy], "claimed")
 
     def test_finished_tasks_and_other_posters_are_left_alone(self):
         read = pr_review.submit(self.board, "demo", 5, self.gh)["task_id"]

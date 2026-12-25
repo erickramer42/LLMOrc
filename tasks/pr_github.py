@@ -2,7 +2,9 @@
 
 import json
 import os
+import re
 import subprocess
+import time
 from collections import Counter
 from typing import Dict, Iterable, List, NamedTuple, Optional, Tuple
 from urllib.parse import quote
@@ -11,6 +13,11 @@ from tasks import pr_intent, stop_writes
 from tasks.board import TaskError
 
 TOKEN_VAR = "LLMORC_GH_TOKEN"
+USER_DROPS = ("GH_TOKEN", "GITHUB_TOKEN", TOKEN_VAR)
+JOB_VAR = "LLMORCH_JOB_DENY_FILE"
+GH_TIMEOUT_S = 120.0
+GH_BACKOFF_S = 300.0
+RATE_LIMITED = re.compile(r"rate limit|HTTP 429\b", re.IGNORECASE)
 PASSED_CHECKS = {"success", "neutral", "skipped"}
 PULL_REQUEST_EVENTS = ("pull_request", "pull_request_target")
 
@@ -125,25 +132,43 @@ def _unsettled(newest: Dict[object, dict], kept: List[dict]) -> List[dict]:
 
 
 class GitHub:
-    """One repository's pull requests, as the account whose token is in TOKEN_VAR."""
+    """One repository's pull requests, as the account whose token is in TOKEN_VAR; with user, as
+    the user's own gh login and no token at all. A ready move or a label taken off is always the
+    user's login: the review account only reviews."""
 
-    def __init__(self, repo: str, token: Optional[str] = None, run=subprocess.run):
-        token = os.environ.get(TOKEN_VAR, "") if token is None else token
-        if not token.strip():
+    def __init__(self, repo: str, token: Optional[str] = None, run=subprocess.run, user: bool = False):
+        token = "" if user else os.environ.get(TOKEN_VAR, "") if token is None else token
+        if not user and not token.strip():
             raise TaskError(f"set {TOKEN_VAR} to the reviewing account's token")
-        self.repo, self._token, self._run = repo, token, run
+        self.repo, self._token, self._run = repo, (None if user else token), run
+        self._down: Optional[Tuple[str, float]] = None
 
-    def _call(self, args: List[str], data: Optional[bytes] = None):
-        env = {k: v for k, v in os.environ.items() if k != "GITHUB_TOKEN"}
-        env["GH_TOKEN"] = self._token
+    def _call(self, args: List[str], data: Optional[bytes] = None, user: bool = False):
+        """gh's answer, within GH_TIMEOUT_S. A timeout, or a refusal for a rate limit, makes
+        every call of this client for GH_BACKOFF_S a TaskError that runs no gh, so a pass
+        ends or moves on without asking GitHub again and the next pass tries."""
+        what = " ".join(a for a in args if not a.startswith("-"))[:200]
+        if self._down and time.monotonic() < self._down[1]:
+            raise TaskError(f"gh api {what} not run: {self._down[0]}; a later pass asks again")
+        env = {k: v for k, v in os.environ.items() if k not in USER_DROPS}
+        if self._token is not None and not user:
+            env["GH_TOKEN"] = self._token
         try:
-            return self._run(["gh", "api", *args], input=data, capture_output=True, env=env,
-                             check=False)
+            out = self._run(["gh", "api", *args], input=data, capture_output=True, env=env,
+                            check=False, timeout=GH_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            self._down = (f"gh timed out after {GH_TIMEOUT_S:g} s", time.monotonic() + GH_BACKOFF_S)
+            raise TaskError(f"gh api {what} timed out after {GH_TIMEOUT_S:g} s") from None
         except OSError as exc:
             raise TaskError(f"gh could not run: {exc}") from None
+        err = getattr(out, "stderr", None) or b""
+        if out.returncode != 0 and RATE_LIMITED.search(err.decode("utf-8", "replace")
+                                                       if isinstance(err, bytes) else str(err)):
+            self._down = ("GitHub refused a call for a rate limit", time.monotonic() + GH_BACKOFF_S)
+        return out
 
-    def _gh(self, args: List[str], what: str, data: Optional[bytes] = None) -> bytes:
-        out = self._call(args, data)
+    def _gh(self, args: List[str], what: str, data: Optional[bytes] = None, user: bool = False) -> bytes:
+        out = self._call(args, data, user)
         if out.returncode != 0:
             detail = (out.stderr or b"").decode("utf-8", "replace").strip()[:300]
             raise TaskError(f"gh api {what} failed: {detail}")
@@ -219,6 +244,13 @@ class GitHub:
             raise TaskError(f"gh api GET {path} failed: {detail}")
         return (out.stdout or b"").decode("utf-8", "replace")
 
+    def branch_head(self, branch: str) -> str:
+        """The branch's head commit as GitHub has it now; raises when GitHub names none."""
+        sha = ((self._api(f"git/ref/heads/{quote(branch)}") or {}).get("object") or {}).get("sha")
+        if not isinstance(sha, str) or not sha:
+            raise TaskError(f"gh api GET git/ref/heads/{branch} named no commit")
+        return sha
+
     def rerun_failed(self, run_id: int) -> None:
         """Reruns the run's failed jobs (the one write the CI watchers make)."""
         self._api(f"actions/runs/{int(run_id)}/rerun-failed-jobs", "POST")
@@ -262,10 +294,10 @@ class GitHub:
             page += 1
 
     def remove_label(self, number: int, label: str) -> None:
-        """Takes the label off the pull request; one already gone is no error."""
+        """Takes the label off the pull request as the user's own login; one already gone is no error."""
         stop_writes.check("github DELETE label", repo=self.repo)
         out = self._call(["-X", "DELETE",
-                          f"repos/{self.repo}/issues/{number}/labels/{quote(label, safe='')}"])
+                          f"repos/{self.repo}/issues/{number}/labels/{quote(label, safe='')}"], user=True)
         detail = (out.stderr or b"").decode("utf-8", "replace").strip()[:300]
         if out.returncode != 0 and "404" not in detail:
             raise TaskError(f"gh api DELETE label {label!r} failed: {detail}")
@@ -303,7 +335,7 @@ class GitHub:
         Actions run whose name starts with one of unrun_cancels is excused when
         its job had no runner and ran no step."""
         out = Checks([], [], [], [])
-        for st in (self._api(f"commits/{commit}/status") or {}).get("statuses", []):
+        for st in self._listed(f"commits/{commit}/status?", "statuses", f"statuses of {commit[:12]}"):
             kind = {"success": out.passed, "pending": out.pending}.get(st["state"], out.failed)
             kind.append(f"{st['context']}={st['state']}")
         for run in self._check_runs(commit):
@@ -403,7 +435,7 @@ class GitHub:
         return (data or {}).get("id")
 
     def ready(self, number: int) -> None:
-        """Takes the pull request out of draft; raises unless GitHub says it is no longer a draft."""
+        """Takes the pull request out of draft as the user's own login; raises unless GitHub says it is no longer a draft."""
         stop_writes.check("github ready", repo=self.repo)
         node = (self._api(f"pulls/{number}") or {}).get("node_id")
         if not node:
@@ -411,12 +443,26 @@ class GitHub:
         query = ("mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) "
                  "{ pullRequest { isDraft } } }")
         out = self._gh(["graphql", "-f", f"query={query}", "-f", f"id={node}"],
-                       f"graphql mark #{number} ready")
+                       f"graphql mark #{number} ready", user=True)
         data = json.loads(out.decode("utf-8") or "null") or {}
         marked = ((data.get("data") or {}).get("markPullRequestReadyForReview") or {}).get(
             "pullRequest") or {}
         if marked.get("isDraft") is not False:
             raise TaskError(f"GitHub did not take #{number} out of draft")
+
+    def armed_at(self, number: int) -> Optional[str]:
+        """When GitHub says the pull request's standing auto-merge was enabled, or None when it names no time or no arm."""
+        owner, _, name = self.repo.partition("/")
+        query = ("query($owner: String!, $name: String!, $n: Int!) { repository(owner: $owner, name: $name) "
+                 "{ pullRequest(number: $n) { autoMergeRequest { enabledAt } } } }")
+        out = self._gh(["graphql", "-f", f"query={query}", "-f", f"owner={owner}", "-f", f"name={name}",
+                        "-F", f"n={int(number)}"], f"graphql #{number} arm time")
+        try:
+            data = json.loads(out.decode("utf-8") or "null") or {}
+            at = data["data"]["repository"]["pullRequest"]["autoMergeRequest"]["enabledAt"]
+        except (ValueError, KeyError, TypeError):
+            return None
+        return at if isinstance(at, str) else None
 
     def reviews(self, number: int) -> List[dict]:
         """Every review on the pull request, as GitHub lists them."""

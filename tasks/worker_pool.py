@@ -345,7 +345,7 @@ def _cost(result, model: str = "", price: Optional[pool_budget.Price] = None) ->
             used, dict) else None
         return pool_budget.usd(price, used)
     cost = result.get("total_cost_usd")
-    return cost if isinstance(cost, (int, float)) and not isinstance(cost, bool) else None
+    return cost if pool_budget.spend(cost) else None
 
 
 def failed_call(stdout: Optional[bytes], started: float,

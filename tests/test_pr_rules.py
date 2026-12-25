@@ -291,9 +291,8 @@ class DeltaTests(PullTestCase):
                          (3, "delta", self.head, [NEW_LINE]))
 
     def test_a_later_read_is_full_only_past_the_size_line_or_with_no_reviewed_full_read(self):
-        review = {"posted_utc": "2026-12-04T12:00:00Z"}
-
-        def read(head, kind, reviewed=True, state=DONE):
+        def read(head, kind, reviewed=True, state=DONE, rules=pr_rules.REVIEW_RULES):
+            review = {"posted_utc": "2026-12-04T12:00:00Z", "review_rules": rules}
             return {"task_id": head, "head": head, "round": int(head[1:]), "read": kind,
                     "standing": [], "review": review if reviewed else None, "state": state}
 
@@ -302,6 +301,10 @@ class DeltaTests(PullTestCase):
                  ("past 400 lines", 401, 10_000, "full", [read("h1", "full")]),
                  ("past half the pull request", 101, 200, "full", [read("h1", "full")]),
                  ("half the pull request", 100, 200, "delta", [read("h1", "full")]),
+                 ("a last read under older review rules", 1, 1000, "full",
+                  [read("h1", "full"), read("h2", "delta", rules="r18")]),
+                 ("a last read naming no review rules", 1, 1000, "full",
+                  [read("h1", "full"), read("h2", "delta", rules=None)]),
                  ("no reviewed full read", 1, 1000, "full",
                   [read("h1", "full", reviewed=False), read("h2", "delta")]),
                  ("past 400 lines since a done full read with a failed one after it", 401,
@@ -329,7 +332,7 @@ class DeltaTests(PullTestCase):
         alpha = self.push("int alpha = 1;\n")
         root = self.tmp / "proj"
         _git(root, "commit", "-q", "--allow-empty", "-m", "an empty push")
-        review = {"posted_utc": "2026-12-04T12:00:00Z"}
+        review = {"posted_utc": "2026-12-04T12:00:00Z", "review_rules": pr_rules.REVIEW_RULES}
         records = [{"task_id": "t1", "head": self.head, "round": 1, "review": review,
                     "standing": []},
                    {"task_id": "t2", "head": alpha, "round": 2, "review": review, "standing": []}]

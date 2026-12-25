@@ -174,6 +174,16 @@ class DiffReaderTests(unittest.TestCase):
         self.assertEqual(list(read_diff(diff)),
                          [("+++", "x.cpp"), ("-", "int gone;"), ("+", "int y;")])
 
+    def test_a_context_diff_changed_line_is_removed_then_added(self):
+        diff = ("*** a/core/x.cpp\n--- b/core/x.cpp\n***************\n*** 10,12 ****\n  int a = 0;\n"
+                "! n = total(0);\n  int c;\n--- 10,12 ----\n  int a = 0;\n! n = total(1);\n  int c;\n")
+        self.assertEqual(list(read_diff(diff)), [
+            ("---", "core/x.cpp"), (" ", " int a = 0;"), ("-", " n = total(0);"), (" ", " int c;"),
+            (" ", " int a = 0;"), ("+", " n = total(1);"), (" ", " int c;")])
+        self.assertEqual(adjudication.quote_location({"file": "core/x.cpp", "quote": "n = total(1);"},
+                                                     adjudication.evidence_sources(diff)),
+                         ("core/x.cpp", [3]))
+
     def test_header_paths(self):
         diff = ("--- a/old.c\t2026-10-23 10:00:00\n+++ b/new.c\t2026-10-23 10:00:01\n"
                 "--- a/gone.c\n+++ /dev/null\n--- /dev/null\n+++ added.c\n")
@@ -317,6 +327,55 @@ class EvidenceTests(unittest.TestCase):
         _, n = self.demote(quoted("x", "uint8_t data[8];", "core/x.h"), sources={})
         self.assertEqual(n, 1)  # nothing shown, nothing quotable
 
+    def test_the_comment_tolerant_match_reads_code_lines_only(self):
+        source = {"core/x.cpp": ["int a = read_value(x);", "/* why a is read", "* before the test */",
+                                 "if (a > LIMIT) {", "return clamp(a);", "}", "int bytes = count_of(x)",
+                                 "* frame_size;", "/* sizes", "*/ int stale = 5;", "return stale;"]}
+        cases = (
+            ("a source comment left out", "int a = read_value(x);\nif (a > LIMIT) {", False, True),
+            ("a comment of its own", "int a = read_value(x);\n/* the read */", False, True),
+            ("notes and an ellipsis inside a comment",
+             "// in f:\nint a = read_value(x);\n// ... later:\nreturn clamp(a);", False, True),
+            ("code that is not there", "int a = read_value(y);\nif (a > LIMIT) {", False, False),
+            ("comments alone", "// a comment that is long enough", False, False),
+            ("code too short without its comment", "}\n// a long comment line here", False, False),
+            ("as written", "/* why a is read\n* before the test */\nif (a > LIMIT) {", True, True),
+            ("a wrong continuation line", "int bytes = count_of(x)\n* wrong_size;", False, False),
+            ("the right continuation line", "int bytes = count_of(x)\n* frame_size;", True, True),
+            ("wrong code after a comment's end", "/* sizes\n*/ int fresh = 5;\nreturn stale;", False, False),
+            ("a comment's first line left out before code after its end", "int bytes = count_of(x)\n"
+             "* frame_size;\n*/ int stale = 5;", False, True),
+        )
+        for name, quote, strict, tolerant in cases:
+            ev = {"file": "core/x.cpp", "quote": quote}
+            with self.subTest(name):
+                self.assertEqual((adjudication.quote_location(ev, source) is not None,
+                                  adjudication.quote_location(ev, source, tolerant=False) is not None,
+                                  adjudication.quote_location(ev, source, tolerant=True) is not None),
+                                 (strict, strict, tolerant))
+
+    def test_comment_lines_carry_the_block_comment_state(self):
+        cases = [
+            (["// x"], [True]),
+            (["/* open", "* more", "*", "*/"], [True, True, True, True]),
+            (["/* a */ call();"], [False]),
+            (["*got_frame = false;"], [False]),
+            (["return 0; // x"], [False]),
+            (["/* a */"], [True]),
+            (["*/"], [True]),
+            (["* frame_size;"], [False]),
+            (["*/ int x = 5;"], [False]),
+            (["/* open", "*/ int x = 5;", "* frame_size;"], [True, False, False]),
+            (["/* open", "\x00", "* frame_size;"], [True, False, False]),
+            (["call(); /* open", "still a comment", "done */"], [False, True, True]),
+            (['s = "/*";', "int y = 1;"], [False, False]),
+            (["c = '/';", "* frame_size;"], [False, False]),
+            (["", "// x"], [False, True]),
+        ]
+        for lines, want in cases:
+            with self.subTest(lines):
+                self.assertEqual(adjudication.comment_lines(lines), want)
+
     def test_evidence_stays_aligned_when_placeholders_are_dropped(self):
         out, _ = normalize_agent_output(
             {**REVIEWER_CLEAN, "blockers": ["None", quoted("kept")]}, "reviewer")
@@ -445,7 +504,7 @@ class LinkageTests(unittest.TestCase):
         finally:
             os.chdir(cwd)
             tmp.cleanup()
-        self.assertEqual(rec["metadata"]["judge_version"], "j15-addressed-never-decides")
+        self.assertEqual(rec["metadata"]["judge_version"], "j34-thread-starts-unknown")
         first = rec["outputs"]["round_history"][0]
         self.assertEqual(first["reviewer"]["blockers"], [])
         self.assertEqual(first["evidence_demotions"]["reviewer_demoted"], 1)
@@ -584,7 +643,7 @@ class JudgeCaseTests(unittest.TestCase):
         results = golden_tests.run_judge_unit_tests()
         self.assertEqual([(r["test_name"], r["outcome"]) for r in results
                           if not r["test_passed"]], [])
-        self.assertEqual(len(results), 13)
+        self.assertEqual(len(results), 15)
         # every outcome is pinned on a valid blocker and on a false one
         self.assertEqual({(r["expected"], r["valid"]) for r in results},
                          {(o, v) for o in ("kept", "quote", "link", "hedge")
@@ -641,7 +700,9 @@ class VerifyFindingsTests(unittest.TestCase):
             meta, inputs = rec["metadata"], rec["inputs"]
             diff_path = fixtures.get(inputs.get("diff_sha256"))
             if (replay.current_judge(rec) != "flinked" or diff_path is None
-                    or inputs.get("context_sha256") or not rec["outputs"]["round_history"]):
+                    or inputs.get("context_sha256") or not rec["outputs"]["round_history"]
+                    or any(adjudication._SIDE_BREAK in lines for lines in adjudication.evidence_sources(
+                        diff_path.read_text(encoding="utf-8")).values())):
                 continue
             index_file = meta["repo_context_pack"].get("index_file")
             symbols = (adjudication.index_symbols(json.loads(

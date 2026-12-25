@@ -1,4 +1,4 @@
-"""What a job's client run is given outside its worktree: a settings file with the project's hooks, its MCP config and the merged deny file."""
+"""What a job's client run is given outside its worktree: a settings file with the project's hooks, its MCP config, the merged deny file and the push guard."""
 
 import json
 import os
@@ -7,11 +7,23 @@ from pathlib import Path
 from typing import Callable, NamedTuple, Optional
 
 from plugin import settings_hooks
-from tasks import dispatch_deny
+from tasks import dispatch_deny, dispatch_push_guard, job_guard, profile_pin
 from tasks.dispatch_config import Config
+from tasks.pr_github import TOKEN_VAR, USER_DROPS
 
+if os.name == "nt":
+    import winreg
+
+GH_TOKEN_VARS = USER_DROPS
 REPO_ROOT = Path(__file__).resolve().parent.parent
+MACHINE_ENV = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
 GIT_TIMEOUT_S = 20
+CLIENT_TOOL_CEILING_MIN = 24 * 60
+MARKER = profile_pin.MARKER
+WINDOWS = os.name == "nt"
+WINDOWS_NAMES = ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "CommonProgramFiles", "CommonProgramFiles(x86)",
+                 "CommonProgramW6432", "ProgramData", "SystemRoot", "SystemDrive", "windir", "ComSpec", "PSModulePath",
+                 "OneDrive", "DriverData")
 
 
 class EnvError(RuntimeError):
@@ -22,6 +34,7 @@ class Files(NamedTuple):
     settings: Path
     mcp: Optional[Path]
     deny: Path
+    hooks: Optional[Path] = None
 
 
 def main_root(path: Path, run: Callable = subprocess.run) -> Path:
@@ -34,28 +47,73 @@ def main_root(path: Path, run: Callable = subprocess.run) -> Path:
     return Path(out.stdout.strip()).parent.resolve() if out.returncode == 0 and out.stdout.strip() else path
 
 
-def process_env(cfg: Config, base: Optional[dict] = None) -> dict:
-    """The environment of a runner and its client: the process's own, with the project's state variable set when it is unset or empty."""
-    out = dict(os.environ if base is None else base)
+def windows_names(env: dict) -> dict:
+    """The environment with each variable Windows names in mixed case under that name again: a copy of os.environ holds every
+    name in upper case, and a case-sensitive child such as Git Bash then finds no `ProgramFiles(x86)`."""
+    out = dict(env)
+    for name in WINDOWS_NAMES:
+        for key in [k for k in out if k.upper() == name.upper() and k != name]:
+            out.setdefault(name, out[key])
+            del out[key]
+    return out
+
+
+def stored_review_token() -> str:
+    """The review account's token in the stored user or machine environment, where setx puts it; "" off Windows or when
+    none is stored."""
+    if os.name != "nt":
+        return ""
+    for hive, key in ((winreg.HKEY_CURRENT_USER, "Environment"), (winreg.HKEY_LOCAL_MACHINE, MACHINE_ENV)):
+        try:
+            with winreg.OpenKey(hive, key) as opened:
+                value = str(winreg.QueryValueEx(opened, TOKEN_VAR)[0]).strip()
+        except OSError:
+            continue
+        if value:
+            return value
+    return ""
+
+
+def process_env(cfg: Config, base: Optional[dict] = None, stored: Callable[[], str] = stored_review_token) -> dict:
+    """The environment of a runner, its prepare command and its client: the process's own without the review account's
+    token, under its own name or as GH_TOKEN or GITHUB_TOKEN holding the value of the variable or of the stored one, with
+    Windows' mixed-case names restored on Windows and the project's state variable set when it is unset or empty."""
+    src = os.environ if base is None else base
+    review = {v for v in (src.get(TOKEN_VAR, "").strip(), stored().strip()) if v}
+    out = {k: v for k, v in src.items() if k != TOKEN_VAR and not (k in GH_TOKEN_VARS and v.strip() in review)}
+    if WINDOWS:
+        out = windows_names(out)
     for key, value in cfg.state_env:
         if not out.get(key):
             out[key] = value
     return out
 
 
+def apply(cfg: Config) -> None:
+    """Makes this process's own environment process_env's: an update alone would keep the review account's token for the
+    prepare and docs commands it runs."""
+    want = process_env(cfg)
+    names = {k.upper() for k in want} if WINDOWS else set(want)
+    for key in list(os.environ):
+        if (key.upper() if WINDOWS else key) not in names:
+            del os.environ[key]
+    os.environ.update(want)
+
+
 def paths(cfg: Config, rec: dict) -> Files:
     """Where a job's files are written; nothing is read or written."""
     folder = cfg.state_dir / "job-files" / f"{rec['item']}-{rec['round']}"
     mcp = main_root(cfg.repo) / ".mcp.json" if cfg.mcp_flag else None
-    return Files(folder / "settings.json", mcp, folder / "deny.json")
+    return Files(folder / "settings.json", mcp, folder / "deny.json", folder / dispatch_push_guard.FOLDER)
 
 
 def resolve(cfg: Config, run: Callable = subprocess.run) -> Path:
-    """The orchestrator's main checkout holding the hook scripts, or EnvError naming what is missing."""
+    """The orchestrator checkout holding the hook scripts, or EnvError naming what is missing: the pinned snapshot this runner
+    runs from (tasks/dispatch_runtime.py), else the main checkout."""
     if not cfg.coordinated:
         raise EnvError(f"project {cfg.project!r} has no coordination block: a job runs under its hooks, so add the block "
                        "(lane_prefix, coordinator, state_dir) to projects.json")
-    root = main_root(REPO_ROOT, run)
+    root = REPO_ROOT if (REPO_ROOT / MARKER).is_file() else main_root(REPO_ROOT, run)
     if not (root / "plugin" / "hooks" / "deny_commands.py").is_file():
         raise EnvError(f"the hook scripts are not under {root}: run the dispatcher from the orchestrator's checkout")
     return root
@@ -78,16 +136,33 @@ def check(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
 
 
 def build(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
-    """The job's settings file (the coordination hooks from the main checkout) and merged deny file, written; the files to pass."""
+    """The job's settings file (the coordination hooks from the runner's snapshot), merged deny file and push guard folder
+    (a report job's pushes nothing), written; the files to pass."""
     files = check(cfg, rec, run)
     root = resolve(cfg, run)
     args = f'--project {cfg.project} --projects-file "{cfg.projects_file.as_posix()}"'
     data, _ = settings_hooks.merge({}, settings_hooks.wanted(root.as_posix(), args, True, False))
+    data["env"] = {job_guard.ENV: str(files.deny)}
     minutes = cfg.budget("max_tool_min")
     if minutes:
-        ms = str(int(minutes * 60_000))
+        ms = str(CLIENT_TOOL_CEILING_MIN * 60_000)
         data["env"] = {**data.get("env", {}), "BASH_MAX_TIMEOUT_MS": ms, "BASH_DEFAULT_TIMEOUT_MS": ms}
     files.settings.parent.mkdir(parents=True, exist_ok=True)
     files.settings.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    dispatch_deny.write(cfg, files.deny, rec["safety"])
+    dispatch_deny.write(cfg, files.deny, rec["safety"], bool(rec.get("report")), bool(rec.get("batch")), rec.get("branch") or "")
+    try:
+        hooks = dispatch_push_guard.own_hooks(cfg.repo, run)
+    except dispatch_push_guard.GuardError as exc:
+        raise EnvError(str(exc)) from None
+    dispatch_push_guard.write(files.hooks, "" if rec.get("report") else rec.get("branch") or "", hooks)
     return files
+
+
+def guard(cfg: Config, tree: Path, files: Files, run: Callable = subprocess.run) -> None:
+    """The job's worktree set to run the push guard build wrote; EnvError, which starts no client, when it cannot be."""
+    if not isinstance(files.hooks, Path):
+        raise EnvError("the push guard: the job has no guard folder, so it does not start")
+    try:
+        dispatch_push_guard.install(cfg.repo, tree, files.hooks, run)
+    except dispatch_push_guard.GuardError as exc:
+        raise EnvError(f"the push guard: {exc}") from None

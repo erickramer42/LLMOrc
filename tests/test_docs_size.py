@@ -56,6 +56,31 @@ class DocsSizeTests(unittest.TestCase):
                 self.assertEqual(docs_size.main(["count", tmp]), 0)
             self.assertEqual(out.getvalue().strip(), "1 files, 2 lines, 0 over 300")
 
+    def test_a_conflict_marker_in_tracked_markdown_fails_the_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "-C", tmp, "init", "-q"], check=True)
+            text = "fine\r\n<<<<<<< HEAD\r\na\r\n=======\r\nb\r\n>>>>>>> main\r\nSetup\r\n=====\r\n"
+            (root / "a.md").write_bytes(text.encode())
+            subprocess.run(["git", "-C", tmp, "add", "a.md"], check=True)
+            self.assertEqual(
+                [line.split(":")[1] for line in docs_size.conflict_markers(root)], ["2", "4", "6"])
+            self.assertIn("delete the marker line", docs_size.conflict_markers(root)[0])
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(docs_size.main(["check", tmp]), 1)
+
+    def test_a_setext_heading_and_a_bare_fenced_example_are_not_conflict_markers(self):
+        cases = (
+            ("a heading and a bare example", "Summary\n=======\n\n```\n<<<<<<<\na\n=======\nb\n>>>>>>>\n```\n", []),
+            ("after a closed fence", "```\nx\n```\n<<<<<<< HEAD\n=======\n>>>>>>> main\n", ["4", "5", "6"]),
+            ("git's markers inside a fence", "```\n<<<<<<< HEAD\na\n=======\nb\n>>>>>>> main\n```\n", ["2", "4", "6"]),
+            ("after an unclosed fence", "```\nx\n<<<<<<< HEAD\n=======\n>>>>>>> 1a2b3c4\n", ["3", "4", "5"]),
+        )
+        for name, text, want in cases:
+            with self.subTest(name):
+                self.assertEqual([m.split(":")[1] for m in docs_size.marker_lines("a.md", text)], want)
+
     def test_the_repository_passes_and_a_bad_command_exits_2(self):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):

@@ -27,12 +27,12 @@ my C++/Qt OBD-II scan tool, on one 12 GB GPU.
   bugs, Opus's mean recall per bug is 0.58 (27 runs) and the local
   reviewer's 0.16
   ([M-44](docs/decisions/measurements-37-47.md#m-44-opus-on-corpus-v2)).
-- 64 measurements, each with its prediction and ship rule written
+- 71 measurements, each with its prediction and ship rule written
   before the first sample ([measurements](docs/decisions/README.md)).
 - No-model tools for coding agents (session start, loop health, quality
   grades) and one command that wires them, the tribunal and a lane kit
   of hooks into another repository ([usage](docs/usage.md),
-  [ADR-0119](docs/decisions/repo-process.md#adr-0119-one-command-installs-llmorc-into-another-repository)).
+  [ADR-0119](docs/decisions/mcp-web-and-deploy.md#adr-0119-one-command-installs-llmorc-into-another-repository)).
 
 ## How it works
 
@@ -147,7 +147,7 @@ Every command, the board and the MCP server included: [usage](docs/usage.md).
 - [Havne](https://github.com/erickramer42/havne)
 - [Ollama](https://ollama.com)
 - [Adapting the tribunal to another codebase](docs/portability_guide.md)
-- [Roadmap](docs/roadmap.md)
+- [Roadmap](docs/design.md#roadmap)
 
 ## License
 

@@ -1,25 +1,4 @@
-"""A mutant loop run as one command: for each mutant (a file, its line, the
-exact old text, the new text and the test meant to kill it), apply it,
-build, run the test, restore the file, touch it, rebuild, and report one
-line per mutant: KILLED, SURVIVED, STILLBORN (did not build) or ERROR.
-
-Fail-safe rules, each a past failure:
-- a mutant whose old text is absent or occurs more than once is refused
-  before anything runs;
-- the original bytes are backed up under the git directory before the
-  edit; a backup left by a run that died blocks every run until
-  `--recover` puts it back;
-- a restore is touched (a restore that keeps the old time leaves the
-  mutant built in) and checked by SHA-256 against the start;
-- a test command that ran no test is an ERROR, never SURVIVED;
-- with a lock command, the whole step (apply to rebuild) runs inside one
-  lock, so no other build sees half a mutant.
-
-Commands are templates: {target}, {kill} and {file} are filled in, shell
-quoted when the command is a string run through the plan's shell, raw when
-it is an argument list. Writes only the mutated file (restored) and the
-state directory.
-"""
+"""A mutant loop run as one command: apply, build, test, restore, rebuild, one line per mutant; its fail-safe rules are in the agent tools ADR."""
 
 import hashlib
 import json
@@ -32,7 +11,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from agent_tools import build_log, ctest_log, runlog
+from agent_tools import build_log, ctest_log, lane_status, runlog
 from agent_tools.logtext import clean_lines, shorten
 
 _PLACEHOLDER = re.compile(r"\{(target|kill|file)\}")
@@ -187,11 +166,12 @@ def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _backup(plan: Plan, m: Mutant, original: bytes) -> None:
+def _backup(plan: Plan, m: Mutant, original: bytes, mutated: bytes) -> None:
     plan.state.mkdir(parents=True, exist_ok=True)
     (plan.state / "pending.bak").write_bytes(original)
     (plan.state / "pending.json").write_text(json.dumps(
-        {"file": m.file, "sha256": _sha(original), "mutant": m.index}), encoding="utf-8")
+        {"file": m.file, "sha256": _sha(original), "mutated_sha256": _sha(mutated),
+         "mutant": m.index, "pid": os.getpid(), "started": lane_status.start_time(os.getpid())}), encoding="utf-8")
 
 
 def _restore(plan: Plan, path: Path, original: bytes) -> None:
@@ -204,19 +184,56 @@ def _restore(plan: Plan, path: Path, original: bytes) -> None:
     (plan.state / "pending.bak").unlink()
 
 
-def recover(worktree) -> str:
-    state = state_dir(Path(worktree).resolve())
+def _journal(pending: Path) -> dict:
+    """The mutant journal; RestoreError naming the folder to clear when it cannot be read."""
+    try:
+        info = json.loads(pending.read_text(encoding="utf-8"))
+        if not isinstance(info, dict) or not {"file", "sha256", "mutant"} <= set(info):
+            raise ValueError("fields missing")
+    except ValueError as exc:
+        raise RestoreError(f"the mutant journal {pending} cannot be read ({exc}): check the worktree against git, "
+                           f"put back the planted file from pending.bak, then delete {pending.parent}") from None
+    return info
+
+
+def _planter_runs(info: dict) -> bool:
+    """Whether the process the journal names still runs as itself: alive (or one Windows refuses us, which holds the pid), and its
+    start time the recorded one or unreadable."""
+    pid = info.get("pid")
+    if not isinstance(pid, int) or not (lane_status.alive(pid) or lane_status.denied(pid)):
+        return False
+    began, now = info.get("started"), lane_status.start_time(pid)
+    return began is None or now is None or now == began
+
+
+def restore_pending(worktree, force: bool = False) -> str:
+    """Put back the file a killed run left mutated; the one line saying so, or an empty string
+    when nothing was pending. Unless forced, a file that is neither the original nor the mutant
+    (edited since) is refused, so no edit is overwritten."""
+    root = Path(worktree).resolve()
+    state = state_dir(root)
     pending = state / "pending.json"
     if not pending.is_file():
-        return "nothing to recover"
-    info = json.loads(pending.read_text(encoding="utf-8"))
+        return ""
+    info = _journal(pending)
     original = (state / "pending.bak").read_bytes()
     if _sha(original) != info["sha256"]:
         raise RestoreError(f"the backup in {state} does not match its checksum")
-    path = Path(worktree).resolve() / info["file"]
-    plan = Plan(Path(worktree).resolve(), None, None, [], state=state)
-    _restore(plan, path, original)
+    path = root / info["file"]
+    current = _sha(path.read_bytes()) if path.is_file() else None
+    if not force and current not in (info["sha256"], info.get("mutated_sha256")):
+        raise RestoreError(f"{info['file']} was edited after a killed run planted M{info['mutant']} "
+                           f"in it: its original is {state / 'pending.bak'}; "
+                           "run `mutants --recover` to overwrite the file with it")
+    if not force and _planter_runs(info):
+        raise RestoreError(f"the run that planted M{info['mutant']} in {info['file']} (pid {info['pid']}) still runs: "
+                           "let it finish; `mutants --recover` puts the file back now and spoils that run")
+    _restore(Plan(root, None, None, [], state=state), path, original)
     return f"restored {info['file']} (mutant M{info['mutant']}) and touched it"
+
+
+def recover(worktree) -> str:
+    return restore_pending(worktree, force=True) or "nothing to recover"
 
 
 def _first_error(output: str) -> str:
@@ -237,10 +254,9 @@ def _test_outcome(status: int | None, output: str) -> tuple[str, str]:
     return SURVIVED, f"{run.total} tests passed" if run.total else "exit status 0"
 
 
-def _pending(plan: Plan) -> None:
-    if (plan.state / "pending.json").exists():
-        raise RestoreError(f"a backup from a run that died is pending in {plan.state}: "
-                           "run `mutants --recover` first")
+def _pending(plan: Plan) -> str:
+    line = restore_pending(plan.worktree)
+    return f"a killed run left a mutant: {line}" if line else ""
 
 
 def _mutated(m: Mutant, original: bytes) -> bytes:
@@ -266,7 +282,9 @@ def _build_and_test(plan: Plan, m: Mutant, logs: Path, tag: str, mutated: bool) 
 def run_step(plan: Plan, m: Mutant, logs: Path, mutate: bool = True) -> dict:
     """One mutant end to end; with mutate False, its kill test's baseline
     (build and test with no edit), which must survive."""
-    _pending(plan)
+    note = _pending(plan)
+    if note:
+        print(note, file=sys.stderr)
     tag = f"M{m.index}" if mutate else f"B{m.index}"
     started = time.monotonic()
     if not mutate:
@@ -274,9 +292,10 @@ def run_step(plan: Plan, m: Mutant, logs: Path, mutate: bool = True) -> dict:
     else:
         path = plan.worktree / m.file
         original = path.read_bytes()
-        _backup(plan, m, original)
+        mutated = _mutated(m, original)
+        _backup(plan, m, original, mutated)
         try:
-            path.write_bytes(_mutated(m, original))
+            path.write_bytes(mutated)
             result = _build_and_test(plan, m, logs, tag, True)
         finally:
             _restore(plan, path, original)
@@ -324,13 +343,13 @@ def describe(m: Mutant, result: dict) -> str:
 def run_plan(plan: Plan, plan_file: Path, baseline: bool = True) -> tuple[list[str], int]:
     """Every mutant in order, after a baseline of each distinct kill test.
     Exit status: 0 none survived, 1 a survivor or an error, 2 refused."""
-    _pending(plan)
+    note = [x for x in (_pending(plan),) if x]
     problems = [p for p in (check_mutant(plan, m) for m in plan.mutants) if p]
     if problems:
-        return ["refused, nothing ran:"] + problems, 2
+        return note + ["refused, nothing ran:"] + problems, 2
     logs = plan.state / time.strftime("run_%Y%m%d_%H%M%S")
     logs.mkdir(parents=True, exist_ok=True)
-    out = []
+    out = list(note)
     if baseline:
         seen = set()
         for m in plan.mutants:

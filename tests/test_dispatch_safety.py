@@ -13,8 +13,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from plugin.hooks import deny_commands  # noqa: E402
+from plugin.hooks import deny_rules  # noqa: E402
 from tasks import (  # noqa: E402
+    dispatch_acts,
     dispatch_cold,
     dispatch_deny,
     dispatch_end,
@@ -67,7 +68,7 @@ class Run(unittest.TestCase):
             argv = dispatch_job.argv(self.cfg, {"model": "sonnet", "effort": "high", "safety": safety}, files)
             self.assertEqual("Bash(gh pr create:*)" in argv, safety)
             path = dispatch_deny.write(self.cfg, self.root / f"d{safety}.json", safety)
-            hit = deny_commands.hits(deny_commands.load_rules(path), {"tool_name": "Bash", "tool_input": {"command": "gh pr create --draft"}})
+            hit = deny_rules.hits(deny_rules.load_rules(path), {"tool_name": "Bash", "tool_input": {"command": "gh pr create --draft"}})
             self.assertEqual(bool(hit), safety)
 
     def test_the_safety_land_line_names_the_body_file_and_the_intent(self):
@@ -76,12 +77,12 @@ class Run(unittest.TestCase):
         self.assertIn("Design intent", text)
         self.assertNotIn(dispatch_job.LAND, text)
 
-    def finish(self, hub, rec, pushed="a" * 40, body="# Gate\n\nHow it keeps the intent."):
+    def finish(self, hub, rec, pushed="a" * 40, body="# Gate\n\nHow it keeps the intent.", **kw):
         tree = self.tree = Path(tempfile.mkdtemp(dir=self.root))
         if body is not None:
             (tree / dispatch_job.BODY_FILE).write_text(body, encoding="utf-8")
         rec["worktree"] = str(tree)
-        return dispatch_run._finish(self.cfg, hub, rec, pushed)
+        return dispatch_run._finish(self.cfg, hub, rec, pushed, **kw)
 
     def test_the_runner_opens_the_labeled_draft_with_the_intent_first_and_reads_it_back(self):
         hub = FakeHub()
@@ -93,6 +94,20 @@ class Run(unittest.TestCase):
         self.assertTrue(pull["body"].startswith(f"Design intent: {INTENT}\n"))
         self.assertIn("How it keeps the intent.", pull["body"])
         self.assertFalse((self.tree / dispatch_job.BODY_FILE).exists())
+
+    def test_the_draft_is_titled_from_the_first_fix_or_feat_subject_else_the_first_subject_else_the_item_id(self):
+        fix, feat = "fix(dispatch): keep the gate closed", "feat!: open a gate"
+        cases = (("one subject", completed(fix + "\n"), fix),
+                 ("a trailing docs commit", completed(f"{fix}\ndocs(deny): note it\n"), fix),
+                 ("a trailing refactor", completed(f"{fix}\nrefactor(mcp): split it\n"), fix),
+                 ("the first of two changes", completed(f"docs: a\n{feat}\n{fix}\n"), feat),
+                 ("no fix or feat", completed("refactor: a\ndocs: b\n"), "refactor: a"),
+                 ("no commits", completed(""), "x"), ("git fails", completed("", code=128), "x"))
+        for name, out, want in cases:
+            hub = FakeHub()
+            with self.subTest(name):
+                self.finish(hub, job(pr=None, state="running"), run=lambda *a, out=out, **k: out)
+                self.assertEqual(hub.titles, [want])
 
     def test_no_commits_a_missing_body_file_and_a_refused_create_are_blocked(self):
         cases = (("no commits", FakeHub(), {"pushed": None}, "no pull request"),
@@ -106,9 +121,22 @@ class Run(unittest.TestCase):
                 self.assertIn(why, out["note"])
                 self.assertEqual(hub.pulls, {})
 
+    def test_the_runners_body_file_alone_is_no_uncommitted_work_and_an_unread_status_still_is(self):
+        body = dispatch_job.BODY_FILE
+        cases = (("a clean tree", 0, "", False), ("the body file only", 0, f"?? {body}\n", False),
+                 ("the body file and a stray file", 0, f"?? {body}\n?? stray.txt\n", True), ("a changed file", 0, " M a.py\n", True),
+                 ("a body file in a folder", 0, f"?? sub/{body}\n", True), ("a longer name", 0, f"?? {body}.bak\n", True),
+                 ("a changed body file", 0, f" M {body}\n", True), ("a staged body file", 0, f"A  {body}\n", True),
+                 ("a deleted body file", 0, f"D  {body}\n", True), ("a staged and changed body file", 0, f"AM {body}\n", True),
+                 ("a status git cannot read", 128, "", True), ("an unread status naming the body file", 128, f"?? {body}\n", True))
+        for name, code, status, want in cases:
+            out = completed(status, code=code)
+            with self.subTest(name):
+                self.assertEqual(dispatch_job.dirty(self.root, lambda *a, out=out, **k: out), want)
+
     def test_nothing_is_created_under_the_stop_writes_switch(self):
         ran = []
-        hub = dispatch_hub.Hub("o/demo", run=lambda *a, **k: ran.append(a) or completed("[]"), token="t")
+        hub = dispatch_hub.Hub("o/demo", run=lambda *a, **k: ran.append(a) or completed("[]"))
         rec = job(pr=None, state="running")
         (self.root / dispatch_job.BODY_FILE).write_text("body", encoding="utf-8")
         rec["worktree"] = str(self.root)
@@ -126,7 +154,9 @@ class HubWrites(unittest.TestCase):
             calls.append(argv)
             return completed("https://github.com/o/demo/pull/41\n")
 
-        hub = dispatch_hub.Hub("o/demo", run=run, token="t")
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        hub = dispatch_hub.Hub("o/demo", run=run, acts=Path(tmp.name))
         self.assertEqual(hub.create("dispatch/x", "t", "body", "main", ["safety"]), 41)
         hub.label(41, "safety")
         hub.edit_body(41, "new")
@@ -220,6 +250,18 @@ class Body(unittest.TestCase):
         self.assertTrue(hub.pulls[7]["body"].startswith(f"Design intent: {INTENT}"))
         self.assertNotIn("something else", hub.pulls[7]["body"])
 
+    def test_a_record_with_no_intent_or_a_body_that_does_not_read_back_is_blocked(self):
+        cases = (("no Design intent", {"intent": None}, True, "the job record has no Design intent"),
+                 ("the body edit does not stick", {}, False, "did not read back as written"))
+        for name, kw, sticks, note in cases:
+            with self.subTest(name):
+                hub = FakeHub(raw_pull(files=SAFE, labels=("safety",), body="why"))
+                if not sticks:
+                    hub.edit_body = lambda number, body, hub=hub: hub.calls.append(f"body {number}")
+                out = self.settle(hub, job(**kw), evidence=good_evidence())
+                self.assertEqual(out["state"], "blocked")
+                self.assertIn(note, out["note"])
+
     def test_merge_ready_needs_an_approval_at_the_head_not_an_older_decision(self):
         hub = FakeHub(raw_pull(files=SAFE, labels=("safety",), review="APPROVED"))
         for ev in (good_evidence(head="b" * 40), good_evidence(event=None), good_evidence(event="COMMENT", clean_draft=True)):
@@ -247,6 +289,44 @@ class OwnerArm(unittest.TestCase):
         out = self.settle(hub, good_evidence())
         self.assertEqual(out["state"], "held")
         self.assertIn("disarm 7", hub.calls)
+
+    def test_the_dispatchers_own_arm_under_the_owners_login_is_disarmed_and_held_never_read_as_the_owners(self):
+        hub = FakeHub(raw_pull(files=SAFE, labels=("safety",), body=f"Design intent: {INTENT}", armed="owner1"))
+        hub._note(7, "arm")
+        out = self.settle(hub, good_evidence())
+        self.assertEqual((out["state"], out.get("owner_armed")), ("held", None))
+        self.assertIn("armed by the dispatcher", out["note"])
+        self.assertIn("disarm 7", hub.calls)
+        again = FakeHub(raw_pull(files=SAFE, labels=("safety",), body=f"Design intent: {INTENT}", armed="owner1"))
+        again.own = mock.Mock(side_effect=dispatch_hub.HubError("unreadable"))
+        out = self.settle(again, good_evidence())
+        self.assertEqual(out["state"], "blocked")
+        self.assertNotIn("disarm 7", again.calls)
+
+    def test_by_githubs_arm_time_an_owner_arm_after_the_dispatchers_stands_and_one_the_record_cannot_cover_is_held(self):
+        ours = "2026-12-24T00:01:00Z"
+        cases = (("the dispatcher's arm", ours, ours, False, [], "held"),
+                 ("the dispatcher's arm GitHub stamps 301 s after its line", "2026-12-24T00:06:01Z", "2026-12-24T00:06:01Z",
+                  False, [], "held"),
+                 ("the owner's arm two hours after the dispatcher's disarm", ours, "2026-12-24T02:00:00Z", True, [], "merge-ready"),
+                 ("an arm time unlike a standing dispatcher arm's", ours, "2026-12-24T02:00:00Z", False, [], "blocked"),
+                 ("an owner arm after a live arm with no read-back time", None, "2026-12-24T02:00:00Z", False, [], "blocked"),
+                 ("an arm from before the record began", ours, "2026-12-23T20:00:00Z", True, [], "blocked"),
+                 ("an unreadable line that may be this one", ours, "2026-12-24T02:00:00Z", True, [7], "blocked"),
+                 ("an unreadable line of another", ours, "2026-12-24T02:00:00Z", True, [8], "merge-ready"))
+        for name, confirm, at, ended, bad, state in cases:
+            with self.subTest(name):
+                hub = FakeHub(raw_pull(files=SAFE, labels=("safety",), body=f"Design intent: {INTENT}", armed="owner1"))
+                hub.pulls[7]["autoMergeRequest"]["enabledAt"] = confirm
+                hub._note(7, "arm")
+                if ended:
+                    hub._note(7, "disarm", hub.acts[0]["id"])
+                hub.pulls[7]["autoMergeRequest"]["enabledAt"] = at
+                hub.bad = bad
+                hub.own = lambda h=hub: dispatch_acts.Acts(h.acts, h.bad, since=dispatch_acts._at("2026-12-24T00:00:00Z"))
+                out = self.settle(hub, good_evidence())
+                self.assertEqual(out["state"], state)
+                self.assertEqual("disarm 7" in hub.calls, state == "held")
 
     def test_a_bot_login_arm_of_a_safety_pull_request_is_disarmed_and_held(self):
         hub = FakeHub(raw_pull(files=SAFE, labels=("safety",), body=f"Design intent: {INTENT}", armed="bot-login"))

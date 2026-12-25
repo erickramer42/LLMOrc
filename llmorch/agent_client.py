@@ -5,6 +5,8 @@ vocabulary, so the debate never sees which served a call (ADR-0008). Retry
 notes go to the 'agent_client' logger as warnings; with no logging
 configured, Python prints them to stderr."""
 
+import contextlib
+import contextvars
 import copy
 import json
 import logging
@@ -43,6 +45,27 @@ _JITTER = random.Random()
 SLOTS = threading.BoundedSemaphore(MAX_INFLIGHT_CALLS)
 USED_OLLAMA_MODELS = set()
 UNLOAD_TIMEOUT_S = 15
+_ON_REQUEST: contextvars.ContextVar = contextvars.ContextVar("on_request", default=None)
+
+
+@contextlib.contextmanager
+def requests_noted(hook: Callable[[], None]):
+    """Within the block, hook() runs as each model request of this context
+    starts, its slot taken, and before each hosted check: a review job's
+    lease renews there (ADR-0073). A thread the debate starts copies the
+    context, so the engineer's requests reach the hook too."""
+    token = _ON_REQUEST.set(hook)
+    try:
+        yield
+    finally:
+        _ON_REQUEST.reset(token)
+
+
+def note_request() -> None:
+    """Tell the hook of requests_noted, if any, that a request starts."""
+    hook = _ON_REQUEST.get()
+    if hook is not None:
+        hook()
 FAILURE_TAIL_CHARS = 400  # how much of a failed reply telemetry keeps
 # An attempt that runs this long, or to the cap, keeps its whole thinking:
 # the material for telling a loop from a long search (backlog #19). About
@@ -79,6 +102,11 @@ def backoff_s(retry: int) -> float:
 
 def _left(deadline: Optional[float]) -> Optional[float]:
     return None if deadline is None else max(0.0, deadline - time.monotonic())
+
+
+def _budget(timeout_s: Optional[float]) -> Optional[float]:
+    given = [b for b in (CALL_TIMEOUT_S, timeout_s) if b is not None]
+    return min(given) if given else None
 
 
 def failure_result(reason: str) -> dict:
@@ -170,7 +198,7 @@ def provider_for(model: str) -> str:
 def call_agent(model: str, system_prompt: str, transcript: str,
                temperature: float, validate: Optional[Validator] = None,
                telemetry: Optional[List[dict]] = None,
-               provider: Optional[str] = None) -> dict:
+               provider: Optional[str] = None, timeout_s: Optional[float] = None) -> dict:
     """Single agent turn with JSON-mode enforcement and retry logic.
 
     validate, when given, checks the parsed reply against the caller's
@@ -183,14 +211,18 @@ def call_agent(model: str, system_prompt: str, transcript: str,
     successful or not. provider names an entry of config.PROVIDERS; None
     takes the provider of the role that uses model. With CALL_TIMEOUT_S
     set, the call's slot waits, attempts and pauses share that budget:
-    no attempt starts after it runs out, and the call fails closed."""
+    no attempt starts after it runs out, and the call fails closed.
+    timeout_s, when given, is that budget, or CALL_TIMEOUT_S when it is
+    smaller."""
     provider = provider or provider_for(model)
-    deadline = None if CALL_TIMEOUT_S is None else time.monotonic() + CALL_TIMEOUT_S
+    budget = _budget(timeout_s)
+    deadline = None if budget is None else time.monotonic() + budget
     messages = [
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": transcript},
     ]
     reason = "no attempts made"
+    attempt_temp = temperature
 
     for attempt in range(MAX_ATTEMPTS):
         window = gpu_guard.closed()
@@ -199,17 +231,18 @@ def call_agent(model: str, system_prompt: str, transcript: str,
             log.warning("    (%s: %s)", model, reason)
             break
         if _left(deadline) == 0:
-            reason = f"call timeout after {CALL_TIMEOUT_S:g}s; last attempt: {reason}"
+            reason = f"call timeout after {budget:g}s; last attempt: {reason}"
             log.warning("    (%s: %s)", model, reason)
             break
         last = attempt == MAX_ATTEMPTS - 1
-        attempt_temp = temperature if attempt == 0 else TEMPERATURE_RETRY
         body, result, reason, correction, stats = send_once(
-            model, messages, attempt_temp, validate, attempt, provider, deadline)
+            model, messages, attempt_temp, validate, attempt, provider, deadline, budget)
         if telemetry is not None:
             telemetry.append(stats)
         if reason is None:
             return result
+        if correction or body:
+            attempt_temp = TEMPERATURE_RETRY
         if correction:
             # The model replied, but unusably: say why and retry at once.
             messages.append({"role": "user", "content": correction})
@@ -227,14 +260,16 @@ def call_agent(model: str, system_prompt: str, transcript: str,
 
 def send_once(model: str, messages: List[dict], temperature: float,
               validate: Optional[Validator] = None, attempt: int = 0,
-              provider: Optional[str] = None, deadline: Optional[float] = None
+              provider: Optional[str] = None, deadline: Optional[float] = None,
+              budget_s: Optional[float] = None
               ) -> Tuple[dict, Optional[dict], Optional[str], Optional[str], dict]:
     """One request exactly as call_agent sends it, without retries:
     (raw_body, result, failure_reason, correction, telemetry entry).
     call_agent's attempts go through here; eval_harness.runaway re-sends a
     recorded attempt with it. The request holds one of SLOTS while it is in
     flight; the telemetry's slot_wait_s is how long it waited for one, and
-    a slot not free by the deadline fails the attempt unsent."""
+    a slot not free by the deadline fails the attempt unsent, its reason
+    naming budget_s, the call's budget."""
     provider = provider or provider_for(model)
     spec = PROVIDERS[provider]
     payload = _payload(spec["kind"], model, messages, temperature)
@@ -243,11 +278,12 @@ def send_once(model: str, messages: List[dict], temperature: float,
     prompt_chars = sum(len(m["content"]) for m in messages)
     waiting = time.monotonic()
     if not SLOTS.acquire(timeout=_left(deadline)):
-        reason = f"call timeout: no model slot free within {CALL_TIMEOUT_S:g}s"
+        reason = f"call timeout: no model slot free within {_budget(budget_s):g}s"
         return {}, None, reason, None, dict(
             _attempt_stats(attempt, temperature, prompt_chars, waiting, {}, reason,
                            provider), slot_wait_s=round(time.monotonic() - waiting, 2))
     try:
+        note_request()
         started = time.monotonic()
         left = _left(deadline)
         timeout = REQUEST_TIMEOUT_S if left is None else max(1.0, min(REQUEST_TIMEOUT_S, left))

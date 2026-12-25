@@ -18,6 +18,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+import git_template  # noqa: E402
 from agent_tools import __main__ as cli  # noqa: E402
 from agent_tools import drift_pr, prose_tells, weekly_cleanup  # noqa: E402
 
@@ -48,6 +49,26 @@ def commit(root: Path, files: dict, message: str, when: str = "") -> str:
     return git(root, "rev-parse", "HEAD")
 
 
+TEMPLATE = {}
+
+
+class FixedDate(date):
+    """The date the module read at import, so a run that crosses midnight names one branch."""
+
+    @classmethod
+    def today(cls):
+        return date.fromisoformat(TODAY)
+
+
+def _build_proj(folder: Path):
+    root = folder / "proj"
+    root.mkdir()
+    git(root, "init", "-q", "-b", "main")
+    git(root, "config", "user.name", "t")
+    git(root, "config", "user.email", "t@t")
+    return commit(root, OLD_FILES, "feat(x): start", OLD_DATE), commit(root, RECENT_FILES, "feat(x): recent work")
+
+
 class Project(unittest.TestCase):
     entry = {"root": "proj", "worktrees": ".wt", "weekly_cleanup": {"trunk": "main"}, "doc_check": {"docs": ["*.md"]}}
 
@@ -56,17 +77,16 @@ class Project(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.dir = Path(self.tmp.name)
         self.root = self.dir / "proj"
-        self.root.mkdir()
-        git(self.root, "init", "-q", "-b", "main")
-        git(self.root, "config", "user.name", "t")
-        git(self.root, "config", "user.email", "t@t")
-        self.base = commit(self.root, OLD_FILES, "feat(x): start", OLD_DATE)
-        self.head = commit(self.root, RECENT_FILES, "feat(x): recent work")
+        folder, (self.base, self.head) = git_template.build_once(TEMPLATE, "proj", _build_proj)
+        git_template.copy_into(folder, self.dir)
         self.records = self.dir / "records"
         self.records.mkdir()
         records = mock.patch.dict(os.environ, {"LLMORCH_RECORDS_DIR": str(self.records)})
         records.start()
         self.addCleanup(records.stop)
+        today = mock.patch.object(weekly_cleanup, "date", FixedDate)
+        today.start()
+        self.addCleanup(today.stop)
         self.configure(self.entry)
 
     def configure(self, entry: dict):
@@ -103,6 +123,15 @@ class FindingsTests(Project):
         self.assertIn("README.md:5: path: `scripts/gone.py`", out)
         self.assertEqual((self.worktrees(), git(self.root, "rev-parse", "main"), git(self.root, "branch", "--list", "cleanup/*")),
                          (1, self.head, ""))
+
+    def test_a_range_the_pin_finder_cannot_read_says_not_read_not_none(self):
+        with mock.patch.object(weekly_cleanup.stale_pins, "find", return_value=weekly_cleanup.stale_pins.UNREAD):
+            code, out, _ = self.run_cli("--json")
+        self.assertEqual(code, 0)
+        got = json.loads(out)
+        self.assertIn("6 prose, stale pins not read, 1 doc-check", got["digest"][0])
+        self.assertIn("### Stale pins (0)\n\nStale pins not read: git diff failed", got["body"])
+        self.assertEqual((got["pins_unread"], got["pins"]), (True, [weekly_cleanup.stale_pins.NOT_READ]))
 
     def test_the_window_is_the_days_given(self):
         git(self.root, "commit", "-q", "--allow-empty", "-m", "feat(x): older", when="2026-06-01T00:00:00")

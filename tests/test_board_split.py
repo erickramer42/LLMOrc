@@ -114,8 +114,8 @@ class SplitTests(SplitTestCase):
         seen = [([f["path"] for f in b["files"]], [f["path"] for f in b.get("shared", [])],
                  b["kind_version"]) for b in bundles]
         self.assertEqual(seen, [
-            (["core/a.cpp", "README.md", "core/b.cpp", "rules/core.md"], [], "ld14"),
-            (["core/b.cpp", "rules/core.md"], ["README.md"], "ld14"),
+            (["core/a.cpp", "README.md", "core/b.cpp", "rules/core.md"], [], "ld15"),
+            (["core/b.cpp", "rules/core.md"], ["README.md"], "ld15"),
             (["core/c.cpp", "README.md", "core/b.cpp", "rules/core.md"], [], "ld8")])
         self.assertEqual(bundles[2]["instructions"], kinds.LD8_INSTRUCTIONS)
         self.assertIn("=== FILE README.md ===\nA counter.", worker_pool.prompt(bundles[1], ""))
@@ -236,6 +236,14 @@ class SplitTests(SplitTestCase):
         view = self.board.peek(read)
         self.assertEqual((view["state"], [p["worker"] for p in view["parts"]]),
                          ("done", [first, second]))
+
+    def test_a_claim_that_finds_the_read_split_meanwhile_gets_the_next_part(self):
+        first, second = "stdio-0123456789abcdef", "stdio-fedcba9876543210"
+        read, _, parts = self.split(worker=first)
+        bundle = self.board._claim_locked(read, second)
+        self.assertEqual((bundle["task_id"], bundle["part"]["number"]), (parts[1], 2))
+        with self.assertRaisesRegex(TaskError, "none is open for you"):
+            self.board._claim_locked(read, "stdio-00000000000000ff")
 
     def test_a_refused_part_leaves_the_read_whole(self):
         read, real, calls = self.post_read(), Board._submit, []

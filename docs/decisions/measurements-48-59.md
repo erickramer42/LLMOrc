@@ -1,6 +1,6 @@
-# Measurements 48 and after
+# Measurements 48 to 54
 
-The review pipeline's measurements from M-48: each prediction as registered, the result and the decision.
+The review pipeline's measurements M-48 to M-54: each prediction as registered, the result and the decision.
 
 ## M-48: Fewer Computed Facts in the Pack on Corpus v2
 
@@ -271,4 +271,4 @@ to 10% of the valid stored (M-51: 7 of 76); (4) $0.03 to $0.10 a blocker, $0.05 
 Ship rule, with at least 20 valid in the sample (fewer: undecided): (1) at least 85%, (3) at most 10% and (5) at most 5%: the check
 stays on. (3) 10 to 20% or (4) over $0.30 a read: demote only `refuted`, measure again. (3) over 20% or (1) under 70%: off, the
 result lists each lost valid blocker by defect. Arm B shows the check's accuracy, not the step's wait.
-Labeling tool: `eval_harness/m54_items.py` and `eval_harness/m54_labeler.py` (usage.md, "Eval harness").
+Labeling tool: `eval_harness/m54_items.py` and `eval_harness/m54_labeler.py` ([index-measurements.md](index-measurements.md)).

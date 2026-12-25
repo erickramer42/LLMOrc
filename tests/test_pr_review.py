@@ -14,10 +14,10 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import kinds, pr_github, pr_reapprove, pr_review, pr_rules  # noqa: E402
+from tasks import kinds, post_text, pr_github, pr_reapprove, pr_review, pr_rules  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.pr_review import APPROVE, COMMENT, REQUEST_CHANGES  # noqa: E402
-from test_tasks import BoardTestCase, _git  # noqa: E402
+from test_tasks import TEMPLATE, BoardTestCase, _build_project, _git  # noqa: E402
 
 NEW_LINE = "void tick() { if (count < 10) count++; }"
 TOKEN = "ghp_test_token_value"
@@ -68,7 +68,7 @@ class FakeGh:
                         "issues/5/timeline": []}
         self.dismiss_error = None
 
-    def __call__(self, args, input=None, capture_output=True, env=None, check=False):
+    def __call__(self, args, input=None, capture_output=True, env=None, check=False, timeout=None):
         self.envs.append(env)
         self.paths.append(args[-1])
         if args[-1] == "-" and args[3] == "PUT":
@@ -103,8 +103,12 @@ class FakeGh:
             page = int(path.rpartition("page=")[2])
             answer = self.threads[thread][(page - 1) * 100:page * 100]
             return SimpleNamespace(returncode=0, stdout=json.dumps(answer).encode(), stderr=b"")
-        answer = (self.status if path.endswith("/status") else
-                  self.commits if "/commits?" in path else
+        if path.partition("?")[0].endswith("/status"):
+            page = int(path.rpartition("page=")[2]) if "page=" in path else 1
+            listed = self.status["statuses"]
+            answer = {"total_count": len(listed), "statuses": listed[(page - 1) * 100:page * 100]}
+            return SimpleNamespace(returncode=0, stdout=json.dumps(answer).encode(), stderr=b"")
+        answer = (self.commits if "/commits?" in path else
                   [self.pull] if "pulls?state=open" in path else self.pull)
         return SimpleNamespace(returncode=0, stdout=json.dumps(answer).encode(), stderr=b"")
 
@@ -151,8 +155,18 @@ class DecideTests(unittest.TestCase):
         self.assertTrue(approve.endswith("No defects found."))
 
 
+def _build_moved_on(tmp: Path):
+    base, head = _build_project(tmp)
+    root = tmp / "proj"
+    (root / "NOTES.md").write_text("main moved on\n", encoding="utf-8")
+    _git(root, "add", "NOTES.md")
+    _git(root, "commit", "-q", "-m", "main moves on")
+    return base, head, _git(root, "rev-parse", "HEAD")
+
+
 class PullTestCase(BoardTestCase):
     """A project with a github repository, main moved on past the base, and a fake gh."""
+    FIXTURE = ("moved on", _build_moved_on)
 
     def setUp(self):
         super().setUp()
@@ -160,11 +174,7 @@ class PullTestCase(BoardTestCase):
         data["projects"]["demo"]["github"] = "owner/demo"
         data["projects"]["demo"]["hand_check_blockers"] = False
         self.projects.write_text(json.dumps(data), encoding="utf-8")
-        root = self.tmp / "proj"
-        (root / "NOTES.md").write_text("main moved on\n", encoding="utf-8")
-        _git(root, "add", "NOTES.md")
-        _git(root, "commit", "-q", "-m", "main moves on")
-        self.main_tip = _git(root, "rev-parse", "HEAD")
+        self.main_tip = TEMPLATE["moved on"][1][2]
         self.fake = FakeGh(self.head, self.main_tip)
         self.gh = pr_github.GitHub("owner/demo", token=TOKEN, run=self.fake)
 
@@ -216,10 +226,24 @@ class FlowTests(PullTestCase):
         pr_review.review(self.board, "demo", 5, self.gh)
         self.assertEqual(len(self.fake.posted), 1)
 
-    def test_an_unverified_item_is_a_follow_up_row_and_alone_never_holds(self):
+    def test_an_unverified_concern_is_a_follow_up_row_and_an_unread_blocker_quote_holds(self):
         self.fake.pull["labels"] = [{"name": "safety"}]
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
         missing = blocker(quote="tick(42);", claim="tick() is never called.")
+        self.answer(rec["task_id"], [missing])
+        self.board.submit_result(rec["task_id"], "lumo", [missing], "Read core/a.cpp (full).")
+        out = pr_review.review(self.board, "demo", 5, self.gh)
+        self.assertEqual((out["review"]["event"], out["review"]["followups"]), (COMMENT, []))
+        self.assertIn("Not every quote could be checked against the code, so this is not an approval.",
+                      out["review"]["body"])
+        self.assertIn("Blockers whose quote the board could not read at this head (each holds this review):"
+                      "\n\n- `core/a.cpp`: tick() is never called. (the quote is not in core/a.cpp at ",
+                      out["review"]["body"])
+        self.assertEqual([(s["severity"], s["claim"]) for s in out["standing"]],
+                         [("blocker", "tick() is never called.")])
+        self.fake.pull["head"]["sha"] = self.head = self.commit_on(self.head, "core/a.cpp", "int f = 1;\n")
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        missing = dict(missing, severity="concern")
         self.answer(rec["task_id"], [missing])
         self.board.submit_result(rec["task_id"], "lumo", [missing], "Read core/a.cpp (full).")
         out = pr_review.review(self.board, "demo", 5, self.gh)
@@ -233,8 +257,8 @@ class FlowTests(PullTestCase):
                          ["tick() is never called."])
 
     def test_a_later_review_lists_only_the_follow_ups_the_last_review_did_not(self):
-        seen = blocker(quote="tick(42);", claim="tick() is never called.")
-        fresh = blocker(finding=1, quote="tock(7);", claim="tock() is never called.")
+        seen = blocker(severity="concern", quote="tick(42);", claim="tick() is never called.")
+        fresh = blocker(finding=1, severity="concern", quote="tock(7);", claim="tock() is never called.")
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
         self.answer(rec["task_id"], [seen])
         self.board.submit_result(rec["task_id"], "lumo", [seen], "Read core/a.cpp (full).")
@@ -438,6 +462,19 @@ class FlowTests(PullTestCase):
         self.board.submit_result(rec["task_id"], "lumo", [missing], "Read core/a.cpp (full).")
         out = pr_review.review(self.board, "demo", 5, self.gh, confirmed={0: "read it"})
         self.assertEqual((out["review"]["event"], out["review"].get("for_owner")), (COMMENT, [0]))
+
+    def test_a_failing_status_past_the_first_page_is_not_green(self):
+        passing = [{"context": f"ci-{n}", "state": "success"} for n in range(100)]
+        late = {"context": "ci-late", "state": "failure"}
+        with mock.patch.dict(self.fake.status, statuses=[*passing, late]):
+            got = self.gh.checks(self.head)
+        self.assertFalse(got.green)
+        self.assertEqual(got.failed, ["ci-late=failure"])
+        rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.answer(rec["task_id"], [blocker(severity="concern")])
+        with mock.patch.dict(self.fake.status, statuses=[*passing, late]), \
+                self.assertRaisesRegex(pr_github.NotGreen, "failed ci-late=failure"):
+            pr_review.review(self.board, "demo", 5, self.gh, require_checks=True)
 
     def test_an_unverified_blocker_cannot_be_confirmed_by_hand(self):
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
@@ -745,15 +782,24 @@ class FlowTests(PullTestCase):
             pr_review.review(self.board, "demo", 5, self.gh)
         self.assertEqual(self.fake.posted, [])
 
-    def test_a_posted_review_records_the_prose_rules_it_breaks_and_is_still_posted(self):
+    def test_a_review_the_prose_rules_hit_is_held_and_a_request_for_changes_posts_fixed_words(self):
         proj = pr_review.github_project(self.board, "demo")
         plain = pr_review._post(self.gh, proj, 5, self.head, COMMENT, "Checked the diff.\n")
         body = "A robust fix.\n```\nrobust()\n```\nThe colour is wrong " + chr(0x2014) + " fix it.\n"
-        wordy = pr_review._post(self.gh, proj, 5, self.head, COMMENT, body)
-        self.assertNotIn("slop", plain)
-        self.assertEqual([(h["line"], h["rule"]) for h in wordy["slop"]],
-                         [(1, "marketing or generated-prose word"), (5, "British spelling"), (5, "em dash")])
-        self.assertEqual(len(self.fake.posted), 2)
+        standing = []
+        for event in (COMMENT, REQUEST_CHANGES, APPROVE, REQUEST_CHANGES):
+            with self.assertRaises(post_text.TextHeld) as raised:
+                pr_review._post(self.gh, proj, 5, self.head, event, body)
+            held = raised.exception
+            self.assertNotIsInstance(held, TaskError)
+            self.assertEqual([(f.line, f.rule) for f in held.findings],
+                             [(1, "marketing or generated-prose word"), (5, "em dash")])
+            self.assertEqual((bool(held.standing), held.at), (event == REQUEST_CHANGES, ("demo", 5, self.head)))
+            standing += [(held.standing["id"], held.standing["body"])] if held.standing else []
+        self.assertEqual([b for _, b in standing], [post_text.fixed(5)] * 2)
+        self.assertNotEqual(standing[0][0], standing[1][0])
+        self.assertEqual((plain["event"], [(p["event"], p["body"]) for p in self.fake.posted]),
+                         (COMMENT, [(COMMENT, "Checked the diff.\n")] + [(REQUEST_CHANGES, post_text.fixed(5))] * 2))
 
     def test_the_token_goes_to_gh_alone_and_is_required(self):
         with mock.patch.dict("os.environ", {"GITHUB_TOKEN": "other"}):

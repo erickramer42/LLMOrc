@@ -81,6 +81,18 @@ class Config(unittest.TestCase):
             self.assertEqual(lane_config.precheck(proj), {"parity": SECTION})
 
 
+    def test_an_unreadable_lanes_json_raises_never_an_empty_section(self):
+        for name, text in (("a trailing comma", '{"precheck": {"generated": {"fail": true, "files": []}},}'),
+                           ("a top-level list", "[]"), ("an empty file", "")):
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                proj = SimpleNamespace(profile=Path(tmp), name="p")
+                (Path(tmp) / "lanes.json").write_text(text, encoding="utf-8")
+                with self.assertRaises(lane_config.LaneConfigError):
+                    lane_config.precheck(proj)
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(lane_config.precheck(SimpleNamespace(profile=Path(tmp), name="p")), {})
+
+
 def evidence(pairs=0, false_alarms=0, unread=False):
     return lambda: parity_config.Evidence(pairs, false_alarms, unread)
 

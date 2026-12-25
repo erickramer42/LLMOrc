@@ -20,6 +20,7 @@ from tasks import (
     worker_pool,
 )
 from tasks.board import Board, TaskError
+from tasks.board_records import SHADOW_CALLER
 from tasks.projects import ProjectError, load_project, projects_path
 
 OK, WARN, FAIL = "OK", "WARN", "FAIL"
@@ -78,6 +79,7 @@ class Report:
     records: Path
     problems: list = field(default_factory=list)
     unnamed_tools: list = field(default_factory=list)
+    shadow_cap: Optional[dict] = None
 
     @property
     def verdict(self) -> str:
@@ -264,8 +266,24 @@ def reads(board: Board, project: str, now: datetime, cfg: Config, pool_workers: 
     for r in rows:
         when = _when(str(r["created_utc"]).replace("Z", "+00:00"))
         services = sorted({s for p in r["workers"] if (s := _route(p, cfg, pool_workers))})
-        out.append({**r, "age_minutes": _age(now, when), "services": services})
+        out.append({**r, "age_minutes": _age(now, when), "services": services,
+                    "shadow": SHADOW_CALLER.fullmatch(str(r.get("poster") or "")) is not None})
     return out
+
+
+def keeper_cap(board: Board, now: datetime) -> dict:
+    """The stdio route's hourly cap: the keeper's actions in the last hour against its max_per_hour."""
+    try:
+        cfg = keeper.load_config()
+    except (OSError, ValueError):
+        cfg = keeper.Config()
+    try:
+        state = json.loads((board.dir.parent / "keeper" / "state.json").read_text(encoding="utf-8"))
+        stamps = [_when(a) for a in state.get("actions", [])]
+    except (OSError, ValueError, AttributeError):
+        stamps = []
+    used = sum(1 for t in stamps if t and timedelta(0) <= now - t < timedelta(hours=1))
+    return {"route": cfg.worker_pattern, "used": used, "max": cfg.max_per_hour, "at_cap": used >= cfg.max_per_hour}
 
 
 def budget(board: Board, project: str, now: datetime) -> Optional[dict]:
@@ -299,7 +317,7 @@ def _apply_demand(rows: list, waiting: list, now: datetime, stop: Optional[dict]
             row.state = STATE_STOPPED
         if row.service not in DEMAND or row.state == STATE_STOPPED:
             continue
-        held = [r for r in waiting if row.service in r["services"] and (r["age_minutes"] or 0) > (row.period or 0)]
+        held = [r for r in waiting if not r["shadow"] and row.service in r["services"] and (r["age_minutes"] or 0) > (row.period or 0)]
         silent = [r for r in held if row.last is None or row.last < now - timedelta(minutes=r["age_minutes"])]
         row.state = STATE_STALE if silent else STATE_IDLE if not waiting else STATE_OK
 
@@ -323,4 +341,5 @@ def build(name: str, records: Path, projects_file: Optional[Path] = None, now: O
         holds = {}
     return Report(name, now, rows, waiting, stop, stop_writes.reason(project=name, records=records),
                   budget(board, name, now), holds, cfg, records,
-                  unnamed_tools=lane_doc_sync.missing(proj.root, proj.lane_docs) if proj.lane_docs else [])
+                  unnamed_tools=lane_doc_sync.missing(proj.root, proj.lane_docs) if proj.lane_docs else [],
+                  shadow_cap=keeper_cap(board, now))

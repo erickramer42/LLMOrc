@@ -3,19 +3,20 @@
 import hashlib
 import json
 import logging
-import re
 import time
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from agent_tools import prose_tells
 from tasks import (
+    job_guard,
     kinds,
+    post_text,
     pr_answers,
     pr_carry,
     pr_escalate,
     pr_groups,
     pr_hand_check,
+    pr_hosted,
     pr_intent,
     pr_moves,
     pr_pair,
@@ -23,16 +24,16 @@ from tasks import (
     pr_rules,
     pr_settled,
     pr_verify,
+    text_stand_in,
 )
 from tasks.board import CLAIMED, DONE, FAILED, OPEN, WITHDRAWN, Board, TaskError, _now
+from tasks.pr_body import APPROVE, COMMENT, MENTION, REQUEST_CHANGES, _code, _standing, line_of, render
 from tasks.pr_github import Checks, GitHub, NotGreen
 from tasks.pr_rules import pr_records
-from tasks.projects import STDIO, Project, ProjectError, load_project, worker_matches
+from tasks.projects import Project, ProjectError, load_project
 
 log = logging.getLogger(__name__)
-APPROVE, REQUEST_CHANGES, COMMENT = "APPROVE", "REQUEST_CHANGES", "COMMENT"
 QUESTION = "Pull request #{n}. Report the defects this change brings in."
-MENTION = re.compile(r"@(?=[A-Za-z0-9])")
 FULL_READ_LABELS = frozenset({"safety", "abi"})
 DELTA_WHOLE = "every changed file (the read was a delta)"
 CHECKS_POLL_S = 30.0
@@ -68,9 +69,12 @@ def decide(view: dict, confirmed: Iterable[int] = ()) -> Tuple[Optional[str], st
     result = view["result"]
     if result["blockers"]:
         return REQUEST_CHANGES, ""
+    if result.get("settled_only"):
+        return COMMENT, ("A blocker is settled by a comment only, so it stands until a person's hand check "
+                         "refutes it: this is not an approval.")
     if set(result.get("unchecked") or []) - set(confirmed):
-        return COMMENT, ("A second model's check of a blocker gave no verdict, so it is kept "
-                         "as a concern and this is not an approval.")
+        return COMMENT, ("A second model's check of a blocker gave no verdict, so this is not "
+                         "an approval.")
     if {u["finding"] for u in result["unverified"]} - set(confirmed):
         return COMMENT, ("Not every quote could be checked against the code, "
                          "so this is not an approval.")
@@ -148,12 +152,17 @@ def post_attribution(gh: GitHub, proj: Project, number: int, head: str,
                      matches: List[Tuple[str, str]], event: str = COMMENT) -> dict:
     """Posts the review, a COMMENT by default, that names each refused line
     and where it is."""
+    return _post(gh, proj, number, head, event, attribution_body(proj, matches))
+
+
+def attribution_body(proj: Project, matches: List[Tuple[str, str]]) -> str:
     lines = [f"Not approved: this pull request carries text that {proj.name} refuses in a "
              "pull request (attribution). Remove each line below; the title and body can be "
              "edited without a push, a commit message needs a new commit. The approval is "
              "checked again on the next pass, with no new read.", ""]
     lines += [f"- {where}: {_code(line)}" for where, line in matches]
-    return _post(gh, proj, number, head, event, MENTION.sub("&#64;", "\n".join(lines)))
+    return MENTION.sub("&#64;", "\n".join(lines))
+
 
 def attribution_digest(matches: List[Tuple[str, str]]) -> str:
     return hashlib.sha256(json.dumps(matches).encode("utf-8")).hexdigest()
@@ -172,15 +181,7 @@ def recheck(gh: GitHub, proj: Project, number: int, head: str, path: Path,
     except Attributed as exc:
         matches = exc.matches
     if matches:
-        where = ", ".join(w for w, _ in matches)
-        digest = attribution_digest(matches)
-        if hold and hold["digest"] == digest:
-            return f"blocked: refused text in {where}; the REQUEST_CHANGES naming it is posted"
-        posted = post_attribution(gh, proj, number, head, matches, REQUEST_CHANGES)
-        record["attribution_hold"] = {"digest": digest, "matches": [list(m) for m in matches]}
-        record.setdefault("attribution_reviews", []).append(posted)
-        _save(path, record)
-        return f"posted: REQUEST_CHANGES at {head[:12]}, refused text in {where} after the approval"
+        return _retract(gh, proj, number, head, path, record, matches)
     if not hold:
         return None
     if gh.pull(number)["draft"]:
@@ -197,97 +198,28 @@ def recheck(gh: GitHub, proj: Project, number: int, head: str, path: Path,
     return f"reapproved: {head[:12]} again, the refused text is gone"
 
 
-def _code(text: str) -> str:
-    fence = "`" * (max((len(r) for r in re.findall(r"`+", text)), default=0) + 1)
-    return f"{fence} {text} {fence}"
-
-
-def line_of(text: Optional[str], quote: str) -> Optional[int]:
-    """The line where a quote starts in a file's text, or None."""
-    if not text:
-        return None
-    at = text.find(quote)
-    if at >= 0:
-        return text.count("\n", 0, at) + 1
-    first = next((q.strip() for q in quote.splitlines() if q.strip()), "")
-    for n, line in enumerate(text.splitlines(), 1):
-        if first and line.strip() == first:
-            return n
-    return None
-
-
-def _fenced(text: str) -> str:
-    runs = [len(r) for r in re.findall(r"`+", text)]
-    fence = "`" * max(3, max(runs, default=0) + 1)
-    return "\n".join("  " + line for line in [fence, *text.splitlines(), fence])
-
-
-def _item(item: dict, show: Callable[[str], Optional[str]], with_quote: bool) -> str:
-    line = line_of(show(item["file"]), item["quote"])
-    where = f"{item['file']}:{line}" if line else item["file"]
-    out = f"- `{where}`: {item['claim']}"
-    return out + "\n\n" + _fenced(item["quote"]) if with_quote else out
-
-
-def render(view: dict, event: str, why: str, show: Callable[[str], Optional[str]],
-           confirmed: Iterable[Tuple[dict, str]] = (),
-           refuted: Iterable[Tuple[dict, str]] = (), extra: Iterable[str] = (),
-           reread: Optional[Tuple[str, List[Tuple[dict, dict]]]] = None,
-           earlier: Iterable[Tuple[dict, dict]] = (), moved: Iterable[str] = ()) -> str:
-    """The review's body: what was read, why, the blockers with their quotes,
-    the concerns that stand, each unverified concern checked by hand with
-    how, each blocker and concern refuted by hand with how, each concern an
-    earlier re-read at the head refuted with its row's how, each concern a re-read
-    refuted with its reason and quote, then the extra lines."""
-    diff = view.get("diff") or {}
-    out = [f"Reviewed {view['commit'][:12]} against {str(diff.get('base', ''))[:12]}: "
-           f"{diff.get('changed_lines')} changed lines in {diff.get('changed_files')} files, "
-           f"{pr_pair.readers(view, _reader)}."]
-    if why:
-        out += ["", why]
-    result = view.get("result") or {}
-    if result.get("blockers"):
-        out += ["", "Blockers:", ""] + [_item(i, show, True) for i in result["blockers"]]
-    refuted, earlier = list(refuted), list(earlier)
-    dropped = reread[1] if reread else []
-    concerns = _standing(result.get("concerns") or [],
-                         refuted + earlier + [(c, "") for c, _ in dropped])
-    if concerns:
-        out += ["", "Concerns:", ""] + [_item(i, show, False) for i in concerns]
-    confirmed = list(confirmed)
-    if confirmed:
-        out += ["", "Concerns the board could not check, checked by hand at this head:", ""]
-        out += [_item(i, show, False) + f" Checked: {how}" for i, how in confirmed]
-    for severity, title in (("blocker", "Blockers"), ("concern", "Concerns")):
-        rows = [(i, how) for i, how in refuted if i["severity"] == severity]
-        if rows:
-            out += ["", f"{title} refuted by hand at this head:", ""]
-            out += [_item(i, show, False) + f" Refuted: {how}" for i, how in rows]
-    if earlier:
-        out += ["", "Concerns a re-read refuted earlier at this head:", ""]
-        out += [_item(i, show, False) + f" Refuted: {r['how']}" for i, r in earlier]
-    if dropped:
-        out += ["", "Concerns the owner decided after the review:" if reread[0] == "pr-decide"
-                else f"Concerns the re-read {reread[0]} refuted after the author's reply:", ""]
-        out += [_item(c, show, False) + f" Refuted from `{r['file']}`: {r['reason']}\n\n"
-                + _fenced(r["quote"]) for c, r in dropped]
-    extra = list(extra)
-    out += extra
-    if event == APPROVE and not concerns and not confirmed and not extra:
-        out += ["", "No defects found."]
-    out += list(moved)
-    return MENTION.sub("&#64;", "\n".join(out))
-
-
-def _standing(concerns: List[dict], refuted: Iterable[Tuple[dict, str]]) -> List[dict]:
-    gone = {item["finding"] for item, _ in refuted}
-    return [c for c in concerns if c["finding"] not in gone]
-
-
-def _reader(worker: Optional[str]) -> str:
-    if not worker:
-        return "no worker"
-    return "a local MCP client (stdio)" if worker_matches(worker, STDIO) else f"`{worker}`"
+def _retract(gh: GitHub, proj: Project, number: int, head: str, path: Path, record: dict,
+             matches: List[Tuple[str, str]]) -> str:
+    """Posts the REQUEST_CHANGES naming refused text found after the approval, once per text. One the text check
+    holds is saved as the hold with the fixed-words review posted in its place (fixed), so the head is never read as
+    approved while that blocks it; the named one posts once a person releases its text."""
+    where, digest = ", ".join(w for w, _ in matches), attribution_digest(matches)
+    hold, body = record.get("attribution_hold"), attribution_body(proj, matches)
+    if hold and hold["digest"] == digest and not (hold.get("fixed") and post_text.passes(body)):
+        held = " is held for a person, the fixed words posted in its place" if hold.get("fixed") else " is posted"
+        return f"blocked: refused text in {where}; the REQUEST_CHANGES naming it{held}"
+    entry = {"digest": digest, "matches": [list(m) for m in matches]}
+    try:
+        posted = _post(gh, proj, number, head, REQUEST_CHANGES, body)
+    except post_text.TextHeld as held:
+        record["attribution_hold"] = {**entry, "fixed": held.standing}
+        record.setdefault("attribution_reviews", []).append(held.standing)
+        _save(path, record)
+        raise
+    record["attribution_hold"] = entry
+    record.setdefault("attribution_reviews", []).append(posted)
+    _save(path, record)
+    return f"posted: REQUEST_CHANGES at {head[:12]}, refused text in {where} after the approval"
 
 
 def record_path(board: Board, repo: str, number: int, head: str) -> Path:
@@ -296,19 +228,53 @@ def record_path(board: Board, repo: str, number: int, head: str) -> Path:
 
 
 def _save(path: Path, record: dict) -> None:
+    """Writes the record, dropping a stand-in for a held review that a review posted since supersedes
+    (text_stand_in.settle)."""
+    text_stand_in.settle(record)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(record, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
-def _post(gh: GitHub, proj: Project, number: int, head: str, event: str, body: str) -> dict:
+def _post(gh: GitHub, proj: Project, number: int, head: str, event: str, body: str, restored: bool = False) -> dict:
+    """The posted review. One the text check holds posts nothing and raises TextHeld (its event named) before its
+    route saves anything of it, a held REQUEST_CHANGES posting fixed words in its place (standing); pr-watch keeps
+    its stand-in in the head record (text_stand_in), and once a person releases it the route runs again from the
+    record, the text check letting that very body through; restored marks it (pr_hosted.mark)."""
+    _denied(proj, body)
+    try:
+        post_text.check(f"the {event} review at {head[:12]}", body)
+    except post_text.TextHeld as held:
+        if event == REQUEST_CHANGES:
+            held.standing = _post_fixed(gh, number, head)
+        held.at, held.event = (proj.name, int(number), head), event
+        raise
+    review_id = gh.post_review(number, head, event, body)
+    post_text.sent(body, event)
+    return {"event": event, "id": review_id, "posted_utc": _now(), "body": body, **pr_hosted.mark(restored)}
+
+
+def _denied(proj: Project, body: str) -> None:
     if any(p.search(body) for p in proj.deny_patterns()):
         raise TaskError(f"the review matches {proj.name}'s denylist; nothing was posted")
-    review_id = gh.post_review(number, head, event, body)
-    posted = {"event": event, "id": review_id, "posted_utc": _now(), "body": body}
-    slop = [{"line": f.line, "rule": f.rule, "text": f.text} for f in prose_tells.check_review(body)]
-    if slop:
-        posted["slop"] = slop
-    return posted
+
+
+def _post_fixed(gh: GitHub, number: int, head: str) -> dict:
+    """A held REQUEST_CHANGES still asks for changes on GitHub, in fixed words with no model or project text, so no
+    approval stands and the pull request stays blocked while a person reads the held text. The one this hold posted
+    (post_text.standing_id) is kept rather than posted twice while GitHub still lists it at the head in those words
+    as requesting changes, with no later review by its account; any other is never taken for it."""
+    body = post_text.fixed(number)
+    standing = post_text.standing_id()
+    listed = gh.reviews(number) if standing is not None else []
+    at = next((k for k, r in enumerate(listed) if r.get("id") == standing), None)
+    if at is not None:
+        mine, login = listed[at], (listed[at].get("user") or {}).get("login")
+        if ((mine.get("commit_id"), mine.get("body"), mine.get("state")) == (head, body, "CHANGES_REQUESTED")
+                and login and not any((r.get("user") or {}).get("login") == login for r in listed[at + 1:])):
+            return {"event": REQUEST_CHANGES, "id": standing, "posted_utc": _now(), "body": body}
+    post_text.check(f"the fixed REQUEST_CHANGES at {head[:12]}", body)
+    return {"event": REQUEST_CHANGES, "id": gh.post_review(number, head, REQUEST_CHANGES, body),
+            "posted_utc": _now(), "body": body}
 
 
 def _open_pull(gh: GitHub, number: int) -> dict:
@@ -405,41 +371,52 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
                 "Split the change to get a review.")
         record["review"] = _post(gh, proj, number, head, COMMENT, body)
     else:
-        made = _checkout(proj, number, head)
-        try:
-            payload = {"base": record.get("delta_from", base),
-                       "files": pr_settled.rule_files(proj, record),
-                       "question": pr_intent.question(QUESTION, number, record.get("design_intent"),
-                                                      pr_intent.decided(proj, record)),
-                       "earlier": record.get("earlier_findings") or [],
-                       **_delta_replies(proj, records, record, replies),
-                       **_unread_first(board, proj, records, record, changed),
-                       **({"moves": cut["payload"]} if cut else {})}
-            if grouped:
-                out, record["group_tasks"] = _post_groups(board, project, number, head, payload,
-                                                          grouped["groups"])
-            elif sides:
-                out = board.submit_pair(kinds.LARGE_DIFF_READ, project, head, payload,
-                                        sides, caller=f"pr-{number}")
-                out, record["pair_task"] = out["tasks"][0], out["tasks"][1]["task_id"]
-            else:
-                out = board.submit(kinds.LARGE_DIFF_READ, project, head, payload,
-                                   caller=f"pr-{number}", ahead=record["read"] == "delta")
-        except TaskError:
-            if made:
-                proj.remove_worktree(made, head)
-            raise
-        record["task_id"] = out["task_id"]
-        if cut or grouped:
-            record["moves"] = (cut or grouped)["record"]
-        if made:
-            record["worktree"] = str(made)
-        record.update(_tribunal_shadow(board, proj, number, record, old))
-        record.update(_shadow_copies(board, proj, number, record, old))
+        _start_read(board, project, proj, number, base, record, records, changed, replies,
+                     (cut, grouped, sides), old)
     if old is not None:
         _replaced(board, old, record, earlier)
     _save(path, record)
     return record
+
+
+def _start_read(board: Board, project: str, proj: Project, number: int, base: str, record: dict,
+                records: list, changed: list, replies: list, plan: tuple,
+                old: Optional[dict]) -> None:
+    """Posts the read task (or the pair, or the groups) of a submit into the record,
+    with its worktree, moves and shadow copies; plan is the cut, groups and sides."""
+    cut, grouped, sides = plan
+    head = record["head"]
+    made = _checkout(proj, number, head)
+    try:
+        payload = {"base": record.get("delta_from", base),
+                   "files": pr_settled.rule_files(proj, record),
+                   "question": pr_intent.question(QUESTION, number, record.get("design_intent"),
+                                                  pr_intent.decided(proj, record)),
+                   "earlier": record.get("earlier_findings") or [],
+                   **_delta_replies(proj, records, record, replies),
+                   **_unread_first(board, proj, records, record, changed),
+                   **({"moves": cut["payload"]} if cut else {})}
+        if grouped:
+            out, record["group_tasks"] = _post_groups(board, project, number, head, payload,
+                                                      grouped["groups"])
+        elif sides:
+            out = board.submit_pair(kinds.LARGE_DIFF_READ, project, head, payload,
+                                    sides, caller=f"pr-{number}")
+            out, record["pair_task"] = out["tasks"][0], out["tasks"][1]["task_id"]
+        else:
+            out = board.submit(kinds.LARGE_DIFF_READ, project, head, payload,
+                               caller=f"pr-{number}", ahead=record["read"] == "delta")
+    except TaskError:
+        if made:
+            proj.remove_worktree(made, head)
+        raise
+    record["task_id"] = out["task_id"]
+    if cut or grouped:
+        record["moves"] = (cut or grouped)["record"]
+    if made:
+        record["worktree"] = str(made)
+    record.update(_tribunal_shadow(board, proj, number, record, old))
+    record.update(_shadow_copies(board, proj, number, record, old))
 
 
 def _post_groups(board: Board, project: str, number: int, head: str, payload: dict,
@@ -706,42 +683,50 @@ def _label_holds(view: dict, labels: List[str], event: str, why: str, checked: L
     return event, why, [], []
 
 
-def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
-           wait: float = 0, confirmed: Optional[Dict[int, str]] = None,
-           comment: Optional[str] = None, require_checks: bool = False,
-           refuted: Optional[Dict[int, str]] = None,
-           reread: Optional[Tuple[str, List[Tuple[dict, dict]]]] = None,
-           read_by_hand: Optional[Tuple[List[str], str]] = None, full_read: bool = False,
-           hand_gate: bool = False) -> dict:
-    """Posts the review of the pull request's head once its task is answered;
-    before that, returns the task's state. Confirmed findings replace a
-    COMMENT posted for them; refuted findings replace a COMMENT or a
-    REQUEST_CHANGES, and those refuted earlier at the head stay refuted; a
-    REQUEST_CHANGES stays posted unless a blocker was refuted. A blocker a
-    hand check at the head refuted (pr_hand_check) is a concern; with
-    hand_gate, a blocker with no hand check there posts nothing and the
-    record comes back with it in hand_waiting. A re-read, its task and each
-    (concern, refuting item), replaces either whatever the outcome (pr_reread).
-    A full read by hand, (files or ["all"], how), kept at the head (pr_rules.hand_read), or
-    with full_read the answer of the full read (pr_full_read), replaces the COMMENT of a
-    safety or abi read in part; one by hand also lifts that of files the note left unnamed
-    (ADR-0054). A comment reason turns an APPROVE into a COMMENT that states it, and never
-    raises an event. With require_checks, an APPROVE waits within `wait` for every check to
-    pass, raising NotGreen instead when one fails, is pending or none ran. An approval a
-    resolution read carries (pr_carry.approval) skips the label holds."""
+def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None, **kw) -> dict:
+    """Posts the review of the pull request's head (_review). Run by hand, outside a pr-watch pass, the text a
+    person released at the head passes the text check as in a pass, the head's record read as a pass reads it, so
+    the same command posts it once released and reuses the fixed-words review the hold posted."""
+    proj = github_project(board, project)
+    gh = gh or GitHub(proj.github)
+    if post_text.in_pass():
+        return _review(board, project, number, gh, **kw)
+    head = _open_pull(gh, number)["head"]
+    path = record_path(board, proj.github, number, head)
+    shown = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+    with post_text.released(board.dir.parent, project, number, head, shown):
+        return _review(board, project, number, gh, **kw)
+
+
+def _review(board: Board, project: str, number: int, gh: GitHub,
+            wait: float = 0, confirmed: Optional[Dict[int, str]] = None,
+            comment: Optional[str] = None, require_checks: bool = False,
+            refuted: Optional[Dict[int, str]] = None,
+            reread: Optional[Tuple[str, List[Tuple[dict, dict]]]] = None,
+            read_by_hand: Optional[Tuple[List[str], str]] = None, full_read: bool = False,
+            hand_gate: bool = False) -> dict:
+    """Posts the review of the pull request's head once its task is answered; before that, returns the task's state.
+    Confirmed findings replace a COMMENT posted for them; refuted findings replace a COMMENT or a REQUEST_CHANGES, and
+    those refuted earlier at the head stay refuted; a REQUEST_CHANGES stays posted unless a blocker was refuted. A
+    blocker a hand check at the head refuted (pr_hand_check) is a concern; with hand_gate, a blocker with no hand check
+    there posts nothing and the record comes back with it in hand_waiting. A re-read, its task and each (concern,
+    refuting item), replaces either whatever the outcome (pr_reread). A full read by hand, (files or ["all"], how), kept
+    at the head (pr_rules.hand_read), or with full_read the answer of the full read (pr_full_read), replaces the COMMENT
+    of a safety or abi read in part; one by hand also lifts that of files the note left unnamed (ADR-0054). A comment
+    reason turns an APPROVE into a COMMENT that states it, and never raises an event. With require_checks, an APPROVE
+    waits within `wait` for every check to pass, raising NotGreen instead when one fails, is pending or none ran. An
+    approval a resolution read carries (pr_carry.approval) skips the label holds."""
     if comment is not None and not comment.strip():
         raise TaskError("--comment needs the reason this is not an approval")
     until = time.monotonic() + wait
     proj = github_project(board, project)
-    gh = gh or GitHub(proj.github)
     pull, path, record = _at_head(board, proj, gh, number)
     head = pull["head"]
-    confirmed, refuted = confirmed or {}, refuted or {}
-    if record["review"] and not (confirmed or refuted or reread or read_by_hand or full_read):
+    confirmed, refuted = job_guard.hand_inputs(confirmed, refuted, read_by_hand)
+    again = pr_hosted.again(board, proj.github, record)
+    if _review_posted(record) and not (confirmed or refuted or reread or read_by_hand or full_read or again):
         return record
-    replaces = (COMMENT, REQUEST_CHANGES) if refuted or reread else (COMMENT,)
-    if record["review"] and record["review"]["event"] not in replaces:
-        raise TaskError(f"#{number} at {head[:12]} already has a {record['review']['event']} review")
+    _check_replaces(record, number, head, bool(refuted or reread), again)
     if wait:
         pr_pair.wait(board, record, wait)
     raw = pr_pair.view(board, proj, record, board.get)
@@ -749,7 +734,9 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     view, rows = pr_verify.apply(board, proj, record, raw, bool(labels), set(confirmed))
     view, gone, kept = pr_rules.refutations(board, view, record, refuted, confirmed)
     pr_settled.settle(board, proj, gh, pull, record, view)
-    view, rows, waits = pr_hand_check.gate(board, proj.github, record, view, rows, hand_gate)
+    before = record.get("release")
+    view, rows, waits = pr_hand_check.gate(board, proj.github, record, view, rows, hand_gate,
+                                           pr_verify.releaser(board, proj, record, pull, bool(labels), hand_gate))
     checked = _confirmations(board, raw, confirmed)
     hand, missing = pr_rules.hand_read(proj, record, view, read_by_hand)
     view, unnamed = pr_rules.lift_unnamed(view, hand)
@@ -757,7 +744,7 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     dropped = pr_rules.dropped(kept, reread)
     event, why = decide(view, set(confirmed) | set(refuted) | {c["finding"] for c, _ in dropped})
     if event is None or waits:
-        return {**record, "state": view["state"], **({"hand_waiting": waits} if waits else {})}
+        return _not_posted(path, record, before, view, waits)
     if (checked or gone) and event != APPROVE and not reread:
         raise TaskError(f"the hand checks leave this review a {event}: {why}")
     carried = pr_carry.approval(board, gh, number, record) if event == APPROVE else []
@@ -770,27 +757,72 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     event, why, escalated = _escalated(board, proj.github, number, record,
                                        *_lowered(event, why, comment, pull["draft"]))
     _known_readers(proj, number, view)
+    note, why = _approval_note(gh, proj, number, head, event, why, until, require_checks)
+    show = _shower(proj, head)
+    if record["review"] and not text_stand_in.unposted(record):
+        record.setdefault("earlier", []).append(record["review"])
+    record["worker"] = view.get("worker")
+    extra = _extra_lines(board, proj, number, rows, show, hand, view, why) + carried
+    record["review"] = _post_standing(gh, proj, number, head, event,
+                                      render(view, event, why, show, checked, gone, extra, reread, kept,
+                                             moved=pr_moves.lines(record)),
+                                      pr_rules.standing_items(view, gone + dropped, rows.get("unread_quotes") or []),
+                                      again or pr_hosted.marked(record))
+    text_stand_in.replaced(record)
+    pr_rules.keep_refuted(record, in_part, gone, reread, hand, kept)
+    pr_rules.keep(board, record, view, rows, gone + dropped)
+    pr_pair.settle(board, record, view)
+    _note(record, note, escalated, owner, labels)
+    _save(path, record)
+    return record
+
+
+def _post_standing(gh: GitHub, proj: Project, number: int, head: str, event: str, body: str,
+                   items: List[dict], restored: bool = False) -> dict:
+    """Posts the review (_post); one the text check holds carries the items that stand after it (items), which its
+    stand-in keeps as the posted review's record would (text_stand_in)."""
+    try:
+        return _post(gh, proj, number, head, event, body, restored)
+    except post_text.TextHeld as held:
+        held.items = items
+        raise
+
+
+def _review_posted(record: dict) -> bool:
+    """Whether the record has a posted review, a stand-in for one that never posted (text_stand_in) being none."""
+    return bool(record["review"]) and not text_stand_in.unposted(record)
+
+
+def _check_replaces(record: dict, number: int, head: str, replaces_changes: bool, restored: bool) -> None:
+    """Refuses to replace a posted review the call may not replace; a stand-in for a review that never posted
+    (text_stand_in), or one standing on a stored pre-hc5 hosted demotion (restored), is no refusal."""
+    replaces = (COMMENT, REQUEST_CHANGES) if replaces_changes else (COMMENT,)
+    if _review_posted(record) and record["review"]["event"] not in replaces and not restored:
+        raise TaskError(f"#{number} at {head[:12]} already has a {record['review']['event']} review")
+
+
+def _not_posted(path: Path, record: dict, before: Optional[dict], view: dict, waits: List[dict]) -> dict:
+    """The record of a review that posts nothing yet; a release entry the hand-check gate wrote is saved."""
+    if waits and record.get("release") != before:
+        _save(path, {**json.loads(path.read_text(encoding="utf-8")), "release": record["release"]})
+    return {**record, "state": view["state"], **({"hand_waiting": waits} if waits else {})}
+
+
+def _approval_note(gh: GitHub, proj: Project, number: int, head: str, event: str, why: str,
+                   until: float, require_checks: bool) -> Tuple[str, str]:
     note = check_attribution(gh, proj, number) if event == APPROVE else ""
     if event == APPROVE and require_checks:
         passed = _green(gh, head, until, proj.unrun_cancels).passed_text()
         why = passed[0].upper() + passed[1:] + "."
-    show = _shower(proj, head)
-    if record["review"]:
-        record.setdefault("earlier", []).append(record["review"])
-    record["worker"] = view.get("worker")
+    return note, why
+
+
+def _extra_lines(board: Board, proj: Project, number: int, rows: dict, show: Callable[[str], Optional[str]],
+                 hand, view: dict, why: str) -> List[str]:
     rows["seen"] = pr_rules.last_followups(proj.github,
                                            [r for _, r in pr_records(board, proj.github, number)])
-    extra = (pr_verify.body_lines(rows, lambda f, q: line_of(show(f), q)) + pr_rules.hand_lines(hand)
-             + pr_rules.unread_lines(view, why) + carried)
-    record["review"] = _post(gh, proj, number, head, event,
-                             render(view, event, why, show, checked, gone, extra, reread, kept,
-                                    moved=pr_moves.lines(record)))
-    pr_rules.keep_refuted(record, in_part, gone, reread, hand, kept)
-    pr_rules.keep(board, record, view, rows, gone + dropped)
-    pr_pair.settle(board, record, view)
-    _note(record, note, escalated, owner)
-    _save(path, record)
-    return record
+    return (pr_verify.body_lines(rows, lambda f, q: line_of(show(f), q)) + pr_rules.hand_lines(hand)
+            + pr_rules.unread_lines(view, why))
 
 
 def _at_head(board: Board, proj: Project, gh: GitHub, number: int) -> Tuple[dict, Path, dict]:
@@ -799,7 +831,7 @@ def _at_head(board: Board, proj: Project, gh: GitHub, number: int) -> Tuple[dict
     path = record_path(board, proj.github, number, pull["head"])
     if not path.is_file():
         raise TaskError(f"no read of #{number} at its head {pull['head'][:12]}: run pr-submit")
-    return pull, path, json.loads(path.read_text(encoding="utf-8"))
+    return pull, path, pr_hosted.restored(json.loads(path.read_text(encoding="utf-8")))
 
 
 def draft_clean(review: Optional[dict]) -> bool:
@@ -847,7 +879,9 @@ def _known_readers(proj: Project, number: int, view: dict) -> None:
 
 
 def _note(record: dict, note: str, escalated: Optional[List[str]] = None,
-          owner: Sequence[int] = ()) -> None:
+          owner: Sequence[int] = (), labels: Sequence[str] = ()) -> None:
+    if labels:
+        record["review"]["labels"] = list(labels)
     if escalated is not None:
         record["review"]["escalated"] = {"rounds": escalated}
     if owner:

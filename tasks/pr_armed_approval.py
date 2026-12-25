@@ -3,8 +3,9 @@
 import json
 from typing import Optional
 
-from tasks import pr_owner_approval, pr_pair, pr_review
+from tasks import dispatch_acts, pr_hosted, pr_owner_approval, pr_pair, pr_review, pr_rules, text_stand_in
 from tasks.board import DONE, Board, TaskError
+from tasks.dispatch_config import DispatchError
 from tasks.pr_github import GitHub
 from tasks.projects import Project
 
@@ -21,6 +22,28 @@ def _armer(pull: dict, owner: str) -> str:
     return ""
 
 
+def _dispatchers(board: Board, proj: Project, gh: GitHub, number: int) -> str:
+    """Why the arming is the dispatcher's own under the owner's login, or may be, or ""; the dispatcher's action record and
+    GitHub's arm time decide (dispatch_acts). With a dispatch block, a missing record or an unreadable line that may be
+    this pull request's refuses."""
+    try:
+        where = dispatch_acts.state_dir(proj.name, board.projects_file)
+        if where is None:
+            return ""
+        own = dispatch_acts.read(where)
+    except FileNotFoundError:
+        return "the dispatcher's action record is missing, so its arm cannot be told from a person's"
+    except (DispatchError, OSError) as exc:
+        return f"the dispatcher's action record cannot be read, so its arm cannot be told from a person's: {exc}"
+    enabled = gh.armed_at(number)
+    who = dispatch_acts.who_armed(own, number, enabled)
+    if who == dispatch_acts.UNKNOWN:
+        return f"the dispatcher's action record cannot say who armed it ({dispatch_acts.why_unknown(own, number, enabled)})"
+    if who == dispatch_acts.OURS:
+        return "the dispatcher armed auto-merge under the owner's login, which is not a person's arm"
+    return ""
+
+
 def _blocked(board: Board, proj: Project, record: dict) -> str:
     """Why a blocker may stand at the record's head, or "" when none does."""
     review = record["review"]
@@ -32,7 +55,11 @@ def _blocked(board: Board, proj: Project, record: dict) -> str:
         return "refused text holds the approval of this head"
     if "standing" not in record:
         return "the record lists no standing items"
-    if any(item.get("severity") != "concern" for item in record["standing"]):
+    if pr_hosted.needs_review(record):
+        return "the review stands on a hosted answer that demoted a blocker, so the head is reviewed again"
+    if pr_rules.stale_rules(record):
+        return f"the review predates review rules {pr_rules.REVIEW_RULES}, so a read under them comes first"
+    if any(item.get("severity") != "concern" for item in pr_hosted.restored(record)["standing"]):
         return "a blocker stands at this head"
     if pr_pair.view(board, proj, record)["state"] != DONE:
         return "the read at this head is not done"
@@ -42,7 +69,8 @@ def _blocked(board: Board, proj: Project, record: dict) -> str:
 def _refusal(board: Board, proj: Project, gh: GitHub, pull: dict, record: dict) -> str:
     """Why the arming does not approve this head, or "" when it does; the head is
     read again last, so a push after the checks is caught."""
-    why = _armer(pull, proj.owner) or _blocked(board, proj, record)
+    why = (text_stand_in.refusal_or_hold(board.dir.parent, proj.name, pull["number"], record) or _armer(pull, proj.owner) or _dispatchers(board, proj, gh, pull["number"])
+           or _blocked(board, proj, record))
     if why:
         return why
     got = gh.checks(pull["head"], proj.unrun_cancels)
@@ -51,7 +79,7 @@ def _refusal(board: Board, proj: Project, gh: GitHub, pull: dict, record: dict) 
     now = gh.pull(pull["number"])
     if now["head"] != pull["head"]:
         return f"the head moved to {now['head'][:12]}"
-    return _armer(now, proj.owner)
+    return _armer(now, proj.owner) or _dispatchers(board, proj, gh, pull["number"])
 
 
 def _earlier(gh: GitHub, number: int, head: str, review: dict) -> Optional[dict]:
@@ -96,7 +124,7 @@ def step(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
         body = BODY.format(head=head[:12], owner=proj.owner, passed=passed)
         posted = pr_review._post(gh, proj, number, head, pr_review.APPROVE, body)
     record.setdefault("earlier", []).append(review)
-    record["review"] = {**posted, "armed_by": pull["armed_by"]}
+    record["review"] = {**posted, "armed_by": pull["armed_by"], **pr_rules.rules_of(review)}
     pr_review._save(path, record)
     pr_owner_approval.record(board, proj.github, number, head,
                              {"via": "auto-merge", "armed_by": pull["armed_by"],

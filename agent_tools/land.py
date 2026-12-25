@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
 from agent_tools import affected, health, importers, owner, review, roadmap
-from tasks import stop_writes
+from tasks import profile_pin, stop_writes
 from tasks.board import records_dir
 from tasks.projects import projects_path
 
@@ -43,7 +43,7 @@ class Config:
 def config(proj) -> Config:
     """The project's land block in projects.json: worktree, the commit worktree's folder, services, each {name, match, task} (a command-line fragment to stop and the scheduled task that starts it again), and restart_on, the path prefixes whose change restarts them."""
     try:
-        entry = json.loads(projects_path().read_text(encoding="utf-8"))["projects"][proj.name]
+        entry = json.loads(profile_pin.read_path(projects_path()).read_text(encoding="utf-8"))["projects"][proj.name]
     except (OSError, ValueError, KeyError):
         raise LandError(f"cannot read {proj.name}'s entry in projects.json") from None
     block = entry.get("land")
@@ -75,6 +75,12 @@ def _last(out: str) -> str:
     return lines[-1].strip() if lines else "no output"
 
 
+def _names(key: str, names) -> bool:
+    def flat(text: str) -> str:
+        return "-" + re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") + "-"
+    return any(flat(key) in flat(n) for n in names)
+
+
 class Lander:
     def __init__(self, proj, cfg: Config, branch: str, item: str, apply: bool, run: Run = _run,
                  find_affected: Callable = affected.find, say: Callable[[str], None] = print,
@@ -85,7 +91,7 @@ class Lander:
         self.apply, self.run, self.find, self.say = apply, run, find_affected, say
         self.webhook_line = webhook_line or self.health_line
         self.root, self.tree = str(proj.root), cfg.worktree
-        self.n, self.sha, self.changed = 0, "", []
+        self.n, self.sha, self.head, self.changed, self.landed = 0, "", "", [], False
 
     def step(self, text: str) -> None:
         self.n += 1
@@ -113,9 +119,26 @@ class Lander:
             raise Stop(f"merging origin/dev conflicts in {', '.join(files) or _last(out)}: merge it by hand")
         self.changed = self.need("git diff", self.git("diff", "--name-only", "origin/dev", "HEAD")).splitlines()
         if not self.changed:
-            raise Stop(f"{self.branch} adds nothing to origin/dev")
+            return self.resume()
         self.sha = self.need("git rev-parse", self.git("rev-parse", "HEAD"))
         self.step(f"merged origin/dev into origin/{self.branch}: {len(self.changed)} files, head {self.sha[:12]}")
+
+    def pull_merged(self) -> bool:
+        code, out = self.run(["gh", "pr", "list", "--repo", self.proj.github, "--head", self.branch, "--state", "merged",
+                              "--json", "number"], self.root, None)
+        try:
+            return code == 0 and bool(json.loads(out))
+        except ValueError:
+            return False
+
+    def resume(self) -> None:
+        if self.git("merge-base", "--is-ancestor", f"origin/{self.branch}", "origin/dev")[0] != 0 or not self.pull_merged():
+            raise Stop(f"{self.branch} adds nothing to origin/dev")
+        self.landed = True
+        self.sha = self.need("git rev-parse", self.git("rev-parse", f"origin/{self.branch}"))
+        self.head = self.need("git rev-parse", self.git("rev-parse", "origin/dev"))
+        self.changed = self.need("git diff", self.git("diff", "--name-only", "origin/main", f"origin/{self.branch}")).splitlines()
+        self.step(f"origin/{self.branch} is already on dev at {self.sha[:12]}: resuming after the push")
 
     def test_run(self, label: str, names: List[str]) -> None:
         mcp = [n for n in names if n.startswith("tests_mcp.")]
@@ -163,11 +186,17 @@ class Lander:
         code, out = self.git("push", "origin", "HEAD:refs/heads/dev")
         if code != 0:
             raise Stop(f"push to dev failed, dev untouched: {_last(out)}; run land again")
+        self.pull()
+
+    def pull(self) -> None:
+        if not self.apply:
+            return self.step(f"would fast-forward {self.root} to dev")
         env = dict(os.environ, LLMORC_MAIN_PULL="1")
         code, out = self.git("pull", "--ff-only", "origin", "dev", cwd=self.root, env=env)
         if code != 0:
-            raise Stop(f"dev holds {self.sha[:12]} but the pull in {self.root} failed: {_last(out)}")
-        self.step(f"pushed {self.sha[:12]} to dev and fast-forwarded {self.root}")
+            raise Stop(f"dev holds {self.sha[:12]} but the pull in {self.root} failed: {_last(out)}; fix it, then run land again to mark, clean up and restart")
+        self.step(f"fast-forwarded {self.root} to {self.sha[:12]}" if self.landed
+                  else f"pushed {self.sha[:12]} to dev and fast-forwarded {self.root}")
 
     def lane_item(self, cfg: roadmap.Config) -> str:
         if self.item:
@@ -182,9 +211,10 @@ class Lander:
         held = [i["id"] for i in items if i.get("state") == "doing" and (i.get("taken_utc") or "") >= landed]
         if not held and landed and any(i.get("state") == "doing" for i in items):
             raise roadmap.RoadmapError("no roadmap item marked: pass --item")
-        if len(held) != 1:
-            raise roadmap.RoadmapError(f"{len(held)} doing items for {', '.join(sorted(lanes))}: pass --item")
-        return held[0]
+        named = [key for key in held if _names(key, lanes)]
+        if len(named) != 1:
+            raise roadmap.RoadmapError(f"{len(named)} doing items of {', '.join(sorted(lanes))} match the branch {self.branch}: pass --item")
+        return named[0]
 
     def mark(self) -> None:
         if not self.apply:
@@ -216,12 +246,13 @@ class Lander:
         out.append("remote branch deleted" if code == 0 else f"remote branch stays ({_last(text)})")
         self.step("; ".join(out))
 
-    def pids(self, match: str) -> List[int]:
+    def pids(self, match: str) -> Optional[List[int]]:
+        """The PIDs whose command line holds match; None when the process list could not be read."""
         quoted = match.replace("'", "''")
         script = ("(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*" + quoted
                   + f"*' -and $_.ProcessId -ne $PID -and $_.ProcessId -ne {os.getpid()} }}).ProcessId")
         code, out = self.run(["powershell", "-NoProfile", "-Command", script], self.root, None)
-        return [int(w) for w in out.split() if w.isdigit()] if code == 0 else []
+        return [int(w) for w in out.split() if w.isdigit()] if code == 0 else None
 
     def restart(self) -> None:
         names = ", ".join(s[0] for s in self.cfg.services)
@@ -231,16 +262,23 @@ class Lander:
         if not hit or not self.cfg.services:
             return self.step("no service restart" + ("" if hit else ": no restart path changed"))
         head = self.git("rev-parse", "HEAD", cwd=self.root)
-        if head[0] != 0 or head[1].strip() != self.sha:
-            return self.step(f"no service restart: {self.root} is at {head[1].strip()[:12] or 'unknown'}, not the pushed {self.sha[:12]}")
+        want = self.head or self.sha
+        if head[0] != 0 or head[1].strip() != want:
+            return self.step(f"no service restart: {self.root} is at {head[1].strip()[:12] or 'unknown'}, not the pushed {want[:12]}")
         stopped = []
         for service in self.cfg.services:
             pids = self.pids(service[1])
-            for pid in pids:
-                self.run(["taskkill", "/PID", str(pid), "/F"], self.root, None)
-            stopped.append(len(pids))
+            if pids is None:
+                stopped.append("process list unreadable")
+                continue
+            killed = [p for p in pids if self.run(["taskkill", "/PID", str(p), "/F"], self.root, None)[0] == 0]
+            stopped.append(len(killed) if len(killed) == len(pids)
+                           else f"taskkill refused for {len(pids) - len(killed)} of {len(pids)} processes")
         out = []
         for (name, _match, task), count in zip(self.cfg.services, stopped):
+            if isinstance(count, str):
+                out.append(f"{name}: not restarted, {count}: restart it by hand")
+                continue
             code, text = self.run(["schtasks", "/Run", "/TN", task], self.root, None)
             out.append(f"{name}: stopped {count}, " + ("started" if code == 0 else f"task {task} did not start ({_last(text)})"))
         self.step("; ".join(out))
@@ -266,7 +304,8 @@ class Lander:
 
     def land(self) -> str:
         try:
-            for part in (self.merge, self.checks, self.push, self.mark, self.cleanup, self.restart):
+            self.merge()
+            for part in ((self.pull,) if self.landed else (self.checks, self.push)) + (self.mark, self.cleanup, self.restart):
                 part()
         except Stop as exc:
             self.step(f"stopped: {exc}")

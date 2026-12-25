@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tasks import pr_hand_check, pr_notify, pr_owner_approval, stop_writes  # noqa: E402
+from tasks import post_text, pr_hand_check, pr_notify, pr_owner_approval, pr_watch, stop_writes, text_stand_in  # noqa: E402
 from tasks.board import Board, _now  # noqa: E402
 from tasks.pr_github import TOKEN_VAR, Checks, GitHub  # noqa: E402
 from tasks.pr_review import (  # noqa: E402
@@ -157,7 +157,10 @@ def settle(gh: GitHub, proj: Project, number: int, checked: str,
 
 def post(board: Board, proj: Project, gh: GitHub, pull: dict, got: Checks, body: str) -> str:
     """Approves the head with the hand check's body, under the standing rule,
-    and records the review; returns the line."""
+    and records the review; returns the line. A body the text check holds posts
+    nothing and changes no record: the pull request is held for a person, and
+    CallBack says so; once released, the same run posts it, as the text a person
+    released at the head passes the check (post_text.released)."""
     number, head = pull["number"], pull["head"]
     note = check_attribution(gh, proj, number)
     path = record_path(board, proj.github, number, head)
@@ -171,13 +174,23 @@ def post(board: Board, proj: Project, gh: GitHub, pull: dict, got: Checks, body:
     prior = record.get("review")
     if prior and prior["event"] != COMMENT:
         raise CallBack(f"#{number} at {head[:12]} already has a {prior['event']} review")
+    unposted = text_stand_in.refusal_or_hold(board.dir.parent, proj.name, number, record)
+    if unposted:
+        raise CallBack(f"#{number} is not approved: {unposted}")
     now = _open_pull(gh, number)["head"]
     if now != head:
         raise CallBack(moved(head, now))
     rule = standing_rule(proj)
     if prior:
         record.setdefault("earlier", []).append(prior)
-    record["review"] = _post(gh, proj, number, head, APPROVE, body)
+    try:
+        with post_text.released(board.dir.parent, proj.name, number, head, record):
+            record["review"] = _post(gh, proj, number, head, APPROVE, body)
+    except post_text.TextHeld as held:
+        why = pr_watch.note_held(board, held)
+        raise CallBack(f"not approved, {why}. Nothing is posted: a person reads the held text in "
+                       f"{post_text.FILE} and releases it with `python -m tasks pr-hold --project "
+                       f"{proj.name} --pr {number} --release`, and this script run again posts it") from None
     record["approved_at_green"] = {"checked_head": head, "rule_commit": rule,
                                    "checks": got.passed_text()}
     _note(record, note)

@@ -1,6 +1,7 @@
 """The dispatcher's end check, safety check, arming and disarming, fix route, runner and fill, with GitHub, git and the client faked."""
 
 import clean_env  # noqa: F401  # isort: skip
+import json
 import shutil
 import sys
 import tempfile
@@ -14,7 +15,17 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import review  # noqa: E402
-from tasks import dispatch, dispatch_cold, dispatch_end, dispatch_hub, dispatch_job, dispatch_run, dispatch_state  # noqa: E402
+from tasks import (  # noqa: E402
+    dispatch,
+    dispatch_acts,
+    dispatch_cold,
+    dispatch_end,
+    dispatch_hub,
+    dispatch_job,
+    dispatch_run,
+    dispatch_state,
+)
+from tests import dispatch_fakes  # noqa: E402
 from tests.dispatch_fakes import FakeClient, FakeHub, completed, good_evidence, make_config, raw_pull  # noqa: E402
 from tests.dispatch_fakes import result as result_event  # noqa: E402
 
@@ -42,6 +53,12 @@ class Settle(unittest.TestCase):
         hub = FakeHub(raw_pull())
         self.assertEqual(self.run_settle(hub)["state"], "armed")
         self.assertEqual(hub.calls[-2:], ["arm 7", "view 7"])
+
+    def test_the_project_merge_method_reaches_the_arm_call(self):
+        self.cfg = make_config(Path(self.tmp.name), merge_method="squash")
+        hub = FakeHub(raw_pull())
+        self.run_settle(hub)
+        self.assertEqual(hub.methods, ["squash"])
 
     def test_arming_refused_by_github_is_blocked_not_retried(self):
         hub = FakeHub(raw_pull(), arm_works=False)
@@ -74,12 +91,16 @@ class Settle(unittest.TestCase):
         self.assertIn("disarm 7", hub.calls)
         self.assertEqual(out["state"], "held")
 
-    def test_overlapping_files_hold_it_unarmed(self):
+    def test_overlapping_files_or_an_unread_other_pull_request_hold_it_unarmed(self):
         hub = FakeHub(raw_pull(), raw_pull(number=8, files=("src/a.py",)))
-        out = self.run_settle(hub, others=[hub.view(8)])
-        self.assertEqual(out["state"], "held")
-        self.assertIn("#8", out["note"])
-        self.assertNotIn("arm 7", hub.calls)
+        cases = (("shared files", hub.view(8), "shares files with #8"),
+                 ("unread", dispatch_hub.Pull(number=8, state="OPEN", files=[], unread=True), "#8 could not be read"))
+        for name, other, note in cases:
+            with self.subTest(name):
+                out = self.run_settle(hub, others=[other])
+                self.assertEqual(out["state"], "held")
+                self.assertIn(note, out["note"])
+                self.assertNotIn("arm 7", hub.calls)
 
     def test_a_moved_head_is_never_armed_and_disarms_an_armed_one(self):
         for armed in (False, True):
@@ -112,6 +133,62 @@ class EndCheck(unittest.TestCase):
         down.down = True
         self.assertEqual(dispatch_end.end_check(down, {"branch": "dispatch/x"})["state"], "unverified")
 
+    def test_a_pull_request_a_person_readied_ends_done_and_one_the_job_readied_stays_blocked(self):
+        cases = (("another login", ["ann"], "done", "#7 readied by ann"), ("the job's own login", ["job"], "blocked", "#7 is not a draft at exit"),
+                 ("no ready event", [], "blocked", "#7 is not a draft at exit"),
+                 ("the job then a person", ["job", "ann"], "done", "#7 readied by ann"))
+        for name, who, state, note in cases:
+            with self.subTest(name):
+                hub = FakeHub(raw_pull(draft=False, branch="dispatch/x"))
+                hub.readied[7] = who
+                out = dispatch_end.end_check(hub, {"branch": "dispatch/x"})
+                self.assertEqual((out["state"], out["note"]), (state, note))
+                self.assertEqual(out.get("readied_by"), "ann" if state == "done" else None)
+                self.assertEqual(out.get("pr"), 7 if state == "done" else None)
+
+    def test_on_a_pull_request_the_dispatcher_opened_a_ready_by_its_author_login_is_a_persons_unless_on_record(self):
+        at = "2026-12-24T10:00:00Z"
+        cases = (("the owner's hand ready", [], ("owner1", at), "done"),
+                 ("pr-watch's ready on record", [("ready", "2026-12-24T09:58:00Z")], ("owner1", at), "blocked"),
+                 ("a ready on record two hours before, a hand one now", [("ready", "2026-12-24T08:00:00Z")], ("owner1", at), "done"),
+                 ("no time on the event", [("ready", at)], ("owner1", None), "blocked"))
+        for name, acts, event, state in cases:
+            with self.subTest(name):
+                hub = FakeHub(raw_pull(draft=False, branch="dispatch/x", author="owner1"))
+                hub._note(7, "create")
+                hub.acts += [{"pr": 7, "head": None, "action": a, "utc": t} for a, t in acts]
+                hub.readied[7] = [event]
+                out = dispatch_end.end_check(hub, {"branch": "dispatch/x"})
+                self.assertEqual(out["state"], state)
+                self.assertEqual(out.get("readied_by"), "owner1" if state == "done" else None)
+        hub = FakeHub(raw_pull(draft=False, branch="dispatch/x", author="owner1"))
+        hub.readied[7] = [("owner1", at)]
+        self.assertEqual(dispatch_end.end_check(hub, {"branch": "dispatch/x"})["state"], "blocked")
+        down = FakeHub(raw_pull(draft=False, branch="dispatch/x", author="owner1"))
+        down.own = mock.Mock(side_effect=dispatch_hub.HubError("unreadable"))
+        self.assertEqual(dispatch_end.end_check(down, {"branch": "dispatch/x"})["state"], "unverified")
+
+    def test_an_unreadable_record_line_leaves_only_its_pull_request_unverified_under_its_own_message(self):
+        for bad, state in (([7], "unverified"), ([8], "done")):
+            with self.subTest(bad=bad):
+                hub = FakeHub(raw_pull(draft=False, branch="dispatch/x", author="job"))
+                hub.bad = bad
+                hub.readied[7] = [("ann", "2026-12-24T10:00:00Z")]
+                out = dispatch_end.end_check(hub, {"branch": "dispatch/x"})
+                self.assertEqual(out["state"], state)
+                self.assertEqual("line that is not a record" in str(out.get("note")), state == "unverified")
+                self.assertNotIn("GitHub could not be read", str(out.get("note")))
+        mine = [{"pr": 7, "action": "ready", "utc": "not a time"}]
+        self.assertFalse(dispatch_acts.readied(mine, 7, "2026-12-24T10:00:00Z"))
+
+    def test_a_ready_pull_request_with_an_unreadable_ready_event_or_no_author_is_not_done(self):
+        down = FakeHub(raw_pull(draft=False, branch="dispatch/x"))
+        down.readied_by = mock.Mock(side_effect=dispatch_hub.HubError("no actor"))
+        self.assertEqual(dispatch_end.end_check(down, {"branch": "dispatch/x"})["state"], "unverified")
+        nameless = FakeHub({**raw_pull(draft=False, branch="dispatch/x"), "author": None})
+        nameless.readied[7] = ["ann"]
+        self.assertEqual(dispatch_end.end_check(nameless, {"branch": "dispatch/x"})["state"], "blocked")
+
     def test_disarm_is_read_back_and_an_unconfirmed_one_raises(self):
         hub = FakeHub(raw_pull(armed=True))
         dispatch_end.disarm_confirmed(hub, 7)
@@ -126,6 +203,25 @@ class EndCheck(unittest.TestCase):
                           (raw_pull(review="CHANGES_REQUESTED"), "held"), (raw_pull(), None),
                           (raw_pull(rollup=[]), None)):
             self.assertEqual(dispatch_end.trouble(dispatch_hub._pull(pull)), why)
+
+    def test_a_job_red_on_main_starts_no_fix_round_alone_and_is_left_out_of_the_trouble_with_others(self):
+        fuzz = {"status": "COMPLETED", "conclusion": "FAILURE", "name": "fuzz"}
+        unit = {"status": "COMPLETED", "conclusion": "FAILURE", "name": "unit"}
+        main = {"sha": "b" * 40, "jobs": ["fuzz"]}
+        cases = ((dict(rollup=[fuzz]), "no fix round", None), (dict(rollup=[fuzz, unit]), None, "red"),
+                 (dict(rollup=[fuzz], mergeable="CONFLICTING"), None, "conflict"))
+        with tempfile.TemporaryDirectory() as tmp, mock.patch("tasks.main_ci.red_on_main", return_value=main):
+            cfg = make_config(Path(tmp))
+            for kw, note, trouble in cases:
+                with mock.patch("tasks.dispatch_end._hand_blockers", return_value=[]), \
+                        mock.patch("tasks.dispatch_end._review_items", return_value=[]), \
+                        mock.patch("tasks.dispatch_end._text_hold", return_value=[]):
+                    out = dispatch_end._trouble(cfg, FakeHub(), dispatch_hub._pull(raw_pull(**kw)))
+                self.assertEqual(out.get("trouble"), trouble, kw)
+                if note:
+                    self.assertIn(note, out["note"])
+                    self.assertIn("fuzz", out["note"])
+                    self.assertIn("b" * 12, out["note"])
 
     def test_the_report_is_at_most_report_lines_and_names_the_fields(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -142,22 +238,50 @@ class EndCheck(unittest.TestCase):
 
 
 class HubCommands(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.acts = Path(self.tmp.name)
+
     def test_arm_and_disarm_are_the_gh_commands_and_the_stop_switch_comes_first(self):
         run = mock.Mock(return_value=completed("{}"))
-        hub = dispatch_hub.Hub("o/demo", run=run, token="t")
+        hub = dispatch_hub.Hub("o/demo", run=run, acts=self.acts)
         with mock.patch("tasks.stop_writes.reason", return_value=None):
             hub.arm(7)
             hub.disarm(7)
         self.assertEqual(run.call_args_list[0].args[0], ["gh", "pr", "merge", "7", "--repo", "o/demo", "--auto", "--merge"])
-        self.assertEqual(run.call_args_list[1].args[0][-1], "--disable-auto")
+        self.assertEqual(run.call_args_list[1].args[0], ["gh", "pr", "view", "7", "--repo", "o/demo", "--json", "autoMergeRequest"])
+        self.assertEqual(run.call_args_list[2].args[0][-1], "--disable-auto")
         run.reset_mock()
         stopped = mock.patch("tasks.stop_writes.reason", return_value="STOP_WRITES is set")
         with stopped, mock.patch("tasks.stop_writes._append"), self.assertRaises(OSError):
             hub.arm(7)
         run.assert_not_called()
 
+    def test_arm_passes_the_merge_method_flag(self):
+        for method in ("merge", "squash", "rebase"):
+            with self.subTest(method=method):
+                run = mock.Mock(return_value=completed("{}"))
+                hub = dispatch_hub.Hub("o/demo", run=run, acts=self.acts)
+                with mock.patch("tasks.stop_writes.reason", return_value=None):
+                    hub.arm(7, method)
+                self.assertEqual(run.call_args_list[0].args[0][-2:], ["--auto", f"--{method}"])
+
+    def test_a_view_that_lists_fewer_files_than_it_counts_is_unreadable(self):
+        files = [{"path": f"src/f{i}.py"} for i in range(100)]
+        for name, count, ok in (("all listed", 100, True), ("cut at 100", 101, False), ("no count", None, False)):
+            with self.subTest(name):
+                raw = {**raw_pull(), "files": files, **({"changedFiles": count} if count is not None else {})}
+                hub = dispatch_hub.Hub("o/demo", run=mock.Mock(return_value=completed(json.dumps(raw))))
+                if ok:
+                    self.assertEqual(len(hub.view(7)["files"]), 100)
+                else:
+                    with self.assertRaisesRegex(dispatch_hub.HubError, "safety globs cannot read them all"):
+                        hub.view(7)
+        self.assertIn("changedFiles", dispatch_hub.FIELDS)
+
     def test_a_gh_failure_is_a_hub_error(self):
-        hub = dispatch_hub.Hub("o/demo", run=mock.Mock(return_value=completed("", 1, "boom")), token="t")
+        hub = dispatch_hub.Hub("o/demo", run=mock.Mock(return_value=completed("", 1, "boom")))
         with self.assertRaises(dispatch_hub.HubError):
             hub.view(7)
 
@@ -183,7 +307,7 @@ class FixRoute(unittest.TestCase):
         hub = FakeHub(raw_pull(armed=True))
         out, order = self.start(hub, job(state="armed"))
         self.assertIn("started", out)
-        self.assertEqual(order, [["view 7", "disarm 7", "view 7"]])
+        self.assertEqual(order, [["view 7", "view 7", "disarm 7", "view 7"]])
         fix = [r for r in dispatch_state.read_all(self.cfg.state_dir) if r["kind"] == "fix"][0]
         self.assertEqual((fix["round"], fix["pr"], fix["effort"]), (1, 7, "high"))
 
@@ -228,24 +352,47 @@ class Runner(unittest.TestCase):
             return completed("")
         if "rev-parse" in args:
             return completed(HEAD + "\n")
-        if "worktree" in args:
+        if "worktree" in args and "add" in args:
             Path(args[args.index("add") + 3 if "-b" in args else args.index("add") + 3]).mkdir(parents=True, exist_ok=True)
         return completed()
 
-    def go(self, hub, code=0, result=True):
-        rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", False, None)
+    def go(self, hub, code=0, result=True, report=False, said=None, run=None):
+        rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", False, None, report=report)
         rec["lane"] = "dispatch1"
         created = []
 
         def popen(argv, **kw):
-            proc = FakeClient([result_event()] if result else [], code)
+            proc = FakeClient([{**result_event(), "result": said} if said is not None else result_event()] if result else [], code)
             created.extend([(argv, kw), proc.stdin])
             return proc
 
         with mock.patch("tasks.dispatch_job.footer", return_value="You are dispatch1.\n\nTask: x"):
             out = dispatch_run.run_job(self.cfg, mock.Mock(), rec, hub, lambda key, text: self.sent.append(text) or text,
-                                       run=self.git, popen=popen, fill=lambda: self.fills.append(1))
+                                       run=run or self.git, popen=popen, fill=lambda: self.fills.append(1))
         return out, created
+
+    def unpushed(self, args, **kw):
+        return completed("", 1) if "rev-parse" in args and any(str(a).startswith("origin/") for a in args) else self.git(args, **kw)
+
+    def test_a_report_job_ends_reported_with_no_pull_request_and_sends_its_message_cut_to_report_lines(self):
+        hub = FakeHub(raw_pull())
+        message = "\n".join(f"line {n}" for n in range(1, 9))
+        out, _ = self.go(hub, report=True, said=message, run=self.unpushed)
+        self.assertEqual((out["state"], out["pr"], hub.calls), ("reported", None, []))
+        path = Path(out["report_file"])
+        self.assertEqual(path.read_text(encoding="utf-8"), message + "\n")
+        lines = self.sent[0].splitlines()
+        self.assertEqual((len(lines), lines[0], lines[1], lines[-1]), (self.cfg.report_lines, "x report:", "line 1", f"(cut: {path})"))
+        self.assertEqual(self.fills, [1])
+
+    def test_a_report_job_that_says_nothing_or_pushed_its_branch_is_blocked_and_reports_nothing(self):
+        for name, said, run, note in (("nothing said", "", self.unpushed, "no final message"), ("pushed", "commands", self.git, "pushed its branch")):
+            with self.subTest(name):
+                self.sent.clear()
+                out, _ = self.go(FakeHub(raw_pull()), report=True, said=said, run=run)
+                self.assertEqual(out["state"], "blocked")
+                self.assertIn(note, out["note"])
+                self.assertNotIn("report_file", out)
 
     def test_a_job_runs_in_its_worktree_ends_at_a_draft_and_fills_last(self):
         hub = FakeHub(raw_pull(draft=True, branch="dispatch/x"))
@@ -273,7 +420,9 @@ class Runner(unittest.TestCase):
 
     def test_a_job_with_no_pull_request_is_blocked_and_reported(self):
         out, _ = self.go(FakeHub())
-        self.assertEqual((out["state"], out["note"]), ("blocked", "no pull request for the branch"))
+        self.assertEqual(out["state"], "blocked")
+        self.assertTrue(out["note"].startswith("no pull request for the branch: the branch "))
+        self.assertIn("next: ", out["note"])
         self.assertEqual(len(self.sent), 1)
 
 
@@ -292,9 +441,31 @@ class Fill(unittest.TestCase):
         self.said = []
         self.popen = mock.Mock(side_effect=[SimpleNamespace(pid=101), SimpleNamespace(pid=102)])
 
-    def fill(self, dry=False, run=None, free=lambda: 64.0):
+    def fill(self, dry=False, run=None, free=lambda: 64.0, scheduled=False):
         return dispatch.fill(self.cfg, self.said.append, dry, popen=self.popen, run=run or (lambda *a, **k: completed()),
-                             free=free)
+                             free=free, scheduled=scheduled)
+
+    def test_a_scheduled_fill_reads_neither_git_nor_gh_until_a_queued_item_has_a_slot(self):
+        run = mock.Mock(side_effect=lambda *a, **k: completed())
+        self.assertEqual(self.fill(run=run, scheduled=True), 2)
+        self.assertEqual(self.popen.call_count, 2)
+        run.reset_mock()
+        self.said.clear()
+        with mock.patch("agent_tools.lane_status.alive", return_value=True):
+            self.assertEqual(self.fill(run=run, scheduled=True), 0)
+        run.assert_not_called()
+        self.assertEqual(self.said, [])
+        self.cfg = self.cfg._replace(state_dir=self.cfg.state_dir / "other")
+        with mock.patch("tasks.dispatch.lines_of", return_value=["- plain"]):
+            self.assertEqual(self.fill(run=run, scheduled=True), 0)
+        run.assert_not_called()
+        self.assertEqual(self.said, [])
+
+    def test_a_scheduled_fill_with_writes_stopped_says_so_and_starts_nothing(self):
+        with mock.patch("tasks.stop_writes.reason", return_value="STOP_WRITES is set"):
+            self.assertEqual(self.fill(scheduled=True), 0)
+        self.assertEqual(self.said, ["fill starts nothing: STOP_WRITES is set"])
+        self.popen.assert_not_called()
 
     def test_fill_starts_one_runner_per_free_slot_and_no_more(self):
         self.assertEqual(self.fill(), 2)
@@ -339,7 +510,15 @@ class Fill(unittest.TestCase):
         dispatch.status(self.cfg, lines.append, alive=lambda pid: False, every=True)
         self.assertEqual(len(lines), 2)
         self.assertRegex(lines[0], r"^one task0 lost - \d+m$")
-        self.assertEqual(lines[1], "counts: lost 1, unverified 0, failed 0; stops: none; armed after a hand check 0; armed by the owner 0; rechecks 0")
+        self.assertEqual(lines[1], "counts: lost 1, unverified 0, failed 0; stops: none; armed after a hand check 0; armed by the owner 0; answered by a person 0; rechecks 0")
+
+    def test_status_names_who_readied_a_done_jobs_pull_request(self):
+        rec = dispatch_state.new_record("one", "task", "t", "sonnet", "low", False, None)
+        rec.update(state="done", pr=7, readied_by="ann")
+        dispatch_state.write(self.cfg.state_dir, rec)
+        lines = []
+        dispatch.status(self.cfg, lines.append, alive=lambda pid: False, every=True)
+        self.assertRegex(lines[0], r"^one task0 done #7 \d+m; readied by ann$")
 
 
 class Events(unittest.TestCase):
@@ -468,6 +647,10 @@ class Events(unittest.TestCase):
         self.assertEqual(calls[-1][-3:], ["remove", "--force", str(tree)])
         self.assertTrue(all("branch" not in c for c in calls))
         self.assertIn("drop its line from the roadmap", self.sent[0])
+
+
+def setUpModule():
+    dispatch_fakes.unguarded()
 
 
 if __name__ == "__main__":

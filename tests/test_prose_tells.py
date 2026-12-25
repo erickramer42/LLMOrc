@@ -42,6 +42,15 @@ class MarkdownTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(rules(prose_tells.check_markdown(text)), want)
 
+    def test_a_model_or_assistant_name_is_a_finding_in_a_message_outside_a_code_span(self):
+        name = prose_tells.MODEL_NAME
+        for word in ("Claude", "Opus", "Sonnet", "Haiku", "Fable", "Anthropic"):
+            with self.subTest(word):
+                self.assertEqual(rules(prose_tells.check_message(f"fix(x): ask {word}")), [(1, name)])
+                self.assertEqual(rules(prose_tells.check_message(f"fix(x): add it\n\nThe tag `{word}` is set.", subject=True)), [])
+                self.assertEqual(rules(prose_tells.check_markdown(f"Opus scores 86%. A {word} review.\n")), [])
+        self.assertEqual(rules(prose_tells.check_message("fix(x): opusing and a fabled tale")), [])
+
     def test_a_finding_carries_its_fix(self):
         found = prose_tells.check_markdown("It is robust.\n")
         self.assertEqual(found[0].fix, prose_tells.SLOP_FIX)
@@ -51,6 +60,8 @@ class MarkdownTest(unittest.TestCase):
         text = "robust\n```\nrobust\n```\nrobust\n"
         self.assertEqual(rules(prose_tells.check_markdown(text, lines={5})), [(5, "marketing or generated-prose word")])
         self.assertEqual(rules(prose_tells.check_markdown(text, lines={3})), [])
+        after = "```\nrobust\n```\nrobust\n"
+        self.assertEqual(rules(prose_tells.check_markdown(after, lines={4})), [(4, "marketing or generated-prose word")])
 
     def test_a_record_keeps_its_history_and_its_quoted_dashes_and_loses_the_slop_words(self):
         text = f"It was renamed and is robust.\nA \"quoted {DASH} text\" here.\nA bare {DASH} dash.\n"
@@ -58,7 +69,8 @@ class MarkdownTest(unittest.TestCase):
         self.assertEqual(rules(prose_tells.check_markdown("It was renamed.\n", "docs/usage.md")), [(1, "history")])
 
     def test_amended_lines_may_state_history(self):
-        self.assertEqual(prose_tells.check_markdown("Amended 12-01: it was renamed.\n", "docs/decisions/a.md"), [])
+        self.assertEqual(prose_tells.check_markdown("Amended 12-01: it was renamed.\n", "docs/usage.md"), [])
+        self.assertEqual(rules(prose_tells.check_markdown("It was renamed.\n", "docs/usage.md")), [(1, "history")])
 
     def test_evidence_and_a_license_are_never_read(self):
         for path in ("docs/fixtures/a.md", "profiles/p.md", "LICENSE.md"):
@@ -84,6 +96,57 @@ class MessageTest(unittest.TestCase):
         self.assertEqual(rules(prose_tells.check_message(text, subject=False, git_comments=False)),
                          [(2, "marketing or generated-prose word"), (2, "em dash")])
 
+    def test_public_text_rules_hit_in_a_message_and_in_a_review_and_their_near_misses_do_not(self):
+        t = prose_tells
+        cases = [
+            ("versioned model name", t.VERSIONED_NAME, "Reviewed by Fable 5.2 today.", "The id `claude-opus-5-5` is set."),
+            ("versioned model name in a code span", t.VERSIONED_NAME, "Set `Opus 5.5` here.", "Opus scores 86%."),
+            ("local path", t.LOCAL_PATH, "See `.claude/rules/docs.md`.", "See the claude-code docs."),
+            ("session name", t.SESSION_NAME, "llmorc2 wrote it.", "The havne.ts file and llmorchestrator-core."),
+            ("session name, havne", t.SESSION_NAME, "Dispatched by havne1.", "Havne 1.2 is out."),
+            ("owner verb", t.OWNER_NAME, "The owner merges this.", "The owner field is unset."),
+            ("owner note", t.OWNER_NAME, "accepted (owner, 2026-12-13)", "(ownership of the lane)"),
+            ("owner heading", t.OWNER_HEADING, "## For the owner", "Fixes it for the owner field."),
+            ("assistant voice", t.AI_VOICE, "As an AI language model, I cannot.", "It is as an alias."),
+            ("narration, I", t.NARRATION, "I changed the parser.", "The CI changed the parser."),
+            ("narration, we", t.NARRATION, "We fixed the race and we added a test.", "We need a lock."),
+            ("narration, contraction", t.NARRATION, "I'm sure it holds.", "It is I/O bound."),
+            ("email", t.EMAIL, "Mail eric@example.com for it.", "Clone git@github.com:a/b.git and pin pkg@1.2.3."),
+            ("review label id", t.LABEL_ID, "Fixes F-12 and X20.", "The F1 score and the x86 build."),
+            ("attribution trailer", "attribution line", "Co-authored-by: Claude <a@b.co>", "Co-authored-by: Ada <a@b.co>"),
+            ("a human co-author's email", t.EMAIL, "Mail a@b.co.", "Co-authored-by: Ada <a@b.co>"),
+            ("session url", "attribution line", "https://x.test/code/session_1", "The session ends."),
+            ("session trailer", "attribution line", "Lane-Session: abc", "the multi-session: case"),
+        ]
+        for name, rule, bad, good in cases:
+            with self.subTest(name):
+                self.assertIn(rule, [f.rule for f in t.check_message(bad, subject=False, git_comments=False)])
+                self.assertNotIn(rule, [f.rule for f in t.check_message(good, subject=False, git_comments=False)])
+                if name not in ("versioned model name in a code span", "local path", "review label id"):
+                    self.assertIn(rule, [f.rule for f in t.check_review(bad)])
+                    self.assertNotIn(rule, [f.rule for f in t.check_review(good)])
+
+    def test_a_quoted_example_in_a_code_span_is_not_narration_owner_wording_or_voice(self):
+        t = prose_tells
+        for text in ("The list `I think`, `we added` is banned.", "Quote `the owner merges` as is.",
+                     "Quote `as an AI model` as is."):
+            with self.subTest(text):
+                self.assertEqual(t.check_message(text, subject=False, git_comments=False), [])
+                self.assertEqual(t.check_review(text), [])
+        found = t.check_message("The tag `llmorc2` and `.claude/x`.", subject=False, git_comments=False)
+        self.assertEqual({f.rule for f in found}, {t.SESSION_NAME, t.LOCAL_PATH})
+
+    def test_a_subject_text_starting_with_a_capital_word_is_a_finding(self):
+        t = prose_tells
+        self.assertEqual(rules(t.check_message("fix(x): Add a thing\n")), [(1, t.LOWER_NAME)])
+        for text in ("fix(x): add a thing\n", "fix(x): HTTP client retries\n", "fix(x): PullTestCase runs clean\n"):
+            with self.subTest(text):
+                self.assertEqual(rules(t.check_message(text)), [])
+
+    def test_the_docs_keep_naming_measured_models_and_the_owner(self):
+        text = "Opus 5.5 reviewed it. The owner merges. llmorc2 ran. F-12 and Fable 5.2.\n"
+        self.assertEqual(rules(prose_tells.check_markdown(text, "docs/usage.md")), [])
+
     def test_history_is_not_a_message_rule(self):
         self.assertEqual(prose_tells.check_message("fix(x): restore a field that was removed\n"), [])
 
@@ -93,6 +156,62 @@ class ReviewTest(unittest.TestCase):
         text = f"A robust fix and `robust` code.\n> robust\n```\nrobust {DASH}\n```\nIt was renamed {DASH} see finding 3.\n"
         self.assertEqual(rules(prose_tells.check_review(text)), [(1, "marketing or generated-prose word"),
                                                                    (6, "em dash")])
+
+    def test_a_review_reads_the_reviewed_projects_paths_spelling_and_ids_as_its_own(self):
+        t = prose_tells
+        cases = [
+            ("its own CLAUDE.md", "The rule in CLAUDE.md, line 4, says so.", {t.MODEL_NAME, t.LOCAL_PATH}, set()),
+            ("its .claude folder", "Per .claude/rules/docs.md (the check) it runs.", {t.MODEL_NAME, t.LOCAL_PATH}, set()),
+            ("a path segment", "See src/claude/client.py for the call.", {t.MODEL_NAME}, set()),
+            ("spelling and an id", "The behaviour of F190 is kept.", {"British spelling", t.LABEL_ID}, set()),
+            ("a model in prose", "Claude wrote this, see CLAUDE.md.", {t.MODEL_NAME, t.LOCAL_PATH}, {t.MODEL_NAME}),
+            ("a versioned name", "Read by Opus 5.5 in docs/a.md.", {t.MODEL_NAME, t.VERSIONED_NAME},
+             {t.MODEL_NAME, t.VERSIONED_NAME}),
+            ("attribution", "Generated with Claude Code", {t.MODEL_NAME, "attribution line"},
+             {t.MODEL_NAME, "attribution line"}),
+        ]
+        for name, text, message, review in cases:
+            with self.subTest(name):
+                self.assertEqual({f.rule for f in t.check_message(text, subject=False, git_comments=False)}, message)
+                self.assertEqual({f.rule for f in t.check_review(text)}, review)
+
+    def test_a_code_span_is_any_run_of_backticks_closed_by_the_same_run(self):
+        t = prose_tells
+        for text in ("The value ``claude`` is set.", "The value `` `claude` `` is set.", "Set `claude` and ``sonnet``."):
+            with self.subTest(text):
+                self.assertEqual(t.check_message(text, subject=False, git_comments=False), [])
+                self.assertEqual(t.check_review(text), [])
+        self.assertEqual(rules(t.check_review("A `` robust ` claim.")), [(1, "marketing or generated-prose word")])
+
+    def test_a_quoted_fence_line_neither_opens_nor_closes_the_body_fence(self):
+        cases = [("one quoted fence line", "- `a.md`: claim\n\n  ````\n  ```sh\n  ````\n- A robust fix.\n",
+                  [(6, "marketing or generated-prose word")]),
+                 ("a quoted fenced block", "- `a.md`: claim\n\n  ````\n  ```sh\n  robust.py\n  ```\n  ````\nPlain.\n", []),
+                 ("a tilde line in a backtick fence", "```\n~~~\nrobust\n```\nA robust fix.\n",
+                  [(5, "marketing or generated-prose word")])]
+        for name, text, found in cases:
+            with self.subTest(name):
+                self.assertEqual(rules(prose_tells.check_review(text)), found)
+
+    def test_a_review_cuts_only_the_spans_fences_and_paths_github_shows_as_code(self):
+        tick, name = "`", prose_tells.MODEL_NAME
+        cases = [
+            ("a backtick in the info string", "drops ticks.\n" + tick * 3 + "c" + tick * 3 + "\nClaude says so.", [(3, name)]),
+            ("a fence indented 4 spaces", "drops ticks.\n\n    " + tick * 3 + "\nClaude says so.", [(4, name)]),
+            ("a fence indented 3 spaces (control)", "drops ticks.\n\n   " + tick * 3 + "\nClaude says so.\n```", []),
+            ("escaped backticks", "drops ticks, \\" + tick + "Claude\\" + tick + ".", [(1, name)]),
+            ("a span left open across lines", "drops " + tick + "a\nb" + tick + " Claude " + tick + "c" + tick, [(2, name)]),
+            ("a blank line ends the open span", "drops " + tick + "a\n\nsee " + tick + "Claude" + tick + ".", []),
+            ("a slash between names", "Read by Claude/Opus.", [(1, name)]),
+            ("names with a slash", "Read by Opus/Sonnet and Anthropic/Claude.", [(1, name)]),
+            ("a model id with an effort", "Read by claude-opus-4-5/high.", [(1, name)]),
+            ("a domain", "Read on claude.ai today.", [(1, name)]),
+            ("a file name (control)", "See src/claude/client.py and CLAUDE.md.", []),
+            ("a local path (control)", "See ./claude/x and .claude/rules/x.", []),
+        ]
+        for label, text, found in cases:
+            with self.subTest(label):
+                self.assertEqual(rules(prose_tells.check_review(text)), found)
 
 
 class ExtraTest(unittest.TestCase):

@@ -1,6 +1,8 @@
 """agent_tools land with git, the checks and the services faked: each step's order, each stop, and the guards."""
 
 import clean_env  # noqa: F401  # isort: skip
+import contextlib
+import io
 import json
 import os
 import sys
@@ -18,13 +20,15 @@ from agent_tools import land, roadmap  # noqa: E402
 from tasks import stop_writes  # noqa: E402
 
 SHA = "a" * 40
+DEV = "d" * 40
 WEBHOOK = "webhook health: ok up"
 SERVICES = (("pool", "worker-pool llmorch", "llmorch worker-pool llmorch"), ("mcp", "mcp_server", "llmorch mcp-http"))
 
 
 class Fake:
-    def __init__(self, changed, trees="", fail=(), pids="4242\n", dirty=False, main_head=SHA):
-        self.dirty, self.main_head, self.started = dirty, main_head, False
+    def __init__(self, changed, trees="", fail=(), pids="4242\n", dirty=False, main_head=SHA, on_dev=False, pr_merged=False):
+        self.dirty, self.main_head, self.started, self.on_dev = dirty, main_head, False, on_dev
+        self.pr_merged = pr_merged
         self.changed, self.trees, self.fail, self.pids, self.calls = changed, trees, fail, pids, []
 
     def __call__(self, argv, cwd, env=None):
@@ -36,9 +40,19 @@ class Fake:
         if text.startswith("status --porcelain") and self.dirty:
             return 0, " M f.py"
         if text.startswith("diff --name-only origin/dev HEAD"):
-            return 0, "\n".join(self.changed)
+            return 0, "" if self.on_dev else "\n".join(self.changed)
         if text.startswith("diff --name-only --diff-filter=U"):
             return 0, "a.py\nb.py\n"
+        if text.startswith("merge-base --is-ancestor"):
+            return (0 if self.on_dev else 1), ""
+        if text.startswith("diff --name-only origin/main"):
+            return 0, "\n".join(self.changed)
+        if text.startswith("rev-parse origin/dev"):
+            return 0, DEV + "\n"
+        if text.startswith("rev-parse origin/feat/x"):
+            return 0, SHA + "\n"
+        if argv[0] == "gh":
+            return (0, "not json") if self.pr_merged is None else (0, '[{"number": 3}]' if self.pr_merged else "[]")
         if text.startswith("rev-parse HEAD"):
             return 0, (self.main_head if str(cwd).endswith("main") else SHA) + "\n"
         if text.startswith("worktree list"):
@@ -81,7 +95,7 @@ class LandCase(unittest.TestCase):
     def run_land(self, fake, **kw):
         with mock.patch.object(stop_writes, "check") as guard, \
                 mock.patch.object(roadmap, "config", return_value=SimpleNamespace(file="f")), \
-                mock.patch.object(roadmap, "read", return_value=[{"id": "land", "state": "doing", "lane": "lane"}]), \
+                mock.patch.object(roadmap, "read", return_value=[{"id": "x", "state": "doing", "lane": "lane"}]), \
                 mock.patch.object(roadmap, "done") as done:
             last = self.lander(fake, **kw).land()
         return last, guard, done
@@ -112,7 +126,10 @@ class LandCase(unittest.TestCase):
         self.assertTrue(str(check[1]).endswith("main"))
         self.assertEqual([c.args[0] for c in guard.call_args_list], ["land push", "land delete"])
         done.assert_called_once()
-        self.assertEqual(done.call_args.args[1:], ("land", SHA))
+        self.assertEqual(done.call_args.args[1:], ("x", SHA))
+        removes = [t for t in fake.texts() if t.startswith("worktree remove")]
+        self.assertEqual(removes, [f"worktree remove {self.root.parent}/lane"])
+        self.assertNotIn(str(self.tree), "".join(removes))
         pull = next(c for c in fake.calls if c[0][:2] == ["git", "pull"])
         self.assertEqual((pull[1], pull[2]["LLMORC_MAIN_PULL"]), (str(self.root), "1"))
         self.assertEqual(len(self.out), 7)
@@ -142,6 +159,20 @@ class LandCase(unittest.TestCase):
         self.assertEqual(len(starts), 2)
         self.assertLess(max(kills), min(starts))
         self.assertFalse(fake.has("taskkill /PID 9999"))
+
+    def test_an_unreadable_process_list_restarts_nothing_and_says_so(self):
+        fake = Fake(["tasks/a.py"], fail=("powershell",))
+        self.run_land(fake)
+        self.assertFalse(fake.has("schtasks"))
+        self.assertFalse(fake.has("taskkill"))
+        self.assertIn("process list unreadable: restart it by hand", "; ".join(self.out))
+        self.assertNotIn("stopped 0, started", "; ".join(self.out))
+
+    def test_a_refused_taskkill_is_not_counted_as_stopped_and_starts_nothing(self):
+        fake = Fake(["tasks/a.py"], fail=("taskkill",))
+        self.run_land(fake)
+        self.assertFalse(fake.has("schtasks"))
+        self.assertIn("taskkill refused for 1 of 1 processes: restart it by hand", "; ".join(self.out))
 
     def test_restart_waits_for_main_to_hold_the_pushed_sha(self):
         fake = Fake(["tasks/a.py"], main_head="b" * 40)
@@ -201,6 +232,32 @@ class LandCase(unittest.TestCase):
         fake = Fake([])
         last, _, _ = self.run_land(fake)
         self.assertIn("adds nothing", last)
+
+    def test_a_rerun_after_a_stopped_pull_marks_cleans_up_and_restarts(self):
+        fake = Fake(["tasks/a.py"], trees=self.trees(), on_dev=True, pr_merged=True, main_head=DEV)
+        last, _, done = self.run_land(fake)
+        self.assertEqual(last, f"landed feat/x at {SHA[:12]} on dev")
+        self.assertEqual(done.call_args.args[1:], ("x", SHA))
+        for needle in ("pull --ff-only origin dev", "branch -D feat/x", "taskkill /PID 4242 /F"):
+            self.assertTrue(fake.has(needle), needle)
+        for needle in ("push origin HEAD:refs/heads/dev", "unittest"):
+            self.assertFalse(fake.has(needle), needle)
+        done.assert_called_once()
+
+    def test_a_branch_on_dev_without_a_merged_pull_request_is_not_resumed(self):
+        for label, merged in (("no pull request", False), ("an unreadable answer", None)):
+            with self.subTest(label):
+                fake = Fake(["tasks/a.py"], trees=self.trees(), on_dev=True, pr_merged=merged)
+                last, _, done = self.run_land(fake)
+                self.assertIn("adds nothing", last)
+                for needle in ("worktree remove", "branch -D", "pull --ff-only"):
+                    self.assertFalse(fake.has(needle), needle)
+                done.assert_not_called()
+
+    def test_a_failed_pull_names_the_rerun(self):
+        fake = Fake(["tasks/a.py"], fail=("pull --ff-only",))
+        last, _, _ = self.run_land(fake)
+        self.assertIn("run land again to mark, clean up and restart", last)
 
     def test_a_rejected_push_leaves_the_checkout_and_branch(self):
         fake = Fake(["tasks/a.py"], fail=("refs/heads/dev",))
@@ -267,8 +324,8 @@ class LandCase(unittest.TestCase):
         lane = "feat/x"
         was = {"id": "was", "state": "done", "lane": lane, "done_utc": "2026-12-20T18:00:00Z"}
         cases = (
-            ("stale", [{"id": "old", "state": "doing", "lane": lane, "taken_utc": "2026-12-20T17:35:00Z"}, was], None),
-            ("fresh", [{"id": "new", "state": "doing", "lane": lane, "taken_utc": "2026-12-20T18:30:00Z"}, was], "new"),
+            ("stale", [{"id": "x", "state": "doing", "lane": lane, "taken_utc": "2026-12-20T17:35:00Z"}, was], None),
+            ("fresh", [{"id": "x", "state": "doing", "lane": lane, "taken_utc": "2026-12-20T18:30:00Z"}, was], "x"),
         )
         for label, items, want in cases:
             with self.subTest(label):
@@ -285,6 +342,44 @@ class LandCase(unittest.TestCase):
                     self.assertTrue(any("no roadmap item marked: pass --item" in line for line in self.out))
                 else:
                     self.assertEqual(done.call_args.args[1], want)
+
+    def test_a_doing_item_the_branch_does_not_name_is_never_marked(self):
+        lane = "feat/x"
+        cases = (
+            ("other", [{"id": "other", "state": "doing", "lane": lane}], None),
+            ("named", [{"id": "other", "state": "doing", "lane": lane}, {"id": "x", "state": "doing", "lane": lane}], "x"),
+            ("two", [{"id": "x", "state": "doing", "lane": lane}, {"id": "feat", "state": "doing", "lane": lane}], None),
+        )
+        for label, items, want in cases:
+            with self.subTest(label):
+                self.out.clear()
+                fake = Fake(["agent_tools/a.py"])
+                with mock.patch.object(stop_writes, "check"), \
+                        mock.patch.object(roadmap, "config", return_value=SimpleNamespace(file="f")), \
+                        mock.patch.object(roadmap, "read", return_value=items), \
+                        mock.patch.object(roadmap, "done") as done:
+                    self.lander(fake).land()
+                if want is None:
+                    done.assert_not_called()
+                    self.assertTrue(any("match the branch feat/x: pass --item" in line for line in self.out))
+                else:
+                    self.assertEqual(done.call_args.args[1], want)
+
+    def test_main_exits_zero_for_a_landing_or_a_dry_run_and_one_when_nothing_landed(self):
+        cases = (("stopped", Fake([]), True, 1), ("dry run", Fake(["tasks/a.py"]), False, 0),
+                 ("landed", Fake(["tasks/a.py"], trees=self.trees()), True, 0))
+        for label, fake, apply, want in cases:
+            with self.subTest(label):
+                args = SimpleNamespace(project="llmorch", branch="feat/x", item="", apply=apply)
+                with mock.patch.object(land.review, "project", return_value=self.proj), \
+                        mock.patch.object(land, "config", return_value=self.cfg), \
+                        mock.patch.object(stop_writes, "check"), \
+                        mock.patch.object(roadmap, "config", return_value=SimpleNamespace(file="f")), \
+                        mock.patch.object(roadmap, "read", return_value=[]), mock.patch.object(roadmap, "done"), \
+                        mock.patch.object(land.Lander, "health_row", return_value=None), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    status = land.main(args, run=fake, find_affected=lambda repo, spec: SimpleNamespace(pytest=[]))
+                self.assertEqual(status, want)
 
     def test_config_reads_the_land_block(self):
         with tempfile.TemporaryDirectory() as tmp:

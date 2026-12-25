@@ -2,9 +2,11 @@
 
 import clean_env  # noqa: F401  # isort: skip
 import json
+import re
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -12,6 +14,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from plugin.hooks import deny_rules  # noqa: E402
 from tasks import dispatch_config, dispatch_job, dispatch_queue, dispatch_state  # noqa: E402
 from tasks.dispatch_env import Files  # noqa: E402
 from tests.dispatch_fakes import make_config  # noqa: E402
@@ -27,6 +30,8 @@ BAD = [
     ("- one [ready: gpt high]", "unknown model 'gpt'"),
     ("- one [ready: sonnet huge]", "unknown effort 'huge'"),
     ("- one [ready: sonnet high safety safety]", "cannot read 'safety'"),
+    ("- one [ready: sonnet high report report]", "cannot read 'report'"),
+    ("- one [ready: sonnet high report safety] Design intent: x", "cannot be a safety line"),
     ("- one [ready: sonnet high area=A!]", "cannot read 'area=A!'"),
     ("- one [ready: sonnet high] [ready: opus low]", "exactly one"),
     ("- one [ready sonnet high]", "exactly one"),
@@ -46,6 +51,12 @@ class TagGrammar(unittest.TestCase):
                 self.assertEqual((item.id, item.model, item.effort, item.safety, item.area),
                                  (ident, model, effort, safety, area))
                 self.assertNotIn("[ready", item.text)
+
+    def test_a_report_tag_makes_a_report_item_and_no_other_item_is_one(self):
+        item, problem = dispatch_queue.parse_line(1, "- Print the release commands [ready: sonnet high report area=rel]")
+        self.assertIsNone(problem)
+        self.assertEqual((item.report, item.area), (True, "rel"))
+        self.assertFalse(dispatch_queue.parse_line(1, "- Do it [ready: sonnet high]")[0].report)
 
     def test_bad_tags_name_the_line_and_the_fix(self):
         for line, why in BAD:
@@ -93,6 +104,35 @@ class Holds(unittest.TestCase):
         got, _ = self.blockers([rec("old", state="merged", pr=3, area="x")])
         self.assertIsNone(got["one"])
 
+    def test_per_area_lets_that_many_jobs_of_an_area_run_or_stay_open(self):
+        items, _ = dispatch_queue.parse([f"- {n} [ready: sonnet low area=x]" for n in "abc"])
+        old = "area x has a job running or an open pull request"
+        many = "area x has {} jobs running or open pull requests (per_area {})".format
+        open1, open2 = rec("p", state="armed", pr=3, area="x", pid=None), rec("q", state="draft", pr=4, area="x", pid=None)
+        cases = [(1, [], dict(a=None, b=old, c=old)),
+                 (2, [], dict(a=None, b=None, c=many(2, 2))),
+                 (2, [open1], dict(a=None, b=many(2, 2), c=many(2, 2))),
+                 (2, [open1, open2], dict(a=many(2, 2), b=many(2, 2), c=many(2, 2))),
+                 (3, [open1], dict(a=None, b=None, c=many(3, 3)))]
+        for per_area, records, want in cases:
+            with self.subTest(per_area=per_area, open=len(records)):
+                entries, _ = dispatch_queue.plan(items, records, 9, 9, per_area=per_area)
+                self.assertEqual({e.item.id: e.blocker for e in entries}, want)
+
+    def test_a_job_waiting_on_an_answer_holds_its_area_and_its_open_pull_request_slot(self):
+        got, _ = self.blockers([rec("old", state="question", area="x", pid=None)])
+        self.assertIn("area x", got["one"])
+        got, _ = self.blockers([rec("r1", state="question", pr=1, pid=None), rec("r2", state="draft", pr=2)], max_open=2)
+        self.assertIn("max_open 2", got["three"])
+
+    def test_an_answered_round_no_longer_holds_its_area(self):
+        old = dict(rec("old", state="question", area="x", pid=None), round=0)
+        new = dict(rec("old", state="merged", pr=4, area="x"), round=1)
+        got, _ = self.blockers([old, new])
+        self.assertIsNone(got["one"])
+        got, _ = self.blockers([old, dict(new, state="running")])
+        self.assertIn("area x", got["one"])
+
     def test_slots_open_prs_and_memory(self):
         got, _ = self.blockers([rec("r1"), rec("r2")], live=lambda r: True)
         self.assertIsNone(got["one"])
@@ -110,15 +150,74 @@ class Holds(unittest.TestCase):
 class Prompt(unittest.TestCase):
     def test_the_silent_rule_is_first_with_or_without_the_briefs_own(self):
         own = "Silent terminal: say nothing.\n\nTask: x"
-        self.assertEqual(dispatch_job.prompt(own), f"{own}\n\n{dispatch_job.FOREGROUND}")
+        self.assertEqual(dispatch_job.prompt(own), f"{own}\n\n{dispatch_job.FOREGROUND}\n\n{dispatch_job.TOOL_RULES}")
         other = "You are dispatch1.\n\nTask: x"
         out = dispatch_job.prompt(other)
         self.assertTrue(out.startswith(dispatch_job.SILENT))
         self.assertIn(other, out)
-        self.assertTrue(out.endswith(dispatch_job.FOREGROUND))
+        self.assertTrue(out.endswith(dispatch_job.TOOL_RULES))
+
+    def test_the_foreground_rule_says_the_verify_queue_wait_is_not_budgeted_and_is_not_polled(self):
+        for part in ("queue wait does not count toward your wall or tool-call budget", "never poll it with sleep"):
+            self.assertIn(part, dispatch_job.FOREGROUND)
+
+    def test_the_tool_rules_the_state_folder_and_an_avoided_call_follow_the_brief(self):
+        text = dispatch_job.prompt("Task: x", (("HAVNE_STATE_DIR", "/s/state"),), "Bash find / -name a")
+        for part in ("heredoc", "sed -i", "cmake", "commit the fix first", "second worktree", "never git checkout", "/s/state", "$HAVNE_STATE_DIR", "find / -name a"):
+            with self.subTest(part=part):
+                self.assertIn(part, text)
+        plain = dispatch_job.prompt("Task: x")
+        self.assertNotIn("state folder", plain)
+        self.assertNotIn("hung past", plain)
+
+    def test_each_denied_class_has_a_line_naming_the_allowed_way(self):
+        text = dispatch_job.prompt("Task: x")
+        lines = {dispatch_job.RULE_EDIT: ("Edit tool", "python heredoc"),
+                 dispatch_job.RULE_REPORT: ("SendMessage", "WebFetch", "final message is the report"),
+                 dispatch_job.RULE_GIT_C: ("git -C <your worktree>", "cd chain"),
+                 dispatch_job.RULE_BRANCH: ("git push -u origin HEAD", "branch this job started on"),
+                 dispatch_job.RULE_NO_VERIFY: ("--no-verify", "fix what the hook refused")}
+        for line, parts in lines.items():
+            with self.subTest(line=line):
+                self.assertIn(line, text)
+                for part in parts:
+                    self.assertIn(part, line)
+
+    def test_the_havne_brief_verifies_through_the_command_its_deny_rules_let_through(self):
+        profiles = Path(__file__).resolve().parent.parent / "profiles" / "havne"
+        template = "\n".join(json.loads((profiles / "lanes.json").read_text(encoding="utf-8"))["template"])
+        rules = deny_rules.load_rules(profiles / "coordination-deny.json")
+        named = re.search(r"Verify with (bash scripts/\S+ --changed)", template)
+        self.assertIsNotNone(named, "the Havne brief names no verify command")
+        ids = lambda c: [r.id for r in deny_rules.hits(rules, {"tool_name": "Bash", "tool_input": {"command": c}})]  # noqa: E731
+        self.assertEqual(ids(named.group(1)), [])
+        self.assertIn("verify-and-ctest", ids("scripts/verify.sh --changed"))
 
     def test_the_task_ends_with_the_draft_stop_line(self):
         self.assertTrue(dispatch_job.task_with_land("do it").endswith(dispatch_job.LAND))
+
+    def test_a_report_task_ends_with_the_report_line_and_has_no_question_or_draft_line(self):
+        out = dispatch_job.task_with_land("print it", report=True, note="gate note")
+        self.assertEqual(out, f"print it\n\ngate note\n\n{dispatch_job.REPORT_LAND}")
+        self.assertNotIn(dispatch_job.ASK, out)
+
+    def test_the_task_note_is_in_the_brief_only_until_its_time(self):
+        until = datetime(2026, 12, 25, 2, 0).astimezone()
+        cfg = make_config(Path("."), task_note=("changed-only gate", until))
+        self.assertEqual(dispatch_job.gate_note(cfg, until - timedelta(minutes=1)), "changed-only gate")
+        self.assertEqual(dispatch_job.gate_note(cfg, until), "")
+        self.assertEqual(dispatch_job.gate_note(make_config(Path(".")), until), "")
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = cfg._replace(state_dir=Path(tmp))
+            rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", False, None)
+            for now, shown in ((until - timedelta(hours=1), True), (until + timedelta(hours=1), False)):
+                with mock.patch("tasks.dispatch_job.brief.build", return_value="brief") as build:
+                    dispatch_job.footer(None, cfg, rec, "dispatch1", Path(tmp), now=now)
+                    text = Path(build.call_args.kwargs["task_file"]).read_text(encoding="utf-8")
+                self.assertEqual("changed-only gate" in text, shown)
+            with mock.patch("tasks.dispatch_job.brief.build", return_value="brief") as build:
+                dispatch_job.footer(None, cfg, {**rec, "owner_note": "mine"}, "dispatch1", Path(tmp), pr=7, now=until - timedelta(hours=1))
+            self.assertEqual(build.call_args.kwargs["note"], "mine\n\nchanged-only gate")
 
 
 class CommandLine(unittest.TestCase):
@@ -135,6 +234,10 @@ class CommandLine(unittest.TestCase):
                 self.assertEqual(argv[argv.index(pair[0]) + 1], pair[1])
             self.assertIn("Bash(gh pr merge:*)", argv[argv.index("--disallowed-tools"):])
             self.assertIn("Bash(gh pr ready:*)", argv)
+            self.assertNotIn("Bash(git push:*)", argv)
+            reported = dispatch_job.argv(cfg, {"model": "sonnet", "effort": "high", "report": True}, files)
+            for tool in ("Bash(git push:*)", "Bash(git tag:*)", "Bash(gh pr create:*)"):
+                self.assertIn(tool, reported)
             env = dispatch_job.env(cfg, "dispatch3", files, {"A": "1"})
             self.assertEqual((env["DEMO_ROLE"], env[dispatch_job.DENY_ENV]), ("dispatch3", str(files.deny)))
 
@@ -164,6 +267,17 @@ class State(unittest.TestCase):
             self.assertEqual({r["item"]: r["state"] for r in dispatch_state.read_all(state)},
                              {"a": "lost", "b": "running"})
             self.assertEqual(list((state / "jobs").glob("*.tmp")), [])
+
+    def test_a_running_record_with_no_runner_pid_is_lost_only_past_the_grace(self):
+        hour_ago = (datetime.now().astimezone() - timedelta(hours=1)).isoformat(timespec="seconds")
+        for name, started, state in (("an hour ago", hour_ago, "lost"), ("now", dispatch_state.stamp(), "running"),
+                                     ("unreadable", "not a time", "lost")):
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                rec = dict(dispatch_state.new_record("a", "task", "t", "sonnet", "low", False, None), started=started)
+                dispatch_state.write(Path(tmp), rec)
+                lost = dispatch_state.reap_lost(Path(tmp), dispatch_state.read_all(Path(tmp)), alive=lambda pid: True)
+                self.assertEqual([r["state"] for r in dispatch_state.read_all(Path(tmp))], [state])
+                self.assertEqual(len(lost), state == "lost")
 
     def test_a_stale_start_lock_is_taken_over_and_a_live_one_times_out(self):
         with tempfile.TemporaryDirectory() as tmp:

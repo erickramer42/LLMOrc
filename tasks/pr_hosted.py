@@ -1,10 +1,11 @@
 """The hosted check of each blocker a pull request read holds (ADR-0091): run at pr-watch's step, a failed one retried on later steps, and kept in the head's record; apply reads the record and never calls a model."""
 
 import time
-from typing import Callable, List, Optional, Tuple
+from typing import Callable, List, Optional, Set, Tuple
 
 from llmorch import config, hosted_check
 from llmorch.decisions import Decisions
+from tasks import pr_hand_check
 from tasks.board import DONE, TaskError
 from tasks.projects import Project, ProjectError
 
@@ -31,6 +32,138 @@ def material(board, proj: Project, task: dict) -> Tuple[str, str]:
     return diff, "".join(parts)
 
 
+def current(row: dict) -> bool:
+    """A row made under this check version; an older row (OLDER_VERSIONS) decides nothing and is
+    checked again."""
+    return hosted_check.is_current(row.get("version"))
+
+
+def stale_demotions(record: dict) -> Tuple[Set[str], bool]:
+    """The blockers (text_of) a hosted answer demoted under a check version before hc5 (a stored
+    row of an older version marked demoted), and whether the record cannot say where a concern
+    came from: a hosted entry or row not shaped as stored, or a row with no flag for its demotion
+    or no blocker text. A row checked again under hc5 keeps an old demotion, or an old row that
+    cannot say, as was_demoted, which counts as the demotion."""
+    entry = record.get("hosted")
+    if entry is None:
+        return set(), False
+    items = entry.get("items") if isinstance(entry, dict) else None
+    if not isinstance(items, list):
+        return set(), True
+    found, unknown = set(), False
+    for item in items:
+        if not isinstance(item, dict) or item.get("demoted") not in (True, False):
+            unknown = True
+        elif (item["demoted"] or item.get("was_demoted")) and isinstance(item.get("blocker"), str):
+            found.add(item["blocker"])
+        elif item["demoted"] or item.get("was_demoted"):
+            unknown = True
+    return found, unknown
+
+
+def decided(record: dict) -> Set[int]:
+    """The finding of each blocker a person refuted on the record's posted review: a hand check's
+    refuted row or a refutation given by hand, each with source pr_hand_check.HAND, kept as the
+    review posts, so newer than every hosted row the review read. A settled comment's row
+    (pr_settled, source SETTLED), a re-read's refutation (a model's) and a row naming no source
+    are none."""
+    review = record.get("review")
+    if not isinstance(review, dict):
+        return set()
+    rows = [r for r in review.get("hand_checks") or []
+            if isinstance(r, dict) and r.get("verdict") == pr_hand_check.REFUTED]
+    rows += [r for r in review.get("refuted") or [] if isinstance(r, dict) and "by" not in r]
+    return {r.get("finding") for r in rows if r.get("source") == pr_hand_check.HAND}
+
+
+def _stale_findings(record: dict) -> dict:
+    """Each blocker text (text_of) a pre-hc5 row marked demoted, with the findings of those rows."""
+    out: dict = {}
+    entry = record.get("hosted")
+    items = entry.get("items") if isinstance(entry, dict) else None
+    for item in items if isinstance(items, list) else []:
+        if isinstance(item, dict) and (item.get("demoted") or item.get("was_demoted")) \
+                and isinstance(item.get("blocker"), str):
+            out.setdefault(item["blocker"], set()).add(item.get("finding"))
+    return out
+
+
+def _demoted(item, stale: dict, people: Set[int]) -> bool:
+    try:
+        return item["severity"] == "concern" and bool(stale.get(text_of(item), set()) - people)
+    except (KeyError, TypeError):
+        return False
+
+
+def restored(record: dict) -> dict:
+    """The record with each standing concern a pre-hc5 hosted answer demoted a blocker again
+    (stale_demotions), so no stored answer keeps a blocker demoted, unless a person refuted that
+    finding since (decided); the record itself when none is."""
+    stale = _stale_findings(record)
+    standing = record.get("standing")
+    people = decided(record)
+    if not stale or not isinstance(standing, list) or not any(_demoted(f, stale, people) for f in standing):
+        return record
+    return {**record, "standing": [{**f, "severity": "blocker"} if _demoted(f, stale, people) else f
+                                   for f in standing]}
+
+
+def needs_review(record: dict) -> bool:
+    """Whether the head's posted review, not a REQUEST_CHANGES and not itself such a second review,
+    stands on a stored pre-hc5 hosted demotion of a blocker, or on hosted rows that cannot say where
+    a concern came from; such a head is reviewed again, never reported as it was posted."""
+    review = record.get("review")
+    if not review or review.get("event") == "REQUEST_CHANGES" or "hosted_restored" in review:
+        return False
+    found, unknown = stale_demotions(record)
+    return unknown or bool(found)
+
+
+def settled_checked(board, repo: str, record: dict) -> bool:
+    """Whether the head's posted COMMENT stands on a blocker only a settled comment refuted and a
+    person's hand check now has a row for it, so the head is reviewed again (ADR-0094)."""
+    review = record.get("review") or {}
+    held = {h["finding"] for h in review.get("hand_checks") or [] if h.get("source") == pr_hand_check.SETTLED}
+    if review.get("event") != "COMMENT" or not held:
+        return False
+    now = pr_hand_check.rows(pr_hand_check.read(board, repo, record["pr"], record["head"]))
+    return any(now.get(f, {}).get("source") == pr_hand_check.HAND for f in held)
+
+
+def again(board, repo: str, record: dict) -> bool:
+    """Whether the head is reviewed again, not reported as posted: needs_review or settled_checked."""
+    return needs_review(record) or settled_checked(board, repo, record)
+
+
+def unsettled(record: dict) -> bool:
+    """Whether a later head may not take the record's review as it was posted: it needs_review,
+    or it is an APPROVE whose standing, each pre-hc5 hosted demotion undone (restored), holds a
+    blocker, as a restored one or one whose quote the board could not read does."""
+    standing = restored(record).get("standing")
+    return needs_review(record) or ((record.get("review") or {}).get("event") == "APPROVE" and isinstance(
+        standing, list) and any(isinstance(f, dict) and f.get("severity") == "blocker" for f in standing))
+
+
+def mark(restored: bool) -> dict:
+    """The field a posted review carries when it replaces one standing on a pre-hc5 hosted demotion (restored), so
+    the head is not reviewed again for it."""
+    return {"hosted_restored": hosted_check.HOSTED_CHECK_VERSION} if restored else {}
+
+
+def marked(record: dict) -> bool:
+    """Whether the record's posted review is itself a second review of a pre-hc5 hosted
+    demotion (hosted_restored), so the review that replaces it is one too."""
+    return "hosted_restored" in (record.get("review") or {})
+
+
+def entry_version(items: List[dict]) -> str:
+    """The check version the entry's rows were checked under: this one once every row is current,
+    else the oldest version a row still holds."""
+    old = [v for v in hosted_check.OLDER_VERSIONS
+           if any(str(i.get("version") or "").startswith(v) and not current(i) for i in items)]
+    return old[0] if old else hosted_check.HOSTED_CHECK_VERSION
+
+
 def retryable(row: dict, entry: dict) -> bool:
     """A failed or skipped row with tries left; a row the cap cut off waits
     until the spend is under the cap."""
@@ -42,15 +175,17 @@ def retryable(row: dict, entry: dict) -> bool:
 
 
 def waiting(entry: dict, blockers: List[dict]) -> List[dict]:
-    """The blockers with no row or a row to retry."""
+    """The blockers with no row, a row of an older version or a row to retry."""
     rows = {i["finding"]: i for i in entry["items"]}
-    return [b for b in blockers if b["finding"] not in rows or retryable(rows[b["finding"]], entry)]
+    return [b for b in blockers if b["finding"] not in rows or not current(rows[b["finding"]])
+            or retryable(rows[b["finding"]], entry)]
 
 
 def step(record: dict, blockers: List[dict], source: Callable[[dict], Tuple[str, str]],
          save: Callable[[], None], runner: Optional[hosted_check.Runner] = None,
          clock: Callable[[], float] = time.monotonic,
-         budget_s: Optional[float] = None, decided: Optional[Decisions] = None) -> List[dict]:
+         budget_s: Optional[float] = None, decided: Optional[Decisions] = None,
+         standing: Optional[Set[int]] = None) -> List[dict]:
     """Check each blocker with no row, then retry each failed or skipped row
     with tries left, one call each, saving the record after each; the caller
     reads the setting. decided is the project's decisions every check carries, named
@@ -80,16 +215,22 @@ def step(record: dict, blockers: List[dict], source: Callable[[dict], Tuple[str,
         except (OSError, KeyError, ValueError, TaskError, ProjectError) as exc:
             row = hosted_check.skipped(text_of(b), f"material: {exc}")
         capped = row["verdict"] == hosted_check.SKIPPED and row.get("error") == hosted_check.CAP_REACHED
+        tries = prior.get("attempts", 1) if prior is not None and current(prior) else 0
         if prior is not None:
             for k in ("calls", "cost_usd", "secs"):
                 row[k] = round(prior.get(k, 0) + row[k], 6)
-        item = {"finding": b["finding"], **row,
-                "attempts": (prior.get("attempts", 1) if prior else 0) + (not capped)}
+        item = {"finding": b["finding"], **row, "attempts": tries + (not capped)}
+        if prior is not None and (prior.get("was_demoted") or prior.get("demoted") is not False
+                                  and not current(prior)):
+            item["was_demoted"] = prior.get("was_demoted") or str(prior.get("version"))
+        if b["finding"] in (standing or ()):
+            item.update(standing=True, demoted=False)
         if prior is None:
             entry["items"].append(item)
         else:
             entry["items"][entry["items"].index(prior)] = item
         rows[b["finding"]] = item
+        entry["version"] = entry_version(entry["items"])
         entry["spent_usd"] = round(checker.spent, 6)
         entry["summary"] = hosted_check.summarize(entry["items"], checker.spent, checker.cap)
         save()
@@ -97,31 +238,30 @@ def step(record: dict, blockers: List[dict], source: Callable[[dict], Tuple[str,
 
 
 def apply(record: dict, view: dict, rows: dict) -> Tuple[dict, dict]:
-    """The view with each blocker its check refuted or found unclear a
-    concern, and the checks in rows; a blocker with any other row stays."""
+    """The view as it was, and the checks in rows: every blocker stays whatever
+    its row says (hc5: a hosted answer never drops a blocker; a row's stored
+    'demoted', from an older version, is not read), and a row of an older check
+    version is listed as stale."""
     items = {i["finding"]: i for i in (record.get("hosted") or {}).get("items", [])}
     if view["state"] != DONE or not items:
         return view, rows
-    result = view["result"]
-    blockers, demoted, checks = [], [], []
-    for b in result["blockers"]:
+    checks = []
+    for b in view["result"]["blockers"]:
         got = items.get(b["finding"])
-        if got is not None and got["demoted"]:
-            demoted.append({**b, "severity": "concern"})
-        else:
-            blockers.append(b)
-        if got is not None:
-            checks.append({"finding": b["finding"], "file": b["file"], "quote": b["quote"],
-                           **{k: got.get(k) for k in ("verdict", "reason", "error")}})
-    concerns = sorted(list(result["concerns"]) + demoted, key=lambda i: i["finding"])
-    return ({**view, "result": {**result, "blockers": blockers, "concerns": concerns}},
-            {**rows, "hosted": checks})
+        if got is None or got.get("standing"):
+            continue
+        said = ({k: got.get(k) for k in ("verdict", "reason", "error")} if current(got) else
+                {"verdict": "stale", "reason": None,
+                 "error": f"checked under {got.get('version')}, not {hosted_check.HOSTED_CHECK_VERSION}"})
+        checks.append({"finding": b["finding"], "file": b["file"], "quote": b["quote"], **said})
+    return view, {**rows, "hosted": checks}
 
 
 def line(check: dict) -> str:
     if check["verdict"] == hosted_check.SUPPORTED:
         return f"holds: the hosted check supported it: {check['reason']}"
-    if check["verdict"] in hosted_check.DEMOTING:
-        return f"kept as a concern: the hosted check answered {check['verdict']}: {check['reason']}"
+    if check["verdict"] in hosted_check.AGAINST:
+        return (f"holds: the hosted check answered {check['verdict']}, and a hosted answer never "
+                f"drops a blocker: {check['reason']}")
     why = f": {check['error']}" if check.get("error") else ""
     return f"holds: the hosted check gave no verdict ({check['verdict']}{why})"

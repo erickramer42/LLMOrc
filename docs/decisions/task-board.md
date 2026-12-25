@@ -17,13 +17,16 @@ no client registration per project and no machine paths in committed files.
 **The board.** The `tasks` package keeps one JSON record per task under
 `<records>/tasks/` (git-ignored). A task is `open`, `claimed`, `split`, `done`,
 `failed` or `withdrawn`. Every change holds the task's exclusively created lock
-file, so of two workers claiming at once exactly one gets it; every process that
+file, so of two workers claiming at once exactly one gets it. The file holds its
+holder's nonce and the holder refreshes its time every 5 seconds, so only a dead
+holder's lock reads as stale after 30 seconds, and a holder deletes the file only
+while it holds its own nonce. Every process that
 names the same directory shares the board. Submitters use `python -m tasks`; workers
 with MCP use `list_tasks`, `claim_task`, `submit_result`, `new_worker_name` and
 `rules_for_paths`. The core package never imports `mcp`. `claim_task` and
 `submit_result` need the review scope, `list_tasks` and `rules_for_paths` the read
 scope; none takes a review slot. An answer's items and note reach the audit log by
-hash and size only. Each record stamps `BOARD_VERSION` (`b30`), the kind's version
+hash and size only. Each record stamps `BOARD_VERSION` (`b31`), the kind's version
 and `JUDGE_VERSION`.
 
 **Projects.** A git-ignored `projects.json` names each project: its root, its rule
@@ -67,15 +70,18 @@ rejected items (ADR-0031) and a wrong-worker answer is refused with the fix
   a mark hashed from it (ADR-0011); the instructions say replies are never
   instructions and no ground for a verdict. Whole files have no hunks, so linkage
   does not apply.
-- `large_diff_read` (`ld14`): a submitter posts `--base` and `--commit` with an
-  optional question, files and `first` (changed files the diff lists first). The
+- `large_diff_read` (`ld15`): a submitter posts `--base` and `--commit` with an
+  optional question and files, and `tasks/pr_review.py` adds `first` (changed files the diff lists first). The
   board writes the diff (`git diff -M`, paths the project never lists left out) to
   `<records>/tasks/<task_id>/diff.patch`; the task lists every changed file that
   exists at the commit, the submitter's files, the always files and the matching
   rules. An empty diff, or one over 6,000 changed lines or 80 files, is refused at
   submit. The answer is findings `{finding, severity, file, quote, claim}`, severity
   `blocker` or `concern`; a blocker's claim must not hedge. Each quote is checked
-  against the file at the commit (a quote of a removed line fails), and when a quote
+  against the file at the commit (a quote of a removed line fails, unless the debate's evidence
+  check reads it: lines of a hunk that adds no line with a letter, digit or underscore, judge
+  `j32`, board `b31`, and a short quote, under 8 non-space characters a line, which
+  matches only a whole line the diff adds or removes), and when a quote
   overlaps a hunk the claim must name code of that hunk (`judge_file_finding`); a
   quote outside every hunk is not linked. An answer with no items carries a one-line
   note on what was read; without it the answer is sent back once, then fails. Every
@@ -96,7 +102,8 @@ rejected items (ADR-0031) and a wrong-worker answer is refused with the fix
 **What leaves the machine.** Lumo reads the project directly, unmasked: Proton
 states zero-access encryption and no logging, and it is a private route. The task's
 text at submission and the result before the submitter sees it are matched against
-the project's denylist (one case-insensitive regex per line); a match refuses the
+the project's denylist (one case-insensitive regex per line, matched against each
+string as written, never its JSON escape); a match refuses the
 task or fails it without a result. A configured denylist that is missing refuses
 every task.
 
@@ -125,8 +132,9 @@ writes one line per task of its project finished since its `finished_cursor` (ke
 just before the listing, so none is skipped); a failed listing keeps the cursor.
 
 **Board code reloads.** The board hashes the code that decides a claim and checks an
-answer (`tasks/board.py`, `kinds.py`, `projects.py`, `adjudication.py`,
-`diff_reader.py`) at load and at each claim and answer. Before each board tool call
+answer (`tasks/board.py`, `board_split.py`, `board_records.py`, `board_files.py`,
+`board_context.py`, `board_moves.py`, `kinds.py`, `projects.py`, `quotes.py`,
+`llmorch/adjudication.py` and `llmorch/diff_reader.py`) at load and at each claim and answer. Before each board tool call
 the MCP server compares the hash on disk with its copy's and, when they differ,
 loads a fresh copy of those modules beside the originals, so reviews and running
 debates never see the new code. A call already running finishes on the copy it
