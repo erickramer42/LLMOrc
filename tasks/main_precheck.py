@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from agent_tools import precheck
+from agent_tools import lane_config, precheck, precheck_caps
 from tasks import pr_ci, pr_review
 from tasks.board import Board
 from tasks.pr_github import GitHub
@@ -69,8 +69,17 @@ def judge(main: str, head: str, check: Checker, proj: Project) -> Optional[List[
         return check(str(where), main)
 
 
-def cheap(repo: str, main: str) -> List[precheck.Result]:
-    return precheck.check(repo, f"{main}..HEAD", tidy=False)
+def cheap(repo: str, main: str, proj: Optional[Project] = None) -> List[precheck.Result]:
+    section = lane_config.precheck(proj) if proj else {}
+    generated = None if section.get("parity") else section.get("generated")
+    return precheck.check(repo, f"{main}..HEAD", tidy=False, test_paths=tuple(section.get("test_paths", ())),
+                          generated=generated, checks=section.get("checks"), ui_sources=lane_config.ui_sources(proj) if proj else [],
+                          ui_flows=lane_config.ui_flows(proj) if proj else [],
+                          screens=section.get("screens"), caps=precheck_caps.options(section))
+
+
+def checker_for(proj: Project) -> Checker:
+    return lambda repo, main: cheap(repo, main, proj)
 
 
 def failures(results: List[precheck.Result]) -> Dict[str, str]:
@@ -102,13 +111,14 @@ def new_failures(before: Optional[dict], now: Dict[str, str]) -> List[str]:
 
 
 def run(board: Board, project: str, main: str, github: Callable[[], GitHub], inbox: Optional[Path],
-        check: Checker = cheap, conflict: Optional[Callable] = None) -> List[str]:
+        check: Optional[Checker] = None, conflict: Optional[Callable] = None) -> List[str]:
     """Checks every open pull request merged with main, once per (main, head); messages the lane
     registered on the branch, else the project's inbox, for each new failure, one message per pull
     request; a pull request that conflicts goes to conflict(board, project, proj, pull, main, inbox) ->
     (lines, settled); raises TaskError or ProjectError when the pull requests or the clone cannot be read."""
     gh = github()
     proj = pr_review.github_project(board, project)
+    check = check or checker_for(proj)
     pulls = gh.pulls()
     lines = pr_review.fetch(proj, pulls)
     try:
