@@ -14,6 +14,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
+from agent_tools import review_decided  # noqa: E402
 from tasks import kinds, post_text, pr_github, pr_reapprove, pr_review, pr_rules  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.pr_review import APPROVE, COMMENT, REQUEST_CHANGES  # noqa: E402
@@ -67,10 +68,13 @@ class FakeGh:
         self.threads = {"issues/5/comments": [], "pulls/5/comments": [], "pulls/5/reviews": [],
                         "issues/5/timeline": []}
         self.dismiss_error = None
+        self.review_threads = []
 
     def __call__(self, args, input=None, capture_output=True, env=None, check=False, timeout=None):
         self.envs.append(env)
         self.paths.append(args[-1])
+        if args[2] == "graphql" and "reviewThreads" in args[4]:
+            return self._threads()
         if args[-1] == "-" and args[3] == "PUT":
             return self._dismiss(int(args[4].split("/")[-2]), json.loads(input.decode("utf-8")))
         if args[-1] == "-":
@@ -110,6 +114,16 @@ class FakeGh:
             return SimpleNamespace(returncode=0, stdout=json.dumps(answer).encode(), stderr=b"")
         answer = (self.commits if "/commits?" in path else
                   [self.pull] if "pulls?state=open" in path else self.pull)
+        return SimpleNamespace(returncode=0, stdout=json.dumps(answer).encode(), stderr=b"")
+
+    def _threads(self):
+        if self.review_threads is None:
+            return SimpleNamespace(returncode=1, stdout=b"", stderr=b"HTTP 502: Bad Gateway")
+        nodes = [{"isResolved": t.get("resolved", False), "path": t.get("path", "core/a.cpp"), "line": t.get("line", 2),
+                  "comments": {"nodes": [{"author": {"login": t.get("author", "someone")}, "body": "Why ten?"}]}}
+                 for t in self.review_threads]
+        answer = {"data": {"repository": {"pullRequest": {"reviewThreads": {
+            "pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}}}}}
         return SimpleNamespace(returncode=0, stdout=json.dumps(answer).encode(), stderr=b"")
 
     def _dismiss(self, review_id, body):
@@ -181,6 +195,18 @@ class PullTestCase(BoardTestCase):
     def answer(self, task_id, items, note="Read core/a.cpp (full)."):
         self.board.claim(task_id, "lumo")
         self.board.submit_result(task_id, "lumo", items, note)
+
+    def answer_decided(self, task_id, items, note="Read core/a.cpp (full).", kinds=("concern",)):
+        """answer, each item of the kinds decided by the owner (ADR-0158), so it holds no approval (ADR-0174)."""
+        self.answer(task_id, items, note)
+        self.decide(*(i for i in items if i.get("severity") in kinds))
+
+    def decide(self, *items, number=5):
+        """Each item of the pull request decided by the owner (ADR-0158), so it holds no approval (ADR-0174)."""
+        for k, item in enumerate(items):
+            review_decided.save("owner/demo", number, {"file": item["file"], "quote": item["quote"], "id": f"12-25-{k}",
+                                                   "why": "kept as it is", "utc": "2026-12-25T00:00:00Z"},
+                                self.board.dir.parent / "pr_decided")
 
     def configure(self, **fields):
         data = json.loads(self.projects.read_text(encoding="utf-8"))
@@ -298,7 +324,7 @@ class FlowTests(PullTestCase):
         cases = [("safety", [concern], full, COMMENT, None, [0]),
                  ("abi", [concern], full, COMMENT, None, [0]),
                  ("safety", [blocker()], full, REQUEST_CHANGES, None, None),
-                 ("docs", [concern], full, APPROVE, None, None),
+                 ("docs", [concern], full, COMMENT, None, None),
                  ("safety", [], part, COMMENT, ["core/a.cpp"], None),
                  ("safety", [concern], part, COMMENT, ["core/a.cpp"], None),
                  ("abi", [], full, APPROVE, None, None), ("docs", [], part, APPROVE, None, None)]
@@ -489,7 +515,7 @@ class FlowTests(PullTestCase):
         ci = [("none ran", []), ("passed: 1 pending$", [{"context": "ci", "state": "pending"}]),
               ("failed ci=failure$", [{"context": "ci", "state": "failure"}])]
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
-        self.answer(rec["task_id"], [blocker(severity="concern")])
+        self.answer_decided(rec["task_id"], [blocker(severity="concern")])
         for message, statuses in ci:
             with self.subTest(message), mock.patch.dict(self.fake.status, statuses=statuses), \
                     self.assertRaisesRegex(pr_github.NotGreen, message):
@@ -697,7 +723,7 @@ class FlowTests(PullTestCase):
 
     def test_fix_commits_on_concern_files_alone_are_reapproved(self):
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
-        self.answer(rec["task_id"], [blocker(severity="concern")])
+        self.answer_decided(rec["task_id"], [blocker(severity="concern")])
         pr_review.review(self.board, "demo", 5, self.gh)
         fix = self.commit_on(self.head, "core/a.cpp", "int fixed = 1;\n")
         self.fake.pull["head"]["sha"] = fix
@@ -729,7 +755,7 @@ class FlowTests(PullTestCase):
         pr_head = self.commit_on(self.head, "README.md", "pr line\n")
         self.fake.pull["head"]["sha"] = pr_head
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
-        self.answer(rec["task_id"], [blocker(severity="concern")],
+        self.answer_decided(rec["task_id"], [blocker(severity="concern")],
                     note="Read core/a.cpp (full) and README.md (full).")
         self.assertEqual(pr_review.review(self.board, "demo", 5, self.gh)["review"]["event"],
                          APPROVE)

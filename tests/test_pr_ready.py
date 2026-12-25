@@ -35,7 +35,7 @@ class DraftGh(FakeGh):
         self.pull["draft"] = True
 
     def __call__(self, args, input=None, capture_output=True, env=None, check=False, timeout=None):
-        if args[2] == "graphql":
+        if args[2] == "graphql" and "markPullRequestReadyForReview" in args[4]:
             self.readied.append(args[-1])
             self.pull["draft"] = not self.ready_took
             body = {"data": {"markPullRequestReadyForReview": {
@@ -146,7 +146,7 @@ class DraftFlowTests(PullTestCase):
     def read_answered(self, items=None):
         line, = self.watch()
         self.assertRegex(line, rf"^#5 submitted: read {TASK} at {self.head[:12]}")
-        self.answer(line.split()[3], items or [blocker(severity="concern")])
+        self.answer(line.split()[3], items or [])
 
     def posted_events(self):
         return [body["event"] for body in self.fake.posted]
@@ -321,7 +321,7 @@ class DraftFlowTests(PullTestCase):
         watch = lambda: pr_watch.watch_once(self.board, "demo", self.gh, drafts=True)  # noqa: E731
         line, = watch()
         self.assertRegex(line, rf"^#5 submitted: read {TASK} at {self.head[:12]}")
-        self.answer(line.split()[3], [blocker(severity="concern")])
+        self.answer(line.split()[3], [])
         self.assertEqual(watch(), [f"#5 posted: COMMENT at {self.head[:12]}"])
         self.assertEqual(self.fake.readied, [])
         self.fake.pull["draft"] = False

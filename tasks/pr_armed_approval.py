@@ -3,7 +3,16 @@
 import json
 from typing import Optional
 
-from tasks import dispatch_acts, pr_hosted, pr_owner_approval, pr_pair, pr_review, pr_rules, text_stand_in
+from tasks import (
+    dispatch_acts,
+    pr_hosted,
+    pr_open_items,
+    pr_owner_approval,
+    pr_pair,
+    pr_review,
+    pr_rules,
+    text_stand_in,
+)
 from tasks.board import DONE, Board, TaskError
 from tasks.dispatch_config import DispatchError
 from tasks.pr_github import GitHub
@@ -79,7 +88,8 @@ def _refusal(board: Board, proj: Project, gh: GitHub, pull: dict, record: dict) 
     now = gh.pull(pull["number"])
     if now["head"] != pull["head"]:
         return f"the head moved to {now['head'][:12]}"
-    return _armer(now, proj.owner) or _dispatchers(board, proj, gh, pull["number"])
+    return (_armer(now, proj.owner) or _dispatchers(board, proj, gh, pull["number"])
+            or pr_open_items.refusal(board, proj, gh, pull["number"], pull["head"], concerns=False))
 
 
 def _earlier(gh: GitHub, number: int, head: str, review: dict) -> Optional[dict]:

@@ -76,7 +76,7 @@ Exit status: 0 done, 1 refused or failed, 2 usage error. `profile-init` exits 2 
 ## Pull request reviews ([ADR-0013](decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board))
 
 ```sh
-python -m tasks pr-watch-service --project <name> --drafts   # one pass: read, review, re-read, dismiss stale reviews
+python -m tasks pr-watch-service --project <name> --drafts   # one pass: read, review, re-read, dismiss stale reviews; no APPROVE posts while a review item is open at the head, and one an item opened after is withdrawn (ADR-0174)
 python -m tasks pr-watch --project <name> [--once] [--every <s>] [--drafts]   # the same pass by hand, repeated every --every seconds (120 by default) or once; each pass holds the project's pr-watch lock, so it prints `busy: ...; nothing posted` and posts nothing while a service pass or another pr-watch holds it; a commit's statuses are read page by page, and a re-read that supersedes a pull request's earlier one withdraws the earlier read's open tasks, group parts included
 python -m tasks pr-submit --project <name> --pr <n> [--pair] [--fresh]   # post a read of a pull request
 python -m tasks pr-hold-clear --project <name> --pr <n> --item <n> --reason "<one line>" --quote "<verbatim from the file at the head>" [--file <path>]   # a coordinator clears a holding review item it refuted by hand, recording the quote and the head it was read at (ADR-0165); a new head reopens it, a blocker pr-watch posted (use pr-hand-check-blocker) and a safety pull request (the label or a changed file matching safety_globs) are refused; pr-decide stays the owner's

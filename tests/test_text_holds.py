@@ -194,7 +194,7 @@ class HeldTexts(PullTestCase):
     def test_a_held_request_for_changes_is_the_review_at_its_head_so_no_older_approval_carries_past_it(self):
         root = self.tmp / "proj"
         first, = self.watch()
-        self.answer(first.split()[3], [blocker(severity="concern")])
+        self.answer_decided(first.split()[3], [blocker(severity="concern")])
         self.assertIn("posted: APPROVE", self.watch()[0])
         self.commit_on(self.head, "core/a.cpp", "int a2 = 1;\n")
         (root / "other.txt").write_text("other\n", encoding="utf-8")
@@ -279,7 +279,7 @@ class HeldTexts(PullTestCase):
     def test_a_released_approval_runs_the_refused_text_check_a_first_approval_runs(self):
         self.configure(refuse_pr_text=REFUSED)
         first, = self.watch()
-        self.answer(first.split()[3], [blocker(severity="concern", claim=WORDY)])
+        self.answer_decided(first.split()[3], [blocker(severity="concern", claim=WORDY)])
         self.assertIn("held: text check: the APPROVE review", self.watch()[0])
         self.fake.pull["title"] = "Count ticks, " + ATTRIBUTED
         pr_watch.hold(self.board, "demo", 5, None)
@@ -309,7 +309,7 @@ class HeldTexts(PullTestCase):
 
     def held_approve(self):
         first, = self.watch()
-        self.answer(first.split()[3], [blocker(severity="concern", claim=WORDY)])
+        self.answer_decided(first.split()[3], [blocker(severity="concern", claim=WORDY)])
         self.assertIn("held: text check: the APPROVE review", self.watch()[0])
 
     def record(self):
@@ -474,7 +474,7 @@ class HeldTexts(PullTestCase):
     def test_a_draft_made_ready_posts_the_approval_released_after_its_comment_posted(self):
         self.fake.pull["draft"] = True
         first, = pr_watch.watch_once(self.board, "demo", self.gh, drafts=True)
-        self.answer(first.split()[3], [blocker(severity="concern", claim=WORDY)])
+        self.answer_decided(first.split()[3], [blocker(severity="concern", claim=WORDY)])
         self.assertIn("held: text check: the COMMENT review", pr_watch.watch_once(self.board, "demo", self.gh,
                                                                                   drafts=True)[0])
         pr_watch.hold(self.board, "demo", 5, None)

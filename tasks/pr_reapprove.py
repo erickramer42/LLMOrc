@@ -11,6 +11,7 @@ from tasks import (
     pr_hosted,
     pr_intent,
     pr_moves,
+    pr_open_items,
     pr_pair,
     pr_patch_id,
     pr_route,
@@ -284,6 +285,9 @@ def reapprove(board: Board, project: str, number: int, gh: Optional[GitHub] = No
                                 ) if labels else _fixes(proj, prior, head, pull, files)
         if say is None:
             say, fields = _carried(board, gh, proj, number, prior, head, pull, why_not)
+    held = pr_open_items.refusal(board, proj, gh, number, head)
+    if held:
+        raise NotEligible(f"no approval carries to {head[:12]}: {held}")
     note = check_attribution(gh, proj, number)
     got = gh.checks(head, proj.unrun_cancels)
     if not got.green:
