@@ -78,7 +78,7 @@ def paused(records: List[dict]) -> List[dict]:
 
 def retried(records: List[dict], rec: dict) -> bool:
     """Whether the faulted record is itself the one automatic retry; a person's resume is not."""
-    return rec.get("retry") in ("fresh", "resume")
+    return rec.get("retry") in ("fresh", "resume") and not rec.get("memory_restart")
 
 
 def _ahead(cfg: Config, rec: dict, run: Callable) -> Optional[bool]:

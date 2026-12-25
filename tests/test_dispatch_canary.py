@@ -12,7 +12,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from tasks import dispatch, dispatch_canary, dispatch_config, dispatch_state  # noqa: E402
+from tasks import dispatch, dispatch_canary, dispatch_config, dispatch_retry, dispatch_state  # noqa: E402
 from tasks.dispatch_config import DispatchError, Prepare  # noqa: E402
 from tests.dispatch_fakes import completed, make_config  # noqa: E402
 
@@ -120,6 +120,23 @@ class Gate(Base):
         self.assertEqual(self.canary()["state"], "passed")
         self.assertIsNone(self.gate())
         self.assertEqual(len(self.spawned("canary")), 1)
+
+    def test_a_rerun_after_a_pass_holds_no_fills_and_a_rerun_after_a_failure_holds_until_it_passes(self):
+        self.gate()
+        self.assertEqual(self.canary()["state"], "passed")
+        opened = True
+        for step, outcome in enumerate(("failed", "passed", "lost", "failed")):
+            with self.subTest(step=step, outcome=outcome):
+                self.git.orch = f"{step}" * 40
+                self.git.code = int(outcome == "failed")
+                self.git.add_code = 128 if outcome == "lost" else 0
+                self.assertEqual(self.gate() is None, opened)
+                self.alive["pid"] = True
+                self.assertEqual(self.gate() is None, opened)
+                self.alive["pid"] = False
+                self.assertEqual(self.canary()["state"], outcome)
+                opened = {"failed": False, "passed": True}.get(outcome, opened)
+                self.assertEqual(self.gate() is None, opened)
 
     def test_any_nonzero_exit_fails_it_and_holds_until_the_key_changes(self):
         self.gate()
@@ -232,6 +249,46 @@ class Restart(Base):
         self.assertEqual(self.fill(), 2)
         self.canary()
         self.assertEqual(self.fill(), 4)
+
+    def starve(self, item, **kw):
+        rec = dispatch_state.new_record(item, "task", f"do {item}", "sonnet", "high", False, None)
+        rec.update(state="blocked", note="the job could not run: dispatch.prepare waited for memory in the build slot and gave up",
+                   prepare_memory=True, memory_need=10.0, memory_holder="ollama qwen3 (14 GB)", **kw)
+        dispatch_state.write(self.cfg.state_dir, rec)
+        return rec
+
+    def test_a_memory_block_restarts_when_memory_frees_within_the_budget_and_never_as_the_one_retry(self):
+        self.gate()
+        self.canary()
+        self.starve("x")
+        for room, starts in ((7.1, 0), (None, 0), (64.0, 1)):
+            with self.subTest(room=room):
+                self.said.clear()
+                dispatch.fill(self.cfg, self.said.append, popen=self.popen, run=self.git, free=lambda room=room: room)
+                self.assertEqual(len(self.spawned("job")), starts)
+                if not starts:
+                    self.assertTrue(any(s.startswith("x: its prepare restart waits for memory") for s in self.said))
+        again = self.latest("x")
+        self.assertEqual((again["round"], again["retry"], again["memory_restart"]), (1, "fresh", True))
+        self.assertIn("ollama qwen3 (14 GB)", again["note"])
+        self.assertFalse(dispatch_retry.retried([again], again))
+        for jobs in (2, 2):
+            again.update(state="blocked", prepare_memory=True, memory_need=10.0, memory_holder="h")
+            dispatch_state.write(self.cfg.state_dir, again)
+            self.said.clear()
+            dispatch.fill(self.cfg, self.said.append, popen=self.popen, run=self.git, free=lambda: 64.0)
+            self.assertEqual(len(self.spawned("job")), jobs)
+            again = self.latest("x")
+        self.assertEqual(again["state"], "blocked")
+        self.assertTrue(any("blocked on memory 3 times" in s for s in self.said))
+
+    def test_a_memory_block_waits_while_a_failing_prepare_holds_fills(self):
+        self.gate()
+        self.git.code = 1
+        self.canary()
+        self.starve("x")
+        dispatch.fill(self.cfg, self.said.append, popen=self.popen, run=self.git, free=lambda: 64.0)
+        self.assertEqual(len(self.spawned("job")), 0)
 
     def test_status_names_the_canary_state(self):
         self.gate()

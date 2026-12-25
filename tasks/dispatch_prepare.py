@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -20,6 +21,7 @@ PROOF = "prepare-proof.json"
 NOT_RUN = (126, 127)
 SHELLS = ("sh", "bash", "zsh", "dash", "ksh", "ash")
 PLACES = ("{tree}/", "{main}/")
+HELD = re.compile(r"([\d.]+) needed; biggest holder: (.*?)\): free memory")
 
 
 def present(cfg: Config, tree: Path) -> bool:
@@ -55,6 +57,16 @@ class Failed(JobError):
         self.trunk = trunk
 
 
+class Memory(JobError):
+    """The build slot's memory wait ran out before the command started: the machine's fault, never the job's or the block's. It carries the
+    GB the build needs (None when unread) and the biggest holder the wait named."""
+
+    def __init__(self, message: str, need: Optional[float] = None, holder: str = ""):
+        super().__init__(message)
+        self.need = need
+        self.holder = holder
+
+
 def trunk_head(cfg: Config, where: Path, run: Callable = subprocess.run) -> Optional[str]:
     """The sha of origin/<trunk> as the checkout at where knows it, None when git cannot read it."""
     out = run(["git", "-C", str(where), "rev-parse", "--verify", "--quiet", f"origin/{cfg.trunk}"],
@@ -64,8 +76,13 @@ def trunk_head(cfg: Config, where: Path, run: Callable = subprocess.run) -> Opti
 
 
 def failed_fields(exc: Exception) -> dict:
-    """The record fields of a job blocked on its prepare command: the mark and the trunk's head it failed at; none for any other error."""
-    return {"prepare_failed": True, "prepare_trunk": exc.trunk} if isinstance(exc, Failed) else {}
+    """The record fields of a job blocked on its prepare: for a failed command the mark and the trunk's head it failed at; for a memory
+    wait that ran out the mark, the GB needed and the holder; none for any other error."""
+    if isinstance(exc, Failed):
+        return {"prepare_failed": True, "prepare_trunk": exc.trunk}
+    if isinstance(exc, Memory):
+        return {"prepare_memory": True, "memory_need": exc.need, "memory_holder": exc.holder}
+    return {}
 
 
 def stale(cfg: Config, rec: dict, tree: Path, run: Callable = subprocess.run) -> Optional[str]:
@@ -88,7 +105,7 @@ def stale(cfg: Config, rec: dict, tree: Path, run: Callable = subprocess.run) ->
 def prepare(cfg: Config, proj, rec: dict, tree: Path, run: Callable = subprocess.run) -> Optional[str]:
     """Runs dispatch.prepare in the worktree, inside the project's build slot, unless the tree already holds a named build path;
     the line to say, or None when nothing is configured, the tree is reused or the job is a docs job (it builds nothing). A command that fails, times out or cannot start
-    is a JobError carrying the end of its output, so no client starts on an unbuilt tree; a job's branch that lacks the command's own
+    is a JobError carrying the end of its output, so no client starts on an unbuilt tree; a memory wait that runs out is Memory; a job's branch that lacks the command's own
     file is Stale, found before the command runs, so it never holds the fill."""
     if cfg.prepare is None or present(cfg, tree) or dispatch_docs.active(cfg, rec):
         return None
@@ -100,6 +117,10 @@ def prepare(cfg: Config, proj, rec: dict, tree: Path, run: Callable = subprocess
     except Failed as exc:
         exc.trunk = trunk_head(cfg, tree, run)
         raise
+    except build_lock.LowMemory as exc:
+        held = HELD.search(str(exc))
+        need, holder = (float(held.group(1)), held.group(2)) if held else (None, "")
+        raise Memory(f"dispatch.prepare waited for memory in the build slot and gave up: {exc}", need, holder) from None
 
 
 def execute(cfg: Config, proj, rec: dict, tree: Path, run: Callable) -> str:

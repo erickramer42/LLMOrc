@@ -84,6 +84,8 @@ def gate(cfg: Config, run: Callable = subprocess.run, popen: Callable = subproce
                 "or of the orchestrator checkout's HEAD failed); the next fill reads it again")
     state = read(cfg)
     if state.get("state") == "running" and _alive(state):
+        if state.get("open"):
+            return None
         return f"the prepare canary runs since {state.get('at')} (pid {state.get('pid')}, log {_log(cfg)}); fills hold until it passes"
     if state.get("key") == now and state.get("state") == "passed":
         return None
@@ -92,7 +94,15 @@ def gate(cfg: Config, run: Callable = subprocess.run, popen: Callable = subproce
         return (f"the prepare canary failed on a fresh tree of origin/{cfg.trunk} at {str(state.get('trunk'))[:9]}: {state.get('error')}; "
                 f"it runs again at the first fill after {due.isoformat(timespec='minutes')}, or sooner when the dispatch.prepare block, "
                 "the trunk's prepare files or the runtime snapshot change")
-    return _start(cfg, now, state, popen)
+    started = _start(cfg, now, state, popen)
+    return None if read(cfg).get("open") else started
+
+
+def _open(was: dict) -> Optional[str]:
+    """The pass that keeps fills open while a rerun runs: the earlier run's own pass, or the one it carried; None after a failure or with no pass."""
+    if was.get("state") == "passed" and was.get("key"):
+        return f"{was['key']}@{was.get('ended')}"
+    return was.get("open")
 
 
 def _retry_at(cfg: Config, state: dict) -> Optional[datetime]:
@@ -110,11 +120,12 @@ def _log(cfg: Config) -> Path:
 
 def _start(cfg: Config, now: str, was: dict, popen: Callable) -> str:
     token = dispatch_state.stamp()
-    _write(cfg, {"key": now, "state": "running", "at": token})
+    keep = {"open": _open(was)}
+    _write(cfg, {"key": now, "state": "running", "at": token, **keep})
     try:
         pid = dispatch_run.detach(cfg, ["canary"], _log(cfg), popen)
     except OSError as exc:
-        _write(cfg, {"key": now, "state": "lost", "at": token, "error": f"the canary could not start: {exc}"})
+        _write(cfg, {"key": now, "state": "lost", "at": token, "error": f"the canary could not start: {exc}", **keep})
         return f"the prepare canary could not start ({exc}); the next fill starts it again"
     state = read(cfg)
     if state.get("at") == token and state.get("state") == "running":
@@ -164,6 +175,7 @@ def run_canary(cfg: Config, proj, run: Callable = subprocess.run) -> dict:
     finally:
         _clear(cfg, tree, run)
     state.update(outcome, ended=dispatch_state.stamp(), pid=None)
+    state["open"] = _open(state) if outcome["state"] == "passed" else None if outcome["state"] == "failed" else state.get("open")
     _write(cfg, state)
     return state
 
