@@ -12,7 +12,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from tasks import dispatch, dispatch_end, dispatch_job, dispatch_retry, dispatch_run, dispatch_state  # noqa: E402
+from tasks import dispatch, dispatch_config, dispatch_end, dispatch_job, dispatch_retry, dispatch_run, dispatch_state  # noqa: E402
 from tasks.dispatch_job import JobError  # noqa: E402
 from tests import dispatch_fakes  # noqa: E402
 from tests.dispatch_fakes import FakeClient, FakeHub, completed, make_config, raw_pull  # noqa: E402
@@ -42,15 +42,15 @@ class Pause(unittest.TestCase):
             Path(args[args.index("add") + 3]).mkdir(parents=True, exist_ok=True)
         return completed()
 
-    def go(self, events, kind="task", dirty=False, pushed=True, opened=True, draft=True, down=False):
-        cfg = make_config(self.root)
+    def go(self, events, kind="task", dirty=False, pushed=True, opened=True, draft=True, down=False, area=None):
+        cfg = make_config(self.root, **({"docs": dispatch_config.Docs(only=("check",))} if area == "docs" else {}))
         hub = FakeHub(raw_pull(draft=draft, branch="dispatch/x" if opened else "dispatch/other"))
 
         def popen(*a, **k):
             hub.down = down
             return FakeClient(events)
         cfg.repo.mkdir(parents=True, exist_ok=True)
-        rec = dispatch_state.new_record("x", kind, "do x", "sonnet", "high", False, None)
+        rec = dispatch_state.new_record("x", kind, "do x", "sonnet", "high", False, area)
         rec["lane"] = "dispatch1"
         if kind == "fix":
             rec["pr"] = 7
@@ -104,6 +104,17 @@ class Pause(unittest.TestCase):
         log.write_text(json.dumps(finished("QUESTION: first? lean a\nand then more work notes")), encoding="utf-8")
         self.assertIsNone(dispatch_job.asked(log))
         self.assertIsNone(dispatch_job.asked(self.root / "missing.log"))
+
+    def test_a_question_that_ends_its_paragraph_before_one_closing_line_is_the_question(self):
+        report = "Reported to havne1: dispatch/x@9859defc."
+        cases = [("a report line after the question", f"Notes.\n\nQUESTION: {ASKED}\n\n{report}", "question"),
+                 ("a docs job", f"QUESTION: {ASKED}\n\n{report}", "question"),
+                 ("two lines after the question", f"QUESTION: {ASKED}\n\n{report}\nand more", "blocked"),
+                 ("text in the question's paragraph", f"QUESTION: {ASKED}\n{report}", "blocked")]
+        for name, text, want in cases:
+            with self.subTest(name):
+                out = self.go([finished(text)], opened=False, area="docs" if name == "a docs job" else None)
+                self.assertEqual((out["state"], out.get("question")), (want, ASKED if want == "question" else None))
 
     def test_a_question_sent_to_report_to_ends_a_job_with_no_pull_request_as_a_question(self):
         def sent(to, text):

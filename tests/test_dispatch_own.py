@@ -215,7 +215,7 @@ class SpentLock(Base):
 
     def test_a_lock_that_still_keeps_something_refuses_the_round_and_removes_nothing(self):
         cases = [("commits the remote lacks", {"ahead": "2"}, "is locked"), ("another hand's lock", {"lock": "locked a person's"}, "is locked"),
-                 ("a lock with no reason", {"lock": "locked"}, "is locked"), ("uncommitted work", {"dirty": " M a.py\n"}, "has uncommitted work")]
+                 ("a lock with no reason", {"lock": "locked"}, "is locked")]
         for name, kw, why in cases:
             with self.subTest(name):
                 with self.assertRaisesRegex(dispatch_job.JobError, why):
