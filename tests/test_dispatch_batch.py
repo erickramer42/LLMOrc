@@ -303,8 +303,8 @@ class Finish(Base):
             with self.subTest(name):
                 ahead["n"] = change.pop("ahead", "0")
                 first = member("b", "blocked", worktree=str(tree), base=BRANCH, note=note, transient=True, body="fix(x): kept")
-                second = member("b", "stopped", round=1, worktree=str(retry_tree), base=BRANCH, retry="fresh",
-                                note="retry after blocked", minute=5)
+                second = member("b", "stopped", round=1, worktree=str(retry_tree), base=BRANCH, retry="resume",
+                                note="stopped by a person: retry of a push that landed: why", minute=5, batch=None)
                 second.update(stop="person", head=HEAD)
                 second.update({k: v for k, v in change.items() if k != "moved"}, **({"head": change["moved"]} if "moved" in change else {}))
                 for rec in (first, second):
