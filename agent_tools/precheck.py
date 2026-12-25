@@ -32,6 +32,7 @@ DIAGNOSTIC = re.compile(r"(warning|error): ")
 DIAGNOSTIC_AT = re.compile(r"^(.+?):(\d+):\d+: (warning|error): ")
 HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@")
 JOB = re.compile(r"^  ([A-Za-z0-9_-]+):\s*$")
+COMMIT_ID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 INCLUDE = re.compile(r'#\s*include\s*[<"]([^>"]+)[>"]')
 CI_LINE = re.compile(r"python3? (?:(-[PI]) )?(scripts/\w+\.py)([^|)&;\n]*)")
 Runner = Callable[[List[str], str, Optional[dict]], Tuple[int, str]]
@@ -110,6 +111,18 @@ def _fresher(run: Runner, repo: str, ref: str) -> Optional[Tuple[str, int]]:
     return remote, int(ahead or 0)
 
 
+def commits(run: Runner, repo: str, refs: List[str]) -> List[str]:
+    """The commit id of each ref, read in one rev-parse; when that does not answer one id each, a
+    `rev-parse --verify` of each in turn, so a ref that does not resolve fails with that error."""
+    if not any(ref.startswith("-") for ref in refs):
+        code, out = run(["git", "--no-optional-locks", "-C", repo, "rev-parse", *(f"{r}^{{commit}}" for r in refs)],
+                        repo, None)
+        found = out.split()
+        if code == 0 and len(found) == len(refs) and all(COMMIT_ID.fullmatch(f) for f in found):
+            return found
+    return [_git(run, repo, ["rev-parse", "--verify", f"{r}^{{commit}}"]).strip() for r in refs]
+
+
 def resolve_range(run: Runner, repo: str, spec: str) -> Tuple[str, str, List[str]]:
     """(base, head, notes): the commit ids of A..B, A read from origin/A when the local branch A is behind it,
     then from the merge-base of A and B, so files a merge brought in from A are not the change's.
@@ -125,8 +138,7 @@ def resolve_range(run: Runner, repo: str, spec: str) -> Tuple[str, str, List[str
         notes.append(f"{parts[0]} is {fresher[1]} commits behind {fresher[0]}: read {fresher[0]} as the base "
                      "(no fetch: fetch to refresh it)")
         parts[0] = fresher[0]
-    base, head, here = (_git(run, repo, ["rev-parse", "--verify", f"{r}^{{commit}}"]).strip()
-                        for r in (*parts, "HEAD"))
+    base, head, here = commits(run, repo, [*parts, "HEAD"])
     if head != here:
         raise PrecheckError(f"{parts[1]} is not the checkout's HEAD in {repo}: check it out, or pass the "
                             "worktree that has it with --repo")

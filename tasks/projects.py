@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SHA = re.compile(r"[0-9a-f]{7,40}")
+BATCH_FOUND = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})? [a-z]+ \d+")
 CLAIM_MINUTES = 60
 SHADOW_MINUTES = 360
 PAIR_WAIT_MINUTES = 60
@@ -242,13 +243,13 @@ class Project:
         return isinstance(spec, dict) and spec.get("comments") == "forbidden"
 
     def git(self, *args: str, cwd: Optional[Path] = None, ok: Tuple[int, ...] = (0,),
-            timeout: float = GIT_TIMEOUT_S) -> str:
-        """git's output; an exit status other than 0 and ok's, or a run past
+            timeout: float = GIT_TIMEOUT_S, stdin: Optional[bytes] = None) -> str:
+        """git's output, stdin given as its input; an exit status other than 0 and ok's, or a run past
         timeout seconds (the process is killed), is a ProjectError."""
         try:
             # --no-optional-locks: status never rewrites the index of a tree others build in
             out = subprocess.run(["git", "--no-optional-locks", "-C", str(cwd or self.root), *args],
-                                 capture_output=True, check=True, timeout=timeout)
+                                 capture_output=True, check=True, timeout=timeout, input=stdin)
         except subprocess.TimeoutExpired:
             raise ProjectError(f"git {' '.join(args[:2])} timed out after {timeout:g} s") from None
         except subprocess.CalledProcessError as exc:
@@ -304,6 +305,21 @@ class Project:
         except ProjectError:
             return False
 
+    def tracked_paths(self, commit: str, paths: List[str]) -> List[str]:
+        """The paths the commit has, in order, read in one `cat-file --batch-check`; a path that cannot
+        be one input line, or a batch that does not answer each line, is read by tracked."""
+        lined = [p for p in paths if "\n" not in p and "\r" not in p]
+        found = {}
+        if lined:
+            try:
+                out = self.git("cat-file", "--batch-check",
+                               stdin="".join(f"{commit}:{p}\n" for p in lined).encode("utf-8")).splitlines()
+            except ProjectError:
+                out = []
+            if len(out) == len(lined):
+                found = {p: bool(BATCH_FOUND.fullmatch(line)) for p, line in zip(lined, out)}
+        return [p for p in paths if (found[p] if p in found else self.tracked(commit, p))]
+
     def show(self, commit: str, path: str) -> str:
         return self.git("show", f"{commit}:{path}")
 
@@ -314,12 +330,12 @@ class Project:
         changed lines, files)."""
         spec = (["--"] + ([f":(literal){p}" for p in paths] if paths is not None else ["."])
                 + [f":(exclude){n.rstrip('/')}" for n in self.never])
-        stat = self.git("diff", "-M", "--shortstat", base, head, *spec)
+        out = self.git("diff", "-M", "--no-color", "--no-ext-diff", "-z", "--raw", "--shortstat", "-p",
+                       base, head, *spec)
+        text, names, stat = _diff_parts(out)
         files, lines = (sum(int(n) for n in re.findall(rf"(\d+) {word}", stat))
                         for word in ("files? changed", "(?:insertion|deletion)"))
-        names = self.git("diff", "-M", "-z", "--name-only", "--diff-filter=d", base, head, *spec)
-        text = self.git("diff", "-M", "--no-color", "--no-ext-diff", base, head, *spec)
-        return text, [n for n in names.split("\0") if n], lines, files
+        return text, names, lines, files
 
     def patch_id(self, base: str, head: str) -> Tuple[str, List[str]]:
         """git patch-id --stable of the change from base to head, and its
@@ -392,6 +408,29 @@ class Project:
             if line and not line.startswith("#") and not line.startswith("allow "):
                 out.append(re.compile(line, re.IGNORECASE))
         return out
+
+
+def _diff_parts(out: str) -> Tuple[str, List[str], str]:
+    """(the patch, the paths present at head, the --shortstat line) of one `git diff -z --raw --shortstat -p`:
+    raw records, then the stat line, then a NUL before the patch."""
+    pos, names = 0, []
+    while out.startswith(":", pos):
+        end = out.index("\0", pos)
+        status = out[pos:end].rsplit(" ", 1)[-1][:1]
+        paths = []
+        for _ in range(2 if status in ("R", "C") else 1):
+            start, end = end + 1, out.index("\0", end + 1)
+            paths.append(out[start:end])
+        if status != "D":
+            names.append(paths[-1])
+        pos = end + 1
+    stat = ""
+    if out.startswith(" ", pos):
+        end = out.index("\n", pos)
+        stat, pos = out[pos:end], end + 1
+    if out.startswith("\0", pos):
+        pos += 1
+    return out[pos:], [n for n in names if n], stat
 
 
 def relative_path(path: str) -> str:

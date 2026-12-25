@@ -52,6 +52,14 @@ def commit(root: Path, files: dict, message: str, when: str = "") -> str:
 TEMPLATE = {}
 
 
+class FixedDate(date):
+    """The date the module read at import, so a run that crosses midnight names one branch."""
+
+    @classmethod
+    def today(cls):
+        return date.fromisoformat(TODAY)
+
+
 def _build_proj(folder: Path):
     root = folder / "proj"
     root.mkdir()
@@ -76,6 +84,9 @@ class Project(unittest.TestCase):
         records = mock.patch.dict(os.environ, {"LLMORCH_RECORDS_DIR": str(self.records)})
         records.start()
         self.addCleanup(records.stop)
+        today = mock.patch.object(weekly_cleanup, "date", FixedDate)
+        today.start()
+        self.addCleanup(today.stop)
         self.configure(self.entry)
 
     def configure(self, entry: dict):

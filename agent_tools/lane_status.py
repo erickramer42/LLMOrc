@@ -412,9 +412,10 @@ def trunk(root, run=None) -> str | None:
     return None
 
 
-def trunk_name(root, run=None) -> str:
-    """The trunk as an upstream reads, origin/HEAD resolved to the branch it points at."""
-    top = trunk(root, run)
+def trunk_name(root, run=None, top: str | None = None) -> str:
+    """The trunk as an upstream reads, origin/HEAD resolved to the branch it points at; `top` is the trunk ref
+    when the caller has read it."""
+    top = top or trunk(root, run)
     if top is None:
         return ""
     code, out = _git(root, ["rev-parse", "--abbrev-ref", top], run)
@@ -424,6 +425,8 @@ def trunk_name(root, run=None) -> str:
 def stacked(root, base: owner.Tree, spare: list, run=None, top: str | None = None) -> list:
     """The spare worktrees on a branch stacked on the base's head or under it, none merged into the trunk."""
     top = top or trunk(root, run)
+    if not any(t.branch and t.path != base.path for t in spare):
+        return []
     if top is None or _git(root, ["merge-base", "--is-ancestor", base.head, top], run)[0] == 0:
         return []
     names = set()

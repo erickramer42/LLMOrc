@@ -310,7 +310,8 @@ class Board:
             context = _index_context(proj, full, text, files) if diff is not None else None
             files += context["files"] if context else []
             _deny(proj, payload, "the task")
-            rules = {r: None if proj.tracked(full, r) else proj.read_working(r)[1] for r in named}
+            held = set(proj.tracked_paths(full, named))
+            rules = {r: None if r in held else proj.read_working(r)[1] for r in named}
         except (kinds.PayloadError, ProjectError, OSError) as exc:
             raise TaskError(str(exc)) from None
         task_id = self._reserve_id()
@@ -628,9 +629,9 @@ class Board:
     def _claim(self, task: dict, worker: str) -> dict:
         try:
             proj = self._project(task["project"])
-            tracked = [p for p in task["files"] if proj.tracked(task["commit"], p)]
-            checkout, made = _claim_checkout(proj, task["commit"], tracked)
-            dirty = proj.dirty(checkout, tracked)
+            tracked = proj.tracked_paths(task["commit"], task["files"])
+            checkout, made, dirty = _claim_checkout(proj, task["commit"], tracked)
+            dirty = proj.dirty(checkout, tracked) if dirty is None else dirty
             if dirty:
                 raise TaskError(f"the checkout has changes to {', '.join(dirty)}; "
                                 "commit them, or post the task at a commit that has them")
@@ -873,21 +874,24 @@ def _beat(lock: Path, nonce: str, stop: threading.Event) -> None:
             return
 
 
-def _claim_checkout(proj: Project, commit: str, tracked: List[str]) -> Tuple[Path, bool]:
+def _claim_checkout(proj: Project, commit: str, tracked: List[str]) -> Tuple[Path, bool, Optional[List[str]]]:
     """The checkout at the commit when it has no changes to the tracked files,
     else the claim's own detached worktree there (made if missing) when the
-    project names a worktrees folder; whether the claim's worktree is used."""
+    project names a worktrees folder; whether the claim's worktree is used;
+    the checkout's changed tracked files when this read them, else None."""
     try:
         checkout = proj.checkout(commit)
-        if proj.worktrees is None or not proj.dirty(checkout, tracked):
-            return checkout, False
+        if proj.worktrees is None:
+            return checkout, False, None
+        if not proj.dirty(checkout, tracked):
+            return checkout, False, []
     except ProjectError:
         if proj.worktrees is None:
             raise
     own = proj.root / proj.worktrees / CLAIM_WORKTREE.format(head=commit[:12])
     if own.is_dir():
-        return own.resolve(), True
-    return proj.add_worktree(commit, own.name), True
+        return own.resolve(), True, None
+    return proj.add_worktree(commit, own.name), True, None
 
 
 def _fallback(task: dict) -> Optional[dict]:
