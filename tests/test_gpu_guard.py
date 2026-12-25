@@ -236,7 +236,7 @@ class LiveRunTests(GuardTree):
 
     def test_a_queued_build_closes_the_window_while_the_run_goes_on(self):
         self.guard = gpu_guard.parse(dict(SPEC, poll_seconds=0.01, quiet_seconds=0, lock=None,
-                                          queues=[str(self.root / "verify.build")]))
+                                          queues=[str(self.root / "verify.build")], processes=[]))
         with mock.patch.object(gpu_guard, "load", return_value=self.guard):
             with gpu_run.live_run(now=lambda: at(12)):
                 (self.root / "verify.build" / "job").write_text("1")
