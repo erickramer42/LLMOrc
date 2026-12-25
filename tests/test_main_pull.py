@@ -41,6 +41,7 @@ class FakeRun:
             ("git", "rev-parse", "HEAD"): (0, HEAD),
             ("git", "rev-parse", "origin/dev"): (0, TARGET),
             ("git", "merge-base"): (0, ""),
+            ("git", "rev-list"): (0, TARGET),
             ("gh", "run"): (0, json.dumps(GREEN)),
             ("git", "diff"): (0, "README.md\ntasks/pr_watch.py"),
             ("tasks", "list"): (0, json.dumps({"tasks": []})),
@@ -227,6 +228,45 @@ class MainPullTests(unittest.TestCase):
                     self.assertEqual(hold.inside[-1], ["git", "merge", "--ff-only"])
                 else:
                     self.assertIsNone(hold.inside)
+
+    def test_pulls_to_the_newest_commit_whose_run_passed(self):
+        shas = ["c" * 40, "d" * 40, TARGET]
+        cases = [
+            ("newest pending", ("pending", "passed", "passed"), shas[1], None),
+            ("red in between", ("passed", "red", "passed"), shas[0], None),
+            ("all pending", ("pending", "pending", "pending"), None, "CI run 12 for bbbbbbbbbbbb is in_progress"),
+            ("newest passed", ("passed", "passed", "passed"), shas[2], None),
+            ("oldest red", ("passed", "passed", "red"), None, "CI run 10 for cccccccccccc is failure"),
+            ("pending below red", ("passed", "red", "pending"), None, "CI run 11 for dddddddddddd is failure"),
+            ("none yet", ("none", "passed", "none"), shas[1], None),
+        ]
+        runs = {"passed": ("completed", "success"), "red": ("completed", "failure"),
+                "pending": ("in_progress", "")}
+        for name, heads, want, refused in cases:
+            with self.subTest(name):
+                newest_first = dict(zip(reversed(shas), heads))
+                rows = {sha: [{"databaseId": 10 + i, "status": runs[state][0], "conclusion": runs[state][1],
+                               "headSha": sha}]
+                        for i, sha in enumerate(shas) if (state := newest_first[sha]) in runs}
+                run = FakeRun()
+                run.replies[("git", "rev-list")] = (0, "\n".join(shas))
+                inner = run.__call__
+
+                def gh(args, env=None, rows=rows, inner=inner):
+                    if args[:3] == ["gh", "run", "list"]:
+                        return subprocess.CompletedProcess(args, 0, json.dumps(rows.get(args[4], [])), "")
+                    return inner(args, env)
+                if refused:
+                    with self.assertRaises(main_pull.Refused) as caught:
+                        main_pull.pull(gh, FakeHold(run))
+                    self.assertIn(refused, str(caught.exception))
+                    self.assertEqual(run.ran("git", "merge", "--ff-only"), [])
+                else:
+                    line = main_pull.pull(gh, FakeHold(run))
+                    merged = [args[-1] for args, _ in run.calls if args[:3] == ["git", "merge", "--ff-only"]]
+                    self.assertEqual(merged, [want])
+                    self.assertTrue(line.startswith(f"pulled aaaaaaaaaaaa..{want[:12]} "), line)
+                    self.assertEqual("still without a passed CI run" in line, want != TARGET)
 
     def test_when_green_waits_once_and_pulls_only_green_and_unclaimed(self):
         running = json.dumps([dict(GREEN[0], status="in_progress", conclusion="")])
