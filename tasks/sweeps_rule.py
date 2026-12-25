@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Optional, Tuple
 
 TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
-ROOT_KEYS = {"entries", "skip_if", "land", "branch_pattern", "base", "open_prs_at"}
+ROOT_KEYS = {"client", "entries", "skip_if", "land", "branch_pattern", "base", "open_prs_at"}
 ENTRY_KEYS = {"name", "skill", "prompt", "time", "budget_usd", "model", "effort"}
 SKIP_KEYS = {"lock", "on_battery", "wait_minutes"}
 WAIT_MINUTES = 90
@@ -30,6 +30,7 @@ class SkipRule:
 
 @dataclass(frozen=True)
 class Sweeps:
+    client: str
     entries: Tuple[Sweep, ...]
     skip: SkipRule = SkipRule()
     land: Tuple[str, ...] = ()
@@ -101,6 +102,9 @@ def parse(entry, name: str) -> Optional[Sweeps]:
         return None
     if not isinstance(entry, dict) or set(entry) - ROOT_KEYS:
         raise ValueError(f"project {name!r}: sweeps takes {', '.join(sorted(ROOT_KEYS))}")
+    client = entry.get("client")
+    if not _text(client):
+        raise ValueError(f"project {name!r}: sweeps.client takes the headless client's executable name or path")
     items = entry.get("entries")
     if not isinstance(items, list) or not items:
         raise ValueError(f"project {name!r}: sweeps.entries takes a non-empty list of sweeps")
@@ -119,4 +123,4 @@ def parse(entry, name: str) -> Optional[Sweeps]:
         raise ValueError(f"project {name!r}: sweeps.land and sweeps.branch_pattern go together")
     if at and not land:
         raise ValueError(f"project {name!r}: sweeps.open_prs_at needs sweeps.land and sweeps.branch_pattern")
-    return Sweeps(found, _skip(entry.get("skip_if"), name), land, pattern, base.strip(), at)
+    return Sweeps(client.strip(), found, _skip(entry.get("skip_if"), name), land, pattern, base.strip(), at)

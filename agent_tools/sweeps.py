@@ -20,7 +20,6 @@ LOCK_HELD = "a verify lock is held"
 TOOLS = "Bash Read Edit Write Glob Grep Agent"
 SYSTEM_PROMPT = ("Headless scheduled sweep: nobody answers and the run ends when your turn ends. Follow the "
                  "llmorch-sweep-guardrails skill: builds, gates and tests in the foreground, never end the turn to wait for one.")
-AGENT = "".join(("cla", "ude"))
 REPO = Path(__file__).resolve().parent.parent
 
 
@@ -146,7 +145,7 @@ def run_sweep(proj, name: str, os_name: str | None = None, run=subprocess.run, b
             handle.write(f"skipped: {reason}\n")
         print(f"sweep {name} skipped: {reason}")
         return 0
-    binary = os.environ.get("LLMORCH_SWEEP_AGENT") or AGENT
+    binary = os.environ.get("LLMORCH_SWEEP_AGENT") or rule.client
     got = run(agent_argv(sweep, shutil.which(binary) or binary), capture_output=True, text=True, cwd=str(proj.root))
     with log.open("a", encoding="utf-8") as handle:
         handle.write(f"{got.stdout or ''}{got.stderr or ''}\nexit {got.returncode}\n")

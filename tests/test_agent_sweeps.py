@@ -20,6 +20,7 @@ from agent_tools import power_status, prune_install, schedule_os, sweeps  # noqa
 from tasks import sweeps_rule  # noqa: E402
 
 BLOCK = {
+    "client": "agent-cli",
     "entries": [
         {"name": "dead-code", "skill": "llmorch-dead-code", "time": "01:30", "budget_usd": 3},
         {"name": "docs", "prompt": "check the docs", "time": "03:45", "budget_usd": 5, "model": "sonnet", "effort": "medium"},
@@ -54,6 +55,8 @@ class ConfigTests(unittest.TestCase):
         bad = {
             "unknown key": block(extra=1),
             "no entries": block(entries=[]),
+            "no client": {key: v for key, v in BLOCK.items() if key != "client"},
+            "blank client": block(client=" "),
             "time not HH:MM": block(entries=[dict(entry, time="25:00")]),
             "budget zero": block(entries=[dict(entry, budget_usd=0)]),
             "skill and prompt": block(entries=[dict(entry, prompt="x")]),
@@ -198,6 +201,11 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("-p", first_argv)
         self.assertEqual(first_kwargs["cwd"], str(self.dir))
         self.assertTrue(any(argv[0] == "bash" for argv, _ in self.calls))
+        self.assertEqual(first_argv[0], "agent-cli")
+        with mock.patch.dict("os.environ", {"LLMORCH_SWEEP_AGENT": "other-cli"}):
+            self.calls.clear()
+            sweeps.run_sweep(self.proj, "dead-code", "linux", self.fake, lambda os_name: False, today=datetime.date(2026, 1, 2))
+            self.assertEqual(self.calls[0][0][0], "other-cli")
         with self.assertRaises(sweeps.SweepError):
             sweeps.run_sweep(self.proj, "nope", "linux", self.fake)
 
@@ -215,7 +223,7 @@ class RunnerTests(unittest.TestCase):
             return result(1, "") if argv[0] == "bash" else self.fake(argv, **kwargs)
 
         self.assertEqual(sweeps.open_prs(self.proj, self.rule, self.dir / "open.log", run), 1)
-        bare = sweeps_rule.parse({"entries": BLOCK["entries"]}, "demo")
+        bare = sweeps_rule.parse({"client": "agent-cli", "entries": BLOCK["entries"]}, "demo")
         with self.assertRaises(sweeps.SweepError):
             sweeps.open_prs(self.proj, bare, self.dir / "open.log", self.fake)
 
