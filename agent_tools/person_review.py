@@ -10,7 +10,7 @@ COMMENTS_SHOWN = 6
 
 def at_head(reviews: list, comments: list, login: str, head: str) -> list[dict]:
     """The login's reviews on the head commit that comment or ask for changes and say something, oldest first:
-    {id, state, body, comments: [{path, line, body}]}."""
+    {id, state, body, at (GitHub's submit time), comments: [{path, line, body}]}."""
     out = []
     for rev in reviews or []:
         if not isinstance(rev, dict) or (rev.get("user") or {}).get("login") != login or not login:
@@ -21,7 +21,7 @@ def at_head(reviews: list, comments: list, login: str, head: str) -> list[dict]:
                   for c in comments or [] if isinstance(c, dict) and c.get("pull_request_review_id") == rev.get("id")]
         body = (rev.get("body") or "").strip()
         if body or inline:
-            out.append({"id": rev.get("id"), "state": rev["state"], "body": body, "comments": inline})
+            out.append({"id": rev.get("id"), "state": rev["state"], "body": body, "at": rev.get("submitted_at"), "comments": inline})
     return out
 
 
