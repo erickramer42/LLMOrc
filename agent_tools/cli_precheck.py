@@ -13,6 +13,7 @@ from agent_tools import (
     parity_config,
     precheck,
     precheck_hook,
+    precheck_known,
     precheck_pass,
     precheck_skip,
     push_notice,
@@ -33,7 +34,7 @@ def precheck_command(args) -> int:
         compile_db = args.compile_db or section.get("compile_db", "")
         scope = precheck_pass.scope(proj.name if proj else "", section, compile_db, precheck_hook.own_root())
         if args.pre_push and args.reuse_only:
-            return _reuse(repo, scope)
+            return _reuse(repo, scope, args.remote or "", section.get("passed_records", []))
         test_paths = tuple(section.get("test_paths", ()))
         shown = Path(repo).resolve().as_posix()
         if args.parity_report:
@@ -66,15 +67,20 @@ def precheck_command(args) -> int:
     return status
 
 
-def _checks(proj, section: dict, repo: str = ""):
+def _offline(argv):
+    return 1, "no network in the pre-push hook"
+
+
+def _checks(proj, section: dict, repo: str = "", gh=None):
     """(generated, extra, ui sources, ui flows) of the project's precheck, the parity mode deciding the generated files;
-    while the owner's skip holds for the repo, extra is its note in place of the parity build and test steps."""
+    while the owner's skip holds for the repo, extra is its note in place of the parity build and test steps; `gh`
+    answers the parity log's CI reads."""
     generated, extra, ui = section.get("generated"), None, lane_config.ui_sources(proj) if proj else []
     flows = lane_config.ui_flows(proj) if proj else []
     parity_section = section.get("parity")
     if parity_section:
         mode, why = parity_config.decide(parity_section, date.today(), lambda: parity.evidence(
-            parity_section, proj.github or "", _gh))
+            parity_section, proj.github or "", gh or _gh))
         generated = parity_config.generated_for(generated or {}, mode)
 
         def extra(r, spec, prior):
@@ -91,7 +97,7 @@ def pre_push_check(proj, repo: str, compile_db: str | None = None):
     section = lane_config.precheck(proj) if proj else {}
     compile_db = compile_db or section.get("compile_db", "")
     scope = precheck_pass.scope(proj.name if proj else "", section, compile_db, precheck_hook.own_root())
-    generated, extra, ui, flows = _checks(proj, section, repo)
+    generated, extra, ui, flows = _checks(proj, section, repo, _offline)
 
     def checked(pushed):
         return precheck_hook.pre_push(repo, pushed, compile_db, test_paths=tuple(section.get("test_paths", ())),
@@ -101,10 +107,14 @@ def pre_push_check(proj, repo: str, compile_db: str | None = None):
     return scope, checked
 
 
-def _reuse(repo: str, scope: dict) -> int:
-    if not precheck_pass.reuse(repo, precheck_hook.main_stdin(), scope=scope):
-        return 1
+def _reuse(repo: str, scope: dict, remote: str = "", records: list | None = None) -> int:
+    lines = precheck_hook.main_stdin()
     shown = Path(repo).resolve().as_posix()
+    why = precheck_known.known(repo, lines, remote, records or [])
+    if why:
+        return _print_unless_closed(f"repo: {shown}\nprecheck: not run, {why}", 0)
+    if not precheck_pass.reuse(repo, lines, scope=scope):
+        return 1
     return _print_unless_closed(f"repo: {shown}\nprecheck: these refs passed at this HEAD and base in the last "
                                 "15 minutes (another push URL); not checked again", 0)
 

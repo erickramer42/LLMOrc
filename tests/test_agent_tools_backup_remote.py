@@ -30,7 +30,7 @@ STEPS = 11
 class FakeWorld:
     def __init__(self, cron_sticks=True, ssh_down=False):
         self.repo, self.config, self.cron = False, {}, None
-        self.remotes, self.pushurls = {"origin": ORIGIN}, []
+        self.remotes, self.pushurls, self.mirror = {"origin": ORIGIN}, [], None
         self.cron_sticks, self.ssh_down, self.calls = cron_sticks, ssh_down, []
 
     def snapshot(self):
@@ -80,6 +80,12 @@ class FakeWorld:
             self.remotes[words[2]] = words[3]
         elif words[:2] == ["config", "--add"]:
             self.pushurls.append(words[3])
+        elif words[:2] == ["config", "--fixed-value"]:
+            self.pushurls = [u for u in self.pushurls if u != words[-1]]
+        elif words[:2] == ["config", "precheck.mirror"]:
+            self.mirror = words[2]
+        elif words[:2] == ["config", "--get"]:
+            return Result(0 if self.mirror else 1, (self.mirror or "") + "\n", "")
         elif words[:2] == ["config", "--get-all"]:
             return Result(0 if self.pushurls else 1, "".join(u + "\n" for u in self.pushurls), "")
         return Result(0, "", "")
@@ -148,6 +154,15 @@ class BackupRemoteTest(unittest.TestCase):
         half.pushurls = [ORIGIN]
         self.run_cli(half, "--apply")
         self.assertEqual(half.pushurls, [ORIGIN, BACKUP])
+
+    def test_the_mirror_hook_mode_drops_the_backup_pushurl_and_names_the_remote_for_the_hook(self):
+        world = FakeWorld()
+        world.pushurls = [ORIGIN, BACKUP]
+        code, out, _ = self.run_cli(world, "--apply", "--mirror-hook")
+        self.assertEqual((code, world.pushurls, world.mirror), (0, [ORIGIN], "backup"))
+        self.assertIn("precheck.mirror backup", out)
+        again = self.run_cli(world, "--apply", "--mirror-hook")[1]
+        self.assertNotIn("applied", again)
 
     def test_an_existing_cron_line_is_kept_and_a_crontab_is_never_replaced_blind(self):
         world = FakeWorld()

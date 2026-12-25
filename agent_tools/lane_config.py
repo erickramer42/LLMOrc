@@ -70,17 +70,31 @@ def precheck(proj) -> dict:
     """The project's optional precheck section: compile_db, a path to the WSL build's compile_commands.json, and
     test_paths, the git globs that name its test files, and generated, the files a generator writes with the command
     that checks each one (generated_files.py), parity, the CI-first checks and their mode (parity_config.py), and
-    checks, the {name, argv} commands that stand in for a repository's missing CI workflow."""
-    section = _paths(proj, "precheck", "compile_db", lists=("test_paths",), raw=("generated", "parity", "checks", "screens"))
+    checks, the {name, argv} commands that stand in for a repository's missing CI workflow, and passed_records, path
+    templates with {sha} (under the checkout or the git directory's parent) whose file marks a commit another tool
+    already verified, so a push of it skips the pre-push checks."""
+    section = _paths(proj, "precheck", "compile_db", lists=("test_paths", "passed_records"),
+                     raw=("generated", "parity", "checks", "screens"))
     bad = generated_files.problem(section["generated"]) if "generated" in section else ""
     bad = bad or (parity_config.problem(section["parity"]) if "parity" in section else "")
     if not bad and "checks" in section and precheck_checks.problem(section["checks"]):
         bad = f"checks: {precheck_checks.problem(section['checks'])}"
     if not bad and "screens" in section:
         bad = f"screens: {ui_screens.problem(section['screens'])}" if ui_screens.problem(section["screens"]) else ""
+    for template in section.get("passed_records", []):
+        found = _record_problem(template)
+        bad = bad or (f"passed_records {template!r} {found}" if found else "")
     if bad:
         raise LaneConfigError(f"lanes.json: precheck.{bad}")
     return section
+
+
+def _record_problem(template: str) -> str:
+    if "{sha}" not in template:
+        return "needs {sha}, the pushed commit"
+    if template.startswith(("/", "\\")) or ":" in template or ".." in template.replace("\\", "/").split("/"):
+        return "must be a path inside the checkout, with no .. and no drive"
+    return ""
 
 
 def ui_sources(proj) -> list:

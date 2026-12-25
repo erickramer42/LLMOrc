@@ -16,6 +16,7 @@ HOST = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._@-]*")
 PATH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*")
 REMOTE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
 RESERVED = ("origin", "github")
+MIRROR_KEY = "precheck.mirror"
 FETCH_KEY = "remote.github.fetch"
 FETCH = ("+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*")
 SETTINGS = (("remote.github.tagOpt", "--no-tags"), ("core.logAllRefUpdates", "always"),
@@ -65,8 +66,10 @@ def cron_line(path: str) -> str:
 
 
 class Pairing:
-    def __init__(self, root: str, github_url: str, host: str, path: str, remote: str, runner: Runner):
+    def __init__(self, root: str, github_url: str, host: str, path: str, remote: str, runner: Runner,
+                 mirror_hook: bool = False):
         self.root, self.github_url, self.host, self.path, self.remote = root, github_url, host, path, remote
+        self.mirror_hook = mirror_hook
         self.runner = runner
         self.backup_url = f"{host}:{path}"
         self.cron = cron_line(path)
@@ -161,10 +164,22 @@ class Pairing:
         out.append(Step("host: crontab line, checked with crontab -l", self.has_cron, self.install_cron))
         out.append(Step(f"local: remote {self.remote} {self.backup_url}", self.backup_remote_set,
                         self.add_backup_remote))
+        if self.mirror_hook:
+            return out + self.mirror_steps()
         for label, url in (("GitHub", self.origin_url), ("backup", lambda: self.backup_url)):
             out.append(Step(f"local: origin pushurl ({label})", lambda u=url: self.has_pushurl(u()),
                             lambda u=url: self.add_pushurl(u())))
         return out
+
+    def mirror_steps(self) -> List[Step]:
+        """The pre-push hook sends each push to the backup remote after GitHub took it: no backup push URL, and
+        precheck.mirror names the remote."""
+        return [Step("local: origin has no backup pushurl", lambda: not self.has_pushurl(self.backup_url),
+                     lambda: self.check(self.git("config", "--fixed-value", "--unset-all", "remote.origin.pushurl",
+                                                 self.backup_url), "git config --unset-all remote.origin.pushurl")),
+                Step(f"local: precheck.mirror {self.remote}",
+                     lambda: self.git("config", "--get", MIRROR_KEY).out.strip() == self.remote,
+                     lambda: self.check(self.git("config", MIRROR_KEY, self.remote), f"git config {MIRROR_KEY}"))]
 
 
 def execute(pairing: Pairing, apply: bool) -> List[dict]:
@@ -208,7 +223,7 @@ def main(args, runner: Runner = run_process) -> int:
         print(f"cannot pair the backup: {exc}", file=sys.stderr)
         return 2
     pairing = Pairing(str(proj.root), f"https://github.com/{proj.github}.git", args.host, args.path,
-                      args.remote_name, runner)
+                      args.remote_name, runner, bool(getattr(args, "mirror_hook", False)))
     rows = execute(pairing, args.apply)
     failed = any(r["state"] == "error" for r in rows)
     if getattr(args, "json", False):
