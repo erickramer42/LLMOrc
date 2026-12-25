@@ -55,6 +55,10 @@ class JudgeTests(unittest.TestCase):
              {"jobs": {"other"}}, True, "gone"),
             ("a runner while the records cannot be read", [row(30, DEAD, "python.exe", "python -m tasks dispatch job fix-1", 90)],
              {"jobs_known": False}, False, "job records cannot all be read"),
+            ("a canary while the canary files cannot be read", [row(30, DEAD, "python.exe", "python -m tasks dispatch canary --project havne", 90)],
+             {"canary_known": False}, False, "canary files cannot all be read"),
+            ("a canary whose file is read and not running", [row(30, DEAD, "python.exe", "python -m tasks dispatch canary --project havne", 90)],
+             {}, True, "gone"),
             ("a lock holder below a parentless shell", [row(30, DEAD, "bash.exe", "bash scripts/verify-turn.sh", 90),
                                                         row(31, 30, "python.exe", "python -m agent_tools turn", 80)],
              {"pids": {31: "holds the verify.lock lock"}}, False, "pid 31 python.exe holds the verify.lock lock"),
@@ -199,6 +203,24 @@ class GuardTests(unittest.TestCase):
         self.assertNotIn(800, found.pids)
         self.assertEqual((found.jobs, found.jobs_known), ({"a"}, True))
         self.assertEqual(found.pids[os.getpid()], "is this reap")
+
+    def test_a_running_canary_with_a_matching_start_keeps_its_pid_and_an_unreadable_file_is_a_doubt(self):
+        canary = self.jobs / "prepare-canary.json"
+        cases = [("running, start matches", {"state": "running", "pid": 650, "start": "t1"}, True, {650}),
+                 ("running, pid reused", {"state": "running", "pid": 650, "start": "other"}, True, set()),
+                 ("passed", {"state": "passed", "pid": 650, "start": "t1"}, True, set()),
+                 ("running, pid not recorded yet", {"state": "running"}, False, set())]
+        for label, state, known, kept in cases:
+            with self.subTest(label):
+                self.write(canary, json.dumps(state))
+                with mock.patch.object(reap_guards.dispatch_state, "alive_pid", return_value=True), \
+                        mock.patch.object(reap_guards.lane_status, "start_time", return_value="t1"):
+                    found = reap_guards.gather(None, self.projects, table=dict)
+                self.assertEqual(({p for p in found.pids if p == 650}, found.canary_known), (kept, known))
+        self.write(canary, "{")
+        self.assertFalse(reap_guards.gather(None, self.projects, table=dict).canary_known)
+        canary.unlink()
+        self.assertTrue(reap_guards.gather(None, self.projects, table=dict).canary_known)
 
     def test_missing_job_records_are_a_doubt_and_lanes_json_adds_keep_patterns(self):
         lanes = {"status": {"verify_dir": str(self.state)}, "reap": {"keep": ["my-daemon"], "grace_min": 30}}
