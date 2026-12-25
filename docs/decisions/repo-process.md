@@ -235,3 +235,16 @@ Docs drift because a command gains a flag or a script appears and no doc is touc
 - **Reference.** `python scripts/docs_ref.py` prints every parser's and subparser's `--help` at a fixed width of 80, from `orchestrator.build_parser()`, `agent_tools.cli_parser.build_parser()` and `tasks.__main__._parser()`. Nothing is committed: a generated copy would restate the code, and its layout differs across Python minor versions. The parsers' names also feed the gaps check, which imports the core modules, so CI runs `pip install .` first.
 
 Tests pin the pattern and anchor rules, each lint refusal, the gate with a doc touched, untouched, waived and waived without a reason, the gap kinds and the baseline's new and stale sides, the reference's fixed width, trailing space and walk of every subcommand, and that the committed map lints. Each rule was seen to fail with its code removed.
+
+## ADR-0173: A Standing Pull Request From Dev to Main Is Kept and Armed by a Nightly Workflow
+
+Status: Accepted
+Date: 2026-12-25
+
+Main is protected with the required check `ci-ok`, the aggregate job of `.github/workflows/ci.yml`, and takes merge commits. `.github/workflows/release-pr.yml` keeps one pull request from dev to main so the merge needs no hand step.
+
+- **The run.** It runs nightly at 09:00 UTC and on `workflow_dispatch`, with `contents: read` and `pull-requests: write`, the `gh` CLI and the run's own token. When dev has no commit main lacks it ends. Otherwise it finds the open pull request with head dev and base main, creates it as `release: merge dev into main` when none exists, and rewrites its body each run.
+- **The body.** `scripts/release_pr.py` reads the `git log --first-parent origin/main..origin/dev --format=%s` subjects, which end in `(#N)`, and prints one bullet each. The body stays under 60,000 characters; lines that do not fit are left out and the body says how many.
+- **The arm.** The workflow arms `gh pr merge --merge --auto` only when the newest `ci-ok` check run on dev's head commit succeeded and the pull request has no `hold` label. Otherwise it runs `--disable-auto`, ignores the error when nothing was armed, and writes the reason to the job summary. A pull request opened with the run's token starts no workflows, so the `ci-ok` run from the push to dev on the same commit is what satisfies the protection.
+
+Tests pin the body's bullets, the cap and the count of lines left out; each was seen failing with its code broken.
