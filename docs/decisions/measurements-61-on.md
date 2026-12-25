@@ -209,10 +209,10 @@ them stored mean recall would be 0.345, still under 0.35.
 
 ## M-70: Dispatcher Jobs That Finish Unattended After the Intervention Fixes
 
-Status: Registered 2026-12-22 and amended three times on 2026-12-23, before any sample; the sample starts with the first Havne
-dispatch item started after both the dispatcher bug fixes (arm method, denial guard, auto-resume) and the fix-round inputs (hand-
-check comment, review body, failing check log) are live in the main checkout. A fix that lands mid-sample is named in the result
-with its commit.
+Status: Recorded 2026-12-24; registered 2026-12-22 and amended three times on 2026-12-23, before any sample. The sample starts
+with the first Havne dispatch item started after both the dispatcher bug fixes (arm method, denial guard, auto-resume) and the
+fix-round inputs (hand-check comment, review body, failing check log) are live in the main checkout: 8edf0c9 reached it at
+2026-12-23 09:57 local, and the first item started at 18:26.
 Registered: 5574c38adb38d1b79b611a00b3146ac432a3d313
 Amended: 0043e782f92e946dae65d687c0d27f24a7169259
 Amended: 42525ef5e786b7b09022808fd25c36c23bc4c95f
@@ -256,6 +256,51 @@ person after a hand check.
 Ship rule: 20 items; a counted share of 70% or more with a fault count of 0 or 1 keeps the dispatcher on for this repository
 (roadmap item dispatch-llmorch). Below 70%, or with 2 or more faults, dispatch-llmorch goes back on hold, the result lists each
 intervention and fault with its cause, and a successor measurement is registered before another round of fixes lands.
+
+Result (job records, stream and runner logs, and the pull requests' GitHub timelines, read 2026-12-24; an item is its first job
+with every later round, retry, slug re-tag and requeue of the same text): the M-68 rule share is 2 of 20 (10%) and the counted
+share 2 of 8 (25%), against the 70% line; the dispatcher fault count is 4. All three predictions missed (counted 35 to 65%,
+faults 0 to 2, M-68 rule share 30 to 60%), and the most common intervention is a drop, not a push: no person pushed to a job's
+branch. `python -m tasks dispatch m68 --project havne --since 2026-12-23T09:57:11-06:00` counts each slug as an item and reads 0
+of 20; with no `--since` it reads M-68's sample.
+
+- Unattended: triage-ghost-time-bound (#505; its first job was lost and the dispatcher retried it) and live-check-terms-design
+  (#506).
+- Excluded under (a): type2-runtime-pin ends on ``QUESTION: Pin the `continuous` build at fedfad51 as a code-and-notices job, or
+  keep 20251108 and wait for a tagged release? lean wait``. Nothing ends under (b) or (c): each takeover came after faults on
+  record.
+- One shared cause, counted once: on 12 items every person's step follows a failed `dispatch.prepare` (prepare cause below):
+  connect-lists-reconnect, framelist-batch-insert (#502, merged after it), asc-export, elm327-pty-emulator, signal-unit-overrides,
+  localization-ts, j2534-surrogate-hardening, configure-tree-selftest, fuzz-signal-merge-keys-2, verify-changed-scope,
+  elm-socketcan-1223 and signal-desc-and-evaluate.
+- Faults: the prepare batch; format4-verify-adr (#490), a docs job whose diff is not docs-only, then a prepare failure, then a
+  lane's #492; uds-response-id-detect (#509) and dashedit-slide-flake (#519), one shared cause: a round that ends with uncommitted
+  work is recorded as a draft and the next round refuses its tree; app-write-flow-1223, a tool stop on a 58-minute wait loop,
+  held for a person's resume because the trunk changed its files. release-ci-hardening (#510) merged after an answer and a
+  hand-check round, both a person's calls.
+- Interventions: 75 over 18 items. By kind: drop 34, slug re-tag 20, requeue 10 (the re-tag's successor, 1377b8a), fix 8,
+  answer 2, close 1, push 0, resume 0. By cause: prepare 62 (drop 33, re-tag 19, requeue 10); a hand-check finding sent with
+  `dispatch fix --note` 3; a fix round sent again after a dirty-tree block 4; the docs job 1; answers 2; a lane's takeover close
+  1; a question recorded as `no pull request for the branch` 1 (a drop); a fill that read a bare date as last year's 1 (a re-tag).
+- The prepare cause, in three waves: exit 127 on a prepare script Havne had moved (12-23 18:26 to 18:53), WSL's bash on the
+  Windows path (21:00 to 22:52), and `msvc_env: no vcvars64.bat under '' (set HAVNE_VS_DIR)` (12-23 23:09 to 12-24 02:24).
+  Each block needed a person's drop, then a re-tag or a requeue.
+- Prepare's memory wait raises `LowMemory` after 900 s and ends the runner, so four items lost a job (type2-runtime-pin,
+  format4-verify-adr, triage-ghost-time-bound, elm327-pty-emulator); the dispatcher retried each, so none is an intervention.
+- States at the read: merged 4, blocked 1, lost 0, unverified 0, unfinished 1, dropped 5, open 9 (4 queued after a requeue, 5
+  running). Each open item already has a person's step, so the shares are final. Recovered by the dispatcher with no person: 1.
+- M-68's causes: a person's review never in a fix brief does not recur (each finding reached its brief whole, through a person's
+  `dispatch fix --note`); a fix round on a run still in progress does not recur (`red: a check failed while others still run; the
+  fix round waits for the run to end`); a fix round's cold build does not recur, and the prepare step that builds the tree fails
+  instead; a retry beside a live round is not seen, the near case being a round on a tree an earlier round left dirty; a wall
+  stop with no resume does not recur (elm327-pty-emulator: `continued by the dispatcher after its wall budget`), and a tool stop
+  with no resume recurs once (app-write-flow-1223).
+- Fixes that land mid-sample: e47cb52 (docs jobs), bb64975 (area trees), 0028acc (date read), b313ebe (a docs job's fix round),
+  99416ee, c1e7b93 (prepare checked against the trunk), e7d8fe6 (Windows names for Git Bash), 1377b8a (requeue), 3be0fc6 and
+  496f487; Havne's #479 and #500 change the prepare script.
+
+Decision: missed. Another round of dispatcher fixes is made from the causes above, and a successor measurement is registered
+before it lands; the dispatcher stays on.
 
 ## M-71: Releasing a Hosted-Supported Blocker From the Hand Check, on M-54's Labels
 
