@@ -204,6 +204,25 @@ class EndCheck(unittest.TestCase):
                           (raw_pull(rollup=[]), None)):
             self.assertEqual(dispatch_end.trouble(dispatch_hub._pull(pull)), why)
 
+    def test_a_job_red_on_main_starts_no_fix_round_alone_and_is_left_out_of_the_trouble_with_others(self):
+        fuzz = {"status": "COMPLETED", "conclusion": "FAILURE", "name": "fuzz"}
+        unit = {"status": "COMPLETED", "conclusion": "FAILURE", "name": "unit"}
+        main = {"sha": "b" * 40, "jobs": ["fuzz"]}
+        cases = ((dict(rollup=[fuzz]), "no fix round", None), (dict(rollup=[fuzz, unit]), None, "red"),
+                 (dict(rollup=[fuzz], mergeable="CONFLICTING"), None, "conflict"))
+        with tempfile.TemporaryDirectory() as tmp, mock.patch("tasks.main_ci.red_on_main", return_value=main):
+            cfg = make_config(Path(tmp))
+            for kw, note, trouble in cases:
+                with mock.patch("tasks.dispatch_end._hand_blockers", return_value=[]), \
+                        mock.patch("tasks.dispatch_end._review_items", return_value=[]), \
+                        mock.patch("tasks.dispatch_end._text_hold", return_value=[]):
+                    out = dispatch_end._trouble(cfg, FakeHub(), dispatch_hub._pull(raw_pull(**kw)))
+                self.assertEqual(out.get("trouble"), trouble, kw)
+                if note:
+                    self.assertIn(note, out["note"])
+                    self.assertIn("fuzz", out["note"])
+                    self.assertIn("b" * 12, out["note"])
+
     def test_the_report_is_at_most_report_lines_and_names_the_fields(self):
         with tempfile.TemporaryDirectory() as tmp:
             cfg = make_config(Path(tmp))

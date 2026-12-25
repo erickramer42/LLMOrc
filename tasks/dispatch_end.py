@@ -20,7 +20,7 @@ from tasks import (
 )
 from tasks.board import Board, records_dir
 from tasks.dispatch_config import Config
-from tasks.dispatch_hub import Hub, HubError, Pull
+from tasks.dispatch_hub import FAILING, Hub, HubError, Pull
 from tasks.dispatch_job import BODY_FILE
 from tasks.projects import _glob
 from tasks.stop_writes import WritesStopped
@@ -534,11 +534,40 @@ def _text_held(cfg: Config, hub: Hub, rec: dict, pull: Pull, look: bool) -> Opti
 def _trouble(cfg: Config, hub: Hub, pull: Pull) -> Optional[Dict[str, object]]:
     if pull.checks == "red" and pull.running:
         return {"state": "held", "note": RED_RUNNING}
+    main, shared = _main_failed(cfg, pull)
+    rest = _without(pull, shared)
     try:
-        problem = trouble_now(hub, pull) or held_problem(cfg, pull) or person_problem(cfg, hub, pull)
+        problem = trouble_now(hub, rest) or held_problem(cfg, pull) or person_problem(cfg, hub, pull)
     except ReviewUnread as exc:
         return {"state": "held", "note": f"the review records could not be read, never armed: {exc}"}
+    if not problem and shared:
+        return {"state": "held", "note": f"red only in {', '.join(shared)}, also red on main at {main['sha'][:12]}: "
+                                         f"main's, not this pull request's; no fix round"}
     return {"state": "held", "note": problem, "trouble": problem} if problem else None
+
+
+def _main_failed(cfg: Config, pull: Pull) -> Tuple[Optional[dict], List[str]]:
+    """Main's red commit and the pull request's failed jobs that are red on it, none when main is green or unread."""
+    from tasks import main_ci
+
+    if pull.checks != "red":
+        return None, []
+    try:
+        main = main_ci.red_on_main(Board(), cfg.project)
+    except (OSError, ValueError):
+        return None, []
+    failed = [_job_name(c) for c in pull["rollup"] if (c.get("conclusion") or c.get("state")) in FAILING]
+    return main, [name for name in failed if main and name in main["jobs"]]
+
+
+def _job_name(check: dict) -> str:
+    return check.get("name") or check.get("context") or ""
+
+
+def _without(pull: Pull, jobs: List[str]) -> Pull:
+    if not jobs:
+        return pull
+    return Pull({**pull, "rollup": [c for c in pull["rollup"] if _job_name(c) not in jobs]})
 
 
 def report(rec: dict, cfg: Config) -> str:
