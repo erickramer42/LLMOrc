@@ -30,6 +30,7 @@ NO_PID = "its runner never recorded a pid: the start that wrote the record ended
 PIDLESS_GRACE_S = 300.0
 STREAM_TAIL = 400_000
 CALL_CHARS = 100
+ROUND_CAP = "round_cap"
 
 
 def alive_pid(pid: int) -> bool:
@@ -259,6 +260,18 @@ def spent(rec: dict) -> bool:
         return rec["client_started"] is not False
     old_unstarted = rec.get("state") == "blocked" and bool(rec.get("ended")) and "client_pid" in rec and rec["client_pid"] is None
     return not old_unstarted
+
+
+def fix_rounds_run(records: List[dict], item: str) -> int:
+    """The fix rounds the item's lineage ran, whatever started them (an event, a hand check, a retry, a restart, a resume or a
+    person): each spent fix record of the item id once, so a requeued item, whose old records take another id, starts at 0."""
+    seen = {r["round"]: r for r in records if r["item"] == item}
+    return sum(1 for r in seen.values() if r["kind"] == "fix" and not r.get("config") and spent(r))
+
+
+def resumes_run(records: List[dict], item: str) -> int:
+    """The resumed rounds of the item's whole lineage, across retries and restarts, each round once."""
+    return len({r["round"] for r in records if r["item"] == item and r.get("resumes")})
 
 
 def runner_said(state_dir: Path, rec: dict) -> str:
