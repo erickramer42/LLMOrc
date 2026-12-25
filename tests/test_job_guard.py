@@ -16,7 +16,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from plugin.hooks import deny_commands  # noqa: E402
+from plugin.hooks import deny_rules  # noqa: E402
 from tasks import (  # noqa: E402
     dispatch_job,
     job_guard,
@@ -46,7 +46,7 @@ class JobGuardTests(PullTestCase):
         self.job = {**self.env, job_guard.ENV: str(self.tmp / "deny.json")}
 
     def test_the_job_marker_is_the_one_the_runner_sets_and_the_hook_reads(self):
-        self.assertEqual({job_guard.ENV, dispatch_job.DENY_ENV, deny_commands.JOB_ENV}, {"LLMORCH_JOB_DENY_FILE"})
+        self.assertEqual({job_guard.ENV, dispatch_job.DENY_ENV, deny_rules.JOB_ENV}, {"LLMORCH_JOB_DENY_FILE"})
 
     def argv(self):
         body = self.tmp / "body.md"
