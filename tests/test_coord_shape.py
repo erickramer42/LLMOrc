@@ -2,8 +2,9 @@ import clean_env  # noqa: F401  # isort: skip
 import json
 import os
 import unittest
+from unittest import mock
 
-from plugin.hooks import lane_session, message_shape
+from plugin.hooks import lane_session, message_shape, model_gate
 from tasks.projects import ProjectError, load_project
 from tests.coord_support import CoordCase, run_hook
 
@@ -149,17 +150,15 @@ class LaneModelTests(ShapeCase):
             with self.subTest(message):
                 self.assertEqual(self.lane(message)[0], code)
 
-    def test_a_newer_session_keeps_an_older_model_but_never_an_older_effort(self):
+    def test_a_newer_session_never_borrows_an_older_sessions_model_or_effort(self):
         self.transcript("old", turn("m-opus", "medium"), age=100)
-        for new, cases in [
-            (said("Set effort level to high (saved as your default)"), [("Model: opus, effort: high.", 0), ("Model: opus, effort: medium.", 2)]),
-            (row("user", message={"role": "user", "content": "<command-name>/clear</command-name>"}),
-             [("Model: opus, effort: low.", 0), ("Model: haiku.", 2)]),
-        ]:
-            self.transcript("new", new)
-            for message, code in cases:
-                with self.subTest(message):
-                    self.assertEqual(self.lane(message)[0], code)
+        self.transcript("new", said("Set effort level to high (saved as your default)"))
+        for message, code in [("Model: opus, effort: high.", 0), ("Model: haiku, effort: high.", 0), ("Model: opus, effort: medium.", 2)]:
+            with self.subTest(message):
+                self.assertEqual(self.lane(message)[0], code)
+        self.transcript("new", row("user", message={"role": "user", "content": "<command-name>/clear</command-name>"}))
+        self.assertEqual(lane_session.current([str(self.tmp / "sessions")], "lane2"), (None, None))
+        self.assertEqual(self.lane("Model: haiku, effort: low.")[0], 0)
 
     def test_effort_and_model_output_is_read_from_a_system_row_too(self):
         out = "<local-command-stdout>Set {} ...</local-command-stdout>"
@@ -209,6 +208,34 @@ class KnobTests(CoordCase):
                 self.configure({**BLOCK, key: "yes"})
                 with self.assertRaisesRegex(ProjectError, f"coordination.{key} takes true or false"):
                     load_project("demo", self.projects)
+
+
+class ModelGateTests(ShapeCase):
+
+    def gate(self, prompt, *rows):
+        path = self.transcript("mine", *rows)
+        self.configure(BLOCK, notify={"inbox_file": str(self.tmp / "box.json")})
+        data = {"prompt": prompt, "transcript_path": str(path), "cwd": str(self.tmp)}
+        with mock.patch("tasks.pipe_inbox.send_texts", return_value="") as sent:
+            code, _, err = run_hook(model_gate, self.argv(), data, environ={})
+        return code, err, sent
+
+    def test_a_start_naming_a_model_the_session_runs_differently_is_blocked_and_told_to_the_coordinator(self):
+        code, err, sent = self.gate(f"You are lane2. {SILENT} Model: opus, effort: high.", turn("m-sonnet", "high"))
+        self.assertEqual(code, 2)
+        self.assertIn("model opus, not sonnet", err)
+        self.assertIn("model opus, not sonnet", sent.call_args[0][1][0])
+
+    def test_a_matching_start_a_session_with_no_setting_and_any_other_prompt_pass(self):
+        for prompt, rows in [
+            (f"You are lane2. {SILENT} Model: sonnet, effort: high.", [turn("m-sonnet", "high")]),
+            (f"You are lane2. {SILENT} Model: opus.", []),
+            ("Model: opus.", [turn("m-sonnet", "high")]),
+        ]:
+            with self.subTest(prompt):
+                code, err, sent = self.gate(prompt, *rows)
+                self.assertEqual((code, err), (0, ""))
+                sent.assert_not_called()
 
 
 if __name__ == "__main__":

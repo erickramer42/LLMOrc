@@ -135,15 +135,8 @@ def settings_in(path: Path) -> Tuple[Optional[str], Optional[str]]:
 
 
 def current(folders: List[str], lane: str) -> Tuple[Optional[str], Optional[str]]:
-    """The lane's model family from its newest session, else an older one's (a clear keeps it); its effort from the newest session alone (a clear drops it)."""
-    model = effort = None
-    first = True
+    """The model family and effort the lane's newest session has shown; None for one it has not (a switch is written when the session takes its first prompt), never an older session's."""
     for path in transcript_files(folders):
-        if not first and model:
-            break
         if named(path, lane):
-            m, e = settings_in(path)
-            model = model or m
-            if first:
-                effort, first = e, False
-    return model, effort
+            return settings_in(path)
+    return None, None
