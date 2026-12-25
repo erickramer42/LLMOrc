@@ -1,6 +1,7 @@
 """Open pull requests merged with a new main and checked by precheck's cheap checks (ADR-0078): real git merges, a fake script runner, a fake inbox."""
 
 import clean_env  # noqa: F401  # isort: skip
+import json
 import subprocess
 import sys
 import tempfile
@@ -196,6 +197,33 @@ class MainPrecheck(unittest.TestCase):
         self.assertIn("#250", self.sent[0])
         self.assertIn("docs_lint", self.sent[0])
         waiters.assert_not_called()
+
+    def test_the_merged_check_judges_size_caps_by_the_projects_own_config(self):
+        script = "LIMIT = 500\nBASELINE = 'scripts/base.txt'\n\n\ndef exempt(path):\n    return path.startswith('gen/')\n"
+        base = {"scripts/lencheck.py": script, "scripts/base.txt": "listed.py\t700\n", "gen/a.py": lines(1100),
+                "listed.py": lines(600), "n.py": lines(400)}
+        profile = Path(self.tmp.name) / "profile"
+        profile.mkdir()
+        (profile / "lanes.json").write_text(json.dumps({"precheck": {"caps_files": "scripts/lencheck.py"}}), encoding="utf-8")
+        cases = [("an exempt file and a baselined file grow", {"gen/a.py": lines(1200), "listed.py": lines(700)}, False),
+                 ("a file past the project's own limit", {"n.py": lines(501)}, True)]
+        for name, grown, fails in cases:
+            with self.subTest(name):
+                self.setUp()
+                for path, text in base.items():
+                    (self.clone.root / Path(path).parent).mkdir(parents=True, exist_ok=True)
+                    (self.clone.root / path).write_text(text, encoding="utf-8")
+                self.clone.commit("a\n")
+                main = self.clone.git("rev-parse", "HEAD")
+                self.clone.git("checkout", "-q", "-b", "pr")
+                for path, text in grown.items():
+                    (self.clone.root / path).write_text(text, encoding="utf-8")
+                head = self.clone.commit("b\n")
+                proj = self.clone.project()
+                proj.profile = profile
+                results = main_precheck.judge(main, head, main_precheck.checker_for(proj), proj)
+                caps = [r for r in results if r.name == "size-caps"]
+                self.assertEqual(bool(caps and caps[0].status == "fail"), fails, [(r.name, r.status, r.detail) for r in results])
 
 
 if __name__ == "__main__":
