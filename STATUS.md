@@ -142,3 +142,6 @@ holds their history).
   unread, in the added reading and in the command's own.
 - **#57** The added reading takes an unquoted heredoc body fed to a shell without joining its backslash continuations,
   so a substitution split across a continuation is read in pieces.
+- **#58** The added reading's depth cap (`MAX_DEPTH`, 8) holds only to about depth 14: the code scan pairs single
+  quotes across levels and `seen` keeps the first, shallower depth a code is found at (`shell_text.read`). Every
+  level is still read and no hit is lost.
