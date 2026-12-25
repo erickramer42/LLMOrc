@@ -116,12 +116,44 @@ class GuardTests(ScheduleCase):
 
     def test_a_running_dispatch_job_keeps_the_tree_by_branch_or_path_and_a_finished_one_does_not(self):
         folder, _ = self.merged()
-        for rec in ({"item": "A", "branch": "feat/g", "state": "running"},
-                    {"item": "B", "worktree": str(folder).upper(), "state": "running"}):
-            with self.subTest(rec["item"]):
-                self.keeps("feat/g", "the dispatch job", tidy_schedule.Holds([rec], [], []))
+        for state in ("running", "unfinished", "blocked", "stopped"):
+            for rec in ({"item": "A", "branch": "feat/g", "state": state},
+                        {"item": "B", "worktree": str(folder).upper(), "state": state}):
+                with self.subTest(state + rec["item"]):
+                    self.keeps("feat/g", "the dispatch job", tidy_schedule.Holds([rec], [], []))
         done = tidy_schedule.Holds([{"item": "A", "branch": "feat/g", "state": "merged"}], [], [])
         self.assertTrue(self.verdicts(done)["feat/g"].startswith("remove"))
+        later = tidy_schedule.Holds([{"item": "A", "round": 1, "branch": "feat/g", "state": "merged"},
+                                     {"item": "A", "round": 0, "branch": "feat/g", "state": "blocked"}], [], [])
+        self.assertTrue(self.verdicts(later)["feat/g"].startswith("remove"))
+
+    def test_a_dispatcher_kept_area_tree_and_a_pool_slot_stay_and_another_detached_tree_goes(self):
+        cfg = mock.Mock(area_trees=True, warm_pool=True, lane_name="dispatch", worktree_root=self.dir)
+        for name in ("dispatch-area.core", "dispatch-pool.2", "dispatch-other.x"):
+            git(self.root, "worktree", "add", "-q", "--detach", str(self.dir / name), "main")
+        self.pulls = []
+        verdicts = self.verdicts(tidy_schedule.Holds([], [], [], cfg))
+        self.assertIn("a dispatcher keeps this tree", verdicts["dispatch-area.core"])
+        self.assertIn("a dispatcher keeps this tree", verdicts["dispatch-pool.2"])
+        self.assertTrue(verdicts["dispatch-other.x"].startswith("remove"), verdicts)
+
+    def test_tidy_keep_globs_hold_a_branch_or_folder_name_and_show_without_verbose_and_a_bad_value_removes_nothing(self):
+        folder, head = self.branch("feat/v010-p0")
+        spare = self.dir / "release-092"
+        git(self.root, "worktree", "add", "-q", "--detach", str(spare), "main")
+        other, ohead = self.branch("feat/other")
+        self.pulls = [pull(1, "feat/v010-p0", "MERGED", head), pull(2, "feat/other", "MERGED", ohead)]
+        self.write_lanes(tidy={"keep": ["feat/v010-*", "release*"]})
+        lines, _ = tidy_schedule.run_pass(self.proj, False, False, self.gh, LATER, self.client, NONE, self.pulls)
+        text = "\n".join(lines)
+        self.assertIn("kept: tidy.keep feat/v010-*", text)
+        self.assertIn("kept: tidy.keep release*", text)
+        self.assertIn("remove worktree feat/other", text)
+        tidy_schedule.run_pass(self.proj, True, False, self.gh, LATER, self.client, NONE, self.pulls)
+        self.assertEqual((folder.exists(), spare.exists(), other.exists(), self.origin_has("feat/v010-p0")), (True, True, False, True))
+        self.write_lanes(tidy={"keep": "release*"})
+        with self.assertRaises(tidy_schedule.ScheduleError):
+            tidy_schedule.run_pass(self.proj, True, False, self.gh, LATER, self.client, NONE, self.pulls)
 
     def test_a_build_lock_naming_the_tree_keeps_it(self):
         folder, _ = self.merged()

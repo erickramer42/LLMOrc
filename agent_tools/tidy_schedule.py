@@ -1,18 +1,20 @@
 """The scheduled tidy pass: finished worktrees and their branches, local and on origin, removed only when nothing of value or in use is lost (ADR-0104)."""
 
 import dataclasses
+import fnmatch
 import re
 import subprocess
 import time
 from pathlib import Path
 
 from agent_tools import lane_cleanup, lane_config, lane_status, prune, reap_guards, tidy
-from tasks import dispatch_config, dispatch_state, services_install, stop_writes
+from tasks import dispatch_config, dispatch_job, dispatch_pool, dispatch_state, services_install, stop_writes
 from tasks.projects import projects_path
 
 PROTECTED = ("main", "master", "dev")
 DETACHED = "detached, not a board-claim-* or agent-* leftover"
 ENDED = ("merged", "closed")
+KEPT = "kept: tidy.keep "
 
 
 class ScheduleError(Exception):
@@ -26,22 +28,28 @@ class Holds:
     jobs: list[dict]
     locks: list[str]
     stashes: list[str]
+    cfg: object = None
 
 
 def _slash(text: str) -> str:
     return text.replace("\\", "/").lower().rstrip("/")
 
 
-def read_jobs(proj) -> list[dict]:
-    """The job records of the project's dispatch state folder; none for a project with no dispatch block."""
+def read_config(proj):
+    """The project's dispatch config; None for a project with no dispatch block."""
     path = projects_path()
     if proj.name not in services_install.dispatch_projects(path):
-        return []
+        return None
     try:
-        state = dispatch_config.load(proj.name, path).state_dir
+        return dispatch_config.load(proj.name, path)
     except dispatch_config.DispatchError as exc:
-        raise ScheduleError(f"the dispatch config cannot be read, so no running job is known: {exc}") from None
-    return dispatch_state.read_all(state)
+        raise ScheduleError(f"the dispatch config cannot be read, so no dispatcher tree or job is known: {exc}") from None
+
+
+def read_jobs(proj, cfg=None) -> list[dict]:
+    """The job records of the project's dispatch state folder; none for a project with no dispatch block."""
+    cfg = cfg or read_config(proj)
+    return dispatch_state.read_all(cfg.state_dir) if cfg else []
 
 
 def read_locks(proj) -> list[str]:
@@ -67,7 +75,8 @@ def read_stashes(root, run) -> list[str]:
 
 
 def gather(proj, run) -> Holds:
-    return Holds(read_jobs(proj), read_locks(proj), read_stashes(proj.root, run))
+    cfg = read_config(proj)
+    return Holds(read_jobs(proj, cfg), read_locks(proj), read_stashes(proj.root, run), cfg)
 
 
 def _in_text(path: str | None, text: str) -> bool:
@@ -77,11 +86,18 @@ def _in_text(path: str | None, text: str) -> bool:
 
 def holder(item: prune.Item, holds: Holds) -> str | None:
     """A reason a running dispatch job, a build lock or a stash holds the tree or branch, else None."""
+    if item.path and holds.cfg and (dispatch_job.kept_tree(holds.cfg, item.path)
+                                    or dispatch_pool.slot_of(holds.cfg, item.path) is not None):
+        return "a dispatcher keeps this tree for its next job"
+    newest: dict = {}
     for rec in holds.jobs:
+        if rec.get("round", 0) >= newest.get(rec.get("item"), {}).get("round", -1):
+            newest[rec.get("item")] = rec
+    for rec in newest.values():
         mine = (item.branch and rec.get("branch") == item.branch) or (
             item.path and rec.get("worktree") and _slash(str(rec["worktree"])) == _slash(item.path))
-        if mine and rec.get("state") == "running":
-            return f"the dispatch job {rec.get('item')} is running in it"
+        if mine and rec.get("state") not in dispatch_state.SETTLED:
+            return f"the dispatch job {rec.get('item')} is {rec.get('state')} and may return to it"
     if item.path and any(_in_text(item.path, text) for text in holds.locks):
         return "a build lock holds it"
     head = item.head[:7]
@@ -134,7 +150,15 @@ def _detached(item: prune.Item, ctx: dict) -> prune.Item:
     return dataclasses.replace(item, act=True, reason="detached, its tip is on the trunk")
 
 
+def _listed(item: prune.Item, patterns: list[str]) -> str | None:
+    names = [n for n in (item.branch, Path(item.path).name if item.path else None) if n]
+    return next((p for p in patterns if any(fnmatch.fnmatchcase(n, p) for n in names)), None)
+
+
 def _checked(item: prune.Item, ctx: dict) -> prune.Item:
+    pattern = _listed(item, ctx["keep"])
+    if pattern:
+        return dataclasses.replace(item, act=False, reason=f"{KEPT}{pattern}", tag="", remote="")
     item = _detached(item, ctx)
     if not item.act:
         return item
@@ -150,7 +174,7 @@ def context(proj, run, now: float, pulls: list[dict], client_dir, holds: Holds) 
         name = lane_status.trunk_name(proj.root, run)
     except lane_status.LaneStatusError as exc:
         raise prune.PruneError(str(exc)) from None
-    return {"run": run, "now": now, "client_dir": client_dir, "root": proj.root, "holds": holds,
+    return {"run": run, "now": now, "keep": list(lane_config.tidy(proj).get("keep", [])), "client_dir": client_dir, "root": proj.root, "holds": holds,
             "top": (name or "").removeprefix(f"{prune.REMOTE}/"), "grouped": prune._by_branch(pulls),
             "pulls": {b: prune._state(g)[1] for b, g in prune._by_branch(pulls).items()},
             "detached": {p["headRefOid"]: p for p in pulls if str(p["state"]).upper() == "OPEN"},
@@ -176,7 +200,7 @@ def describe(answer: prune.Plan, apply: bool = False, verbose: bool = False) -> 
     mode = "applying" if apply else "dry run, --apply acts"
     head = (f"scheduled tidy of {answer.project}: {answer.worktrees} worktrees, {answer.branches} local branches, "
             f"{answer.pulls} pull requests read; {acts} to remove, {len(answer.items) - acts} kept ({mode})")
-    shown = [i for i in answer.items if i.act or verbose]
+    shown = [i for i in answer.items if i.act or verbose or i.reason.startswith(KEPT)]
     return [head] + ([answer.note] if answer.note else []) + [prune.line(i) for i in shown]
 
 

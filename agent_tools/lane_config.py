@@ -109,8 +109,8 @@ def status(proj) -> dict:
 
 def tidy(proj) -> dict:
     """The project's optional tidy section: out_dirs, the folders whose files expire (log_dir's parent when absent), and
-    days, out_days, the age in days at which clutter, an idle worktree or an out folder file goes."""
-    return _paths(proj, "tidy", numbers=("days", "out_days"), lists=("out_dirs",))
+    keep, fnmatch globs of branch and worktree folder names the scheduled pass never removes; days, out_days, the age in days at which clutter, an idle worktree or an out folder file goes."""
+    return _paths(proj, "tidy", numbers=("days", "out_days"), lists=("out_dirs", "keep"))
 
 
 def reap(proj) -> dict:
