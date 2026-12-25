@@ -28,7 +28,7 @@ TAG_FLAG = (r"(?:" + TAG_LISTS + r"|--column|--no-column|-i|--ignore-case|--omit
 TAG_END = r"[ \t]*(?:$|[;&|)])"
 TAG_LIST = (r"(?:(?:[ \t]+" + TAG_FLAG + r")*" + TAG_END + r"|(?=[^\n;&|]*?[ \t]" + TAG_LISTS + r"(?=[ \t=]|$))"
             r"(?:[ \t]+(?:" + TAG_FLAG + r"|(?!-)" + TAG_ARG + r"))*" + TAG_END + ")")
-TAG_REF = r"(?i)\bgit\b[^\n;&|]*\b(?:fetch|pull|update-ref|symbolic-ref|replace|push)\b[^\n;&|]*(?:\brefs/tags/|[\s:+]tags/)"
+TAG_REF = r"(?i)\bgit\b(?>[^\n;&|]*?\b(?:fetch|pull|update-ref|symbolic-ref|replace|push)\b)[^\n;&|]*(?:\brefs/tags/|[\s:+]tags/)"
 VERDICT_STORE = r"(?i)precheck-verdicts"
 VERDICT_TOLD = ("never read or write the pre-push verdict store (precheck-verdicts in the git directory): a stored pass "
                 "skips the checks; fix what the hook refused")
