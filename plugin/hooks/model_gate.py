@@ -16,6 +16,7 @@ from tasks import pipe_inbox  # noqa: E402
 from tasks.projects import CoordinationRule, ProjectError  # noqa: E402
 
 OPENING = 600
+OK = "ok"
 
 
 def is_start(text: str, rule: CoordinationRule) -> bool:
@@ -85,7 +86,14 @@ def main(argv=None, environ: Optional[Dict[str, str]] = None) -> int:
     tool_call = "tool_name" in data
     done = marker(data) if tool_call and common.text(data.get("transcript_path")) else None
     if done and done.exists():
-        return 0
+        try:
+            said = done.read_text(encoding="utf-8")
+        except OSError:
+            return 0
+        if said == OK:
+            return 0
+        print(said, file=sys.stderr)
+        return 2
     try:
         rule = common.load(ns)
     except ProjectError:
@@ -93,7 +101,7 @@ def main(argv=None, environ: Optional[Dict[str, str]] = None) -> int:
     why, judged = decide(data, rule)
     if done and judged:
         try:
-            done.write_text("", encoding="utf-8")
+            done.write_text(why or OK, encoding="utf-8")
         except OSError:
             return 0
     if not why:

@@ -241,7 +241,9 @@ class ModelGateTests(ShapeCase):
         self.assertEqual(code, 2)
         self.assertIn("model opus, not sonnet", err)
         self.assertIn("model opus, not sonnet", sent.call_args[0][1][0])
-        self.assertEqual(self.tool_gate(start, turn("m-sonnet", "high"))[0], 0)
+        code, again, sent = self.tool_gate(start, turn("m-sonnet", "high"))
+        self.assertEqual((code, again), (2, err))
+        sent.assert_not_called()
 
     def test_a_matching_first_assistant_row_and_a_session_with_none_yet_pass_and_the_latter_is_judged_later(self):
         start = f"You are lane2. {SILENT} Model: sonnet."
