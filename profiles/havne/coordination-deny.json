@@ -144,6 +144,22 @@
       "match": "\\bgh(?:\\.exe)?[\\\"']?(?:\\s+(?:-R|--repo)(?:\\s+|=)\\S+)?\\s+pr\\s+merge\\b[^;&|\\n]*--auto\\b",
       "unless": "GH_TOKEN=\\$LLMORC_GH_TOKEN",
       "message": "a bare gh call runs as the owner, and the dispatcher reads the owner's arm as the owner's own: arm as LLMOrc: GH_TOKEN=$LLMORC_GH_TOKEN gh pr merge --auto ...; the owner arms a safety pull request from their own terminal"
+    },
+    {
+      "id": "owner-precheck-skip",
+      "tools": [
+        "shell"
+      ],
+      "match": "(?i)--owner-skip(?![\\w-])|precheck-owner-skip",
+      "message": "never set the owner's precheck skip (precheck --owner-skip) or name its file (precheck-owner-skip.json in the git directory): a person decides when local verify is waived; precheck --owner-skip-clear is allowed"
+    },
+    {
+      "id": "owner-precheck-skip-file",
+      "tools": [
+        "edit"
+      ],
+      "match": "(?i)precheck-owner-skip",
+      "message": "never set the owner's precheck skip (precheck --owner-skip) or name its file (precheck-owner-skip.json in the git directory): a person decides when local verify is waived; precheck --owner-skip-clear is allowed"
     }
   ]
 }

@@ -463,6 +463,12 @@ def _add_board_commands(sub) -> None:
                          "and base, else 1; checks nothing")
     pc.add_argument("--parity-report", action="store_true",
                     help="each logged local parity result beside CI's for the same sha, and how many agree")
+    skip = pc.add_mutually_exclusive_group()
+    skip.add_argument("--owner-skip", metavar="UNTIL",
+                      help="owner only, at a console after a typed yes: every precheck of this repository skips its "
+                           "build and test steps until UNTIL (HH:MM, or an ISO time) and says so; needs --why")
+    skip.add_argument("--owner-skip-clear", action="store_true", help="remove the owner's skip: every step runs again")
+    pc.add_argument("--why", help="with --owner-skip: the reason every skipped precheck prints")
 
 
 def _add_verify_commands(sub) -> None:

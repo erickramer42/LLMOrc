@@ -152,6 +152,27 @@ class DenyRules(unittest.TestCase):
                     self.assertEqual("job-no-verdict-store-edit" in found, hit)
                     self.assertNotIn("job-no-verdict-store", found)
 
+    def test_a_job_never_sets_the_owners_precheck_skip_or_names_its_file_but_may_clear_it(self):
+        _, rules = self.rules()
+        state = "X:/trees/h/.git/precheck-owner-skip.json"
+        shell = [("python -m agent_tools precheck --owner-skip 02:00 --why x", True),
+                 ("python X:/tools/agent_tools precheck --project havne --owner-skip=2026-12-25T02:00", True),
+                 ("python -m agent_tools precheck --OWNER-SKIP 02:00", True),
+                 (f"echo '{{\"on\": true}}' > {state}", True), (f"Set-Content {state} x", True),
+                 (f"cat {state}", True),
+                 ("python -m agent_tools precheck --owner-skip-clear", False),
+                 ("python -m agent_tools precheck --pre-push", False), ("git push -u origin HEAD", False)]
+        for command, hit in shell:
+            for tool in ("Bash", "PowerShell"):
+                with self.subTest(command=command, tool=tool):
+                    self.assertEqual("job-no-owner-skip" in self.ids(rules, tool, command), hit)
+        for path, hit in ((state, True), ("X:\\trees\\h\\.git\\PRECHECK-OWNER-SKIP.json", True),
+                          ("X:/trees/h/agent_tools/precheck_skip.py", False)):
+            for tool in ("Edit", "Write", "MultiEdit"):
+                with self.subTest(path=path, tool=tool):
+                    found = [r.id for r in deny_rules.hits(rules, {"tool_name": tool, "tool_input": {"file_path": path}})]
+                    self.assertEqual("job-no-owner-skip-edit" in found, hit)
+
     def test_a_job_never_runs_a_batch_verify_that_writes_passes(self):
         _, rules = self.rules()
         for command, hit in (("python -m agent_tools batch --project havne --apply", True),

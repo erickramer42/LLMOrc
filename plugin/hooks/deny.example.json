@@ -70,6 +70,18 @@
       "unless": "\\bpr\\s+create\\b(?:[^;&|\\n]|\\d*[<>]&\\d*-?|&>>?)*(?:--body-file\\b|\\s-F\\s)",
       "message": "write the pull request text to a file and pass --body-file: an inline body breaks on quotes and backticks and can carry a default footer; an inline --body passes only as one gh pr create command on its own (an optional cd <path> && first) with no ; & | # ` $ < > ( ) { } % backslash or newline, and no double quote inside single quotes",
       "unless_whole": "(?:cd[ \\t]+[A-Za-z0-9_./:-]+[ \\t]+&&[ \\t]+|env[ \\t]+-u[ \\t]+GH_TOKEN[ \\t]+)?gh[ \\t]+pr[ \\t]+create(?:[ \\t]+(?:--(?:title|base|head|assignee|label|milestone|project|reviewer|template|repo|recover)(?:[ \\t]+|=)(?:[A-Za-z0-9_.,:/+=-]|'(?:[^\\x00-\\x1f\\x7f-\\uffff'\\\"`;&|#$%<>(){}\\\\])*'|\\\"(?:[^\\x00-\\x1f\\x7f-\\uffff'\\\"`;&|#$%<>(){}\\\\]|')*\\\")+|-[tBHalmprTR][ \\t]+(?:[A-Za-z0-9_.,:/+=-]|'(?:[^\\x00-\\x1f\\x7f-\\uffff'\\\"`;&|#$%<>(){}\\\\])*'|\\\"(?:[^\\x00-\\x1f\\x7f-\\uffff'\\\"`;&|#$%<>(){}\\\\]|')*\\\")+|--(?:draft|dry-run|editor|fill|fill-first|fill-verbose|no-maintainer-edit|web)|-[defw]))*[ \\t]+(?:--body(?:[ \\t]+|=)(?:[A-Za-z0-9_.,:/+=-]|'(?:[^\\x00-\\x1f\\x7f-\\uffff'\\\"`;&|#$%<>(){}\\\\])*'|\\\"(?:[^\\x00-\\x1f\\x7f-\\uffff'\\\"`;&|#$%<>(){}\\\\]|')*\\\")+|-b[ \\t]+(?:[A-Za-z0-9_.,:/+=-]|'(?:[^\\x00-\\x1f\\x7f-\\uffff'\\\"`;&|#$%<>(){}\\\\])*'|\\\"(?:[^\\x00-\\x1f\\x7f-\\uffff'\\\"`;&|#$%<>(){}\\\\]|')*\\\")+)(?:[ \\t]+(?:--(?:title|base|head|assignee|label|milestone|project|reviewer|template|repo|recover)(?:[ \\t]+|=)(?:[A-Za-z0-9_.,:/+=-]|'(?:[^\\x00-\\x1f\\x7f-\\uffff'\\\"`;&|#$%<>(){}\\\\])*'|\\\"(?:[^\\x00-\\x1f\\x7f-\\uffff'\\\"`;&|#$%<>(){}\\\\]|')*\\\")+|-[tBHalmprTR][ \\t]+(?:[A-Za-z0-9_.,:/+=-]|'(?:[^\\x00-\\x1f\\x7f-\\uffff'\\\"`;&|#$%<>(){}\\\\])*'|\\\"(?:[^\\x00-\\x1f\\x7f-\\uffff'\\\"`;&|#$%<>(){}\\\\]|')*\\\")+|--(?:draft|dry-run|editor|fill|fill-first|fill-verbose|no-maintainer-edit|web)|-[defw]))*[ \\t]*"
+    },
+    {
+      "id": "owner-precheck-skip",
+      "tools": ["shell"],
+      "match": "(?i)--owner-skip(?![\\w-])|precheck-owner-skip",
+      "message": "never set the owner's precheck skip (precheck --owner-skip) or name its file (precheck-owner-skip.json in the git directory): a person decides when local verify is waived; precheck --owner-skip-clear is allowed"
+    },
+    {
+      "id": "owner-precheck-skip-file",
+      "tools": ["edit"],
+      "match": "(?i)precheck-owner-skip",
+      "message": "never set the owner's precheck skip (precheck --owner-skip) or name its file (precheck-owner-skip.json in the git directory): a person decides when local verify is waived; precheck --owner-skip-clear is allowed"
     }
   ]
 }

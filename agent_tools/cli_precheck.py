@@ -14,6 +14,7 @@ from agent_tools import (
     precheck,
     precheck_hook,
     precheck_pass,
+    precheck_skip,
     push_notice,
     trunk,
 )
@@ -26,6 +27,8 @@ def precheck_command(args) -> int:
         repo = args.repo or precheck.checkout_here(proj.root, proj.github or "")
         if args.install_hook:
             return _install_hook(args, repo, proj.name)
+        if args.owner_skip is not None or args.owner_skip_clear:
+            return precheck_skip.command(repo, args.owner_skip, args.why or "", args.owner_skip_clear)
         section = lane_config.precheck(proj) if proj else {}
         compile_db = args.compile_db or section.get("compile_db", "")
         scope = precheck_pass.scope(proj.name if proj else "", section, compile_db, precheck_hook.own_root())
@@ -43,7 +46,7 @@ def precheck_command(args) -> int:
                 status, lines = precheck_pass.guarded(repo, precheck_hook.main_stdin(), checked, scope=scope)
             push_notice.after(proj.name, repo, status, lines, client)
             return _print_unless_closed("\n".join([f"repo: {shown}"] + lines), status)
-        generated, extra, ui, flows = _checks(proj, section)
+        generated, extra, ui, flows = _checks(proj, section, repo)
         spec, trunk_notes = trunk.range_spec(precheck.run_process, repo, args.range)
         with lane_status.marked(repo, "range", spec):
             results = [precheck.Result("trunk", "note", [n]) for n in trunk_notes]
@@ -63,8 +66,9 @@ def precheck_command(args) -> int:
     return status
 
 
-def _checks(proj, section: dict):
-    """(generated, extra, ui sources, ui flows) of the project's precheck, the parity mode deciding the generated files."""
+def _checks(proj, section: dict, repo: str = ""):
+    """(generated, extra, ui sources, ui flows) of the project's precheck, the parity mode deciding the generated files;
+    while the owner's skip holds for the repo, extra is its note in place of the parity build and test steps."""
     generated, extra, ui = section.get("generated"), None, lane_config.ui_sources(proj) if proj else []
     flows = lane_config.ui_flows(proj) if proj else []
     parity_section = section.get("parity")
@@ -75,6 +79,10 @@ def _checks(proj, section: dict):
 
         def extra(r, spec, prior):
             return parity.for_range(proj, r, spec, parity_section, prior, mode, why)
+    skip = precheck_skip.read_repo(repo) if repo else None
+    if skip is not None:
+        def extra(r, spec, prior):
+            return [precheck_skip.note(skip)]
     return generated, extra, ui, flows
 
 
@@ -83,7 +91,7 @@ def pre_push_check(proj, repo: str, compile_db: str | None = None):
     section = lane_config.precheck(proj) if proj else {}
     compile_db = compile_db or section.get("compile_db", "")
     scope = precheck_pass.scope(proj.name if proj else "", section, compile_db, precheck_hook.own_root())
-    generated, extra, ui, flows = _checks(proj, section)
+    generated, extra, ui, flows = _checks(proj, section, repo)
 
     def checked(pushed):
         return precheck_hook.pre_push(repo, pushed, compile_db, test_paths=tuple(section.get("test_paths", ())),
