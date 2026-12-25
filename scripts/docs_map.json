@@ -3,4 +3,15 @@
  {"paths": ["agent_tools/cli_parser.py"], "docs": ["docs/usage.md#agent-tools"]},
  {"paths": ["tasks/__main__.py", "tasks/dispatch.py"], "docs": ["docs/usage.md#task-board"]},
  {"paths": ["mcp_server/__main__.py", "mcp_server/tracing_prs.py"], "docs": ["docs/usage.md#mcp-server"]}
+],
+"readme": [
+ {"subsystem": "tribunal", "paths": ["orchestrator.py", "llmorch/**"], "words": ["tribunal"]},
+ {"subsystem": "task board", "paths": ["tasks/board*.py"], "words": ["task board"]},
+ {"subsystem": "pr-watch", "paths": ["tasks/pr_*.py"], "words": ["pr-watch"]},
+ {"subsystem": "dispatcher", "paths": ["tasks/dispatch*.py"], "words": ["dispatcher"]},
+ {"subsystem": "agent tools", "paths": ["agent_tools/**"], "words": ["agent_tools", "agent tools"]},
+ {"subsystem": "mcp server", "paths": ["mcp_server/**"], "words": ["mcp_server", "MCP server"]},
+ {"subsystem": "plugin", "paths": ["plugin/**"], "words": ["plugin"]},
+ {"subsystem": "eval harness", "paths": ["eval_harness/**"], "words": ["eval_harness"]},
+ {"subsystem": "tests", "paths": ["tests/**", "tests_mcp/**"], "words": ["tests/"]}
 ]}

@@ -27,7 +27,11 @@ my C++/Qt OBD-II scan tool, on one 12 GB GPU.
   bugs, Opus's mean recall per bug is 0.58 (27 runs) and the local
   reviewer's 0.16
   ([M-44](docs/decisions/measurements-37-47.md#m-44-opus-on-corpus-v2)).
-- 71 measurements, each with its prediction and ship rule written
+- Roadmap items run as headless jobs, each ending in a draft pull request
+  ([ADR-0143](docs/decisions/dispatch.md#adr-0143-a-dispatcher-runs-queued-roadmap-items-as-headless-jobs-each-ending-merge-ready)).
+  [M-73](docs/decisions/measurements-72-on.md#m-73-dispatcher-jobs-that-finish-unattended-after-the-prepare-fix)
+  registers a 20-item sample with a ship rule of a 70% counted share.
+- 72 measurements, each with its prediction and ship rule written
   before the first sample ([measurements](docs/decisions/README.md)).
 - No-model tools for coding agents (session start, loop health, quality
   grades) and one command that wires them, the tribunal and a lane kit
@@ -56,7 +60,12 @@ Workloads on it
      --> schema, evidence, gate and hedge checks --> rule-based judge
      --> merge, open questions, another round or manual review
 
-3. Agent tools and the plugin (no model)
+3. Dispatcher (queued roadmap items, no review model)
+   a tagged roadmap line --> a headless job in its own worktree --> a draft pull request
+     --> review; a red or held one gets a fix job; the job never merges
+   jobs of one area share a batch pull request; a push guard keeps each to its own branch
+
+4. Agent tools and the plugin (no model)
    test logs, stale builds, findings, mutants --> short answers for a session
    start, health, rules-map, roadmap, grades --> session, loop and rule checks
    plugin install --> skills, MCP entry and coordination hooks in another repository
@@ -109,6 +118,7 @@ v3.
 | Testing an LLM system without a model | [tests/](tests/) |
 | Measuring the system: replay, corpus, scorers | [eval_harness/](eval_harness/) |
 | Work handed between models, pull request reviews, and no-model tools for coding agents | [tasks/](tasks/), [agent_tools/](agent_tools/) |
+| Roadmap items run as headless jobs that end in draft pull requests | [ADR-0143](docs/decisions/dispatch.md#adr-0143-a-dispatcher-runs-queued-roadmap-items-as-headless-jobs-each-ending-merge-ready), [tasks/](tasks/) |
 | Reviews served to MCP clients, and the install into another repository | [mcp_server/](mcp_server/), [plugin/](plugin/) |
 | The layers around the models: built and measured | [docs/design.md](docs/design.md#the-layers) |
 | What was measured and shipped, and the decisions with their predictions | [docs/results.md](docs/results.md), [docs/decisions/](docs/decisions/) |

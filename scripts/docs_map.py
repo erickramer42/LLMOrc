@@ -12,6 +12,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 MAP = HERE / "docs_map.json"
 BASELINE = HERE / "docs_gaps_baseline.txt"
+README = ROOT / "README.md"
+FAMILY_MIN = 5
 WAIVER = re.compile(r"^\s*Docs:\s*none\s*\((?P<why>[^)]*\S[^)]*)\)\s*$", re.MULTILINE)
 NOT_USER_DOCS = ("docs/decisions/", "docs/fixtures/", "plugin/skills/", "plugin/output-styles/", "third_party/")
 SURFACE_PATH = re.compile(r"(?:(?:agent_tools|tasks|mcp_server)/)?[^/]+\.py")
@@ -96,9 +98,54 @@ def surface_files(files, text_of):
     return [p for p in files if SURFACE_PATH.fullmatch(p) and SURFACE_MARK.search(text_of(p))]
 
 
+def load_readme_map(path=MAP):
+    return json.loads(read(path)).get("readme", [])
+
+
+def lint_readme_entries(entries, files, text):
+    fails, low = [], text.lower()
+    for i, entry in enumerate(entries):
+        name, paths, words = entry.get("subsystem") or f"entry {i}", entry.get("paths"), entry.get("words")
+        if not paths or not (words or entry.get("why")):
+            fails.append(f"readme {name}: needs paths and words the README names, or a why it names none")
+        elif not any(matches(f, paths) for f in files):
+            fails.append(f"readme {name}: {', '.join(paths)} matches no tracked file: fix or drop the entry")
+        elif words and not any(w.lower() in low for w in words):
+            fails.append(f"readme {name}: README.md names none of {', '.join(words)}: name it in the Highlights, "
+                         "How it works or Where to look block, or change the entry's words")
+    return fails
+
+
+def groups(files):
+    out = {}
+    for path in files:
+        folder, _, name = path.rpartition("/")
+        if folder and "/" not in folder and path.endswith("/__init__.py"):
+            out.setdefault(folder, [])
+        stem = name[:-3] if name.endswith(".py") else ""
+        if folder and "_" in stem:
+            out.setdefault(f"{folder}/{stem.split('_')[0]}_*.py", []).append(path)
+    for path in files:
+        top = path.split("/")[0]
+        if top in out:
+            out[top].append(path)
+    return {k: v for k, v in out.items() if "*" not in k or len(v) > FAMILY_MIN}
+
+
+def lint_unmapped(entries, files):
+    return [f"{label} is a top-level package or a family of more than {FAMILY_MIN} files and no readme entry's paths "
+            "match it: add an entry to the readme section of scripts/docs_map.json, with words the README names "
+            "or a why it needs none"
+            for label, members in sorted(groups(files).items())
+            if not any(matches(f, e.get("paths", [])) for e in entries for f in members)]
+
+
 def lint():
     files, entries = tracked(), load_map()
+    readme = load_readme_map()
     fails = lint_entries(entries, set(files), lambda f: anchors(read(ROOT / f)))
+    fails += lint_readme_entries(readme, files, read(README))
+    fails += lint_unmapped(readme, files)
     fails += lint_coverage(entries, surface_files(files, lambda f: read(ROOT / f)))
     for line in fails:
         print("FAIL docs map:", line, file=sys.stderr)
