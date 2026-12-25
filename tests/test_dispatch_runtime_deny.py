@@ -3,9 +3,11 @@
 import clean_env  # noqa: F401  # isort: skip
 import argparse
 import json
+import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stderr
 from io import StringIO
@@ -168,6 +170,18 @@ class SnapshotDeny(unittest.TestCase):
         with self.in_snapshot():
             ids = self.job_ids()
         self.assertEqual(ids, ["kept", "kept-pinned", "kept-pinned-2"])
+
+
+class LookaheadRuleCost(unittest.TestCase):
+
+    def test_each_whole_text_lookahead_rule_is_anchored_so_a_long_command_costs_one_pass(self):
+        rules = {r["id"]: re.compile(r["match"], re.M) for r in dispatch_deny.builtin("main")}
+        text = "bash -c 'echo x'; " * 800
+        for name in ("job-no-user-token-request", "job-no-batch-apply"):
+            with self.subTest(name):
+                start = time.perf_counter()
+                rules[name].search(text)
+                self.assertLess(time.perf_counter() - start, 0.1)
 
 
 if __name__ == "__main__":

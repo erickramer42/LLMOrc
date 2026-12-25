@@ -1,5 +1,8 @@
 import clean_env  # noqa: F401  # isort: skip
 import json
+import os
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -128,6 +131,7 @@ DENIED_POWERSHELL = [
     ("git push --for`ce origin x", "force-push"),
     ('git push "--for`ce" origin x', "force-push"),
     ("iex @'\ngit push -f\n'@", "force-push"),
+    ("& 'C:\\Program Files\\Git\\cmd\\git.exe' push -f origin x", "force-push"),
     ("bash -c \"echo '$(git push --force origin x)'\"", "force-push"),
 ]
 ALLOWED_POWERSHELL = [
@@ -142,7 +146,8 @@ UNREAD = [("Bash", "echo 'x"), ("Bash", 'echo "x'), ("Bash", "eval $(echo x"), (
           ("PowerShell", "<# x")]
 LONG = [" ".join(["'a b'"] * 3000), "echo " + " ".join(['"ab"'] * 3000), "echo " + "''" * 3000 + "x",
         "git commit -m " + " ".join(['"x y"'] * 3000), "cat <<A " * 2000 + "\n",
-        "; ".join(['eval "$(' + 'echo "$(' * 80 + "git status" + ')"' * 80 + ')"'] * 7)]
+        "; ".join(['eval "$(' + 'echo "$(' * 80 + "git status" + ')"' * 80 + ')"'] * 7), "(( " * 3200]
+HOOK = Path(__file__).resolve().parent.parent / "plugin" / "hooks" / "deny_commands.py"
 PROBES = Path(__file__).resolve().parent.parent / "docs" / "fixtures" / "shell_probes.json"
 
 
@@ -233,6 +238,40 @@ class ExtraReadingTests(unittest.TestCase):
         self.assertTrue(shell_text.read(nested(shell_text.MAX_DEPTH)).closed)
         self.assertFalse(shell_text.read(nested(shell_text.MAX_DEPTH + 1)).closed)
         self.assertIn("git push --force origin x", "\n".join(shell_text.read(nested(shell_text.MAX_DEPTH)).texts))
+
+    def test_quotes_and_substitutions_nested_past_the_cap_are_refused_naming_the_nesting(self):
+        def quoted(depth):
+            return 'echo "' + '$(echo "' * depth + "x" + '")' * depth + '"'
+        for command in ("echo " + '"$(' * 1600, quoted(shell_text.MAX_DEPTH + 1), nested(shell_text.MAX_DEPTH + 1)):
+            with self.subTest(command[:30]):
+                reading = shell_text.read(command)
+                self.assertEqual((reading.closed, reading.deep), (False, True))
+                found = [r.id for r in deny_rules.hits(self.rules, {"tool_name": "Bash", "tool_input": {"command": command}})]
+                self.assertEqual((found[-1], deny_rules.UNREAD.id in found), (deny_rules.DEEP.id, False))
+        self.assertTrue(shell_text.read(quoted(shell_text.MAX_DEPTH)).closed)
+
+
+class HookDeadlineTests(CoordCase):
+
+    def hook(self, rules, command):
+        (self.tmp / "deny.json").write_text(json.dumps({"rules": rules}), encoding="utf-8")
+        self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "deny_file": "deny.json"})
+        env = {k: v for k, v in os.environ.items() if not k.startswith("LLMORCH_")}
+        start = time.perf_counter()
+        done = subprocess.run([sys.executable, "-I", str(HOOK), *self.argv()], capture_output=True, text=True, env=env,
+                              input=json.dumps({"tool_name": "Bash", "tool_input": {"command": command}}), timeout=40)
+        return done, time.perf_counter() - start
+
+    def test_a_command_too_long_to_match_or_a_rule_too_slow_is_refused_within_seconds_naming_the_fix(self):
+        example = json.loads(EXAMPLE_DENY.read_text(encoding="utf-8"))["rules"]
+        slow = [{"id": "slow", "tools": ["shell"], "match": "(a+)+$", "message": "m."}]
+        for rules, command, said in [(example, "git push " * 800, "2,000 characters"), (slow, "a" * 40 + "b", "seconds")]:
+            with self.subTest(said):
+                done, took = self.hook(rules, command)
+                self.assertEqual(done.returncode, 2, done.stderr)
+                self.assertIn(said, done.stderr)
+                self.assertIn("split", done.stderr)
+                self.assertLess(took, 5)
 
 
 class TargetsStayLive(unittest.TestCase):
