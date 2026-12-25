@@ -187,7 +187,7 @@ class LocalOrCommit(Base):
     def test_the_check_finds_the_skills_of_the_installed_clients_only(self):
         self.install(client_names=["codex-toml"])
         spec = install.manifest()
-        self.assertEqual(len(check.installed_skills(self.repo, spec, ["codex-toml"])), 3)
+        self.assertEqual(len(check.installed_skills(self.repo, spec, ["codex-toml"])), 5)
         with self.assertRaisesRegex(check.CheckFailed, f"skills not installed: {SKILLS}"):
             check.installed_skills(self.repo, spec, ["mcp-json"])
 
