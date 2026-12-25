@@ -13,7 +13,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import brief_pr, owner, review  # noqa: E402
-from tasks import dispatch, dispatch_end, dispatch_job, dispatch_state, pr_hand_check  # noqa: E402
+from tasks import dispatch, dispatch_end, dispatch_env, dispatch_job, dispatch_run, dispatch_state, pr_hand_check  # noqa: E402
 from tasks.board import Board  # noqa: E402
 from tasks.dispatch_config import DispatchError  # noqa: E402
 from tests.dispatch_fakes import FakeHub, make_config, raw_pull  # noqa: E402
@@ -55,6 +55,50 @@ class ExtraRound(unittest.TestCase):
         with self.assertRaisesRegex(DispatchError, "had its extra round"):
             self.extra()
         self.assertEqual(len(self.fixes()), 3)
+
+    def failed_start(self, rnd, why):
+        rec = dispatch_state.new_record("x", "fix", "do x", "sonnet", "high", False, "tests", rnd)
+        rec.update(pr=7, head="a" * 40, lane="dispatch1", extra_round=True)
+        with mock.patch.object(dispatch_job, "free_gb", return_value=64.0), \
+                mock.patch.object(dispatch_env, "build", return_value=SimpleNamespace(deny=None)), \
+                mock.patch.object(dispatch_job, "make_worktree", side_effect=dispatch_job.JobError(why)):
+            dispatch_run.run_job(self.cfg, mock.Mock(), rec, FakeHub(raw_pull(review="APPROVED")),
+                                 lambda key, text: None)
+        return rec
+
+    def test_only_a_round_whose_client_started_spends_the_extra_round(self):
+        dirty = "the earlier worktree dispatch-area.tests has uncommitted work: finish it there, nothing was removed"
+        held = "the branch dispatch/x is held by the worktree dispatch-area.tests"
+        old = ("client_started",)
+        ran = "had its extra round"
+        for name, change, drop, said in (
+                ("failed starts before the client", {}, (), "started as the extra round"),
+                ("old-shape failed starts with a null client_pid", {}, old, "started as the extra round"),
+                ("a round whose client ran", {"client_started": True, "client_pid": 88}, (), ran),
+                ("an old-shape round whose client ran", {"client_pid": 88}, old, ran),
+                ("a start that cannot be told", {}, ("client_started", "client_pid"), ran)):
+            with self.subTest(name):
+                self.setUp()
+                self.popen.reset_mock()
+                ends = [self.failed_start(3, dirty), self.failed_start(4, held)]
+                self.assertEqual([(r["state"], r["client_started"], r["client_pid"]) for r in ends], [("blocked", False, None)] * 2)
+                self.assertIn("uncommitted work", ends[0]["note"])
+                for end in ends:
+                    end.update(change)
+                    for key in drop:
+                        end.pop(key)
+                    dispatch_state.write(self.cfg.state_dir, end)
+                if said.startswith("started"):
+                    self.assertEqual(self.extra(), 0)
+                    self.assertIn(said, self.said[-1])
+                    self.popen.assert_called_once()
+                else:
+                    with self.assertRaisesRegex(DispatchError, said):
+                        self.extra()
+                    self.popen.assert_not_called()
+        unread = dispatch_state.new_record("x", "fix", "do x", "sonnet", "high", False, None, 5)
+        for state, ended in (("running", None), ("lost", "2026-12-24T10:00:00")):
+            self.assertTrue(dispatch_state.spent({**unread, "state": state, "ended": ended}), state)
 
     def test_a_name_that_does_not_hold_is_refused_and_a_plain_fix_still_stops_at_the_cap(self):
         with self.assertRaisesRegex(DispatchError, r"c\.py:9 is not a review item holding"):
