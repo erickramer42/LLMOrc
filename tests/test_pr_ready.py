@@ -34,7 +34,7 @@ class DraftGh(FakeGh):
         self.pull["node_id"] = "PR_node"
         self.pull["draft"] = True
 
-    def __call__(self, args, input=None, capture_output=True, env=None, check=False):
+    def __call__(self, args, input=None, capture_output=True, env=None, check=False, timeout=None):
         if args[2] == "graphql":
             self.readied.append(args[-1])
             self.pull["draft"] = not self.ready_took
