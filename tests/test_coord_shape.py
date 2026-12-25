@@ -226,6 +226,29 @@ class ModelGateTests(ShapeCase):
         self.assertIn("model opus, not sonnet", err)
         self.assertIn("model opus, not sonnet", sent.call_args[0][1][0])
 
+    def tool_gate(self, prompt, *rows, session="s1"):
+        path = self.transcript("mine", row("user", message={"role": "user", "content": prompt}), *rows)
+        self.configure(BLOCK, notify={"inbox_file": str(self.tmp / "box.json")})
+        data = {"tool_name": "Bash", "session_id": session, "transcript_path": str(path), "cwd": str(self.tmp)}
+        with mock.patch("tempfile.gettempdir", return_value=str(self.tmp)), \
+                mock.patch("tasks.pipe_inbox.send_texts", return_value="") as sent:
+            code, _, err = run_hook(model_gate, self.argv(), data, environ={})
+        return code, err, sent
+
+    def test_the_first_tool_call_is_judged_on_the_first_assistant_rows_model_once_per_session(self):
+        start = f"You are lane2. {SILENT} Model: opus."
+        code, err, sent = self.tool_gate(start, turn("m-sonnet", "high"))
+        self.assertEqual(code, 2)
+        self.assertIn("model opus, not sonnet", err)
+        self.assertIn("model opus, not sonnet", sent.call_args[0][1][0])
+        self.assertEqual(self.tool_gate(start, turn("m-sonnet", "high"))[0], 0)
+
+    def test_a_matching_first_assistant_row_and_a_session_with_none_yet_pass_and_the_latter_is_judged_later(self):
+        start = f"You are lane2. {SILENT} Model: sonnet."
+        self.assertEqual(self.tool_gate(start, turn("m-sonnet", "high"), session="a")[:2], (0, ""))
+        self.assertEqual(self.tool_gate(start, session="b")[0], 0)
+        self.assertEqual(self.tool_gate(f"You are lane2. {SILENT} Model: opus.", turn("m-sonnet", "high"), session="b")[0], 2)
+
     def test_a_matching_start_a_session_with_no_setting_and_any_other_prompt_pass(self):
         for prompt, rows in [
             (f"You are lane2. {SILENT} Model: sonnet, effort: high.", [turn("m-sonnet", "high")]),

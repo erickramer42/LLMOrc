@@ -34,6 +34,7 @@ def wanted(llmorch: str, args: str, deny: bool, inbox: bool) -> List[Hook]:
            Hook("PreToolUse", "SendMessage|Agent|Task", "message_shape", command("message_shape")),
            Hook("PreToolUse", "Write|Bash|PowerShell", "root_clutter", command("root_clutter")),
            Hook("PreToolUse", SHELLS, "where_hint", command("where_hint")),
+           Hook("PreToolUse", None, "model_gate", command("model_gate")),
            Hook("UserPromptSubmit", None, "model_gate", command("model_gate"))]
     if deny:
         out.append(Hook("PreToolUse", EDITS, "deny_commands", command("deny_commands")))
