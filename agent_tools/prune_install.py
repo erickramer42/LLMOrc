@@ -5,6 +5,8 @@ import sys
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from agent_tools import schedule_os
+
 REPO = Path(__file__).resolve().parent.parent
 AT = "05:15:00"
 FIRST_DAY = "2026-12-16"
@@ -57,10 +59,16 @@ def hook_line(project: str, folder: Path = REPO) -> str:
             f'>/dev/null 2>&1 || true)')
 
 
-def describe(project: str, python: str = sys.executable, folder: Path = REPO) -> list[str]:
-    """The schtasks command, the task's XML and the hook line; nothing is registered."""
+def describe(project: str, python: str = sys.executable, folder: Path = REPO, os_name: str | None = None) -> list[str]:
+    """The schtasks command, the task's XML and the hook line, or on Linux and macOS the units and plist from schedule_os; nothing is registered."""
     name = task_name(project)
+    target = os_name or schedule_os.current_os()
+    if target != "windows":
+        argv = [schedule_os.python_for(target), "-m", "agent_tools", "tidy", "--scheduled", "--project", project, "--apply"]
+        plan = schedule_os.plan(target, name, argv, AT[:5], folder)
+        return schedule_os.describe([plan]) + ["land script hook, after its merge ($branch is the merged branch):",
+                                                 hook_line(project, folder)]
     argv = ["schtasks", "/Create", "/F", "/TN", name, "/XML", f"{name.replace(' ', '_')}.xml"]
-    return [f"save the XML below as {argv[-1]} (UTF-16), then run:", subprocess.list2cmdline(argv),
+    return [f"save the XML below as {argv[-1]} (UTF-16 LE with a BOM; text after the closing Task tag fails to register), then run:", subprocess.list2cmdline(argv),
             task_xml(project, python, folder), "land script hook, after its merge ($branch is the merged branch):",
             hook_line(project, folder)]

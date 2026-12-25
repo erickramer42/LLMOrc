@@ -588,7 +588,7 @@ class CommandTests(Case):
         self.assertIn("cannot prune: gh pr list failed", err)
 
     def test_install_prints_the_task_and_the_hook_and_registers_nothing(self):
-        status, out, _ = self.call("--install")
+        status, out, _ = self.call("--install", "--os", "windows")
         self.assertEqual(status, 0)
         self.assertIn("schtasks /Create /F /TN \"llmorch prune havne\"", out)
         self.assertIn("conhost.exe", out)
