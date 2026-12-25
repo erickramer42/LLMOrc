@@ -95,6 +95,43 @@ class DocsMapTests(unittest.TestCase):
         new, stale = docs_map.judge(["a", "b"], ["b", "c"])
         self.assertEqual((new, stale), (["a"], ["c"]))
 
+    def test_readme_must_name_each_subsystem(self):
+        files = ["tasks/dispatch_a.py", "main.py"]
+        text = "The Dispatcher runs jobs."
+        cases = [
+            ("named, any case", [{"subsystem": "d", "paths": ["tasks/dispatch*.py"], "words": ["dispatcher"]}], []),
+            ("one of the words", [{"subsystem": "d", "paths": ["tasks/*.py"], "words": ["nope", "dispatcher"]}], []),
+            ("not named", [{"subsystem": "b", "paths": ["tasks/*.py"], "words": ["board"]}], ["names none of board"]),
+            ("a why instead of words", [{"subsystem": "b", "paths": ["main.py"], "why": "internal"}], []),
+            ("neither", [{"subsystem": "b", "paths": ["main.py"]}], ["needs paths and words"]),
+            ("dead path", [{"subsystem": "b", "paths": ["gone/*.py"], "words": ["x"]}], ["matches no tracked file"]),
+        ]
+        for name, entries, want in cases:
+            with self.subTest(name):
+                got = docs_map.lint_readme_entries(entries, files, text)
+                self.assertEqual(len(got), len(want), got)
+                for line, part in zip(got, want):
+                    self.assertIn(part, line)
+
+    def test_a_new_package_or_family_needs_an_entry(self):
+        small = [f"tasks/dispatch_{i}.py" for i in range(5)]
+        big = [f"tasks/dispatch_{i}.py" for i in range(6)]
+        pkg = ["newpkg/__init__.py", "newpkg/a.py", "nested/pkg/__init__.py"]
+        covered = [{"paths": ["tasks/dispatch*.py"], "words": ["x"]}, {"paths": ["newpkg/**"], "words": ["x"]}]
+        cases = [
+            ("five files are not a family", small, [], []),
+            ("six files are", big, [], ["tasks/dispatch_*.py"]),
+            ("a mapped family", big, covered, []),
+            ("a top-level package", pkg, [], ["newpkg"]),
+            ("a mapped package", pkg, covered, []),
+        ]
+        for name, files, entries, want in cases:
+            with self.subTest(name):
+                got = docs_map.lint_unmapped(entries, files)
+                self.assertEqual(len(got), len(want), got)
+                for line, part in zip(got, want):
+                    self.assertTrue(line.startswith(part), line)
+
     def test_the_committed_map_lints(self):
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(docs_map.lint(), 0)

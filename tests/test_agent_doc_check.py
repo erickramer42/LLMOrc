@@ -244,7 +244,10 @@ class VersionAndCountTests(Project):
     def test_counts(self):
         files = {"counts": [{"label": "scripts", "count": "files", "paths": ["scripts/*.py"]}]}
         found = {"counts": [{"label": "unit tests", "dir": "tests"}]}
-        cases = [("files, right", "2 scripts\n", files, []),
+        heads = {"counts": [{"label": "entries", "count": "headings", "paths": ["docs/decisions/*.md"], "pattern": "^## ADR-\\d+"}]}
+        cases = [("headings, right", "3 entries\n", heads, []),
+                 ("headings, wrong", "4 entries\n", heads, [("count", "4 entries")]),
+                 ("files, right", "2 scripts\n", files, []),
                  ("files, wrong", "5 scripts\n", files, [("count", "5 scripts")]),
                  ("discovered tests, right", "2 unit tests\n", found, []),
                  ("discovered tests, wrong", "1,200 unit tests\n", found, [("count", "1,200 unit tests")]),
@@ -311,6 +314,8 @@ class MainTests(Project):
                  ("a count that is not an object", {"counts": ["x"]}, "doc_check.counts entries are"),
                  ("counts that are not a list", {"counts": 5}, "doc_check.counts entries are"),
                  ("a count with no source", {"counts": [{"label": "tests"}]}, "doc_check.counts entries are"),
+                 ("headings with no pattern", {"counts": [{"label": "x", "count": "headings", "paths": []}]}, "\"headings\""),
+                 ("headings with a bad pattern", {"counts": [{"label": "x", "count": "headings", "paths": [], "pattern": "("}]}, "\"headings\""),
                  ("constants that are not a flag", {"constants": "yes"}, "doc_check.constants is true or false")]
         for name, block, want in cases:
             with self.subTest(name):

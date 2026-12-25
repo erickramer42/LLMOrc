@@ -1,6 +1,7 @@
 """Claims in a project's committed docs that no longer match its code or records: each with its place, what is true now and the fix."""
 
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -24,11 +25,21 @@ def _version_ok(entry) -> bool:
     return isinstance(entry, dict) and isinstance(entry.get("name"), str) and isinstance(entry.get("file"), str)
 
 
+def _heading_ok(entry) -> bool:
+    try:
+        re.compile(entry["pattern"])
+    except (KeyError, TypeError, re.error):
+        return False
+    return isinstance(entry.get("paths"), list)
+
+
 def _count_ok(entry) -> bool:
     if not (isinstance(entry, dict) and isinstance(entry.get("label"), str)):
         return False
     if entry.get("count") == "files":
         return isinstance(entry.get("paths"), list)
+    if entry.get("count") == "headings":
+        return _heading_ok(entry)
     return isinstance(entry.get("dir"), str)
 
 
@@ -52,7 +63,8 @@ def config(name: str) -> dict:
         raise DocCheckError(f"{name}'s doc_check.versions entries are {{\"name\", \"file\", optional \"pattern\"}}")
     if not (isinstance(counts, list) and all(_count_ok(c) for c in counts)):
         raise DocCheckError(f"{name}'s doc_check.counts entries are {{\"label\", \"dir\"}} (tests unittest discovers) "
-                            f"or {{\"label\", \"count\": \"files\", \"paths\"}}")
+                            f"or {{\"label\", \"count\": \"files\", \"paths\"}} "
+                            f"or {{\"label\", \"count\": \"headings\", \"paths\", \"pattern\"}} (a regex for a heading line)")
     return block
 
 
