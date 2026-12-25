@@ -12,6 +12,7 @@ Python 3.11+, a Bash-style shell, and for model runs
 pip install .                                   # core: requests
 pip install ".[mcp]"                           # the MCP server; ".[otel]" adds traces, ".[web]" the web API
 python -m unittest discover -s tests; python -m unittest discover -s tests_mcp   # no model needed
+python scripts/test_run.py [--all] [--base origin/dev] [--jobs N]   # the local run: the test modules the change from the merge base with origin/dev touches (changed test files, test files importing a changed module, the always set), one process per module across the cores; --all runs every module in tests/ that way, the slowest of the last run first; fails when the run changed mcp_records/stop_writes.log; CI runs the full discover
 python scripts/adr_check.py [--staged] [--trunk REF]   # ADR numbers, Status lines, supersede links, measurement shas, the README index (ADR-0067); CI runs it; --staged (pre-commit) lets a `pending` sha pass; --trunk (CI into dev) also fails a cited sha a squash would drop
 python scripts/docs_size.py check|count           # Markdown file and line caps and ratchet (ADR-0066); count prints files, lines, files over 300
 python scripts/docs_map.py lint|check <base> <head>|gaps [write]   # a changed command-line file touches its doc (`Docs: none (<why>)` in the pull request body waives), and each command and script is named in a doc or listed in the baseline (ADR-0153); CI runs lint and gaps; the PR text workflow runs check and reruns on a body edit
