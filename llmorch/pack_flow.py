@@ -3,7 +3,7 @@
 import re
 from typing import List, Optional
 
-from llmorch.diff_reader import Hunk, post_image
+from llmorch.diff_reader import DEV_NULL, Hunk, post_image
 from llmorch.pack_guards import Row, blank, rows
 
 _IF = re.compile(r"^\s*(?:\}\s*)?(?:else\s+)?if\s*\((?P<cond>.*)\)\s*\{?\s*$")
@@ -99,7 +99,10 @@ def _code_lines(text: str) -> List[str]:
 def total_facts(path: str, hunk_list: List[Hunk], base: Optional[str]) -> List[str]:
     """One line per added if that returns when a value reaches a cap, where
     the file after the change only increments the value: no decrement,
-    and the places that set it to zero named."""
+    and the places that set it to zero named. No line when the base of a
+    changed file was not read (only an added file has no base)."""
+    if base is None and hunk_list and hunk_list[0].old_path != DEV_NULL:
+        return []
     post = post_image(base or "", hunk_list)
     if post is None:
         return []

@@ -253,6 +253,68 @@ class ThreadGateTests(unittest.TestCase):
                 c = ctx("".join(added(path, text) for path, text in files.items()))
                 self.assertEqual(bg.thread_gate(ev(claim, quote, list(files)[-1]), c), gated)
 
+    def test_a_thread_start_or_a_post_the_rules_cannot_place_gates_nothing(self):
+        loader = ("#include <QObject>\nclass Loader : public QObject {\npublic:\n    void load();\n    void go();\n"
+                  "    int n() const;\n    int m_n = 0;\n    QTimer *m_timer;\n    QThreadPool m_pool;\n"
+                  "    std::vector<std::thread> m_threads;\n};\n"
+                  "struct Job {\n    Loader *l;\n    void operator()() { l->m_n = 1; }\n};\n"
+                  "void Loader::load() { m_n = 1; }\nvoid Loader::go() { START }\n"
+                  "int Loader::n() const { return m_n; }\n")
+        n_race = "Data race on m_n: load() writes it and n() reads it on the GUI thread"
+        go = {"QThreadPool start": "QThreadPool::globalInstance()->start([this]() { m_n = 1; });",
+              "QRunnable::create": "QThreadPool::globalInstance()->start(QRunnable::create([this]() { load(); }));",
+              "QThread::create": "QThread *t = QThread::create([this]() { load(); }); t->start();",
+              "QtConcurrent::run with a pool": "QtConcurrent::run(&m_pool, [this]() { load(); });",
+              "QtConcurrent::map": "QtConcurrent::map(m_items, &Loader::load);",
+              "std::async with a lambda": "auto f = std::async(std::launch::async, [this]() { load(); });",
+              "std::async with a member": "auto f = std::async(std::launch::async, &Loader::load, this);",
+              "a lambda placed in a thread list": "m_threads.emplace_back([this]() { load(); });",
+              "a functor given to std::thread": "std::thread t(Job{this}); t.detach();",
+              "a stored lambda passed by name": "auto job = [this]() { load(); }; m_pool.start(job);",
+              "a lambda handed to an unknown call": "m_runner.post([this]() { load(); });",
+              "a contextless connect": "connect(m_timer, &QTimer::timeout, [this]() { m_n += 1; });"}
+        panel = PANEL.replace("    int m_shown = 0;\n", "    int m_shown = 0;\n    void tick();\n")
+        start = "void Panel::start() { m_worker = new Worker; m_worker->moveToThread(&m_thread); }"
+        shown = "Data race on m_shown: it is written on the worker thread and reset() on the GUI thread"
+        posts = {"a queued invokeMethod to a moved worker":
+                 "QMetaObject::invokeMethod(m_worker, [this]() { m_shown += 1; }, Qt::QueuedConnection);",
+                 "a direct connection to a lambda":
+                 "connect(m_worker, &Worker::process, this, [this]() { m_shown += 1; }, Qt::DirectConnection);",
+                 "a direct connection to a named slot":
+                 "connect(m_worker, &Worker::process, this, &Panel::tick, Qt::DirectConnection);",
+                 "a contextless connect to a moved worker":
+                 "connect(m_worker, &Worker::process, &Panel::tick);"}
+        gauge = ("#include <QQuickItem>\nclass Gauge : public QQuickItem {\npublic:\n"
+                 "    QSGNode *updatePaintNode(QSGNode *old, UpdatePaintNodeData *) override;\n"
+                 "    void setValue(int v);\n    int m_value = 0;\n};\n"
+                 "QSGNode *Gauge::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) { draw(m_value); return old; }\n"
+                 "void Gauge::setValue(int v) { m_value = v; update(); }\n")
+        cases = [(name, {PATH: loader.replace("START", line)}, n_race, line) for name, line in go.items()]
+        cases += [(name, {PATH: panel.replace(start, start[:-2] + " " + line + " }") + "void Panel::tick() { m_shown += 1; }\n"},
+                   shown, "void Panel::reset() { m_shown = 0; }") for name, line in posts.items()]
+        cases += [("updatePaintNode", {PATH: gauge}, "Data race on m_value between setValue and updatePaintNode",
+                   "void Gauge::setValue(int v) { m_value = v; update(); }")]
+        for name, files, claim, quote in cases:
+            with self.subTest(name):
+                c = ctx("".join(added(path, text) for path, text in files.items()))
+                self.assertFalse(bg.thread_gate(ev(claim, quote, list(files)[-1]), c))
+
+    def test_a_post_to_a_gui_object_or_a_standard_algorithm_keeps_its_gui_role(self):
+        loader = ("#include <QObject>\nclass Loader : public QObject {\npublic:\n    void load();\n    void go();\n"
+                  "    int n() const;\n    int m_n = 0;\n    QTimer *m_timer;\n};\n"
+                  "void Loader::load() { m_n = 1; }\nvoid Loader::go() { START }\n"
+                  "int Loader::n() const { return m_n; }\n")
+        lines = {"invokeMethod on this": "QMetaObject::invokeMethod(this, [this]() { m_n = 1; }, Qt::QueuedConnection);",
+                 "singleShot with no context": "QTimer::singleShot(0, [this]() { m_n = 1; });",
+                 "connect with this as context": "connect(m_timer, &QTimer::timeout, this, [this]() { m_n += 1; });",
+                 "a post to a member widget": "QTimer::singleShot(0, m_timer, [this]() { m_n += 1; });",
+                 "std::sort": "std::sort(v.begin(), v.end(), [this](int a, int b) { return a < m_n; });",
+                 "a local lambda it calls": "auto bump = [this]() { m_n += 1; }; bump();"}
+        for name, line in lines.items():
+            with self.subTest(name):
+                c = ctx(added(PATH, loader.replace("START", line)))
+                self.assertTrue(bg.thread_gate(ev("Data race on m_n between load and n()", line), c))
+
     def test_a_changed_file_left_unread_gates_no_race(self):
         view = ("#include <QWidget>\nclass View : public QWidget {\npublic:\n    int shown() const;\n};\n"
                 "int g_total = 0;\nint View::shown() const { return g_total; }\n")
