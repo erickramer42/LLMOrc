@@ -13,7 +13,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import dispatch_acts, pr_owner_approval, pr_review, pr_watch  # noqa: E402
+from tasks import dispatch_acts, pr_owner_approval, pr_review, pr_rules, pr_watch  # noqa: E402
 from tasks import pr_armed_approval as armed  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.projects import load_project  # noqa: E402
@@ -61,7 +61,8 @@ class ApproveTests(ArmedCase):
         self.assertEqual(pr_owner_approval.read(self.board, "owner/demo", 5, self.head)["armed_by"], OWNER)
         record = json.loads(pr_review.record_path(self.board, "owner/demo", 5, self.head)
                             .read_text(encoding="utf-8"))
-        self.assertEqual((record["review"]["event"], record["earlier"][0]["event"]), ("APPROVE", "COMMENT"))
+        self.assertEqual((record["review"]["event"], record["earlier"][0]["event"], record["review"]["review_rules"]),
+                         ("APPROVE", "COMMENT", pr_rules.REVIEW_RULES))
         self.assertEqual(self.step(), "")
         self.assertEqual(len(self.fake.posted), 2)
 

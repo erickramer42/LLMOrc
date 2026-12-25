@@ -132,6 +132,12 @@ def stale_rules(record: dict) -> bool:
     return not (rules[1:].isdigit() and int(rules[1:]) >= SETTLED_RULES)
 
 
+def rules_of(review: dict) -> dict:
+    """The review rules field of a review whose standing a later approval carries as it stood (a re-approval or an
+    owner-armed approval), so stale_rules reads that approval as current as the review it carries."""
+    return {"review_rules": review["review_rules"]} if review.get("review_rules") else {}
+
+
 def _latest(record: dict) -> Tuple[str, int]:
     return record["review"]["posted_utc"], record.get("round", 0)
 
