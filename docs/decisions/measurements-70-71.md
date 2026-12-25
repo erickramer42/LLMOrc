@@ -96,7 +96,7 @@ of 20; with no `--since` it reads M-68's sample.
 
 Decision: missed. dispatch-llmorch stays on hold, and the dispatcher stays on for Havne. The next round of dispatcher fixes is
 made from the causes above, the prepare cause first: a failed `dispatch.prepare` holds new starts and restarts the jobs it
-blocked with no person's step. A successor measurement is registered before that round lands.
+blocked with no person's step. The successor is [M-73](measurements-72-on.md#m-73-dispatcher-jobs-that-finish-unattended-after-the-prepare-fix), registered before that round lands.
 
 ## M-71: Releasing a Hosted-Supported Blocker From the Hand Check, on M-54's Labels
 
