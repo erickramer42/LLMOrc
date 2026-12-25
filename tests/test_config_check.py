@@ -152,10 +152,12 @@ class ConfigCheckTests(unittest.TestCase):
     def test_a_dispatch_deny_file_the_jobs_cannot_use_is_a_finding(self):
         rule = {"id": "z", "tools": ["shell"], "match": "x", "message": "m"}
         (self.tmp / "clash.json").write_text(json.dumps({"rules": [{**rule, "id": "job-own-branch"}]}), encoding="utf-8")
+        (self.tmp / "sleep.json").write_text(json.dumps({"rules": [{**rule, "id": "job-no-long-sleep"}]}), encoding="utf-8")
         (self.tmp / "regex.json").write_text(json.dumps({"rules": [{**rule, "match": "("}]}), encoding="utf-8")
         (self.tmp / "good.json").write_text(json.dumps({"rules": [rule]}), encoding="utf-8")
         cases = [("missing", "none.json", "does not load"), ("not a deny file", "projects.json", "does not load"),
                  ("a built-in id", "clash.json", "repeats the built-in job rule id 'job-own-branch'"),
+                 ("the sleep rule id", "sleep.json", "repeats the built-in job rule id 'job-no-long-sleep'"),
                  ("a bad regex", "regex.json", "does not load"), ("good", "good.json", None)]
         for label, named, fragment in cases:
             with self.subTest(label):
