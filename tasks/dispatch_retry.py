@@ -1,5 +1,6 @@
 """The one automatic retry of a lost, failed or build-lock-stopped job, and the block after a second fault (ADR-0143)."""
 
+import re
 import subprocess
 from datetime import datetime
 from pathlib import Path
@@ -23,7 +24,8 @@ Say = Callable[[str], None]
 CAUSE_CHARS = 200
 PAUSES = ("wall", "tokens")
 ENDS = ("lost", "failed")
-AFTER = {"lost": "its runner died", "failed": "its client failed"}
+AFTER = {"lost": "its runner died", "failed": "its client failed", dispatch_job.KEPT_STOP: "its round ended with uncommitted work"}
+AGAIN = re.compile(r"^(\w+ again after one retry: )+")
 
 
 def faulted(records: List[dict]) -> List[dict]:
@@ -38,12 +40,14 @@ def faulted(records: List[dict]) -> List[dict]:
 
 
 def pause(rec: dict) -> Optional[str]:
-    """What the record's continued round would answer: a wall or token stop, or uncommitted work kept after a tool stop or
-    after a lost or failed round; None for any other end."""
+    """What the record's continued round would answer: a wall or token stop, a stop on the uncommitted work a round with a pull
+    request left, or uncommitted work kept after a tool stop or after a lost or failed round; None for any other end."""
     if rec.get("trunk_moved"):
         return None
     if rec["state"] in ("stopped", "unfinished") and rec.get("stop") in PAUSES:
         return rec["stop"]
+    if rec["state"] == "stopped" and rec.get("stop") == dispatch_job.KEPT_STOP:
+        return dispatch_job.KEPT_STOP
     if rec["state"] != "unfinished":
         return None
     if rec.get("stop") == "tool":
@@ -58,16 +62,16 @@ def continued(records: List[dict], item: str) -> bool:
 
 def _budget_fix(rec: dict) -> bool:
     """Whether the record is a job with a pull request, a fix round or the task that opened it, stopped at its wall or token
-    budget; never a safety one, whose push would void its cold read, nor one whose head someone pushed on top of since,
-    which that person carries on."""
+    budget or on uncommitted work; never a safety one, whose push would void its cold read, nor one whose head someone
+    pushed on top of since, which that person carries on."""
     return bool(rec.get("pr")) and not rec["safety"] and not rec.get("adopted") and rec["state"] == "stopped"
 
 
 def paused(records: List[dict]) -> List[dict]:
     """The latest record of each item when it is a task that stopped at its wall or token budget, or that kept uncommitted
     work after a tool stop or a lost or failed round, with no pull request, or a job with a pull request that stopped at
-    its wall or token budget (never a safety one), its worktree still there, and no round of the item was continued by the
-    dispatcher before: one automatic round is due."""
+    its wall or token budget or on uncommitted work (never a safety one), its worktree still there, and no round of the
+    item was continued by the dispatcher before: one automatic round is due."""
     latest: dict = {}
     for rec in records:
         if rec["item"] not in latest or rec["round"] > latest[rec["item"]]["round"]:
@@ -81,7 +85,7 @@ def retried(records: List[dict], rec: dict) -> bool:
     """Whether the faulted record is itself the one automatic retry, or a resumed round of it; a person's resume is not."""
     if rec.get("retry_spent"):
         return True
-    return rec.get("retry") in ("fresh", "resume")
+    return rec.get("retry") in ("fresh", "resume") and not rec.get("memory_restart")
 
 
 def _ahead(cfg: Config, rec: dict, run: Callable) -> Optional[bool]:
@@ -113,12 +117,15 @@ def how(cfg: Config, rec: dict, run: Callable) -> Tuple[str, str]:
 
 
 def block(cfg: Config, rec: dict, notify: dispatch_run.Notify) -> str:
-    """The second fault of a retried job: blocked, with what the second round ended on kept in the note."""
+    """The second fault of a retried job: blocked, with what the second round ended on kept in the note under one prefix, so a
+    later fill that reads the block again does not add another."""
     if rec.get("stop") == "tool":
         why = f"build lock held by {rec['holder']}" if rec.get("holder") else "a tool call pending too long, the build lock free"
     else:
-        cause = " ".join(str(rec.get("note") or "").split())[:CAUSE_CHARS]
-        why = f"{rec['state']} again after one retry" + (f": {cause}" if cause else "")
+        note = " ".join(str(rec.get("note") or "").split())
+        cause = note[:CAUSE_CHARS]
+        why = AGAIN.sub(r"\1", note, count=1) if AGAIN.match(note) else (
+            f"{rec['state']} again after one retry" + (f": {cause}" if cause else ""))
     rec.update(state="blocked", note=why)
     dispatch_state.write(cfg.state_dir, rec)
     dispatch_run.notice(cfg, rec, notify)
@@ -128,8 +135,9 @@ def block(cfg: Config, rec: dict, notify: dispatch_run.Notify) -> str:
 
 def start(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatch_run.Notify,
           popen: Callable = subprocess.Popen, run: Callable = subprocess.run) -> str:
-    """One retry of a faulted job, or its block when it was retried before; a job paused at its wall or token budget, or one
-    whose lost, failed or tool-stopped round left uncommitted work, is continued once in its own worktree instead (never a
+    """One retry of a faulted job, or its block when it was retried before; a job paused at its wall or token budget, one with
+    a pull request stopped on uncommitted work, or one whose lost, failed or tool-stopped round left uncommitted work, is
+    continued once in its own worktree instead (never a
     safety job with a pull request, whose push would void its cold read); what happened, said in a line."""
     if pause(rec):
         return _continue(cfg, hub, rec, records, notify, popen, run, pause(rec))
@@ -176,7 +184,8 @@ def start(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatc
 def _continue(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatch_run.Notify, popen: Callable,
               run: Callable, stop: str) -> str:
     """The item's one automatic round in the worktree that holds its work, after a wall or token stop (none for a job that left
-    no commit and no uncommitted file) or after a tool stop or a lost or failed round that left uncommitted work; a job with
+    no commit and no uncommitted file), after a round with a pull request that ended with uncommitted work, or after a tool
+    stop or a lost or failed round that left uncommitted work; a job with
     a pull request continues as a fix round on it, disarmed first, and what a paused round said is left goes to the new
     round. The caller holds the start lock and has passed the start gate."""
     after = AFTER.get(stop, f"its {stop} budget")

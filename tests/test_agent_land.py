@@ -376,6 +376,7 @@ class LandCase(unittest.TestCase):
                         mock.patch.object(stop_writes, "check"), \
                         mock.patch.object(roadmap, "config", return_value=SimpleNamespace(file="f")), \
                         mock.patch.object(roadmap, "read", return_value=[]), mock.patch.object(roadmap, "done"), \
+                        mock.patch.object(land.Lander, "health_row", return_value=None), \
                         contextlib.redirect_stdout(io.StringIO()):
                     status = land.main(args, run=fake, find_affected=lambda repo, spec: SimpleNamespace(pytest=[]))
                 self.assertEqual(status, want)

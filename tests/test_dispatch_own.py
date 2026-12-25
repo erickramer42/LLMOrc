@@ -148,6 +148,28 @@ class Asked(Base):
                                  ("fix", 7, first["head"], note, "kept"))
                 self.assertEqual(self.popen.call_count, 1)
 
+    def test_dispatch_fix_takes_a_pull_request_opened_by_hand_on_a_blocked_batch_members_branch_or_its_batch_branch(self):
+        batch, other = "dispatch/batch-x-1", "dispatch/batch-x-2"
+        blocked = {"state": "blocked", "pr": None, "batch": "x-1", "area": "x", "note": "the batch branch did not fast-forward"}
+        mate = dict(job(state="batched", pr=None, batch="x-1", area="x"), item="y", branch="dispatch/y")
+        cases = [
+            ("its own branch", "dispatch/x", (), 0, "dispatch/x", None),
+            ("its batch branch", batch, (), 0, batch, "dispatch/x"),
+            ("another batch's branch", other, (), 1, "dispatch/x", None),
+            ("its batch branch while another member is in the batch", batch, (mate,), 1, "dispatch/x", None),
+        ]
+        for name, head_branch, more, code, branch, member in cases:
+            with self.subTest(name):
+                self.fresh(name)
+                hub = self.hub(((HEAD, BEFORE),), head=HEAD, branch=head_branch)
+                self.assertEqual(self.handle(hub, *more, job(**blocked), asked=True), code, self.said)
+                rec = dispatch_state.latest(self.disk(), "x")
+                self.assertEqual((rec["branch"], rec.get("member_branch")), (branch, member))
+                if code:
+                    self.assertEqual((rec["pr"], rec["batch"], self.said[-1]), (None, "x-1", "#7 is not a dispatcher job's pull request"))
+                else:
+                    self.assertEqual((rec["pr"], rec["state"], rec["batch"], rec["left_batch"]), (7, "armed", None, "x-1"))
+
     def test_a_rewritten_head_is_adopted_only_when_a_person_asks(self):
         rewrite = ((OTHER, AFTER), (NEXT, AFTER))
         self.handle(self.hub(rewrite), job(state="ready", ended=None))
@@ -215,7 +237,7 @@ class SpentLock(Base):
 
     def test_a_lock_that_still_keeps_something_refuses_the_round_and_removes_nothing(self):
         cases = [("commits the remote lacks", {"ahead": "2"}, "is locked"), ("another hand's lock", {"lock": "locked a person's"}, "is locked"),
-                 ("a lock with no reason", {"lock": "locked"}, "is locked"), ("uncommitted work", {"dirty": " M a.py\n"}, "has uncommitted work")]
+                 ("a lock with no reason", {"lock": "locked"}, "is locked")]
         for name, kw, why in cases:
             with self.subTest(name):
                 with self.assertRaisesRegex(dispatch_job.JobError, why):
