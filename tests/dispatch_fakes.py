@@ -3,8 +3,10 @@
 import io
 import json
 import subprocess
+import unittest
 from pathlib import Path
 from typing import Dict, List
+from unittest import mock
 
 from tasks import dispatch_acts
 from tasks.dispatch_cold import Evidence
@@ -199,6 +201,13 @@ def completed(out: str = "", code: int = 0, err: str = "") -> subprocess.Complet
     return subprocess.CompletedProcess([], code, out, err)
 
 
+def with_hooks(run, folder: Path):
+    """The fake git run, answering the push guard's read of the repository's hooks folder with the folder."""
+    def answer(args, *rest, **kw):
+        return completed(str(folder)) if "--git-path" in args else run(args, *rest, **kw)
+    return answer
+
+
 def good_evidence(**kw):
     """pr-watch's labeled full read by a pool worker, posted as an approval at the default head."""
     base = dict(head="a" * 40, labels=["safety"], read="full", event="APPROVE", clean_draft=False, done=True, in_part=[],
@@ -206,3 +215,11 @@ def good_evidence(**kw):
                 for_owner=0)
     base.update(kw)
     return Evidence(**base)
+
+
+def unguarded() -> None:
+    """A test module's run_job calls with the push guard's worktree setup left out, for a module whose trees are fakes;
+    tests/test_dispatch_push_guard.py runs the setup on real git and pins that its failure starts no client."""
+    patcher = mock.patch("tasks.dispatch_env.guard")
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)

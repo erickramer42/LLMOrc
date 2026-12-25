@@ -21,6 +21,7 @@ from tasks import (  # noqa: E402
     dispatch_run,
     dispatch_state,
 )
+from tests import dispatch_fakes  # noqa: E402
 from tests.dispatch_fakes import FakeClient, FakeHub, assistant, completed, make_config, raw_pull, result  # noqa: E402
 from tests.test_dispatch_owns import Base, job  # noqa: E402
 
@@ -259,3 +260,7 @@ class LostCause(Base):
                 rec = job(state="running", runner_pid=99, log=str(log))
                 lost = dispatch_state.reap_lost(self.cfg.state_dir, [rec], lambda pid: False)
                 self.assertRegex(lost[0]["note"], note)
+
+
+def setUpModule():
+    dispatch_fakes.unguarded()

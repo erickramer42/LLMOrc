@@ -1,4 +1,4 @@
-"""The deny rules every dispatcher job runs under: no merge, no ready move, no push to the trunk or a tag, merged with the project's job rules."""
+"""The deny rules every dispatcher job runs under: no merge, no ready move, no push to the trunk or a tag, no way past the push guard, merged with the project's job rules."""
 
 import json
 import re
@@ -65,6 +65,7 @@ def builtin(trunk: str) -> List[dict]:
         {"id": "job-no-job-marker", "tools": ["shell"], "match": rf"(?i){JOB_VAR}",
          "message": f"never name {JOB_VAR}, not even in a grep: the job marker is how a person's records refuse a job"},
         *review_token_rules(),
+        *guard_rules(),
         *record_rules(),
         {"id": "job-no-verdict-store", "tools": ["shell"], "match": VERDICT_STORE,
          "message": VERDICT_TOLD},
@@ -112,6 +113,63 @@ def review_token_rules() -> List[dict]:
         {"id": "job-no-cleared-environment", "tools": ["shell"],
          "match": r"(?i)\benv(?:\.exe)?\s+(?:-[^\s;&|]*\s+)*?(?:-i\b|--ignore-environment\b|-(?=\s))",
          "message": f"no env -i: a cleared environment drops the job marker: {REVIEW_ONLY}"},
+    ]
+
+
+NO_VERIFY = (r"""(?i)\bgit\b[^\n;&|]*--no-v(?:e(?:r(?:i(?:fy?)?)?)?)?(?![\w-])"""
+             r"""|\bgit(?:\s+-[Cc]\s+\S+|\s+-\S+)*\s+commit\b[^\n;&|]*\s-(?-i:[abd-lno-sv-zABDEG-RT-Z]*n[a-zA-Z]*)(?![\w-])""")
+CONFIG_WRITE = r"(?:--unset(?:-all)?|--replace-all|--add|--edit|-e|set|unset|edit)(?![\w-])"
+CONFIG_GET = r"(?:--get(?:-all|-regexp|-urlmatch)?|get|--list|-l|list)(?![\w-])"
+HOOKS_PATH = (r"""(?i)\bgit\b[^\n;&|]*(?:\s-c\s*|--config-env[=\s]\s*)["']?core\.hookspath\b"""
+              r"""|\bgit\b[^\n;&|]*\bconfig\b(?:[^\n;&|]*\s""" + CONFIG_WRITE + r"""[^\n;&|]*\s["']?core\.hookspath\b"""
+              r"""|(?![^\n;&|]*\s""" + CONFIG_GET + r""")[^\n;&|]*\s["']?core\.hookspath\b["']?(?:=|[ \t]+(?![;&|)\s])))"""
+              r"""|\bGIT_CONFIG_(?:KEY_\d+|PARAMETERS)\b[^\n;&|]*\bcore\.hookspath\b"""
+              r"""|\bgit\b[^\n;&|]*\s-c\s*(["'])\s+\1""")
+RAW_PUSH = r"(?i)\b(?:send-pack|http-push|receive-pack|remote-(?:https?|ftps?|curl|ext|fd))\b"
+GUARD_NAMES = (r"\bjob-files\b|\bpush-guard\b|\bconfig\.worktree\b|\.git[\\/]+config\b"
+               r"|--git-common-dir\b[^\n;&|]*[\\/]config\b")
+GUARD_FILES = "(?i)" + GUARD_NAMES
+WORKTREE_CONFIG = (r"""(?i)extensions\.worktreeconfig\b|\bgit\b[^\n;&|]*\bconfig\b[^\n;&|]*\s--worktree\b"""
+                   r"""|\bgit\b[^\n;&|]*\bconfig\b[^\n;&|]*\s(?:--)?(?:remove|rename)-section\s+["']?(?:core|extensions)\b""")
+REF_PATHS = r"(?:git/(?:refs|tags)\b|/releases\b|/merges\b|/merge-upstream\b|/rename\b)"
+GUARD = ("the push guard hook, set by the job worktree's config.worktree, refuses any pushed ref but the job's own "
+         "branch, so nothing may skip or move it")
+
+
+def guard_rules() -> List[dict]:
+    """The rules that keep a job's git under its push guard (tasks/dispatch_push_guard.py) and its gh off ref writes: no
+    hook skip, no hooks path set, no push that runs no hook, no write of the guard folder, the worktree config or the
+    shared config, no gh api write on refs, tags, releases or merges, and no gh release or repo write."""
+    return [
+        {"id": "job-guard-no-verify", "tools": ["shell"], "match": NO_VERIFY,
+         "message": f"never --no-verify, any abbreviation of it, or git commit -n: fix what the hook refused ({GUARD})"},
+        {"id": "job-guard-hookspath", "tools": ["shell"], "match": HOOKS_PATH,
+         "message": "never point git at another hooks directory (git -c core.hooksPath, a git config write of "
+                    "core.hooksPath, GIT_CONFIG_KEY_n, or a quoted git -c value with a space, whose key cannot be read; a "
+                    f"read with git config core.hooksPath or --get passes): fix what the hook refused ({GUARD})"},
+        {"id": "job-no-raw-push", "tools": ["shell"], "match": RAW_PUSH,
+         "message": f"no git send-pack, http-push, receive-pack or remote helper call: each pushes with no hook; push "
+                    f"with git push ({GUARD})"},
+        {"id": "job-no-guard-files-shell", "tools": ["shell"], "match": r"(?s)\S",
+         "unless_whole": r"(?is)(?!.*(?:" + GUARD_NAMES + r")).*",
+         "message": "never name the job's own files (job-files, push-guard), a config.worktree or the shared "
+                    f".git/config anywhere in a command, quoted code included: {GUARD}"},
+        {"id": "job-no-guard-files-edit", "tools": ["edit"], "match": GUARD_FILES,
+         "message": "never edit the job's own files (job-files, push-guard), a config.worktree or the shared "
+                    f".git/config: {GUARD}"},
+        {"id": "job-no-worktree-config", "tools": ["shell"], "match": WORKTREE_CONFIG, "unless_whole": GREP_ONLY,
+         "message": "never name extensions.worktreeConfig, run git config --worktree, or remove or rename the core or "
+                    f"extensions section: {GUARD}"},
+        {"id": "job-no-api-ref-write", "tools": ["shell"],
+         "match": r"(?is)\bgh(?:\.exe)?\b[^\n]*\bapi\b(?=[^\n]*" + REF_PATHS + ")(?=[^\n]*" + WRITE_FLAG + ")",
+         "message": "no gh api write on refs, tags, releases, merges or a branch rename (a read with no -X, -f, -F or "
+                    "--input passes): push only your dispatch branch with git push"},
+        {"id": "job-no-release-write", "tools": ["shell"],
+         "match": r"(?i)\bgh(?:\.exe)?\b[^\n;&|]*\brelease" + REPO_FLAG + r"\s+(?!(?:list|ls|view|download)\b)[\w-]",
+         "message": "no gh release but list, view or download: a job never makes, moves or deletes a release or its tag"},
+        {"id": "job-no-repo-write", "tools": ["shell"],
+         "match": r"(?i)\bgh(?:\.exe)?\b[^\n;&|]*\brepo" + REPO_FLAG + r"\s+(?:sync|rename|delete|edit|archive)\b",
+         "message": "no gh repo sync, rename, delete, edit or archive: a job changes only its own branch, by git push"},
     ]
 
 

@@ -33,6 +33,7 @@ from tasks import (  # noqa: E402
 )
 from tasks.dispatch_env import Files  # noqa: E402
 from tasks.dispatch_job import JobError  # noqa: E402
+from tests import dispatch_fakes  # noqa: E402
 from tests.dispatch_fakes import (  # noqa: E402
     FakeClient,
     FakeHub,
@@ -736,6 +737,10 @@ class LeftoverFolder(unittest.TestCase):
         tree = self.main / "trees" / "real"
         subprocess.run(["git", "-C", str(self.main), "worktree", "add", "-q", "-b", "wt", str(tree)], check=True, capture_output=True)
         self.assertFalse(dispatch_job.leftover(tree))
+
+
+def setUpModule():
+    dispatch_fakes.unguarded()
 
 
 if __name__ == "__main__":

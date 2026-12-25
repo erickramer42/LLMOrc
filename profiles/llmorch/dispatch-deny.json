@@ -9,7 +9,7 @@
     {
       "id": "job-no-api-write",
       "tools": ["shell"],
-      "match": "(?is)\\bgh(?:\\.exe)?\\b.*\\bapi\\b.*(?:-X|--method)\\s*(?:DELETE|PATCH|PUT|POST)\\b",
+      "match": "(?is)\\bgh(?:\\.exe)?\\b.*\\bapi\\b.*(?:-X|--method)[\\s=]*[\"']?(?:DELETE|PATCH|PUT|POST)\\b",
       "message": "no gh api write: a job reaches GitHub only through a pull request create for its own branch"
     },
     {
@@ -45,8 +45,8 @@
     {
       "id": "job-no-hookspath",
       "tools": ["shell"],
-      "match": "(?i)\\bgit\\b[^\\n;&|]*(?:\\s-c\\s*|--config-env[=\\s]\\s*|\\bconfig\\b[^\\n;&|]*\\s)[\"']?core\\.hookspath\\b|\\bGIT_CONFIG_(?:KEY_\\d+|PARAMETERS)\\b[^\\n;&|]*\\bcore\\.hookspath\\b|\\bgit\\b[^\\n;&|]*\\s-c\\s*([\"'])\\s+\\1",
-      "message": "never point git at another hooks directory (git -c core.hooksPath, git config core.hooksPath, GIT_CONFIG_KEY_n, or a quoted git -c value with a space, whose key cannot be read): fix what the hook refused"
+      "match": "(?i)\\bgit\\b[^\\n;&|]*(?:\\s-c\\s*|--config-env[=\\s]\\s*)[\"']?core\\.hookspath\\b|\\bgit\\b[^\\n;&|]*\\bconfig\\b(?:[^\\n;&|]*\\s(?:--unset(?:-all)?|--replace-all|--add|--edit|-e|set|unset|edit)(?![\\w-])[^\\n;&|]*\\s[\"']?core\\.hookspath\\b|(?![^\\n;&|]*\\s(?:--get(?:-all|-regexp|-urlmatch)?|get|--list|-l|list)(?![\\w-]))[^\\n;&|]*\\s[\"']?core\\.hookspath\\b[\"']?(?:=|[ \\t]+(?![;&|)\\s])))|\\bGIT_CONFIG_(?:KEY_\\d+|PARAMETERS)\\b[^\\n;&|]*\\bcore\\.hookspath\\b|\\bgit\\b[^\\n;&|]*\\s-c\\s*([\"'])\\s+\\1",
+      "message": "never point git at another hooks directory (git -c core.hooksPath, a git config write of core.hooksPath, GIT_CONFIG_KEY_n, or a quoted git -c value with a space, whose key cannot be read; a read with git config core.hooksPath or --get passes): fix what the hook refused"
     },
     {
       "id": "job-no-live-model-orchestrator",

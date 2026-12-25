@@ -17,6 +17,7 @@ from agent_tools import brief_pr, owner, review  # noqa: E402
 from tasks import dispatch_end, dispatch_run, dispatch_state, pr_hand_check  # noqa: E402
 from tasks.board import Board  # noqa: E402
 from tasks.dispatch_hub import Hub, HubError  # noqa: E402
+from tests import dispatch_fakes  # noqa: E402
 from tests.dispatch_fakes import FakeClient, FakeHub, completed, make_config, raw_pull  # noqa: E402
 
 HEAD = "a" * 40
@@ -209,6 +210,10 @@ class Said(unittest.TestCase):
             scoped = brief_pr.task(self.proj, 7, None, ["x.py:1"], "")
         self.assertIn("latest review asked for changes:", plain)
         self.assertNotIn("asked for changes", scoped)
+
+
+def setUpModule():
+    dispatch_fakes.unguarded()
 
 
 if __name__ == "__main__":

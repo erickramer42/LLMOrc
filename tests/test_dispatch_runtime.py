@@ -15,7 +15,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from agent_tools import lane_config  # noqa: E402
 from tasks import dispatch_env, dispatch_run, dispatch_runtime, dispatch_state, profile_pin  # noqa: E402
-from tests.dispatch_fakes import completed, make_config  # noqa: E402
+from tests.dispatch_fakes import completed, make_config, with_hooks  # noqa: E402
 
 
 def running(rec):
@@ -202,7 +202,7 @@ class Runner(unittest.TestCase):
         (tree / "plugin" / "hooks" / "deny_commands.py").write_text("", encoding="utf-8")
         (tree / dispatch_env.MARKER).write_text("abc\n", encoding="utf-8")
         with mock.patch.object(dispatch_env, "REPO_ROOT", tree):
-            files = dispatch_env.build(self.cfg, self.rec, lambda *a, **k: completed(""))
+            files = dispatch_env.build(self.cfg, self.rec, with_hooks(lambda *a, **k: completed(""), self.root / "hooks"))
         data = json.loads(files.settings.read_text(encoding="utf-8"))
         commands = [h["command"] for g in data["hooks"]["PreToolUse"] for h in g["hooks"]]
         self.assertTrue(commands and all(tree.as_posix() in c for c in commands if "deny_commands.py" in c), commands)

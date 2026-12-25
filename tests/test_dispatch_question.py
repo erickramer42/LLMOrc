@@ -14,6 +14,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from tasks import dispatch, dispatch_end, dispatch_job, dispatch_retry, dispatch_run, dispatch_state  # noqa: E402
 from tasks.dispatch_job import JobError  # noqa: E402
+from tests import dispatch_fakes  # noqa: E402
 from tests.dispatch_fakes import FakeClient, FakeHub, completed, make_config, raw_pull  # noqa: E402
 from tests.dispatch_fakes import result as result_event  # noqa: E402
 
@@ -288,6 +289,10 @@ class Answer(unittest.TestCase):
             self.assertIn(f"retry {state}; next: `dispatch requeue x --why <text> --project demo`", said[0])
             self.assertIn("gh pr close 7", said[0])
             self.assertIn("fix by hand on dispatch/x", said[0])
+
+
+def setUpModule():
+    dispatch_fakes.unguarded()
 
 
 if __name__ == "__main__":

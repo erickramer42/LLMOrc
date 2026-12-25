@@ -1,4 +1,4 @@
-"""What a job's client run is given outside its worktree: a settings file with the project's hooks, its MCP config and the merged deny file."""
+"""What a job's client run is given outside its worktree: a settings file with the project's hooks, its MCP config, the merged deny file and the push guard."""
 
 import json
 import os
@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Callable, NamedTuple, Optional
 
 from plugin import settings_hooks
-from tasks import dispatch_deny, job_guard, profile_pin
+from tasks import dispatch_deny, dispatch_push_guard, job_guard, profile_pin
 from tasks.dispatch_config import Config
 from tasks.pr_github import TOKEN_VAR, USER_DROPS
 
@@ -34,6 +34,7 @@ class Files(NamedTuple):
     settings: Path
     mcp: Optional[Path]
     deny: Path
+    hooks: Optional[Path] = None
 
 
 def main_root(path: Path, run: Callable = subprocess.run) -> Path:
@@ -103,7 +104,7 @@ def paths(cfg: Config, rec: dict) -> Files:
     """Where a job's files are written; nothing is read or written."""
     folder = cfg.state_dir / "job-files" / f"{rec['item']}-{rec['round']}"
     mcp = main_root(cfg.repo) / ".mcp.json" if cfg.mcp_flag else None
-    return Files(folder / "settings.json", mcp, folder / "deny.json")
+    return Files(folder / "settings.json", mcp, folder / "deny.json", folder / dispatch_push_guard.FOLDER)
 
 
 def resolve(cfg: Config, run: Callable = subprocess.run) -> Path:
@@ -135,7 +136,8 @@ def check(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
 
 
 def build(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
-    """The job's settings file (the coordination hooks from the runner's snapshot) and merged deny file, written; the files to pass."""
+    """The job's settings file (the coordination hooks from the runner's snapshot), merged deny file and push guard folder
+    (a report job's pushes nothing), written; the files to pass."""
     files = check(cfg, rec, run)
     root = resolve(cfg, run)
     args = f'--project {cfg.project} --projects-file "{cfg.projects_file.as_posix()}"'
@@ -148,4 +150,19 @@ def build(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
     files.settings.parent.mkdir(parents=True, exist_ok=True)
     files.settings.write_text(json.dumps(data, indent=2), encoding="utf-8")
     dispatch_deny.write(cfg, files.deny, rec["safety"], bool(rec.get("report")), bool(rec.get("batch")), rec.get("branch") or "")
+    try:
+        hooks = dispatch_push_guard.own_hooks(cfg.repo, run)
+    except dispatch_push_guard.GuardError as exc:
+        raise EnvError(str(exc)) from None
+    dispatch_push_guard.write(files.hooks, "" if rec.get("report") else rec.get("branch") or "", hooks)
     return files
+
+
+def guard(cfg: Config, tree: Path, files: Files, run: Callable = subprocess.run) -> None:
+    """The job's worktree set to run the push guard build wrote; EnvError, which starts no client, when it cannot be."""
+    if not isinstance(files.hooks, Path):
+        raise EnvError("the push guard: the job has no guard folder, so it does not start")
+    try:
+        dispatch_push_guard.install(cfg.repo, tree, files.hooks, run)
+    except dispatch_push_guard.GuardError as exc:
+        raise EnvError(f"the push guard: {exc}") from None

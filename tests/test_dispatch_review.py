@@ -26,7 +26,8 @@ from tasks import (  # noqa: E402
     hidden_console,
 )
 from tasks.dispatch_hub import HubError  # noqa: E402
-from tests.dispatch_fakes import FakeClient, FakeHub, completed, make_config, raw_pull  # noqa: E402
+from tests import dispatch_fakes  # noqa: E402
+from tests.dispatch_fakes import FakeClient, FakeHub, completed, make_config, raw_pull, with_hooks  # noqa: E402
 from tests.dispatch_fakes import result as result_event  # noqa: E402
 
 HEAD = "a" * 40
@@ -370,7 +371,7 @@ class Capped(Base):
             return completed("")
 
         with mock.patch("tasks.dispatch_job.footer", return_value="You are dispatch1.\n\nTask: x"):
-            out = dispatch_run.run_job(cfg, mock.Mock(), rec, FakeHub(), self.notify, run=git,
+            out = dispatch_run.run_job(cfg, mock.Mock(), rec, FakeHub(), self.notify, run=with_hooks(git, cfg.repo / "hooks"),
                                        popen=lambda *a, **k: FakeClient([event], 1))
         self.assertEqual((out["state"], out["stop"]), ("stopped", "cost"))
 
@@ -495,10 +496,14 @@ class Resumed(Base):
         rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", False, None, 1)
         rec.update(retry="reuse", prev_worktree=str(tree), lane="dispatch1")
         with mock.patch("tasks.dispatch_job.footer", return_value="You are dispatch1.\n\nTask: x"), \
-                mock.patch("tasks.dispatch_env.build", return_value=SimpleNamespace(settings=None, mcp=None, deny=None)):
+                mock.patch("tasks.dispatch_env.build", return_value=SimpleNamespace(settings=None, mcp=None, deny=None, hooks=None)):
             dispatch_run.run_job(make_config(self.root), mock.Mock(), rec, FakeHub(raw_pull(draft=True, branch="dispatch/x")),
                                  self.notify, run=run, popen=lambda *a, **k: FakeClient([result_event()], 0))
         self.assertTrue(all("unlock" not in c for c in calls))
+
+
+def setUpModule():
+    dispatch_fakes.unguarded()
 
 
 if __name__ == "__main__":
