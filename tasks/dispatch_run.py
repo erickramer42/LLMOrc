@@ -258,17 +258,18 @@ def _unfinished_note(changes: dict, tree: Path, then: str = "finish it there") -
 
 def _kept(cfg: Config, hub: Hub, rec: dict, changes: dict, tree: Path, run: Callable) -> dict:
     """The change for what a round left in its worktree: uncommitted work with no pull request is `unfinished`; with a pull
-    request a round that ended at one of KEEPS is stopped on that work (never a safety job's), its pull request disarmed
-    first when it was armed, so the next fill continues it there once; the worktree is locked either way. A question keeps
+    request a round that ended at one of KEEPS is stopped on that work, its pull request disarmed first when it was armed
+    (a safety job's is never disarmed or continued, a person sees it), so the next fill continues a non-safety one there
+    once; the worktree is locked either way. A question keeps
     its worktree locked, and a reused or taken worktree left clean is unlocked."""
     out: dict = {}
     pr, mine = changes.get("pr") or rec.get("pr"), not rec.get("report")
     if mine and not pr and dispatch_job.dirty(tree, run):
         out = {"state": "unfinished", "note": _unfinished_note(changes, tree)}
-    elif mine and pr and not rec["safety"] and changes.get("state") in KEEPS and dispatch_job.dirty(tree, run):
+    elif mine and pr and changes.get("state") in KEEPS and dispatch_job.dirty(tree, run):
         out = {"state": "stopped", "stop": dispatch_job.KEPT_STOP,
                "note": _unfinished_note(changes, tree, "kept there for one continued round or a fix round")}
-        if changes["state"] in ("armed", "merge-ready"):
+        if changes["state"] in ("armed", "merge-ready") and not rec["safety"]:
             try:
                 dispatch_end.disarm_confirmed(hub, pr)
             except dispatch_end.NotUnarmed as exc:
