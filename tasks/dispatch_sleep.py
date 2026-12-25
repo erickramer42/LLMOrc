@@ -39,8 +39,8 @@ def _counted(limit: int) -> str:
     steps = [(count, "(?:" + "|".join(sorted(group, key=int)) + ")(?![\\d.])") for count, group in groups.items()]
     steps.append((limit // (SHORT_SECONDS + 1), above(SHORT_SECONDS)))
     head = r"(?:\bseq\s+(?:1\s+)?|\{1\.\.|-l[te]\s+)"
-    return "|".join(head + above(count, lead=False) + r"[\s\S]{0,300}?" + SLEEP + step + r"s?(?![\w.])"
-                    for count, step in steps)
+    return head + "(?:" + "|".join(above(count, lead=False) + r"[\s\S]{0,300}?" + SLEEP + step + r"s?(?![\w.])"
+                                   for count, step in steps) + ")"
 
 
 def rules(minutes: Optional[float]) -> List[dict]:

@@ -178,7 +178,7 @@ def _builtin_ids(root: Path) -> frozenset:
     try:
         sys.path.insert(0, str(root))
         from tasks import dispatch_deny
-        cfg = argparse.Namespace(trunk="main", deny_file=None)
+        cfg = argparse.Namespace(trunk="main", deny_file=None, budget=lambda key: 1.0)
         rules = dispatch_deny.merged(cfg, safety=True, branch="dispatch/x")["rules"] + dispatch_deny.merged(cfg, report=True)["rules"]
         return frozenset(r["id"] for r in rules)
     except Exception:
