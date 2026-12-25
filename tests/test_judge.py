@@ -504,7 +504,7 @@ class LinkageTests(unittest.TestCase):
         finally:
             os.chdir(cwd)
             tmp.cleanup()
-        self.assertEqual(rec["metadata"]["judge_version"], "j32-hunk-sides-short-lines")
+        self.assertEqual(rec["metadata"]["judge_version"], "j34-thread-starts-unknown")
         first = rec["outputs"]["round_history"][0]
         self.assertEqual(first["reviewer"]["blockers"], [])
         self.assertEqual(first["evidence_demotions"]["reviewer_demoted"], 1)

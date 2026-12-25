@@ -1,16 +1,36 @@
 """The thread-role map of C and C++ files (ADR-0090): which thread runs each function body and lambda, and so where each name is read or written; pure, no I/O."""
 
 import re
-from typing import Dict, FrozenSet, Iterable, List, NamedTuple, Optional, Set, Tuple
+from typing import Callable, Dict, FrozenSet, Iterable, List, NamedTuple, Optional, Set, Tuple
 
 from llmorch import index_symbols
 
-GUI, WORKER = "gui", "worker"
+GUI, WORKER, UNKNOWN = "gui", "worker", ""
 QT_FILE = re.compile(r"\bQ_OBJECT\b|\bQObject\b|\bQMetaObject\b|#\s*include\s*<Q")
 LAMBDA = re.compile(r"\[[^\[\]{};]*\]\s*(?:\([^()]*\))?\s*(?:mutable\s*)?(?:->\s*[\w:<>*&\s]+?)?\s*\{")
-POSTS_TO_GUI = re.compile(r"(?:\binvokeMethod|\bsingleShot|\bconnect|\bpostEvent)\s*\Z")
-STARTS_THREAD = re.compile(r"(?:\bstd::(?:thread|jthread|async)|\bQtConcurrent::run|"
-                           r"\bstd::(?:thread|jthread)\s+\w+)\s*[({]?\s*\Z")
+POSTS = frozenset({"invokeMethod", "singleShot", "connect", "postEvent"})
+STARTS_THREAD = re.compile(r"(?:\bstd::(?:thread|jthread|async)|\bQtConcurrent::\w+|\bQThread::create|"
+                           r"\bQRunnable::create|\bstd::(?:thread|jthread)\s+\w+)\s*(?:<[^<>;{}]*>\s*)?[({]?\s*\Z")
+THREAD_CALL = re.compile(r"\b(?:QtConcurrent::\w+|std::async|QThread::create|QRunnable::create)\s*\(")
+CONNECT = re.compile(r"\bconnect\s*\(")
+CALLEE = re.compile(r"((?:\w+\s*::\s*)*~?\w+)\s*(?:<[^<>;{}]*>)?\s*\Z")
+ASSIGNED = re.compile(r"(?<![=!<>+\-*/%&|^])\b(\w+)\s*=\s*\Z")
+NOT_CALLS = frozenset({"if", "while", "for", "switch", "return", "sizeof", "catch", "decltype", "alignof",
+                       "noexcept", "static_assert", "co_return", "co_yield", "co_await", "throw"})
+SYNC_CALLS = frozenset({
+    "sort", "stable_sort", "partial_sort", "nth_element", "find_if", "find_if_not", "for_each",
+    "for_each_n", "any_of", "all_of", "none_of", "count_if", "remove_if", "remove_copy_if", "copy_if",
+    "replace_if", "replace_copy_if", "transform", "accumulate", "reduce", "transform_reduce",
+    "inner_product", "partition", "stable_partition", "is_partitioned", "min_element", "max_element",
+    "minmax_element", "lower_bound", "upper_bound", "equal_range", "binary_search", "adjacent_find",
+    "unique", "unique_copy", "generate", "generate_n", "merge", "includes", "is_sorted", "is_sorted_until",
+    "mismatch", "equal", "search", "erase_if", "removeIf", "visit", "invoke", "apply", "call_once",
+    "make_heap", "push_heap", "pop_heap", "sort_heap", "is_heap", "qScopeGuard", "max", "min", "clamp"})
+HIDDEN_BODY = re.compile(r"\)\s*(?:(?:const|override|final|noexcept|mutable|volatile|&&?)\s*|"
+                         r"noexcept\s*\([^()]*\)\s*|->\s*[\w:<>*&\s]+?)*\{")
+RENDER_THREAD: Dict[str, Tuple[str, ...]] = {
+    "updatePaintNode": (), "render": ("Renderer", "QSGRenderNode"), "synchronize": ("Renderer",),
+    "prepare": ("QSGRenderNode",), "paint": ("QQuickPaintedItem",)}
 REGISTERS = re.compile(r"\b\w*(?:register|callback|set_\w*handler|subscribe)\w*\s*\(", re.I)
 THREAD_ENTRY = re.compile(r"\bstd::(?:thread|jthread)\b[^;(){}]*[({]\s*&?((?:\w+::)*\w+)\s*[,)}]")
 NAME_ARG = re.compile(r"&?\s*((?:\w+::)*[A-Za-z_]\w*)\s*(?=[,)])")
@@ -34,7 +54,6 @@ NAMESPACE = re.compile(r"\bnamespace\s+((?:\w+\s*::\s*)*\w+)\s*\{")
 CLASS = re.compile(r"\b(?:class|struct)\s+(?:\w+\s+)*?(\w+)\s*(?:final\s*)?(?::(?!:)([^{};()]*))?\{")
 MOVES = re.compile(r"\bmoveToThread\s*\(")
 RECEIVER = re.compile(r"(?:\b(\w+)\s*(?:\[[^\[\]]*\]|\(\s*\))*\s*)?(?:->|\.)\s*\Z")
-CONCURRENT = re.compile(r"\bQtConcurrent::run\s*\(")
 TYPE_OF = (r"\b{x}\s*(?:=|\(|\{{)\s*(?:new\s+((?:\w+::)*\w+)|(?:\w+::)*\w+\s*<\s*((?:\w+::)*\w+)[\s*&]*>)",
            r"(?:\A|[;{{}}(,:])\s*(?:(?:const|static|mutable|inline|extern)\s+)*"
            r"((?:\w+::)*\w+(?:\s*<[^<>;(){{}}]*>)?)(?:\s*\*+\s*(?:const\s+)?|\s*&\s*|\s+){x}\s*(?=[;=({{,)\[])")
@@ -49,13 +68,16 @@ class Unread(NamedTuple):
     """What the files give of the threads no rule can place: each declared
     class's bases by its name with its namespaces and outer classes, the
     type names of the objects passed to moveToThread, whether one such
-    object's type is not given, the names passed to QtConcurrent::run, and
-    the qualified names of each short class name."""
+    object's type is not given, the names passed to a thread start other
+    than std::thread or connected to run on the sending thread, the
+    qualified names of each short class name, and each class's member
+    declarations."""
     bases: Dict[str, Set[str]]
     moved: Set[str]
     every: bool
     names: Set[str]
     short: Dict[str, Set[str]]
+    members: Dict[str, List[str]]
 
 
 def _short(name: str) -> str:
@@ -84,23 +106,104 @@ def _open_paren(text: str, at: int) -> int:
     return -1
 
 
-def lambdas(blanked: str) -> List[Region]:
+def _args(text: str, paren: int) -> List[Tuple[int, int]]:
+    """(start, end) of each top-level argument of the call whose
+    parenthesis opens at offset paren."""
+    close = _closing(text, paren)
+    out, depth, begin = [], 0, paren + 1
+    for i in range(paren + 1, close):
+        if text[i] in "([{":
+            depth += 1
+        elif text[i] in ")]}":
+            depth -= 1
+        elif text[i] == "," and depth == 0:
+            out.append((begin, i))
+            begin = i + 1
+    return out + [(begin, close)]
+
+
+def _this_only(ctx: str, at: int) -> Optional[str]:
+    return GUI if ctx == "this" else UNKNOWN
+
+
+Place = Callable[[str, int], Optional[str]]
+
+
+def lambdas(blanked: str, place: Optional[Place] = None) -> List[Region]:
     """(opening brace, closing brace, role) of each lambda body whose role
-    its call fixes: GUI when posted through invokeMethod, singleShot,
-    connect or postEvent (file_roles drops it when posted from a body whose
-    thread is unknown), worker when it starts a thread."""
+    differs from that of the body around it. A lambda posted through
+    invokeMethod, singleShot, connect or postEvent runs on the thread of
+    its context object, which place reads (GUI for this alone when not
+    given; file_roles drops a GUI one posted from a body whose thread is
+    unknown), and on no known thread when posted with no context object
+    (but singleShot's, on the caller's) or by a direct connection; one
+    passed to a thread start runs on a worker; one passed to any other
+    call but a standard algorithm, or stored where more than a direct call
+    of its name can reach it, runs on no known thread (UNKNOWN)."""
     out = []
     for m in LAMBDA.finditer(blanked):
         start = m.end() - 1
-        paren = _open_paren(blanked, m.start())
-        head = blanked[max(0, (paren if paren >= 0 else m.start()) - 120):
-                       paren if paren >= 0 else m.start()]
-        role = (GUI if paren >= 0 and POSTS_TO_GUI.search(head) else
-                WORKER if STARTS_THREAD.search(blanked[max(0, m.start() - 120):m.start()])
-                else "")
-        if role:
+        role = _lambda_role(blanked, m.start(), place or _this_only)
+        if role is not None:
             out.append((start, _closing(blanked, start, "{}"), role))
     return out
+
+
+def _lambda_role(blanked: str, at: int, place: Place) -> Optional[str]:
+    """The role of the lambda opening at offset at, None for that of the
+    body around it."""
+    before = blanked[max(0, at - 160):at]
+    if STARTS_THREAD.search(before):
+        return WORKER
+    paren = _open_paren(blanked, at)
+    if paren < 0:
+        return _stored_role(blanked, at, before)
+    head = blanked[max(0, paren - 160):paren]
+    if STARTS_THREAD.search(head):
+        return WORKER
+    callee = CALLEE.search(head)
+    if not callee:
+        return UNKNOWN if head.rstrip()[-1:] in (")", "]", ">") else None
+    name = re.sub(r"\s+", "", callee.group(1))
+    short, qualifier = _short(name), name.rpartition("::")[0]
+    if short in NOT_CALLS:
+        return None
+    method = head[:callee.start()].rstrip().endswith((".", "->"))
+    if short in POSTS:
+        return _post_role(blanked, paren, at, short, place)
+    standard = not qualifier or qualifier == "std" or qualifier.startswith("std::")
+    if short in SYNC_CALLS and (short == "removeIf" if method else standard):
+        return None
+    return UNKNOWN
+
+
+def _stored_role(blanked: str, at: int, before: str) -> Optional[str]:
+    """A lambda in no call: UNKNOWN when returned or stored in a name,
+    but a local auto one the text only ever calls, else None (it runs
+    where its body is)."""
+    if re.search(r"\breturn\s*\Z", before):
+        return UNKNOWN
+    named = ASSIGNED.search(before)
+    if not named:
+        return None
+    if not re.search(r"\bauto\s+(?:const\s+)?&?\s*" + re.escape(named.group(1)) + r"\s*=\s*\Z", before):
+        return UNKNOWN
+    x = re.escape(named.group(1))
+    own = at - len(before) + named.start(1)
+    uses = [u for u in re.finditer(r"(?<![\w.>:])" + x + r"\b(?!\s*\()", blanked) if u.start() != own]
+    return UNKNOWN if uses else None
+
+
+def _post_role(blanked: str, paren: int, at: int, short: str, place: Place) -> Optional[str]:
+    args = _args(blanked, paren)
+    k = next((i for i, (s, e) in enumerate(args) if s <= at <= e), 0)
+    if "DirectConnection" in blanked[args[k][1]:args[-1][1]]:
+        return UNKNOWN
+    if short == "singleShot" and k == 1:
+        return None
+    if k == 0 or short == "connect" and k < 3:
+        return UNKNOWN
+    return place(blanked[args[k - 1][0]:args[k - 1][1]].strip(), at)
 
 
 def entry_points(blanked: str) -> Set[str]:
@@ -209,10 +312,11 @@ def unread_threads(texts: List[str]) -> Unread:
             bases.setdefault(cls, set()).update(found)
             short.setdefault(_short(cls), set()).add(cls)
             members.setdefault(cls, []).append(_members(text, open_at, close, bodies, classes))
-        for m in CONCURRENT.finditer(text):
+        for m in THREAD_CALL.finditer(text):
             close = _closing(text, m.end() - 1)
             names |= {_short(a.group(1)) for a in NAME_ARG.finditer(text, m.end(), close + 1)}
-    unread = Unread(bases, set(), False, names, short)
+        names |= _direct_slots(text)
+    unread = Unread(bases, set(), False, names, short, members)
     moved: Set[str] = set()
     every = False
     for text, (bodies, classes, scopes) in zip(blanked, read):
@@ -221,6 +325,23 @@ def unread_threads(texts: List[str]) -> Unread:
             moved |= types
             every = every or not types
     return unread._replace(moved=moved, every=every)
+
+
+def _direct_slots(blanked: str) -> Set[str]:
+    """The names a connect hands to the sending thread: its slot and
+    context arguments with a direct connection, its third with no context
+    object (but an old-style SLOT, whose receiver is this)."""
+    out: Set[str] = set()
+    for m in CONNECT.finditer(blanked):
+        args = [blanked[s:e] for s, e in _args(blanked, m.end() - 1)]
+        if any("DirectConnection" in a for a in args):
+            slots = args[2:]
+        elif len(args) == 3 and "SLOT" not in args[2]:
+            slots = args[2:]
+        else:
+            continue
+        out |= {_short(n) for a in slots if "{" not in a for n in QNAME.findall(a)}
+    return out - {"this", "SLOT", ""}
 
 
 def _moved(text: str, at: int, read: Tuple[List[Tuple[str, int, int]], List[Cls], List[Scope]],
@@ -297,24 +418,28 @@ def _posted(regions: List[Region], unknown: Set[str], bodies: List[Tuple[str, in
 def file_roles(text: str, unread: Optional[Unread] = None,
                ) -> Tuple[List[Tuple[str, int, int]], Dict[str, Set[str]], List[Region]]:
     """A file's function bodies, each function's roles and its lambda
-    regions. Functions of a Qt file run on the GUI thread; entry points
-    and functions a worker body calls (outside a lambda posted back to the
-    GUI) also on a worker. A function of another file gets no role but
-    worker from these rules, and neither does one whose thread unread
+    regions, the bodies the index does not list among them with no known
+    role. Functions of a Qt file run on the GUI thread; entry points and
+    functions a worker body calls (outside a lambda posted back to the
+    GUI) also on a worker; functions an UNKNOWN lambda or unlisted body
+    calls also on no known thread. A function of another file gets no role
+    but worker from these rules, and neither does one whose thread unread
     (that of the text alone when not given) leaves unknown, nor a function
     such a body calls outside a lambda posted back, nor a lambda such a
     body posts: a run of a class that may derive from QThread or
     QRunnable, a function of a class that may be one passed to
     moveToThread, every function when such an object's type is not given,
-    and a name passed to QtConcurrent::run."""
+    a render-thread function (updatePaintNode, a renderer's render), a
+    name passed to a thread start other than std::thread and a slot a
+    connection runs on the sending thread."""
     blanked = index_symbols.blank(text)
     bodies = index_symbols.function_bodies(text)
-    regions = lambdas(blanked)
     unread = unread or unread_threads([text])
+    classes, scopes = _layout(blanked)
+    regions = lambdas(blanked, _placer(blanked, bodies, classes, scopes, unread))
     default = {GUI} if QT_FILE.search(text) else set()
     roles = {_short(n): set(default) for n, _, _ in bodies}
     worker_lambdas = [r for r in regions if r[2] == WORKER]
-    classes, scopes = _layout(blanked)
     unknown = {_short(n) for n, s, _ in bodies if _unknown(n, s, classes, scopes, unread)}
     gui_lambdas, gone = _posted(regions, unknown, bodies, blanked, roles)
     for name in gone:
@@ -324,7 +449,57 @@ def file_roles(text: str, unread: Optional[Unread] = None,
         workers |= _calls(blanked, s, e, gui_lambdas) & set(roles)
     for name in _reach(workers, bodies, blanked, gui_lambdas, roles):
         roles[name].add(WORKER)
-    return bodies, roles, [r for r in regions if r[2] == WORKER or r in gui_lambdas]
+    hidden = _hidden(blanked, bodies)
+    loose: Set[str] = set()
+    for s, e, _ in [r for r in regions if r[2] == UNKNOWN] + hidden:
+        loose |= _calls(blanked, s, e, gui_lambdas) & set(roles)
+    for name in _reach(loose, bodies, blanked, gui_lambdas, roles):
+        roles[name].add(UNKNOWN)
+    return bodies, roles, [r for r in regions if r[2] != GUI or r in gui_lambdas] + hidden
+
+
+def _hidden(blanked: str, bodies: List[Tuple[str, int, int]]) -> List[Region]:
+    """(opening brace, closing brace, UNKNOWN) of each function-like body
+    (a brace after a closing parenthesis, or a lambda's) outside every
+    body the index lists: a functor's operator(), another operator, a
+    test macro's body, a lambda at file scope."""
+    found = [m.end() - 1 for m in HIDDEN_BODY.finditer(blanked)] + \
+            [m.end() - 1 for m in LAMBDA.finditer(blanked)]
+    return [(s, _closing(blanked, s, "{}"), UNKNOWN) for s in sorted(set(found))
+            if not any(b <= s <= e for _, b, e in bodies)]
+
+
+VALUE_DECL = (r"(?:\A|[;{{}}(,])\s*(?:(?:const|static)\s+)*(?!(?:auto|return|delete|new|else)\b)"
+              r"(?:\w+::)*\w+(?:\s*<[^<>;(){{}}]*>)?\s+{x}\s*[;({{=]")
+CREATED = r"\b{x}\s*(?:=|\(|\{{)\s*(?:new\b|(?:std::)?make_(?:unique|shared)\b)"
+
+
+def _placer(blanked: str, bodies: List[Tuple[str, int, int]], classes: List[Cls], scopes: List[Scope],
+            unread: Unread) -> Place:
+    """The thread of a posted lambda's context object (lambdas): GUI for
+    this or qApp and for an object whose type a declaration in its
+    function or among its class's members gives, when that type may not
+    be one passed to moveToThread; None (its function's) for an object the
+    function creates; else UNKNOWN."""
+    def place(ctx: str, at: int) -> Optional[str]:
+        ctx = ctx.lstrip("&* ").strip()
+        if ctx in ("this", "qApp"):
+            return GUI
+        inside = [(s, n) for n, s, e in bodies if s < at < e]
+        if unread.every or not re.fullmatch(r"[A-Za-z_]\w*", ctx) or not inside:
+            return UNKNOWN
+        start, func = max(inside)
+        local = blanked[max(blanked.rfind(c, 0, start) for c in ";{}") + 1:at]
+        x = re.escape(ctx)
+        cls = _class_of(func, start, classes, scopes)
+        scope = [local] + [t for q in (_matches(cls, unread) if cls else []) for t in unread.members.get(q, [])]
+        types = _types_of(ctx, scope)
+        if unread.moved and any(_derives(t, unread.moved, unread) for t in types):
+            return UNKNOWN
+        if re.search(CREATED.format(x=x), local) or re.search(VALUE_DECL.format(x=x), local):
+            return None
+        return GUI if types else UNKNOWN
+    return place
 
 
 def _unknown(name: str, start: int, classes: List[Cls], scopes: List[Scope],
@@ -334,16 +509,20 @@ def _unknown(name: str, start: int, classes: List[Cls], scopes: List[Scope],
     cls, short = _class_of(name, start, classes, scopes), _short(name)
     if unread.every or short in unread.names:
         return True
+    if short in RENDER_THREAD and not RENDER_THREAD[short]:
+        return True
     if not cls:
         return False
     return (bool(unread.moved) and _derives(cls, unread.moved, unread)
-            or short == "run" and _derives(cls, THREAD_BASES, unread))
+            or short == "run" and _derives(cls, THREAD_BASES, unread)
+            or short in RENDER_THREAD and _derives(cls, RENDER_THREAD[short], unread))
 
 
 def access_roles(files: Dict[str, str]) -> Dict[str, Set[str]]:
     """Each name used in a function body of the C or C++ files, with the
     roles of the code that uses it: the innermost lambda with a role, else
-    its function's roles; "" stands for a function with no known role."""
+    its function's roles; "" (UNKNOWN) stands for a function with no known
+    role and for code in a body the index does not list."""
     out: Dict[str, Set[str]] = {}
     texts = {p: t for p, t in files.items()
              if index_symbols.language_of(p) == "c" and not p.endswith(".qml")}
@@ -358,6 +537,10 @@ def access_roles(files: Dict[str, str]) -> Dict[str, Set[str]]:
                 held = [r for r in inner if r[0] < m.start() < r[1]]
                 role = {max(held)[2]} if held else own
                 out.setdefault(m.group(0), set()).update(role)
+        for start, end, _ in regions:
+            if not any(s <= start <= e for _, s, e in bodies):
+                for m in NAME.finditer(blanked, start, end + 1):
+                    out.setdefault(m.group(0), set()).add(UNKNOWN)
     return out
 
 
