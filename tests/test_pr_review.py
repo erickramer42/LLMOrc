@@ -68,7 +68,7 @@ class FakeGh:
                         "issues/5/timeline": []}
         self.dismiss_error = None
 
-    def __call__(self, args, input=None, capture_output=True, env=None, check=False):
+    def __call__(self, args, input=None, capture_output=True, env=None, check=False, timeout=None):
         self.envs.append(env)
         self.paths.append(args[-1])
         if args[-1] == "-" and args[3] == "PUT":

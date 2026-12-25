@@ -65,16 +65,19 @@ def memory_blocked(records: List[dict]) -> List[dict]:
 
 def memory_retry(cfg: Config, hub: Optional[Hub], records: List[dict], say: Say, popen: Callable = subprocess.Popen,
                  run: Callable = subprocess.run, free: Callable = dispatch_job.free_gb,
-                 machine: Callable = dispatch_gate.machine_wait) -> None:
+                 machine: Callable = dispatch_gate.machine_wait, notify: Optional[dispatch_run.Notify] = None) -> None:
     """Starts each job blocked on a memory wait once the start gate is open and free memory reaches the GB the build needed; an item
-    that has been blocked on memory more than fix_rounds times stays blocked, said. The caller holds the start lock."""
+    that has been blocked on memory more than fix_rounds times stays blocked, said and told to report_to once. The caller holds the start lock."""
     due = memory_blocked(records)
     if not due or _held(cfg, len(due), say, popen, run):
         return
     for rec in due:
         spent = sum(1 for r in records if r["item"] == rec["item"] and r.get("prepare_memory"))
         if spent > cfg.fix_rounds:
-            say(f"{rec['item']}: blocked on memory {spent} times, past {cfg.fix_rounds} restarts: drop it or retry by hand")
+            text = f"{rec['item']}: blocked on memory {spent} times, past {cfg.fix_rounds} restarts: drop it or retry by hand"
+            say(text)
+            if notify:
+                notify(f"dispatch:{rec['item']}:memory-spent", text)
             continue
         waits = dispatch_run.start_gate(cfg, records, free, machine)
         room, need = free(), rec.get("memory_need")

@@ -60,7 +60,7 @@ class FakeGh:
         self.head, self.head_refused = None, False
         self.heads = {}
 
-    def __call__(self, args, input=None, capture_output=True, env=None, check=False):
+    def __call__(self, args, input=None, capture_output=True, env=None, check=False, timeout=None):
         self.calls.append(list(args))
         path = args[-1]
         if "/git/ref/heads/" in path:

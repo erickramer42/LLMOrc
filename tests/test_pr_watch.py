@@ -3,10 +3,12 @@
 import clean_env  # noqa: F401  # isort: skip
 import itertools
 import json
+import subprocess
 import sys
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 TESTS = Path(__file__).resolve().parent
@@ -68,6 +70,36 @@ class WatchTests(PullTestCase):
         self.assertEqual(lines[0], f"#5 posted: APPROVE at {again[:12]}")
         self.assertRegex(lines[1], rf"^removed .*{tree}$")
         self.assertEqual([p["event"] for p in self.fake.posted], ["APPROVE"] * 3)
+
+    def test_a_gh_call_that_never_returns_or_is_refused_ends_the_step_with_a_line_and_no_post(self):
+        listing, calls = self.fake, []
+
+        def never(args, timeout=None, **kw):
+            if timeout is None:
+                raise AssertionError("a gh call with no timeout can block the pass for good")
+            raise subprocess.TimeoutExpired(args, timeout)
+
+        def refused(text):
+            return lambda args, **kw: SimpleNamespace(returncode=1, stdout=b"", stderr=text)
+        for name, hang, want, later in (
+                ("never returns", never, r"timed out after 120 s", 0),
+                ("rate limited", refused(b"gh: API rate limit exceeded (HTTP 403)"),
+                 r"failed: gh: API rate limit exceeded \(HTTP 403\)", 0),
+                ("secondary limit", refused(b"You have exceeded a secondary rate limit (HTTP 403)"),
+                 r"failed: You have exceeded a secondary rate limit \(HTTP 403\)", 0),
+                ("not found", refused(b"HTTP 404: Not Found"), r"failed: HTTP 404: Not Found", None)):
+            with self.subTest(name):
+                calls.clear()
+                gh = pr_github.GitHub("owner/demo", token="t", run=lambda args, hang=hang, **kw: (
+                    listing(args, **kw) if "pulls?state=open" in args[-1]
+                    else calls.append(args) or hang(args, **kw)))
+                lines = pr_watch.watch_once(self.board, "demo", gh)
+                self.assertRegex(lines[0], rf"^#5 error: gh api .*{want}$")
+                self.assertEqual(listing.posted, [])
+                if later is not None:
+                    self.assertEqual(len(calls) - 1, later)
+                    with self.assertRaisesRegex(TaskError, r"not run: .*a later pass asks again"):
+                        gh.pulls()
 
     def test_held_draft_and_unfetched_pull_requests_are_left_alone(self):
         pr_watch.hold(self.board, "demo", 5, "lane D lands first")
