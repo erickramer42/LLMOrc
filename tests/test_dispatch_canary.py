@@ -330,6 +330,19 @@ class Restart(Base):
         self.assertIn("has started already", said)
         self.assertEqual((len(self.spawned("job")), self.latest("x")["note"]), (0, "kept"))
 
+    def test_a_canary_lost_three_times_in_a_row_under_one_key_holds_fills_and_waits_before_its_next_start(self):
+        self.gate()
+        self.canary()
+        self.git.orch, self.git.add_code = "e" * 40, 1
+        held = []
+        for _ in range(dispatch_canary.LOST_RUNS + 2):
+            held.append(self.gate())
+            if dispatch_canary.read(self.cfg).get("state") == "running":
+                self.canary()
+        self.assertEqual([h is None for h in held], [True, True, True, False, False])
+        self.assertIn("was lost 3 times in a row", held[-1])
+        self.assertEqual((len(self.spawned("canary")), dispatch_canary.read(self.cfg)["open"]), (1 + dispatch_canary.LOST_RUNS, None))
+
 
 if __name__ == "__main__":
     unittest.main()
