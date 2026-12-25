@@ -32,8 +32,9 @@ REVIEW_LABELS = [
     (r"\bfindings? \d+", "review label"),
     (r"\breview (?:item|finding)s? \d+", "review label"),
 ]
-CC_TYPES = "feat|fix|docs|test|refactor|perf|build|ci|chore|style|revert|wip"
+CC_TYPES = "feat|fix|docs|test|refactor|perf|build|ci|chore|style|revert"
 CC_SUBJECT = re.compile(rf"^(?:{CC_TYPES})\([a-z0-9][a-z0-9._/-]*\)!?: \S")
+WIP_SUBJECT = re.compile(r"^wip\([a-z0-9][a-z0-9._/-]*\): \S")
 CC_EXEMPT = re.compile(r"^(?:Merge |Revert \"|fixup! |squash! |amend! )")
 SCISSORS = "# ------------------------ >8 ------------------------"
 BRITISH = [
@@ -254,10 +255,10 @@ def line_checks(prose: str, raw: str, rules: List[Tuple["re.Pattern", str]], ski
     return out
 
 
-def subject_checks(line: str) -> List[Tuple[str, str]]:
+def subject_checks(line: str, wip: bool = True) -> List[Tuple[str, str]]:
     if CC_EXEMPT.match(line):
         return []
-    if not CC_SUBJECT.match(line):
+    if not CC_SUBJECT.match(line) and not (wip and WIP_SUBJECT.match(line)):
         return [(SUBJECT_NAME, line)]
     if re.match(r"^[^:]+:\s+(?:a|an|the)\b", line, re.IGNORECASE):
         return [(NOUN_NAME, line)]
@@ -343,10 +344,10 @@ def check_markdown(text: str, path: str = "doc.md", extra: Extra = NO_EXTRA,
     return out
 
 
-def check_message(text: str, subject: bool = True, git_comments: bool = True, extra: Extra = NO_EXTRA) -> List[Finding]:
+def check_message(text: str, subject: bool = True, git_comments: bool = True, extra: Extra = NO_EXTRA, wip: bool = True) -> List[Finding]:
     """The message rules over a commit message or a pull request's text; with `git_comments`, git's comment lines and
     everything below a scissors line are skipped; the first line must be a Conventional Commits subject when `subject`
-    is set."""
+    is set; a `wip` type is a commit subject only, so `wip=False` refuses it."""
     chosen = compiled(MESSAGE_RULES) + list(extra.rules)
     out: List[Finding] = []
     first = True
@@ -358,7 +359,7 @@ def check_message(text: str, subject: bool = True, git_comments: bool = True, ex
         found: List[Tuple[str, str]] = []
         if first and raw.strip():
             first = False
-            found += subject_checks(raw) if subject else []
+            found += subject_checks(raw, wip) if subject else []
         found += line_checks(raw, raw, chosen, allow=extra.allow)
         out += [_finding(extra, number, rule, shown) for rule, shown in _unique(found)]
     return out

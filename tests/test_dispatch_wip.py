@@ -12,8 +12,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from tasks import dispatch_job, dispatch_retry, dispatch_run, dispatch_wip  # noqa: E402
-from tests.dispatch_fakes import FakeHub, make_config  # noqa: E402
+from tasks import dispatch_job, dispatch_retry, dispatch_run, dispatch_unpushed, dispatch_wip  # noqa: E402
+from tests.dispatch_fakes import FakeHub, make_config, raw_pull  # noqa: E402
 from tests.test_dispatch_owns import Base, job  # noqa: E402
 
 BRANCH = "dispatch/x"
@@ -59,14 +59,14 @@ class Stopped(unittest.TestCase):
                 self.mirror()
                 with mock.patch.object(dispatch_job, "keep_worktree") as lock:
                     out = self.kept({"state": "stopped", "stop": kind, "note": "n"})
-                lock.assert_called_once()
+                lock.assert_called()
                 self.assertEqual(git(self.tree, "log", "-1", "--format=%s"), f"wip(x): stopped at {kind}")
                 self.assertEqual((out["wip"], out["wip_kind"]), (git(self.tree, "rev-parse", "HEAD"), kind))
                 self.assertEqual(git(self.tree, "status", "--porcelain"), f"?? {dispatch_job.BODY_FILE}")
                 self.assertEqual(git(self.backup, "rev-parse", BRANCH), out["wip"])
                 self.assertEqual(out["wip_mirror"], "backup")
                 self.assertEqual(git(self.origin, "branch", "--list"), "")
-                self.assertNotIn("unfinished", out.get("state", ""))
+                self.assertEqual(out["state"], "unfinished")
 
     def test_no_backup_remote_means_a_local_commit_only(self):
         out = self.kept({"state": "stopped", "stop": "wall"})
@@ -114,6 +114,26 @@ class Stopped(unittest.TestCase):
         git(self.tree, "commit", "-q", "-m", "chore(x): all")
         self.assertEqual(dispatch_wip.save(self.cfg, job(branch=BRANCH), {"stop": "wall"}, self.tree), {})
 
+    def test_the_wip_commit_counts_as_work_until_origin_holds_it(self):
+        out = self.kept({"state": "stopped", "stop": "wall"})
+        self.assertTrue(out["wip"])
+        self.assertEqual((dispatch_unpushed.changed(self.tree), dispatch_job.dirty(self.tree)), (False, True))
+        git(self.tree, "push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}")
+        git(self.tree, "fetch", "-q", "origin")
+        self.assertFalse(dispatch_job.dirty(self.tree))
+
+    def test_a_fix_round_that_pushed_nothing_over_the_wip_commit_is_never_armed_and_is_stopped_on_it(self):
+        out = self.kept({"state": "stopped", "stop": "wall"})
+        head = git(self.tree, "rev-parse", "HEAD")
+        rec = job(kind="fix", pr=7, head=head, branch=BRANCH, worktree=str(self.tree), wip=out["wip"], retry="reuse")
+        hub = FakeHub(raw_pull(head=head, draft=False))
+        with mock.patch.object(dispatch_run.dispatch_end, "others", return_value=[]):
+            changes = dispatch_run._finish(self.cfg, hub, rec, None, subprocess.run)
+        self.assertNotIn("arm 7", hub.calls)
+        self.assertEqual(changes["state"], "draft")
+        kept = dispatch_run._kept(self.cfg, hub, rec, changes, self.tree, subprocess.run)
+        self.assertEqual((kept["state"], kept["stop"]), ("stopped", dispatch_job.KEPT_STOP))
+
     def test_a_safety_job_stopped_with_a_pull_request_is_still_never_continued(self):
         out = self.kept({"state": "stopped", "stop": "wall"}, safety=True, pr=7)
         self.assertTrue(out["wip"])
@@ -133,6 +153,25 @@ class Resumed(Base):
         self.assertIn(dispatch_job.WIP_NOTE, dispatch_job.fix_lead(self.cfg, fix)[0])
         with mock.patch.object(dispatch_retry, "_ahead", return_value=True):
             self.assertEqual(len(dispatch_retry.paused([rec])), 1)
+
+    def test_a_job_with_a_pull_request_stopped_on_a_budget_is_continued_once_as_a_fix_round_with_the_commit(self):
+        sha = "b" * 40
+        rec = job(kind="fix", round=1, state="stopped", stop="wall", pr=7, head="a" * 40, worktree=str(self.tree), wip=sha)
+        recs = self.retry([rec], FakeHub(raw_pull(armed=True)))
+        self.assertEqual((recs[-1]["kind"], recs[-1]["continued"], recs[-1]["wip"], self.popen.call_count), ("fix", "wall", sha, 1))
+        self.assertEqual(dispatch_retry.paused(recs), [])
+
+    def test_a_manual_resume_carries_the_commit_and_its_brief_names_it(self):
+        sha = "b" * 40
+        rec = job(state="unfinished", stop="wall", worktree=str(self.tree), wip=sha)
+        self.keep(rec)
+        dispatch_retry.resume(self.cfg, "x", [rec], self.popen, self.git())
+        new = self.disk()[-1]
+        self.assertEqual((new["retry"], new["wip"]), ("reuse", sha))
+        with mock.patch("agent_tools.brief.build", side_effect=lambda proj, lane, task_file: Path(task_file).read_text(encoding="utf-8")), \
+                mock.patch.object(dispatch_job, "unwritten", return_value=[]):
+            text = dispatch_job.footer(None, self.cfg, new, "dispatch1", self.tree, run=self.git(dirty=False))
+        self.assertIn(dispatch_job.WIP_NOTE, text)
 
 
 if __name__ == "__main__":

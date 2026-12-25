@@ -80,10 +80,12 @@ class MarkdownTest(unittest.TestCase):
 
 class MessageTest(unittest.TestCase):
     def test_the_subject_must_be_a_scoped_conventional_commit_with_a_verb(self):
-        for text, want in [("feat(x): add a thing\n", []), ("wip(x): stopped at wall\n", []),("Add a thing\n", [(1, prose_tells.SUBJECT_NAME)]),
-                           ("feat(x): the thing\n", [(1, prose_tells.NOUN_NAME)]), ("Merge branch x\n", [])]:
-            with self.subTest(text):
-                self.assertEqual(rules(prose_tells.check_message(text)), want)
+        wip = [(1, prose_tells.SUBJECT_NAME)]
+        for text, want, as_commit in [("feat(x): add a thing\n", [], True), ("wip(x): stopped at wall\n", [], True),
+                                      ("wip(x): stopped at wall\n", wip, False), ("Add a thing\n", wip, True),
+                                      ("feat(x): the thing\n", [(1, prose_tells.NOUN_NAME)], True), ("Merge branch x\n", [], True)]:
+            with self.subTest(text, as_commit=as_commit):
+                self.assertEqual(rules(prose_tells.check_message(text, wip=as_commit)), want)
 
     def test_message_rules_read_every_line_and_skip_git_comments_and_the_scissors(self):
         text = (f"fix(x): drop a seamless step\n\nBody {DASH} text.\nSee finding 12.\n# a comment {DASH}\n"

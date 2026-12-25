@@ -266,7 +266,7 @@ def _resume_args(cfg: Config, item: str, records: List[dict], run: Callable) -> 
         raise JobError(f"{item}: its worktree {kept} is gone: nothing to resume")
     if rec["state"] == "stopped" and not unpushed(rec, run):
         raise JobError(f"{item}: stopped with no unpushed commits in {kept}: nothing to resume")
-    return rec, f"resume after {rec['state']}", {}
+    return rec, f"resume after {rec['state']}", {"wip": rec.get("wip")}
 
 
 def _answer_args(item: str, text: str, records: List[dict]) -> Tuple[dict, str, dict]:

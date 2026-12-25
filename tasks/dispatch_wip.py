@@ -4,7 +4,7 @@ import subprocess
 from pathlib import Path
 from typing import Callable
 
-from tasks import dispatch_job, stop_writes
+from tasks import dispatch_job, dispatch_unpushed, stop_writes
 from tasks.dispatch_config import Config
 
 KINDS = ("cost", "tokens", "wall", "tool", "repeat", "stall")
@@ -40,7 +40,7 @@ def save(cfg: Config, rec: dict, changes: dict, tree: Path, run: Callable = subp
     to the backup remote, the worktree locked. A hook that refuses the commit is recorded in `wip_refused` and the note, and
     the tree stays as it is; a clean tree, or a stop that is no budget, changes nothing."""
     kind = changes.get("stop")
-    if kind not in KINDS or rec.get("report") or not dispatch_job.dirty(tree, run):
+    if kind not in KINDS or rec.get("report") or not dispatch_unpushed.changed(tree, run):
         return {}
     added = _git(tree, run, "add", "-A", "--", ".", f":(exclude){dispatch_job.BODY_FILE}")
     done = added if added.returncode != 0 else _git(tree, run, "commit", "--quiet", "-m", SUBJECT.format(item=rec["item"], kind=kind))
