@@ -216,7 +216,8 @@ made a worktree by hand.
   rule files, hashes and checks do not move.
 
 `BOARD_VERSION` is `b30`: a claim record may carry `worktree`, a fallback
-`stale_minutes`.
+`stale_minutes`. `b31` reads a quote of a hunk's removed lines as the debate's evidence check
+does (ADR-0006's checks).
 
 ## ADR-0089: A Deterministic Keeper Keeps the Lumo Desktop App Working the Board
 

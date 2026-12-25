@@ -1,10 +1,11 @@
 """A job's hooks folder: a pre-push guard that refuses any pushed ref but the job's own branch, then the repository's own hooks."""
 
+import os
 import shlex
 import stat
 import subprocess
 from pathlib import Path
-from typing import Callable, Dict
+from typing import Callable, Tuple
 
 GIT_TIMEOUT_S = 20
 MARKER = ": dispatch push guard"
@@ -15,11 +16,12 @@ HOOK_NAMES = ("applypatch-msg", "pre-applypatch", "post-applypatch", "pre-commit
 
 
 class GuardError(RuntimeError):
-    """The repository's own hooks folder cannot be read, so the guard could not run them; the message names the fix."""
+    """The guard cannot be set up (the repository's hooks folder unread, or the worktree not reading the guard back); the
+    message names the fix."""
 
 
 def own_hooks(repo: Path, run: Callable = subprocess.run) -> Path:
-    """The repository's own hooks folder, absolute, as git resolves it before the job's environment points it elsewhere."""
+    """The repository's own hooks folder, absolute, as the main worktree resolves it."""
     try:
         out = run(["git", "-C", str(repo), "rev-parse", "--path-format=absolute", "--git-path", "hooks"],
                   capture_output=True, text=True, encoding="utf-8", timeout=GIT_TIMEOUT_S)
@@ -80,13 +82,35 @@ def write(folder: Path, branch: str, hooks: Path) -> Path:
     return folder
 
 
-def env(base: Dict[str, str], folder: Path) -> Dict[str, str]:
-    """The variables that set core.hooksPath to the guard folder for every git the job starts, after any entries the
-    environment already holds; it outranks the repository's own config."""
+def _git(run: Callable, cwd: Path, *args: str) -> Tuple[int, str]:
     try:
-        count = int(base.get("GIT_CONFIG_COUNT", "0") or "0")
-    except ValueError:
-        count = 0
-    count = max(count, 0)
-    return {"GIT_CONFIG_COUNT": str(count + 1), f"GIT_CONFIG_KEY_{count}": "core.hooksPath",
-            f"GIT_CONFIG_VALUE_{count}": folder.as_posix()}
+        out = run(["git", "-C", str(cwd), *args], capture_output=True, text=True, encoding="utf-8", timeout=GIT_TIMEOUT_S)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return 1, str(exc)
+    return out.returncode, (out.stdout or "").strip() or (out.stderr or "").strip()
+
+
+def _same(a: str, b: Path) -> bool:
+    return bool(a) and os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(str(b)))
+
+
+def install(repo: Path, tree: Path, folder: Path, run: Callable = subprocess.run) -> None:
+    """The job's worktree pointed at the guard folder by its own config.worktree (extensions.worktreeConfig set in the
+    repository), so its git alone runs the guard, whatever environment starts it, and every other repository and
+    worktree keeps its own hooks; GuardError when git does not read the folder back as the tree's hooks folder."""
+    code, said = _git(run, repo, "config", "--get", "core.worktree")
+    if code == 0 and said:
+        raise GuardError(f"{repo} sets core.worktree in its shared config, which a per-worktree config would hand every "
+                         "worktree: move it into the main worktree's config.worktree")
+    code, said = _git(run, repo, "config", "--bool", "--get", "extensions.worktreeConfig")
+    if said != "true":
+        code, said = _git(run, repo, "config", "extensions.worktreeConfig", "true")
+        if code != 0:
+            raise GuardError(f"cannot set extensions.worktreeConfig in {repo}: {said[:200]}")
+    code, said = _git(run, tree, "config", "--worktree", "core.hooksPath", folder.as_posix())
+    if code != 0:
+        raise GuardError(f"cannot set core.hooksPath in the worktree config of {tree}: {said[:200]}")
+    code, said = _git(run, tree, "rev-parse", "--path-format=absolute", "--git-path", "hooks")
+    if code != 0 or not _same(said, folder):
+        raise GuardError(f"git in {tree} reads its hooks from {said[:200]!r}, not the push guard {folder}: the job "
+                         "would push unguarded, so it does not start")

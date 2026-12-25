@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Set, Tuple
 
 from llmorch import config
-from tasks import escape_label, pr_escapes, pr_notify, pr_scorecard
+from tasks import escape_label, pr_escapes, pr_notify, pr_scorecard, profile_pin
 from tasks.board import Board
 from tasks.projects import ProjectError, load_project, projects_path
 
@@ -40,7 +40,7 @@ def settings(board: Board, project: str) -> dict:
     """The project's escape_loop.label setting: {"on": False, "routes": [], "lumo_command": None}
     unless the entry turns it on; raises ProjectError on a malformed entry."""
     try:
-        entry = json.loads(Path(board.projects_file or projects_path()).read_text(encoding="utf-8"))["projects"][project].get(KEY)
+        entry = json.loads(profile_pin.read_path(Path(board.projects_file or projects_path())).read_text(encoding="utf-8"))["projects"][project].get(KEY)
     except (OSError, ValueError, KeyError, TypeError):
         entry = None
     raw = (entry or {}).get("label") if isinstance(entry, dict) else None

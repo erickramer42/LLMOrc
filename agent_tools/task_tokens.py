@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from agent_tools import VERSION, review
+from tasks import profile_pin
 from tasks.projects import ProjectError, load_project, projects_path
 
 CACHE_READ_WEIGHT = 0.1
@@ -83,7 +84,7 @@ def load_config(args) -> tuple[dict, str, str | None]:
             raise TaskTokensError(f"cannot read the config {args.config}: {exc}") from None
     try:
         proj = load_project(args.project) if args.project else review.project(None)
-        entry = json.loads(projects_path().read_text(encoding="utf-8"))["projects"][proj.name]
+        entry = json.loads(profile_pin.read_path(projects_path()).read_text(encoding="utf-8"))["projects"][proj.name]
     except (OSError, ValueError, KeyError, review.ReviewError, ProjectError) as exc:
         raise TaskTokensError(f"cannot read the project's entry in projects.json: {exc}") from None
     block = entry.get("task_tokens")

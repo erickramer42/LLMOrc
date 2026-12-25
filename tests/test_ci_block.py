@@ -14,6 +14,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from tasks import ci_block, dispatch_job, dispatch_run, dispatch_state  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
+from tests import dispatch_fakes  # noqa: E402
 from tests.dispatch_fakes import completed, make_config  # noqa: E402
 
 SHA = "a" * 40
@@ -119,6 +120,10 @@ class JobNote(unittest.TestCase):
                                      fill=lambda: None)
         self.assertEqual(len(seen), 1)
         self.assertIn("ci-wait --project demo --branch dispatch/x", seen[0])
+
+
+def setUpModule():
+    dispatch_fakes.unguarded()
 
 
 if __name__ == "__main__":

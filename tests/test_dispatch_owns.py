@@ -16,6 +16,7 @@ if str(REPO_ROOT) not in sys.path:
 from agent_tools import brief_deep, brief_pr, ci, owner, review  # noqa: E402
 from tasks import dispatch, dispatch_job, dispatch_m68, dispatch_retry, dispatch_run, dispatch_state  # noqa: E402
 from tasks.dispatch_config import DispatchError  # noqa: E402
+from tests import dispatch_fakes  # noqa: E402
 from tests.dispatch_fakes import FakeClient, FakeHub, assistant, completed, make_config, raw_pull, result, with_hooks  # noqa: E402
 
 HEAD, NEXT = "a" * 40, "b" * 40
@@ -417,6 +418,10 @@ class NotePast(Base):
         self.assertEqual(self.disk()[-1]["extra_round"], True)
         with self.assertRaisesRegex(DispatchError, "had its extra round"):
             self.handle(FakeHub(raw_pull()), {**self.disk()[-1], "state": "blocked"}, extra={"only": [], "note": "again"})
+
+
+def setUpModule():
+    dispatch_fakes.unguarded()
 
 
 if __name__ == "__main__":

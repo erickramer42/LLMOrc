@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from plugin.hooks import deny_commands, last_good, start_gate
+from plugin.hooks import deny_rules, last_good, start_gate
 from tests.coord_support import EXAMPLE_DENY, CoordCase, run_hook
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -169,10 +169,10 @@ class StartGateTests(CoordCase):
 class DenyRulesTests(unittest.TestCase):
 
     def setUp(self):
-        self.rules = deny_commands.load_rules(EXAMPLE_DENY)
+        self.rules = deny_rules.load_rules(EXAMPLE_DENY)
 
     def denied(self, tool, **ti):
-        return [r.id for r in deny_commands.hits(self.rules, {"tool_name": tool, "tool_input": ti})]
+        return [r.id for r in deny_rules.hits(self.rules, {"tool_name": tool, "tool_input": ti})]
 
     def test_the_example_denies_these_commands(self):
         for command, rule in [
@@ -225,7 +225,7 @@ class DenyRulesTests(unittest.TestCase):
                 self.assertEqual(self.denied("Bash", command=command), [])
 
     def test_only_a_whole_plain_heredoc_or_inline_body_command_passes_in_every_shipped_set(self):
-        sets = [self.rules, deny_commands.load_rules(ROOT / "profiles" / "havne" / "coordination-deny.json")]
+        sets = [self.rules, deny_rules.load_rules(ROOT / "profiles" / "havne" / "coordination-deny.json")]
         push, script, body = "force-push", "script-in-shell-string", "pr-body-inline"
         bad = "gh pr create --title t --body \"x $(cat f)\""
         for command, rule in [
@@ -248,7 +248,7 @@ class DenyRulesTests(unittest.TestCase):
             ("python - <<'EOF'\nprint(1)\nEOF\nEOF", script),
             ("python - <<'EOF'\nprint(1)\nEOF\ngit push --force origin x", [push, script]),
             ("bash <<'EOF'\ngit push --force origin x\nEOF", push),
-            ("bash -c \"python - <<'EOF'\nprint('$(git push --force origin x)')\nEOF\"", script),
+            ("bash -c \"python - <<'EOF'\nprint('$(git push --force origin x)')\nEOF\"", [push, script]),
             ("eval \"python - <<'EOF'\nprint(1)\nEOF\"", script),
             ("bash <<'EOF'\npython - <<'X'\nprint(1)\nX\nEOF", script),
             (": `python - <<'EOF'\n`; git push --force origin x; : `\nEOF\n`", script),
@@ -303,7 +303,7 @@ class DenyRulesTests(unittest.TestCase):
             tool, command = command if isinstance(command, tuple) else ("Bash", command)
             for rules in sets:
                 with self.subTest(command, tool=tool):
-                    ids = [r.id for r in deny_commands.hits(rules, {"tool_name": tool, "tool_input": {"command": command}})]
+                    ids = [r.id for r in deny_rules.hits(rules, {"tool_name": tool, "tool_input": {"command": command}})]
                     self.assertEqual(ids, rule if isinstance(rule, list) else [rule] if rule else [])
 
     def test_each_shipped_unless_whole_answers_a_long_near_miss_at_once(self):
@@ -322,7 +322,7 @@ class DenyRulesTests(unittest.TestCase):
                  "    slowest = max(slowest, time.perf_counter() - start)\n"
                  "print(slowest)\n")
         for path in (EXAMPLE_DENY, ROOT / "profiles" / "havne" / "coordination-deny.json"):
-            for rule in (r for r in deny_commands.load_rules(path) if r.unless_whole is not None):
+            for rule in (r for r in deny_rules.load_rules(path) if r.unless_whole is not None):
                 with self.subTest(rule.id, path=path.name):
                     try:
                         done = subprocess.run([sys.executable, "-I", "-c", child], capture_output=True, text=True,
@@ -344,19 +344,19 @@ class DenyRulesTests(unittest.TestCase):
                      {"tool_name": "Bash", "tool_input": {"command": ["git", "push", "--force"]}},
                      {"tool_name": "Edit", "tool_input": None}, {"tool_name": "Bash", "cwd": 3}):
             with self.subTest(data):
-                self.assertEqual(deny_commands.hits(self.rules, data), [])
+                self.assertEqual(deny_rules.hits(self.rules, data), [])
 
     def test_unless_and_cwd_shape_a_rule(self):
-        rules = deny_commands.Rule
+        rules = deny_rules.Rule
         import re
         rule = rules("wsl", ("Bash",), re.compile("wsl"), "set the variable", unless=re.compile("NOPATH"),
                      cwd=re.compile("/work/"))
         base = {"tool_name": "Bash", "cwd": "C:\\work\\x"}
-        self.assertEqual(deny_commands.hits([rule], {**base, "tool_input": {"command": "wsl ls"}}), [rule])
-        self.assertEqual(deny_commands.hits([rule], {**base, "tool_input": {"command": "NOPATH=1 wsl ls"}}), [])
+        self.assertEqual(deny_rules.hits([rule], {**base, "tool_input": {"command": "wsl ls"}}), [rule])
+        self.assertEqual(deny_rules.hits([rule], {**base, "tool_input": {"command": "NOPATH=1 wsl ls"}}), [])
         joined = rule._replace(unless=re.compile("NOPATH=1 wsl"))
-        self.assertEqual(deny_commands.hits([joined], {**base, "tool_input": {"command": "NOPATH=1 \\\nwsl ls"}}), [])
-        self.assertEqual(deny_commands.hits([rule], {"tool_name": "Bash", "cwd": "/home", "tool_input": {"command": "wsl"}}), [])
+        self.assertEqual(deny_rules.hits([joined], {**base, "tool_input": {"command": "NOPATH=1 \\\nwsl ls"}}), [])
+        self.assertEqual(deny_rules.hits([rule], {"tool_name": "Bash", "cwd": "/home", "tool_input": {"command": "wsl"}}), [])
 
 
 class RestoreCleanPathsTests(unittest.TestCase):
@@ -382,11 +382,11 @@ class RestoreCleanPathsTests(unittest.TestCase):
         (self.other / "a.txt").write_text("y\n", encoding="utf-8")
         root = Path(__file__).resolve().parent.parent
         files = [root / "profiles" / "havne" / "coordination-deny.json", root / "plugin" / "hooks" / "deny.example.json"]
-        self.rule_sets = [deny_commands.load_rules(f) for f in files]
+        self.rule_sets = [deny_rules.load_rules(f) for f in files]
 
     def asks(self, command):
         data = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(self.repo)}
-        return [bool(deny_commands.hits(rules, data)) for rules in self.rule_sets]
+        return [bool(deny_rules.hits(rules, data)) for rules in self.rule_sets]
 
     def test_a_restore_asks_only_when_a_named_path_has_uncommitted_work(self):
         for command, asks in [
@@ -452,7 +452,7 @@ class RestoreCleanTrackedTests(unittest.TestCase):
             self.git(repo, "commit", "-qm", "c")
         root = Path(__file__).resolve().parent.parent
         files = [root / "profiles" / "havne" / "coordination-deny.json", root / "plugin" / "hooks" / "deny.example.json"]
-        self.rule_sets = [deny_commands.load_rules(f) for f in files]
+        self.rule_sets = [deny_rules.load_rules(f) for f in files]
 
     @staticmethod
     def git(repo, *args, check=True):
@@ -460,7 +460,7 @@ class RestoreCleanTrackedTests(unittest.TestCase):
 
     def asks(self, command, cwd=None):
         data = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(cwd or self.here)}
-        got = [bool(deny_commands.hits(rules, data)) for rules in self.rule_sets]
+        got = [bool(deny_rules.hits(rules, data)) for rules in self.rule_sets]
         self.assertEqual(got[0], got[1], command)
         return got[0]
 
@@ -555,11 +555,11 @@ class HavneDenyFileTests(unittest.TestCase):
     WT = ROOT + CLIENT + "/worktrees/x"
 
     def setUp(self):
-        self.rules = deny_commands.load_rules(Path(__file__).resolve().parent.parent / "profiles" / "havne"
+        self.rules = deny_rules.load_rules(Path(__file__).resolve().parent.parent / "profiles" / "havne"
                                               / "coordination-deny.json")
 
     def ids(self, tool, cwd=None, **ti):
-        return [r.id for r in deny_commands.hits(self.rules, {"tool_name": tool, "tool_input": ti, "cwd": cwd or self.WT})]
+        return [r.id for r in deny_rules.hits(self.rules, {"tool_name": tool, "tool_input": ti, "cwd": cwd or self.WT})]
 
     def test_the_havne_set_denies_what_its_own_hook_denied(self):
         for tool, ti, rule in [
@@ -704,13 +704,13 @@ class DenyFileTests(CoordCase):
         for label, body, fragment in cases:
             with self.subTest(label):
                 path = self.tmp / "deny.json" if body is None else self.write(body)
-                with self.assertRaises(deny_commands.DenyFileError) as cm:
-                    deny_commands.load_rules(path)
+                with self.assertRaises(deny_rules.DenyFileError) as cm:
+                    deny_rules.load_rules(path)
                 self.assertIn(fragment, str(cm.exception))
                 self.assertIn("deny.json", str(cm.exception))
 
     def call(self, tool, **ti):
-        return run_hook(deny_commands, self.argv(), {"tool_name": tool, "tool_input": ti})
+        return run_hook(deny_rules, self.argv(), {"tool_name": tool, "tool_input": ti})
 
     def test_the_hook_denies_with_the_rules_messages_and_exits_zero_otherwise(self):
         self.write(json.loads(EXAMPLE_DENY.read_text(encoding="utf-8")))
@@ -786,7 +786,7 @@ class LastGoodTests(CoordCase):
         return path
 
     def call(self, tool, **ti):
-        return run_hook(deny_commands, self.argv(), {"tool_name": tool, "tool_input": ti})
+        return run_hook(deny_rules, self.argv(), {"tool_name": tool, "tool_input": ti})
 
     def record(self):
         return last_good.path_for(argparse.Namespace(project="demo", projects_file=self.projects))
@@ -896,8 +896,8 @@ class LastGoodTests(CoordCase):
                                          encoding="utf-8")
                 argv = ["--project", name, "--projects-file", str(self.projects)]
                 data = {"tool_name": "Bash", "tool_input": {"command": "git push --force origin x"}}
-                self.assertEqual(run_hook(deny_commands, argv, data)[0], 2)
-                self.assertEqual(run_hook(deny_commands, argv, {**data, "tool_input": {"command": "make"}})[0], 0)
+                self.assertEqual(run_hook(deny_rules, argv, data)[0], 2)
+                self.assertEqual(run_hook(deny_rules, argv, {**data, "tool_input": {"command": "make"}})[0], 0)
 
     def test_a_record_that_cannot_be_replaced_leaves_no_scratch_file(self):
         with mock.patch("os.replace", side_effect=PermissionError("held")):
@@ -906,7 +906,7 @@ class LastGoodTests(CoordCase):
 
     def test_an_unexpected_error_in_the_hook_refuses_the_call_with_the_error(self):
         self.loaded()
-        with mock.patch.object(deny_commands, "hits", side_effect=RuntimeError("boom")):
+        with mock.patch.object(deny_rules, "hits", side_effect=RuntimeError("boom")):
             code, _, err = self.call("Bash", command="make")
         self.assertEqual(code, 2)
         self.assertIn("boom", err)

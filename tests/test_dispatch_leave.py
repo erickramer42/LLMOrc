@@ -13,6 +13,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from tasks import dispatch_job, dispatch_leave, dispatch_run, dispatch_state  # noqa: E402
+from tests import dispatch_fakes  # noqa: E402
 from tests.dispatch_fakes import FakeHub, make_config  # noqa: E402
 
 BATCH = "dispatch/batch-x-1"
@@ -163,6 +164,10 @@ class Rebase(unittest.TestCase):
         self.assertEqual(seen, [True])
         self.assertEqual(out["state"], "blocked")
         self.assertIn("does not rebase onto origin/main", out["note"])
+
+
+def setUpModule():
+    dispatch_fakes.unguarded()
 
 
 if __name__ == "__main__":

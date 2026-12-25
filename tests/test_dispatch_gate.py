@@ -29,6 +29,7 @@ from tasks import (  # noqa: E402
     dispatch_run,
     dispatch_state,
 )
+from tests import dispatch_fakes  # noqa: E402
 from tests.dispatch_fakes import FakeClient, assistant, make_config, tool_done  # noqa: E402
 from tests.test_dispatch_rest import ClientEnds  # noqa: E402
 
@@ -238,6 +239,10 @@ class StatusNamesTheWait(unittest.TestCase):
                 self.assertIn(f"; waiting on {phrase} other-tree 4m", lines["x"])
                 self.assertIn("; waited 12.5m on the build slot, 2m for memory, 3m in the test line", lines["y"])
                 self.assertNotIn("waiting", lines["y"])
+
+
+def setUpModule():
+    dispatch_fakes.unguarded()
 
 
 if __name__ == "__main__":

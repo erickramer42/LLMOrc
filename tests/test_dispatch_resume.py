@@ -13,6 +13,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from tasks import dispatch, dispatch_budget, dispatch_config, dispatch_job, dispatch_retry, dispatch_run, dispatch_state  # noqa: E402
 from tasks.dispatch_job import JobError  # noqa: E402
+from tests import dispatch_fakes  # noqa: E402
 from tests.dispatch_fakes import FakeClient, FakeHub, completed, make_config, raw_pull  # noqa: E402
 from tests.dispatch_fakes import result as result_event  # noqa: E402
 
@@ -220,6 +221,10 @@ class Resume(unittest.TestCase):
         rec.update(retry="reuse", prev_worktree=str(self.root / "gone"))
         with self.assertRaises(JobError):
             dispatch_job.make_worktree(self.cfg, rec, mock.Mock())
+
+
+def setUpModule():
+    dispatch_fakes.unguarded()
 
 
 if __name__ == "__main__":

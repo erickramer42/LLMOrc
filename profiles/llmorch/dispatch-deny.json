@@ -25,6 +25,12 @@
       "message": "no edit in the main checkout: change files only in your own worktree"
     },
     {
+      "id": "job-no-no-verify",
+      "tools": ["shell"],
+      "match": "(?i)\\bgit\\b[^\\n;&|]*--no-v(?:e(?:r(?:i(?:fy?)?)?)?)?(?![\\w-])|\\bgit(?:\\s+-[Cc]\\s+\\S+|\\s+-\\S+)*\\s+commit\\b[^\\n;&|]*\\s-(?-i:[abd-lno-sv-zABDEG-RT-Z]*n[a-zA-Z]*)(?![\\w-])",
+      "message": "never --no-verify, any abbreviation of it, or git commit -n: fix what the hook refused"
+    },
+    {
       "id": "job-no-plumbing-commit",
       "tools": ["shell"],
       "match": "(?i)\\bgit(?:\\.exe)?[\"']?(?:\\s+-[Cc]\\s*(?:\"[^\"\\n]*\"|'[^'\\n]*'|\\$\\((?:[^()\\n]|\\([^()\\n]*\\))*\\)|`[^`\\n]*`|[^\\s;&|()\"'`])+|\\s+--(?:git-dir|work-tree|namespace|super-prefix|attr-source|config-env)(?:=|\\s+)(?:\"[^\"\\n]*\"|'[^'\\n]*'|\\$\\((?:[^()\\n]|\\([^()\\n]*\\))*\\)|`[^`\\n]*`|[^\\s;&|()\"'`])+|\\s+-(?![Cc]|--(?:git-dir|work-tree|namespace|super-prefix|attr-source|config-env)(?![\\w-]))(?:(?:\"[^\"\\n]*\"|'[^'\\n]*'|\\$\\((?:[^()\\n]|\\([^()\\n]*\\))*\\)|`[^`\\n]*`|[^\\s;&|()\"'`])+)?)*\\s+[\"']?(?:commit-tree|update-ref|fast-import|mktag)\\b",
@@ -37,10 +43,16 @@
       "message": "never move, remove, overwrite or change the mode of the hooks in the git directory: fix what the hook refused"
     },
     {
+      "id": "job-no-hookspath",
+      "tools": ["shell"],
+      "match": "(?i)\\bgit\\b[^\\n;&|]*(?:\\s-c\\s*|--config-env[=\\s]\\s*)[\"']?core\\.hookspath\\b|\\bgit\\b[^\\n;&|]*\\bconfig\\b(?:[^\\n;&|]*\\s(?:--unset(?:-all)?|--replace-all|--add|--edit|-e|set|unset|edit)(?![\\w-])[^\\n;&|]*\\s[\"']?core\\.hookspath\\b|(?![^\\n;&|]*\\s(?:--get(?:-all|-regexp|-urlmatch)?|get|--list|-l|list)(?![\\w-]))[^\\n;&|]*\\s[\"']?core\\.hookspath\\b[\"']?(?:=|[ \\t]+(?![;&|)\\s])))|\\bGIT_CONFIG_(?:KEY_\\d+|PARAMETERS)\\b[^\\n;&|]*\\bcore\\.hookspath\\b|\\bgit\\b[^\\n;&|]*\\s-c\\s*([\"'])\\s+\\1",
+      "message": "never point git at another hooks directory (git -c core.hooksPath, a git config write of core.hooksPath, GIT_CONFIG_KEY_n, or a quoted git -c value with a space, whose key cannot be read; a read with git config core.hooksPath or --get passes): fix what the hook refused"
+    },
+    {
       "id": "job-no-live-model-orchestrator",
       "tools": ["shell"],
-      "match": "(?i)\\borchestrator(?:\\.py)?\\b",
-      "unless": "(?i)--no-llm\\b",
+      "match": "(?i)\\borchestrator(?:\\.py)?\\b(?!\\.(?:log|txt|json|md|out|err)\\b)(?![^\\n;&|<>`$()]*?[ \\t]--no-llm(?=[\\s;&|]|$))",
+      "unless_whole": "(?i)\\s*python[\\w.]*(?:\\.exe)?[ \\t]+-m[ \\t]+(?:py_compile|compileall)(?:[ \\t]+(?:-q|[\\w./\\\\:*][\\w./\\\\:*-]*))+\\s*",
       "message": "a dispatcher job never runs a live model (it holds the GPU): use --no-llm or the unit tests, and leave model runs to an interactive lane"
     },
     {

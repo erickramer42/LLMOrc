@@ -26,6 +26,7 @@ from tasks import (  # noqa: E402
     hidden_console,
 )
 from tasks.dispatch_hub import HubError  # noqa: E402
+from tests import dispatch_fakes  # noqa: E402
 from tests.dispatch_fakes import FakeClient, FakeHub, completed, make_config, raw_pull, with_hooks  # noqa: E402
 from tests.dispatch_fakes import result as result_event  # noqa: E402
 
@@ -499,6 +500,10 @@ class Resumed(Base):
             dispatch_run.run_job(make_config(self.root), mock.Mock(), rec, FakeHub(raw_pull(draft=True, branch="dispatch/x")),
                                  self.notify, run=run, popen=lambda *a, **k: FakeClient([result_event()], 0))
         self.assertTrue(all("unlock" not in c for c in calls))
+
+
+def setUpModule():
+    dispatch_fakes.unguarded()
 
 
 if __name__ == "__main__":

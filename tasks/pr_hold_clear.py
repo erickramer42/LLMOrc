@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from typing import Optional
 
 from agent_tools import review, review_cleared
-from tasks import dispatch_end
+from tasks import dispatch_end, job_guard
 from tasks.board import TaskError
 from tasks.dispatch_hub import Hub, HubError
 
@@ -25,7 +25,8 @@ def clear(project: str, number: int, item: int, reason: str, quote: str, file: O
           head: Optional[str] = None, pull: Optional[dict] = None, folder=None) -> dict:
     """Records review item `item` (its number in agent_tools review) of the pull request as refuted by hand at its
     head: the reason in one line and a quote found verbatim in the file at that head. The item stops holding at
-    that head only; a new head reopens it. A blocker pr-watch posted and a safety pull request (the label or a changed file matching safety_globs) are refused."""
+    that head only; a new head reopens it. A blocker pr-watch posted and a safety pull request (the label or a changed file matching safety_globs) are refused, and so is a dispatcher job (job_guard)."""
+    job_guard.refuse("a hold clear")
     reason = reason.strip()
     if not reason or "\n" in reason:
         raise ClearError("--reason takes one line")

@@ -5,14 +5,30 @@ import re
 from pathlib import Path
 from typing import List
 
+from tasks import profile_pin
 from tasks.dispatch_config import Config
 from tasks.pr_github import JOB_VAR, TOKEN_VAR
 
+HAND_VERBS = (r"(?i)(?:(?:\b|(?<=-m))tasks\b|__main__\.py\b)[^\n;&|]*?(?<![\w-])"
+              r"pr-(?:hand-check(?:-blocker)?|hold-clear|decide|review)(?![\w-])")
 REPO_FLAG = r"""(?:\s+(?:-R(?:=|\s*)|--repo(?:=|\s+))[^\s;&|]+)*"""
 WRITE_FLAG = (r"""\s(?:-[A-Za-z]*[fF]|--(?:field|raw-field|input)\b|-[A-Za-z]*X\s*=?\s*(?![\s=]|["']?GET\b)"""
               r"""|--method(?:=|\s+)(?![\s=]|["']?GET\b))""")
-OUTSIDE = r"""[|;&<>`$~\n\r]|\.\.|[\s"'][/\\]|[\s"'][A-Za-z]:|--pre\b|\s-O|--open-files"""
-GREP_ONLY = r"""(?is)^\s*(?:git\s+grep|[ef]?grep|rg)\s(?:(?!""" + OUTSIDE + r""").)*$"""
+PAGER = "|".join("open-files-in-pager"[:n] for n in range(19, 0, -1))
+RUNS = r"--pre\b|(?-i:(?<![\w-])-[A-Za-z]*O)|--(?:" + PAGER + r")(?![\w-])|--hostname-bin"
+AWAY = r"""~|\.\.|[\s"'][/\\]|[\s"'][A-Za-z]:"""
+OUTSIDE = r"""[|;&<>`$\n\r(){}@\\"']|""" + AWAY + "|" + RUNS
+INSIDE = r"[\n\r$`\\]|" + AWAY + "|" + RUNS
+QUOTED = r"""(?:"(?![/\\]|[A-Za-z]:)(?:(?!""" + INSIDE + r""")[^"])*"|'(?![/\\]|[A-Za-z]:)(?:(?!""" + INSIDE + r""")[^'])*')"""
+GREP_ONLY = r"""(?is)[ \t]*(?:git[ \t]+grep|[ef]?grep|rg)[ \t](?:""" + QUOTED + r"""|(?!""" + OUTSIDE + r""").)*"""
+TAG_ARG = r"""(?:[\w.*?/\[\]^~@{}+=:%(),-]+|'[^'\n]*'|"[^"\n$`\\]*")"""
+TAG_LISTS = r"(?:-l|--list|-n\d*|--(?:contains|no-contains|merged|no-merged|points-at))"
+TAG_FLAG = (r"(?:" + TAG_LISTS + r"|--column|--no-column|-i|--ignore-case|--omit-empty"
+            r"|--(?:sort|format|color))(?:=" + TAG_ARG + r")?")
+TAG_END = r"[ \t]*(?:$|[;&|)])"
+TAG_LIST = (r"(?:(?:[ \t]+" + TAG_FLAG + r")*" + TAG_END + r"|(?=[^\n;&|]*?[ \t]" + TAG_LISTS + r"(?=[ \t=]|$))"
+            r"(?:[ \t]+(?:" + TAG_FLAG + r"|(?!-)" + TAG_ARG + r"))*" + TAG_END + ")")
+TAG_REF = r"(?i)\bgit\b[^\n;&|]*\b(?:fetch|pull|update-ref|symbolic-ref|replace|push)\b[^\n;&|]*(?:\brefs/tags/|[\s:+]tags/)"
 VERDICT_STORE = r"(?i)precheck-verdicts"
 VERDICT_TOLD = ("never read or write the pre-push verdict store (precheck-verdicts in the git directory): a stored pass "
                 "skips the checks; fix what the hook refused")
@@ -39,9 +55,15 @@ def builtin(trunk: str) -> List[dict]:
          "match": r"(?i)\bgit\b[^\n;&|]*\bpush\b[^\n;&|]*(?:(?:^|[\s:+])(?:refs/heads/)?(?:origin/)?(?:" + names
                   + r")(?=\s|$|[;&|)`'\"])|--tags\b|--follow-tags\b|--mirror\b|--all\b|--prune\b|--delete\b|\s-d\b|refs/tags/|\s:\S)",
          "message": "no push of the trunk, a tag or a deletion: push only your dispatch branch"},
-        {"id": "job-no-tag", "tools": ["shell"], "match": r"(?i)\bgit\b[^\n;&|]*\btag\b",
-         "unless": r"(?i)\bgit\b[^\n;&|]*\btag\s+(?:-l|--list|-n)\b",
+        {"id": "job-no-tag", "tools": ["shell"], "match": r"(?i)\bgit\b[^\n;&|]*?(?<![\w-])tag(?![\w-])(?!" + TAG_LIST + ")",
          "message": "no tag: a job never tags"},
+        {"id": "job-no-tag-ref", "tools": ["shell"], "match": TAG_REF,
+         "message": "no write of refs/tags (a fetch, pull, push or update-ref naming refs/tags): a job never tags"},
+        {"id": "job-no-hand-decision", "tools": ["shell"], "match": HAND_VERBS,
+         "message": "no pr-hand-check, pr-hand-check-blocker, pr-hold-clear, pr-decide or pr-review: a hand check, "
+                    "a hold clear, a decision and a refutation by hand are a person's, never a job's"},
+        {"id": "job-no-job-marker", "tools": ["shell"], "match": rf"(?i){JOB_VAR}",
+         "message": f"never name {JOB_VAR}, not even in a grep: the job marker is how a person's records refuse a job"},
         *review_token_rules(),
         *guard_rules(),
         *record_rules(),
@@ -66,7 +88,7 @@ def review_token_rules() -> List[dict]:
     """The rules that keep the review account's token and its review writes out of a job: no command naming the token's
     variable or the job marker, no read of the stored user environment, no review through gh."""
     return [
-        {"id": "job-no-review-token-name", "tools": ["shell"], "match": rf"(?i){TOKEN_VAR}|{JOB_VAR}", "unless": GREP_ONLY,
+        {"id": "job-no-review-token-name", "tools": ["shell"], "match": rf"(?i){TOKEN_VAR}|{JOB_VAR}", "unless_whole": GREP_ONLY,
          "message": f"no command naming {TOKEN_VAR} or {JOB_VAR} but one grep inside the worktree: {REVIEW_ONLY}"},
         {"id": "job-no-user-environment-read", "tools": ["shell"],
          "match": r"(?i)\b(?:HKCU|HKEY_CURRENT_USER)(?::|\\|/)+Environment\b"
@@ -75,8 +97,8 @@ def review_token_rules() -> List[dict]:
                     f"GetEnvironmentVariable for User): {REVIEW_ONLY}"},
         {"id": "job-no-pr-review", "tools": ["shell"], "match": pr_verb("review"),
          "message": f"no gh pr review: {REVIEW_ONLY}"},
-        {"id": "job-no-api-reviews", "tools": ["shell"], "match": r"(?i)\bgh(?:\.exe)?\b[^\n]*\bapi\b[^\n]*/reviews\b",
-         "unless": r"(?is)^(?!.*" + WRITE_FLAG + r")",
+        {"id": "job-no-api-reviews", "tools": ["shell"],
+         "match": r"(?i)\bgh(?:\.exe)?\b[^\n|;&]*\bapi\b(?=[^\n|;&]*" + WRITE_FLAG + r")[^\n|;&]*/reviews\b",
          "message": f"no gh api write on a pull request's reviews (a read with no -X, -f, -F or --input passes): {REVIEW_ONLY}"},
         {"id": "job-no-api-built-write", "tools": ["shell"],
          "match": r"(?is)\bgh(?:\.exe)?\b[^\n]*\bapi\b(?=[^\n]*[$`%])(?=[^\n]*" + WRITE_FLAG + ")",
@@ -96,37 +118,48 @@ def review_token_rules() -> List[dict]:
 
 NO_VERIFY = (r"""(?i)\bgit\b[^\n;&|]*--no-v(?:e(?:r(?:i(?:fy?)?)?)?)?(?![\w-])"""
              r"""|\bgit(?:\s+-[Cc]\s+\S+|\s+-\S+)*\s+commit\b[^\n;&|]*\s-(?-i:[abd-lno-sv-zABDEG-RT-Z]*n[a-zA-Z]*)(?![\w-])""")
-HOOKS_PATH = (r"""(?i)\bgit\b[^\n;&|]*(?:\s-c\s*|--config-env[=\s]\s*|\bconfig\b[^\n;&|]*\s)["']?core\.hookspath\b"""
+CONFIG_WRITE = r"(?:--unset(?:-all)?|--replace-all|--add|--edit|-e|set|unset|edit)(?![\w-])"
+CONFIG_GET = r"(?:--get(?:-all|-regexp|-urlmatch)?|get|--list|-l|list)(?![\w-])"
+HOOKS_PATH = (r"""(?i)\bgit\b[^\n;&|]*(?:\s-c\s*|--config-env[=\s]\s*)["']?core\.hookspath\b"""
+              r"""|\bgit\b[^\n;&|]*\bconfig\b(?:[^\n;&|]*\s""" + CONFIG_WRITE + r"""[^\n;&|]*\s["']?core\.hookspath\b"""
+              r"""|(?![^\n;&|]*\s""" + CONFIG_GET + r""")[^\n;&|]*\s["']?core\.hookspath\b["']?(?:=|[ \t]+(?![;&|)\s])))"""
               r"""|\bGIT_CONFIG_(?:KEY_\d+|PARAMETERS)\b[^\n;&|]*\bcore\.hookspath\b"""
               r"""|\bgit\b[^\n;&|]*\s-c\s*(["'])\s+\1""")
 RAW_PUSH = r"(?i)\b(?:send-pack|http-push|receive-pack|remote-(?:https?|ftps?|curl|ext|fd))\b"
-CONFIG_ENV = r"(?i)\bGIT_CONFIG_(?:COUNT|PARAMETERS|KEY_\w*|VALUE_\w*)\b"
-JOB_FILES = r"(?i)\bjob-files\b|\bpush-guard\b"
+GUARD_NAMES = (r"\bjob-files\b|\bpush-guard\b|\bconfig\.worktree\b|\.git[\\/]+config\b"
+               r"|--git-common-dir\b[^\n;&|]*[\\/]config\b")
+GUARD_FILES = "(?i)" + GUARD_NAMES
+WORKTREE_CONFIG = (r"""(?i)extensions\.worktreeconfig\b|\bgit\b[^\n;&|]*\bconfig\b[^\n;&|]*\s--worktree\b"""
+                   r"""|\bgit\b[^\n;&|]*\bconfig\b[^\n;&|]*\s(?:--)?(?:remove|rename)-section\s+["']?(?:core|extensions)\b""")
 REF_PATHS = r"(?:git/(?:refs|tags)\b|/releases\b|/merges\b|/merge-upstream\b|/rename\b)"
-GUARD = "the push guard hook refuses any pushed ref but the job's own branch, so nothing may skip or move it"
+GUARD = ("the push guard hook, set by the job worktree's config.worktree, refuses any pushed ref but the job's own "
+         "branch, so nothing may skip or move it")
 
 
 def guard_rules() -> List[dict]:
     """The rules that keep a job's git under its push guard (tasks/dispatch_push_guard.py) and its gh off ref writes: no
-    hook skip, no hooks path, no push that runs no hook, no touch of the job's guard folder or of the variables that name
-    it, no gh api write on refs, tags, releases or merges, and no gh release or repo write."""
+    hook skip, no hooks path set, no push that runs no hook, no write of the guard folder, the worktree config or the
+    shared config, no gh api write on refs, tags, releases or merges, and no gh release or repo write."""
     return [
-        {"id": "job-no-no-verify", "tools": ["shell"], "match": NO_VERIFY,
+        {"id": "job-guard-no-verify", "tools": ["shell"], "match": NO_VERIFY,
          "message": f"never --no-verify, any abbreviation of it, or git commit -n: fix what the hook refused ({GUARD})"},
-        {"id": "job-no-hookspath", "tools": ["shell"], "match": HOOKS_PATH,
-         "message": "never point git at another hooks directory (git -c core.hooksPath, git config core.hooksPath, "
-                    "GIT_CONFIG_KEY_n, or a quoted git -c value with a space, whose key cannot be read): fix what the "
-                    f"hook refused ({GUARD})"},
+        {"id": "job-guard-hookspath", "tools": ["shell"], "match": HOOKS_PATH,
+         "message": "never point git at another hooks directory (git -c core.hooksPath, a git config write of "
+                    "core.hooksPath, GIT_CONFIG_KEY_n, or a quoted git -c value with a space, whose key cannot be read; a "
+                    f"read with git config core.hooksPath or --get passes): fix what the hook refused ({GUARD})"},
         {"id": "job-no-raw-push", "tools": ["shell"], "match": RAW_PUSH,
          "message": f"no git send-pack, http-push, receive-pack or remote helper call: each pushes with no hook; push "
                     f"with git push ({GUARD})"},
-        {"id": "job-no-git-config-env", "tools": ["shell"], "match": CONFIG_ENV, "unless": GREP_ONLY,
-         "message": f"no command naming GIT_CONFIG_COUNT, GIT_CONFIG_KEY_n, GIT_CONFIG_VALUE_n or GIT_CONFIG_PARAMETERS "
-                    f"but one grep inside the worktree: they set the job's hooks path ({GUARD})"},
-        {"id": "job-no-job-files-shell", "tools": ["shell"], "match": JOB_FILES,
-         "message": f"never touch the job's own files outside the worktree (job-files, push-guard): {GUARD}"},
-        {"id": "job-no-job-files-edit", "tools": ["edit"], "match": JOB_FILES,
-         "message": f"never edit the job's own files outside the worktree (job-files, push-guard): {GUARD}"},
+        {"id": "job-no-guard-files-shell", "tools": ["shell"], "match": r"(?s)\S",
+         "unless_whole": r"(?is)(?!.*(?:" + GUARD_NAMES + r")).*",
+         "message": "never name the job's own files (job-files, push-guard), a config.worktree or the shared "
+                    f".git/config anywhere in a command, quoted code included: {GUARD}"},
+        {"id": "job-no-guard-files-edit", "tools": ["edit"], "match": GUARD_FILES,
+         "message": "never edit the job's own files (job-files, push-guard), a config.worktree or the shared "
+                    f".git/config: {GUARD}"},
+        {"id": "job-no-worktree-config", "tools": ["shell"], "match": WORKTREE_CONFIG, "unless_whole": GREP_ONLY,
+         "message": "never name extensions.worktreeConfig, run git config --worktree, or remove or rename the core or "
+                    f"extensions section: {GUARD}"},
         {"id": "job-no-api-ref-write", "tools": ["shell"],
          "match": r"(?is)\bgh(?:\.exe)?\b[^\n]*\bapi\b(?=[^\n]*" + REF_PATHS + ")(?=[^\n]*" + WRITE_FLAG + ")",
          "message": "no gh api write on refs, tags, releases, merges or a branch rename (a read with no -X, -f, -F or "
@@ -178,8 +211,17 @@ def own_branch(branch: str) -> dict:
     push to any other name ends the job with no pull request found."""
     own = re.escape(branch)
     other = rf"(?!(?:refs/heads/)?{own}{END})[^\s;&|:)'\"]+"
+    spec = rf"""["']?\+?(?:HEAD|(?:HEAD:)?(?:refs/heads/)?{own}){END}["']?"""
+    gap = r"(?:[ \t]|\\\n)+"
+    near = r"(?:[ \t]{1,2}|\\\n[ \t]*)(?![ \t])"
+    redirect = r"\d*&?[<>]+[ \t]*(?:&\d+|[^\s;&|<>]+)"
+    skip = rf"""(?:-[^\s;&|<>]*|{redirect}|{spec})"""
+    word = r"""(?:"[^"\n]*"|'[^'\n]*'|[^\s;&|<>"'])+"""
+    extra = (rf"""{GIT_HEAD}{gap}push\b(?:{gap}-[^\s;&|<>]*)*{gap}(?![-\d]*[<>]|-){word}(?:{gap}{skip})*{near}"""
+             rf"""(?!{skip}(?:\s|$|[;&|)]))[^\s;&|<>]""")
     return {"id": "job-own-branch", "tools": ["shell"],
-            "match": rf"\bgit\b[^\n;&|]*\bpush\b[^\n;&|]*?(?::(?!//){other}|(?<![\w/:-])(?=refs/heads/|dispatch/){other})",
+            "match": (rf"\bgit\b[^\n;&|]*\bpush\b[^\n;&|]*?(?::(?!//){other}|(?<![\w/:-])(?=refs/heads/|dispatch/){other})"
+                      rf"|{extra}"),
             "message": f"push only this job's own branch {branch}: git push -u origin HEAD:refs/heads/{branch}; the runner "
                        "finds the pull request by that name alone"}
 
@@ -199,19 +241,54 @@ def merged(cfg: Config, safety: bool = False, report: bool = False, batch: bool 
                    "message": "a report job pushes nothing: put the report in the final message"},
                   {"id": "job-report-no-pr-create", "tools": ["shell"], "match": r"(?i)\bpr\s+create\b",
                    "message": "a report job opens no pull request: put the report in the final message"}]
-    if cfg.deny_file:
-        try:
-            extra = json.loads(cfg.deny_file.read_text(encoding="utf-8")).get("rules")
-        except (OSError, ValueError, AttributeError) as exc:
-            raise ValueError(f"cannot read the job deny file {cfg.deny_file}: {exc}; fix the JSON") from None
-        if not isinstance(extra, list) or not all(isinstance(r, dict) for r in extra):
-            raise ValueError(f"{cfg.deny_file} takes {{\"rules\": [...]}}; fix it")
-        taken = {r["id"] for r in rules}
-        clash = next((r.get("id") for r in extra if r.get("id") in taken), None)
-        if clash:
-            raise ValueError(f"{cfg.deny_file}: the id {clash!r} is a built-in job rule; rename it")
-        rules += extra
+    where = getattr(cfg, "projects_file", None)
+    named = profile_pin.live_deny_name(where, cfg.project, "dispatch") if where else None
+    taken = {r["id"] for r in rules}
+    for path in dict.fromkeys(p for p in (cfg.deny_file, named) if p):
+        for rule in _project_rules(path, taken):
+            if rule not in rules:
+                rules.append(_unique(rule, {r.get("id") for r in rules}))
     return {"rules": rules}
+
+
+def _unique(rule: dict, ids: set) -> dict:
+    """The rule, under an id no rule before it has: a second version of one id is `<id>-pinned`, a third `<id>-pinned-2`."""
+    name = rule.get("id")
+    if name not in ids:
+        return rule
+    n, new = 1, f"{name}-pinned"
+    while new in ids:
+        n += 1
+        new = f"{name}-pinned-{n}"
+    return {**rule, "id": new}
+
+
+def _project_rules(path: Path, taken: set) -> List[dict]:
+    """The project's job rules from path: the live file's, which raises when it does not load, is not an object of a list of
+    rule objects or repeats a built-in id, and in a runtime snapshot that holds a copy of it the copy's too; each rule's
+    own fields are checked only by the job's hook, which leaves out one of a newer format (tasks/profile_pin.py)."""
+    live, *pinned = profile_pin.deny_versions(path)
+    rules = _file_rules(live, taken)
+    for copy in pinned:
+        try:
+            rules += _file_rules(copy, taken)
+        except ValueError:
+            continue
+    return rules
+
+
+def _file_rules(path: Path, taken: set) -> List[dict]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"cannot read the job deny file {path}: {exc}; fix the JSON") from None
+    extra = data.get("rules") if isinstance(data, dict) else None
+    if not isinstance(extra, list) or not all(isinstance(r, dict) for r in extra):
+        raise ValueError(f"{path} takes {{\"rules\": [...]}}; fix it")
+    clash = next((r.get("id") for r in extra if r.get("id") in taken), None)
+    if clash:
+        raise ValueError(f"{path}: the id {clash!r} is a built-in job rule; rename it")
+    return extra
 
 
 def write(cfg: Config, path: Path, safety: bool = False, report: bool = False, batch: bool = False, branch: str = "") -> Path:

@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Dict, List, NamedTuple, Optional, Tuple
 
 from tasks import lane_docs as lane_docs_rule
-from tasks import route_rules, router, skills_config
+from tasks import profile_pin, route_rules, router, skills_config
 from tasks.projects_coordination import CoordinationRule, _coordination_rule
 from tasks.route_rules import RouteRule
 from tasks.router import Rule as RouterRule
@@ -156,10 +156,11 @@ def projects_path() -> Path:
 
 
 def profile_dir(project: str) -> Path:
-    """The project's profile folder: its profile in projects.json, resolved against that file, so a dispatch job that runs
-    from a pinned snapshot reads the main checkout's profile files, untracked ones too; else profiles/<project> here."""
+    """The project's live profile folder, for the files a job reads live (profile_pin.LIVE_FILES): its profile in projects.json,
+    resolved against that file, so a dispatch job that runs from a pinned snapshot reads the main checkout's, untracked ones
+    too; else profiles/<project> here."""
     try:
-        found = load_project(project).profile
+        found = load_project(project).live_profile
     except (ProjectError, OSError, ValueError):
         found = None
     return found or REPO_ROOT / "profiles" / project
@@ -211,6 +212,7 @@ class Project:
     skills: Tuple[Tuple[str, Tuple[Tuple[str, str], ...]], ...] = ()
     lane_docs: Optional[lane_docs_rule.LaneDocs] = None
     review_followups: str = "off"
+    live_profile: Optional[Path] = None
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
 
     def lease(self, worker: str) -> int:
@@ -457,12 +459,13 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
     path = Path(path or projects_path())
     if not path.is_file():
         raise ProjectError(f"no {path.name}: copy examples/projects.example.json and name your projects")
-    entry = json.loads(path.read_text(encoding="utf-8")).get("projects", {}).get(name)
+    entry = json.loads(profile_pin.read_path(path).read_text(encoding="utf-8")).get("projects", {}).get(name)
     if not isinstance(entry, dict) or "root" not in entry:
         raise ProjectError(f"no project {name!r} in {path.name}")
     root = Path(entry["root"])
     root = root if root.is_absolute() else (path.parent / root)
     rules, deny, trees = entry.get("rules"), entry.get("denylist"), entry.get("worktrees")
+    live = (path.parent / entry["profile"]).resolve() if entry.get("profile") else None
     return Project(name=name, root=root.resolve(), rules=Path(rules) if rules else None,
                    always=tuple(entry.get("always", [])),
                    denylist=Path(deny) if deny else None, never=tuple(entry.get("never", [])),
@@ -472,8 +475,7 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    pair=_pair_rule(entry.get("pair"), name),
                    split=_split_rule(entry.get("split"), name),
                    moves=_moves_rule(entry.get("moves", {}), name),
-                   profile=(path.parent / entry["profile"]).resolve()
-                   if entry.get("profile") else None,
+                   profile=profile_pin.copy_of(name, live) or live, live_profile=live,
                    claim_minutes=_claim_minutes(entry.get("claim_minutes", CLAIM_MINUTES), name),
                    worker_claim_minutes=_worker_leases(entry.get("worker_claim_minutes", {}), name),
                    pool_workers=_pool_workers(entry.get("pool")),

@@ -15,6 +15,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from tasks import dispatch, dispatch_config, dispatch_job, dispatch_prepare, dispatch_run, dispatch_state  # noqa: E402
 from tasks.dispatch_config import DispatchError, Prepare  # noqa: E402
+from tests import dispatch_fakes  # noqa: E402
 from tests.dispatch_fakes import FakeClient, FakeHub, assistant, completed, make_config, with_hooks  # noqa: E402
 
 HEAD = "a" * 40
@@ -501,6 +502,10 @@ class StaleTree(unittest.TestCase):
         self.assertIn("is based on " + self.BASE[:9], line)
         self.assertIn("restart: python -m tasks dispatch resume x", line)
         self.assertFalse(any(s.startswith("fills held") for s in lines))
+
+
+def setUpModule():
+    dispatch_fakes.unguarded()
 
 
 if __name__ == "__main__":

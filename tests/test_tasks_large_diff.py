@@ -187,6 +187,21 @@ class AnswerTests(LargeDiffTestCase):
         self.assertEqual([f["finding"] for f in out["result"]["blockers"]], [2])
         self.assertEqual([u["finding"] for u in out["result"]["unverified"]], [1])
 
+    def test_a_short_quote_stands_on_a_changed_line_and_never_on_a_context_line(self):
+        before = "int n = 0;\nvoid tick() {\n    n = 0;\n}\n"
+        (self.work / "core" / "a.cpp").write_text(before, encoding="utf-8")
+        _git(self.work, "commit", "-q", "-am", "set n")
+        self.base = _git(self.work, "rev-parse", "HEAD")
+        (self.work / "core" / "a.cpp").write_text(before.replace("    n = 0;", "    n = 1;"), encoding="utf-8")
+        _git(self.work, "commit", "-q", "-am", "set n to 1")
+        self.head = _git(self.work, "rev-parse", "HEAD")
+        task_id, _ = self.claimed()
+        claim = "tick() sets n to 1, which skips the first slot."
+        items = [finding(finding=i, quote=q, cause=q, claim=claim) for i, q in enumerate(("n = 1;", "}"))]
+        retry = self.board.submit_result(task_id, "lumo", items, note=READ)
+        self.assertEqual([(r["finding"], r["why"]) for r in retry["rejected"]],
+                         [(1, "the quote is not in core/a.cpp at " + self.head[:12])])
+
     def test_a_reclaim_returns_each_rejected_item_as_sent_and_how_to_retry(self):
         task_id, first = self.claimed()
         self.assertNotIn("retry_instructions", first)

@@ -185,8 +185,20 @@ class HandCheckTests(PullTestCase):
             path.write_text(json.dumps(check), encoding="utf-8")
             return self.watch(), self.waiting(1, 0), []
 
-        for case in (moved, concerns_only, switched_off, another_blocker_under_its_number):
-            with self.subTest(case.__name__):
+        def a_refuted_row_with_no_source_or_settled_entry(source):
+            self.held([blocker()])
+            self.check(0, REFUTED)
+            path = pr_hand_check.path(self.board, "owner/demo", 5, self.head)
+            check = json.loads(path.read_text(encoding="utf-8"))
+            check["findings"][0].pop("source")
+            check["findings"][0].update({"source": source} if source else {})
+            path.write_text(json.dumps(check), encoding="utf-8")
+            return self.watch(), f"#5 posted: REQUEST_CHANGES at {self.head[:12]}", ["REQUEST_CHANGES"]
+
+        for case in (moved, concerns_only, switched_off, another_blocker_under_its_number,
+                     lambda: a_refuted_row_with_no_source_or_settled_entry(None),
+                     lambda: a_refuted_row_with_no_source_or_settled_entry(pr_hand_check.SETTLED)):
+            with self.subTest(getattr(case, "__name__", "")):
                 self.tearDown()
                 self.setUp()
                 line, wanted, events = case()

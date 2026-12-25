@@ -17,6 +17,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from agent_tools import mutants  # noqa: E402
 from tasks import dispatch_job, dispatch_retry, dispatch_run, dispatch_state  # noqa: E402
+from tests import dispatch_fakes  # noqa: E402
 from tests.dispatch_fakes import completed, make_config  # noqa: E402
 
 SOURCE = b"def limit(x):\n    return x < 10\n"
@@ -161,6 +162,10 @@ class StrayFilesInTheBrief(Planted):
         for i in range(dispatch_job.STRAY_CAP + 3):
             (self.tree / f"extra{i:02d}.py").write_text("c = 3\n", encoding="utf-8")
         self.assertIn("and 4 more", self.brief(continued="wall"))
+
+
+def setUpModule():
+    dispatch_fakes.unguarded()
 
 
 if __name__ == "__main__":

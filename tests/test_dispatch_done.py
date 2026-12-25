@@ -11,6 +11,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from tasks import dispatch_done, dispatch_m68, dispatch_queue, dispatch_retry, dispatch_run, dispatch_state  # noqa: E402
+from tests import dispatch_fakes  # noqa: E402
 from tests.dispatch_fakes import FakeClient, FakeHub, completed, raw_pull, with_hooks  # noqa: E402
 from tests.dispatch_fakes import result as result_event  # noqa: E402
 from tests.test_dispatch_unattended import Base, job  # noqa: E402
@@ -200,6 +201,10 @@ class Moved(Base):
     def test_the_same_stop_with_no_trunk_change_on_its_files_is_continued(self):
         recs = self.retry(self.stopped(), False)
         self.assertEqual((len(recs), recs[-1]["continued"]), (2, "wall"))
+
+
+def setUpModule():
+    dispatch_fakes.unguarded()
 
 
 if __name__ == "__main__":

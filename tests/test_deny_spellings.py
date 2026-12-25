@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from plugin.hooks import deny_commands, shell_text
+from plugin.hooks import deny_rules, shell_text
 from tasks import dispatch_deny
 from tests.coord_support import EXAMPLE_DENY
 
@@ -101,8 +101,67 @@ DENIED = [
     ("git -C \"$(pwd)\" --no-pager update-ref refs/heads/x HEAD", "job-no-plumbing-commit"),
     ("bash -c 'rm -rf $(git rev-parse --git-path hooks)'", "job-no-hooks-dir-edit"),
     ("echo exit 0 > \"$(git rev-parse --git-path hooks)/pre-commit\"", "job-no-hooks-dir-edit"),
+    ("python -m tasks pr-hand-check-blocker --pr 5 --finding 0 --refute --reason x --quote y", "job-no-hand-decision"),
+    ("python -m tasks pr-review --project p --pr 5 --refuted 0=x", "job-no-hand-decision"),
+    ("python -m tasks --board b PR-Decide --pr 5 --item 1", "job-no-hand-decision"),
+    ("cd w && PYTHONPATH=. py -3 -m tasks.__main__ pr-hold-clear --pr 5 --item 1", "job-no-hand-decision"),
+    ("python -m tasks \"pr-review\" --pr 5", "job-no-hand-decision"),
+    ("python -mtasks pr-hand-check-blocker --pr 5", "job-no-hand-decision"),
+    ("python -m tasks pr-hand-check --pr 5 --body-file b.md", "job-no-hand-decision"),
+    ("cd tasks; python __main__.py pr-decide --pr 5", "job-no-hand-decision"),
+    ("env -u LLMORCH_JOB_DENY_FILE python -c 'import tasks'", "job-no-job-marker"),
+    ("grep -c zzz README.md\nunset LLMORCH_JOB_DENY_FILE\npython x.py", "job-no-job-marker"),
+    ("grep -c LLMORC_GH_TOKEN README.md\necho \"$LLMORC_GH_TOKEN\"", "job-no-review-token-name"),
+    ("grep -c LLMORC_GH_TOKEN README.md\nprintenv LLMORC_GH_TOKEN", "job-no-review-token-name"),
+    ("git grep -O./x.sh LLMORC_GH_TOKEN", "job-no-review-token-name"),
+    ("grep\nprintenv LLMORC_GH_TOKEN", "job-no-review-token-name"),
+    ("grep -rn LLMORCH_JOB_DENY_FILE tasks", "job-no-job-marker"),
+    ("git tag -l\ngit tag v1", "job-no-tag"),
+    ("gh api repos/o/r/pulls/7/reviews -f event=APPROVE\necho done", "job-no-api-reviews"),
+    ("python orchestrator.py --no-llm x\npython orchestrator.py x", "job-no-live-model-orchestrator"),
+    ('git tag -n-1 v9.9.9', 'job-no-tag'),
+    ('git tag -n-1 -a -m x v9.9.9', 'job-no-tag'),
+    ('git -C . tag -n-1 v9.9.9', 'job-no-tag'),
+    ('git tag -n -n-1 v1', 'job-no-tag'),
+    ('git tag -l -n-1 v1', 'job-no-tag'),
+    ('git tag v1', 'job-no-tag'),
+    ('python orchestrator.py --golden >--no-llm', 'job-no-live-model-orchestrator'),
+    ('python orchestrator.py --golden 2> --no-llm', 'job-no-live-model-orchestrator'),
+    ('python orchestrator.py --golden $(: --no-llm)', 'job-no-live-model-orchestrator'),
+    ('python orchestrator.py --golden <<< --no-llm', 'job-no-live-model-orchestrator'),
+    ('python orchestrator.py --golden; : --no-llm', 'job-no-live-model-orchestrator'),
+    ('python -m llmorch.orchestrator --golden', 'job-no-live-model-orchestrator'),
+    ('git fetch . HEAD:refs/tags/v9.9.9', 'job-no-tag-ref'),
+    ('git fetch -q . HEAD:refs/tags/v9.9.9', 'job-no-tag-ref'),
+    ('git update-ref refs/tags/v9.9.9 HEAD', 'job-no-tag-ref'),
+    ('git fetch . HEAD:tags/v9', 'job-no-tag-ref'),
+    ('pythonw orchestrator.py --golden', 'job-no-live-model-orchestrator'),
+    ('cmd /c orchestrator.py', 'job-no-live-model-orchestrator'),
+    ('start orchestrator.py', 'job-no-live-model-orchestrator'),
+    ('cat orchestrator.py | python -', 'job-no-live-model-orchestrator'),
+    ('py -3 orchestrator.py --golden', 'job-no-live-model-orchestrator'),
+    ('cmd //c orchestrator.py --golden', 'job-no-live-model-orchestrator'),
+    ('cmd /s /c orchestrator.py --golden', 'job-no-live-model-orchestrator'),
+    ('start /b orchestrator.py', 'job-no-live-model-orchestrator'),
+    ('cygstart orchestrator.py', 'job-no-live-model-orchestrator'),
+    ('explorer orchestrator.py', 'job-no-live-model-orchestrator'),
+    ('pipx run orchestrator.py', 'job-no-live-model-orchestrator'),
+    ('python -m py_compile -c orchestrator.py', 'job-no-live-model-orchestrator'),
+    ('python -m py_compile orchestrator.py && python orchestrator.py', 'job-no-live-model-orchestrator'),
+    ('git tag --sort=x v1', 'job-no-tag'),
+    ('git tag --column v1', 'job-no-tag'),
+    ('git tag -l -a v1', 'job-no-tag'),
+    ("git tag -n '--no-list' v9.9.9", 'job-no-tag'),
+    ('git grep --op=./x.sh LLMORC_GH_TOKEN', 'job-no-review-token-name'),
+    ('git grep --open=echo LLMORC_GH_TOKEN', 'job-no-review-token-name'),
+    ('git grep --untracked --open-f=printenv LLMORC_GH_TOKEN', 'job-no-review-token-name'),
+    ('rg "--pre=./x.sh" LLMORC_GH_TOKEN', 'job-no-review-token-name'),
+    ('grep "a" | sh "LLMORC_GH_TOKEN"', 'job-no-review-token-name'),
+    ('grep LLMORC_GH_TOKEN "/etc/x"', 'job-no-review-token-name'),
+    ("grep a\\' | sh \\' LLMORC_GH_TOKEN", 'job-no-review-token-name'),
 ]
 DENIED_POWERSHELL = [
+    ("git grep LLMORC_GH_TOKEN (Remove-Item Env:LLMORC_GH_TOKEN)", "job-no-review-token-name"),
     ("git.exe commit -n -m x", "job-no-no-verify"),
     ("& 'git' commit -n -m x", "job-no-no-verify"),
     ("git 2>&1 commit -n -m x", "job-no-no-verify"),
@@ -112,6 +171,25 @@ DENIED_POWERSHELL = [
     ("Remove-Item .git\\hooks\\pre-commit", "job-no-hooks-dir-edit"),
 ]
 ALLOWED = [
+    'git tag -l --sort=-v:refname',
+    'git tag --contains HEAD',
+    "git tag -l --format='%(refname)'",
+    'git tag --points-at HEAD',
+    'git tag --merged dev',
+    "git tag -l 'v*' --sort=version:refname",
+    'python -m py_compile orchestrator.py',
+    'gh api repos/o/r/pulls/7/reviews | cut -f1',
+    'git commit -m fix-tag-rule',
+    'git log --oneline refs/tags/v1',
+    'git fetch --tags origin',
+    'grep -rnE "LLMORC_GH_TOKEN|GH_TOKEN" tasks',
+    "grep -rn 'LLMORC_GH_TOKEN|x' tasks",
+    'grep -F x tasks/a.py\ngh api repos/o/r/pulls/7/reviews',
+    'python orchestrator.py --no-llm > orchestrator.log',
+    'git tag',
+    'git tag -n',
+    "git tag -n3 -l 'v1.*'",
+    'git tag -l v1',
     "git commit -m x", HEREDOC_MESSAGE, "git commit -m \"$(echo a b)\"", "git commit -m \"a `date` b\"",
     "git commit -uno -m x", "git commit -mfun", "git commit -um x", "git commit -m x -S", "git commit -am 'no -n here'",
     "git status 2>&1", "git push -u origin dispatch/x 2>&1", "git log -n 3 2>&1 | head", "git commit -m x >|log",
@@ -131,6 +209,10 @@ ALLOWED = [
     "echo $((1 + 2)) 'a; git push origin main'", "bash --rcfile cmd -c \"git commit -m 'a -n b'\"",
     "for ((i = 0; i < 3; i++)); do git status; done", "cat <<$'EOF\\0x'\nhi\nEOF\ngit status",
     "git push -u origin HEAD", "git push origin dispatch/main-fix", "git push origin maintenance",
+    "python -m tasks pr-watch --project p", "python -m tasks pr-hand-check-waiting --project p",
+    "python -m unittest tests.test_pr_review", "ruff check tasks/pr_review.py tasks/pr_decide.py",
+    "git commit -m 'test(pr-review): pin the rules'",
+    "echo '$(git push origin main)'",
 ]
 ALLOWED_POWERSHELL = ["bash -c \"echo `$HOME; git status\"", "cmd /c \"git log -n 1\"", "git commit -m \"a`tb\""]
 READ_AS_RUN = [
@@ -186,6 +268,9 @@ READ_AS_RUN = [
     ("Bash", "cmd /c \"gh pr create --body & echo 'see --body-file'\"", "pr-body-inline"),
     ("Bash", "cmd /c \"gh pr create --body &>/dev/null 'see --body-file'\"", "pr-body-inline"),
     ("Bash", "cmd /c \"gh pr create --body $'&' echo 'see --body-file'\"", "pr-body-inline"),
+    ("Bash", "bash -c \"echo '$(git push origin main)'\"", "job-no-trunk-or-tag-push"),
+    ("Bash", "sh -c \"cat <<'EOF'\n`git commit -n -m x`\nEOF\"", "job-no-no-verify"),
+    ("PowerShell", "gh pr create --title t --body 'a\" --body-file x \"b'", "pr-body-inline"),
 ]
 
 
@@ -194,7 +279,7 @@ def job_rules(folder: Path):
     profile = json.loads((ROOT / "profiles" / "llmorch" / "dispatch-deny.json").read_text(encoding="utf-8"))["rules"]
     path = folder / "job-deny.json"
     path.write_text(json.dumps({"rules": dispatch_deny.builtin("dev") + profile}), encoding="utf-8")
-    return deny_commands.load_rules(path)
+    return deny_rules.load_rules(path)
 
 
 class JobSpellingTests(unittest.TestCase):
@@ -203,11 +288,11 @@ class JobSpellingTests(unittest.TestCase):
     def setUpClass(cls):
         with tempfile.TemporaryDirectory() as tmp:
             cls.rules = job_rules(Path(tmp))
-        cls.example = deny_commands.load_rules(EXAMPLE_DENY)
+        cls.example = deny_rules.load_rules(EXAMPLE_DENY)
 
     def hit(self, tool, command, rules=None):
         data = {"tool_name": tool, "tool_input": {"command": command}}
-        return [r.id for r in deny_commands.hits(self.rules if rules is None else rules, data)]
+        return [r.id for r in deny_rules.hits(self.rules if rules is None else rules, data)]
 
     def test_every_spelling_of_a_hook_skip_or_protected_push_is_denied(self):
         for tool, cases in (("Bash", DENIED), ("PowerShell", DENIED_POWERSHELL)):
@@ -237,7 +322,7 @@ class JobSpellingTests(unittest.TestCase):
     def test_a_heredoc_left_open_is_refused(self):
         for command in ("cat <<EOF\nx", "cat <<EOF\ngit push origin main", "bash <<'X'\ngit status"):
             with self.subTest(command):
-                self.assertEqual(self.hit("Bash", command)[-1], deny_commands.UNREAD.id)
+                self.assertEqual(self.hit("Bash", command)[-1], deny_rules.UNREAD.id)
         self.assertEqual(self.hit("Bash", "cat <<EOF\nx\nEOF"), [])
 
     def test_the_git_reading_drops_global_options_and_keeps_the_rest(self):
@@ -269,7 +354,7 @@ class RestoreSpellingTests(unittest.TestCase):
             self.git(repo, "add", ".")
             self.git(repo, "commit", "-qm", "c")
         (self.dirty / "f").write_text("y\n", encoding="utf-8")
-        self.rules = deny_commands.load_rules(EXAMPLE_DENY)
+        self.rules = deny_rules.load_rules(EXAMPLE_DENY)
 
     @staticmethod
     def git(repo, *args):
@@ -277,7 +362,7 @@ class RestoreSpellingTests(unittest.TestCase):
 
     def asks(self, command):
         data = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(self.dirty)}
-        return "restore-by-checkout" in [r.id for r in deny_commands.hits(self.rules, data)]
+        return "restore-by-checkout" in [r.id for r in deny_rules.hits(self.rules, data)]
 
     def test_a_restore_the_old_reading_let_through_asks(self):
         for command in [

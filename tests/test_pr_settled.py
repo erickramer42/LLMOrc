@@ -10,15 +10,15 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import pr_hand_check, pr_review, pr_settled  # noqa: E402
-from tasks.pr_review import APPROVE, REQUEST_CHANGES  # noqa: E402
+from tasks import pr_armed_approval, pr_dismiss, pr_hand_check, pr_labels, pr_reapprove, pr_review, pr_settled, pr_watch  # noqa: E402,E501
+from tasks.pr_review import APPROVE, COMMENT, REQUEST_CHANGES  # noqa: E402
 from tasks.projects import ProjectError, load_project  # noqa: E402
 from test_pr_review import NEW_LINE, PullTestCase, blocker, view  # noqa: E402
 from test_tasks import _git  # noqa: E402
 
 OWNER = "the-owner"
 BOTH = "Read core/a.cpp (full), core/b.cpp (full)."
-HOLD = "kept as a concern: settled by comment"
+HOLD = "stands until a hand check: settled by comment only"
 
 
 def comment(n: int, body: str, who: str = "dev-a") -> dict:
@@ -206,7 +206,7 @@ class RuleAreaTests(SettledCase):
 
 class SettleFlowTests(SettledCase):
 
-    def test_a_verified_comment_settles_a_held_blocker_with_no_session_and_an_unverified_one_does_not(self):
+    def test_an_authors_verified_comment_is_context_and_only_a_persons_hand_check_approves(self):
         self.say(comment(1, "settled core/a.cpp:2: test core/a.cpp:99"))
         read = self.read_at(self.head, [blocker()])
         out = pr_review.review(self.board, "demo", 5, self.gh, hand_gate=True)
@@ -214,10 +214,44 @@ class SettleFlowTests(SettledCase):
         self.assertEqual(self.settled_rows()[0]["status"], "unverified")
         self.say(comment(2, "settled core/a.cpp:2: rule rules/core.md#core"))
         out = pr_review.review(self.board, "demo", 5, self.gh, hand_gate=True)
-        self.assertEqual(out["review"]["event"], APPROVE)
+        self.assertEqual(out["review"]["event"], COMMENT)
         self.assertIn(HOLD, self.fake.posted[0]["body"])
+        self.assertIn("settled by a comment only", self.fake.posted[0]["body"])
+        record = json.loads(pr_review.record_path(self.board, "owner/demo", 5, self.head).read_text(encoding="utf-8"))
+        self.assertFalse(pr_dismiss._read_clear(self.board, self.proj, record))
+        self.assertEqual([s["severity"] for s in record["standing"]], ["blocker"])
+        self.assertEqual(pr_armed_approval._blocked(self.board, self.proj, record), "a blocker stands at this head")
         self.assertEqual([r["status"] for r in self.settled_rows()], ["unverified", "settled"])
         self.assertEqual(read["head"], self.head)
+        pr_hand_check.check_blocker(self.board, self.proj, 5, self.head, 0, pr_hand_check.REFUTED,
+                                    "the cap is the rule", "int count = 0;")
+        out = pr_review.review(self.board, "demo", 5, self.gh, hand_gate=True)
+        self.assertEqual(out["review"]["event"], APPROVE)
+        later = self.commit(self.head, {"core/b.cpp": "int z;\n"})
+        self.assertEqual([s["by_hand"] for s in self.read_at(later, [blocker()], BOTH)["settled_before"]], [False])
+
+    def test_a_blocker_only_a_settled_line_refutes_is_carried_by_the_next_heads_silent_delta_read(self):
+        self.read_at(self.head, [blocker()])
+        self.assertEqual(pr_review.review(self.board, "demo", 5, self.gh)["review"]["event"], REQUEST_CHANGES)
+        self.say(comment(1, "settled core/a.cpp:2: rule rules/core.md#core"))
+        events = []
+        for name in ("core/b.cpp", "core/c.cpp"):
+            self.head = self.commit(self.head, {name: "int z;\n"})
+            self.read_at(self.head, [], f"Read {name} (full).")
+            events.append(pr_review.review(self.board, "demo", 5, self.gh)["review"]["event"])
+        self.assertEqual(events, [COMMENT, REQUEST_CHANGES])
+        self.assertEqual(self.fake.dismissed, [])
+
+    def test_the_owners_accepted_line_is_context_too_and_only_a_hand_check_approves(self):
+        self.say(comment(1, "settled core/a.cpp:2: accepted", OWNER))
+        self.read_at(self.head, [blocker()])
+        out = pr_review.review(self.board, "demo", 5, self.gh, hand_gate=True)
+        self.assertEqual(out["review"]["event"], COMMENT)
+        self.assertEqual([h["source"] for h in out["review"]["hand_checks"]], [pr_hand_check.SETTLED])
+        pr_hand_check.check_blocker(self.board, self.proj, 5, self.head, 0, pr_hand_check.REFUTED,
+                                    "the cap is the rule", "int count = 0;")
+        out = pr_review.review(self.board, "demo", 5, self.gh, hand_gate=True)
+        self.assertEqual(out["review"]["event"], APPROVE)
 
     def test_a_fix_a_later_commit_undid_settles_nothing_and_the_blocker_stands(self):
         undone = "int count = 0;\n"
@@ -273,7 +307,43 @@ class SettleFlowTests(SettledCase):
 
 class CarryTests(SettledCase):
 
-    def test_a_settled_blocker_carries_to_a_later_head_while_its_lines_are_unchanged(self):
+    def old_approval(self):
+        self.read_at(self.head, [])
+        pr_review.review(self.board, "demo", 5, self.gh)
+        where = pr_review.record_path(self.board, "owner/demo", 5, self.head)
+        record = json.loads(where.read_text(encoding="utf-8"))
+        record["review"]["review_rules"] = "r18"
+        where.write_text(json.dumps(record), encoding="utf-8")
+
+    def test_an_approval_under_older_review_rules_is_never_carried_and_a_re_read_is_full(self):
+        for how in ("rebase", "merge main", "re-read label"):
+            with self.subTest(how=how):
+                self.setUp()
+                root = self.tmp / "proj"
+                self.old_approval()
+                if how == "rebase":
+                    _git(root, "checkout", "-q", "-B", "fix", self.main_tip)
+                    _git(root, "cherry-pick", self.head)
+                elif how == "merge main":
+                    _git(root, "checkout", "-q", "-B", "fix", self.head)
+                    _git(root, "merge", "-q", "--no-edit", self.main_tip)
+                else:
+                    self.commit(self.head, {"core/b.cpp": "int z;\n"})
+                self.fake.pull["head"]["sha"] = later = _git(root, "rev-parse", "HEAD")
+                self.fake.pull["base"]["sha"] = self.main_tip
+                if how == "re-read label":
+                    pull = pr_review._open_pull(self.gh, 5)
+                    self.assertIsNone(pr_reapprove.delta_since_approval(self.board, self.proj, 5, pull))
+                    self.assertRegex(pr_labels._reread(self.board, self.proj, self.gh, pull, {}, False, False),
+                                     r"\(full\)$")
+                else:
+                    with self.assertRaisesRegex(pr_reapprove.NotEligible, "predates review rules r19"):
+                        pr_reapprove.reapprove(self.board, "demo", 5, self.gh)
+                    self.assertRegex(pr_watch.watch_once(self.board, "demo", self.gh)[0], r"^#5 submitted: read ")
+                record = json.loads(pr_review.record_path(self.board, "owner/demo", 5, later).read_text(encoding="utf-8"))
+                self.assertEqual((record["read"], [p["event"] for p in self.fake.posted]), ("full", [APPROVE]))
+
+    def test_a_settled_line_carries_to_a_later_head_as_no_refutation_so_its_blocker_stands(self):
         self.fake.pull["labels"] = [{"name": "safety"}]
         self.say(comment(1, "settled core/a.cpp:2: accepted", OWNER))
         self.read_at(self.head, [blocker()])
@@ -283,19 +353,17 @@ class CarryTests(SettledCase):
         task = pr_review.submit(self.board, "demo", 5, self.gh)
         [carried] = task["settled_before"]
         self.assertEqual((carried["head"], carried["by_hand"], carried["settled"]),
-                         (self.head, True, "c1"))
+                         (self.head, False, "c1"))
         self.answer(task["task_id"], [blocker()], BOTH)
         out = pr_review.review(self.board, "demo", 5, self.gh, hand_gate=True)
-        self.assertEqual(out["review"]["event"], APPROVE)
-        why = f"settled at {self.head[:12]}, unchanged: accepted by {OWNER}"
-        self.assertEqual([f["why"] for f in out["review"]["followups"]], [why])
+        self.assertEqual(([b["finding"] for b in out["hand_waiting"]], self.fake.posted[1:]), ([0], []))
         moved = self.commit(later, {"core/a.cpp": "int count = 0;\n" + NEW_LINE + " // x\n"})
         self.fake.pull["head"]["sha"] = moved
         task = pr_review.submit(self.board, "demo", 5, self.gh)
         self.answer(task["task_id"], [blocker(quote=NEW_LINE + " // x")], BOTH)
         out = pr_review.review(self.board, "demo", 5, self.gh, hand_gate=True)
         self.assertEqual([b["file"] for b in out["hand_waiting"]], ["core/a.cpp"])
-        self.assertEqual(len(self.fake.posted), 2)
+        self.assertEqual([p["event"] for p in self.fake.posted], [COMMENT])
 
     def test_a_cited_rule_file_goes_to_the_next_read_s_context(self):
         net = self.commit(self.head, {"docs/net.md": "# Net\nCovers core/ ticks.\n"})

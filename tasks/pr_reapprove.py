@@ -8,6 +8,7 @@ from typing import Callable, List, Optional, Tuple
 from tasks import (
     kinds,
     pr_carry,
+    pr_hosted,
     pr_intent,
     pr_moves,
     pr_pair,
@@ -116,13 +117,15 @@ def delta_since_approval(board: Board, proj: Project, number: int, pull: dict) -
     as its merge-resolution hunks (the approved head merged with the head's
     merge base with the base branch is what the delta runs from); None when
     the last review is no such approval or the change since it passes the
-    plan's size line (FULL_LINES, half the pull request's lines), so the plan
-    decides."""
+    plan's size line (FULL_LINES, half the pull request's lines), or the
+    approval is unsettled (pr_hosted.unsettled) or predates the review rules
+    (pr_rules.stale_rules), so the plan decides."""
     try:
         head = proj.resolve(pull["head"])
         posted = _posted(board, proj.github, number)
         prior = posted[0] if posted else None
         if (not prior or prior["review"]["event"] != APPROVE or prior["head"] == head
+                or pr_hosted.unsettled(prior) or pr_rules.stale_rules(prior)
                 or proj.git("merge-base", prior["head"], head).strip() != prior["head"]):
             return None
         base = proj.git("merge-base", proj.resolve(pull["base"]), head).strip()
@@ -245,8 +248,9 @@ def reapprove(board: Board, project: str, number: int, gh: Optional[GitHub] = No
     (ADR-0095). A head with the patch-id of an earlier reviewed head, a
     rebase, takes that head's review: an approval re-posted at it, any other
     review kept in a record with no read (ADR-0095). Resolution when the carry
-    waits on a read of the head merge's conflict resolution; anything else
-    needs a full read from pr-submit."""
+    waits on a read of the head merge's conflict resolution; anything else,
+    an unsettled review of any event (pr_hosted.unsettled) included, needs a full read
+    from pr-submit."""
     proj = github_project(board, project)
     gh = gh or GitHub(proj.github)
     pull = _open_pull(gh, number)
@@ -261,6 +265,12 @@ def reapprove(board: Board, project: str, number: int, gh: Optional[GitHub] = No
         prior = same[0] if same else _fix_base(proj, _posted(board, proj.github, number), head)
     except ProjectError as exc:
         raise TaskError(f"{exc}; fetch the pull request's head into the clone") from None
+    if pr_hosted.unsettled(prior):
+        raise NotEligible(f"the review at {prior['head'][:12]} stands on a blocker a hosted "
+                          "answer demoted or a blocker it holds: run pr-submit")
+    if pr_rules.stale_rules(prior):
+        raise NotEligible(f"the review at {prior['head'][:12]} predates review rules {pr_rules.REVIEW_RULES}: "
+                          "run pr-submit")
     if same and same[0]["review"]["event"] != APPROVE:
         kept = pr_patch_id.keep(board, proj, gh, number, head, same[2], prior, same[1])
         if kept:
@@ -283,7 +293,8 @@ def reapprove(board: Board, project: str, number: int, gh: Optional[GitHub] = No
                                         read=False),
               "created_utc": _now(), "task_id": None, "reapproved_from": prior["head"],
               "concern_files": files,
-              "review": _post(gh, proj, number, head, APPROVE, say(got.passed_text()))}
+              "review": {**_post(gh, proj, number, head, APPROVE, say(got.passed_text())),
+                         **pr_rules.rules_of(prior["review"])}}
     _note(record, note)
     if stale:
         record["replaced_read"] = stale.get("task_id")

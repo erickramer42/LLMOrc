@@ -1,8 +1,12 @@
 import clean_env  # noqa: F401  # isort: skip
+import json
+import tempfile
 import time
 import unittest
+from pathlib import Path
 
-from plugin.hooks import deny_commands, shell_text
+from plugin.hooks import deny_rules, shell_text
+from tasks import dispatch_deny
 from tests.coord_support import EXAMPLE_DENY, CoordCase, run_hook
 
 HEREDOC_COMMIT = "git commit -m \"$(cat <<'EOF'\ndon't use sed -i or git push -f\nEOF\n)\""
@@ -34,6 +38,8 @@ ALLOWED_BASH = [
     "git log --oneline \\\n -n 3",
     "git commit -m 'x' \\\n -m 'never git push -f'",
     "echo $'a\\tb' && git status",
+    "echo '$(git push --force origin x)'",
+    "bash -c \"echo '\\$(git push --force origin x)'\"",
 ]
 DENIED = [
     ('git push "--force"', "force-push"),
@@ -104,6 +110,13 @@ DENIED_BASH = [
     ('git push origin $"main"', "push-main-or-tags"),
     ("git push origin $'\\155'ain", "push-main-or-tags"),
     ("bash -c $'true\\cJgit push --force'", "force-push"),
+    ("bash -c \"echo '$(git push --force origin x)'\"", "force-push"),
+    ("bash -c \"echo '`git push --force origin x`'\"", "force-push"),
+    ("bash -c \"cat <<'EOF'\n$(git push --force origin x)\nEOF\"", "force-push"),
+    ("eval \"echo '$(git push --force origin x)'\"", "force-push"),
+    ("bash <<EOF\necho '$(git push --force origin x)'\nEOF", "force-push"),
+    ("cat <<EOF | bash\n# `git push --force origin x`\nEOF", "force-push"),
+    ("cmd /c \"bash -c \\\"echo '\\$(git push --force origin x)'\\\"\"", "force-push"),
 ]
 DENIED_POWERSHELL = [
     ("pwsh -c \"git push --force\"", "force-push"),
@@ -115,28 +128,56 @@ DENIED_POWERSHELL = [
     ("git push --for`ce origin x", "force-push"),
     ('git push "--for`ce" origin x', "force-push"),
     ("iex @'\ngit push -f\n'@", "force-push"),
+    ("bash -c \"echo '$(git push --force origin x)'\"", "force-push"),
 ]
 ALLOWED_POWERSHELL = [
     "git commit -m 'fix sed -i handling'",
     "Write-Output \"git push --force `\"quoted`\"\"",
     "Write-Output @'\ndon't git push -f\n'@",
     "<# don't git push -f #> git status",
+    "bash -c \"echo '`$(git push --force origin x)'\"",
 ]
 UNREAD = [("Bash", "echo 'x"), ("Bash", 'echo "x'), ("Bash", "eval $(echo x"), ("Bash", "echo $'x"), ("Bash", "eval `echo x"),
           ("Bash", "git commit -m \"$(echo 'x)\""), ("PowerShell", "echo 'x"), ("PowerShell", "Write-Output @'\nx"),
           ("PowerShell", "<# x")]
 LONG = [" ".join(["'a b'"] * 3000), "echo " + " ".join(['"ab"'] * 3000), "echo " + "''" * 3000 + "x",
-        "git commit -m " + " ".join(['"x y"'] * 3000), "cat <<A " * 2000 + "\n"]
+        "git commit -m " + " ".join(['"x y"'] * 3000), "cat <<A " * 2000 + "\n",
+        "; ".join(['eval "$(' + 'echo "$(' * 80 + "git status" + ')"' * 80 + ')"'] * 7)]
+PROBES = Path(__file__).resolve().parent.parent / "docs" / "fixtures" / "shell_probes.json"
+
+
+PROBE_RULES = ("plugin/hooks/deny.example.json", "profiles/havne/coordination-deny.json", "profiles/havne/dispatch-deny.json",
+               "profiles/llmorch/dispatch-deny.json")
+
+
+def nested(depth: int) -> str:
+    text = "git push --force origin x"
+    for _ in range(depth):
+        text = 'eval "$(' + text + ')"'
+    return text
+
+
+def probe_rules(folder: Path) -> list:
+    """The rules the review probes were read under on dev: the built-in job rules and the shipped deny files, first id wins."""
+    built = folder / "builtin.json"
+    built.write_text(json.dumps({"rules": dispatch_deny.builtin("dev")}), encoding="utf-8")
+    rules, seen = [], set()
+    for path in [built] + [PROBES.parent.parent.parent / name for name in PROBE_RULES]:
+        for rule in deny_rules.load_rules(path):
+            if rule.id not in seen:
+                seen.add(rule.id)
+                rules.append(rule)
+    return rules
 
 
 class ShellTextTests(CoordCase):
 
     def setUp(self):
         super().setUp()
-        self.rules = deny_commands.load_rules(EXAMPLE_DENY)
+        self.rules = deny_rules.load_rules(EXAMPLE_DENY)
 
     def hit(self, tool, command):
-        return [r.id for r in deny_commands.hits(self.rules, {"tool_name": tool, "tool_input": {"command": command}})]
+        return [r.id for r in deny_rules.hits(self.rules, {"tool_name": tool, "tool_input": {"command": command}})]
 
     def test_quoted_text_comments_and_non_shell_heredocs_trip_no_rule(self):
         for tool, commands in (("Bash", ALLOWED + ALLOWED_BASH), ("PowerShell", ALLOWED + ALLOWED_POWERSHELL)):
@@ -153,9 +194,9 @@ class ShellTextTests(CoordCase):
     def test_a_command_left_open_is_refused_naming_the_fix(self):
         for tool, command in UNREAD:
             with self.subTest(command, tool=tool):
-                self.assertEqual(self.hit(tool, command)[-1], deny_commands.UNREAD.id)
-        self.assertIn("close it", deny_commands.UNREAD.message)
-        self.assertEqual(deny_commands.hits([], {"tool_name": "Bash", "tool_input": {"command": "echo 'x"}}), [])
+                self.assertEqual(self.hit(tool, command)[-1], deny_rules.UNREAD.id)
+        self.assertIn("close it", deny_rules.UNREAD.message)
+        self.assertEqual(deny_rules.hits([], {"tool_name": "Bash", "tool_input": {"command": "echo 'x"}}), [])
 
     def test_a_long_command_reads_in_linear_time(self):
         for command in LONG:
@@ -163,6 +204,35 @@ class ShellTextTests(CoordCase):
                 start = time.perf_counter()
                 self.hit("Bash", command)
                 self.assertLess(time.perf_counter() - start, 1.0)
+
+
+class ExtraReadingTests(unittest.TestCase):
+
+    def setUp(self):
+        self.rules = deny_rules.load_rules(EXAMPLE_DENY)
+
+    def test_every_review_probe_dev_refuses_is_still_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rules = probe_rules(Path(tmp))
+        for tool, command, on_dev in json.loads(PROBES.read_text(encoding="utf-8")):
+            with self.subTest(command[:60], tool=tool):
+                reading = shell_text.read(command, tool == "PowerShell")
+                found = {r.id for r in rules if tool in r.tools and deny_rules._hit(r, reading.texts, command)}
+                self.assertLessEqual(set(on_dev), found | ({"UNREAD"} if not reading.closed else set()))
+
+    def test_a_substitution_another_one_quotes_is_still_read(self):
+        command = "bash -c \"echo '$(git push --force origin x)' '$(echo \"git push --force origin x\")'\""
+        found = deny_rules.hits(self.rules, {"tool_name": "Bash", "tool_input": {"command": command}})
+        self.assertIn("force-push", [r.id for r in found])
+
+    def test_a_heredoc_left_open_reads_its_body_once(self):
+        text = shell_text.read("cat <<EOF\n$(git push --force origin x)").texts[0]
+        self.assertEqual(text.count("git push --force"), 1)
+
+    def test_substitutions_nested_past_the_cap_are_refused(self):
+        self.assertTrue(shell_text.read(nested(shell_text.MAX_DEPTH)).closed)
+        self.assertFalse(shell_text.read(nested(shell_text.MAX_DEPTH + 1)).closed)
+        self.assertIn("git push --force origin x", "\n".join(shell_text.read(nested(shell_text.MAX_DEPTH)).texts))
 
 
 class TargetsStayLive(unittest.TestCase):
@@ -206,10 +276,10 @@ class ReadOnlyTests(CoordCase):
                                               + [(False, c, False) for c in refused] + [(True, c, False) for c in refused]
                                               + [(True, c, False) for c in powershell_refused]):
             with self.subTest(command, powershell=powershell):
-                self.assertEqual(deny_commands.plain_read(command, powershell), expected)
+                self.assertEqual(deny_rules.plain_read(command, powershell), expected)
 
     def run_hook(self, tool, command):
-        return run_hook(deny_commands, self.argv(), {"tool_name": tool, "tool_input": {"command": command}})
+        return run_hook(deny_rules, self.argv(), {"tool_name": tool, "tool_input": {"command": command}})
 
     def test_a_projects_file_or_deny_file_that_cannot_load_still_lets_reads_through(self):
         self.projects.write_text("{", encoding="utf-8")

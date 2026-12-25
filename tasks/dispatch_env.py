@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Callable, NamedTuple, Optional
 
 from plugin import settings_hooks
-from tasks import dispatch_deny, dispatch_push_guard
+from tasks import dispatch_deny, dispatch_push_guard, job_guard, profile_pin
 from tasks.dispatch_config import Config
 from tasks.pr_github import TOKEN_VAR, USER_DROPS
 
@@ -19,7 +19,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 MACHINE_ENV = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
 GIT_TIMEOUT_S = 20
 CLIENT_TOOL_CEILING_MIN = 24 * 60
-MARKER = ".dispatch-runtime"
+MARKER = profile_pin.MARKER
 WINDOWS = os.name == "nt"
 WINDOWS_NAMES = ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "CommonProgramFiles", "CommonProgramFiles(x86)",
                  "CommonProgramW6432", "ProgramData", "SystemRoot", "SystemDrive", "windir", "ComSpec", "PSModulePath",
@@ -142,6 +142,7 @@ def build(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
     root = resolve(cfg, run)
     args = f'--project {cfg.project} --projects-file "{cfg.projects_file.as_posix()}"'
     data, _ = settings_hooks.merge({}, settings_hooks.wanted(root.as_posix(), args, True, False))
+    data["env"] = {job_guard.ENV: str(files.deny)}
     minutes = cfg.budget("max_tool_min")
     if minutes:
         ms = str(CLIENT_TOOL_CEILING_MIN * 60_000)
@@ -155,3 +156,13 @@ def build(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
         raise EnvError(str(exc)) from None
     dispatch_push_guard.write(files.hooks, "" if rec.get("report") else rec.get("branch") or "", hooks)
     return files
+
+
+def guard(cfg: Config, tree: Path, files: Files, run: Callable = subprocess.run) -> None:
+    """The job's worktree set to run the push guard build wrote; EnvError, which starts no client, when it cannot be."""
+    if not isinstance(files.hooks, Path):
+        raise EnvError("the push guard: the job has no guard folder, so it does not start")
+    try:
+        dispatch_push_guard.install(cfg.repo, tree, files.hooks, run)
+    except dispatch_push_guard.GuardError as exc:
+        raise EnvError(f"the push guard: {exc}") from None

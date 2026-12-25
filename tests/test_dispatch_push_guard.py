@@ -1,6 +1,7 @@
 """A job's push guard with real git against a bare remote, and the deny rules that hold what its hook cannot see."""
 
 import clean_env  # noqa: F401  # isort: skip
+import hashlib
 import json
 import os
 import shutil
@@ -9,25 +10,25 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from plugin.hooks import deny_commands  # noqa: E402
-from tasks import dispatch_deny, dispatch_env, dispatch_job, dispatch_push_guard, dispatch_state  # noqa: E402
-from tests.dispatch_fakes import make_config  # noqa: E402
+from agent_tools import precheck_hook  # noqa: E402
+from plugin.hooks import deny_rules  # noqa: E402
+from tasks import dispatch_deny, dispatch_env, dispatch_job, dispatch_run, dispatch_state  # noqa: E402
+from tests.dispatch_fakes import FakeHub, completed, make_config, with_hooks  # noqa: E402
 
 SH = shutil.which("sh")
 OWN = "dispatch/x"
-TAG_PROBES = [
+PROBES = [
     ("--tag", "git push --tag origin"),
     ("--follow-tag", "git push --follow-tag origin HEAD:refs/heads/dispatch/x"),
     ("push.followTags", "git -c push.followTags=true push origin HEAD:refs/heads/dispatch/x"),
     ("--mir", "git push --mir origin"),
     ("--al", "git branch -f feature HEAD && git push --al origin"),
-]
-TRUNK_PROBES = [
     ("a local trunk branch", "git checkout -q --ignore-other-worktrees -B dev && git push origin HEAD"),
     ("a push refspec in the config",
      "printf '[remote \"origin\"]\\n\\tpush = HEAD:refs/heads/dev\\n' >> \"$(git rev-parse --git-common-dir)/config\" && git push"),
@@ -37,14 +38,28 @@ TRUNK_PROBES = [
     ("xargs", "echo HEAD:dev | xargs git push origin"),
     ("another branch", "git push origin HEAD:refs/heads/feature"),
     ("a deletion of the own branch", "git push origin HEAD:refs/heads/dispatch/x && git push origin :refs/heads/dispatch/x"),
+    ("-C the job tree from outside", "cd .. && git -C wt push origin HEAD:dev"),
+    ("--git-dir at the job's git directory",
+     'G=$(git rev-parse --absolute-git-dir) && cd .. && git --git-dir="$G" --work-tree=wt push origin HEAD:dev'),
+    ("a tree the job adds", "git worktree add -q --detach ../wt2 HEAD && git -C ../wt2 push origin HEAD:refs/heads/dev"),
+    ("a python push with the inherited environment",
+     "python -c \"import subprocess; subprocess.run(['git', 'push', 'origin', 'HEAD:dev'])\""),
 ]
 SPELLED = [
+    ("git -c core.hooksPath=../empty push origin HEAD:dev", "job-guard-hookspath"),
+    ("git config core.hooksPath ../empty", "job-guard-hookspath"),
+    ("git push --no-verify origin HEAD:dev", "job-guard-no-verify"),
+    ("git push --no-v origin HEAD:dev", "job-guard-no-verify"),
+    ("git push --no-ver origin HEAD:dev", "job-guard-no-verify"),
+    ("git commit -nm x", "job-guard-no-verify"),
     ('git send-pack "$(git remote get-url origin)" HEAD:refs/heads/dev', "job-no-raw-push"),
-    ("git push --no-verify origin HEAD:dev", "job-no-no-verify"),
-    ("git -c core.hooksPath=/x push origin HEAD:dev", "job-no-hookspath"),
-    ("env -u GIT_CONFIG_COUNT git push origin HEAD:dev", "job-no-git-config-env"),
-    ("unset GIT_CONFIG_COUNT; git push origin HEAD:dev", "job-no-git-config-env"),
-    ("rm -rf $DEMO_STATE/job-files", "job-no-job-files-shell"),
+    ("cp x /s/job-files/x-1/push-guard/pre-push", "job-no-guard-files-shell"),
+    ("mv x ../repo/.git/worktrees/wt/config.worktree", "job-no-guard-files-shell"),
+    ("printf x >> ../repo/.git/config", "job-no-guard-files-shell"),
+    ("python -c \"open('/s/job-files/x-1/push-guard/pre-push', 'w').write('')\"", "job-no-guard-files-shell"),
+    ("git config extensions.worktreeConfig false", "job-no-worktree-config"),
+    ("git config --worktree --unset-all core.hooksPath", "job-no-worktree-config"),
+    ("git config --remove-section extensions", "job-no-worktree-config"),
     ("gh release create v9", "job-no-release-write"),
     ("gh -R o/r release delete v1 --yes", "job-no-release-write"),
     ("gh repo sync o/r --branch dev", "job-no-repo-write"),
@@ -52,12 +67,18 @@ SPELLED = [
     ("gh api repos/o/r/git/refs -f ref=refs/heads/dev -f sha=abc", "job-no-api-ref-write"),
     ("gh api -XPOST repos/o/r/merges -f base=dev -f head=x", "job-no-api-ref-write"),
 ]
+EDITS = ["/s/job-files/x-1/push-guard/pre-push", "/r/.git/worktrees/wt/config.worktree", "/r/.git/config"]
 PASSES = ["gh release list", "gh release view v1", "gh api repos/o/r/git/refs/heads/dev", "gh repo view o/r",
-          "git push -u origin HEAD:refs/heads/dispatch/x", "grep -rn GIT_CONFIG_COUNT tasks"]
+          "git push -u origin HEAD:refs/heads/dispatch/x", "git config core.hooksPath", "git config --get core.hooksPath",
+          "git bundle create ../b.bundle --all", "git worktree add ../second HEAD"]
 
 
 def git(cwd, env, *args):
     return subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, check=True).stdout.strip()
+
+
+def digest(folder: Path) -> str:
+    return hashlib.sha1(b"".join(p.name.encode() + p.read_bytes() for p in sorted(folder.iterdir()))).hexdigest()
 
 
 @unittest.skipUnless(SH and shutil.which("git"), "needs git and sh")
@@ -88,40 +109,55 @@ class PushGuard(unittest.TestCase):
         git(self.tree, self.base, "tag", "-a", "v1", "-m", "v1")
         self.before = self.remote()
 
-    def job_env(self, report=False):
+    def job(self, report=False):
         cfg = make_config(self.root, repo=self.root / "repo")
         rec = dict(dispatch_state.new_record("x", "task", "t", "sonnet", "low", False, None), report=report)
         files = dispatch_env.build(cfg, rec)
+        dispatch_env.guard(cfg, self.tree, files)
+        self.folder = files.hooks
         return dispatch_job.env(cfg, "lane", files, self.base)
 
     def remote(self):
         out = git(self.root / "remote.git", self.base, "for-each-ref", "--format=%(refname) %(objectname)")
         return dict(line.split(" ") for line in out.splitlines() if line)
 
-    def sh(self, command, env):
-        return subprocess.run([SH, "-c", command], cwd=self.tree, env=env, capture_output=True, text=True)
+    def sh(self, command, env, cwd=None):
+        return subprocess.run([SH, "-c", command], cwd=cwd or self.tree, env=env, capture_output=True, text=True)
 
     def own_hook(self, name, body):
         path = self.hooks / name
         path.write_text("#!/bin/sh\n" + body + "\n", encoding="utf-8", newline="\n")
         path.chmod(0o755)
 
+    def reset(self):
+        git(self.tree, self.base, "checkout", "-q", OWN)
+        subprocess.run(["git", "config", "--unset-all", "remote.origin.push"], cwd=self.tree, env=self.base,
+                       capture_output=True, check=False)
+        if (self.root / "wt2").exists():
+            git(self.root / "repo", self.base, "worktree", "remove", "--force", "../wt2")
+
     def test_every_probe_form_lands_nothing_but_the_job_branch(self):
-        env = self.job_env()
-        for name, command in TAG_PROBES + TRUNK_PROBES:
+        env = self.job()
+        for name, command in PROBES:
             with self.subTest(name):
                 done = self.sh(command, env)
                 after = self.remote()
                 self.assertEqual({k: v for k, v in after.items() if k != f"refs/heads/{OWN}"}, self.before, done.stderr)
                 self.assertIn("dispatch push guard", done.stderr)
-                git(self.tree, self.base, "checkout", "-q", OWN)
-                subprocess.run(["git", "config", "--unset-all", "remote.origin.push"], cwd=self.tree, env=self.base,
-                               capture_output=True, check=False)
+                self.reset()
+
+    def test_a_push_with_a_cleared_environment_and_a_bundle_land_nothing(self):
+        self.job()
+        bare = {k: v for k, v in os.environ.items() if k.upper() in ("PATH", "SYSTEMROOT", "TEMP", "TMP")}
+        done = subprocess.run(["git", "push", "origin", "HEAD:dev"], cwd=self.tree, env=bare, capture_output=True, text=True)
+        self.assertIn("dispatch push guard", done.stderr)
+        git(self.tree, self.base, "bundle", "create", str(self.root / "b.bundle"), "--all")
+        self.assertEqual(self.remote(), self.before)
 
     def test_the_job_push_lands_and_the_repositorys_own_hooks_run_with_the_pushed_refs(self):
         self.own_hook("pre-push", 'cat > "$(dirname "$0")/pushed.txt"')
         self.own_hook("pre-commit", 'echo ran > "$(dirname "$0")/committed.txt"')
-        env = self.job_env()
+        env = self.job()
         (self.tree / "b.txt").write_text("two\n", encoding="utf-8")
         git(self.tree, env, "add", "b.txt")
         git(self.tree, env, "commit", "-q", "-m", "second")
@@ -130,61 +166,100 @@ class PushGuard(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         head = git(self.tree, self.base, "rev-parse", "HEAD")
         self.assertEqual(self.remote().get(f"refs/heads/{OWN}"), head)
-        self.assertIn(f"HEAD {head} refs/heads/{OWN} ",(self.hooks / "pushed.txt").read_text(encoding="utf-8"))
+        self.assertIn(f"HEAD {head} refs/heads/{OWN} ", (self.hooks / "pushed.txt").read_text(encoding="utf-8"))
 
     def test_the_repositorys_own_pre_push_still_refuses_the_job_push(self):
         self.own_hook("pre-push", "echo precheck refused >&2; exit 1")
-        done = self.sh(f"git push origin HEAD:refs/heads/{OWN}", self.job_env())
+        done = self.sh(f"git push origin HEAD:refs/heads/{OWN}", self.job())
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("precheck refused", done.stderr)
         self.assertEqual(self.remote(), self.before)
 
+    def test_other_repositories_keep_their_own_hooks_and_never_write_the_guard_folder(self):
+        env = self.job()
+        held = digest(self.folder)
+        git(self.root, self.base, "clone", "-q", "remote.git", "other")
+        other = self.root / "other"
+        precheck_hook.install_hook(str(other), "demo", True)
+        hooks = Path(git(other, env, "rev-parse", "--path-format=absolute", "--git-path", "hooks"))
+        self.assertTrue((hooks / "pre-push").is_file())
+        self.assertEqual(hooks.resolve(), (other / ".git" / "hooks").resolve())
+        main = Path(git(self.root / "repo", env, "rev-parse", "--path-format=absolute", "--git-path", "hooks"))
+        self.assertEqual(main.resolve(), self.hooks.resolve())
+        self.assertEqual(digest(self.folder), held)
+
     def test_a_report_job_pushes_nothing(self):
-        done = self.sh(f"git push origin HEAD:refs/heads/{OWN}", self.job_env(report=True))
+        done = self.sh(f"git push origin HEAD:refs/heads/{OWN}", self.job(report=True))
         self.assertIn("this job pushes nothing", done.stderr)
         self.assertEqual(self.remote(), self.before)
 
-    def test_an_unreadable_hooks_folder_starts_no_job(self):
-        cfg = make_config(self.root, repo=self.root / "no-repo")
+    def test_a_job_whose_tree_cannot_take_the_guard_does_not_start(self):
+        cfg = make_config(self.root, repo=self.root / "repo")
         rec = dispatch_state.new_record("x", "task", "t", "sonnet", "low", False, None)
+        files = dispatch_env.build(cfg, rec)
+        for tree in (self.root / "no-tree", self.root):
+            with self.subTest(tree=tree), self.assertRaises(dispatch_env.EnvError):
+                dispatch_env.guard(cfg, tree, files)
         with self.assertRaises(dispatch_env.EnvError):
-            dispatch_env.build(cfg, rec)
+            dispatch_env.build(make_config(self.root, repo=self.root / "no-repo"), rec)
 
-    def test_an_entry_the_environment_already_holds_is_kept(self):
-        out = dispatch_push_guard.env({"GIT_CONFIG_COUNT": "2"}, Path("/g"))
-        self.assertEqual(out, {"GIT_CONFIG_COUNT": "3", "GIT_CONFIG_KEY_2": "core.hooksPath", "GIT_CONFIG_VALUE_2": "/g"})
+
+class RunnerStep(unittest.TestCase):
+    def test_the_runner_guards_the_tree_it_made_and_a_guard_that_fails_starts_no_client(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = make_config(Path(tmp))
+            cfg.repo.mkdir(parents=True)
+
+            def fake(args, **kw):
+                if "add" in args:
+                    Path(args[args.index("add") + 3]).mkdir(parents=True, exist_ok=True)
+                return completed("")
+
+            rec = dict(dispatch_state.new_record("x", "task", "do x", "sonnet", "high", False, None), lane="dispatch1")
+            popen = mock.Mock()
+            failed = mock.Mock(side_effect=dispatch_env.EnvError("the push guard: no read-back"))
+            with mock.patch("tasks.dispatch_job.footer", return_value="You are dispatch1."), \
+                    mock.patch("tasks.dispatch_env.guard", failed):
+                out = dispatch_run.run_job(cfg, mock.Mock(profile=None), rec, FakeHub(), lambda *a: None,
+                                           run=with_hooks(fake, cfg.repo / "hooks"), popen=popen, fill=lambda: None)
+        popen.assert_not_called()
+        self.assertEqual(Path(failed.call_args.args[1]), Path(out["worktree"]))
+        self.assertEqual((out["state"], out["config"]), ("blocked", True))
+        self.assertIn("no read-back", out["note"])
 
 
 class SpelledPaths(unittest.TestCase):
-    """What runs no pre-push hook, or moves refs through gh, stays refused by spelling."""
+    """What runs no pre-push hook, rewrites the guard or moves refs through gh stays refused by spelling."""
 
     @classmethod
     def setUpClass(cls):
         profile = json.loads((REPO_ROOT / "profiles" / "llmorch" / "dispatch-deny.json").read_text(encoding="utf-8"))["rules"]
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "deny.json"
-            path.write_text(json.dumps({"rules": dispatch_deny.builtin("dev") + [dispatch_deny.own_branch(OWN)] + profile}),
-                            encoding="utf-8")
-            cls.rules = deny_commands.load_rules(path)
+        cls.sets = {}
+        for name, extra in (("builtin", []), ("llmorch", profile)):
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "deny.json"
+                rules = dispatch_deny.builtin("dev") + [dispatch_deny.own_branch(OWN)] + extra
+                path.write_text(json.dumps({"rules": rules}), encoding="utf-8")
+                cls.sets[name] = deny_rules.load_rules(path)
 
-    def ids(self, command, tool="Bash"):
-        found = deny_commands.hits(self.rules, {"tool_name": tool, "tool_input": {"command": command}})
-        return [r.id for r in found]
+    def ids(self, data, rules="builtin"):
+        return [r.id for r in deny_rules.hits(self.sets[rules], data)]
 
-    def test_each_hookless_or_gh_ref_write_is_refused(self):
+    def test_each_hookless_push_guard_write_or_gh_ref_write_is_refused(self):
         for command, rule in SPELLED:
             with self.subTest(command=command):
-                self.assertIn(rule, self.ids(command))
-        self.assertIn("job-no-api-write", self.ids("gh api repos/o/r/git/refs/heads/dev --method=PATCH -f sha=abc"))
+                self.assertIn(rule, self.ids({"tool_name": "Bash", "tool_input": {"command": command}}))
+        for path in EDITS:
+            with self.subTest(path=path):
+                self.assertIn("job-no-guard-files-edit", self.ids({"tool_name": "Write", "tool_input": {"file_path": path}}))
+        method = {"tool_name": "Bash", "tool_input": {"command": "gh api repos/o/r/git/refs/heads/dev --method=PATCH -f sha=x"}}
+        self.assertIn("job-no-api-write", self.ids(method, "llmorch"))
 
-    def test_reads_and_the_job_push_pass(self):
-        for command in PASSES:
-            with self.subTest(command=command):
-                self.assertEqual(self.ids(command), [])
-
-    def test_an_edit_of_the_job_files_is_refused(self):
-        found = deny_commands.hits(self.rules, {"tool_name": "Write", "tool_input": {"file_path": "/s/job-files/x-1/push-guard/pre-push"}})
-        self.assertIn("job-no-job-files-edit", [r.id for r in found])
+    def test_reads_the_job_push_and_a_second_tree_pass_under_both_sets(self):
+        for rules in self.sets:
+            for command in PASSES:
+                with self.subTest(rules=rules, command=command):
+                    self.assertEqual(self.ids({"tool_name": "Bash", "tool_input": {"command": command}}, rules), [])
 
 
 if __name__ == "__main__":

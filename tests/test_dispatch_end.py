@@ -25,6 +25,7 @@ from tasks import (  # noqa: E402
     dispatch_run,
     dispatch_state,
 )
+from tests import dispatch_fakes  # noqa: E402
 from tests.dispatch_fakes import FakeClient, FakeHub, completed, good_evidence, make_config, raw_pull  # noqa: E402
 from tests.dispatch_fakes import result as result_event  # noqa: E402
 
@@ -627,6 +628,10 @@ class Events(unittest.TestCase):
         self.assertEqual(calls[-1][-3:], ["remove", "--force", str(tree)])
         self.assertTrue(all("branch" not in c for c in calls))
         self.assertIn("drop its line from the roadmap", self.sent[0])
+
+
+def setUpModule():
+    dispatch_fakes.unguarded()
 
 
 if __name__ == "__main__":

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from tasks import (
+    job_guard,
     kinds,
     post_text,
     pr_answers,
@@ -16,6 +17,7 @@ from tasks import (
     pr_escalate,
     pr_groups,
     pr_hand_check,
+    pr_hosted,
     pr_intent,
     pr_moves,
     pr_pair,
@@ -69,9 +71,12 @@ def decide(view: dict, confirmed: Iterable[int] = ()) -> Tuple[Optional[str], st
     result = view["result"]
     if result["blockers"]:
         return REQUEST_CHANGES, ""
+    if result.get("settled_only"):
+        return COMMENT, ("A blocker is settled by a comment only, so it stands until a person's hand check "
+                         "refutes it: this is not an approval.")
     if set(result.get("unchecked") or []) - set(confirmed):
-        return COMMENT, ("A second model's check of a blocker gave no verdict, so it is kept "
-                         "as a concern and this is not an approval.")
+        return COMMENT, ("A second model's check of a blocker gave no verdict, so this is not "
+                         "an approval.")
     if {u["finding"] for u in result["unverified"]} - set(confirmed):
         return COMMENT, ("Not every quote could be checked against the code, "
                          "so this is not an approval.")
@@ -325,11 +330,11 @@ def _save(path: Path, record: dict) -> None:
     path.write_text(json.dumps(record, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
-def _post(gh: GitHub, proj: Project, number: int, head: str, event: str, body: str) -> dict:
+def _post(gh: GitHub, proj: Project, number: int, head: str, event: str, body: str, restored: bool = False) -> dict:
     """The posted review. One the text check holds posts nothing and raises TextHeld (its event named) before its
     route saves anything of it, a held REQUEST_CHANGES posting fixed words in its place (standing); pr-watch keeps
     its stand-in in the head record (text_stand_in), and once a person releases it the route runs again from the
-    record, the text check letting that very body through."""
+    record, the text check letting that very body through; restored marks it (pr_hosted.mark)."""
     _denied(proj, body)
     try:
         post_text.check(f"the {event} review at {head[:12]}", body)
@@ -340,7 +345,7 @@ def _post(gh: GitHub, proj: Project, number: int, head: str, event: str, body: s
         raise
     review_id = gh.post_review(number, head, event, body)
     post_text.sent(body, event)
-    return {"event": event, "id": review_id, "posted_utc": _now(), "body": body}
+    return {"event": event, "id": review_id, "posted_utc": _now(), "body": body, **pr_hosted.mark(restored)}
 
 
 def _denied(proj: Project, body: str) -> None:
@@ -795,32 +800,28 @@ def _review(board: Board, project: str, number: int, gh: GitHub,
             reread: Optional[Tuple[str, List[Tuple[dict, dict]]]] = None,
             read_by_hand: Optional[Tuple[List[str], str]] = None, full_read: bool = False,
             hand_gate: bool = False) -> dict:
-    """Posts the review of the pull request's head once its task is answered;
-    before that, returns the task's state. Confirmed findings replace a
-    COMMENT posted for them; refuted findings replace a COMMENT or a
-    REQUEST_CHANGES, and those refuted earlier at the head stay refuted; a
-    REQUEST_CHANGES stays posted unless a blocker was refuted. A blocker a
-    hand check at the head refuted (pr_hand_check) is a concern; with
-    hand_gate, a blocker with no hand check there posts nothing and the
-    record comes back with it in hand_waiting. A re-read, its task and each
-    (concern, refuting item), replaces either whatever the outcome (pr_reread).
-    A full read by hand, (files or ["all"], how), kept at the head (pr_rules.hand_read), or
-    with full_read the answer of the full read (pr_full_read), replaces the COMMENT of a
-    safety or abi read in part; one by hand also lifts that of files the note left unnamed
-    (ADR-0054). A comment reason turns an APPROVE into a COMMENT that states it, and never
-    raises an event. With require_checks, an APPROVE waits within `wait` for every check to
-    pass, raising NotGreen instead when one fails, is pending or none ran. An approval a
-    resolution read carries (pr_carry.approval) skips the label holds."""
+    """Posts the review of the pull request's head once its task is answered; before that, returns the task's state.
+    Confirmed findings replace a COMMENT posted for them; refuted findings replace a COMMENT or a REQUEST_CHANGES, and
+    those refuted earlier at the head stay refuted; a REQUEST_CHANGES stays posted unless a blocker was refuted. A
+    blocker a hand check at the head refuted (pr_hand_check) is a concern; with hand_gate, a blocker with no hand check
+    there posts nothing and the record comes back with it in hand_waiting. A re-read, its task and each (concern,
+    refuting item), replaces either whatever the outcome (pr_reread). A full read by hand, (files or ["all"], how), kept
+    at the head (pr_rules.hand_read), or with full_read the answer of the full read (pr_full_read), replaces the COMMENT
+    of a safety or abi read in part; one by hand also lifts that of files the note left unnamed (ADR-0054). A comment
+    reason turns an APPROVE into a COMMENT that states it, and never raises an event. With require_checks, an APPROVE
+    waits within `wait` for every check to pass, raising NotGreen instead when one fails, is pending or none ran. An
+    approval a resolution read carries (pr_carry.approval) skips the label holds."""
     if comment is not None and not comment.strip():
         raise TaskError("--comment needs the reason this is not an approval")
     until = time.monotonic() + wait
     proj = github_project(board, project)
     pull, path, record = _at_head(board, proj, gh, number)
     head = pull["head"]
-    confirmed, refuted = confirmed or {}, refuted or {}
-    if _review_posted(record) and not (confirmed or refuted or reread or read_by_hand or full_read):
+    confirmed, refuted = job_guard.hand_inputs(confirmed, refuted, read_by_hand)
+    again = pr_hosted.again(board, proj.github, record)
+    if _review_posted(record) and not (confirmed or refuted or reread or read_by_hand or full_read or again):
         return record
-    _check_replaces(record, number, head, bool(refuted or reread))
+    _check_replaces(record, number, head, bool(refuted or reread), again)
     if wait:
         pr_pair.wait(board, record, wait)
     raw = pr_pair.view(board, proj, record, board.get)
@@ -859,7 +860,9 @@ def _review(board: Board, project: str, number: int, gh: GitHub,
     extra = _extra_lines(board, proj, number, rows, show, hand, view, why) + carried
     record["review"] = _post_standing(gh, proj, number, head, event,
                                       render(view, event, why, show, checked, gone, extra, reread, kept,
-                                             moved=pr_moves.lines(record)), pr_rules.standing_items(view, gone + dropped))
+                                             moved=pr_moves.lines(record)),
+                                      pr_rules.standing_items(view, gone + dropped, rows.get("unread_quotes") or []),
+                                      again or pr_hosted.marked(record))
     text_stand_in.replaced(record)
     pr_rules.keep_refuted(record, in_part, gone, reread, hand, kept)
     pr_rules.keep(board, record, view, rows, gone + dropped)
@@ -870,11 +873,11 @@ def _review(board: Board, project: str, number: int, gh: GitHub,
 
 
 def _post_standing(gh: GitHub, proj: Project, number: int, head: str, event: str, body: str,
-                   items: List[dict]) -> dict:
+                   items: List[dict], restored: bool = False) -> dict:
     """Posts the review (_post); one the text check holds carries the items that stand after it (items), which its
     stand-in keeps as the posted review's record would (text_stand_in)."""
     try:
-        return _post(gh, proj, number, head, event, body)
+        return _post(gh, proj, number, head, event, body, restored)
     except post_text.TextHeld as held:
         held.items = items
         raise
@@ -885,11 +888,11 @@ def _review_posted(record: dict) -> bool:
     return bool(record["review"]) and not text_stand_in.unposted(record)
 
 
-def _check_replaces(record: dict, number: int, head: str, replaces_changes: bool) -> None:
+def _check_replaces(record: dict, number: int, head: str, replaces_changes: bool, restored: bool) -> None:
     """Refuses to replace a posted review the call may not replace; a stand-in for a review that never posted
-    (text_stand_in) is no refusal."""
+    (text_stand_in), or one standing on a stored pre-hc5 hosted demotion (restored), is no refusal."""
     replaces = (COMMENT, REQUEST_CHANGES) if replaces_changes else (COMMENT,)
-    if record["review"] and not text_stand_in.unposted(record) and record["review"]["event"] not in replaces:
+    if _review_posted(record) and record["review"]["event"] not in replaces and not restored:
         raise TaskError(f"#{number} at {head[:12]} already has a {record['review']['event']} review")
 
 
@@ -923,7 +926,7 @@ def _at_head(board: Board, proj: Project, gh: GitHub, number: int) -> Tuple[dict
     path = record_path(board, proj.github, number, pull["head"])
     if not path.is_file():
         raise TaskError(f"no read of #{number} at its head {pull['head'][:12]}: run pr-submit")
-    return pull, path, json.loads(path.read_text(encoding="utf-8"))
+    return pull, path, pr_hosted.restored(json.loads(path.read_text(encoding="utf-8")))
 
 
 def draft_clean(review: Optional[dict]) -> bool:

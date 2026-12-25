@@ -10,7 +10,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from plugin.hooks import deny_commands  # noqa: E402
+from plugin.hooks import deny_rules  # noqa: E402
 from tasks import (  # noqa: E402
     dispatch,
     dispatch_budget,
@@ -21,6 +21,7 @@ from tasks import (  # noqa: E402
     dispatch_run,
     dispatch_state,
 )
+from tests import dispatch_fakes  # noqa: E402
 from tests.dispatch_fakes import FakeClient, FakeHub, assistant, completed, make_config, raw_pull, result  # noqa: E402
 from tests.test_dispatch_owns import Base, job  # noqa: E402
 
@@ -57,7 +58,7 @@ class NearBudget(Base):
         self.assertIsNone(dispatch_budget.Monitor({"max_cost_usd": 1.0, "stall_min": 1.0}, 0.0).pause_due(999 * MIN))
 
     def rules(self, deny):
-        return [r.id for r in deny_commands.load_rules(deny)]
+        return [r.id for r in deny_rules.load_rules(deny)]
 
     def test_the_pause_refuses_one_call_through_the_deny_file_and_then_lets_the_job_go_on(self):
         deny = self.root / "job" / "deny.json"
@@ -68,9 +69,9 @@ class NearBudget(Base):
         pause.feed(assistant("m1", 1, tool="Read", args={"file_path": "tasks/dispatch_budget.py"}, call_id="r1"))
         pause.arm("tokens")
         pause.arm("wall")
-        rules = deny_commands.load_rules(deny)
+        rules = deny_rules.load_rules(deny)
         for tool, args in (("Bash", {"command": "git status"}), ("Edit", {"file_path": "src/a.py"})):
-            hit = deny_commands.hits(rules, {"tool_name": tool, "tool_input": args})
+            hit = deny_rules.hits(rules, {"tool_name": tool, "tool_input": args})
             self.assertEqual([(r.id, "near its tokens budget" in r.message, "RESUME:" in r.message) for r in hit],
                              [(dispatch_pause.RULE, True, True)])
         read = {"type": "user", "message": {"content": [{**REFUSED["message"]["content"][0], "tool_use_id": "r1"}]}}
@@ -259,3 +260,7 @@ class LostCause(Base):
                 rec = job(state="running", runner_pid=99, log=str(log))
                 lost = dispatch_state.reap_lost(self.cfg.state_dir, [rec], lambda pid: False)
                 self.assertRegex(lost[0]["note"], note)
+
+
+def setUpModule():
+    dispatch_fakes.unguarded()

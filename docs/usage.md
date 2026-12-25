@@ -112,9 +112,9 @@ Finding numbers in `--refuted` are 0-based; a delta read's earlier
 findings start at 100, side B of two first readers at 200, a scoped full
 read at 400. A refutation carries to later heads while its quoted lines
 are unchanged ([ADR-0026](decisions/pr-reviews-gating.md#adr-0026-a-refutation-carries-to-later-heads)).
-With `"check_blockers": true` in the `pool` entry, a
-blocker holds only when the pool's other model supports it; otherwise it
-is a concern.
+With `"check_blockers": true` in the `pool` entry, the
+pool's other model checks each blocker; every blocker holds whatever it
+answers.
 
 A project's `"drafts"` value in `projects.json` (with `light_checks`) has `pr-watch-service` review its draft pull requests ([ADR-0135](decisions/agent-tools-github.md#adr-0135-a-projects-pull-requests-stay-draft-until-a-review-at-the-head-holds-nothing)): `"review_then_ready"` also makes a draft ready once its read is clean and the light checks passed, and `"review_only"` never does, so a person marks each ready; the draft read is set aside either way once the pull request is ready.
 

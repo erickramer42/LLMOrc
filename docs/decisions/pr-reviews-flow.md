@@ -24,7 +24,12 @@ An approval means no blocker's quote is in the code, not that the change is corr
   COMMENT with the failure; a standing blocker is REQUEST_CHANGES with its file, line, quote and claim; a result with no
   item and no note, or one whose note leaves a changed file unnamed (the COMMENT names the files), is a COMMENT;
   anything else is an APPROVE with each concern as a line. A blocker stands only as ADR-0035 and the blocker check below
-  say. An unverified item, blocker or concern, is a follow-up row and alone never holds an approval.
+  say. An unverified concern is a follow-up row and never holds an approval alone. An unverified blocker whose quote the
+  board could not read at the commit (not in the file, a file not in the task or changed since the claim) is a COMMENT
+  listing it (`pr_rules.unread_blocker`, `review_rules` `r19`) and stands in the record for the next head's delta read.
+  The tribunal worker sends a blocker its debate demoted for a quote the diff lacks (`evidence_demotions` `unread`) as a
+  blocker of any shape (an unreadable field is the whole text, a missing file `(no file named)`), held the same way, so
+  the debate's approval is no APPROVE; one unverified for a hedge or a claim naming code outside its hunk is a follow-up row.
 - The review is posted with `commit_id` set to the reviewed head, so a later push leaves it on the older commit and the
   ruleset's "approval of the last push" holds. A head already reviewed is not posted again. The body passes the
   project's denylist first; a match posts nothing.
@@ -40,7 +45,7 @@ pushes, readies, arms or merges; pr-watch readies and unlabels under the user's 
 account's). The dispatcher never gives `gh` or a job that token (`LLMORC_GH_TOKEN`, and `GH_TOKEN` or `GITHUB_TOKEN` holding
 its or the stored value, are dropped, also before a prepare or docs command), so job pull requests are opened, edited,
 armed and closed under the user's login. A job reads no token from the stored user environment, runs `ci-wait --block` as
-the user, and its deny rules refuse a command naming the token's variable (one grep in the worktree passes), a user
+the user, and its deny rules refuse a command naming the token's variable (only a lone grep in the worktree passes), a user
 registry read, `env -i`, `gh pr review`, a `gh api` reviews write or one built from variables, a web request carrying
 `gh auth token`, and any touch of the action record. The dispatcher's and pr-watch's own actions are recorded, and an
 arm is told from the owner's, as [ADR-0143](repo-process.md#adr-0143-a-dispatcher-runs-queued-roadmap-items-as-headless-jobs-each-ending-merge-ready)
@@ -158,9 +163,10 @@ heading lines).
   claim, file, quote, the read's other changed files the claim names, and a question saying a reviewer raised it, held
   for the pool's workers on the pool's other model (strong for a light model's blocker, light otherwise, light for a
   stdio client). Rows go to `<records>/worker_pool/<name>.checks.jsonl` (`check_version` `bc1`); the record keeps
-  `checks`. A blocker holds only when its check answers `supported` with a quote that passed. `refuted`, `unclear` or no
-  verdict (failed, withdrawn, unverified, unanswered, never posted) keeps it as a concern, carried and refutable, and no
-  verdict also forbids an approval: a COMMENT saying so unless `--refuted` or `--confirmed` names it. The review waits
+  `checks`. Every blocker holds whatever its check answers (`review_rules` `r19`: a model's answer may keep a blocker,
+  never drop or demote one); `refuted`, `unclear` and no verdict (failed, withdrawn, unverified, unanswered, never
+  posted) are listed and change nothing, and a blocker a hand refutation drops still forbids an approval while its check
+  gave no verdict: a COMMENT saying so unless `--refuted` or `--confirmed` names it. The review waits
   as for a pair, then withdraws open checks, and lists each under "Blockers checked by a second model". Only new
   blockers are checked; checks count toward the pool's spend, and past the day cap a strong check may give no verdict.
 - *A re-read on the author's reply.* When the review at the head is a COMMENT or REQUEST_CHANGES from a done read with
@@ -197,7 +203,7 @@ dismisses each REQUEST_CHANGES the records hold posted before the head's review 
 by the same account, with the message "Superseded by review N (EVENT) at <head>, a later review that found no blocker
 standing." A dismissal never approves. A failed read, a re-approval with no read and a read leaving a file unnamed
 dismiss nothing, nor does a read that, after its checks, hand checks and kept refutations, still holds a blocker or a
-blocker whose second-model check gave no verdict (kept as a concern, never cleared), nor does an `attribution_reviews` block. A failed dismissal is retried next pass.
+blocker whose second-model check gave no verdict (never cleared), nor does an `attribution_reviews` block. A failed dismissal is retried next pass.
 That read is weighed under the safety or abi labels the record holds and those the posted review read under, so a
 label added after the read keeps the blockers it holds.
 

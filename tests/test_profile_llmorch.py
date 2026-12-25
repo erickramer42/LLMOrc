@@ -5,7 +5,6 @@ import contextlib
 import io
 import json
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -17,8 +16,7 @@ for p in (REPO_ROOT, REPO_ROOT / "tests"):
 
 from eval_harness import common, corpus  # noqa: E402
 from llmorch import debate, profiles  # noqa: E402
-from plugin.hooks import deny_commands  # noqa: E402
-from tasks import dispatch_deny  # noqa: E402
+from plugin.hooks import deny_rules  # noqa: E402
 
 FOLDER = REPO_ROOT / "profiles" / "llmorch"
 MANIFEST = REPO_ROOT / "docs" / "fixtures" / "corpus_llmorc.json"
@@ -28,14 +26,6 @@ PILOT_BUGS = ("check_runs_stale_counted", "fix_base_latest_posted", "check_runs_
               "finish_visible_before_metrics", "refusal_logged_after_response",
               "window_start_by_commit_time")
 
-
-def job_rules():
-    """The rules a llmorch job runs under: the built-in job rules and the profile's own."""
-    profile = json.loads((FOLDER / "dispatch-deny.json").read_text(encoding="utf-8"))["rules"]
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "deny.json"
-        path.write_text(json.dumps({"rules": dispatch_deny.builtin("dev") + profile}), encoding="utf-8")
-        return deny_commands.load_rules(path)
 
 class LlmorchProfileTests(unittest.TestCase):
     def setUp(self):
@@ -138,10 +128,10 @@ class DispatchDenyNoVerifyTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.rules = job_rules()
+        cls.rules = deny_rules.load_rules(FOLDER / "dispatch-deny.json")
 
     def hit(self, tool, command):
-        return self.RULE in [r.id for r in deny_commands.hits(self.rules, {"tool_name": tool, "tool_input": {"command": command}})]
+        return self.RULE in [r.id for r in deny_rules.hits(self.rules, {"tool_name": tool, "tool_input": {"command": command}})]
 
     def test_every_spelling_of_the_hook_skip_is_denied(self):
         for command in [
@@ -176,10 +166,10 @@ class DispatchDenyHooksPathTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.rules = job_rules()
+        cls.rules = deny_rules.load_rules(FOLDER / "dispatch-deny.json")
 
     def hit(self, tool, command):
-        return self.RULE in [r.id for r in deny_commands.hits(self.rules, {"tool_name": tool, "tool_input": {"command": command}})]
+        return self.RULE in [r.id for r in deny_rules.hits(self.rules, {"tool_name": tool, "tool_input": {"command": command}})]
 
     def test_every_spelling_of_a_hooks_path_override_is_denied(self):
         for command in [
@@ -192,8 +182,8 @@ class DispatchDenyHooksPathTests(unittest.TestCase):
             "git --no-pager -c core.hooksPath=x commit -m x", "git.exe -c core.hooksPath=x commit -m x",
             "git --config-env=core.hooksPath=HOOKS commit -m x", "git --config-env core.hooksPath=HOOKS commit -m x",
             "git config core.hooksPath x", "git config core.hookspath x", "git config CORE.HOOKSPATH x",
-            "git   config   core.hooksPath   x", "git config\tcore.hooksPath x", "git config core.hooksPath",
-            "git config --get core.hooksPath", "git config --global core.hooksPath x", "git config --local core.hooksPath=x",
+            "git   config   core.hooksPath   x", "git config\tcore.hooksPath x",
+            "git config --global core.hooksPath x", "git config --local core.hooksPath=x",
             "git config --add core.hooksPath x", "git config --unset core.hooksPath", "git config set core.hooksPath x",
             "git config 'core.hooksPath' x", "git config \"core.hooksPath\" x", "git -C ../w config core.hooksPath x",
             "git config -f cfg core.hooksPath x", "git config --file=cfg core.hooksPath x",
@@ -219,7 +209,7 @@ class DispatchDenyHooksPathTests(unittest.TestCase):
             "git commit -m x", "git commit -m 'fix core.hooksPath handling'", "git commit -m \"deny git config core.hooksPath\"",
             "git commit -m 'git -c core.hooksPath=x is banned'", "git -c user.name=a commit -m x", "git -c core.autocrlf=false status",
             "git config user.name a", "git config --get core.autocrlf", "git config core.hooks x", "git config core.hooksPathX x",
-            "git config --list", "git config alias.hooksPath x", "git log --oneline", "git status\necho core.hooksPath",
+            "git config --list", "git config core.hooksPath", "git config --get core.hooksPath", "git config alias.hooksPath x", "git log --oneline", "git status\necho core.hooksPath",
             "git status; echo core.hooksPath", "echo core.hooksPath", "grep core.hooksPath docs/x.md",
             "git commit -m x\ngit config user.name a",
         ]:

@@ -25,6 +25,7 @@ from tasks import (  # noqa: E402
     dispatch_run,
     dispatch_state,
 )
+from tests import dispatch_fakes  # noqa: E402
 from tests.dispatch_fakes import FakeHub, completed, make_config, raw_pull  # noqa: E402
 
 HEAD, OTHER = "a" * 40, "b" * 40
@@ -403,6 +404,10 @@ class Fill(Base):
         self.assertEqual(self.fill(hub, scheduled=True), 0)
         self.assertEqual(hub.calls, [f"branch {BRANCH}", f"create {BRANCH}"])
         self.assertEqual([(r["state"], r["pr"]) for r in (self.disk()["one"], self.disk()["two"])], [("batched", 1), ("draft", 1)])
+
+
+def setUpModule():
+    dispatch_fakes.unguarded()
 
 
 if __name__ == "__main__":

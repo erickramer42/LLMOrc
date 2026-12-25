@@ -1,4 +1,4 @@
-"""A second model's check of each blocker a read holds (ADR-0013): one second_read per blocker for a pool worker of another model, and a blocker the check does not support kept as a concern, then the hosted check (ADR-0091) and its shadow checks (ADR-0097) beside it; the board and files only, no network but the hosted call in hosted_check and the shadows' local call in agent_client."""
+"""A second model's check of each blocker a read holds (ADR-0013): one second_read per blocker for a pool worker of another model, every blocker kept a blocker whatever the check answers (r19), then the hosted check (ADR-0091) and its shadow checks (ADR-0097) beside it; the board and files only, no network but the hosted call in hosted_check and the shadows' local call in agent_client."""
 
 import functools
 import json
@@ -370,10 +370,11 @@ def answer(board: Board, check: dict) -> dict:
 
 def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
           confirmed) -> Tuple[dict, dict]:
-    """pr_rules.apply, then each blocker with a check stays a blocker only
-    when its check supports it, and is otherwise a concern; rows gain each
-    check, and the result names in unchecked those whose check gave no
-    verdict. While a check is open or claimed, the view is claimed."""
+    """pr_rules.apply, then each blocker's check: every blocker stays a
+    blocker whatever its check answers (r19: a model's answer may keep a
+    blocker, never drop one); rows gain each check, and the result names in
+    unchecked those whose check gave no verdict. While a check is open or
+    claimed, the view is claimed."""
     view, rows = _apply_checks(board, proj, record, view, labeled, confirmed)
     return pr_hosted.apply(record, view, rows) if view["state"] == DONE else (view, rows)
 
@@ -389,19 +390,10 @@ def _apply_checks(board: Board, proj: Project, record: dict, view: dict, labeled
     pending = [a["task_id"] for a in answers.values() if a["verdict"] == "pending"]
     if pending:
         return {**view, "state": CLAIMED, "checking": pending}, rows
-    blockers, demoted, checks = [], [], []
-    for b in result["blockers"]:
-        got = answers.get(b["finding"])
-        if got is None or got["verdict"] == HOLDS:
-            blockers.append(b)
-        else:
-            demoted.append({**b, "severity": "concern"})
-        if got is not None:
-            checks.append({"finding": b["finding"], "file": b["file"], "quote": b["quote"], **got})
-    concerns = sorted(list(result["concerns"]) + demoted, key=lambda i: i["finding"])
+    checks = [{"finding": b["finding"], "file": b["file"], "quote": b["quote"], **answers[b["finding"]]}
+              for b in result["blockers"] if b["finding"] in answers]
     unchecked = [c["finding"] for c in checks if c["verdict"] not in ANSWERED]
-    return ({**view, "result": {**result, "blockers": blockers, "concerns": concerns,
-                                "unchecked": unchecked}}, {**rows, "checks": checks})
+    return {**view, "result": {**result, "unchecked": unchecked}}, {**rows, "checks": checks}
 
 
 def _check_line(check: dict) -> str:
@@ -409,9 +401,10 @@ def _check_line(check: dict) -> str:
     if check["verdict"] == HOLDS:
         return f"holds: check {task} supported it: {check['reason']}"
     if check["verdict"] in ANSWERED:
-        return f"kept as a concern: check {task} answered {check['verdict']}: {check['reason']}"
+        return (f"holds: check {task} answered {check['verdict']}, and a model's answer never drops "
+                f"a blocker: {check['reason']}")
     why = f": {check['reason']}" if check["reason"] else ""
-    return f"kept as a concern: check {task} gave no verdict ({check['verdict']}{why})"
+    return f"holds: check {task} gave no verdict ({check['verdict']}{why})"
 
 
 def body_lines(rows: dict, line_of) -> List[str]:
@@ -419,12 +412,12 @@ def body_lines(rows: dict, line_of) -> List[str]:
     hosted model and by hand."""
     out = pr_rules.body_lines(rows, line_of)
     if rows.get("checks"):
-        out += ["", "Blockers checked by a second model (a blocker holds only when the check "
-                    "supports it with a quote of its own):", ""]
+        out += ["", "Blockers checked by a second model (every blocker holds whatever the check "
+                    "answers):", ""]
         out += [f"- `{pr_rules._where(c, line_of)}`: {_check_line(c)}" for c in rows["checks"]]
     if rows.get("hosted"):
-        out += ["", "Blockers checked by a hosted model (a blocker holds unless its check "
-                    "refutes it or finds it unclear):", ""]
+        out += ["", "Blockers checked by a hosted model (every blocker holds whatever the check "
+                    "answers):", ""]
         out += [f"- `{pr_rules._where(c, line_of)}`: {pr_hosted.line(c)}" for c in rows["hosted"]]
     if rows.get("released"):
         out += ["", "Blockers the hosted check supported, posted without a hand check (its quote "

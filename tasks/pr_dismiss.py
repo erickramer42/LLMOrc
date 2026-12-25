@@ -41,7 +41,7 @@ def _no_blocker(board: Board, proj: Project, record: dict, view: dict) -> bool:
         return False
     result = view.get("result") or {}
     refuted = {item["finding"] for item, _ in gone}
-    return (view["state"] == DONE and not result.get("blockers")
+    return (view["state"] == DONE and not result.get("blockers") and not result.get("settled_only")
             and not set(result.get("unchecked") or []) - refuted)
 
 
