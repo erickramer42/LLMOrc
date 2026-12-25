@@ -7,6 +7,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional, Tuple
 
+from tasks import profile_pin
 from tasks.board import Board, TaskError
 from tasks.projects import ProjectError, projects_path
 
@@ -335,7 +336,7 @@ def configured(projects_file: Path, project: str) -> Optional[Limits]:
     """The project's pool limits in the projects file; None when it has no
     pool; raises ProjectError on a pool whose limits are not numbers."""
     try:
-        entry = json.loads(projects_file.read_text(encoding="utf-8"))["projects"][project]["pool"]
+        entry = json.loads(profile_pin.read_path(projects_file).read_text(encoding="utf-8"))["projects"][project]["pool"]
     except (OSError, ValueError, KeyError, TypeError):
         return None
     return limits(project, entry) if isinstance(entry, dict) else None

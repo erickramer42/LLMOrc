@@ -5,7 +5,7 @@ import subprocess
 from pathlib import Path
 from typing import Callable, Iterable, List, Optional
 
-from tasks import dispatch_env, dispatch_state
+from tasks import dispatch_env, dispatch_state, profile_pin
 from tasks.dispatch_config import Config
 
 FOLDER = "runtime"
@@ -52,16 +52,25 @@ def pin(cfg: Config, run: Callable = subprocess.run, root: Optional[Path] = None
     if head.returncode != 0 or len(sha) != 40:
         raise PinError(f"the runtime snapshot could not read HEAD of {root}: {_said(head)}")
     tree = folder(cfg) / sha[:12]
-    if (tree / dispatch_env.MARKER).is_file():
-        return tree
-    if tree.exists():
-        _remove(run, root, tree)
-    tree.parent.mkdir(parents=True, exist_ok=True)
-    made = _git(run, root, "worktree", "add", "--detach", str(tree), sha)
-    if made.returncode != 0:
-        raise PinError(f"the runtime snapshot {tree} could not be made at {sha[:12]}: {_said(made)}")
-    (tree / dispatch_env.MARKER).write_text(sha + "\n", encoding="utf-8")
+    if not (tree / dispatch_env.MARKER).is_file():
+        if tree.exists():
+            _remove(run, root, tree)
+        tree.parent.mkdir(parents=True, exist_ok=True)
+        made = _git(run, root, "worktree", "add", "--detach", str(tree), sha)
+        if made.returncode != 0:
+            raise PinError(f"the runtime snapshot {tree} could not be made at {sha[:12]}: {_said(made)}")
+        (tree / dispatch_env.MARKER).write_text(sha + "\n", encoding="utf-8")
+    _pin_profile(cfg, tree)
     return tree
+
+
+def _pin_profile(cfg: Config, tree: Path) -> None:
+    """The project's projects-file entry and profile folder as the main checkout holds them now, copied into the snapshot
+    once (tasks/profile_pin.py); PinError when they cannot be read or copied."""
+    try:
+        profile_pin.pin(tree, cfg.project, cfg.projects_file)
+    except (OSError, ValueError) as exc:
+        raise PinError(f"the runtime snapshot {tree} could not copy the config of {cfg.project}: {exc}") from None
 
 
 def prune(cfg: Config, records: List[dict], run: Callable = subprocess.run, root: Optional[Path] = None,

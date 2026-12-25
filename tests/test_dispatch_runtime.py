@@ -13,7 +13,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from tasks import dispatch_env, dispatch_run, dispatch_runtime, dispatch_state  # noqa: E402
+from agent_tools import lane_config  # noqa: E402
+from tasks import dispatch_env, dispatch_run, dispatch_runtime, dispatch_state, profile_pin  # noqa: E402
 from tests.dispatch_fakes import completed, make_config  # noqa: E402
 
 
@@ -31,8 +32,24 @@ class Snapshots(unittest.TestCase):
         self.git("init", "-q", "-b", "dev")
         self.git("config", "user.email", "t@example.invalid")
         self.git("config", "user.name", "t")
+        self.profile = self.orc / "profiles" / "demo"
+        self.profile.mkdir(parents=True)
+        self.lanes({"status": {"verify_dir": "v"}})
+        (self.profile / "followups.json").write_text('{"items": []}', encoding="utf-8")
+        (self.profile / "dispatch-deny.json").write_text('{"rules": []}', encoding="utf-8")
         self.commit("A")
-        self.cfg = make_config(self.root)
+        projects_file = self.root / "projects.json"
+        projects_file.write_text(json.dumps({"projects": {"demo": {"root": "orc", "profile": "orc/profiles/demo"}}}),
+                                 encoding="utf-8")
+        self.cfg = make_config(self.root, projects_file=projects_file)
+
+    def lanes(self, data):
+        (self.profile / "lanes.json").write_text(json.dumps(data), encoding="utf-8")
+
+    def project_in(self, tree):
+        from tasks import projects
+        with mock.patch.object(profile_pin, "REPO_ROOT", tree):
+            return projects.load_project("demo", self.cfg.projects_file)
 
     def git(self, *args):
         return subprocess.run(["git", "-C", str(self.orc), *args], capture_output=True, text=True, check=True).stdout
@@ -93,6 +110,58 @@ class Snapshots(unittest.TestCase):
         self.assertEqual((half / "tasks" / "code.py").read_text(encoding="utf-8"), "A")
         with self.assertRaisesRegex(dispatch_runtime.PinError, "could not read HEAD"):
             dispatch_runtime.pin(self.cfg, run=lambda *a, **k: completed("", code=128), root=self.orc)
+
+    def test_a_job_keeps_its_snapshots_lanes_json_when_the_main_checkouts_gains_a_key_and_a_new_sha_reads_the_new_one(self):
+        old = dispatch_runtime.pin(self.cfg, root=self.orc)
+        self.lanes({"status": {"verify_dir": "v", "newer_key": "x"}})
+        with self.assertRaisesRegex(lane_config.LaneConfigError, "newer_key"):
+            lane_config.status(self.project_in(self.root))
+        proj = self.project_in(old)
+        self.assertEqual(lane_config.status(proj), {"verify_dir": "v"})
+        self.assertEqual(proj.live_profile, self.profile.resolve())
+        self.assertEqual(dispatch_runtime.pin(self.cfg, root=self.orc), old)
+        self.assertEqual(lane_config.status(self.project_in(old)), {"verify_dir": "v"})
+        self.commit("B")
+        new = dispatch_runtime.pin(self.cfg, root=self.orc)
+        with self.assertRaisesRegex(lane_config.LaneConfigError, "newer_key"):
+            lane_config.status(self.project_in(new))
+        self.assertEqual(lane_config.status(self.project_in(old)), {"verify_dir": "v"})
+
+    def test_a_job_keeps_its_snapshots_projects_entry_when_the_live_one_gains_a_dispatch_key_and_a_new_sha_reads_it(self):
+        from tasks import dispatch_config
+        dispatch = {"client": "agent", "settings_flag": "--settings", "worktree_root": "wt", "state_dir": "st"}
+        entry = {"root": "orc", "profile": "orc/profiles/demo", "github": "o/demo", "dispatch": dispatch}
+        self.cfg.projects_file.write_text(json.dumps({"projects": {"demo": entry}}), encoding="utf-8")
+        old = dispatch_runtime.pin(self.cfg, root=self.orc)
+        dispatch["newer_key"] = 1
+        self.cfg.projects_file.write_text(json.dumps({"projects": {"demo": entry}}), encoding="utf-8")
+        with self.assertRaisesRegex(dispatch_config.DispatchError, "dispatch takes"):
+            dispatch_config.load("demo", self.cfg.projects_file)
+        with mock.patch.object(profile_pin, "REPO_ROOT", old):
+            got = dispatch_config.load("demo", self.cfg.projects_file)
+        self.assertEqual(got.state_dir, (self.root / "st").resolve())
+        self.assertEqual(dispatch_runtime.pin(self.cfg, root=self.orc), old)
+        self.commit("B")
+        new = dispatch_runtime.pin(self.cfg, root=self.orc)
+        with mock.patch.object(profile_pin, "REPO_ROOT", new), \
+                self.assertRaisesRegex(dispatch_config.DispatchError, "dispatch takes"):
+            dispatch_config.load("demo", self.cfg.projects_file)
+
+    def test_the_deny_file_is_read_from_the_snapshot_copy_and_the_live_files_from_the_main_checkout(self):
+        from plugin.hooks import deny_rules
+        tree = dispatch_runtime.pin(self.cfg, root=self.orc)
+        deny, followups = (self.profile / "dispatch-deny.json").resolve(), (self.profile / "followups.json").resolve()
+        deny.write_text(json.dumps({"rules": [{"id": "x", "tools": ["shell"], "match": "x", "message": "m.",
+                                               "newer_key": "y"}]}), encoding="utf-8")
+        followups.write_text('{"items": [1]}', encoding="utf-8")
+        with self.assertRaisesRegex(deny_rules.DenyFileError, "takes id, tools, match and message"):
+            deny_rules.load_rules(deny)
+        with mock.patch.object(profile_pin, "REPO_ROOT", tree):
+            self.assertEqual(deny_rules.load_rules(deny), [])
+            self.assertEqual(profile_pin.read_path(followups), followups)
+            self.assertEqual(profile_pin.read_path(self.root / "elsewhere.json"), self.root / "elsewhere.json")
+        self.assertFalse((tree / profile_pin.FOLDER / "demo" / "followups.json").exists())
+        self.assertEqual(self.project_in(tree).live_profile / "followups.json", followups)
 
 
 class Runner(unittest.TestCase):

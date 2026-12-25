@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from plugin.hooks import deny_commands, shell_text
+from plugin.hooks import deny_rules, shell_text
 from tasks import dispatch_deny
 from tests.coord_support import EXAMPLE_DENY
 
@@ -212,6 +212,7 @@ ALLOWED = [
     "python -m tasks pr-watch --project p", "python -m tasks pr-hand-check-waiting --project p",
     "python -m unittest tests.test_pr_review", "ruff check tasks/pr_review.py tasks/pr_decide.py",
     "git commit -m 'test(pr-review): pin the rules'",
+    "echo '$(git push origin main)'",
 ]
 ALLOWED_POWERSHELL = ["bash -c \"echo `$HOME; git status\"", "cmd /c \"git log -n 1\"", "git commit -m \"a`tb\""]
 READ_AS_RUN = [
@@ -267,6 +268,9 @@ READ_AS_RUN = [
     ("Bash", "cmd /c \"gh pr create --body & echo 'see --body-file'\"", "pr-body-inline"),
     ("Bash", "cmd /c \"gh pr create --body &>/dev/null 'see --body-file'\"", "pr-body-inline"),
     ("Bash", "cmd /c \"gh pr create --body $'&' echo 'see --body-file'\"", "pr-body-inline"),
+    ("Bash", "bash -c \"echo '$(git push origin main)'\"", "job-no-trunk-or-tag-push"),
+    ("Bash", "sh -c \"cat <<'EOF'\n`git commit -n -m x`\nEOF\"", "job-no-no-verify"),
+    ("PowerShell", "gh pr create --title t --body 'a\" --body-file x \"b'", "pr-body-inline"),
 ]
 
 
@@ -275,7 +279,7 @@ def job_rules(folder: Path):
     profile = json.loads((ROOT / "profiles" / "llmorch" / "dispatch-deny.json").read_text(encoding="utf-8"))["rules"]
     path = folder / "job-deny.json"
     path.write_text(json.dumps({"rules": dispatch_deny.builtin("dev") + profile}), encoding="utf-8")
-    return deny_commands.load_rules(path)
+    return deny_rules.load_rules(path)
 
 
 class JobSpellingTests(unittest.TestCase):
@@ -284,11 +288,11 @@ class JobSpellingTests(unittest.TestCase):
     def setUpClass(cls):
         with tempfile.TemporaryDirectory() as tmp:
             cls.rules = job_rules(Path(tmp))
-        cls.example = deny_commands.load_rules(EXAMPLE_DENY)
+        cls.example = deny_rules.load_rules(EXAMPLE_DENY)
 
     def hit(self, tool, command, rules=None):
         data = {"tool_name": tool, "tool_input": {"command": command}}
-        return [r.id for r in deny_commands.hits(self.rules if rules is None else rules, data)]
+        return [r.id for r in deny_rules.hits(self.rules if rules is None else rules, data)]
 
     def test_every_spelling_of_a_hook_skip_or_protected_push_is_denied(self):
         for tool, cases in (("Bash", DENIED), ("PowerShell", DENIED_POWERSHELL)):
@@ -318,7 +322,7 @@ class JobSpellingTests(unittest.TestCase):
     def test_a_heredoc_left_open_is_refused(self):
         for command in ("cat <<EOF\nx", "cat <<EOF\ngit push origin main", "bash <<'X'\ngit status"):
             with self.subTest(command):
-                self.assertEqual(self.hit("Bash", command)[-1], deny_commands.UNREAD.id)
+                self.assertEqual(self.hit("Bash", command)[-1], deny_rules.UNREAD.id)
         self.assertEqual(self.hit("Bash", "cat <<EOF\nx\nEOF"), [])
 
     def test_the_git_reading_drops_global_options_and_keeps_the_rest(self):
@@ -350,7 +354,7 @@ class RestoreSpellingTests(unittest.TestCase):
             self.git(repo, "add", ".")
             self.git(repo, "commit", "-qm", "c")
         (self.dirty / "f").write_text("y\n", encoding="utf-8")
-        self.rules = deny_commands.load_rules(EXAMPLE_DENY)
+        self.rules = deny_rules.load_rules(EXAMPLE_DENY)
 
     @staticmethod
     def git(repo, *args):
@@ -358,7 +362,7 @@ class RestoreSpellingTests(unittest.TestCase):
 
     def asks(self, command):
         data = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(self.dirty)}
-        return "restore-by-checkout" in [r.id for r in deny_commands.hits(self.rules, data)]
+        return "restore-by-checkout" in [r.id for r in deny_rules.hits(self.rules, data)]
 
     def test_a_restore_the_old_reading_let_through_asks(self):
         for command in [

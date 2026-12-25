@@ -23,8 +23,9 @@ def settings(proj) -> tuple[Path | None, float, float]:
     folder = None
     if raw:
         folder = Path(raw).expanduser()
-        if not folder.is_absolute() and proj.profile is not None:
-            folder = proj.profile / folder
+        base = getattr(proj, "live_profile", None) or proj.profile
+        if not folder.is_absolute() and base is not None:
+            folder = base / folder
     return folder, float(section.get("branch_days", BRANCH_DAYS)), float(section.get("active_hours", ACTIVE_HOURS))
 
 

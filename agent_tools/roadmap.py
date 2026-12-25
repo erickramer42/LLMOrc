@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from agent_tools import VERSION, lane_status, review, stale_lock
-from tasks import dispatch_queue
+from tasks import dispatch_queue, profile_pin
 from tasks.projects import ProjectError, load_project, projects_path
 
 STATES = ("open", "doing", "done")
@@ -44,7 +44,7 @@ class Config:
 def config(proj) -> Config:
     """The project's roadmap block in projects.json: file, a path inside the root, and trunk, the ref a done sha must be on."""
     try:
-        entry = json.loads(projects_path().read_text(encoding="utf-8"))["projects"][proj.name]
+        entry = json.loads(profile_pin.read_path(projects_path()).read_text(encoding="utf-8"))["projects"][proj.name]
     except (OSError, ValueError, KeyError):
         raise RoadmapError(f"cannot read {proj.name}'s entry in projects.json") from None
     block = entry.get("roadmap")

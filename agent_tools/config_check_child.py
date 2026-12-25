@@ -151,7 +151,10 @@ def _deny_problem(root: Path, where: Path, label: str, taken: frozenset = frozen
     taken, an id a built-in rule has), or an empty string."""
     try:
         sys.path.insert(0, str(root))
-        from plugin.hooks.deny_commands import DenyFileError, load_rules
+        try:
+            from plugin.hooks.deny_rules import DenyFileError, load_rules
+        except ModuleNotFoundError:
+            from plugin.hooks.deny_commands import DenyFileError, load_rules
     except Exception:
         try:
             body = json.loads(where.read_text(encoding="utf-8"))
