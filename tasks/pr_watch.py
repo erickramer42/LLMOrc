@@ -32,6 +32,7 @@ from tasks import (
     pr_review,
     pr_rules,
     pr_settle,
+    pr_shadow,
     pr_verify,
     stop_writes,
     text_release,
@@ -204,7 +205,7 @@ def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
     add(_withdraw_old_shadows(board, proj))
     add(_merged_told(board, proj, gh, {pull["number"] for pull in pulls}))
     add(_closed_labels(board, proj, gh))
-    shadows(board, proj, pulls)
+    add(shadows(board, proj, pulls))
     add(repros(board, proj, pulls))
     add(pr_review.prune_worktrees(board, proj) + pr_settle.prune(board, proj))
     return lines
@@ -220,24 +221,41 @@ def _entry_saver(path: Path, record: dict, key: str = "shadow") -> Callable[[], 
 
 
 def shadows(board: Board, proj: Project, pulls: List[dict],
-            clock: Callable[[], float] = time.monotonic) -> None:
+            clock: Callable[[], float] = time.monotonic) -> List[str]:
     """After every pull request's step of a pass, the shadow checks of each
     open head whose review has posted (ADR-0097), within one shadow budget
-    for the pass; off unless LLMORCH_SHADOW_CHECKERS names a route."""
+    for the pass that also bounds each local model call; off unless
+    LLMORCH_SHADOW_CHECKERS names a route. One line per head whose shadow
+    work ended in a timeout or an error, naming it."""
     if not config.SHADOW_CHECKERS:
-        return
-    started = clock()
+        return []
+    started, lines = clock(), []
     for pull in pulls:
         left = config.SHADOW_STEP_BUDGET_S - (clock() - started)
         if left <= 0:
-            return
+            break
         path = pr_review.record_path(board, proj.github, pull["number"], pull["head"])
         try:
             record = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
         except (OSError, ValueError):
             continue
         if record.get("review") and (record.get("hosted") or {}).get("items"):
+            before = _shadow_faults(record)
             pr_verify.shadows_after(board, proj, record, _entry_saver(path, record), left)
+            lines += [f"#{pull['number']} shadow: {why}"
+                      for key, why in _shadow_faults(record).items() if key not in before]
+    return lines
+
+
+def _shadow_faults(record: dict) -> Dict[str, str]:
+    """The shadow entry's error and each local row that timed out, keyed by
+    their content, so a pass names only the ones it made."""
+    entry = record.get("shadow") or {}
+    faults = {json.dumps(entry["error"]): f"error: {entry['error']}"} if entry.get("error") else {}
+    for row in entry.get("items", []):
+        if row.get("route") == pr_shadow.LOCAL and "timeout" in str(row.get("error") or ""):
+            faults[json.dumps(row, sort_keys=True)] = f"finding {row['finding']} local check: {row['error']}"
+    return faults
 
 
 def repros(board: Board, proj: Project, pulls: List[dict],

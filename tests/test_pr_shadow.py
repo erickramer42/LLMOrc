@@ -8,9 +8,13 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
+
+import requests
 
 TESTS = Path(__file__).resolve().parent
 for p in (TESTS.parent, TESTS):
@@ -215,6 +219,23 @@ class LocalTests(unittest.TestCase):
         self.assertEqual((runner.calls, rows[0]["verdict"], rows[0]["error"]),
                          ([], "skipped", pr_shadow.TOO_LARGE))
 
+    def test_a_local_model_that_never_answers_costs_the_step_no_more_than_its_budget(self):
+        asked, never = [], threading.Event()
+
+        def hang(spec, payload, timeout):
+            asked.append(timeout)
+            never.wait(min(timeout, 0.2))
+            raise requests.exceptions.Timeout()
+        record, started = {"shadow": {"items": []}}, time.monotonic()
+        with mock.patch.object(agent_client, "_post", side_effect=hang):
+            pr_shadow.local_step(record["shadow"], [hosted_item()], source, lambda: None,
+                                 guarded=quiet, budget_s=2.0)
+        row, = record["shadow"]["items"]
+        self.assertLessEqual(max(asked), 2.0)
+        self.assertLess(time.monotonic() - started, 10.0)
+        self.assertEqual(row["verdict"], hosted_check.FAILED)
+        self.assertIn("call timeout after", row["error"])
+
     def test_no_blocker_starts_past_the_step_budget(self):
         runner, rows = local({}, [], budget=0.0)
         self.assertEqual((runner.calls, rows), ([], []))
@@ -283,6 +304,26 @@ class ConfigTests(unittest.TestCase):
                                        "hosted": {"items": [{"finding": 0}]}})
             pr_watch.shadows(board, proj, heads, clock=lambda: next(ticks))
         self.assertEqual(calls, [60.0])
+
+    def test_a_pass_names_each_shadow_timeout_and_error_it_made_and_no_older_one(self):
+        stuck = {"finding": 0, "route": "local", "verdict": "failed", "attempts": 1,
+                 "error": "cli: call timeout after 60s; last attempt: timeout after 60s"}
+        heads = [{"number": n, "head": f"{n:040d}"} for n in (1, 2)]
+
+        def after(board, proj, record, save, left):
+            record["shadow"] = {"items": [stuck], "error": "OSError: gone"}
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(config, "SHADOW_CHECKERS", ("local",)), \
+                mock.patch.object(pr_verify, "shadows_after", side_effect=after):
+            board = mock.Mock(dir=Path(tmp) / "tasks")
+            proj = mock.Mock(github="owner/demo")
+            for pull, shadow in zip(heads, ({"items": [stuck], "error": "OSError: gone"}, None)):
+                path = pr_review.record_path(board, "owner/demo", pull["number"], pull["head"])
+                pr_review._save(path, {"review": {"event": REQUEST_CHANGES}, "shadow": shadow,
+                                       "hosted": {"items": [{"finding": 0}]}})
+            lines = pr_watch.shadows(board, proj, heads)
+        self.assertEqual(lines, ["#2 shadow: error: OSError: gone",
+                                 f"#2 shadow: finding 0 local check: {stuck['error']}"])
 
     def test_the_routes_setting_takes_known_routes_once_and_refuses_others(self):
         for raw, want in (("", ()), ("lumo", ("lumo",)), (" local , lumo,local", ("local", "lumo"))):
