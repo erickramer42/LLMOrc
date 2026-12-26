@@ -152,8 +152,7 @@ def start(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatc
         held = lock_holder(cfg)
         if held:
             return f"{rec['item']}: its retry waits: build lock held by {held}"
-        return _continue(cfg, hub, rec, records, notify, popen, run, "tool", lock_retry=True,
-                         block_note=" ".join(str(rec.get("note") or "").split()))
+        return _continue(cfg, hub, rec, records, notify, popen, run, "tool", lock_retry=True, block_note=block_note(rec))
     if pause(rec):
         return _continue(cfg, hub, rec, records, notify, popen, run, pause(rec))
     kept = rec.get("worktree")
@@ -304,11 +303,23 @@ def _resume_args(cfg: Config, item: str, records: List[dict], run: Callable) -> 
         raise JobError(f"{item}: stopped with no unpushed commits in {kept}: nothing to resume")
     fields = {"wip": rec.get("wip")}
     if rec["state"] == "blocked":
-        fields["block_note"] = " ".join(str(rec.get("note") or "blocked with no note").split())
+        fields["block_note"] = block_note(rec)
         target = dispatch_batch.branch(rec["batch"]) if rec.get("batch") else ""
         if target and rec.get("head") and dispatch_readback.holds(Path(kept), target, rec["head"], run):
-            fields.update(landed_head=rec["head"], body=rec.get("body"))
+            fields.update(landed_head=rec["head"], body=rec.get("body"),
+                          block_note=f"{fields['block_note']} {LANDED.format(head=rec['head'][:12])}")
     return rec, f"resume after {rec['state']}", fields
+
+
+BLOCKED = ("The last round of this task was blocked: {note}. Its cause is taken as cleared: go on from the worktree's work, "
+           "and finish what that round left.")
+LANDED = ("The batch branch already holds this round's starting head {head}: push only commits on top of it, or none when "
+          "the work is done.")
+
+
+def block_note(rec: dict) -> str:
+    """The line a resumed or retried round of a blocked record gets in its brief: the block's note."""
+    return BLOCKED.format(note=" ".join(str(rec.get("note") or "no note").split()).rstrip("."))
 
 
 def _answer_args(item: str, text: str, records: List[dict]) -> Tuple[dict, str, dict]:

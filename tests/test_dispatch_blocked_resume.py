@@ -49,7 +49,7 @@ class ResumeBlocked(Base):
         said = dispatch_retry.resume(self.cfg, "x", [rec], self.popen, run=lambda cmd, **k: done())
         new = dispatch_state.latest(dispatch_state.read_all(self.cfg.state_dir), "x")
         self.assertEqual((new["round"], new["retry"], new["prev_worktree"], new["state"]), (4, "reuse", str(self.tree), "running"))
-        self.assertEqual(new["block_note"], "build lock held by dispatch-y 3m")
+        self.assertIn("was blocked: build lock held by dispatch-y 3m.", new["block_note"])
         self.assertNotIn("landed_head", new)
         self.assertIn("resumed", said)
         self.assertEqual(self.popen.call_count, 1)
@@ -62,6 +62,7 @@ class ResumeBlocked(Base):
         new = dispatch_state.latest(dispatch_state.read_all(self.cfg.state_dir), "x")
         self.assertEqual((new["landed_head"], new["body"], new["batch"]), (HEAD, "fix(app): A11", "app-2"))
         self.assertIn("did not fast-forward", new["block_note"])
+        self.assertIn(f"already holds this round's starting head {HEAD[:12]}", new["block_note"])
 
     def test_a_batch_member_whose_push_did_not_land_resumes_with_no_head_taken_as_landed(self):
         rec = self.blocked(batch="app-2", base="dispatch/batch-app-2", head=HEAD, note=PUSH_NOTE)
@@ -71,12 +72,11 @@ class ResumeBlocked(Base):
 
     def test_the_brief_of_a_resumed_blocked_round_carries_the_block_note(self):
         rec = dispatch_state.new_record("x", "task", "do x", "opus", "high", False, "app", 4)
-        rec.update(lane="dispatch2", retry="reuse", block_note="build lock held by dispatch-y 3m", landed_head=HEAD)
+        rec.update(lane="dispatch2", retry="reuse", block_note=dispatch_retry.block_note({"note": "build lock held by dispatch-y 3m"}))
         with mock.patch("tasks.dispatch_job.brief.build", return_value="brief"),                 mock.patch("tasks.dispatch_job._strays", return_value=""):
             dispatch_job.footer(mock.Mock(), self.cfg, rec, "dispatch2", self.tree)
         text = (self.cfg.state_dir / "tasks" / "x-4.txt").read_text(encoding="utf-8")
         self.assertIn("was blocked: build lock held by dispatch-y 3m", text)
-        self.assertIn(HEAD[:12], text)
 
     def test_the_restart_command_of_a_blocked_job_with_its_worktree_is_resume(self):
         rec = self.blocked(note="x")
@@ -162,16 +162,16 @@ class ReportedWaits(unittest.TestCase):
 
     def test_the_job_env_names_the_wait_folder_and_its_reader_counts_a_reported_wait(self):
         files = dispatch_env.Files(self.folder.parent / "s.json", None, self.folder.parent / "deny.json")
-        self.assertEqual(dispatch_job.wait_dir(files), self.folder)
+        self.assertEqual(dispatch_env.wait_dir(files.deny), self.folder)
         with mock.patch("tasks.dispatch_job.dispatch_env.process_env", return_value={}):
             self.assertEqual(dispatch_job.env(make_config(self.folder.parent), "dispatch1", files)[test_lock.WAIT_DIR],
                              str(self.folder))
-        read = dispatch_job.reported(files, lambda: None)
+        read = dispatch_env.reported(files.deny, lambda: None)
         self.assertIsNone(read())
         with mock.patch.dict(os.environ, {test_lock.WAIT_DIR: str(self.folder)}):
             test_lock.report_wait("test")
         self.assertEqual(read(), "test")
-        self.assertEqual(dispatch_job.reported(files, lambda: "memory")(), "memory")
+        self.assertEqual(dispatch_env.reported(files.deny, lambda: "memory")(), "memory")
 
 
 if __name__ == "__main__":

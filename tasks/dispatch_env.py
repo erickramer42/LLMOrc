@@ -3,9 +3,11 @@
 import json
 import os
 import subprocess
+import time
 from pathlib import Path
 from typing import Callable, NamedTuple, Optional
 
+from agent_tools import test_lock
 from plugin import settings_hooks
 from tasks import dispatch_deny, dispatch_push_guard, job_guard, profile_pin
 from tasks.dispatch_config import Config
@@ -35,6 +37,20 @@ class Files(NamedTuple):
     mcp: Optional[Path]
     deny: Path
     hooks: Optional[Path] = None
+
+
+def wait_dir(deny: Optional[Path]) -> Optional[Path]:
+    """The folder a turn the job runs reports its queue waits in (`test_lock.report_wait`), beside the job's deny file;
+    None with no deny file."""
+    return Path(deny).parent / f"{Path(deny).stem}.waits" if deny else None
+
+
+def reported(deny: Optional[Path], waiting: Callable[[], Optional[str]]) -> Callable[[], Optional[str]]:
+    """The monitor's reader: the wait the state folder shows for the job's worktree, else the one a turn under the job
+    reported in its wait folder, so a queue wait the tickets do not name for the tree still counts toward no budget."""
+    def kind() -> Optional[str]:
+        return waiting() or test_lock.reported_wait(wait_dir(deny), time.time())
+    return kind
 
 
 def main_root(path: Path, run: Callable = subprocess.run) -> Path:
