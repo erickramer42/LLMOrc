@@ -573,6 +573,23 @@ def _add_batch_command(sub) -> None:
     ba.add_argument("--apply", action="store_true", help="merge and verify (default: a dry run)")
 
 
+def _add_lane_open_command(sub) -> None:
+    ln = sub.add_parser("lane", help="`open` runs the start gate on the start file, sets the lane's row, opens the "
+                                     "session in a terminal tab from lanes.json launch (wt.exe on Windows) and records "
+                                     "its pid; `close` refuses unless the row reads idle and the lane holds nothing "
+                                     "unpushed or uncommitted, then stops only the recorded pid and marks the row cleared")
+    ln.add_argument("action", choices=("open", "close"))
+    ln.add_argument("lane", help="the lane's row in the coordination table")
+    ln.add_argument("--project", help="the projects.json project (default: the one with github)")
+    ln.add_argument("--model", help="open: the session's model, as the client takes it")
+    ln.add_argument("--effort", help="open: the session's effort level")
+    ln.add_argument("--start-file", help="open: the start text, opening 'You are <lane>'")
+    ln.add_argument("--task", help="open: the row's task cell (default: the start's text after 'one task:')")
+    ln.add_argument("--cwd", help="open: the session's folder (default: the project root)")
+    ln.add_argument("--dry-run", action="store_true", help="print the gate's answer, the row diff and the launch; "
+                                                           "write, launch and stop nothing")
+
+
 def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     """The command line's parser and its subcommands' names."""
     parser = argparse.ArgumentParser(prog="python -m agent_tools",
@@ -584,6 +601,7 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     _add_range_commands(sub)
     _add_pr_commands(sub)
     _add_lane_commands(sub)
+    _add_lane_open_command(sub)
     _add_report_commands(sub)
     _add_project_commands(sub)
     _add_board_commands(sub)

@@ -1,0 +1,5 @@
+{
+ "client": ["claude", "--model", "{model}", "--effort", "{effort}"],
+ "windows": ["wt.exe", "-w", "{project}-lanes", "{pos}", "new-tab", "--title", "{lane}", "-d", "{cwd}", "{command}"],
+ "linux": ["x-terminal-emulator", "-e", "{command}"]
+}

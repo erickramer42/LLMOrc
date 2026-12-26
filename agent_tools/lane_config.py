@@ -148,6 +148,24 @@ def reap(proj) -> dict:
     return _paths(proj, "reap", numbers=("grace_min",), lists=("keep", "names"))
 
 
+LAUNCH_OS = ("windows", "linux", "macos")
+POS = re.compile(r"^-?\d+,-?\d+$")
+
+
+def launch(proj) -> dict:
+    """The project's optional launch section for `lane open`: windows, linux and macos, each the terminal command (a list of
+    words; {project}, {lane} and {cwd} are filled, {pos} becomes --pos x,y or nothing, {command} becomes the session's
+    command) that opens a tab, client, the session's program and its first words ({model} and {effort} filled; the
+    defaults are in agent_tools/lane_launch.json), and pos, a window's x,y."""
+    section = _paths(proj, "launch", "pos", lists=(*LAUNCH_OS, "client"))
+    if "pos" in section and not POS.match(section["pos"]):
+        raise LaneConfigError(f"lanes.json: launch.pos is x,y in whole numbers, not {section['pos']!r}")
+    bad = next((k for k in LAUNCH_OS if k in section and section[k].count("{command}") != 1), None)
+    if bad:
+        raise LaneConfigError(f"lanes.json: launch.{bad} names {{command}} once, the word the session's command takes")
+    return section
+
+
 def prune(proj) -> dict:
     """The project's optional prune section: archive_dir, where prune saves a dirty worktree's changes (a relative folder is read from the profile folder), branch_days, the age in days past which a branch with no pull request is archived and deleted, and active_hours, how long after its newest change a worktree stays (6)."""
     return _paths(proj, "prune", "archive_dir", numbers=("branch_days", "active_hours"))
