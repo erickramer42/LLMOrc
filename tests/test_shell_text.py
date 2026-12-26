@@ -320,6 +320,27 @@ class ExtraReadingTests(unittest.TestCase):
         self.assertTrue(shell_text.read(quoted(shell_text.MAX_DEPTH)).closed)
 
 
+    def test_the_cap_holds_at_the_cap_whatever_quotes_hold_the_levels(self):
+        push = "git push --force origin x"
+        shapes = {
+            "double": ('eval "$({})"', ""),
+            "single": ("eval '$({})'", ""),
+            "bare": ("echo $({})", ""),
+            "single word beside": ("echo 'a' $({}) 'b'", ""),
+            "single, read wide": ("echo '$({})'", "python -c 1; "),
+            "double, read wide": ('echo "$({})"', "python -c 1; "),
+        }
+        for name, (template, lead) in shapes.items():
+            for depth, refused in ((shell_text.MAX_DEPTH, False), (shell_text.MAX_DEPTH + 1, True), (14, True)):
+                with self.subTest(shape=name, depth=depth):
+                    command = push
+                    for _ in range(depth):
+                        command = template.replace("{}", command)
+                    reading = shell_text.read(lead + command)
+                    self.assertEqual((reading.closed, reading.deep), (not refused, refused))
+                    self.assertIn(push, "\n".join(reading.texts))
+
+
 class HookDeadlineTests(CoordCase):
 
     def hook(self, rules, command):

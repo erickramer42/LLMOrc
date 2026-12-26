@@ -115,9 +115,6 @@ holds their history).
   is refused), so a stop or a hard kill of the step ends it. The job cannot allow breakaway: Git Bash then starts
   every native child outside the job, and the step's tree escapes. A fix starts the runner from outside the job, by
   WMI `Win32_Process.Create` or a parent-process attribute naming a process outside it.
-- **#58** The added reading's depth cap (`MAX_DEPTH`, 8) holds only to about depth 14: the code scan pairs single
-  quotes across levels and `seen` keeps the first, shallower depth a code is found at (`shell_text.read`). Every
-  level is still read and no hit is lost.
 - **#62** The hand-check records (`pr_reviews/*.hand_check.json`) are writable by jobs, which run as the same user:
   the writers refuse a job (`job_guard`), but a job that copies or redirects a file there writes a person's row, and
   a refuted row with source `hand` frees its blocker. It is the same gap as the dispatcher's writable action record

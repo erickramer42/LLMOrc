@@ -836,6 +836,25 @@ def read(command: str, powershell: bool = False) -> Reading:
     return Reading(tuple(dict.fromkeys(texts)), closed)
 
 
+def _nesting(text: str, powershell: bool = False) -> int:
+    """How deep `$(` substitutions nest in text as it is written, whatever quotes hold them: the level of each read above
+    follows the quotes the scan pairs, and a quote pair that spans levels (`'$(echo '$(x)')'`) or a code found again at a
+    shallower level hides a level from it, so this count is the cap's own."""
+    escape = "`" if powershell else "\\"
+    depth = peak = i = 0
+    while i < len(text):
+        if text[i] == escape:
+            i += 2
+        elif text.startswith("$(", i):
+            depth += 1
+            peak = max(peak, depth)
+            i += 2
+        else:
+            depth -= text[i] == ")" and depth > 0
+            i += 1
+    return peak
+
+
 def read_plain(command: str, powershell: bool = False) -> Reading:
     """The live texts of _read, and of each substitution the shell expands in a string it then runs as code or in an
     unquoted heredoc body fed to a shell (where quotes inside do not stop it), each read on its own as a separate command,
@@ -845,7 +864,9 @@ def read_plain(command: str, powershell: bool = False) -> Reading:
     while pending:
         code, depth = pending.pop()
         try:
-            reading, extras = _simple(code) if depth and SIMPLE.fullmatch(code) else _read(code, powershell)
+            if depth + _nesting(code, powershell) > MAX_DEPTH:
+                raise TooDeep()
+            reading, extras =_simple(code) if depth and SIMPLE.fullmatch(code) else _read(code, powershell)
         except TooDeep:
             return Reading(tuple(dict.fromkeys(texts + [code, git_calls(MARKS.sub(" ", code))])), False, True)
         texts += reading.texts
