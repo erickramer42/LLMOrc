@@ -786,7 +786,8 @@ def adr_next_command(args) -> int:
     try:
         proj = review.project(args.project)
         gh = ci.Gh(proj.github)
-        answer = open_claims.adr_next(gh, args.repo or str(proj.root), args.branch, args.dir.rstrip("/") + "/")
+        answer = open_claims.adr_next(gh, args.repo or str(proj.root), args.branch,
+                                      tuple(d.rstrip("/") + "/" for d in args.dir) if args.dir else open_claims.ADR_DIR)
     except (open_claims.ClaimsError, ci.CiError, review.ReviewError, json.JSONDecodeError, KeyError,
             TypeError, ValueError) as exc:
         print(f"cannot find the next ADR number: {exc}", file=sys.stderr)

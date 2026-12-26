@@ -528,7 +528,8 @@ def _add_verify_commands(sub) -> None:
     an.add_argument("--project", help="the projects.json project (default: the one with github)")
     an.add_argument("--repo", help="the project's clone, holding GitHub's main (default: the project's root)")
     an.add_argument("--branch", default="main", help="the branch whose ADRs are taken (default main)")
-    an.add_argument("--dir", default="docs/adr", help="the folder of ADR files (default docs/adr)")
+    an.add_argument("--dir", action="append", help="a folder of ADR files, repeatable (default docs/decisions and "
+                                               "docs/adr)")
     ur = sub.add_parser("ui-run", help="Build an app tree in its worktree, run its desktop app offscreen or its CLI on "
                                        "mock:// and replay:// (never a real adapter), with per-worktree settings, "
                                        "stopped by PID")

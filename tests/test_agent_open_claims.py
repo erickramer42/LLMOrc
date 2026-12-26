@@ -93,6 +93,24 @@ class AdrNextTest(unittest.TestCase):
                 self.assertEqual(out[1:], lines)
                 self.assertEqual(open_claims.adr_status(answer), status)
 
+    def test_the_area_files_under_docs_decisions_set_the_number_and_a_number_on_an_open_branch_is_skipped(self):
+        patch = "@@ -1,0 +1,2 @@\n+## ADR-0073: Taken on a branch\n+text"
+        files = {261: [{"filename": "docs/decisions/dispatch.md", "additions": 2, "deletions": 0, "patch": patch}]}
+        calls = []
+
+        def run(argv, cwd, env):
+            calls.append(argv)
+            if argv[3] == "cat-file":
+                return 0, ""
+            tree = "## ADR-0071: On main\n" + ("## ADR-0072: Only on this branch\n" if argv[7] == "HEAD" else "")
+            return 0, tree
+
+        gh = FakeGh([listed(261, "feat/taken")], files)
+        answer = open_claims.adr_next(gh, "repo", run=run)
+        greps = [c for c in calls if c[3] == "grep"]
+        self.assertTrue(all(c[-2:] == ["docs/decisions/", "docs/adr/"] for c in greps))
+        self.assertEqual((answer.on_main, set(answer.claims), answer.next), ({71, 72}, {73}, 74))
+
     def test_an_adr_file_github_sent_without_its_patch_is_named_and_fails(self):
         files = [dict(f) for f in fixture("pull_281_files.json")]
         for f in files:
@@ -231,7 +249,7 @@ class CliTest(unittest.TestCase):
             status = cli.main(["adr-next", "--project", "havne", "--dir", "docs/adr"])
         self.assertEqual((status, out.getvalue()), (0, f"adr-next: ADR-0072 (main {MAIN[:12]} ends at ADR-0071; "
                                                        "0 more claimed by open pull requests)\n"))
-        self.assertEqual(called.call_args.args[1:], ("r", "main", "docs/adr/"))
+        self.assertEqual(called.call_args.args[1:], ("r", "main", ("docs/adr/",)))
 
     def test_precheck_prints_the_warning_after_the_checks_and_keeps_its_status(self):
         from unittest import mock
