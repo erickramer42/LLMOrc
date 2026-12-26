@@ -424,6 +424,9 @@ def project_build_lock(proj, tree: str, branch: str | None = None, environ: dict
         return None
     if slot and slot not in plan.rules:
         raise TurnError(f"no build slot {slot!r}: the slots lanes.json's turn queues name are {', '.join(sorted(plan.rules))}")
+    if slot and plan.rules[slot].remote:
+        raise TurnError(f"build slot {slot!r} is an ssh slot, which takes only the parity build (ADR-0168): name a slot "
+                        f"on this machine")
     env = dict(os.environ) if environ is None else environ
     q = test_lock.Queue(root, plan.queue, test_lock.who(tree, plan.stale_hours))
     found = _git(tree, "rev-parse", "--abbrev-ref", "HEAD") if branch is None else branch

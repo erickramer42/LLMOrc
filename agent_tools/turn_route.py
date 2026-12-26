@@ -8,7 +8,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from agent_tools import build_lock, build_paths, mutate_changed, precheck, proc_tree, test_lock, turn
+from agent_tools import build_lock, build_paths, build_slots, mutate_changed, precheck, proc_tree, test_lock, turn
 
 ENV = "AGENT_TOOLS_TURN_ROUTE"
 REQUIRED = ("queue", "args", "scope", "plans", "src_env", "sync", "wsl", "run")
@@ -171,7 +171,8 @@ def serve(proj, q: test_lock.Queue, plan: turn.Plan, mode: str, extra: list, top
             f"(turn.slots.{other.rule.name}.counts_in), so it frees no sooner")
         return None
     where = turn.places(top, turn.main_tree(top), tempfile.gettempdir())
-    alt_env = {**env, **{k: turn.expand(v, where) for k, v in other.env.items()}}
+    alt_env = {**env, **{k: turn.expand(v, where) for k, v in other.env.items()},
+               **build_slots.local_env(other)}
     code, out = run_process(cfg.wsl + [cfg.ready], top, alt_env)
     if code:
         say(f"turn: this run stays on the {slot.rule.label()}: the {cfg.queue} queue is not ready "
