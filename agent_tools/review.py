@@ -58,15 +58,26 @@ def _common_dir(where: str) -> str | None:
     return os.path.normcase(os.path.realpath(out.strip())) if proc.returncode == 0 and out.strip() else None
 
 
-def _from_cwd(entries: dict) -> str | None:
-    """The project whose repository (a worktree of it too) holds the working directory."""
-    here = _common_dir(".")
+def _from_cwd(entries: dict, where: str = ".") -> str | None:
+    """The project whose repository (a worktree of it too) holds `where`, the working directory by default."""
+    here = _common_dir(where)
     if here is None:
         return None
     found = [n for n, e in entries.items()
              if isinstance(e, dict) and e.get("github") and e.get("root")
              and _common_dir(str(load_project(n).root)) == here]
     return found[0] if len(found) == 1 else None
+
+
+def project_of_checkout(where: str):
+    """The projects.json project whose repository (a worktree of it too) holds `where`; None when none does."""
+    try:
+        path = projects_path()
+        entries = json.loads(path.read_text(encoding="utf-8")).get("projects", {}) if path.is_file() else {}
+        found = _from_cwd(entries, where)
+        return load_project(found) if found else None
+    except (ProjectError, OSError, json.JSONDecodeError) as exc:
+        raise ReviewError(str(exc)) from None
 
 
 def project(name: str | None, github: bool = True):

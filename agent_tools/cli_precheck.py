@@ -18,6 +18,7 @@ from agent_tools import (
     precheck_pass,
     precheck_skip,
     push_notice,
+    review,
     trunk,
 )
 from agent_tools.cli_lanes import _json, _lane_project
@@ -145,12 +146,17 @@ def _gh(argv):
 
 
 def _precheck_project(args):
-    try:
+    if args.project:
         return _lane_project(args.project, github=False)
-    except lane_config.LaneConfigError:
-        if args.repo and not (args.install_hook or args.pre_push):
-            return None
-        raise
+    try:
+        here = review.project_of_checkout(args.repo or ".")
+    except review.ReviewError as exc:
+        raise lane_config.LaneConfigError(str(exc)) from None
+    if here is not None:
+        return here
+    if args.repo:
+        raise lane_config.LaneConfigError(f"{args.repo} is in no projects.json project: pass --project")
+    return _lane_project(None, github=False)
 
 
 def _install_hook(args, repo: str, project: str) -> int:
