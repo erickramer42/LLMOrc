@@ -11,6 +11,7 @@ from tasks import (
     pr_hosted,
     pr_intent,
     pr_moves,
+    pr_open_items,
     pr_pair,
     pr_patch_id,
     pr_route,
@@ -284,6 +285,9 @@ def reapprove(board: Board, project: str, number: int, gh: Optional[GitHub] = No
                                 ) if labels else _fixes(proj, prior, head, pull, files)
         if say is None:
             say, fields = _carried(board, gh, proj, number, prior, head, pull, why_not)
+    held = pr_open_items.refusal(board, proj, gh, number, head)
+    if held:
+        raise NotEligible(f"no approval carries to {head[:12]}: {held}")
     note = check_attribution(gh, proj, number)
     got = gh.checks(head, proj.unrun_cancels)
     if not got.green:
@@ -294,7 +298,7 @@ def reapprove(board: Board, project: str, number: int, gh: Optional[GitHub] = No
               "created_utc": _now(), "task_id": None, "reapproved_from": prior["head"],
               "concern_files": files,
               "review": {**_post(gh, proj, number, head, APPROVE, say(got.passed_text())),
-                         **pr_rules.rules_of(prior["review"])}}
+                         **pr_rules.rules_of(prior["review"]), **pr_rules.GATED}}
     _note(record, note)
     if stale:
         record["replaced_read"] = stale.get("task_id")

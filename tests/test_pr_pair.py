@@ -104,6 +104,7 @@ class FirstReaderTests(PullTestCase):
                               "client (stdio) (side B).", out["review"]["body"])
                 self.assertEqual(out["review"]["first_readers"]["both"], [[SIDE_B, 0]])
                 self.assertEqual([f["quote"] for f in out["standing"]], [NEW_LINE, ALPHA])
+                self.decide(*(f for f in out["standing"] if f["severity"] == "concern"), number=number)
                 out = pr_review.review(self.board, "demo", number, self.gh,
                                        refuted={SIDE_B: "ten is the limit by design"})
                 self.assertEqual(out["review"]["event"], "APPROVE")

@@ -23,6 +23,7 @@ from tasks import (
     pr_merged,
     pr_modes,
     pr_notify,
+    pr_open_items,
     pr_owner_approval,
     pr_pair,
     pr_ready,
@@ -449,13 +450,18 @@ def _reviewed(board: Board, proj: Project, gh: GitHub, number: int, head: str, p
         return acted
     if record["review"]["event"] == pr_review.APPROVE:
         try:
-            acted = pr_review.recheck(gh, proj, number, head, path, record)
+            acted = (pr_review.recheck(board, gh, proj, number, head, path, record)
+                     or pr_open_items.withdraw(board, proj, gh, number, head, path, record))
         except NotGreen as exc:
             return _not_green("the approval again", exc)
         if acted:
             return acted
     else:
-        acted = pr_reread.step(board, proj, gh, number, path, record)
+        try:
+            acted = (pr_open_items.reapprove(board, proj, gh, number, head, path, record)
+                     or pr_reread.step(board, proj, gh, number, path, record))
+        except NotGreen as exc:
+            return _not_green("the approval once its review items closed", exc)
         if acted:
             return acted
     return f"reviewed: {record['review']['event']} at {head[:12]}"
