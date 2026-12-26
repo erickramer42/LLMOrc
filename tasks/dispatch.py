@@ -1,6 +1,7 @@
 """`python -m tasks dispatch`: plan, fill, status, job, fix, drop, requeue, stop, m68 and nightly for a project's queued roadmap items."""
 
 import argparse
+import contextlib
 import json
 import subprocess
 import sys
@@ -19,6 +20,7 @@ from tasks import (
     dispatch_drop,
     dispatch_end,
     dispatch_env,
+    dispatch_fold,
     dispatch_gate,
     dispatch_hc,
     dispatch_hold,
@@ -36,6 +38,7 @@ from tasks import (
     dispatch_retry,
     dispatch_run,
     dispatch_runtime,
+    dispatch_share,
     dispatch_source,
     dispatch_stale,
     dispatch_state,
@@ -105,9 +108,10 @@ def show_plan(cfg: Config, records: List[dict], say: Say, free: Optional[float],
     queue = queue_of(cfg)
     items, problems = queue.items, queue.problems
     entries, have = dispatch_queue.plan(items, records, cfg.max_jobs, cfg.max_open, free, cfg.min_free_gb,
-                                        dispatch_state.live, machine(cfg), cfg.batch_max, admit, queue.known, queue.landed, cfg.per_area)
+                                        dispatch_state.live, machine(cfg), cfg.batch_max, admit, queue.known, queue.landed, cfg.per_area,
+                                        dispatch_fold.caps(cfg))
     for e in entries:
-        tags = " ".join(w for w in ("safety" if e.item.safety else "", f"area={e.item.area}" if e.item.area else "",
+        tags = " ".join(w for w in ("trunk" if e.item.trunk else "", "safety" if e.item.safety else "", f"area={e.item.area}" if e.item.area else "",
                                            f"after={e.item.after}" if e.item.after else "", f"size={e.item.size}" if e.item.size else "") if w)
         say(f"{e.item.id}: {e.item.model} {e.item.effort} {tags}".rstrip() + (f" -> blocked: {e.blocker}" if e.blocker else " -> starts" + (f" in batch {e.batch}" if e.batch else "")))
         hint = dispatch_suggest.suggest(e.item, records)
@@ -158,7 +162,8 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
             dispatch_batch_run.settle(cfg, records, queue.items, hub, notify or notifier(cfg), say, _waits_retry(records),
                                       queue.landed)
             _skip_stale(cfg, records, say, notify, run, free, machine, admission)
-        entries = show_plan(cfg, records, say, free(), machine, admission.hold)
+        free_now = free()
+        entries = show_plan(cfg, records, say, free_now, machine, admission.hold)
         ready = [e for e in entries if e.blocker is None]
         if not ready:
             return 0
@@ -168,6 +173,11 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
             say(f"fill starts nothing: {exc}")
             return 0
         if dry:
+            try:
+                ready = dispatch_share.take(cfg, ready, records, free_now, others(cfg), say, dry=True)
+            except DispatchError as exc:
+                say(f"fill starts nothing: {exc}")
+                return 0
             for e in ready:
                 stale = dispatch_stale.reason(cfg, e.item, records, run) or admission.landed(e.item)
                 if stale:
@@ -185,20 +195,61 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
         if held:
             say(f"fill starts nothing: {held}")
             return 0
-        started = 0
-        for e in ready:
-            rec = _new(cfg, e.item, records, e.batch)
-            refused = dispatch_source.take(cfg, rec)
-            if refused:
-                say(f"{rec['item']} not started: {refused}")
+        rest = others(cfg)
+        with dispatch_state.start_lock(dispatch_share.share_file().parent / "machine") if rest else contextlib.nullcontext():
+            try:
+                ready = dispatch_share.take(cfg, ready, records, free(), rest, say)
+            except DispatchError as exc:
+                say(f"fill starts nothing: {exc}")
+                return 0
+            return _launch(cfg, ready, records, say, popen)
+
+
+def _launch(cfg: Config, ready: List[dispatch_queue.Entry], records: List[dict], say: Say, popen: Callable) -> int:
+    started = 0
+    for e in ready:
+        rec = _new(cfg, e.item, records, e.batch)
+        refused = dispatch_source.take(cfg, rec)
+        if refused:
+            say(f"{rec['item']} not started: {refused}")
+            continue
+        records.append(rec)
+        if dispatch_run.launch(cfg, rec, popen):
+            started += 1
+            say(f"started {rec['item']} as {rec['lane']}")
+        else:
+            say(f"{rec['item']} blocked: {rec['note']}")
+    return started
+
+
+OTHER_FAILS = (DispatchError, ProjectError, followups.FollowupsError, OSError, ValueError, KeyError, TimeoutError)
+
+
+def others(cfg: Config) -> List[dispatch_share.Other]:
+    """Each other project of the projects file with a dispatch block whose automatic fill runs: its queued items that have a
+    slot of their own and its job records. A project the file does not name shares with none; one that cannot be read has
+    no queued work."""
+    found = dispatch_share.names(cfg.projects_file)
+    out = []
+    for name in found if cfg.project in found else []:
+        if name == cfg.project:
+            continue
+        records: List[dict] = []
+        try:
+            other = dispatch_config.load(name, cfg.projects_file)
+            records = dispatch_state.read_all(other.state_dir)
+            if stop_writes.reason(project=name, repo=other.github) or dispatch_hold.fill_paused(other):
+                out.append(dispatch_share.Other(name, (), tuple(records)))
                 continue
-            records.append(rec)
-            if dispatch_run.launch(cfg, rec, popen):
-                started += 1
-                say(f"started {rec['item']} as {rec['lane']}")
-            else:
-                say(f"{rec['item']} blocked: {rec['note']}")
-        return started
+            queue = queue_of(other)
+            entries, _ = dispatch_queue.plan(queue.items, records, other.max_jobs, other.max_open, None, 0.0, dispatch_state.live,
+                                             None, other.batch_max, dispatch_admit.Admission(other).hold, queue.known,
+                                             queue.landed, other.per_area)
+        except OTHER_FAILS:
+            out.append(dispatch_share.Other(name, (), tuple(records)))
+            continue
+        out.append(dispatch_share.Other(name, tuple(e for e in entries if e.blocker is None), tuple(records)))
+    return out
 
 
 def slot_free(cfg: Config) -> bool:
@@ -208,10 +259,12 @@ def slot_free(cfg: Config) -> bool:
     items = queue.items
     records = dispatch_state.read_all(cfg.state_dir)
     entries, _ = dispatch_queue.plan(items, records, cfg.max_jobs, cfg.max_open, None, 0.0, dispatch_state.live, None, cfg.batch_max,
-                                     dispatch_admit.Admission(cfg).hold, queue.known, queue.landed, cfg.per_area)
+                                     dispatch_admit.Admission(cfg).hold, queue.known, queue.landed, cfg.per_area,
+                                     dispatch_fold.caps(cfg))
     return (bool(dispatch_retry.queued(records) or dispatch_retry.fix_due(records)) or bool(dispatch_retry.lean_due(cfg, records))
             or any(e.blocker is None for e in entries)
-            or dispatch_batch.due(records, items, cfg.batch_max, _waits_retry(records), dispatch_state.live, queue.landed))
+            or dispatch_batch.due(records, items, cfg.batch_max, _waits_retry(records), dispatch_state.live, queue.landed,
+                                dispatch_fold.caps(cfg)))
 
 
 def _waits_retry(records: List[dict]) -> tuple:
@@ -226,7 +279,7 @@ def _skip_stale(cfg: Config, records: List[dict], say: Say, notify, run: Callabl
     while True:
         queue = queue_of(cfg)
         entries, _ = dispatch_queue.plan(queue.items, records, cfg.max_jobs, cfg.max_open, free(), cfg.min_free_gb, dispatch_state.live,
-                                         machine(cfg), cfg.batch_max, admission.hold, queue.known, queue.landed, cfg.per_area)
+                                         machine(cfg), cfg.batch_max, admission.hold, queue.known, queue.landed, cfg.per_area, dispatch_fold.caps(cfg))
         hit = next(((e.item, why) for e in entries if e.blocker is None
                     and (why := dispatch_stale.reason(cfg, e.item, records, run) or admission.landed(e.item))), None)
         if hit is None:

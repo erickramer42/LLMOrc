@@ -13,7 +13,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from agent_tools import lane_gates  # noqa: E402
+from agent_tools import cli_lanes, lane_gates  # noqa: E402
 from tests.test_agent_prune import Case, git  # noqa: E402
 
 HEAD = ["## Sessions", "", "| Session | Task |", "|---|---|"]
@@ -84,6 +84,39 @@ class ClearTests(GateCase):
         self.branch("feat/a", push=False)
         self.rows(("lane2", "feat/a: reading"))
         self.assertIn("1 unpushed commit", lane_gates.clear_problem(self.proj, "lane2"))
+
+
+class SetRowTests(GateCase):
+
+    @property
+    def board(self):
+        return self.root / "state" / "coordination.md"
+
+    def set_row(self, lane, text):
+        err = io.StringIO()
+        args = Namespace(board_command="set-row", project="havne", key=lane, text=text, field=None, apply=True,
+                         dry_run=False, json=False)
+        with mock.patch.object(cli_lanes, "_lane_project", return_value=self.proj), contextlib.redirect_stderr(err):
+            code = cli_lanes.board_command(args)
+        return code, err.getvalue()
+
+    def test_board_set_row_refuses_a_clear_while_the_lane_holds_unpushed_work_with_the_hooks_message(self):
+        folder, _ = self.branch("feat/a")
+        self.rows(("lane2", "feat/a: reading"), ("lane3", "feat/none: idle"))
+        (folder / "scratch.txt").write_text("x", encoding="utf-8")
+        before = self.board.read_text(encoding="utf-8")
+        code, err = self.set_row("lane2", "cleared")
+        self.assertEqual(code, 2)
+        self.assertEqual(err.strip(), lane_gates.clear_problem(self.proj, "lane2"))
+        self.assertEqual(self.board.read_text(encoding="utf-8"), before)
+        self.assertEqual(self.set_row("lane2", "feat/a: still reading")[0], 0)
+        self.assertEqual(self.set_row("lane3", "cleared")[0], 0)
+
+    def test_board_set_row_clears_a_lane_with_nothing_left_and_leaves_a_cleared_row_alone(self):
+        self.branch("feat/a")
+        self.rows(("lane2", "feat/a: reading"))
+        self.assertEqual(self.set_row("lane2", "cleared"), (0, ""))
+        self.assertIn("| lane2 | cleared |", self.board.read_text(encoding="utf-8"))
 
 
 class CommandTests(GateCase):

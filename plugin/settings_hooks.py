@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from typing import List, NamedTuple, Optional, Tuple
 
-SCRIPTS = ("start_gate", "clear_gate","deny_commands", "state_check", "ci_inbox", "premise_loop", "root_clutter", "where_hint", "message_shape", "prompt_alert", "model_gate")
+SCRIPTS = ("start_gate", "clear_gate", "deny_commands", "state_check", "ci_inbox", "premise_loop", "root_clutter", "where_hint", "message_shape", "prompt_alert", "model_gate")
 OURS = re.compile(r"plugin/hooks/(" + "|".join(SCRIPTS) + r")\.py\b")
 EDITS = "Bash|PowerShell|Edit|Write|NotebookEdit|MultiEdit"
 SHELLS = "Bash|PowerShell"

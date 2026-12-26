@@ -16,6 +16,7 @@ from agent_tools import (
     health_report,
     lane_cleanup,
     lane_config,
+    lane_gates,
     lane_status,
     lanes,
     owner,
@@ -76,6 +77,10 @@ def board_command(args) -> int:
         edit = board_rows.plan(proj.root, lane_config.board(lane_config.load(proj)), args.key, args.text,
                               args.field)
         if args.apply or not (args.dry_run or edit.tracked):
+            why = lane_gates.set_row_problem(proj, edit.key, edit.old, edit.new)
+            if why:
+                print(why, file=sys.stderr)
+                return 2
             board_rows.write(edit)
     except (lane_config.LaneConfigError, lane_status.LaneStatusError, OSError, UnicodeDecodeError) as exc:
         what = "set the row" if args.board_command == "set-row" else f"{args.board_command} the board"

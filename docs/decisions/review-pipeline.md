@@ -217,16 +217,3 @@ A flow is what a person reads before one action, such as a consent dialog. ADR-0
 - **Legalese.** The per-string rules add `hereby` and `you acknowledge|agree|understand that`, as `ui-copy` hits with a plain-words fix. A `ui-copy-legalese` warning covers a touched flow that holds two or more risk phrases (at your own risk, without warranty, liability, liable) or one sentence of four words or more repeated across its strings.
 
 Tests pin growth past the budget with the biggest strings, growth inside it, the over-budget note, an untouched flow, each legalese rule, the short repeated label that stays quiet, the config refusal, the row and `qsTr` keys, one risk phrase in each of three key flows staying quiet while two in one flow warn, and a flow without `keys` reading the whole file; each was seen to fail with its change reverted.
-
-## ADR-0178: A Start Never Takes Work Another Lane Holds or Folds Work Unannounced, and a Clear Never Leaves Unpushed Work
-
-Status: Accepted
-Date: 2026-12-26
-
-Two lanes were started on one branch, one start named three pull requests with no sign that was meant, and a lane was marked cleared with commits only on its machine. The start gate (ADR-0138) read only the lane's own row, and nothing read the worktrees. `python -m agent_tools lane-gate start|clear --lane L --project P [--projects-file F]` reads them with git, no model, and the hooks run it with a 90 s limit.
-
-- **Start** (the start text on stdin; run by `start_gate` after the row says cleared). Refused when the text names a branch, a worktree folder or a worktree path that another lane's running row holds (by its lane file, else by what its row names, as `lanes` reads it; a cleared row, the lane's own worktrees and the trunks `dev`, `main` and `master` hold nothing), naming the lane. Refused too when it names more than one pull request (`#N`) or more than one existing branch (a name with a `-`, `/`, `_` or digit, local or on origin) and has no line opening `Fold:`; the refusal counts them and says to send one start each or add `Fold: <why these are one task>`. A closing period ends a name; a longer name or a path does not match it.
-- **Clear** (`clear_gate`, PreToolUse on `Edit|Write|MultiEdit`). An edit of the board file that leaves a lane row cleared (the gate's own rule, `cleared; next: <slug>` included) which the file did not have so, other than the coordinator's, is refused while a worktree the lane holds has commits no remote ref holds or any uncommitted or untracked path, naming each. A lane that holds no worktree clears.
-- **Fail open.** Exit 3, a project with no `lanes.json` or a board it cannot read, a timeout or a failed launch lets the call go, so a broken lanes file never freezes the board; the row check of the start gate still applies. A refusal exits 2 with the reason on stderr.
-
-Tests (`tests/test_agent_lane_gates.py` on real repositories, `tests/test_coord_lane_gates.py` for the hooks) pin the held branch and folder, the lane's own and cleared rows, the trunk, the fold counts and line, each clear reason, the exit codes, and the Edit, Write and MultiEdit forms.

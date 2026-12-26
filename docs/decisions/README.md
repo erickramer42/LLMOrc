@@ -33,6 +33,7 @@ How a dispatcher runs queued roadmap items as headless jobs, each ending merge-r
 - Scheduled Cleanup Sweeps Run From One Portable Command and Print Their Schedule for Each OS (0174)
 - A Project's Build Trees and Compiler Cache Live Under One Root Off the Worktree's Drive (0176)
 - One Command Freezes Every Automated Commit and Pull Request and Thaws It From a Record (0177)
+- Dispatch Fill Shares the Machine Between Projects (0178)
 
 ## [Pull Request Reviews](pr-reviews.md)
 
@@ -107,6 +108,7 @@ How the MCP server is packaged and probed, the web API and dashboard it serves b
 - Job Leases so Several Servers Share One Job Store (0073)
 - One Command Installs LLMOrc Into Another Repository (0119)
 - The Plugin Installs a Project's Coordination Hooks Into Its Client Settings (0138)
+- A Start Never Takes Work Another Lane Holds or Folds Work Unannounced, and a Clear Never Leaves Unpushed Work (0179)
 
 ## [Task Board](task-board.md)
 
@@ -245,7 +247,6 @@ The two local agents, their models, and the deterministic adjudication over thei
 - A Check That Fails the Same Way Again and Again Prints a Prompt to Test the Premise, With No Model (0151)
 - A Start, a Brief and a Report Are Checked for Their Shape, and a Lane's Model Against the Start, With No Model (0159)
 - A UI Flow Has a Word Budget, and Contract Phrasing in Its Strings Is Flagged (0163)
-- A Start Never Takes Work Another Lane Holds or Folds Work Unannounced, and a Clear Never Leaves Unpushed Work (0178)
 
 ## [Review Pipeline Checks](review-pipeline-checks.md)
 

@@ -1,4 +1,4 @@
-"""The start and clear gates' checks on the lanes' worktrees: a start never takes a branch or worktree another lane holds nor folds several pull requests or branches unannounced, and a clear never leaves unpushed or uncommitted work (ADR-0178)."""
+"""The start and clear gates' checks on the lanes' worktrees: a start never takes a branch or worktree another lane holds nor folds several pull requests or branches unannounced, and a clear never leaves unpushed or uncommitted work (ADR-0179)."""
 
 import re
 import sys
@@ -109,6 +109,20 @@ def clear_problem(proj, lane: str, run=None) -> str | None:
         return None
     return (f"denied: {lane} is not clear: {'; '.join(found)}. Have the lane push (or commit and push) first, "
             "then mark the row cleared.")
+
+
+def set_row_problem(proj, lane: str, old: str, new: str, run=None) -> str | None:
+    """Why `board set-row` may not write the new row: it marks the lane cleared (the old row did not) while `clear_problem` finds work left; the coordinator's row and a row already cleared pass."""
+    if not CLEARED.search(new) or CLEARED.search(old):
+        return None
+    rule = getattr(proj, "coordination", None)
+    if rule is not None and lane == rule.coordinator:
+        return None
+    try:
+        return clear_problem(proj, lane, run)
+    except (lane_config.LaneConfigError, lane_status.LaneStatusError, owner.OwnerError, prune.PruneError,
+            OSError, UnicodeDecodeError, ValueError):
+        return None
 
 
 def main(args, load=projects.load_project) -> int:
