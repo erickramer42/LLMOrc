@@ -30,7 +30,7 @@ class CarryTests(PullTestCase):
         super().setUp()
         self.root = self.tmp / "proj"
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
-        self.answer_decided(rec["task_id"], [blocker(severity="concern")])
+        self.answer(rec["task_id"], [blocker(severity="concern")])
         self.assertEqual(pr_review.review(self.board, "demo", 5, self.gh)["review"]["event"],
                          APPROVE)
         self.approval = self.fake.posted[-1]

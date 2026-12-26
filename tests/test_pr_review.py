@@ -14,7 +14,6 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from agent_tools import review_decided  # noqa: E402
 from tasks import kinds, post_text, pr_github, pr_reapprove, pr_review, pr_rules  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.pr_review import APPROVE, COMMENT, REQUEST_CHANGES  # noqa: E402
@@ -195,18 +194,6 @@ class PullTestCase(BoardTestCase):
     def answer(self, task_id, items, note="Read core/a.cpp (full)."):
         self.board.claim(task_id, "lumo")
         self.board.submit_result(task_id, "lumo", items, note)
-
-    def answer_decided(self, task_id, items, note="Read core/a.cpp (full).", kinds=("concern",)):
-        """answer, each item of the kinds decided by the owner (ADR-0158), so it holds no approval (ADR-0175)."""
-        self.answer(task_id, items, note)
-        self.decide(*(i for i in items if i.get("severity") in kinds))
-
-    def decide(self, *items, number=5):
-        """Each item of the pull request decided by the owner (ADR-0158), so it holds no approval (ADR-0175)."""
-        for k, item in enumerate(items):
-            review_decided.save("owner/demo", number, {"file": item["file"], "quote": item["quote"], "id": f"12-25-{k}",
-                                                   "why": "kept as it is", "utc": "2026-12-25T00:00:00Z"},
-                                self.board.dir.parent / "pr_decided")
 
     def configure(self, **fields):
         data = json.loads(self.projects.read_text(encoding="utf-8"))
@@ -515,7 +502,7 @@ class FlowTests(PullTestCase):
         ci = [("none ran", []), ("passed: 1 pending$", [{"context": "ci", "state": "pending"}]),
               ("failed ci=failure$", [{"context": "ci", "state": "failure"}])]
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
-        self.answer_decided(rec["task_id"], [blocker(severity="concern")])
+        self.answer(rec["task_id"], [blocker(severity="concern")])
         for message, statuses in ci:
             with self.subTest(message), mock.patch.dict(self.fake.status, statuses=statuses), \
                     self.assertRaisesRegex(pr_github.NotGreen, message):
@@ -723,7 +710,7 @@ class FlowTests(PullTestCase):
 
     def test_fix_commits_on_concern_files_alone_are_reapproved(self):
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
-        self.answer_decided(rec["task_id"], [blocker(severity="concern")])
+        self.answer(rec["task_id"], [blocker(severity="concern")])
         pr_review.review(self.board, "demo", 5, self.gh)
         fix = self.commit_on(self.head, "core/a.cpp", "int fixed = 1;\n")
         self.fake.pull["head"]["sha"] = fix
@@ -755,7 +742,7 @@ class FlowTests(PullTestCase):
         pr_head = self.commit_on(self.head, "README.md", "pr line\n")
         self.fake.pull["head"]["sha"] = pr_head
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
-        self.answer_decided(rec["task_id"], [blocker(severity="concern")],
+        self.answer(rec["task_id"], [blocker(severity="concern")],
                     note="Read core/a.cpp (full) and README.md (full).")
         self.assertEqual(pr_review.review(self.board, "demo", 5, self.gh)["review"]["event"],
                          APPROVE)

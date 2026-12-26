@@ -127,7 +127,7 @@ class Routes(PullTestCase):
 
     def reapproval(self):
         line, = self.watch()
-        self.answer_decided(line.split()[3], [blocker(severity="concern")])
+        self.answer(line.split()[3], [blocker(severity="concern")])
         self.watch()
         self.push(self.commit_on(self.head, "core/a.cpp", "int fixed = 1;\n"))
 
