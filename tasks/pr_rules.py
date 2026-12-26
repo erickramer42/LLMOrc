@@ -14,7 +14,7 @@ from tasks.quotes import quote_lines
 REVIEW_RULES = "r19"
 SETTLED_RULES = 19
 GATED = {"items_gate": "g1"}
-AFTER_FIRST = "a concern after the first posted review does not hold this one"
+NO_HOLD = "a concern does not hold a review"
 SIDE_B = 2 * kinds.MAX_FINDINGS
 SCOPED = 2 * SIDE_B
 UNREAD_SHOWN = 20
@@ -372,14 +372,6 @@ def pr_records(board: Board, repo: str, number: Optional[int] = None) -> List[Tu
             for p in paths if name.fullmatch(p.name)]
 
 
-def posted_before(board: Board, record: dict) -> bool:
-    """Whether the pull request has a posted review at another head than the record's."""
-    if "repo" not in record or "pr" not in record:
-        return False
-    return any(r.get("review") and r["head"] != record["head"]
-               for _, r in pr_records(board, record["repo"], record["pr"]))
-
-
 def gate_blockers(board: Board, view: dict, labeled: bool) -> Set[int]:
     """The numbers a full read merged into a safety or abi read gives its own
     blockers, SCOPED on, kept or named as also (ADR-0028)."""
@@ -415,7 +407,6 @@ def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
     no_comments = proj.comments_forbidden()
     split_claim = _split_claim(board, view)
     gate = gate_blockers(board, view, labeled)
-    later = posted_before(board, record)
     held: Dict[str, List[dict]] = {"blockers": [], "concerns": []}
     followups = []
     split_notes = []
@@ -428,23 +419,20 @@ def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
             if key == "blockers" and not why and split_claim and (note := split_claim(item)):
                 split_notes.append({**{k: item.get(k) for k in ("finding", "file", "quote")},
                                     "why": note})
-            why = why or (AFTER_FIRST if later and key == "concerns" else None)
+            why = why or (NO_HOLD if key == "concerns" else None)
             (followups.append({**item, "why": why}) if why else held[key].append(item))
     unread = []
     for u in result.get("unverified") or []:
         item = sent(board, view, u)
         if is_new(u["finding"]) and unread_blocker(item, u["why"]):
             unread.append({**item, "why": u["why"]})
-        elif is_new(u["finding"]) and u["finding"] not in confirmed and item:
-            followups.append({**item, "why": f"unverified: {u['why']}"})
+        elif is_new(u["finding"]) and item:
+            followups.append({**item, "why": NO_HOLD if u["finding"] in confirmed else f"unverified: {u['why']}"})
     stand, dropped = _earlier(record, result)
     held["blockers"] += [f for f in stand if f["severity"] == "blocker"]
     for f in stand:
-        if f["severity"] == "concern" and later:
-            if (f["file"], f["quote"]) not in {(r["file"], r["quote"]) for r in followups}:
-                followups.append({**f, "why": AFTER_FIRST})
-        elif f["severity"] == "concern":
-            held["concerns"].append(f)
+        if f["severity"] == "concern" and (f["file"], f["quote"]) not in {(r["file"], r["quote"]) for r in followups}:
+            followups.append({**f, "why": NO_HOLD})
     held_quotes = {u["finding"] for u in unread}
     kept = [u for u in result.get("unverified") or [] if u["finding"] in set(confirmed) | held_quotes]
     return ({**view, "result": {**result, **held, "unverified": kept}},
@@ -453,15 +441,14 @@ def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
              **({"unread_quotes": unread} if unread else {})})
 
 
-def after_first(board: Board, record: dict, view: dict, rows: dict) -> Tuple[dict, dict]:
-    """After the pull request's first posted review, every concern the view
-    still holds (a blocker kept as a concern included) is a follow-up row, so
-    a later head's review holds only blockers."""
+def concern_rows(view: dict, rows: dict) -> Tuple[dict, dict]:
+    """Every concern the view still holds (a blocker kept as a concern
+    included) is a follow-up row, so a review holds only blockers."""
     result = view.get("result") or {}
-    if view["state"] != DONE or not result.get("concerns") or not posted_before(board, record):
+    if view["state"] != DONE or not result.get("concerns"):
         return view, rows
     seen = {(r["file"], r["quote"]) for r in rows["followups"]}
-    moved = [{**c, "why": AFTER_FIRST} for c in result["concerns"]
+    moved = [{**c, "why": NO_HOLD} for c in result["concerns"]
              if (c["file"], c["quote"]) not in seen]
     return ({**view, "result": {**result, "concerns": []}},
             {**rows, "followups": rows["followups"] + moved})

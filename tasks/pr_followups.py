@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
 from agent_tools import followups, roadmap
-from tasks import pr_review
+from tasks import pr_review, pr_rules
 from tasks.board import Board, TaskError
 from tasks.projects import Project, ProjectError
 
@@ -35,6 +35,26 @@ def posted(record: dict) -> List[dict]:
         for f in review.get("followups") or []:
             if f.get("file") and (f["file"], f.get("quote") or "") not in seen:
                 seen.add((f["file"], f.get("quote") or ""))
+                out.append(f)
+    return out
+
+
+def other_heads(board: Board, proj: Project, record: dict, number: int, merge: str) -> List[dict]:
+    """The follow-ups posted at the pull request's other heads whose quote is still at the merge commit, less those
+    the merged head's record already has or a blocker holding there names: a concern holds no review (ADR-0176), so
+    one a later read was silent on is still a roadmap item."""
+    seen = {(f["file"], f.get("quote") or "") for f in posted(record)}
+    seen |= {(f["file"], f["quote"]) for f in record.get("standing") or [] if f.get("severity") == "blocker"}
+    out = []
+    for _, other in pr_rules.pr_records(board, proj.github, number):
+        if other.get("head") == record.get("head"):
+            continue
+        for f in posted(other):
+            key = (f["file"], f.get("quote") or "")
+            if key in seen or not key[1] or not proj.tracked(merge, f["file"]):
+                continue
+            if pr_review.line_of(proj.show(merge, f["file"]), key[1]) is not None:
+                seen.add(key)
                 out.append(f)
     return out
 
@@ -183,12 +203,15 @@ def step(board: Board, project: str, pull: dict, number: int,
     except (OSError, ValueError) as exc:
         raise Retry(f"cannot read the record of #{number} at {pull['head'][:12]}: {exc}") from None
     found = posted(record)
-    if not found:
+    if not found and not any(r.get("head") != pull["head"] for _, r in pr_rules.pr_records(board, proj.github, number)):
         return []
     merge = pull.get("merge_sha") or ""
     if not merge:
         raise Retry(f"#{number} has no merge commit yet")
     _merge_commit(proj, merge)
+    found += other_heads(board, proj, record, number, merge)
+    if not found:
+        return []
     located, gone = places(proj, found, merge, pull["head"])
     try:
         cfg = (config or followups.load_config)(project)

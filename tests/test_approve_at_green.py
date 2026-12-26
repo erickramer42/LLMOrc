@@ -321,7 +321,8 @@ class ApproveAtGreenTests(PullTestCase):
         self.fake.pull["labels"] = [{"name": "safety"}]
         first, = pr_watch.watch_once(self.board, "demo", self.gh)
         self.answer(first.split()[3], [blocker(severity="concern")])
-        self.assertIn("posted: COMMENT", pr_watch.watch_once(self.board, "demo", self.gh)[0])
+        with mock.patch.object(pr_review, "_label_holds", return_value=(COMMENT, "Held for this test.", [], [])):
+            self.assertIn("posted: COMMENT", pr_watch.watch_once(self.board, "demo", self.gh)[0])
         text = "A robust blocker."
         held = post_text.TextHeld(f"the REQUEST_CHANGES review at {self.head[:12]}", text,
                                   post_text.prose_tells.check_review(text))
@@ -336,12 +337,15 @@ class ApproveAtGreenTests(PullTestCase):
         self.fake.pull["labels"] = [{"name": "safety"}]
         first, = pr_watch.watch_once(self.board, "demo", self.gh)
         self.answer(first.split()[3], [blocker(severity="concern", claim="A robust counter.")])
-        self.assertIn("held: text check: the COMMENT review", pr_watch.watch_once(self.board, "demo", self.gh)[0])
+        held = mock.patch.object(pr_review, "_label_holds", return_value=(COMMENT, "Held for this test.", [], []))
+        with held:
+            self.assertIn("held: text check: the COMMENT review", pr_watch.watch_once(self.board, "demo", self.gh)[0])
         self.assertEqual((self.go(), self.fake.posted), (1, []))
         self.assertIn(f"the COMMENT review at {self.head[:12]} is held for its text", self.sent[-1][1])
         pr_watch.hold(self.board, "demo", 5, None)
         records = self.board.dir.parent
-        self.assertIn("posted: COMMENT", pr_watch.watch_once(self.board, "demo", self.gh)[0])
+        with held:
+            self.assertIn("posted: COMMENT", pr_watch.watch_once(self.board, "demo", self.gh)[0])
         self.assertEqual(self.go(), 0)
         self.assertEqual((post_text.entry(records, "demo", 5), post_text.holding(records, "demo", 5, self.head)),
                          (None, None))

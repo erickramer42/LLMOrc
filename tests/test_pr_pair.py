@@ -103,7 +103,8 @@ class FirstReaderTests(PullTestCase):
                 self.assertIn("read by two first readers, `havne-sub-1` (side A) and a local MCP "
                               "client (stdio) (side B).", out["review"]["body"])
                 self.assertEqual(out["review"]["first_readers"]["both"], [[SIDE_B, 0]])
-                self.assertEqual([f["quote"] for f in out["standing"]], [NEW_LINE, ALPHA])
+                self.assertEqual([f["quote"] for f in out["standing"]], [NEW_LINE])
+                self.assertIn(ALPHA, [f["quote"] for f in out["review"]["followups"]])
                 out = pr_review.review(self.board, "demo", number, self.gh,
                                        refuted={SIDE_B: "ten is the limit by design"})
                 self.assertEqual(out["review"]["event"], "APPROVE")

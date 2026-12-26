@@ -124,7 +124,7 @@ replies and the pool's prompt `wp6` their header.
 
 ## ADR-0035: Only a Blocker Requests Changes on a Safety or ABI Pull Request; Its Concerns Go to the Owner
 
-Status: Accepted
+Status: Accepted; its concerns for the owner superseded by ADR-0092 (amended 2026-12-26): they are follow-ups
 Date: 2026-12-05
 Supersedes: ADR-0013
 
@@ -208,24 +208,24 @@ is not a directive or a one-line trap. A finding like that cannot be acted on an
 
 `review_rules` `r12`; `second_read` `sr4`; `large_diff_read` `ld10`.
 
-## ADR-0092: After the First Posted Review, Every Concern Is a Follow-Up
+## ADR-0092: No Concern Holds a Review; Every Concern Is a Follow-Up
 
-Status: Accepted
+Status: Accepted; amended 2026-12-26 (the owner, from Havne #486's review: from the first review on)
 Date: 2026-12-14
 
-Each push got a fresh read that found concerns in code the author already answered, so held concerns made a later
-review a COMMENT, or on a `safety` or `abi` pull request a hold for the owner, round after round, with no blocker.
+Each push got a fresh read that found concerns in code the author already answered, so held concerns made a review a
+COMMENT, or on a `safety` or `abi` pull request a hold for the owner, round after round, with no blocker.
 
-- **The rule.** Once a pull request has a posted review at any head, every concern at a later head, new or repeated
-  (a stood earlier finding included), is a follow-up row with the reason "a concern after the first posted review does
-  not hold this one". It posts under "Follow-ups (these do not hold this review):" (ADR-0036). A concern the other
-  follow-up rules already name keeps its own reason. A blocker a check, a hosted check or a hand check kept as a
-  concern is one too, so a later head's review holds only blockers.
-- **What stays.** The first review keeps its concerns, which the approval's body names (ADR-0175), and a
-  blocker or an unverified finding holds as before. A read
-  with no blocker then takes the no-concern path: on a `safety` or `abi` pull request no concern is left to go to the
-  owner (ADR-0035), so the read approves when every changed file was read in full. A concern confirmed by hand still
-  goes to the owner.
+- **The rule.** Every concern at every head, the first included, is a follow-up row with the reason "a concern does not
+  hold a review": a new or repeated one (a stood earlier finding included), a blocker a check, a hosted check or a hand
+  check kept as a concern, and an unverified concern confirmed by hand. It posts under "Follow-ups (these do not hold
+  this review):" (ADR-0036). A concern another follow-up rule names keeps its own reason. A review holds only blockers.
+- **No owner hold.** ADR-0035's COMMENT giving concerns to the owner no longer posts: a `safety` or `abi` read with no
+  blocker approves once the full-read rule passes. No concern stands, so an author's reply re-reads none (ADR-0013).
+- **The roadmap.** With the project's `review_followups` on, a merge writes the merged head's rows (ADR-0143) and each
+  row posted at another head whose quote is still at the merge commit, so a concern a later read was silent on lands.
+- **What stays.** Every round still reads the whole pull request; blockers, unverified quotes, the full-read rule, the
+  rounds and the size limits are unchanged. Records are not rewritten; review rules stay `r19`.
 
 `review_rules` `r13`.
 

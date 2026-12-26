@@ -77,14 +77,15 @@ class GateTests(PullTestCase):
         self.assertEqual(len(got["items_hold"]["items"]), 1)
         self.assertTrue(got["items_hold"]["items"][0].startswith("thread "))
 
-    def test_a_concern_of_an_earlier_head_a_later_full_read_is_silent_on_is_listed_and_approves(self):
-        self.assertEqual(self.reviewed([CONCERN])["event"], APPROVE)
+    def test_a_concern_of_an_earlier_head_is_a_follow_up_there_and_a_later_full_read_approves(self):
+        first = self.reviewed([CONCERN])
+        self.assertEqual(first["event"], APPROVE)
+        self.assertEqual([f["claim"] for f in first["followups"]], [CONCERN["claim"]])
         self.fake.pull["head"]["sha"] = self.head = self.commit_on(self.head, "core/a.cpp", "int later = 1;\n")
         with mock.patch.object(pr_review.pr_rules, "plan", return_value={"read": "full", "round": 2}):
             got = self.reviewed()
         self.assertEqual(got["event"], APPROVE)
-        self.assertIn(pr_open_items.LISTED, got["body"])
-        self.assertIn(f"- `core/a.cpp:2` (concern): {CONCERN['claim']}", got["body"])
+        self.assertNotIn(pr_open_items.LISTED, got["body"])
         self.assertNotIn("items_hold", got)
 
 
