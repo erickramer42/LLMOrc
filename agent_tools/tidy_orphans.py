@@ -1,17 +1,14 @@
 """Orphan folders and loose files under a repository's agent worktrees folder, with the build trees their links point to (ADR-0156)."""
 
 import os
-import shutil
 import stat
 import subprocess
-import sys
 from pathlib import Path
 
-from agent_tools import owner, prune
+from agent_tools import owner, prune, tidy_builds, tree_links
 from tasks import stop_writes
 
 FOLDER = Path(".claude") / "worktrees"
-RMTREE_HANDLER = "onexc" if sys.version_info >= (3, 12) else "onerror"
 
 
 def _junction(path: str) -> bool:
@@ -60,9 +57,16 @@ def _target(link: str, name: str, root: Path) -> str | None:
     return target if os.path.normcase(name) in names else None
 
 
-def _inspect(path: Path, root: Path) -> tuple[str, float, list[str]]:
-    """Why the folder stays (empty when it holds only links and files), its newest time, the build trees its links name."""
-    newest, builds = path.lstat().st_mtime, []
+def _real(entry: os.DirEntry, now: float) -> str:
+    size = tree_links.tree_size(entry.path)
+    age = (now - tree_links.newest(entry.path)) / 86400
+    return f"holds the real folder {entry.name} ({tidy_builds.gb(size)}, changed {age:.0f} days ago)"
+
+
+def _inspect(path: Path, root: Path, trees: tuple | None = None, now: float = 0.0) -> tuple[str, float, list[str]]:
+    """Why the folder stays (empty when it holds only links and files), its newest time, the build trees its links name;
+    with `trees`, a real build tree there is no source and is left to its own rule, the folder staying."""
+    newest, builds, kept = path.lstat().st_mtime, [], 0
     for entry in _entries(path):
         full = entry.path
         newest = max(newest, os.lstat(full).st_mtime)
@@ -72,11 +76,16 @@ def _inspect(path: Path, root: Path) -> tuple[str, float, list[str]]:
                 builds.append(found)
                 newest = max(newest, os.lstat(found).st_mtime)
         elif entry.is_dir(follow_symlinks=False):
-            return f"holds the real folder {entry.name}", newest, builds
+            if trees is not None and tidy_builds.is_build(entry.name, full, trees):
+                kept += 1
+                continue
+            return _real(entry, now), newest, builds
+    if kept:
+        return f"holds {kept} build tree{'s' * (kept != 1)} (listed apart) and files that stay", newest, builds
     return "", newest, builds
 
 
-def scan(root: Path, days: int, now: float, run) -> list[tuple[str, str, str, bool, str, list[str]]]:
+def scan(root: Path, days: int, now: float, run, trees: tuple | None = None) -> list[tuple[str, str, str, bool, str, list[str]]]:
     """(kind, name, path, act, reason, builds) for each folder and loose file directly in the agent worktrees folder that git does not list."""
     folder = root / FOLDER
     if not folder.is_dir():
@@ -90,7 +99,7 @@ def scan(root: Path, days: int, now: float, run) -> list[tuple[str, str, str, bo
         folded = entry.is_dir(follow_symlinks=False) and not _is_link(entry.path)
         kind = "orphan" if folded else "loose"
         try:
-            why, newest, builds = _inspect(path, root) if folded else ("", path.lstat().st_mtime, [])
+            why, newest, builds = _inspect(path, root, trees, now) if folded else ("", path.lstat().st_mtime, [])
         except OSError as exc:
             found.append((kind, entry.name, entry.path, False, f"cannot read it: {exc}", []))
             continue
@@ -105,11 +114,6 @@ def scan(root: Path, days: int, now: float, run) -> list[tuple[str, str, str, bo
         else:
             found.append((kind, entry.name, entry.path, True, f"a loose file unchanged for {age:.0f} days", []))
     return found
-
-
-def _writable(func, path, _):
-    os.chmod(path, stat.S_IWRITE)
-    func(path)
 
 
 def _unlink(path: str) -> None:
@@ -145,7 +149,7 @@ def _remove(item, root: Path, run) -> str:
         _unlink(entry.path)
     os.rmdir(path)
     for found in builds:
-        shutil.rmtree(found, **{RMTREE_HANDLER: _writable})
+        tree_links.remove_tree(found)
     return f"removed orphan {item.name} and {len(builds)} build tree{'s' * (len(builds) != 1)}"
 
 

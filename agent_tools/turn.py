@@ -14,6 +14,7 @@ from typing import Optional
 
 from agent_tools import (
     VERSION,
+    build_home,
     build_lock,
     build_paths,
     build_slots,
@@ -414,7 +415,9 @@ def project_build_lock(proj, tree: str, branch: str | None = None, environ: dict
     env = dict(os.environ) if environ is None else environ
     q = test_lock.Queue(root, plan.queue, test_lock.who(tree, plan.stale_hours))
     found = _git(tree, "rev-parse", "--abbrev-ref", "HEAD") if branch is None else branch
-    return slot_lock(q, plan, env, plan.rules[slot or build_slots.DEFAULT], priority=_priority(q, found, env))
+    lock = slot_lock(q, plan, env, plan.rules[slot or build_slots.DEFAULT], priority=_priority(q, found, env))
+    build_home.attach(lock, proj, tree, build_lock.say_stderr)
+    return lock
 
 
 def unbuilt(q: test_lock.Queue, plan: Plan, mode: str, extra: list[str], cwd: str, branch: str, env: dict,
@@ -483,6 +486,7 @@ def command(args, proj, route=None) -> int:
     branch = _git(top, "rev-parse", "--abbrev-ref", "HEAD")
     q = test_lock.Queue(root, plan.queue, test_lock.who(top, plan.stale_hours))
     slot = slot_lock(q, plan, env)
+    build_home.attach(slot, proj, top, build_lock.say_stderr)
     if args.result:
         Path(args.result).unlink(missing_ok=True)
     run = Run(mode)

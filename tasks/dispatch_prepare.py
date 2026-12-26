@@ -125,10 +125,10 @@ def prepare(cfg: Config, proj, rec: dict, tree: Path, run: Callable = subprocess
 
 def execute(cfg: Config, proj, rec: dict, tree: Path, run: Callable) -> str:
     words = argv(cfg, tree, run)
-    with _slot(proj, tree, rec):
+    with _slot(proj, tree, rec) as slot:
         try:
             done = run(words, cwd=str(tree), capture_output=True, text=True, encoding="utf-8", errors="replace",
-                       timeout=cfg.prepare.timeout_min * 60, env=process_env(cfg))
+                       timeout=cfg.prepare.timeout_min * 60, env={**process_env(cfg), **getattr(slot, "env_extra", {})})
         except subprocess.TimeoutExpired:
             raise Failed(f"dispatch.prepare ({words[0]}) ran over {cfg.prepare.timeout_min} min in {tree}: raise timeout_min or fix the command") from None
         except (OSError, subprocess.SubprocessError) as exc:
