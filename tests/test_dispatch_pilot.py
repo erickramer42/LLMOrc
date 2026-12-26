@@ -427,7 +427,10 @@ class Retry(unittest.TestCase):
         self.assertEqual(calls[-1][-1], "origin/dispatch/x")
         calls.clear()
         dispatch_job.make_worktree(self.cfg, job(kind="task", retry="resume", round=1), run)
-        self.assertEqual(calls[-1][-1], "dispatch/x")
+        add = next(c for c in calls if "add" in c)
+        self.assertEqual(add[-1], "dispatch/x")
+        self.assertEqual(calls[calls.index(add) + 1:][0][-2:], ["origin", "dispatch/x"])
+        self.assertEqual(calls[-1][-3:], ["merge", "--ff-only", "origin/dispatch/x"])
 
     def test_an_earlier_worktree_with_work_or_a_lock_is_never_removed(self):
         old = self.root / "old"

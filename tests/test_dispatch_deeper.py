@@ -171,8 +171,8 @@ class BudgetFix(Base):
             text = dispatch_job.footer(None, self.cfg, task, "dispatch1", self.tree)
         self.assertIn(f"said what is left: {LEFT}", text)
 
-    def test_a_continued_fix_round_moves_its_kept_tree_to_the_remote_head_when_it_can(self):
-        for kind, merge_fails, moved in (("fix", False, True), ("fix", True, True), ("task", False, False)):
+    def test_a_continued_round_of_either_kind_moves_its_kept_tree_to_the_remote_head_when_it_can(self):
+        for kind, merge_fails, moved in (("fix", False, True), ("fix", True, True), ("task", False, True), ("task", True, True)):
             with self.subTest(kind=kind, merge_fails=merge_fails):
                 calls = []
 
@@ -184,6 +184,18 @@ class BudgetFix(Base):
                 merged = [c for c in calls if c[:3] == ["git", "-C", str(self.tree)] and c[3:] == ["merge", "--ff-only", "origin/dispatch/x"]]
                 fetched = [c for c in calls if "fetch" in c and c[-1] == "dispatch/x"]
                 self.assertEqual((bool(merged), bool(fetched)), (moved, moved))
+
+    def test_a_kept_tree_that_has_diverged_from_the_remote_head_is_named_on_stderr(self):
+        import io
+        from contextlib import redirect_stderr
+
+        def git(cmd, **kw):
+            return completed("", 1 if "merge" in cmd else 0, "fatal: Not possible to fast-forward, aborting.")
+        rec = job(kind="task", retry="reuse", prev_worktree=str(self.tree), pr=None)
+        err = io.StringIO()
+        with redirect_stderr(err):
+            self.assertEqual(dispatch_job.make_worktree(self.cfg, rec, git), self.tree)
+        self.assertIn("could not be moved to origin/dispatch/x", err.getvalue())
 
 
 class FixModel(Base):
