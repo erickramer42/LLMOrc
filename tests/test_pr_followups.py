@@ -84,6 +84,19 @@ class FollowupBulletTests(PullTestCase):
         self.assertEqual(self.merge(), [])
         self.assertEqual(self.path.read_text(encoding="utf-8"), ROADMAP)
 
+    def test_an_earlier_head_s_follow_up_lands_while_its_quote_is_at_the_merge_commit(self):
+        self.post([])
+        other = "a" * 40
+        where = pr_review.record_path(self.board, "owner/demo", 7, other)
+        where.write_text(json.dumps({"pr": 7, "head": other, "standing": [], "review": {
+            "id": 9, "event": "APPROVE", "followups": [
+                followup(why="a concern does not hold a review"),
+                followup(finding=2, quote="int gone = 1;", claim="gone is unused.")]}}), encoding="utf-8")
+        self.assertEqual(self.merge(), ["#7 follow-ups: #7 added 1 of 1 to roadmap.md"])
+        [got] = self.bullets()
+        self.assertIn("tick() drops the ticks past ten.", got)
+        self.assertEqual(self.merge(), ["#7 follow-ups: #7 added 0 of 1 to roadmap.md, 1 already open"])
+
     def test_the_switch_off_adds_none(self):
         self.configure(review_followups="off")
         self.post([followup()])
