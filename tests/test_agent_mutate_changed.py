@@ -3,6 +3,7 @@
 import clean_env  # noqa: F401  # isort: skip
 import json
 import os
+import re
 import shlex
 import sys
 import unittest
@@ -28,13 +29,15 @@ cmd = sys.argv[1]
 if cmd == "selftest":
     raise SystemExit(ctl.get("selftest", 0))
 if cmd == "plan":
-    pathlib.Path(sys.argv[4]).write_text(json.dumps([{}] * ctl["lines"]), encoding="utf-8")
+    pathlib.Path(sys.argv[4]).write_text(json.dumps(ctl.get("entries") or [{}] * ctl["lines"]), encoding="utf-8")
     print("\\n".join(ctl.get("plan_out", [])))
     raise SystemExit(ctl.get("plan", 0))
 print("\\n".join(ctl.get("judge_out", [])))
 raise SystemExit(ctl.get("judge", 0))
 """
 MUT_LINES = HEAD + """note("mut_lines", os.getcwd(), [os.path.isdir(ctl["lock"]), os.path.isdir(ctl["build"])], *sys.argv[1:])
+if "plan_copy" in ctl:
+    pathlib.Path(ctl["plan_copy"]).write_text(pathlib.Path(sys.argv[sys.argv.index("--plan") + 1]).read_text(encoding="utf-8"), encoding="utf-8")
 if "out" in ctl:
     pathlib.Path(sys.argv[sys.argv.index("--out") + 1]).write_text(ctl.get("out_raw") or json.dumps(ctl["out"]), encoding="utf-8")
 print(ctl.get("lines_log", ""))
@@ -89,7 +92,7 @@ class MutateCase(ProjectCase):
                   "python": shlex.quote(Path(sys.executable).as_posix()),
                   "sync": [sys.executable, str(self.fake / "sync.py")],
                   "wsl": [sys.executable, str(self.fake / "wsl.py")],
-                  "vcan_check": "vcan-check", "vcan_fix": "bash {main}/linux.sh vcan"} | change
+                  "vcan_check": "vcan-check", "vcan_fix": "bash {main}/linux.sh vcan", "device": "vcan0"} | change
         turn = {"queues": {"linux": {"test": ["t"], "env": {"HAVNE_WSL_SRC": self.root.as_posix()}}}}
         self.write_lanes(LANES | {"turn": turn, "status": {"verify_dir": str(self.state)}, "mutate": mutate})
 
@@ -211,6 +214,53 @@ class RunTests(MutateCase):
         self.assertEqual(self.calls()[1][2], git(self.root, "rev-parse", "HEAD~1"))
 
 
+class DeviceTests(MutateCase):
+    ENTRIES = [{"file": "core/src/can.cpp", "line": 4, "cands": ["SocketCanBusTest.Opens"], "remaining": []},
+               {"file": "core/src/a.cpp", "line": 3, "cands": ["ParserTest"], "remaining": []},
+               {"file": "core/src/b.cpp", "line": 9, "cands": ["ParserTest"], "remaining": ["SimBusTest"]}]
+
+    def setUp(self):
+        super().setUp()
+        self.lanes(device_tests=[r"^(SocketCanBus|SimBus)Test(\.|$)"])
+        self.copy = self.dir / "plan-seen.json"
+
+    def test_a_down_device_skips_only_the_lines_whose_tests_need_it_and_the_rest_still_run(self):
+        skips = ["skipped, vcan0 is down: core/src/can.cpp:4 (needs SocketCanBusTest.Opens)",
+                 "skipped, vcan0 is down: core/src/b.cpp:9 (needs SimBusTest)"]
+        for name, judged, rc, last in (
+                ("the rest clean", CLEAN, 3, r"incomplete: 2 of 3 lines skipped; run `bash .*linux\.sh vcan`"),
+                ("a survivor in the rest", SURVIVOR, 1, "^2 lines planned, 2 judged, 1 survived$")):
+            with self.subTest(name):
+                self.ctl(**judged | {"vcan": 1, "entries": self.ENTRIES, "plan_copy": str(self.copy)})
+                status, out, err = self.mutate()
+                self.assertEqual((status, err), (rc, ""))
+                self.assertEqual([c[0] for c in self.calls()[-4:]], ["vcan", "sync", "mut_lines", "mut_gate"])
+                self.assertEqual(json.loads(self.copy.read_text(encoding="utf-8")), self.ENTRIES[1:2])
+                lines = out.splitlines()
+                self.assertTrue(set(skips) <= set(lines))
+                self.assertRegex(lines[-1] if rc == 1 else lines[-2], last)
+
+    def test_json_names_each_skipped_line_with_the_tests_that_need_the_device(self):
+        self.ctl(**CLEAN | {"vcan": 1, "entries": self.ENTRIES})
+        status, out, _ = self.mutate("--json")
+        self.assertEqual(status, 3)
+        self.assertEqual(json.loads(out)["skipped"],
+                         [{"file": "core/src/can.cpp", "line": 4, "tests": ["SocketCanBusTest.Opens"]},
+                          {"file": "core/src/b.cpp", "line": 9, "tests": ["SimBusTest"]}])
+
+    def test_every_line_needing_the_device_runs_no_copy_and_no_mutation(self):
+        self.ctl(**CLEAN | {"vcan": 1, "entries": [self.ENTRIES[0]]})
+        status, out, _ = self.mutate()
+        self.assertEqual(status, 3)
+        self.assertEqual(self.names(), ["mut_gate", "mut_gate", "vcan"])
+        self.assertIn("skipped, vcan0 is down: core/src/can.cpp:4 (needs SocketCanBusTest.Opens)", out)
+
+    def test_an_up_device_mutates_every_line(self):
+        self.ctl(**CLEAN | {"entries": self.ENTRIES, "plan_copy": str(self.copy)})
+        self.assertEqual(self.mutate()[0], 0)
+        self.assertEqual(json.loads(self.copy.read_text(encoding="utf-8")), self.ENTRIES)
+
+
 class CannotRunTests(MutateCase):
     def fails(self, ctl, says, ran, *extra):
         self.ctl(**CLEAN | ctl)
@@ -271,7 +321,9 @@ class ConfigTests(MutateCase):
     def test_each_bad_mutate_section_is_refused_with_the_fix(self):
         cases = [({"queue": ""}, "queue is a non-empty string"), ({"sync": []}, "sync is a non-empty list"),
                  ({"jobs": 0}, "jobs is a whole number"), ({"cap": True}, "cap is a whole number"),
-                 ({"wsl": ["wsl.exe", "{lane}"]}, r"names \{lane\}"), ({"extra": 1}, "has extra; it takes")]
+                 ({"wsl": ["wsl.exe", "{lane}"]}, r"names \{lane\}"), ({"extra": 1}, "has extra; it takes"),
+                 ({"device_tests": ["("]}, "device_tests has a bad regex"),
+                 ({"device_tests": []}, "device_tests is a non-empty list of regexes")]
         for change, says in cases:
             with self.subTest(says):
                 self.lanes(**change)
@@ -301,7 +353,11 @@ class ConfigTests(MutateCase):
 
     def test_havnes_lanes_json_mutate_section_loads(self):
         cfg = mutate_changed.load_config(SimpleNamespace(profile=REPO_ROOT / "profiles" / "havne"))
-        self.assertEqual((cfg.queue, cfg.src_env, cfg.wsl[0]), ("linux", "HAVNE_WSL_SRC", "wsl.exe"))
+        self.assertEqual((cfg.queue, cfg.src_env, cfg.wsl[0], cfg.device), ("linux", "HAVNE_WSL_SRC", "wsl.exe", "vcan0"))
+        for name, bound in (("SocketCanBusTest.Opens", True), ("SimCarBusTest", True), ("IsoTpConformanceTest.Frames", True),
+                            ("SocketCanTest.Parses", False), ("SocketCanSendTest", False), ("SimTest", False)):
+            with self.subTest(name):
+                self.assertEqual(any(re.search(p, name) for p in cfg.device_tests), bound)
 
     def test_a_windows_path_is_mounted_as_wsl_does_and_others_are_kept(self):
         for text, want in (("E:/src/x", "/mnt/e/src/x"), ("c:/work/a b", "/mnt/c/work/a b"),

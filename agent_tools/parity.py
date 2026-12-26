@@ -1,5 +1,6 @@
 """A project's CI-first checks run before a push: affected suites with coverage, the diff-coverage judge, the mutation gate, a warn-then-block mode and a log of each local result beside CI's."""
 
+import hashlib
 import json
 import os
 import re
@@ -7,13 +8,14 @@ import shlex
 import shutil
 import sys
 import tempfile
-from dataclasses import replace
+import time
+from dataclasses import asdict, replace
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
-from agent_tools import affected, build_lock, mutate_changed, precheck, turn
+from agent_tools import affected, build_lock, mutate_changed, precheck, precheck_hook, precheck_pass, turn
 from agent_tools.parity_config import COMPARED, STEPS, Evidence
 from agent_tools.precheck import Result
 
@@ -103,23 +105,36 @@ def _judge(repo: str, base: str, head: str, section: dict, report: Path, run: pr
     return Result("diff-coverage", "pass" if code == 0 else "fail", _tail(out) if code else [_tail(out)[-1] if out.strip() else "judged"])
 
 
+def mutate_scope(proj, cfg: mutate_changed.Config, section: dict) -> dict:
+    """What a mutation pass depends on besides the tree: the project, a sha256 of its gate settings and safety area, the
+    tool's root."""
+    text = json.dumps({"mutate": asdict(cfg), "paths": section.get("mutate_paths", section["paths"])}, sort_keys=True)
+    return {"project": getattr(proj, "name", ""), "config": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+            "tool": precheck_hook.own_root()}
+
+
 def mutate_check(proj, repo: str, base: str, section: dict, head: str = "HEAD", run: precheck.Runner = precheck.run_process,
-                 free_gb: Callable[[], Optional[float]] = build_lock.system_free_gb) -> Result:
+                 free_gb: Callable[[], Optional[float]] = build_lock.system_free_gb,
+                 clock: Callable[[], float] = time.time) -> Result:
     """The project's mutation gate on the range's changed safety-area files (ADR-0136, ADR-0142): skipped with one line
-    when none changed or free memory is under the floor, bounded by mutate_stop_after; a survivor fails, with the test to
-    add, and an unjudged line warns."""
+    when none changed or free memory is under the floor, bounded by mutate_stop_after, not run again when this tree and
+    merge base passed under the same settings in the last day; a survivor fails, with the test to add, and an unjudged
+    or skipped line warns."""
     try:
         cfg = mutate_changed.load_config(proj)
         files = judged_files(precheck.changed_files(run, repo, base, head), section.get("mutate_paths", section["paths"]))
         if not files:
             return Result("mutate", "skipped", ["no changed file in the safety area (parity.mutate_paths)"])
+        if "mutate_stop_after" in section:
+            cfg = replace(cfg, stop_after=section["mutate_stop_after"])
+        kept = precheck_pass.mutation(repo, base, head, mutate_scope(proj, cfg, section), run)
+        if kept is not None and precheck_pass.fresh(kept, clock(), precheck_pass.KEEP):
+            return Result("mutate", "pass", ["this tree and merge base passed in the last day: not run again"])
         _, plan = turn.load(proj, cfg.queue)
         free = free_gb()
         if plan.min_free_gb > 0 and free is not None and free < plan.min_free_gb:
             return Result("mutate", "skipped", [f"{free:.1f} GB free, {plan.min_free_gb:g} needed (turn.min_free_gb): "
                                                 f"run `python -m agent_tools mutate-changed` when memory is free"])
-        if "mutate_stop_after" in section:
-            cfg = replace(cfg, stop_after=section["mutate_stop_after"])
         work = Path(tempfile.mkdtemp(prefix="parity-mut-"))
         try:
             report = mutate_changed._run(SimpleNamespace(base=base), proj, cfg, repo, work)
@@ -128,6 +143,8 @@ def mutate_check(proj, repo: str, base: str, section: dict, head: str = "HEAD", 
     except (mutate_changed.MutateError, turn.TurnError, OSError) as exc:
         return Result("mutate", "warn", [f"cannot mutate: {exc}"])
     if report.rc == 0:
+        if kept is not None:
+            precheck_pass.keep(kept, clock())
         return Result("mutate", "pass", [f"plan: {report.planned} lines"] if report.planned else ["plan: 0 lines"])
     others = [ln for ln in mutate_changed.show(report).splitlines() if not ln.startswith("survived ")]
     adds = [f"{s['file']}:{s['line']}: {s['mutant']} survived ({s['cases_run']} cases ran): add a test that "

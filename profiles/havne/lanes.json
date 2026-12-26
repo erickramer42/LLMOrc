@@ -352,6 +352,10 @@
     ],
     "vcan_check": "ip -br link show vcan0 2>/dev/null | grep -q UP && lsmod | grep -q can_isotp",
     "vcan_fix": "bash {main}/.claude/skills/linux/linux.sh vcan",
+    "device": "vcan0",
+    "device_tests": [
+      "^(SocketCan(Bus|Conversation|Fault|Operation|Request|Talk|Turns)|Sim(Car|Gateway|Memory)?Bus|IsoTpConformance)Test(\\.|$)"
+    ],
     "jobs": 4
   },
   "preland": {
