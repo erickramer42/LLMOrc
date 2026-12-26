@@ -1,0 +1,10 @@
+{
+ "client": ["claude", "--model", "{model}", "--effort", "{effort}"],
+ "windows": ["wt.exe", "-w", "{project}-lanes", "{pos}", "new-tab", "--title", "{lane}", "-d", "{cwd}", "{command}"],
+ "linux": ["x-terminal-emulator", "-e", "{command}"],
+ "macos": ["osascript", "-e", "on run argv", "-e", "set cmd to \"cd \" & quoted form of item 1 of argv & \" &&\"",
+           "-e", "repeat with w in rest of argv", "-e", "set cmd to cmd & \" \" & quoted form of (w as text)",
+           "-e", "end repeat", "-e", "tell application \"Terminal\"", "-e", "activate",
+           "-e", "set custom title of (do script cmd) to \"{lane}\"", "-e", "end tell", "-e", "end run",
+           "{cwd}", "{command}"]
+}
