@@ -37,6 +37,12 @@ Exit status: 0 approved, 1 blockers stand, 2 usage error, 3 no decision
 codebase takes a profile ([portability_guide.md](portability_guide.md)).
 A reviewer reply takes a median of 83 s on a 12 GB GPU.
 
+A corpus run names the reviewer model with `LLMORCH_LOCAL_READER_COMBINED=1 python -m eval_harness.corpus
+--manifest docs/fixtures/corpus_v2.json run --fixture all --reviewer-model gpt-oss:20b`; each record stamps it
+under `models_used`. Ollama's `/api/chat` takes `num_ctx` 24576 per request; its `/v1` endpoint ignores it,
+so make a variant once: `printf 'FROM gpt-oss:20b\nPARAMETER num_ctx 24576\n' > Modelfile.ctx24k`, then
+`ollama create gpt-oss-20b-ctx24k -f Modelfile.ctx24k`.
+
 ## MCP server
 
 ```sh
