@@ -6,12 +6,12 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
+from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple, Union
 
 from agent_tools import ci, trunk
 from agent_tools.precheck import PrecheckError, Result, Runner, changed_files, resolve_range, run_process
 
-ADR_DIR = "docs/adr/"
+ADR_DIR = ("docs/decisions/", "docs/adr/")
 MAIN_HEADING = re.compile(r"^## ADR-(\d{4})\b", re.M)
 CLAIM = re.compile(r"^([+-])## ADR-(\d{4}):")
 DOCS_SIZE = "scripts/docs_size.py"
@@ -54,10 +54,10 @@ class AdrAnswer(NamedTuple):
     on_main: Set[int]
     claims: Dict[int, List[Tuple[Pull, str]]]
     unread: List[str]
-
+    local: Set[int] = frozenset()
     @property
     def next(self) -> int:
-        return max(self.on_main | set(self.claims) | {0}) + 1
+        return max(self.on_main | set(self.local) | set(self.claims) | {0}) + 1
 
 
 def pull_files(gh, number: int) -> List[dict]:
@@ -78,14 +78,14 @@ def open_pulls(gh, keep: Callable[[str], bool]) -> List[Pull]:
     return [p for p in pulls if any(keep(f["filename"]) for f in p.files)]
 
 
-def adr_claims(pull: Pull, adr_dir: str = ADR_DIR) -> Tuple[Dict[int, str], List[str]]:
+def adr_claims(pull: Pull, adr_dir: Union[str, Tuple[str, ...]] = ADR_DIR) -> Tuple[Dict[int, str], List[str]]:
     """The numbers the pull request's ADR headings add that it does not also remove (a move or a retitle), by file."""
     added: Dict[int, str] = {}
     removed: Set[int] = set()
     unread = []
     for f in pull.files:
         name = f["filename"]
-        if not (name.startswith(adr_dir) and name.endswith(".md")):
+        if not (name.startswith(as_dirs(adr_dir)) and name.endswith(".md")):
             continue
         if "patch" not in f:
             if f.get("additions"):
@@ -101,32 +101,45 @@ def adr_claims(pull: Pull, adr_dir: str = ADR_DIR) -> Tuple[Dict[int, str], List
     return {n: name for n, name in added.items() if n not in removed}, unread
 
 
-def main_numbers(run: Runner, repo: str, sha: str, adr_dir: str = ADR_DIR) -> Set[int]:
+def as_dirs(adr_dir: Union[str, Tuple[str, ...]]) -> Tuple[str, ...]:
+    return (adr_dir,) if isinstance(adr_dir, str) else tuple(adr_dir)
+
+
+def local_numbers(run: Runner, repo: str, adr_dir: Union[str, Tuple[str, ...]] = ADR_DIR) -> Set[int]:
+    """The ADR numbers on the checked-out branch's tree (empty when unreadable): a branch not yet pushed holds its own."""
+    code, out = run(["git", "-C", repo, "grep", "-h", "-E", r"^## ADR-[0-9]{4}", "HEAD", "--", *as_dirs(adr_dir)],
+                    repo, None)
+    return {int(n) for n in MAIN_HEADING.findall(out)} if code == 0 else set()
+
+
+def main_numbers(run: Runner, repo: str, sha: str, adr_dir: Union[str, Tuple[str, ...]] = ADR_DIR) -> Set[int]:
     code, _ = run(["git", "-C", repo, "cat-file", "-e", f"{sha}^{{commit}}"], repo, None)
     if code != 0:
         raise ClaimsError(f"the clone at {repo} lacks GitHub's main {sha[:12]}: git -C {repo} fetch origin, "
                           "then run again")
-    code, out = run(["git", "-C", repo, "grep", "-h", "-E", r"^## ADR-[0-9]{4}", sha, "--", adr_dir], repo, None)
+    code, out = run(["git", "-C", repo, "grep", "-h", "-E", r"^## ADR-[0-9]{4}", sha, "--", *as_dirs(adr_dir)], repo, None)
     numbers = {int(n) for n in MAIN_HEADING.findall(out)} if code == 0 else set()
     if not numbers:
-        raise ClaimsError(f"no '## ADR-NNNN' heading under {adr_dir} at {sha[:12]} in {repo}: pass the project's "
+        raise ClaimsError(f"no '## ADR-NNNN' heading under {' or '.join(as_dirs(adr_dir))} at {sha[:12]} in {repo}: pass the project's "
                           "clone with --repo, or its ADR folder with --dir")
     return numbers
 
 
-def adr_next(gh, repo: str, branch: str = "main", adr_dir: str = ADR_DIR, run: Runner = run_process) -> AdrAnswer:
+def adr_next(gh, repo: str, branch: str = "main",
+             adr_dir: Union[str, Tuple[str, ...]] = ADR_DIR, run: Runner = run_process) -> AdrAnswer:
     sha = (gh.json(f"git/ref/heads/{branch}") or {}).get("object", {}).get("sha", "")
     if not sha:
         raise ClaimsError(f"GitHub has no branch {branch}")
     on_main = main_numbers(run, repo, sha, adr_dir)
+    local = local_numbers(run, repo, adr_dir) - on_main
     claims: Dict[int, List[Tuple[Pull, str]]] = {}
     unread: List[str] = []
-    for pull in open_pulls(gh, lambda name: name.startswith(adr_dir)):
+    for pull in open_pulls(gh, lambda name: name.startswith(as_dirs(adr_dir))):
         found, missed = adr_claims(pull, adr_dir)
         unread += missed
         for number, name in sorted(found.items()):
             claims.setdefault(number, []).append((pull, name))
-    return AdrAnswer(branch, sha, on_main, claims, unread)
+    return AdrAnswer(branch, sha, on_main, claims, unread, local)
 
 
 def collisions(answer: AdrAnswer) -> List[str]:
@@ -144,8 +157,9 @@ def collisions(answer: AdrAnswer) -> List[str]:
 
 def describe_adr(answer: AdrAnswer) -> List[str]:
     pending = {n: h for n, h in answer.claims.items() if n not in answer.on_main}
-    out = [f"adr-next: ADR-{answer.next:04d} ({answer.branch} {answer.main_sha[:12]} ends at "
-           f"ADR-{max(answer.on_main):04d}; {len(pending)} more claimed by open pull requests)"]
+    here = f"; this branch holds ADR-{max(answer.local):04d}" if answer.local else ""
+    out = [f"adr-next: ADR-{answer.next:04d} (trunk {answer.branch} {answer.main_sha[:12]} ends at "
+           f"ADR-{max(answer.on_main):04d}{here}; {len(pending)} more claimed by open pull requests)"]
     out += [f"  ADR-{n:04d}: " + ", ".join(f"#{p.number} {p.branch} ({name})" for p, name in holders)
             for n, holders in sorted(pending.items())]
     out += [f"  {line}" for line in collisions(answer)]
@@ -160,6 +174,7 @@ def adr_status(answer: AdrAnswer) -> int:
 def adr_json(answer: AdrAnswer) -> dict:
     return {"next": answer.next, "branch": answer.branch, "main_sha": answer.main_sha,
             "main_highest": max(answer.on_main),
+            "branch_highest": max(answer.local) if answer.local else None,
             "claims": [{"adr": n, "pull": p.number, "branch": p.branch, "file": name}
                        for n, holders in sorted(answer.claims.items()) for p, name in holders],
             "collisions": collisions(answer), "unread": answer.unread}
