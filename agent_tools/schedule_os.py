@@ -23,6 +23,9 @@ MARK = "# llmorch-job: "
 LABEL = "com.llmorch."
 TIMEOUT_S = 60
 NO_BUS = ("failed to connect to bus", "no medium found")
+WEEKDAYS = {"MON": ("Monday", "Mon", 1), "TUE": ("Tuesday", "Tue", 2), "WED": ("Wednesday", "Wed", 3),
+            "THU": ("Thursday", "Thu", 4), "FRI": ("Friday", "Fri", 5), "SAT": ("Saturday", "Sat", 6),
+            "SUN": ("Sunday", "Sun", 0)}
 
 
 class ScheduleError(Exception):
@@ -66,35 +69,46 @@ def xml_file(name: str) -> str:
 
 
 def windows(name: str, argv: list, at: Optional[str], folder: Path, every: Optional[int] = None,
-            xml: Optional[str] = None) -> Plan:
-    """The task XML (a daily trigger, or a logon and an install-time trigger repeating every `every` minutes) and its
-    schtasks line; `xml` replaces the XML built here."""
+            xml: Optional[str] = None, weekday: Optional[str] = None, logon: Optional[int] = None,
+            oneshot: bool = False) -> Plan:
+    """The task XML (a daily or weekly trigger, a logon trigger delayed `logon` minutes, or a logon and an
+    install-time trigger repeating every `every` minutes) and its schtasks line; `xml` replaces the XML built here."""
     from tasks import services_install
     if xml is None:
-        xml = (services_install.task_xml(argv, folder=folder, daily_at=at) if at else
+        xml = (services_install.task_xml(argv, folder=folder, daily_at=at, weekday=weekday) if at else
+               services_install.task_xml(argv, folder=folder, logon_delay=logon) if logon is not None else
                services_install.task_xml(argv, folder=folder, repeat=f"PT{every}M"))
     file = xml_file(name)
     return Plan([(file, xml)], [subprocess.list2cmdline(["schtasks", "/Create", "/F", "/TN", name, "/XML", file])],
                 [XML_NOTE], job=name, unit=name)
 
 
-def linux(name: str, argv: list, at: Optional[str], folder: Path, minutes: int = 180, every: Optional[int] = None) -> Plan:
-    """A user service and its timer: daily a oneshot run at `at`, or a run at the timer's start (logon or enable) and
-    every `every` minutes after the last start or exit, restarted on failure; with the crontab line that does the same."""
+def linux(name: str, argv: list, at: Optional[str], folder: Path, minutes: int = 180, every: Optional[int] = None,
+          weekday: Optional[str] = None, logon: Optional[int] = None, oneshot: bool = False) -> Plan:
+    """A user service and its timer: a oneshot run daily at `at` (on `weekday` alone when set) or `logon` minutes
+    after the user's manager starts, or a run at the timer's start (logon or enable) and every `every` minutes after
+    the last start or exit, restarted on failure unless `oneshot` (one pass that exits); with the crontab line that
+    does the same."""
     unit, cwd, command = slug(name), folder.as_posix(), shlex.join(argv)
+    once = (f"[Unit]\nDescription={name}\n\n[Service]\nType=oneshot\nWorkingDirectory={cwd}\n"
+            f"ExecStart={command}\nTimeoutStartSec={minutes}min\n")
     if every:
-        service = (f"[Unit]\nDescription={name}\n\n[Service]\nType=simple\nWorkingDirectory={cwd}\n"
-                   f"ExecStart={command}\nRestart=on-failure\nRestartSec=60\n")
+        service = once if oneshot else (f"[Unit]\nDescription={name}\n\n[Service]\nType=simple\nWorkingDirectory={cwd}\n"
+                                        f"ExecStart={command}\nRestart=on-failure\nRestartSec=60\n")
         when = f"every {every} minutes"
         trigger = f"OnActiveSec=1s\nOnUnitActiveSec={every}min\nOnUnitInactiveSec={every}min\n"
         cron = f"*/{every} * * * * cd {shlex.quote(cwd)} && flock -n /tmp/{unit}.lock {command} {MARK}{name}"
+    elif logon is not None:
+        service, when = once, f"{logon} minutes after logon"
+        trigger = f"OnStartupSec={logon}min\n" if logon else "OnStartupSec=1s\n"
+        cron = f"@reboot sleep {logon * 60} && cd {shlex.quote(cwd)} && {command} {MARK}{name}"
     else:
         hour, minute = hour_minute(at)
-        service = (f"[Unit]\nDescription={name}\n\n[Service]\nType=oneshot\nWorkingDirectory={cwd}\n"
-                   f"ExecStart={command}\nTimeoutStartSec={minutes}min\n")
-        when = f"daily at {at}"
-        trigger = f"OnCalendar=*-*-* {hour:02d}:{minute:02d}:00\nPersistent=true\n"
-        cron = f"{minute} {hour} * * * cd {shlex.quote(cwd)} && {command} {MARK}{name}"
+        service = once
+        day = WEEKDAYS[weekday] if weekday else None
+        when = f"each {day[0]} at {at}" if day else f"daily at {at}"
+        trigger = f"OnCalendar={day[1] + ' ' if day else ''}*-*-* {hour:02d}:{minute:02d}:00\nPersistent=true\n"
+        cron = f"{minute} {hour} * * {day[2] if day else '*'} cd {shlex.quote(cwd)} && {command} {MARK}{name}"
     timer = (f"[Unit]\nDescription={name} {when}\n{NAME_KEY}={name}\n\n[Timer]\n{trigger}Unit={unit}.service\n\n"
              f"[Install]\nWantedBy=timers.target\n")
     return Plan([(f"{unit}.service", service), (f"{unit}.timer", timer)],
@@ -104,33 +118,43 @@ def linux(name: str, argv: list, at: Optional[str], folder: Path, minutes: int =
                  f"crontab fallback instead of the timer, one line for crontab -e: {cron}"], job=name, unit=unit, cron=cron)
 
 
-def macos(name: str, argv: list, at: Optional[str], folder: Path, every: Optional[int] = None) -> Plan:
-    """A launch agent: daily at `at`, or at load (logon or bootstrap) and every `every` minutes; launchd starts no
-    second copy of a job that still runs."""
+def macos(name: str, argv: list, at: Optional[str], folder: Path, every: Optional[int] = None,
+          weekday: Optional[str] = None, logon: Optional[int] = None, oneshot: bool = False) -> Plan:
+    """A launch agent: daily at `at` (on `weekday` alone when set), at load (logon or bootstrap) for a logon job, or at
+    load and every `every` minutes; launchd starts no second copy of a job that still runs."""
     label = LABEL + slug(name)
     body = {"Label": label, "ServiceDescription": name, "ProgramArguments": list(argv),
             "WorkingDirectory": folder.as_posix(),
             "StandardOutPath": f"/tmp/{slug(name)}.log", "StandardErrorPath": f"/tmp/{slug(name)}.log"}
+    notes = ["save the plist under ~/Library/LaunchAgents/; launchd runs a job missed in sleep at the next wake"]
     if every:
         body.update({"RunAtLoad": True, "StartInterval": every * 60})
+    elif logon is not None:
+        body["RunAtLoad"] = True
+        notes.append("launchd has no start delay: the job runs at logon")
     else:
         hour, minute = hour_minute(at)
-        body["StartCalendarInterval"] = {"Hour": hour, "Minute": minute}
+        body["StartCalendarInterval"] = ({"Weekday": WEEKDAYS[weekday][2]} if weekday else {}) | {"Hour": hour, "Minute": minute}
     file = f"{label}.plist"
     return Plan([(file, plistlib.dumps(body).decode("utf-8"))],
-                [f"launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/{file}"],
-                ["save the plist under ~/Library/LaunchAgents/; launchd runs a job missed in sleep at the next wake"],
-                job=name, unit=label)
+                [f"launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/{file}"], notes, job=name, unit=label)
 
 
-def plan(os_name: str, name: str, argv: list, at: Optional[str], folder: Path, every: Optional[int] = None) -> Plan:
-    """The files and commands that schedule `argv` on one OS: daily at `at` (HH:MM, local), or with `every` from
-    logon and every that many minutes (1 to 59)."""
+def plan(os_name: str, name: str, argv: list, at: Optional[str], folder: Path, every: Optional[int] = None,
+         weekday: Optional[str] = None, logon: Optional[int] = None, oneshot: bool = False) -> Plan:
+    """The files and commands that schedule `argv` on one OS: daily at `at` (HH:MM, local; with `weekday`, one of
+    WEEKDAYS, that day each week), `logon` minutes (0 to 59) after each logon, or with `every` from logon and every
+    that many minutes (1 to 59); `oneshot` marks a repeating job as one pass that exits, never restarted on failure."""
     if os_name not in OSES:
         raise ValueError(f"--os takes one of {', '.join(OSES)}")
-    if (at is None) == (every is None) or (every is not None and not 1 <= every <= 59):
-        raise ValueError("a job takes a daily time or a repeat of 1 to 59 minutes, one of the two")
-    return {"windows": windows, "linux": linux, "macos": macos}[os_name](name, argv, at, folder, every=every)
+    if (sum(x is not None for x in (at, every, logon)) != 1 or (every is not None and not 1 <= every <= 59)
+            or (logon is not None and not 0 <= logon <= 59)):
+        raise ValueError("a job takes a daily time, a repeat of 1 to 59 minutes or a logon delay of 0 to 59 minutes, "
+                         "one of the three")
+    if weekday is not None and (at is None or weekday not in WEEKDAYS):
+        raise ValueError(f"a weekday goes with a time and is one of {', '.join(WEEKDAYS)}")
+    return {"windows": windows, "linux": linux, "macos": macos}[os_name](
+        name, argv, at, folder, every=every, weekday=weekday, logon=logon, oneshot=oneshot)
 
 
 def describe(plans: list) -> list:

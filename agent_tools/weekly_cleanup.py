@@ -425,17 +425,11 @@ def digest(result: Result, apply: bool) -> List[str]:
     return [line, "no branch: no finding had a mechanical fix" if apply else "dry run: --apply makes the branch"]
 
 
-def schtask(project: str, python: str, package: str) -> str:
-    """The schtasks line that runs the nightly drift pass, quotes escaped as in docs/usage.md; printed, never registered."""
-    run = f'conhost.exe --headless \\"{python}\\" \\"{package}\\" weekly-cleanup {project} --days 1 --pr'
-    return f'schtasks /Create /TN "llmorch drift-prs {project}" /SC DAILY /ST 02:00 /F /TR "{run}"'
-
-
 def main(args) -> int:
     """Exit 0 when the cleanup ran, whatever it found; 2 when the project or checkout cannot be used."""
     if getattr(args, "install", False):
-        print(schtask(args.project, sys.executable, str(Path(__file__).resolve().parent)))
-        return 0
+        from tasks import job_install
+        return job_install.command("weekly-cleanup", args.project, args.apply, getattr(args, "os", None))
     try:
         proj = load_project(args.project)
         cfg = config(proj, args.days)

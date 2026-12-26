@@ -161,9 +161,11 @@ class ResumeLost(Base):
 
     def test_install_prints_the_logon_task_and_starts_nothing(self):
         self.lost()
-        self.assertEqual(dispatch_resume.command(self.cfg, self.said.append, install=True, popen=self.popen), 0)
+        self.assertEqual(dispatch_resume.command(self.cfg, self.said.append, install=True, popen=self.popen,
+                                                 os_name="windows"), 0)
         self.assertEqual(len(self.said), 1)
-        self.assertIn('schtasks /Create /TN "llmorch dispatch-resume demo" /SC ONLOGON', self.said[0])
+        self.assertIn('schtasks /Create /F /TN "llmorch dispatch-resume demo" /XML', self.said[0])
+        self.assertIn("<Delay>PT2M</Delay>", self.said[0])
         self.assertIn("dispatch resume-lost --project demo", self.said[0])
         self.popen.assert_not_called()
         self.assertEqual(len(dispatch_state.read_all(self.cfg.state_dir)), 1)

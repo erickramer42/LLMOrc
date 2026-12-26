@@ -148,7 +148,8 @@ def _add_range_commands(sub) -> None:
     wc.add_argument("--apply", action="store_true", help="commit the mechanical prose fixes on a new branch in a worktree; never pushes")
     wc.add_argument("--pr", action="store_true", help="with the fixes: push the branch, open the pull request unarmed (skipped while a drift pull request is open), tell the inbox what is left, remove the worktree")
     wc.add_argument("--kind", choices=("prose", "dead-code", "docs"), default="prose", help="the one fix kind on the branch: prose (keyboard characters, renamed pins), docs (a moved path, a renamed flag or subcommand, a drifted count, each only when its finding clears) or dead-code (static functions nothing references and unused includes, kept when the unit still compiles; needs weekly_cleanup.compile_db or compile_cmd)")
-    wc.add_argument("--install", action="store_true", help="print the schtasks line for a nightly drift pass; registers nothing")
+    wc.add_argument("--install", action="store_true", help="print the job of a nightly drift pass at 02:00 (task XML, a systemd user timer with a crontab line, or a launchd plist), run nothing; with --apply, register it on this machine")
+    wc.add_argument("--os", choices=("windows", "linux", "macos"), help="with --install: the target OS (default: this one)")
     wc.add_argument("--body-file", help="write the pull request body here instead of printing it")
     sw = sub.add_parser("sweeps", help="Scheduled headless cleanup sweeps from the project's sweeps block: run one with its skip rules, open the pull requests of pushed sweep branches, print the per-OS schedule; registers nothing")
     sw.nested = sw.add_subparsers(dest="sweeps_cmd", required=True)
@@ -275,7 +276,7 @@ def _add_lane_commands(sub) -> None:
     pr.add_argument("--apply", action="store_true", help="remove each worktree and delete each branch the dry run lists")
     pr.add_argument("--branch", help="only this branch")
     pr.add_argument("--remote", action="store_true", help="also delete the origin branch of each branch no pull request names whose tip the trunk holds")
-    pr.add_argument("--install", action="store_true", help="print the nightly scheduled task and the land hook line; registers nothing")
+    pr.add_argument("--install", action="store_true", help="print the nightly scheduled task and the land hook line; with --apply, register the task on this machine")
     pr.add_argument("--os", choices=("windows", "linux", "macos"), help="with --install: the target OS (default: this one)")
     td = sub.add_parser("tidy", help="Clutter agents leave: untracked files at the repository root, idle worktrees and "
                                      "expired out folder files, a dry run by default")
@@ -287,7 +288,7 @@ def _add_lane_commands(sub) -> None:
     td.add_argument("--prune", action="store_true", help="instead: worktrees and local branches whose pull request is merged or closed (the prune command's rules; --apply removes them)")
     td.add_argument("--branch", help="with --prune: only this branch")
     td.add_argument("--remote", action="store_true", help="with --prune: also delete the origin branch of each branch no pull request names whose tip the trunk holds")
-    td.add_argument("--install", action="store_true", help="print the nightly scheduled task (tidy --scheduled --apply) and the land hook line; registers nothing")
+    td.add_argument("--install", action="store_true", help="print the nightly scheduled task (tidy --scheduled --apply) and the land hook line; with --apply, register the task on this machine")
     td.add_argument("--os", choices=("windows", "linux", "macos"), help="with --install: the target OS (default: this one)")
     td.add_argument("--scheduled", action="store_true", help="the nightly pass: finished worktrees and their local and origin branches, "
                                                               "kept when dirty, unpushed, stashed or held by a live lane, session, running dispatch job or build lock; "
