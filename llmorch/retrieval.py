@@ -14,7 +14,7 @@ import re
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from llmorch import pack_facts
+from llmorch import local_reader, pack_facts
 from llmorch.diff_reader import IDENT, base_blobs, code_like, diff_paths, read_diff
 
 CONTEXT_FILE = "repo_context.json"
@@ -285,6 +285,7 @@ def _pack_sections(code_diff: str, index: dict, facts: bool,
     """The pack's sections in priority order, the omitted names, and the
     matches per section for the report."""
     sections, omitted = [], []
+    omit = set() if local_reader.KEEP_REMOVED_PACK else removed
 
     def add_section(key: str, title: str, entry_lines: List[str]) -> None:
         """Queue a section under its report key; an empty one is left out."""
@@ -297,14 +298,14 @@ def _pack_sections(code_diff: str, index: dict, facts: bool,
     fact_lines = (pack_facts.diff_facts(code_diff, index, read_base or pack_facts.env_reader())
                   if facts else [])
     add_section("facts", pack_facts.SECTION_TITLE, fact_lines)
-    type_hits, const_hits = _referenced_entries(index, ref_ids, changed, removed, omitted)
+    type_hits, const_hits = _referenced_entries(index, ref_ids, changed, omit, omitted)
     add_section("types", "KNOWN TYPES",
                 [_type_line(t) for t in type_hits[:MAX_TYPES]])
     add_section("constants", "CONSTANTS",
                 [f"{c['name']} = {c['value']} ({c['kind']})"
                  for c in const_hits[:MAX_CONSTANTS]])
     all_sites = index.get("callsites", [])
-    call_sites = _changed_call_sites(all_sites, changed, removed, omitted)
+    call_sites = _changed_call_sites(all_sites, changed, omit, omitted)
     add_section("call_sites", "QUEUED CONNECTION CALL SITES (indexed line numbers)",
                 [_callsite_line(cs) for cs in call_sites[:MAX_CALL_SITES]])
 
@@ -357,7 +358,8 @@ def build_context_pack(code_diff: str, index: dict, budget: int = PACK_BUDGET,
     report = {"budget": budget, "used": 0, "sections": {}, "entries": 0,
               "index_version": index.get("index_version"),
               "index_commit": index.get("source_commit"),
-              "format_version": pack_facts.PACK_FORMAT if facts else PACK_FORMAT_BASE,
+              "format_version": pack_facts.PACK_FORMAT if facts else PACK_FORMAT_BASE + (
+                  local_reader.KEEP_REMOVED_PACK_SUFFIX if local_reader.KEEP_REMOVED_PACK else ""),
               "error": None}
 
     if not index.get("files"):
