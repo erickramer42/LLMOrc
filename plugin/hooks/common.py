@@ -13,6 +13,10 @@ from tasks import projects
 from tasks.projects import CoordinationRule, ProjectError
 
 
+class NoCoordinationBlock(ProjectError):
+    """The project entry has no coordination block: its hooks have nothing to enforce."""
+
+
 def parse(argv: Optional[List[str]], flags: Optional[List[str]] = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="An LLM Orchestrator coordination hook; the harness runs it")
     p.add_argument("--project", required=True, help="the project's name in projects.json")
@@ -33,9 +37,9 @@ def load(ns: argparse.Namespace) -> CoordinationRule:
     except (OSError, ValueError) as exc:
         raise ProjectError(f"cannot read {projects_file(ns)}: {exc}") from None
     if project.coordination is None:
-        raise ProjectError(f"project {ns.project!r} has no coordination block: add one to "
-                           f"{projects_file(ns).name} (lane_prefix, coordinator, state_dir) or uninstall "
-                           "the hooks with python plugin hooks <repo> --uninstall --apply")
+        raise NoCoordinationBlock(f"project {ns.project!r} has no coordination block: add one to "
+                                  f"{projects_file(ns).name} (lane_prefix, coordinator, state_dir) or uninstall "
+                                  "the hooks with python plugin hooks <repo> --uninstall --apply")
     return project.coordination
 
 

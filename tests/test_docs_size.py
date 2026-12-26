@@ -76,6 +76,8 @@ class DocsSizeTests(unittest.TestCase):
             ("after a closed fence", "```\nx\n```\n<<<<<<< HEAD\n=======\n>>>>>>> main\n", ["4", "5", "6"]),
             ("git's markers inside a fence", "```\n<<<<<<< HEAD\na\n=======\nb\n>>>>>>> main\n```\n", ["2", "4", "6"]),
             ("after an unclosed fence", "```\nx\n<<<<<<< HEAD\n=======\n>>>>>>> 1a2b3c4\n", ["3", "4", "5"]),
+            ("a bare marker hidden by an unclosed fence", "```\nx\n<<<<<<<\n=======\n>>>>>>>\n", ["3"]),
+            ("a bare example in a closed fence after an unclosed-looking text", "```\n<<<<<<<\n```\nok\n", []),
         )
         for name, text, want in cases:
             with self.subTest(name):

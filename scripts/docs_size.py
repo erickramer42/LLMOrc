@@ -64,15 +64,18 @@ def marker_lines(path, text):
     out = []
     fence = ""
     inside = False
+    hidden = 0
     for number, line in enumerate(text.splitlines(), 1):
         stripped = line.lstrip()
         if fence and stripped.startswith(fence):
-            fence = ""
+            fence, hidden = "", 0
             continue
         if not fence and stripped.startswith(("```", "~~~")):
             fence = stripped[:3]
             continue
         if fence and not _labeled(line) and not (inside and line.rstrip() == "======="):
+            if not hidden and line.startswith(MARKERS):
+                hidden = number
             continue
         hit = False
         if line.startswith(MARKERS[0]):
@@ -83,6 +86,9 @@ def marker_lines(path, text):
             hit = True
         if hit:
             out.append(f"{path}:{number}: a merge conflict marker: delete the marker line and keep the side that is right")
+    if fence and hidden:
+        out.append(f"{path}:{hidden}: a conflict marker inside a fence that never closes: close the fence, or delete "
+                   f"the marker line if it is a real conflict")
     return out
 
 
