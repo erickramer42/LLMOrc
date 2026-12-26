@@ -118,6 +118,9 @@ class Base(unittest.TestCase):
         stop = mock.patch("tasks.stop_writes.reason", return_value=None)
         self.stopped = stop.start()
         self.addCleanup(stop.stop)
+        files = mock.patch("tasks.dispatch_fold.changed", return_value=0)
+        self.files = files.start()
+        self.addCleanup(files.stop)
 
     def notify(self, key, text):
         self.sent.append(text)

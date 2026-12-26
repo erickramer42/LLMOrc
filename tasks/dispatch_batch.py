@@ -1,12 +1,26 @@
 """Batches read from the job records: which jobs of one area share a batch branch, which batch a queued item joins, and when a batch closes (ADR-0169)."""
 
 import re
-from typing import Callable, Dict, List, NamedTuple
+from typing import Callable, Dict, List, NamedTuple, Optional
 
 from tasks import dispatch_state
 
 PREFIX = "dispatch/batch-"
 DONE = "batched"
+
+
+class Caps(NamedTuple):
+    """The fold cap: a batch takes at most `parts` members and at most `files` changed files, `count` reading the files of its members."""
+    parts: int
+    files: int
+    count: Callable[[List[dict]], int]
+
+
+def full(rows: List[dict], batch_max: int, caps: Optional[Caps] = None) -> bool:
+    """Whether a batch takes no more: it has batch_max members or the fold cap's parts, or its members changed the fold cap's files."""
+    if len(rows) >= (batch_max if caps is None else min(batch_max, caps.parts)):
+        return True
+    return caps is not None and bool(rows) and caps.count(rows) >= caps.files
 
 
 def branch(batch: str) -> str:
@@ -35,9 +49,10 @@ def next_id(records: List[dict], area: str) -> str:
     return f"{area}-{max(used, default=0) + 1}"
 
 
-def joinable(rows: List[dict], batch_max: int) -> bool:
-    """Whether a batch takes one more job now: every member ended batched, so no job writes to it, and it has room."""
-    return all(r["state"] == DONE for r in rows) and len(rows) < batch_max
+def joinable(rows: List[dict], batch_max: int, caps: Optional[Caps] = None) -> bool:
+    """Whether a batch takes one more job now: every member ended batched, so no job writes to it, and it has room under
+    batch_max and the fold cap."""
+    return all(r["state"] == DONE for r in rows) and not full(rows, batch_max, caps)
 
 
 def enter(rec: dict, batch: str, records: List[dict]) -> dict:
@@ -60,10 +75,10 @@ class Verdict(NamedTuple):
 
 
 def review(records: List[dict], items: list, batch_max: int, waits: tuple = (),
-           live: Callable[[dict], bool] = lambda rec: True, landed: frozenset = frozenset()) -> List[Verdict]:
+           live: Callable[[dict], bool] = lambda rec: True, landed: frozenset = frozenset(), caps: Optional[Caps] = None) -> List[Verdict]:
     """What is due for each batch with no pull request and no job at work (running, or waiting for its automatic retry):
     the members that ended batched, the members that ended any other way and leave, and whether it closes. It closes when a
-    member leaves, when it is full, or when no queued item of its area can join; an item's `after` is met by a member, or by
+    member leaves, when it is full (batch_max members or the fold cap), or when no queued item of its area can join; an item's `after` is met by a member, or by
     a done item of a roadmap file (`landed`)."""
     have = {r["item"] for r in records}
     merged = {r["item"] for r in records if r["state"] == "merged"} | landed
@@ -77,14 +92,14 @@ def review(records: List[dict], items: list, batch_max: int, waits: tuple = (),
         inside = {r["item"] for r in good}
         more = any(i.id not in have and joins(i, batch_max) and i.area == rows[0].get("area")
                    and (not i.after or i.after in merged or i.after in inside) for i in items)
-        out.append(Verdict(batch, good, left, bool(left) or len(good) >= batch_max or not more))
+        out.append(Verdict(batch, good, left, bool(left) or full(good, batch_max, caps) or not more))
     return out
 
 
 def due(records: List[dict], items: list, batch_max: int, waits: tuple, live: Callable[[dict], bool],
-        landed: frozenset = frozenset()) -> bool:
+        landed: frozenset = frozenset(), caps: Optional[Caps] = None) -> bool:
     """Whether a fill has a batch to settle: a member to take out or a pull request to open."""
-    return any(v.left or (v.close and v.good) for v in review(records, items, batch_max, waits, live, landed))
+    return any(v.left or (v.close and v.good) for v in review(records, items, batch_max, waits, live, landed, caps))
 
 
 def lines(records: List[dict], batch_max: int) -> List[str]:
