@@ -109,6 +109,16 @@ class Cases(unittest.TestCase):
              patch("src/p.h", "max = 1001;", "max = 60000;"), [("tests/test_a.cpp", 1)]),
             ("a docs-only change", {"tests/test_a.cpp": pin},
              patch("docs/p.md", "a frame count from 1 to 15", "a frame count from 1 to 99"), []),
+            ("a name a test pins and a source still defines is live",
+             {"tests/test_a.cpp": "use(ECUIO_DIAG_ANSWERED);\n", "src/q.h": "enum { ECUIO_DIAG_ANSWERED = 3 };\n"},
+             patch("src/p.h", "ECUIO_DIAG_ANSWERED = 3,", "ECUIO_DIAG_FINISHED = 3,"), []),
+            ("a text a test pins and a source still holds is live",
+             {"tests/test_a.cpp": pin, "src/q.h": 'v = "a frame count from 1 to 15";\n'},
+             patch("src/p.h", 'w = "a frame count from 1 to 15";', 'w = "a frame count from 1 to 99";'), []),
+            ("a doc or another test holding the name does not make it live",
+             {"tests/test_a.cpp": pin, "tests/helper.cpp": pin, "docs/usage.md": pin, "NOTES.md": pin},
+             patch("src/p.h", 'w = "a frame count from 1 to 15";', 'w = "a frame count from 1 to 99";'),
+             [("tests/helper.cpp", 1), ("tests/test_a.cpp", 1)]),
         ]
         for name, files, diff, expected in cases:
             with self.subTest(name):
@@ -149,6 +159,8 @@ class Renames(unittest.TestCase):
             ("a short text", patch("src/p.h", 'w = "unlocked";', 'w = "open";'), {}),
             ("two new forms for one old", patch("src/p.h", f'w = "{old}";', f'w = "{new}";')
              + patch("src/q.h", f'v = "{old}";', 'v = "a frame count from 1 to 7";'), {}),
+            ("an indexed identifier moved up one", patch("src/p.h", 'row = "connectRow_1";', 'row = "connectRow_2";'), {}),
+            ("an indexed identifier inside a message", patch("src/p.h", 'w = "no answer on row_1 yet";', 'w = "no answer on row_2 yet";'), {}),
         ]
         for name, diff, expected in cases:
             with self.subTest(name):
@@ -159,6 +171,25 @@ class Renames(unittest.TestCase):
         diff = patch("src/p.h", f'w = "{old}";', f'w = "{new}";') + patch("src/q.h", 'v = "a gap of five frames";', 'v = "a gap of six frames";')
         stale = found({"tests/test_a.cpp": f'check(r, "{old}");' + chr(10)}, diff)
         self.assertEqual(stale.renames, {old: new})
+
+    def test_an_indexed_name_is_still_flagged_when_gone_but_never_carried_as_a_rename(self):
+        stale = found({"tests/test_a.cpp": 'click("connectRow_1");\n'}, patch("src/p.h", 'row = "connectRow_1";', 'row = "connectRow_2";'))
+        self.assertEqual(([(h.path, h.literal) for h in stale.hits], stale.renames), ([("tests/test_a.cpp", "connectRow_1")], {}))
+
+    def test_a_name_the_tree_still_defines_is_not_flagged_or_carried(self):
+        stale = found({"tests/test_a.cpp": 'check("ECUIO_SUR_LOG_FRAMES");\n', "src/q.h": '#define ECUIO_SUR_LOG_FRAMES 4\n'},
+                      patch("src/p.h", 'w = "ECUIO_SUR_LOG_FRAMES";', 'w = "ECUIO_SUR_LOG_ROWS";'))
+        self.assertEqual(stale, stale_pins.NONE)
+
+    def test_a_gone_string_is_flagged_and_carried(self):
+        stale = found({"tests/test_a.cpp": 'check("a frame count from 1 to 15");\n', "src/q.h": "int x;\n"},
+                      patch("src/p.h", 'w = "a frame count from 1 to 15";', 'w = "a frame count from 1 to 99";'))
+        self.assertEqual(stale.renames, {"a frame count from 1 to 15": "a frame count from 1 to 99"})
+
+    def test_a_string_with_unlisted_test_lines_is_flagged_but_not_carried(self):
+        text = "".join('check(r, "a frame count from 1 to 15");\n' for _ in range(8))
+        stale = found({"tests/test_a.cpp": text}, patch("src/p.h", 'w = "a frame count from 1 to 15";', 'w = "a frame count from 1 to 99";'))
+        self.assertEqual((len(stale.hits), stale.renames), (5, {}))
 
     def test_a_short_or_common_word_names_no_pin(self):
         text = "".join('check(r, "unlocked");' + chr(10) for _ in range(8)) + 'a("1 condition");' + chr(10)
