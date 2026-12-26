@@ -154,6 +154,9 @@ def _precheck_project(args):
         raise lane_config.LaneConfigError(str(exc)) from None
     if here is not None:
         return here
+    skipping = getattr(args, "owner_skip", None) is not None or getattr(args, "owner_skip_clear", False)
+    if args.repo and skipping and not getattr(args, "install_hook", False):
+        return None
     if args.repo:
         raise lane_config.LaneConfigError(f"{args.repo} is in no projects.json project: pass --project")
     return _lane_project(None, github=False)
