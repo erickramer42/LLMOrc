@@ -132,11 +132,14 @@ def new_failures(before: Optional[dict], now: Dict[str, str]) -> List[str]:
 
 
 def run(board: Board, project: str, main: str, github: Callable[[], GitHub], inbox: Optional[Path],
-        check: Optional[Checker] = None, conflict: Optional[Callable] = None, branch: str = "main") -> List[str]:
+        check: Optional[Checker] = None, conflict: Optional[Callable] = None, branch: str = "main",
+        merge: Optional[Callable] = None) -> List[str]:
     """Checks every open pull request merged with main, once per (main, head); messages the lane
     registered on the branch, else the project's inbox, for each new failure, one message per pull
     request; a pull request that conflicts goes to conflict(board, project, proj, pull, main, inbox) ->
-    (lines, settled); raises TaskError or ProjectError when the pull requests or the clone cannot be read."""
+    (lines, settled), one that merges goes with its results to merge(board, project, proj, pull, main, results,
+    inbox, branch) -> (lines, warnings told like failures); raises TaskError or ProjectError when the pull requests
+    or the clone cannot be read."""
     gh = github()
     proj = pr_review.github_project(board, project)
     check = check or checker_for(proj)
@@ -168,6 +171,10 @@ def run(board: Board, project: str, main: str, github: Callable[[], GitHub], inb
                          "failing": (before or {}).get("failing") or []}
             continue
         now = failures(results)
+        if merge:
+            merged, held = merge(board, project, proj, pull, main, results, inbox, branch)
+            lines += merged
+            now.update(held)
         fresh = new_failures(before, now)
         sent = send(board, project, pull, main, fresh, inbox, lines) if fresh else True
         failing = list(now) if sent else [k for k in now if k in set((before or {}).get("failing") or [])]

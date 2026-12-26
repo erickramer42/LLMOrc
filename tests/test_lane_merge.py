@@ -1,0 +1,206 @@
+"""A lane's pull request behind main merged with main and pushed with no model, or held when a doc would go over its line cap (ADR-0143, ADR-0078): real git against a bare origin, fake lanes, jobs and inbox."""
+
+import clean_env  # noqa: F401  # isort: skip
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+TESTS = Path(__file__).resolve().parent
+for p in (TESTS.parent, TESTS):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+from agent_tools.precheck import Result  # noqa: E402
+from tasks import lane_merge, main_precheck  # noqa: E402
+from tasks.board import Board  # noqa: E402
+
+DOC = "docs/adr/flash.md"
+CAP = 300
+LANE = ([("havne2", "flash notes #522")], [])
+
+
+def git(root, *args):
+    done = subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                          capture_output=True, check=True)
+    return done.stdout.decode("utf-8").strip()
+
+
+def lines(n, tag="x"):
+    return "".join(f"{tag}{i}\n" for i in range(n))
+
+
+def doc_check(repo, main):
+    """docs_size fails a doc over the cap, read from the tree the checks run in."""
+    n = len((Path(repo) / DOC).read_text(encoding="utf-8").splitlines())
+    if n > CAP:
+        return [Result("docs_size.py check", "fail", [f"{DOC}: {n} lines, limit {CAP}"])]
+    return [Result("docs_size.py check", "pass", [])]
+
+
+class Repo:
+    def __init__(self, tmp: Path):
+        self.origin, self.root = tmp / "origin.git", tmp / "clone"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(self.origin)], check=True)
+        self.root.mkdir()
+        git(self.root, "init", "-q", "-b", "main")
+        git(self.root, "remote", "add", "origin", str(self.origin))
+
+    def commit(self, files: dict, branch: str = "main") -> str:
+        for path, text in files.items():
+            target = self.root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8", newline="")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", "c")
+        git(self.root, "push", "-q", "origin", f"HEAD:refs/heads/{branch}")
+        return git(self.root, "rev-parse", "HEAD")
+
+    def fork(self, base_n: int, pr_n: int, main_n: int):
+        """A doc of base_n lines; the branch appends to pr_n lines, main prepends to main_n lines."""
+        base = lines(base_n)
+        self.commit({DOC: base})
+        git(self.root, "checkout", "-q", "-b", "pr")
+        head = self.commit({DOC: base + lines(pr_n - base_n, "p")}, "pr")
+        git(self.root, "checkout", "-q", "main")
+        return head, self.commit({DOC: lines(main_n - base_n, "m") + base})
+
+    def project(self):
+        root = self.root
+
+        def run_git(*args, cwd=None):
+            try:
+                return git(cwd or root, *args)
+            except subprocess.CalledProcessError as exc:
+                raise main_precheck.ProjectError(exc.stderr.decode("utf-8", "replace")) from None
+        return SimpleNamespace(name="demo", root=root, github="o/r", git=run_git,
+                               resolve=lambda s: git(root, "rev-parse", s))
+
+    def remote(self, branch="pr") -> str:
+        return git(self.origin, "rev-parse", f"refs/heads/{branch}")
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(self.tmp.cleanup)
+        self.repo = Repo(Path(self.tmp.name))
+        self.board = Board(Path(self.tmp.name) / "board" / "tasks")
+        self.inbox = Path(self.tmp.name) / "inbox.json"
+        self.sent, self.lanes, self.cfg, self.jobs = [], LANE, None, []
+        for target, new in (("tasks.lane_merge.owner.lanes_for", lambda proj, branch, number: self.lanes),
+                            ("tasks.lane_merge.dispatch_event.load", lambda board, project: self.cfg),
+                            ("tasks.lane_merge.dispatch_state.read_all", lambda state_dir: self.jobs),
+                            ("tasks.main_precheck.pr_ci.send_texts",
+                             lambda where, texts: self.sent.extend(texts) or "")):
+            patch = mock.patch(target, new)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def pull(self, head, **over):
+        return {"number": 522, "head": head, "branch": "pr", "head_repo": "o/r", "base_ref": "main", "draft": False,
+                **over}
+
+    def step(self, pull, main, results):
+        return lane_merge.step(self.board, "havne", self.repo.project(), pull, main, results, self.inbox)
+
+
+class LaneMerge(Base):
+    def test_a_lane_pull_request_behind_main_takes_main_and_the_lane_is_told(self):
+        head, main = self.repo.fork(10, 12, 11)
+        lines_out, held = self.step(self.pull(head), main, doc_check(str(self.repo.root), main))
+        self.assertEqual(held, {})
+        pushed = self.repo.remote()
+        self.assertNotEqual(pushed, head, lines_out)
+        self.assertEqual(git(self.repo.origin, "rev-list", "--parents", "-n1", pushed).split()[1:], [head, main])
+        self.assertEqual(git(self.repo.origin, "log", "-1", "--format=%s", pushed), "chore(merge): merge main into pr")
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn(pushed[:12], self.sent[0])
+        self.assertIn("pull it before your next push", self.sent[0])
+
+    def test_a_merge_that_puts_a_doc_over_its_cap_is_held_and_warned_of(self):
+        head, main = self.repo.fork(290, 296, 298)
+        results = [Result("docs_size.py check", "fail", [f"{DOC}: 304 lines, limit {CAP}"])]
+        lines_out, held = self.step(self.pull(head), main, results)
+        self.assertEqual(self.repo.remote(), head, "nothing is pushed")
+        self.assertEqual(len(held), 1, lines_out)
+        text = next(iter(held.values()))
+        self.assertIn("line cap", text)
+        self.assertIn(DOC, text)
+        self.assertIn("Fix:", text)
+
+    def test_a_size_caps_doc_line_holds_and_a_code_line_does_not(self):
+        doc = Result("size-caps", "warn", [f"{DOC}: 305 lines, over the doc page cap of 300 and grown from 298: x"])
+        code = Result("size-caps", "fail", ["tasks/a.py: 1001 lines, over the file cap of 1000 and grown from 990: x"])
+        self.assertEqual(lane_merge.doc_caps([doc, code]), [doc.detail[0]])
+        self.assertEqual(lane_merge.doc_caps([Result("docs_size.py check", "pass", [])]), [])
+
+    def test_what_is_not_a_lane_s_behind_main_pull_request_is_left_alone(self):
+        head, main = self.repo.fork(10, 12, 11)
+        passed = doc_check(str(self.repo.root), main)
+        dispatched = SimpleNamespace(state_dir=Path(self.tmp.name))
+        cases = [("no lane names it", {}, dict(lanes=([], []))),
+                 ("a dispatch job's record names it", {},
+                  dict(cfg=dispatched, jobs=[{"pr": 522, "branch": "pr", "round": 0, "state": "pushed"}])),
+                 ("a draft", {"draft": True}, {}),
+                 ("a branch in a fork", {"head_repo": "someone/r"}, {}),
+                 ("a pull request on another base", {"base_ref": "dev"}, {})]
+        for name, over, state in cases:
+            with self.subTest(name):
+                self.lanes, self.cfg, self.jobs = state.get("lanes", LANE), state.get("cfg"), state.get("jobs", [])
+                self.assertEqual(self.step(self.pull(head, **over), main, passed), ([], {}))
+                self.assertEqual(self.repo.remote(), head)
+        with self.subTest("a head that already has main"):
+            self.lanes, self.cfg, self.jobs = LANE, None, []
+            self.assertEqual(self.step(self.pull(main), main, passed), ([], {}))
+
+    def test_a_failing_merged_tree_or_a_moved_branch_is_not_pushed(self):
+        head, main = self.repo.fork(10, 12, 11)
+        failed = [Result("comment_check.py", "fail", ["tasks/a.py:3 a comment"])]
+        lines_out, held = self.step(self.pull(head), main, failed)
+        self.assertEqual((self.repo.remote(), held), (head, {}))
+        self.assertIn("fails its checks", lines_out[0])
+        git(self.repo.root, "checkout", "-q", "pr")
+        moved = self.repo.commit({"other.md": "a\n"}, "pr")
+        lines_out, _ = self.step(self.pull(head), main, doc_check(str(self.repo.root), main))
+        self.assertEqual(self.repo.remote(), moved)
+        self.assertIn("moved", lines_out[0])
+        self.assertEqual(self.sent, [])
+
+
+class ThroughMainPrecheck(Base):
+    """The hook as main_ci passes it: the held warning goes out with the cap failure in one message, once."""
+
+    def run_once(self, main, pulls):
+        gh = SimpleNamespace(pulls=lambda: pulls)
+        with mock.patch.object(main_precheck.pr_review, "github_project", return_value=self.repo.project()), \
+                mock.patch.object(main_precheck.pr_review, "fetch", return_value=[]), \
+                mock.patch.object(main_precheck, "trunk_head", side_effect=lambda proj, known, branch: known):
+            return main_precheck.run(self.board, "havne", main, lambda: gh, self.inbox, check=doc_check,
+                                     merge=lane_merge.step)
+
+    def test_the_522_case_is_warned_once_and_a_clean_one_merged_once(self):
+        head, main = self.repo.fork(290, 296, 298)
+        self.run_once(main, [self.pull(head)])
+        self.assertEqual(self.repo.remote(), head)
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("docs_size", self.sent[0])
+        self.assertIn("not merged into pr with no model", self.sent[0])
+        self.run_once(main, [self.pull(head)])
+        self.assertEqual(len(self.sent), 1, "the same warning at the same commits stays quiet")
+
+    def test_a_clean_merge_is_pushed_once(self):
+        head, main = self.repo.fork(10, 12, 11)
+        out = self.run_once(main, [self.pull(head)])
+        pushed = self.repo.remote()
+        self.assertNotEqual(pushed, head, out)
+        self.run_once(main, [self.pull(pushed)])
+        self.assertEqual(self.repo.remote(), pushed)
+        self.assertEqual(len(self.sent), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
