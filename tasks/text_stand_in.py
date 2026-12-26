@@ -2,7 +2,7 @@
 
 import json
 from pathlib import Path
-from typing import Iterator, List, Optional
+from typing import Callable, Iterator, List, Optional
 
 from tasks import post_text
 
@@ -67,6 +67,30 @@ def unwritten(records: Path, project: str, number: int, record: Optional[dict]) 
             and found.get("head") == (record or {}).get("head", found.get("head"))):
         return f"{what} is held for its text, not yet posted, and the head record keeps no stand-in"
     return None
+
+
+def keeper(board, repo: str, number: int) -> Callable[[dict], None]:
+    """What writes a held COMMENT or REQUEST_CHANGES review's stand-in into its head record from its held-texts entry
+    before that entry clears with the text unposted (post_text.released, end_released), so a stand-in whose write
+    failed when the text was held still refuses an approval at that head (unwritten) once the entry is gone. It
+    writes nothing for another hold, a head with no record, or a record that keeps a stand-in or has a posted review
+    superseding the held one (post_text.superseded); an OSError or ValueError, when the record cannot be read or
+    written, keeps the entry."""
+    def write(found: dict) -> None:
+        from tasks import pr_review, pr_rules
+        what, head = str(found.get("what") or ""), str(found.get("head") or "")
+        event = next((e for e in NOT_APPROVABLE if what.startswith(f"the {e} review at ")), None)
+        path = pr_review.record_path(board, repo, number, head) if event and head else None
+        if path is None or not path.is_file():
+            return
+        record = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(record, dict):
+            raise ValueError(f"{path.name} is not a review record")
+        if held(record) or post_text.superseded(record, found):
+            return
+        keep(record, event, what, found.get("standing"), pr_review._now(), rules=pr_rules.REVIEW_RULES)
+        pr_review._save(path, record)
+    return write
 
 
 def refusal_or_hold(records: Path, project: str, number: int, record: Optional[dict]) -> Optional[str]:
