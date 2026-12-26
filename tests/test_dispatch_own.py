@@ -35,7 +35,8 @@ class Base(unittest.TestCase):
         self.cfg = make_config(self.root)
         self.sent, self.said = [], []
         self.popen = mock.Mock(return_value=SimpleNamespace(pid=4242))
-        for name, value in (("tasks.stop_writes.reason", None), ("tasks.dispatch_end.held_items", [])):
+        for name, value in (("tasks.stop_writes.reason", None), ("tasks.dispatch_end.held_items", []),
+                            ("tasks.dispatch_orphan.lane_holding", None)):
             patcher = mock.patch(name, return_value=value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -166,7 +167,7 @@ class Asked(Base):
                 rec = dispatch_state.latest(self.disk(), "x")
                 self.assertEqual((rec["branch"], rec.get("member_branch")), (branch, member))
                 if code:
-                    self.assertEqual((rec["pr"], rec["batch"], self.said[-1]), (None, "x-1", "#7 is not a dispatcher job's pull request"))
+                    self.assertEqual((rec["pr"], rec["batch"], self.said[-1]), (None, "x-1", "#7 is not a dispatcher job's pull request, and no review item holds at its head"))
                 else:
                     self.assertEqual((rec["pr"], rec["state"], rec["batch"], rec["left_batch"]), (7, "armed", None, "x-1"))
 
