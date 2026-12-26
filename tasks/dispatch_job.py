@@ -232,11 +232,19 @@ def _warm(cfg: Config, rec: dict, tree: Path, run: Callable) -> bool:
 
 
 def _forward(cfg: Config, rec: dict, tree: Path, run: Callable) -> None:
-    """A continued fix round's kept worktree moved to its branch's remote head when that is a fast-forward, so a push made on
-    top of the job's work is under the round; a tree that cannot move is left as it is."""
-    with contextlib.suppress(Transient):
+    """A continued or resumed round's worktree moved to its branch's remote head when that is a fast-forward, so a push made on
+    top of the job's work (a lane's commit on a dispatch/* branch) is under the round; a branch with no remote head yet or an
+    unreachable remote leaves the tree as it is, and a tree that has diverged from the remote head is left as it is with
+    one line on stderr, since its later push will not be a fast-forward."""
+    try:
         fetch(cfg, rec["branch"], run)
+    except Transient:
+        return
+    try:
         _git(tree, "merge", "--ff-only", f"origin/{rec['branch']}", run=run)
+    except Transient as exc:
+        print(f"dispatch: {tree} could not be moved to origin/{rec['branch']} ({exc}): its push may not fast-forward",
+              file=sys.stderr)
 
 
 def leftover(tree: Path, run: Callable = subprocess.run) -> bool:
@@ -458,8 +466,7 @@ def make_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Pat
         if not kept.is_dir():
             raise JobError(f"the worktree {kept} of the unfinished round is gone: nothing to resume")
         restore_mutants(kept)
-        if rec["kind"] == "fix":
-            _forward(cfg, rec, kept, run)
+        _forward(cfg, rec, kept, run)
         return kept
     path = cfg.worktree_root / f"{cfg.lane_name}-{dispatch_state.tree_stem(rec)}-{rec['round']}"
     cfg.worktree_root.mkdir(parents=True, exist_ok=True)
@@ -482,6 +489,7 @@ def make_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Pat
         _git(cfg.repo, "worktree", "add", "-B", rec["branch"], str(path), f"origin/{rec['branch']}", run=run)
     elif rec.get("retry") == "resume":
         _git(cfg.repo, "worktree", "add", "-B", rec["branch"], str(path), rec["branch"], run=run)
+        _forward(cfg, rec, path, run)
     elif rec.get("retry") == "fresh":
         fetch(cfg, rec.get("base"), run)
         _git(cfg.repo, "worktree", "add", "-B", rec["branch"], str(path), start, run=run)
