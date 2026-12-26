@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from agent_tools.ci import digest_job
-from tasks import flake_rerun, infra_rerun, main_conflicts, main_precheck, pr_ci, pr_notify, pr_service
+from tasks import flake_rerun, infra_rerun, lane_merge, main_conflicts, main_precheck, pr_ci, pr_notify, pr_service
 from tasks.board import Board, TaskError
 from tasks.pr_github import PASSED_CHECKS, GitHub, newest_workflow_runs
 from tasks.projects import ProjectError
@@ -333,7 +333,8 @@ def _precheck(board: Board, project: str, github: Callable[[], GitHub], state: d
         return []
     sha = newest[0][0]
     try:
-        lines = main_precheck.run(board, project, sha, github, inbox, conflict=main_conflicts.handle, branch=BRANCH)
+        lines = main_precheck.run(board, project, sha, github, inbox, conflict=main_conflicts.handle, branch=BRANCH,
+                                  merge=lane_merge.step)
     except (TaskError, ProjectError, OSError) as exc:
         return [f"error: main precheck: {exc}"]
     state["prechecked"] = sha
@@ -345,7 +346,7 @@ def precheck(board: Board, project: str, github: Callable[[], GitHub], main: str
     with pr_service.lock(_file(board, project, "main_ci.lock")):
         try:
             return main_precheck.run(board, project, main, github, pr_notify.inbox_file(board, project),
-                                     conflict=main_conflicts.handle, branch=BRANCH)
+                                     conflict=main_conflicts.handle, branch=BRANCH, merge=lane_merge.step)
         except (TaskError, ProjectError, OSError) as exc:
             return [f"error: main precheck: {exc}"]
 
