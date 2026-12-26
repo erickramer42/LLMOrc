@@ -70,6 +70,10 @@ HIDDEN_BASH = [
     "bash -c \"echo '$(case a in (a) echo;; esac; " + FORCE + ")'\"",
     "bash <<EOF\necho '$\\\n(" + FORCE + ")'\nEOF", "cat <<EOF | bash\necho '$\\\n(" + FORCE + ")'\nEOF",
     "cat <<EOF\n$\\\n(" + FORCE + ")\nEOF",
+    "sed 's/a/" + FORCE + "/e' f", "sed -n -e p -e '$e " + FORCE + "' f", "grep x f | sed -n '/x/{e " + FORCE + "\n}'",
+    "awk '{ print | \"" + FORCE + "\" }' f", "awk 'BEGIN { \"" + FORCE + "\" | getline }'",
+    "awk -F: -v a=1 'BEGIN { system(\"" + FORCE + "\") }'", "echo '" + FORCE + "' | while read l; do bash -c \"$l\"; done",
+    "echo a | xargs -I{} python -c 'import os; os.system(\"" + FORCE + "\")'", "echo '" + FORCE + "' > x.sh; ./x.sh",
 ]
 HIDDEN_POWERSHELL = [
     "echo a` #; " + FORCE, "echo ${x #}; " + FORCE, "Start-Process bash -ArgumentList '-c','" + FORCE + "'",
@@ -241,7 +245,15 @@ class ShellTextTests(CoordCase):
     def test_ordinary_commands_near_a_wrapper_still_pass(self):
         for command in ("gh pr view 12", "git diff HEAD~1", "python -m pytest -q tests/x.py", "sed -n '1,5p' f",
                         "git commit -m 'fix sed -i handling'", "echo ${x:-a} # git push -f", "x=$(git rev-parse HEAD)",
-                        "echo $(case a in a) echo b;; esac)", "git log --format='%h #%s'"):
+                        "echo $(case a in a) echo b;; esac)", "git log --format='%h #%s'",
+                        "grep -n \"" + FORCE + "\" notes.txt | sed -n 1p", "sed -n '/" + FORCE + "/p' notes.txt",
+                        "grep -c '" + FORCE + "' f | sed -e 's/^/n=/g' -e '/x/d'", "awk '/" + FORCE + "/ { print $1 }' notes.txt",
+                        "grep '" + FORCE + "' f | awk -F: '{ print $1 \"|\" $2 }'", "ls | xargs grep -l '" + FORCE + "'",
+                        "echo '" + FORCE + "' | while read l; do echo \"$l\"; done", "python -m pip install -e '" + FORCE + "'",
+                        "echo '" + FORCE + "' > notes.txt; cat notes.txt",
+                        "printf '" + FORCE + "' > b.md; python tool.py pr-create --body-file b.md",
+                        "grep -n \"^FAIL!\" \"$L\"/x.log | grep -v '" + FORCE + "'",
+                        "cat > body.md <<'EOF'\n" + FORCE + "\nEOF\nbash scripts/x.sh; gh pr create --body-file body.md"):
             with self.subTest(command):
                 self.assertEqual(self.hit("Bash", command), [])
 

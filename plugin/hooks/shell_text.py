@@ -732,14 +732,22 @@ def git_calls(text: str) -> str:
     return "".join(out) + text[last:]
 
 
-AT_COMMAND = (r"(?:^|[\n;&|({`!]|\b(?:then|do|else|elif|if|while|until|exec|command|time|builtin|sudo|doas|env|nohup|xargs)"
+AT_COMMAND = (r"(?:^|[\n;&|({`]|(?<![^\s;&|({`])![ \t]|\b(?:then|do|else|elif|if|while|until|exec|command|time|builtin|sudo|doas|env|nohup|xargs)"
               r"[ \t])[ \t]*(?:\w+=[^\s;&|]*[ \t]+)*[\"']?(?:[\w.:~-]*[/\\])*")
+INTERPRETER = r"(?:python[\d.]*|pythonw|py|pypy[\d.]*|node(?:js)?|deno|bun|perl|ruby|php|lua(?:jit)?|rscript|r|osascript)(?:\.exe)?"
 WRAPPED = re.compile(
-    AT_COMMAND + r"(?:python[\d.]*|pythonw|py|pypy[\d.]*|node(?:js)?|deno|bun|perl|ruby|php|lua(?:jit)?|rscript|r|osascript)"
-    r"(?:\.exe)?[\"']?[ \t][^\n;&|]*?(?<=\s)(?:-[a-z]*[ceEr]|-p|--(?:eval|print|command|run|execute))(?![\w-])"
-    "|" + AT_COMMAND + r"(?:tclsh[\d.]*|wish[\d.]*|expect|awk|gawk|mawk|nawk|busybox|sed|gsed|vim?|nvim|ex|view|make|gmake"
-    r"|trap|ssh|xargs|parallel|watch|start-process|start|saps|runas|schtasks|at|crontab|read|readarray|mapfile)"
+    AT_COMMAND + r"(?:python[\d.]*|pythonw|py|pypy[\d.]*)(?:\.exe)?[\"']?[ \t](?:(?![ \t]-m[ \t])[^\n;&|])*?(?<=\s)-[a-z]*c(?![\w-])"
+    "|" + AT_COMMAND + r"(?:node(?:js)?|deno|bun|perl|ruby|lua(?:jit)?|rscript|r|osascript)"
+    r"(?:\.exe)?[\"']?[ \t][^\n;&|]*?(?<=\s)(?:-[a-z]*[eE]|-p|--(?:eval|print|execute))(?![\w-])"
+    "|" + AT_COMMAND + r"php(?:\.exe)?[\"']?[ \t][^\n;&|]*?(?<=\s)(?:-[a-z]*r|--run)(?![\w-])"
+    "|" + AT_COMMAND + r"(?:deno|bun)(?:\.exe)?[\"']?[ \t]+eval(?![\w-])"
+    "|" + AT_COMMAND + r"(?:tclsh[\d.]*|wish[\d.]*|expect|busybox|vim?|nvim|ex|view"
+    r"|trap|ssh|parallel|watch|start-process|start|saps|runas|schtasks|at|crontab)"
     r"(?:\.exe)?[\"']?(?![\w.-])"
+    "|" + AT_COMMAND + r"(?:make|gmake)(?:\.exe)?[\"']?[ \t][^\n;&|]*?(?<=\s)"
+    r"(?:-[a-z]*f[ \t]*(?:-|/dev/stdin)(?!\S)|--file=(?:-|/dev/stdin)(?!\S)|-E|--eval)(?![\w-])"
+    r"|(?<![\w.$-])xargs(?:\.exe)?[ \t][^\n;&|]*?(?<=\s)[\"']?(?:[\w.:~-]*[/\\])*(?:" + SHELL_NAME + "|" + EVAL_NAME
+    + "|" + INTERPRETER + r")[\"']?(?![\w.-])"
     "|" + AT_COMMAND + r"(?:su|runuser|script|flock|npm|npx|pnpm|yarn)(?:\.exe)?[\"']?[ \t][^\n;&|]*?(?<=\s)"
     r"(?:-[a-z]*c|--(?:command|call|shell))(?![\w-])"
     r"|(?<![\w.$-])env(?:\.exe)?[ \t][^\n;&|]*?(?<=\s)(?:-[a-z]*S|--split-string)"
@@ -758,20 +766,218 @@ WRAPPED = re.compile(
 WRITTEN = re.compile(r"""(?:\d?>>?\|?|\btee(?:\s+-a)?|\b(?:set-content|add-content|out-file|cp|mv|install)\b[^\n;&|]*?)\s*["']?"""
                      r"""([\w.~:/\\-]+)""", re.I)
 ENCODED = re.compile(r"""(?i)\b(?:pwsh|powershell)(?:\.exe)?\b[^\n;&|]*?\s[-/](?:e|ec|en\w*)(?:[ \t]+|:)["']?([^\s"';&|]*)""")
+READ_LOOP = re.compile(AT_COMMAND + r"(?:read|readarray|mapfile)(?![\w.-])", re.I)
+SED_AT = re.compile(AT_COMMAND + r"g?sed(?:\.exe)?[\"']?(?![\w.-])", re.I)
+AWK_AT = re.compile(AT_COMMAND + r"[gmn]?awk(?:\.exe)?[\"']?(?![\w.-])", re.I)
+AWK_RUNS = re.compile(r"\bsystem\s*\(|(?<!\|)\|&?\s*getline\b|\|&|\bprintf?\b[^;{}\n]*?(?<!\|)\|(?!\|)")
+AWK_STRING = re.compile(r'"(?:\\.|[^"\\\n])*"')
+STDIN = ("-", "/dev/stdin")
+PREFIX_WORD = re.compile(r"(?i)(?:exec|sudo|doas|env|nohup|command|time|xargs|builtin)")
+RUNS_FILE = re.compile(r"(?i)(?:" + SHELL_NAME + "|" + EVAL_NAME + "|" + INTERPRETER + r"|source|\.|tclsh[\d.]*|expect|start"
+                       r"|start-process|saps|invoke-item|ii|&)")
+FILE_FLAG_RUNNERS = re.compile(r"(?i)(?:g?sed|[gmn]?awk|g?make)(?:\.exe)?")
 
 
-def _wide(texts: Tuple[str, ...], powershell: bool) -> bool:
+def _words(text: str, pos: int) -> List[Tuple[str, bool]]:
+    """The words of the simple command from pos, quotes taken off, each with whether the shell computes part of it (a
+    `$` or backtick outside single quotes), up to a separator; a redirect's target is left out and a heredoc ends them as
+    the word `<<`. A quote left open ends them with a computed word."""
+    words, n = [], len(text)
+    while pos < n:
+        while pos < n and text[pos] in " \t":
+            pos += 1
+        if pos >= n or text[pos] in ";&|\n()":
+            break
+        if text.startswith("<<", pos):
+            words.append(("<<", False))
+            break
+        redirect = re.match(r"\d*[<>]+[&|]?", text[pos:])
+        target = bool(redirect)
+        pos += redirect.end() if redirect else 0
+        while target and pos < n and text[pos] in " \t":
+            pos += 1
+        value, computed = [], False
+        while pos < n and text[pos] not in " \t;&|\n<>()":
+            c = text[pos]
+            if c == "'":
+                end = text.find("'", pos + 1)
+                if end < 0:
+                    return words + [(text[pos + 1:], True)]
+                value.append(text[pos + 1:end])
+                pos = end + 1
+            elif c == '"':
+                end = pos + 1
+                while end < n and text[end] != '"':
+                    end += 2 if text[end] == "\\" else 1
+                if end >= n:
+                    return words + [(text[pos + 1:], True)]
+                inner = text[pos + 1:end]
+                computed = computed or bool(re.search(r"\$[\w({]|`", inner))
+                value.append(re.sub(r"\\([\\\"$`])", r"\1", inner))
+                pos = end + 1
+            elif c == "\\":
+                value.append(text[pos + 1:pos + 2])
+                pos += 2
+            else:
+                computed = computed or c == "`" or c == "$" and text[pos + 1:pos + 2] not in ("", " ", "\t")
+                value.append(c)
+                pos += 1
+        if not target:
+            words.append(("".join(value), computed))
+    return words
+
+
+def _delimited(script: str, i: int, delim: str) -> int:
+    """The index after the delimiter closing a part of a sed address or s/// command that starts at i."""
+    while i < len(script) and script[i] != delim:
+        i += 2 if script[i] == "\\" else 1
+    return i + 1
+
+
+def _sed_script_runs(script: str) -> bool:
+    """Whether a sed script runs a command or writes a file: an e or w/W command, or an s command with the e or w flag."""
+    i, n = 0, len(script)
+    while i < n:
+        c = script[i]
+        if c in " \t\r\n;{}!,$+~" or c.isdigit():
+            i += 1
+        elif c in "/\\":
+            delim = "/" if c == "/" else script[i + 1:i + 2]
+            i = _delimited(script, i + (1 if c == "/" else 2), delim)
+            while i < n and script[i] in "IM":
+                i += 1
+        elif c in "ewW":
+            return True
+        elif c in "sy":
+            delim = script[i + 1:i + 2]
+            if delim in ("", "\n", "\\"):
+                return True
+            i = _delimited(script, _delimited(script, i + 2, delim), delim)
+            flags = re.match(r"[a-zA-Z0-9]*", script[i:]).group()
+            if c == "s" and ("e" in flags or "w" in flags):
+                return True
+            i += len(flags)
+        elif c in "aicrR:#":
+            end = script.find("\n", i)
+            i = n if end < 0 else end + 1
+        elif c in "btTv":
+            found = re.compile(r"[;\n]").search(script, i)
+            i = n if found is None else found.end()
+        else:
+            i += 1
+    return False
+
+
+def _program(words: List[Tuple[str, bool]], valued: str, code: str, files: str, longs: dict) -> Optional[List[Tuple[str, bool]]]:
+    """The code words of a sed or awk call: each given with a code flag, else the first word that is not an option;
+    None when the program comes from stdin. valued holds the short flags that take a value; longs maps a long option
+    to "code", "file" or "value"."""
+    found, named = [], False
+    i = 0
+    while i < len(words):
+        word, computed = words[i]
+        if word == "<<":
+            break
+        if word.startswith("--") and len(word) > 2:
+            name, eq, value = word[2:].partition("=")
+            kind = longs.get(name)
+            if kind and not eq and i + 1 < len(words):
+                i += 1
+                value, computed = words[i]
+            if kind == "code":
+                found.append((value, computed))
+            elif kind == "file":
+                named = True
+                if value in STDIN:
+                    return None
+        elif word.startswith("-") and len(word) > 1:
+            for j, flag in enumerate(word[1:], 1):
+                if flag == "i" and flag not in valued:
+                    break
+                if flag in valued:
+                    value = word[j + 1:]
+                    if not value and i + 1 < len(words):
+                        i += 1
+                        value, computed = words[i]
+                    if flag in code:
+                        found.append((value, computed))
+                    elif flag in files:
+                        named = True
+                        if value in STDIN:
+                            return None
+                    break
+        elif not found and not named:
+            found.append((word, computed))
+            named = True
+        i += 1
+    return found
+
+
+def _runs_code(command: str, at: "re.Pattern", runs) -> bool:
+    """Whether some sed or awk call at a command's start in the command as written runs code: runs is given each code
+    word; a computed one, one read from stdin, or a call the live text shows and the written text does not counts."""
+    calls = list(at.finditer(command))
+    if not calls:
+        return True
+    for call in calls:
+        program = runs(_words(command, call.end()))
+        if program:
+            return True
+    return False
+
+
+def _sed_runs(words: List[Tuple[str, bool]]) -> bool:
+    if any(word == "--sandbox" for word, _ in words):
+        return False
+    program = _program(words, "efl", "e", "f", {"expression": "code", "file": "file", "line-length": "value"})
+    return program is None or any(computed or _sed_script_runs(code) for code, computed in program)
+
+
+def _awk_runs(words: List[Tuple[str, bool]]) -> bool:
+    program = _program(words, "Fvfeil", "e", "f", {"source": "code", "file": "file", "field-separator": "value",
+                                                     "assign": "value", "include": "value", "load": "value"})
+    return program is None or any(computed or AWK_RUNS.search(AWK_STRING.sub('""', code)) for code, computed in program)
+
+
+def _runs_written(text: str, start: int, name: str) -> bool:
+    """Whether a file the command writes is named again after start where it runs: as a command, or as the script a shell,
+    an interpreter, source or a runner reads, or the -f file of sed, awk or make."""
+    for found in re.finditer(r"(?<![\w.-])" + re.escape(name) + r"(?![\w.-])", text[start:]):
+        before = SEPARATORS.split(text[start:start + found.start()])[-1]
+        words = [w.strip("\"'") for w in re.sub(r"[^\s\"']*$", "", before).split()]
+        words = [w for w in words if not re.fullmatch(r"\w+=\S*", w)]
+        while words and (words[0].startswith("-") or PREFIX_WORD.fullmatch(words[0].replace("\\", "/").rsplit("/", 1)[-1])):
+            words = words[1:]
+        if not words:
+            return True
+        head = words[0].replace("\\", "/").rsplit("/", 1)[-1]
+        if RUNS_FILE.fullmatch(head) and all(w.startswith("-") for w in words[1:]):
+            return True
+        if FILE_FLAG_RUNNERS.fullmatch(head) and words[-1] in ("-f", "--file"):
+            return True
+    return False
+
+
+def _wide(texts: Tuple[str, ...], powershell: bool, command: str = "") -> bool:
     """Whether the live text (quoted messages blanked) may hand code to something that runs it where the readings do not
-    look: an interpreter's or runner's code argument, a variable or substitution run as code, a hook a variable or git
-    setting names, heredoc text moved through a pipe, a group, a read loop, a function or a descriptor, or a file the
-    command writes and then names again; such a command is read again with every quoted word and heredoc body as code."""
+    look: an interpreter's or runner's code argument, a sed script with an e or w command or flag, an awk program that
+    calls system or pipes to or from a command, xargs running a shell or an interpreter, a read loop feeding a shell or
+    eval, a variable or substitution run as code, a hook a variable or git setting names, heredoc text moved through a
+    pipe into a shell, a group, a function or a descriptor, or a file the command writes and then runs; such a command is
+    read again with every quoted word and heredoc body as code. The sed and awk code is read from command as written."""
     for text in texts:
         text = text.replace("`", " ") if powershell else text
-        if WRAPPED.search(text) or "<<" in text and SHELL_OR_EVAL.search(text):
+        if WRAPPED.search(text) or "<<" in text and PIPE_INTO_SHELL.search(text):
+            return True
+        if READ_LOOP.search(text) and SHELL_OR_EVAL.search(text):
+            return True
+        if SED_AT.search(text) and _runs_code(command, SED_AT, _sed_runs):
+            return True
+        if AWK_AT.search(text) and _runs_code(command, AWK_AT, _awk_runs):
             return True
         for found in WRITTEN.finditer(text):
             name = found.group(1).replace("\\", "/").rsplit("/", 1)[-1]
-            if len(name) > 1 and name.lower() not in ("null", "nul", "dev", "-") and name in text[found.end():]:
+            if len(name) > 1 and name.lower() not in ("null", "nul", "dev", "-") and _runs_written(text, found.end(), name):
                 return True
     return False
 
@@ -799,7 +1005,7 @@ def read(command: str, powershell: bool = False) -> Reading:
     first = reading.texts[:2]
     codes, decoded = _encoded(first)
     closed = closed and decoded
-    if _wide(first, powershell):
+    if _wide(first, powershell, command):
         try:
             scans = [_Scan(command, powershell, False, all_live=True, unescape=unescape, wide=True) for unescape in (False, True)]
             wide = [scan.run() for scan in scans]
