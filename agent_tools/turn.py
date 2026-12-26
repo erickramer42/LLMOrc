@@ -54,6 +54,8 @@ class Plan:
     stale_hours: float = 6.0
     min_free_gb: float = 0.0
     min_free_wait_s: float = build_lock.DEFAULT_MEMORY_WAIT_S
+    per_build_gb: float = build_lock.PER_BUILD_GB
+    ramp_min: float = build_lock.RAMP_MIN
     rule: build_slots.Rule = field(default_factory=build_slots.Rule)
     rules: dict = field(default_factory=dict)
     route: dict | None = None
@@ -105,6 +107,14 @@ def load(proj, queue: str | None) -> tuple[Path, Plan]:
     if isinstance(wait, bool) or not isinstance(wait, (int, float)) or wait < 0:
         raise TurnError("turn.min_free_wait_s is a number of seconds, 0 or more: how long a build waits for "
                         "free memory before the build is refused")
+    per_build = section.get("per_build_gb", build_lock.PER_BUILD_GB)
+    if isinstance(per_build, bool) or not isinstance(per_build, (int, float)) or per_build < 0:
+        raise TurnError("turn.per_build_gb is a number of GB, 0 or more: the memory a build admitted in the last "
+                        "ramp_min minutes is counted as still taking")
+    ramp = section.get("ramp_min", build_lock.RAMP_MIN)
+    if isinstance(ramp, bool) or not isinstance(ramp, (int, float)) or ramp < 0:
+        raise TurnError("turn.ramp_min is a number of minutes, 0 or more: how long after it is admitted a build "
+                        "counts as ramping up its memory")
     try:
         rules = build_slots.parse(section.get("slots"), queues)
         globs = build_paths.parse(section.get("build_paths"))
@@ -117,7 +127,8 @@ def load(proj, queue: str | None) -> tuple[Path, Plan]:
     if root is None:
         raise TurnError("lanes.json has no status.verify_dir: set the state folder the lock lives in")
     return root, Plan(name, commands, None if passes is None else tuple(passes), dict(env), float(stale), float(floor),
-                      float(wait), rules[entry.get("slot", build_slots.DEFAULT)], rules, entry.get("route"), globs, float(kept))
+                      float(wait), float(per_build), float(ramp), rules[entry.get("slot", build_slots.DEFAULT)], rules,
+                      entry.get("route"), globs, float(kept))
 
 
 def slot_rules(proj) -> dict:
@@ -134,7 +145,8 @@ def slot_lock(q: test_lock.Queue, plan: Plan, env: dict, rule: build_slots.Rule 
     in one (`turn.slots.<name>.counts_in`)."""
     rule = rule or plan.rule
     return build_lock.BuildLock.of(q, plan.min_free_gb, env, rule, plan.rules.get(rule.counts_in),
-                                   max_wait_s=plan.min_free_wait_s, **readers)
+                                   max_wait_s=plan.min_free_wait_s, per_build_gb=plan.per_build_gb,
+                                   ramp_s=plan.ramp_min * 60.0, **readers)
 
 
 def _argv(value) -> bool:

@@ -2,6 +2,7 @@
 
 import clean_env  # noqa: F401  # isort: skip
 import os
+import re
 import shlex
 import shutil
 import sys
@@ -148,36 +149,56 @@ class NamedSlot(SlotCase):
 
 
 class MemoryAcrossSlots(SlotCase):
-    def take(self, **place):
+    def take(self, free, builds=(), floor=6.0, **readers):
+        """Takes a place beside `builds` (each as winpid and seconds since admitted), free memory reading `free`; returns
+        the seconds waited and the slot."""
         now = [time.time()]
-        reads = []
 
         def sleep(seconds):
             now[0] += seconds
 
-        def free():
-            reads.append(now[0])
-            return 9.0
-
-        self.place(**place)
+        for name, (winpid, started) in zip(("build.lock", "build-x.lock", "build-y.lock"), builds):
+            self.place(name, winpid=winpid, started=started)
         start = now[0]
-        slot = self.slot(WSL, sleep=sleep, clock=lambda: now[0], floor=6.0, free_gb=free)
+        slot = self.slot(WSL, sleep=sleep, clock=lambda: now[0], floor=floor, free_gb=lambda: free, **readers)
         slot.take(False, "c", self.said.append)
-        return reads[0] - start, slot
+        return now[0] - start, slot
 
-    def test_a_build_reads_the_floor_only_after_a_build_that_just_started_has_had_its_settle_time(self):
-        waited_s, slot = self.take(winpid=LIVE, started=20.0)
-        self.assertAlmostEqual(waited_s, build_lock.SETTLE_S - 20.0, delta=6.0)
-        self.assertEqual(self.said, ["turn: letting a build that just started take its memory before the floor is read"])
-        self.assertTrue((slot.q.held / "started").is_file())
-
-    def test_a_build_long_started_or_gone_holds_no_one_back(self):
-        for label, place in (("long started", {"winpid": LIVE, "started": 600.0}), ("gone", {"winpid": DEAD, "started": 1.0})):
+    def test_a_build_is_admitted_by_free_memory_less_what_each_build_admitted_in_the_ramp_time_will_take(self):
+        ramp = build_lock.RAMP_MIN * 60.0
+        waits = r"^turn: waiting for memory \((\d+\.\d) GB free, (\d) ramping builds? at 5 GB each, 6 needed; biggest holder: x\)$"
+        table = [("nobody else", 9.0, [], 0.0, 0),
+                 ("one ramping, room for it", 12.0, [(LIVE, 20.0)], 0.0, 0),
+                 ("two ramping, room for one", 12.0, [(LIVE, 30.0), (LIVE, 20.0)], ramp - 30.0, 2),
+                 ("two ramping, room for neither", 10.0, [(LIVE, 30.0), (LIVE, 20.0)], ramp - 20.0, 2),
+                 ("long admitted", 9.0, [(LIVE, ramp + 1.0), (LIVE, ramp + 9.0)], 0.0, 0),
+                 ("gone", 9.0, [(DEAD, 1.0)], 0.0, 0)]
+        for label, free, builds, left, ramping in table:
             with self.subTest(label):
                 shutil.rmtree(self.root, ignore_errors=True)
                 self.root.mkdir()
                 self.said.clear()
-                self.assertEqual((self.take(**place)[0], self.said), (0.0, []))
+                waited_s, slot = self.take(free, builds, biggest=lambda: "x")
+                self.assertAlmostEqual(waited_s, left, delta=test_lock.POLL_S)
+                if not ramping:
+                    self.assertEqual(self.said, [])
+                else:
+                    self.assertRegex(self.said[0], waits)
+                    self.assertEqual(re.match(waits, self.said[0]).groups(), (f"{free:.1f}", str(ramping)))
+                    self.assertRegex(self.said[-1], r"^turn: memory freed after \d+ s \(\d+\.\d GB free\); resuming: c$")
+                self.assertTrue((slot.q.held / "started").is_file())
+
+    def test_the_ramp_time_and_the_memory_per_build_are_the_slots_own(self):
+        waited_s, _ = self.take(9.0, [(LIVE, 20.0)], floor=6.0, per_build_gb=2.0, ramp_s=90.0)
+        self.assertEqual(waited_s, 0.0)
+        shutil.rmtree(self.root, ignore_errors=True)
+        self.root.mkdir()
+        waited_s, _ = self.take(9.0, [(LIVE, 20.0)], floor=6.0, per_build_gb=4.0, ramp_s=90.0)
+        self.assertAlmostEqual(waited_s, 70.0, delta=test_lock.POLL_S)
+
+    def test_a_run_refused_past_its_wait_names_the_ramping_builds(self):
+        with self.assertRaisesRegex(build_lock.LowMemory, r"\(8\.0 GB free, 2 ramping builds at 5 GB each, 6 needed; biggest holder: x\)"):
+            self.take(8.0, [(LIVE, 5.0), (LIVE, 6.0)], biggest=lambda: "x", max_wait_s=60.0)
 
     def test_an_earlier_build_still_waiting_to_start_goes_first(self):
         now = [time.time() + 5.0]
@@ -189,7 +210,7 @@ class MemoryAcrossSlots(SlotCase):
             polls.append(seconds)
             now[0] += seconds
             (earlier / "started").write_text("\n", encoding="utf-8")
-            stamp = now[0] - build_lock.SETTLE_S
+            stamp = now[0] - build_lock.RAMP_MIN * 60.0
             os.utime(earlier / "started", (stamp, stamp))
 
         self.slot(WSL, sleep=sleep, clock=lambda: now[0], floor=6.0, free_gb=lambda: 9.0).take(False, "c", self.said.append)

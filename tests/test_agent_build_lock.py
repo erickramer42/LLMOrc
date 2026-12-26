@@ -426,7 +426,11 @@ class CommandTests(ProjectCase):
         self.write_lanes(LANES | {"turn": {"queues": {"verify": {"test": ["t"]}}, "min_free_gb": 8, "min_free_wait_s": 45},
                                   "status": {"verify_dir": str(self.state)}})
         slot = turn.project_build_lock(proj, str(self.root), branch="feat/x", environ={})
-        self.assertEqual((slot.min_free_gb, slot.max_wait_s), (8.0, 45.0))
+        self.assertEqual((slot.min_free_gb, slot.max_wait_s, slot.per_build_gb, slot.ramp_s), (8.0, 45.0, 5.0, 600.0))
+        self.write_lanes(LANES | {"turn": {"queues": {"verify": {"test": ["t"]}}, "min_free_gb": 7, "per_build_gb": 4,
+                                           "ramp_min": 3}, "status": {"verify_dir": str(self.state)}})
+        slot = turn.project_build_lock(proj, str(self.root), branch="feat/x", environ={})
+        self.assertEqual((slot.per_build_gb, slot.ramp_s), (4.0, 180.0))
         self.assertFalse(turn.project_build_lock(proj, str(self.root), branch="feat/x", environ={}).priority)
         self.write_lanes(LANES)
         self.assertIsNone(turn.project_build_lock(proj, str(self.root), branch="x", environ={}))
