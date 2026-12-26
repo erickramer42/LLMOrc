@@ -172,10 +172,11 @@ class Hub:
         except (KeyError, TypeError) as exc:
             raise HubError(f"gh pr list: unreadable answer ({type(exc).__name__})") from None
 
-    def open_pulls(self) -> List[dict]:
-        """Every open pull request as its number, branch and changed files; HubError when the list reaches its limit, since the
-        rest would read as none."""
-        listed = self._listed("gh pr list", "pr", "list", "--repo", self.repo, "--state", "open", "--limit", str(OPEN_LIMIT),
+    def open_pulls(self, base: Optional[str] = None) -> List[dict]:
+        """Every open pull request, into the base branch when one is given, as its number, branch and changed files; HubError
+        when the list reaches its limit, since the rest would read as none."""
+        scope = ("--base", base) if base else ()
+        listed = self._listed("gh pr list", "pr", "list", "--repo", self.repo, *scope, "--state", "open", "--limit", str(OPEN_LIMIT),
                               "--json", "number,headRefName,files,changedFiles")
         if len(listed) >= OPEN_LIMIT:
             raise HubError(f"gh pr list: {len(listed)} open pull requests reach the limit {OPEN_LIMIT}, so some may be unread: "

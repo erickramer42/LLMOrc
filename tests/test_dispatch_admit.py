@@ -203,6 +203,12 @@ class Claimed(Base):
             with self.subTest(bad), self.assertRaises(dispatch_hub.HubError):
                 dispatch_hub.Hub("o/demo", run=mock.Mock(return_value=completed(bad))).open_pulls()
 
+    def test_admission_reads_only_pull_requests_into_the_trunk_so_a_release_pull_request_cannot_block_it(self):
+        run = mock.Mock(return_value=completed("[]"))
+        self.assertIsNone(self.admission(dispatch_hub.Hub("o/demo", run=run)).claimed(item(BOUND)))
+        argv = run.call_args.args[0]
+        self.assertEqual(argv[argv.index("--base") + 1], self.cfg.trunk)
+
 
 class Landed(Base):
     def test_a_dated_line_the_trunk_took_since_is_stale_with_the_commit_told_once_and_never_started(self):
