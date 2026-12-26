@@ -77,12 +77,6 @@ When a pull request head gets a read and of what kind, what holds a review, and 
 - A Signed Comment Approves One Head (0108)
 - Only Must-Fix Review Items Hold an APPROVE; Concerns Are Listed (0175)
 
-## [Pull Request Standing Across Reads](pr-reviews-standing.md)
-
-Which findings that stood after one read of a pull request each later read is given.
-
-- A Full Read Carries the Last Read's Standing Blockers (0181)
-
 ## [Pull Request Approval at Green](pr-reviews-approval.md)
 
 How `scripts/approve_at_green.py` approves a hand-checked head once its checks finish, the standing rule that permits it, how a red main is told apart from the author's red, how a settled comment settles a held blocker, and when an approval carries across a merge of main.
@@ -271,3 +265,4 @@ The guardrails applied to findings that did not come from a debate (other review
 - An Executable Verifier Runs a Head's Tests and One Worker-Written Probe, Off Until M-58 Clears (0111)
 - A Pull Request's Design Intent Line Goes to the Readers as Data (0117)
 - Only a Pull Request's Own Workflow Runs Decide Its Head (0118)
+- A Full Read Carries the Last Read's Standing Blockers (0181)
