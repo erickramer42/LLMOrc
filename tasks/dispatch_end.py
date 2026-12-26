@@ -464,12 +464,12 @@ def find_pull(cfg: Config, hub: Hub, rec: dict) -> bool:
     return True
 
 
-def adopt(cfg: Config, hub: Hub, rec: dict, pull: Pull, rewrite: bool = False) -> bool:
+def adopt(cfg: Config, hub: Hub, rec: dict, pull: Pull, rewrite: bool = False, look: bool = False) -> bool:
     """A head the job did not push becomes the record's when the job's last push is still a commit of the pull request under
     it, so someone pushed on top of the job's work: the record keeps each such head in `adopted` and is written, and every
     check then runs at the new head. False when the head is the record's, or the job's push is gone from the pull request (a
     rewrite), or the commits cannot be read. With `rewrite`, a person's `dispatch fix`, a rewritten head is adopted too and
-    the record says so in `rewritten`."""
+    the record says so in `rewritten`. With `look` the record is changed in memory only and nothing is written."""
     if not rec.get("head") or pull["head"] == rec["head"]:
         return False
     try:
@@ -482,7 +482,8 @@ def adopt(cfg: Config, hub: Hub, rec: dict, pull: Pull, rewrite: bool = False) -
     if not on_top:
         rec["rewritten"] = True
     rec.update(head=pull["head"], adopted=[*(rec.get("adopted") or []), pull["head"]])
-    dispatch_state.write(cfg.state_dir, rec)
+    if not look:
+        dispatch_state.write(cfg.state_dir, rec)
     return True
 
 
@@ -503,7 +504,9 @@ def handle(cfg: Config, hub: Hub, rec: dict, others: List[Pull], rewrite: bool =
         return {"state": "unverified", "note": f"GitHub could not be read: {exc}"}
     if pull["state"] in ("MERGED", "CLOSED"):
         return {"state": pull["state"].lower(), "note": None}
-    took = adopt(cfg, hub, rec, pull, rewrite)
+    if look:
+        rec = dict(rec)
+    took = adopt(cfg, hub, rec, pull, rewrite, look)
     out = _text_held(cfg, hub, rec, pull, look) or _trouble(cfg, hub, pull) or (
         {} if look else _draft(cfg, hub, rec, pull) if pull["draft"] else settle(cfg, hub, rec, pull, others))
     return {**out, "head": rec["head"], "adopted": rec["adopted"]} if took else out
