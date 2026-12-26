@@ -10,6 +10,7 @@ from agent_tools import (
     board_cli,
     board_rows,
     brief,
+    capacity,
     health,
     health_digest,
     health_report,
@@ -234,7 +235,7 @@ def ui_run_command(args) -> int:
 def round_command(args) -> int:
     try:
         proj = review.project(args.project)
-        digest = round_digest.build(proj, records_dir(), board=args.board)
+        digest = round_digest.build(proj, records_dir(), board=args.board, readers=capacity.live_readers(proj))
     except (review.ReviewError, OSError) as exc:
         print(f"cannot start the round: {exc}", file=sys.stderr)
         return 2

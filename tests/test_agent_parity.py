@@ -4,6 +4,7 @@ import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -28,6 +29,7 @@ from agent_tools import (  # noqa: E402
 )
 from agent_tools.precheck import Result  # noqa: E402
 from tests.test_agent_precheck import BASE, HEAD, FakeRun, Repo  # noqa: E402
+from tests.test_agent_precheck_pass import git  # noqa: E402
 
 SECTION = {"mode": "warn", "paths": [r"^(core|cli|app)/.+\.(cpp|h)$"], "queue": "linux", "src_env": "SRC",
            "sync": [sys.executable, "-c", "pass"], "wsl": ["wsl.exe", "-e", "bash", "-lc"],
@@ -318,6 +320,76 @@ class Mutate(unittest.TestCase):
         self.assertEqual(self.ran.call_args.args[2].stop_after, 900)
         self.check(clean)
         self.assertEqual(self.ran.call_args.args[2].stop_after, 4800)
+
+
+class MutatePass(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.repo = Path(self.dir.name) / "repo"
+        subprocess.run(["git", "init", "-q", "-b", "main", str(self.repo)], check=True)
+        self.base = self.commit("docs/x.md")
+        self.section = {**SECTION, "log": str(Path(self.dir.name) / "parity.jsonl"), "steps": ["mutate"]}
+        self.cfg = mutate_changed.Config("linux", "SRC", ["sync"], ["wsl"], "check", "fix")
+
+    def commit(self, rel, text="x"):
+        path = self.repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(path.read_text(encoding="utf-8") + text if path.exists() else text, encoding="utf-8")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", rel)
+        return git(self.repo, "rev-parse", "HEAD")
+
+    def push(self, report, now=1_800_000_000.0, section=None, head="HEAD"):
+        plan = SimpleNamespace(min_free_gb=0.0)
+        with mock.patch.object(parity.mutate_changed, "load_config", return_value=self.cfg), \
+                mock.patch.object(parity.turn, "load", return_value=(Path("/state"), plan)), \
+                mock.patch.object(parity.mutate_changed, "_run", return_value=report) as ran:
+            found = parity.mutate_check(SimpleNamespace(name="p"), str(self.repo), self.base, section or self.section,
+                                        head, precheck.run_process, lambda: 32.0, lambda: now)
+        return found, ran.call_count
+
+    def test_a_core_diffs_first_push_runs_the_gate_and_lists_every_survivor_in_one_result(self):
+        self.commit("core/src/a.cpp")
+        survivors = [{"file": "core/src/a.cpp", "line": n, "mutant": f"m{n}", "cases_run": 2} for n in (3, 8, 12)]
+        report = mutate_changed.Report(3, [f"survived core/src/a.cpp:{n}: m{n} (2 cases ran)" for n in (3, 8, 12)],
+                                       survivors, "3 lines planned, 3 judged, 3 survived", 1, [])
+        with mock.patch.object(parity.mutate_changed, "_run", return_value=report) as ran, \
+                mock.patch.object(parity.mutate_changed, "load_config", return_value=self.cfg), \
+                mock.patch.object(parity.turn, "load", return_value=(Path("/state"), SimpleNamespace(min_free_gb=0.0))):
+            got = parity.results(SimpleNamespace(name="p"), str(self.repo), self.base, "HEAD", self.section,
+                                 precheck.run_process, "block", "")
+        mutate = [r for r in got if r.name == "mutate"]
+        self.assertEqual((ran.call_count, len(mutate), mutate[0].status), (1, 1, "fail"))
+        self.assertEqual([line.split(" survived")[0] for line in mutate[0].detail if "add a test" in line],
+                         ["core/src/a.cpp:3: m3", "core/src/a.cpp:8: m8", "core/src/a.cpp:12: m12"])
+
+    def test_a_later_push_of_a_tree_that_passed_under_the_same_settings_does_not_run_it_again(self):
+        clean = mutate_changed.Report(2, [], [], "", 0, [])
+        first = self.commit("core/src/a.cpp")
+        self.commit("core/src/b.cpp")
+        self.assertEqual(self.push(clean), (Result("mutate", "pass", ["plan: 2 lines"]), 1))
+        again, ran = self.push(clean, now=1_800_003_600.0)
+        self.assertEqual((again.status, ran), ("pass", 0))
+        self.assertIn("not run again", again.detail[0])
+        self.assertEqual(self.push(clean, now=1_800_003_600.0, head=first)[1], 1)
+        for name, change, want in (
+                ("other settings", lambda: {**self.section, "mutate_stop_after": 900}, 1),
+                ("a day later", lambda: None, 1),
+                ("a new tree", lambda: self.commit("core/src/a.cpp", "y") and None, 1)):
+            with self.subTest(name):
+                section = change()
+                now = 1_800_000_000.0 + (2 * 86400 if name == "a day later" else 60)
+                self.assertEqual(self.push(clean, now, section)[1], want)
+
+    def test_a_non_core_diff_or_a_gate_that_did_not_pass_stores_nothing_and_runs_again(self):
+        self.assertEqual(self.push(mutate_changed.Report(0, [], [], "", 0, []))[0].status, "skipped")
+        self.commit("core/src/a.cpp")
+        for rc in (1, mutate_changed.INCOMPLETE):
+            with self.subTest(rc):
+                report = mutate_changed.Report(2, ["incomplete"], [], "", rc, [])
+                self.push(report)
+                self.assertEqual(self.push(report)[1], 1)
 
 
 class Modes(unittest.TestCase):

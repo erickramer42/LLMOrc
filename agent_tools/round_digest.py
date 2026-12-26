@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from agent_tools import board_rows, ci, lane_config, owner, prompt_wait, prs, prune, review, round_orphans
+from agent_tools import board_rows, capacity, ci, lane_config, owner, prompt_wait, prs, prune, review, round_orphans
 from agent_tools.logtext import shorten
 from tasks import dispatch_config, dispatch_state, pr_actions, pr_service, profile_pin
 from tasks.board import Board, TaskError
@@ -24,7 +24,7 @@ SESSION_LINES = 6
 ITEMS_SHOWN = 3
 DRIFT_LOOKUPS = 8
 MAIN = "main"
-QUIET = ("questions", "prompts")
+QUIET = ("questions", "prompts", "capacity")
 QUESTION_CHARS = 90
 BOARD_PARTS = ("now", "sessions")
 CUT_ORDER = ("now", "sessions", "queue", "prs", "main", "orphans", "drift")
@@ -85,6 +85,7 @@ class Context:
     pulls_error: str = ""
     no_lane: list[int] = field(default_factory=list)
     ci_gh: object = None
+    capacity: object = None
 
 
 def _board(ctx: Context) -> None:
@@ -348,6 +349,11 @@ def question_lines(ctx: Context) -> list[str]:
             for r in sorted(asked, key=lambda r: r.get("asked") or "")]
 
 
+def capacity_lines(ctx: Context) -> list[str]:
+    """The one capacity line, or nothing when the caller gave no readers."""
+    return capacity.lines(ctx.capacity) if ctx.capacity is not None else []
+
+
 def _part(name: str, reader, ctx: Context) -> Section:
     try:
         lines = reader(ctx)
@@ -372,9 +378,11 @@ def trim(digest: Digest, budget: int = BUDGET) -> None:
                 section.cut += 1
 
 
-def build(proj, records: Path, run=None, now: datetime | None = None, board: bool = False) -> Digest:
-    """Every part read in turn; a part that fails says so and the rest still read."""
+def build(proj, records: Path, run=None, now: datetime | None = None, board: bool = False,
+          readers: capacity.Readers | None = None) -> Digest:
+    """Every part read in turn; a part that fails says so and the rest still read. With `readers`, the capacity line comes first."""
     ctx = Context(proj, records, run or subprocess.run, now or datetime.now().astimezone())
+    ctx.capacity = readers
     ctx.ci_gh = ci.Gh(proj.github, run)
     _board(ctx)
     try:
@@ -383,9 +391,11 @@ def build(proj, records: Path, run=None, now: datetime | None = None, board: boo
         ctx.pulls_error = _why(exc)
     if ctx.board_lines and ctx.pulls:
         _lanes(ctx)
-    parts = (("questions", question_lines), ("prompts", prompt_lines), ("now", now_lines), ("sessions", session_lines), ("queue", queue_lines),
-             ("prs", pull_lines), ("main", main_lines), ("orphans", orphan_lines), ("drift", drift_lines))
-    sections = [_part(name, reader, ctx) for name, reader in parts if board or name not in BOARD_PARTS]
+    parts = (("questions", question_lines), ("prompts", prompt_lines), ("capacity", capacity_lines), ("now", now_lines),
+             ("sessions", session_lines), ("queue", queue_lines), ("prs", pull_lines), ("main", main_lines),
+             ("orphans", orphan_lines), ("drift", drift_lines))
+    sections = [_part(name, reader, ctx) for name, reader in parts
+                if (board or name not in BOARD_PARTS) and (readers is not None or name != "capacity")]
     by_name = {s.name: s for s in sections}
     for name, shown in ((n, k) for n, k in (("now", NOW_LINES), ("sessions", SESSION_LINES)) if n in by_name):
         by_name[name].lines = by_name[name].lines[:shown]
