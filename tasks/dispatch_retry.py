@@ -209,9 +209,9 @@ def safety_round_spent(records: List[dict], rec: dict) -> bool:
 
 def _safety_round(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatch_run.Notify, popen: Callable,
                   run: Callable) -> str:
-    """The one automatic fix round of a lost or failed safety job with a pull request, in its kept tree, which is clean (the
-    owner's 12-26 decision): at most once per head, and never disarmed, armed or marked ready, since the arm is the owner's;
-    a second fault, the round itself faulting or a head that had its round, is blocked."""
+    """The one automatic fix round of a lost or failed safety job with a pull request, in its kept tree, which is clean: at
+    most once per head, and never disarmed, armed or marked ready, since the arm is the owner's; a second fault, the round
+    itself faulting or a head that had its round, is blocked."""
     if rec.get("safety_round") is not None or retried(records, rec) or safety_round_spent(records, rec):
         return block(cfg, rec, notify, records)
     return _continue(cfg, hub, rec, records, notify, popen, run, rec["state"], safety_round=rec.get("head") or "")

@@ -214,8 +214,8 @@ class KeptWork(Base):
 
 
 class SafetyRound(Base):
-    """The owner's 12-26 decision: a lost or failed safety job with a pull request gets one automatic fix round in its clean
-    kept tree, at most once per head, and the round never disarms, arms or marks it ready."""
+    """A lost or failed safety job with a pull request gets one automatic fix round in its clean kept tree, at most once
+    per head, and the round never disarms, arms or marks it ready."""
 
     def lost(self, **kw):
         return job(**{"state": "lost", "fault": "lost", "pr": 7, "head": HEAD, "safety": True, "intent": "keep x",
