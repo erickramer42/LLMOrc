@@ -7,7 +7,7 @@ import json
 import re
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterator, List, Optional, Tuple
+from typing import Callable, Iterator, List, Optional, Tuple
 
 from agent_tools import prose_tells
 from agent_tools.prose_tells import Finding
@@ -168,13 +168,28 @@ def waits(records: Path, project: str, number: int, why: Optional[str]) -> None:
         _write(records, data)
 
 
-def end_released(records: Path, project: str, number: int) -> bool:
+def end_released(records: Path, project: str, number: int, keep: Optional[Callable[[dict], None]] = None) -> bool:
     """Clears the pull request's hold when a person released it already, which a second release asks; whether it
-    did."""
+    did. keep, given, first writes what refuses an approval in place of the held text that never posted
+    (text_stand_in.keeper); its OSError or ValueError keeps the hold."""
     found = load(records).get(project, {}).get(str(number))
     if not found or not found.get("released"):
         return False
+    if keep is not None:
+        keep(found)
     clear(records, project, number)
+    return True
+
+
+def _kept(keep: Optional[Callable[[dict], None]], found: dict) -> bool:
+    """Whether a released hold may clear with its text unposted: keep, given, wrote what refuses an approval in
+    its place (text_stand_in.keeper), an OSError or ValueError keeping the hold."""
+    if keep is None:
+        return True
+    try:
+        keep(found)
+    except (OSError, ValueError):
+        return False
     return True
 
 
@@ -199,9 +214,12 @@ def superseded(shown: Optional[dict], found: dict) -> bool:
 
 
 @contextlib.contextmanager
-def released(records: Path, project: str, number: int, head: str, shown: Optional[dict] = None) -> Iterator[None]:
+def released(records: Path, project: str, number: int, head: str, shown: Optional[dict] = None,
+             keep: Optional[Callable[[dict], None]] = None) -> Iterator[None]:
     """While the block runs, the text a person released for the pull request at this head passes check; a release at
-    another head lets nothing through and is cleared, the person having released it. A released hold clears when the
+    another head lets nothing through and is cleared, the person having released it, once keep, given, wrote what
+    refuses an approval at the held head in place of the text that never posted there (text_stand_in.keeper), the
+    hold staying when it cannot. A released hold clears when the
     block posted (sent) the text it held, or a review at least as strong as the held one (stronger), and ends without
     an error, or when the head's record (shown) has a posted review that supersedes it (superseded). The block reads
     the fixed-words review a hold posted at this head (standing_id), the held text's or else the one the head's
@@ -209,7 +227,8 @@ def released(records: Path, project: str, number: int, head: str, shown: Optiona
     found = entry(records, project, number) or {}
     already = superseded(shown, found)
     if found.get("released") and (found.get("head") != head or already):
-        clear_quietly(records, project, number)
+        if already or _kept(keep, found):
+            clear_quietly(records, project, number)
         found = {}
     ok = {found["released"]} if found.get("released") else set()
     stand = (shown or {}).get("held") if (shown or {}).get("head") == head else None

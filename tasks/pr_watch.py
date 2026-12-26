@@ -88,7 +88,8 @@ def hold(board: Board, project: str, number: int, reason: Optional[str]) -> Dict
         reason = post_text.joined(reason, was[was.find(post_text.TEXT):])
     elif reason is None and not was:
         try:
-            post_text.end_released(board.dir.parent, project, number)
+            post_text.end_released(board.dir.parent, project, number, text_stand_in.keeper(
+                board, pr_review.github_project(board, project).github, number))
         except (OSError, ValueError) as exc:
             raise TaskError(f"the hold stays: {exc}; read the file, then remove it") from None
     return _set_hold(board, project, number, reason)
@@ -157,7 +158,7 @@ def _guarded_step(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dic
     pass records (_text_held), the head record left as the step saved it before that post but for the held review's
     stand-in (text_stand_in)."""
     with post_text.released(board.dir.parent, proj.name, pull["number"], pull["head"],
-                            _head_record(board, proj, pull)):
+                            _head_record(board, proj, pull), text_stand_in.keeper(board, proj.github, pull["number"])):
         line = _step(board, proj, gh, pull, held, drafts)
     return line + text_release.unrouted(board, proj, pull, line)
 
@@ -502,7 +503,8 @@ def _blocked(board: Board, proj: Project, number: int, head: str, record: dict) 
 def _attributed(board: Board, proj: Project, gh: GitHub, number: int, head: str,
                 matches: list) -> str:
     """Posts the COMMENT naming the refused lines, unless the same lines were named last time, and keeps it in the
-    head record's attribution reviews, where a stand-in of that COMMENT held for its text sees it posted."""
+    head record's attribution reviews, where a stand-in of that COMMENT held for its text sees it posted. The digest
+    is saved before the head record, so a record that cannot be saved, named in the line, never posts it again."""
     where = ", ".join(w for w, _ in matches)
     digest = pr_review.attribution_digest(matches)
     path = board.dir.parent / "pr_attribution.json"
@@ -510,13 +512,16 @@ def _attributed(board: Board, proj: Project, gh: GitHub, number: int, head: str,
     if data.get(proj.name, {}).get(str(number)) == digest:
         return f"blocked: refused text in {where}; the comment naming it is posted"
     posted = pr_review.post_attribution(gh, proj, number, head, matches)
-    at = pr_review.record_path(board, proj.github, number, head)
-    if at.is_file():
-        record = json.loads(at.read_text(encoding="utf-8"))
-        record.setdefault("attribution_reviews", []).append(posted)
-        pr_review._save(at, record)
     data.setdefault(proj.name, {})[str(number)] = digest
     path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    at = pr_review.record_path(board, proj.github, number, head)
+    try:
+        if at.is_file():
+            record = json.loads(at.read_text(encoding="utf-8"))
+            record.setdefault("attribution_reviews", []).append(posted)
+            pr_review._save(at, record)
+    except (OSError, ValueError) as exc:
+        return f"blocked: refused text in {where}; posted COMMENT at {head[:12]}; {at.name} not written: {exc}"
     return f"blocked: refused text in {where}; posted COMMENT at {head[:12]}"
 
 

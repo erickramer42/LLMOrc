@@ -722,7 +722,8 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     head = _open_pull(gh, number)["head"]
     path = record_path(board, proj.github, number, head)
     shown = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
-    with post_text.released(board.dir.parent, project, number, head, shown):
+    with post_text.released(board.dir.parent, project, number, head, shown,
+                            text_stand_in.keeper(board, proj.github, number)):
         return _review(board, project, number, gh, **kw)
 
 
