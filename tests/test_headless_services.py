@@ -4,6 +4,7 @@ import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json
+import plistlib
 import subprocess
 import sys
 import tempfile
@@ -18,7 +19,9 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
+from agent_tools import schedule_os  # noqa: E402
 from llmorch import gpu_run, gpu_task  # noqa: E402
+from schedule_fakes import FakeOS  # noqa: E402
 from tasks import __main__ as cli  # noqa: E402
 from tasks import keeper, keeper_shortcut, services_install  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
@@ -124,7 +127,7 @@ class ServiceTasks(unittest.TestCase):
 
     def test_dry_run_prints_and_apply_writes_utf16_xml_and_registers_each_task(self):
         run = mock.Mock(return_value=done(0, "SUCCESS: created"))
-        lines = services_install.install(False, PY, run=run, projects=["havne"])
+        lines = services_install.install(False, PY, run=run, projects=["havne"], os_name="windows")
         run.assert_not_called()
         self.assertEqual(len([line for line in lines if line.startswith("schtasks /Create /F /TN")]), 4)
         written = {}
@@ -134,7 +137,7 @@ class ServiceTasks(unittest.TestCase):
             return done(0, "SUCCESS")
 
         with mock.patch.object(services_install, "WINDOWS", True):
-            services_install.install(True, PY, run=read_xml, projects=["havne"])
+            services_install.install(True, PY, run=read_xml, projects=["havne"], os_name="windows")
         self.assertEqual(set(written), {"llmorch lumo-keeper", "llmorch mcp-http", "llmorch dispatch-fill havne",
                                    "llmorch dispatch-nightly havne"})
         self.assertIn("RestartOnFailure", written["llmorch mcp-http"])
@@ -142,20 +145,82 @@ class ServiceTasks(unittest.TestCase):
     def test_a_failed_task_is_raised_after_the_other_ran_and_apply_is_windows_only(self):
         run = mock.Mock(side_effect=[done(1, err="Access is denied"), done(0, "ok")])
         with mock.patch.object(services_install, "WINDOWS", True), self.assertRaisesRegex(TaskError, "lumo-keeper: Access is denied"):
-            services_install.install(True, PY, run=run, projects=[])
+            services_install.install(True, PY, run=run, projects=[], os_name="windows")
         self.assertEqual(run.call_count, 2)
         with mock.patch.object(services_install, "WINDOWS", False), self.assertRaisesRegex(TaskError, "Windows only"):
-            services_install.install(True, PY, projects=[])
+            services_install.install(True, PY, projects=[], os_name="windows")
 
     def test_the_cli_prints_the_definitions_and_reports_an_apply_error_as_json(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            self.assertEqual(cli.main(["services-install"]), 0)
+            self.assertEqual(cli.main(["services-install", "--os", "windows"]), 0)
         self.assertIn("llmorch mcp-http", out.getvalue())
         out = io.StringIO()
         with mock.patch.object(services_install, "WINDOWS", False), contextlib.redirect_stdout(out):
-            self.assertEqual(cli.main(["services-install", "--apply"]), 1)
+            self.assertEqual(cli.main(["services-install", "--apply", "--os", "windows"]), 1)
         self.assertIn("Windows only", json.loads(out.getvalue())["error"])
+
+    def test_each_os_plan_of_each_job_pins_its_trigger_and_nothing_registers_without_apply(self):
+        """Table: per OS, the file of each job and the line that makes it daily or repeating from logon."""
+        table = {
+            "windows": {"llmorch lumo-keeper": ("llmorch_lumo-keeper.xml", "<Interval>PT5M</Interval>"),
+                        "llmorch mcp-http": ("llmorch_mcp-http.xml", "<Interval>PT5M</Interval>"),
+                        "llmorch dispatch-fill havne": ("llmorch_dispatch-fill_havne.xml", "<Interval>PT10M</Interval>"),
+                        "llmorch dispatch-nightly havne": ("llmorch_dispatch-nightly_havne.xml", "T06:00:00</StartBoundary>")},
+            "linux": {"llmorch lumo-keeper": ("llmorch-lumo-keeper.timer", "OnUnitActiveSec=5min"),
+                      "llmorch mcp-http": ("llmorch-mcp-http.timer", "OnUnitInactiveSec=5min"),
+                      "llmorch dispatch-fill havne": ("llmorch-dispatch-fill-havne.timer", "OnUnitActiveSec=10min"),
+                      "llmorch dispatch-nightly havne": ("llmorch-dispatch-nightly-havne.timer", "OnCalendar=*-*-* 06:00:00")},
+            "macos": {"llmorch lumo-keeper": ("com.llmorch.llmorch-lumo-keeper.plist", "<integer>300</integer>"),
+                      "llmorch mcp-http": ("com.llmorch.llmorch-mcp-http.plist", "<integer>300</integer>"),
+                      "llmorch dispatch-fill havne": ("com.llmorch.llmorch-dispatch-fill-havne.plist", "<integer>600</integer>"),
+                      "llmorch dispatch-nightly havne": ("com.llmorch.llmorch-dispatch-nightly-havne.plist", "<key>StartCalendarInterval</key>")},
+        }
+        jobs = services_install.jobs(PY, projects=["havne"])
+        for os_name, expected in table.items():
+            for name, argv, every, at in jobs:
+                with self.subTest(os=os_name, job=name):
+                    plan = schedule_os.plan(os_name, name, argv, at, services_install.REPO, every=every)
+                    files = dict(plan.files)
+                    file, trigger = expected[name]
+                    self.assertIn(file, files)
+                    self.assertIn(trigger, "".join(files.values()))
+                    self.assertEqual(plan.job, name)
+            run = mock.Mock()
+            with self.subTest(os=os_name, step="install prints"):
+                text = "\n".join(services_install.install(False, PY, run=run, projects=["havne"], os_name=os_name))
+                run.assert_not_called()
+                self.assertTrue(all(name in text for name in expected))
+        linux = schedule_os.plan("linux", "llmorch dispatch-fill havne", ["py", "fill"], None, Path("/r"), every=10)
+        self.assertEqual(linux.cron, "*/10 * * * * cd /r && flock -n /tmp/llmorch-dispatch-fill-havne.lock py fill "
+                                     "# llmorch-job: llmorch dispatch-fill havne")
+        self.assertIn("X-Llmorch-Name=llmorch dispatch-fill havne", dict(linux.files)["llmorch-dispatch-fill-havne.timer"])
+        mac = plistlib.loads(dict(schedule_os.plan("macos", "llmorch mcp-http", ["py"], None, Path("/r"), every=5).files)[
+            "com.llmorch.llmorch-mcp-http.plist"].encode("utf-8"))
+        self.assertEqual((mac["RunAtLoad"], mac["StartInterval"], mac["ServiceDescription"]), (True, 300, "llmorch mcp-http"))
+
+    def test_apply_registers_here_only_and_writes_units_cron_or_agents(self):
+        with mock.patch.object(schedule_os, "current_os", return_value="windows"), \
+                self.assertRaisesRegex(TaskError, "on this machine \\(windows\\) only"):
+            services_install.install(True, PY, projects=[], os_name="linux")
+        fake = FakeOS()
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(schedule_os, "current_os", return_value="linux"):
+            home = Path(tmp)
+            services_install.install(True, PY, run=fake, projects=["havne"], os_name="linux", home=home, which=fake.which)
+            self.assertEqual(sorted(p.name for p in (home / ".config/systemd/user").glob("*.timer")),
+                             ["llmorch-dispatch-fill-havne.timer", "llmorch-dispatch-nightly-havne.timer",
+                              "llmorch-lumo-keeper.timer", "llmorch-mcp-http.timer"])
+            self.assertEqual(set(fake.units.values()), {"enabled"})
+            fake.have = {"crontab"}
+            fake.cron = "MAILTO=me\n"
+            services_install.install(True, PY, run=fake, projects=["havne"], os_name="linux", home=home, which=fake.which)
+            services_install.install(True, PY, run=fake, projects=["havne"], os_name="linux", home=home, which=fake.which)
+            self.assertEqual(fake.cron.count("# llmorch-job: "), 4)
+            self.assertTrue(fake.cron.startswith("MAILTO=me\n"))
+        fake = FakeOS()
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(schedule_os, "current_os", return_value="macos"):
+            services_install.install(True, PY, run=fake, projects=[], os_name="macos", home=Path(tmp), which=fake.which)
+            self.assertEqual(fake.loaded, {"com.llmorch.llmorch-lumo-keeper", "com.llmorch.llmorch-mcp-http"})
 
 
 class GpuHold(unittest.TestCase):

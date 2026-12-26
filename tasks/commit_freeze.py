@@ -1,16 +1,14 @@
 """`commit-freeze freeze|thaw|status`: one command stops every automated commit and pull request for all projects and restores them later (ADR-0177). Freezing sets each dispatch project's `hold-arm` and `hold-fill` and disables each scheduled task that commits, pushes or opens a pull request (the `llmorch ` kinds below and any task a project's `freeze.tasks` globs name); the state each had before goes to one record, and thawing restores exactly that record."""
 
-import csv
 import fnmatch
-import io
 import json
 import os
-import subprocess
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
+from agent_tools import schedule_os
 from tasks import dispatch_hold, services_install
 from tasks.board import records_dir
 from tasks.dispatch_config import Config, DispatchError
@@ -22,63 +20,20 @@ PREFIX = "llmorch "
 COMMITTING = ("dispatch-fill", "dispatch-nightly", "dispatch-resume", "drift-prs", "prune", "sweep")
 WATCHING = ("pr-watch", "pr-watch-health", "gh-webhook", "gh-webhook-repeat")
 KINDS = dispatch_hold.KINDS
-TIMEOUT_S = 60
 Say = Callable[[str], None]
 
 
-class FreezeError(Exception):
-    """The freeze or the thaw cannot go on; the message names the fix."""
-
-
-class Scheduler:
-    """The OS's scheduled tasks: each task's name and whether it is enabled, and a way to set that."""
-
-    def tasks(self) -> Dict[str, bool]:
-        raise NotImplementedError
-
-    def set_enabled(self, name: str, enabled: bool) -> None:
-        raise NotImplementedError
-
-
-class NoScheduler(Scheduler):
-    def tasks(self) -> Dict[str, bool]:
-        raise FreezeError("this OS has no scheduler backend here: only Windows scheduled tasks are read and set")
-
-    def set_enabled(self, name: str, enabled: bool) -> None:
-        self.tasks()
-
-
-class Schtasks(Scheduler):
-    """Windows scheduled tasks through schtasks, in the root folder under the `llmorch ` prefix."""
-
-    def __init__(self, run: Callable = subprocess.run):
-        self.run = run
-
-    def _call(self, *argv: str) -> str:
-        try:
-            done = self.run(["schtasks", *argv], capture_output=True, text=True, timeout=TIMEOUT_S)
-        except (OSError, subprocess.SubprocessError) as exc:
-            raise FreezeError(f"schtasks {argv[0]} failed: {type(exc).__name__}") from None
-        if done.returncode:
-            raise FreezeError(f"schtasks {' '.join(argv[:3])} failed: {(done.stderr or done.stdout or '').strip()[:200]}")
-        return done.stdout or ""
-
-    def tasks(self) -> Dict[str, bool]:
-        """Task name to enabled, for the root-folder tasks; a task with several triggers lists once, enabled unless every row says Disabled."""
-        out: Dict[str, bool] = {}
-        for row in csv.reader(io.StringIO(self._call("/Query", "/FO", "CSV", "/NH"))):
-            if len(row) < 3 or not row[0].startswith("\\") or "\\" in row[0][1:]:
-                continue
-            name, off = row[0][1:], row[-1].strip().lower() == "disabled"
-            out[name] = out.get(name, False) or not off
-        return out
-
-    def set_enabled(self, name: str, enabled: bool) -> None:
-        self._call("/Change", "/TN", name, "/ENABLE" if enabled else "/DISABLE")
+FreezeError = schedule_os.ScheduleError
+Scheduler = schedule_os.Scheduler
+NoScheduler = schedule_os.NoScheduler
+Schtasks = schedule_os.Schtasks
+Systemd = schedule_os.Systemd
+Crontab = schedule_os.Crontab
+Launchd = schedule_os.Launchd
 
 
 def default_scheduler() -> Scheduler:
-    return Schtasks() if os.name == "nt" else NoScheduler()
+    return schedule_os.default_scheduler()
 
 
 def kind_of(name: str) -> Optional[str]:

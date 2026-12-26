@@ -19,7 +19,8 @@ for folder in (REPO_ROOT, TESTS):
 
 import test_agent_health as base  # noqa: E402
 from agent_tools import __main__ as cli  # noqa: E402
-from agent_tools import health_digest  # noqa: E402
+from agent_tools import health_digest, schedule_os  # noqa: E402
+from schedule_fakes import FakeOS  # noqa: E402
 from tasks import pr_notify, stop_writes  # noqa: E402
 
 ALL = {"llmorch pr-watch demo", "llmorch worker-pool demo", "llmorch tribunal-worker demo", "llmorch ci-watch demo",
@@ -213,6 +214,16 @@ class RestartPaths(DigestCase):
             bad = mock.Mock(return_value=mock.Mock(returncode=1, stdout=""))
             self.assertIsNone(health_digest.registered_tasks(bad))
             self.assertIsNone(health_digest.registered_tasks(mock.Mock(side_effect=OSError)))
+
+    def test_off_windows_the_task_list_is_the_os_scheduler_jobs_and_none_without_one(self):
+        fake = FakeOS(have=("crontab",))
+        fake.cron = schedule_os.plan("linux", "llmorch pr-watch Demo", ["py"], None, Path("/r"), every=5).cron + "\n"
+        with mock.patch.object(health_digest.os, "name", "posix"), \
+                mock.patch.object(schedule_os, "current_os", return_value="linux"), \
+                mock.patch.object(schedule_os.shutil, "which", fake.which):
+            self.assertEqual(health_digest.registered_tasks(fake), {"llmorch pr-watch demo"})
+            fake.have = set()
+            self.assertIsNone(health_digest.registered_tasks(fake))
 
 
 class Delivery(DigestCase):

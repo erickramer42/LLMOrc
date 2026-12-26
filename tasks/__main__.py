@@ -347,8 +347,9 @@ def _session_parsers(sub) -> None:
     gs = sub.add_parser("gh-webhook-service", help="Keep the listener and gh webhook forward running (ADR-0085)")
     gs.add_argument("--project", required=True)
     gs.add_argument("--port", type=int, default=gh_webhook.PORT, help="the loopback port the listener takes")
-    gs.add_argument("--install", action="store_true", help="print the schtasks commands that start it at logon and every 10 minutes")
-    gs.add_argument("--apply", action="store_true", help="with --install, run them")
+    gs.add_argument("--install", action="store_true", help="print the job that starts it at logon and every 10 minutes (schtasks, a systemd user timer or crontab line, a launchd plist)")
+    gs.add_argument("--apply", action="store_true", help="with --install, register it on this machine")
+    gs.add_argument("--os", choices=("windows", "linux", "macos"), help="with --install: the target OS (default: this one)")
     lk = sub.add_parser("lumo-keeper", help="Keep the Lumo desktop app working the board: launch it with a loopback debug port, watch, nudge (ADR-0089)")
     lk.add_argument("mode", choices=("launch", "status", "once", "watch", "shortcut"))
     lk.add_argument("--config", help="the keeper's JSON config (default lumo_keeper.json beside the repo)")
@@ -356,7 +357,8 @@ def _session_parsers(sub) -> None:
     lk.add_argument("--passes", type=int, help="with watch, stop after this many passes")
     si = sub.add_parser("services-install", help="Print the scheduled tasks that run the Lumo keeper, the MCP HTTP server and each dispatch project's fill, restarted on failure, one instance, no window (ADR-0089, ADR-0143)")
     si.add_argument("--config", help="the keeper's JSON config passed to its task")
-    si.add_argument("--apply", action="store_true", help="register the tasks with schtasks (Windows)")
+    si.add_argument("--apply", action="store_true", help="register the jobs on this machine: schtasks, systemd user timers (crontab without systemctl) or launchd")
+    si.add_argument("--os", choices=("windows", "linux", "macos"), help="the target OS of the printed jobs (default: this one)")
     vf = sub.add_parser("verify", help="Post a second model's check of each stored blocker")
     vf.add_argument("--project", required=True)
     vf.add_argument("task_ids", nargs="+", help="done large diff reads")
@@ -702,12 +704,12 @@ def main(argv=None) -> int:
             return 1
     if args.command == "services-install":
         try:
-            return services_install.command(args.config, args.apply)
+            return services_install.command(args.config, args.apply, args.os)
         except (TaskError, OSError) as exc:
             print(json.dumps({"error": str(exc)}))
             return 1
     if args.command == "gh-webhook-service":
-        return gh_webhook_service.command(board, args.project, args.port, args.install, args.apply)
+        return gh_webhook_service.command(board, args.project, args.port, args.install, args.apply, args.os)
     if args.command in ("ci-wait", "ci-watch"):
         return _ci(board, args)
     if args.command in ("stranded", "hand-off"):

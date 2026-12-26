@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
 
+from agent_tools import schedule_os
 from tasks import gh_webhook, pr_ci, pr_notify, pr_review, pr_service, services_install, stop_writes
 from tasks.board import Board, TaskError
 
@@ -590,15 +591,36 @@ def install_commands(project: str, xml: str = "gh-webhook.xml") -> List[List[str
             ["schtasks", "/Run", "/TN", name]]
 
 
+def service_argv(project: str, port: int = gh_webhook.PORT, python: str = sys.executable) -> List[str]:
+    run = [python, str(RUN_TASKS), "gh-webhook-service", "--project", project]
+    return run + (["--port", str(port)] if port != gh_webhook.PORT else [])
+
+
 def task_xml(project: str, port: int = gh_webhook.PORT, python: str = sys.executable) -> str:
     """The one task's XML, the shape of the lumo-keeper and mcp-http tasks: a logon trigger and a time trigger repeating every REPEAT_MINUTES with no end, one instance, so a start while the lock is held is a no-op."""
-    run = [python, str(RUN_TASKS), "gh-webhook-service", "--project", project]
-    run += ["--port", str(port)] if port != gh_webhook.PORT else []
-    return services_install.task_xml(run, repeat=f"PT{REPEAT_MINUTES}M")
+    return services_install.task_xml(service_argv(project, port, python), repeat=f"PT{REPEAT_MINUTES}M")
 
 
-def install(project: str, port: int, apply: bool, run: Callable = subprocess.run) -> List[str]:
-    """The commands and the task XML as lines; with apply, writes the XML (UTF-16) and runs each command, and a failure is raised after the rest ran; the old repeat task is deleted only after the create passed, and a delete that finds no such task is not a failure, any other delete failure is."""
+def install(project: str, port: int, apply: bool, run: Callable = subprocess.run, os_name: Optional[str] = None,
+            home: Optional[Path] = None, which: Callable = shutil.which) -> List[str]:
+    """The job for `os_name` (default this OS) as lines. On Windows the schtasks commands and the task XML; with apply,
+    writes the XML (UTF-16) and runs each command, and a failure is raised after the rest ran; the old repeat task is
+    deleted only after the create passed, and a delete that finds no such task is not a failure, any other delete
+    failure is. Elsewhere the systemd user timer and crontab line or the launchd plist of the same job, every
+    REPEAT_MINUTES from logon, registered here through schedule_os only with apply; the timer and the agent start it
+    when registered."""
+    os_name = os_name or schedule_os.current_os()
+    if os_name != "windows":
+        argv = service_argv(project, port, schedule_os.python_for(os_name))
+        plans = [schedule_os.plan(os_name, f"llmorch gh-webhook {project}", argv, None, REPO, every=REPEAT_MINUTES)]
+        lines = schedule_os.describe(plans)
+        if apply:
+            try:
+                schedule_os.check_apply(os_name)
+                lines += schedule_os.register(plans, os_name, run, home, which)
+            except schedule_os.ScheduleError as exc:
+                raise TaskError(str(exc)) from None
+        return lines
     lines, failed = [], []
     xml = task_xml(project, port)
     with tempfile.TemporaryDirectory() as scratch:
@@ -628,13 +650,13 @@ def install(project: str, port: int, apply: bool, run: Callable = subprocess.run
     return lines
 
 
-def command(board: Board, project: str, port: int, do_install: bool, apply: bool) -> int:
+def command(board: Board, project: str, port: int, do_install: bool, apply: bool, os_name: Optional[str] = None) -> int:
     try:
-        if apply and not do_install:
-            raise TaskError("--apply goes with --install")
+        if (apply or os_name) and not do_install:
+            raise TaskError("--apply and --os go with --install")
         if do_install:
             pr_review.github_project(board, project)
-            print("\n".join(install(project, port, apply)))
+            print("\n".join(install(project, port, apply, os_name=os_name)))
             return 0
         return serve(board, project, port)
     except (TaskError, OSError) as exc:

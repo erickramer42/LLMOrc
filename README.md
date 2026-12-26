@@ -209,8 +209,13 @@ Dispatcher and agent tools:
   is open until
   [M-73](docs/decisions/measurements-72-on.md#m-73-dispatcher-jobs-that-finish-unattended-after-the-prepare-fix)
   records.
-- The scheduled-task backend (dispatch fill, pr-watch and the freeze
-  command) is Windows only.
+- The service installs (services-install, gh-webhook-service), pr-watch's
+  stall rerun, health-digest and the freeze command run on Windows
+  scheduled tasks, systemd user timers or crontab lines on Linux, and
+  launchd agents on macOS. Only the Windows path has run on a real
+  machine; the Linux and macOS paths are checked against fake schedulers.
+  The other scheduled jobs in [usage](docs/usage.md) are still schtasks
+  lines.
 
 ## Links
 

@@ -2,6 +2,7 @@
 
 import clean_env  # noqa: F401  # isort: skip
 import json
+import plistlib
 import sys
 import tempfile
 import unittest
@@ -12,9 +13,11 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from agent_tools import schedule_os  # noqa: E402
 from tasks import commit_freeze, dispatch_hold  # noqa: E402
 from tasks.dispatch_config import DispatchError  # noqa: E402
 from tests.dispatch_fakes import make_config  # noqa: E402
+from tests.schedule_fakes import FakeOS  # noqa: E402
 
 TASKS = {
     "llmorch dispatch-fill alpha": True,
@@ -264,6 +267,95 @@ class Names(unittest.TestCase):
         with self.assertRaises(commit_freeze.FreezeError) as ctx:
             sched.set_enabled("llmorch prune a", False)
         self.assertIn("Access is denied", str(ctx.exception))
+
+
+class PortableSchedulers(unittest.TestCase):
+    """Freeze then thaw on a fake systemd with a crontab, and on a fake launchd, leaves every job as it was."""
+
+    JOBS = [("llmorch dispatch-fill alpha", None, 10), ("llmorch dispatch-nightly alpha", "06:00", None),
+            ("llmorch gh-webhook alpha", None, 10), ("llmorch prune alpha", "05:15", None),
+            ("llmorch mcp-http", None, 5)]
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name)
+        self.fake = FakeOS()
+
+    def plans(self, os_name):
+        return [schedule_os.plan(os_name, name, ["py", name], at, Path("/r"), every=every) for name, at, every in self.JOBS]
+
+    def env(self, scheduler):
+        return commit_freeze.Env(scheduler, lambda: [], lambda name: None, lambda *a: None, self.home / "rec.json",
+                                 lambda: "2026-12-26T00:00:00Z")
+
+    def round_trip(self, scheduler, frozen_check, everything=True):
+        before = self.fake.snapshot()
+        said = []
+        self.assertEqual(commit_freeze.freeze(self.env(scheduler), everything=everything, say=said.append), 0, said)
+        frozen_check()
+        self.assertEqual(commit_freeze.thaw(self.env(scheduler), say=said.append), 0, said)
+        self.assertEqual(self.fake.snapshot(), before)
+
+    def test_systemd_timers_and_crontab_lines_freeze_and_thaw_back_exactly(self):
+        schedule_os.register(self.plans("linux"), "linux", self.fake, self.home, self.fake.which)
+        self.fake.units["llmorch-prune-alpha"] = "disabled"
+        self.fake.units["vendor-backup"] = "enabled"
+        sweep = schedule_os.plan("linux", "llmorch sweep alpha docs", ["py", "sweep"], "03:45", Path("/r")).cron
+        drift = schedule_os.plan("linux", "llmorch drift-prs alpha", ["py", "drift"], "04:00", Path("/r")).cron
+        self.fake.cron = f"MAILTO=me\n0 1 * * * backup\n{sweep}\n#{drift}\n"
+        scheduler = schedule_os.default_scheduler("linux", self.fake, self.fake.which, self.home)
+        self.assertEqual(scheduler.tasks()["llmorch drift-prs alpha"], False)
+
+        def frozen():
+            self.assertEqual(self.fake.units, {"llmorch-dispatch-fill-alpha": "disabled", "llmorch-dispatch-nightly-alpha": "disabled",
+                                               "llmorch-gh-webhook-alpha": "disabled", "llmorch-prune-alpha": "disabled",
+                                               "llmorch-mcp-http": "enabled", "vendor-backup": "enabled"})
+            self.assertEqual(self.fake.cron, f"MAILTO=me\n0 1 * * * backup\n#{sweep}\n#{drift}\n")
+
+        self.round_trip(scheduler, frozen)
+
+    def test_without_all_the_watching_and_other_jobs_keep_running(self):
+        schedule_os.register(self.plans("linux"), "linux", self.fake, self.home, self.fake.which)
+        scheduler = schedule_os.default_scheduler("linux", self.fake, self.fake.which, self.home)
+
+        def frozen():
+            self.assertEqual(self.fake.units["llmorch-dispatch-fill-alpha"], "disabled")
+            self.assertEqual(self.fake.units["llmorch-gh-webhook-alpha"], "enabled")
+            self.assertEqual(self.fake.units["llmorch-mcp-http"], "enabled")
+
+        self.round_trip(scheduler, frozen, everything=False)
+
+    def test_launch_agents_freeze_and_thaw_back_exactly(self):
+        schedule_os.register(self.plans("macos"), "macos", self.fake, self.home, self.fake.which, uid=501)
+        self.fake.disabled.add("com.llmorch.llmorch-prune-alpha")
+        self.fake.loaded.discard("com.llmorch.llmorch-prune-alpha")
+        other = self.home / "Library" / "LaunchAgents" / "com.vendor.thing.plist"
+        other.write_bytes(plistlib.dumps({"Label": "com.vendor.thing", "ProgramArguments": ["x"]}))
+        self.fake.loaded.add("com.vendor.thing")
+        scheduler = schedule_os.Launchd(self.fake, self.home, uid=501)
+        self.assertEqual(scheduler.tasks()["llmorch prune alpha"], False)
+        self.assertEqual(scheduler.tasks()["com.vendor.thing"], True)
+
+        def frozen():
+            ours = {f"com.llmorch.{schedule_os.slug(n)}" for n, _, _ in self.JOBS if n != "llmorch mcp-http"}
+            self.assertEqual(self.fake.disabled, ours)
+            self.assertEqual(self.fake.loaded, {"com.vendor.thing", "com.llmorch.llmorch-mcp-http"})
+
+        self.round_trip(scheduler, frozen)
+        self.assertIn(["launchctl", "bootstrap", "gui/501",
+                       str(self.home / "Library" / "LaunchAgents" / "com.llmorch.llmorch-dispatch-fill-alpha.plist")],
+                      self.fake.calls)
+
+    def test_a_job_gone_or_a_backend_missing_is_said(self):
+        self.assertIsInstance(schedule_os.default_scheduler("linux", self.fake, lambda name: None), schedule_os.NoScheduler)
+        with self.assertRaises(commit_freeze.FreezeError):
+            commit_freeze.freeze(self.env(schedule_os.default_scheduler("linux", self.fake, lambda name: None)), say=[].append)
+        self.fake.cron = "0 1 * * * backup\n"
+        with self.assertRaisesRegex(commit_freeze.FreezeError, "no crontab line"):
+            schedule_os.Crontab(self.fake).set_enabled("llmorch prune alpha", False)
+        with self.assertRaisesRegex(commit_freeze.FreezeError, "no run now"):
+            schedule_os.Crontab(self.fake).rerun("llmorch prune alpha")
 
 
 if __name__ == "__main__":

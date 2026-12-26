@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
-from agent_tools import health, health_report
+from agent_tools import health, health_report, schedule_os
 from agent_tools.health import FAIL, OK, WARN, Problem
 from tasks import pipe_inbox, pr_notify, stop_writes
 from tasks.projects import ProjectError
@@ -37,7 +37,7 @@ FIX = {
     health.KEEPER: "python -m tasks services-install --apply",
     health.MCP: "python -m tasks services-install --apply",
 }
-FIX_DEFAULT = "register the schtasks line for it in docs/usage.md (Scheduled tasks)"
+FIX_DEFAULT = "register the scheduled job for it in docs/usage.md (Scheduled tasks)"
 
 
 @dataclass
@@ -61,9 +61,13 @@ def fingerprint(problem: Problem) -> str:
 
 
 def registered_tasks(run: Callable = subprocess.run) -> Optional[set]:
-    """The lower-cased names of the registered scheduled tasks, or None when they cannot be listed here."""
+    """The lower-cased names of the registered scheduled jobs (Windows tasks; elsewhere systemd user timers, crontab
+    lines and launch agents through schedule_os), or None when they cannot be listed here."""
     if os.name != "nt":
-        return None
+        try:
+            return {name.lower() for name in schedule_os.default_scheduler(run=run).tasks()}
+        except schedule_os.ScheduleError:
+            return None
     try:
         got = run(["schtasks", "/Query", "/FO", "CSV", "/NH"], capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.SubprocessError):
