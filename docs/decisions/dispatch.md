@@ -112,3 +112,18 @@ Every project's work stops at a set date (2027-01-25, the freeze at AMD) and may
 - **Portable parts.** The scheduler is one small interface; only Windows (`schtasks`) has a backend, and another OS stops with a message naming the gap rather than freezing the holds alone.
 
 Tests (`tests/test_commit_freeze.py`) pin that thaw after freeze leaves every task and hold as it was (a task already off, a hold already on and a project whose hold file cannot be read among them), the `--all` set, a task matching a `freeze.tasks` glob frozen and thawed back to its prior state (and the globs read from every project's entry), the record's content, the refusals, a task that will not disable, the dry run changing nothing and listing every committing task and both holds, and the `schtasks` listing's duplicate and disabled rows.
+
+## ADR-0178: Dispatch Fill Shares the Machine Between Projects
+
+Status: Accepted
+Date: 2026-12-26
+
+Each project's `fill` sized its starts by its own `max_jobs` alone, so two projects on one machine could each start their full share at once and run it out of memory, and one project with a long queue took every place the other could have used (owner, 12-26).
+
+- **One cap, sized from free memory.** A new top-level `machine` block in the projects file holds `job_gb` (the memory one dispatch job or lane holds, default 1) and `floor_gb` (the memory kept free, default each project's `dispatch.min_free_gb`). A fill's free places are the free memory over the floor in whole `job_gb` steps, less the running jobs of every project started under 5 minutes ago, whose memory may not show yet. Running jobs and open lanes hold their memory already, so the free memory read counts them. Each project's `max_jobs` and `max_open` stay its own ceilings, and free memory that cannot be read sets no cap.
+- **Round-robin.** The places go one at a time to each project of the file that has queued items with a slot of their own, from the project after the last one served, in name order. The fill of one project starts only its own share, so a place given to the other waits for that project's own fill; a project that has not taken a place given to it for 30 minutes (its fill held by a prepare canary, say) gives up its turn until its own fill runs. A project whose fill is paused or held, or whose stop switch is on, has no queued work here. The turn (`last`) and the places owed live in `dispatch/machine-share.json` in the records folder, written under a machine-wide lock beside it only when the file names another dispatch project; a dry run writes nothing.
+- **A red trunk goes first.** The tag word `trunk` (`[ready: <model> <effort> trunk]`, or a roadmap ready tag) marks an item that fixes a red trunk: its project plans it ahead of its queue order, and it takes a place ahead of every other project's items, whoever's turn it is.
+- **build_slots stays the hardware ledger.** The share decides only how many jobs start; which job builds when is still the build slots' call (ADR-0168).
+- **Lines.** An item the share holds says `<id> waits: free memory <n> GB takes <k> more job(s) over the floor <f> GB at machine.job_gb <g>`, with `the turn gives places to <project>` when another project took them.
+
+Tests (`tests/test_dispatch_share.py`) pin the round-robin over two projects from the last one served, the trunk item's jump over the turn and over its own queue order, the places free memory sizes over the floor (young jobs counted, none when unread), a fill that starts only what free memory takes under `max_jobs`, a turn given up after 30 minutes, the machine block's checks, and a dry run writing no turn.
