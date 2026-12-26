@@ -598,7 +598,7 @@ def task_xml(project: str, port: int = gh_webhook.PORT, python: str = sys.execut
 
 
 def install(project: str, port: int, apply: bool, run: Callable = subprocess.run) -> List[str]:
-    """The commands and the task XML as lines; with apply, writes the XML (UTF-16) and runs each command, and a failure is raised after the rest ran; the delete of an old repeat task that is not there is not one."""
+    """The commands and the task XML as lines; with apply, writes the XML (UTF-16) and runs each command, and a failure is raised after the rest ran; the old repeat task is deleted only after the create passed, and a delete that finds no such task is not a failure, any other delete failure is."""
     lines, failed = [], []
     xml = task_xml(project, port)
     with tempfile.TemporaryDirectory() as scratch:
@@ -613,10 +613,16 @@ def install(project: str, port: int, apply: bool, run: Callable = subprocess.run
                 raise TaskError("--apply runs schtasks, which is Windows only")
             if argv[1] == "/Create":
                 path.write_text(xml, encoding="utf-16")
+            if argv[1] == "/Delete" and failed:
+                continue
             got = run(argv, capture_output=True, text=True)
             lines += (got.stdout or "").strip().splitlines()
-            if got.returncode and argv[1] != "/Delete":
-                failed.append(f"{argv[argv.index('/TN') + 1]}: {(got.stderr or got.stdout).strip()}")
+            if got.returncode:
+                detail = (got.stderr or got.stdout or "").strip()
+                if argv[1] == "/Delete":
+                    lines += (got.stderr or "").strip().splitlines()
+                if argv[1] != "/Delete" or "cannot find the file specified" not in detail:
+                    failed.append(f"{argv[argv.index('/TN') + 1]}: {detail}")
     if failed:
         raise TaskError("schtasks failed for " + "; ".join(failed))
     return lines

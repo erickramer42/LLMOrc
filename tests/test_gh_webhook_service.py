@@ -722,8 +722,17 @@ class InstallTests(unittest.TestCase):
                                      subprocess.CompletedProcess([], 0, "ok", "")])
         with mock.patch.object(svc, "WINDOWS", True), self.assertRaises(TaskError) as got:
             svc.install("demo", 8775, True, run)
-        self.assertEqual(run.call_count, 3)
+        self.assertEqual(run.call_count, 2)
         self.assertIn("llmorch gh-webhook demo: ERROR: Access is denied.", str(got.exception))
+
+    def test_an_access_denied_delete_is_named_in_the_error(self):
+        run = mock.Mock(side_effect=[subprocess.CompletedProcess([], 0, "ok", ""),
+                                     subprocess.CompletedProcess([], 1, "", "ERROR: Access is denied."),
+                                     subprocess.CompletedProcess([], 0, "ok", "")])
+        with mock.patch.object(svc, "WINDOWS", True), self.assertRaises(TaskError) as got:
+            svc.install("demo", 8775, True, run)
+        self.assertEqual(run.call_count, 3)
+        self.assertIn("llmorch gh-webhook-repeat demo: ERROR: Access is denied.", str(got.exception))
 
     def test_apply_is_windows_only(self):
         with mock.patch.object(svc, "WINDOWS", False), self.assertRaises(TaskError):
