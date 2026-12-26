@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from plugin.hooks import deny_rules, last_good, start_gate
+from plugin.hooks import common, deny_rules, last_good, start_gate
 from tests.coord_support import EXAMPLE_DENY, CoordCase, run_hook
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -28,6 +28,9 @@ class StartGateTests(CoordCase):
         patch = mock.patch.object(start_gate, "fire_prune")
         self.fired = patch.start()
         self.addCleanup(patch.stop)
+        gate = mock.patch.object(common, "lane_gate", return_value=None)
+        gate.start()
+        self.addCleanup(gate.stop)
 
     def test_a_cleared_start_fires_prune_once_and_nothing_else_does(self):
         self.configure()

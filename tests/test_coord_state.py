@@ -428,7 +428,7 @@ class ImportTests(CoordCase):
     ALLOWED = {"__main__", "plugin", "plugin.hooks", "plugin.hooks.common", "tasks", "tasks.projects", "tasks.route_rules",
                "tasks.router", "tasks.pipe_inbox", "plugin.coord_text", "tasks.root_files", "plugin.hooks.lane_session",
                "tasks.skills_config", "tasks.sweeps_rule", "tasks.hidden_console", "tasks.lane_docs", "tasks.profile_pin",
-               "tasks.projects_ask", "tasks.projects_coordination", "plugin.hooks.self_serve", "plugin.hooks.prompt_alert", "plugin.hooks.shell_text", "plugin.hooks.last_good",
+               "tasks.projects_ask", "tasks.projects_coordination", "plugin.hooks.self_serve", "plugin.hooks.prompt_alert", "plugin.hooks.shell_text", "plugin.hooks.last_good", "plugin.hooks.start_gate",
                "plugin.hooks.deny_rules", "plugin.hooks.deny_commands", "plugin.hooks.dispatch_live"}
 
     def test_each_hook_script_runs_under_isolated_mode_importing_only_the_standard_library_and_the_light_modules(self):
@@ -441,7 +441,7 @@ class ImportTests(CoordCase):
                                  cwd=self.tmp)
         self.assertEqual(started.returncode, 0, started.stderr)
         baseline = set(json.loads(started.stdout.splitlines()[-1]))
-        for script in ("start_gate", "deny_commands", "state_check", "ci_inbox", "premise_loop", "root_clutter", "where_hint",
+        for script in ("start_gate", "clear_gate", "deny_commands", "state_check", "ci_inbox", "premise_loop", "root_clutter", "where_hint",
                        "message_shape", "prompt_alert"):
             with self.subTest(script):
                 path = Path(__file__).resolve().parent.parent / "plugin" / "hooks" / f"{script}.py"

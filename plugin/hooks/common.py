@@ -55,6 +55,24 @@ def text(value) -> str:
     return value if isinstance(value, str) else ""
 
 
+GATE_SECS = 90
+GATE_REFUSED = 2
+
+
+def lane_gate(ns: argparse.Namespace, gate: str, lane: str, message: str = "") -> Optional[str]:
+    """The refusal `agent_tools lane-gate start|clear` gives for the lane, None when it passes; None too when the project's lanes cannot be read or the check does not answer in GATE_SECS, so a broken lanes file never blocks the board."""
+    argv = [sys.executable, "-m", "agent_tools", "lane-gate", gate, "--lane", lane, "--project", ns.project,
+            "--projects-file", str(projects_file(ns))]
+    try:
+        done = subprocess.run(argv, input=message, capture_output=True, text=True, timeout=GATE_SECS,
+                              cwd=Path(__file__).resolve().parents[2], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    if done.returncode != GATE_REFUSED:
+        return None
+    return (done.stderr or "").strip() or f"denied: {lane} fails the {gate} gate"
+
+
 TOAST = ("[void][Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime];"
          "$x=[Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent('ToastText02');"
          "$n=$x.GetElementsByTagName('text');"

@@ -245,6 +245,7 @@ The two local agents, their models, and the deterministic adjudication over thei
 - A Check That Fails the Same Way Again and Again Prints a Prompt to Test the Premise, With No Model (0151)
 - A Start, a Brief and a Report Are Checked for Their Shape, and a Lane's Model Against the Start, With No Model (0159)
 - A UI Flow Has a Word Budget, and Contract Phrasing in Its Strings Is Flagged (0163)
+- A Start Never Takes Work Another Lane Holds or Folds Work Unannounced, and a Clear Never Leaves Unpushed Work (0178)
 
 ## [Review Pipeline Checks](review-pipeline-checks.md)
 
