@@ -10,7 +10,7 @@ entry names the labels the setting reads at dev bf0a37c, after later gate, judge
 Prediction and ship rule are unchanged. No sample yet.
 Registered: db97ead368c42058f54b8d6c08ebf72ccca190ad
 Amended: 9fc1bff3db205a86d711abbc01f1bd46d94b089a
-Amended: pending
+Amended: 7e5ba060c76bc61aa7ecbc539dad02031426c939
 
 Question: do the fixes for [M-69](measurements-61-on.md#m-69-the-combined-local-reader-on-corpus-v2)'s miss lift the combined local reader to M-69's
 ship rule on corpus v2? M-69's causes, from its records and labels: (1) the checklist questions with a DIFF FACTS line (1 and 5)
@@ -66,7 +66,7 @@ blocked with no person's step) is live by then: its merge commit e6230eddd65c42e
 of bf0a37c, as is the round cap's (c6ccc57, #224). The result records the first item's start time. No sample yet. The result is
 recorded once all 20 items have an outcome or a person's step.
 Registered: 95b84168810c9b7a376ea82536d530eb61c915a1
-Amended: pending
+Amended: 7e5ba060c76bc61aa7ecbc539dad02031426c939
 
 Question: with the prepare cause of [M-70](measurements-70-71.md#m-70-dispatcher-jobs-that-finish-unattended-after-the-intervention-fixes)'s
 first 20 items fixed in the dispatcher, do Havne's dispatch jobs reach a mergeable pull request with no person stepping in, often
