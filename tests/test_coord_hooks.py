@@ -389,9 +389,30 @@ class RestoreCleanPathsTests(unittest.TestCase):
         files = [root / "profiles" / "havne" / "coordination-deny.json", root / "plugin" / "hooks" / "deny.example.json"]
         self.rule_sets = [deny_rules.load_rules(f) for f in files]
 
-    def asks(self, command):
-        data = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(self.repo)}
+    def asks(self, command, tool="Bash"):
+        data = {"tool_name": tool, "tool_input": {"command": command}, "cwd": str(self.repo)}
         return [bool(deny_rules.hits(rules, data)) for rules in self.rule_sets]
+
+    def test_a_restore_in_a_tree_reached_by_a_spelling_the_shell_reads_asks(self):
+        for command, tool in [
+            ("c\\d {other} && git checkout -- a.txt", "Bash"),
+            ("c''d {other} && git checkout -- a.txt", "Bash"),
+            ("$env:GIT_WORK_TREE='{other}'; $env:GIT_DIR='{other}/.git'; git checkout -- a.txt", "PowerShell"),
+            ("C=cd; $C {other} && git checkout -- a.txt", "Bash"),
+            ("$C {other} && git checkout -- a.txt", "Bash"),
+            ("source x.sh && git checkout -- a.txt", "Bash"),
+            ("printf -v GIT_DIR %s {other}/.git; git checkout -- a.txt", "Bash"),
+        ]:
+            with self.subTest(command, tool=tool):
+                self.assertEqual(self.asks(command.format(other=self.other.as_posix()), tool), [True] * len(self.rule_sets))
+
+    def test_a_quoted_cd_or_git_the_walk_now_reads_still_asks_where_it_cannot_follow(self):
+        for command in ["true || c''d {other}; git checkout -- b.txt", "eval cd\\ {other} && git checkout -- a.txt",
+                        "g''it -C {other} checkout -- a.txt", "bash -c 'cd {other} && g\"\"it checkout -- a.txt'"]:
+            with self.subTest(command):
+                self.assertEqual(self.asks(command.format(other=self.other.as_posix())), [True] * len(self.rule_sets))
+        self.assertEqual(self.asks("g''it -C {other} checkout -- c.txt".format(other=self.other.as_posix())),
+                         [False] * len(self.rule_sets))
 
     def test_a_restore_asks_only_when_a_named_path_has_uncommitted_work(self):
         for command, asks in [

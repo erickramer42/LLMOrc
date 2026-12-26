@@ -197,7 +197,10 @@ WORKTREE_VALUE_OPTIONS = {"-b", "-B", "--reason"}
 KEEPS_FRESH = {"checkout", "restore", "status", "log", "diff", "show"}
 MOVES = {"cd", "pushd", "popd"}
 MOVE_WORD = re.compile(r"(?<![\w./-])(?:cd|pushd|popd)(?![\w./-])")
-GIT_VARIABLE = re.compile(r"GIT_\w*=")
+GIT_VARIABLE = re.compile(r"(?i:GIT_\w*\+?=)|GIT_\w")
+ENV_GIT = re.compile(r"(?i)env:GIT_")
+ASSIGNMENT_WORD = re.compile(r"[A-Za-z_]\w*\+?=")
+OPAQUE = {"source", ".", "eval"}
 GIT_WORD = re.compile(r"(?<![\w.-])git(?![\w.-])")
 OTHER_MOVE = re.compile(r"(?i)(?<![\w./-])(?:set-location|sl|chdir|push-location|pop-location)(?![\w./-])")
 
@@ -294,12 +297,34 @@ def _restored(words: List[str], base: str, fresh: Set[str]) -> Optional[Tuple[st
 
 def _unfollowed(words: List[str]) -> bool:
     """A command whose directory or repository the check cannot follow: a cd that does not open it, a group, subshell,
-    substitution or compound body, a GIT_ variable set, git inside a quoted string, or any word ahead of git."""
+    substitution or compound body, a GIT_ variable set or named, git inside a quoted string, or any word ahead of git."""
     if MOVES & set(words[1:]) or any(c in w for w in words for c in "(){}`") or any(GIT_VARIABLE.match(w) for w in words):
         return True
     if any(w != "git" and any(c.isspace() for c in w) and GIT_WORD.search(w) for w in words):
         return True
     return "git" in words and words.index("git") != 0 and words[0] not in MOVES
+
+
+def _opaque(words: List[str], powershell: bool) -> bool:
+    """A command whose effect the check cannot read from its words: a sourced script or eval, or a command word built
+    from a variable (a PowerShell $name = value assignment aside)."""
+    if powershell:
+        return words[0] == "." or "$" in words[0] and not ("=" in words[0] or len(words) > 1 and words[1].endswith("="))
+    command = next((w for w in words if not ASSIGNMENT_WORD.match(w)), "")
+    return command in OPAQUE or "$" in command
+
+
+def _inner(words: List[str]) -> Optional[List[str]]:
+    """The words, with the words of each one that holds whitespace (a string a shell -c may run) added, read as git;
+    None when such a string leaves a quote open."""
+    found = list(words)
+    for word in words:
+        if any(c.isspace() for c in word):
+            try:
+                found += [_git_word(w) for w in shlex.split(word)]
+            except ValueError:
+                return None
+    return found
 
 
 def _split(command: str) -> Optional[List[str]]:
@@ -462,7 +487,9 @@ class _Walk:
                 (self.kept if step.starts else self.chained)[name] = value
 
     def step(self, step: Step) -> bool:
-        """Reads one command; False when the check cannot follow it."""
+        """Reads one command, by the words the shell reads from it (quotes taken out, so c''d is cd and g''it is git);
+        False when the check cannot follow it: a bash backslash, a PowerShell env:GIT_ variable, a command word built
+        from a variable, a sourced script or eval, or a cd spelled with quotes."""
         segment = step.text
         if not step.joined:
             self.fresh.clear()
@@ -471,10 +498,7 @@ class _Walk:
         if found is not None:
             self.assign(step, found)
             return True
-        if "git" not in segment.lower() and not MOVE_WORD.search(segment) and not re.search(r"[(){}`]|GIT_", segment):
-            self.forget()
-            return True
-        if "\\" in segment:
+        if not self.powershell and "\\" in segment or self.powershell and ENV_GIT.search(segment):
             return False
         try:
             words = [_git_word(w) for w in shlex.split(_expanded(segment, {**self.kept, **self.chained}))]
@@ -485,7 +509,20 @@ class _Walk:
             self.chained.clear()
         if not words:
             return True
+        if _opaque(words, self.powershell):
+            return False
+        inner = _inner(words)
+        if inner is None:
+            return False
+        if not ({"git"} | MOVES) & set(inner) and not any(GIT_WORD.search(w) or MOVE_WORD.search(w) for w in inner) \
+                and not re.search(r"(?i)[(){}`]|GIT_", segment):
+            self.forget()
+            return True
+        if "\\" in segment or ({"git"} | MOVES) & set(inner[len(words):]):
+            return False
         if _unfollowed(words):
+            return False
+        if words[0] in MOVES and segment.split()[0] != words[0]:
             return False
         if words[0] in MOVES:
             if words[0] == "popd" or len(words) != 2 or self.here is None:
