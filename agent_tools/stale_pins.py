@@ -1,4 +1,4 @@
-"""The literals a range removes (message text, numbers, constant names), grepped across every test file of the head tree."""
+"""The literals a range removes (message text, numbers, constant names), grepped across every test file of the head tree; one the tree's other sources still hold is live, not stale."""
 
 import re
 from typing import Callable, Dict, List, NamedTuple, Tuple
@@ -9,6 +9,10 @@ TEST_PATHS = tuple(f":(glob){p}" for p in ("**/test/**", "**/tests/**", "**/test
                                            "**/*_tests.*", "**/*Test.*", "**/*Tests.*"))
 SKIP_PATHS = ("docs/", "changelog.d/")
 SKIP_SUFFIXES = (".md", ".txt", ".rst")
+SOURCE_PATHS = (".", *(f":(exclude,glob){p}" for p in ("**/test/**", "**/tests/**", "**/tests_*/**", "**/test_*", "**/*_test.*",
+                                                      "**/*_tests.*", "**/*Test.*", "**/*Tests.*", "docs/**", "changelog.d/**",
+                                                      "**/*.md", "**/*.txt", "**/*.rst")))
+INDEXED = re.compile(r"\b[A-Za-z]\w*_\d+\b")
 STRING = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
 SINGLE = re.compile(r"'((?:[^'\\\n]|\\.)*)'")
 NUMBER = re.compile(r"(?<![\w.])(0[xX][0-9A-Fa-f]{3,}|[0-9]{4,})(?!\w)")
@@ -77,6 +81,11 @@ def removed_literals(diff: str) -> List[str]:
     return [lit for lit in removed if lit not in added]
 
 
+def indexed(text: str) -> bool:
+    """True when the text names an indexed identifier (connectRow_1): the next index is another row, not a rename."""
+    return INDEXED.search(text) is not None
+
+
 def _pair(old: str, new: str) -> Tuple[str, str]:
     """(old, new): the one string literal two lines differ in, when the rest of the line is the same; else ("", "")."""
     was, now = STRING.findall(old), STRING.findall(new)
@@ -119,7 +128,7 @@ def renamed_literals(diff: str) -> Dict[str, str]:
         elif not header and line[:1] == "+":
             came.append(line[1:])
     close()
-    return {a: b for a, b in out.items() if a not in clash and a != b}
+    return {a: b for a, b in out.items() if a not in clash and a != b and not indexed(a)}
 
 
 def _grep(git: Git, head: str, literal: str) -> List[Hit]:
@@ -135,9 +144,17 @@ def _grep(git: Git, head: str, literal: str) -> List[Hit]:
     return hits
 
 
+def live(git: Git, head: str, literal: str) -> bool:
+    """True when a source file of head that is no test, doc or changelog still holds the literal."""
+    word = ["-w"] if WORD.fullmatch(literal) else []
+    code, _ = git(["grep", "-q", "-I", "-F", *word, "-e", literal, head, "--", *SOURCE_PATHS])
+    return code == 0
+
+
 def find(git: Git, base: str, head: str) -> Stale:
-    """Each old literal of base..head found in a test file of head, at most MAX_HITS lines per literal; a number
-    more than MAX_HITS lines hold is too common to name a pin and is counted instead."""
+    """Each old literal of base..head found in a test file of head and in no other source of head, at most MAX_HITS
+    lines per literal; a number more than MAX_HITS lines hold is too common to name a pin and is counted instead.
+    A rename is carried only for a literal whose every line is listed."""
     code, diff = git(["diff", "-U0", "--no-renames", "--no-color", base, head])
     if code != 0:
         return UNREAD
@@ -147,6 +164,8 @@ def find(git: Git, base: str, head: str) -> Stale:
     seen: set = set()
     for literal in removed_literals(diff)[:MAX_LITERALS]:
         found = _grep(git, head, literal)
+        if found and live(git, head, literal):
+            continue
         if NUMERIC.fullmatch(literal) and len(found) > MAX_HITS:
             common[literal] = len(found)
             continue
@@ -155,7 +174,8 @@ def find(git: Git, base: str, head: str) -> Stale:
         hits += fresh[:MAX_HITS]
         if len(fresh) > MAX_HITS:
             more[literal] = len(fresh) - MAX_HITS
-    return Stale(hits, more, common, {a: b for a, b in renamed_literals(diff).items() if a in {h.literal for h in hits}})
+    pinned = {h.literal for h in hits} - more.keys()
+    return Stale(hits, more, common, {a: b for a, b in renamed_literals(diff).items() if a in pinned})
 
 
 def describe(stale: Stale) -> List[str]:
