@@ -236,7 +236,7 @@ class Stops(unittest.TestCase):
                     if "status" in args:
                         return completed(status)
                     out = self.git(args, **kw)
-                    if "add" in args:
+                    if "worktree" in args and "add" in args:
                         (Path(args[args.index("add") + 3]) / body).write_text("# Gate\n\nHow it keeps the intent.", encoding="utf-8")
                     return out
                 hub = FakeHub()
