@@ -117,6 +117,25 @@ class CheckTests(Repo):
         self.assertEqual(status, 1)
         self.assertIn("rewrites 1 line(s)", out)
 
+    def test_an_old_layout_registration_is_judged_by_the_old_files(self):
+        old = f"{FOLDER}/0002-adjudication.md"
+        body = "\n## Fortieth Measurement\n\n**Prediction.** a lift.\n\n**Ship rules.** ship at 0.2.\n"
+        self.write(old, body)
+        sha = self.commit("register M-01 in the old files")
+        self.write(FILE, "\n" + entry(1, sha), "a")
+        self.commit("move the entry")
+        self.assertEqual(self.check()[0], 0)
+        self.setUp()
+        self.write(old, "\n## Fortieth Measurement\n\nNo rules here.\n")
+        self.write("src.py", "x = 1\n")
+        sha = self.commit("register")
+        self.write(FILE, "\n" + entry(1, sha), "a")
+        self.commit("move the entry")
+        status, out, _ = self.check()
+        self.assertEqual(status, 1)
+        self.assertIn("adds no Prediction or no Ship rule line to the old 0002 files", out)
+        self.assertIn("also changes src.py", out)
+
     def test_a_commit_that_did_not_touch_the_entry_fails(self):
         base = self.git("rev-parse", "HEAD")
         sha = self.register()
