@@ -143,7 +143,9 @@ minutes pass since it first saw the head; a head replaced before then is
 skipped, one in three with an unposted light-model shadow read. A later
 read is full only past 400 changed lines or half the pull request since
 the last full read, and on every head of a `safety` or `abi` pull request
-([ADR-0024](decisions/pr-reviews-gating.md#adr-0024-settled-heads-and-rare-full-reads)). `"pr_daily_usd"` in the `pool` entry flags a pull request whose pool
+([ADR-0024](decisions/pr-reviews-gating.md#adr-0024-settled-heads-and-rare-full-reads)); a later full read is
+given the blockers that stood, each holding until a read shows it fixed
+([ADR-0181](decisions/review-pipeline-checks.md#adr-0181-a-full-read-carries-the-last-reads-standing-blockers)). `"pr_daily_usd"` in the `pool` entry flags a pull request whose pool
 spend passes it in a day, once, in the pool log and to the project's
 inbox; its reads go on ([ADR-0045](decisions/pr-reviews.md#adr-0045-a-per-pr-flag-not-a-cap)).
 `"only_shadow_copied": true` in the `pool` entry, with `"sample_usd"` and

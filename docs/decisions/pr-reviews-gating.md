@@ -4,7 +4,7 @@ When a pull request head gets a read and of what kind, what holds a review, and 
 
 ## ADR-0024: Settled Heads and Rare Full Reads
 
-Status: Superseded by ADR-0028 in how the gate full read's blockers count and by ADR-0045 in the per-PR day cap; the rest stands
+Status: Superseded by ADR-0028 in how the gate full read's blockers count, ADR-0045 in the per-PR day cap and ADR-0181 in what a full read is given; the rest stands
 Date: 2026-12-05
 Supersedes: ADR-0013
 

@@ -280,8 +280,10 @@ class FlowTests(PullTestCase):
         missing = dict(missing, severity="concern")
         self.answer(rec["task_id"], [missing])
         self.board.submit_result(rec["task_id"], "lumo", [missing], "Read core/a.cpp (full).")
+        self.assertEqual([f["claim"] for f in rec["earlier_findings"]], ["tick() is never called."])
         out = pr_review.review(self.board, "demo", 5, self.gh)
-        self.assertEqual(out["review"]["event"], APPROVE)
+        self.assertEqual((out["review"]["event"], [(s["severity"], s["claim"]) for s in out["standing"]]),
+                         (REQUEST_CHANGES, [("blocker", "tick() is never called.")]))
         self.assertEqual([(f["finding"], f["why"][:11]) for f in out["review"]["followups"]],
                          [(0, "unverified:")])
         self.assertIn("Follow-ups (these do not hold this review):\n\n- `core/a.cpp`: tick() is "

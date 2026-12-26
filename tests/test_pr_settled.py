@@ -11,6 +11,7 @@ for p in (TESTS.parent, TESTS):
         sys.path.insert(0, str(p))
 
 from tasks import pr_armed_approval, pr_dismiss, pr_hand_check, pr_labels, pr_reapprove, pr_review, pr_settled, pr_watch  # noqa: E402,E501
+from tasks.kinds import MAX_FINDINGS  # noqa: E402
 from tasks.pr_review import APPROVE, COMMENT, REQUEST_CHANGES  # noqa: E402
 from tasks.projects import ProjectError, load_project  # noqa: E402
 from test_pr_review import NEW_LINE, PullTestCase, blocker, view  # noqa: E402
@@ -356,13 +357,15 @@ class CarryTests(SettledCase):
                          (self.head, False, "c1"))
         self.answer(task["task_id"], [blocker()], BOTH)
         out = pr_review.review(self.board, "demo", 5, self.gh, hand_gate=True)
-        self.assertEqual(([b["finding"] for b in out["hand_waiting"]], self.fake.posted[1:]), ([0], []))
+        self.assertEqual(([b["finding"] for b in out["hand_waiting"]], self.fake.posted[1:]),
+                         ([0, MAX_FINDINGS], []))
         moved = self.commit(later, {"core/a.cpp": "int count = 0;\n" + NEW_LINE + " // x\n"})
         self.fake.pull["head"]["sha"] = moved
         task = pr_review.submit(self.board, "demo", 5, self.gh)
         self.answer(task["task_id"], [blocker(quote=NEW_LINE + " // x")], BOTH)
         out = pr_review.review(self.board, "demo", 5, self.gh, hand_gate=True)
-        self.assertEqual([b["file"] for b in out["hand_waiting"]], ["core/a.cpp"])
+        self.assertEqual([(b["finding"], b["file"]) for b in out["hand_waiting"]],
+                         [(0, "core/a.cpp"), (MAX_FINDINGS, "core/a.cpp")])
         self.assertEqual([p["event"] for p in self.fake.posted], [COMMENT])
 
     def test_a_cited_rule_file_goes_to_the_next_read_s_context(self):

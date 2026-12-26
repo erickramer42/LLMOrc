@@ -265,3 +265,4 @@ The guardrails applied to findings that did not come from a debate (other review
 - An Executable Verifier Runs a Head's Tests and One Worker-Written Probe, Off Until M-58 Clears (0111)
 - A Pull Request's Design Intent Line Goes to the Readers as Data (0117)
 - Only a Pull Request's Own Workflow Runs Decide Its Head (0118)
+- A Full Read Carries the Last Read's Standing Blockers (0181)
