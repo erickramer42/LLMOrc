@@ -1,0 +1,617 @@
+{
+ "about": "M-43 labels (docs/decisions/measurements-37-47.md): each candidate fix of the sample pull requests labeled bug or not from its diff and message before any Lumo read was opened. Candidates: every pull request commit after the first head a Lumo read was posted for, and each later fix: commit on main within 7 days of the merge whose removed lines blame to the merge. since: the first pull request commit holding the defect. Evidence: the fix's first removed lines and its subject, from git output.",
+ "items": [
+  {
+   "pr": 165,
+   "commit": "59d761ae478f46703453d5cea2bd25a0b113de15",
+   "where": "main",
+   "label": "not",
+   "class": "requirement",
+   "evidence": "59d761ae478f^:app/feature_map.json:728 `   \"file\": \"DashTopBar.qml\"`; 59d761ae478f^:app/feature_map.json:1900 `   \"name\": \"Segment\",`; 59d761ae478f \"fix(app): name the night switch and the Display choice segments for the feature map (#170)\""
+  },
+  {
+   "pr": 165,
+   "commit": "597980d6d75ab84f3da4da1af844f552c65e184b",
+   "where": "main",
+   "label": "bug",
+   "class": "logic",
+   "evidence": "597980d6d75a^:app/feature_map.json:53 `   \"objectName\": \"conditionRowArea\"`; 597980d6d75a^:app/feature_map.json:59 `   \"objectName\": \"connectRow_*\"`; 597980d6d75a \"fix(scripts): skip a wrapper's own root in the feature map and keep id beside objectName (#169)\""
+  },
+  {
+   "pr": 166,
+   "commit": "2314f192841003b12fc7103d7c6d751aa236fec5",
+   "where": "main",
+   "label": "not",
+   "class": "pre-existing",
+   "evidence": "2314f1928410^:scripts/train_selftest.py:324 `        \"ios-build / build|macos-app / build|macos-smoke|ci-result\").split(\"|\")))`; 2314f1928410^:scripts/train_selftest.py:328 `             \"ios-build / build|macos-app / build|macos-smoke|ci-result\").split(\"|\")`; 2314f1928410 \"fix(ci): gate trains on the cheap jobs, run Apple jobs on PRs touching their files, close checker gaps (#185)\""
+  },
+  {
+   "pr": 182,
+   "commit": "2314f192841003b12fc7103d7c6d751aa236fec5",
+   "where": "main",
+   "label": "not",
+   "class": "pre-existing",
+   "evidence": "2314f1928410^:scripts/train.sh:10 `    macos-app macos-smoke ci-result'`; 2314f1928410^:scripts/train.sh:27 `                             EVERY_JOB passed; build-vs, win-coverage and`; 2314f1928410 \"fix(ci): gate trains on the cheap jobs, run Apple jobs on PRs touching their files, close checker gaps (#185)\""
+  },
+  {
+   "pr": 184,
+   "commit": "cce7e5bd75294103a51a75cde61a0628acb38656",
+   "where": "main",
+   "label": "not",
+   "class": "test-only",
+   "evidence": "cce7e5bd7529^:tests/test_session_operation_codes.cpp:43 `        unjudged`; cce7e5bd7529 \"fix(core): wait for a dump's answers instead of short clocks, and read twice after a re-ask (#213)\""
+  },
+  {
+   "pr": 184,
+   "commit": "76a2222e00a89f671646a2d193d33e5d80eac883",
+   "where": "main",
+   "label": "not",
+   "class": "test-only",
+   "evidence": "76a2222e00a8^:tests/test_session_operation_codes.cpp:30 `        no_consent,`; 76a2222e00a8^:tests/test_session_operation_codes.cpp:44 `        busy`; 76a2222e00a8 \"fix(core): return a burst's unnamed modules with a functional 10 81 at the restart (#234)\""
+  },
+  {
+   "pr": 203,
+   "commit": "ea01d60c1e47b27dc447f340b60d844a57f78dc5",
+   "where": "main",
+   "label": "not",
+   "class": "docs-requirement",
+   "evidence": "ea01d60c1e47^:docs/testing.md:86 `The README's badge is line coverage measured by OpenCppCoverage over the whole ctest suite, in CI's `win-coverage` job (four legs, on pushes to `main` and on manual runs, never pull requests), published to [Codecov](https://codecov.io/gh/erickramer42/havne) with a per-file view once all four legs have uploaded. A `main` commit under 90%, or more than 1 point below the commit before, gets a failed Codecov status ([ci.md](ci.md)). `scripts/coverage.sh` runs the same measurement locally ([development.md](development.md#running-tests)).`; ea01d60c1e47 \"fix(ci): hold the coverage target by a weekly issue and test that a shipped havne-cli ignores the terminal seam (#227)\""
+  },
+  {
+   "pr": 203,
+   "commit": "984d7500510428b1ca5aa0a63d79ca26b745fbb0",
+   "where": "main",
+   "label": "not",
+   "class": "docs-requirement",
+   "evidence": "984d75005104^:docs/development.md:206 `alone counts as a fifth upload.`; 984d75005104 \"fix(ci): give each coverage share its own tool and end the CLI cases on what the child printed (#251)\""
+  },
+  {
+   "pr": 207,
+   "commit": "0be0999505e9a10563b2ab23ee08fa4e6dabe6f7",
+   "where": "main",
+   "label": "bug",
+   "class": "ci-script",
+   "evidence": "0be0999505e9^:scripts/coverage.sh:199 `skip=\"^(CliSessionRunTest\\.TheStreamNamesEachModulesSession|CliSignalTest\\.CtrlBreakEndsTheStreamCleanly\"`; 0be0999505e9^:scripts/coverage.sh:200 `skip=\"$skip|CliElm327RunTest\\.TheEmulatorServesAHostAndTheSimulatedCar|CliTogetherTest\\.TheRankedPickLeavesOutAnObd2SignalReadBeside\"`; 0be0999505e9 \"fix(ci): apply the coverage run's skip list and waive the varying cases (#212)\""
+  },
+  {
+   "pr": 207,
+   "commit": "984d7500510428b1ca5aa0a63d79ca26b745fbb0",
+   "where": "main",
+   "label": "not",
+   "class": "refactor",
+   "evidence": "984d75005104^:scripts/coverage.sh:133 `ctest_args=(--test-dir \"$TREE\" -C RelWithDebInfo --output-on-failure --no-tests=error)`; 984d75005104^:scripts/coverage.sh:213 `    [1-9]*/[1-9]*) ctest_args+=(-I \"${part%/*},,${part#*/}\") ;;`; 984d75005104 \"fix(ci): give each coverage share its own tool and end the CLI cases on what the child printed (#251)\""
+  },
+  {
+   "pr": 212,
+   "commit": "56e9c3c6e676f67cd070cb7510bbc9432990c787",
+   "where": "main",
+   "label": "not",
+   "class": "environment",
+   "evidence": "56e9c3c6e676^:scripts/known-flakes.txt:6 `QmlTest.driveview 2026-12-10 2026-12-17 timing under the coverage tool`; 56e9c3c6e676^:scripts/known-flakes.txt:7 `QmlTest.dashboard_pages 2026-12-10 2026-12-17 timing under the coverage tool`; 56e9c3c6e676 \"fix(tests): wait for the stamped view to reach the settings store and drop two QML waivers (#248)\""
+  },
+  {
+   "pr": 212,
+   "commit": "984d7500510428b1ca5aa0a63d79ca26b745fbb0",
+   "where": "main",
+   "label": "not",
+   "class": "environment",
+   "evidence": "984d75005104^:scripts/known-flakes.txt:2 `CliTransferRunTest.imports 2026-12-10 2026-12-17 times out at 120 s under the coverage tool's slowdown`; 984d75005104^:scripts/known-flakes.txt:3 `CliExitTest.AFailedWriteIsExit1 2026-12-10 2026-12-17 times out at 120 s under the coverage tool's slowdown owner-ok 2026-12-11`; 984d75005104 \"fix(ci): give each coverage share its own tool and end the CLI cases on what the child printed (#251)\""
+  },
+  {
+   "pr": 214,
+   "commit": "56e9c3c6e676f67cd070cb7510bbc9432990c787",
+   "where": "main",
+   "label": "not",
+   "class": "environment",
+   "evidence": "56e9c3c6e676^:scripts/known-flakes.txt:6 `QmlTest.driveview 2026-12-10 2026-12-17 timing under the coverage tool`; 56e9c3c6e676^:scripts/known-flakes.txt:7 `QmlTest.dashboard_pages 2026-12-10 2026-12-17 timing under the coverage tool`; 56e9c3c6e676 \"fix(tests): wait for the stamped view to reach the settings store and drop two QML waivers (#248)\""
+  },
+  {
+   "pr": 214,
+   "commit": "984d7500510428b1ca5aa0a63d79ca26b745fbb0",
+   "where": "main",
+   "label": "not",
+   "class": "refactor",
+   "evidence": "984d75005104^:scripts/coverage.sh:133 `ctest_args=(--test-dir \"$TREE\" -C RelWithDebInfo --output-on-failure --no-tests=error)`; 984d75005104^:scripts/coverage.sh:213 `    [1-9]*/[1-9]*) ctest_args+=(-I \"${part%/*},,${part#*/}\") ;;`; 984d75005104 \"fix(ci): give each coverage share its own tool and end the CLI cases on what the child printed (#251)\""
+  },
+  {
+   "pr": 219,
+   "commit": "2700d57bf3e575f595b40a8cccd8df42bc4d3cd5",
+   "where": "main",
+   "label": "not",
+   "class": "environment",
+   "evidence": "2700d57bf3e5^:scripts/known-flakes.txt:9 `CliConnectTest.AConnectPastItsDeadlineEnds 2026-12-10 2026-12-17 deadline timing under the coverage tool`; 2700d57bf3e5^:scripts/known-flakes.txt:10 `CliConnectTest.ALogsConnectPastItsDeadlineEndsAfterAStartLine 2026-12-10 2026-12-17 deadline timing under the coverage tool`; 2700d57bf3e5 \"fix(tests): hold the fake's open 15 s so the CLI connect deadline cases pass under coverage (#221)\""
+  },
+  {
+   "pr": 220,
+   "commit": "9da1a5fe2a37254c9ecae3d419d0c1929fb71edd",
+   "where": "main",
+   "label": "not",
+   "class": "refactor",
+   "evidence": "9da1a5fe2a37^:core/src/recorder.cpp:29 `#include \"condition_eval.h\"`; 9da1a5fe2a37^:core/src/recorder.cpp:30 `#include \"error_detail.h\"`; 9da1a5fe2a37 \"fix(core): fit an ELM327 dump's read wait afresh each run and pin the slow-module and 100 ms cases (#231)\""
+  },
+  {
+   "pr": 222,
+   "commit": "2987e4d661f200f1c45731eee1391910c3481c33",
+   "where": "main",
+   "label": "not",
+   "class": "environment",
+   "evidence": "2987e4d661f2^:tests/qml/tst_log.qml:365 `        tryVerify(() => log.text.includes(`; 2987e4d661f2^:tests/qml/tst_log.qml:366 `                      \"ECU 0x7E8: reading in the extended session (50 03)\"),`; 2987e4d661f2 \"fix(tests): wait on both module session lines with the log on a miss, run the docs lint beside script self-tests (#258)\""
+  },
+  {
+   "pr": 231,
+   "commit": "16c1ac04711f5686d232e7da469f5f1dc16a3906",
+   "where": "main",
+   "label": "not",
+   "class": "requirement",
+   "evidence": "16c1ac04711f^:tests/fake_elm327.h:69 `        service04 = exact04 = speed_before_04 = 0;`; 16c1ac04711f^:tests/fake_elm327.h:74 `        held_ = late_reset_ = false;`; 16c1ac04711f \"fix(core): listen for an ELM327 dump's slow read to its wait's end instead of asking it again (#257)\""
+  },
+  {
+   "pr": 234,
+   "commit": "cf7ac284e5bdb36b0687f380625266427bedfb20",
+   "where": "main",
+   "label": "not",
+   "class": "requirement",
+   "evidence": "cf7ac284e5bd^:docs/adr/writes.md:182 `- **The closing.** A programming plan leaves by `\"default\"` (`10 01`) or `\"reset\"` (`11 01`; a flash always). Each`; cf7ac284e5bd^:docs/adr/writes.md:187 `  A module silent past the ceiling stops the closing: nothing is read or cleared and the end words say to turn the ignition off and on. `\"leave\": \"routine\"`, a closing step's `\"modules\"`,`; cf7ac284e5bd \"fix(core): wait out a routine leave's restart, end the keep-alive at the last block and hold a module pending on a functional clear (#244)\""
+  },
+  {
+   "pr": 234,
+   "commit": "eeab567544612196c756416d77b61ffd8babd389",
+   "where": "main",
+   "label": "not",
+   "class": "pre-existing",
+   "evidence": "eeab56754461^:core/src/request_operation_codes.h:223 `    const bool clear = o.clear_caused && judged && o.got_found <= kCodesKept &&`; eeab56754461 \"fix(core): send each module one clear when a plan's own 14 meets the closing's sweep (#297)\""
+  },
+  {
+   "pr": 234,
+   "commit": "a77bc4510831d64d201ca0f9b4e96bfa69b8f486",
+   "where": "main",
+   "label": "not",
+   "class": "wording",
+   "evidence": "a77bc4510831^:app/qml/OperationPanel.qml:52 `                out.push({ key: \"copy\", name: c.name, label: c.name })`; a77bc4510831^:app/qml/OperationPanel.qml:120 `        return qsTr(\"%1 \u00b7 %2 %\").arg(s.phase).arg(s.percent ?? 0) + sectors`; a77bc4510831 \"fix(app): word the flash panel's prompts and ends plainly and show each fact once (#381)\""
+  },
+  {
+   "pr": 234,
+   "commit": "b4ee27f67dc2351d05362940ec2f801c711e287b",
+   "where": "main",
+   "label": "not",
+   "class": "requirement",
+   "evidence": "b4ee27f67dc2^:core/src/operation_session.h:166 `    int64_t ready_from_us = 0;`; b4ee27f67dc2 \"fix(core): send no physical tester present in a run and send a module's 14 whatever its read answered (#379)\""
+  },
+  {
+   "pr": 234,
+   "commit": "f0258916ea7fff6f48d1d4568bf0e7c8664fecf6",
+   "where": "main",
+   "label": "not",
+   "class": "requirement",
+   "evidence": "f0258916ea7f^:app/qml/OperationPanel.qml:44 `    onRunningChanged: { pastFloor = false; if (running) { clearCausedBox.checked = false; ownRestoreBox.checked = false } }`; f0258916ea7f^:app/qml/OperationPanel.qml:49 `        clearCausedBox.checked = false`; f0258916ea7f \"fix(writes): run dump plans only in a dump and clear a write's codes under its confirm (#392)\""
+  },
+  {
+   "pr": 235,
+   "commit": "aeb475bd3f283fa9fe4f05d2fd9ebecdd1cb7e86",
+   "where": "main",
+   "label": "not",
+   "class": "pre-existing",
+   "evidence": "aeb475bd3f28^:tests/qml/tst_operation.qml:184 `        compare(Bridge.connectSession(\"mock://demo\"), \"\")`; aeb475bd3f28^:tests/qml/tst_operation.qml:205 `        compare(Bridge.connectSession(\"mock://demo\"), \"\")`; aeb475bd3f28 \"fix(app): drop the synchronous connect that blocked the GUI thread on the consent worker (#310)\""
+  },
+  {
+   "pr": 235,
+   "commit": "8c400f89347f755838f1fbad1afb82e1f5cfef7b",
+   "where": "main",
+   "label": "not",
+   "class": "requirement",
+   "evidence": "8c400f89347f^:app/qml/OperationPanel.qml:32 `    onPlanChanged: { pickedLabel = \"\"; clearCausedBox.checked = false; ownRestoreBox.checked = false; pick.picked = -1; checklist.clear() }`; 8c400f89347f^:app/qml/OperationPanel.qml:33 `    onKindChanged: { pickedLabel = \"\"; clearCausedBox.checked = false; ownRestoreBox.checked = false; pick.picked = -1; checklist.clear() }`; 8c400f89347f \"fix(app): ask a restore only for a picked copy, show held words, Cancel at ignition-off (#364)\""
+  },
+  {
+   "pr": 235,
+   "commit": "28bdb41af7dae9776763617d267146248f5f0bb7",
+   "where": "main",
+   "label": "not",
+   "class": "requirement",
+   "evidence": "28bdb41af7da^:app/operationflow.cpp:176 `               (picksCandidate(ask) ? ECUIO_OPERATION_RECOVER_CANDIDATE : 0u);`; 28bdb41af7da^:app/operationflow.cpp:208 `        return ecuio_session_operation_start_from(s, &r, folder.constData(),`; 28bdb41af7da \"fix(app): offer Cancel on a flash, restore and recover until the first erase (#375)\""
+  },
+  {
+   "pr": 235,
+   "commit": "a77bc4510831d64d201ca0f9b4e96bfa69b8f486",
+   "where": "main",
+   "label": "not",
+   "class": "wording",
+   "evidence": "a77bc4510831^:app/qml/DiagnosticsPage.qml:192 `        return words !== \"\" ? qsTr(\"Ended %1: %2\").arg(end).arg(words) : qsTr(\"Ended %1\").arg(end)`; a77bc4510831^:app/qml/OperationPanel.qml:52 `                out.push({ key: \"copy\", name: c.name, label: c.name })`; a77bc4510831 \"fix(app): word the flash panel's prompts and ends plainly and show each fact once (#381)\""
+  },
+  {
+   "pr": 235,
+   "commit": "40a6f4cf3a56dd94624a7bda7e24d1e45346ea6f",
+   "where": "main",
+   "label": "not",
+   "class": "requirement",
+   "evidence": "40a6f4cf3a56^:app/qml/OperationPanel.qml:79 `    readonly property bool asking: !running && !done`; 40a6f4cf3a56^:app/qml/OperationPanel.qml:365 `            visible: root.recovering && root.noAnswers > 0 && !root.running`; 40a6f4cf3a56 \"fix(app): refuse a recovery under another plugin when Recover opens, naming the journal's plugin (#383)\""
+  },
+  {
+   "pr": 235,
+   "commit": "3a52138a15ea845d36d14cfb75b1aa5543b40eec",
+   "where": "main",
+   "label": "not",
+   "class": "requirement",
+   "evidence": "3a52138a15ea^:app/feature_map.json:1568 `  {`; 3a52138a15ea^:app/feature_map.json:1569 `   \"name\": \"A battery charger of 10 to 12 A is connected and on\",`; 3a52138a15ea \"fix(app): run the vehicle set's talking plugin's plans and say plainly how a run ended (#390)\""
+  },
+  {
+   "pr": 240,
+   "commit": "76a2222e00a89f671646a2d193d33e5d80eac883",
+   "where": "main",
+   "label": "not",
+   "class": "refactor",
+   "evidence": "76a2222e00a8^:docs/adr/writes.md:131 `  run with nothing kept. Bytes are written by a ring and a writer thread, never the worker; every end but SAVED`; 76a2222e00a8^:docs/adr/writes.md:132 `  leaves the folder empty. Dump data is zeroed in captures.`; 76a2222e00a8 \"fix(core): return a burst's unnamed modules with a functional 10 81 at the restart (#234)\""
+  },
+  {
+   "pr": 240,
+   "commit": "cf7ac284e5bdb36b0687f380625266427bedfb20",
+   "where": "main",
+   "label": "not",
+   "class": "later-change",
+   "evidence": "cf7ac284e5bd^:core/src/request_operation_steps.h:208 `inline int64_t answer_wait_us(const session_run& o)`; cf7ac284e5bd^:core/src/request_operation_steps.h:209 `{`; cf7ac284e5bd \"fix(core): wait out a routine leave's restart, end the keep-alive at the last block and hold a module pending on a functional clear (#244)\""
+  },
+  {
+   "pr": 240,
+   "commit": "51d87c03f630c801350edf91f5b2b0ce69e25efd",
+   "where": "main",
+   "label": "not",
+   "class": "requirement",
+   "evidence": "51d87c03f630^:core/src/request_engine_session.h:49 `    if (c >= e->chan_count || e->chans[c].functional) {`; 51d87c03f630^:core/src/request_engine_session.h:486 `    const bool outside = ch.session_step == ECUIO_SESSION_STATE_UNANSWERED ||`; 51d87c03f630 \"fix(core): count a functional plan clear per module and send a keyed-off module no session change (#313)\""
+  },
+  {
+   "pr": 276,
+   "commit": "92241c6c3055d8e435bb9f26869e580f6c57d5f0",
+   "where": "main",
+   "label": "not",
+   "class": "later-change",
+   "evidence": "92241c6c3055^:core/src/request_did_read.h:71 `    d.taken = d.asked;`; 92241c6c3055 \"fix(core): close an abort past the burst like a clean dump, wait out a pending 78 at the close and judge an unanswered clear by its re-read (#338)\""
+  },
+  {
+   "pr": 277,
+   "commit": "f0258916ea7fff6f48d1d4568bf0e7c8664fecf6",
+   "where": "main",
+   "label": "not",
+   "class": "test-only",
+   "evidence": "f0258916ea7f^:tests/bridge_property_support.h:358 `        {\"Operation clear caused\", \"operationClearCaused\",`; f0258916ea7f^:tests/bridge_property_support.h:359 `         [](const World& w) {`; f0258916ea7f \"fix(writes): run dump plans only in a dump and clear a write's codes under its confirm (#392)\""
+  },
+  {
+   "pr": 277,
+   "commit": "53b309e72b9bb9c2ad984934d5da83ecf1d01ead",
+   "where": "main",
+   "label": "not",
+   "class": "test-only",
+   "evidence": "53b309e72b9b^:tests/app/bridge_property_support.h:312 `        {\"Disconnect\", \"disconnectButton\",`; 53b309e72b9b^:tests/app/bridge_property_support.h:313 `         [](const World& w) { return connected(w) && !w.op()->writing(); },`; 53b309e72b9b \"fix(core): hold every stop past a flash's first erase on the erase's sending (#412)\""
+  },
+  {
+   "pr": 278,
+   "commit": "49249c170670b810bbe91092c9159f58a6275640",
+   "where": "main",
+   "label": "bug",
+   "class": "ci-script",
+   "evidence": "49249c170670^:scripts/closing_capture.py:85 `    replies = [m[0] for m in msgs if m[1] == rx]`; 49249c170670^:scripts/closing_capture.py:125 `    replies = [m[0] for m in msgs if m[1] == rx]`; 49249c170670 \"fix(ci): count only 50 01 or 7F 10 as an answer to a key-off poll in closing_capture (#279)\""
+  },
+  {
+   "pr": 278,
+   "commit": "91f376349fa532cf6646f7f252b097c37f9fb16b",
+   "where": "main",
+   "label": "not",
+   "class": "pre-existing",
+   "evidence": "91f376349fa5^:docs/surrogate.md:145 `child writes its code to descriptor 4 before returning, so a host that reaps it`; 91f376349fa5^:docs/surrogate.md:146 `still shows it; a code left unknown lets the answer stand), else`; 91f376349fa5 \"fix(core): send no 10 01 after an ignition-off close's clears and fail a Linux surrogate that ends without its status (#283)\""
+  },
+  {
+   "pr": 289,
+   "commit": "e8851a7acab88caea6f5d03cee8c91f2602a962a",
+   "where": "main",
+   "label": "not",
+   "class": "requirement",
+   "evidence": "e8851a7acab8^:tests/CMakeLists.txt:209 `    test_memory_gate.cpp test_flash_map.cpp)`; e8851a7acab8^:tests/CMakeLists.txt:1000 `                        written,restore,corrupt,raw,held,cancel,check,restored,plans,image,clear,reads`; e8851a7acab8 \"fix(core): read a dfi=00 flash back byte for byte before it ends written (#292)\""
+  },
+  {
+   "pr": 290,
+   "commit": "eeab567544612196c756416d77b61ffd8babd389",
+   "where": "main",
+   "label": "not",
+   "class": "requirement",
+   "evidence": "eeab56754461^:tests/test_session_operation_modules.cpp:208 `    EXPECT_GE(std::count(b.sent.begin(), b.sent.end(), kClear), 1)`; eeab56754461^:tests/test_session_operation_modules.cpp:209 `        << \"the run's own module still gets its own clear\";`; eeab56754461 \"fix(core): send each module one clear when a plan's own 14 meets the closing's sweep (#297)\""
+  },
+  {
+   "pr": 165,
+   "commit": "6e80792a9d12f901183ec59a3f58adf8f994eec9",
+   "where": "pr",
+   "parent_in_pr": "00048422224e042bfc93f557d91fd5a7ea1f917a",
+   "since": "000484222",
+   "label": "bug",
+   "class": "logic",
+   "evidence": "6e80792a9d12^:app/feature_map.json:86 `   \"name\": \"Other address\\u2026\",`; 6e80792a9d12^:app/feature_map.json:188 `   \"name\": \"\\\\u00D7\",`; 6e80792a9d12 \"fix(app): key expression objectNames by their literal prefix and keep non-ASCII names\""
+  },
+  {
+   "pr": 165,
+   "commit": "0dbcd9a8e0e05002f725842daebd4566167597c6",
+   "where": "pr",
+   "parent_in_pr": "6e80792a9d12f901183ec59a3f58adf8f994eec9",
+   "since": "000484222",
+   "label": "bug",
+   "class": "logic",
+   "evidence": "0dbcd9a8e0e0^:app/feature_map.json:715 `  {`; 0dbcd9a8e0e0^:app/feature_map.json:716 `   \"name\": \"Night switch\",`; 0dbcd9a8e0e0 \"fix(app): keep single-quoted strings opaque and give every map entry a selector\""
+  },
+  {
+   "pr": 165,
+   "commit": "2a4b40efdfadfea95ee6f1bc5ab368c632a128ac",
+   "where": "pr",
+   "parent_in_pr": "0dbcd9a8e0e05002f725842daebd4566167597c6",
+   "since": "0dbcd9a8e0e05002f725842daebd4566167597c6",
+   "label": "bug",
+   "class": "logic",
+   "evidence": "2a4b40efdfad^:scripts/feature_map.py:134 `                continue`; 2a4b40efdfad \"fix(scripts): key a control with no objectName, id or label by its type\""
+  },
+  {
+   "pr": 166,
+   "commit": "37ddddc42063cd3db9986d532b422a915098805b",
+   "where": "pr",
+   "parent_in_pr": "1619da54bceda9c3d66bbd9fb98cb3f888a58f91",
+   "since": "1619da54bceda9c3d66bbd9fb98cb3f888a58f91",
+   "label": "bug",
+   "class": "ci-script",
+   "evidence": "37ddddc42063^:scripts/train.sh:8 `EVERY_JOB='scope test-size core-and-tests core-sanitizers fuzz clang-tidy win-build win-load`; 37ddddc42063^:scripts/train.sh:11 `PUSH_SKIPS=' test-size '`; 37ddddc42063 \"fix(scripts): drop the removed test-size job from train.sh's every-job list\""
+  },
+  {
+   "pr": 167,
+   "commit": "933577c144db956bf3b9dd9bcdfe3e1813df1327",
+   "where": "pr",
+   "parent_in_pr": "7b1f29d73f9552736a0a8cc0d9157a9551e182b1",
+   "since": "7b1f29d73f9552736a0a8cc0d9157a9551e182b1",
+   "label": "bug",
+   "class": "ci-script",
+   "evidence": "933577c144db \"fix(ci): fetch main's history before the comment check's merge-base\""
+  },
+  {
+   "pr": 171,
+   "commit": "256336443375e5ea9a4256b4083eaccbfba56eb2",
+   "where": "pr",
+   "parent_in_pr": "6df8a6ec4d0707f056307f8ce847df8faf8565bb",
+   "since": "6df8a6ec4d0707f056307f8ce847df8faf8565bb",
+   "label": "bug",
+   "class": "config-wrong",
+   "evidence": "256336443375^:tests/CMakeLists.txt:2387 `    set(_qml_cost_phone 4)`; 256336443375 \"fix(tests): keep the phone QML suite's measured cost\""
+  },
+  {
+   "pr": 177,
+   "commit": "1f2363b2dc9fdbff12a1ac755ce22e38985855d7",
+   "where": "pr",
+   "parent_in_pr": "69d9c54b610ce778b3fa5eed75181d76c2bc991b",
+   "since": null,
+   "label": "not",
+   "class": "requirement",
+   "evidence": "1f2363b2dc9f^:scripts/pr_text_check.py:8 `VENDOR = \"cla\" + \"ude\"`; 1f2363b2dc9f^:scripts/pr_text_check.py:10 `    r\"generated with \\[\" + VENDOR + r\" code\\]\\(|\\]\\(https?://(?:www\\.)?\" + VENDOR + r\"\\.(?:com|ai/code)|^\\s*co-authored-by\\s*:|\\.ai/code/session|^\\s*[\\w.-]*-session\\s*:|\\U0001F916\",`; 1f2363b2dc9f \"fix(scripts): match the footer by shape without naming the vendor\""
+  },
+  {
+   "pr": 185,
+   "commit": "494e3a64aa06b6bcf1ca77c625d7a0489f4e74ec",
+   "where": "pr",
+   "parent_in_pr": "2ce4ed81d5db5603201de2f747357854555a33eb",
+   "since": "2ce4ed81d5db5603201de2f747357854555a33eb",
+   "label": "bug",
+   "class": "docs-wrong",
+   "evidence": "494e3a64aa06^:.github/workflows/ci.yml:4 `# fuzz, macos-build, Android, the AppImage and the Linux packages. build-vs, win-coverage,`; 494e3a64aa06^:.github/workflows/ci.yml:5 `# the macOS app, iOS and their smokes never run on a PR; a draft runs none.`; 494e3a64aa06 \"fix(ci): describe the Apple jobs' PR runs in the workflow's comments\""
+  },
+  {
+   "pr": 186,
+   "commit": "215d73b0500b4f9d981e77707811e3a434a63287",
+   "where": "pr",
+   "parent_in_pr": "b203c0f2016b54c2c725172e20989e693b4057bf",
+   "since": null,
+   "label": "not",
+   "class": "refactor",
+   "evidence": "215d73b0500b^:app/bridge_recordings.cpp:274 `    // markers.csv: a header row, then one row each`; 215d73b0500b^:app/bridge_recordings.cpp:275 `    int marks = 0;`; 215d73b0500b \"refactor(app): count a recording's markers in a helper\""
+  },
+  {
+   "pr": 190,
+   "commit": "06e660a487a450b1dea87c9688c98a22a6bfba1a",
+   "where": "pr",
+   "parent_in_pr": "31d0d5012996cafd9db4cc8d0ff61dbeabb55c70",
+   "since": "31d0d5012996cafd9db4cc8d0ff61dbeabb55c70",
+   "label": "bug",
+   "class": "stale-generated",
+   "evidence": "06e660a487a4^:app/bridge_recordings.cpp:200 `    return QFileInfo::exists(folder +`; 06e660a487a4^:app/bridge_recordings.cpp:201 `                             QStringLiteral(\"/\" ECUIO_REC_SIGNALS_FILE)) ||`; 06e660a487a4 \"fix(core): regenerate the ctypes declarations and keep recordingRowOf at its size\""
+  },
+  {
+   "pr": 196,
+   "commit": "c7e14b5c1ff712e5565081ef818731d99fd27140",
+   "where": "pr",
+   "parent_in_pr": "401e1274c32e487a4569a2799475354d9a6d9257",
+   "since": "401e1274c32e487a4569a2799475354d9a6d9257",
+   "label": "bug",
+   "class": "ci-script",
+   "evidence": "c7e14b5c1ff7^:.github/workflows/release.yml:210 `      - name: Set up Qt 6.12.0`; c7e14b5c1ff7^:.github/workflows/release.yml:211 `        uses: ./.github/actions/setup-qt-windows`; c7e14b5c1ff7 \"fix(ci): keep the checked-out-ref workflows off local actions and fit docs/ci.md in its cap\""
+  },
+  {
+   "pr": 199,
+   "commit": "178cbb103234d38b7182cdc32e8ddbf325b113ab",
+   "where": "pr",
+   "parent_in_pr": "8f846b8995298ff8d0066919ac716ea24e4d2ec4",
+   "since": null,
+   "label": "not",
+   "class": "test-only",
+   "evidence": "178cbb103234 \"test(cli): pin a download step's sha256 on every platform\""
+  },
+  {
+   "pr": 199,
+   "commit": "91409bce9702b284852c4677673347e406e221f1",
+   "where": "pr",
+   "parent_in_pr": "178cbb103234d38b7182cdc32e8ddbf325b113ab",
+   "since": "178cbb103234d38b7182cdc32e8ddbf325b113ab",
+   "label": "bug",
+   "class": "test-wrong",
+   "evidence": "91409bce9702^:tests/golden/cli/plugins-check-operation-download.jsonl:4 `{\"class\": \"write\", \"ecu\": \"pcm\", \"id\": \"flash-code\", \"ident\": [], \"image_bytes\": 16, \"kind\": \"flash\", \"leave\": \"reset\", \"level\": \"01\", \"package\": 0, \"services\": [{\"name\": \"diagnostic session control\", \"sid\": \"10\"}, {\"name\": \"ECU reset\", \"sid\": \"11\"}, {\"name\": \"routine control\", \"sid\": \"31\"}, {\"name\": \"request download\", \"sid\": \"34\"}, {\"name\": \"transfer data\", \"sid\": \"36\"}, {\"name\": \"request transfer exit\", \"sid\": \"37\"}], \"steps\": [{\"address\": \"00080000\", \"bytes\": 16, \"chunk\": null, \"name\": \"code\", \"session\": \"programming\", \"sha256\": \"c5e97a2fa9e501892f2a1477cd644311bf34f2dcf351ee1155ec3d8970cfc83a\", \"step\": \"download\"}], \"title\": \"Write the code\", \"type\": \"operation\", \"unlock_sessions\": 1}`; 91409bce9702 \"test(cli): regenerate the download-step golden from the current CLI\""
+  },
+  {
+   "pr": 207,
+   "commit": "b33dca52208bf116744d7c8da314c2d315b3e01d",
+   "where": "pr",
+   "parent_in_pr": "5029ae72b8f41175223b806f9c1050fcc23100f9",
+   "since": null,
+   "label": "not",
+   "class": "requirement",
+   "evidence": "b33dca52208b^:scripts/coverage.sh:216 `    lastfail=\"$TREE/Testing/Temporary/LastTestsFailed.log\"`; b33dca52208b^:scripts/coverage.sh:217 `    if [ \"$ctest_rc\" != 0 ] && [ -s \"$lastfail\" ] && [ \"$(wc -l < \"$lastfail\")\" -le 5 ]; then`; b33dca52208b \"ci(coverage): drop the rerun of failing cases so a flake fails the leg\""
+  },
+  {
+   "pr": 211,
+   "commit": "68a8db19af21e07db72b7d30b310194728618877",
+   "where": "pr",
+   "parent_in_pr": "c14d7429002758f044031e206c0f9df5fb74ea75",
+   "since": null,
+   "label": "not",
+   "class": "rebase",
+   "evidence": "68a8db19af21^:app/qml/DashboardBook.qml:331 `    function unitOf(cell) {`; 68a8db19af21^:app/qml/DashboardBook.qml:332 `        return cell.unit === undefined ? \"\" : cell.unit`; 68a8db19af21 \"chore(tests): merge main into the CLI prune\""
+  },
+  {
+   "pr": 216,
+   "commit": "3d507746373fde7033ac07423421336a3fc191a5",
+   "where": "pr",
+   "parent_in_pr": "bd927ea772a0e22883e9fc012ee54d47d463734b",
+   "since": null,
+   "label": "not",
+   "class": "wording",
+   "evidence": "3d507746373f^:docs/ci.md:28 ``-f vs_build=true` `build-vs`, `-f coverage=true` `win-coverage`. `-f macos_repeat='<ctest regex>'` (with`; 3d507746373f^:docs/ci.md:29 ``macos_repeat_count`) has `macos-build` rerun matching tests until one fails.`; 3d507746373f \"docs(ci): tighten wording to fit the Markdown line cap\""
+  },
+  {
+   "pr": 220,
+   "commit": "d89809ac7b7b9f1b6ca9c0438deccb16383e3e7d",
+   "where": "pr",
+   "parent_in_pr": "29900cdbd432706574a204854cb949bb2e7f8403",
+   "since": null,
+   "label": "not",
+   "class": "refactor",
+   "evidence": "d89809ac7b7b^:core/src/core_pick.cpp:165 `    const ecuio_status_t copied = ecuio_guard([&] {`; d89809ac7b7b^:core/src/core_pick.cpp:166 `        /* Each pick once, at its first place: the recording names it once */`; d89809ac7b7b \"refactor(core): move the guarded ABI bodies into helpers to keep tidy sizes\""
+  },
+  {
+   "pr": 220,
+   "commit": "d90eaa4780bfa2ceb71447ffee7ab7dc47669fc7",
+   "where": "pr",
+   "parent_in_pr": "d89809ac7b7b9f1b6ca9c0438deccb16383e3e7d",
+   "since": "d89809ac7b7b9f1b6ca9c0438deccb16383e3e7d",
+   "label": "bug",
+   "class": "ci-script",
+   "evidence": "d90eaa4780bf^:scripts/tidy-size-baseline.txt:100 `core/src/request_setup.h\tecuio_build_requests\t166\t45`; d90eaa4780bf \"fix(ci): set ecuio_build_requests' tidy baseline to the complexity CI reads\""
+  },
+  {
+   "pr": 234,
+   "commit": "790d52e822a7e6400f5d161ca3b44b23a66a6c0a",
+   "where": "pr",
+   "parent_in_pr": "01dfaaf9180123f4c259eb7df6964b043ab61ccf",
+   "since": null,
+   "label": "not",
+   "class": "rebase",
+   "evidence": "790d52e822a7^:app/operationflow.cpp:257 `    m_held.clear();`; 790d52e822a7^:app/operationflow.cpp:268 `        m_held.append(QVariantMap{`; 790d52e822a7 \"Merge origin/main into fix/dump4-closing-restart\""
+  },
+  {
+   "pr": 234,
+   "commit": "a48806edd2544e31b8052c3599c7fcd0497dafe4",
+   "where": "pr",
+   "parent_in_pr": "790d52e822a7e6400f5d161ca3b44b23a66a6c0a",
+   "since": null,
+   "label": "not",
+   "class": "requirement",
+   "evidence": "a48806edd254^:app/qml/OperationPanel.qml:41 `    readonly property var causedLine: lines.find(l => l.key === \"clear-caused\") ?? null`; a48806edd254^:app/qml/OperationPanel.qml:115 `            model: root.lines.filter(l => l.key !== \"clear-caused\" && l.key !== \"own-restore\")`; a48806edd254 \"fix(core): clear a dump's caused codes under the dump's own consent (#238)\""
+  },
+  {
+   "pr": 234,
+   "commit": "9245e831ea1cd50da4532ba3f07c25f93a1440d0",
+   "where": "pr",
+   "parent_in_pr": "a48806edd2544e31b8052c3599c7fcd0497dafe4",
+   "since": null,
+   "label": "not",
+   "class": "requirement",
+   "evidence": "9245e831ea1c^:core/src/operation_session.h:98 `    uint8_t first = 0;`; 9245e831ea1c^:core/src/request_operation_codes.h:124 `    if (d.count == 0) {`; 9245e831ea1c \"fix(core): read each module's codes once more after every clear and catch late caused codes (#239)\""
+  },
+  {
+   "pr": 234,
+   "commit": "e538243b8d589e8442e480b0a6335730fa1b706a",
+   "where": "pr",
+   "parent_in_pr": "9245e831ea1cd50da4532ba3f07c25f93a1440d0",
+   "since": null,
+   "label": "not",
+   "class": "refactor",
+   "evidence": "e538243b8d58^:core/src/operation_session.h:116 `    ident_expect current_expect;`; e538243b8d58^:core/src/operation_session.h:117 `    restore_source src;`; e538243b8d58 \"fix(core): order session_run's members to drop padding\""
+  },
+  {
+   "pr": 234,
+   "commit": "7f56774893997e08459c6c9cf6fbc292dde0ade3",
+   "where": "pr",
+   "parent_in_pr": "e538243b8d589e8442e480b0a6335730fa1b706a",
+   "since": null,
+   "label": "not",
+   "class": "requirement",
+   "evidence": "7f5677489399^:cli/usage.cpp:274 `        \"         run set. A module with one is cleared whole once its codes\\n\"`; 7f5677489399^:cli/usage.cpp:275 `        \"         are recorded, under the dump's own word: every stored\\n\"`; 7f5677489399 \"fix(core): clear the codes on every judged module after a dump or flash (#241)\""
+  },
+  {
+   "pr": 234,
+   "commit": "4f0c838d52b0bf4e2c899ece17b38f93ba33d8a8",
+   "where": "pr",
+   "parent_in_pr": "7f56774893997e08459c6c9cf6fbc292dde0ade3",
+   "since": null,
+   "label": "not",
+   "class": "rebase",
+   "evidence": "4f0c838d52b0^:app/operationflow.cpp:130 `        return flags | ECUIO_OPERATION_RECOVER;`; 4f0c838d52b0^:app/qml/DiagnosticsPage.qml:201 `            root.operationNote = words !== \"\" ? qsTr(\"Ended %1: %2\").arg(end).arg(words)`; 4f0c838d52b0 \"Merge main into fix/dump4-closing-restart\""
+  },
+  {
+   "pr": 234,
+   "commit": "716067f2f08d082b6fb96adaf2b69697cdde69f8",
+   "where": "pr",
+   "parent_in_pr": "4f0c838d52b0bf4e2c899ece17b38f93ba33d8a8",
+   "since": "9245e831ea1cd50da4532ba3f07c25f93a1440d0",
+   "label": "bug",
+   "class": "logic",
+   "evidence": "716067f2f08d^:changelog.d/fix-dump5-burst-refused.txt:2 `- A dump clears whole each module where it set a trouble code, under the dump's own consent: the clear-caused line is one of the dump's confirmation lines, the app shows it without a tick, and `havne-cli dump` no longer lists `--clear-caused` (still accepted). A flash, restore or recovery still asks for it.`; 716067f2f08d^:core/src/core_operation.cpp:404 `    o.codes_own_silent = false;`; 716067f2f08d \"fix(core): reset the second read at each run and never clear a module again where a code came back\""
+  },
+  {
+   "pr": 240,
+   "commit": "87cc788ea8f1576d04c05eb45d1ae760a3f66335",
+   "where": "pr",
+   "parent_in_pr": "6ac24ebf099e986c94c4f1893e16371b021b713b",
+   "since": null,
+   "label": "not",
+   "class": "wording",
+   "evidence": "87cc788ea8f1^:docs/adr/writes.md:300 ``ecuio_journal_count`/`_get` read a folder's journals with no session (Home names an unfinished flash with no car), skipping what doesn't read; `ecuio_journal_export` copies one with its image, by hash where it has one, for a bench flash. Both only read the folder.`; 87cc788ea8f1^:docs/adr/writes.md:301 ``; 87cc788ea8f1 \"docs(adr): join the later note onto the section's last line to hold the 300-line cap\""
+  },
+  {
+   "pr": 240,
+   "commit": "a5f44ef491fd7a20be4c152faba9851fb0639259",
+   "where": "pr",
+   "parent_in_pr": "87cc788ea8f1576d04c05eb45d1ae760a3f66335",
+   "since": null,
+   "label": "not",
+   "class": "refactor",
+   "evidence": "a5f44ef491fd^:core/src/request_engine_state.h:418 `    bool run_left = false;`; a5f44ef491fd \"fix(core): reorder ecuio_engine_channel's fields to drop clang-tidy padding\""
+  },
+  {
+   "pr": 277,
+   "commit": "6ed0037e7f06952d615de5b83c0abe057938b8f4",
+   "where": "pr",
+   "parent_in_pr": "338be7a38f25f784995693c54d92fffebeeb5880",
+   "since": "338be7a38f25f784995693c54d92fffebeeb5880",
+   "label": "bug",
+   "class": "test-wrong",
+   "evidence": "6ed0037e7f06^:tests/bridge_property_support.h:134 `                 kindOf == QLatin1String(\"flash\") && restores)) {`; 6ed0037e7f06^:tests/bridge_property_support.h:173 `    ask.insert(QStringLiteral(\"index\"), w.planOf(w.kind));`; 6ed0037e7f06 \"test(property): pick the flash plan for a Recover start and refuse a missing plan loudly\""
+  },
+  {
+   "pr": 277,
+   "commit": "1544af20ac0ab2388e4d75ab7ebeda3ca81fef2d",
+   "where": "pr",
+   "parent_in_pr": "6ed0037e7f06952d615de5b83c0abe057938b8f4",
+   "since": "6ed0037e7f06952d615de5b83c0abe057938b8f4",
+   "label": "bug",
+   "class": "test-wrong",
+   "evidence": "1544af20ac0a^:tests/test_bridge_property.cpp:54 `    if (w.asked.value(QStringLiteral(\"kind\")).toString() ==`; 1544af20ac0a^:tests/test_bridge_property.cpp:55 `        QLatin1String(\"recover\")) {`; 1544af20ac0a \"test(app): clear the held-module read exemption once a recover run ends\""
+  },
+  {
+   "pr": 286,
+   "commit": "95106b930c23faf9afc46ea154c8cfacc8ffb830",
+   "where": "pr",
+   "parent_in_pr": "8e4d86a0ca236dd7f79aeb0b78af6f685d49ebf3",
+   "since": null,
+   "label": "not",
+   "class": "test-only",
+   "evidence": "95106b930c23^:tests/cli_dids_pace.py:38 `def answered(cli, dll, gap, seconds):`; 95106b930c23^:tests/cli_dids_pace.py:42 `                       capture_output=True, text=True, timeout=60)`; 95106b930c23 \"test(cli): judge the DID read pace by the median interval of the fake's stamps\""
+  }
+ ]
+}
