@@ -38,12 +38,27 @@ def current(row: dict) -> bool:
     return hosted_check.is_current(row.get("version"))
 
 
+def stale(item: dict) -> bool:
+    """Whether a row holds a demotion this check version did not make: a row of an older version
+    marked demoted, or was_demoted. A current (hc6) row's own demotion, a sound refuted answer,
+    stands (demotes)."""
+    return bool(item.get("was_demoted") or (item.get("demoted") and not current(item)))
+
+
+def demotes(item: Optional[dict]) -> bool:
+    """Whether a row demotes its blocker to a concern: a current row, not standing, marked demoted
+    with a refuted verdict (hc6)."""
+    return (isinstance(item, dict) and current(item) and item.get("demoted") is True
+            and item.get("verdict") in hosted_check.DEMOTING and not item.get("standing"))
+
+
 def stale_demotions(record: dict) -> Tuple[Set[str], bool]:
-    """The blockers (text_of) a hosted answer demoted under a check version before hc5 (a stored
-    row of an older version marked demoted), and whether the record cannot say where a concern
-    came from: a hosted entry or row not shaped as stored, or a row with no flag for its demotion
-    or no blocker text. A row checked again under hc5 keeps an old demotion, or an old row that
-    cannot say, as was_demoted, which counts as the demotion."""
+    """The blockers (text_of) a hosted answer demoted under a check version before this one (a
+    stored row of an older version marked demoted, stale), and whether the record cannot say where
+    a concern came from: a hosted entry or row not shaped as stored, or a row with no flag for its
+    demotion or no blocker text. A row checked again under this version keeps an old demotion, or
+    an old row that cannot say, as was_demoted, which counts as the demotion. A current row's own
+    demotion (demotes) is not stale."""
     entry = record.get("hosted")
     if entry is None:
         return set(), False
@@ -54,9 +69,9 @@ def stale_demotions(record: dict) -> Tuple[Set[str], bool]:
     for item in items:
         if not isinstance(item, dict) or item.get("demoted") not in (True, False):
             unknown = True
-        elif (item["demoted"] or item.get("was_demoted")) and isinstance(item.get("blocker"), str):
+        elif stale(item) and isinstance(item.get("blocker"), str):
             found.add(item["blocker"])
-        elif item["demoted"] or item.get("was_demoted"):
+        elif stale(item):
             unknown = True
     return found, unknown
 
@@ -82,8 +97,7 @@ def _stale_findings(record: dict) -> dict:
     entry = record.get("hosted")
     items = entry.get("items") if isinstance(entry, dict) else None
     for item in items if isinstance(items, list) else []:
-        if isinstance(item, dict) and (item.get("demoted") or item.get("was_demoted")) \
-                and isinstance(item.get("blocker"), str):
+        if isinstance(item, dict) and stale(item) and isinstance(item.get("blocker"), str):
             out.setdefault(item["blocker"], set()).add(item.get("finding"))
     return out
 
@@ -238,30 +252,43 @@ def step(record: dict, blockers: List[dict], source: Callable[[dict], Tuple[str,
 
 
 def apply(record: dict, view: dict, rows: dict) -> Tuple[dict, dict]:
-    """The view as it was, and the checks in rows: every blocker stays whatever
-    its row says (hc5: a hosted answer never drops a blocker; a row's stored
-    'demoted', from an older version, is not read), and a row of an older check
-    version is listed as stale."""
+    """The view with each blocker a current row demotes (hc6: a sound refuted
+    answer, demotes) a concern, and the checks in rows; a blocker with any
+    other row stays (a supported or unclear answer changes nothing, and a
+    row's stored 'demoted' from an older version is not read), and a row of
+    an older check version is listed as stale."""
     items = {i["finding"]: i for i in (record.get("hosted") or {}).get("items", [])}
     if view["state"] != DONE or not items:
         return view, rows
-    checks = []
-    for b in view["result"]["blockers"]:
+    result = view["result"]
+    blockers, demoted, checks = [], [], []
+    for b in result["blockers"]:
         got = items.get(b["finding"])
+        if demotes(got):
+            demoted.append({**b, "severity": "concern"})
+        else:
+            blockers.append(b)
         if got is None or got.get("standing"):
             continue
         said = ({k: got.get(k) for k in ("verdict", "reason", "error")} if current(got) else
                 {"verdict": "stale", "reason": None,
                  "error": f"checked under {got.get('version')}, not {hosted_check.HOSTED_CHECK_VERSION}"})
-        checks.append({"finding": b["finding"], "file": b["file"], "quote": b["quote"], **said})
-    return view, {**rows, "hosted": checks}
+        checks.append({"finding": b["finding"], "file": b["file"], "quote": b["quote"], **said,
+                       **({"demoted": True} if demotes(got) else {})})
+    if not demoted:
+        return view, {**rows, "hosted": checks}
+    concerns = sorted(list(result["concerns"]) + demoted, key=lambda i: i["finding"])
+    return ({**view, "result": {**result, "blockers": blockers, "concerns": concerns}},
+            {**rows, "hosted": checks})
 
 
 def line(check: dict) -> str:
     if check["verdict"] == hosted_check.SUPPORTED:
         return f"holds: the hosted check supported it: {check['reason']}"
+    if check.get("demoted"):
+        return f"kept as a concern: the hosted check refuted it: {check['reason']}"
     if check["verdict"] in hosted_check.AGAINST:
-        return (f"holds: the hosted check answered {check['verdict']}, and a hosted answer never "
-                f"drops a blocker: {check['reason']}")
+        return (f"holds: the hosted check answered {check['verdict']}, and only a sound refuted "
+                f"answer demotes a blocker: {check['reason']}")
     why = f": {check['error']}" if check.get("error") else ""
     return f"holds: the hosted check gave no verdict ({check['verdict']}{why})"

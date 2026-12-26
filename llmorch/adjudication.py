@@ -28,10 +28,10 @@ from llmorch.diff_reader import DEV_NULL, IDENT, code_like, read_diff
 # also demotes a blocker whose claim names code identifiers, none of
 # which occurs in the hunk its quote comes from (claim-quote linkage;
 # ADR-0002, sixteenth measurement).
-JUDGE_VERSION = "j34-thread-starts-unknown"
+JUDGE_VERSION = "j36-hosted-refuted-demotes"
 COMMENT_TOLERANT = local_reader.ENABLED
 if COMMENT_TOLERANT:
-    JUDGE_VERSION = "j35-comment-state-thread-starts"
+    JUDGE_VERSION = "j37-comment-state-hosted-refuted"
 
 
 # Verdicts

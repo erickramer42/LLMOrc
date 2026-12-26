@@ -137,7 +137,7 @@ class HostedRowReplayTests(unittest.TestCase):
         again = self.checker()
         row = again.check(BLOCKER, QUOTED_DIFF, "")
         self.assertEqual((row["verdict"], row["demoted"], row["replayed"], row["calls"], row["cost_usd"]),
-                         (first["verdict"], False, True, 0, 0.0))
+                         (first["verdict"], True, True, 0, 0.0))
         self.assertEqual(self.runner.calls, [])
         self.assertEqual(again.spent, 0.0)
 

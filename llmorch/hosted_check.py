@@ -15,8 +15,8 @@ from llmorch.agent_client import note_request
 from llmorch.decisions import SUFFIX as DECISIONS_SUFFIX
 from llmorch.diff_reader import IDENT
 
-HOSTED_CHECK_VERSION = "hc5"
-OLDER_VERSIONS = ("hc1", "hc2", "hc3", "hc4")
+HOSTED_CHECK_VERSION = "hc6"
+OLDER_VERSIONS = ("hc1", "hc2", "hc3", "hc4", "hc5")
 MIN_REASON_WORDS = 3
 REAL_WORD = re.compile(r"[A-Za-z]{2,}")
 MORE_HEDGES = re.compile(
@@ -54,6 +54,7 @@ SUPPORTED, REFUTED, UNCLEAR = "supported", "refuted", "unclear"
 UNVERIFIED, FAILED, SKIPPED = "unverified", "failed", "skipped"
 ANSWERS = (SUPPORTED, REFUTED, UNCLEAR)
 AGAINST = (REFUTED, UNCLEAR)
+DEMOTING = (REFUTED,)
 RETRYABLE = (FAILED, SKIPPED)
 CAP_REACHED = "the run's spend cap is reached"
 
@@ -199,10 +200,11 @@ def unsound(ans: dict, mat: str, finding: Optional[str] = None) -> Optional[str]
     of the material alone, asks it, given the finding, to name an
     identifier of the finding's claim or quote in its own code
     (finding_names, tie_names) and asks for a reason of real words with
-    no hedge (reason_unsound). From hc5 no answer drops a blocker, so a
-    sound supported answer is all the rules let count, and only toward the
-    release of a hand check (ADR-0167). An unclear answer settles nothing
-    and is not held to a quote."""
+    no hedge (reason_unsound). Under hc5 no answer dropped a blocker; from
+    hc6 a sound refuted answer demotes its blocker (M-74) and a sound
+    supported one counts toward the release of a hand check (ADR-0167). An
+    unclear answer settles nothing, changes nothing and is not held to a
+    quote."""
     if ans.get("verdict") not in (SUPPORTED, REFUTED):
         return None
     quote, reason = str(ans.get("quote") or ""), str(ans.get("reason") or "")
@@ -345,7 +347,7 @@ class Checker:
                     and not unsound(answer, mat, text)):
                 verdict = answer["verdict"]
         return {"version": self.version, "blocker": text, "verdict": verdict,
-                "demoted": False, "calls": sum(not c.get("capped") for c in calls),
+                "demoted": verdict in DEMOTING, "calls": sum(not c.get("capped") for c in calls),
                 "cost_usd": round(sum(c["cost"] for c in calls), 6),
                 "secs": round(sum(c["secs"] for c in calls), 1),
                 "quote": (answer or {}).get("quote"), "reason": (answer or {}).get("reason"),
@@ -369,10 +371,11 @@ def skipped(text: str, why: str) -> dict:
 
 
 def check_round(entry: dict, diff: str, pack: str, checker: Checker) -> dict:
-    """A debate round's entry with the rows under hosted_check, every
-    reviewer blocker kept whatever its row says (hc5: a hosted answer may
-    keep a blocker, never drop one; only the deterministic checks do); the
-    entry itself when the reviewer holds no blocker."""
+    """A debate round's entry with the rows under hosted_check and each
+    reviewer blocker whose row is demoted (hc6: a sound refuted answer)
+    moved to the end of the reviewer's questions; a supported, unclear,
+    unverified, failed or skipped row keeps its blocker. The entry itself
+    when the reviewer holds no blocker."""
     reviewer = entry.get("reviewer")
     blockers = reviewer.get("blockers") if isinstance(reviewer, dict) else None
     if not blockers:
@@ -380,4 +383,9 @@ def check_round(entry: dict, diff: str, pack: str, checker: Checker) -> dict:
     rows = [checker.check(str(b), diff, pack) if diff.strip() else skipped(str(b), "no diff")
             for b in blockers]
     report = {"rows": rows, "summary": summarize(rows, checker.spent, checker.cap)}
-    return {**entry, "hosted_check": report}
+    if not any(r["demoted"] for r in rows):
+        return {**entry, "hosted_check": report}
+    out = dict(reviewer)
+    out["blockers"] = [b for b, r in zip(blockers, rows) if not r["demoted"]]
+    out["questions"] = list(out.get("questions") or []) + [b for b, r in zip(blockers, rows) if r["demoted"]]
+    return {**entry, "reviewer": out, "hosted_check": report}

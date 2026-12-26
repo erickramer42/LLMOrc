@@ -100,3 +100,44 @@ remain as faults the canary does not touch.
 Ship rule: 20 items; a counted share of 70% or more with a fault count of 0 or 1 takes dispatch-llmorch off hold (roadmap item
 dispatch-llmorch). Below 70%, or with 2 or more faults, it stays on hold, the result lists each intervention and fault with its
 cause, and a successor measurement is registered before another round of fixes lands.
+
+## M-74: The Refuted-Only Hosted Check on 80 Fresh Havne Blockers
+
+Status: Registered 2026-12-26, before any sample. No sample yet. It replaces the refuted-only rerun
+[M-54](measurements-48-59.md#m-54-the-hosted-blocker-check-on-pull-request-reads-live)'s decision named.
+Registered: pending
+
+Question: with `hc6` ([ADR-0091](review-pipeline-checks.md#adr-0091-a-hosted-check-of-each-stored-blocker-off-by-default)), where
+only a sound `refuted` answer demotes a blocker and `unclear` changes nothing, does the hosted check keep the valid blockers M-54
+lost and still demote false ones, on Havne pull request blockers it has not seen? M-54 lost 17 of 63 valid blockers, all
+`unclear` and none `refuted`; its 7 `refuted` rows were on false blockers, 7 of its 16.
+
+Sample: prospective, from the day `LLMORCH_HOSTED_CHECK_COMMAND` is set after the `hc6` code is merged to dev and the main checkout
+is pulled to it (the result records that commit and the day): the first 80 blockers of gating Havne review records with a final
+`hc6` hosted row, from any reader, as M-54's arm A reads them (`standing` rows out), leaving out every blocker in M-54's 80 (same
+pull request, claim, file and quote). A finding counts once, at its first head. Stop at 80 blockers, 14 days or $35 spend, about
+95 blockers at M-54's $0.37 a blocker, per-head cap $2 as M-54. While the command is set a demoted blocker posts as a concern, as
+M-54's arm A ran on the shipped path. The command is unset at the stop, whatever the result, until the decision below.
+
+Labels: valid or false, blind as M-54's: an Opus headless lane that never saw the rows, the verdicts or the readers, with M-54's
+labeling tool (`eval_harness/m54_items.py`, `eval_harness/m54_labeler.py`), the labels committed before any comparison. Each
+demoted blocker labeled valid, each supported blocker labeled false and each demoted blocker with no label is settled by hand
+against the code at its head, as M-54 did; any other blocker with no label stays undecided and is out of (1) to (3). Checker and
+labeler share a maker, a bias the result carries.
+
+Measures: (1) valid blockers lost: valid blockers with a `refuted` row over all valid blockers, each lost one named by pull
+request and defect; (2) false blockers demoted: false blockers with a `refuted` row over all false blockers; (3) refuted precision:
+false over `refuted` rows, with its Wilson 95% lower bound; (4) the valid share of the blockers that stand, beside the share before
+the check; (5) cost per blocker and per read; (6) `unclear`, `unverified`, `failed` and `skipped` rows and retries; (7) each
+demoted blocker whose `refuted` answer shows a shape the `hc4` re-review named (the blocker's own quote echoed, a short plain
+reason, a comment quoted without its markers, a tie on a common name), with its label.
+
+Prediction (2026-12-26, before any sample): (1) valid blockers lost 0 to 5%; (2) false blockers demoted 40 to 70%. (3) to (7)
+are reported with no prediction. Basis: M-54's 7 `refuted` rows were all on false blockers, 44% of its false ones, and `hc6`
+reads an answer as `hc5` does.
+
+Ship rule, with at least 20 valid blockers in the sample (fewer: undecided, and the owner decides on a longer sample):
+(1) at most 5% and (3) at least 80%: the check goes on with refuted-only demotion (`hc6`), after the owner sets
+`LLMORCH_HOSTED_CHECK_COMMAND`, and [M-71](measurements-70-71.md#m-71-releasing-a-hosted-supported-blocker-from-the-hand-check-on-m-54s-labels)
+is scored. Otherwise the check stays off, M-71 stays parked and unscored, and the result names each lost valid blocker by pull
+request and defect. M-71 is scored only if this entry ships.
