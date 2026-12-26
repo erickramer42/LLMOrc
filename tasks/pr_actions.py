@@ -20,11 +20,12 @@ WITHDREW = re.compile(r" \(withdrew [^)]*\)$")
 MERGE_IT = "merge it"
 READY = "ready: manual merge (auto-merge not set)"
 AUTO_MERGE = "wait for its checks or for GitHub's auto-merge"
+DRAFT_IDLE = "skipped: a draft"
 STEPS = (
     ("held: " + pr_escalate.HOLD, OWNER,
      "decide what its reason names, then release the hold (pr-hold --release)"),
     ("held:", REVIEWER, "release the hold or act on its reason"),
-    ("skipped: a draft", AUTHOR, "mark it ready for review"),
+    (DRAFT_IDLE, AUTHOR, "mark it ready for review"),
     ("fetch:", REVIEWER, "fetch its head into the clone"),
     ("blocked: refused text", AUTHOR, "remove the refused text the review names"),
     ("checks failed", AUTHOR, "fix the failed checks and push"),
@@ -189,8 +190,12 @@ def is_red(item: dict, now: datetime, author_minutes: float = AUTHOR_MINUTES,
     return now - _utc(item["since"]) >= timedelta(minutes=limit)
 
 
-def _age(item: dict, now: datetime) -> str:
-    minutes = max(0, int((now - _utc(item["since"])).total_seconds() // 60))
+def waited(item: dict, now: datetime) -> timedelta:
+    return now - _utc(item["since"])
+
+
+def age(item: dict, now: datetime) -> str:
+    minutes = max(0, int(waited(item, now).total_seconds() // 60))
     hours, minutes = divmod(minutes, 60)
     return f"{hours} h {minutes} min" if hours else f"{minutes} min"
 
@@ -213,7 +218,7 @@ def describe(item: dict, now: datetime, main: Optional[dict] = None) -> str:
             if item["what"] == "read" else item["key"])
     since = _utc(item["since"]).astimezone().strftime("%Y-%m-%d %H:%M")
     red = "red: " if is_red(item, now) else ""
-    return (f"{red}{name} waits on the {item['move']} for {_age(item, now)} (since {since}): "
+    return (f"{red}{name} waits on the {item['move']} for {age(item, now)} (since {since}): "
             f"{item['need']}; {item['state']}{mains_red(item, main)}")
 
 
