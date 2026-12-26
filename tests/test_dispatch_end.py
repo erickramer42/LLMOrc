@@ -353,6 +353,7 @@ class FixRoute(unittest.TestCase):
         self.assertEqual((order, rec["state"]), ([], "blocked"))
         self.assertEqual(len(self.sent), 1)
         hub = FakeHub(raw_pull())
+        shutil.rmtree(self.cfg.state_dir)
         self.start(hub, job(round=1), [job(round=1), first])
         raised = [r for r in dispatch_state.read_all(self.cfg.state_dir) if r["kind"] == "fix"][0]
         self.assertEqual(raised["effort"], "xhigh")
@@ -590,10 +591,10 @@ class Events(unittest.TestCase):
             fixes = [dispatch_state.new_record("x", "fix", "do x", "sonnet", "high", False, None, n) for n in (1, 2)]
             for rec in fixes:
                 dispatch_state.write(self.cfg.state_dir, rec)
-            self.handle(7, FakeHub(raw_pull()), job(state="ready"))
+            self.handle(7, FakeHub(raw_pull()), job(state="ready", round=3))
             self.assertIn("blocked: held: 1 review items", self.said[-1])
             self.popen.assert_not_called()
-            self.handle(7, FakeHub(raw_pull()), job(state="ready", safety=True))
+            self.handle(7, FakeHub(raw_pull()), job(state="ready", safety=True, round=3))
             self.assertIn("blocked: held: 1 review items", self.said[-1])
 
     def test_held_items_are_the_holding_ones_of_the_latest_review_at_the_head_blockers_first_and_unreadable_records_hold_nothing(self):

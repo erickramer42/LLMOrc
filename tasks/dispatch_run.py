@@ -252,10 +252,13 @@ def notice(cfg: Config, rec: dict, notify: Notify) -> None:
 def tell_asked(cfg: Config, records: List[dict], notify: Notify) -> None:
     """Each item's latest question that report_to was not yet told, and each latest line whose send failed (`unsent`), told
     now with the job, its text and the answer command; a send that fails is tried again on the next pass, and one that went
-    through is never sent again."""
+    through is never sent again. A record whose file changed state since it was read (a drop) is left as the file has it."""
     for rec in dispatch_state.latest_per_item(records):
         asked = rec["state"] == "question" and not rec.get("told") and not rec.get("queued")
         if asked or rec.get("unsent") == rec["state"]:
+            now = dispatch_state.on_disk(cfg.state_dir, rec)
+            if now is not None and now.get("state") != rec["state"]:
+                continue
             notice(cfg, rec, notify)
             dispatch_state.write(cfg.state_dir, rec)
 
@@ -316,6 +319,7 @@ def _close(cfg: Config, rec: dict, changes: dict, started: float, notify: Notify
     changes["ended"] = dispatch_state.stamp()
     changes["wall_min"] = (time.monotonic() - started) / 60
     changes["client_started"] = bool(rec.get("client_pid"))
+    dispatch_state.keep_marks(cfg.state_dir, rec)
     dispatch_end.update(cfg.state_dir, rec, changes)
     if rec["state"] in dispatch_source.NO_PULL and not rec.get("pr"):
         dispatch_source.settle(cfg, rec, rec["state"])
@@ -487,6 +491,9 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     disk = dispatch_state.read_all(cfg.state_dir)
     if any(r["kind"] == "fix" and r.get("pr") == rec["pr"] and dispatch_state.live(r) for r in disk):
         return f"#{rec['pr']}: a fix job is already running"
+    fresh = dispatch_state.latest(disk, rec["item"])
+    if fresh is not None and fresh["round"] != rec["round"]:
+        return f"no fix job for #{rec['pr']}: {rec['item']} moved to round {fresh['round']} {fresh['state']} since round {rec['round']} was read"
     if problem in MERGEABLE and not extra:
         merged = dispatch_merge.merge(cfg, hub, rec)
         if merged:
