@@ -7,6 +7,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -14,7 +15,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
 
-from tasks import gh_webhook, pr_ci, pr_notify, pr_review, pr_service, stop_writes
+from tasks import gh_webhook, pr_ci, pr_notify, pr_review, pr_service, services_install, stop_writes
 from tasks.board import Board, TaskError
 
 EVENTS = "workflow_run,check_suite,pull_request,pull_request_review,push"
@@ -32,7 +33,6 @@ DOWN_MINUTES = 15
 REPEAT_MINUTES = 10
 FALLBACK_MINUTES = 15
 FRESH_MINUTES = 2
-TR_MAX = 261
 REPO = Path(__file__).resolve().parent.parent
 RUN_TASKS = REPO / "scripts" / "run_tasks.py"
 CODE_GLOB = "tasks/gh_webhook*.py"
@@ -582,36 +582,43 @@ def covered(board: Board, project: str, now: datetime, last: Optional[datetime])
     return f"webhook events cover this pass; the fallback pass is due by {_stamp(last + timedelta(minutes=FALLBACK_MINUTES))}"
 
 
-def install_commands(project: str, port: int = gh_webhook.PORT, python: str = sys.executable) -> List[List[str]]:
-    """The schtasks commands: a task at logon, one repeating every REPEAT_MINUTES (a no-op while the lock is held), and a first run."""
+def install_commands(project: str, xml: str = "gh-webhook.xml") -> List[List[str]]:
+    """The schtasks commands: the one task from its XML file, the delete of the old repeat task, and a first run."""
+    name = f"llmorch gh-webhook {project}"
+    return [["schtasks", "/Create", "/F", "/TN", name, "/XML", xml],
+            ["schtasks", "/Delete", "/F", "/TN", f"llmorch gh-webhook-repeat {project}"],
+            ["schtasks", "/Run", "/TN", name]]
+
+
+def task_xml(project: str, port: int = gh_webhook.PORT, python: str = sys.executable) -> str:
+    """The one task's XML, the shape of the lumo-keeper and mcp-http tasks: a logon trigger and a time trigger repeating every REPEAT_MINUTES with no end, one instance, so a start while the lock is held is a no-op."""
     run = [python, str(RUN_TASKS), "gh-webhook-service", "--project", project]
     run += ["--port", str(port)] if port != gh_webhook.PORT else []
-    run_line = subprocess.list2cmdline(["conhost.exe", "--headless"] + run)
-    if len(run_line) > TR_MAX:
-        raise TaskError(f"the task command is {len(run_line)} characters; schtasks takes {TR_MAX}: move the repository to a shorter path")
-    logon, repeat = f"llmorch gh-webhook {project}", f"llmorch gh-webhook-repeat {project}"
-    make = ["schtasks", "/Create", "/F", "/TR", run_line, "/TN"]
-    return [make + [logon, "/SC", "ONLOGON"], make + [repeat, "/SC", "MINUTE", "/MO", str(REPEAT_MINUTES)],
-            ["schtasks", "/Run", "/TN", repeat]]
+    return services_install.task_xml(run, repeat=f"PT{REPEAT_MINUTES}M")
 
 
 def install(project: str, port: int, apply: bool, run: Callable = subprocess.run) -> List[str]:
-    """The commands as lines; with apply, each is run and its output follows it, and a failure is raised after the rest ran."""
+    """The commands and the task XML as lines; with apply, writes the XML (UTF-16) and runs each command, and a failure is raised after the rest ran; the delete of an old repeat task that is not there is not one."""
     lines, failed = [], []
-    for argv in install_commands(project, port):
-        lines.append(subprocess.list2cmdline(argv))
-        if not apply:
-            continue
-        if not WINDOWS:
-            raise TaskError("--apply runs schtasks, which is Windows only")
-        got = run(argv, capture_output=True, text=True)
-        lines += (got.stdout or "").strip().splitlines()
-        if got.returncode:
-            failed.append(f"{argv[argv.index('/TN') + 1]}: {(got.stderr or got.stdout).strip()}")
+    xml = task_xml(project, port)
+    with tempfile.TemporaryDirectory() as scratch:
+        path = Path(scratch) / "gh-webhook.xml"
+        for argv in install_commands(project, str(path)):
+            lines.append(subprocess.list2cmdline(argv))
+            if argv[1] == "/Create":
+                lines.append(xml)
+            if not apply:
+                continue
+            if not WINDOWS:
+                raise TaskError("--apply runs schtasks, which is Windows only")
+            if argv[1] == "/Create":
+                path.write_text(xml, encoding="utf-16")
+            got = run(argv, capture_output=True, text=True)
+            lines += (got.stdout or "").strip().splitlines()
+            if got.returncode and argv[1] != "/Delete":
+                failed.append(f"{argv[argv.index('/TN') + 1]}: {(got.stderr or got.stdout).strip()}")
     if failed:
-        raise TaskError("schtasks failed for " + "; ".join(failed) +
-                        " (the logon task needs an elevated prompt on some systems; the repeating one alone starts it within "
-                        f"{REPEAT_MINUTES} minutes of logon)")
+        raise TaskError("schtasks failed for " + "; ".join(failed))
     return lines
 
 

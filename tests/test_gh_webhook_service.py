@@ -12,6 +12,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
+from xml.etree import ElementTree as ET
 
 TESTS = Path(__file__).resolve().parent
 for p in (TESTS.parent, TESTS):
@@ -680,35 +681,42 @@ class CoverTests(ServiceCase):
 
 class InstallTests(unittest.TestCase):
 
-    def commands(self, **kw):
-        return svc.install_commands("demo", python="C:\\Python\\python.exe", **kw)
+    def xml(self, **kw):
+        return ET.fromstring(svc.task_xml("demo", python="C:\\Python\\python.exe", **kw).replace('encoding="UTF-16"', ""))
 
-    def test_a_logon_task_and_a_ten_minute_repeat_start_the_same_command(self):
-        logon, repeat, first = self.commands()
-        self.assertEqual((logon[logon.index("/SC") + 1], repeat[repeat.index("/SC") + 1:repeat.index("/SC") + 4]),
-                         ("ONLOGON", ["MINUTE", "/MO", "10"]))
-        self.assertEqual(logon[logon.index("/TR") + 1], repeat[repeat.index("/TR") + 1])
-        self.assertTrue(logon[logon.index("/TR") + 1].startswith("conhost.exe --headless C:\\Python\\python.exe "))
-        self.assertTrue(logon[logon.index("/TR") + 1].endswith("gh-webhook-service --project demo"))
-        self.assertEqual(first, ["schtasks", "/Run", "/TN", "llmorch gh-webhook-repeat demo"])
+    def test_one_task_has_a_logon_and_a_ten_minute_time_trigger_and_one_instance(self):
+        create, delete, first = svc.install_commands("demo", "t.xml")
+        self.assertEqual(create, ["schtasks", "/Create", "/F", "/TN", "llmorch gh-webhook demo", "/XML", "t.xml"])
+        self.assertEqual(delete, ["schtasks", "/Delete", "/F", "/TN", "llmorch gh-webhook-repeat demo"])
+        self.assertEqual(first, ["schtasks", "/Run", "/TN", "llmorch gh-webhook demo"])
+        ns = {"t": "http://schemas.microsoft.com/windows/2004/02/mit/task"}
+        root = self.xml()
+        for trigger in ("t:Triggers/t:LogonTrigger", "t:Triggers/t:TimeTrigger"):
+            rep = root.find(trigger + "/t:Repetition", ns)
+            self.assertEqual((rep.find("t:Interval", ns).text, rep.find("t:StopAtDurationEnd", ns).text), ("PT10M", "false"))
+        self.assertEqual(root.find("t:Settings/t:MultipleInstancesPolicy", ns).text, "IgnoreNew")
+        args = root.find("t:Actions/t:Exec/t:Arguments", ns).text
+        self.assertTrue(args.startswith("--headless C:\\Python\\python.exe "))
+        self.assertTrue(args.endswith("gh-webhook-service --project demo"))
 
     def test_a_port_other_than_the_default_is_carried_into_the_task(self):
-        self.assertTrue(self.commands(port=9001)[0][self.commands(port=9001)[0].index("/TR") + 1].endswith("--port 9001"))
-
-    def test_a_command_schtasks_would_cut_is_refused(self):
-        with self.assertRaises(TaskError) as got:
-            svc.install_commands("demo", python="C:\\" + "p" * 300 + "\\python.exe")
-        self.assertIn("shorter path", str(got.exception))
+        self.assertTrue(svc.task_xml("demo", 9001).count("--port 9001"))
 
     def test_without_apply_nothing_runs_and_with_it_each_does(self):
         run = mock.Mock(return_value=subprocess.CompletedProcess([], 0, "SUCCESS: created\n", ""))
         with mock.patch.object(svc, "WINDOWS", True):
-            self.assertEqual(len(svc.install("demo", 8775, False, run)), 3)
+            lines = svc.install("demo", 8775, False, run)
+            self.assertEqual(sum(x.startswith("schtasks") for x in lines), 3)
             run.assert_not_called()
             lines = svc.install("demo", 8775, True, run)
         self.assertEqual((run.call_count, lines.count("SUCCESS: created")), (3, 3))
 
-    def test_a_failed_task_is_named_after_the_others_ran(self):
+    def test_a_missing_old_repeat_task_is_not_a_failure_but_a_failed_create_is(self):
+        run = mock.Mock(side_effect=[subprocess.CompletedProcess([], 0, "ok", ""),
+                                     subprocess.CompletedProcess([], 1, "", "ERROR: The system cannot find the file specified."),
+                                     subprocess.CompletedProcess([], 0, "ok", "")])
+        with mock.patch.object(svc, "WINDOWS", True):
+            svc.install("demo", 8775, True, run)
         run = mock.Mock(side_effect=[subprocess.CompletedProcess([], 1, "", "ERROR: Access is denied."),
                                      subprocess.CompletedProcess([], 0, "ok", ""),
                                      subprocess.CompletedProcess([], 0, "ok", "")])
@@ -716,7 +724,6 @@ class InstallTests(unittest.TestCase):
             svc.install("demo", 8775, True, run)
         self.assertEqual(run.call_count, 3)
         self.assertIn("llmorch gh-webhook demo: ERROR: Access is denied.", str(got.exception))
-        self.assertIn("elevated", str(got.exception))
 
     def test_apply_is_windows_only(self):
         with mock.patch.object(svc, "WINDOWS", False), self.assertRaises(TaskError):
