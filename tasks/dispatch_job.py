@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import BinaryIO, Callable, List, NamedTuple, Optional, Tuple
 
-from agent_tools import brief, brief_deep, mutants, turn_route
+from agent_tools import brief, brief_deep, mutants, test_lock, turn_route
 from tasks import dispatch_budget, dispatch_docs, dispatch_env, dispatch_pool, dispatch_readback, dispatch_state
 from tasks.dispatch_config import Config
 from tasks.dispatch_env import Files
@@ -200,6 +200,8 @@ def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None) -> di
     if cfg.role_env:
         out[cfg.role_env] = lane
     out[DENY_ENV] = str(files.deny)
+    if dispatch_env.wait_dir(files.deny):
+        out[test_lock.WAIT_DIR] = str(dispatch_env.wait_dir(files.deny))
     out.setdefault(turn_route.ENV, "1")
     return out
 
@@ -683,6 +685,7 @@ def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int
         text = f"{text}\n\n{RUNNER_DIED}"
     elif rec.get("retry") == "reuse":
         text = f"{text}\n\n{RESUMED}" + (f" {WIP_NOTE}" if rec.get("wip") else "")
+    text = "\n\n".join(x for x in (text, rec.get("block_note")) if x)
     if rec.get("retry") == "reuse" and not rec.get("answer"):
         text = "\n\n".join(x for x in (text, _strays(cfg, rec, tree, run)) if x)
     task.write_text(text, encoding="utf-8")
@@ -962,7 +965,8 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
         lines: "queue.Queue" = queue.Queue()
         threading.Thread(target=_pump, args=(proc.stdout, lines), daemon=True).start()
         threading.Thread(target=_feed, args=(proc.stdin, text.encode("utf-8")), daemon=True).start()
-        trip = _watch(proc, lines, out, monitor, clock, kill, poll_s, lambda: push_branch(tree, rec["branch"], run), waiting,
+        trip = _watch(proc, lines, out, monitor, clock, kill, poll_s, lambda: push_branch(tree, rec["branch"], run),
+                      dispatch_env.reported(files.deny, waiting),
                       lambda: touch(log), pause)
     keep_tail(log)
     try:

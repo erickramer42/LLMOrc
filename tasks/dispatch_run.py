@@ -208,7 +208,7 @@ def _cleared(cfg: Config, rec: dict, tree: Path, note: str, run: Callable) -> st
     return note
 
 
-def _holder(proj: Optional[Project]) -> Optional[str]:
+def build_holder(proj: Optional[Project]) -> Optional[str]:
     """The tree holding the build lock now and for how long, or None."""
     try:
         return build_lock.live_holder(lane_status.verify_dir(proj), time.time()) or None if proj else None
@@ -221,7 +221,7 @@ def _stopped(hub: Hub, rec: dict, trip: dispatch_budget.Trip, proj: Optional[Pro
     found = dispatch_end.end_check(hub, rec) if rec["kind"] == "task" else {}
     out = {"state": "stopped", "stop": trip.kind, "note": trip.text}
     if trip.kind == "tool":
-        out["holder"] = _holder(proj)
+        out["holder"] = build_holder(proj)
         out["stop_call"] = trip.call
     out.update({k: found[k] for k in ("pr", "head") if found.get(k)})
     return out

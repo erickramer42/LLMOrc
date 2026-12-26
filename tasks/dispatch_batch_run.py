@@ -64,16 +64,20 @@ def finish(cfg: Config, rec: dict, pushed: Optional[str], run: Callable, head_of
     """A batch member's end: `batched` once its pushed head has a commit of its own, its tree is clean and the batch branch
     fast-forwarded to that head and reads back there; else blocked with the reason, the batch branch not moved. A push that
     timed out or failed counts as done when origin's batch branch holds the head; `landed` skips the push for a member whose
-    earlier push is known to have landed (`dispatch recheck`)."""
+    earlier push is known to have landed (`dispatch recheck`), and so does a resumed round that went on from the head the
+    batch branch already held (`landed_head`) and pushed nothing past it."""
     tree = Path(rec["worktree"])
-    text = rec.get("body") if landed and rec.get("body") else take_body(tree, rec)
+    text = rec.get("body") if landed and rec.get("body") else take_body(tree, {**rec, "text": rec.get("body") or rec["text"]})
     target = dispatch_batch.branch(rec["batch"])
     if not pushed:
         return {"state": "blocked", "note": "the batch job pushed no branch"}
     if dispatch_job.dirty(tree, run):
         return {"state": "blocked", "head": pushed, "note": f"the batch branch {target} was not moved"}
     since = f"origin/{rec.get('base') or cfg.trunk}"
-    if _own_commits(tree, since, pushed, run) == 0:
+    went_on = bool(rec.get("landed_head")) and pushed == rec["landed_head"] \
+        and dispatch_readback.holds(tree, target, pushed, run)
+    landed = landed or went_on
+    if not went_on and _own_commits(tree, since, pushed, run) == 0:
         return {"state": "blocked", "head": pushed, "note": f"the batch job pushed no commit of its own past {since}"}
     why = stop_writes.reason(project=cfg.project, repo=cfg.github)
     if why:

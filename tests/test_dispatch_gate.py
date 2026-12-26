@@ -166,7 +166,7 @@ class StartGate(unittest.TestCase):
                 self.hold()
                 (self.root / "build.lock" / "winpid").write_text(f"{winpid}\n", encoding="utf-8")
                 with mock.patch("tasks.dispatch_run.lane_status.verify_dir", return_value=self.root):
-                    named = dispatch_run._holder(self.proj)
+                    named = dispatch_run.build_holder(self.proj)
                 self.assertEqual((self.wait(), bool(named)), (None, held))
 
     def test_a_start_waits_while_a_model_is_on_the_gpu_unless_the_project_opts_out(self):
