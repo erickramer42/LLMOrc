@@ -98,8 +98,8 @@ def projects(board: Board) -> dict:
     the one to show first: the first with a pool, else the first; names only."""
     path = Path(board.projects_file or projects_path())
     try:
-        entries = json.loads(path.read_text(encoding="utf-8"))["projects"]
-        rows = [{"name": name, "pool": isinstance(e, dict) and isinstance(e.get("pool"), dict)}
+        entries = json.loads(profile_pin.read_path(path).read_text(encoding="utf-8"))["projects"]
+        rows =[{"name": name, "pool": isinstance(e, dict) and isinstance(e.get("pool"), dict)}
                 for name, e in sorted(entries.items())]
     except (OSError, ValueError, KeyError, AttributeError):
         raise TaskError(f"{path.name} is not a projects file: copy examples/projects.example.json "

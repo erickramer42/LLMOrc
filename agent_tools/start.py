@@ -11,7 +11,7 @@ from typing import Callable, Optional
 
 from agent_tools import health, health_report, review, start_notes
 from agent_tools.health import FAIL, OK, WARN, Problem
-from tasks import pipe_inbox
+from tasks import pipe_inbox, profile_pin
 from tasks.board import records_dir
 from tasks.projects import ProjectError, load_project, projects_path
 
@@ -117,7 +117,7 @@ def _project(root: Path, name: Optional[str]):
             raise StartError(str(exc)) from None
     path = projects_path()
     try:
-        entries = json.loads(path.read_text(encoding="utf-8")).get("projects", {}) if path.is_file() else {}
+        entries = json.loads(profile_pin.read_path(path).read_text(encoding="utf-8")).get("projects", {}) if path.is_file() else {}
         for entry_name, entry in entries.items():
             if isinstance(entry, dict) and entry.get("root") and Path(entry["root"]).resolve() == root.resolve():
                 return load_project(entry_name)
@@ -208,7 +208,7 @@ def ci_line_projects() -> list:
     """The projects whose notify entry has ci_line on: each one's webhook must run for its CI lines to arrive (ADR-0134)."""
     try:
         path = Path(projects_path())
-        return [n for n in json.loads(path.read_text(encoding="utf-8"))["projects"]
+        return [n for n in json.loads(profile_pin.read_path(path).read_text(encoding="utf-8"))["projects"]
                 if (pipe_inbox.notify_entry(path, n) or {}).get("ci_line") is True]
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return []

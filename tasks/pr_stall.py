@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Callable, List, Optional
 
 from agent_tools import schedule_os
-from tasks import pr_notify, pr_service
+from tasks import pr_notify, pr_service, profile_pin
 from tasks.board import Board
 from tasks.projects import ProjectError, projects_path
 
@@ -47,7 +47,7 @@ def task_name(board: Board, project: str) -> Optional[str]:
     or None when the config names none."""
     path = Path(board.projects_file or projects_path())
     try:
-        name = json.loads(path.read_text(encoding="utf-8"))["projects"][project].get("watch_task")
+        name = json.loads(profile_pin.read_path(path).read_text(encoding="utf-8"))["projects"][project].get("watch_task")
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
     if name is not None and not (isinstance(name, str) and name.strip()):

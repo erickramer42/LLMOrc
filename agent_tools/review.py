@@ -10,6 +10,7 @@ from agent_tools import review_cleared, review_decided
 from agent_tools.findings import Repo, quote_lines
 from agent_tools.logtext import shorten
 from agent_tools.runlog import fit
+from tasks import profile_pin
 from tasks.board import records_dir
 from tasks.projects import ProjectError, load_project, projects_path
 
@@ -73,7 +74,7 @@ def project_of_checkout(where: str):
     """The projects.json project whose repository (a worktree of it too) holds `where`; None when none does."""
     try:
         path = projects_path()
-        entries = json.loads(path.read_text(encoding="utf-8")).get("projects", {}) if path.is_file() else {}
+        entries = json.loads(profile_pin.read_path(path).read_text(encoding="utf-8")).get("projects", {}) if path.is_file() else {}
         found = _from_cwd(entries, where)
         return load_project(found) if found else None
     except (ProjectError, OSError, json.JSONDecodeError) as exc:
@@ -91,8 +92,8 @@ def project(name: str | None, github: bool = True):
             if not path.is_file():
                 raise ReviewError(f"no {path.name}: copy examples/projects.example.json and name "
                                   "your projects")
-            entries = json.loads(path.read_text(encoding="utf-8")).get("projects", {})
-            names = [n for n, e in entries.items() if isinstance(e, dict) and e.get("github")]
+            entries = json.loads(profile_pin.read_path(path).read_text(encoding="utf-8")).get("projects", {})
+            names =[n for n, e in entries.items() if isinstance(e, dict) and e.get("github")]
             here = _from_cwd(entries)
             names = [here] if here else names
             if len(names) != 1:

@@ -98,13 +98,19 @@ def _read_in_part(view: dict) -> List[str]:
 
 
 def refused_lines(texts: List[Tuple[str, str]], refused: Iterable[str]) -> List[Tuple[str, str]]:
-    """(where, line) for each line of the texts holding a refused string, in any case."""
-    folded = [r.casefold() for r in refused]
+    """(where, line) for each line of the texts holding a refused string, in any case.
+    An entry starting with ^ matches only at a line's start, after optional
+    Markdown heading marks and spaces."""
+    folded = [r.casefold() for r in refused if not r.startswith("^")]
+    anchored = [r[1:].casefold() for r in refused if r.startswith("^") and len(r) > 1]
     out = []
     for where, text in texts:
         lines = text.splitlines()
         for n, line in enumerate(lines, 1):
-            if any(r in line.casefold() for r in folded):
+            low = line.casefold()
+            start = low.lstrip("# \t") if anchored else ""
+            if (any(r in low for r in folded)
+                    or any(start.startswith(a) for a in anchored)):
                 at = where if where == "title" else f"{where} line {n}"
                 out.append((at, line.strip()[:200]))
     return out

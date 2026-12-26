@@ -82,6 +82,8 @@ Exit status: 0 done, 1 refused or failed, 2 usage error. `profile-init` exits 2 
 
 ## Pull request reviews ([ADR-0013](decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board))
 
+A project's `refuse_pr_text` entries are case-insensitive substrings of the title, body and commit messages; an entry starting with `^` matches only at a line's start, after optional Markdown heading marks and spaces.
+
 ```sh
 python -m tasks pr-watch-service --project <name> --drafts   # one pass: read, review, re-read, dismiss stale reviews; no APPROVE posts while a must-fix item (an unresolved thread, an open blocker, a live dispatcher job, a failed read) is open at the head, and one such an item opened after is withdrawn; open concerns are named in the approval, not held (ADR-0175)
 python -m tasks pr-watch --project <name> [--once] [--every <s>] [--drafts]   # the same pass by hand, repeated every --every seconds (120 by default) or once; each pass holds the project's pr-watch lock, so it prints `busy: ...; nothing posted` and posts nothing while a service pass or another pr-watch holds it; a commit's statuses are read page by page, and a re-read that supersedes a pull request's earlier one withdraws the earlier read's open tasks, group parts included
