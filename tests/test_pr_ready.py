@@ -14,7 +14,8 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import dispatch_acts, pr_github, pr_ready, pr_review, pr_watch, stop_writes  # noqa: E402
+from tasks import dispatch_acts, pr_github, pr_open_items, pr_ready, pr_review, pr_watch, stop_writes  # noqa: E402
+from tasks.board import TaskError  # noqa: E402
 from tasks.dispatch_config import DispatchError  # noqa: E402
 from tasks.pr_github import Checks  # noqa: E402
 from tasks.projects import ProjectError, load_project  # noqa: E402
@@ -216,17 +217,18 @@ class DraftFlowTests(PullTestCase):
         state, seen, fake = self.tmp / "dispatch-state", [], self.fake
 
         def run(args, **kw):
-            seen.append((args[2], kw["env"]))
+            moves = args[2] == "graphql" and "markPullRequestReadyForReview" in args[4]
+            seen.append(("ready" if moves else args[2], kw["env"]))
             return fake(args, **kw)
         self.gh._run = run
         self.read_answered()
         with mock.patch.dict("os.environ", {"GH_TOKEN": "t", pr_github.TOKEN_VAR: "t"}), \
                 mock.patch.object(dispatch_acts, "state_dir", return_value=state):
             self.assertIn("ready: made ready", self.watch()[0])
-        graphql = [env for what, env in seen if what == "graphql"]
+        graphql = [env for what, env in seen if what == "ready"]
         self.assertEqual(len(graphql), 1)
         self.assertEqual([k for k in graphql[0] if k in pr_github.USER_DROPS], [])
-        self.assertTrue(all(env["GH_TOKEN"] == "t" for what, env in seen if what != "graphql"))
+        self.assertTrue(all(env["GH_TOKEN"] == "t" for what, env in seen if what not in ("ready", "graphql")))
         self.assertEqual([(a["pr"], a["head"], a["action"]) for a in dispatch_acts.read(state)], [(5, self.head, "ready")])
 
     def test_a_ready_that_cannot_be_put_on_the_dispatchers_record_is_not_made(self):
@@ -257,6 +259,36 @@ class DraftFlowTests(PullTestCase):
         self.assertEqual(self.posted_events(), ["REQUEST_CHANGES"])
         self.assertNotIn("ready", line)
         self.assertEqual(self.fake.readied, [])
+
+    def test_a_safety_draft_with_a_concern_for_the_owner_is_made_ready_too(self):
+        concern = blocker(severity="concern", claim="a() returns 1 where 2 is meant.")
+        self.fake.pull["labels"] = [{"name": "safety"}]
+        self.read_answered([concern])
+        line, = self.watch()
+        self.assertEqual(self.posted_events(), ["COMMENT"])
+        self.assertIn("its concerns go to the owner", self.fake.posted[0]["body"])
+        self.assertIn(pr_review.DRAFT_REASON, self.fake.posted[0]["body"])
+        self.assertIn("; ready: made ready", line)
+        self.assertEqual(self.fake.readied, ["id=PR_node"])
+
+    def test_a_safety_draft_with_a_blocker_is_no_ready(self):
+        self.fake.pull["labels"] = [{"name": "safety"}]
+        self.read_answered([blocker()])
+        self.watch()
+        self.assertEqual((self.posted_events(), self.fake.readied), (["REQUEST_CHANGES"], []))
+
+    def test_a_must_fix_item_open_at_the_head_holds_the_ready(self):
+        item = pr_open_items.Item("thread", "core/a.cpp:3", "a review thread someone opened is not resolved")
+        self.read_answered()
+        with mock.patch.object(pr_open_items, "open_items", return_value=[item]):
+            line, = self.watch()
+        self.assertIn("; not ready: 1 must-fix review items are open at this head: thread core/a.cpp:3", line)
+        self.assertEqual(self.fake.readied, [])
+        with mock.patch.object(pr_open_items, "open_items", side_effect=TaskError("no threads")):
+            self.assertIn("; not ready: the review items open at this head could not be read: no threads",
+                          self.watch()[0])
+        self.assertEqual(self.fake.readied, [])
+        self.assertIn("; ready: made ready", self.watch()[0])
 
     def test_a_hand_hold_is_no_ready(self):
         self.read_answered()

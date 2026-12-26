@@ -257,3 +257,42 @@ when the new prompt flags at least 60% of the seeded problems with every seeded 
 controls with every control read, and its recall over the 11 known bugs is not below the current prompt's with every corpus
 fixture read in both arms. Otherwise it stays off, and the result lists each miss and each false flag with the finding that made
 it.
+
+## M-76: The Combined Local Reader With a Plain Count Claim and Gates That Read the Base Files on Corpus v2
+
+Status: Registered 2026-12-26, before any sample. No sample yet.
+Registered: pending
+
+Question: do the fixes for two of [M-72](#m-72-the-combined-local-reader-with-flow-facts-and-a-comment-tolerant-quote-match-on-corpus-v2)'s
+causes lift the combined local reader to M-72's ship rule on corpus v2? (1) Three of four valid `count_under_error` items were
+hedge-demoted for "potentially": checklist question 2 now asks for the defect stated plainly, as what the code does with the count
+under an error status, with no "potentially", "may", "might" or "could" (prompt `+combined6`; `HEDGE_PATTERNS` and the hedge check
+unchanged). (2) `ecu_support`'s 6 stored thread-confusion blockers name GUI-only state (`m_supportGeneration`, `m_channelCount`,
+`m_session`), which G1 demotes, but the run named no project and no `LLMORCH_GATES_REPO`, so the gates read no changed file
+(`files_read` 0 in 40 of 45 records). No fact line misleads there, as the pack has none; the pack's queued call sites list worker
+lambdas, the quoted code reads an atomic `m_connected`, and the replies ask whether `applyConnectedState` runs on a worker. The gates now fall back to `LLMORCH_PACK_FACTS_REPO`
+(ADR-0090, judge version unchanged). The running-total line and j16's two false stored items are not fixed here.
+
+One configuration, `LLMORCH_LOCAL_READER_COMBINED=1` at the dev commit that holds both fixes: prompt `v11.4-marked-intent+combined6`,
+pack `f11-diff-facts-lean-flow-unread-base`, judge `j37-comment-state-hosted-refuted`, gates G1+G2, hosted check off. The rest as M-72:
+`LLMORCH_PACK_FACTS_REPO` naming the Havne clone, the same corpus v2 manifest (`docs/fixtures/corpus_v2.json`), its 9 fixtures topped up
+to 5 first attempts each (retries excluded), 45 in all; each kept record must show `files_read` above 0. Labels as M-72: an Opus-family
+model under M-69's rules and classes, from `corpus score`'s unlabeled listing before the labeled score runs. Both fixes are fitted on
+v2, so a v2 number is tuned-on evidence; corpus v3 stays unopened.
+
+Tuning (no model, exploratory): G1 and G2 with the Havne clone's base files, replayed on M-72's 45 records, demote 12 stored blockers:
+11 false (6 on `ecu_support`, 4 on `coalescing`, one of them by G2's definition check, b1ced6 #1 on `connect_thread`) and 1 valid (d17d03 #1, a
+`staging_clear_per_frame` clear it calls a race); valid share 21 of 43 to 20 of 31, false blockers per run 0.489 to 0.244, stored
+recall 0.309 to 0.291. On M-69's 45 records they demote 3 false and no valid one. If the three hedge-demoted `count_under_error` items
+then stored, valid share would be 23 of 34 and recall 0.327 (`count_under_error` 3 of 5 runs).
+
+Prediction (before any sample), per ship line: valid share of stored blockers, pooled, 55 to 75% (line 50%, met); mean recall over
+the eleven known bugs 0.28 to 0.38 (line 0.35, more likely missed than met); false blockers per run 0.10 to 0.35 (line 0.6, met);
+checklist-only classes found in 2 or more runs, 0 or 1 of 3 (line 2, missed): `count_under_error` 1 to 4 runs, `start_before_gui_owns`
+0 to 2, `cumulative_gate_freeze` 0 or 1. Also: stored blockers per run on the two clean fixtures 0.0 to 0.3 (M-72 0.60); hedge-demoted
+valid `count_under_error` items 0 or 1 (M-72 3).
+
+Ship rule: M-72's, unchanged: valid share at least 50%, mean recall over eleven at least 0.35, false blockers per run at most 0.6, and
+at least two of the three checklist-only classes in 2 or more runs each. All met: a candidate for one measurement on corpus v3 (held
+out), nothing ships from this entry. Otherwise not a candidate, and the result says per fix (the plain claim, the gates' base files)
+what it changed against M-72.

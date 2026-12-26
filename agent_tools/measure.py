@@ -22,6 +22,7 @@ STATUS = re.compile(r"^Status: (.+?)\s*$", re.M)
 RESULT = re.compile(r"^Result\b", re.M)
 DECISION = re.compile(r"^Decision:(.*)$", re.M)
 BULLET = re.compile(r"^- .+ \((M-\d{2,})\)\s*$")
+README_COUNT = re.compile(r"^(- )(\d+)( measurements\b.*)$")
 GIT_LINE = re.compile(r'^diff --git .+ (?:"b/((?:[^"\\]|\\.)*)"|b/(.+))$')
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 RANGE_NAME = re.compile(r"^measurements-(\d+)-(\d+|on)\.md$")
@@ -211,6 +212,16 @@ def _index_lines(diff: Diff, ident: str, new_files: list[str]) -> tuple[bool, li
     return mine, other
 
 
+def _readme_count_only(diff: Diff) -> bool:
+    """Whether README.md's diff swaps one number in the measurements line (`- N measurements, ...`) and nothing else:
+    the count CI's doc-check reads, which has to move with each new M-NN heading."""
+    if diff.status != "modified" or len(diff.removed) != 1 or len(diff.added) != 1:
+        return False
+    old, new = README_COUNT.match(diff.removed[0]), README_COUNT.match(diff.added[0][1])
+    return bool(old and new and old.group(2) != new.group(2)
+                and (old.group(1), old.group(3)) == (new.group(1), new.group(3)))
+
+
 def _registration(root: Path, sha: str, ident: str) -> list[str]:
     short = sha[:10]
     code, parents = git(root, "rev-list", "--parents", "-n", "1", sha)
@@ -246,9 +257,11 @@ def _registration(root: Path, sha: str, ident: str) -> list[str]:
             bulleted = bulleted or mine
             if diff.removed or other or diff.status == "deleted":
                 out.append(f"{short} changes {path} beyond {ident}'s bullet: {FIX_SPLIT}")
+        elif path == "README.md" and _readme_count_only(diff):
+            continue
         elif path not in ALLOWED_BESIDE:
-            out.append(f"{short} also changes {path}: a registration holds the entry, its index bullet and STATUS.md only; "
-                       f"{FIX_SPLIT}")
+            out.append(f"{short} also changes {path}: a registration holds the entry, its index bullet, STATUS.md and "
+                       f"README.md's measurements count only; {FIX_SPLIT}")
     if not touched:
         out.append(f"{short} did not add or change {ident}'s entry: cite the commit that put the entry in")
     if not bulleted:

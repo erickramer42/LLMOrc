@@ -108,6 +108,7 @@ LEANED = ("No one answered your question ({question}) in time, so go on with you
 QUESTION_LINE = re.compile(r"^QUESTION:\s*(\S.*)$", re.M)
 QUESTION_CAP = 300
 QUESTION_TAIL = 1
+QUESTION_TEMPLATE = "X or Y? lean X"
 LEAN = re.compile(r".*\blean\s+(\S.*?)[\s.]*$", re.I)
 LOG_CAP = 2_000_000
 WAIT_S = 30.0
@@ -746,8 +747,14 @@ def _closing(message: List[str]) -> Optional[str]:
         if hit:
             rest = [line.strip() for line in message[i + 1:]]
             said = [line for line in rest if line]
-            return hit.group(1).strip()[:QUESTION_CAP] if not said or (not rest[0] and len(said) <= QUESTION_TAIL) else None
+            return _real(hit.group(1)) if not said or (not rest[0] and len(said) <= QUESTION_TAIL) else None
     return None
+
+
+def _real(line: str) -> Optional[str]:
+    """The question line capped, or None when it is the brief's own template text, which asks nothing."""
+    text = line.strip()[:QUESTION_CAP]
+    return None if " ".join(text.split()).lower() == QUESTION_TEMPLATE.lower() else text
 
 
 def lean_of(question: Optional[str]) -> Optional[str]:
@@ -785,7 +792,7 @@ def _sent_question(log: Path, report_to: str) -> Optional[str]:
                 args = block.get("input") or {}
                 if args.get("to") == report_to:
                     lines = QUESTION_LINE.findall(str(args.get("message") or ""))
-                    found = lines[-1].strip()[:QUESTION_CAP] if lines else found
+                    found = _real(lines[-1]) if lines else found
     return found
 
 

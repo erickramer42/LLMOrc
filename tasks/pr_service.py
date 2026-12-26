@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Iterator, List, NamedTuple, Optional
 
-from tasks import pool_budget, pool_live, pr_actions, pr_notify, pr_review, pr_watch
+from tasks import pool_budget, pool_live, pr_actions, pr_notify, pr_review, pr_stale, pr_watch
 from tasks.board import OPEN, POSTED_BY_PR, Board, TaskError
 from tasks.board import _now as board_now
 from tasks.pr_github import JOB_VAR, TOKEN_VAR, GitHub
@@ -241,6 +241,15 @@ def _notify(board: Board, project: str, prior: dict) -> tuple:
     return sent + ([unsent] if unsent and unsent != prior.get("notify_unsent") else []), unsent
 
 
+def _stale(board: Board, project: str, steps: dict, now: Callable[[], datetime]) -> List[str]:
+    """Lines for each pull request left waiting on its author with no lane or job on it (pr_stale)."""
+    try:
+        return pr_stale.step(board, project, pr_actions.read(pr_actions.path(board, project)),
+                             now().astimezone(), {n: s.get("branch") or "" for n, s in steps.items()})
+    except (TaskError, ProjectError, OSError, ValueError, KeyError) as exc:
+        return [f"stale: {exc}"]
+
+
 def _stage_key(pool: Optional[dict]) -> Optional[str]:
     return f"{pool['day']} {pool['stage']}" if pool else None
 
@@ -284,6 +293,7 @@ def run_pass(board: Board, project: str, drafts: bool = False, gh: Optional[GitH
         reads, open_lines = waiting(board, project)
         turned = _actions(board, project, steps if steps or result == OK else None, reads, now)
         notified, unsent = _notify(board, project, prior)
+        notified += _stale(board, project, steps, now)
         pool, pool_lines = _pool_budget(board, project, prior, now)
         rest = [redact(line, secret) for line in open_lines + pool_lines + turned + notified]
         lines = [redact(line, secret) for line in done + lines] + rest

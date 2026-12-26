@@ -105,6 +105,37 @@ class CheckTests(Repo):
                 self.assertEqual(status, 1)
                 self.assertIn(want, out)
 
+    def test_the_readme_measurements_count_may_move_with_a_registration_and_nothing_else_in_it(self):
+        readme = "# Project\n\n- 5 measurements, each with its prediction and ship rule written\n  before the first sample.\n- Other line.\n"
+        cases = [
+            ("the count moves", readme.replace("- 5 measurements", "- 6 measurements"), 0, ""),
+            ("the count is unchanged", readme.replace("- Other line.", "- Other line.\n"), 1, "also changes README.md"),
+            ("the count moves and the text after it changes", readme.replace("- 5 measurements, each", "- 6 measurements, every"),
+             1, "also changes README.md"),
+            ("the count moves and another line changes", readme.replace("- 5 measurements", "- 6 measurements")
+             .replace("Other line.", "Another line."), 1, "also changes README.md"),
+            ("another line only", readme.replace("Other line.", "Another line."), 1, "also changes README.md"),
+            ("a line that is not the measurements count", readme.replace("Project", "Project 2"), 1, "also changes README.md"),
+            ("the count line is rewritten as prose", readme.replace("- 5 measurements", "- about 5 measurements"),
+             1, "also changes README.md"),
+        ]
+        for name, new_readme, status, want in cases:
+            with self.subTest(name):
+                self.setUp()
+                self.write("README.md", readme)
+                self.commit("add the README")
+                self.cite(self.register(beside={"README.md": new_readme}))
+                got, out, _ = self.check()
+                self.assertEqual(got, status, out)
+                if want:
+                    self.assertIn(want, out)
+
+    def test_the_readme_count_is_not_allowed_in_a_registration_that_deletes_or_adds_the_file(self):
+        self.cite(self.register(beside={"README.md": "- 6 measurements, each with its prediction\n"}))
+        status, out, _ = self.check()
+        self.assertEqual(status, 1)
+        self.assertIn("also changes README.md", out)
+
     def test_a_registration_that_rewrites_or_adds_elsewhere_fails(self):
         self.cite(self.register(1))
         other = self.read(FILE).replace("Status: Registered, not run.", "Status: Run.", 1)
