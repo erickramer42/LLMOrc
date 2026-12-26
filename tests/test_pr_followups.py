@@ -108,8 +108,9 @@ class FollowupBulletTests(PullTestCase):
         lock.write_text("", encoding="utf-8")
         with mock.patch.object(roadmap, "LOCK_WAIT_S", 0.1):
             got = self.merge()
-        self.assertEqual(len(got), 1)
+        self.assertEqual(len(got), 2)
         self.assertIn("#7 follow-ups: retry next pass: roadmap.md.lock is held", got[0])
+        self.assertIn("roadmap settle: retry next pass: roadmap.md.lock is held", got[1])
         self.assertEqual(self.path.read_text(encoding="utf-8"), ROADMAP)
         lock.unlink()
         self.assertEqual(self.step(set()), ["#7 follow-ups: #7 added 1 of 1 to roadmap.md"])

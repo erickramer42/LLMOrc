@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import List, Set
 
-from tasks import pr_actions, pr_ci, pr_followups, pr_notify
+from tasks import pr_actions, pr_ci, pr_followups, pr_md_settle, pr_notify
 from tasks.board import Board, TaskError
 from tasks.pr_github import GitHub
 
@@ -32,6 +32,15 @@ def _followups(board: Board, project: str, pull: dict, number: int, keep: Set[in
         return [f"#{number} follow-ups error: {exc}"]
 
 
+def _settled(board: Board, project: str, landed: List[pr_md_settle.Merged], keep: Set[int]) -> List[str]:
+    """The pass's merges marked on the markdown roadmap (pr_md_settle); a pass that must try again keeps their numbers."""
+    try:
+        return pr_md_settle.step(board, project, landed)
+    except pr_followups.Retry as exc:
+        keep.update(m.number for m in landed)
+        return [f"roadmap settle: retry next pass: {exc}"]
+
+
 def step(board: Board, project: str, gh: GitHub, open_now: Set[int]) -> List[str]:
     """Tells the inbox of each pull request gone from the open list since the last pass that merged,
     and the session registered on its branch a copy; the first pass with no state tells nothing."""
@@ -39,6 +48,7 @@ def step(board: Board, project: str, gh: GitHub, open_now: Set[int]) -> List[str
     before = _read(where)
     lines: List[str] = []
     keep = set(open_now)
+    landed: List[pr_md_settle.Merged] = []
     for number in sorted((before or set()) - open_now):
         try:
             pull = gh.pull(number)
@@ -60,6 +70,8 @@ def step(board: Board, project: str, gh: GitHub, open_now: Set[int]) -> List[str
         if got:
             lines.append(f"#{number} {got}")
         lines += _followups(board, project, pull, number, keep)
+        landed.append(pr_md_settle.Merged(number, pull["merge_sha"] or pull["head"], pull.get("branch") or ""))
+    lines += _settled(board, project, landed, keep)
     where.parent.mkdir(parents=True, exist_ok=True)
     where.write_text(json.dumps({"open": sorted(keep)}), encoding="utf-8")
     return lines
