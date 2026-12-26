@@ -380,9 +380,9 @@ def _add_project_commands(sub) -> None:
     """The roadmap to features: roadmap, measurements, docs and features."""
     rp = sub.add_parser("roadmap", help="The open-work list as data: list, take <id> --lane L, done <id> --sha S "
                                         "(a commit on the trunk), check (exit 1 on a vanished item, a reworded one "
-                                        "or a duplicate id or rank); add, intake, rank, ready and snapshot are the "
+                                        "or a duplicate id or rank); stale (exit 1 on an open line or board row a merge left behind); add, intake, rank, ready and snapshot are the "
                                         "coordinator's")
-    rp.add_argument("action", choices=("list", "take", "done", "check", "add", "intake", "rank", "ready", "snapshot"))
+    rp.add_argument("action", choices=("list", "take", "done", "check", "stale", "add", "intake", "rank", "ready", "snapshot"))
     rp.add_argument("id", nargs="?", help="the item's id (take, done, add, rank, ready; intake: default from the title)")
     rp.add_argument("tag", nargs="?", help="ready: the dispatcher's tag, <model> <effort> [safety] [report] [docs] [area=..] "
                                            "[slug=..] [after=..] [size=..]")

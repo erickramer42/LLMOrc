@@ -68,7 +68,8 @@ def take(cfg: Config, rec: dict) -> Optional[str]:
 
 def settle(cfg: Config, rec: dict, state: str, hub: Optional[Hub] = None, run: Callable = subprocess.run) -> Optional[str]:
     """What an ended job did to its roadmap item, kept in the record as `settled`: merged marks it done at the merge commit; an
-    end with nothing landed puts it back to open; stale leaves it open. None for a job with no roadmap item."""
+    end with nothing landed puts it back to open; stale leaves it open; an item already done stays done, whichever way the job
+    ended. None for a job with no roadmap item."""
     if not from_roadmap(cfg.project):
         return None
     rows = [r for r in dispatch_state.read_all(cfg.state_dir) if r["item"] == rec["item"]] + [rec]
@@ -76,7 +77,10 @@ def settle(cfg: Config, rec: dict, state: str, hub: Optional[Hub] = None, run: C
     if not key:
         return None
     try:
-        if state == "merged":
+        held = roadmap.current(_config(cfg), key)
+        if held["state"] == "done" and state in ("merged", *RELEASED):
+            said = f"its roadmap item {key} is already done at {held['sha'][:10]}"
+        elif state == "merged":
             sha = (hub or Hub(cfg.github, acts=cfg.state_dir)).merge_sha(rec["pr"])
             dispatch_job.fetch(cfg, run=run)
             roadmap.done(_config(cfg), key, sha)

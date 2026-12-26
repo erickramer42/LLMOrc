@@ -133,6 +133,14 @@ class Hub:
                            "cannot read them all: a person checks and arms it")
         return pull
 
+    def state(self, number: int) -> str:
+        """open, merged or closed: the pull request's state, lower case, with no file list read."""
+        try:
+            got = json.loads(self._gh("pr", "view", str(number), "--repo", self.repo, "--json", "state"))["state"]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise HubError(f"gh pr view {number}: no state in the answer ({type(exc).__name__})") from None
+        return str(got).lower()
+
     def merge_sha(self, number: int) -> str:
         """The commit a merged pull request landed as."""
         try:

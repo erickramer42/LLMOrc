@@ -241,6 +241,11 @@ def _pr_roles(text: str) -> tuple:
     return out["claimed"], out["cited"], out["refs"], masked
 
 
+def cited_prs(text: str) -> list:
+    """The pull requests a line cites as its work: not one beside a landing word, nor one its sentence waits on."""
+    return _pr_roles(text)[1]
+
+
 def extract(text: str, today: date) -> Cites:
     """The pull requests, files, symbols, short shas and the date a roadmap line names, outside the
     sentences that say a pull request landed."""
