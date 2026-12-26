@@ -48,8 +48,8 @@ class FakeRun:
     """A runner: git answers the range and the changed files, scripts and clang-tidy answer from a table."""
 
     def __init__(self, changed=(), head=HEAD, scripts=None, tidy_version="22.1.8", tidy_out=None, behind=None, patch="",
-                 grep=""):
-        self.behind, self.patch, self.grep = behind, patch, grep
+                 grep="", live=False):
+        self.behind, self.patch, self.grep, self.live = behind, patch, grep, live
         self.changed, self.head, self.scripts = list(changed), head, scripts or {}
         self.tidy_version, self.tidy_out, self.calls = tidy_version, tidy_out or {}, []
 
@@ -73,6 +73,8 @@ class FakeRun:
             if args[0] == "diff" and "-U0" in args:
                 return 0, self.patch
             if args[0] == "grep":
+                if "-q" in args:
+                    return (0, "") if self.live else (1, "")
                 return (0, self.grep) if self.grep else (1, "")
             if args[0] == "diff":
                 return 0, "".join(f"{p}\0" for p in self.changed)
@@ -213,6 +215,7 @@ class Scripts(unittest.TestCase):
                            '-w = "a time in ms from 0 to 1000";', '+w = "a time in ms from 0 to 60000";', ""])
         row = f'{HEAD}:tests/test_socketcan_clock.cpp:159:    EXPECT_NE(c.detail.find("a time in ms from 0 to 1000"), 1)\n'
         for name, fake, warned in (("a pin left", FakeRun(patch=patch, grep=row), True),
+                                   ("a source still defines it", FakeRun(patch=patch, grep=row, live=True), False),
                                    ("no test holds it", FakeRun(patch=patch), False),
                                    ("nothing removed", FakeRun(grep=row), False)):
             with self.subTest(name):
