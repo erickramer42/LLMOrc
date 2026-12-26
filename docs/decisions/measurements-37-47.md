@@ -29,8 +29,8 @@ Amendments, each before any result: rules built, prediction and ship rules uncha
 (`a2d16d973d48e5a0bc2d5317cf5b4a3e5a5adbf3`); the cap becomes a flag ([ADR-0045](pr-reviews.md#adr-0045-a-per-pr-flag-not-a-cap)),
 so (1)'s second clause and ship rule (4) are reported, not scored (`7daa4598e5aedceebaa656d99d975e7e72cf8494`).
 
-Result: Not run. The pool's scheduled task was off from 2026-12-06 (last ledger row 18:55 local): 0 PR-days with pool spend, no shadow
-read. Decision: Closed unscored 2026-12-11; the rules stay in pr-watch.
+Result: Not run. The pool task was off from 2026-12-06 (last ledger row 18:55 local): 0 PR-days with pool spend, no shadow read.
+Decision: Closed unscored 2026-12-11; the rules stay in pr-watch.
 
 ## M-38: Does "Approve Me" Pull the Reviewer Off a Bug It Catches?
 
@@ -182,12 +182,12 @@ the pool has fewer than 10 valid blockers on the sampled heads: the sample exten
 ship and the copies stay off.
 
 Result: scored 2026-12-25 on labels committed in `a62a7d1ed78f7dc53ce10b8075800375f5e14042` before scoring (27 blockers, each valid or
-false at its head, `eval_harness/m42_labels.json`). Copies answered: 69 of 573 posted, 504 withdrawn when their pull request merged or
-stayed open; none failed. The first 30 heads (2026-12-13 06:52 to 2026-12-14 07:42 UTC) hold 23 tribunal blockers (0.77 per head) and
-4 pool blockers, all valid; the pool's reads cost $90.12 of its $100 sample. Precision 0 of 23 (0%): 7 ask for locks on one-thread
-state, 6 claim a fault already handled, 10 are generic. Recall 0 of 4: none matches a valid pool one. Heads 31 to 45 add no blocker on
-either side; heads 27 to 30 ran judge `j14-gates-on`, not `j11-addressed-text`, and hold none. Against it: 0.77 per head, under 10%
-failed, median debate 5.9 minutes held; precision and recall missed; 34 of 55 posted reads were eligible (62%).
+false, `eval_harness/m42_labels.json`). Copies answered: 69 of 573 posted, 504 withdrawn as merged or open; none failed or timed out.
+The first 30 heads (2026-12-13 06:52 to 2026-12-14 07:42 UTC) hold 23 tribunal blockers (0.77 per head) and 4 pool blockers, all
+valid; the pool's reads cost $90.12 of its $100 sample. Precision 0 of 23 (0%): 7 ask for locks on one-thread state, 6 claim a fault
+already handled, 10 are generic. Recall 0 of 4: none matches a valid pool one. Heads 31 to 45 add no blocker; heads 27 to 30 ran judge
+`j14-gates-on`, not `j11-addressed-text`, and hold none. Against it: 0.77 per head, under 10% failed, median debate 5.9 minutes held;
+precision and recall missed; under the earlier switch 34 of 55 posted reads were eligible for a copy (62%), within range.
 
 Decision: does not ship. Havne's `shadow_readers` in projects.json drops `tribunal*` and keeps `stdio*`; `tribunal_shadow` is unset.
 `LLMORCH_SHADOW_CHECKERS`, an environment setting outside that block, is not changed here.
@@ -212,12 +212,12 @@ with no miss. Undecided when fewer than 20 are scored: the window extends by 7 d
 is recorded with its class.
 
 Result: scored 2026-12-25 on labels committed in `a62a7d1ed78f7dc53ce10b8075800375f5e14042` (`eval_harness/m43_labels.json`), written
-before any Lumo read. Sample: 84 pull requests without those labels (93 had a Lumo read). Candidates, 69: each pull request commit
-after the first Lumo-read head (30) and each `fix:` commit on main within 7 days of the merge that blames to it (39); a fix that only
-adds lines is not found. Labels: 17 `bug`, 52 `not`; the 9 the escape loop's labels also cover agree. Scored: 75 of 84 (89%); 9 have
-no head with whole, blocker-free reads. Misses, 5 (6.7%), by class: #165 (logic, fixed on the pull request), #190 (generated file,
-fixed on the pull request, closed unmerged), #199 (test-wrong), #207 (CI script, fixed on main 0be0999), #277 (test-wrong). Against
-the prediction: scored share, misses (2 to 6) and does not ship held; the sample, 84, ran above 40 to 70.
+before any Lumo read. Sample: 84 pull requests without a `safety` or `abi` label (93 had a Lumo read). Candidates, 69: each pull
+request commit after the first Lumo-read head (30) and each `fix:` commit on main within 7 days of the merge that blames to it (39); a
+fix that only adds lines is not found. Labels: 17 `bug`, 52 `not`; the 9 the escape loop's labels also cover agree. Scored: 75 of 84
+(89%); 9 have no head with whole, blocker-free reads. Misses, 5 (6.7%), by class: #165 (logic, fixed on the pull request), #190
+(generated file, fixed on the pull request, closed unmerged), #199 (test-wrong), #207 (CI script, fixed on main 0be0999), #277
+(test-wrong). Against the prediction: scored share, misses (2 to 6) and does not ship held; the sample, 84, ran above 40 to 70.
 
 Decision: does not ship. Lumo alone approves nothing; routing is unchanged.
 
@@ -271,7 +271,7 @@ where the fact fired, then runs whose stored blocker found the bug: `backoff_ove
 `count_under_error` (guard moved deeper) 5 of 5, 0; `poll_ignored` (guard demoted) 4 of 4, 0; `poll_needs_filter_at_parse` (guard
 removed) 2 of 2, 0, the line naming the `sched_mode` rx_id guard, not parse_query's rejection; `payload_length_unclamped` (unchecked
 length) 5 of 5, 4 (the fifth restates the fact). Beside the targets, `decode_length_8` 4 of 5, `staging_clear_per_frame` 1 of 5 (0 at
-baseline).
+baseline). The labeler is an Opus-family model.
 
 Decision: not shipped; facts stay off. The scheduler and profile-channels lines fire and find nothing (the latter names the wrong
 guard): a later step cuts or rewrites those two; the backoff and length lines carry the lift.
