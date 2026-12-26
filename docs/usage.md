@@ -120,7 +120,7 @@ With `"check_blockers": true` in the `pool` entry, the
 pool's other model checks each blocker; every blocker holds whatever it
 answers.
 
-A project's `"drafts"` value in `projects.json` (with `light_checks`) has `pr-watch-service` review its draft pull requests ([ADR-0135](decisions/agent-tools-github.md#adr-0135-a-projects-pull-requests-stay-draft-until-a-review-at-the-head-holds-nothing)): `"review_then_ready"` also makes a draft ready once its read is clean and the light checks passed, and `"review_only"` never does, so a person marks each ready; the draft read is set aside either way once the pull request is ready.
+A project's `"drafts"` value in `projects.json` (with `light_checks`) has `pr-watch-service` review its draft pull requests ([ADR-0135](decisions/agent-tools-github.md#adr-0135-a-projects-pull-requests-stay-draft-until-a-review-at-the-head-holds-nothing)): `"review_then_ready"` also makes a draft ready once its read is clean, the light checks passed and no lower-numbered open pull request shares a changed file with it, and `"review_only"` never does, so a person marks each ready; the draft read is set aside either way once the pull request is ready.
 
 The pool's budget line names the cap (`daily_usd` plus
 `light_overflow_usd`) and the day's three costliest pull requests; a pass
