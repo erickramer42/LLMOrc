@@ -31,16 +31,26 @@ def ci_line_on(board: Board, project: str) -> bool:
     return isinstance(entry, dict) and entry.get("ci_line") is True
 
 
-def hand_check_inbox(board: Board, project: str) -> Optional[Path]:
-    """Where a blocker waiting on a hand check is told: the project's
-    notify.hand_check_inbox, else its inbox_file (ADR-0106)."""
+def _own_inbox(board: Board, project: str, key: str) -> Optional[Path]:
     where = inbox_file(board, project)
-    own = (_entry(board, project) or {}).get("hand_check_inbox")
+    own = (_entry(board, project) or {}).get(key)
     if own is None:
         return where
     if not (isinstance(own, str) and own.strip()):
-        raise ProjectError(f"project {project!r}: notify.hand_check_inbox takes a path")
+        raise ProjectError(f"project {project!r}: notify.{key} takes a path")
     return Path(own).expanduser()
+
+
+def hand_check_inbox(board: Board, project: str) -> Optional[Path]:
+    """Where a blocker waiting on a hand check is told: the project's
+    notify.hand_check_inbox, else its inbox_file (ADR-0106)."""
+    return _own_inbox(board, project, "hand_check_inbox")
+
+
+def owner_inbox(board: Board, project: str) -> Optional[Path]:
+    """Where a pull request left with no one to move it is told for the owner's
+    push notification: the project's notify.owner_inbox, else its inbox_file."""
+    return _own_inbox(board, project, "owner_inbox")
 
 
 MERGE_READY = "merge-ready: approved and green"

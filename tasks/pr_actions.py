@@ -189,8 +189,12 @@ def is_red(item: dict, now: datetime, author_minutes: float = AUTHOR_MINUTES,
     return now - _utc(item["since"]) >= timedelta(minutes=limit)
 
 
-def _age(item: dict, now: datetime) -> str:
-    minutes = max(0, int((now - _utc(item["since"])).total_seconds() // 60))
+def waited(item: dict, now: datetime) -> timedelta:
+    return now - _utc(item["since"])
+
+
+def age(item: dict, now: datetime) -> str:
+    minutes = max(0, int(waited(item, now).total_seconds() // 60))
     hours, minutes = divmod(minutes, 60)
     return f"{hours} h {minutes} min" if hours else f"{minutes} min"
 
@@ -213,7 +217,7 @@ def describe(item: dict, now: datetime, main: Optional[dict] = None) -> str:
             if item["what"] == "read" else item["key"])
     since = _utc(item["since"]).astimezone().strftime("%Y-%m-%d %H:%M")
     red = "red: " if is_red(item, now) else ""
-    return (f"{red}{name} waits on the {item['move']} for {_age(item, now)} (since {since}): "
+    return (f"{red}{name} waits on the {item['move']} for {age(item, now)} (since {since}): "
             f"{item['need']}; {item['state']}{mains_red(item, main)}")
 
 

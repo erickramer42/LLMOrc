@@ -108,7 +108,8 @@ def _dirty(tree: Tree, run) -> bool | None:
 
 
 def _mention(branch: str, number: int) -> re.Pattern:
-    return re.compile(rf"(?<![\w#/.-])#{number}(?!\d)|(?<![\w/.-]){re.escape(branch)}(?![\w/.-])")
+    named = rf"(?<![\w#/.-])#{number}(?!\d)"
+    return re.compile(f"{named}|(?<![\\w/.-]){re.escape(branch)}(?![\\w/.-])" if branch else named)
 
 
 def lanes_for(proj, branch: str, number: int) -> tuple[list[tuple[str, str]], list[str]]:

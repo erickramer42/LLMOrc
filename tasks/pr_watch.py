@@ -203,7 +203,8 @@ def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
             step = f"writes stopped: {exc}"
         add([f"#{pull['number']} {step}"])
         if steps is not None:
-            steps[pull["number"]] = {"head": pull["head"], "draft": pull["draft"], "step": step}
+            steps[pull["number"]] = {"head": pull["head"], "draft": pull["draft"], "step": step,
+                                     "branch": pull.get("branch") or ""}
     add(_withdraw_ended(board, proj, gh, {pull["number"] for pull in pulls}))
     add(_withdraw_old_shadows(board, proj))
     add(_merged_told(board, proj, gh, {pull["number"] for pull in pulls}))
