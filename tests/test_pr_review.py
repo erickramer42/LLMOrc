@@ -134,6 +134,27 @@ class FakeGh:
         return SimpleNamespace(returncode=0, stdout=b"{}", stderr=b"")
 
 
+class RefusedLinesTests(unittest.TestCase):
+    QUESTION = "Open for the owner: ADR-0096's gate is a question to the owner."
+    HEADING = "## For the owner"
+
+    def test_entries_match_by_substring_or_only_at_a_line_start(self):
+        rows = [
+            ("plain entry hits the question", "For the owner", self.QUESTION, True),
+            ("plain entry hits the heading", "For the owner", self.HEADING, True),
+            ("anchored entry skips the question", "^For the owner", self.QUESTION, False),
+            ("anchored entry hits the heading", "^For the owner", self.HEADING, True),
+            ("anchored entry hits a bare line", "^for the OWNER", "For the owner: ok", True),
+            ("anchored entry hits an indented line", "^For the owner", "  For the owner", True),
+            ("anchored entry skips mid-line text", "^For the owner", "Note: For the owner", False),
+            ("a lone caret refuses nothing", "^", self.QUESTION, False),
+        ]
+        for name, entry, line, hit in rows:
+            with self.subTest(name):
+                got = pr_review.refused_lines([("body", f"intro\n{line}")], [entry])
+                self.assertEqual(got, [("body line 2", line.strip())] if hit else [])
+
+
 class DecideTests(unittest.TestCase):
 
     def test_the_event_comes_from_the_checked_result_alone(self):
