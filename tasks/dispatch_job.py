@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import BinaryIO, Callable, List, NamedTuple, Optional, Tuple
 
-from agent_tools import brief, brief_deep, mutants, turn_route
+from agent_tools import brief, brief_deep, mutants, test_lock, turn_route
 from tasks import dispatch_budget, dispatch_docs, dispatch_env, dispatch_pool, dispatch_readback, dispatch_state
 from tasks.dispatch_config import Config
 from tasks.dispatch_env import Files
@@ -70,6 +70,10 @@ CI_NOTE = ("No CI line can reach this session: it has no inbox. When a step abov
 AVOID_NOTE = ("The last run of this task stopped on a call that hung past the tool limit: do not run it again, or an "
               "equal one: {call}")
 RESUMED = "This worktree holds uncommitted work from the last round: read it, finish it and commit it."
+BLOCKED = ("The last round of this task was blocked: {note}. Its cause is taken as cleared: go on from the worktree's work, "
+           "and finish what that round left.")
+LANDED = ("The batch branch already holds this round's starting head {head}: push only commits on top of it, or none when "
+          "the work is done.")
 RUNNER_DIED = ("The last round of this task ended when its runner died (the machine restarted or the session that started it "
                "ended), and this worktree holds what it did: its commits and any uncommitted files. Read its commits and the "
                "changed files first, then finish what is left and commit it.")
@@ -200,8 +204,24 @@ def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None) -> di
     if cfg.role_env:
         out[cfg.role_env] = lane
     out[DENY_ENV] = str(files.deny)
+    if wait_dir(files):
+        out[test_lock.WAIT_DIR] = str(wait_dir(files))
     out.setdefault(turn_route.ENV, "1")
     return out
+
+
+def wait_dir(files: Files) -> Optional[Path]:
+    """The folder a turn the job runs reports its queue waits in (`test_lock.report_wait`), beside the job's deny file;
+    None with no deny file."""
+    return Path(files.deny).parent / f"{Path(files.deny).stem}.waits" if files.deny else None
+
+
+def reported(files: Files, waiting: Callable[[], Optional[str]]) -> Callable[[], Optional[str]]:
+    """The monitor's reader: the wait the state folder shows for the job's worktree, else the one a turn under the job
+    reported in its wait folder, so a queue wait the tickets do not name for the tree still counts toward no budget."""
+    def kind() -> Optional[str]:
+        return waiting() or test_lock.reported_wait(wait_dir(files), time.time())
+    return kind
 
 
 def _git(cwd: Path, *args: str, run: Callable = subprocess.run) -> str:
@@ -683,6 +703,10 @@ def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int
         text = f"{text}\n\n{RUNNER_DIED}"
     elif rec.get("retry") == "reuse":
         text = f"{text}\n\n{RESUMED}" + (f" {WIP_NOTE}" if rec.get("wip") else "")
+    if rec.get("block_note"):
+        text = f"{text}\n\n{BLOCKED.format(note=rec['block_note'].rstrip('.'))}"
+    if rec.get("landed_head"):
+        text = f"{text} {LANDED.format(head=rec['landed_head'][:12])}"
     if rec.get("retry") == "reuse" and not rec.get("answer"):
         text = "\n\n".join(x for x in (text, _strays(cfg, rec, tree, run)) if x)
     task.write_text(text, encoding="utf-8")
@@ -962,7 +986,8 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
         lines: "queue.Queue" = queue.Queue()
         threading.Thread(target=_pump, args=(proc.stdout, lines), daemon=True).start()
         threading.Thread(target=_feed, args=(proc.stdin, text.encode("utf-8")), daemon=True).start()
-        trip = _watch(proc, lines, out, monitor, clock, kill, poll_s, lambda: push_branch(tree, rec["branch"], run), waiting,
+        trip = _watch(proc, lines, out, monitor, clock, kill, poll_s, lambda: push_branch(tree, rec["branch"], run),
+                      reported(files, waiting),
                       lambda: touch(log), pause)
     keep_tail(log)
     try:

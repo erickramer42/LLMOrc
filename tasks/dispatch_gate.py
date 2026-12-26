@@ -19,6 +19,11 @@ def _project(cfg: Config):
         return None
 
 
+def project_of(cfg: Config):
+    """The dispatcher's project as projects.json gives it, None when it cannot be read."""
+    return _project(cfg)
+
+
 def state_folder(proj) -> Optional[Path]:
     """The folder the build line lives in (the project's verify_dir), None when it is not configured."""
     try:

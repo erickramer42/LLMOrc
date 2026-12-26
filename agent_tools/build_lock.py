@@ -5,7 +5,6 @@ import posixpath
 import re
 import subprocess
 import sys
-import time
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -388,7 +387,7 @@ class BuildLock:
                   for _, _, folder in build_slots.lock_folders(self.q.root)):
             before_wait()
             self.q.say_once(say, "ahead", "letting the build ahead of this one be admitted before the floor is read")
-            (self.q.sleep or time.sleep)(test_lock.POLL_S)
+            test_lock.pause(self.q.sleep, "memory")
 
     def _wait_for_memory(self, say, command: str, before_wait: Callable[[], None]) -> None:
         """Holds the slot, so the line behind waits too, until free memory less `per_build_gb` for each build admitted
@@ -418,7 +417,7 @@ class BuildLock:
                 waited = True
                 _write_mark(mark, f"{need}\n")
                 self.q.say_once(say, f"memory {holder} {ramping}", f"waiting for memory ({need})")
-                (self.q.sleep or time.sleep)(test_lock.POLL_S)
+                test_lock.pause(self.q.sleep, "memory")
         finally:
             mark.unlink(missing_ok=True)
 
@@ -463,7 +462,7 @@ def first_free(slots: list, priority: bool, command: str, say=print) -> BuildLoc
                 break
             text = "; ".join(f"{s.what()}: {s.q.waiting_text(True)}" for s in slots)
             lead.say_once(say, f"slots {text}", f"waiting for the first free build slot ({text})")
-            (lead.sleep or time.sleep)(test_lock.POLL_S)
+            test_lock.pause(lead.sleep, "slot")
     finally:
         for slot in slots:
             if slot.q.ticket is not None:

@@ -22,7 +22,8 @@ from tasks.dispatch_notify import notifier
 Say = Callable[[str], None]
 CRASH = "Traceback (most recent call last)"
 AUTO = ("fresh", "resume")
-KEPT = ("only", "owner_note", "extra_round", "question", "answer", "by_lean", "continued", "resume_note", "avoid_call")
+KEPT = ("only", "owner_note", "extra_round", "question", "answer", "by_lean", "continued", "resume_note", "avoid_call",
+        "block_note", "landed_head", "body", "lock_retry")
 
 
 def lost(records: List[dict]) -> List[dict]:
