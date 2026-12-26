@@ -134,10 +134,13 @@ activity, not a score: its escape candidates are unlabeled.
 The plugin and the MCP server make the harness usable from another
 project's agents and pipelines, with no model needed for the wiring.
 
-- [plugin/](plugin/): `python plugin install path/to/repo` writes skills,
-  an MCP entry for the client in use (a `.mcp.json`, Gemini or Codex
-  config), coordination hooks and the shell tools into that repository;
-  `python plugin check path/to/repo` proves the wiring with no model.
+- [plugin/](plugin/): `python plugin install path/to/repo` names the
+  repository in projects.json (drafting its profile) and writes its skills
+  and MCP entry for the client in use (`--client`: `mcp-json` by default,
+  `gemini-settings` or `codex-toml`). `plugin hooks <repo> --apply` merges
+  the coordination hooks into the repository's agent settings file,
+  `plugin coord <repo> --apply` writes the coordinator and lane skills, and
+  `plugin check <repo>` checks an install with no model.
 - [mcp_server/](mcp_server/): serves reviews, the task board and the
   no-model tools over stdio, or over HTTP with scoped tokens, tenants, an
   audit log and limits, so another agent or pipeline calls them as tools
