@@ -12,12 +12,12 @@ from pathlib import Path
 from typing import Callable, Iterator, List, Optional
 
 from agent_tools import lane_status
+from tasks import pool_live
 
 STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "blocked", "unfinished", "question", "stopped", "lost", "failed",
           "unverified", "merged", "closed", "dropped", "stale", "reported", "batched", "done")
 SETTLED = ("merged", "closed", "dropped", "stale", "reported", "done")
 LOCK_WAIT_S = 30.0
-LOCK_STALE_S = 1800.0
 REPLACE_TRIES = 20
 REPLACE_WAIT_S = 0.05
 AUTO_RETRIES = ("fresh", "resume")
@@ -351,37 +351,41 @@ def reap_lost(state_dir: Path, records: List[dict], alive: Callable[[int], bool]
 
 
 @contextlib.contextmanager
-def start_lock(state_dir: Path, wait_s: float = LOCK_WAIT_S, alive: Callable[[int], bool] = alive_pid) -> Iterator[None]:
-    """The lock file held only for the write of a start; a lock whose owner is dead or old is taken over."""
-    path = state_dir / "start.lock"
+def start_lock(state_dir: Path, wait_s: float = LOCK_WAIT_S) -> Iterator[None]:
+    """`start.lock` held only for the write of a start, by an operating-system lock the system frees when its holder
+    ends, so a holder still writing its pid in, or one whose pid another process took, is never taken over. The pid
+    is written in while held and emptied at the end, so an earlier version, which judges the file by that pid, waits
+    for a holder and takes a file left empty (on Windows it can neither read nor remove a held file, so it waits)."""
+    with os_lock(state_dir / "start.lock", wait_s, "another start is running; run again in a minute") as handle:
+        handle.seek(0)
+        handle.truncate()
+        handle.write(str(os.getpid()).encode())
+        handle.flush()
+        try:
+            yield
+        finally:
+            with contextlib.suppress(OSError):
+                handle.seek(0)
+                handle.truncate()
+
+
+@contextlib.contextmanager
+def os_lock(path: Path, wait_s: float, busy: str) -> Iterator:
+    """The file at `path` opened and held by an operating-system lock until the block ends, waited for up to wait_s;
+    TimeoutError (naming `busy`) while another handle holds it past that."""
     path.parent.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + wait_s
-    while True:
+    with open(path, "a+b") as handle:
+        while True:
+            try:
+                pool_live.flock(handle, True)
+                break
+            except OSError:
+                if time.monotonic() > deadline:
+                    raise TimeoutError(f"{path} is held: {busy}") from None
+                time.sleep(0.05)
         try:
-            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            os.write(fd, str(os.getpid()).encode())
-            os.close(fd)
-            break
-        except FileExistsError:
-            if _stale(path, alive):
-                with contextlib.suppress(OSError):
-                    path.unlink()
-                continue
-            if time.monotonic() > deadline:
-                raise TimeoutError(f"{path} is held: another start is running; run again in a minute") from None
-            time.sleep(0.2)
-    try:
-        yield
-    finally:
-        with contextlib.suppress(OSError):
-            if path.read_text(encoding="utf-8").strip() == str(os.getpid()):
-                path.unlink()
-
-
-def _stale(path: Path, alive: Callable[[int], bool]) -> bool:
-    try:
-        pid = int(path.read_text(encoding="utf-8").strip() or 0)
-        old = time.time() - path.stat().st_mtime > LOCK_STALE_S
-    except (OSError, ValueError):
-        return True
-    return old or not alive(pid)
+            yield handle
+        finally:
+            with contextlib.suppress(OSError):
+                pool_live.flock(handle, False)

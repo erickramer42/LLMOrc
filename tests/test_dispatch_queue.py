@@ -2,9 +2,11 @@
 
 import clean_env  # noqa: F401  # isort: skip
 import json
+import os
 import re
 import sys
 import tempfile
+import threading
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -15,7 +17,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from plugin.hooks import deny_rules  # noqa: E402
-from tasks import dispatch_config, dispatch_job, dispatch_queue, dispatch_state  # noqa: E402
+from tasks import dispatch_config, dispatch_job, dispatch_queue, dispatch_state, pool_live  # noqa: E402
 from tasks.dispatch_env import Files  # noqa: E402
 from tests.dispatch_fakes import make_config  # noqa: E402
 
@@ -279,17 +281,41 @@ class State(unittest.TestCase):
                 self.assertEqual([r["state"] for r in dispatch_state.read_all(Path(tmp))], [state])
                 self.assertEqual(len(lost), state == "lost")
 
-    def test_a_stale_start_lock_is_taken_over_and_a_live_one_times_out(self):
+    def test_a_start_lock_no_handle_holds_is_taken_and_a_held_one_times_out(self):
         with tempfile.TemporaryDirectory() as tmp:
             state = Path(tmp)
             (state / "start.lock").write_text("99", encoding="utf-8")
-            with dispatch_state.start_lock(state, alive=lambda pid: False):
-                self.assertTrue((state / "start.lock").exists())
-            self.assertFalse((state / "start.lock").exists())
-            (state / "start.lock").write_text("99", encoding="utf-8")
-            with self.assertRaises(TimeoutError):
-                with dispatch_state.start_lock(state, wait_s=0.1, alive=lambda pid: True):
-                    pass
+            with dispatch_state.start_lock(state):
+                if os.name != "nt":
+                    self.assertEqual((state / "start.lock").read_bytes(), str(os.getpid()).encode())
+                outcome = self.second_start(state)
+            self.assertEqual(((state / "start.lock").read_bytes(), outcome), (b"", "timeout"))
+
+    def test_an_empty_start_lock_another_handle_holds_is_not_taken_within_the_wait(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            with open(state / "start.lock", "a+b") as held:
+                pool_live.flock(held, True)
+                outcome = self.second_start(state)
+                pool_live.flock(held, False)
+            self.assertEqual(outcome, "timeout")
+
+    @staticmethod
+    def second_start(state: Path) -> str | None:
+        """What a start from another handle meets: `timeout`, `taken`, or None while it has not finished in 5 s."""
+        found = []
+
+        def start():
+            try:
+                with dispatch_state.start_lock(state, wait_s=0.2):
+                    found.append("taken")
+            except TimeoutError:
+                found.append("timeout")
+
+        runner = threading.Thread(target=start, daemon=True)
+        runner.start()
+        runner.join(5)
+        return found[0] if found else None
 
 
 class ConfigBlock(unittest.TestCase):
