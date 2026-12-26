@@ -122,9 +122,6 @@ holds their history).
   dispatcher account or a sandbox around the job. The guard on `LLMORCH_JOB_DENY_FILE` is a fence, not a boundary:
   a job that edits its own environment passes it (`unset ${!LLMORCH_JOB_@}`, an `os.environ.pop` in Python), the same
   power as writing the files.
-- **#64** A pull request's standing is carried only on a delta read (ADR-0024): a full read after a merge commit, a
-  head that does not descend from the last read, or a push past the size line drops an earlier blocker, so a reader
-  that finds nothing approves the head.
 - **#68** A dispatcher job's push guard rests on its worktree's `config.worktree` and the shared config's
   `extensions.worktreeConfig`, so a program the job writes and runs can pass `-c core.hooksPath`, rewrite either
   config file or push from another checkout of the repository, and no deny rule reads a written file. The

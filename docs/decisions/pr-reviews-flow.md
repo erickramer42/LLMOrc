@@ -133,8 +133,8 @@ heading marks and spaces) and `refuse_pr_headings` (matched only against the bod
   the last done read's head plus the findings that stood, each answered `fixed`, `refuted` or `stands`; a `fixed` or
   `refuted` item needs a quote from the file at the new head and a reason that does not hedge, else the finding stands.
   An earlier blocker drops only as `fixed`. A new finding holds when its quote overlaps a line the delta added or
-  changed; elsewhere it is a follow-up row. A head that does not descend from the last read's head, or whose commits
-  since include a merge, gets a full read. A delta read's inputs are ADR-0034's.
+  changed; elsewhere it is a follow-up row. A head not descended from the last read's head, or past a merge, gets a
+  full read, given the blockers that stood, judged alike (ADR-0181). A delta read's inputs are ADR-0034's.
 - *Follow-up rows.* A concern is a follow-up row when every quoted line is a comment or prose (no name
   `diff_reader.code_like` accepts and no code punctuation outside a comment), or its file is documentation, a changelog
   or a test-only file (`follow_up_paths` in `projects.json`). On a `safety` or `abi` pull request a concern quoting code

@@ -96,18 +96,25 @@ def plan(proj: Project, records: List[dict], head: str, state_of: Callable[[dict
     with every pre-hc5 hosted demotion undone (pr_hosted.restored), and a
     last read whose posted review stands on such a demotion, or whose hosted
     rows cannot say where a concern came from (pr_hosted.needs_review),
-    or whose review predates review rules r19 (stale_rules), gives a full read."""
+    or whose review predates review rules r19 (stale_rules), gives a full read.
+    A later full read is given that last read's standing blockers as its
+    earlier findings, so each holds until a read shows it fixed (_earlier);
+    a standing list that cannot be read raises TaskError, so nothing is read
+    or posted (ADR-0181)."""
     reads = [text_stand_in.as_posted(r) for r in records if r.get("task_id") and r["head"] != head]
     number = len(reads) + 1
     full = {"read": "full", "round": number}
-    if number == 1 or labeled:
+    if number == 1:
         return full
     done = [r for r in reads if r.get("review") and _done(r, state_of)]
     kept = [r for r in done if "standing" in r]
     if not kept:
         return full
     last = pr_hosted.restored(max(kept, key=_latest))
-    if pr_hosted.stale_demotions(last)[1] or pr_hosted.needs_review(last) or stale_rules(last):
+    standing = _readable(last)
+    blockers = [f for f in standing if f["severity"] == "blocker"]
+    full = {**full, **({"earlier_findings": blockers} if blockers else {})}
+    if labeled or pr_hosted.stale_demotions(last)[1] or pr_hosted.needs_review(last) or stale_rules(last):
         return full
     try:
         if (proj.git("merge-base", last["head"], head).strip() != last["head"]
@@ -117,8 +124,21 @@ def plan(proj: Project, records: List[dict], head: str, state_of: Callable[[dict
             return full
     except ProjectError:
         return full
-    return {"read": "delta", "round": number, "delta_from": last["head"],
-            "earlier_findings": [{k: f[k] for k in STANDING_KEYS} for f in last["standing"]]}
+    return {"read": "delta", "round": number, "delta_from": last["head"], "earlier_findings": standing}
+
+
+def _readable(record: dict) -> List[dict]:
+    """The record's standing findings as their standing keys; TaskError when the list or an entry is not a
+    blocker or concern with a file, quote and claim of text, so an unreadable standing holds the pull request."""
+    standing = record.get("standing")
+    where = f"the standing of the read at {str(record.get('head'))[:12]}"
+    if not isinstance(standing, list):
+        raise TaskError(f"{where} is not a list, so no later read is posted until it is mended")
+    for i, f in enumerate(standing):
+        if not (isinstance(f, dict) and f.get("severity") in kinds.SEVERITIES
+                and all(isinstance(f.get(k), str) and f[k].strip() for k in STANDING_KEYS[1:])):
+            raise TaskError(f"{where} cannot be read at entry {i}, so no later read is posted until it is mended")
+    return [{k: f[k] for k in STANDING_KEYS} for f in standing]
 
 
 def stale_rules(record: dict) -> bool:

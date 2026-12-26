@@ -1,6 +1,7 @@
 """Tests of the review rules (ADR-0013, ADR-0026): follow-up rows by where a quote sits, delta re-reads with earlier findings, frozen code, and refutations carried to later heads."""
 
 import clean_env  # noqa: F401  # isort: skip
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -13,7 +14,7 @@ for p in (TESTS.parent, TESTS):
         sys.path.insert(0, str(p))
 
 from tasks import kinds, pr_hand_check, pr_review, pr_rules  # noqa: E402
-from tasks.board import DONE, FAILED  # noqa: E402
+from tasks.board import DONE, FAILED, TaskError  # noqa: E402
 from tasks.projects import Project, ProjectError, load_project  # noqa: E402
 from test_pr_review import NEW_LINE, PullTestCase, blocker  # noqa: E402
 from test_tasks import _git  # noqa: E402
@@ -340,6 +341,79 @@ class DeltaTests(PullTestCase):
         got = pr_rules.plan(load_project("demo", self.projects), records,
                             _git(root, "rev-parse", "HEAD"), lambda r: DONE)
         self.assertEqual((got["round"], got["read"]), (3, "full"))
+
+
+class FullReadCarryTests(PullTestCase):
+    """A later full read keeps the last read's standing blockers until a read shows each fixed (ADR-0181)."""
+
+    push = DeltaTests.push
+    BOTH = "Read core/a.cpp (full), README.md (full)."
+
+    def merged(self) -> str:
+        root = self.tmp / "proj"
+        side = self.commit_on(self.head, "README.md", "a side note\n")
+        self.commit_on(self.head, "core/a.cpp", "int alpha = 1;\n")
+        _git(root, "merge", "-q", "--no-ff", "-m", "merge the side note", side)
+        return _git(root, "rev-parse", "HEAD")
+
+    def amended(self) -> str:
+        root = self.tmp / "proj"
+        _git(root, "checkout", "-q", "-B", "fix", self.head)
+        target = root / "core" / "a.cpp"
+        target.write_text(target.read_text(encoding="utf-8") + "int alpha = 1;\n", encoding="utf-8")
+        _git(root, "commit", "-q", "-a", "--amend", "-m", "the fix, amended")
+        return _git(root, "rev-parse", "HEAD")
+
+    def blocked(self, number: int, labels=()) -> None:
+        self.fake.pull["head"]["sha"] = self.head
+        self.fake.pull["labels"] = [{"name": n} for n in labels]
+        first = pr_review.submit(self.board, "demo", number, self.gh)
+        self.answer(first["task_id"], [blocker()])
+        self.assertEqual(pr_review.review(self.board, "demo", number, self.gh)["review"]["event"],
+                         REQUEST_CHANGES)
+
+    def test_each_full_read_path_keeps_an_earlier_blocker_a_reader_finding_nothing_does_not_fix(self):
+        cases = [("a merge commit", self.merged, (), pr_rules.FULL_LINES),
+                 ("a head that does not descend from the last read", self.amended, (), pr_rules.FULL_LINES),
+                 ("a push past the size line", lambda: self.push("int alpha = 1;\n"), (), 0),
+                 ("a safety pull request's full read", lambda: self.push("int alpha = 1;\n"), ("safety",),
+                  pr_rules.FULL_LINES)]
+        for number, (name, move, labels, size) in enumerate(cases, start=5):
+            with self.subTest(name):
+                self.blocked(number, labels)
+                self.fake.pull["head"]["sha"] = move()
+                with mock.patch.object(pr_rules, "FULL_LINES", size):
+                    rec = pr_review.submit(self.board, "demo", number, self.gh)
+                self.assertEqual((rec["read"], [f["quote"] for f in rec.get("earlier_findings") or []]),
+                                 ("full", [NEW_LINE]))
+                self.answer(rec["task_id"], [], note=self.BOTH)
+                out = pr_review.review(self.board, "demo", number, self.gh)
+                self.assertEqual((out["review"]["event"], [f["quote"] for f in out["standing"]]),
+                                 (REQUEST_CHANGES, [NEW_LINE]))
+
+    def test_a_full_read_that_shows_the_blocker_fixed_drops_it(self):
+        self.blocked(5)
+        self.push("int alpha = 1;\n")
+        with mock.patch.object(pr_rules, "FULL_LINES", 0):
+            rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.answer(rec["task_id"], [{"earlier": 0, "verdict": "fixed", "file": "core/a.cpp",
+                                      "quote": "int alpha = 1;", "reason": "alpha bounds every tick."}])
+        out = pr_review.review(self.board, "demo", 5, self.gh)
+        self.assertEqual((out["review"]["event"], out["standing"]), (APPROVE, []))
+
+    def test_a_standing_list_that_cannot_be_read_posts_no_later_read(self):
+        self.blocked(5)
+        path = pr_review.record_path(self.board, "owner/demo", 5, self.head)
+        record = json.loads(path.read_text(encoding="utf-8"))
+        for broken in ({"severity": "blocker", "file": "core/a.cpp"}, "a line", None):
+            with self.subTest(repr(broken)):
+                record["standing"] = [broken] if broken else "not a list"
+                path.write_text(json.dumps(record), encoding="utf-8")
+                self.push("int alpha = 1;\n")
+                posted = len(self.fake.posted)
+                with self.assertRaisesRegex(TaskError, "standing of the read at .* no later read is posted"):
+                    pr_review.submit(self.board, "demo", 5, self.gh)
+                self.assertEqual(len(self.fake.posted), posted)
 
 
 class CarryTests(PullTestCase):
