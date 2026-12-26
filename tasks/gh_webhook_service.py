@@ -340,12 +340,13 @@ def children(board: Board, project: str, github: str, port: int, key: str, gh: s
 
 
 def _job() -> Optional[Callable[[object], None]]:
-    """The assign hook of one kill-on-close job on Windows; None elsewhere, or when the job cannot be made (the children then end only by stop)."""
+    """The assign hook of one kill-on-close job on Windows; None elsewhere, or when the job cannot be made (the children then end only by stop).
+    A process the listener starts with breakaway (a dispatch fill and the runners it starts) leaves the job, so a restart on changed code does not end it."""
     if not WINDOWS:
         return None
     try:
         from tasks import job_object
-        return job_object.KillOnClose().assign
+        return job_object.KillOnClose(breakaway=True).assign
     except (OSError, ImportError):
         return None
 

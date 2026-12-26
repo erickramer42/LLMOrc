@@ -2,6 +2,7 @@
 
 import clean_env  # noqa: F401  # isort: skip
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -13,7 +14,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from agent_tools import lane_config  # noqa: E402
+from agent_tools import lane_config, lane_status  # noqa: E402
 from tasks import dispatch_env, dispatch_run, dispatch_runtime, dispatch_state, profile_pin  # noqa: E402
 from tests.dispatch_fakes import completed, make_config, with_hooks  # noqa: E402
 
@@ -77,6 +78,17 @@ class Snapshots(unittest.TestCase):
         jobs = [self.job("a", old), self.job("b", new)]
         self.assertEqual(dispatch_runtime.prune(self.cfg, jobs, root=self.orc, live=running), [])
         self.assertTrue(old.is_dir() and new.is_dir())
+
+    def test_a_job_started_just_before_a_pull_keeps_its_snapshot_through_the_next_start_and_fill(self):
+        old =dispatch_runtime.pin(self.cfg, root=self.orc)
+        before = self.job("a", old)
+        before.update(runner_pid=os.getpid(), runner_start=lane_status.start_time(os.getpid()))
+        self.commit("B")
+        new = dispatch_runtime.pin(self.cfg, root=self.orc)
+        after = dict(self.job("b", new), runner_pid=before["runner_pid"], runner_start=before["runner_start"])
+        self.assertEqual(dispatch_runtime.prune(self.cfg, [before, after], root=self.orc, keep=[new]), [])
+        self.assertEqual(dispatch_runtime.prune(self.cfg, [before, after], root=self.orc), [])
+        self.assertTrue((old / dispatch_env.MARKER).is_file() and (new / dispatch_env.MARKER).is_file())
 
     def test_a_snapshot_is_pruned_once_no_live_job_uses_it(self):
         old = dispatch_runtime.pin(self.cfg, root=self.orc)

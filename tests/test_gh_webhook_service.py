@@ -328,6 +328,11 @@ class SuperviseTests(ServiceCase):
         with mock.patch.object(svc, "WINDOWS", True), mock.patch("tasks.job_object.KillOnClose", side_effect=OSError(5, "no")):
             self.assertIsNone(svc._job())
 
+    def test_the_job_lets_a_breakaway_start_leave_so_a_restart_spares_the_dispatch_runners(self):
+        with mock.patch.object(svc, "WINDOWS", True), mock.patch("tasks.job_object.KillOnClose") as job:
+            self.assertIs(svc._job(), job.return_value.assign)
+        job.assert_called_once_with(breakaway=True)
+
 
 class RestartTests(ServiceCase):
 

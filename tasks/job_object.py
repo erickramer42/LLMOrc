@@ -4,6 +4,7 @@ import ctypes
 from ctypes import wintypes
 
 KILL_ON_JOB_CLOSE = 0x2000
+BREAKAWAY_OK = 0x800
 EXTENDED_LIMIT_INFORMATION = 9
 
 
@@ -28,9 +29,10 @@ class _Extended(ctypes.Structure):
 
 
 class KillOnClose:
-    """Each process assigned to it, and every process that one starts, ends when this process ends by any means."""
+    """Each process assigned to it, and every process that one starts, ends when this process ends by any means; with breakaway,
+    except one started with CREATE_BREAKAWAY_FROM_JOB, which leaves the job (a detached dispatch fill or runner)."""
 
-    def __init__(self) -> None:
+    def __init__(self, breakaway: bool = False) -> None:
         k32 = ctypes.WinDLL("kernel32", use_last_error=True)
         k32.CreateJobObjectW.restype = wintypes.HANDLE
         k32.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
@@ -41,7 +43,7 @@ class KillOnClose:
         if not self.handle:
             raise ctypes.WinError(ctypes.get_last_error())
         info = _Extended()
-        info.BasicLimitInformation.LimitFlags = KILL_ON_JOB_CLOSE
+        info.BasicLimitInformation.LimitFlags = KILL_ON_JOB_CLOSE | (BREAKAWAY_OK if breakaway else 0)
         if not k32.SetInformationJobObject(self.handle, EXTENDED_LIMIT_INFORMATION, ctypes.byref(info),
                                            ctypes.sizeof(info)):
             raise ctypes.WinError(ctypes.get_last_error())
@@ -49,3 +51,9 @@ class KillOnClose:
     def assign(self, proc: object) -> None:
         if not self._k32.AssignProcessToJobObject(self.handle, int(proc._handle)):
             raise ctypes.WinError(ctypes.get_last_error())
+
+    def close(self) -> None:
+        """The job's handle closed, which ends every process still in it, as this process's own end does."""
+        if self.handle:
+            self._k32.CloseHandle(wintypes.HANDLE(self.handle))
+            self.handle = None
