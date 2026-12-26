@@ -342,11 +342,13 @@ class Pushed(Base):
 
 
 class Lock(Base):
-    def test_a_lock_a_second_start_took_over_is_not_deleted_by_the_first(self):
+    def test_the_start_lock_file_is_never_deleted_so_no_next_holder_loses_it(self):
         state = self.root / "s"
         with dispatch_state.start_lock(state):
-            (state / "start.lock").write_text("424242", encoding="utf-8")
-        self.assertTrue((state / "start.lock").exists())
+            pass
+        with dispatch_state.start_lock(state):
+            self.assertTrue((state / "start.lock").exists())
+        self.assertEqual((state / "start.lock").read_bytes(), b"")
 
 
 class Capped(Base):

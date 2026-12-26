@@ -4,17 +4,19 @@ import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from tasks import dispatch_config, dispatch_job, dispatch_pool, dispatch_state  # noqa: E402
+from tasks import dispatch_config, dispatch_job, dispatch_pool, dispatch_state, pool_live  # noqa: E402
 from tasks.dispatch_config import Pool  # noqa: E402
 from tests.dispatch_fakes import make_config  # noqa: E402
 
@@ -153,6 +155,25 @@ class WarmPool(unittest.TestCase):
                 dispatch_state.write(self.cfg.state_dir, {**rec, **fields})
                 dispatch_pool._lock(self.cfg, 0).write_text(json.dumps(held), encoding="utf-8")
                 self.assertEqual(dispatch_pool.claim(self.cfg, 0, task("two"), alive=lambda pid: False), free)
+
+    def test_a_slot_lock_being_written_or_unreadable_is_not_taken_over(self):
+        path = dispatch_pool._lock(self.cfg, 0)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        for body in ("", "{\"item\": \"on"):
+            with self.subTest(body=body):
+                path.write_text(body, encoding="utf-8")
+                with open(path.parent / "claim.lock", "a+b") as held, \
+                        mock.patch.object(dispatch_pool, "CLAIM_WAIT_S", 0.2):
+                    pool_live.flock(held, True)
+                    taken = dispatch_pool.claim(self.cfg, 0, task("two"), alive=lambda pid: False)
+                    pool_live.flock(held, False)
+                self.assertEqual((taken, dispatch_pool.claim(self.cfg, 0, task("two"), alive=lambda pid: False)),
+                                 (False, False))
+                old = path.stat().st_mtime - dispatch_pool.UNREAD_GRACE_S - 1
+                os.utime(path, (old, old))
+                self.assertTrue(dispatch_pool.claim(self.cfg, 0, task("two"), alive=lambda pid: False))
+                self.assertEqual(dispatch_pool.holder(self.cfg, 0)["item"], "two")
+                self.assertTrue(dispatch_pool.release(self.cfg, task("two"), 0))
 
     def test_a_job_whose_runner_died_mid_build_keeps_its_slot_until_it_settles_then_the_tree_is_reused(self):
         rec = self.first()

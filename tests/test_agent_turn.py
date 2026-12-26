@@ -153,6 +153,53 @@ class LockTests(LockCase):
                 table = test_lock.parse_table(listing)
                 self.assertTrue(test_lock.holder_alive(folder, me, time.time(), lambda pid: False, True, lambda table=table: table))
 
+    def test_a_holder_or_ticket_whose_pid_started_after_its_file_was_written_is_gone(self):
+        written = time.time()
+        later, earlier = (lambda pid: written + 600), (lambda pid: written - 600)
+        me = test_lock.Who(0, 0, "", 3600.0)
+        folder = self.holder(winpid=4242)
+        ticket = self.root / f"{time.time_ns()}-5"
+        ticket.write_text("/w/x\n", encoding="utf-8")
+        cases = (("winpid with no winstart", lambda s, w: test_lock.holder_alive(folder, me, written, alive, w, start_of=s)),
+                 ("a shell script's pid", lambda s, w: test_lock.holder_alive(
+                     self.shell_holder(), me, written, alive, w, lambda: {5: 77}, s)),
+                 ("a turnpid with no start", lambda s, w: test_lock.holder_alive(
+                     self.turn_holder(), me, written, alive, w, start_of=s)),
+                 ("a shell script's ticket", lambda s, w: test_lock.ticket_alive(
+                     ticket, me, written, alive, w, lambda: {5: 77}, s)))
+        with mock.patch.object(test_lock, "start_epoch", lambda began: began):
+            for name, judge in cases:
+                for windows in (False, True):
+                    with self.subTest(name, windows=windows):
+                        self.assertEqual((judge(later, windows), judge(earlier, windows), judge(lambda pid: None, windows)),
+                                         (False, True, True))
+
+    def shell_holder(self) -> Path:
+        folder = self.root / "shell.lock"
+        if not folder.is_dir():
+            folder.mkdir()
+            (folder / "pid").write_text("5\n", encoding="utf-8")
+        return folder
+
+    def turn_holder(self) -> Path:
+        folder = self.root / "turn.lock"
+        if not folder.is_dir():
+            folder.mkdir()
+            (folder / "turnpid").write_text("4242\n", encoding="utf-8")
+        return folder
+
+    def test_a_start_reads_as_epoch_seconds_from_linux_boot_ticks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc, none = Path(tmp), Path(tmp) / "none"
+            (proc / "stat").write_text("cpu 1 2\nbtime 1000\n", encoding="utf-8")
+            with mock.patch.object(test_lock.os, "name", "posix"), \
+                    mock.patch.object(test_lock.os, "sysconf", lambda name: 100, create=True):
+                found = (test_lock.start_epoch(500, proc), test_lock.start_epoch(None, proc),
+                         test_lock.start_epoch(7, none))
+            self.assertEqual(found, (1005.0, None, 7.0))
+            with mock.patch.object(test_lock.os, "name", "nt"):
+                self.assertEqual(test_lock.start_epoch(test_lock.FILETIME_EPOCH + 3 * 10 ** 7), 3.0)
+
     def test_a_live_holder_makes_a_run_wait_and_it_takes_the_lock_once_released(self):
         held = self.holder(winpid=LIVE)
         waits = []
