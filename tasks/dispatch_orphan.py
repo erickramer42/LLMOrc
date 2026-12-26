@@ -16,25 +16,32 @@ def item_id(number: int) -> str:
     return f"pr-{number}"
 
 
-def lane_holding(cfg: Config, number: int, branch: str) -> Optional[str]:
-    """What says a Havne-style lane holds this pull request's branch now: a lane or worktree row on the branch (or whose
-    task names the pull request) that is busy, as `agent_tools lanes` counts it. None when none does. A project whose lanes
-    cannot be read answers with the failure, so the pull request is not adopted: a fix job's push under a live lane is worse
-    than a refused adoption."""
-    try:
-        proj = load_project(cfg.project, cfg.projects_file)
-        now = time.time()
-        answer = lanes.read(proj, pulls=lambda: [{"number": number, "headRefName": branch}], now=now)
-        hours = float(lane_config.status(proj).get("quiet_hours", lanes.QUIET_HOURS))
-        top = lane_status.trunk_name(proj.root)
-        for row in answer.rows:
-            on = bool(row.status.tree and row.status.tree.branch == branch) or bool(row.pr and row.pr["number"] == number)
-            if on and lanes.busy(row, now, hours, top):
-                who = "an unnamed worktree" if row.status.lane == lanes.NO_ROW else f"lane {row.status.lane}"
-                return f"{who} holds {branch}"
-    except (ProjectError, lane_config.LaneConfigError, lane_status.LaneStatusError, owner.OwnerError, OSError, ValueError) as exc:
-        return f"the lanes could not be read ({exc}) and no lane is ruled out"
+LANES_UNREAD = (lane_config.LaneConfigError, lane_status.LaneStatusError, owner.OwnerError, OSError, ValueError)
+
+
+def holding(proj, number: int, branch: str) -> Optional[str]:
+    """Which lane is live on this pull request's branch now: a lane or worktree row on the branch (or whose task names the
+    pull request) that is busy, as `agent_tools lanes` counts it, as a line; None when none is. Raises LANES_UNREAD when the
+    lanes cannot be read. A closed or cleared row, or a quiet worktree, is not live."""
+    now = time.time()
+    answer = lanes.read(proj, pulls=lambda: [{"number": number, "headRefName": branch}], now=now)
+    hours = float(lane_config.status(proj).get("quiet_hours", lanes.QUIET_HOURS))
+    top = lane_status.trunk_name(proj.root)
+    for row in answer.rows:
+        on = bool(row.status.tree and row.status.tree.branch == branch) or bool(row.pr and row.pr["number"] == number)
+        if on and lanes.busy(row, now, hours, top):
+            who = "an unnamed worktree" if row.status.lane == lanes.NO_ROW else f"lane {row.status.lane}"
+            return f"{who} holds {branch}"
     return None
+
+
+def lane_holding(cfg: Config, number: int, branch: str) -> Optional[str]:
+    """`holding` for the dispatcher's project. A project whose lanes cannot be read answers with the failure, so the pull
+    request is not adopted: a fix job's push under a live lane is worse than a refused adoption."""
+    try:
+        return holding(load_project(cfg.project, cfg.projects_file), number, branch)
+    except (ProjectError, *LANES_UNREAD) as exc:
+        return f"the lanes could not be read ({exc}) and no lane is ruled out"
 
 
 def adopt(cfg: Config, hub: Hub, records: List[dict], number: int, write: bool = True) -> Union[dict, str, None]:

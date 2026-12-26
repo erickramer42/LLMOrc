@@ -3,14 +3,14 @@
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 
-from agent_tools import lane_config, owner
-from tasks import dispatch_event, dispatch_state, pr_actions, pr_notify, pr_review
+from agent_tools import lane_config
+from tasks import dispatch_event, dispatch_orphan, dispatch_state, pr_actions, pr_notify, pr_review
 from tasks.board import Board, TaskError
 from tasks.dispatch_config import DispatchError
 from tasks.projects import ProjectError
 
 AFTER_MINUTES = 120
-UNREAD = (owner.OwnerError, lane_config.LaneConfigError, DispatchError, OSError, ValueError, KeyError)
+UNREAD = (*dispatch_orphan.LANES_UNREAD, DispatchError, KeyError)
 
 
 def due(actions: Optional[dict], now: datetime, minutes: float = AFTER_MINUTES) -> List[dict]:
@@ -45,8 +45,8 @@ def _text(project: str, item: dict, now: datetime) -> str:
 
 def step(board: Board, project: str, actions: Optional[dict], now: datetime,
          branches: Optional[Dict[int, str]] = None) -> List[str]:
-    """The pass's lines for the pull requests due that no lane (a Sessions row or Open line naming the number or the
-    branch) and no running job holds: one note to notify.owner_inbox, whose session pushes it to the owner, and one to
+    """The pass's lines for the pull requests due that no live lane (a busy lane on the branch or naming the number, as
+    `agent_tools lanes` counts it; a closed or cleared row is not live) and no running job holds: one note to notify.owner_inbox, whose session pushes it to the owner, and one to
     notify.inbox_file, the project's session, each once per wait and kept apart so a send that failed is tried again alone
     next pass. A pull request whose lanes or jobs cannot be read is left alone with a line saying so."""
     sends = (("owner", pr_notify.owner_inbox, "push the owner: "), ("session", pr_notify.inbox_file, ""))
@@ -67,8 +67,7 @@ def step(board: Board, project: str, actions: Optional[dict], now: datetime,
     for item in waiting:
         number, branch = item["pr"], (branches or {}).get(item["pr"]) or ""
         try:
-            rows, segments = owner.lanes_for(proj, branch, number)
-            if rows or segments or _job(board, project, number, branch):
+            if dispatch_orphan.holding(proj, number, branch) or _job(board, project, number, branch):
                 continue
         except UNREAD as exc:
             out.append(f"stale: #{number} not told, lanes or jobs not read: {exc}")

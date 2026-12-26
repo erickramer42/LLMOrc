@@ -3,6 +3,7 @@
 import clean_env  # noqa: F401  # isort: skip
 import json
 import sys
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -14,6 +15,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
+from agent_tools import lane_status, lanes, owner  # noqa: E402
 from tasks import dispatch_state, pr_notify, pr_service, pr_stale  # noqa: E402
 from tasks.projects import ProjectError  # noqa: E402
 from test_pr_review import TOKEN, PullTestCase  # noqa: E402
@@ -72,9 +74,11 @@ class StepTests(PullTestCase):
         for where, name in ((self.session, "project-session"), (self.owner, "owner-session")):
             pr_notify.write_inbox(where, {pr_notify.SOCKET_VAR: name, pr_notify.TOKEN_VAR: "t"}, NOW)
         self.configure(notify={"inbox_file": str(self.session), "owner_inbox": str(self.owner)})
-        self.lanes, self.jobs = ([], []), []
+        self.lanes, self.jobs = lanes.Lanes("demo"), []
         for target, new in (("tasks.pr_stale.lane_config.load", mock.Mock()),
-                            ("tasks.pr_stale.owner.lanes_for", lambda proj, branch, number: self.lanes),
+                            ("tasks.dispatch_orphan.lanes.read", lambda proj, **kw: self.lanes),
+                            ("tasks.dispatch_orphan.lane_config.status", lambda proj: {}),
+                            ("tasks.dispatch_orphan.lane_status.trunk_name", lambda root: "origin/dev"),
                             ("tasks.pr_stale.dispatch_state.read_all", lambda state_dir: self.jobs),
                             ("tasks.pr_stale.dispatch_event.load", lambda board, project: self.cfg)):
             patch = mock.patch(target, new)
@@ -117,14 +121,33 @@ class StepTests(PullTestCase):
         self.assertEqual(len(self.step(item(head=OTHER_HEAD, since=121))), 2)
         self.assertEqual(len(self.sent), 4)
 
-    def test_a_lane_naming_the_pull_request_or_its_branch_holds_it(self):
-        self.lanes = ([("havne2", "#486 review")], [])
+    def row(self, lane, task, branch=None, ago=0.0, pr=None):
+        tree = owner.Tree("x/lane-tree", "b" * 40, branch, None, False) if branch else None
+        status = lane_status.Status(lane, task, tree=tree, committed=time.time() - ago)
+        return lanes.Row(status, changes=0, pr=pr)
+
+    def test_only_a_busy_lane_on_the_branch_or_naming_the_pull_request_holds_it(self):
+        cases = [
+            ("a busy lane on its branch", [self.row("havne2", "fix x", "feat/x")], False),
+            ("a busy lane whose task names the pull request", [self.row("havne2", "review #486", pr={"number": 486})], False),
+            ("a busy unnamed worktree on its branch", [self.row(lanes.NO_ROW, "", "feat/x")], False),
+            ("a CLOSED row naming it, its worktree quiet", [self.row("havne4", "CLOSED 14:50. #486 held", "feat/x", ago=99 * 3600)], True),
+            ("a cleared row naming the pull request, quiet", [self.row("havne4", "cleared #486", pr={"number": 486}, ago=99 * 3600)], True),
+            ("a busy lane on another branch", [self.row("havne2", "fix y", "feat/y")], True),
+            ("no lane", [], True),
+        ]
+        for n, (why, rows, told) in enumerate(cases):
+            with self.subTest(why):
+                self.lanes = lanes.Lanes("demo", rows=rows)
+                lines = self.step(item(head=f"{n:040x}"), branches={486: "feat/x"})
+                self.assertEqual(len(lines), 2 if told else 0, lines)
+
+    def test_a_pull_request_is_told_again_when_its_lane_goes_quiet(self):
+        self.lanes = lanes.Lanes("demo", rows=[self.row("havne2", "fix x", "feat/x")])
         self.assertEqual(self.step(item(), branches={486: "feat/x"}), [])
-        self.lanes = ([], ["#486 feat/x (havne2)"])
-        self.assertEqual(self.step(item()), [])
         self.assertEqual(self.sent, [])
-        self.lanes = ([], [])
-        self.assertEqual(len(self.step(item())), 2)
+        self.lanes = lanes.Lanes("demo", rows=[self.row("havne2", "CLOSED #486", "feat/x", ago=99 * 3600)])
+        self.assertEqual(len(self.step(item(), branches={486: "feat/x"})), 2)
 
     def test_a_running_dispatch_job_on_the_pull_request_or_the_branch_holds_it_but_a_dead_one_does_not(self):
         running = {"state": "running", "pr": 486, "branch": "dispatch/a", "runner_pid": 1}
@@ -161,7 +184,7 @@ class StepTests(PullTestCase):
         self.assertEqual(self.step(item()), [])
 
     def test_lanes_that_cannot_be_read_tell_no_one_and_name_why(self):
-        with mock.patch("tasks.pr_stale.owner.lanes_for", side_effect=OSError("no coordination file")):
+        with mock.patch("tasks.dispatch_orphan.lanes.read", side_effect=OSError("no coordination file")):
             lines = self.step(item())
         self.assertEqual(lines, ["stale: #486 not told, lanes or jobs not read: no coordination file"])
         self.assertEqual(self.sent, [])
