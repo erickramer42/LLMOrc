@@ -127,7 +127,7 @@ def mutate_check(proj, repo: str, base: str, section: dict, head: str = "HEAD", 
             return Result("mutate", "skipped", ["no changed file in the safety area (parity.mutate_paths)"])
         if "mutate_stop_after" in section:
             cfg = replace(cfg, stop_after=section["mutate_stop_after"])
-        kept = precheck_pass.mutation(repo, base, mutate_scope(proj, cfg, section), run)
+        kept = precheck_pass.mutation(repo, base, head, mutate_scope(proj, cfg, section), run)
         if kept is not None and precheck_pass.fresh(kept, clock(), precheck_pass.KEEP):
             return Result("mutate", "pass", ["this tree and merge base passed in the last day: not run again"])
         _, plan = turn.load(proj, cfg.queue)

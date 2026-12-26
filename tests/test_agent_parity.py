@@ -340,13 +340,13 @@ class MutatePass(unittest.TestCase):
         git(self.repo, "commit", "-q", "-m", rel)
         return git(self.repo, "rev-parse", "HEAD")
 
-    def push(self, report, now=1_800_000_000.0, section=None):
+    def push(self, report, now=1_800_000_000.0, section=None, head="HEAD"):
         plan = SimpleNamespace(min_free_gb=0.0)
         with mock.patch.object(parity.mutate_changed, "load_config", return_value=self.cfg), \
                 mock.patch.object(parity.turn, "load", return_value=(Path("/state"), plan)), \
                 mock.patch.object(parity.mutate_changed, "_run", return_value=report) as ran:
             found = parity.mutate_check(SimpleNamespace(name="p"), str(self.repo), self.base, section or self.section,
-                                        "HEAD", precheck.run_process, lambda: 32.0, lambda: now)
+                                        head, precheck.run_process, lambda: 32.0, lambda: now)
         return found, ran.call_count
 
     def test_a_core_diffs_first_push_runs_the_gate_and_lists_every_survivor_in_one_result(self):
@@ -366,11 +366,13 @@ class MutatePass(unittest.TestCase):
 
     def test_a_later_push_of_a_tree_that_passed_under_the_same_settings_does_not_run_it_again(self):
         clean = mutate_changed.Report(2, [], [], "", 0, [])
-        self.commit("core/src/a.cpp")
+        first = self.commit("core/src/a.cpp")
+        self.commit("core/src/b.cpp")
         self.assertEqual(self.push(clean), (Result("mutate", "pass", ["plan: 2 lines"]), 1))
         again, ran = self.push(clean, now=1_800_003_600.0)
         self.assertEqual((again.status, ran), ("pass", 0))
         self.assertIn("not run again", again.detail[0])
+        self.assertEqual(self.push(clean, now=1_800_003_600.0, head=first)[1], 1)
         for name, change, want in (
                 ("other settings", lambda: {**self.section, "mutate_stop_after": 900}, 1),
                 ("a day later", lambda: None, 1),
