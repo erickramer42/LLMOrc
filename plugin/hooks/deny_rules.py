@@ -7,10 +7,10 @@ import shlex
 import subprocess
 import sys
 from pathlib import Path
-from typing import Dict, List, NamedTuple, Optional, Set, Tuple
+from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
-from plugin.hooks import common, last_good, shell_text
-from plugin.hooks.deny_commands import plain_read
+from plugin.hooks import common, dispatch_live, last_good, shell_text
+from plugin.hooks.deny_hook import plain_read
 from tasks import profile_pin
 from tasks.projects import ProjectError
 
@@ -18,8 +18,8 @@ SHELL_TOOLS = ("Bash", "PowerShell")
 EDIT_TOOLS = ("Edit", "Write", "NotebookEdit", "MultiEdit")
 GROUPS = {"shell": SHELL_TOOLS, "edit": EDIT_TOOLS}
 JOB_ENV = "LLMORCH_JOB_DENY_FILE"
-FIELDS = {"id", "tools", "match", "unless", "unless_whole", "cwd", "message", "ask", "unless_clean", "people_only"}
-FLAGS = ("ask", "unless_clean", "people_only")
+FIELDS = {"id", "tools", "match", "unless", "unless_whole", "cwd", "message", "ask", "unless_clean", "people_only", "live_branch"}
+FLAGS = ("ask", "unless_clean", "people_only", "live_branch")
 
 
 class DenyFileError(ValueError):
@@ -45,6 +45,7 @@ class Rule(NamedTuple):
     unless_clean: bool = False
     people_only: bool = False
     unless_whole: Optional["re.Pattern[str]"] = None
+    live_branch: bool = False
 
 
 def _regex(value, where: str, key: str) -> "re.Pattern[str]":
@@ -60,7 +61,7 @@ def _rule(raw, index: int, seen: set) -> Rule:
     where = f"rule {index + 1}"
     if not isinstance(raw, dict) or set(raw) - FIELDS or not {"id", "tools", "match", "message"} <= set(raw):
         raise DenyFileError(f"{where}: takes id, tools, match and message, and optional unless, unless_whole, cwd, "
-                            "unless_clean and people_only")
+                            "unless_clean, people_only and live_branch")
     name = raw["id"]
     if not isinstance(name, str) or not name.strip() or name in seen:
         raise DenyFileError(f"{where}: id takes a name no other rule has")
@@ -73,11 +74,11 @@ def _rule(raw, index: int, seen: set) -> Rule:
     if not isinstance(raw["message"], str) or not raw["message"].strip():
         raise DenyFileError(f"{where}: message takes the fix, in one sentence, shown with the refusal")
     if any(not isinstance(raw.get(k, False), bool) for k in FLAGS):
-        raise DenyFileError(f"{where}: ask, unless_clean and people_only take true or false")
+        raise DenyFileError(f"{where}: ask, unless_clean, people_only and live_branch take true or false")
     optional = {k: _regex(raw[k], where, k) for k in ("unless", "unless_whole", "cwd") if k in raw}
     return Rule(name, tuple(dict.fromkeys(t for g in tools for t in GROUPS[g])), _regex(raw["match"], where, "match"),
                 raw["message"].strip(), unless_clean=raw.get("unless_clean", False),
-                people_only=raw.get("people_only", False), **optional)
+                people_only=raw.get("people_only", False), live_branch=raw.get("live_branch", False), **optional)
 
 
 def load_rules(path: Path) -> List[Rule]:
@@ -356,6 +357,15 @@ def _keeps_fresh(git: List[str], here: str, fresh: Set[str], segment: str) -> bo
 
 ASSIGNMENT = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=([\w./:@+,-]*)")
 EXPANSION = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))")
+SHELL_OWNED = frozenset([
+    "PWD", "OLDPWD", "_", "IFS", "CDPATH", "HOME", "RANDOM", "SRANDOM", "SECONDS", "LINENO", "BASHPID", "BASH_COMMAND",
+    "BASH_SUBSHELL", "BASH_ARGV0", "BASH_LINENO", "BASH_SOURCE", "BASH_REMATCH", "EPOCHSECONDS", "EPOCHREALTIME",
+    "HISTCMD", "FUNCNAME", "GROUPS", "DIRSTACK", "PIPESTATUS", "PPID", "UID", "EUID", "SHELLOPTS", "BASHOPTS",
+    "COMP_WORDBREAKS", "OPTIND", "OPTARG", "REPLY"])
+IFS_SET = re.compile(r"(?<![\w$])IFS\+?=")
+CDPATH_SET = re.compile(r"(?<![\w$])CDPATH\+?=")
+LOCAL_DIRECTORY = re.compile(r"\.\.?(?:[/\\]|$)|[/\\]|[A-Za-z]:")
+STATUS_READING: List[str] = []
 
 
 def _assigned(segment: str) -> Optional[Dict[str, str]]:
@@ -395,9 +405,11 @@ def _expanded(segment: str, values: Dict[str, str]) -> str:
 class _Walk:
     """What paths_clean carries along a line: where it runs, the trees a git worktree add made, the variables the line
     set (kept: set at the start of a list; chained: set behind an &&, which hold only while && joins what follows), and
-    the restores it found with the trees to check."""
+    the restores it found with the trees to check. A PowerShell line follows no variable, and a CDPATH set in the line
+    or the hook's environment leaves a cd to a bare name unfollowed, since the shell may find it in another directory."""
 
-    def __init__(self, cwd: str):
+    def __init__(self, cwd: str, powershell: bool = False, cdpath: bool = False):
+        self.powershell, self.cdpath = powershell, cdpath
         self.here: Optional[str] = cwd if cwd and os.path.isdir(cwd) else None
         self.checks: List[Tuple[str, List[str]]] = []
         self.fresh: Set[str] = set()
@@ -415,7 +427,7 @@ class _Walk:
         for name, value in found.items():
             self.kept.pop(name, None)
             self.chained.pop(name, None)
-            if step.local and step.sure and (step.starts or step.joined):
+            if step.local and step.sure and (step.starts or step.joined) and name not in SHELL_OWNED:
                 (self.kept if step.starts else self.chained)[name] = value
 
     def step(self, step: Step) -> bool:
@@ -424,7 +436,7 @@ class _Walk:
         if not step.joined:
             self.fresh.clear()
             self.chained.clear()
-        found = _assigned(segment)
+        found = None if self.powershell else _assigned(segment)
         if found is not None:
             self.assign(step, found)
             return True
@@ -446,6 +458,8 @@ class _Walk:
             return False
         if words[0] in MOVES:
             if words[0] == "popd" or len(words) != 2 or self.here is None:
+                return False
+            if self.cdpath and not LOCAL_DIRECTORY.match(words[1]):
                 return False
             self.here = _in(self.here, words[1], self.fresh)
             return self.here is not None
@@ -472,24 +486,28 @@ class _Walk:
         return True
 
 
-def paths_clean(command: str, cwd: str) -> bool:
+def paths_clean(command: str, cwd: str, powershell: bool = False) -> bool:
     """Whether no git checkout or restore in the command can lose uncommitted work: each lands in a tree a git worktree
     add made earlier in the command, at a path that is empty now, joined to it by && alone and with only checkouts,
     restores, reads and cds between; or every path it names, or its whole tree when it names none it can tell, has no
-    uncommitted change to a tracked file, read where it runs. A tree may be named by a variable the line set to a plain
-    value. An untracked file does not count, nor does a path a merge, rebase or cherry-pick left unmerged."""
-    steps = _steps(command)
+    uncommitted change to a tracked file, read where it runs. A tree may be named by a variable a bash line set to a plain
+    value, but not by one the shell owns (SHELL_OWNED), and a line that sets IFS is never clean. An untracked file does
+    not count, nor does a path a merge, rebase or cherry-pick left unmerged."""
+    steps = None if not powershell and IFS_SET.search(command) else _steps(command)
     if steps is None:
         return False
-    walk = _Walk(cwd)
+    walk = _Walk(cwd, powershell, bool(os.environ.get("CDPATH")) or bool(CDPATH_SET.search(command)))
     if not all(walk.step(step) for step in steps) or not walk.restores:
         return False
     for where, paths in walk.checks:
+        STATUS_READING[:] = [where]
         try:
             done = subprocess.run(["git", "-C", where, "status", "--porcelain", "--untracked-files=no", "--", *paths],
                                   capture_output=True, text=True, timeout=10)
         except (OSError, subprocess.SubprocessError):
+            STATUS_READING.clear()
             return False
+        STATUS_READING.clear()
         if done.returncode != 0 or any(line[:2] not in UNMERGED for line in done.stdout.splitlines() if line.strip()):
             return False
     return True
@@ -529,7 +547,27 @@ def _hit(rule: Rule, texts: Tuple[str, ...], given: str) -> bool:
     return any(rule.match.search(t) and not (rule.unless and rule.unless.search(t)) for t in texts)
 
 
-def hits(rules: List[Rule], data: dict) -> List[Rule]:
+LiveOn = Callable[[List[str]], Optional[str]]
+
+
+def _live(rule: Rule, texts: Tuple[str, ...], live_on: Optional[LiveOn]) -> Optional[Rule]:
+    """A live_branch rule's hit kept only while the dispatcher has a live job on a dispatch/ branch the push names, its message
+    then naming that job; kept with a message naming the fault when the dispatcher's state cannot be read; any other rule as is."""
+    if not rule.live_branch:
+        return rule
+    named = sorted({b for t in texts if rule.match.search(t) for b in dispatch_live.branches(t)})
+    try:
+        if live_on is None:
+            raise dispatch_live.StateError("this call has no dispatcher to ask")
+        if not named:
+            raise dispatch_live.StateError("no dispatch/ branch name could be read from the push")
+        job = live_on(named)
+    except Exception as exc:  # trap: any fault reading the dispatcher's state refuses the push, never lets it through
+        return rule._replace(message=f"{rule.message} (the dispatcher's job records cannot be read, so the push is refused: {exc})")
+    return None if job is None else rule._replace(message=f"{rule.message} ({job})")
+
+
+def hits(rules: List[Rule], data: dict, live_on: Optional[LiveOn] = None) -> List[Rule]:
     """The rules a call hits; a shell command is matched as written and as the shell reads its escapes, a hit in either
     counting, and one left open hits UNREAD (DEEP when nested too deep) when any rule reads its tool. A shell command
     over a size limit hits that limit's rule alone, matched against no other."""
@@ -546,9 +584,10 @@ def hits(rules: List[Rule], data: dict) -> List[Rule]:
         return [DEEP if reading.deep else over]
     here = common.text(data.get("cwd")).replace("\\", "/")
     found = [r for r in live if _hit(r, reading.texts, given) and (r.cwd is None or r.cwd.search(here))]
+    found = [r for r in (_live(f, reading.texts, live_on) for f in found) if r is not None]
     if live and not reading.closed:
         found.append(DEEP if reading.deep else UNREAD)
-    return [r for r in found if not (r.unless_clean and paths_clean(given, common.text(data.get("cwd"))))]
+    return [r for r in found if not (r.unless_clean and paths_clean(given, common.text(data.get("cwd")), tool == "PowerShell"))]
 
 
 def answer(found: List[Rule], note: str = "") -> int:
@@ -674,7 +713,7 @@ def _decide(ns, data: dict) -> int:
             rules, note = _usable(found.paths, found.recorded, note)
         else:
             rules = [r for path in found.paths for r in load_rules(path)]
-        return answer(hits(rules + job_rules(ns), data), note)
+        return answer(hits(rules + job_rules(ns), data, lambda named: dispatch_live.live_on(ns, named)), note)
     except (ProjectError, DenyFileError) as exc:
         fixes = [files[0], exc.path] if isinstance(exc, BrokenRecord) else files
         if _fixing(data, fixes) or _reading(data):

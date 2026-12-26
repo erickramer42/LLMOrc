@@ -10,7 +10,16 @@ import sys
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
-from agent_tools import generated_files, mutants, precheck_checks, proc_tree, stale_pins, ui_screens, weakened_tests
+from agent_tools import (
+    generated_files,
+    mutants,
+    precheck_caps,
+    precheck_checks,
+    proc_tree,
+    stale_pins,
+    ui_screens,
+    weakened_tests,
+)
 
 WORKFLOW = ".github/workflows/ci.yml"
 NOT_READ = "not read: git diff failed"
@@ -199,6 +208,16 @@ def _substitute(word: str, base: str, head: str) -> str:
 def _first_lines(out: str) -> List[str]:
     lines = [ln.rstrip()[:LINE_CHARS] for ln in out.splitlines() if ln.strip()]
     return lines[:FIRST_LINES] + ([f"... {len(lines) - FIRST_LINES} more lines"] if len(lines) > FIRST_LINES else [])
+
+
+def script_result(name: str, code: int, out: str) -> Result:
+    """pass on exit 0; fail with the output's first lines; error, never a pass, on a nonzero exit with nothing to read."""
+    if code == 0:
+        return Result(name, "pass", [])
+    shown = _first_lines(out)
+    if not shown:
+        return Result(name, "error", [f"did not run: exit {code}; no output"])
+    return Result(name, "fail", shown)
 
 
 def tidy_dirs(text: str) -> Tuple[str, ...]:
@@ -525,7 +544,7 @@ def _generated_result(repo: str, spec: dict, strict: bool, run: Runner) -> Resul
 def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] = None, tidy: bool = True,
           compile_db: str = "", soft: bool = False, test_paths: Tuple[str, ...] = (),
           generated: Optional[dict] = None, checks: Optional[List[dict]] = None,
-          ui_sources: Optional[List[dict]] = None, ui_flows: Optional[List[dict]] = None, screens: Optional[List[dict]] = None) -> List[Result]:
+          ui_sources: Optional[List[dict]] = None, ui_flows: Optional[List[dict]] = None, screens: Optional[List[dict]] = None, caps: Optional[dict] = None) -> List[Result]:
     env = dict(os.environ) if env is None else env
     base, head, notes = resolve_range(run, repo, spec)
     workflow = _read(repo, WORKFLOW)
@@ -535,7 +554,7 @@ def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] =
         results += lost
         for name, argv in commands:
             code, out = run(argv, repo, None)
-            results.append(Result(name, "pass" if code == 0 else "fail", [] if code == 0 else _first_lines(out)))
+            results.append(script_result(name, code, out))
     else:
         results += _without_workflow(repo, base, head, run, checks)
     pins = stale_check(repo, base, head, run)
@@ -544,6 +563,9 @@ def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] =
     weakened = weakened_check(repo, base, head, run, test_paths)
     if weakened:
         results.append(weakened)
+    sized = caps_check(repo, base, head, run, caps)
+    if sized:
+        results.append(sized)
     prose = precheck_checks.prose_check_result(repo, base, head, run, Result)
     if prose:
         results.append(prose)
@@ -554,6 +576,20 @@ def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] =
     if tidy and _read(repo, TIDY_SCRIPT):
         results.append(tidy_check(repo, base, head, run, env, compile_db, soft))
     return results
+
+
+def caps_check(repo: str, base: str, head: str, run: Runner, opts: Optional[dict] = None) -> Optional[Result]:
+    """A failure (a warning when the project sets caps to warn) for each file, doc page or function the range adds or
+    grows past a size cap; a note when the range cannot be read."""
+    def show(rev: str, path: str) -> Optional[str]:
+        code, out = run(["git", "--no-optional-locks", "-C", repo, "show", f"{rev}:{path}"], repo, None)
+        return out if code == 0 else None
+
+    try:
+        files = changed_files(run, repo, base, head)
+    except PrecheckError:
+        return Result("size-caps", "note", [NOT_READ])
+    return precheck_caps.check(repo, files, base, head, show, opts, Result)
 
 
 def _without_workflow(repo: str, base: str, head: str, run: Runner, checks: Optional[List[dict]]) -> List[Result]:
@@ -568,7 +604,7 @@ def _without_workflow(repo: str, base: str, head: str, run: Runner, checks: Opti
 
 
 def failed(results: List[Result]) -> bool:
-    return any(r.status == "fail" for r in results)
+    return any(r.status in ("fail", "error") for r in results)
 
 
 def describe(results: List[Result]) -> List[str]:

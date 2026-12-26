@@ -10,11 +10,13 @@ from agent_tools import (
     board_cli,
     board_rows,
     brief,
+    capacity,
     health,
     health_digest,
     health_report,
     lane_cleanup,
     lane_config,
+    lane_gates,
     lane_status,
     lanes,
     owner,
@@ -23,6 +25,7 @@ from agent_tools import (
     reap,
     review,
     round_digest,
+    schedule_os,
     start,
     tidy,
     tidy_schedule,
@@ -75,6 +78,10 @@ def board_command(args) -> int:
         edit = board_rows.plan(proj.root, lane_config.board(lane_config.load(proj)), args.key, args.text,
                               args.field)
         if args.apply or not (args.dry_run or edit.tracked):
+            why = lane_gates.set_row_problem(proj, edit.key, edit.old, edit.new)
+            if why:
+                print(why, file=sys.stderr)
+                return 2
             board_rows.write(edit)
     except (lane_config.LaneConfigError, lane_status.LaneStatusError, OSError, UnicodeDecodeError) as exc:
         what = "set the row" if args.board_command == "set-row" else f"{args.board_command} the board"
@@ -142,7 +149,14 @@ def prune_command(args) -> int:
     try:
         proj = review.project(args.project)
         if args.install:
-            print("\n".join(prune_install.describe(proj.name)))
+            lines = prune_install.describe(proj.name, os_name=args.os)
+            if args.apply:
+                try:
+                    lines += prune_install.register(proj.name, os_name=args.os)
+                except schedule_os.ScheduleError as exc:
+                    print(f"cannot register the nightly task: {exc}", file=sys.stderr)
+                    return 2
+            print("\n".join(lines))
             return 0
         answer = prune.plan(proj, only=args.branch, remote=args.remote, auto=True)
         lines = prune.describe(answer, args.apply)
@@ -234,7 +248,7 @@ def ui_run_command(args) -> int:
 def round_command(args) -> int:
     try:
         proj = review.project(args.project)
-        digest = round_digest.build(proj, records_dir(), board=args.board)
+        digest = round_digest.build(proj, records_dir(), board=args.board, readers=capacity.live_readers(proj))
     except (review.ReviewError, OSError) as exc:
         print(f"cannot start the round: {exc}", file=sys.stderr)
         return 2

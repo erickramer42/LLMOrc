@@ -3,7 +3,7 @@
 import json
 import re
 
-from agent_tools import generated_files, parity_config, precheck_checks, ui_copy, ui_screens
+from agent_tools import generated_files, parity_config, precheck_caps, precheck_checks, ui_copy, ui_screens
 from agent_tools import ui_flows as flow_copy
 
 PLACEHOLDER = re.compile(r"\{(\w+)\}")
@@ -70,15 +70,16 @@ def precheck(proj) -> dict:
     """The project's optional precheck section: compile_db, a path to the WSL build's compile_commands.json, and
     test_paths, the git globs that name its test files, and generated, the files a generator writes with the command
     that checks each one (generated_files.py), parity, the CI-first checks and their mode (parity_config.py), and
-    checks, the {name, argv} commands that stand in for a repository's missing CI workflow, and passed_records, path
+    caps, fail (the default) or warn for the size-caps result, with caps_files, the project's file-length script (its LIMIT, exempt and BASELINE), and caps_functions, its function baseline, and checks, the {name, argv} commands that stand in for a repository's missing CI workflow, and passed_records, path
     templates with {sha} (under the main checkout, the git common directory's parent) whose file marks a commit another tool
     already verified, so a push of it skips the pre-push checks."""
-    section = _paths(proj, "precheck", "compile_db", lists=("test_paths", "passed_records"),
+    section = _paths(proj, "precheck", "compile_db", *precheck_caps.KEYS, lists=("test_paths", "passed_records"),
                      raw=("generated", "parity", "checks", "screens"))
     bad = generated_files.problem(section["generated"]) if "generated" in section else ""
     bad = bad or (parity_config.problem(section["parity"]) if "parity" in section else "")
     if not bad and "checks" in section and precheck_checks.problem(section["checks"]):
         bad = f"checks: {precheck_checks.problem(section['checks'])}"
+    bad = bad or precheck_caps.problem(section)
     if not bad and "screens" in section:
         bad = f"screens: {ui_screens.problem(section['screens'])}" if ui_screens.problem(section["screens"]) else ""
     for template in section.get("passed_records", []):
@@ -127,10 +128,42 @@ def tidy(proj) -> dict:
     return _paths(proj, "tidy", numbers=("days", "out_days"), lists=("out_dirs", "keep"))
 
 
+def build_home(proj) -> dict:
+    """The project's optional build_home section: root, the folder that holds the worktrees' build trees (under trees/) and
+    the compiler cache (sccache/), and trees, the folder names in a worktree that become links into it; empty when absent."""
+    section = _paths(proj, "build_home", "root", lists=("trees",))
+    if not section:
+        return {}
+    if "root" not in section or "trees" not in section:
+        raise LaneConfigError("lanes.json: build_home takes root and trees: add the missing one")
+    bad = [t for t in section["trees"] if t in (".", "..") or "/" in t or chr(92) in t]
+    if bad:
+        raise LaneConfigError(f"lanes.json: build_home.trees names {bad[0]!r}; each is one folder name directly in the worktree")
+    return section
+
+
 def reap(proj) -> dict:
     """The project's optional reap section: keep, more command line patterns of long-lived services that stay; names, the
     process names reap may stop in place of its own list; grace_min, how old a parentless process is before it goes."""
     return _paths(proj, "reap", numbers=("grace_min",), lists=("keep", "names"))
+
+
+LAUNCH_OS = ("windows", "linux", "macos")
+POS = re.compile(r"^-?\d+,-?\d+$")
+
+
+def launch(proj) -> dict:
+    """The project's optional launch section for `lane open`: windows, linux and macos, each the terminal command (a list of
+    words; {project}, {lane} and {cwd} are filled, {pos} becomes --pos x,y or nothing, {command} becomes the session's
+    command) that opens a tab, client, the session's program and its first words ({model} and {effort} filled; the
+    defaults are in agent_tools/lane_launch.json), and pos, a window's x,y."""
+    section = _paths(proj, "launch", "pos", lists=(*LAUNCH_OS, "client"))
+    if "pos" in section and not POS.match(section["pos"]):
+        raise LaneConfigError(f"lanes.json: launch.pos is x,y in whole numbers, not {section['pos']!r}")
+    bad = next((k for k in LAUNCH_OS if k in section and section[k].count("{command}") != 1), None)
+    if bad:
+        raise LaneConfigError(f"lanes.json: launch.{bad} names {{command}} once, the word the session's command takes")
+    return section
 
 
 def prune(proj) -> dict:

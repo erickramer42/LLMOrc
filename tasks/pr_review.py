@@ -19,7 +19,9 @@ from tasks import (
     pr_hosted,
     pr_intent,
     pr_moves,
+    pr_open_items,
     pr_pair,
+    pr_pool_read,
     pr_route,
     pr_rules,
     pr_settled,
@@ -168,12 +170,13 @@ def attribution_digest(matches: List[Tuple[str, str]]) -> str:
     return hashlib.sha256(json.dumps(matches).encode("utf-8")).hexdigest()
 
 
-def recheck(gh: GitHub, proj: Project, number: int, head: str, path: Path,
+def recheck(board: Board, gh: GitHub, proj: Project, number: int, head: str, path: Path,
             record: dict) -> Optional[str]:
     """For a head with an APPROVE: refused text found since posts one
     REQUEST_CHANGES naming it, and once the text is gone the approval is
-    posted again from the same read, with every check passed. The line for
-    what was done or still holds, or None when the text stays clean."""
+    posted again from the same read, with every check passed and no review
+    item open (pr_open_items). The line for what was done or still holds, or
+    None when the text stays clean."""
     hold = record.get("attribution_hold")
     try:
         check_attribution(gh, proj, number)
@@ -189,6 +192,9 @@ def recheck(gh: GitHub, proj: Project, number: int, head: str, path: Path,
     got = gh.checks(head, proj.unrun_cancels)
     if not got.green:
         raise NotGreen(head, got)
+    held = pr_open_items.refusal(board, proj, gh, number, head)
+    if held:
+        return f"blocked: the refused text is gone, and the approval is not posted again: {held}"
     body = ("The refused text is gone, so the approval of this head from the same read "
             "stands again.\n\n" + record["review"]["body"])
     posted = _post(gh, proj, number, head, APPROVE, body)
@@ -315,7 +321,7 @@ def fetch(proj: Project, pulls: List[dict]) -> List[str]:
 
 def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
            pair: Optional[bool] = None, fresh: bool = False, full: bool = False,
-           since: Optional[dict] = None) -> dict:
+           since: Optional[dict] = None, off_pool: Optional[str] = None) -> dict:
     """Posts a large_diff_read of the pull request's change at its head, or a
     COMMENT when the change is over the kind's cap. A pair (pr_pair.sides)
     keeps side A's copy as the record's task and side B's as pair_task: two
@@ -325,7 +331,12 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     done but unanswered, is replaced, at most FRESH_READS times, and kept in
     earlier_reads. With full, the read is a full one, whatever the plan. With
     since (pr_reapprove.delta_since_approval), the plan's read fields are
-    those of a delta from an approved ancestor head, unless the read is full."""
+    those of a delta from an approved ancestor head, unless the read is full.
+    On a pull request carrying the project's safety label, a read that is no
+    pair is held
+    for the pool (pr_pool_read.hold), its patterns kept as held_for. With
+    off_pool, the worker outside the pool whose read the head's review
+    posted (pr_pool_read.off_pool), that reviewed read is replaced too."""
     proj = github_project(board, project)
     gh = gh or GitHub(proj.github)
     pull = _open_pull(gh, number)
@@ -335,7 +346,7 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
         if not fresh:
             raise TaskError(f"#{number} at {pull['head'][:12]} already has a read: {path.name}")
         old = json.loads(path.read_text(encoding="utf-8"))
-        earlier = _earlier_reads(board, proj, old)
+        earlier = _off_pool_reads(old, off_pool) if off_pool else _earlier_reads(board, proj, old)
     try:
         head = proj.resolve(pull["head"])
         base = proj.git("merge-base", proj.resolve(pull["base"]), head).strip()
@@ -386,6 +397,7 @@ def _start_read(board: Board, project: str, proj: Project, number: int, base: st
     with its worktree, moves and shadow copies; plan is the cut, groups and sides."""
     cut, grouped, sides = plan
     head = record["head"]
+    held = None if sides else pr_pool_read.hold(proj, record["labels"])
     made = _checkout(proj, number, head)
     try:
         payload = {"base": record.get("delta_from", base),
@@ -398,19 +410,21 @@ def _start_read(board: Board, project: str, proj: Project, number: int, base: st
                    **({"moves": cut["payload"]} if cut else {})}
         if grouped:
             out, record["group_tasks"] = _post_groups(board, project, number, head, payload,
-                                                      grouped["groups"])
+                                                      grouped["groups"], held)
         elif sides:
             out = board.submit_pair(kinds.LARGE_DIFF_READ, project, head, payload,
                                     sides, caller=f"pr-{number}")
             out, record["pair_task"] = out["tasks"][0], out["tasks"][1]["task_id"]
         else:
             out = board.submit(kinds.LARGE_DIFF_READ, project, head, payload,
-                               caller=f"pr-{number}", ahead=record["read"] == "delta")
+                               caller=f"pr-{number}", workers=held, ahead=record["read"] == "delta")
     except TaskError:
         if made:
             proj.remove_worktree(made, head)
         raise
     record["task_id"] = out["task_id"]
+    if held:
+        record["held_for"] = held
     if cut or grouped:
         record["moves"] = (cut or grouped)["record"]
     if made:
@@ -420,14 +434,15 @@ def _start_read(board: Board, project: str, proj: Project, number: int, base: st
 
 
 def _post_groups(board: Board, project: str, number: int, head: str, payload: dict,
-                 groups: List[dict]) -> Tuple[dict, List[str]]:
-    """Posts each group of a read in groups (pr_groups.plan) as a task; the first and the
-    others' ids. A group the board refuses withdraws those made, so no group reads alone."""
+                 groups: List[dict], held: Optional[List[str]] = None) -> Tuple[dict, List[str]]:
+    """Posts each group of a read in groups (pr_groups.plan) as a task, each held for the
+    held patterns; the first and the others' ids. A group the board refuses withdraws
+    those made, so no group reads alone."""
     made: List[dict] = []
     try:
         for each in pr_groups.payloads(payload, groups):
             made.append(board.submit(kinds.LARGE_DIFF_READ, project, head, each,
-                                     caller=f"pr-{number}"))
+                                     caller=f"pr-{number}", workers=held))
     except TaskError:
         for out in made:
             board.withdraw(out["task_id"], "another group of its read was refused")
@@ -571,6 +586,19 @@ def _earlier_reads(board: Board, proj: Project, record: dict) -> List[dict]:
     if record.get("group_tasks"):
         entry["group_tasks"] = record["group_tasks"]
     return earlier + [entry]
+
+
+def _off_pool_reads(record: dict, worker: str) -> List[dict]:
+    """The record's earlier reads with its own added, its posted review kept, when the
+    worker who answered it is outside the pool on a safety pull request (pr_pool_read.off_pool);
+    the replacing read is held for the pool, so a head is replaced so at most once."""
+    if not record.get("task_id") or not record.get("review") or record.get("held_for"):
+        raise NotReplaced(f"#{record['pr']} at {record['head'][:12]}: only a posted read "
+                          "not held for the pool is replaced for its reader")
+    entry = {"task_id": record["task_id"], "state": DONE,
+             "why": f"read by {worker}, not a pool reader, on a safety pull request",
+             "review": record["review"], "created_utc": record["created_utc"], "replaced_utc": _now()}
+    return list(record.get("earlier_reads") or []) + [entry]
 
 
 def _replaced(board: Board, old: dict, record: dict, earlier: List[dict]) -> None:
@@ -763,11 +791,12 @@ def _review(board: Board, project: str, number: int, gh: GitHub,
         record.setdefault("earlier", []).append(record["review"])
     record["worker"] = view.get("worker")
     extra = _extra_lines(board, proj, number, rows, show, hand, view, why) + carried
-    record["review"] = _post_standing(gh, proj, number, head, event,
-                                      render(view, event, why, show, checked, gone, extra, reread, kept,
-                                             moved=pr_moves.lines(record)),
-                                      pr_rules.standing_items(view, gone + dropped, rows.get("unread_quotes") or []),
-                                      again or pr_hosted.marked(record))
+    standing = pr_rules.standing_items(view, gone + dropped, rows.get("unread_quotes") or [])
+    event, body, hold = pr_open_items.gate(board, proj, gh, number, head, event, render(
+        view, event, why, show, checked, gone, extra, reread, kept, moved=pr_moves.lines(record)),
+        pr_open_items.pending(record, standing, rows, gone + dropped))
+    record["review"] = _post_standing(gh, proj, number, head, event, body, standing, again or pr_hosted.marked(record))
+    pr_open_items.keep(record["review"], hold)
     text_stand_in.replaced(record)
     pr_rules.keep_refuted(record, in_part, gone, reread, hand, kept)
     pr_rules.keep(board, record, view, rows, gone + dropped)

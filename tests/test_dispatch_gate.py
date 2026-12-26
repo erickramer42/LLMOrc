@@ -130,6 +130,7 @@ class RecordedWaits(unittest.TestCase):
                 mock.patch("tasks.dispatch_run.dispatch_job.footer", return_value="You are dispatch1."), \
                 mock.patch("tasks.dispatch_run.dispatch_job.run_client", return_value=client) as ran, \
                 mock.patch("tasks.dispatch_run.dispatch_job.dirty", return_value=False), \
+                mock.patch("tasks.dispatch_unpushed.changed", return_value=False), \
                 mock.patch("tasks.dispatch_run.dispatch_job.free_gb", return_value=None):
             out = dispatch_run.run_job(cfg, mock.Mock(), rec, mock.Mock(), lambda key, text: text, run=mock.Mock(),
                                        fill=lambda: None)
@@ -165,7 +166,7 @@ class StartGate(unittest.TestCase):
                 self.hold()
                 (self.root / "build.lock" / "winpid").write_text(f"{winpid}\n", encoding="utf-8")
                 with mock.patch("tasks.dispatch_run.lane_status.verify_dir", return_value=self.root):
-                    named = dispatch_run._holder(self.proj)
+                    named = dispatch_run.build_holder(self.proj)
                 self.assertEqual((self.wait(), bool(named)), (None, held))
 
     def test_a_start_waits_while_a_model_is_on_the_gpu_unless_the_project_opts_out(self):

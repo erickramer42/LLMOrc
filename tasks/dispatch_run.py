@@ -11,6 +11,7 @@ from agent_tools import build_lock, lane_config, lane_status
 from tasks import (
     dispatch_batch_run,
     dispatch_budget,
+    dispatch_cap,
     dispatch_detach,
     dispatch_docs,
     dispatch_done,
@@ -21,11 +22,15 @@ from tasks import (
     dispatch_hold,
     dispatch_job,
     dispatch_leave,
+    dispatch_merge,
     dispatch_pause,
     dispatch_prepare,
     dispatch_runtime,
     dispatch_source,
     dispatch_state,
+    dispatch_strand,
+    dispatch_unpushed,
+    dispatch_wip,
     hidden_console,
     stop_writes,
 )
@@ -39,6 +44,7 @@ from tasks.projects import Project
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 REPORTED = ("merge-ready", "blocked", "stopped", "unfinished", "question", "done")
+MERGEABLE = ("conflict", "red")
 KEEPS = ("draft", "ready", "held", "armed", "merge-ready")
 Notify = Callable[[str, str], str]
 
@@ -79,7 +85,13 @@ def spawn(cfg: Config, rec: dict, popen: Callable = subprocess.Popen, pin: Optio
 
 def launch(cfg: Config, rec: dict, popen: Callable = subprocess.Popen) -> bool:
     """The record written as running and its runner spawned from its pinned snapshot; a spawn that fails ends the record
-    blocked, and False. Called under the start lock, which every snapshot's make and prune runs under."""
+    blocked, and False; so does a fix round of a lineage at its round cap, whatever path built it. Called under the start
+    lock, which every snapshot's make and prune runs under."""
+    if rec["kind"] == "fix" and not rec.get("cap_extra") and dispatch_cap.reached(cfg, dispatch_state.read_all(cfg.state_dir), rec["item"]):
+        rec.update(state="blocked", stop=dispatch_state.ROUND_CAP, note=f"{dispatch_cap.reason(cfg)}: {dispatch_cap.hand(cfg, rec)}",
+                   ended=dispatch_state.stamp(), client_started=False)
+        dispatch_state.write(cfg.state_dir, rec)
+        return False
     dispatch_state.write(cfg.state_dir, rec)
     try:
         rec["runner_pid"] = spawn(cfg, rec, popen)
@@ -140,11 +152,13 @@ def _finish(cfg: Config, hub: Hub, rec: dict, pushed: Optional[str], run: Callab
         if found["state"] == "unverified" and pushed:
             found["head"] = pushed
         return dispatch_docs.refuse(cfg, rec, found, Path(rec["worktree"] or "."), run) or found
-    rec["head"] = pushed or rec["head"]
+    before, rec["head"] = rec["head"], pushed or rec["head"]
+    merged = bool(pushed and pushed != before and rec.get("worktree")) and dispatch_merge.trunk_only(cfg, Path(rec["worktree"]), before, run)
     open_others = dispatch_end.others(hub, dispatch_state.read_all(cfg.state_dir), rec)
     tree = rec.get("worktree")
     look = bool(tree) and not rec.get("report") and dispatch_job.dirty(Path(tree), run)
-    return {"note": None, **(dispatch_end.handle(cfg, hub, rec, open_others, look=look) or {"state": "draft"})}
+    return {"note": None, **({"merge_main": True} if merged else {}),
+            **(dispatch_end.handle(cfg, hub, rec, open_others, look=look) or {"state": "draft"})}
 
 
 def _reported(cfg: Config, rec: dict, tree: Path, log: Path, run: Callable) -> dict:
@@ -194,7 +208,7 @@ def _cleared(cfg: Config, rec: dict, tree: Path, note: str, run: Callable) -> st
     return note
 
 
-def _holder(proj: Optional[Project]) -> Optional[str]:
+def build_holder(proj: Optional[Project]) -> Optional[str]:
     """The tree holding the build lock now and for how long, or None."""
     try:
         return build_lock.live_holder(lane_status.verify_dir(proj), time.time()) or None if proj else None
@@ -207,7 +221,7 @@ def _stopped(hub: Hub, rec: dict, trip: dispatch_budget.Trip, proj: Optional[Pro
     found = dispatch_end.end_check(hub, rec) if rec["kind"] == "task" else {}
     out = {"state": "stopped", "stop": trip.kind, "note": trip.text}
     if trip.kind == "tool":
-        out["holder"] = _holder(proj)
+        out["holder"] = build_holder(proj)
         out["stop_call"] = trip.call
     out.update({k: found[k] for k in ("pr", "head") if found.get(k)})
     return out
@@ -265,6 +279,8 @@ def _kept(cfg: Config, hub: Hub, rec: dict, changes: dict, tree: Path, run: Call
     once; the worktree is locked either way. A question keeps
     its worktree locked, and a reused or taken worktree left clean is unlocked."""
     out: dict = {}
+    wip = dispatch_wip.save(cfg, rec, changes, tree, run)
+    changes.update(wip)
     pr, mine = changes.get("pr") or rec.get("pr"), not rec.get("report")
     if mine and not pr and dispatch_job.dirty(tree, run):
         out = {"state": "unfinished", "note": _unfinished_note(changes, tree)}
@@ -276,13 +292,18 @@ def _kept(cfg: Config, hub: Hub, rec: dict, changes: dict, tree: Path, run: Call
                 dispatch_end.disarm_confirmed(hub, pr)
             except dispatch_end.NotUnarmed as exc:
                 out["note"] += f"; {exc}"
+    if out and not wip and dispatch_unpushed.changed(tree, run):
+        wip = dispatch_wip.save(cfg, rec, {**changes, **out}, tree, run)
+        changes.update(wip)
+    if mine and out.get("state", changes["state"]) in dispatch_strand.STRAND:
+        wip = {**wip, **dispatch_strand.push(cfg, hub, rec, tree, run)}
     if out:
         dispatch_job.keep_worktree(cfg, tree, run)
     if out.get("state", changes["state"]) == "question":
         dispatch_job.keep_worktree(cfg, tree, run)
     elif (rec.get("retry") == "reuse" or rec.get("kept_work")) and not dispatch_job.dirty(tree, run):
         dispatch_job.release_worktree(cfg, tree, run)
-    return out
+    return {**wip, **out}
 
 
 def _close(cfg: Config, rec: dict, changes: dict, started: float, notify: Notify, fill: Callable[[], object]) -> dict:
@@ -428,15 +449,10 @@ def _scope(hub: Hub, cfg: Config, rec: dict, fixes: List[dict], extra: dict) -> 
 
 def start_fix(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: str, notify: Notify,
               popen: Callable = subprocess.Popen, extra: Optional[dict] = None, asked: bool = False) -> str:
-    """One fix job for a job pull request that is red, held or in conflict: what happened, said in a line.
+    """One fix job for a job pull request that is red, held or in conflict: what happened, said in a line. A safety pull
+    request gets its rounds too, under the cap, and is never armed by the dispatcher.
     extra (only, note) is a person's one round past fix_rounds, scoped to the held items it names; asked is a person's
     `dispatch fix`, whose round is marked `fix_asked` for m68."""
-    if rec["safety"]:
-        rec.update(state="held", note=f"safety: {problem}: never auto-fixed, a person decides")
-        dispatch_state.write(cfg.state_dir, rec)
-        notify(f"dispatch:{rec['item']}:{rec['round']}:safety-unfixed",
-               f"{rec['item']} #{rec['pr']} is a safety pull request ({problem}): a person decides")
-        return f"#{rec['pr']} is a safety pull request: reported, never auto-fixed"
     with dispatch_state.start_lock(cfg.state_dir):
         return _fix_locked(cfg, hub, rec, records, problem, notify, popen, extra, asked)
 
@@ -465,6 +481,10 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     disk = dispatch_state.read_all(cfg.state_dir)
     if any(r["kind"] == "fix" and r.get("pr") == rec["pr"] and dispatch_state.live(r) for r in disk):
         return f"#{rec['pr']}: a fix job is already running"
+    if problem in MERGEABLE and not extra:
+        merged = dispatch_merge.merge(cfg, hub, rec)
+        if merged:
+            return merged
     waits = start_gate(cfg, disk)
     if waits and extra:
         return f"no fix job for #{rec['pr']}: {waits}"
@@ -477,12 +497,15 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
         dispatch_state.write(cfg.state_dir, rec)
     known = {(r["item"], r["round"]): r for r in [*records, *disk]}.values()
     fixes = [r for r in known if r["item"] == rec["item"] and r["kind"] == "fix" and not r.get("retry") and not r.get("config")
-             and dispatch_state.spent(r)]
-    scope = _scope(hub, cfg, rec, fixes, extra) if extra else {}
+             and not r.get("merge_main") and dispatch_state.spent(r)]
+    capped = dispatch_cap.reached(cfg, list(known), rec["item"])
+    scope = _scope(hub, cfg, rec, fixes, extra) if extra and not capped else _past_cap(extra) if extra and capped and asked else {}
     settled = None if scope else _unneeded(cfg, hub, rec, problem)
     if settled:
         dispatch_end.update(cfg.state_dir, rec, settled)
         return f"#{rec['pr']}: nothing to fix, {rec['state']}"
+    if capped and not scope:
+        return f"no fix job for #{rec['pr']}: " + dispatch_cap.block(cfg, rec, notify, hub)
     hand = {} if extra or asked else dispatch_hc.fields(cfg, hub, rec, list(known), fixes, problem)
     if isinstance(hand, str):
         return _hand_held(cfg, rec, hand)
@@ -499,7 +522,7 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     model = cfg.stepped(rec["model"]) if rnd >= 2 else rec["model"]
     first = min((r for r in known if r["item"] == rec["item"]), key=lambda r: r["round"], default=rec)
     new = dispatch_state.new_record(rec["item"], "fix", rec["text"], model, _raised(first["effort"], rnd),
-                                    False, rec["area"], rec["round"] + 1, rec.get("intent"))
+                                    rec["safety"], rec["area"], rec["round"] + 1, rec.get("intent"))
     dispatch_state.carry(new, rec)
     dispatch_docs.turn_to_code(rec, new)
     new.update(pr=rec["pr"], head=rec["head"], lane=rec["lane"], note=problem, due=problem, prev_worktree=rec.get("worktree"),
@@ -510,6 +533,11 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     on = f" on {model}" if model != rec["model"] else ""
     how = (" as the extra round" if new.get("extra_round") else "") + (" on a posted hand check" if hand else "")
     return f"fix job {rnd} for #{rec['pr']} started{on}{how}: {problem}"
+
+
+def _past_cap(extra: dict) -> dict:
+    """The record fields of the one more round a person asked past the round cap."""
+    return {"cap_extra": True, "only": list(extra["only"]), "owner_note": extra["note"]}
 
 
 def _hand_held(cfg: Config, rec: dict, why: str) -> str:

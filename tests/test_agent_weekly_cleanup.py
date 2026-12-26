@@ -5,7 +5,6 @@ import contextlib
 import io
 import json
 import os
-import shlex
 import subprocess
 import sys
 import tempfile
@@ -184,10 +183,33 @@ class ApplyTests(Project):
         self.assertEqual(text.split("\r\n")[5], f"Trailing...{ARROW}")
         self.assertEqual(text.count("\r\n"), 6)
         self.assertEqual(git(wt, "diff", "--name-only", "HEAD~", "HEAD"), "README.md" + NL + "tests/test_limits.py")
-        self.assertIn("3 lines in 2 files", data["body"])
-        self.assertIn("1 of them are test lines", data["body"])
+        self.assertIn("3 lines in 2 files: 2 characters a US keyboard cannot type replaced with their keyboard form; "
+                      "1 a string a hunk renamed, followed in a test.", data["body"])
+        self.assertIn("- `tests/test_limits.py:1` string 'retry limit reached' to 'retry cap reached'", data["body"])
+        self.assertIn("- `README.md:2` keyboard", data["body"])
         self.assertIn("### Prose rules (3)", data["body"])
-        self.assertNotIn("README.md:2", data["body"])
+        self.assertNotIn("README.md:2", data["body"].split("## Left for a hand fix")[1])
+
+    def test_apply_follows_a_gone_string_leaves_an_indexed_name_and_a_live_name_and_the_body_lists_the_diff(self):
+        pins = 'click("connectRow_1")\nuse("DIAG_STATE_ANSWERED")\nuse("a frame count from 1 to 15")\n'
+        commit(self.root, {"tests/test_pins.py": pins, "src/other.py": 'D = "DIAG_STATE_ANSWERED"\n',
+                           "src/rows.py": 'A = "connectRow_1"\nB = "DIAG_STATE_ANSWERED"\nC = "a frame count from 1 to 15"\n'},
+               "feat(x): rows", when="2026-06-01T00:00:00")
+        commit(self.root, {"src/rows.py": 'A = "connectRow_2"\nB = "DIAG_STATE_REPLIED"\nC = "a frame count from 1 to 99"\n'},
+               "feat(x): next rows")
+        code, out, err = self.run_cli("--apply", "--json")
+        self.assertEqual((code, err), (0, ""))
+        data = json.loads(out)
+        wt = Path(data["worktree"])
+        self.assertEqual(data["fixed"], {"tests/test_pins.py": 1})
+        self.assertEqual((wt / "tests/test_pins.py").read_text(encoding="utf-8"), pins.replace("1 to 15", "1 to 99"))
+        self.assertEqual(git(wt, "diff", "--numstat", "HEAD~", "HEAD"), "1\t1\ttests/test_pins.py")
+        fixed = data["body"].split("## Fixed on this branch")[1].split("## Left for a hand fix")[0]
+        self.assertEqual(fixed.strip().splitlines(), [
+            "1 lines in 1 files: 1 a string a hunk renamed, followed in a test.",
+            "- `tests/test_pins.py:3` string 'a frame count from 1 to 15' to 'a frame count from 1 to 99'"])
+        self.assertIn("tests/test_pins.py:1: old 'connectRow_1' is still here", data["body"])
+        self.assertNotIn("DIAG_STATE_ANSWERED", data["body"].split("## Left for a hand fix")[1])
 
     def test_apply_without_a_mechanical_fix_makes_no_branch_and_removes_its_worktree(self):
         self.configure({**self.entry, "weekly_cleanup": {"trunk": "main", "exclude": ["tests/**"]}})
@@ -249,20 +271,18 @@ class ApplyTests(Project):
         self.assertEqual(data["dropped"]["docs/ok.md"], "over the 2-file cap")
 
     def test_install_prints_the_nightly_task_and_runs_nothing(self):
-        code, out, _ = self.run_cli("--install")
+        code, out, _ = self.run_cli("--install", "--os", "linux")
         self.assertEqual(code, 0)
-        self.assertIn('schtasks /Create /TN "llmorch drift-prs p" /SC DAILY', out)
+        self.assertIn("OnCalendar=*-*-* 02:00:00", out)
+        self.assertIn("-m agent_tools weekly-cleanup p --days 1 --pr", out)
         self.assertNotIn("<python.exe>", out)
         self.assertEqual((self.worktrees(), git(self.root, "branch", "--list", "cleanup/*")), (1, ""))
 
-    def test_the_task_line_parses_back_to_a_command_that_runs_the_package_with_its_arguments(self):
-        python, package = "C:" + BS + "Program Files" + BS + "Python" + BS + "python.exe", "E:" + BS + "my repo" + BS + "agent_tools"
-        line = weekly_cleanup.schtask("p", python, package)
-        parts = shlex.split(line)
-        self.assertEqual(parts[:4], ["schtasks", "/Create", "/TN", "llmorch drift-prs p"])
-        tr = parts[parts.index("/TR") + 1]
-        self.assertEqual(shlex.split(tr), ["conhost.exe", "--headless", python, package, "weekly-cleanup", "p", "--days", "1", "--pr"])
-        self.assertEqual(parts[-1], tr)
+    def test_install_on_windows_prints_the_drift_task_and_its_schtasks_line(self):
+        code, out, _ = self.run_cli("--install", "--os", "windows")
+        self.assertEqual(code, 0)
+        self.assertIn('schtasks /Create /F /TN "llmorch drift-prs p" /XML llmorch_drift-prs_p.xml', out)
+        self.assertIn("-m agent_tools weekly-cleanup p --days 1 --pr", out)
 
     def test_the_code_span_stays_when_a_line_has_both(self):
         self.assertEqual(weekly_cleanup.mechanical(f"{LQ}a{RQ} `{LQ}b{RQ}` {DOTS}"), '"a" `' + LQ + "b" + RQ + '` ...')

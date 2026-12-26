@@ -7,6 +7,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -14,7 +15,18 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
 
-from tasks import gh_webhook, pr_ci, pr_notify, pr_review, pr_service, stop_writes
+from agent_tools import schedule_os
+from tasks import (
+    dispatch_detach,
+    gh_webhook,
+    hidden_console,
+    pr_ci,
+    pr_notify,
+    pr_review,
+    pr_service,
+    services_install,
+    stop_writes,
+)
 from tasks.board import Board, TaskError
 
 EVENTS = "workflow_run,check_suite,pull_request,pull_request_review,push"
@@ -32,7 +44,6 @@ DOWN_MINUTES = 15
 REPEAT_MINUTES = 10
 FALLBACK_MINUTES = 15
 FRESH_MINUTES = 2
-TR_MAX = 261
 REPO = Path(__file__).resolve().parent.parent
 RUN_TASKS = REPO / "scripts" / "run_tasks.py"
 CODE_GLOB = "tasks/gh_webhook*.py"
@@ -134,7 +145,7 @@ class Supervisor:
     """Starts each child, restarts one that exits after a delay that doubles while it keeps
     exiting soon, logs every start and exit, and keeps a state file the health check reads;
     run returns when a module it loaded has changed on disk and sat unchanged SETTLE seconds
-    with no delivery in hand, so the repeating task starts it on the new code (ADR-0120)."""
+    with no delivery in hand, and returns True so serve starts a successor on the new code at once (ADR-0120); the repeating task is the backstop."""
 
     def __init__(self, children: List[Child], state: Path, log: Path, redact: List[str],
                  popen: Callable = subprocess.Popen,
@@ -311,7 +322,9 @@ class Supervisor:
             return None
         return changed[1]
 
-    def run(self, sleep: Callable[[float], None] = time.sleep) -> None:
+    def run(self, sleep: Callable[[float], None] = time.sleep) -> bool:
+        """Supervises until interrupted or until a loaded module changed; True after that change, when a successor is due on the new code."""
+        changed = False
         try:
             self.end_orphans()
             while True:
@@ -319,13 +332,15 @@ class Supervisor:
                 name = self.outdated()
                 if name:
                     self._say(self.now(), f"restart: {name} changed on disk after this supervisor loaded it; "
-                                          f"stopping so the repeating task starts it on the new code")
+                                          f"stopping and starting the successor on the new code")
+                    changed = True
                     break
                 sleep(1.0)
         except KeyboardInterrupt:
             pass
         finally:
             self.stop()
+        return changed
 
 
 def children(board: Board, project: str, github: str, port: int, key: str, gh: str) -> List[Child]:
@@ -340,18 +355,36 @@ def children(board: Board, project: str, github: str, port: int, key: str, gh: s
 
 
 def _job() -> Optional[Callable[[object], None]]:
-    """The assign hook of one kill-on-close job on Windows; None elsewhere, or when the job cannot be made (the children then end only by stop)."""
+    """The assign hook of one kill-on-close job on Windows; None elsewhere, or when the job cannot be made (the children then end only by stop).
+    A process the listener starts with breakaway (a dispatch fill and the runners it starts) leaves the job, so a restart on changed code does not end it."""
     if not WINDOWS:
         return None
     try:
         from tasks import job_object
-        return job_object.KillOnClose().assign
+        return job_object.KillOnClose(breakaway=True).assign
     except (OSError, ImportError):
         return None
 
 
+def start_successor(board: Board, project: str, port: int) -> Optional[int]:
+    """The pid of a new supervisor started detached, with breakaway as a dispatch runner is (#265), so it outlives this one and any job this one runs in; None when the start failed, which the log says (the repeating task is the backstop).
+    Called after this supervisor released the service lock, so the successor takes it and the repeating task finds the service running."""
+    log = log_path(board, project)
+    argv = service_argv(project, port)
+    try:
+        pid = dispatch_detach.start(argv, _file(board, project, "webhook_successor.out"), str(REPO), dict(os.environ),
+                                    hidden_console.flags(new_group=True, breakaway=True), hidden_console.flags(new_group=True))
+    except OSError as exc:
+        pr_service.append_log(log, [f"{_stamp(datetime.now().astimezone())} successor start failed, the repeating task starts it: {exc}"])
+        return None
+    pr_service.append_log(log, [f"{_stamp(datetime.now().astimezone())} started successor pid {pid}"])
+    return pid
+
+
 def serve(board: Board, project: str, port: int) -> int:
-    """Supervises until interrupted; a second copy finds the lock held and exits at once."""
+    """Supervises until interrupted; a second copy finds the lock held and exits at once. A run that ended on changed code
+    starts its successor once the lock is free, so nothing waits for the repeating task."""
+    again = False
     try:
         with pr_service.lock(_file(board, project, "webhook_service.lock")):
             proj = pr_review.github_project(board, project)
@@ -363,11 +396,13 @@ def serve(board: Board, project: str, port: int) -> int:
             token = pr_service.token()
             print(json.dumps({"supervising": proj.github, "port": port, "log": str(log_path(board, project))}),
                   flush=True)
-            Supervisor(children(board, project, proj.github, port, key, gh), state_path(board, project),
-                       log_path(board, project), [key, token] if token else [key], job=_job(),
-                       busy=gh_webhook.busy_path(board, project)).run()
+            again = Supervisor(children(board, project, proj.github, port, key, gh), state_path(board, project),
+                               log_path(board, project), [key, token] if token else [key], job=_job(),
+                               busy=gh_webhook.busy_path(board, project)).run()
     except pr_service.Busy as exc:
         print(json.dumps({"skipped": str(exc)}))
+    if again is True:
+        start_successor(board, project, port)
     return 0
 
 
@@ -582,46 +617,80 @@ def covered(board: Board, project: str, now: datetime, last: Optional[datetime])
     return f"webhook events cover this pass; the fallback pass is due by {_stamp(last + timedelta(minutes=FALLBACK_MINUTES))}"
 
 
-def install_commands(project: str, port: int = gh_webhook.PORT, python: str = sys.executable) -> List[List[str]]:
-    """The schtasks commands: a task at logon, one repeating every REPEAT_MINUTES (a no-op while the lock is held), and a first run."""
+def install_commands(project: str, xml: str = "gh-webhook.xml") -> List[List[str]]:
+    """The schtasks commands: the one task from its XML file, the delete of the old repeat task, and a first run."""
+    name = f"llmorch gh-webhook {project}"
+    return [["schtasks", "/Create", "/F", "/TN", name, "/XML", xml],
+            ["schtasks", "/Delete", "/F", "/TN", f"llmorch gh-webhook-repeat {project}"],
+            ["schtasks", "/Run", "/TN", name]]
+
+
+def service_argv(project: str, port: int = gh_webhook.PORT, python: str = sys.executable) -> List[str]:
     run = [python, str(RUN_TASKS), "gh-webhook-service", "--project", project]
-    run += ["--port", str(port)] if port != gh_webhook.PORT else []
-    run_line = subprocess.list2cmdline(["conhost.exe", "--headless"] + run)
-    if len(run_line) > TR_MAX:
-        raise TaskError(f"the task command is {len(run_line)} characters; schtasks takes {TR_MAX}: move the repository to a shorter path")
-    logon, repeat = f"llmorch gh-webhook {project}", f"llmorch gh-webhook-repeat {project}"
-    make = ["schtasks", "/Create", "/F", "/TR", run_line, "/TN"]
-    return [make + [logon, "/SC", "ONLOGON"], make + [repeat, "/SC", "MINUTE", "/MO", str(REPEAT_MINUTES)],
-            ["schtasks", "/Run", "/TN", repeat]]
+    return run + (["--port", str(port)] if port != gh_webhook.PORT else [])
 
 
-def install(project: str, port: int, apply: bool, run: Callable = subprocess.run) -> List[str]:
-    """The commands as lines; with apply, each is run and its output follows it, and a failure is raised after the rest ran."""
+def task_xml(project: str, port: int = gh_webhook.PORT, python: str = sys.executable) -> str:
+    """The one task's XML, the shape of the lumo-keeper and mcp-http tasks: a logon trigger and a time trigger repeating every REPEAT_MINUTES with no end, one instance, so a start while the lock is held is a no-op."""
+    return services_install.task_xml(service_argv(project, port, python), repeat=f"PT{REPEAT_MINUTES}M")
+
+
+def install(project: str, port: int, apply: bool, run: Callable = subprocess.run, os_name: Optional[str] = None,
+            home: Optional[Path] = None, which: Callable = shutil.which) -> List[str]:
+    """The job for `os_name` (default this OS) as lines. On Windows the schtasks commands and the task XML; with apply,
+    writes the XML (UTF-16) and runs each command, and a failure is raised after the rest ran; the old repeat task is
+    deleted only after the create passed, and a delete that finds no such task is not a failure, any other delete
+    failure is. Elsewhere the systemd user timer and crontab line or the launchd plist of the same job, every
+    REPEAT_MINUTES from logon, registered here through schedule_os only with apply; the timer and the agent start it
+    when registered."""
+    os_name = os_name or schedule_os.current_os()
+    if os_name != "windows":
+        argv = service_argv(project, port, schedule_os.python_for(os_name))
+        plans = [schedule_os.plan(os_name, f"llmorch gh-webhook {project}", argv, None, REPO, every=REPEAT_MINUTES)]
+        lines = schedule_os.describe(plans)
+        if apply:
+            try:
+                schedule_os.check_apply(os_name)
+                lines += schedule_os.register(plans, os_name, run, home, which)
+            except schedule_os.ScheduleError as exc:
+                raise TaskError(str(exc)) from None
+        return lines
     lines, failed = [], []
-    for argv in install_commands(project, port):
-        lines.append(subprocess.list2cmdline(argv))
-        if not apply:
-            continue
-        if not WINDOWS:
-            raise TaskError("--apply runs schtasks, which is Windows only")
-        got = run(argv, capture_output=True, text=True)
-        lines += (got.stdout or "").strip().splitlines()
-        if got.returncode:
-            failed.append(f"{argv[argv.index('/TN') + 1]}: {(got.stderr or got.stdout).strip()}")
+    xml = task_xml(project, port)
+    with tempfile.TemporaryDirectory() as scratch:
+        path = Path(scratch) / "gh-webhook.xml"
+        for argv in install_commands(project, str(path)):
+            lines.append(subprocess.list2cmdline(argv))
+            if argv[1] == "/Create":
+                lines.append(xml)
+            if not apply:
+                continue
+            if not WINDOWS:
+                raise TaskError("--apply runs schtasks, which is Windows only")
+            if argv[1] == "/Create":
+                path.write_text(xml, encoding="utf-16")
+            if argv[1] == "/Delete" and failed:
+                continue
+            got = run(argv, capture_output=True, text=True)
+            lines += (got.stdout or "").strip().splitlines()
+            if got.returncode:
+                detail = (got.stderr or got.stdout or "").strip()
+                if argv[1] == "/Delete":
+                    lines += (got.stderr or "").strip().splitlines()
+                if argv[1] != "/Delete" or "cannot find the file specified" not in detail:
+                    failed.append(f"{argv[argv.index('/TN') + 1]}: {detail}")
     if failed:
-        raise TaskError("schtasks failed for " + "; ".join(failed) +
-                        " (the logon task needs an elevated prompt on some systems; the repeating one alone starts it within "
-                        f"{REPEAT_MINUTES} minutes of logon)")
+        raise TaskError("schtasks failed for " + "; ".join(failed))
     return lines
 
 
-def command(board: Board, project: str, port: int, do_install: bool, apply: bool) -> int:
+def command(board: Board, project: str, port: int, do_install: bool, apply: bool, os_name: Optional[str] = None) -> int:
     try:
-        if apply and not do_install:
-            raise TaskError("--apply goes with --install")
+        if (apply or os_name) and not do_install:
+            raise TaskError("--apply and --os go with --install")
         if do_install:
             pr_review.github_project(board, project)
-            print("\n".join(install(project, port, apply)))
+            print("\n".join(install(project, port, apply, os_name=os_name)))
             return 0
         return serve(board, project, port)
     except (TaskError, OSError) as exc:

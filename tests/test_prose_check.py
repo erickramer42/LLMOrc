@@ -47,6 +47,8 @@ class PullTextTest(unittest.TestCase):
         self.assertEqual([(h.path, h.line, h.rule) for h in hits],
                          [("pull request title", 1, prose_tells.SUBJECT_NAME), ("pull request body", 2, SLOP)])
         self.assertEqual(prose_check.pull_hits("", "Plain.\n", EXTRA), [])
+        refused = prose_check.pull_hits("wip(x): stopped at wall", "Plain.\n", EXTRA)
+        self.assertEqual([(h.path, h.rule) for h in refused], [("pull request title", prose_tells.SUBJECT_NAME)])
 
 
 class CommandTest(unittest.TestCase):

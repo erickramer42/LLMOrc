@@ -1,6 +1,5 @@
 """A turn's build slot, its memory floor and its test lock taken together, in that one order and only once both lines are free; a run waiting on one of them holds none of the others, and a wait has a bound."""
 
-import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Callable
@@ -135,7 +134,7 @@ def take_both(slot: build_lock.BuildLock, tests: test_lock.Queue, priority: bool
             tests.say_gone(say)
             text = f"{slot.what()}: {q.waiting_text(True)}; test lock: {tests.waiting_text(True)}"
             tests.say_once(say, f"both {text}", f"waiting for the build slot and the test lock together ({text})")
-            (tests.sleep or time.sleep)(test_lock.POLL_S)
+            test_lock.pause(tests.sleep, "slot")
     finally:
         if not done:
             tests.release()

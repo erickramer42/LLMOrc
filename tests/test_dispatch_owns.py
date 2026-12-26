@@ -332,7 +332,7 @@ class Reread(Base):
 
     def test_a_note_alone_starts_a_round_and_only_still_needs_the_extra_round(self):
         def args(**kw):
-            return SimpleNamespace(action="fix", target="7", project="demo", **{"only": [], "note": None, "extra_round": False, **kw})
+            return SimpleNamespace(action="fix", target="7", project="demo", **{"only": [], "note": None, "extra_round": False, "dry_run": False, **kw})
         self.keep(job(pr=7, head=HEAD, state="ready"))
         with mock.patch.object(dispatch.dispatch_config, "load", return_value=self.cfg), mock.patch("sys.stderr"), \
                 mock.patch.object(dispatch, "handle_pull", return_value=0) as handle:
@@ -456,6 +456,7 @@ class DeepBrief(Base):
 
 class NotePast(Base):
     def test_a_note_past_the_cap_is_the_one_extra_round(self):
+        self.cfg = self.cfg._replace(round_cap=10)
         fixes = [job(kind="fix", round=n, pr=7, head=HEAD, state="blocked") for n in (1, 2)]
         self.handle(FakeHub(raw_pull()), *fixes, extra={"only": [], "note": "one more thing"})
         self.assertEqual(self.disk()[-1]["extra_round"], True)

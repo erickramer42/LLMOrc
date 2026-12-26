@@ -157,6 +157,12 @@ jobs:
           python scripts/docs_map.py lint || { echo "::error::fix each line above in scripts/docs_map.json"; exit 1; }
           python scripts/docs_map.py gaps || { echo "::error::name each command or script in docs/usage.md or docs/file-map.md, or refresh the baseline with python scripts/docs_map.py gaps write"; exit 1; }
 
+      - name: README claims (counts, versions, links, commands)
+        env:
+          LLMORCH_PROJECTS_FILE: profiles/llmorch/ci-projects.json
+        run: |
+          python -m agent_tools doc-check README.md --project llmorch || { echo "::error::fix each line above in README.md (its fix names the number or link); counts and versions come from profiles/llmorch/ci-projects.json"; exit 1; }
+
   mcp-server:
     needs: changes
     if: needs.changes.outputs.code == 'true'

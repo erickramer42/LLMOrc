@@ -1,0 +1,16 @@
+{"projects": {"llmorch": {
+  "root": "../..",
+  "doc_check": {
+    "records": ["docs/code-review*.md", "docs/fixtures/**"],
+    "versions": [
+      {"name": "PROMPT_VERSION", "file": "profiles/havne/profile.json", "pattern": "\"prompt_version\":\\s*\"([^\"]+)\""},
+      {"name": "JUDGE_VERSION", "file": "llmorch/adjudication.py"}
+    ],
+    "counts": [
+      {"label": "regression tests", "dir": "tests"},
+      {"label": "MCP server tests", "dir": "tests_mcp"},
+      {"label": "measurements", "count": "headings", "paths": ["docs/decisions/measurements-*.md"], "pattern": "^## M-\\d+"}
+    ],
+    "constants": true
+  }
+}}}

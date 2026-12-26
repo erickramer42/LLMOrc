@@ -91,16 +91,34 @@ class Settle(unittest.TestCase):
         self.assertIn("disarm 7", hub.calls)
         self.assertEqual(out["state"], "held")
 
-    def test_overlapping_files_or_an_unread_other_pull_request_hold_it_unarmed(self):
-        hub = FakeHub(raw_pull(), raw_pull(number=8, files=("src/a.py",)))
+    def test_a_lower_overlapping_or_unread_pull_request_holds_it_unarmed(self):
+        hub = FakeHub(raw_pull(number=9), raw_pull(number=8, files=("src/a.py",)))
         cases = (("shared files", hub.view(8), "shares files with #8"),
                  ("unread", dispatch_hub.Pull(number=8, state="OPEN", files=[], unread=True), "#8 could not be read"))
         for name, other, note in cases:
             with self.subTest(name):
-                out = self.run_settle(hub, others=[other])
+                out = dispatch_end.settle(self.cfg, hub, job(pr=9), hub.view(9), [other])
                 self.assertEqual(out["state"], "held")
                 self.assertIn(note, out["note"])
-                self.assertNotIn("arm 7", hub.calls)
+                self.assertNotIn("arm 9", hub.calls)
+
+    def test_of_two_overlapping_job_pull_requests_the_lower_arms_and_the_higher_is_held(self):
+        hub = FakeHub(raw_pull(number=7), raw_pull(number=8))
+        low, high = hub.view(7), hub.view(8)
+        self.assertEqual(low["files"], high["files"])
+        arms = dispatch_end.settle(self.cfg, hub, job(pr=7), low, [high])
+        held = dispatch_end.settle(self.cfg, hub, job(pr=8), high, [low])
+        self.assertEqual(arms["state"], "armed")
+        self.assertEqual(held["state"], "held")
+        self.assertIn("shares files with #7", held["note"])
+        self.assertIn("arm 7", hub.calls)
+        self.assertNotIn("arm 8", hub.calls)
+
+    def test_a_higher_unread_or_overlapping_pull_request_does_not_hold_the_lower(self):
+        hub = FakeHub(raw_pull(number=7), raw_pull(number=8))
+        unread = dispatch_hub.Pull(number=9, state="OPEN", files=[], unread=True)
+        out = dispatch_end.settle(self.cfg, hub, job(pr=7), hub.view(7), [hub.view(8), unread])
+        self.assertEqual(out["state"], "armed")
 
     def test_a_moved_head_is_never_armed_and_disarms_an_armed_one(self):
         for armed in (False, True):
@@ -318,11 +336,13 @@ class FixRoute(unittest.TestCase):
         self.assertEqual(order, [])
         self.assertEqual(dispatch_state.read_all(self.cfg.state_dir), [])
 
-    def test_a_safety_pull_request_is_never_auto_fixed(self):
+    def test_a_safety_pull_request_gets_a_fix_round_that_stays_a_safety_record(self):
         hub = FakeHub(raw_pull())
         out, order = self.start(hub, job(safety=True))
-        self.assertIn("never auto-fixed", out)
-        self.assertEqual((order, hub.calls), ([], []))
+        self.assertIn("fix job 1 for #7 started", out)
+        self.assertEqual(len(order), 1)
+        fix = [r for r in dispatch_state.read_all(self.cfg.state_dir) if r["kind"] == "fix"][0]
+        self.assertTrue(fix["safety"])
 
     def test_the_rounds_cap_ends_blocked_with_one_report_and_the_second_round_raises_effort(self):
         first = dispatch_state.new_record("x", "fix", "do x", "sonnet", "high", False, None, 1)
@@ -491,7 +511,7 @@ class Fill(unittest.TestCase):
         self.assertIn("fill starts nothing: STOP_WRITES is set", self.said[-1])
         self.assertEqual(self.fill(run=lambda *a, **k: completed("", 1, "no route")), 0)
         self.assertIn("could not be fetched", self.said[-1])
-        self.assertEqual(self.fill(free=lambda: 1.0, ), 2)
+        self.assertEqual(self.fill(free=lambda: 2.0, ), 2)
         self.said.clear()
         self.cfg = self.cfg._replace(min_free_gb=8.0, state_dir=self.cfg.state_dir / "other")
         self.assertEqual(self.fill(free=lambda: 1.0), 0)
@@ -565,7 +585,7 @@ class Events(unittest.TestCase):
         self.assertIn("fix job 1 for #7 started: held: 1 review items hold at the head: " + line, self.said[0])
         self.assertIn("ready", self.said[1])
 
-    def test_a_held_item_counts_against_fix_rounds_and_never_fixes_a_safety_pull_request(self):
+    def test_a_held_item_counts_against_fix_rounds_for_a_safety_pull_request_too(self):
         with mock.patch.object(dispatch_end, "held_items", return_value=["blocker a.py:1: x"]):
             fixes = [dispatch_state.new_record("x", "fix", "do x", "sonnet", "high", False, None, n) for n in (1, 2)]
             for rec in fixes:
@@ -574,7 +594,7 @@ class Events(unittest.TestCase):
             self.assertIn("blocked: held: 1 review items", self.said[-1])
             self.popen.assert_not_called()
             self.handle(7, FakeHub(raw_pull()), job(state="ready", safety=True))
-            self.assertIn("never auto-fixed", self.said[-1])
+            self.assertIn("blocked: held: 1 review items", self.said[-1])
 
     def test_held_items_are_the_holding_ones_of_the_latest_review_at_the_head_blockers_first_and_unreadable_records_hold_nothing(self):
         items = [review.Item("nit", "b.py", "q", "nit claim", "h", True, review.HOLDS, 3),

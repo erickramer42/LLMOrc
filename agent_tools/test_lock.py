@@ -27,8 +27,47 @@ TICKET_GRACE_S = 2.0
 FILETIME_EPOCH = 116444736000000000
 LAST = ("nonce", "turnpid")
 MARKER = "AGENT_TOOLS_TEST_LOCK"
+WAIT_DIR = "AGENT_TOOLS_WAIT_DIR"
+WAIT_FRESH_S = 3 * POLL_S
+WAIT_KINDS = ("slot", "memory", "test")
 _memo: list = [0.0, None]
 _program: list = []
+
+
+def report_wait(kind: str, environ: dict | None = None) -> None:
+    """The wait this run is in (`slot`, `memory` or `test`) written at each poll of its wait to `$AGENT_TOOLS_WAIT_DIR/<pid>`
+    when a caller set that folder, so the dispatcher that started the agent above this run counts the time as a wait and not
+    as the call's work; a run that stops polling stops counting once the file is older than WAIT_FRESH_S."""
+    folder = (os.environ if environ is None else environ).get(WAIT_DIR)
+    if not folder or kind not in WAIT_KINDS:
+        return
+    try:
+        Path(folder).mkdir(parents=True, exist_ok=True)
+        (Path(folder) / str(os.getpid())).write_text(f"{kind}\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def reported_wait(folder: Path | None, now: float) -> str | None:
+    """The kind of wait a run under the folder reported within WAIT_FRESH_S of `now`, a slot wait first; None when none did."""
+    try:
+        found = [p for p in Path(folder).iterdir() if p.is_file()] if folder else []
+    except OSError:
+        return None
+    kinds = set()
+    for path in found:
+        try:
+            if now - path.stat().st_mtime <= WAIT_FRESH_S:
+                kinds.add(path.read_text(encoding="utf-8").strip())
+        except OSError:
+            continue
+    return next((k for k in WAIT_KINDS if k in kinds), None)
+
+
+def pause(sleep, kind: str) -> None:
+    """One poll of a wait: the wait reported (`report_wait`), then the sleep."""
+    report_wait(kind)
+    (sleep or time.sleep)(POLL_S)
 
 
 def _ps_program() -> str | None:
@@ -479,7 +518,7 @@ class Queue:
             else:
                 text = self.waiting_text(bool(command))
                 self.say_once(say, f"lock {text}" if command else "lock", f"waiting for the {what} ({text})")
-            (self.sleep or time.sleep)(POLL_S)
+            pause(self.sleep, "slot" if "build" in what else "test")
 
     def holder_text(self, detail: bool = False) -> str:
         """The line's holders: each one's tree, and with detail its command and the time it took the lock."""
@@ -604,7 +643,7 @@ class Lent(Queue):
         while not self.attempt(self.priority):
             self.say_gone(say)
             self.say_once(say, "reclaim", f"taking the test lock back for {self.me.tree} ({self.waiting_text(True)})")
-            (self.sleep or time.sleep)(POLL_S)
+            pause(self.sleep, "test")
 
     def settle(self) -> None:
         """The folder is the holder's again, or the holder's to clean up: this run keeps nothing of it, and the loan's

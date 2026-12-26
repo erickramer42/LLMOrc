@@ -99,6 +99,19 @@ def _state(cfg: Config, kind: str) -> str:
     return f"{WHAT[kind]}: {held}" if held else f"{WHAT[kind]}: on, no hold"
 
 
+def restore(cfg: Config, kind: str, hold: Optional[dict]) -> None:
+    """Sets the project's hold of one kind back to exactly `hold` (None: no hold), under the start lock, with no settle or
+    disarm: for a state kept before a change, where `on` and `off` would rewrite its reason and time."""
+    with dispatch_state.start_lock(cfg.state_dir):
+        holds = read(cfg)
+        if any(h.get("unread") for h in holds.values()):
+            raise DispatchError(holds[kind]["why"])
+        holds.pop(kind, None)
+        if hold:
+            holds[kind] = hold
+        _write(cfg, holds)
+
+
 def command(cfg: Config, kind: str, verb: Optional[str], why: str, say: Say, settle: Callable[[int], object],
             disarm: Callable[[], object]) -> None:
     """`hold-<kind> on|off|status`: sets or lifts the project's hold under the start lock, so two changes never lose one,

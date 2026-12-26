@@ -2,19 +2,30 @@
 
 import dataclasses
 import fnmatch
+import os
 import re
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
-from agent_tools import lane_cleanup, lane_config, lane_status, prune, reap_guards, tidy
-from tasks import dispatch_config, dispatch_job, dispatch_pool, dispatch_state, services_install, stop_writes
+from agent_tools import lane_cleanup, lane_config, lane_status, prune, prune_archive, reap_guards, tidy
+from tasks import (
+    dispatch_config,
+    dispatch_job,
+    dispatch_pool,
+    dispatch_runtime,
+    dispatch_state,
+    services_install,
+    stop_writes,
+)
 from tasks.projects import projects_path
 
 PROTECTED = ("main", "master", "dev")
 DETACHED = "detached, not a board-claim-* or agent-* leftover"
 ENDED = ("merged", "closed")
 KEPT = "kept: tidy.keep "
+PARENT_NAME = re.compile(r"-parent(-|$)")
 
 
 class ScheduleError(Exception):
@@ -113,11 +124,14 @@ def guard(item: prune.Item, ctx: dict) -> str | None:
     run = ctx["run"]
     if item.branch and (item.branch in PROTECTED or item.branch == ctx["top"]):
         return "main, dev and the default branch are never touched"
+    cfg = ctx["holds"].cfg
+    if item.path and cfg and _under(item.path, str(dispatch_runtime.folder(cfg))):
+        return "a dispatcher runtime snapshot"
     if item.path:
         live = tidy.live_session(item.path, ctx["now"], ctx["client_dir"])
         if live:
             return live
-        dirty = prune._dirty(item.path, run)
+        dirty = None if item.force else prune._dirty(item.path, run)
         if dirty:
             return f"{dirty}: never removed"
     pull = ctx["pulls"].get(item.branch or "") or ctx["detached"].get(item.head)
@@ -141,10 +155,47 @@ def _remote(item: prune.Item, ctx: dict) -> prune.Item:
     return item
 
 
+def scratch_roots() -> list[str]:
+    return [tempfile.gettempdir()]
+
+
+def _under(path: str, folder: str) -> bool:
+    here, base = (os.path.normcase(os.path.realpath(p)) for p in (path, folder))
+    return here.startswith(base.rstrip(os.sep) + os.sep)
+
+
+def _throwaway(item: prune.Item, ctx: dict) -> str | None:
+    """How a detached tree is clearly a throwaway (under a temp folder, or named *-parent or *-parent-* as a parent-tree check is), else None."""
+    if any(_under(item.path, folder) for folder in ctx["scratch"]):
+        return "under a temp folder"
+    return "named like a parent-tree check" if PARENT_NAME.search(Path(item.path).name) else None
+
+
+def _reachable(head: str, ctx: dict) -> bool:
+    """True when the trunk or origin's dev holds the commit as an ancestor, so removing the tree loses no commit."""
+    refs = [ctx["landing"].top, f"{prune.REMOTE}/dev"]
+    return any(prune._exit(ctx["root"], ["merge-base", "--is-ancestor", head, ref], ctx["run"]) == 0 for ref in refs if ref)
+
+
+def _scratch(item: prune.Item, ctx: dict) -> prune.Item:
+    """A detached throwaway tree whose commit the trunk or dev holds and that sat idle for days is removable even when dirty."""
+    kind = _throwaway(item, ctx)
+    if not kind or ctx["detached"].get(item.head) or not _reachable(item.head, ctx):
+        return item
+    quiet = prune_archive.idle_hours(ctx["run"], item.path, ctx["now"])
+    if quiet is None or quiet < ctx["days"] * 24:
+        return item
+    return dataclasses.replace(item, act=True, force=True,
+                               reason=f"detached throwaway {kind}, its commit is on the trunk or dev, idle {quiet / 24:.0f} days")
+
+
 def _detached(item: prune.Item, ctx: dict) -> prune.Item:
-    """A detached tree the board-claim and agent rules keep becomes removable when the trunk holds its tip and no pull request is open at it."""
+    """A detached tree the board-claim and agent rules keep becomes removable when the trunk holds its tip and no pull request is open at it, or when it is an idle throwaway."""
     if item.act or item.kind != "worktree" or item.branch or item.reason != DETACHED or not item.path:
         return item
+    scratch = _scratch(item, ctx)
+    if scratch.act:
+        return scratch
     if ctx["detached"].get(item.head) or not ctx["landing"].held(item.head):
         return item
     return dataclasses.replace(item, act=True, reason="detached, its tip is on the trunk")
@@ -159,6 +210,8 @@ def _checked(item: prune.Item, ctx: dict) -> prune.Item:
     pattern = _listed(item, ctx["keep"])
     if pattern:
         return dataclasses.replace(item, act=False, reason=f"{KEPT}{pattern}", tag="", remote="")
+    if item.force:
+        item = dataclasses.replace(item, act=False, force=False, reason=DETACHED)
     item = _detached(item, ctx)
     if not item.act:
         return item
@@ -174,7 +227,7 @@ def context(proj, run, now: float, pulls: list[dict], client_dir, holds: Holds) 
         name = lane_status.trunk_name(proj.root, run)
     except lane_status.LaneStatusError as exc:
         raise prune.PruneError(str(exc)) from None
-    return {"run": run, "now": now, "keep": list(lane_config.tidy(proj).get("keep", [])), "client_dir": client_dir, "root": proj.root, "holds": holds,
+    return {"run": run, "now": now, "keep": list(lane_config.tidy(proj).get("keep", [])), "client_dir": client_dir, "root": proj.root, "holds": holds, "scratch": scratch_roots(), "days": int(lane_config.tidy(proj).get("days", tidy.DAYS)),
             "top": (name or "").removeprefix(f"{prune.REMOTE}/"), "grouped": prune._by_branch(pulls),
             "pulls": {b: prune._state(g)[1] for b, g in prune._by_branch(pulls).items()},
             "detached": {p["headRefOid"]: p for p in pulls if str(p["state"]).upper() == "OPEN"},

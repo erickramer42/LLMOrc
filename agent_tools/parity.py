@@ -1,5 +1,6 @@
 """A project's CI-first checks run before a push: affected suites with coverage, the diff-coverage judge, the mutation gate, a warn-then-block mode and a log of each local result beside CI's."""
 
+import hashlib
 import json
 import os
 import re
@@ -7,13 +8,25 @@ import shlex
 import shutil
 import sys
 import tempfile
-from dataclasses import replace
+import time
+from dataclasses import asdict, replace
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
-from agent_tools import affected, build_lock, mutate_changed, precheck, turn
+from agent_tools import (
+    affected,
+    build_lock,
+    build_slots,
+    mutate_changed,
+    precheck,
+    precheck_hook,
+    precheck_pass,
+    remote_slot,
+    test_lock,
+    turn,
+)
 from agent_tools.parity_config import COMPARED, STEPS, Evidence
 from agent_tools.precheck import Result
 
@@ -75,6 +88,12 @@ def _build(proj, repo: str, section: dict, regex: str, work: Path, locked: Optio
     if section["src_env"] not in plan.env:
         return Result(name, "warn", [f"turn.queues.{section['queue']}.env has no {section['src_env']}: the WSL tree's path"])
     report, log = work / "report.json", work / "build.log"
+    remote = build_slots.plan_remote(plan)
+    if remote is not None:
+        got = _on_host(repo, section, regex, root, plan, env, where, remote, report, log)
+        if got is not None:
+            return got
+        env = {**env, **build_slots.local_env(plan)}
     code, out = precheck.run_process([turn.expand(w, where) for w in section["sync"]], repo, env)
     if code:
         return Result(name, "warn", [f"the copy to WSL failed: {' | '.join(_tail(out))}"])
@@ -84,14 +103,39 @@ def _build(proj, repo: str, section: dict, regex: str, work: Path, locked: Optio
                                       "jobs": str(section["jobs"]) if "jobs" in section else "$(nproc)"})
     script = f'cd "{src}" && ( {body} ) > {shlex.quote(mutate_changed.wsl_path(log))} 2>&1'
     try:
-        code = (locked or mutate_changed._locked)(root, plan, repo, env, section["wsl"] + [script])
+        code = (locked or mutate_changed._locked)(root, plan, repo, env, section["wsl"] + [script], proj)
     except (turn.TurnError, OSError) as exc:
         return Result(name, "warn", [f"cannot run: {exc}"])
+    return _built(name, code, regex, report, log, "")
+
+
+def _built(name: str, code: int, regex: str, report: Path, log: Path, where: str) -> Result:
     if code or not report.is_file():
         text = log.read_text(encoding="utf-8", errors="replace") if log.is_file() else "no log"
-        return Result(name, "fail", [f"ctest -R '{regex}'" + (f" exit {code}" if code else " wrote no coverage report")]
+        return Result(name, "fail", [f"ctest -R '{regex}'{where}" + (f" exit {code}" if code else " wrote no coverage report")]
                       + _tail(text))
-    return Result(name, "pass", [f"ctest -R '{regex}'"])
+    return Result(name, "pass", [f"ctest -R '{regex}'{where}"])
+
+
+def _on_host(repo: str, section: dict, regex: str, root: Path, plan, env: dict, where: dict, rule, report: Path,
+             log: Path) -> Optional[Result]:
+    """The parity build on the ssh slot that falls back to the parity queue's slot (ADR-0168); None, with one line on
+    stderr, when the host cannot take it, so the slot on this machine runs it at once."""
+    body = _expand(section["build"], {"ctest": shlex.quote(regex), "report": remote_slot.REPORT, "main": where["main"],
+                                      "tree": where["tree"], "tmp": where["tmp"],
+                                      "jobs": str(rule.jobs or section.get("jobs") or "$(nproc)")})
+    lock = build_lock.BuildLock.of(test_lock.Queue(root, rule.name, test_lock.who(repo, plan.stale_hours)), 0.0, env, rule)
+    try:
+        code = remote_slot.build(rule, env, [turn.expand(w, where) for w in section["sync"]], section["src_env"], body,
+                                 repo, log, report, lock)
+    except remote_slot.Fallback as exc:
+        build_lock.say_stderr(f"parity: {exc}: the build runs on the {plan.rule.label()} instead")
+        return None
+    except (turn.TurnError, OSError) as exc:
+        build_lock.say_stderr(f"parity: the {rule.label()} cannot run ({exc}): the build runs on the "
+                              f"{plan.rule.label()} instead")
+        return None
+    return _built("affected-suites", code, regex, report, log, f" on the {rule.label()}")
 
 
 def _judge(repo: str, base: str, head: str, section: dict, report: Path, run: precheck.Runner) -> Result:
@@ -103,23 +147,36 @@ def _judge(repo: str, base: str, head: str, section: dict, report: Path, run: pr
     return Result("diff-coverage", "pass" if code == 0 else "fail", _tail(out) if code else [_tail(out)[-1] if out.strip() else "judged"])
 
 
+def mutate_scope(proj, cfg: mutate_changed.Config, section: dict) -> dict:
+    """What a mutation pass depends on besides the tree: the project, a sha256 of its gate settings and safety area, the
+    tool's root."""
+    text = json.dumps({"mutate": asdict(cfg), "paths": section.get("mutate_paths", section["paths"])}, sort_keys=True)
+    return {"project": getattr(proj, "name", ""), "config": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+            "tool": precheck_hook.own_root()}
+
+
 def mutate_check(proj, repo: str, base: str, section: dict, head: str = "HEAD", run: precheck.Runner = precheck.run_process,
-                 free_gb: Callable[[], Optional[float]] = build_lock.system_free_gb) -> Result:
+                 free_gb: Callable[[], Optional[float]] = build_lock.system_free_gb,
+                 clock: Callable[[], float] = time.time) -> Result:
     """The project's mutation gate on the range's changed safety-area files (ADR-0136, ADR-0142): skipped with one line
-    when none changed or free memory is under the floor, bounded by mutate_stop_after; a survivor fails, with the test to
-    add, and an unjudged line warns."""
+    when none changed or free memory is under the floor, bounded by mutate_stop_after, not run again when this tree and
+    merge base passed under the same settings in the last day; a survivor fails, with the test to add, and an unjudged
+    or skipped line warns."""
     try:
         cfg = mutate_changed.load_config(proj)
         files = judged_files(precheck.changed_files(run, repo, base, head), section.get("mutate_paths", section["paths"]))
         if not files:
             return Result("mutate", "skipped", ["no changed file in the safety area (parity.mutate_paths)"])
+        if "mutate_stop_after" in section:
+            cfg = replace(cfg, stop_after=section["mutate_stop_after"])
+        kept = precheck_pass.mutation(repo, base, head, mutate_scope(proj, cfg, section), run)
+        if kept is not None and precheck_pass.fresh(kept, clock(), precheck_pass.KEEP):
+            return Result("mutate", "pass", ["this tree and merge base passed in the last day: not run again"])
         _, plan = turn.load(proj, cfg.queue)
         free = free_gb()
         if plan.min_free_gb > 0 and free is not None and free < plan.min_free_gb:
             return Result("mutate", "skipped", [f"{free:.1f} GB free, {plan.min_free_gb:g} needed (turn.min_free_gb): "
                                                 f"run `python -m agent_tools mutate-changed` when memory is free"])
-        if "mutate_stop_after" in section:
-            cfg = replace(cfg, stop_after=section["mutate_stop_after"])
         work = Path(tempfile.mkdtemp(prefix="parity-mut-"))
         try:
             report = mutate_changed._run(SimpleNamespace(base=base), proj, cfg, repo, work)
@@ -128,6 +185,8 @@ def mutate_check(proj, repo: str, base: str, section: dict, head: str = "HEAD", 
     except (mutate_changed.MutateError, turn.TurnError, OSError) as exc:
         return Result("mutate", "warn", [f"cannot mutate: {exc}"])
     if report.rc == 0:
+        if kept is not None:
+            precheck_pass.keep(kept, clock())
         return Result("mutate", "pass", [f"plan: {report.planned} lines"] if report.planned else ["plan: 0 lines"])
     others = [ln for ln in mutate_changed.show(report).splitlines() if not ln.startswith("survived ")]
     adds = [f"{s['file']}:{s['line']}: {s['mutant']} survived ({s['cases_run']} cases ran): add a test that "

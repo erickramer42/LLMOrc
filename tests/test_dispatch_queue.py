@@ -303,6 +303,7 @@ class ConfigBlock(unittest.TestCase):
                            ({**ok, "mcp_flag": "mcp"}, "dispatch.mcp_flag"),
                            ({**ok, "client": "two words"}, "dispatch.client"),
                            ({**ok, "max_jobs": 0}, "dispatch.max_jobs"),
+                           ({**ok, "round_cap": 0}, "dispatch.round_cap takes a whole number, 1 or more (default 3)"),
                            ({**ok, "extra": 1}, "dispatch takes"),
                            ({**ok, "budgets": {"bogus": 1}}, "dispatch.budgets"),
                            ({**ok, "lane_name": "Bad Name"}, "dispatch.lane_name")):
@@ -310,8 +311,9 @@ class ConfigBlock(unittest.TestCase):
                 dispatch_config.parse(entry, proj, base, Path("rec"))
             self.assertIn(why, str(ctx.exception))
         cfg = dispatch_config.parse(ok, proj, base, Path("rec"))
-        self.assertEqual((cfg.max_jobs, cfg.fix_rounds, cfg.max_open, cfg.lane_name, cfg.mcp_flag, cfg.coordinated),
-                         (2, 2, 4, "dispatch", None, False))
+        self.assertEqual((cfg.max_jobs, cfg.fix_rounds, cfg.round_cap, cfg.max_open, cfg.lane_name, cfg.mcp_flag, cfg.coordinated),
+                         (2, 2, 3, 4, "dispatch", None, False))
+        self.assertEqual(dispatch_config.parse({**ok, "round_cap": 5}, proj, base, Path("rec")).round_cap, 5)
 
 
 if __name__ == "__main__":

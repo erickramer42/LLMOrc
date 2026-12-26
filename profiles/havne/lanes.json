@@ -1,4 +1,11 @@
 {
+  "tidy": {
+    "keep": ["release-092", "release-v0.9.2", "release*", "feat/v010-discovery-p0", "feat/v010-discovery-p1"]
+  },
+  "build_home": {
+    "root": "X:/builds/havne",
+    "trees": ["build", "build-win32"]
+  },
   "template": [
     "You are {lane}. SILENT TERMINAL from your first turn (owner): print nothing in your terminal: no plans, no progress, no \"waiting\" lines, no CI results, no recap, no reply to callbacks or harness nudges (end such turns with no text at all). Status goes to havne1 by SendMessage only (one line when waiting >15 min on CI or blocked). Your only terminal text ever is the last line: `Reported to havne1: <branch>@<sha>.`",
     "Read havne-state/coordination.md \"Now\", then do this one task: {task}",
@@ -39,6 +46,9 @@
     "log_dir": "{tmp}/havne-logs/{tree}"
   },
   "precheck": {
+    "caps_files": "scripts/filelength_check.py",
+    "caps_functions": "scripts/tidy-size-baseline.txt",
+    "passed_records": ["Testing/land/merged/{sha}"],
     "screens": [
       {
         "name": "consent",
@@ -210,7 +220,12 @@
     }
   },
   "turn": {
-    "min_free_gb": 10,
+    "batch_guard": [
+      "CMakeLists.txt",
+      "CMakePresets.json",
+      "tests/data/"
+    ],
+    "min_free_gb": 7,
     "min_free_wait_s": 900,
     "build_paths": [
       "**/*.c",
@@ -239,7 +254,6 @@
       "build": {
         "count": 2,
         "jobs": 8,
-        "until": "2026-12-25T02:00",
         "env": {
           "HAVNE_BUILD_JOBS": "{jobs}",
           "_CL_": "-MP{jobs}"
@@ -247,6 +261,17 @@
       },
       "wsl": {
         "counts_in": "build"
+      },
+      "remote": {
+        "kind": "ssh",
+        "host_env": "HAVNE_LINUX_HOST",
+        "fallback": "wsl",
+        "src": "$HOME/src/havne",
+        "jobs": 6,
+        "env": {
+          "HAVNE_LINUX_JOBS": "{jobs}",
+          "HAVNE_SYNC_LOCK": "$HOME/havne-turn.lock"
+        }
       }
     },
     "queues": {
@@ -343,6 +368,10 @@
     ],
     "vcan_check": "ip -br link show vcan0 2>/dev/null | grep -q UP && lsmod | grep -q can_isotp",
     "vcan_fix": "bash {main}/.claude/skills/linux/linux.sh vcan",
+    "device": "vcan0",
+    "device_tests": [
+      "^(SocketCan(Bus|Conversation|Fault|Operation|Request|Talk|Turns)|Sim(Car|Gateway|Memory)?Bus|IsoTpConformance)Test(\\.|$)"
+    ],
     "jobs": 4
   },
   "preland": {

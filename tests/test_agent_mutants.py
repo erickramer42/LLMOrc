@@ -18,7 +18,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import __main__ as cli  # noqa: E402
-from agent_tools import mutants, runlog  # noqa: E402
+from agent_tools import mutants, proc_tree, runlog  # noqa: E402
 
 SOURCE = "def limit(x):\n    return x < 10\n"
 
@@ -134,10 +134,16 @@ class MutantsTest(unittest.TestCase):
         proc = subprocess.Popen([sys.executable, str(REPO_ROOT / "agent_tools"), "mutants", str(self.plan_file),
                                  "--worktree", str(self.root)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **flags)
         self.addCleanup(proc.wait)
+        tree = proc_tree.Tree(proc, proc_tree.job_for(proc))
         deadline = time.monotonic() + 120
         while self.source.read_bytes() == SOURCE.encode() and time.monotonic() < deadline:
             time.sleep(0.05)
-        runlog.kill_tree(proc)
+        if os.name == "nt":
+            proc.kill()
+            proc.wait()
+            tree.stop()
+        else:
+            runlog.kill_tree(proc)
         proc.wait()
         self.assertNotEqual(self.source.read_bytes(), SOURCE.encode())
         self.assertTrue((mutants.state_dir(self.root) / "pending.json").exists())

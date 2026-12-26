@@ -333,7 +333,7 @@ def _precheck(board: Board, project: str, github: Callable[[], GitHub], state: d
         return []
     sha = newest[0][0]
     try:
-        lines = main_precheck.run(board, project, sha, github, inbox, conflict=main_conflicts.handle)
+        lines = main_precheck.run(board, project, sha, github, inbox, conflict=main_conflicts.handle, branch=BRANCH)
     except (TaskError, ProjectError, OSError) as exc:
         return [f"error: main precheck: {exc}"]
     state["prechecked"] = sha
@@ -345,7 +345,7 @@ def precheck(board: Board, project: str, github: Callable[[], GitHub], main: str
     with pr_service.lock(_file(board, project, "main_ci.lock")):
         try:
             return main_precheck.run(board, project, main, github, pr_notify.inbox_file(board, project),
-                                     conflict=main_conflicts.handle)
+                                     conflict=main_conflicts.handle, branch=BRANCH)
         except (TaskError, ProjectError, OSError) as exc:
             return [f"error: main precheck: {exc}"]
 

@@ -13,6 +13,7 @@ from tasks.quotes import quote_lines
 
 REVIEW_RULES = "r19"
 SETTLED_RULES = 19
+GATED = {"items_gate": "g1"}
 AFTER_FIRST = "a concern after the first posted review does not hold this one"
 SIDE_B = 2 * kinds.MAX_FINDINGS
 SCOPED = 2 * SIDE_B

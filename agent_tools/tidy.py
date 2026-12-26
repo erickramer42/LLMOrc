@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 
-from agent_tools import lane_config, lane_status, prune, tidy_orphans
+from agent_tools import build_home, lane_config, lane_status, prune, tidy_builds, tidy_orphans
 from tasks import root_files, stop_writes
 
 DAYS = 7
@@ -181,6 +181,14 @@ def _orphan_items(proj, days: int, now: float, run) -> list[Item]:
             for kind, name, path, act, reason, builds in tidy_orphans.scan(proj.root, days, now, run)]
 
 
+def _build_items(proj, trees: list[Item]) -> list[Item]:
+    home = build_home.of(proj)
+    if home is None:
+        return []
+    leaving = {i.path for i in trees if i.act and i.path}
+    return [Item("build", name, path, act, reason, "build") for name, path, act, reason, _ in tidy_builds.rows(home, leaving)]
+
+
 def out_folders(proj, tmp: str | None = None) -> list[Path]:
     """The project's out folders: tidy.out_dirs in lanes.json, else status.log_dir cut before {tree}; {tmp} is the temp folder."""
     section = lane_config.tidy(proj)
@@ -240,7 +248,7 @@ def plan(proj, run=None, now: float | None = None, days: int | None = None, forc
         answer = Plan(proj.name, proj.root, int(days or section.get("days", DAYS)), int(section.get("out_days", OUT_DAYS)))
         answer.items += _root_items(proj, answer.days, prune._rows(proj), now, run)
         trees, answer.note = _worktree_items(proj, answer.days, force, now, run, pulls, client_dir)
-        answer.items += trees + _orphan_items(proj, answer.days, now, run) + _out_items(proj, answer.out_days, now, tmp)
+        answer.items += trees + _orphan_items(proj, answer.days, now, run) + _build_items(proj, trees) + _out_items(proj, answer.out_days, now, tmp)
     except (prune.PruneError, lane_config.LaneConfigError) as exc:
         raise TidyError(str(exc)) from None
     answer.items.sort(key=lambda i: (not i.act, i.kind, i.name))
@@ -254,10 +262,10 @@ def line(item: Item) -> str:
 
 def describe(answer: Plan, apply: bool = False, verbose: bool = False) -> list[str]:
     acts = sum(i.act for i in answer.items)
-    kinds = {k: sum(1 for i in answer.items if i.act and i.kind == k) for k in ("file", "folder", "worktree", "out", "orphan", "loose")}
+    kinds = {k: sum(1 for i in answer.items if i.act and i.kind == k) for k in ("file", "folder", "worktree", "out", "orphan", "loose", "build")}
     head = (f"tidy of {answer.project}: {acts} to remove ({kinds['file']} files, {kinds['folder']} folders, "
             f"{kinds['worktree']} worktrees, {kinds['out']} out folders with expired files, "
-            f"{kinds['orphan']} orphan worktree folders, {kinds['loose']} loose worktree files), "
+            f"{kinds['orphan']} orphan worktree folders, {kinds['loose']} loose worktree files, {kinds['build']} build folders), "
             f"{len(answer.items) - acts} kept; {answer.days} days, out folders {answer.out_days} days "
             f"({'applying' if apply else 'dry run, --apply acts'})")
     if not verbose:
@@ -363,10 +371,23 @@ def apply_worktrees(answer: Plan, run=None, now: float | None = None, client_dir
     return done, failed
 
 
+def apply_builds(answer: Plan) -> tuple[list[str], int]:
+    """Removes each marked build folder whose worktree is gone by now (after the worktrees went)."""
+    stop_writes.check("tidy apply builds", answer.project)
+    done, failed = [], 0
+    for item in (i for i in answer.items if i.act and i.source == "build"):
+        try:
+            done.append(tidy_builds.remove(item.path))
+        except OSError as exc:
+            done.append(f"failed build folder {item.name}: {exc}")
+            failed += 1
+    return done, failed
+
+
 def apply(answer: Plan, run=None, now: float | None = None, client_dir: Path | None = None) -> tuple[list[str], int]:
     lines, failed = [], 0
     for got, bad in (apply_root(answer, run), apply_out(answer, now), apply_worktrees(answer, run, now, client_dir),
-                     tidy_orphans.apply(answer, run)):
+                     tidy_orphans.apply(answer, run), apply_builds(answer)):
         lines += got
         failed += bad
     return lines, failed

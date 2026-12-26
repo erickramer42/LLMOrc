@@ -7,10 +7,13 @@ from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
 from tasks import (
+    dispatch_batch,
+    dispatch_cap,
     dispatch_done,
     dispatch_end,
     dispatch_gate,
     dispatch_job,
+    dispatch_readback,
     dispatch_resume,
     dispatch_run,
     dispatch_source,
@@ -116,11 +119,14 @@ def how(cfg: Config, rec: dict, run: Callable) -> Tuple[str, str]:
     return ("fix" if rec.get("pr") else "task"), "resume"
 
 
-def block(cfg: Config, rec: dict, notify: dispatch_run.Notify) -> str:
+def block(cfg: Config, rec: dict, notify: dispatch_run.Notify, records: List[dict] = ()) -> str:
     """The second fault of a retried job: blocked, with what the second round ended on kept in the note under one prefix, so a
-    later fill that reads the block again does not add another."""
+    later fill that reads the block again does not add another. A block on the build lock is transient, for fill to retry
+    once the lock is free (`lock_due`), unless the item had that retry before."""
     if rec.get("stop") == "tool":
         why = f"build lock held by {rec['holder']}" if rec.get("holder") else "a tool call pending too long, the build lock free"
+        if rec.get("holder") and not any(r["item"] == rec["item"] and r.get("lock_retry") for r in records):
+            rec["transient"] = LOCK_BLOCK
     else:
         note = " ".join(str(rec.get("note") or "").split())
         cause = note[:CAUSE_CHARS]
@@ -138,7 +144,15 @@ def start(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatc
     """One retry of a faulted job, or its block when it was retried before; a job paused at its wall or token budget, one with
     a pull request stopped on uncommitted work, or one whose lost, failed or tool-stopped round left uncommitted work, is
     continued once in its own worktree instead (never a
-    safety job with a pull request, whose push would void its cold read); what happened, said in a line."""
+    safety job with a pull request, whose push would void its cold read); a job with a pull request whose lineage is at its
+    round cap is blocked instead of any of these; what happened, said in a line."""
+    if rec.get("pr") and dispatch_cap.reached(cfg, records, rec["item"]):
+        return dispatch_cap.block(cfg, rec, notify, hub)
+    if lock_due(rec):
+        held = lock_holder(cfg)
+        if held:
+            return f"{rec['item']}: its retry waits: build lock held by {held}"
+        return _continue(cfg, hub, rec, records, notify, popen, run, "tool", lock_retry=True, block_note=block_note(rec))
     if pause(rec):
         return _continue(cfg, hub, rec, records, notify, popen, run, pause(rec))
     kept = rec.get("worktree")
@@ -152,7 +166,7 @@ def start(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatc
     if due and held == dispatch_job.UNCOMMITTED and not continued(records, rec["item"]):
         return _continue(cfg, hub, rec, records, notify, popen, run, due)
     if retried(records, rec):
-        return block(cfg, rec, notify)
+        return block(cfg, rec, notify, records)
     why = held
     kind, mode = ("task", "") if why else how(cfg, rec, run)
     if kept and Path(kept).exists() and not why:
@@ -181,8 +195,22 @@ def start(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatc
     return f"{rec['item']} retried as {new['lane']} ({kind}, {mode}) after {rec['state']}"
 
 
+LOCK_BLOCK = "build_lock"
+
+
+def lock_due(rec: dict) -> bool:
+    """Whether the record is a block on the build lock that fill retries once the lock is free, in its kept worktree."""
+    return (rec["state"] == "blocked" and rec.get("transient") == LOCK_BLOCK and bool(rec.get("worktree"))
+            and Path(rec["worktree"]).is_dir())
+
+
+def lock_holder(cfg: Config) -> Optional[str]:
+    """Who holds the project's build lock now, or None when it is free or cannot be read."""
+    return dispatch_run.build_holder(dispatch_gate.project_of(cfg))
+
+
 def _continue(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatch_run.Notify, popen: Callable,
-              run: Callable, stop: str) -> str:
+              run: Callable, stop: str, **extra) -> str:
     """The item's one automatic round in the worktree that holds its work, after a wall or token stop (none for a job that left
     no commit and no uncommitted file), after a round with a pull request that ended with uncommitted work, or after a tool
     stop or a lost or failed round that left uncommitted work; a job with
@@ -211,8 +239,8 @@ def _continue(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dis
     new.update(pr=rec.get("pr"), head=rec.get("head"), lane=f"{cfg.lane_name}{dispatch_state.lane_number(records)}",
                retry="reuse", prev_worktree=rec["worktree"], continued=stop,
                note=f"continued by the dispatcher after {after}" + ("; the trunk, merged clean into the tree first" if merged else ""),
-               resume_note=rec.get("resume_note"),
-               avoid_call=rec.get("stop_call") if stop == "tool" else None)
+               resume_note=rec.get("resume_note"), wip=rec.get("wip"),
+               avoid_call=rec.get("stop_call") if stop == "tool" else None, **extra)
     records.append(new)
     if not dispatch_run.launch(cfg, new, popen):
         return f"{rec['item']}: not continued: {new['note']}"
@@ -254,19 +282,44 @@ def restart_command(cfg: Config, rec: dict, run: Callable = subprocess.run) -> s
         return base % f'answer {rec["item"]} --text "<answer>"'
     if rec["state"] in ("blocked", "stopped") and rec.get("pr"):
         return base % f"fix {rec['pr']}"
+    if rec["state"] == "blocked" and rec.get("worktree") and Path(rec["worktree"]).is_dir():
+        return base % f"resume {rec['item']}"
     return base % f"drop {rec['item']} --why <reason>" if rec["state"] in ("blocked", "stopped") else ""
 
 
+RESUMABLE = ("unfinished", "stopped", "blocked")
+
+
 def _resume_args(cfg: Config, item: str, records: List[dict], run: Callable) -> Tuple[dict, str, dict]:
+    """(the record, the note, the new round's fields) of a resume; a blocked job's round gets the block's note for its brief,
+    and a batch member whose batch branch on origin already stands at its head goes on from that head with no second push."""
     rec = dispatch_state.latest(records, item)
-    if rec is None or rec["state"] not in ("unfinished", "stopped"):
-        raise JobError(f"{item}: resume takes an unfinished or stopped job, not {rec['state'] if rec else 'none'}")
+    if rec is None or rec["state"] not in RESUMABLE:
+        raise JobError(f"{item}: resume takes an unfinished, stopped or blocked job, not {rec['state'] if rec else 'none'}")
     kept = rec.get("worktree")
     if not kept or not Path(kept).is_dir():
         raise JobError(f"{item}: its worktree {kept} is gone: nothing to resume")
     if rec["state"] == "stopped" and not unpushed(rec, run):
         raise JobError(f"{item}: stopped with no unpushed commits in {kept}: nothing to resume")
-    return rec, f"resume after {rec['state']}", {}
+    fields = {"wip": rec.get("wip")}
+    if rec["state"] == "blocked":
+        fields["block_note"] = block_note(rec)
+        target = dispatch_batch.branch(rec["batch"]) if rec.get("batch") else ""
+        if target and rec.get("head") and dispatch_readback.holds(Path(kept), target, rec["head"], run):
+            fields.update(landed_head=rec["head"], body=rec.get("body"),
+                          block_note=f"{fields['block_note']} {LANDED.format(head=rec['head'][:12])}")
+    return rec, f"resume after {rec['state']}", fields
+
+
+BLOCKED = ("The last round of this task was blocked: {note}. Its cause is taken as cleared: go on from the worktree's work, "
+           "and finish what that round left.")
+LANDED = ("The batch branch already holds this round's starting head {head}: push only commits on top of it, or none when "
+          "the work is done.")
+
+
+def block_note(rec: dict) -> str:
+    """The line a resumed or retried round of a blocked record gets in its brief: the block's note."""
+    return BLOCKED.format(note=" ".join(str(rec.get("note") or "no note").split()).rstrip("."))
 
 
 def _answer_args(item: str, text: str, records: List[dict]) -> Tuple[dict, str, dict]:
@@ -284,7 +337,9 @@ def _answer_args(item: str, text: str, records: List[dict]) -> Tuple[dict, str, 
 
 def resume(cfg: Config, item: str, records: List[dict], popen: Callable = subprocess.Popen,
            run: Callable = subprocess.run) -> str:
-    """A new round of an unfinished item, or of a stopped one with unpushed commits, in its own worktree; refused for any other state. At a closed start gate the resume is kept on the record and `fill` starts it first."""
+    """A new round of an unfinished item, of a stopped one with unpushed commits, or of a blocked one (the block's note in its
+    brief), in its own worktree; refused for any other state. At a closed start gate the resume is kept on the record and
+    `fill` starts it first."""
     rec, note, fields = _resume_args(cfg, item, records, run)
     return _new_round(cfg, rec, popen, note, "resume", **fields)
 
@@ -318,7 +373,10 @@ def _new_round(cfg: Config, rec: dict, popen: Callable, note: str, verb: str, **
 
 
 def _round(cfg: Config, rec: dict, popen: Callable, note: str, verb: str, disk: List[dict], **fields) -> str:
-    """The next round of a task in the kept worktree; the caller holds the start lock and has passed the start gate."""
+    """The next round of a task in the kept worktree, or its block when the job has a pull request and its lineage is at its
+    round cap; the caller holds the start lock and has passed the start gate."""
+    if rec.get("pr") and dispatch_cap.reached(cfg, disk, rec["item"]):
+        return dispatch_cap.block(cfg, rec)
     kept = rec["worktree"]
     new = dispatch_state.new_record(rec["item"], "task", rec["text"], rec["model"], rec["effort"], rec["safety"],
                                     rec["area"], rec["round"] + 1, rec.get("intent"), rec.get("report", False))
@@ -330,7 +388,7 @@ def _round(cfg: Config, rec: dict, popen: Callable, note: str, verb: str, disk: 
     return f"{rec['item']} {verb}{'d' if verb.endswith('e') else 'ed'} as {new['lane']} in {kept}"
 
 
-QUEUED_STATES = {"answer": ("question",), "resume": ("unfinished", "stopped")}
+QUEUED_STATES = {"answer": ("question",), "resume": RESUMABLE}
 
 
 def queued(records: List[dict]) -> List[dict]:
@@ -447,7 +505,7 @@ def retry_all(cfg: Config, hub: Optional[Hub], records: List[dict], notify: disp
             say(f"{rec['item']}: its branch has pull request #{rec['pr']}, taken as the job's")
         if rec.get("pr") and _settled(cfg, hub, rec, notify, say, run, records):
             continue
-        starts = bool(pause(rec)) or not retried(records, rec)
+        starts = bool(pause(rec)) or not retried(records, rec) or lock_due(rec)
         if starts and sum(1 for r in records if dispatch_state.live(r)) >= cfg.max_jobs:
             say(f"{rec['item']}: its retry waits for a free job slot")
             continue

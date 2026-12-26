@@ -8,7 +8,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from agent_tools import build_lock, build_paths, mutate_changed, precheck, proc_tree, test_lock, turn
+from agent_tools import build_lock, build_paths, build_slots, mutate_changed, precheck, proc_tree, test_lock, turn
 
 ENV = "AGENT_TOOLS_TURN_ROUTE"
 REQUIRED = ("queue", "args", "scope", "plans", "src_env", "sync", "wsl", "run")
@@ -171,7 +171,8 @@ def serve(proj, q: test_lock.Queue, plan: turn.Plan, mode: str, extra: list, top
             f"(turn.slots.{other.rule.name}.counts_in), so it frees no sooner")
         return None
     where = turn.places(top, turn.main_tree(top), tempfile.gettempdir())
-    alt_env = {**env, **{k: turn.expand(v, where) for k, v in other.env.items()}}
+    alt_env = {**env, **{k: turn.expand(v, where) for k, v in other.env.items()},
+               **build_slots.local_env(other)}
     code, out = run_process(cfg.wsl + [cfg.ready], top, alt_env)
     if code:
         say(f"turn: this run stays on the {slot.rule.label()}: the {cfg.queue} queue is not ready "
@@ -180,7 +181,8 @@ def serve(proj, q: test_lock.Queue, plan: turn.Plan, mode: str, extra: list, top
     alt_q = test_lock.Queue(q.root, other.queue, q.me, is_alive=q.is_alive, clock=q.clock, sleep=q.sleep,
                             windows=q.windows, table=q.table)
     alt = build_lock.BuildLock.of(alt_q, plan.min_free_gb, alt_env, other.rule, other.rules.get(other.rule.counts_in),
-                                  max_wait_s=plan.min_free_wait_s)
+                                  max_wait_s=plan.min_free_wait_s, per_build_gb=plan.per_build_gb,
+                                  ramp_s=plan.ramp_min * 60.0)
     try:
         won = build_lock.first_free([slot, alt], turn._priority(q, branch, env), f"ctest -R {regex}"[:turn.STEP_CHARS], say)
         if won is slot:

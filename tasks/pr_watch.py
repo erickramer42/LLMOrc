@@ -14,6 +14,7 @@ from tasks import (
     job_guard,
     post_text,
     pr_actions,
+    pr_arm_approved,
     pr_armed_approval,
     pr_dismiss,
     pr_full_read,
@@ -23,8 +24,10 @@ from tasks import (
     pr_merged,
     pr_modes,
     pr_notify,
+    pr_open_items,
     pr_owner_approval,
     pr_pair,
+    pr_pool_read,
     pr_ready,
     pr_reapprove,
     pr_repro,
@@ -344,13 +347,15 @@ def _step_after(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[
         return f"skipped: a draft{after}"
     pr_ready.after_ready(board, proj, pull)
     try:
-        line = _next(board, proj, gh, number, head)
+        line = _next(board, proj, gh, number, head, pull.get("labels") or [])
     except Attributed as exc:
         line = _attributed(board, proj, gh, number, head, exc.matches)
     line += pr_ready.step(board, proj, gh, pull)
-    return (line + _ready(board, proj, gh, pull) + after + pr_lane.step(board, proj, pull)
+    arm = _arm_approved(board, proj, gh, pull)
+    ready = "" if "; armed:" in arm else _ready(board, proj, gh, pull)
+    return (line + ready + after + pr_lane.step(board, proj, pull)
             + _signed(board, proj, gh, pull) + _armed(board, proj, gh, pull)
-            + dispatch_event.step(board, proj.name, number))
+            + arm + dispatch_event.step(board, proj.name, number))
 
 
 def _signed(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
@@ -365,6 +370,13 @@ def _armed(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
         return pr_armed_approval.step(board, proj, gh, pull)
     except TaskError as exc:
         return f"; owner-armed approval not posted: {exc}"
+
+
+def _arm_approved(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
+    try:
+        return pr_arm_approved.step(board, proj, gh, pull)
+    except TaskError as exc:
+        return f"; not armed: {exc}"
 
 
 def _ready(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
@@ -383,7 +395,7 @@ def _ready(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
         return ""
 
 
-def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> str:
+def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str, labels: List[str] = ()) -> str:
     path = pr_review.record_path(board, proj.github, number, head)
     if not path.is_file():
         try:
@@ -393,6 +405,9 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> st
                     f"(git fetch origin pull/{number}/head)")
         return _new_head(board, proj, gh, number, head)
     record = pr_hosted.restored(json.loads(path.read_text(encoding="utf-8")))
+    reread = _pool_reread(board, proj, gh, number, labels, record)
+    if reread:
+        return reread
     if record["review"] and not text_stand_in.unposted(record) and not pr_hosted.again(board, proj.github, record):
         dismissed = pr_dismiss.step(board, proj, gh, number, path, record)
         return (_reviewed(board, proj, gh, number, head, path, record) + dismissed
@@ -449,13 +464,18 @@ def _reviewed(board: Board, proj: Project, gh: GitHub, number: int, head: str, p
         return acted
     if record["review"]["event"] == pr_review.APPROVE:
         try:
-            acted = pr_review.recheck(gh, proj, number, head, path, record)
+            acted = (pr_review.recheck(board, gh, proj, number, head, path, record)
+                     or pr_open_items.withdraw(board, proj, gh, number, head, path, record))
         except NotGreen as exc:
             return _not_green("the approval again", exc)
         if acted:
             return acted
     else:
-        acted = pr_reread.step(board, proj, gh, number, path, record)
+        try:
+            acted = (pr_open_items.reapprove(board, proj, gh, number, head, path, record)
+                     or pr_reread.step(board, proj, gh, number, path, record))
+        except NotGreen as exc:
+            return _not_green("the approval once its review items closed", exc)
         if acted:
             return acted
     return f"reviewed: {record['review']['event']} at {head[:12]}"
@@ -497,6 +517,19 @@ def _attributed(board: Board, proj: Project, gh: GitHub, number: int, head: str,
     data.setdefault(proj.name, {})[str(number)] = digest
     path.write_text(json.dumps(data, indent=2), encoding="utf-8")
     return f"blocked: refused text in {where}; posted COMMENT at {head[:12]}"
+
+
+def _pool_reread(board: Board, proj: Project, gh: GitHub, number: int, labels: List[str],
+                 record: dict) -> str:
+    """Reads the head again, held for the pool, when the head record's posted read is one the safety gate
+    never counts (pr_pool_read.off_pool), with no new push; "" when it is not."""
+    worker = pr_pool_read.off_pool(board, proj, labels, record)
+    if not worker:
+        return ""
+    out = pr_review.submit(board, proj.name, number, gh, fresh=True, off_pool=worker)
+    held = f" held for {', '.join(out['held_for'])}" if out.get("held_for") else ""
+    return (_submitted(out, record["head"]) + held + f", replacing {record['task_id']} (read by {worker}, "
+            f"not a pool reader, on a {pr_pool_read.label_of(proj, labels)} pull request)")
 
 
 def _new_head(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> str:

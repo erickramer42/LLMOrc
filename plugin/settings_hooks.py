@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from typing import List, NamedTuple, Optional, Tuple
 
-SCRIPTS = ("start_gate", "deny_commands", "state_check", "ci_inbox", "premise_loop", "root_clutter", "where_hint", "message_shape", "prompt_alert")
+SCRIPTS = ("start_gate", "clear_gate", "deny_commands", "state_check", "ci_inbox", "premise_loop", "root_clutter", "where_hint", "message_shape", "prompt_alert", "model_gate")
 OURS = re.compile(r"plugin/hooks/(" + "|".join(SCRIPTS) + r")\.py\b")
 EDITS = "Bash|PowerShell|Edit|Write|NotebookEdit|MultiEdit"
 SHELLS = "Bash|PowerShell"
@@ -31,9 +31,12 @@ def wanted(llmorch: str, args: str, deny: bool, inbox: bool) -> List[Hook]:
         return f'python -I "{base}/plugin/hooks/{script}.py" {args}{extra}'
 
     out = [Hook("PreToolUse", "SendMessage", "start_gate", command("start_gate")),
+           Hook("PreToolUse", "Edit|Write|MultiEdit", "clear_gate", command("clear_gate")),
            Hook("PreToolUse", "SendMessage|Agent|Task", "message_shape", command("message_shape")),
            Hook("PreToolUse", "Write|Bash|PowerShell", "root_clutter", command("root_clutter")),
-           Hook("PreToolUse", SHELLS, "where_hint", command("where_hint"))]
+           Hook("PreToolUse", SHELLS, "where_hint", command("where_hint")),
+           Hook("PreToolUse", None, "model_gate", command("model_gate")),
+           Hook("UserPromptSubmit", None, "model_gate", command("model_gate"))]
     if deny:
         out.append(Hook("PreToolUse", EDITS, "deny_commands", command("deny_commands")))
     out += [Hook("PostToolUse", "Edit|Write", "state_check", command("state_check", " --hook")),

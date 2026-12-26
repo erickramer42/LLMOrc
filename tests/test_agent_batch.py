@@ -106,6 +106,25 @@ class Selection(unittest.TestCase):
                                                      "changes run_checks.py, under what the verify runs", "",
                                                      "a draft"])
 
+    def test_a_member_that_changes_a_configured_guard_path_is_left_out_with_the_verify_scripts(self):
+        plan = turn.Plan("verify", {"test": ["bash", "scripts/verify.sh"]},
+                         guard_paths=("CMakeLists.txt", "CMakePresets.json", "tests/data/"))
+        with mock.patch.object(turn, "load", return_value=(Path("."), plan)):
+            paths = cli_batch.verify_paths(types.SimpleNamespace())
+        self.assertEqual(paths, ("scripts/", "CMakeLists.txt", "CMakePresets.json", "tests/data/"))
+        found = batch_pick.guard([(member("#1", "CMakeLists.txt"), ""), (member("#2", "tests/data/a.bin"), ""),
+                                  (member("#3", "CMakePresets.json"), ""), (member("#4", "core/CMakeLists.txt"), ""),
+                                  (member("#5", "tests/test_a.py"), "")], paths)
+        self.assertEqual([bool(why) for _, why in found], [True, True, True, False, False])
+
+    def test_a_turn_section_lists_its_guard_paths_and_refuses_a_malformed_list(self):
+        for value, want in ((["CMakeLists.txt", "tests/data/"], ("CMakeLists.txt", "tests/data/")), (None, ())):
+            with self.subTest(value):
+                config = {"queues": {"verify": {"test": ["t"]}}, **({"batch_guard": value} if value else {})}
+                self.assertEqual(turn.guard_paths(config), want)
+        with self.assertRaises(turn.TurnError):
+            turn.guard_paths({"batch_guard": "CMakeLists.txt"})
+
     def test_a_lane_is_taken_only_when_queued_clean_unpushed_and_changed(self):
         queued = {batch_pick.lane_status.native("/w/h2")}
         cases = [("/w/h3", False, True, ("a",), "not waiting in the verify or build queue"),
@@ -166,10 +185,35 @@ class Bisect(unittest.TestCase):
     def test_both_halves_are_bisected_and_only_a_member_red_on_its_own_run_is_named(self):
         status, asked, said = self.run_red(lambda names, _: FAIL if {"#1", "#4"} & set(names) else PASS)
         self.assertEqual(status, 1)
-        self.assertEqual(asked, [["#1", "#2", "#3", "#4"], [], ["#1", "#2"], ["#3", "#4"], ["#1"], ["#2"], ["#3"],
-                                 ["#4"]])
+        self.assertEqual(asked, [["#1", "#2", "#3", "#4"], [], ["#1", "#2"], ["#3", "#4"], ["#1"], ["#2"], ["#1"],
+                                 ["#3"], ["#4"], ["#4"]])
         self.assertEqual([s.split(";")[0] for s in said], ["batch red: #1 fails the verify on its own",
                                                            "batch red: #4 fails the verify on its own"])
+
+    def test_a_single_member_half_red_once_and_green_on_its_confirming_rerun_is_not_named(self):
+        seen = []
+
+        def flaky(names, _):
+            seen.append(names)
+            if names in ([], ["#1"], ["#3", "#4"]):
+                return PASS
+            return PASS if names == ["#2"] and seen.count(["#2"]) == 2 else FAIL
+
+        status, asked, said = self.run_red(flaky)
+        self.assertEqual(asked.count(["#2"]), 2)
+        self.assertEqual((status, [s.split(";")[0] for s in said]),
+                         (1, ["batch red: #1 and #2 pass apart and fail together"]))
+
+    def test_a_single_member_half_whose_confirming_rerun_cannot_run_names_nobody(self):
+        seen = []
+
+        def answer(names, _):
+            seen.append(names)
+            return PASS if names in ([], ["#2"]) else ERROR if names == ["#1"] and seen.count(["#1"]) == 2 else FAIL
+
+        status, _, said = self.run_red(answer, count=2)
+        self.assertEqual(status, 2)
+        self.assertEqual(said, ["batch red, and the bisect stopped: a verify of #1 could not run; no member is named"])
 
     def test_a_red_batch_green_on_its_rerun_names_nobody(self):
         status, asked, said = self.run_red(lambda names, n: PASS)
@@ -221,6 +265,16 @@ class Repo(unittest.TestCase):
         git(self.root, "worktree", "add", "-q", "-b", f"feat/{name}", str(tree), self.trunk)
         head = self.commit(file, text, tree)
         return Member(name, "pr", head, f"feat/{name}", (file,), batch_pick.areas_of([file]), str(tree))
+
+
+class Files(Repo):
+    def test_a_non_ascii_path_is_read_whole_so_a_guarded_folder_holds_it(self):
+        a = self.branch("a", "scripts/caf\u00e9.sh", "x\n")
+        self.assertEqual(batch_pick.trunk_files(self.root, "origin/main", 1, a.head), ("scripts/caf\u00e9.sh",))
+        self.assertEqual(batch_pick.changed(str(self.root), "origin/main", a.head), ("scripts/caf\u00e9.sh",))
+        left = batch_pick.guard([(Member("#1", "pr", a.head, "b", batch_pick.trunk_files(self.root, "origin/main", 1, a.head),
+                                         frozenset()), "")], ("scripts/",))
+        self.assertIn("under what the verify runs", left[0][1])
 
 
 class Integration(Repo):
@@ -342,6 +396,21 @@ class Plain(unittest.TestCase):
             code, _ = turn._plain([sys.executable, "-c", "import time; time.sleep(30)"], ".")
         self.assertNotEqual(code, 0)
         self.assertLess(time.monotonic() - started, 20)
+
+    def test_the_timer_ends_the_commands_own_children_too(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        beat = Path(tmp.name) / "beat"
+        child = ("import pathlib,sys,time\nwhile True:\n    pathlib.Path(sys.argv[1]).write_text(str(time.time()))\n"
+                 "    time.sleep(0.1)\n")
+        parent = ("import subprocess,sys,time\nsubprocess.Popen([sys.executable,'-c',sys.argv[1],sys.argv[2]])\n"
+                  "time.sleep(30)\n")
+        with mock.patch.object(turn, "PLAIN_S", 1.5):
+            turn._plain([sys.executable, "-c", parent, child, str(beat)], ".")
+        time.sleep(1.0)
+        before = beat.read_text(encoding="utf-8")
+        time.sleep(0.8)
+        self.assertEqual(beat.read_text(encoding="utf-8"), before)
 
 
 class Passes(Repo):

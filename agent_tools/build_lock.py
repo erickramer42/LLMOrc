@@ -5,14 +5,13 @@ import posixpath
 import re
 import subprocess
 import sys
-import time
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, NamedTuple
 
-from agent_tools import build_slots, lane_status, test_lock
+from agent_tools import build_busy, build_slots, lane_status, test_lock
 
 MARKER = "AGENT_TOOLS_BUILD_LOCK"
 MARKER_SEP = "|"
@@ -20,7 +19,8 @@ NAME = build_slots.DEFAULT
 TEST_NAME = "verify"
 MEMORY_MARK = "memory-wait"
 STARTED = "started"
-SETTLE_S = 60.0
+PER_BUILD_GB = 5.0
+RAMP_MIN = 10.0
 GIB = 1024 ** 3
 DEFAULT_MEMORY_WAIT_S = 600.0
 OLLAMA_ROW = re.compile(r"^(\S+)\s+\S+\s+(\d+(?:\.\d+)?)\s*(GB|MB)\b")
@@ -36,7 +36,7 @@ class LowMemory(TurnError):
 
 
 class WouldWait(Exception):
-    """A place's claim is about to wait (the settle wait or the memory floor) while the run must not hold it so."""
+    """A place's claim is about to wait (the wait for the build ahead or the memory floor) while the run must not hold it so."""
 
 
 def _would_wait() -> None:
@@ -252,8 +252,11 @@ class BuildLock:
     max_wait_s: float = DEFAULT_MEMORY_WAIT_S
     marker: str = ""
     rule: build_slots.Rule = field(default_factory=build_slots.Rule)
-    settle_s: float = SETTLE_S
+    per_build_gb: float = PER_BUILD_GB
+    ramp_s: float = RAMP_MIN * 60.0
     pool: "BuildLock | None" = None
+    prepare: Callable[[], None] | None = None
+    env_extra: dict = field(default_factory=dict)
 
     @classmethod
     def of(cls, tests: test_lock.Queue, min_free_gb: float = 0.0, environ: dict | None = None,
@@ -289,7 +292,7 @@ class BuildLock:
     def child_env(self, env: dict) -> dict:
         """The build's environment: the slot rule's env while it stands, and the markers of the places held."""
         marker = self.markers()
-        return {**env, **self.rule.build_env(self.q.clock()), **({MARKER: marker} if marker else {})}
+        return {**env, **self.env_extra, **self.rule.build_env(self.q.clock()), **({MARKER: marker} if marker else {})}
 
     def pool_queues(self) -> tuple:
         """The pool's line while this run holds a place in it, so its holder file names the running command too."""
@@ -307,7 +310,7 @@ class BuildLock:
     def take(self, priority: bool, command: str, say=print) -> None:
         """Waits in line for a place in the slot, then for the floor of free memory; a nested run and a run that
         already holds its place take nothing. Inside a command that holds the test lock, a run that would wait at
-        all, for a place, the settle wait or the floor, gives that lock back to the test line before it waits and
+        all, for a place, the build ahead or the floor, gives that lock back to the test line before it waits and
         takes it again with the place (ADR-0170). A slot that counts in a pool takes the pool's place first, the same
         way, then its own (ADR-0168)."""
         if self.q.held is not None:
@@ -343,74 +346,87 @@ class BuildLock:
         return True
 
     def ready_now(self) -> bool:
-        """Whether a place is free with nobody in line and free memory reads at the floor, so taking waits for nothing."""
+        """Whether a place is free with nobody in line and free memory, less what the ramping builds will take, reads at
+        the floor, so taking waits for nothing."""
         if not self.free_now():
             return False
         free = self.free_gb() if self.min_free_gb > 0 else None
-        return self.min_free_gb <= 0 or (free is not None and free >= self.min_free_gb)
+        return self.min_free_gb <= 0 or (free is not None and free - self.per_build_gb * self.ramping() >= self.min_free_gb)
 
     def claim(self, say, command: str, before_wait: Callable[[], None] | None = None) -> None:
         """The place just taken made this run's: the nonce and marker, the wait for memory, then the started mark;
-        `before_wait` runs before each poll of the settle wait or the floor, and may stop the claim by raising."""
+        `before_wait` runs before each poll of the wait for the build ahead or the floor, and may stop the claim by raising."""
         if not self.q.nonce:
             self.q.nonce = uuid.uuid4().hex
             (self.q.held / "nonce").write_text(f"{self.q.nonce}\n", encoding="utf-8")
         self.marker = self.q.marker
         self._wait_for_memory(say, command, before_wait or (lambda: None))
         _write_mark(self.q.held / STARTED, "\n")
+        if self.prepare is not None:
+            self.prepare()
 
-    def _settle(self, say, before_wait: Callable[[], None]) -> None:
-        """Before the floor is read: waits while a build in another place took its place first and has not started,
-        or started less than settle_s ago, so the memory that build takes is counted against the floor."""
+    def ramping(self) -> int:
+        """The builds in other places, any slot's, admitted less than `ramp_s` ago: each still takes memory that free
+        memory does not show yet, `per_build_gb` of it."""
+        own = {self.q.held, *(q.held for q in self.pool_queues())}
+        now = self.q.clock()
+        count = 0
+        for _, _, folder in build_slots.lock_folders(self.q.root):
+            started = None if folder in own or not self._alive(folder) else _mtime(folder / STARTED)
+            if started is not None and now - started < self.ramp_s:
+                count += 1
+        return count
+
+    def _ahead(self, say, before_wait: Callable[[], None]) -> None:
+        """Before the floor is read: waits while a build in another place took its place first and is not admitted
+        yet, so the line is served in order and that build counts as ramping once it is."""
         mine = (_mtime(self.q.held / "tree") or 0.0, self.q.held.name)
         own = {self.q.held, *(q.held for q in self.pool_queues())}
-        while True:
-            left = 0.0
-            for _, _, folder in build_slots.lock_folders(self.q.root):
-                if folder in own or not self._alive(folder):
-                    continue
-                started = _mtime(folder / STARTED)
-                if started is not None:
-                    left = max(left, self.settle_s - (self.q.clock() - started))
-                elif (_mtime(folder / "tree") or 0.0, folder.name) < mine:
-                    left = max(left, test_lock.POLL_S)
-            if left <= 0:
-                return
+        while any(folder not in own and self._alive(folder) and _mtime(folder / STARTED) is None
+                  and (_mtime(folder / "tree") or 0.0, folder.name) < mine
+                  for _, _, folder in build_slots.lock_folders(self.q.root)):
             before_wait()
-            self.q.say_once(say, "settle", "letting a build that just started take its memory before the floor is read")
-            (self.q.sleep or time.sleep)(min(test_lock.POLL_S, left))
+            self.q.say_once(say, "ahead", "letting the build ahead of this one be admitted before the floor is read")
+            test_lock.pause(self.q.sleep, "memory")
 
     def _wait_for_memory(self, say, command: str, before_wait: Callable[[], None]) -> None:
-        """Holds the slot, so the line behind waits too, until free memory reaches the floor: one resume line then.
-        Past `max_wait_s` the run is refused, naming the biggest holder and the free memory."""
+        """Holds the slot, so the line behind waits too, until free memory less `per_build_gb` for each build admitted
+        in the last `ramp_s` reaches the floor: one resume line then. Past `max_wait_s` the run is refused, naming the
+        biggest holder, the free memory and the ramping builds."""
         started = self.q.clock()
         waited = False
         mark = self.q.held / MEMORY_MARK
         if self.min_free_gb > 0:
-            self._settle(say, before_wait)
+            self._ahead(say, before_wait)
         try:
             while self.min_free_gb > 0:
                 free = self.free_gb()
-                if free is not None and free >= self.min_free_gb:
+                ramping = self.ramping()
+                if free is not None and free - self.per_build_gb * ramping >= self.min_free_gb:
                     if waited:
                         say(f"turn: memory freed after {self.q.clock() - started:.0f} s ({free:.1f} GB free); resuming: {command}")
                     return
                 holder = self.biggest()
                 shown = "free memory unreadable" if free is None else f"{free:.1f} GB free"
-                need = f"{shown}, {self.min_free_gb:g} needed; biggest holder: {holder}"
+                ramp = f", {ramping} ramping build{'' if ramping == 1 else 's'} at {self.per_build_gb:g} GB each" if ramping else ""
+                need = f"{shown}{ramp}, {self.min_free_gb:g} needed; biggest holder: {holder}"
                 if self.q.clock() - started >= self.max_wait_s:
                     raise LowMemory(f"memory still low after {self.max_wait_s:g} s ({need}): free memory or stop the "
                                     f"holder, then rerun, or lower turn.min_free_gb (0 where memory cannot be read)")
                 before_wait()
                 waited = True
                 _write_mark(mark, f"{need}\n")
-                self.q.say_once(say, f"memory {holder}", f"waiting for memory ({need})")
-                (self.q.sleep or time.sleep)(test_lock.POLL_S)
+                self.q.say_once(say, f"memory {holder} {ramping}", f"waiting for memory ({need})")
+                test_lock.pause(self.q.sleep, "memory")
         finally:
             mark.unlink(missing_ok=True)
 
     def drop(self) -> None:
+        folder = self.q.held
+        started = _mtime(folder / STARTED) if folder is not None else None
         self.q.release()
+        if started is not None:
+            build_busy.record(self.q.root, self.rule.name, started, self.q.clock())
         self.marker = ""
         if self.pool is not None:
             self.pool.drop()
@@ -446,7 +462,7 @@ def first_free(slots: list, priority: bool, command: str, say=print) -> BuildLoc
                 break
             text = "; ".join(f"{s.what()}: {s.q.waiting_text(True)}" for s in slots)
             lead.say_once(say, f"slots {text}", f"waiting for the first free build slot ({text})")
-            (lead.sleep or time.sleep)(test_lock.POLL_S)
+            test_lock.pause(lead.sleep, "slot")
     finally:
         for slot in slots:
             if slot.q.ticket is not None:

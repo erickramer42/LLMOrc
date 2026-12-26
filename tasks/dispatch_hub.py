@@ -172,10 +172,11 @@ class Hub:
         except (KeyError, TypeError) as exc:
             raise HubError(f"gh pr list: unreadable answer ({type(exc).__name__})") from None
 
-    def open_pulls(self) -> List[dict]:
-        """Every open pull request as its number, branch and changed files; HubError when the list reaches its limit, since the
-        rest would read as none."""
-        listed = self._listed("gh pr list", "pr", "list", "--repo", self.repo, "--state", "open", "--limit", str(OPEN_LIMIT),
+    def open_pulls(self, base: Optional[str] = None) -> List[dict]:
+        """Every open pull request, into the base branch when one is given, as its number, branch and changed files; HubError
+        when the list reaches its limit, since the rest would read as none."""
+        scope = ("--base", base) if base else ()
+        listed = self._listed("gh pr list", "pr", "list", "--repo", self.repo, *scope, "--state", "open", "--limit", str(OPEN_LIMIT),
                               "--json", "number,headRefName,files,changedFiles")
         if len(listed) >= OPEN_LIMIT:
             raise HubError(f"gh pr list: {len(listed)} open pull requests reach the limit {OPEN_LIMIT}, so some may be unread: "
@@ -328,6 +329,13 @@ class Hub:
             ref, head = self._last_arm(number)
             self._gh("pr", "merge", str(number), "--repo", self.repo, "--disable-auto")
             self._note(number, dispatch_acts.DISARM, head, ref)
+
+    def draft(self, number: int) -> None:
+        """Turns the pull request back to a draft, recorded as an edit once gh says it did."""
+        stop_writes.check("dispatch draft", repo=self.repo)
+        self._can_note(dispatch_acts.EDIT)
+        self._gh("pr", "ready", str(number), "--repo", self.repo, "--undo")
+        self._note(number, dispatch_acts.EDIT)
 
     def _with_body(self, text: str, *args: str) -> str:
         with tempfile.TemporaryDirectory() as folder:

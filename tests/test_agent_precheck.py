@@ -48,8 +48,8 @@ class FakeRun:
     """A runner: git answers the range and the changed files, scripts and clang-tidy answer from a table."""
 
     def __init__(self, changed=(), head=HEAD, scripts=None, tidy_version="22.1.8", tidy_out=None, behind=None, patch="",
-                 grep=""):
-        self.behind, self.patch, self.grep = behind, patch, grep
+                 grep="", live=False):
+        self.behind, self.patch, self.grep, self.live = behind, patch, grep, live
         self.changed, self.head, self.scripts = list(changed), head, scripts or {}
         self.tidy_version, self.tidy_out, self.calls = tidy_version, tidy_out or {}, []
 
@@ -73,6 +73,8 @@ class FakeRun:
             if args[0] == "diff" and "-U0" in args:
                 return 0, self.patch
             if args[0] == "grep":
+                if "-q" in args:
+                    return (0, "") if self.live else (1, "")
                 return (0, self.grep) if self.grep else (1, "")
             if args[0] == "diff":
                 return 0, "".join(f"{p}\0" for p in self.changed)
@@ -191,11 +193,29 @@ class Scripts(unittest.TestCase):
         self.assertIn("  ... 3 more lines", text)
         self.assertNotIn("  line 8", text)
 
+    def test_a_nonzero_exit_is_an_error_only_when_it_left_nothing_to_read(self):
+        cases = [("no output", (1, ""), "error", ["did not run: exit 1; no output"], True),
+                 ("blank lines only", (3, "\n  \n"), "error", ["did not run: exit 3; no output"], True),
+                 ("stderr text", (2, "Traceback: no module named x\n"), "fail", ["Traceback: no module named x"], True),
+                 ("a real finding", (1, "docs/a.md:3: bad\n"), "fail", ["docs/a.md:3: bad"], True),
+                 ("a pass", (0, ""), "pass", [], False)]
+        for name, got, status, detail, failed in cases:
+            with self.subTest(name):
+                result = precheck.script_result("docs_lint", *got)
+                self.assertEqual((result.status, result.detail), (status, detail))
+                self.assertEqual(precheck.failed([result]), failed)
+
+    def test_a_script_that_exits_nonzero_silently_never_passes_the_run(self):
+        results = self.repo.check(FakeRun(scripts={"docs_size.py check": (1, "")}))
+        self.assertTrue(precheck.failed(results))
+        self.assertIn("docs_size check: error", precheck.describe(results))
+
     def test_a_test_line_holding_a_removed_literal_warns_and_does_not_fail(self):
         patch = "\n".join(["diff --git a/core/p.h b/core/p.h", "--- a/core/p.h", "+++ b/core/p.h", "@@ -1 +1 @@",
                            '-w = "a time in ms from 0 to 1000";', '+w = "a time in ms from 0 to 60000";', ""])
         row = f'{HEAD}:tests/test_socketcan_clock.cpp:159:    EXPECT_NE(c.detail.find("a time in ms from 0 to 1000"), 1)\n'
         for name, fake, warned in (("a pin left", FakeRun(patch=patch, grep=row), True),
+                                   ("a source still defines it", FakeRun(patch=patch, grep=row, live=True), False),
                                    ("no test holds it", FakeRun(patch=patch), False),
                                    ("nothing removed", FakeRun(grep=row), False)):
             with self.subTest(name):
@@ -525,7 +545,7 @@ class CommandLine(unittest.TestCase):
             os.chdir(old)
 
     def run_default(self, root):
-        def check(repo, spec, compile_db="", test_paths=(), generated=None, checks=None, ui_sources=None, ui_flows=None, screens=None):
+        def check(repo, spec, compile_db="", test_paths=(), generated=None, checks=None, ui_sources=None, ui_flows=None, screens=None, caps=None):
             over = (Path(repo) / SURROGATE).is_file()
             return [precheck.Result("docs-size", "fail" if over else "pass", [SURROGATE] if over else [])]
         proj = SimpleNamespace(root=root, github="o/r", name="havne", profile=None)

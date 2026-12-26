@@ -8,15 +8,16 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from agent_tools import VERSION, build_lock, lane_config, precheck, test_lock, turn
+from agent_tools import VERSION, build_home, build_lock, build_slots, lane_config, precheck, test_lock, turn
 
 REQUIRED = ("queue", "src_env", "sync", "wsl", "vcan_check", "vcan_fix")
-STRINGS = ("queue", "src_env", "vcan_check", "vcan_fix", "python", "base", "scripts")
+STRINGS = ("queue", "src_env", "vcan_check", "vcan_fix", "python", "base", "scripts", "device")
 LISTS = ("sync", "wsl")
 NUMBERS = ("jobs", "cap", "timeout", "stop_after")
+PATTERNS = ("device_tests",)
 SURVIVED = re.compile(r"^SURVIVED (.+?):(\d+): (.*)$")
 WARNING = re.compile(r"^::warning file=(.+?),line=(\d+)::")
 VERDICT = re.compile(r"^\d+ lines planned, ")
@@ -44,6 +45,8 @@ class Config:
     cap: int = 40
     timeout: int = 120
     stop_after: int = 4800
+    device: str = "the test device"
+    device_tests: list = field(default_factory=list)
 
 
 @dataclass
@@ -54,6 +57,7 @@ class Report:
     verdict: str
     rc: int
     unjudged: list
+    skipped: list = field(default_factory=list)
 
 
 def load_config(proj) -> Config:
@@ -68,10 +72,10 @@ def load_config(proj) -> Config:
     missing = [k for k in REQUIRED if k not in section]
     if missing:
         raise MutateError(f"lanes.json mutate lacks {', '.join(missing)}")
-    unknown = sorted(set(section) - set(STRINGS) - set(LISTS) - set(NUMBERS))
+    unknown = sorted(set(section) - set(STRINGS) - set(LISTS) - set(NUMBERS) - set(PATTERNS))
     if unknown:
         raise MutateError(f"lanes.json mutate has {unknown[0]}; it takes "
-                          f"{', '.join(STRINGS + LISTS + NUMBERS)}")
+                          f"{', '.join(STRINGS + LISTS + NUMBERS + PATTERNS)}")
     for key, value in section.items():
         if key in STRINGS and not (isinstance(value, str) and value.strip()):
             raise MutateError(f"lanes.json mutate.{key} is a non-empty string")
@@ -79,12 +83,24 @@ def load_config(proj) -> Config:
             raise MutateError(f"lanes.json mutate.{key} is a non-empty list of strings")
         if key in NUMBERS and (isinstance(value, bool) or not isinstance(value, int) or value < 1):
             raise MutateError(f"lanes.json mutate.{key} is a whole number, 1 or more")
+        if key in PATTERNS:
+            _patterns(key, value)
     words = [w for k in LISTS for w in section[k]] + [section["vcan_fix"]]
     bad = [p for w in words for p in turn.PLACE.findall(w) if p not in turn.KNOWN]
     if bad:
         raise MutateError(f"lanes.json mutate names {{{bad[0]}}}; the placeholders are "
                           f"{', '.join('{' + k + '}' for k in turn.KNOWN)}")
     return Config(**section)
+
+
+def _patterns(key: str, value) -> None:
+    if not (isinstance(value, list) and value and all(isinstance(w, str) and w for w in value)):
+        raise MutateError(f"lanes.json mutate.{key} is a non-empty list of regexes")
+    for word in value:
+        try:
+            re.compile(word)
+        except re.error as exc:
+            raise MutateError(f"lanes.json mutate.{key} has a bad regex {word!r}: {exc}") from None
 
 
 def wsl_path(path) -> str:
@@ -135,13 +151,49 @@ def _plan(cfg: Config, top: str, merge_base: str, plan: Path) -> tuple[int, list
     return count, over
 
 
-def _vcan(cfg: Config, top: str, where: dict, env: dict) -> None:
+def _vcan(cfg: Config, top: str, where: dict, env: dict) -> bool:
+    """True when the device is up; False when it is down and mutate.device_tests names the tests that need it."""
     code, out = precheck.run_process(cfg.wsl + [cfg.vcan_check], top, env)
     if code in (124, 127):
         raise MutateError(f"WSL did not answer: {_tail(out)}")
-    if code:
-        raise MutateError(f"vcan0 is down in WSL: run `{turn.expand(cfg.vcan_fix, where)}` (it needs sudo, "
+    if code and not cfg.device_tests:
+        raise MutateError(f"{cfg.device} is down in WSL: run `{turn.expand(cfg.vcan_fix, where)}` (it needs sudo, "
                           f"run it yourself) and run this again")
+    return code == 0
+
+
+def without_device(cfg: Config, plan: Path) -> list:
+    """Removes from the plan file each line with a candidate test mutate.device_tests matches; those lines, each with
+    its matched tests."""
+    try:
+        entries = json.loads(plan.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise MutateError("mut_gate plan wrote no plan file") from None
+    patterns = [re.compile(p) for p in cfg.device_tests]
+    kept, skipped = [], []
+    for entry in entries:
+        named = [entry.get(k) for k in ("cands", "remaining")] if isinstance(entry, dict) else []
+        needs = [c for found in named if isinstance(found, list) for c in found
+                 if isinstance(c, str) and any(p.search(c) for p in patterns)]
+        if needs:
+            skipped.append({"file": entry.get("file", ""), "line": entry.get("line", 0), "tests": needs})
+        else:
+            kept.append(entry)
+    plan.write_text(json.dumps(kept, indent=1), encoding="utf-8")
+    return skipped
+
+
+def _with_skipped(report: Report, cfg: Config, skipped: list, fix: str) -> Report:
+    if not skipped:
+        return report
+    lines = report.lines + [f"skipped, {cfg.device} is down: {s['file']}:{s['line']} (needs {', '.join(s['tests'])})"
+                            for s in skipped]
+    rc = report.rc
+    if rc == 0:
+        lines.append(f"incomplete: {len(skipped)} of {report.planned} lines skipped; run `{fix}` (it needs sudo, "
+                     f"run it yourself) and run this again")
+        rc = INCOMPLETE
+    return Report(report.planned, lines, report.survivors, report.verdict, rc, report.unjudged, skipped)
 
 
 def _sync(cfg: Config, top: str, where: dict, env: dict) -> None:
@@ -158,11 +210,13 @@ def _mutation(cfg: Config, src: str, plan: Path, out: Path, log: Path) -> list:
     return cfg.wsl + [script]
 
 
-def _locked(root: Path, tplan, top: str, env: dict, argv: list) -> int:
+def _locked(root: Path, tplan, top: str, env: dict, argv: list, proj) -> int:
     branch = _git(top, "rev-parse", "--abbrev-ref", "HEAD")[1]
     q = test_lock.Queue(root, tplan.queue, test_lock.who(top, tplan.stale_hours))
     try:
-        return turn.turn(q, tplan, "run", argv, top, branch, env, say=build_lock.say_stderr, with_build=True).rc
+        slot = turn.slot_lock(q, tplan, env)
+        build_home.attach(slot, proj, top, build_lock.say_stderr)
+        return turn.turn(q, tplan, "run", argv, top, branch, env, say=build_lock.say_stderr, build=slot, with_build=True).rc
     finally:
         q.release()
 
@@ -204,19 +258,23 @@ def _run(args, proj, cfg: Config, top: str, work: Path) -> Report:
         return Report(0, over, [], "", 0, [])
     root, tplan = turn.load(proj, cfg.queue)
     where = turn.places(top, turn.main_tree(top), tempfile.gettempdir())
-    env = {**os.environ, **{k: turn.expand(v, where) for k, v in tplan.env.items()}}
+    env = {**os.environ, **{k: turn.expand(v, where) for k, v in tplan.env.items()},
+           **build_slots.local_env(tplan)}
     if cfg.src_env not in tplan.env:
         raise MutateError(f"turn.queues.{cfg.queue}.env has no {cfg.src_env}: the WSL tree's path")
-    _vcan(cfg, top, where, env)
+    skipped = [] if _vcan(cfg, top, where, env) else without_device(cfg, plan)
+    fix = turn.expand(cfg.vcan_fix, where)
+    if len(skipped) == count:
+        return _with_skipped(Report(count, over, [], "", 0, []), cfg, skipped, fix)
     _sync(cfg, top, where, env)
     src = turn.expand(tplan.env[cfg.src_env], where)
-    code = _locked(root, tplan, top, env, _mutation(cfg, src, plan, out, log))
+    code = _locked(root, tplan, top, env, _mutation(cfg, src, plan, out, log), proj)
     if code:
         tail = _tail(log.read_text(encoding="utf-8", errors="replace")) if log.is_file() else "no log"
         raise MutateError(f"mut_lines exited {code}: {tail}")
     if not out.is_file():
         raise MutateError("mut_lines wrote no verdicts, so nothing is judged clean")
-    return _judge(cfg, top, plan, out, count, over)
+    return _with_skipped(_judge(cfg, top, plan, out, count, over), cfg, skipped, fix)
 
 
 def show(report: Report) -> str:
@@ -225,7 +283,7 @@ def show(report: Report) -> str:
 
 
 def command(args, proj) -> int:
-    """Exit 0 when every planned line is judged and none survives, 1 a judged survivor, 2 (raised) the run cannot be made, 3 a planned line is not judged, 130 interrupted."""
+    """Exit 0 when every planned line is judged and none survives, 1 a judged survivor, 2 (raised) the run cannot be made, 3 a planned line is not judged or is skipped for a down device, 130 interrupted."""
     cfg = load_config(proj)
     repo = args.repo or precheck.checkout_here(proj.root, proj.github or "")
     code, top = _git(repo, "rev-parse", "--show-toplevel")
@@ -241,7 +299,7 @@ def command(args, proj) -> int:
         shutil.rmtree(work, ignore_errors=True)
     if args.json:
         print(json.dumps({"version": VERSION, "planned": report.planned, "survivors": report.survivors,
-                          "unjudged": report.unjudged, "lines": report.lines, "verdict": report.verdict, "rc": report.rc}, indent=1))
+                          "unjudged": report.unjudged, "skipped": report.skipped, "lines": report.lines, "verdict": report.verdict, "rc": report.rc}, indent=1))
     else:
         print(show(report))
     return report.rc

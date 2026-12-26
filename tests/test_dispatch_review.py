@@ -154,12 +154,12 @@ class EventGates(Base):
             self.assertIn("writes are stopped", self.said[-1])
         self.popen.assert_not_called()
 
-    def test_a_safety_pull_request_is_held_and_reported_once_never_fixed(self):
-        out = dispatch_run.start_fix(self.cfg, FakeHub(raw_pull()), rec := job(safety=True, state="ready"), [rec], "red",
-                                     self.notify, self.popen)
-        self.assertIn("never auto-fixed", out)
-        self.assertEqual((rec["state"], len(self.sent)), ("held", 1))
-        self.popen.assert_not_called()
+    def test_a_safety_pull_request_gets_a_fix_round_and_is_never_armed_by_it(self):
+        hub = FakeHub(raw_pull())
+        out = dispatch_run.start_fix(self.cfg, hub, rec := job(safety=True, state="ready"), [rec], "red", self.notify, self.popen)
+        self.assertIn("fix job 1 for #7 started", out)
+        self.popen.assert_called_once()
+        self.assertNotIn("arm 7", hub.calls)
 
 
 class Spawn(Base):
@@ -204,18 +204,18 @@ class OverlapHold(Base):
     def test_a_fix_job_exit_holds_a_pull_request_that_shares_files_with_another_open_job_pull_request(self):
         for state in ("armed", "running", "blocked", "stopped", "unverified", "failed"):
             with self.subTest(state):
-                self.other(state)
-                hub = FakeHub(raw_pull(), raw_pull(number=8, branch="dispatch/y"))
+                self.other(state, pr=6)
+                hub = FakeHub(raw_pull(), raw_pull(number=6, branch="dispatch/y"))
                 out = dispatch_run._finish(self.cfg, hub, job(kind="fix", state="running"), HEAD)
                 self.assertEqual(out["state"], "held")
-                self.assertIn("shares files with #8", out["note"])
+                self.assertIn("shares files with #6", out["note"])
                 self.assertNotIn("arm 7", hub.calls)
 
     def test_another_job_pull_request_github_cannot_read_holds_it_unarmed(self):
-        self.other("armed")
+        self.other("armed", pr=6)
         hub = FakeHub(raw_pull())
         out = dispatch_run._finish(self.cfg, hub, job(kind="fix", state="running"), HEAD)
-        self.assertEqual((out["state"], out["note"]), ("held", "overlap: #8 could not be read, held until it can"))
+        self.assertEqual((out["state"], out["note"]), ("held", "overlap: #6 could not be read, held until it can"))
         self.assertNotIn("arm 7", hub.calls)
 
     def test_a_merged_closed_or_dropped_job_and_a_closed_pull_request_hold_nothing(self):

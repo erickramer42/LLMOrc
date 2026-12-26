@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -18,9 +19,11 @@ TIMEOUT_S = 120
 
 
 def collects(root: Path, rel: str) -> bool:
-    """False when pytest finds no test in the file (exit 5), as for a plain script; any other outcome counts as collectable."""
+    """False when pytest finds no test in the file (exit 5), as for a plain script; any other outcome counts as collectable;
+    the probe writes no cache or bytecode into the repository."""
     try:
-        done = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", rel], cwd=root,
+        done = subprocess.run([sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "--collect-only", "-q", rel],
+                              cwd=root, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
                               capture_output=True, text=True, encoding="utf-8", timeout=TIMEOUT_S)
     except (OSError, subprocess.TimeoutExpired):
         return True

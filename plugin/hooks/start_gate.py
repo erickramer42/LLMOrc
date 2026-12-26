@@ -17,6 +17,7 @@ from tasks.projects import CoordinationRule, ProjectError  # noqa: E402
 
 REPO = _HERE.parents[1]
 CLEARED = re.compile(r"(?<!\bnot )(?<!n't )\bcleared\b", re.I)
+FOLD = re.compile(r"^[ \t]*Fold:[ \t]*(.+)$", re.I | re.M)
 NEXT = re.compile(r"\bnext:\s*([a-z0-9][a-z0-9-]*)", re.I)
 
 
@@ -71,7 +72,27 @@ def names_slug(message: str, slug: str) -> bool:
     return bool(re.search(rf"(?<![\w-]){re.escape(slug)}(?![\w-])", message, re.I))
 
 
+def fold_parts(message: str) -> int:
+    """The parts a start's `Fold:` line names, split at commas and semicolons; 0 without the line."""
+    found = FOLD.search(message)
+    return len([p for p in re.split(r"[;,]", found.group(1)) if p.strip()]) if found else 0
+
+
+def fold_refusal(message: str, rule: CoordinationRule) -> Optional[str]:
+    parts = fold_parts(message)
+    if parts <= rule.fold_parts:
+        return None
+    return (f"denied: the start's Fold: line names {parts} parts and a fold takes at most {rule.fold_parts} "
+            f"(coordination.fold_parts): split the fold into folds of {rule.fold_parts} parts or fewer, one start each.")
+
+
 def decide(data: dict, rule: CoordinationRule, board: str) -> Optional[str]:
+    """None to let the message go, else the refusal: the board's, then the fold cap's."""
+    message = common.text(common.tool_input(data).get("message"))
+    return board_refusal(data, rule, board) or (fold_refusal(message, rule) if common.start_name(message, rule) not in (None, rule.coordinator) else None)
+
+
+def board_refusal(data: dict, rule: CoordinationRule, board: str) -> Optional[str]:
     """None to let the message go, else the refusal."""
     message = common.text(common.tool_input(data).get("message"))
     name = common.start_name(message, rule)
@@ -125,8 +146,13 @@ def main(argv=None) -> int:
     if why:
         print(why, file=sys.stderr)
         return 2
-    started = common.start_name(common.text(common.tool_input(data).get("message")), rule)
+    message = common.text(common.tool_input(data).get("message"))
+    started = common.start_name(message, rule)
     if started and started != rule.coordinator:
+        why = common.lane_gate(ns, "start", started, message)
+        if why:
+            print(why, file=sys.stderr)
+            return 2
         fire_prune(ns.project)
     return 0
 

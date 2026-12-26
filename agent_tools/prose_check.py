@@ -33,7 +33,7 @@ def commit_hits(raw: str, extra: prose_tells.Extra) -> List[Hit]:
 def pull_hits(title: str, body: str, extra: prose_tells.Extra) -> List[Hit]:
     """The message rules over a pull request's title (a Conventional Commits subject) and its body."""
     out = [Hit("pull request title", f.line, f.rule, f.text, f.fix)
-           for f in prose_tells.check_message(title, git_comments=False, extra=extra)]
+           for f in prose_tells.check_message(title, git_comments=False, extra=extra, wip=False)]
     return out + [Hit("pull request body", f.line, f.rule, f.text, f.fix)
                   for f in prose_tells.check_message(body, subject=False, git_comments=False, extra=extra)]
 

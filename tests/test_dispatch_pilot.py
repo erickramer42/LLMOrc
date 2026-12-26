@@ -236,7 +236,7 @@ class Stops(unittest.TestCase):
                     if "status" in args:
                         return completed(status)
                     out = self.git(args, **kw)
-                    if "add" in args:
+                    if "worktree" in args and "add" in args:
                         (Path(args[args.index("add") + 3]) / body).write_text("# Gate\n\nHow it keeps the intent.", encoding="utf-8")
                     return out
                 hub = FakeHub()
@@ -427,7 +427,10 @@ class Retry(unittest.TestCase):
         self.assertEqual(calls[-1][-1], "origin/dispatch/x")
         calls.clear()
         dispatch_job.make_worktree(self.cfg, job(kind="task", retry="resume", round=1), run)
-        self.assertEqual(calls[-1][-1], "dispatch/x")
+        add = next(c for c in calls if "add" in c)
+        self.assertEqual(add[-1], "dispatch/x")
+        self.assertEqual(calls[calls.index(add) + 1:][0][-2:], ["origin", "dispatch/x"])
+        self.assertEqual(calls[-1][-3:], ["merge", "--ff-only", "origin/dispatch/x"])
 
     def test_an_earlier_worktree_with_work_or_a_lock_is_never_removed(self):
         old = self.root / "old"
@@ -621,7 +624,7 @@ class Events(unittest.TestCase):
     def test_the_pass_over_a_pull_request_ends_with_the_dispatch_step(self):
         proj = mock.Mock()
         proj.name = "demo"
-        quiet = {name: mock.Mock(return_value="") for name in ("_ready", "_signed", "_armed")}
+        quiet = {name: mock.Mock(return_value="") for name in ("_ready", "_signed", "_armed", "_arm_approved")}
         with mock.patch.multiple(pr_watch, _withdraw_superseded=mock.Mock(return_value=[]), _next=mock.Mock(return_value="next"),
                                  **quiet),                 mock.patch.object(pr_watch.pr_ready, "skips", return_value=False),                 mock.patch.object(pr_watch.pr_ready, "after_ready"),                 mock.patch.object(pr_watch.pr_ready, "step", return_value=""),                 mock.patch.object(pr_watch.pr_lane, "step", return_value=""),                 mock.patch.object(dispatch_event, "step", return_value="; dispatch #7: armed") as step:
             line = pr_watch._step_after(mock.Mock(), proj, mock.Mock(), {"number": 7, "head": HEAD}, {}, False)
@@ -667,8 +670,8 @@ class ArmHold(unittest.TestCase):
         self.assertFalse(self.handle(other, job(state="armed"))["hand_armed"])
 
     def test_an_overlap_hold_and_a_safety_pull_request_keep_their_own_states(self):
-        both = FakeHub(raw_pull(), raw_pull(number=8, files=("src/a.py",)))
-        dispatch_state.write(self.cfg.state_dir, job(item="y", pr=8))
+        both = FakeHub(raw_pull(), raw_pull(number=6, files=("src/a.py",)))
+        dispatch_state.write(self.cfg.state_dir, job(item="y", pr=6))
         self.assertEqual(self.handle(both, job())["state"], "held")
         safety = FakeHub(raw_pull(files=("src/safe/x.py",), body="Design intent: x"))
         safety.pulls[8] = raw_pull(number=8, files=("src/safe/x.py",))

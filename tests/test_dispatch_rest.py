@@ -95,7 +95,7 @@ class Calls(unittest.TestCase):
         m.feed(assistant("m1", 1, "Bash", {"command": "find / -name a"}, call_id="c1"), 0.0)
         trip = m.tripped(31 * MIN)
         self.assertEqual(trip.call, 'Bash {"command": "find / -name a"}')
-        with mock.patch("tasks.dispatch_run._holder", return_value=None):
+        with mock.patch("tasks.dispatch_run.build_holder", return_value=None):
             self.assertEqual(dispatch_run._stopped(mock.Mock(), record(kind="fix"), trip)["stop_call"], trip.call)
         m.feed(tool_done("c1"), 32 * MIN)
         self.assertEqual(m.calls, {})

@@ -12,11 +12,13 @@ from agent_tools import (
     parity,
     parity_config,
     precheck,
+    precheck_caps,
     precheck_hook,
     precheck_known,
     precheck_pass,
     precheck_skip,
     push_notice,
+    review,
     trunk,
 )
 from agent_tools.cli_lanes import _json, _lane_project
@@ -53,7 +55,7 @@ def precheck_command(args) -> int:
             results = [precheck.Result("trunk", "note", [n]) for n in trunk_notes]
             results += precheck.check(repo, spec, compile_db=compile_db, test_paths=test_paths,
                                       generated=generated, checks=section.get("checks"), ui_sources=ui, ui_flows=flows,
-                                      screens=section.get("screens"))
+                                      screens=section.get("screens"), caps=precheck_caps.options(section))
             results += extra(repo, spec, results) if extra else []
             results += open_claims.precheck_results(repo, spec, proj.github if proj else repo)
             results += _blast_radius(repo, spec, proj)
@@ -102,7 +104,7 @@ def pre_push_check(proj, repo: str, compile_db: str | None = None):
     def checked(pushed):
         return precheck_hook.pre_push(repo, pushed, compile_db, test_paths=tuple(section.get("test_paths", ())),
                                       generated=generated, checks=section.get("checks"), extra=extra, ui_sources=ui,
-                                      ui_flows=flows, screens=section.get("screens"))
+                                      ui_flows=flows, screens=section.get("screens"), caps=precheck_caps.options(section))
 
     return scope, checked
 
@@ -144,12 +146,20 @@ def _gh(argv):
 
 
 def _precheck_project(args):
-    try:
+    if args.project:
         return _lane_project(args.project, github=False)
-    except lane_config.LaneConfigError:
-        if args.repo and not (args.install_hook or args.pre_push):
-            return None
-        raise
+    try:
+        here = review.project_of_checkout(args.repo or ".")
+    except review.ReviewError as exc:
+        raise lane_config.LaneConfigError(str(exc)) from None
+    if here is not None:
+        return here
+    skipping = getattr(args, "owner_skip", None) is not None or getattr(args, "owner_skip_clear", False)
+    if args.repo and skipping and not getattr(args, "install_hook", False):
+        return None
+    if args.repo:
+        raise lane_config.LaneConfigError(f"{args.repo} is in no projects.json project: pass --project")
+    return _lane_project(None, github=False)
 
 
 def _install_hook(args, repo: str, project: str) -> int:

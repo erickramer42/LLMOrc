@@ -27,6 +27,7 @@ HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 RANGE_NAME = re.compile(r"^measurements-(\d+)-(\d+|on)\.md$")
 SHA = re.compile(r"[0-9a-f]{40}")
 PENDING = "pending"
+OLD_LAYOUT = re.compile(rf"^{FOLDER}/0002(?:-[^/]+\.md|/[^/]+)$")
 FIX_SPLIT = "split it out into its own commit"
 
 
@@ -219,6 +220,8 @@ def _registration(root: Path, sha: str, ident: str) -> list[str]:
     if code != 0:
         return [f"cannot read {short}'s diff: fetch full history (git fetch --unshallow)"]
     files = parse_diff(text)
+    if any(OLD_LAYOUT.match(path) for path in files):
+        return _old_registration(files, short, ident)
     out, touched, text_at_sha, bulleted = [], False, "", False
     new_files = [p.rsplit("/", 1)[-1] for p, d in files.items()
                  if p.startswith(f"{FOLDER}/measurements-") and d.status == "new"]
@@ -253,6 +256,20 @@ def _registration(root: Path, sha: str, ident: str) -> list[str]:
     if touched and not (re.search(r"^Prediction\b", text_at_sha, re.M) and re.search(r"^Ship rule\b", text_at_sha, re.M)):
         out.append(f"{ident} at {short} has no Prediction or no Ship rule line: a prediction and its ship rule are in the "
                    f"registration commit, before any sample")
+    return out
+
+
+def _old_registration(files: dict, short: str, ident: str) -> list[str]:
+    """A registration made before the docs/decisions move, judged by the old layout: the entry sits in the old 0002
+    files and there is no index bullet, so only a stray file (fixtures aside) or a missing prediction or ship rule fails."""
+    out = [f"{short} also changes {path}: a registration holds the entry, its index bullet and STATUS.md only; {FIX_SPLIT}"
+           for path in sorted(files) if not OLD_LAYOUT.match(path) and path not in ALLOWED_BESIDE
+           and not path.startswith("docs/fixtures/")]
+    added = "\n".join(t for path, d in files.items() if OLD_LAYOUT.match(path) for _, t in d.added)
+    if not (re.search(r"^[#*\s]*Predictions?\b", added, re.M | re.I)
+            and re.search(r"^[#*\s]*(?:(?:Ship|Decision) rules?|What it decides)\b", added, re.M | re.I)):
+        out.append(f"{ident} at {short} adds no Prediction or no Ship rule line to the old 0002 files: a prediction and its "
+                   f"ship rule are in the registration commit, before any sample")
     return out
 
 

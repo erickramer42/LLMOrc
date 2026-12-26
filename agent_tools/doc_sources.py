@@ -261,9 +261,13 @@ def unittest_count(ctx: Ctx, start: str) -> int | None:
 
 
 def count_source(ctx: Ctx, entry: dict) -> tuple[int | None, str]:
-    """The number the tree gives for a count claim and what it counts: files by glob, or the tests unittest discovers in a folder."""
+    """The number the tree gives for a count claim and what it counts: files by glob, headings that match a pattern in globbed files, or the tests unittest discovers in a folder."""
     if entry.get("count") == "files":
         return sum(matches(p, entry["paths"]) for p in ctx.tracked), f"files under {', '.join(entry['paths'])}"
+    if entry.get("count") == "headings":
+        rx = re.compile(entry["pattern"], re.MULTILINE)
+        files = [p for p in ctx.tracked if matches(p, entry["paths"])]
+        return sum(len(rx.findall(ctx.read(p))) for p in files), f"headings matching {entry['pattern']} under {', '.join(entry['paths'])}"
     key = f"unittest:{entry['dir']}"
     if key not in ctx.cache:
         ctx.cache[key] = unittest_count(ctx, entry["dir"])

@@ -95,24 +95,37 @@ def denied(pid: int) -> bool:
 
 
 def start_time(pid: int) -> int | None:
-    """The process's start time in OS ticks, or None when it cannot be read; a reused pid has another one."""
+    """The process's start time, or None when it cannot be read; a reused pid has another one. Windows: GetProcessTimes
+    ticks; elsewhere `posix_start_time`."""
     if pid <= 0:
         return None
-    if os.name == "nt":
-        kernel = ctypes.windll.kernel32
-        handle = kernel.OpenProcess(0x1000, False, pid)
-        if not handle:
-            return None
-        stamps = (ctypes.c_ulonglong * 4)()
-        try:
-            ok = kernel.GetProcessTimes(handle, *(ctypes.byref(stamps, 8 * i) for i in range(4)))
-            return int(stamps[0]) if ok else None
-        finally:
-            kernel.CloseHandle(handle)
+    if os.name != "nt":
+        return posix_start_time(pid)
+    kernel = ctypes.windll.kernel32
+    handle = kernel.OpenProcess(0x1000, False, pid)
+    if not handle:
+        return None
+    stamps = (ctypes.c_ulonglong * 4)()
     try:
-        fields = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()
-        return int(fields[19])
-    except (OSError, IndexError, ValueError):
+        ok = kernel.GetProcessTimes(handle, *(ctypes.byref(stamps, 8 * i) for i in range(4)))
+        return int(stamps[0]) if ok else None
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def posix_start_time(pid: int, run=subprocess.run, proc: Path = Path("/proc")) -> int | None:
+    """Linux: /proc/<pid>/stat field 22, ticks since boot; with no /proc (macOS, the BSDs): ps lstart, read in the C
+    locale, as epoch seconds; None when neither can be read."""
+    if proc.is_dir():
+        try:
+            return int((proc / str(pid) / "stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()[19])
+        except (OSError, IndexError, ValueError):
+            return None
+    try:
+        out = run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, timeout=10, check=False,
+                  env={**os.environ, "LC_ALL": "C"})
+        return int(time.mktime(time.strptime(" ".join(out.stdout.split()), "%a %b %d %H:%M:%S %Y")))
+    except (OSError, subprocess.SubprocessError, ValueError, OverflowError):
         return None
 
 

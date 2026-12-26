@@ -67,6 +67,14 @@ class Report(NamedTuple):
     dead: List[dead_code.Dead] = []
 
 
+class Change(NamedTuple):
+    path: str
+    line: int
+    kind: str
+    old: str = ""
+    new: str = ""
+
+
 class Result(NamedTuple):
     cfg: Config
     name: str
@@ -76,7 +84,7 @@ class Result(NamedTuple):
     sha: str
     worktree: str
     dropped: Dict[str, str] = {}
-    pinned: int = 0
+    changes: Tuple[Change, ...] = ()
     kind: str = "prose"
     docfix: Tuple[int, int] = (0, 0)
 
@@ -204,6 +212,57 @@ def apply_pins(wt: Path, stale: stale_pins.Stale, allowed: List[str]) -> Dict[st
     return changed
 
 
+HUNK = re.compile(r"@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+KINDS = {"keyboard": "characters a US keyboard cannot type replaced with their keyboard form",
+         "string": "a string a hunk renamed, followed in a test",
+         "both": "both of those on one line"}
+
+
+def _kind(old: str, new: str) -> Tuple[str, str, str]:
+    """(kind, old string, new string) of one changed line: the keyboard fix, a followed string, or both."""
+    typed = mechanical(old)
+    if typed != old and typed == new:
+        return "keyboard", "", ""
+    for was, now, kind in ((old, new, "string"), (typed, new, "both")):
+        a, b = stale_pins._pair(was, now)
+        if a:
+            return kind, a, b
+    return "other", "", ""
+
+
+def diff_changes(diff: str) -> Tuple[Change, ...]:
+    """One Change per line a commit's zero-context diff changes, named by kind from the line pair itself."""
+    out: List[Change] = []
+    path, header, start = "", False, 0
+    gone: List[str] = []
+    came: List[str] = []
+
+    def close() -> None:
+        for n, new in enumerate(came):
+            paired = len(gone) == len(came)
+            out.append(Change(path, start + n, *(_kind(gone[n], new) if paired else ("other", "", ""))))
+        gone.clear()
+        came.clear()
+
+    for line in diff.splitlines():
+        if line.startswith("diff --git ") or line.startswith("@@"):
+            close()
+        if line.startswith("diff --git "):
+            header = True
+        elif header and line.startswith("+++ "):
+            path = line[4:].removeprefix("b/")
+        elif line.startswith("@@"):
+            header = False
+            match = HUNK.match(line)
+            start = int(match.group(2)) if match else 0
+        elif not header and line[:1] == "-":
+            gone.append(line[1:])
+        elif not header and line[:1] == "+":
+            came.append(line[1:])
+    close()
+    return tuple(out)
+
+
 def screen(files: List[str], cfg: Config) -> Tuple[List[str], Dict[str, str]]:
     """(kept, dropped): the files a fix may change, at most cfg.max_files, and each other file with its reason."""
     patterns = [(g, _glob(g)) for g in cfg.exclude]
@@ -271,12 +330,14 @@ def run(proj: Project, cfg: Config, apply: bool, today: str, kind: str = "prose"
             fixed = {path: by_chars.get(path, 0) + by_pins.get(path, 0) for path in sorted(by_chars.keys() | by_pins.keys())}
             message = BOTH_MESSAGE if by_chars and by_pins else PIN_MESSAGE if by_pins else MESSAGE
         branch = sha = ""
+        changes: Tuple[Change, ...] = ()
         if fixed:
             branch, sha = land(proj, wt, cfg, today, sorted(fixed), message, kind)
             keep = True
+            changes = diff_changes(proj.git("-c", "core.quotePath=false", "diff", "-U0", "--no-renames", "--no-color", "HEAD~", "HEAD", cwd=wt))
             report = gather(wt, proj.name, cfg, base, "HEAD")
         return Result(cfg, proj.name, report._replace(dead=dead), fixed, branch, sha, str(wt) if keep else "", dropped,
-                      sum(by_pins.values()) if apply else 0, kind, docfix)
+                      changes, kind, docfix)
     finally:
         if not keep:
             proj.git("worktree", "remove", "--force", str(wt), ok=(0, 128))
@@ -302,6 +363,19 @@ def _section(title: str, items: List[str], note: str = "") -> List[str]:
     return out + [""]
 
 
+def _changed(changes: Tuple[Change, ...]) -> List[str]:
+    """The Fixed lines of a prose branch, built from the commit's diff: a count per kind, then each changed line."""
+    kinds = {k: sum(c.kind == k for c in changes) for k in (*KINDS, "other")}
+    parts = [f"{n} {KINDS.get(k, 'changed another way')}" for k, n in kinds.items() if n]
+    out = [f"{len(changes)} lines in {len({c.path for c in changes})} files: " + "; ".join(parts) + "."]
+    for c in changes[:LIST_CAP]:
+        what = f" {_shown(c.old)!r} to {_shown(c.new)!r}" if c.kind in ("string", "both") else ""
+        out.append(f"- `{c.path}:{c.line}` {c.kind}{what}")
+    if len(changes) > LIST_CAP:
+        out.append(f"- ... {len(changes) - LIST_CAP} more: git diff the branch for each")
+    return out
+
+
 def body(result: Result, apply: bool) -> str:
     """The pull request body: what the branch fixes, then what is left for a hand fix."""
     rep, cfg = result.report, result.cfg
@@ -316,9 +390,7 @@ def body(result: Result, apply: bool) -> str:
         head.append(f"{count} doc lines in {len(result.fixed)} files: a path a rename moved, a flag or subcommand the CLI renamed, "
                     f"a count the check computed. Each fix cleared its finding, and the doc check, docs_lint and docs_map pass after it.")
     elif result.fixed:
-        head.append(f"{count} lines in {len(result.fixed)} files: characters a US keyboard cannot type replaced with their "
-                    f"keyboard form (ellipsis, curly quotes, odd spaces, minus sign), outside code spans."
-                    + (f" {result.pinned} of them are test lines that held a string a hunk renamed, now the new string." if result.pinned else ""))
+        head += _changed(result.changes)
     else:
         head.append("Nothing: no finding had a mechanical fix." if apply else "Nothing yet: this was a dry run, and --apply makes the branch.")
     if result.dropped:
@@ -353,17 +425,11 @@ def digest(result: Result, apply: bool) -> List[str]:
     return [line, "no branch: no finding had a mechanical fix" if apply else "dry run: --apply makes the branch"]
 
 
-def schtask(project: str, python: str, package: str) -> str:
-    """The schtasks line that runs the nightly drift pass, quotes escaped as in docs/usage.md; printed, never registered."""
-    run = f'conhost.exe --headless \\"{python}\\" \\"{package}\\" weekly-cleanup {project} --days 1 --pr'
-    return f'schtasks /Create /TN "llmorch drift-prs {project}" /SC DAILY /ST 02:00 /F /TR "{run}"'
-
-
 def main(args) -> int:
     """Exit 0 when the cleanup ran, whatever it found; 2 when the project or checkout cannot be used."""
     if getattr(args, "install", False):
-        print(schtask(args.project, sys.executable, str(Path(__file__).resolve().parent)))
-        return 0
+        from tasks import job_install
+        return job_install.command("weekly-cleanup", args.project, args.apply, getattr(args, "os", None))
     try:
         proj = load_project(args.project)
         cfg = config(proj, args.days)

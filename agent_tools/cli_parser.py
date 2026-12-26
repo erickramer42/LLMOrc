@@ -148,8 +148,19 @@ def _add_range_commands(sub) -> None:
     wc.add_argument("--apply", action="store_true", help="commit the mechanical prose fixes on a new branch in a worktree; never pushes")
     wc.add_argument("--pr", action="store_true", help="with the fixes: push the branch, open the pull request unarmed (skipped while a drift pull request is open), tell the inbox what is left, remove the worktree")
     wc.add_argument("--kind", choices=("prose", "dead-code", "docs"), default="prose", help="the one fix kind on the branch: prose (keyboard characters, renamed pins), docs (a moved path, a renamed flag or subcommand, a drifted count, each only when its finding clears) or dead-code (static functions nothing references and unused includes, kept when the unit still compiles; needs weekly_cleanup.compile_db or compile_cmd)")
-    wc.add_argument("--install", action="store_true", help="print the schtasks line for a nightly drift pass; registers nothing")
+    wc.add_argument("--install", action="store_true", help="print the job of a nightly drift pass at 02:00 (task XML, a systemd user timer with a crontab line, or a launchd plist), run nothing; with --apply, register it on this machine")
+    wc.add_argument("--os", choices=("windows", "linux", "macos"), help="with --install: the target OS (default: this one)")
     wc.add_argument("--body-file", help="write the pull request body here instead of printing it")
+    sw = sub.add_parser("sweeps", help="Scheduled headless cleanup sweeps from the project's sweeps block: run one with its skip rules, open the pull requests of pushed sweep branches, print the per-OS schedule; registers nothing")
+    sw.nested = sw.add_subparsers(dest="sweeps_cmd", required=True)
+    swr = sw.nested.add_parser("run", help="run one sweep headless unless a skip rule holds, then open the pull requests of unopened sweep branches")
+    swr.add_argument("name", help="the sweep's name in the project's sweeps.entries")
+    swo = sw.nested.add_parser("open-prs", help="open a pull request for each pushed sweep branch that has none, through sweeps.land")
+    swi = sw.nested.add_parser("install", help="print the scheduled jobs for one OS (Windows task XML and schtasks lines, systemd user units and a crontab line, a launchd plist); registers nothing")
+    swi.add_argument("--os", choices=("windows", "linux", "macos"), help="the target OS (default: this one)")
+    swi.add_argument("--out", help="also write each file here in its OS's encoding (task XML as UTF-16 LE with a BOM)")
+    for each in (swr, swo, swi):
+        each.add_argument("--project", required=True, help="the projects.json project with a sweeps block")
     br = sub.add_parser("backup-remote", help="Pair a project with a backup git host: a bare repository there mirroring GitHub on a cron line, a backup remote and two push URLs in the clone; a dry run unless --apply")
     br.add_argument("--project", required=True, help="the projects.json project (needs github)")
     br.add_argument("--host", required=True, help="the backup host, such as user@backup-host")
@@ -240,6 +251,14 @@ def _add_lane_commands(sub) -> None:
                                             "state, verify slot and running precheck, read only")
     ls.add_argument("lane", help="the lane's row in the coordination table")
     ls.add_argument("--project", help="the projects.json project (default: the one with github)")
+    lg = sub.add_parser("lane-gate", help="What the start and clear hooks ask: `start` reads the start text on stdin and "
+                                          "refuses work another lane holds or several pull requests or branches with no "
+                                          "Fold: line; `clear` refuses a lane's unpushed or uncommitted work. Exit 0 passes, "
+                                          "2 refuses, 3 could not read the lanes")
+    lg.add_argument("gate", choices=("start", "clear"))
+    lg.add_argument("--lane", required=True, help="the lane's name")
+    lg.add_argument("--project", required=True, help="the projects.json project")
+    lg.add_argument("--projects-file", help="the projects.json to read (default: the checkout's)")
     la = sub.add_parser("lanes", help="One line per lane and per worktree no lane names: branch and push "
                                       "state, uncommitted changes, verify slot or queue place, newest log, "
                                       "precheck, pull request and CI, read only")
@@ -257,7 +276,8 @@ def _add_lane_commands(sub) -> None:
     pr.add_argument("--apply", action="store_true", help="remove each worktree and delete each branch the dry run lists")
     pr.add_argument("--branch", help="only this branch")
     pr.add_argument("--remote", action="store_true", help="also delete the origin branch of each branch no pull request names whose tip the trunk holds")
-    pr.add_argument("--install", action="store_true", help="print the nightly scheduled task and the land hook line; registers nothing")
+    pr.add_argument("--install", action="store_true", help="print the nightly scheduled task and the land hook line; with --apply, register the task on this machine")
+    pr.add_argument("--os", choices=("windows", "linux", "macos"), help="with --install: the target OS (default: this one)")
     td = sub.add_parser("tidy", help="Clutter agents leave: untracked files at the repository root, idle worktrees and "
                                      "expired out folder files, a dry run by default")
     td.add_argument("--project", help="the projects.json project (default: the one with github)")
@@ -268,7 +288,8 @@ def _add_lane_commands(sub) -> None:
     td.add_argument("--prune", action="store_true", help="instead: worktrees and local branches whose pull request is merged or closed (the prune command's rules; --apply removes them)")
     td.add_argument("--branch", help="with --prune: only this branch")
     td.add_argument("--remote", action="store_true", help="with --prune: also delete the origin branch of each branch no pull request names whose tip the trunk holds")
-    td.add_argument("--install", action="store_true", help="print the nightly scheduled task (tidy --scheduled --apply) and the land hook line; registers nothing")
+    td.add_argument("--install", action="store_true", help="print the nightly scheduled task (tidy --scheduled --apply) and the land hook line; with --apply, register the task on this machine")
+    td.add_argument("--os", choices=("windows", "linux", "macos"), help="with --install: the target OS (default: this one)")
     td.add_argument("--scheduled", action="store_true", help="the nightly pass: finished worktrees and their local and origin branches, "
                                                               "kept when dirty, unpushed, stashed or held by a live lane, session, running dispatch job or build lock; "
                                                               "never main, dev or the default branch, never --force, never reap; --apply removes them")
@@ -515,8 +536,9 @@ def _add_verify_commands(sub) -> None:
                                          "pull request's diff, plus one, and who claims which")
     an.add_argument("--project", help="the projects.json project (default: the one with github)")
     an.add_argument("--repo", help="the project's clone, holding GitHub's main (default: the project's root)")
-    an.add_argument("--branch", default="main", help="the branch whose ADRs are taken (default main)")
-    an.add_argument("--dir", default="docs/adr", help="the folder of ADR files (default docs/adr)")
+    an.add_argument("--branch", help="the branch whose ADRs are taken (default: the project's dispatch trunk, else main)")
+    an.add_argument("--dir", action="append", help="a folder of ADR files, repeatable (default docs/decisions and "
+                                               "docs/adr)")
     ur = sub.add_parser("ui-run", help="Build an app tree in its worktree, run its desktop app offscreen or its CLI on "
                                        "mock:// and replay:// (never a real adapter), with per-worktree settings, "
                                        "stopped by PID")
@@ -552,6 +574,23 @@ def _add_batch_command(sub) -> None:
     ba.add_argument("--apply", action="store_true", help="merge and verify (default: a dry run)")
 
 
+def _add_lane_open_command(sub) -> None:
+    ln = sub.add_parser("lane", help="`open` runs the start gate on the start file, sets the lane's row, opens the "
+                                     "session in a terminal tab from lanes.json launch (wt.exe on Windows) and records "
+                                     "its pid; `close` refuses unless the row reads idle and the lane holds nothing "
+                                     "unpushed or uncommitted, then stops only the recorded pid and marks the row cleared")
+    ln.add_argument("action", choices=("open", "close"))
+    ln.add_argument("lane", help="the lane's row in the coordination table")
+    ln.add_argument("--project", help="the projects.json project (default: the one with github)")
+    ln.add_argument("--model", help="open: the session's model, as the client takes it")
+    ln.add_argument("--effort", help="open: the session's effort level")
+    ln.add_argument("--start-file", help="open: the start text, opening 'You are <lane>'")
+    ln.add_argument("--task", help="open: the row's task cell (default: the start's text after 'one task:')")
+    ln.add_argument("--cwd", help="open: the session's folder (default: the project root)")
+    ln.add_argument("--dry-run", action="store_true", help="print the gate's answer, the row diff and the launch; "
+                                                           "write, launch and stop nothing")
+
+
 def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     """The command line's parser and its subcommands' names."""
     parser = argparse.ArgumentParser(prog="python -m agent_tools",
@@ -563,6 +602,7 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     _add_range_commands(sub)
     _add_pr_commands(sub)
     _add_lane_commands(sub)
+    _add_lane_open_command(sub)
     _add_report_commands(sub)
     _add_project_commands(sub)
     _add_board_commands(sub)

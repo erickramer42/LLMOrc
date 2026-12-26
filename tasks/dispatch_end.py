@@ -190,9 +190,12 @@ def person_problem(cfg: Config, hub: Hub, pull: Pull) -> Optional[str]:
 
 
 def overlapping(pull: Pull, others: List[Pull]) -> Optional[int]:
-    """The number of another open job pull request that changes one of the same files, or that could not be read."""
+    """The number of a lower-numbered open job pull request that changes one of the same files, or that could not be read.
+    Merge order is kept as pr_ready.overlap_why keeps it: only the lower number holds, so of two overlapping pull
+    requests the lower one arms and the higher one waits, and the two never hold each other."""
     mine = set(pull["files"])
-    return next((o["number"] for o in others if o["number"] != pull["number"] and (o.get("unread") or mine & set(o["files"]))), None)
+    return next((o["number"] for o in sorted(others, key=lambda o: o["number"])
+                 if o["number"] < pull["number"] and (o.get("unread") or mine & set(o["files"]))), None)
 
 
 def others(hub: Hub, records: List[dict], rec: dict) -> List[Pull]:
@@ -464,12 +467,12 @@ def find_pull(cfg: Config, hub: Hub, rec: dict) -> bool:
     return True
 
 
-def adopt(cfg: Config, hub: Hub, rec: dict, pull: Pull, rewrite: bool = False) -> bool:
+def adopt(cfg: Config, hub: Hub, rec: dict, pull: Pull, rewrite: bool = False, look: bool = False) -> bool:
     """A head the job did not push becomes the record's when the job's last push is still a commit of the pull request under
     it, so someone pushed on top of the job's work: the record keeps each such head in `adopted` and is written, and every
     check then runs at the new head. False when the head is the record's, or the job's push is gone from the pull request (a
     rewrite), or the commits cannot be read. With `rewrite`, a person's `dispatch fix`, a rewritten head is adopted too and
-    the record says so in `rewritten`."""
+    the record says so in `rewritten`. With `look` the record is changed in memory only and nothing is written."""
     if not rec.get("head") or pull["head"] == rec["head"]:
         return False
     try:
@@ -482,15 +485,16 @@ def adopt(cfg: Config, hub: Hub, rec: dict, pull: Pull, rewrite: bool = False) -
     if not on_top:
         rec["rewritten"] = True
     rec.update(head=pull["head"], adopted=[*(rec.get("adopted") or []), pull["head"]])
-    dispatch_state.write(cfg.state_dir, rec)
+    if not look:
+        dispatch_state.write(cfg.state_dir, rec)
     return True
 
 
 def rereadable(rec: dict) -> bool:
-    """Whether a blocked record's block is one its pull request can lift by itself: the fix-round cap, a moved head, or an arm
+    """Whether a blocked record's block is one its pull request can lift by itself: the fix_rounds or round cap, a moved head, or an arm
     GitHub refused. Any other block (a job that skipped the draft, a safety gap, a second fault) waits for a person."""
     note = str(rec.get("note") or "")
-    return bool(rec.get("pr")) and (rec.get("stop") == "fix_rounds" or note.startswith(REREAD))
+    return bool(rec.get("pr")) and (rec.get("stop") in ("fix_rounds", dispatch_state.ROUND_CAP) or note.startswith(REREAD))
 
 
 def handle(cfg: Config, hub: Hub, rec: dict, others: List[Pull], rewrite: bool = False, look: bool = False) -> Dict[str, object]:
@@ -503,7 +507,9 @@ def handle(cfg: Config, hub: Hub, rec: dict, others: List[Pull], rewrite: bool =
         return {"state": "unverified", "note": f"GitHub could not be read: {exc}"}
     if pull["state"] in ("MERGED", "CLOSED"):
         return {"state": pull["state"].lower(), "note": None}
-    took = adopt(cfg, hub, rec, pull, rewrite)
+    if look:
+        rec = dict(rec)
+    took = adopt(cfg, hub, rec, pull, rewrite, look)
     out = _text_held(cfg, hub, rec, pull, look) or _trouble(cfg, hub, pull) or (
         {} if look else _draft(cfg, hub, rec, pull) if pull["draft"] else settle(cfg, hub, rec, pull, others))
     return {**out, "head": rec["head"], "adopted": rec["adopted"]} if took else out

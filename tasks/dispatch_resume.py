@@ -1,11 +1,20 @@
 """The resume of a job whose runner died, in its own worktree, before the one automatic retry (ADR-0143)."""
 
 import subprocess
-import sys
 from pathlib import Path
 from typing import Callable, List, Optional, Set
 
-from tasks import dispatch_end, dispatch_gate, dispatch_hold, dispatch_job, dispatch_run, dispatch_state, stop_writes
+from tasks import (
+    dispatch_cap,
+    dispatch_end,
+    dispatch_gate,
+    dispatch_hold,
+    dispatch_job,
+    dispatch_run,
+    dispatch_state,
+    dispatch_strand,
+    stop_writes,
+)
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_notify import notifier
@@ -13,10 +22,8 @@ from tasks.dispatch_notify import notifier
 Say = Callable[[str], None]
 CRASH = "Traceback (most recent call last)"
 AUTO = ("fresh", "resume")
-KEPT = ("only", "owner_note", "extra_round", "question", "answer", "by_lean", "continued", "resume_note", "avoid_call")
-REPO = Path(__file__).resolve().parent.parent
-TASK = "llmorch dispatch-resume {project}"
-DELAY = "0002:00"
+KEPT = ("only", "owner_note", "extra_round", "question", "answer", "by_lean", "continued", "resume_note", "avoid_call",
+        "block_note", "landed_head", "body", "lock_retry")
 
 
 def lost(records: List[dict]) -> List[dict]:
@@ -41,8 +48,9 @@ def _branch_of(tree: str, run: Callable) -> str:
 
 
 def refusal(cfg: Config, hub: Hub, rec: dict, records: List[dict], run: Callable) -> str:
-    """Why the lost job is not resumed, so the one automatic retry and then the block take it as before; empty when it is."""
-    if (rec.get("resumes") or 0) >= cfg.resume_max:
+    """Why the lost job is not resumed, so the one automatic retry and then the block take it as before; empty when it is.
+    resume_max counts the resumes of the item's whole lineage, so a retry or restart between them starts no new count."""
+    if dispatch_state.resumes_run(records, rec["item"]) >= cfg.resume_max:
         return f"resumed {cfg.resume_max} times already (resume_max)"
     if crashed(cfg, rec):
         return "its runner ended on its own error"
@@ -84,7 +92,7 @@ def resume_one(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: di
             dispatch_end.disarm_confirmed(hub, rec["pr"])
         except dispatch_end.NotUnarmed as exc:
             return f"{rec['item']}: not resumed: {exc}"
-    count = (rec.get("resumes") or 0) + 1
+    count = dispatch_state.resumes_run(records, rec["item"]) + 1
     new = dispatch_state.new_record(rec["item"], rec["kind"], rec["text"], rec["model"], rec["effort"], rec["safety"],
                                     rec["area"], rec["round"] + 1, rec.get("intent"), rec.get("report", False))
     dispatch_state.carry(new, rec)
@@ -110,6 +118,10 @@ def resume_all(cfg: Config, hub: Hub, records: List[dict], notify: dispatch_run.
     the gate, which the one-retry pass leaves alone. The caller holds the start lock."""
     taken: Set[str] = set()
     for rec in lost(records):
+        if rec.get("pr") and dispatch_cap.reached(cfg, records, rec["item"]):
+            taken.add(rec["item"])
+            say(dispatch_cap.block(cfg, rec, notify, hub))
+            continue
         why = refusal(cfg, hub, rec, records, run)
         if why:
             say(f"{rec['item']}: not resumed: {why}")
@@ -123,22 +135,17 @@ def resume_all(cfg: Config, hub: Hub, records: List[dict], notify: dispatch_run.
     return taken
 
 
-def install_line(project: str, python: str = sys.executable) -> str:
-    """The schtasks command that runs `dispatch resume-lost` two minutes after each logon; printed, never run."""
-    script = REPO / "scripts" / "run_tasks.py"
-    return (f'schtasks /Create /TN "{TASK.format(project=project)}" /SC ONLOGON /DELAY {DELAY} /F /TR '
-            f'"conhost.exe --headless \\"{python}\\" \\"{script}\\" dispatch resume-lost --project {project}"')
-
-
 def command(cfg: Config, say: Say, install: bool = False, hub: Optional[Hub] = None,
             notify: Optional[dispatch_run.Notify] = None, popen: Callable = subprocess.Popen,
             run: Callable = subprocess.run, free: Callable = dispatch_job.free_gb,
-            machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait) -> int:
+            machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait, apply: bool = False,
+            os_name: Optional[str] = None) -> int:
     """`dispatch resume-lost`: each running record with a dead runner made lost, then the resume pass, under the start lock;
-    with install, the logon task's schtasks command printed and nothing run."""
+    with install, the job that runs it two minutes after logon printed for `os_name` and nothing run (with apply,
+    registered here)."""
     if install:
-        say(install_line(cfg.project))
-        return 0
+        from tasks import job_install
+        return job_install.command("dispatch resume-lost", cfg.project, apply, os_name, say=say, run=run)
     why = stop_writes.reason(project=cfg.project, repo=cfg.github) or dispatch_hold.fill_paused(cfg)
     if why:
         say(f"resume-lost starts nothing: {why}")
@@ -147,6 +154,8 @@ def command(cfg: Config, say: Say, install: bool = False, hub: Optional[Hub] = N
         records = dispatch_state.read_all(cfg.state_dir)
         for rec in dispatch_state.reap_lost(cfg.state_dir, records):
             say(f"{rec['item']} lost: its runner died")
-        resume_all(cfg, hub or Hub(cfg.github, acts=cfg.state_dir), records, notify or notifier(cfg), say, popen, run,
+        hub = hub or Hub(cfg.github, acts=cfg.state_dir)
+        dispatch_strand.sweep(cfg, records, hub, say, run)
+        resume_all(cfg, hub, records, notify or notifier(cfg), say, popen, run,
                    free, machine)
     return 0

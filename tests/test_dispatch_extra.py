@@ -25,7 +25,7 @@ class ExtraRound(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.cfg = make_config(Path(self.tmp.name))
+        self.cfg = make_config(Path(self.tmp.name), round_cap=10)
         self.said = []
         self.popen = mock.Mock(return_value=SimpleNamespace(pid=77))
         for n in (1, 2):
@@ -162,7 +162,7 @@ class ExtraRound(unittest.TestCase):
         self.assertEqual(max(self.fixes(), key=lambda r: r["round"])["owner_note"], "")
 
     def test_only_and_note_need_extra_round(self):
-        args = SimpleNamespace(action="fix", target="7", project="demo", only=["a.py:1"], note=None, extra_round=False)
+        args = SimpleNamespace(action="fix", target="7", project="demo", only=["a.py:1"], note=None, extra_round=False, dry_run=False)
         with mock.patch.object(dispatch.dispatch_config, "load", return_value=self.cfg), \
                 mock.patch("sys.stderr"):
             self.assertEqual(dispatch.command(args, self.said.append), 1)
@@ -170,7 +170,7 @@ class ExtraRound(unittest.TestCase):
     def test_a_note_over_the_limit_is_refused_at_the_command_naming_the_limit(self):
         limit = brief_pr.NOTE_LIMIT
         for note, code in (("x" * limit, 0), ("x" * (limit + 1), 1)):
-            args = SimpleNamespace(action="fix", target="7", project="demo", only=None, note=note, extra_round=False)
+            args = SimpleNamespace(action="fix", target="7", project="demo", only=None, note=note, extra_round=False, dry_run=False)
             with mock.patch.object(dispatch.dispatch_config, "load", return_value=self.cfg), \
                     mock.patch.object(dispatch, "handle_pull", return_value=0) as handle, \
                     mock.patch("sys.stderr") as err:

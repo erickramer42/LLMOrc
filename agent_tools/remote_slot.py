@@ -1,0 +1,88 @@
+"""An ssh build slot: the parity build on a Linux host over ssh, back to this machine's slot when the host does not answer."""
+
+import re
+import shlex
+import subprocess
+import time
+from pathlib import Path
+
+from agent_tools import build_lock, mutate_changed, precheck
+
+LOST = 255
+ALIVE_S = 15
+ALIVE_COUNT = 4
+REPORT = ".llmorch-parity-report.json"
+
+
+class Fallback(Exception):
+    """The host cannot take the build; the message says why, and the slot on this machine takes it."""
+
+
+def host(rule, env: dict) -> str:
+    """The user@host the slot's variable holds, empty when it is unset."""
+    return (env.get(rule.host_env) or "").strip()
+
+
+def ssh(rule, where: str, command: str) -> list:
+    """ssh with stdin from /dev/null (-n), a key and never a password prompt, a bound on the connect and on a host that
+    goes quiet (ServerAlive), so a host switched off ends the call instead of holding it."""
+    return ["ssh", "-n", "-o", "BatchMode=yes", "-o", f"ConnectTimeout={rule.connect_timeout_s}",
+            "-o", f"ServerAliveInterval={ALIVE_S}", "-o", f"ServerAliveCountMax={ALIVE_COUNT}", where, command]
+
+
+def run_ssh(argv: list, out=None, timeout: float | None = None) -> int:
+    """The exit of argv run with stdin from /dev/null and its output to `out` (an open file; dropped without one); 124
+    on a timeout, 127 when there is no ssh."""
+    try:
+        return subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=out or subprocess.DEVNULL,
+                              stderr=subprocess.STDOUT, timeout=timeout, check=False).returncode
+    except FileNotFoundError:
+        return 127
+    except subprocess.TimeoutExpired:
+        return 124
+
+
+def probe(rule, where: str, run=None) -> str:
+    """Empty when the host answers a `true` over ssh within the connect bound, else why it is taken as off."""
+    code = (run or run_ssh)(ssh(rule, where, "true"), None, rule.connect_timeout_s + 5)
+    if code == 0:
+        return ""
+    if code in (124, LOST):
+        return f"{where} did not answer over ssh within {rule.connect_timeout_s} s, so it is taken as off"
+    return f"ssh to {where} exited {code}" + (": no ssh on this machine" if code == 127 else "")
+
+
+def build(rule, env: dict, sync: list, src_env: str, body: str, repo: str, log: Path, report: Path, lock,
+          run=None, sync_run=None, say=build_lock.say_stderr, clock=time.time) -> int:
+    """The parity build's exit on the host, its output in `log` and the coverage report it wrote (`REPORT`, beside the
+    tree) copied to `report`. Raises Fallback, before any wait for the slot's place, when the variable is unset, the
+    command runs sudo or the host does not answer; and after, when the copy fails or the host goes quiet. The slot's
+    place is taken with no memory floor: the build runs on the host, so nothing here reads this machine's free memory."""
+    run, sync_run = run or run_ssh, sync_run or precheck.run_process
+    where = host(rule, env)
+    if not where:
+        raise Fallback(f"{rule.host_env} is not set")
+    if "sudo" in re.findall(r"[\w-]+", body):
+        raise Fallback("parity.build runs sudo, which an ssh slot never does")
+    why = probe(rule, where, run)
+    if why:
+        raise Fallback(why)
+    with lock.held(False, f"parity build on {rule.name}", say):
+        senv = {**env, **rule.build_env(clock()), rule.host_env: where, src_env: rule.src}
+        code, out = sync_run(sync, repo, senv)
+        if code:
+            raise Fallback(f"the copy to {where} failed: {mutate_changed._tail(out)}")
+        script = f'cd "{rule.src}" && ( {body} )'
+        with log.open("wb") as handle:
+            code = run(ssh(rule, where, "bash -lc " + shlex.quote(script)), handle)
+        if code == LOST:
+            raise Fallback(f"{where} went quiet over ssh during the build")
+        if code:
+            return code
+        with report.open("wb") as handle:
+            got = run(ssh(rule, where, f'cat "{rule.src}/{REPORT}"'), handle)
+        if got:
+            report.unlink(missing_ok=True)
+        if got == LOST:
+            raise Fallback(f"{where} went quiet over ssh before the coverage report came back")
+        return 0

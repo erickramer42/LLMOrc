@@ -5,7 +5,7 @@ import json
 import subprocess
 import unittest
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
 from unittest import mock
 
 from tasks import dispatch_acts
@@ -99,7 +99,7 @@ class FakeHub:
             raise HubError("network down")
         return self.commit_lists.get(number, [])
 
-    def open_pulls(self) -> List[dict]:
+    def open_pulls(self, base: Optional[str] = None) -> List[dict]:
         self.calls.append("open pulls")
         if self.down:
             raise HubError("network down")
@@ -143,6 +143,10 @@ class FakeHub:
     def edit_body(self, number: int, body: str) -> None:
         self.calls.append(f"body {number}")
         self.pulls[number]["body"] = body
+
+    def draft(self, number: int) -> None:
+        self.calls.append(f"draft {number}")
+        self.pulls[number]["isDraft"] = True
 
     def disarm(self, number: int) -> None:
         self.calls.append(f"disarm {number}")

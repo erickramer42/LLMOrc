@@ -322,7 +322,11 @@ class ConfigTests(ProjectCase):
                  (good | {"min_free_gb": -1}, "min_free_gb is a number of GB"),
                  (good | {"min_free_gb": True}, "min_free_gb is a number of GB"),
                  (good | {"min_free_wait_s": -5}, "min_free_wait_s is a number of seconds"),
-                 (good | {"min_free_wait_s": "10"}, "min_free_wait_s is a number of seconds")]
+                 (good | {"min_free_wait_s": "10"}, "min_free_wait_s is a number of seconds"),
+                 (good | {"per_build_gb": -1}, "per_build_gb is a number of GB"),
+                 (good | {"per_build_gb": True}, "per_build_gb is a number of GB"),
+                 (good | {"ramp_min": -5}, "ramp_min is a number of minutes"),
+                 (good | {"ramp_min": "10"}, "ramp_min is a number of minutes")]
         for section, says in cases:
             with self.subTest(says):
                 self.lanes(section)

@@ -78,6 +78,19 @@ def verified(repo: str, checker: dict, head: str, run: precheck.Runner = prechec
     return _file(common, {"refs": [], "head": head, "top": top, "base": base, "checker": checker})
 
 
+def mutation(repo: str, base: str, head: str, checker: dict, run: precheck.Runner = precheck.run_process) -> Optional[Path]:
+    """The mutation gate's pass file of `head`'s tree and its merge base with `base` under a checker, kept a day so a
+    later push of the same tree skips the run; None when either cannot be read."""
+    try:
+        found = _git(run, repo, ["rev-parse", f"{head}^{{tree}}", "--path-format=absolute", "--git-common-dir"]).splitlines()
+        merge = _git(run, repo, ["merge-base", base, head])
+    except precheck.PrecheckError:
+        return None
+    if len(found) != 2 or not precheck.COMMIT_ID.fullmatch(found[0]) or not precheck.COMMIT_ID.fullmatch(merge):
+        return None
+    return _file(found[1], {"mutate": checker, "tree": found[0], "base": merge})
+
+
 def verify_scope(project: str, queue: str, mode: str, extra: List[str], config: dict, tool_root: str) -> dict:
     """What a batch verify ran: the project, the turn queue, its mode and arguments, a sha256 of the queue's commands
     and environment, and the tool's root."""

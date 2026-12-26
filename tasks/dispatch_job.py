@@ -14,10 +14,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import BinaryIO, Callable, List, NamedTuple, Optional, Tuple
 
-from agent_tools import brief, brief_deep, mutants, turn_route
+from agent_tools import brief, brief_deep, mutants, test_lock, turn_route
 from tasks import dispatch_budget, dispatch_docs, dispatch_env, dispatch_pool, dispatch_readback, dispatch_state
 from tasks.dispatch_config import Config
 from tasks.dispatch_env import Files
+from tasks.dispatch_unpushed import BODY_FILE, dirty
 from tasks.pr_github import JOB_VAR
 
 SILENT = ("Silent terminal: write to the terminal only what the owner must act on; idle notices, CI results, merges "
@@ -38,7 +39,6 @@ BATCH_LAND = ("Land step for this run, replacing any land step above: this job i
               "wait for CI or review.")
 BATCH_BASE = ("This branch starts from {base}, which holds the commits of the earlier items of this batch: {items}. Build on "
               "them; do not redo, revert or rewrite them.")
-BODY_FILE = ".dispatch-body.md"
 DISALLOWED = ("Bash(gh pr merge:*)", "Bash(gh pr ready:*)", "Bash(gh api graphql:*)")
 SAFETY_DISALLOWED = ("Bash(gh pr create:*)",)
 REPORT_DISALLOWED = ("Bash(gh pr create:*)", "Bash(git push:*)", "Bash(git tag:*)")
@@ -59,7 +59,7 @@ TOOL_RULES = ("Tool rules; each of these is denied and costs a turn: write a fil
               f"{RULE_NO_VERIFY}; build and test only through the verify command the brief names (a wrapper it names, "
               "not the script under it), never by calling cmake or another build tool directly. To show a "
               "test fails without your fix, commit the fix first, then check the test against the parent in a second "
-              "worktree (git worktree add) or with git stash push -u -m <tag> and git stash apply; never git checkout "
+              "worktree (git worktree add), removed with git worktree remove --force when the check is done, or with git stash push -u -m <tag> and git stash apply; never git checkout "
               "or git restore over uncommitted work, which is refused.")
 STATE_NOTE = ("The coordination state folder is {path}, already set as ${name} in your environment: read it from there "
               "and never run `find` from a drive or filesystem root to look for it.")
@@ -80,6 +80,7 @@ ENDED = ("The last round of this task ended with no result ({how}), and this wor
          "any uncommitted files. Read its commits and the changed files first, finish what is left and commit it. This is "
          "the one continued round.")
 ENDS = {"lost": "its runner died", "failed": "its client exited with no result"}
+WIP_NOTE = "The last commit on this branch is a WIP stop commit the runner made when the last round stopped: continue from it."
 KEPT_STOP = "uncommitted"
 KEPT = ("The last round of this pull request ended with uncommitted work in this worktree, which the pull request does not "
         "have. Read the changed files first, finish what is left, commit it and push it. This is the one continued round.")
@@ -199,6 +200,8 @@ def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None) -> di
     if cfg.role_env:
         out[cfg.role_env] = lane
     out[DENY_ENV] = str(files.deny)
+    if dispatch_env.wait_dir(files.deny):
+        out[test_lock.WAIT_DIR] = str(dispatch_env.wait_dir(files.deny))
     out.setdefault(turn_route.ENV, "1")
     return out
 
@@ -231,11 +234,19 @@ def _warm(cfg: Config, rec: dict, tree: Path, run: Callable) -> bool:
 
 
 def _forward(cfg: Config, rec: dict, tree: Path, run: Callable) -> None:
-    """A continued fix round's kept worktree moved to its branch's remote head when that is a fast-forward, so a push made on
-    top of the job's work is under the round; a tree that cannot move is left as it is."""
-    with contextlib.suppress(Transient):
+    """A continued or resumed round's worktree moved to its branch's remote head when that is a fast-forward, so a push made on
+    top of the job's work (a lane's commit on a dispatch/* branch) is under the round; a branch with no remote head yet or an
+    unreachable remote leaves the tree as it is, and a tree that has diverged from the remote head is left as it is with
+    one line on stderr, since its later push will not be a fast-forward."""
+    try:
         fetch(cfg, rec["branch"], run)
+    except Transient:
+        return
+    try:
         _git(tree, "merge", "--ff-only", f"origin/{rec['branch']}", run=run)
+    except Transient as exc:
+        print(f"dispatch: {tree} could not be moved to origin/{rec['branch']} ({exc}): its push may not fast-forward",
+              file=sys.stderr)
 
 
 def leftover(tree: Path, run: Callable = subprocess.run) -> bool:
@@ -457,8 +468,7 @@ def make_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Pat
         if not kept.is_dir():
             raise JobError(f"the worktree {kept} of the unfinished round is gone: nothing to resume")
         restore_mutants(kept)
-        if rec["kind"] == "fix":
-            _forward(cfg, rec, kept, run)
+        _forward(cfg, rec, kept, run)
         return kept
     path = cfg.worktree_root / f"{cfg.lane_name}-{dispatch_state.tree_stem(rec)}-{rec['round']}"
     cfg.worktree_root.mkdir(parents=True, exist_ok=True)
@@ -481,6 +491,7 @@ def make_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Pat
         _git(cfg.repo, "worktree", "add", "-B", rec["branch"], str(path), f"origin/{rec['branch']}", run=run)
     elif rec.get("retry") == "resume":
         _git(cfg.repo, "worktree", "add", "-B", rec["branch"], str(path), rec["branch"], run=run)
+        _forward(cfg, rec, path, run)
     elif rec.get("retry") == "fresh":
         fetch(cfg, rec.get("base"), run)
         _git(cfg.repo, "worktree", "add", "-B", rec["branch"], str(path), start, run=run)
@@ -519,14 +530,6 @@ def remove_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> N
     except JobError as exc:
         if "is not a working tree" not in str(exc):
             raise
-
-
-def dirty(tree: Path, run: Callable = subprocess.run) -> bool:
-    """Whether the worktree has a changed or untracked path other than the runner's own body file, skipped only as an untracked
-    file (a tracked or staged body file is work); a status git cannot read counts as one, so the work is kept."""
-    out = run(["git", "-C", str(tree), "status", "--porcelain", "--untracked-files=all"], capture_output=True, text=True,
-              encoding="utf-8", check=False)
-    return out.returncode != 0 or any(ln.strip() and ln.rstrip() != f"?? {BODY_FILE}" for ln in (out.stdout or "").splitlines())
 
 
 def restore_mutants(tree) -> str:
@@ -645,6 +648,7 @@ def continued_note(rec: dict) -> str:
     it ended with uncommitted work its pull request lacks, and what that round said is left when it ended on a `RESUME:` line."""
     stop = rec["continued"]
     text = ENDED.format(how=ENDS[stop]) if stop in ENDS else KEPT if stop == KEPT_STOP else CONTINUED.format(stop=stop)
+    text = f"{text} {WIP_NOTE}" if rec.get("wip") else text
     return f"{text} {LEFT.format(left=rec['resume_note'])}" if rec.get("resume_note") else text
 
 
@@ -680,7 +684,8 @@ def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int
     elif rec.get("resumes"):
         text = f"{text}\n\n{RUNNER_DIED}"
     elif rec.get("retry") == "reuse":
-        text = f"{text}\n\n{RESUMED}"
+        text = f"{text}\n\n{RESUMED}" + (f" {WIP_NOTE}" if rec.get("wip") else "")
+    text = "\n\n".join(x for x in (text, rec.get("block_note")) if x)
     if rec.get("retry") == "reuse" and not rec.get("answer"):
         text = "\n\n".join(x for x in (text, _strays(cfg, rec, tree, run)) if x)
     task.write_text(text, encoding="utf-8")
@@ -960,7 +965,8 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
         lines: "queue.Queue" = queue.Queue()
         threading.Thread(target=_pump, args=(proc.stdout, lines), daemon=True).start()
         threading.Thread(target=_feed, args=(proc.stdin, text.encode("utf-8")), daemon=True).start()
-        trip = _watch(proc, lines, out, monitor, clock, kill, poll_s, lambda: push_branch(tree, rec["branch"], run), waiting,
+        trip = _watch(proc, lines, out, monitor, clock, kill, poll_s, lambda: push_branch(tree, rec["branch"], run),
+                      dispatch_env.reported(files.deny, waiting),
                       lambda: touch(log), pause)
     keep_tail(log)
     try:

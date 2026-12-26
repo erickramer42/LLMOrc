@@ -67,10 +67,13 @@ class FakeGh:
         self.threads = {"issues/5/comments": [], "pulls/5/comments": [], "pulls/5/reviews": [],
                         "issues/5/timeline": []}
         self.dismiss_error = None
+        self.review_threads = []
 
     def __call__(self, args, input=None, capture_output=True, env=None, check=False, timeout=None):
         self.envs.append(env)
         self.paths.append(args[-1])
+        if args[2] == "graphql" and "reviewThreads" in args[4]:
+            return self._threads()
         if args[-1] == "-" and args[3] == "PUT":
             return self._dismiss(int(args[4].split("/")[-2]), json.loads(input.decode("utf-8")))
         if args[-1] == "-":
@@ -110,6 +113,16 @@ class FakeGh:
             return SimpleNamespace(returncode=0, stdout=json.dumps(answer).encode(), stderr=b"")
         answer = (self.commits if "/commits?" in path else
                   [self.pull] if "pulls?state=open" in path else self.pull)
+        return SimpleNamespace(returncode=0, stdout=json.dumps(answer).encode(), stderr=b"")
+
+    def _threads(self):
+        if self.review_threads is None:
+            return SimpleNamespace(returncode=1, stdout=b"", stderr=b"HTTP 502: Bad Gateway")
+        nodes = [{"isResolved": t.get("resolved", False), "path": t.get("path", "core/a.cpp"), "line": t.get("line", 2),
+                  "comments": {"nodes": [{"author": {"login": t.get("author", "someone")}, "body": "Why ten?"}]}}
+                 for t in self.review_threads]
+        answer = {"data": {"repository": {"pullRequest": {"reviewThreads": {
+            "pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}}}}}
         return SimpleNamespace(returncode=0, stdout=json.dumps(answer).encode(), stderr=b"")
 
     def _dismiss(self, review_id, body):

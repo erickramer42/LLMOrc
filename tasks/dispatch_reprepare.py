@@ -5,6 +5,7 @@ from typing import Callable, List, Optional
 
 from tasks import (
     dispatch_canary,
+    dispatch_cap,
     dispatch_end,
     dispatch_gate,
     dispatch_job,
@@ -88,12 +89,18 @@ def memory_retry(cfg: Config, hub: Optional[Hub], records: List[dict], say: Say,
             say(f"{rec['item']}: its prepare restart waits for memory: {waits}")
             continue
         try:
-            say(_again(cfg, hub or Hub(cfg.github, acts=cfg.state_dir), rec, records, "", popen, run, memory=True))
+            say(_again(cfg, hub or Hub(cfg.github, acts=cfg.state_dir), rec, records, "", popen, run, memory=True, notify=notify))
         except (JobError, OSError, dispatch_end.NotUnarmed) as exc:
             say(f"{rec['item']}: no prepare restart: {exc}")
 
 
-def _again(cfg: Config, hub: Hub, rec: dict, records: List[dict], passed: str, popen: Callable, run: Callable, memory: bool = False) -> str:
+def _again(cfg: Config, hub: Hub, rec: dict, records: List[dict], passed: str, popen: Callable, run: Callable, memory: bool = False,
+           notify: Optional[dispatch_run.Notify] = None) -> str:
+    """The restart round, or the block of a job with a pull request whose lineage is at its round cap. A restart of the
+    round that was the one retry, or that carried it as spent, carries it as spent, so a memory restart never gives a
+    second retry."""
+    if rec.get("pr") and dispatch_cap.reached(cfg, records, rec["item"]):
+        return dispatch_cap.block(cfg, rec, notify, hub)
     if memory:
         held = rec.get("memory_holder") or "an unread holder"
         note = f"restart after dispatch.prepare gave up waiting for memory (held by {held}): memory freed"
@@ -113,6 +120,8 @@ def _again(cfg: Config, hub: Hub, rec: dict, records: List[dict], passed: str, p
     dispatch_state.carry(new, rec)
     new.update(pr=rec.get("pr"), head=rec.get("head"), lane=f"{cfg.lane_name}{dispatch_state.lane_number(records)}", retry=mode,
                prev_worktree=rec.get("worktree"), note=note, **marks)
+    if dispatch_retry.retried(records, rec):
+        new["retry_spent"] = True
     if dispatch_state.record_path(cfg.state_dir, new).exists():
         return f"{rec['item']}: no prepare restart: round {new['round']} has started already"
     records.append(new)

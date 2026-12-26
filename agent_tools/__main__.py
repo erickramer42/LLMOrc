@@ -35,6 +35,8 @@ from agent_tools import (  # noqa: E402
     fuzz_rerun,
     grades,
     land,
+    lane_gates,
+    lane_open,
     legibility,
     measure,
     mistakes,
@@ -56,6 +58,7 @@ from agent_tools import (  # noqa: E402
     rule_checks,
     rules_map,
     runlog,
+    sweeps,
     task_tokens,
     unittest_log,
     usage_log,
@@ -85,7 +88,7 @@ from agent_tools.cli_precheck import precheck_command  # noqa: E402
 from agent_tools.cli_prose import pr_create_command, prose_check_command, unslop_command  # noqa: E402
 from agent_tools.logtext import read_log, shorten  # noqa: E402
 from agent_tools.weekly_cleanup import main as weekly_cleanup_command  # noqa: E402
-from tasks import pr_watch  # noqa: E402
+from tasks import dispatch_config, pr_watch  # noqa: E402
 from tasks.board import Board, records_dir  # noqa: E402
 
 _MAX_FAILURES = 15
@@ -780,12 +783,21 @@ def followups_command(args) -> int:
     return 0
 
 
+def trunk_branch(proj) -> str:
+    """The project's trunk from its dispatch config, else main."""
+    try:
+        return dispatch_config.load(proj.name).trunk
+    except (dispatch_config.DispatchError, OSError, ValueError, KeyError):
+        return "main"
+
+
 def adr_next_command(args) -> int:
     gh = None
     try:
         proj = review.project(args.project)
         gh = ci.Gh(proj.github)
-        answer = open_claims.adr_next(gh, args.repo or str(proj.root), args.branch, args.dir.rstrip("/") + "/")
+        answer = open_claims.adr_next(gh, args.repo or str(proj.root), args.branch or trunk_branch(proj),
+                                      tuple(d.rstrip("/") + "/" for d in args.dir) if args.dir else open_claims.ADR_DIR)
     except (open_claims.ClaimsError, ci.CiError, review.ReviewError, json.JSONDecodeError, KeyError,
             TypeError, ValueError) as exc:
         print(f"cannot find the next ADR number: {exc}", file=sys.stderr)
@@ -825,14 +837,14 @@ def dispatch(args) -> int:
             "fuzz": fuzz_command, "usage": usage_command, "run": run_command,
             "review": review_command,
             "affected": affected_command, "moves": moves_command, "unslop": unslop_command,
-            "prose-check": prose_check_command, "pr-create": pr_create_command, "weekly-cleanup": weekly_cleanup_command, "backup-remote": backup_remote.main,
+            "prose-check": prose_check_command, "pr-create": pr_create_command, "weekly-cleanup": weekly_cleanup_command, "backup-remote": backup_remote.main, "sweeps": sweeps.main,
             "conflicts": conflicts_command, "prs": prs_command,
             "release": release_command, "fix-pr": fix_pr_command,
             "flake-history": flake_history_command, "restack": restack_command, "land": land.main,
             "followups": followups_command,
             "brief": brief_command, "board": board_command,
             "precheck": precheck_command, "pre-land": lambda a: preland.main(a, lambda name: _lane_project(name, github=False)), "mutate-changed": lambda a: mutate_changed.main(a, _lane_project), "owner": owner_command, "adr-next": adr_next_command,
-            "lane-status": lane_status_command, "lanes": lanes_command, "prune": prune_command, "tidy": tidy_command,
+            "lane-gate": lane_gates.main, "lane": lane_open.main, "lane-status": lane_status_command, "lanes": lanes_command, "prune": prune_command, "tidy": tidy_command,
             "round": round_command, "turn": turn_command, "ui-run": ui_run_command, "health": health_command, "health-digest": health_digest_command,
             "rules-map": rules_map.main, "context-cost": context_cost.main, "rule-check": rule_checks.main, "roadmap": roadmap.main, "measure": measure.main, "task-tokens": task_tokens.main, "mistakes": mistakes.main, "grades": grades.main, "router": router.main, "doc-check": doc_check.main, "config-check": config_check.main, "features": features.main,
             "reap": reap.main, "start": start_command, "batch": batch_command}[args.command](args)

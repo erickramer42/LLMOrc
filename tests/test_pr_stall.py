@@ -5,7 +5,9 @@ import contextlib
 import io
 import json
 import os
+import plistlib
 import sys
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -17,6 +19,8 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
+from agent_tools import schedule_os  # noqa: E402
+from schedule_fakes import FakeOS  # noqa: E402
 from tasks import pr_notify, pr_service, pr_stall  # noqa: E402
 from tasks.__main__ import main  # noqa: E402
 from test_pr_review import TOKEN, PullTestCase  # noqa: E402
@@ -60,7 +64,7 @@ class StallTests(PullTestCase):
         patch = mock.patch.object(pr_notify, "send", lambda address, data: self.sent.append(data))
         patch.start()
         self.addCleanup(patch.stop)
-        windows = mock.patch.object(pr_stall, "WINDOWS", True)
+        windows = mock.patch.object(pr_stall, "OS_NAME", "windows")
         windows.start()
         self.addCleanup(windows.stop)
         self.run_sched = Scheduler()
@@ -150,12 +154,28 @@ class StallTests(PullTestCase):
     def test_without_a_task_name_or_scheduler_nothing_is_run(self):
         self.configure(watch_task=None)
         self.assertIn("set watch_task", self.check(health(finished_ago=35))["problems"][0])
-        self.configure(watch_task=TASK)
-        with mock.patch.object(pr_stall, "WINDOWS", False):
-            self.assertIn("set watch_task", self.check(health(finished_ago=35))["problems"][0])
         self.configure(watch_task=" ")
         self.assertIn("watch_task takes", self.check(health(finished_ago=35))["problems"][0])
         self.assertEqual((self.run_sched.calls, self.sent), ([], []))
+
+    def test_on_linux_and_macos_the_job_is_restarted_through_its_own_scheduler(self):
+        cases = {"linux": ["systemctl", "--user", "restart", "llmorch-pr-watch-demo.service"],
+                 "macos": ["launchctl", "kickstart", "-k", "gui/0/com.llmorch.llmorch-pr-watch-demo"]}
+        for os_name, want in cases.items():
+            with self.subTest(os_name), tempfile.TemporaryDirectory() as tmp:
+                fake = FakeOS()
+                fake.units["llmorch-pr-watch-demo"] = "enabled"
+                agents = Path(tmp) / "Library" / "LaunchAgents"
+                agents.mkdir(parents=True)
+                (agents / "com.llmorch.llmorch-pr-watch-demo.plist").write_bytes(
+                    plistlib.dumps({"Label": "com.llmorch.llmorch-pr-watch-demo", "ServiceDescription": TASK}))
+                pr_stall.state_path(self.board, "demo").unlink(missing_ok=True)
+                with mock.patch.object(pr_stall, "OS_NAME", os_name), mock.patch.object(schedule_os.shutil, "which", fake.which), \
+                        mock.patch.object(schedule_os.Path, "home", return_value=Path(tmp)), \
+                        mock.patch.object(schedule_os, "_uid", return_value=0):
+                    got = pr_stall.check(self.board, "demo", health(finished_ago=35), NOW, run=fake)
+                self.assertIn(want, fake.calls)
+                self.assertIn("ended and reran", got["problems"][0])
 
     def test_a_process_is_alive_by_its_id(self):
         self.assertEqual([pr_stall.pid_alive(os.getpid()), pr_stall.pid_alive(2 ** 22 + 12345),

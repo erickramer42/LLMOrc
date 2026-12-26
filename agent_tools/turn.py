@@ -14,6 +14,7 @@ from typing import Optional
 
 from agent_tools import (
     VERSION,
+    build_home,
     build_lock,
     build_paths,
     build_slots,
@@ -53,11 +54,26 @@ class Plan:
     stale_hours: float = 6.0
     min_free_gb: float = 0.0
     min_free_wait_s: float = build_lock.DEFAULT_MEMORY_WAIT_S
+    per_build_gb: float = build_lock.PER_BUILD_GB
+    ramp_min: float = build_lock.RAMP_MIN
     rule: build_slots.Rule = field(default_factory=build_slots.Rule)
     rules: dict = field(default_factory=dict)
     route: dict | None = None
     build_paths: tuple | None = None
     pass_s: float = float(precheck_pass.WINDOW)
+    guard_paths: tuple = ()
+
+
+def guard_paths(section: dict) -> tuple:
+    """turn.batch_guard: the repository paths (a folder ends in `/`) a batch member may not change besides the verify
+    scripts' own, since a change there can mask another member's failure; none when unset."""
+    paths = section.get("batch_guard")
+    if paths is None:
+        return ()
+    if not (isinstance(paths, list) and all(isinstance(p, str) and p for p in paths)):
+        raise TurnError("turn.batch_guard is a list of repository paths (a folder ends in /): what a batch member may "
+                        "not change")
+    return tuple(paths)
 
 
 def load(proj, queue: str | None) -> tuple[Path, Plan]:
@@ -104,6 +120,14 @@ def load(proj, queue: str | None) -> tuple[Path, Plan]:
     if isinstance(wait, bool) or not isinstance(wait, (int, float)) or wait < 0:
         raise TurnError("turn.min_free_wait_s is a number of seconds, 0 or more: how long a build waits for "
                         "free memory before the build is refused")
+    per_build = section.get("per_build_gb", build_lock.PER_BUILD_GB)
+    if isinstance(per_build, bool) or not isinstance(per_build, (int, float)) or per_build < 0:
+        raise TurnError("turn.per_build_gb is a number of GB, 0 or more: the memory a build admitted in the last "
+                        "ramp_min minutes is counted as still taking")
+    ramp = section.get("ramp_min", build_lock.RAMP_MIN)
+    if isinstance(ramp, bool) or not isinstance(ramp, (int, float)) or ramp < 0:
+        raise TurnError("turn.ramp_min is a number of minutes, 0 or more: how long after it is admitted a build "
+                        "counts as ramping up its memory")
     try:
         rules = build_slots.parse(section.get("slots"), queues)
         globs = build_paths.parse(section.get("build_paths"))
@@ -116,7 +140,8 @@ def load(proj, queue: str | None) -> tuple[Path, Plan]:
     if root is None:
         raise TurnError("lanes.json has no status.verify_dir: set the state folder the lock lives in")
     return root, Plan(name, commands, None if passes is None else tuple(passes), dict(env), float(stale), float(floor),
-                      float(wait), rules[entry.get("slot", build_slots.DEFAULT)], rules, entry.get("route"), globs, float(kept))
+                      float(wait), float(per_build), float(ramp), rules[entry.get("slot", build_slots.DEFAULT)], rules,
+                      entry.get("route"), globs, float(kept), guard_paths(section))
 
 
 def slot_rules(proj) -> dict:
@@ -133,7 +158,8 @@ def slot_lock(q: test_lock.Queue, plan: Plan, env: dict, rule: build_slots.Rule 
     in one (`turn.slots.<name>.counts_in`)."""
     rule = rule or plan.rule
     return build_lock.BuildLock.of(q, plan.min_free_gb, env, rule, plan.rules.get(rule.counts_in),
-                                   max_wait_s=plan.min_free_wait_s, **readers)
+                                   max_wait_s=plan.min_free_wait_s, per_build_gb=plan.per_build_gb,
+                                   ramp_s=plan.ramp_min * 60.0, **readers)
 
 
 def _argv(value) -> bool:
@@ -357,15 +383,17 @@ def _none(key: str, run: Run) -> int:
 
 
 def _plain(argv: list[str], cwd: str, env: dict | None = None) -> tuple[int, str]:
-    """precheck's runner bounded by a timer that kills the command after PLAIN_S, not by a timed wait: a POSIX wait with
+    """precheck's runner bounded by a timer that stops the command and its whole process tree after PLAIN_S, not by a timed wait: a POSIX wait with
     a timeout polls time.sleep, which a wait for the lock owns."""
-    child = subprocess.Popen(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    timer = threading.Timer(PLAIN_S, child.kill)
+    tree = proc_tree.start(argv, cwd, env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    child = tree.child
+    timer = threading.Timer(PLAIN_S, tree.stop)
     timer.start()
     try:
         out, err = child.communicate()
     finally:
         timer.cancel()
+        tree.close()
     return child.returncode, (out + err).decode("utf-8", "replace")
 
 
@@ -411,10 +439,15 @@ def project_build_lock(proj, tree: str, branch: str | None = None, environ: dict
         return None
     if slot and slot not in plan.rules:
         raise TurnError(f"no build slot {slot!r}: the slots lanes.json's turn queues name are {', '.join(sorted(plan.rules))}")
+    if slot and plan.rules[slot].remote:
+        raise TurnError(f"build slot {slot!r} is an ssh slot, which takes only the parity build (ADR-0168): name a slot "
+                        f"on this machine")
     env = dict(os.environ) if environ is None else environ
     q = test_lock.Queue(root, plan.queue, test_lock.who(tree, plan.stale_hours))
     found = _git(tree, "rev-parse", "--abbrev-ref", "HEAD") if branch is None else branch
-    return slot_lock(q, plan, env, plan.rules[slot or build_slots.DEFAULT], priority=_priority(q, found, env))
+    lock = slot_lock(q, plan, env, plan.rules[slot or build_slots.DEFAULT], priority=_priority(q, found, env))
+    build_home.attach(lock, proj, tree, build_lock.say_stderr)
+    return lock
 
 
 def unbuilt(q: test_lock.Queue, plan: Plan, mode: str, extra: list[str], cwd: str, branch: str, env: dict,
@@ -483,6 +516,7 @@ def command(args, proj, route=None) -> int:
     branch = _git(top, "rev-parse", "--abbrev-ref", "HEAD")
     q = test_lock.Queue(root, plan.queue, test_lock.who(top, plan.stale_hours))
     slot = slot_lock(q, plan, env)
+    build_home.attach(slot, proj, top, build_lock.say_stderr)
     if args.result:
         Path(args.result).unlink(missing_ok=True)
     run = Run(mode)

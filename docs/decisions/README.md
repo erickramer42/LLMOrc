@@ -21,14 +21,19 @@ How this repository records decisions, checks its comments and Markdown (size, c
 - A Session's Fixed Context Is Counted From Its Sources, With No Model (0145)
 - A Lane Is Told What Became of a Push Whose Client Died During the Precheck, and the Parity Build Is Capped (0149)
 - A Changed Command-Line File Must Touch Its Doc, Known Gaps Are a Baseline, and the Command Reference Prints on Demand (0153)
+- A Standing Pull Request From Dev to Main Is Kept and Armed by a Nightly Workflow (0173)
 
 ## [Dispatch](dispatch.md)
 
-How a dispatcher runs queued roadmap items as headless jobs, each ending merge-ready, how the jobs of one area share a batch branch and one pull request, and how a pool of fixed worktree paths keeps each build folder warm.
+How a dispatcher runs queued roadmap items as headless jobs, each ending merge-ready, how the jobs of one area share a batch branch and one pull request, and how a pool of fixed worktree paths keeps each build folder warm, how the plugin's cleanup sweeps run on a schedule, and how a project's build trees and compiler cache sit under one root off the worktree's drive.
 
 - A Dispatcher Runs Queued Roadmap Items as Headless Jobs, Each Ending Merge-Ready (0143)
 - The Jobs of One Area Share a Batch Branch and One Pull Request (0169)
 - A Pool of Fixed Worktree Paths Keeps Each Build Folder Warm Under the Key It Was Configured With (0172)
+- Scheduled Cleanup Sweeps Run From One Portable Command and Print Their Schedule for Each OS (0174)
+- A Project's Build Trees and Compiler Cache Live Under One Root Off the Worktree's Drive (0176)
+- One Command Freezes Every Automated Commit and Pull Request and Thaws It From a Record (0177)
+- Dispatch Fill Shares the Machine Between Projects (0178)
 
 ## [Pull Request Reviews](pr-reviews.md)
 
@@ -70,6 +75,7 @@ When a pull request head gets a read and of what kind, what holds a review, and 
 - After the First Posted Review, Every Concern Is a Follow-Up (0092)
 - Full Reads Accumulate Coverage, and Files Left Unread Get a Follow-Up Read Before the Review Posts (0093)
 - A Signed Comment Approves One Head (0108)
+- Only Must-Fix Review Items Hold an APPROVE; Concerns Are Listed (0175)
 
 ## [Pull Request Approval at Green](pr-reviews-approval.md)
 
@@ -102,6 +108,8 @@ How the MCP server is packaged and probed, the web API and dashboard it serves b
 - Job Leases so Several Servers Share One Job Store (0073)
 - One Command Installs LLMOrc Into Another Repository (0119)
 - The Plugin Installs a Project's Coordination Hooks Into Its Client Settings (0138)
+- A Start Never Takes Work Another Lane Holds or Folds Work Unannounced, and a Clear Never Leaves Unpushed Work (0179)
+- A Lane Opens Only Through the Start Gate and Closes Only Idle With Nothing Unpushed, Stopping Only Its Own Session (0180)
 
 ## [Task Board](task-board.md)
 

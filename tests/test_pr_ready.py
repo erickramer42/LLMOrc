@@ -33,9 +33,17 @@ class DraftGh(FakeGh):
         self.readied, self.ready_took, self.move_to = [], True, None
         self.pull["node_id"] = "PR_node"
         self.pull["draft"] = True
+        self.files = {5: ["core/a.cpp"]}
 
     def __call__(self, args, input=None, capture_output=True, env=None, check=False, timeout=None):
-        if args[2] == "graphql":
+        path = args[-1]
+        if path.partition("?")[0].endswith("/files"):
+            number = int(path.partition("?")[0].split("/")[-2])
+            if self.files.get(number, []) is None:
+                return SimpleNamespace(returncode=1, stdout=b"", stderr=b"HTTP 502: Bad Gateway")
+            listed = [{"filename": name} for name in self.files.get(number, [])]
+            return SimpleNamespace(returncode=0, stdout=json.dumps(listed).encode(), stderr=b"")
+        if args[2] == "graphql" and "markPullRequestReadyForReview" in args[4]:
             self.readied.append(args[-1])
             self.pull["draft"] = not self.ready_took
             body = {"data": {"markPullRequestReadyForReview": {
@@ -78,6 +86,46 @@ class LightChecksTests(unittest.TestCase):
         for name, checks, why in cases:
             with self.subTest(name):
                 self.assertEqual(pr_ready.light_why(checks, light), why)
+
+
+class StubGh:
+    """The two reads overlap_why makes: the open pull requests and each one's changed files."""
+
+    def __init__(self, files, bases=None):
+        self.files = files
+        self.bases = bases or {}
+
+    def pulls(self):
+        return [{"number": n, "base_ref": self.bases.get(n, "dev")} for n in sorted(self.files)]
+
+    def pull_files(self, number):
+        return self.files[number]
+
+
+class OverlapTests(unittest.TestCase):
+
+    def test_a_draft_waits_only_for_an_earlier_open_pull_request_that_shares_a_file(self):
+        cases = [
+            ("no other pull request", {5: ["a.cpp"]}, None),
+            ("an earlier one with other files", {3: ["b.cpp"], 5: ["a.cpp"]}, None),
+            ("a later one sharing a file", {5: ["a.cpp"], 7: ["a.cpp"]}, None),
+            ("an earlier one sharing a file", {3: ["b.cpp", "a.cpp"], 5: ["a.cpp"]},
+             "waits for #3, open before it and changing a.cpp"),
+            ("an earlier one sharing two", {3: ["a.cpp", "b.cpp"], 5: ["a.cpp", "b.cpp"]},
+             "waits for #3, open before it and changing a.cpp and 1 more"),
+            ("the first of two earlier ones sharing", {2: ["a.cpp"], 3: ["a.cpp"], 5: ["a.cpp"]},
+             "waits for #2, open before it and changing a.cpp"),
+            ("an earlier one whose files are cut short", {3: None, 5: ["a.cpp"]},
+             "the changed files of #3 could not be listed"),
+            ("its own files cut short", {5: None}, "the changed files of #5 could not be listed"),
+            ("an earlier one into another base sharing a file", {3: ["a.cpp"], 5: ["a.cpp"]}, None,
+             {3: "release-1"}),
+            ("an earlier one into another base with files cut short", {3: None, 5: ["a.cpp"]}, None,
+             {3: "release-1"}),
+        ]
+        for name, files, why, *bases in cases:
+            with self.subTest(name):
+                self.assertEqual(pr_ready.overlap_why(StubGh(files, *bases), 5, "dev"), why)
 
 
 class CleanDraftReviewTests(unittest.TestCase):
@@ -146,7 +194,7 @@ class DraftFlowTests(PullTestCase):
     def read_answered(self, items=None):
         line, = self.watch()
         self.assertRegex(line, rf"^#5 submitted: read {TASK} at {self.head[:12]}")
-        self.answer(line.split()[3], items or [blocker(severity="concern")])
+        self.answer(line.split()[3], items or [])
 
     def posted_events(self):
         return [body["event"] for body in self.fake.posted]
@@ -237,6 +285,22 @@ class DraftFlowTests(PullTestCase):
         self.assertIn("; not ready: ", line)
         self.assertEqual(self.fake.readied, [])
 
+    def test_an_earlier_open_pull_request_sharing_a_file_holds_the_ready_until_it_is_gone(self):
+        self.fake.files = {3: ["core/a.cpp"], 5: ["core/a.cpp"]}
+        self.read_answered()
+        mine = self.gh.pulls()
+        earlier = {"number": 3, "base_ref": mine[0]["base_ref"]}
+        with mock.patch.object(pr_github.GitHub, "pulls", side_effect=[mine, [earlier] + mine]):
+            line, = self.watch()
+        self.assertIn("; not ready: waits for #3, open before it and changing core/a.cpp", line)
+        self.assertEqual(self.fake.readied, [])
+        self.assertNotIn("made_ready", self.record())
+        self.assertIn("; ready: made ready", self.watch()[0])
+
+    def test_a_changed_file_list_that_cannot_be_read_stops_the_ready(self):
+        self.fake.files = {5: None}
+        self.assert_not_ready(lambda: None)
+
     def test_a_push_while_the_checks_are_read_stops_the_ready(self):
         self.assert_not_ready(lambda: setattr(self.fake, "move_to", "f" * 40))
 
@@ -321,7 +385,7 @@ class DraftFlowTests(PullTestCase):
         watch = lambda: pr_watch.watch_once(self.board, "demo", self.gh, drafts=True)  # noqa: E731
         line, = watch()
         self.assertRegex(line, rf"^#5 submitted: read {TASK} at {self.head[:12]}")
-        self.answer(line.split()[3], [blocker(severity="concern")])
+        self.answer(line.split()[3], [])
         self.assertEqual(watch(), [f"#5 posted: COMMENT at {self.head[:12]}"])
         self.assertEqual(self.fake.readied, [])
         self.fake.pull["draft"] = False
