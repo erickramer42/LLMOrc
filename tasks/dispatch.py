@@ -383,11 +383,8 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
     problem = changes.get("trouble")
     if not problem and extra and extra["note"] and not extra["only"]:
         problem = "held: an extra round on the note, no item holds"
-    if problem and dry:
-        say(f"#{number}: dry run: would start a fix job: {problem}")
-        return 0
     if dry:
-        say(f"#{number}: dry run: nothing to fix, nothing started or written")
+        say(f"#{number}: dry run: " + (f"would start a fix job: {problem}" if problem else "nothing to fix, nothing started or written"))
         return 0
     if problem:
         say(dispatch_run.start_fix(cfg, hub, rec, records, str(problem), notify, popen, extra, asked))
