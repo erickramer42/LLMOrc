@@ -105,7 +105,7 @@ cause, and a successor measurement is registered before another round of fixes l
 
 Status: Registered 2026-12-26, before any sample. No sample yet. It replaces the refuted-only rerun
 [M-54](measurements-48-59.md#m-54-the-hosted-blocker-check-on-pull-request-reads-live)'s decision named.
-Registered: pending
+Registered: 229fb8202f1f759f0d579d8d05fae1efadf39441
 
 Question: with `hc6` ([ADR-0091](review-pipeline-checks.md#adr-0091-a-hosted-check-of-each-stored-blocker-off-by-default)), where
 only a sound `refuted` answer demotes a blocker and `unclear` changes nothing, does the hosted check keep the valid blockers M-54
@@ -145,8 +145,8 @@ request and defect. M-71 is scored only if this entry ships.
 ## M-75: The UI-Copy Reviewer Prompt Rerun With a Flag That Names the Problem
 
 Status: Registered 2026-12-26, before any sample. The run waits on a GPU night window after this entry merges; the merge
-commit is cited here once it exists. No sample yet.
-Registered: pending
+commit is cited on the Registered line below. No sample yet.
+Registered: 3da4df0a3bbc576fe5e7f67c46b48b6c4b53180e
 
 Question: [M-67](measurements-61-on.md#m-67-a-reviewer-prompt-that-flags-repeated-warnings-and-legal-boilerplate-in-ui-copy)
 counted any finding that cites a line of the diff as a flag, so the current prompt flagged 16 of 20 clean controls and its false
