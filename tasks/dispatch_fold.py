@@ -10,13 +10,13 @@ DIFF_S = 60.0
 
 
 def changed(cfg: Config, rows: List[dict], run: Callable = subprocess.run) -> int:
-    """The files the done members of a batch changed against the trunk: the diff of the newest member's head. A head or a
+    """The files the done members of a batch changed against the trunk: the diff of the newest member's head from its merge base with the trunk. A head or a
     diff git cannot read counts as the file cap, so the batch takes no more and closes."""
     head = rows[-1].get("head") if rows else None
     if not head:
         return cfg.fold_files
     try:
-        out = run(["git", "-C", str(cfg.repo), "diff", "--name-only", f"origin/{cfg.trunk}", head], capture_output=True, text=True,
+        out = run(["git", "-C", str(cfg.repo), "diff", "--name-only", f"origin/{cfg.trunk}...{head}"], capture_output=True, text=True,
                   encoding="utf-8", check=False, timeout=DIFF_S)
     except (OSError, subprocess.TimeoutExpired):
         return cfg.fold_files

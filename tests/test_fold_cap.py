@@ -109,7 +109,7 @@ class FilesChanged(unittest.TestCase):
 
         cfg = self.cfg(trunk="main", fold_files=7)
         self.assertEqual(dispatch_fold.changed(cfg, rows, run), 3)
-        self.assertEqual(seen[0][-3:], ["--name-only", "origin/main", "c" * 40])
+        self.assertEqual(seen[0][-2:], ["--name-only", "origin/main..." + "c" * 40])
         self.assertEqual(dispatch_fold.changed(cfg, rows, lambda *a, **k: completed(code=128)), 7)
         self.assertEqual(dispatch_fold.changed(cfg, [dict(rows[0], head=None)], run), 7)
 
