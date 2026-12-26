@@ -2,6 +2,10 @@
   "tidy": {
     "keep": ["release-092", "release-v0.9.2", "release*", "feat/v010-discovery-p0", "feat/v010-discovery-p1"]
   },
+  "build_home": {
+    "root": "X:/builds/havne",
+    "trees": ["build", "build-win32"]
+  },
   "template": [
     "You are {lane}. SILENT TERMINAL from your first turn (owner): print nothing in your terminal: no plans, no progress, no \"waiting\" lines, no CI results, no recap, no reply to callbacks or harness nudges (end such turns with no text at all). Status goes to havne1 by SendMessage only (one line when waiting >15 min on CI or blocked). Your only terminal text ever is the last line: `Reported to havne1: <branch>@<sha>.`",
     "Read havne-state/coordination.md \"Now\", then do this one task: {task}",

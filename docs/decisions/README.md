@@ -25,12 +25,13 @@ How this repository records decisions, checks its comments and Markdown (size, c
 
 ## [Dispatch](dispatch.md)
 
-How a dispatcher runs queued roadmap items as headless jobs, each ending merge-ready, how the jobs of one area share a batch branch and one pull request, and how a pool of fixed worktree paths keeps each build folder warm, and how the plugin's cleanup sweeps run on a schedule.
+How a dispatcher runs queued roadmap items as headless jobs, each ending merge-ready, how the jobs of one area share a batch branch and one pull request, and how a pool of fixed worktree paths keeps each build folder warm, how the plugin's cleanup sweeps run on a schedule, and how a project's build trees and compiler cache sit under one root off the worktree's drive.
 
 - A Dispatcher Runs Queued Roadmap Items as Headless Jobs, Each Ending Merge-Ready (0143)
 - The Jobs of One Area Share a Batch Branch and One Pull Request (0169)
 - A Pool of Fixed Worktree Paths Keeps Each Build Folder Warm Under the Key It Was Configured With (0172)
 - Scheduled Cleanup Sweeps Run From One Portable Command and Print Their Schedule for Each OS (0174)
+- A Project's Build Trees and Compiler Cache Live Under One Root Off the Worktree's Drive (0176)
 
 ## [Pull Request Reviews](pr-reviews.md)
 

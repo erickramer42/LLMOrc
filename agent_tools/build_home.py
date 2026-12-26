@@ -1,4 +1,4 @@
-"""Build folders kept off a worktree's own drive: each named tree in a worktree is a link to a folder under the project's build root, and the build's compiler cache sits beside them (ADR-0173)."""
+"""Build folders kept off a worktree's own drive: each named tree in a worktree is a link to a folder under the project's build root, and the build's compiler cache sits beside them (ADR-0176)."""
 
 import hashlib
 import os
@@ -12,7 +12,6 @@ MARKER = ".worktree"
 TREES = "trees"
 CACHE = "sccache"
 CACHE_ENV = "SCCACHE_DIR"
-ROOTS_FILE = "build-roots.txt"
 
 
 @dataclass(frozen=True)
