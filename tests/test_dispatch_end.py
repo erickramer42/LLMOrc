@@ -91,16 +91,34 @@ class Settle(unittest.TestCase):
         self.assertIn("disarm 7", hub.calls)
         self.assertEqual(out["state"], "held")
 
-    def test_overlapping_files_or_an_unread_other_pull_request_hold_it_unarmed(self):
-        hub = FakeHub(raw_pull(), raw_pull(number=8, files=("src/a.py",)))
+    def test_a_lower_overlapping_or_unread_pull_request_holds_it_unarmed(self):
+        hub = FakeHub(raw_pull(number=9), raw_pull(number=8, files=("src/a.py",)))
         cases = (("shared files", hub.view(8), "shares files with #8"),
                  ("unread", dispatch_hub.Pull(number=8, state="OPEN", files=[], unread=True), "#8 could not be read"))
         for name, other, note in cases:
             with self.subTest(name):
-                out = self.run_settle(hub, others=[other])
+                out = dispatch_end.settle(self.cfg, hub, job(pr=9), hub.view(9), [other])
                 self.assertEqual(out["state"], "held")
                 self.assertIn(note, out["note"])
-                self.assertNotIn("arm 7", hub.calls)
+                self.assertNotIn("arm 9", hub.calls)
+
+    def test_of_two_overlapping_job_pull_requests_the_lower_arms_and_the_higher_is_held(self):
+        hub = FakeHub(raw_pull(number=7), raw_pull(number=8))
+        low, high = hub.view(7), hub.view(8)
+        self.assertEqual(low["files"], high["files"])
+        arms = dispatch_end.settle(self.cfg, hub, job(pr=7), low, [high])
+        held = dispatch_end.settle(self.cfg, hub, job(pr=8), high, [low])
+        self.assertEqual(arms["state"], "armed")
+        self.assertEqual(held["state"], "held")
+        self.assertIn("shares files with #7", held["note"])
+        self.assertIn("arm 7", hub.calls)
+        self.assertNotIn("arm 8", hub.calls)
+
+    def test_a_higher_unread_or_overlapping_pull_request_does_not_hold_the_lower(self):
+        hub = FakeHub(raw_pull(number=7), raw_pull(number=8))
+        unread = dispatch_hub.Pull(number=9, state="OPEN", files=[], unread=True)
+        out = dispatch_end.settle(self.cfg, hub, job(pr=7), hub.view(7), [hub.view(8), unread])
+        self.assertEqual(out["state"], "armed")
 
     def test_a_moved_head_is_never_armed_and_disarms_an_armed_one(self):
         for armed in (False, True):
