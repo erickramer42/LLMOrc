@@ -416,8 +416,8 @@ def body_lines(rows: dict, line_of) -> List[str]:
                     "answers):", ""]
         out += [f"- `{pr_rules._where(c, line_of)}`: {_check_line(c)}" for c in rows["checks"]]
     if rows.get("hosted"):
-        out += ["", "Blockers checked by a hosted model (every blocker holds whatever the check "
-                    "answers):", ""]
+        out += ["", "Blockers checked by a hosted model (a blocker holds unless the check refutes it "
+                    "soundly):", ""]
         out += [f"- `{pr_rules._where(c, line_of)}`: {pr_hosted.line(c)}" for c in rows["hosted"]]
     if rows.get("released"):
         out += ["", "Blockers the hosted check supported, posted without a hand check (its quote "

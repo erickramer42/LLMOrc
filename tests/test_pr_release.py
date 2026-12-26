@@ -87,7 +87,7 @@ class DecisionTests(unittest.TestCase):
              FACTS._replace(texts={"core/a.cpp": "#include <string.h>\n" + TEXT}), BLOCKER, False, "holds no code"),
             ("an hc2 row whose quote shares no name with the finding",
              {"version": "hc2", "quote": "int unrelated_total = 3;", "blocker": pr_hosted.text_of(TICKS)},
-             FACTS._replace(texts={"core/a.cpp": TEXT + "int unrelated_total = 3;\n"}), TICKS, False, "stale under hc5"),
+             FACTS._replace(texts={"core/a.cpp": TEXT + "int unrelated_total = 3;\n"}), TICKS, False, "stale under hc6"),
             ("a passing repro", {}, FACTS._replace(repro="passes"), BLOCKER, False, "repro passes"),
             ("a failing repro does not hold it", {}, FACTS._replace(repro="fails"), BLOCKER, False, None),
             ("a worker the setting does not name", {}, FACTS._replace(worker="tribunal-1"), BLOCKER, False,
@@ -226,7 +226,7 @@ class DecisionTests(unittest.TestCase):
             ("a row with an error", {"error": "cli: overloaded"}, FACTS, BLOCKER, "error or a demotion"),
             ("a current row whose quote the current rules do not tie", {**current, "quote": "int unrelated_total = 3;",
                                                                         "blocker": pr_hosted.text_of(TICKS)},
-             FACTS._replace(texts={"core/a.cpp": TEXT + "int unrelated_total = 3;\n"}), TICKS, "stale under hc5"),
+             FACTS._replace(texts={"core/a.cpp": TEXT + "int unrelated_total = 3;\n"}), TICKS, "stale under hc6"),
         ]
         for name, row, facts, item, held in cases:
             with self.subTest(name):
@@ -388,12 +388,17 @@ class ReleaseFlowTests(PullTestCase):
                 self.assertEqual([p["event"] for p in self.fake.posted], [event] if event else [])
                 self.assertNotIn("release", self.record())
 
-    def test_a_refuted_blocker_is_never_dropped_and_waits_for_its_hand_check(self):
+    def test_an_unclear_blocker_is_never_dropped_and_waits_for_its_hand_check(self):
         self.blocked_read()
-        self.assertTrue(self.watch(cli("refuted", quote=NEW_LINE)).startswith(self.waiting()))
+        self.assertTrue(self.watch(cli("unclear", quote=NEW_LINE)).startswith(self.waiting()))
         self.assertEqual(self.fake.posted, [])
         [item] = self.record()["release"]["items"]
-        self.assertIn("is refuted", item["held"])
+        self.assertIn("is unclear", item["held"])
+
+    def test_a_sound_refuted_blocker_is_demoted_and_waits_for_no_hand_check(self):
+        self.blocked_read()
+        self.assertEqual(self.watch(cli("refuted", quote=NEW_LINE)), f"#5 posted: {pr_review.APPROVE} at {self.head[:12]}")
+        self.assertEqual([s["severity"] for s in self.record()["standing"]], ["concern"])
 
     def test_a_released_blocker_stays_a_blocker_beside_a_hand_refuted_one(self):
         second = blocker(finding=1, quote="int count = 0;", claim="count starts at zero and is never reset.")

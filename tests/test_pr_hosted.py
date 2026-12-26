@@ -50,29 +50,57 @@ class HostedCheckTests(PullTestCase):
         self.assertEqual((item["finding"], item["verdict"], item["cost_usd"]), (0, "supported", 0.05))
         self.assertEqual(self.record()["hosted"]["summary"]["supported"], 1)
 
-    def test_a_refuted_or_unclear_blocker_stays_a_blocker(self):
-        for name in ("refuted", "unclear"):
-            with self.subTest(name):
-                self.setUp()
-                self.blocked_read()
-                self.assertEqual(self.watch(cli(name, quote=NEW_LINE)),
-                                 f"#5 posted: {REQUEST_CHANGES} at {self.head[:12]}")
-                body = self.fake.posted[-1]["body"]
-                self.assertIn("Blockers:\n", body)
-                self.assertIn(f"holds: the hosted check answered {name}, and a hosted answer never drops a "
-                              f"blocker: {REASON}", body)
-                self.assertEqual([s["severity"] for s in self.record()["standing"]], ["blocker"])
+    def test_an_unclear_blocker_stays_a_blocker(self):
+        self.blocked_read()
+        self.assertEqual(self.watch(cli("unclear", quote=NEW_LINE)),
+                         f"#5 posted: {REQUEST_CHANGES} at {self.head[:12]}")
+        body = self.fake.posted[-1]["body"]
+        self.assertIn("Blockers:\n", body)
+        self.assertIn(f"holds: the hosted check answered unclear, and only a sound refuted answer demotes "
+                      f"a blocker: {REASON}", body)
+        self.assertEqual([s["severity"] for s in self.record()["standing"]], ["blocker"])
 
-    def test_a_stored_demoting_row_of_any_version_keeps_the_blocker(self):
+    def test_a_sound_refuted_blocker_is_demoted_to_a_concern(self):
+        self.blocked_read()
+        self.assertEqual(self.watch(cli("refuted", quote=NEW_LINE)),
+                         f"#5 posted: {pr_review.APPROVE} at {self.head[:12]}")
+        body = self.fake.posted[-1]["body"]
+        self.assertNotIn("Blockers:\n", body)
+        self.assertIn(f"kept as a concern: the hosted check refuted it: {REASON}", body)
+        self.assertEqual([s["severity"] for s in self.record()["standing"]], ["concern"])
+        item = self.record()["hosted"]["items"][0]
+        self.assertEqual((item["version"], item["verdict"], item["demoted"]),
+                         (hosted_check.HOSTED_CHECK_VERSION, "refuted", True))
+        self.assertFalse(pr_hosted.needs_review(self.record()))
+
+    def test_only_a_current_refuted_row_demotes(self):
         b = blocker()
         view = {"state": DONE, "result": {"blockers": [b], "concerns": []}}
-        for version in (*hosted_check.OLDER_VERSIONS, hosted_check.HOSTED_CHECK_VERSION):
-            with self.subTest(version):
-                row = {"finding": b["finding"], "version": version, "verdict": "refuted", "demoted": True,
-                       "reason": REASON}
+        now = hosted_check.HOSTED_CHECK_VERSION
+        for name, row, demoted in (
+                *[(v, {"version": v, "verdict": "refuted", "demoted": True}, False)
+                  for v in hosted_check.OLDER_VERSIONS],
+                ("current refuted", {"version": now, "verdict": "refuted", "demoted": True}, True),
+                ("current refuted with the decisions suffix",
+                 {"version": now + hosted_check.DECISIONS_SUFFIX, "verdict": "refuted", "demoted": True},
+                 True),
+                ("current refuted, not marked demoted", {"version": now, "verdict": "refuted", "demoted": False},
+                 False),
+                ("current unclear marked demoted", {"version": now, "verdict": "unclear", "demoted": True}, False),
+                ("current supported", {"version": now, "verdict": "supported", "demoted": False}, False),
+                ("current unverified", {"version": now, "verdict": "unverified", "demoted": False}, False),
+                ("a standing row", {"version": now, "verdict": "refuted", "demoted": True, "standing": True},
+                 False)):
+            with self.subTest(name):
+                row = {"finding": b["finding"], "reason": REASON, **row}
                 out, rows = pr_hosted.apply({"hosted": {"items": [row]}}, view, {})
-                self.assertEqual(out, view)
-                self.assertEqual(len(rows["hosted"]), 1)
+                if demoted:
+                    self.assertEqual(out["result"], {"blockers": [], "concerns": [{**b, "severity": "concern"}]})
+                    self.assertEqual(rows["hosted"][0]["demoted"], True)
+                else:
+                    self.assertEqual(out, view)
+                self.assertEqual(len(rows["hosted"]), 0 if row.get("standing") else 1)
+                self.assertEqual(pr_hosted.stale(row), not demoted and row["version"] in hosted_check.OLDER_VERSIONS)
 
     def old_demotion(self, **row):
         path = pr_review.record_path(self.board, "owner/demo", 5, self.head)
@@ -159,10 +187,10 @@ class HostedCheckTests(PullTestCase):
         record["hosted"]["items"] = [{**i, "version": "hc2", "verdict": "refuted", "demoted": True}
                                      for i in record["hosted"]["items"]]
         pr_review._save(pr_review.record_path(self.board, "owner/demo", 5, self.head), record)
-        self.watch(cli("refuted", quote=NEW_LINE))
+        self.watch(cli("unclear", quote=NEW_LINE))
         pr_hand_check.check_blocker(self.board, load_project("demo", self.projects), 5, self.head, 0,
                                     pr_hand_check.REFUTED, "count is bounded by the guard", NEW_LINE)
-        self.assertEqual(self.watch(cli("refuted", quote=NEW_LINE)),
+        self.assertEqual(self.watch(cli("unclear", quote=NEW_LINE)),
                          f"#5 posted: {pr_review.APPROVE} at {self.head[:12]}")
         record = self.record()
         self.assertEqual([s["severity"] for s in pr_hosted.restored(record)["standing"]], ["concern"])
@@ -233,9 +261,9 @@ class HostedCheckTests(PullTestCase):
         self.assertEqual(self.watch(TIMEOUT, TIMEOUT),
                          f"#5 waiting: hosted check of 1 blockers at {self.head[:12]}")
         self.assertEqual(self.watch(cli("refuted", quote=NEW_LINE)),
-                         f"#5 posted: {REQUEST_CHANGES} at {self.head[:12]}")
+                         f"#5 posted: {pr_review.APPROVE} at {self.head[:12]}")
         item = self.record()["hosted"]["items"][0]
-        self.assertEqual((item["verdict"], item["attempts"], item["calls"]), ("refuted", 2, 3))
+        self.assertEqual((item["verdict"], item["demoted"], item["attempts"], item["calls"]), ("refuted", True, 2, 3))
 
     def test_a_capped_check_keeps_the_blocker(self):
         self.blocked_read()

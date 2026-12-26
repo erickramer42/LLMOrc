@@ -295,4 +295,4 @@ Against the prediction: (1) held (85 to 95%); (2) missed; (3) missed; (4) missed
 
 Decision: off. The ship rule turns the check off at (3) over 20%, whatever (1) shows: the check keeps 92% valid among what stands but
 demotes 27% of the valid blockers. `LLMORCH_HOSTED_CHECK_COMMAND` stays unset after M-54's stop. A rerun that demotes only `refuted`
-(none of the 17 lost is `refuted`) is registered before its first sample.
+(none of the 17 lost is `refuted`) is registered before its first sample: [M-74](measurements-72-on.md#m-74-the-refuted-only-hosted-check-on-80-fresh-havne-blockers).
