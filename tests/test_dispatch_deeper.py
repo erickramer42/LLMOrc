@@ -1,8 +1,10 @@
 """Deeper fix rounds and the budget pause: a job told once near its wall or token budget ends on a RESUME line its continued round starts from, a job with a pull request stopped at such a budget is continued once, a later fix round steps up the project's model list, and a lost job's note says where its stream ended."""
 
 import clean_env  # noqa: F401  # isort: skip
+import contextlib
 import json
 import sys
+import time
 from pathlib import Path
 from unittest import mock
 
@@ -15,7 +17,9 @@ from tasks import (  # noqa: E402
     dispatch,
     dispatch_budget,
     dispatch_config,
+    dispatch_drop,
     dispatch_job,
+    dispatch_mark,
     dispatch_pause,
     dispatch_retry,
     dispatch_run,
@@ -272,6 +276,73 @@ class LostCause(Base):
                 rec = job(state="running", runner_pid=99, log=str(log))
                 lost = dispatch_state.reap_lost(self.cfg.state_dir, [rec], lambda pid: False)
                 self.assertRegex(lost[0]["note"], note)
+
+
+class RecordRaces(Base):
+    """A fix round, drop, mark, tell_asked and the status sweep never write back a record that moved on disk since it was read."""
+
+    @contextlib.contextmanager
+    def meanwhile(self, *records):
+        """The start lock, with these records written by another start just before this one takes it."""
+        real = dispatch_state.start_lock
+
+        @contextlib.contextmanager
+        def lock(state_dir, *args, **kw):
+            self.keep(*records)
+            with real(state_dir, *args, **kw):
+                yield
+
+        with mock.patch.object(dispatch_state, "start_lock", lock):
+            yield
+
+    def test_a_second_fix_round_read_at_the_round_a_first_one_has_ended_past_is_refused(self):
+        task = self.keep(job(state="held", pr=7, head=HEAD))[0]
+        stale, hub = dict(task), FakeHub(raw_pull())
+        self.assertIn("fix job 1 for #7 started", dispatch_run.start_fix(self.cfg, hub, task, [task], "red", self.notify, self.popen))
+        ended = dispatch_state.latest(self.disk(), "x")
+        self.keep(dict(ended, state="draft", ended=dispatch_state.stamp()))
+        path = dispatch_state.record_path(self.cfg.state_dir, ended)
+        before = path.read_text(encoding="utf-8")
+        said = dispatch_run.start_fix(self.cfg, hub, stale, [stale], "red", self.notify, self.popen)
+        self.assertEqual(said, "no fix job for #7: x moved to round 1 draft since round 0 was read")
+        self.assertEqual(path.read_text(encoding="utf-8"), before)
+        self.popen.assert_called_once()
+
+    def test_a_mark_set_while_the_job_runs_survives_its_runners_close(self):
+        rec = self.keep(job(state="running", pr=7, head=HEAD))[0]
+        dispatch_mark.mark(self.cfg, "7", "folded", "into #8", False, self.said.append)
+        dispatch_run._close(self.cfg, rec, {"state": "draft"}, time.monotonic(), self.notify, lambda: None)
+        got = dispatch_state.latest(self.disk(), "x")
+        self.assertEqual((got["state"], got.get("cap_skip"), got.get("cap_skip_why")), ("draft", "folded", "into #8"))
+        dispatch_mark.mark(self.cfg, "7", None, "", True, self.said.append)
+        self.assertNotIn("cap_skip", dispatch_state.latest(self.disk(), "x"))
+
+    def test_tell_asked_does_not_rewrite_a_question_dropped_after_it_was_read(self):
+        rec = self.keep(job(state="question", note="X or Y? lean X", question="X or Y? lean X"))[0]
+        records = self.disk()
+        self.keep(dict(rec, state="dropped", dropped_why="not needed"))
+        dispatch_run.tell_asked(self.cfg, records, self.notify)
+        self.assertEqual(self.sent, [])
+        self.assertEqual(dispatch_state.latest(self.disk(), "x")["state"], "dropped")
+
+    def test_a_drop_refuses_a_record_that_moved_before_it_took_the_start_lock(self):
+        rec = self.keep(job(state="question"))[0]
+        with self.meanwhile(dict(rec, state="running")), self.assertRaisesRegex(dispatch_config.DispatchError, "drop refused: the job moved to round 0 running"):
+            dispatch_drop.drop(self.cfg, "x", "not needed", self.said.append)
+        self.assertEqual(dispatch_state.latest(self.disk(), "x")["state"], "running")
+
+    def test_the_status_sweep_keeps_a_tree_a_fix_round_started_after_its_snapshot_runs_in(self):
+        tree = str(self.tree)
+        self.keep(job(state="draft", pr=7, head=HEAD, worktree=tree))
+        fix = job(kind="fix", round=1, state="running", pr=7, head=HEAD, worktree=tree, runner_pid=4242)
+        hub = mock.Mock()
+        hub.view.return_value = {"state": "MERGED"}
+        with self.meanwhile(fix), mock.patch.object(dispatch_state, "reap_lost", return_value=[]), \
+                mock.patch("tasks.dispatch_source.settle", return_value=None), \
+                mock.patch("tasks.dispatch_job.remove_worktree") as remove:
+            dispatch.status(self.cfg, self.said.append, hub=hub)
+        remove.assert_not_called()
+        self.assertIn(f"x: worktree kept: a running round uses {tree}", self.said)
 
 
 def setUpModule():

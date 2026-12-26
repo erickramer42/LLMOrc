@@ -84,6 +84,31 @@ def write(state_dir: Path, rec: dict, sleep: Callable[[float], None] = time.slee
             sleep(REPLACE_WAIT_S)
 
 
+def on_disk(state_dir: Path, rec: dict) -> Optional[dict]:
+    """The record's file as it is now, or None when it is gone or does not parse."""
+    try:
+        now = json.loads(record_path(state_dir, rec).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return now if isinstance(now, dict) else None
+
+
+MARKS = ("cap_skip", "cap_skip_why")
+
+
+def keep_marks(state_dir: Path, rec: dict) -> dict:
+    """The record with the mark `dispatch mark` set or cleared on its file since it was read, so a holder writing its own
+    copy back (a runner's close) does not undo the mark."""
+    now = on_disk(state_dir, rec)
+    if now is not None:
+        for key in MARKS:
+            if key in now:
+                rec[key] = now[key]
+            else:
+                rec.pop(key, None)
+    return rec
+
+
 def _later(one: Optional[str], other: Optional[str]) -> bool:
     try:
         return datetime.fromisoformat(str(one)) > datetime.fromisoformat(str(other))

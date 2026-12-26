@@ -342,11 +342,13 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
            hub: Optional[Hub] = None, run: Callable = subprocess.run, waiting: Optional[Callable] = None,
            as_json: bool = False) -> None:
     """The job lines; as_json prints one JSON array of the records those lines are about (each with age_min and restart) and
-    sends what the sweep says to stderr, so stdout parses."""
-    records = dispatch_state.read_all(cfg.state_dir)
-    dispatch_state.reap_lost(cfg.state_dir, records, alive)
-    if hub:
-        sweep(cfg, records, hub, None, (lambda text: print(text, file=sys.stderr)) if as_json else say, run)
+    sends what the sweep says to stderr, so stdout parses. The sweep reads and disposes under the start lock, so a fix round
+    started meanwhile is in the records that decide whether a worktree is in use."""
+    with dispatch_state.start_lock(cfg.state_dir) if hub else contextlib.nullcontext():
+        records = dispatch_state.read_all(cfg.state_dir)
+        dispatch_state.reap_lost(cfg.state_dir, records, alive)
+        if hub:
+            sweep(cfg, records, hub, None, (lambda text: print(text, file=sys.stderr)) if as_json else say, run)
     now = datetime.now().astimezone()
     waiting = waiting or dispatch_gate.reader(cfg)
     stuck = {id(r) for r in records if (r["state"] in ("blocked", "stopped", "question") or (r["state"] == "unfinished" and r.get("prepare_stale")))

@@ -1,4 +1,4 @@
-"""`dispatch drop`: an ended job's record set to the terminal state `dropped`, touching no worktree, branch or lock."""
+"""`dispatch drop`: an ended job's record set to the terminal state `dropped`, touching no worktree, branch or worktree lock."""
 
 from typing import Callable, Optional
 
@@ -26,6 +26,15 @@ def _pull_open(cfg: Config, hub: Optional[Hub], item_id: str, rec: dict, close: 
     return True
 
 
+def _unmoved(cfg: Config, item_id: str, rec: dict) -> dict:
+    """The record as read again under the start lock; a refusal when its round or state changed on disk since the check."""
+    fresh = dispatch_state.latest(dispatch_state.read_all(cfg.state_dir), item_id)
+    if fresh is None or (fresh["round"], fresh["state"]) != (rec["round"], rec["state"]):
+        now = f"round {fresh['round']} {fresh['state']}" if fresh else "no record"
+        raise DispatchError(f"{item_id}: drop refused: the job moved to {now} meanwhile, record unchanged")
+    return fresh
+
+
 def drop(cfg: Config, item_id: str, why: str, say: Callable[[str], None], hub: Optional[Hub] = None,
          dry_run: bool = False, close: bool = False) -> None:
     if not why.strip():
@@ -47,18 +56,20 @@ def drop(cfg: Config, item_id: str, why: str, say: Callable[[str], None], hub: O
             extra = f", closing pull request #{pr}" if close else f", leaving pull request #{pr} open"
         say(f"{item_id} would be dropped (is {was}{extra}): {why.strip()}")
         return
-    if open_pull and not close:
-        say(f"pull request #{pr} stays open (drop --close closes it)")
-    if open_pull and close and hub:
-        try:
-            hub.close(pr, why.strip())
-        except HubError as exc:
-            raise DispatchError(f"{item_id}: pull request #{pr} not closed, record unchanged: {exc}") from None
-        say(f"pull request #{pr} closed with the reason as a comment")
-    now = dispatch_state.stamp()
-    rec.update(state="dropped", dropped_why=why.strip(), dropped=now, ended=rec.get("ended") or now)
-    said = dispatch_source.settle(cfg, rec, "dropped")
-    dispatch_state.write(cfg.state_dir, rec)
+    with dispatch_state.start_lock(cfg.state_dir):
+        rec = _unmoved(cfg, item_id, rec)
+        if open_pull and not close:
+            say(f"pull request #{pr} stays open (drop --close closes it)")
+        if open_pull and close and hub:
+            try:
+                hub.close(pr, why.strip())
+            except HubError as exc:
+                raise DispatchError(f"{item_id}: pull request #{pr} not closed, record unchanged: {exc}") from None
+            say(f"pull request #{pr} closed with the reason as a comment")
+        now = dispatch_state.stamp()
+        rec.update(state="dropped", dropped_why=why.strip(), dropped=now, ended=rec.get("ended") or now)
+        said = dispatch_source.settle(cfg, rec, "dropped")
+        dispatch_state.write(cfg.state_dir, rec)
     say(f"{item_id} dropped (was {was}): {why.strip()}")
     if said:
         say(f"{item_id}: {said}")
