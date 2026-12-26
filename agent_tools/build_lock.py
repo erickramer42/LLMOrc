@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, NamedTuple
 
-from agent_tools import build_slots, lane_status, test_lock
+from agent_tools import build_busy, build_slots, lane_status, test_lock
 
 MARKER = "AGENT_TOOLS_BUILD_LOCK"
 MARKER_SEP = "|"
@@ -414,7 +414,11 @@ class BuildLock:
             mark.unlink(missing_ok=True)
 
     def drop(self) -> None:
+        folder = self.q.held
+        started = _mtime(folder / STARTED) if folder is not None else None
         self.q.release()
+        if started is not None:
+            build_busy.record(self.q.root, self.rule.name, started, self.q.clock())
         self.marker = ""
         if self.pool is not None:
             self.pool.drop()

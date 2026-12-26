@@ -1,0 +1,108 @@
+"""Arm on approval: pr-watch arms auto-merge on a non-safety pull request once the reviewer account's APPROVE stands at the head, every check passed and nothing holds it, so it waits for no sweep. The arm is the user's own login, as the dispatcher arms its own job pull requests, and is on the dispatcher's action record first and confirmed after, so ADR-0108 does not read it as a person's."""
+
+import contextlib
+import json
+
+from tasks import dispatch_acts, dispatch_config, dispatch_hold, pr_open_items, pr_review, stop_writes, text_stand_in
+from tasks.board import Board, TaskError, _now
+from tasks.dispatch_config import Config, DispatchError, NoDispatch
+from tasks.pr_github import GitHub
+from tasks.projects import Project, _glob
+
+SAFETY_LABELS = ("safety", "abi")
+
+
+def _safety(cfg: Config, gh: GitHub, pull: dict) -> str:
+    """Why the pull request counts as a safety one or may, or "" when it is none: a safety or abi label, the project's safety
+    label, or a changed file matching its safety globs; files that cannot be listed may be safety."""
+    labels = set(pull["labels"])
+    if labels & set(SAFETY_LABELS) or (cfg.safety_label and cfg.safety_label in labels):
+        return "it is a safety pull request"
+    if not cfg.safety_globs:
+        return ""
+    files = gh.pull_files(pull["number"])
+    if files is None:
+        return "its changed files cannot be listed, so it may be a safety pull request"
+    globs = [_glob(g) for g in cfg.safety_globs]
+    if any(g.fullmatch(f) for f in files for g in globs):
+        return "it changes a safety file"
+    return ""
+
+
+def _why_not(board: Board, proj: Project, gh: GitHub, cfg: Config, pull: dict, record: dict) -> str:
+    """Why this approved head is not armed, or "" when it is to be."""
+    number, head = pull["number"], pull["head"]
+    if pull["draft"]:
+        return "a draft"
+    held = dispatch_hold.arm_held(cfg)
+    if held:
+        return f"arming {held}"
+    why = _safety(cfg, gh, pull)
+    if why:
+        return why
+    checks = gh.checks(head, proj.unrun_cancels)
+    if not checks.green:
+        return checks.why(head)
+    return pr_open_items.refusal(board, proj, gh, number, head)
+
+
+def _arm(gh: GitHub, cfg: Config, number: int, head: str) -> None:
+    """The arm on the record first, then GitHub's arm time read back onto a confirm line, which is what makes the arm the
+    dispatcher's. A failed arm is confirmed when the read-back says it stands, voided when it says it does not, and left
+    live and unconfirmed (unknown to a reader) when it cannot be read."""
+    with dispatch_acts.arm_lock(cfg.state_dir, number):
+        mark = dispatch_acts.record(cfg.state_dir, number, head, dispatch_acts.ARM)
+        try:
+            gh.arm(number, cfg.merge_method, head)
+        except TaskError:
+            with contextlib.suppress(TaskError):
+                at = gh.armed_at(number)
+                dispatch_acts.record(cfg.state_dir, number, head, dispatch_acts.CONFIRM if at else dispatch_acts.VOID,
+                                     ref=mark, at=at)
+            raise
+        with contextlib.suppress(TaskError):
+            at = gh.armed_at(number)
+            if at:
+                dispatch_acts.record(cfg.state_dir, number, head, dispatch_acts.CONFIRM, ref=mark, at=at)
+
+
+def step(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
+    """The pass's suffix for an approved head with no auto-merge: arms it once under the user's own login when the project has a
+    dispatcher whose arm is not held, the pull request is no draft and no safety one, every check passed and no review
+    item is open, recorded on the dispatcher's action record and on the head's review record so it is never armed twice;
+    says nothing for a project with no dispatcher, an armed pull request or a head the reviewer account does not
+    approve."""
+    if pull.get("auto_merge"):
+        return ""
+    number, head = pull["number"], pull["head"]
+    path = pr_review.record_path(board, proj.github, number, head)
+    record = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    if (record.get("review") or {}).get("event") != pr_review.APPROVE or record.get("attribution_hold") \
+            or text_stand_in.held(record):
+        return ""
+    try:
+        cfg = dispatch_config.load(proj.name, board.projects_file)
+    except NoDispatch:
+        return ""
+    except DispatchError as exc:
+        return f"; not armed: the dispatch block does not load: {exc}"
+    if record.get("armed_on_approval"):
+        return f"; arm: armed at {head[:12]} once already, left alone"
+    try:
+        why = _why_not(board, proj, gh, cfg, pull, record)
+        if why:
+            return f"; not armed: {why}"
+        stop_writes.check("pr arm", proj.name, proj.github)
+        fresh = gh.pull(number)
+        if fresh["state"] != "open" or fresh["draft"] or fresh["head"] != head or fresh["auto_merge"]:
+            return "; not armed: the pull request moved while it was checked"
+        _arm(gh, cfg, number, head)
+    except stop_writes.WritesStopped as exc:
+        return f"; not armed: writes stopped: {exc}"
+    except OSError as exc:
+        return f"; not armed: the arm could not be put on the dispatcher's action record: {exc}"
+    except TaskError as exc:
+        return f"; not armed: {exc}"
+    record["armed_on_approval"] = {"utc": _now(), "head": head}
+    pr_review._save(path, record)
+    return f"; armed: auto-merge armed at {head[:12]} on approval"

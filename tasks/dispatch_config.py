@@ -360,6 +360,28 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
         report_lines=coord.report_lines if coord else 6)
 
 
+class Machine(NamedTuple):
+    """The projects file's machine block: the memory one dispatch job or lane holds, and the memory kept free (None: each
+    project's dispatch.min_free_gb)."""
+    job_gb: float = 1.0
+    floor_gb: Optional[float] = None
+
+
+def parse_machine(value) -> Machine:
+    """The projects file's machine block, checked; the defaults when it has none."""
+    if value is None:
+        return Machine()
+    problem = ('machine takes {"job_gb": <GB one dispatch job or lane holds, above 0, default 1>, '
+               '"floor_gb": <GB kept free, 0 or more, default each project dispatch.min_free_gb>}')
+    number = (lambda v: isinstance(v, (int, float)) and not isinstance(v, bool))
+    if not isinstance(value, dict) or set(value) - {"job_gb", "floor_gb"}:
+        raise DispatchError(problem)
+    job, floor = value.get("job_gb", 1.0), value.get("floor_gb")
+    if not number(job) or job <= 0 or (floor is not None and (not number(floor) or floor < 0)):
+        raise DispatchError(problem)
+    return Machine(float(job), None if floor is None else float(floor))
+
+
 def live_prepare(cfg: Config) -> Optional[Prepare]:
     """The dispatch.prepare block of the live projects file, read from the file itself and not from a runtime snapshot's copy."""
     try:

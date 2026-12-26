@@ -14,6 +14,7 @@ from tasks import (
     job_guard,
     post_text,
     pr_actions,
+    pr_arm_approved,
     pr_armed_approval,
     pr_dismiss,
     pr_full_read,
@@ -349,9 +350,11 @@ def _step_after(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[
     except Attributed as exc:
         line = _attributed(board, proj, gh, number, head, exc.matches)
     line += pr_ready.step(board, proj, gh, pull)
-    return (line + _ready(board, proj, gh, pull) + after + pr_lane.step(board, proj, pull)
+    arm = _arm_approved(board, proj, gh, pull)
+    ready = "" if "; armed:" in arm else _ready(board, proj, gh, pull)
+    return (line + ready + after + pr_lane.step(board, proj, pull)
             + _signed(board, proj, gh, pull) + _armed(board, proj, gh, pull)
-            + dispatch_event.step(board, proj.name, number))
+            + arm + dispatch_event.step(board, proj.name, number))
 
 
 def _signed(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
@@ -366,6 +369,13 @@ def _armed(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
         return pr_armed_approval.step(board, proj, gh, pull)
     except TaskError as exc:
         return f"; owner-armed approval not posted: {exc}"
+
+
+def _arm_approved(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
+    try:
+        return pr_arm_approved.step(board, proj, gh, pull)
+    except TaskError as exc:
+        return f"; not armed: {exc}"
 
 
 def _ready(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:

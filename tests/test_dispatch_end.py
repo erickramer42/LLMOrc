@@ -493,7 +493,7 @@ class Fill(unittest.TestCase):
         self.assertIn("fill starts nothing: STOP_WRITES is set", self.said[-1])
         self.assertEqual(self.fill(run=lambda *a, **k: completed("", 1, "no route")), 0)
         self.assertIn("could not be fetched", self.said[-1])
-        self.assertEqual(self.fill(free=lambda: 1.0, ), 2)
+        self.assertEqual(self.fill(free=lambda: 2.0, ), 2)
         self.said.clear()
         self.cfg = self.cfg._replace(min_free_gb=8.0, state_dir=self.cfg.state_dir / "other")
         self.assertEqual(self.fill(free=lambda: 1.0), 0)

@@ -33,6 +33,7 @@ class Item(NamedTuple):
     size: Optional[str] = None
     key: Optional[str] = None
     docs: bool = False
+    trunk: bool = False
 
 
 class Problem(NamedTuple):
@@ -50,13 +51,14 @@ def _fields(body: str) -> Tuple[Optional[dict], str]:
         return None, f"unknown model {model!r}: use one of {', '.join(MODELS)} or a full model id"
     if effort not in EFFORTS:
         return None, f"unknown effort {effort!r}: use one of {', '.join(EFFORTS)}"
-    found = {"model": model, "effort": effort, "safety": False, "area": None, "slug": None, "after": None, "report": False, "size": None, "docs": False}
+    found = {"model": model, "effort": effort, "safety": False, "area": None, "slug": None, "after": None, "report": False, "size": None, "docs": False,
+             "trunk": False}
     for word in rest:
         key, eq, value = word.partition("=")
         if word == "safety" and not found["safety"]:
             found["safety"] = True
-        elif word == "docs" and not found["docs"]:
-            found["docs"] = True
+        elif word in ("docs", "trunk") and not found[word]:
+            found[word] = True
         elif word == "report" and not found["report"]:
             found["report"] = True
         elif eq and key in ("area", "slug", "after") and found[key] is None and WORD.fullmatch(value):
@@ -64,7 +66,7 @@ def _fields(body: str) -> Tuple[Optional[dict], str]:
         elif key == "size" and found["size"] is None and value.upper() in SIZES:
             found["size"] = value.upper()
         else:
-            return None, (f"cannot read {word!r} in the tag: the options are safety, report, docs, area=<word>, slug=<word>, after=<slug>, "
+            return None, (f"cannot read {word!r} in the tag: the options are safety, report, docs, trunk, area=<word>, slug=<word>, after=<slug>, "
                           f"size=<{'|'.join(SIZES)}>, each once")
     if found["report"] and found["safety"]:
         return None, "a report line has no pull request, so it cannot be a safety line: drop one of report and safety"
@@ -92,7 +94,7 @@ def parse_line(number: int, raw: str) -> Tuple[Optional[Item], Optional[Problem]
     if fields["safety"] and not intent:
         return None, Problem(number, raw[:60], "a safety line carries 'Design intent: <what the change must keep true, and why>' in its text")
     return Item(fields["slug"] or slug_of(text), text, fields["model"], fields["effort"], fields["safety"],
-                fields["area"], number, fields["after"], intent, fields["report"], fields["size"], docs=fields["docs"]), None
+                fields["area"], number, fields["after"], intent, fields["report"], fields["size"], docs=fields["docs"], trunk=fields["trunk"]), None
 
 
 def tagged(number: int, key: str, text: str, tag: str) -> Tuple[Optional[Item], Optional[Problem]]:
@@ -158,7 +160,9 @@ def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, f
     needs a job slot only, and its `after` is met by a member of that batch. An item with nothing else in its way is asked of
     `admit`, and an answer holds it. `known` and `landed` are a roadmap file's item ids and its done ones: an `after` or a
     `needs` naming one waits for it, and a done one counts as merged. An area holds an item once its open or running jobs and
-    those started in this fill reach `per_area`. A batch at the fold cap `caps` takes no item."""
+    those started in this fill reach `per_area`. An item tagged trunk (it fixes a red trunk) is planned ahead of the rest. A batch at the
+    fold cap `caps` takes no item."""
+    items = sorted(items, key=lambda i: not i.trunk)
     have = {r["item"] for r in records}
     merged = {r["item"] for r in records if r["state"] == "merged"} | landed
     ended = {r["item"]: r["state"] for r in dispatch_state.latest_per_item(records) if r["state"] in NO_MERGE}

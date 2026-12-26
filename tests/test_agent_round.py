@@ -86,6 +86,8 @@ class FakeGh:
             number = int(path.split("/")[1])
             ref, sha = self.pulls[number]
             return self._ok({"number": number, "state": "open", "head": {"ref": ref, "sha": sha}})
+        if path.startswith("actions/runs?status=queued"):
+            return self._ok({"workflow_runs": []})
         if path.startswith("actions/runs?event=push"):
             return self._ok({"workflow_runs": self.push_runs})
         if path.startswith("actions/runs?branch=main"):
@@ -296,7 +298,9 @@ class BudgetTest(Case):
         answer = json.loads(out.getvalue())
         self.assertEqual((status, answer["version"], answer["project"]), (0, cli.VERSION, "havne"))
         self.assertEqual([s["name"] for s in answer["sections"]],
-                         ["questions", "prompts", "queue", "prs", "main", "orphans", "drift"])
+                         ["questions", "prompts", "capacity", "queue", "prs", "main", "orphans", "drift"])
+        capacity_line = next(s for s in answer["sections"] if s["name"] == "capacity")["lines"][0]
+        self.assertTrue(capacity_line.startswith("build slots "), capacity_line)
         self.assertLessEqual(answer["bytes"], round_digest.BUDGET)
 
 
