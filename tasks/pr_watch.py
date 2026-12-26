@@ -33,7 +33,6 @@ from tasks import (
     pr_repro,
     pr_reread,
     pr_review,
-    pr_rules,
     pr_settle,
     pr_shadow,
     pr_verify,
@@ -72,12 +71,15 @@ def hold(board: Board, project: str, number: int, reason: Optional[str]) -> Dict
     it, which a second release lifts; a held-texts file that cannot be read keeps the hold. A release with no hold set
     ends a text hold a person released already. A reason given over a text hold replaces the hand part and keeps the
     text part. A dispatcher job cannot release, re-reason or overwrite a person's hold (one whose reason
-    is not a label's, job_guard)."""
+    is not a label's, job_guard), and releases only its own label hold, never a text hold, one joined to a label
+    reason or released and pending included."""
     if reason is not None and not reason.strip():
         raise TaskError("say why the pull request is held")
     was = holds(board, project).get(number, "")
     if not (was or "label ").startswith("label "):
         job_guard.refuse("a change to a person's hold")
+    if reason is None and post_text.TEXT in was:
+        job_guard.refuse("the release of a text hold")
     if reason is None and post_text.TEXT in was:
         try:
             post_text.release(board.dir.parent, project, number)
@@ -87,12 +89,22 @@ def hold(board: Board, project: str, number: int, reason: Optional[str]) -> Dict
     elif reason is not None and post_text.TEXT in was:
         reason = post_text.joined(reason, was[was.find(post_text.TEXT):])
     elif reason is None and not was:
+        if job_guard.in_job() and _text_entry(board, project, number):
+            job_guard.refuse("the release of a text hold")
         try:
             post_text.end_released(board.dir.parent, project, number, text_stand_in.keeper(
                 board, pr_review.github_project(board, project).github, number))
         except (OSError, ValueError) as exc:
             raise TaskError(f"the hold stays: {exc}; read the file, then remove it") from None
     return _set_hold(board, project, number, reason)
+
+
+def _text_entry(board: Board, project: str, number: int) -> bool:
+    """Whether the held texts keep an entry for the pull request; one that cannot be read counts as kept."""
+    try:
+        return bool(post_text.load(board.dir.parent).get(project, {}).get(str(number)))
+    except (OSError, ValueError):
+        return True
 
 
 def _set_hold(board: Board, project: str, number: int, reason: Optional[str]) -> Dict[int, str]:
@@ -136,13 +148,13 @@ def _text_held(board: Board, proj: Project, pull: dict, held: post_text.TextHeld
 def _stand_in(board: Board, proj: Project, pull: dict, held: post_text.TextHeld) -> None:
     """Keeps the held review's stand-in in the head record beside the review that stands (text_stand_in), which every
     approve and carry path reads as the posted event, its fixed-words review included for its dismissal; the routes
-    still run from the posted review, so the one that held runs again."""
+    still run from the posted review, so the one that held runs again. The stand-in names the review rules the held
+    review was decided under (held.rules), none when its post named none, so stale_rules reads it as stale."""
     path = pr_review.record_path(board, proj.github, pull["number"], pull["head"])
     if not held.event or not path.is_file():
         return
     record = json.loads(path.read_text(encoding="utf-8"))
-    text_stand_in.keep(record, held.event, held.what, held.standing, pr_review._now(), held.items,
-                       pr_rules.REVIEW_RULES)
+    text_stand_in.keep(record, held.event, held.what, held.standing, pr_review._now(), held.items, held.rules)
     pr_review._save(path, record)
 
 

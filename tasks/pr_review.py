@@ -203,7 +203,8 @@ def recheck(board: Board, gh: GitHub, proj: Project, number: int, head: str, pat
         return f"blocked: the refused text is gone, and the approval is not posted again: {held}"
     body = ("The refused text is gone, so the approval of this head from the same read "
             "stands again.\n\n" + record["review"]["body"])
-    posted = _post(gh, proj, number, head, APPROVE, body)
+    posted = _post(gh, proj, number, head, APPROVE, body,
+                   rules=str(record["review"].get("review_rules") or ""))
     del record["attribution_hold"]
     record["attribution_reviews"].append(posted)
     _save(path, record)
@@ -247,18 +248,20 @@ def _save(path: Path, record: dict) -> None:
     path.write_text(json.dumps(record, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
-def _post(gh: GitHub, proj: Project, number: int, head: str, event: str, body: str, restored: bool = False) -> dict:
+def _post(gh: GitHub, proj: Project, number: int, head: str, event: str, body: str, restored: bool = False,
+          rules: str = "") -> dict:
     """The posted review. One the text check holds posts nothing and raises TextHeld (its event named) before its
     route saves anything of it, a held REQUEST_CHANGES posting fixed words in its place (standing); pr-watch keeps
     its stand-in in the head record (text_stand_in), and once a person releases it the route runs again from the
-    record, the text check letting that very body through; restored marks it (pr_hosted.mark)."""
+    record, the text check letting that very body through; restored marks it (pr_hosted.mark). rules is the review
+    rules version the review was decided under, which a held review's stand-in names (none: stale_rules)."""
     _denied(proj, body)
     try:
         post_text.check(f"the {event} review at {head[:12]}", body)
     except post_text.TextHeld as held:
         if event == REQUEST_CHANGES:
             held.standing = _post_fixed(gh, number, head)
-        held.at, held.event = (proj.name, int(number), head), event
+        held.at, held.event, held.rules = (proj.name, int(number), head), event, rules
         raise
     review_id = gh.post_review(number, head, event, body)
     post_text.sent(body, event)
@@ -808,9 +811,9 @@ def _review(board: Board, project: str, number: int, gh: GitHub,
 def _post_standing(gh: GitHub, proj: Project, number: int, head: str, event: str, body: str,
                    items: List[dict], restored: bool = False) -> dict:
     """Posts the review (_post); one the text check holds carries the items that stand after it (items), which its
-    stand-in keeps as the posted review's record would (text_stand_in)."""
+    stand-in keeps as the posted review's record would (text_stand_in), under the rules the review step decides by."""
     try:
-        return _post(gh, proj, number, head, event, body, restored)
+        return _post(gh, proj, number, head, event, body, restored, pr_rules.REVIEW_RULES)
     except post_text.TextHeld as held:
         held.items = items
         raise

@@ -77,7 +77,7 @@ def keeper(board, repo: str, number: int) -> Callable[[dict], None]:
     superseding the held one (post_text.superseded); an OSError or ValueError, when the record cannot be read or
     written, keeps the entry."""
     def write(found: dict) -> None:
-        from tasks import pr_review, pr_rules
+        from tasks import pr_review
         what, head = str(found.get("what") or ""), str(found.get("head") or "")
         event = next((e for e in NOT_APPROVABLE if what.startswith(f"the {e} review at ")), None)
         path = pr_review.record_path(board, repo, number, head) if event and head else None
@@ -88,7 +88,7 @@ def keeper(board, repo: str, number: int) -> Callable[[dict], None]:
             raise ValueError(f"{path.name} is not a review record")
         if held(record) or post_text.superseded(record, found):
             return
-        keep(record, event, what, found.get("standing"), pr_review._now(), rules=pr_rules.REVIEW_RULES)
+        keep(record, event, what, found.get("standing"), pr_review._now(), rules=str(found.get("review_rules") or ""))
         pr_review._save(path, record)
     return write
 
@@ -129,7 +129,8 @@ def keep(record: dict, event: str, what: str, standing: Optional[dict], now: str
     stand after the held review (items, kept as standing; an earlier stand-in's when the held post gave none); with
     no posted review at the head a stand-in with a fixed-words review is the record's review too, marked text_held,
     so its dismissal finds it, and the review route runs again from there. rules is the review rules version the
-    held review was decided under (pr_rules.REVIEW_RULES), which the stand-in carries as a posted review would."""
+    held review was decided under (TextHeld.rules, kept in its held-texts entry), which the stand-in carries as a
+    posted review would; "" when its post named none, which stale_rules reads as stale."""
     old = held(record) or {}
     fixed = dict(standing) if standing else None
     if fixed:
