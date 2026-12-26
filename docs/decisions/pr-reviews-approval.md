@@ -206,10 +206,11 @@ hooks at once, with no model and no change to what each hook decides; the `ci-wa
 - **The secret** is 32 random bytes in hex, written once to `<name>.webhook.secret` in the records directory (git-ignored)
   and reused at every restart. The listener gets it as `GH_WEBHOOK_SECRET` in its environment and the forwarder as
   `--secret`, which its command line shows to this user's other processes.
-- **Install.** `--install` prints, and with `--apply` runs, three `schtasks` commands: `llmorch gh-webhook <name>` at logon,
-  `llmorch gh-webhook-repeat <name>` every 10 minutes (a no-op while the lock is held, so it also revives a dead supervisor),
-  and one run of the repeating task, each as the logged-on user, whose `gh` login the forwarder uses. The logon trigger
-  needs an elevated prompt on some systems; the repeating task alone starts the service within 10 minutes of logon.
+- **Install.** `--install` prints, and with `--apply` runs, three `schtasks` commands: one `llmorch gh-webhook <name>` task from
+  task XML (a logon trigger and a time trigger repeating every 10 minutes with no end, one instance, so a start while the lock
+  is held is a no-op and a dead supervisor is revived), the delete of the old `llmorch gh-webhook-repeat <name>` task (which ran
+  the same command and was refused as already running, rc 0x800710E0; a missing one is not an error), and one run of the task,
+  as the logged-on user, whose `gh` login the forwarder uses.
 - **Health.** The supervisor writes `<name>.webhook_service.json` (heartbeat every 30 seconds). `pr-watch-health` reports a
   forwarder in an outage over 15 minutes, or a supervisor silent that long; `ci-watch` sends that text once per outage
   to `notify.inbox_file`.
