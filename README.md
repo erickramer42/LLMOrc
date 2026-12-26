@@ -84,8 +84,38 @@ More: [design and key decisions](docs/design.md).
 
 ## Review results
 
-On the bridge fixture, a refactor of Havne's Qt bridge (the fixtures'
-revisions use its earlier name, `QtTune`):
+The held-out score is corpus v2: nine real Havne diffs, the commits that
+brought each bug in, never tuned on when first scored. There (285 runs),
+31% of the local reviewer's stored blockers are valid, with a mean recall
+of 0.16 per known bug
+([M-41](docs/decisions/measurements-37-47.md#m-41-the-corpus-v2-baseline)).
+Opus scores 86% and 0.58 on the same requests
+([M-44](docs/decisions/measurements-37-47.md#m-44-opus-on-corpus-v2)).
+Corpus v1's 64% and 0.41 are leaked: its reversed fixes carry comments
+that name the bug. The quote rule costs recall where a bug is a deleted
+safety check, and one false-positive class has resisted every lever
+tried. Details: [results](docs/results.md) and the
+[measurements](docs/decisions/README.md).
+
+Progress since M-41, from recorded entries:
+
+- The gates
+  ([M-53](docs/decisions/measurements-48-59.md#m-53-deterministic-gates-on-stored-blockers-held-out))
+  raise the valid share from 43% to 55% on 85 runs they were not fitted
+  on, whose packs also carried computed facts.
+- The combined local reader
+  ([M-72](docs/decisions/measurements-72-on.md#m-72-the-combined-local-reader-with-flow-facts-and-a-comment-tolerant-quote-match-on-corpus-v2))
+  stores 21 of 43 valid blockers (49%) at a mean recall of 0.309 over 45
+  runs. Its ship rule (50% and 0.35) is not met, so it is not a
+  candidate.
+
+Corpus v2 is now the tuning set: M-72's fixes were fitted on it, so its
+numbers are tuned-on evidence. Corpus v3 stays unopened for one held-out
+score.
+
+The development fixture is a refactor of Havne's Qt bridge (the fixtures'
+revisions use its earlier name, `QtTune`). The rules were built on it, so
+its numbers show tuning, not held-out accuracy:
 
 | Stage | Valid blockers |
 |---|---|
@@ -93,25 +123,6 @@ revisions use its earlier name, `QtTune`):
 | Layer rules and a hedge guardrail (one debate) | 4 of 6 (67%) |
 | Blockers must quote post-change code (10 samples) | 17 of 18 (94%) |
 | Shipped: code fenced as data, claim-quote linkage (19 samples) | 30 of 32 (94%), 0.11 false positives per review |
-
-Corpus v2 is nine other real Havne diffs, the commits that brought
-each bug in. There (285 runs), 31% of the local reviewer's stored
-blockers are valid, with a mean recall of 0.16 per known bug
-([M-41](docs/decisions/measurements-37-47.md#m-41-the-corpus-v2-baseline)).
-Opus scores 86% and 0.58 on the same requests
-([M-44](docs/decisions/measurements-37-47.md#m-44-opus-on-corpus-v2)).
-Corpus v1's 64% and 0.41 are leaked: its reversed fixes carry comments
-that name the bug. The quote
-rule costs recall where a bug is a deleted safety check, and one
-false-positive class has resisted every lever tried. Details:
-[results](docs/results.md) and the
-[measurements](docs/decisions/README.md).
-
-The gates shipped after M-41
-([M-53](docs/decisions/measurements-48-59.md#m-53-deterministic-gates-on-stored-blockers-held-out))
-raise the valid share from 43% to 55% on held-out runs that also had
-computed facts; a gates-on number for the default reader waits on corpus
-v3.
 
 ## Dispatcher and agent-tools results
 
@@ -185,8 +196,10 @@ Every command, the board and the MCP server included: [usage](docs/usage.md).
 
 Review:
 
-- Review precision drops off the first fixture: 94% of stored blockers
-  are valid there, 31% on corpus v2.
+- Held-out review precision is low: 31% of stored blockers are valid on
+  corpus v2 at a recall of 0.16 (M-41), 49% and 0.309 after the later
+  fixes (M-72, tuned on v2). The 94% on the development fixture is what
+  the rules were built on.
 - An accepted reviewer reply takes a median of 83 s on a 12 GB GPU, and
   diffs above about 30K characters are refused.
 - A quote proves that code exists, not that it supports the claim, and a
