@@ -104,7 +104,8 @@ def builtin(trunk: str, folders: List[str] = ()) -> List[dict]:
         *record_folder_rules(folders),
         {"id": "job-no-owner-skip", "tools": ["shell"], "match": OWNER_SKIP, "message": OWNER_SKIP_TOLD},
         {"id": "job-no-owner-skip-edit", "tools": ["edit"], "match": OWNER_SKIP_FILE, "message": OWNER_SKIP_TOLD},
-        {"id": "job-no-batch-apply", "tools": ["shell"], "match": r"(?is)\A(?=.*\bagent_tools\b.*\bbatch\b)(?=.*(?:^|[\s\"'=])--a)",
+        {"id": "job-no-batch-apply", "tools": ["shell"],
+         "match": r"(?is)\A(?=.*\bagent_tools\b.*\bbatch\b)(?=.*(?:(?:^|[\s\"'=])(?:--a|--?[$`])|=--?(?=[\s;&|\"')]|$)))",
          "message": "never run agent_tools batch --apply: its passes skip a later verify and precheck; a job verifies "
                     "its own tree with the project's verify"},
         {"id": "job-no-git-config-indirection", "tools": ["shell"], "match": CONFIG_INDIRECTION,
