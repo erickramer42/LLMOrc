@@ -127,12 +127,6 @@ holds their history).
   every native child outside the job, and the step's tree escapes. A fix starts the runner from outside the job, by
   WMI `Win32_Process.Create` or a parent-process attribute naming a process outside it.
 - **#46** `job-no-batch-apply` does not see `--$A` with `A=pply`, so a job's shell variable can still spell `--apply`.
-- **#49** pr-watch's attribution COMMENT saves the head record before the `pr_attribution.json` digest, so a head
-  record that cannot be saved posts that COMMENT again each pass (`tasks/pr_watch.py` `_attributed`).
-- **#50** After a failed stand-in write and two releases, `end_released` clears the held-texts entry, so the approval
-  at green posts over the unposted REQUEST_CHANGES (`tasks/text_stand_in.py` `unwritten`, `tasks/post_text.py`).
-- **#51** After a failed stand-in write, a release and one pass at another head, which clears the held-texts entry,
-  a force push back lets the approval at green post at the first head (`tasks/text_stand_in.py` `unwritten`).
 - **#61** The deny reading refuses `cmd /c "bash -c \"echo '\$(...)'\""` with a rule hit inside, though nothing runs it:
   the substitutions of a string cmd passes on are read as the outer shell's.
 - **#56** A substitution's code is cut at the first `)` the scanner takes as its end (`plugin/hooks/shell_text.py`
