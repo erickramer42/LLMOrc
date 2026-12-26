@@ -117,7 +117,8 @@ class Batch(unittest.TestCase):
         for landed, opens in ((frozenset(), True), (frozenset({"one"}), False)):
             with self.subTest(landed=sorted(landed)):
                 self.assertEqual(dispatch_batch.due(records, queue("five"), 3, (), lambda r: True, landed), opens)
-                with tempfile.TemporaryDirectory() as tmp, mock.patch("tasks.stop_writes.reason", return_value=None):
+                with tempfile.TemporaryDirectory() as tmp, mock.patch("tasks.stop_writes.reason", return_value=None), \
+                        mock.patch("tasks.dispatch_fold.changed", return_value=0):
                     hub = FakeHub()
                     dispatch_batch_run.settle(make_config(Path(tmp), batch_max=3), [dict(r) for r in records], queue("five"),
                                               hub, lambda key, text: text, lambda text: None, (), landed)

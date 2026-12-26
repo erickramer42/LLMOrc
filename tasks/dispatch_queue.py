@@ -150,14 +150,15 @@ def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, f
          min_free_gb: float = 0.0, live: Callable[[dict], bool] = lambda rec: True,
          machine: Optional[str] = None, batch_max: int = 1,
          admit: Optional[Callable[[Item], Optional[str]]] = None, known: frozenset = frozenset(),
-         landed: frozenset = frozenset(), per_area: int = 1) -> Tuple[List[Entry], List[str]]:
+         landed: frozenset = frozenset(), per_area: int = 1,
+         caps: Optional[dispatch_batch.Caps] = None) -> Tuple[List[Entry], List[str]]:
     """Each item not yet run with what blocks it now (None when it can start) and the batch it starts in, and the ids that
     have a job record. A pull request counts against max_open from its job's start, and a batch counts as one from its first
     job's start, except a pull request marked folded or held for merge order (`dispatch mark`); an item that joins a batch
     needs a job slot only, and its `after` is met by a member of that batch. An item with nothing else in its way is asked of
     `admit`, and an answer holds it. `known` and `landed` are a roadmap file's item ids and its done ones: an `after` or a
     `needs` naming one waits for it, and a done one counts as merged. An area holds an item once its open or running jobs and
-    those started in this fill reach `per_area`."""
+    those started in this fill reach `per_area`. A batch at the fold cap `caps` takes no item."""
     have = {r["item"] for r in records}
     merged = {r["item"] for r in records if r["state"] == "merged"} | landed
     ended = {r["item"]: r["state"] for r in dispatch_state.latest_per_item(records) if r["state"] in NO_MERGE}
@@ -179,7 +180,7 @@ def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, f
         batched = dispatch_batch.joins(item, batch_max)
         found = by_area.get(item.area) if item.area else None
         held = bool(item.area) and areas[item.area] + taken[item.area] >= per_area
-        join = bool(batched and found and not held and dispatch_batch.joinable(found[1], batch_max))
+        join = bool(batched and found and not held and dispatch_batch.joinable(found[1], batch_max, caps))
         together = {r["item"] for r in found[1]} if join else set()
         blocker = None
         if item.after and item.after not in known:
