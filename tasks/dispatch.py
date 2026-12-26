@@ -28,6 +28,7 @@ from tasks import (
     dispatch_m68,
     dispatch_mark,
     dispatch_nightly,
+    dispatch_orphan,
     dispatch_own,
     dispatch_prepare,
     dispatch_prune,
@@ -391,15 +392,23 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
     extra (only, note) is a person's one round past fix_rounds. asked is `dispatch fix` itself, which takes the pull request
     of any ended job: a fix round when it has trouble or a note, else the record takes the pull request's state, and a head
     the job did not push is adopted, a rewrite too. A job a person stopped takes the fix round there and stays stopped
-    otherwise. An event takes an ended job's pull request only when someone carried it on after the job's run ended short."""
+    otherwise. An event takes an ended job's pull request only when someone carried it on after the job's run ended short.
+    A pull request no record holds is adopted only when asked and a review item holds at its head (dispatch_orphan)."""
     hub = hub or Hub(cfg.github, acts=cfg.state_dir)
     notify = notify or notifier(cfg)
     records = dispatch_state.read_all(cfg.state_dir)
     if not dry:
         dispatch_state.reap_lost(cfg.state_dir, records)
     rec = dispatch_state.for_pr(records, number) or _unverified_task(hub, records, number) or _branch_job(cfg, hub, records, number)
+    if rec is None and asked:
+        rec = dispatch_orphan.adopt(cfg, hub, records, number, write=not dry)
+        if isinstance(rec, str):
+            say(rec)
+            return 1
+        if rec is not None:
+            records.append(rec)
     if rec is None:
-        say(f"#{number} is not a dispatcher job's pull request")
+        say(f"#{number} is not a dispatcher job's pull request" + (", and no review item holds at its head" if asked else ""))
         return 1
     if rec["state"] == "running":
         say(f"#{number}: its job is still running")

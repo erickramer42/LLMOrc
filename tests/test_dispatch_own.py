@@ -166,7 +166,7 @@ class Asked(Base):
                 rec = dispatch_state.latest(self.disk(), "x")
                 self.assertEqual((rec["branch"], rec.get("member_branch")), (branch, member))
                 if code:
-                    self.assertEqual((rec["pr"], rec["batch"], self.said[-1]), (None, "x-1", "#7 is not a dispatcher job's pull request"))
+                    self.assertEqual((rec["pr"], rec["batch"], self.said[-1]), (None, "x-1", "#7 is not a dispatcher job's pull request, and no review item holds at its head"))
                 else:
                     self.assertEqual((rec["pr"], rec["state"], rec["batch"], rec["left_batch"]), (7, "armed", None, "x-1"))
 
