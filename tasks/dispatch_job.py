@@ -85,8 +85,7 @@ KEPT_STOP = "uncommitted"
 KEPT = ("The last round of this pull request ended with uncommitted work in this worktree, which the pull request does not "
         "have. Read the changed files first, finish what is left, commit it and push it. This is the one continued round.")
 LEFT = "Before it ended, the last round said what is left: {left}"
-SAFETY_ROUND = ("This is a safety pull request: push the fix and stop. Do not mark it ready and do not arm auto-merge; the "
-                "owner does both.")
+SAFETY_ROUND = "This is a safety pull request: push the fix and stop. Do not mark it ready or arm it; the owner does both."
 UNCOMMITTED = "has uncommitted work"
 LOCKED = "is locked"
 LOCK_REASON = "dispatch: unfinished work"
