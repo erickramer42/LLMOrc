@@ -37,23 +37,11 @@ Exit status: 0 approved, 1 blockers stand, 2 usage error, 3 no decision
 codebase takes a profile ([portability_guide.md](portability_guide.md)).
 A reviewer reply takes a median of 83 s on a 12 GB GPU.
 
-### Corpus runs with another reviewer model
-
-```sh
-LLMORCH_LOCAL_READER_COMBINED=1 python -m eval_harness.corpus --manifest docs/fixtures/corpus_v2.json \
-    run --fixture all --runs 5 --reviewer-model gpt-oss:20b
-```
-
-`--reviewer-model` swaps `config.MODELS['code_reviewer']` for the batch; every record stamps it under
-`models_used` and `corpus score` warns when a fixture's records span models. The combined local reader is
-the environment setting, read at import. On Ollama's own `/api/chat` each request carries
-`num_ctx` 24576, so a model needs no variant there. Ollama's `/v1` endpoint ignores the request's context
-(`LLMORCH_CODE_REVIEWER_PROVIDER=openai`); give such a model a copy made with the context set, once, by hand:
-
-```sh
-printf 'FROM gpt-oss:20b\nPARAMETER num_ctx 24576\n' > Modelfile.ctx24k
-ollama create gpt-oss-20b-ctx24k -f Modelfile.ctx24k
-```
+A corpus run names the reviewer model with `LLMORCH_LOCAL_READER_COMBINED=1 python -m eval_harness.corpus
+--manifest docs/fixtures/corpus_v2.json run --fixture all --reviewer-model gpt-oss:20b`; each record stamps it
+under `models_used`. Ollama's `/api/chat` takes `num_ctx` 24576 per request; its `/v1` endpoint ignores it,
+so make a variant once: `printf 'FROM gpt-oss:20b\nPARAMETER num_ctx 24576\n' > Modelfile.ctx24k`, then
+`ollama create gpt-oss-20b-ctx24k -f Modelfile.ctx24k`.
 
 ## MCP server
 
