@@ -209,7 +209,9 @@ class DecisionTests(unittest.TestCase):
                         "The count stops, see [x][1] here.", "The count stops :tada: here now.",
                         "The count stops **now** here.", "The count stops @ octocat here.",
                         "The count stops, mailto:a.b.c here.", "The count stops at 0123abc4567 here.",
-                        "The count stops in owner/repo here.", "The count stops, _really_ here.")],
+                        "The count stops in owner/repo here.", "The count stops, _really_ here.",
+                        "The count stops `now` here.", "The count stops | here now.", "The count stops ~ here now.",
+                        "The count stops ^ here now.", "The count stops $ here now.")],
             *[(f"the reason {r!r}", {"reason": r}, FACTS, BLOCKER, "outside printable ASCII")
               for r in ("The count stops\there now.", "The count stops \u202e here.",
                         "The count stops \uff20octocat here.")],
@@ -218,8 +220,6 @@ class DecisionTests(unittest.TestCase):
             ("a hedge", {"reason": "I have not checked the caller but count stops."}, FACTS, BLOCKER, "hedges"),
             ("a name claimed undefined in a header no gate reads", {"blocker": pr_hosted.text_of(member)}, FACTS,
              member, "undefined or not a member"),
-            ("the own file read as empty text", {}, FACTS._replace(texts={"core/a.cpp": "\n"}), BLOCKER,
-             "not in a changed file"),
             ("an empty read diff", {}, FACTS._replace(diff=""), BLOCKER, "is empty"),
             ("an empty diff at this head", {}, FACTS._replace(checked=""), BLOCKER, "is empty"),
             ("a row marked demoted", {"demoted": True}, FACTS, BLOCKER, "error or a demotion"),
@@ -233,6 +233,11 @@ class DecisionTests(unittest.TestCase):
                 got = decided(row, facts, item)
                 self.assertFalse(got["released"], got)
                 self.assertIn(held, got["held"])
+
+    def test_the_shape_hold_on_an_own_file_read_as_empty_text_is_checked_itself_since_decide_holds_it_earlier(self):
+        empty = FACTS._replace(texts={"core/a.cpp": "\n"})
+        self.assertIn("own file is empty", pr_release._shape_held({**ROW, "version": hosted_check.HOSTED_CHECK_VERSION},
+                                                                  BLOCKER, empty))
 
     def test_a_plain_cpp_reason_and_an_unset_value_claim_release_under_rl5(self):
         for reason in ("Bridge::tick copies count bytes into buf with no bound.",
