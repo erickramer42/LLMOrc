@@ -16,7 +16,17 @@ from typing import Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
 
 from agent_tools import schedule_os
-from tasks import gh_webhook, pr_ci, pr_notify, pr_review, pr_service, services_install, stop_writes
+from tasks import (
+    dispatch_detach,
+    gh_webhook,
+    hidden_console,
+    pr_ci,
+    pr_notify,
+    pr_review,
+    pr_service,
+    services_install,
+    stop_writes,
+)
 from tasks.board import Board, TaskError
 
 EVENTS = "workflow_run,check_suite,pull_request,pull_request_review,push"
@@ -135,7 +145,7 @@ class Supervisor:
     """Starts each child, restarts one that exits after a delay that doubles while it keeps
     exiting soon, logs every start and exit, and keeps a state file the health check reads;
     run returns when a module it loaded has changed on disk and sat unchanged SETTLE seconds
-    with no delivery in hand, so the repeating task starts it on the new code (ADR-0120)."""
+    with no delivery in hand, and returns True so serve starts a successor on the new code at once (ADR-0120); the repeating task is the backstop."""
 
     def __init__(self, children: List[Child], state: Path, log: Path, redact: List[str],
                  popen: Callable = subprocess.Popen,
@@ -312,7 +322,9 @@ class Supervisor:
             return None
         return changed[1]
 
-    def run(self, sleep: Callable[[float], None] = time.sleep) -> None:
+    def run(self, sleep: Callable[[float], None] = time.sleep) -> bool:
+        """Supervises until interrupted or until a loaded module changed; True after that change, when a successor is due on the new code."""
+        changed = False
         try:
             self.end_orphans()
             while True:
@@ -320,13 +332,15 @@ class Supervisor:
                 name = self.outdated()
                 if name:
                     self._say(self.now(), f"restart: {name} changed on disk after this supervisor loaded it; "
-                                          f"stopping so the repeating task starts it on the new code")
+                                          f"stopping and starting the successor on the new code")
+                    changed = True
                     break
                 sleep(1.0)
         except KeyboardInterrupt:
             pass
         finally:
             self.stop()
+        return changed
 
 
 def children(board: Board, project: str, github: str, port: int, key: str, gh: str) -> List[Child]:
@@ -352,8 +366,25 @@ def _job() -> Optional[Callable[[object], None]]:
         return None
 
 
+def start_successor(board: Board, project: str, port: int) -> Optional[int]:
+    """The pid of a new supervisor started detached, with breakaway as a dispatch runner is (#265), so it outlives this one and any job this one runs in; None when the start failed, which the log says (the repeating task is the backstop).
+    Called after this supervisor released the service lock, so the successor takes it and the repeating task finds the service running."""
+    log = log_path(board, project)
+    argv = service_argv(project, port)
+    try:
+        pid = dispatch_detach.start(argv, _file(board, project, "webhook_successor.out"), str(REPO), dict(os.environ),
+                                    hidden_console.flags(new_group=True, breakaway=True), hidden_console.flags(new_group=True))
+    except OSError as exc:
+        pr_service.append_log(log, [f"{_stamp(datetime.now().astimezone())} successor start failed, the repeating task starts it: {exc}"])
+        return None
+    pr_service.append_log(log, [f"{_stamp(datetime.now().astimezone())} started successor pid {pid}"])
+    return pid
+
+
 def serve(board: Board, project: str, port: int) -> int:
-    """Supervises until interrupted; a second copy finds the lock held and exits at once."""
+    """Supervises until interrupted; a second copy finds the lock held and exits at once. A run that ended on changed code
+    starts its successor once the lock is free, so nothing waits for the repeating task."""
+    again = False
     try:
         with pr_service.lock(_file(board, project, "webhook_service.lock")):
             proj = pr_review.github_project(board, project)
@@ -365,11 +396,13 @@ def serve(board: Board, project: str, port: int) -> int:
             token = pr_service.token()
             print(json.dumps({"supervising": proj.github, "port": port, "log": str(log_path(board, project))}),
                   flush=True)
-            Supervisor(children(board, project, proj.github, port, key, gh), state_path(board, project),
-                       log_path(board, project), [key, token] if token else [key], job=_job(),
-                       busy=gh_webhook.busy_path(board, project)).run()
+            again = Supervisor(children(board, project, proj.github, port, key, gh), state_path(board, project),
+                               log_path(board, project), [key, token] if token else [key], job=_job(),
+                               busy=gh_webhook.busy_path(board, project)).run()
     except pr_service.Busy as exc:
         print(json.dumps({"skipped": str(exc)}))
+    if again is True:
+        start_successor(board, project, port)
     return 0
 
 

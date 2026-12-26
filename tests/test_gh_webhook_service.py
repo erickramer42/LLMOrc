@@ -163,6 +163,55 @@ class LockTests(ServiceCase):
         run.assert_not_called()
         self.assertIn("another pass holds demo.webhook_service.lock", json.loads(out.getvalue())["skipped"])
 
+    def serve_once(self, ran, start):
+        out = io.StringIO()
+        with mock.patch.object(svc.Supervisor, "run", return_value=ran), mock.patch.object(svc.shutil, "which", return_value="gh"), \
+                mock.patch.object(svc.dispatch_detach, "start", start), contextlib.redirect_stdout(out):
+            self.assertEqual(svc.serve(self.board, "demo", 9001), 0)
+        return out.getvalue()
+
+    def test_a_stop_on_changed_code_starts_one_detached_successor_after_the_lock_is_free(self):
+        lock = svc._file(self.board, "demo", "webhook_service.lock")
+        seen = []
+
+        def start(argv, log, cwd, env, flags, fallback):
+            with pr_service.lock(lock):
+                seen.append((argv, cwd, flags, fallback))
+            return 4242
+
+        self.serve_once(True, start)
+        self.assertEqual(len(seen), 1)
+        argv, cwd, flags, fallback = seen[0]
+        self.assertEqual((argv, cwd), (svc.service_argv("demo", 9001), str(svc.REPO)))
+        self.assertEqual(flags, svc.hidden_console.flags(new_group=True, breakaway=True))
+        self.assertEqual(fallback, svc.hidden_console.flags(new_group=True))
+        self.assertIn("started successor pid 4242", svc.log_path(self.board, "demo").read_text(encoding="utf-8"))
+
+    def test_the_successor_holds_the_lock_so_a_second_start_is_refused_and_starts_no_successor(self):
+        lock = svc._file(self.board, "demo", "webhook_service.lock")
+        held = contextlib.ExitStack()
+        calls = []
+
+        def start(*args):
+            calls.append(args)
+            held.enter_context(pr_service.lock(lock))
+            return 4242
+
+        with held:
+            self.serve_once(True, start)
+            second = mock.Mock(side_effect=AssertionError("a refused start started a successor"))
+            said = self.serve_once(True, second)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("another pass holds demo.webhook_service.lock", json.loads(said)["skipped"])
+
+    def test_an_interrupt_or_a_failed_start_starts_no_successor_or_leaves_it_to_the_repeating_task(self):
+        never = mock.Mock(side_effect=AssertionError("started a successor"))
+        self.serve_once(False, never)
+        never.assert_not_called()
+        self.serve_once(True, mock.Mock(side_effect=OSError("no pid")))
+        self.assertIn("successor start failed, the repeating task starts it: no pid",
+                      svc.log_path(self.board, "demo").read_text(encoding="utf-8"))
+
     def test_without_gh_it_says_how_to_install_it(self):
         out = io.StringIO()
         with mock.patch.object(svc.shutil, "which", return_value=None), contextlib.redirect_stdout(out):
@@ -360,7 +409,7 @@ class RestartTests(ServiceCase):
         self.touch(T0 + timedelta(seconds=10))
         self.fakes.now = T0 + timedelta(seconds=10 + svc.SETTLE)
         sleep = mock.Mock(side_effect=AssertionError("kept running on old code"))
-        self.sup.run(sleep=sleep)
+        self.assertIs(self.sup.run(sleep=sleep), True)
         sleep.assert_not_called()
         self.assertEqual([x.split(" ", 1)[1][:30] for x in self.log()[-3:]],
                          ["restart: tasks/a.py changed on", "stop listener", "stop forwarder"])
