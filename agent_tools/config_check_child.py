@@ -307,7 +307,15 @@ def _project(ctx: dict, name: str, entries: dict) -> dict:
 def _file_problems(top, path: Path) -> list:
     if not isinstance(top, dict):
         return [f"{path.name} takes an object, {{\"projects\": {{...}}}}, not {_shown(top)}"]
-    out = [f"top-level key {k!r} is not read: {path.name} takes projects alone" for k in top if k != "projects"]
+    out = [f"top-level key {k!r} is not read: {path.name} takes projects and machine alone" for k in top if k not in ("projects", "machine")]
+    try:
+        from tasks import dispatch_config
+    except ImportError:
+        dispatch_config = None
+    try:
+        getattr(dispatch_config, "parse_machine", lambda value: None)(top.get("machine"))
+    except ValueError as exc:
+        out.append(str(exc))
     projects = top.get("projects")
     if "projects" not in top:
         out.append(f"{path.name} has no projects key: the hooks find no project")

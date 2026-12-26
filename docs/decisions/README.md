@@ -33,6 +33,7 @@ How a dispatcher runs queued roadmap items as headless jobs, each ending merge-r
 - Scheduled Cleanup Sweeps Run From One Portable Command and Print Their Schedule for Each OS (0174)
 - A Project's Build Trees and Compiler Cache Live Under One Root Off the Worktree's Drive (0176)
 - One Command Freezes Every Automated Commit and Pull Request and Thaws It From a Record (0177)
+- Dispatch Fill Shares the Machine Between Projects (0178)
 
 ## [Pull Request Reviews](pr-reviews.md)
 

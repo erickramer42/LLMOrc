@@ -64,6 +64,8 @@ class Config(NamedTuple):
     max_open: int = 4
     batch_max: int = 1
     per_area: int = 1
+    fold_parts: int = 3
+    fold_files: int = 20
     deny_file: Optional[Path] = None
     report_to: Optional[str] = None
     role_env: Optional[str] = None
@@ -315,7 +317,7 @@ def _admission(value, name: str) -> Tuple[bool, Optional[str]]:
 
 def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: Optional[Path] = None) -> Config:
     keys = ("client", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
-            "budgets", "prices", "fix_rounds", "round_cap", "branch_keep_days", "resume_max", "max_open", "batch_max", "per_area", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "task_note",
+            "budgets", "prices", "fix_rounds", "round_cap", "branch_keep_days", "resume_max", "max_open", "batch_max", "per_area", "fold_parts", "fold_files", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "task_note",
             "pause_fill", "prepare", "admission", "fix_models", "docs", "area_trees", "warm_pool")
     name = proj.name
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client", "settings_flag"} <= set(entry):
@@ -349,12 +351,35 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
         pause_fill=_pause(entry, name), area_trees=_areas(entry, name), warm_pool=_pool(entry.get("warm_pool"), name), prepare=_prepare(entry.get("prepare"), name),
         allowed_tools=_tools(entry.get("allowed_tools"), name), budgets=_budgets(entry.get("budgets"), name), prices=_prices(entry.get("prices"), name),
         fix_rounds=_count(entry, "fix_rounds", 2, name), round_cap=_count(entry, "round_cap", 3, name), branch_keep_days=_count(entry, "branch_keep_days", 7, name), resume_max=_count(entry, "resume_max", 2, name), max_open=_count(entry, "max_open", 4, name), batch_max=_count(entry, "batch_max", 1, name), per_area=_count(entry, "per_area", 1, name),
+        fold_parts=_count(entry, "fold_parts", coord.fold_parts if coord else 3, name), fold_files=_count(entry, "fold_files", 20, name),
         deny_file=_path(entry, "deny_file", base, name) if deny else None,
         report_to=report or (coord.coordinator if coord else None),
         role_env=coord.role_env if coord else None,
         state_env=((name.upper().replace("-", "_") + "_STATE_DIR", str(coord.state_dir)),) if coord else (),
         safety_globs=coord.safety_globs if coord else (), safety_label=coord.safety_label if coord else None,
         report_lines=coord.report_lines if coord else 6)
+
+
+class Machine(NamedTuple):
+    """The projects file's machine block: the memory one dispatch job or lane holds, and the memory kept free (None: each
+    project's dispatch.min_free_gb)."""
+    job_gb: float = 1.0
+    floor_gb: Optional[float] = None
+
+
+def parse_machine(value) -> Machine:
+    """The projects file's machine block, checked; the defaults when it has none."""
+    if value is None:
+        return Machine()
+    problem = ('machine takes {"job_gb": <GB one dispatch job or lane holds, above 0, default 1>, '
+               '"floor_gb": <GB kept free, 0 or more, default each project dispatch.min_free_gb>}')
+    number = (lambda v: isinstance(v, (int, float)) and not isinstance(v, bool))
+    if not isinstance(value, dict) or set(value) - {"job_gb", "floor_gb"}:
+        raise DispatchError(problem)
+    job, floor = value.get("job_gb", 1.0), value.get("floor_gb")
+    if not number(job) or job <= 0 or (floor is not None and (not number(floor) or floor < 0)):
+        raise DispatchError(problem)
+    return Machine(float(job), None if floor is None else float(floor))
 
 
 def live_prepare(cfg: Config) -> Optional[Prepare]:
