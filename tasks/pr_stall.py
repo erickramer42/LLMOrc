@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, List, Optional
 
+from agent_tools import schedule_os
 from tasks import pr_notify, pr_service
 from tasks.board import Board
 from tasks.projects import ProjectError, projects_path
@@ -14,9 +15,8 @@ from tasks.projects import ProjectError, projects_path
 OK, RUNNING, SILENT, STALLED, UNKNOWN = "ok", "running", "silent", "stalled", "unknown"
 RUNNING_MINUTES = 90
 SILENT_MINUTES = 20
-SCHEDULER_TIMEOUT_S = 60
 STILL_ACTIVE, ACCESS_DENIED, QUERY_LIMITED = 259, 5, 0x1000
-WINDOWS = os.name == "nt"
+OS_NAME = schedule_os.current_os()
 
 
 def pid_alive(pid) -> bool:
@@ -93,13 +93,14 @@ def classify(health: Optional[dict], now: datetime, stale_minutes: float = pr_se
     return {"state": state, "since": since}
 
 
-def _scheduler(run, verb: str, name: str) -> tuple:
+def _rerun(run, name: str) -> tuple:
+    """Ends the job's run, if any, and runs it again through this OS's scheduler (schtasks, a systemd user service,
+    a launch agent; cron has none): whether it started, and why not."""
     try:
-        done = run(["schtasks", verb, "/TN", name], capture_output=True, text=True,
-                   timeout=SCHEDULER_TIMEOUT_S)
-    except (OSError, subprocess.SubprocessError) as exc:
-        return False, f"{type(exc).__name__}"
-    return done.returncode == 0, (done.stderr or done.stdout or "").strip()[:200]
+        schedule_os.default_scheduler(OS_NAME, run).rerun(name)
+    except schedule_os.ScheduleError as exc:
+        return False, str(exc)
+    return True, ""
 
 
 def _recorded(board: Board, project: str) -> Optional[str]:
@@ -121,8 +122,7 @@ def _recover(board: Board, project: str, name: str, since: str, now: datetime,
     """Ends and runs the scheduled task once for this stall; returns the log
     line and, when the project's session was told, that line too."""
     _record(board, project, since, now)
-    _scheduler(run, "/End", name)
-    started, why = _scheduler(run, "/Run", name)
+    started, why = _rerun(run, name)
     said = f"{head}; "
     said += (f"ended and reran scheduled task {name!r}" if started
              else f"could not run scheduled task {name!r}: {why}")
@@ -161,9 +161,9 @@ def _stalled(board: Board, project: str, since: str, now: datetime, run,
         name = task_name(board, project)
     except ProjectError as exc:
         return [f"{head}; {exc}"]
-    if name is None or not WINDOWS:
-        return [f"{head}; set watch_task in the project config to a Windows scheduled task to "
-                "have it rerun"]
+    if name is None:
+        return [f"{head}; set watch_task in the project config to the scheduled job's name (a Windows task, "
+                "a systemd user timer or a launch agent) to have it rerun"]
     if _recorded(board, project) == since:
         return [f"{head}; scheduled task {name!r} was rerun for it and no pass has finished"]
     lines = _recover(board, project, name, since, now, run, head)

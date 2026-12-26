@@ -710,10 +710,10 @@ class InstallTests(unittest.TestCase):
     def test_without_apply_nothing_runs_and_with_it_each_does(self):
         run = mock.Mock(return_value=subprocess.CompletedProcess([], 0, "SUCCESS: created\n", ""))
         with mock.patch.object(svc, "WINDOWS", True):
-            lines = svc.install("demo", 8775, False, run)
+            lines = svc.install("demo", 8775, False, run, os_name="windows")
             self.assertEqual(sum(x.startswith("schtasks") for x in lines), 3)
             run.assert_not_called()
-            lines = svc.install("demo", 8775, True, run)
+            lines = svc.install("demo", 8775, True, run, os_name="windows")
         self.assertEqual((run.call_count, lines.count("SUCCESS: created")), (3, 3))
 
     def test_a_missing_old_repeat_task_is_not_a_failure_but_a_failed_create_is(self):
@@ -721,12 +721,12 @@ class InstallTests(unittest.TestCase):
                                      subprocess.CompletedProcess([], 1, "", "ERROR: The system cannot find the file specified."),
                                      subprocess.CompletedProcess([], 0, "ok", "")])
         with mock.patch.object(svc, "WINDOWS", True):
-            svc.install("demo", 8775, True, run)
+            svc.install("demo", 8775, True, run, os_name="windows")
         run = mock.Mock(side_effect=[subprocess.CompletedProcess([], 1, "", "ERROR: Access is denied."),
                                      subprocess.CompletedProcess([], 0, "ok", ""),
                                      subprocess.CompletedProcess([], 0, "ok", "")])
         with mock.patch.object(svc, "WINDOWS", True), self.assertRaises(TaskError) as got:
-            svc.install("demo", 8775, True, run)
+            svc.install("demo", 8775, True, run, os_name="windows")
         self.assertEqual(run.call_count, 2)
         self.assertIn("llmorch gh-webhook demo: ERROR: Access is denied.", str(got.exception))
 
@@ -735,13 +735,33 @@ class InstallTests(unittest.TestCase):
                                      subprocess.CompletedProcess([], 1, "", "ERROR: Access is denied."),
                                      subprocess.CompletedProcess([], 0, "ok", "")])
         with mock.patch.object(svc, "WINDOWS", True), self.assertRaises(TaskError) as got:
-            svc.install("demo", 8775, True, run)
+            svc.install("demo", 8775, True, run, os_name="windows")
         self.assertEqual(run.call_count, 3)
         self.assertIn("llmorch gh-webhook-repeat demo: ERROR: Access is denied.", str(got.exception))
 
     def test_apply_is_windows_only(self):
         with mock.patch.object(svc, "WINDOWS", False), self.assertRaises(TaskError):
-            svc.install("demo", 8775, True, mock.Mock())
+            svc.install("demo", 8775, True, mock.Mock(), os_name="windows")
+
+    def test_each_os_plan_repeats_every_10_minutes_from_logon_and_registers_only_with_apply(self):
+        table = {
+            "windows": ("llmorch_gh-webhook_demo.xml", "<Interval>PT10M</Interval>"),
+            "linux": ("llmorch-gh-webhook-demo.timer", "OnUnitActiveSec=10min"),
+            "macos": ("com.llmorch.llmorch-gh-webhook-demo.plist", "<integer>600</integer>"),
+        }
+        for os_name, (file, trigger) in table.items():
+            with self.subTest(os_name):
+                run = mock.Mock()
+                text = "\n".join(svc.install("demo", 8775, False, run, os_name=os_name))
+                run.assert_not_called()
+                self.assertIn(trigger, text)
+                self.assertIn("gh-webhook-service", text)
+                self.assertIn("llmorch gh-webhook demo", text)
+                if os_name != "windows":
+                    self.assertIn(f"--- {file}", text)
+        cron = "\n".join(svc.install("demo", 8775, False, mock.Mock(), os_name="linux"))
+        self.assertIn("*/10 * * * * cd ", cron)
+        self.assertIn("flock -n /tmp/llmorch-gh-webhook-demo.lock", cron)
 
 
 class CommandTests(ServiceCase):
@@ -754,10 +774,10 @@ class CommandTests(ServiceCase):
     def test_install_prints_the_commands_and_apply_alone_is_an_error(self):
         out = io.StringIO()
         with mock.patch.object(cli, "Board", return_value=self.board), contextlib.redirect_stdout(out):
-            self.assertEqual(cli.main(["gh-webhook-service", "--project", "demo", "--install"]), 0)
+            self.assertEqual(cli.main(["gh-webhook-service", "--project", "demo", "--install", "--os", "windows"]), 0)
             self.assertEqual(cli.main(["gh-webhook-service", "--project", "demo", "--apply"]), 1)
         self.assertIn("schtasks /Create", out.getvalue())
-        self.assertIn("--apply goes with --install", out.getvalue())
+        self.assertIn("--apply and --os go with --install", out.getvalue())
 
 
 if __name__ == "__main__":
