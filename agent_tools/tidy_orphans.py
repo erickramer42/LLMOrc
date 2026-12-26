@@ -1,17 +1,14 @@
 """Orphan folders and loose files under a repository's agent worktrees folder, with the build trees their links point to (ADR-0156)."""
 
 import os
-import shutil
 import stat
 import subprocess
-import sys
 from pathlib import Path
 
-from agent_tools import owner, prune
+from agent_tools import owner, prune, tree_links
 from tasks import stop_writes
 
 FOLDER = Path(".claude") / "worktrees"
-RMTREE_HANDLER = "onexc" if sys.version_info >= (3, 12) else "onerror"
 
 
 def _junction(path: str) -> bool:
@@ -107,11 +104,6 @@ def scan(root: Path, days: int, now: float, run) -> list[tuple[str, str, str, bo
     return found
 
 
-def _writable(func, path, _):
-    os.chmod(path, stat.S_IWRITE)
-    func(path)
-
-
 def _unlink(path: str) -> None:
     """Removes a file or a link as itself, never its target."""
     if _junction(path):
@@ -145,7 +137,7 @@ def _remove(item, root: Path, run) -> str:
         _unlink(entry.path)
     os.rmdir(path)
     for found in builds:
-        shutil.rmtree(found, **{RMTREE_HANDLER: _writable})
+        tree_links.remove_tree(found)
     return f"removed orphan {item.name} and {len(builds)} build tree{'s' * (len(builds) != 1)}"
 
 

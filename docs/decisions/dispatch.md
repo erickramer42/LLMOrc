@@ -1,6 +1,6 @@
 # Dispatch
 
-How a dispatcher runs queued roadmap items as headless jobs, each ending merge-ready, how the jobs of one area share a batch branch and one pull request, and how a pool of fixed worktree paths keeps each build folder warm, and how the plugin's cleanup sweeps run on a schedule.
+How a dispatcher runs queued roadmap items as headless jobs, each ending merge-ready, how the jobs of one area share a batch branch and one pull request, how a pool of fixed worktree paths keeps each build folder warm, how the plugin's cleanup sweeps run on a schedule, and how a project's build trees and compiler cache sit under one root off the worktree's drive.
 
 ## ADR-0143: A Dispatcher Runs Queued Roadmap Items as Headless Jobs, Each Ending Merge-Ready
 
@@ -83,3 +83,16 @@ The plugin ships cleanup skills (dead-code, dedupe, prune-tests, docs drift) and
 - **Shared with tidy.** `tidy --install` and `tidy --prune --install` take the same `--os`: Windows keeps its own task XML, the other two use the schedule_os units and plist, with the land hook line after each.
 
 Tests (`tests/test_agent_sweeps.py`) pin the block's refusals and its load through projects.json, the lock wait loop with a fake clock, each OS's battery reading from a fake source, the agent command line, a skipped run starting no agent, open-prs taking only matching branches with no pull request and counting a failed land, each OS's install shape (the BOM and encoding, the `OnCalendar` line, the plist interval) and the tidy install on Linux; each was seen to fail with its code removed.
+
+## ADR-0176: A Project's Build Trees and Compiler Cache Live Under One Root Off the Worktree's Drive
+
+Status: Accepted
+Date: 2026-12-25
+
+A worktree on a small or fast drive (a Dev Drive) fills with build trees, and a dispatcher job or a lane's worktree each makes another. `build_home` in a project's `lanes.json` (`{"root": "<folder>", "trees": ["build", ...]}`, absent by default) moves them: each name in `trees` becomes, in a worktree, a link (a directory junction on Windows, a symlink elsewhere) into `<root>/trees/<name>-<hash>/<tree>`, the hash being a short hash of the worktree's full path, and the compiler cache is `<root>/sccache`, given to every build as `SCCACHE_DIR`. The root is the one place the drive is named; moving it is a change of that key and nothing else (`agent_tools/build_home.py`, `agent_tools/tree_links.py`). A project without the key changes nothing.
+
+- **When the links are made.** As a build takes its place in the build slot (ADR-0139), through the slot's `prepare` hook, so every build that takes the slot gets them: a turn in every mode, mutate-changed's run, a pre-land rebuild, a repro's or a verify run's build, `ui-run --build` and a dispatcher job's `prepare` command (ADR-0143), which also gets `SCCACHE_DIR` in its environment. A build nested in a command that already holds the slot gets the cache variable and finds the outer run's links. A missing link is made; a link to another folder is replaced; a real build folder is swapped for a link only while the slot is held and no process has the folder as its working directory (read from `/proc` where it exists), the old content then removed, and otherwise it is left as it is with one `build-home:` line saying why. A folder the root cannot make leaves the build as it was.
+- **Tidy.** `tidy` lists each folder under `<root>/trees` as removed when the path in its `.worktree` marker is gone, or is removed in the same pass, and keeps the rest with the reason; `--apply` removes it after the worktrees went, and checks again that the worktree is gone. A removal never follows a link: a link inside a folder, or the folder itself being one, is removed as a link.
+- **Why a marker, not a registry.** The folder name carries the worktree's name for a person, and the marker its full path, so tidy needs no list kept in step with git; a folder with no marker is kept.
+
+Tests pin the config's refusals, a link made and re-made, a real folder swapped only while the slot is held and nothing uses it and left otherwise, the cache variable in a lock's environment and in a dispatcher prepare's, tidy's choice of folders and its removal through the apply path with a link inside left unfollowed, and a link made on both a junction and a symlink platform; each seen to fail with its rule reverted.

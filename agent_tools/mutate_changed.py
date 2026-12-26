@@ -11,7 +11,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from agent_tools import VERSION, build_lock, lane_config, precheck, test_lock, turn
+from agent_tools import VERSION, build_home, build_lock, lane_config, precheck, test_lock, turn
 
 REQUIRED = ("queue", "src_env", "sync", "wsl", "vcan_check", "vcan_fix")
 STRINGS = ("queue", "src_env", "vcan_check", "vcan_fix", "python", "base", "scripts")
@@ -158,11 +158,13 @@ def _mutation(cfg: Config, src: str, plan: Path, out: Path, log: Path) -> list:
     return cfg.wsl + [script]
 
 
-def _locked(root: Path, tplan, top: str, env: dict, argv: list) -> int:
+def _locked(root: Path, tplan, top: str, env: dict, argv: list, proj=None) -> int:
     branch = _git(top, "rev-parse", "--abbrev-ref", "HEAD")[1]
     q = test_lock.Queue(root, tplan.queue, test_lock.who(top, tplan.stale_hours))
     try:
-        return turn.turn(q, tplan, "run", argv, top, branch, env, say=build_lock.say_stderr, with_build=True).rc
+        slot = turn.slot_lock(q, tplan, env)
+        build_home.attach(slot, proj, top, build_lock.say_stderr)
+        return turn.turn(q, tplan, "run", argv, top, branch, env, say=build_lock.say_stderr, build=slot, with_build=True).rc
     finally:
         q.release()
 
@@ -210,7 +212,7 @@ def _run(args, proj, cfg: Config, top: str, work: Path) -> Report:
     _vcan(cfg, top, where, env)
     _sync(cfg, top, where, env)
     src = turn.expand(tplan.env[cfg.src_env], where)
-    code = _locked(root, tplan, top, env, _mutation(cfg, src, plan, out, log))
+    code = _locked(root, tplan, top, env, _mutation(cfg, src, plan, out, log), proj)
     if code:
         tail = _tail(log.read_text(encoding="utf-8", errors="replace")) if log.is_file() else "no log"
         raise MutateError(f"mut_lines exited {code}: {tail}")

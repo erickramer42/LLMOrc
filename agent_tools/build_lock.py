@@ -254,6 +254,8 @@ class BuildLock:
     rule: build_slots.Rule = field(default_factory=build_slots.Rule)
     settle_s: float = SETTLE_S
     pool: "BuildLock | None" = None
+    prepare: Callable[[], None] | None = None
+    env_extra: dict = field(default_factory=dict)
 
     @classmethod
     def of(cls, tests: test_lock.Queue, min_free_gb: float = 0.0, environ: dict | None = None,
@@ -289,7 +291,7 @@ class BuildLock:
     def child_env(self, env: dict) -> dict:
         """The build's environment: the slot rule's env while it stands, and the markers of the places held."""
         marker = self.markers()
-        return {**env, **self.rule.build_env(self.q.clock()), **({MARKER: marker} if marker else {})}
+        return {**env, **self.env_extra, **self.rule.build_env(self.q.clock()), **({MARKER: marker} if marker else {})}
 
     def pool_queues(self) -> tuple:
         """The pool's line while this run holds a place in it, so its holder file names the running command too."""
@@ -358,6 +360,8 @@ class BuildLock:
         self.marker = self.q.marker
         self._wait_for_memory(say, command, before_wait or (lambda: None))
         _write_mark(self.q.held / STARTED, "\n")
+        if self.prepare is not None:
+            self.prepare()
 
     def _settle(self, say, before_wait: Callable[[], None]) -> None:
         """Before the floor is read: waits while a build in another place took its place first and has not started,

@@ -128,6 +128,20 @@ def tidy(proj) -> dict:
     return _paths(proj, "tidy", numbers=("days", "out_days"), lists=("out_dirs", "keep"))
 
 
+def build_home(proj) -> dict:
+    """The project's optional build_home section: root, the folder that holds the worktrees' build trees (under trees/) and
+    the compiler cache (sccache/), and trees, the folder names in a worktree that become links into it; empty when absent."""
+    section = _paths(proj, "build_home", "root", lists=("trees",))
+    if not section:
+        return {}
+    if "root" not in section or "trees" not in section:
+        raise LaneConfigError("lanes.json: build_home takes root and trees: add the missing one")
+    bad = [t for t in section["trees"] if t in (".", "..") or "/" in t or chr(92) in t]
+    if bad:
+        raise LaneConfigError(f"lanes.json: build_home.trees names {bad[0]!r}; each is one folder name directly in the worktree")
+    return section
+
+
 def reap(proj) -> dict:
     """The project's optional reap section: keep, more command line patterns of long-lived services that stay; names, the
     process names reap may stop in place of its own list; grace_min, how old a parentless process is before it goes."""
