@@ -1,4 +1,4 @@
-"""pr-watch's APPROVE held, withdrawn and posted again by the review items open at the head (ADR-0175), on a fake gh."""
+"""pr-watch's APPROVE held, withdrawn and posted again by the must-fix items open at the head, and the concerns it lists (ADR-0175), on a fake gh."""
 
 import clean_env  # noqa: F401  # isort: skip
 import json
@@ -42,15 +42,16 @@ class GateTests(PullTestCase):
     def resolved_thread(self):
         self.fake.review_threads = [{"resolved": True}]
 
-    def test_an_open_item_or_a_failed_read_turns_the_approve_into_a_comment_naming_it(self):
+    def test_a_must_fix_item_or_a_failed_read_turns_the_approve_into_a_comment_naming_it(self):
         cases = [("clean", (), None, APPROVE, None),
                  ("resolved thread", (), self.resolved_thread, APPROVE, None),
                  ("open thread", (), self.open_thread, COMMENT,
                   "- `core/a.cpp:2` (thread): a review thread someone opened is not resolved"),
-                 ("open concern", [CONCERN], None, COMMENT, f"- `core/a.cpp:2` (concern): {CONCERN['claim']}"),
                  ("held item", (), self.hand_blocker, COMMENT,
                   "- `hand check` (blocker): core/a.cpp:2: the count wraps past 10"),
-                 ("read failure", (), self.unread_threads, COMMENT, "could not be read (TaskError: gh api graphql")]
+                 ("read failure", (), self.unread_threads, COMMENT, "could not be read (TaskError: gh api graphql"),
+                 ("read failure beside a concern", [CONCERN], self.unread_threads, COMMENT,
+                  "could not be read (TaskError: gh api graphql")]
         for name, items, arrange, event, named in cases:
             with self.subTest(name):
                 self.setUp()
@@ -64,18 +65,27 @@ class GateTests(PullTestCase):
                 else:
                     self.assertNotIn("items_hold", got)
 
-    def test_a_concern_of_an_earlier_head_holds_a_later_full_read_that_is_silent_on_it(self):
-        self.assertEqual(self.reviewed([CONCERN])["event"], COMMENT)
+    def test_a_concern_alone_at_the_head_approves_with_the_concern_named(self):
+        got = self.reviewed([CONCERN])
+        self.assertEqual((got["event"], self.fake.posted[-1]["event"]), (APPROVE, APPROVE))
+        self.assertNotIn("items_hold", got)
+        self.assertEqual(got["body"].count(CONCERN["claim"]), 1)
+
+    def test_a_concern_beside_a_must_fix_item_is_named_under_the_hold(self):
+        got = self.reviewed([CONCERN], self.open_thread)
+        self.assertEqual(got["event"], COMMENT)
+        self.assertEqual(len(got["items_hold"]["items"]), 1)
+        self.assertTrue(got["items_hold"]["items"][0].startswith("thread "))
+
+    def test_a_concern_of_an_earlier_head_a_later_full_read_is_silent_on_is_listed_and_approves(self):
+        self.assertEqual(self.reviewed([CONCERN])["event"], APPROVE)
         self.fake.pull["head"]["sha"] = self.head = self.commit_on(self.head, "core/a.cpp", "int later = 1;\n")
         with mock.patch.object(pr_review.pr_rules, "plan", return_value={"read": "full", "round": 2}):
             got = self.reviewed()
-        self.assertEqual(got["event"], COMMENT)
+        self.assertEqual(got["event"], APPROVE)
+        self.assertIn(pr_open_items.LISTED, got["body"])
         self.assertIn(f"- `core/a.cpp:2` (concern): {CONCERN['claim']}", got["body"])
-        path = pr_review.record_path(self.board, "owner/demo", 5, self.head)
-        record = json.loads(path.read_text(encoding="utf-8"))
-        proj = pr_review.github_project(self.board, "demo")
-        self.assertEqual(pr_open_items.reapprove(self.board, proj, self.gh, 5, self.head, path, record), "")
-        self.assertEqual(self.fake.posted[-1]["event"], COMMENT)
+        self.assertNotIn("items_hold", got)
 
 
 class AfterTests(PullTestCase):
@@ -133,6 +143,13 @@ class AfterTests(PullTestCase):
         got = pr_review.review(self.board, "demo", 5, self.gh, require_checks=True)["review"]
         self.assertEqual((got["event"], got["items_gate"]), (COMMENT, "g1"))
         self.assertIn("(thread): a review thread someone opened is not resolved", got["body"])
+
+    def test_a_concern_opening_after_the_approve_withdraws_nothing(self):
+        path, record = self.approved()
+        with mock.patch.object(pr_open_items, "held", return_value=[pr_open_items.Item("concern", "core/a.cpp:2", "x")]):
+            self.assertEqual(pr_open_items.withdraw(self.board, self.project(), self.gh, 5, self.head, path, record), "")
+            self.assertEqual(pr_open_items.refusal(self.board, self.project(), self.gh, 5, self.head), "")
+        self.assertEqual((self.fake.dismissed, self.fake.posted[-1]["event"]), ([], APPROVE))
 
     def test_a_shadow_reads_concerns_hold_nothing(self):
         path, record = self.approved()

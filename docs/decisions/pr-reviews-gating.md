@@ -221,7 +221,7 @@ review a COMMENT, or on a `safety` or `abi` pull request a hold for the owner, r
   not hold this one". It posts under "Follow-ups (these do not hold this review):" (ADR-0036). A concern the other
   follow-up rules already name keeps its own reason. A blocker a check, a hosted check or a hand check kept as a
   concern is one too, so a later head's review holds only blockers.
-- **What stays.** The first review keeps its concerns, which hold its APPROVE until they close (ADR-0175), and a
+- **What stays.** The first review keeps its concerns, which the approval's body names (ADR-0175), and a
   blocker or an unverified finding holds as before. A read
   with no blocker then takes the no-concern path: on a `safety` or `abi` pull request no concern is left to go to the
   owner (ADR-0035), so the read approves when every changed file was read in full. A concern confirmed by hand still
@@ -279,22 +279,22 @@ approves nothing.
 
 The tests sign with a throwaway keypair, and each refusal, signed or armed, is seen to fail with its check removed.
 
-## ADR-0175: No APPROVE Posts While a Review Item Is Open at the Head
+## ADR-0175: Only Must-Fix Review Items Hold an APPROVE; Concerns Are Listed
 
 Status: Accepted
 Date: 2026-12-25
 
-Havne #404's APPROVE listed its own concern, #396's came after a full read silent on two, #420's beside a live fix job.
-
 - **The gate.** No APPROVE posts (a read's, a carried one, one posted again after refused text, an owner-armed one) while
-  at the head a review thread is not resolved, a posted review's item holds or is stale (`agent_tools review`, decided
-  and cleared items left out), a hand check left a blocker open, the read about to post keeps a concern standing, or a
-  dispatcher job runs on the pull request. The review posts as a COMMENT naming them, its approval body kept. An
-  owner-armed approval skips concerns, which the arming decides (ADR-0108). Shadow reads' concerns hold nothing.
-- **Fail closed.** When the threads, the records, git or the dispatcher state cannot be read, the review is a COMMENT.
-- **Later items.** An item open after a gated APPROVE dismisses it with a COMMENT naming the items, or a REQUEST_CHANGES
-  when the dismissal fails. An APPROVE posted before the gate stands; the pull request's next head is gated.
-- **Closing.** Once no item is open and every check passed, the APPROVE posts from the same read. An item closes when a
-  later read drops it, its quote leaves the file, a re-read or hand check refutes it, `pr-decide` or `pr-hold-clear`.
-  From review rules r13 a later read silent on a concern, or listing it as a follow-up, leaves it open (ADR-0092).
-- **Versions.** No prompt, judge or evidence check changes: `PROMPT_VERSION`, `JUDGE_VERSION` and `review_rules` stay.
+  at the head a review thread is not resolved, a posted review's blocker holds or is stale (`agent_tools review`,
+  decided and cleared items left out), a hand check left a blocker open, or a dispatcher job runs on the pull request.
+  The review posts as a COMMENT naming them, its approval body kept, and also when these cannot be read.
+- **Concerns are listed, not held.** A concern at the head (a standing one, or an earlier one a later full read was
+  silent on, ADR-0092) neither withholds nor withdraws an APPROVE. The approval names each concern its own text does not
+  carry, under "Concerns open at this head (they do not hold this approval):". A concern is a judgment and a blocker
+  must be demonstrable (ADR-0002); of Havne's last 60 merged pull requests, 17 (28%) would have waited, nearly all on
+  pool concerns.
+- **Later items.** A must-fix item open after a gated APPROVE dismisses it with a COMMENT naming the items, or a
+  REQUEST_CHANGES when the dismissal fails. An APPROVE posted before the gate stands; the next head is gated.
+- **Closing.** Once no must-fix item is open and every check passed, the APPROVE posts from the same read. An item
+  closes when a later read drops it, its quote leaves the file, a re-read, hand check, `pr-decide` or `pr-hold-clear`
+  settles it. From review rules r13 a later read silent on a concern leaves it open (ADR-0092). No version changes.

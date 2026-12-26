@@ -89,7 +89,7 @@ def _refusal(board: Board, proj: Project, gh: GitHub, pull: dict, record: dict) 
     if now["head"] != pull["head"]:
         return f"the head moved to {now['head'][:12]}"
     return (_armer(now, proj.owner) or _dispatchers(board, proj, gh, pull["number"])
-            or pr_open_items.refusal(board, proj, gh, pull["number"], pull["head"], concerns=False))
+            or pr_open_items.refusal(board, proj, gh, pull["number"], pull["head"]))
 
 
 def _earlier(gh: GitHub, number: int, head: str, review: dict) -> Optional[dict]:

@@ -1,4 +1,4 @@
-"""The review items open at a pull request's head, which hold pr-watch's APPROVE there (ADR-0175); GitHub, records, git."""
+"""The must-fix review items open at a pull request's head, which hold pr-watch's APPROVE there, and the concerns it lists instead (ADR-0175); GitHub, records, git."""
 
 from pathlib import Path
 from typing import Iterable, List, NamedTuple, Optional, Sequence, Tuple
@@ -13,11 +13,13 @@ from tasks.projects import Project
 CLAIM_CHARS = 160
 SHOWN = 10
 UNREAD = (TaskError, review.ReviewError, dispatch_config.DispatchError, OSError, ValueError, KeyError, TypeError)
-HELD = ("Not an approval: these review items are open at this head, and each must be fixed, refuted, decided "
-        "or cleared before this head is approved:")
+CONCERN = "concern"
+HELD = ("Not an approval: these must-fix review items are open at this head, and each must be fixed, refuted, "
+        "decided or cleared before this head is approved:")
+LISTED = "Concerns open at this head (they do not hold this approval):"
 UNREAD_LEAD = "Not an approval: the review items open at this head could not be read ({why}), so none is approved."
-REOPENED = ("The approval of this head is withdrawn: these review items opened after it, and each must be fixed, "
-            "refuted, decided or cleared before this head is approved:")
+REOPENED = ("The approval of this head is withdrawn: these must-fix review items opened after it, and each must be "
+            "fixed, refuted, decided or cleared before this head is approved:")
 CLOSED = "The review items that held this head are closed, so the approval of this head from the same read stands."
 DISMISSAL = "Withdrawn: {n} review items opened at {head} after this approval; review {id} names them."
 
@@ -75,29 +77,34 @@ def running(board: Board, proj: Project, number: int) -> List[Item]:
             for r in dispatch_state.read_all(cfg.state_dir) if r.get("pr") == number and dispatch_state.live(r)]
 
 
-def open_items(board: Board, proj: Project, gh: GitHub, number: int, head: str, about: Optional[dict] = None,
-               concerns: bool = True) -> List[Item]:
-    """Every review item open at the head (the module's list), blockers first, with about the record of a review about
-    to post there (pending), and with concerns False no concern; a TaskError naming the source when one could not be
-    read, so a read that failed never reads as none open."""
+def read(board: Board, proj: Project, gh: GitHub, number: int, head: str, about: Optional[dict] = None) -> List[Item]:
+    """Every review item open at the head, concerns included, blockers first, with about the record of a review about to
+    post there (pending); a TaskError naming the source when one could not be read, so a read that failed never reads
+    as none open."""
     try:
         found = held(board, proj, number, head, about) + threads(gh, number) + running(board, proj, number)
     except UNREAD as exc:
         raise TaskError(f"{type(exc).__name__}: {exc}") from None
-    found = [i for i in found if concerns or i.kind != "concern"]
     return sorted(found, key=lambda i: (i.kind != "blocker", i.kind == "job"))
 
 
-def refusal(board: Board, proj: Project, gh: GitHub, number: int, head: str, concerns: bool = True) -> str:
+def open_items(board: Board, proj: Project, gh: GitHub, number: int, head: str, about: Optional[dict] = None
+               ) -> List[Item]:
+    """The must-fix items open at the head, which hold an approval: a concern holds none (ADR-0175); a TaskError when
+    an item could not be read."""
+    return [i for i in read(board, proj, gh, number, head, about) if i.kind != CONCERN]
+
+
+def refusal(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> str:
     """Why no APPROVE posts at the head for its open items (open_items), or "" when none is open."""
     try:
-        items = open_items(board, proj, gh, number, head, concerns=concerns)
+        items = open_items(board, proj, gh, number, head)
     except TaskError as exc:
         return f"the review items open at this head could not be read: {exc}"
     if not items:
         return ""
     more = f"; {len(items) - 3} more" if len(items) > 3 else ""
-    return f"{len(items)} review items are open at this head: " + "; ".join(i.line() for i in items[:3]) + more
+    return f"{len(items)} must-fix review items are open at this head: " + "; ".join(i.line() for i in items[:3]) + more
 
 
 def items_lines(items: Sequence[Item]) -> List[str]:
@@ -108,19 +115,29 @@ def items_lines(items: Sequence[Item]) -> List[str]:
 
 def gate(board: Board, proj: Project, gh: GitHub, number: int, head: str, event: str, body: str,
          about: dict) -> Tuple[str, str, Optional[dict]]:
-    """The event and body to post at the head, and the hold to keep on the review: an APPROVE with an item open at the
-    head once the review posts (about, its pending record), or whose open items could not be read, becomes a COMMENT
-    that names them, its approval body kept for when they close; any other event passes as it is."""
+    """The event and body to post at the head, and the hold to keep on the review: an APPROVE with a must-fix item open
+    at the head once the review posts (about, its pending record), or whose open items could not be read, becomes a
+    COMMENT that names them, its approval body kept for when they close; an APPROVE with only concerns open posts, its
+    body naming those the review does not carry; any other event passes as it is."""
     if event != APPROVE:
         return event, body, None
     try:
-        items = open_items(board, proj, gh, number, head, about)
+        found = read(board, proj, gh, number, head, about)
     except TaskError as exc:
         return COMMENT, UNREAD_LEAD.format(why=exc) + "\n\n" + body, {"items": [], "unread": str(exc), "approve_body": body}
+    items = [i for i in found if i.kind != CONCERN]
     if not items:
-        return event, body, None
+        return event, body + listed(found, body), None
     lead = "\n".join([HELD, "", *items_lines(items)])
     return COMMENT, lead + "\n\n" + body, {"items": [i.line() for i in items], "approve_body": body}
+
+
+def listed(found: Sequence[Item], body: str) -> str:
+    """The lines naming the concerns open at the head that the review's body does not already carry, so an approval
+    leaves none unseen; "" when it carries them all."""
+    seen = " ".join(body.split())
+    concerns = [i for i in found if i.kind == CONCERN and " ".join(i.text.split()) not in seen]
+    return "\n\n" + "\n".join([LISTED, "", *items_lines(concerns)]) if concerns else ""
 
 
 def keep(review_row: dict, hold: Optional[dict]) -> None:
@@ -162,7 +179,7 @@ def withdraw(board: Board, proj: Project, gh: GitHub, number: int, head: str, pa
     if old["event"] != APPROVE or not old.get("items_gate"):
         return ""
     try:
-        items = open_items(board, proj, gh, number, head, concerns=not old.get("armed_by"))
+        items = open_items(board, proj, gh, number, head)
     except TaskError:
         return ""
     if not items:

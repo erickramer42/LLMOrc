@@ -204,18 +204,18 @@ class DeltaTests(PullTestCase):
                 self.assertEqual(held["review"]["event"], REQUEST_CHANGES)
                 self.assertEqual(held["review"]["followups"], [])
                 self.assertEqual({f["quote"] for f in held["standing"]}, {NEW_LINE, alpha})
-    def test_after_the_first_posted_review_every_concern_is_a_follow_up_and_an_earlier_concern_still_holds(
+    def test_after_the_first_posted_review_every_concern_is_a_follow_up_and_a_read_without_a_blocker_approves(
             self):
         concern = blocker(severity="concern", claim="tick() drops a tick at 10.")
         other = blocker(severity="concern", claim="tick() never reports the count.")
         edited = blocker(severity="concern", quote="ALPHA", claim="alpha is unused.")
-        cases = [("first review keeps its concern", [], "full", [concern], None, COMMENT, [], 1),
+        cases = [("first review keeps its concern", [], "full", [concern], None, APPROVE, [], 1),
                  ("a later head's new concern", [], "part", [], [other], APPROVE,
                   [pr_rules.AFTER_FIRST], 0),
-                 ("a later head's repeated concern", [], "part", [concern], [concern], COMMENT,
+                 ("a later head's repeated concern", [], "part", [concern], [concern], APPROVE,
                   [pr_rules.AFTER_FIRST], 0),
                  ("a later safety head with no blocker", ["safety"], "full", [concern], [edited],
-                  COMMENT, [pr_rules.AFTER_FIRST], 0)]
+                  APPROVE, [pr_rules.AFTER_FIRST], 0)]
         root = self.tmp / "proj"
         for number, (name, labels, mark, first, later, event, why, standing) in enumerate(
                 cases, start=5):
@@ -229,7 +229,7 @@ class DeltaTests(PullTestCase):
                     self.assertEqual((out["review"]["event"], out["review"]["followups"],
                                       len(out["standing"])), (event, why, standing))
                     continue
-                self.assertEqual(out["review"]["event"], COMMENT if labels or first else APPROVE)
+                self.assertEqual(out["review"]["event"], COMMENT if labels else APPROVE)
                 self.push(f"int alpha{number} = 1;\n")
                 self.answer(pr_review.submit(self.board, "demo", number, self.gh)["task_id"], [])
                 pr_review.review(self.board, "demo", number, self.gh)

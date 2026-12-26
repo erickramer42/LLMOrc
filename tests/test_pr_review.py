@@ -324,7 +324,7 @@ class FlowTests(PullTestCase):
         cases = [("safety", [concern], full, COMMENT, None, [0]),
                  ("abi", [concern], full, COMMENT, None, [0]),
                  ("safety", [blocker()], full, REQUEST_CHANGES, None, None),
-                 ("docs", [concern], full, COMMENT, None, None),
+                 ("docs", [concern], full, APPROVE, None, None),
                  ("safety", [], part, COMMENT, ["core/a.cpp"], None),
                  ("safety", [concern], part, COMMENT, ["core/a.cpp"], None),
                  ("abi", [], full, APPROVE, None, None), ("docs", [], part, APPROVE, None, None)]
