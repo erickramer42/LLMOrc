@@ -278,7 +278,7 @@ class SettleTests(TogetherCase):
 
         tests = line(LIVE, "/w/a", sleep)
         slot = build_lock.BuildLock.of(tests, 6.0, {}, two, free_gb=lambda: 9.0, biggest=lambda: "x")
-        slot.settle_s = 2 * test_lock.POLL_S
+        slot.ramp_s = 2 * test_lock.POLL_S
         os.utime(started, (now[0], now[0]))
         seen = []
 
@@ -571,7 +571,7 @@ class NestedTests(TogetherCase):
         other = self.holder("build-wsl.lock", winpid=OTHER) if settle else None
         if other is not None:
             (other / build_lock.STARTED).write_text("\n", encoding="utf-8")
-        frees = [9.0] * 3 if settle else [9.0, 1.0, 1.0, 1.0, 9.0]
+        frees = [9.0] * 6 if settle else [9.0, 1.0, 1.0, 1.0, 9.0]
         polls = []
 
         def sleep(_):
