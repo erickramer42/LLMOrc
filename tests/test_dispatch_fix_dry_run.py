@@ -47,5 +47,48 @@ class FixDryRun(unittest.TestCase):
         start.assert_called_once()
 
 
+class WriteFails(FakeHub):
+    """A hub whose every write method fails the test."""
+
+    def _no(self, *a, **k):
+        raise AssertionError("a dry run made a Hub write call")
+
+    close = arm = create = label = edit_body = draft = disarm = _no
+
+
+class FixDryRunWrites(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.cfg = make_config(Path(self.tmp.name))
+        self.said = []
+        self.popen = mock.Mock()
+        rec = dispatch_state.new_record("x", "job", "do x", "sonnet", "high", False, "tests", 1)
+        rec.update(pr=7, head="a" * 40, lane="dispatch1", state="ready")
+        dispatch_state.write(self.cfg.state_dir, rec)
+
+    def snapshot(self):
+        return {str(p): p.read_bytes() for p in sorted(self.cfg.state_dir.rglob("*")) if p.is_file()}
+
+    def dry(self, pull):
+        before = self.snapshot()
+        with mock.patch.object(dispatch_run, "start_fix") as start:
+            self.assertEqual(dispatch.handle_pull(self.cfg, 7, self.said.append, WriteFails(pull),
+                                                  lambda key, text: text, self.popen, None, True, True), 0)
+        start.assert_not_called()
+        self.popen.assert_not_called()
+        self.assertEqual(self.snapshot(), before)
+        self.assertTrue(self.said and all("dry run" in line for line in self.said), self.said)
+
+    def test_a_pull_request_with_no_trouble_writes_nothing(self):
+        self.dry(raw_pull(review="APPROVED"))
+
+    def test_a_pull_request_with_trouble_writes_nothing(self):
+        self.dry(raw_pull(review="APPROVED", rollup=[{"status": "COMPLETED", "conclusion": "FAILURE", "name": "t"}]))
+
+    def test_a_moved_head_is_not_adopted(self):
+        self.dry(raw_pull(review="APPROVED", head="b" * 40))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -340,7 +340,8 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
     hub = hub or Hub(cfg.github, acts=cfg.state_dir)
     notify = notify or notifier(cfg)
     records = dispatch_state.read_all(cfg.state_dir)
-    dispatch_state.reap_lost(cfg.state_dir, records)
+    if not dry:
+        dispatch_state.reap_lost(cfg.state_dir, records)
     rec = dispatch_state.for_pr(records, number) or _unverified_task(hub, records, number) or _branch_job(cfg, hub, records, number)
     if rec is None:
         say(f"#{number} is not a dispatcher job's pull request")
@@ -378,12 +379,15 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
     if asked and dispatch_docs.not_docs_only(rec):
         say(dispatch_run.start_fix(cfg, hub, rec, records, dispatch_docs.turn_to_code(rec, {}), notify, popen, extra, asked))
         return 0
-    changes = dispatch_end.handle(cfg, hub, rec, others, asked, takes and dispatch_own.stays(rec))
+    changes = dispatch_end.handle(cfg, hub, rec, others, asked, dry or takes and dispatch_own.stays(rec))
     problem = changes.get("trouble")
     if not problem and extra and extra["note"] and not extra["only"]:
         problem = "held: an extra round on the note, no item holds"
     if problem and dry:
         say(f"#{number}: dry run: would start a fix job: {problem}")
+        return 0
+    if dry:
+        say(f"#{number}: dry run: nothing to fix, nothing started or written")
         return 0
     if problem:
         say(dispatch_run.start_fix(cfg, hub, rec, records, str(problem), notify, popen, extra, asked))
