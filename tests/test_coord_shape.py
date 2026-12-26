@@ -106,6 +106,26 @@ class ReportLengthTests(ShapeCase):
         self.assertIn("at most 600 characters (700 here", err)
 
 
+class BrokenConfigTests(ShapeCase):
+
+    def test_an_unreadable_or_malformed_projects_file_refuses_with_the_error(self):
+        report = send("x" * 5000, "lane1")
+        for name, text in (("missing", None), ("not json", "{"), ("a bad knob", json.dumps(
+                {"projects": {"demo": {"root": ".", "coordination": {**BLOCK, "start_silent": "yes"}}}}))):
+            with self.subTest(name):
+                self.configure()
+                self.projects.unlink()
+                if text is not None:
+                    self.projects.write_text(text, encoding="utf-8")
+                code, err = run_hook(message_shape, self.argv(), report)[::2]
+                self.assertEqual(code, 2)
+                self.assertIn(str(self.projects) if name != "a bad knob" else "start_silent", err)
+
+    def test_a_project_without_a_coordination_block_still_passes(self):
+        self.configure(None)
+        self.assertEqual(run_hook(message_shape, self.argv(), send("x" * 5000, "lane1"))[0], 0)
+
+
 class LaneModelTests(ShapeCase):
 
     def lane(self, message, require=False, sessions=True):

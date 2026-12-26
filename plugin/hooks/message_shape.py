@@ -98,8 +98,11 @@ def main(argv=None) -> int:
     data = common.stdin_json()
     try:
         rule = common.load(ns)
-    except ProjectError:
+    except common.NoCoordinationBlock:
         return 0
+    except ProjectError as exc:
+        print(f"denied: the start and report checks cannot run, the project config does not load: {exc}", file=sys.stderr)
+        return 2
     why = decide(data, rule, transcript_folders(ns), ns.project)
     if why:
         print(why, file=sys.stderr)
