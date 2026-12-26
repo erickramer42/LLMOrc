@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 
 from llmorch import local_reader, pack_facts
+from llmorch.adjudication import HEDGE_PATTERNS
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "docs" / "fixtures"
@@ -66,12 +67,12 @@ class SwitchTests(unittest.TestCase):
         self.assertEqual(got["reviewer"], got["bare"] + "\n\n" + local_reader.CHECKLIST)
         self.assertEqual(got["header"], got["bare_header"] + "\n\n" + local_reader.CHECKLIST)
         self.assertEqual((got["prompt"], got["pack"], got["lean"], got["judge"]),
-                         ("v11.4-marked-intent+combined5", "f11-diff-facts-lean-flow-unread-base", True,
+                         ("v11.4-marked-intent+combined6", "f11-diff-facts-lean-flow-unread-base", True,
                           "j37-comment-state-hosted-refuted"))
 
     def test_on_wins_over_the_plain_facts_setting(self):
         got = probe(LLMORCH_LOCAL_READER_COMBINED="1", LLMORCH_PACK_FACTS="1")
-        self.assertEqual((got["prompt"], got["pack"]), ("v11.4-marked-intent+combined5", "f11-diff-facts-lean-flow-unread-base"))
+        self.assertEqual((got["prompt"], got["pack"]), ("v11.4-marked-intent+combined6", "f11-diff-facts-lean-flow-unread-base"))
 
     def test_the_plain_facts_setting_keeps_its_own_versions_and_prompt(self):
         got = probe(LLMORCH_PACK_FACTS="1")
@@ -118,6 +119,13 @@ class ChecklistTests(unittest.TestCase):
         lines = local_reader.CHECKLIST.splitlines()
         self.assertEqual([ln[:2] for ln in lines if re.match(r"\d\.", ln)], ["1.", "2.", "3.", "4.", "5."])
         self.assertTrue(all(ln.endswith("?") for ln in lines if re.match(r"\d\.", ln)))
+
+    def test_question_two_asks_for_a_plain_claim_and_the_hedge_check_reads_its_words(self):
+        two = next(ln for ln in local_reader.CHECKLIST.splitlines() if ln.startswith("2."))
+        self.assertIn("plainly", two)
+        named = re.findall(r"\w+", re.search(r"with no (.*?)\.", two).group(1))
+        self.assertEqual(sorted(w for w in named if w != "or"), ["could", "may", "might", "potentially"])
+        self.assertTrue(all(HEDGE_PATTERNS.search(w) for w in named if w != "or"))
 
     def test_it_names_no_symbol_file_or_fixture_of_corpus_v2(self):
         manifest = json.loads((FIXTURES / "corpus_v2.json").read_text(encoding="utf-8"))

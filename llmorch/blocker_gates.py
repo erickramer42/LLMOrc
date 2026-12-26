@@ -15,6 +15,7 @@ from llmorch.adjudication import (
     quote_location,
 )
 from llmorch.diff_reader import DEV_NULL, IDENT, base_blobs, hunks, post_image, read_diff
+from llmorch.pack_facts import REPO_ENV as PACK_FACTS_REPO_ENV
 from llmorch.pack_facts import git_reader
 
 GATES_ENV = "LLMORCH_BLOCKER_GATES"
@@ -173,12 +174,15 @@ def index_names(index: dict) -> FrozenSet[str]:
 def from_settings(code_diff: str, index: dict, repo: Optional[Path] = None) -> Optional[GateContext]:
     """The gate context the settings ask for, or None when no gate is on.
     Base files come from the repository LLMORCH_GATES_REPO names, else from
-    repo, the reviewed project's clone; without either the thread gate and
-    the definition check see no changed file."""
+    repo, the reviewed project's clone, else from the one
+    LLMORCH_PACK_FACTS_REPO names for the pack's base files (a corpus run
+    names no project, M-72); without any the thread gate and the
+    definition check see no changed file."""
     gates = enabled_gates()
     if not gates:
         return None
-    repo = os.environ.get(REPO_ENV, "") or (str(repo) if repo else "")
+    repo = (os.environ.get(REPO_ENV, "") or (str(repo) if repo else "")
+            or os.environ.get(PACK_FACTS_REPO_ENV, ""))
     return gate_context(code_diff, index if isinstance(index, dict) else {},
                         git_reader(repo) if repo else None, gates, vote_rule())
 
