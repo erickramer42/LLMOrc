@@ -3,7 +3,7 @@
     {
       "id": "force-push",
       "tools": ["shell"],
-      "match": "\\bgit\\b(?>[^;&|\\n]*?\\spush\\b)[^;&|\\n]*(?:(?<![\\w-])(?:--for(?:c(?:e(?:-[\\w-]*)?)?)?(?:=\\S*)?|-(?!-)[a-z]*f[a-z]*)(?![\\w-])|\\s\\+\\S)",
+      "match": "\\bgit\\b(?:(?>[^;&|\\n]*?\\spush\\b)|[^;&|\\n]*\\npush\\b)[^;&|\\n]*(?:(?<![\\w-])(?:--for(?:c(?:e(?:-[\\w-]*)?)?)?(?:=\\S*)?|-(?!-)[a-z]*f[a-z]*)(?![\\w-])|\\s\\+\\S)",
       "message": "no force push; rebase or merge instead"
     },
     {
