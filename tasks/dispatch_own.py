@@ -9,7 +9,7 @@ from tasks.dispatch_hub import Hub, HubError
 
 ENDED = ("blocked", "stopped", "unfinished")
 FOUND = ("blocked", "stopped", "failed", "lost", "unfinished")
-NOT_THE_RUN = (dispatch_stop.STOP, "fix_rounds")
+NOT_THE_RUN = (dispatch_stop.STOP, "fix_rounds", dispatch_state.ROUND_CAP)
 
 
 def run_ended(rec: dict) -> bool:
@@ -67,7 +67,7 @@ def lifted(rec: dict, changes: dict, asked: bool = False) -> dict:
     out = dict(changes)
     if asked and out.get("state") not in (None, rec["state"]):
         out["taken"] = dispatch_state.stamp()
-    if rec.get("stop") == "fix_rounds":
+    if rec.get("stop") in ("fix_rounds", dispatch_state.ROUND_CAP):
         out.setdefault("stop", None)
     if rec.get("transient"):
         out.setdefault("transient", False)

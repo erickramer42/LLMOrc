@@ -487,10 +487,10 @@ def adopt(cfg: Config, hub: Hub, rec: dict, pull: Pull, rewrite: bool = False) -
 
 
 def rereadable(rec: dict) -> bool:
-    """Whether a blocked record's block is one its pull request can lift by itself: the fix-round cap, a moved head, or an arm
+    """Whether a blocked record's block is one its pull request can lift by itself: the fix_rounds or round cap, a moved head, or an arm
     GitHub refused. Any other block (a job that skipped the draft, a safety gap, a second fault) waits for a person."""
     note = str(rec.get("note") or "")
-    return bool(rec.get("pr")) and (rec.get("stop") == "fix_rounds" or note.startswith(REREAD))
+    return bool(rec.get("pr")) and (rec.get("stop") in ("fix_rounds", dispatch_state.ROUND_CAP) or note.startswith(REREAD))
 
 
 def handle(cfg: Config, hub: Hub, rec: dict, others: List[Pull], rewrite: bool = False, look: bool = False) -> Dict[str, object]:

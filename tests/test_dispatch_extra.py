@@ -25,7 +25,7 @@ class ExtraRound(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.cfg = make_config(Path(self.tmp.name))
+        self.cfg = make_config(Path(self.tmp.name), round_cap=10)
         self.said = []
         self.popen = mock.Mock(return_value=SimpleNamespace(pid=77))
         for n in (1, 2):

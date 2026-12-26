@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Dict, List, NamedTuple, Optional, Tuple
 
 from tasks import lane_docs as lane_docs_rule
-from tasks import profile_pin, route_rules, router, skills_config
+from tasks import profile_pin, route_rules, router, skills_config, sweeps_rule
 from tasks.projects_coordination import CoordinationRule, _coordination_rule
 from tasks.route_rules import RouteRule
 from tasks.router import Rule as RouterRule
@@ -213,6 +213,7 @@ class Project:
     skills: Tuple[Tuple[str, Tuple[Tuple[str, str], ...]], ...] = ()
     lane_docs: Optional[lane_docs_rule.LaneDocs] = None
     review_followups: str = "off"
+    sweeps: Optional[sweeps_rule.Sweeps] = None
     live_profile: Optional[Path] = None
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
 
@@ -551,7 +552,8 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    decisions=_decisions_rule(entry.get("decisions"), name, path.parent),
                    skills=_skills(entry.get("skills"), name),
                    lane_docs=_lane_docs(entry.get("lane_docs"), name),
-                   review_followups=_review_followups(entry.get("review_followups", "off"), name))
+                   review_followups=_review_followups(entry.get("review_followups", "off"), name),
+                   sweeps=_sweeps(entry.get("sweeps"), name))
 
 
 def _review_followups(value, name: str) -> str:
@@ -564,6 +566,13 @@ def _review_followups(value, name: str) -> str:
 def _lane_docs(entry, name: str):
     try:
         return lane_docs_rule.parse(entry, name)
+    except ValueError as exc:
+        raise ProjectError(str(exc)) from None
+
+
+def _sweeps(entry, name: str):
+    try:
+        return sweeps_rule.parse(entry, name)
     except ValueError as exc:
         raise ProjectError(str(exc)) from None
 

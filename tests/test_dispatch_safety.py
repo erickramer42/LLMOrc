@@ -188,6 +188,13 @@ class ColdRead(unittest.TestCase):
     def judge(self, **kw):
         return dispatch_cold.judge(self.cfg, job(), self.pull, good_evidence(**kw))
 
+    def test_the_written_line_names_no_model_and_passes_the_body_text_check(self):
+        verdict = self.judge()
+        self.assertNotIn("pool-model-1", verdict.line)
+        self.assertNotIn("lane-model", verdict.line)
+        self.assertEqual(verdict.reader, "havne-sub-pool-1/pool-model-1")
+        dispatch_hub._pull_text("test", None, verdict.line)
+
     def test_each_missing_condition_is_a_named_gap_and_all_present_counts(self):
         cases = (("older head", {"head": "b" * 40}, "no pr-watch read", True),
                  ("unlabeled", {"labels": []}, "not a labeled read", False),
@@ -208,8 +215,8 @@ class ColdRead(unittest.TestCase):
         self.assertTrue(none.waiting)
         ok = self.judge()
         self.assertIsNone(ok.gap)
-        self.assertIn("pr-watch havne-sub-pool-1 (pool-model-1), full read of every changed file at " + HEAD[:12], ok.line)
-        self.assertIn("written by dispatch1 (lane-model)", ok.line)
+        self.assertIn("pr-watch havne-sub-pool-1, full read of every changed file at " + HEAD[:12], ok.line)
+        self.assertIn("written by dispatch1", ok.line)
 
     def test_a_draft_counts_a_clean_comment_and_a_ready_pull_request_an_approval(self):
         draft = dispatch_hub._pull(raw_pull(files=SAFE, labels=("safety",), draft=True))
@@ -236,7 +243,7 @@ class Body(unittest.TestCase):
         self.assertNotIn("Cold read", hub.pulls[7]["body"])
 
     def test_the_handler_writes_the_line_with_the_head_and_rewrites_a_stale_one(self):
-        stale = f"Design intent: {INTENT}\n\nwhy\n\nCold read: pr-watch w (m), full read of every changed file at {'b' * 12}, no blocker; written by dispatch1 (lane-model)"
+        stale = f"Design intent: {INTENT}\n\nwhy\n\nCold read: pr-watch w (a-model), full read of every changed file at {'b' * 12}, no blocker; written by dispatch1 (lane-model)"
         hub = FakeHub(raw_pull(files=SAFE, labels=("safety",), body=stale))
         out = self.settle(hub, evidence=good_evidence())
         self.assertEqual(out["state"], "merge-ready")

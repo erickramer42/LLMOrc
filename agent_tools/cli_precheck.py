@@ -12,6 +12,7 @@ from agent_tools import (
     parity,
     parity_config,
     precheck,
+    precheck_caps,
     precheck_hook,
     precheck_known,
     precheck_pass,
@@ -53,7 +54,7 @@ def precheck_command(args) -> int:
             results = [precheck.Result("trunk", "note", [n]) for n in trunk_notes]
             results += precheck.check(repo, spec, compile_db=compile_db, test_paths=test_paths,
                                       generated=generated, checks=section.get("checks"), ui_sources=ui, ui_flows=flows,
-                                      screens=section.get("screens"))
+                                      screens=section.get("screens"), caps=precheck_caps.options(section))
             results += extra(repo, spec, results) if extra else []
             results += open_claims.precheck_results(repo, spec, proj.github if proj else repo)
             results += _blast_radius(repo, spec, proj)
@@ -102,7 +103,7 @@ def pre_push_check(proj, repo: str, compile_db: str | None = None):
     def checked(pushed):
         return precheck_hook.pre_push(repo, pushed, compile_db, test_paths=tuple(section.get("test_paths", ())),
                                       generated=generated, checks=section.get("checks"), extra=extra, ui_sources=ui,
-                                      ui_flows=flows, screens=section.get("screens"))
+                                      ui_flows=flows, screens=section.get("screens"), caps=precheck_caps.options(section))
 
     return scope, checked
 

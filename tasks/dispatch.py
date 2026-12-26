@@ -28,6 +28,7 @@ from tasks import (
     dispatch_nightly,
     dispatch_own,
     dispatch_prepare,
+    dispatch_prune,
     dispatch_queue,
     dispatch_reprepare,
     dispatch_requeue,
@@ -39,6 +40,7 @@ from tasks import (
     dispatch_stale,
     dispatch_state,
     dispatch_stop,
+    dispatch_strand,
     dispatch_suggest,
     stop_writes,
 )
@@ -47,7 +49,7 @@ from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_notify import notifier
 from tasks.projects import ProjectError, load_project
 
-ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "requeue", "stop", "resume", "answer", "recheck", "mark", "m68", "nightly", "hold-arm", "hold-fill", "canary", "resume-lost")
+ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "requeue", "stop", "resume", "answer", "recheck", "mark", "m68", "nightly", "hold-arm", "hold-fill", "canary", "resume-lost", "prune")
 Say = Callable[[str], None]
 WAIT_TEXT = {"slot": "on the build slot", "memory": "for memory", "test": "in the test line"}
 WAITING_NOW = {"slot": "the build slot, held by", "memory": "memory:", "test": "the test line, held by"}
@@ -60,8 +62,9 @@ def add_parser(sub) -> None:
     d.add_argument("action", choices=ACTIONS)
     d.add_argument("target", nargs="?", help="job, resume, recheck, drop, requeue, stop: the item id; fix: the pull request number; hold-arm, hold-fill: on, off or status")
     d.add_argument("--project", required=True)
-    d.add_argument("--extra-round", action="store_true",
-                   help="fix: one round past fix_rounds, a person's call, counted in the record")
+    d.add_argument("--extra-round", "--extra", action="store_true",
+                   help="fix: one round past fix_rounds or past the round cap, a person's call, counted in the record")
+    d.add_argument("--apply", action="store_true", help="prune: delete what the dry run lists as deletable; without it prune only reports")
     d.add_argument("--only", action="append", default=[], metavar="FILE:LINE",
                    help="fix --extra-round: fix only this held item (repeat for more)")
     d.add_argument("--note", help="fix: text added to the brief; it starts a round by itself, the one past fix_rounds included; at most 3000 characters, carried whole")
@@ -126,14 +129,16 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
          machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait, scheduled: bool = False,
          admission: Optional[dispatch_admit.Admission] = None) -> int:
     """Starts a runner for each item that has a free slot and passes admission; returns the number started. A scheduled run
-    reads the queue and the job records first and returns at once when no queued item has a free slot."""
+    reads the queue and the job records first; with no queued item in a free slot it still settles the records and runs the
+    retries, restarts and resumes, and starts nothing."""
     admission = admission or dispatch_admit.Admission(cfg, hub)
     why = stop_writes.reason(project=cfg.project, repo=cfg.github)
     if why and not dry:
         say(f"fill starts nothing: {why}")
         return 0
-    if scheduled and (dispatch_hold.fill_paused(cfg) or not slot_free(cfg)):
+    if scheduled and dispatch_hold.fill_paused(cfg):
         return 0
+    idle = scheduled and not slot_free(cfg)
     with dispatch_state.start_lock(cfg.state_dir):
         records = dispatch_state.read_all(cfg.state_dir)
         if not dry:
@@ -147,6 +152,8 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
             dispatch_retry.retry_all(cfg, hub, records, notify or notifier(cfg), say, popen, run, free, machine)
             dispatch_reprepare.retry(cfg, hub, records, say, popen, run, free, machine)
             dispatch_reprepare.memory_retry(cfg, hub, records, say, popen, run, free, machine, notify or notifier(cfg))
+            if idle:
+                return 0
             queue = queue_of(cfg)
             dispatch_batch_run.settle(cfg, records, queue.items, hub, notify or notifier(cfg), say, _waits_retry(records),
                                       queue.landed)
@@ -234,6 +241,9 @@ def _settle_records(cfg: Config, records: List[dict], hub: Optional[Hub], notify
         if notify:
             notify(f"dispatch:{lost['item']}:{lost['round']}:lost", f"{lost['item']} lost: its runner died; the worktree and branch are kept")
     sweep(cfg, records, hub, notify, say, run)
+    dispatch_strand.sweep(cfg, records, hub, say, run)
+    if hub is not None and dispatch_prune.due(cfg):
+        dispatch_prune.apply(cfg, records, hub, say, run)
 
 
 def _new(cfg: Config, item: dispatch_queue.Item, records: List[dict], batch: Optional[str] = None) -> dict:
@@ -503,6 +513,13 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
             dispatch_requeue.requeue(cfg, args.target or "", args.why or "", say, args.dry_run)
         elif args.action == "stop":
             dispatch_stop.stop(cfg, args.target or "", args.why or "", say)
+        elif args.action == "prune":
+            hub = Hub(cfg.github, acts=cfg.state_dir)
+            records = dispatch_state.read_all(cfg.state_dir)
+            if args.apply:
+                dispatch_prune.apply(cfg, records, hub, say)
+            else:
+                dispatch_prune.report(dispatch_prune.plan(cfg, records, hub), say)
         elif args.action == "resume-lost":
             return dispatch_resume.command(cfg, say, args.install)
         elif args.action == "canary":

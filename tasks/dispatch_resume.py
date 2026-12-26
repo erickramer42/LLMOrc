@@ -5,7 +5,17 @@ import sys
 from pathlib import Path
 from typing import Callable, List, Optional, Set
 
-from tasks import dispatch_end, dispatch_gate, dispatch_hold, dispatch_job, dispatch_run, dispatch_state, stop_writes
+from tasks import (
+    dispatch_cap,
+    dispatch_end,
+    dispatch_gate,
+    dispatch_hold,
+    dispatch_job,
+    dispatch_run,
+    dispatch_state,
+    dispatch_strand,
+    stop_writes,
+)
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_notify import notifier
@@ -41,8 +51,9 @@ def _branch_of(tree: str, run: Callable) -> str:
 
 
 def refusal(cfg: Config, hub: Hub, rec: dict, records: List[dict], run: Callable) -> str:
-    """Why the lost job is not resumed, so the one automatic retry and then the block take it as before; empty when it is."""
-    if (rec.get("resumes") or 0) >= cfg.resume_max:
+    """Why the lost job is not resumed, so the one automatic retry and then the block take it as before; empty when it is.
+    resume_max counts the resumes of the item's whole lineage, so a retry or restart between them starts no new count."""
+    if dispatch_state.resumes_run(records, rec["item"]) >= cfg.resume_max:
         return f"resumed {cfg.resume_max} times already (resume_max)"
     if crashed(cfg, rec):
         return "its runner ended on its own error"
@@ -84,7 +95,7 @@ def resume_one(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: di
             dispatch_end.disarm_confirmed(hub, rec["pr"])
         except dispatch_end.NotUnarmed as exc:
             return f"{rec['item']}: not resumed: {exc}"
-    count = (rec.get("resumes") or 0) + 1
+    count = dispatch_state.resumes_run(records, rec["item"]) + 1
     new = dispatch_state.new_record(rec["item"], rec["kind"], rec["text"], rec["model"], rec["effort"], rec["safety"],
                                     rec["area"], rec["round"] + 1, rec.get("intent"), rec.get("report", False))
     dispatch_state.carry(new, rec)
@@ -110,6 +121,10 @@ def resume_all(cfg: Config, hub: Hub, records: List[dict], notify: dispatch_run.
     the gate, which the one-retry pass leaves alone. The caller holds the start lock."""
     taken: Set[str] = set()
     for rec in lost(records):
+        if rec.get("pr") and dispatch_cap.reached(cfg, records, rec["item"]):
+            taken.add(rec["item"])
+            say(dispatch_cap.block(cfg, rec, notify, hub))
+            continue
         why = refusal(cfg, hub, rec, records, run)
         if why:
             say(f"{rec['item']}: not resumed: {why}")
@@ -147,6 +162,8 @@ def command(cfg: Config, say: Say, install: bool = False, hub: Optional[Hub] = N
         records = dispatch_state.read_all(cfg.state_dir)
         for rec in dispatch_state.reap_lost(cfg.state_dir, records):
             say(f"{rec['item']} lost: its runner died")
-        resume_all(cfg, hub or Hub(cfg.github, acts=cfg.state_dir), records, notify or notifier(cfg), say, popen, run,
+        hub = hub or Hub(cfg.github, acts=cfg.state_dir)
+        dispatch_strand.sweep(cfg, records, hub, say, run)
+        resume_all(cfg, hub, records, notify or notifier(cfg), say, popen, run,
                    free, machine)
     return 0

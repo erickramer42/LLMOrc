@@ -90,8 +90,8 @@ def judge(cfg: Config, rec: dict, pull: Pull, ev: Optional[Evidence]) -> Verdict
         return _stop(f"reader {worker} at {head} is a shadow reader and never counts")
     if not ev.model:
         return _stop(f"no pool ledger row names the model of the read at {head}")
-    line = (f"Cold read: pr-watch {worker} ({ev.model}), full read of every changed file at {pull['head'][:12]}, "
-            f"no blocker; written by {rec['lane']} ({rec['model']})")
+    line = (f"Cold read: pr-watch {worker}, full read of every changed file at {pull['head'][:12]}, "
+            f"no blocker; written by {rec['lane']}")
     return Verdict(line, None, False, f"{worker}/{ev.model}")
 
 
