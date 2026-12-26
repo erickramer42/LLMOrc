@@ -125,6 +125,7 @@ The measurements from M-72: each prediction as registered, the result and the de
 - Dispatcher Jobs That Finish Unattended After the Prepare Fix (M-73)
 - The Refuted-Only Hosted Check on 80 Fresh Havne Blockers (M-74)
 - The UI-Copy Reviewer Prompt Rerun With a Flag That Names the Problem (M-75)
+- The Combined Local Reader With a Plain Count Claim and Gates That Read the Base Files on Corpus v2 (M-76)
 
 ## Measurements
 
