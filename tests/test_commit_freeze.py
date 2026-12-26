@@ -136,6 +136,40 @@ class FreezeThaw(Base):
         self.assertIsNone(dispatch_hold.arm_held(self.cfgs["alpha"]))
 
 
+class ProjectGlobs(Base):
+    SWEEPS = ["Havne-Sweep-dead-code", "Havne-Sweep-open-prs"]
+
+    def setUp(self):
+        super().setUp()
+        for name in self.SWEEPS + ["Havne-Other"]:
+            self.sched.state[name] = True
+        self.env.globs = lambda: ["Havne-Sweep-*"]
+
+    def test_a_task_matching_a_freeze_tasks_glob_is_frozen_and_thawed_back_to_its_prior_state(self):
+        self.sched.state["Havne-Sweep-open-prs"] = False
+        before = dict(self.sched.state)
+        commit_freeze.freeze(self.env, say=self.say)
+        self.assertFalse(self.sched.state["Havne-Sweep-dead-code"])
+        self.assertTrue(self.sched.state["Havne-Other"])
+        self.assertEqual(sorted(json.loads(self.env.record.read_text(encoding="utf-8"))["tasks"])[:2], ["Havne-Sweep-dead-code", "Havne-Sweep-open-prs"])
+        commit_freeze.thaw(self.env, say=self.say)
+        self.assertEqual(self.sched.state, before)
+        self.assertNotIn(("Havne-Sweep-open-prs", True), self.sched.calls)
+
+    def test_the_dry_run_lists_a_glob_matched_task(self):
+        commit_freeze.freeze(self.env, dry_run=True, say=self.say)
+        self.assertIn("task Havne-Sweep-dead-code: enabled -> disabled", "\n".join(self.said))
+
+    def test_globs_come_from_every_projects_entry_with_or_without_a_dispatch_block(self):
+        path = self.root / "projects.json"
+        path.write_text(json.dumps({"projects": {
+            "havne": {"freeze": {"tasks": ["Havne-Sweep-*"]}},
+            "alpha": {"dispatch": {}, "freeze": {"tasks": ["Alpha-*", "Havne-Sweep-*"]}},
+            "beta": {"freeze": "bad"}, "gamma": {}}}), encoding="utf-8")
+        self.assertEqual(commit_freeze.task_globs(path), ["Havne-Sweep-*", "Alpha-*"])
+        self.assertEqual(commit_freeze.task_globs(self.root / "missing.json"), [])
+
+
 class Refusals(Base):
     def test_a_second_freeze_refuses_so_the_record_keeps_the_state_before_the_first(self):
         commit_freeze.freeze(self.env, say=self.say)

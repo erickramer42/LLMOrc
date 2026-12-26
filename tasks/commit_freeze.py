@@ -1,6 +1,7 @@
-"""`commit-freeze freeze|thaw|status`: one command stops every automated commit and pull request for all projects and restores them later (ADR-0177). Freezing sets each dispatch project's `hold-arm` and `hold-fill` and disables each scheduled task that commits, pushes or opens a pull request; the state each had before goes to one record, and thawing restores exactly that record."""
+"""`commit-freeze freeze|thaw|status`: one command stops every automated commit and pull request for all projects and restores them later (ADR-0177). Freezing sets each dispatch project's `hold-arm` and `hold-fill` and disables each scheduled task that commits, pushes or opens a pull request (the `llmorch ` kinds below and any task a project's `freeze.tasks` globs name); the state each had before goes to one record, and thawing restores exactly that record."""
 
 import csv
+import fnmatch
 import io
 import json
 import os
@@ -8,11 +9,12 @@ import subprocess
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from tasks import dispatch_hold, services_install
 from tasks.board import records_dir
 from tasks.dispatch_config import Config, DispatchError
+from tasks.projects import projects_path
 
 UNTIL = "2027-01-25"
 FILE = "commit_freeze.json"
@@ -87,10 +89,26 @@ def kind_of(name: str) -> Optional[str]:
     return word if word in COMMITTING + WATCHING else None
 
 
-def select(names: List[str], everything: bool) -> Tuple[List[str], List[str]]:
-    """The tasks the freeze disables and the ones it keeps running, each sorted; --all moves the watching tasks into the first."""
-    frozen = [n for n in names if kind_of(n) in COMMITTING or (everything and kind_of(n) in WATCHING)]
-    kept = [n for n in names if kind_of(n) in WATCHING and not everything]
+def task_globs(path: Optional[Path] = None) -> List[str]:
+    """The task-name globs from every project's `freeze.tasks` key in the projects file, in file order and without repeats;
+    none when the file cannot be read. Any project may name them, with or without a dispatch block."""
+    try:
+        entries = json.loads(Path(path or projects_path()).read_text(encoding="utf-8"))["projects"]
+        found = [g for e in entries.values() if isinstance(e, dict) and isinstance(e.get("freeze"), dict)
+                 for g in (e["freeze"].get("tasks") or []) if isinstance(g, str) and g]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return []
+    return list(dict.fromkeys(found))
+
+
+def select(names: List[str], everything: bool, globs: Sequence[str] = ()) -> Tuple[List[str], List[str]]:
+    """The tasks the freeze disables and the ones it keeps running, each sorted; --all moves the watching tasks into the
+    first, and a task whose name matches a `freeze.tasks` glob is always in the first."""
+    def listed(n: str) -> bool:
+        return any(fnmatch.fnmatchcase(n, g) for g in globs)
+
+    frozen = [n for n in names if kind_of(n) in COMMITTING or listed(n) or (everything and kind_of(n) in WATCHING)]
+    kept = [n for n in names if kind_of(n) in WATCHING and n not in frozen]
     return sorted(frozen), sorted(kept)
 
 
@@ -104,6 +122,7 @@ class Env:
     hold: Callable[[Config, str, str, str, Say], None]
     record: Path
     now: Callable[[], str]
+    globs: Callable[[], List[str]] = list
 
 
 def live_env() -> Env:
@@ -115,7 +134,7 @@ def live_env() -> Env:
         return cfg
 
     return Env(default_scheduler(), services_install.dispatch_projects, load, dispatch.hold_command,
-               records_dir() / FILE, lambda: datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+               records_dir() / FILE, lambda: datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), task_globs)
 
 
 def read_record(env: Env) -> Optional[dict]:
@@ -152,7 +171,7 @@ def plan(env: Env, until: str, everything: bool) -> dict:
     """The record a freeze would write: each committing task with whether it is enabled now, and each dispatch
     project's two holds as they stand (a hold entry, or None for none); reads, writes nothing."""
     tasks = env.scheduler.tasks()
-    names, kept = select(list(tasks), everything)
+    names, kept = select(list(tasks), everything, env.globs())
     holds: Dict[str, dict] = {}
     for project in env.projects():
         try:
