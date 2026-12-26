@@ -336,8 +336,7 @@ class HeldTexts(PullTestCase):
         self.assertEqual(([e for e, _ in self.posted()], post_text.entry(records, "demo", 5)), ([APPROVE], None))
 
     def test_a_released_approval_the_heads_step_now_decides_otherwise_is_not_posted_and_that_step_holds_its_own(self):
-        changes = [("a draft", lambda: self.fake.pull.update(draft=True)),
-                   ("a label since", lambda: self.fake.pull.update(labels=[{"name": "safety"}]))]
+        changes = [("a draft", lambda: self.fake.pull.update(draft=True))]
         for name, change in changes:
             with self.subTest(name):
                 self.doCleanups()
@@ -480,9 +479,8 @@ class HeldTexts(PullTestCase):
         pr_watch.hold(self.board, "demo", 5, None)
         self.assertIn("posted: COMMENT", pr_watch.watch_once(self.board, "demo", self.gh, drafts=True)[0])
         self.fake.pull["draft"] = False
-        self.assertIn("held: text check: the APPROVE review", self.watch()[0])
-        pr_watch.hold(self.board, "demo", 5, None)
         self.assertIn("posted: APPROVE", self.watch()[0])
+        self.assertNotIn(WORDY, self.fake.posted[-1]["body"])
         self.assertEqual([e for e, _ in self.posted()], [COMMENT, APPROVE])
 
     def test_a_released_approval_whose_reader_left_the_projects_workers_errs_as_a_first_post_does(self):
