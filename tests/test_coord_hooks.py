@@ -182,6 +182,8 @@ class DenyRulesTests(unittest.TestCase):
             ("git push -fu origin feat/x", "force-push"),
             ("git push --force-with-lease origin feat/x", "force-push"),
             ("git push origin +feat/x", "force-push"),
+            ("git push origin feat/x\npush --force", "force-push"),
+            ("git push origin main\npush --force", "force-push"),
             ("git push origin main", "push-main-or-tags"),
             ("git push origin main; echo done", "push-main-or-tags"),
             ("git push origin main && ls", "push-main-or-tags"),
