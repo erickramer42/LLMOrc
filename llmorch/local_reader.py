@@ -1,4 +1,4 @@
-"""The combined local-reader setting (M-69, M-72): one switch for lean computed facts, a class checklist at the end of the reviewer prompt and comment-tolerant quote matching; off unless LLMORCH_LOCAL_READER_COMBINED=1."""
+"""The combined local-reader setting (M-69, M-72): one switch for lean computed facts, a class checklist at the end of the reviewer prompt and comment-tolerant quote matching; off unless LLMORCH_LOCAL_READER_COMBINED=1. Under it, LLMORCH_LOCAL_READER_REMOVAL_QUOTES=1 also puts M-19's quote rule (prompt v14) in the reviewer prompt."""
 
 import os
 
@@ -15,8 +15,46 @@ Ask these five questions of the changed code. Report a defect as a blocker only 
 5. Length from input (DIFF FACTS "unchecked length"): can that length make the read or copy run past the fixed-size buffer?"""
 
 
+REMOVAL_ENV = "LLMORCH_LOCAL_READER_REMOVAL_QUOTES"
+REMOVAL_QUOTES = ENABLED and os.environ.get(REMOVAL_ENV, "") == "1"
+REMOVAL_SUFFIX_TEXT = "+removal-quotes1"
+QUOTE_FIELD = ('"the code that shows it, copied exactly from the CODE DIFF as it reads after the change"',
+               '"the code as it reads after the change, one line or adjacent lines, copied exactly from the CODE DIFF"')
+QUOTE_RULE = ("""- Every blocker quotes the code that shows the violation as it reads AFTER the
+  change: unchanged or added lines, copied exactly, without the leading '+' or
+  space. Removed lines no longer exist and are not evidence; if the problem is
+  caused by a removal, quote the code after the change that the removal leaves
+  broken or unprotected. Blockers are checked mechanically: a blocker whose
+  quote is not found in that file's code after the change is moved to
+  questions.""", """- Every blocker quotes the code AFTER the change: an unchanged or added line,
+  copied exactly, without the leading '+' or space. Quote one line, or lines
+  that are adjacent after the change. Never include a removed ('-') line, and
+  never shorten a quote with '...'.
+- A removal can be the violation. Then the claim names what was removed, and
+  the quote is the line after the change that now runs without it: the call,
+  use or path the removed code checked or protected. A removed line is never
+  the quote, even when its removal is the problem. For example, if the diff
+  removes "if (handle == NULL) return ERR_INVALID;", quote the line that now
+  runs unchecked, such as "handle->close(handle);".
+- Blockers are checked mechanically: a blocker whose quote is not found in
+  that file's code after the change is moved to questions.""")
+
+
 def suffix() -> str:
-    return PROMPT_SUFFIX_TEXT if ENABLED else ""
+    if not ENABLED:
+        return ""
+    return PROMPT_SUFFIX_TEXT + (REMOVAL_SUFFIX_TEXT if REMOVAL_QUOTES else "")
+
+
+def quote_rule(reviewer: str) -> str:
+    """The reviewer text, with M-19's removal-quote field and rule in place of the shipped ones when the removal-quotes setting is on."""
+    if not REMOVAL_QUOTES:
+        return reviewer
+    for old, new in (QUOTE_FIELD, QUOTE_RULE):
+        if reviewer.count(old) != 1:
+            raise ValueError(f"{REMOVAL_ENV}=1 needs the shipped quote text once in the reviewer prompt: {old[:60]!r}")
+        reviewer = reviewer.replace(old, new)
+    return reviewer
 
 
 def addendum() -> str:
