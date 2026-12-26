@@ -103,6 +103,60 @@ class StandIns(PullTestCase):
             post_text.sent("A robust review.", REQUEST_CHANGES)
         self.assertIsNone(text_stand_in.refusal_or_hold(records, "demo", 5, self.head_record(HA)))
 
+    def unwritten_hold(self):
+        """A REQUEST_CHANGES held at HA whose stand-in write failed, released once: the held texts alone refuse."""
+        self.save(HA)
+        proj = pr_review.github_project(self.board, "demo")
+        with mock.patch.object(pr_review, "_save", side_effect=PermissionError(13, "in use")):
+            pr_watch._text_held(self.board, proj, {"number": 5, "head": HA}, self.held(REQUEST_CHANGES))
+        pr_watch.hold(self.board, "demo", 5, None)
+        return proj
+
+    def test_a_second_release_after_a_failed_stand_in_write_still_refuses_the_approval(self):
+        self.unwritten_hold()
+        pr_watch.hold(self.board, "demo", 5, None)
+        records = self.board.dir.parent
+        self.assertIsNone(post_text.entry(records, "demo", 5))
+        self.assertIn(f"the REQUEST_CHANGES review at {HA[:12]} is held for its text",
+                      text_stand_in.refusal_or_hold(records, "demo", 5, self.head_record(HA)))
+
+    def test_a_second_release_keeps_the_hold_while_the_stand_in_still_cannot_be_written(self):
+        self.unwritten_hold()
+        with mock.patch.object(pr_review, "_save", side_effect=PermissionError(13, "in use")):
+            with self.assertRaisesRegex(pr_watch.TaskError, "the hold stays"):
+                pr_watch.hold(self.board, "demo", 5, None)
+        self.assertIsNotNone(post_text.entry(self.board.dir.parent, "demo", 5))
+
+    def test_a_force_push_back_after_a_pass_at_another_head_still_refuses_the_approval(self):
+        proj = self.unwritten_hold()
+        records = self.board.dir.parent
+        with mock.patch.object(pr_watch, "_step", return_value="waits"), \
+                mock.patch.object(pr_watch.text_release, "unrouted", return_value=""):
+            pr_watch._guarded_step(self.board, proj, self.gh, {"number": 5, "head": H2}, {}, False)
+        self.assertIsNone(post_text.entry(records, "demo", 5))
+        self.assertIn(f"the REQUEST_CHANGES review at {HA[:12]} is held for its text",
+                      text_stand_in.refusal_or_hold(records, "demo", 5, self.head_record(HA)))
+
+    def test_a_pass_at_another_head_keeps_the_hold_while_the_stand_in_cannot_be_written(self):
+        self.unwritten_hold()
+        records = self.board.dir.parent
+        keep = text_stand_in.keeper(self.board, "owner/demo", 5)
+        with mock.patch.object(pr_review, "_save", side_effect=PermissionError(13, "in use")):
+            with post_text.released(records, "demo", 5, H2, None, keep):
+                pass
+        self.assertIn("keeps no stand-in", text_stand_in.refusal_or_hold(records, "demo", 5, self.head_record(HA)))
+
+    def test_an_attribution_comment_whose_head_record_cannot_be_saved_posts_once(self):
+        self.save(HA)
+        proj = pr_review.github_project(self.board, "demo")
+        posted = {"event": COMMENT, "id": 4, "posted_utc": "2026-12-24T00:00:00Z"}
+        with mock.patch.object(pr_review, "post_attribution", return_value=posted) as post, \
+                mock.patch.object(pr_review, "_save", side_effect=PermissionError(13, "in use")):
+            lines = [pr_watch._attributed(self.board, proj, self.gh, 5, HA, [("title", "x")]) for _ in range(2)]
+        self.assertEqual(post.call_count, 1)
+        self.assertIn("not written: [Errno 13] in use", lines[0])
+        self.assertIn("the comment naming it is posted", lines[1])
+
     def test_a_held_texts_file_that_cannot_be_written_still_leaves_the_stand_in(self):
         self.save(HA)
         proj = pr_review.github_project(self.board, "demo")
