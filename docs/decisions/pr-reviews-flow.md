@@ -112,9 +112,9 @@ A REQUEST_CHANGES or COMMENT does not wait. The approval says how many checks pa
   has no runner name and no steps, is excused: it counts as neither passed nor failed, and at least one other check
   must have passed.
 
-**Attribution.** A project lists text it refuses in pull requests as `refuse_pr_text` (strings matched in any case: a
-tool footer, a co-author trailer, a session link) and `refuse_pr_headings` (matched only against the body's Markdown
-heading lines).
+**Attribution.** A project lists text it refuses in pull requests as `refuse_pr_text` (substrings matched in any
+case: a tool footer, a co-author trailer; an entry starting with `^` matches only at a line's start, after optional
+heading marks and spaces) and `refuse_pr_headings` (matched only against the body's Markdown heading lines).
 
 - Before an APPROVE and before `pr-reapprove`, the title, body and commit messages are read through gh. A match stops
   the approval and records nothing for that head; a blocker or COMMENT still posts. GitHub listing fewer commits than
