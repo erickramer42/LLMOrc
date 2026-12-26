@@ -78,7 +78,7 @@ class Admission:
             return None
         if self._pulls is None and not self._down:
             try:
-                self._pulls = self.hub.open_pulls()
+                self._pulls = self.hub.open_pulls(self.cfg.trunk)
             except HubError as exc:
                 self._down = str(exc)
         if self._pulls is None:

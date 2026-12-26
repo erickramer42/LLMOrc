@@ -112,6 +112,15 @@ class HubReads(unittest.TestCase):
         self.assertEqual(hub('[{"number": 7, "headRefName": "b", "files": [{"path": "a.py"}], "changedFiles": 1}]').open_pulls(),
                          [{"number": 7, "branch": "b", "files": ["a.py"]}])
 
+    def test_the_open_pull_requests_read_names_the_trunk_so_a_release_pull_request_cannot_block_admission(self):
+        run = mock.Mock(return_value=completed("[]"))
+        Hub("o/r", run=run).open_pulls("main")
+        argv = run.call_args.args[0]
+        self.assertEqual(argv[argv.index("--base") + 1], "main")
+        run = mock.Mock(return_value=completed("[]"))
+        Hub("o/r", run=run).open_pulls()
+        self.assertNotIn("--base", run.call_args.args[0])
+
     def test_the_person_review_read_refuses_an_unreadable_answer_and_reads_every_page(self):
         self.refused(lambda h: h.person_reviews(7, "owner1", HEAD))
         late = {"id": 200, "user": {"login": "owner1"}, "commit_id": HEAD, "state": "CHANGES_REQUESTED", "body": "the late ask"}
