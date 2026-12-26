@@ -776,6 +776,7 @@ def _review(board: Board, project: str, number: int, gh: GitHub,
     if (checked or gone) and event != APPROVE and not reread:
         raise TaskError(f"the hand checks leave this review a {event}: {why}")
     carried = pr_carry.approval(board, gh, number, record) if event == APPROVE else []
+    approving = event == APPROVE
     event, why, in_part, owner = _label_holds(view, [] if carried else labels, event, why,
                                               [i["finding"] for i, _ in checked],
                                               gone + dropped, bool(hand) and not missing,
@@ -783,7 +784,7 @@ def _review(board: Board, project: str, number: int, gh: GitHub,
     if read_by_hand is not None:
         pr_rules.refuse_hand_read(bool(labels), view, event == APPROVE, event, why, unnamed)
     event, why, escalated = _escalated(board, proj.github, number, record,
-                                       *_lowered(event, why, comment, pull["draft"]))
+                                       *_lowered(event, why, comment, pull["draft"] and approving))
     _known_readers(proj, number, view)
     note, why = _approval_note(gh, proj, number, head, event, why, until, require_checks)
     show = _shower(proj, head)
@@ -870,8 +871,10 @@ def draft_clean(review: Optional[dict]) -> bool:
 
 def _lowered(event: str, why: str, comment: Optional[str],
              draft: bool = False) -> Tuple[str, str]:
-    """A comment reason turns an APPROVE into a COMMENT that states it; a draft gets no APPROVE."""
-    if comment is None and draft and event == APPROVE:
+    """A comment reason turns an APPROVE into a COMMENT that states it; a draft gets no APPROVE. A draft
+    whose read would have approved (draft), a safety or abi label's hold on it included, states the reason
+    too, so a label-held draft with no blocker is as clean as any (pr_ready.step)."""
+    if comment is None and draft and event in (APPROVE, COMMENT):
         comment = DRAFT_REASON
     if comment is None:
         return event, why
