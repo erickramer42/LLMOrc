@@ -1,6 +1,7 @@
 """A lane's pull request behind main takes main by a plain merge and a push with no model, as a dispatch job's does (ADR-0143); held, with a warning to the lane, when the merge would put a doc over its line cap (ADR-0078)."""
 
 import os
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -15,6 +16,9 @@ from tasks.projects import Project, ProjectError
 
 KEY = "merge_main"
 DOC_CHECKS = ("docs_size", "size-caps")
+OVER = re.compile(r"\s*(?P<path>[^:]*\.md)\s*:\s*\d+ lines\b.*?(?:\bover\b\D*?(?P<over>\d+)|\blimit\D*?(?P<limit>\d+))",
+                  re.IGNORECASE)
+NOT_RUN = ("cannot run", "did not run")
 UNREAD = (owner.OwnerError, lane_config.LaneConfigError, DispatchError, OSError, ValueError, KeyError)
 
 
@@ -26,18 +30,43 @@ def _git(root: Path, *args: str, ok: Tuple[int, ...] = (0,)) -> Tuple[int, str]:
     return done.returncode, done.stdout.decode("utf-8", "replace").strip()
 
 
+def over_cap(line: str) -> Optional[Tuple[str, int]]:
+    """The page and its cap a cap check's line names over its cap ("<page>.md: N lines, over ... M" or "..., limit
+    M"); None for any other line, such as a page within its cap or a check that could not run."""
+    m = OVER.match(line)
+    return (m["path"].strip(), int(m["over"] or m["limit"])) if m else None
+
+
 def doc_caps(results: List[Result]) -> List[str]:
-    """The lines of the cap checks that name a doc page over its cap: every line of a failed docs-size script, the
-    Markdown lines of size-caps, failed or warned."""
-    out = []
-    for r in results:
-        if r.status not in ("fail", "warn") or not r.name.startswith(DOC_CHECKS):
-            continue
-        if r.name.startswith("docs_size"):
-            out += r.detail[:1] or [f"{r.name} fails"]
-        else:
-            out += [d for d in r.detail if d.split(":", 1)[0].strip().lower().endswith(".md")]
-    return out
+    """The lines of the cap checks, failed or warned (a docs-size script, size-caps), that name a doc page over its
+    cap."""
+    return [d for r in results if r.status in ("fail", "warn") and r.name.startswith(DOC_CHECKS)
+            for d in r.detail if over_cap(d)]
+
+
+def lines_at(root: Path, commit: str, path: str) -> int:
+    """The page's line count at the commit, as docs_size counts it; 0 where the commit has no such page."""
+    done = subprocess.run(["git", "--no-optional-locks", "-C", str(root), "show", f"{commit}:{path}"],
+                          capture_output=True, check=False)
+    if done.returncode:
+        if b"exists on disk, but not in" in done.stderr or b"does not exist in" in done.stderr:
+            return 0
+        raise ProjectError(f"git show {commit[:8]}:{path} failed: "
+                           f"{done.stderr.decode('utf-8', 'replace').strip()[:200]}")
+    data = done.stdout
+    return data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
+
+
+def put_over(proj: Project, main: str, results: List[Result]) -> List[str]:
+    """The doc lines of the merged tree's cap checks whose page the merge puts over its cap: over in the merged tree
+    and within it at main. A page already over its cap at main is main's, not the merge's."""
+    return [d for d in doc_caps(results) if lines_at(proj.root, main, over_cap(d)[0]) <= over_cap(d)[1]]
+
+
+def not_run(results: List[Result]) -> List[str]:
+    """Each check that could not run, by name and first line: an error, or a warning that it cannot run."""
+    return [f"{r.name}: {r.detail[0] if r.detail else 'did not run'}" for r in results
+            if r.status == "error" or (r.detail and r.detail[0].startswith(NOT_RUN))]
 
 
 def _dispatched(board: Board, project: str, number: int, branch: str) -> bool:
@@ -57,8 +86,9 @@ def lane_owned(board: Board, project: str, proj: Project, pull: dict) -> bool:
 
 
 def _candidate(proj: Project, pull: dict, main: str, trunk: str) -> bool:
-    """A ready pull request on the trunk, its branch in the project's repository, whose head lacks main."""
-    if pull.get("draft") or not pull.get("branch") or (pull.get("base_ref") or trunk) != trunk:
+    """An open pull request on the trunk, a draft too (a lane's sits as one under review_then_ready), its branch in
+    the project's repository, whose head lacks main; the push's read-back of the branch guards a lane mid-push."""
+    if not pull.get("branch") or (pull.get("base_ref") or trunk) != trunk:
         return False
     if (pull.get("head_repo") or "").lower() != (proj.github or "").lower():
         return False
@@ -95,22 +125,26 @@ def merge_push(proj: Project, pull: dict, main: str, trunk: str) -> str:
 
 def step(board: Board, project: str, proj: Project, pull: dict, main: str, results: List[Result],
          inbox: Optional[Path], trunk: str = "main") -> Tuple[List[str], Dict[str, str]]:
-    """For a lane's ready pull request behind main whose merge with main ran its cheap checks: (log lines, the
-    warnings for the lane keyed like main_precheck.failures). A merge that puts a doc over its line cap is held and
-    warned of; one with any other failed or unrun check is left to the failures the lane is told; a clean one is
+    """For a lane's pull request behind main, a draft too, whose merge with main ran its cheap checks: (log lines,
+    the warnings for the lane keyed like main_precheck.failures). A merge that puts a doc over its line cap (over in
+    the merged tree, within it at main) is held and warned of; one with a check that could not run is not merged,
+    the line naming it; one with any other failed check is left to the failures the lane is told; a clean one is
     pushed and the lane told to pull it. Any other pull request gets ([], {})."""
     number, branch = pull["number"], pull.get("branch") or ""
     try:
         if not _candidate(proj, pull, main, trunk) or not lane_owned(board, project, proj, pull):
             return [], {}
+        over = put_over(proj, main, results)
     except (ProjectError, *UNREAD) as exc:
         return [f"merge main #{number}: not merged, lanes, jobs or commits not read: {exc}"], {}
-    over = doc_caps(results)
     if over:
         text = (f"{trunk} {main[:8]} not merged into {branch} with no model: the merge would put a doc over its line "
                 f"cap ({'; '.join(over)}). Fix: fold the doc under its cap, then merge {trunk} and push")
         return [f"merge main #{number}: held, a doc over its line cap"], {f"{KEY}|{over[0]}": text}
-    if any(r.status in ("fail", "error") for r in results):
+    unrun = not_run(results)
+    if unrun:
+        return [f"merge main #{number}: not merged, a check could not run: {'; '.join(unrun)}"], {}
+    if any(r.status == "fail" for r in results):
         return [f"merge main #{number}: not merged, the merged tree fails its checks"], {}
     try:
         commit = merge_push(proj, pull, main, trunk)

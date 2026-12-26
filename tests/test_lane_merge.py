@@ -132,6 +132,41 @@ class LaneMerge(Base):
         self.assertIn(DOC, text)
         self.assertIn("Fix:", text)
 
+    def test_a_lane_s_draft_behind_main_is_merged(self):
+        head, main = self.repo.fork(10, 12, 11)
+        lines_out, held = self.step(self.pull(head, draft=True), main, doc_check(str(self.repo.root), main))
+        self.assertEqual(held, {})
+        self.assertEqual(git(self.repo.origin, "rev-list", "--parents", "-n1", self.repo.remote()).split()[1:],
+                         [head, main], lines_out)
+
+    def test_a_doc_already_over_its_cap_at_main_is_not_held(self):
+        head, main = self.repo.fork(290, 292, 305)
+        results = doc_check(str(self.repo.root), main)
+        self.assertEqual(results[0].status, "fail", "main's page is over its cap")
+        lines_out, held = self.step(self.pull(head), main, results)
+        self.assertEqual((self.repo.remote(), held), (head, {}))
+        self.assertIn("fails its checks", lines_out[0])
+        self.assertNotIn("line cap", lines_out[0])
+
+    def test_a_cap_check_that_could_not_run_is_not_merged_and_named_never_held(self):
+        head, main = self.repo.fork(10, 12, 11)
+        cases = [Result("docs_size.py check", "warn", ["cannot run scripts/docs_size.py: no such file"]),
+                 Result("docs_size.py check", "error", ["did not run: exit 2; no output"])]
+        for result in cases:
+            with self.subTest(result.status):
+                lines_out, held = self.step(self.pull(head), main, [result])
+                self.assertEqual((self.repo.remote(), held), (head, {}))
+                self.assertIn("not merged, a check could not run: docs_size.py check", lines_out[0])
+                self.assertIn(result.detail[0], lines_out[0])
+        self.assertEqual(self.sent, [])
+
+    def test_a_docs_size_line_of_a_page_within_its_cap_does_not_hold(self):
+        within = f"{DOC}: 280 lines, within the cap: lower the ratchet by removing its RATCHET entry"
+        self.assertEqual(lane_merge.doc_caps([Result("docs_size.py check", "fail", [within])]), [])
+        ratchet = f"{DOC}: 413 lines, over its ratchet of 412: it can't grow"
+        self.assertEqual(lane_merge.over_cap(ratchet), (DOC, 412))
+        self.assertEqual(lane_merge.over_cap(f"{DOC}: 304 lines, over the 300-line cap: fold"), (DOC, 300))
+
     def test_a_size_caps_doc_line_holds_and_a_code_line_does_not(self):
         doc = Result("size-caps", "warn", [f"{DOC}: 305 lines, over the doc page cap of 300 and grown from 298: x"])
         code = Result("size-caps", "fail", ["tasks/a.py: 1001 lines, over the file cap of 1000 and grown from 990: x"])
@@ -145,7 +180,6 @@ class LaneMerge(Base):
         cases = [("no lane names it", {}, dict(lanes=([], []))),
                  ("a dispatch job's record names it", {},
                   dict(cfg=dispatched, jobs=[{"pr": 522, "branch": "pr", "round": 0, "state": "pushed"}])),
-                 ("a draft", {"draft": True}, {}),
                  ("a branch in a fork", {"head_repo": "someone/r"}, {}),
                  ("a pull request on another base", {"base_ref": "dev"}, {})]
         for name, over, state in cases:
