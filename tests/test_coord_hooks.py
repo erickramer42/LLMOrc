@@ -460,8 +460,8 @@ class RestoreCleanTrackedTests(unittest.TestCase):
     def git(repo, *args, check=True):
         return subprocess.run(["git", *args], cwd=repo, check=check, capture_output=True, text=True)
 
-    def asks(self, command, cwd=None):
-        data = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(cwd or self.here)}
+    def asks(self, command, cwd=None, tool="Bash"):
+        data = {"tool_name": tool, "tool_input": {"command": command}, "cwd": str(cwd or self.here)}
         got = [bool(deny_rules.hits(rules, data)) for rules in self.rule_sets]
         self.assertEqual(got[0], got[1], command)
         return got[0]
@@ -560,6 +560,35 @@ class RestoreCleanTrackedTests(unittest.TestCase):
         ]:
             with self.subTest(command):
                 self.assertEqual(self.asks(command), asks)
+
+    def test_a_variable_the_shell_owns_or_a_powershell_line_is_not_followed_and_ifs_or_cdpath_set_asks(self):
+        here, tree = self.here.as_posix(), self.tree.as_posix()
+        (self.here / "a.txt").write_text("y\n", encoding="utf-8")
+        (self.tree / "here").mkdir()
+        for command, asks in [
+            (f"T={tree}; git -C $T checkout HEAD -- a.txt", False),
+            (f"PWD={tree}; cd {here}; git -C $PWD checkout HEAD -- a.txt", True),
+            (f"PWD={tree}; git -C $PWD checkout HEAD -- a.txt", True),
+            (f"OLDPWD={tree}; cd {here}; cd {tree}; git -C $OLDPWD checkout HEAD -- a.txt", True),
+            (f"_={tree}; git -C {tree} status -s {here}; git -C $_ checkout HEAD -- a.txt", True),
+            (f"RANDOM={tree}; git -C $RANDOM checkout HEAD -- a.txt", True),
+            (f"CDPATH={tree}; git -C $CDPATH checkout HEAD -- a.txt", True),
+            (f"IFS=,; F=b.txt,a.txt; git -C {tree} checkout HEAD -- $F", True),
+            (f"IFS=,; git -C {tree} checkout HEAD -- b.txt", True),
+            (f"CDPATH={self.here.parent.as_posix()}; cd here && git checkout HEAD -- a.txt", True),
+            (f"CDPATH={self.here.parent.as_posix()}; cd ./here && git checkout HEAD -- ../a.txt", False),
+        ]:
+            with self.subTest(command):
+                self.assertEqual(self.asks(command, cwd=self.tree), asks)
+        self.assertFalse(self.asks("cd here && git checkout HEAD -- ../a.txt", cwd=self.tree))
+        for command, asks in [(f"git -C {tree} checkout HEAD -- a.txt", False),
+                              (f"T={tree}; git -C $T checkout HEAD -- a.txt", True),
+                              (f"PWD={tree}; git -C $PWD checkout HEAD -- a.txt", True),
+                              ("F=x; git checkout HEAD -- .$F", True)]:
+            with self.subTest(command, tool="PowerShell"):
+                self.assertEqual(self.asks(command, tool="PowerShell"), asks)
+        with mock.patch.dict(os.environ, {"CDPATH": self.here.parent.as_posix()}):
+            self.assertTrue(self.asks("cd here && git checkout HEAD -- a.txt", cwd=self.tree))
 
     def test_a_conflicted_path_in_a_merge_or_rebase_does_not_ask(self):
         for rebase in (False, True):
