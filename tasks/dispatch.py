@@ -84,7 +84,7 @@ def add_parser(sub) -> None:
     d.add_argument("--install", action="store_true",
                    help="resume-lost: print the schtasks command of its logon task, run nothing")
     d.add_argument("--close", action="store_true", help="drop: also close the job's open pull request (without it the pull request stays open)")
-    d.add_argument("--dry-run", action="store_true", help="fill: print the plan and the command lines, start nothing; drop, requeue: print what would change, write nothing")
+    d.add_argument("--dry-run", action="store_true", help="fill: print the plan and the command lines, start nothing; fix: print the job it would start, start nothing; drop, requeue: print what would change, write nothing")
 
 
 def lines_of(cfg: Config) -> List[str]:
@@ -330,8 +330,9 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
 
 
 def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, notify=None, popen=subprocess.Popen,
-                extra: Optional[dict] = None, asked: bool = False) -> int:
+                extra: Optional[dict] = None, asked: bool = False, dry: bool = False) -> int:
     """The event handler for a job pull request: settle it, or start its fix job; 1 when it is not a job's.
+    dry (`fix --dry-run`) says what would start and starts and writes nothing.
     extra (only, note) is a person's one round past fix_rounds. asked is `dispatch fix` itself, which takes the pull request
     of any ended job: a fix round when it has trouble or a note, else the record takes the pull request's state, and a head
     the job did not push is adopted, a rewrite too. A job a person stopped takes the fix round there and stays stopped
@@ -348,6 +349,9 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
         say(f"#{number}: its job is still running")
         return 0
     spent = rec["state"] == "blocked" and dispatch_retry.retried(records, rec)
+    if dry and not spent and any(r is rec for r in dispatch_retry.faulted(records)):
+        say(f"#{number}: dry run: would recover the faulted job, nothing started")
+        return 0
     if not spent and any(r is rec for r in dispatch_retry.faulted(records)):
         return _recover(cfg, hub, number, say, notify, popen)
     reread = rec["state"] == "blocked" and not extra and dispatch_end.rereadable(rec)
@@ -360,10 +364,16 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
         return 0
     extra = _with_blocker(rec, extra)
     others = dispatch_end.others(hub, records, rec)
+    if dry and (reread or carried or rec["state"] == "unverified"):
+        say(f"#{number}: dry run: would read the pull request again, nothing started or written")
+        return 0
     if reread or carried:
         return _reread(cfg, hub, rec, others, number, say, notify, asked, records, popen)
     if rec["state"] == "unverified":
         say(dispatch_run.recheck(cfg, hub, rec, records, others, notify, popen))
+        return 0
+    if dry and asked and dispatch_docs.not_docs_only(rec):
+        say(f"#{number}: dry run: would start a fix job: {dispatch_docs.turn_to_code(rec, {})}")
         return 0
     if asked and dispatch_docs.not_docs_only(rec):
         say(dispatch_run.start_fix(cfg, hub, rec, records, dispatch_docs.turn_to_code(rec, {}), notify, popen, extra, asked))
@@ -372,6 +382,9 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
     problem = changes.get("trouble")
     if not problem and extra and extra["note"] and not extra["only"]:
         problem = "held: an extra round on the note, no item holds"
+    if problem and dry:
+        say(f"#{number}: dry run: would start a fix job: {problem}")
+        return 0
     if problem:
         say(dispatch_run.start_fix(cfg, hub, rec, records, str(problem), notify, popen, extra, asked))
         return 0
@@ -492,7 +505,7 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
                 raise DispatchError(f"--note is {len(args.note.strip())} characters, over the limit of {brief_pr.NOTE_LIMIT}: "
                                     "shorten it, or put the rest in a pull request comment")
             extra = {"only": args.only, "note": (args.note or "").strip()} if args.extra_round or (args.note or "").strip() else None
-            return handle_pull(cfg, int(args.target), say, extra=extra, asked=True)
+            return handle_pull(cfg, int(args.target), say, extra=extra, asked=True, dry=args.dry_run)
         elif args.action == "resume":
             say(dispatch_retry.resume(cfg, args.target or "", dispatch_state.read_all(cfg.state_dir)))
         elif args.action == "answer":
