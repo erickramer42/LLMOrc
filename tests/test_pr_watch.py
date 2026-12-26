@@ -42,7 +42,7 @@ class WatchTests(PullTestCase):
         self.assertRegex(first, rf"^#5 submitted: read ({TASK}) at {self.head[:12]}$")
         task_id = first.split()[3]
         self.assertEqual(self.watch(), [f"#5 waiting: read {task_id} is open"])
-        self.answer_decided(task_id, [blocker(severity="concern")])
+        self.answer(task_id, [blocker(severity="concern")])
         with mock.patch.dict(self.fake.status, statuses=PENDING):
             self.assertEqual(self.watch(), ["#5 waiting on checks for the approval: 1 pending"])
         self.assertEqual(self.watch(), [f"#5 posted: APPROVE at {self.head[:12]}"])
@@ -126,7 +126,7 @@ class WatchTests(PullTestCase):
     def test_a_review_the_text_check_hits_holds_the_pull_request_and_posts_nothing(self):
         first, = self.watch()
         task_id = first.split()[3]
-        self.answer_decided(task_id, [blocker(severity="concern", claim="A robust counter.")])
+        self.answer(task_id, [blocker(severity="concern", claim="A robust counter.")])
         line, = self.watch()
         why = (f"text check: the APPROVE review at {self.head[:12]} held for a person, nothing posted: "
                f"1 text findings, line 7 marketing or generated-prose word; the text is in {post_text.FILE}")
@@ -266,7 +266,7 @@ class WatchTests(PullTestCase):
     def test_a_refused_commit_message_blocks_a_reapproval(self):
         self.configure(refuse_pr_text=REFUSED)
         first, = self.watch()
-        self.answer_decided(first.split()[3], [blocker(severity="concern")])
+        self.answer(first.split()[3], [blocker(severity="concern")])
         self.assertEqual(self.watch(), [f"#5 posted: APPROVE at {self.head[:12]}"])
         fix = self.commit_on(self.head, "core/a.cpp", "int fixed = 1;\n")
         self.push(fix)
@@ -606,7 +606,7 @@ class ManualMergeTests(PullTestCase):
 
     def approve(self):
         read, = pr_watch.watch_once(self.board, "demo", self.gh)
-        self.answer_decided(read.split()[3], [blocker(severity="concern")])
+        self.answer(read.split()[3], [blocker(severity="concern")])
 
     def pass_(self):
         """The pass's line, then the action list's item and the notices sent for it."""

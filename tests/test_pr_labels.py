@@ -96,7 +96,7 @@ class LabelTests(PullTestCase):
     def merged_after(self, items):
         """The head reviewed with items, then an author commit and a merge of a moved main."""
         first, = self.watch()
-        self.answer_decided(first.split()[3], items)
+        self.answer(first.split()[3], items)
         self.watch()
         root = self.tmp / "proj"
         fix = self.commit_on(self.head, "core/a.cpp", "int b = 2;\n")
