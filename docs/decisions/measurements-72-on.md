@@ -141,3 +141,56 @@ Ship rule, with at least 20 valid blockers in the sample (fewer: undecided, and 
 `LLMORCH_HOSTED_CHECK_COMMAND`, and [M-71](measurements-70-71.md#m-71-releasing-a-hosted-supported-blocker-from-the-hand-check-on-m-54s-labels)
 is scored. Otherwise the check stays off, M-71 stays parked and unscored, and the result names each lost valid blocker by pull
 request and defect. M-71 is scored only if this entry ships.
+
+## M-75: The UI-Copy Reviewer Prompt Rerun With a Flag That Names the Problem
+
+Status: Registered 2026-12-26, before any sample. The run waits on a GPU night window after this entry merges; the merge
+commit is cited here once it exists. No sample yet.
+Registered: pending
+
+Question: [M-67](measurements-61-on.md#m-67-a-reviewer-prompt-that-flags-repeated-warnings-and-legal-boilerplate-in-ui-copy)
+counted any finding that cites a line of the diff as a flag, so the current prompt flagged 16 of 20 clean controls and its false
+flags measured the reader's noise more than the UI-copy note. With a flag that needs the finding to name the problem, does the
+note (`LLMORCH_UI_COPY_PROMPT=1`, label `+ui-copy1`, unchanged) catch the seeded problems with few false flags and no recall
+loss?
+
+Flag: `eval_harness.m67_ui_copy` counts a flag on a line only when one finding quotes a whole UI string of that line (a string
+literal of two words or more and at least 8 characters, closing punctuation dropped, so a key such as `flash.warn_power` is not
+one) and, outside that quote, names a repeated warning (repeat, duplicate, redundant, restate, reiterate, twice, already shown,
+same warning) or legal boilerplate (boilerplate, legalese, legalistic, legal language, hereby, stacked). A term in a question, or
+after a negation in its clause ("does not repeat a warning"), names nothing. "Legal" or "disclaimer" alone describes the copy and
+is no flag. For a seeded diff only the problem line counts.
+
+Sample: M-67's fixtures, unchanged: the 20 seeded and 20 clean diffs of `docs/fixtures/m67.json`, the 29 real Havne candidates of
+`docs/fixtures/m67_real_candidates.txt` with M-67's blind labels (27 read usably in M-67; 60 and 141 were unusable), and the 7
+corpus v2 bug fixtures with their 11 known bugs. One read per arm of each, 76 per arm, written to `docs/fixtures/m75_runs.jsonl`
+by `python -m eval_harness.m67_ui_copy --out docs/fixtures/m75_runs.jsonl run --repo <Havne clone>`.
+
+Arms and reader: M-67's: the current reviewer prompt against it with the UI-copy note, on the local tribunal (Ollama), in the
+23:00 to 04:00 GPU window.
+
+Counts and measures: M-67's, under the flag above, scored by `python -m eval_harness.m67_ui_copy --out
+docs/fixtures/m75_runs.jsonl score --rule m75`: the share of seeded problems flagged, false flags on the clean controls and on the
+real pull requests that are labeled no problem, the labeled problems flagged, flags per read, and recall over the 11 known bugs
+(mean share of reads whose stored blockers name each), per arm.
+
+Rescore of M-67 (exploratory, no model): the flag rule was written after reading M-67's stored reads, so its numbers on them are
+tuned-on evidence and serve only as the prediction's basis; M-75's fresh reads decide. On `docs/fixtures/m67_runs.jsonl`: seeded
+flagged, current 2 of 20 (10%), new 16 of 20 (80%; misses `ui_boilerplate_16`, `ui_boilerplate_17`, `ui_repeat_04`,
+`ui_repeat_09`); clean false flags, current 0 of 20, new 1 (`ui_clean_15`, "reads as legal boilerplate" on "Clear the fault
+codes."); real false flags, current 0, new 1 (382, "avoid potential duplication" on a hard-coded string); of the 4 labeled
+problems read, neither arm flags one (the new arm's finding on 72 says the line repeats a warning, then calls it new information,
+and quotes part of a string that spans two lines); flags per read, seeded 0.15 against 1.40, clean 0 against 0.10, real 0
+against 0.04; recall does not use the flag and stays 1 of 11 against 4 of 11. Under M-67's own ship rule the rescore passes all three checks.
+
+Prediction (2026-12-26, before any sample): the new prompt flags 60 to 90% of the seeded problems against 0 to 20% for the
+current; 0 to 2 of 20 clean controls and 0 to 3 of the real pull requests labeled no problem are falsely flagged by the new
+prompt, 0 to 1 and 0 to 2 by the current; 0 to 2 of the labeled problems flagged by either arm; recall over the 11, current 0 to
+3 and new 2 to 6, the new no lower than the current. Basis: the rescore above, widened for one fresh read per diff on a sampling
+reader.
+
+Ship rule: the note ships (`LLMORCH_UI_COPY_PROMPT` on for reviews, with its own `PROMPT_VERSION` bump in a separate pull request)
+when the new prompt flags at least 60% of the seeded problems with every seeded diff read, flags at most 2 of the 20 clean
+controls with every control read, and its recall over the 11 known bugs is not below the current prompt's with every corpus
+fixture read in both arms. Otherwise it stays off, and the result lists each miss and each false flag with the finding that made
+it.

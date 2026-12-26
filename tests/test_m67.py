@@ -103,16 +103,24 @@ class RunTests(unittest.TestCase):
         self.assertIn("corpus_v2", m67.units(["corpus"], None)[0]["manifest"])
 
 
+OTHER_LINE = '{ "k.other", "Another line of the diff." },'
+
+
+def naming(line):
+    """A finding that quotes the line's UI string and names a repeated warning."""
+    return f'"{m67.ui_strings(m67.norm(line))[0]}" repeats a warning already shown'
+
+
 def rows_for(arm, flagged_seeded, clean_flagged, recall_hits, unusable=0):
     rows = []
     for i, (fid, f) in enumerate(s for s in SEEDED.items() if s[1]["set"] == "seeded"):
-        cites = [m67.norm(f["problem"]["line"])] if i < flagged_seeded else ["another line of the diff"]
-        rows.append({"arm": arm, "set": "seeded", "id": fid, "run": 1, "status": "first", "items": [], "cites": cites,
-                     "bugs": []})
+        line = f["problem"]["line"] if i < flagged_seeded else OTHER_LINE
+        rows.append({"arm": arm, "set": "seeded", "id": fid, "run": 1, "status": "first", "items": [naming(line)],
+                     "cites": [m67.norm(line)], "bugs": []})
     for i, fid in enumerate(k for k, v in SEEDED.items() if v["set"] == "clean"):
-        cites = ["a line of the diff"] if i < clean_flagged else []
-        rows.append({"arm": arm, "set": "clean", "id": fid, "run": 1, "status": "first", "items": [], "cites": cites,
-                     "bugs": []})
+        items = [naming(OTHER_LINE)] if i < clean_flagged else ["a nit with no quote that repeats a warning"]
+        rows.append({"arm": arm, "set": "clean", "id": fid, "run": 1, "status": "first", "items": items,
+                     "cites": [m67.norm(OTHER_LINE)], "bugs": []})
     for i in range(4):
         rows.append({"arm": arm, "set": "corpus", "id": "fx", "run": i, "status": "first", "items": [], "cites": [],
                      "bugs": ["b1"] if i < recall_hits else []})
@@ -126,15 +134,23 @@ CORPUS = [{"id": "fx", "known_bugs": [{"id": "b1", "symbols": ["s"]}]}]
 
 class ScoreTests(unittest.TestCase):
 
-    def ship(self, new_seeded, new_clean, new_hits, cur_hits=2):
+    def ship(self, new_seeded, new_clean, new_hits, cur_hits=2, rule="m67"):
         rows = rows_for("current", 0, 0, cur_hits) + rows_for("new", new_seeded, new_clean, new_hits)
-        return m67.score(rows, SEEDED, CORPUS, {})
+        return m67.score(rows, SEEDED, CORPUS, {}, rule)
 
     def test_ship_rule_thresholds(self):
         for seeded, clean, hits, want in [(12, 1, 2, True), (11, 1, 2, False), (12, 2, 2, False), (12, 0, 3, True),
                                           (12, 1, 1, False), (20, 0, 4, True)]:
             got = self.ship(seeded, clean, hits)
             self.assertEqual(got["ship"], want, (seeded, clean, hits, got["checks"]))
+
+    def test_m75_allows_two_clean_controls_and_keeps_the_other_checks(self):
+        for seeded, clean, hits, want in [(12, 2, 2, True), (12, 3, 2, False), (11, 0, 2, False), (12, 2, 1, False),
+                                          (12, 0, 3, True)]:
+            got = self.ship(seeded, clean, hits, rule="m75")
+            self.assertEqual(got["ship"], want, (seeded, clean, hits, got["checks"]))
+            self.assertIn("clean_controls_flagged_at_most_2", got["checks"])
+        self.assertEqual(self.ship(12, 0, 2, rule="m75")["measurement"], "M-75")
 
     def test_a_clean_control_with_no_usable_sample_fails_the_clean_check(self):
         rows = rows_for("current", 0, 0, 2) + rows_for("new", 12, 0, 2)
@@ -190,17 +206,59 @@ class ScoreTests(unittest.TestCase):
 
     def test_seeded_counts_only_the_problem_line_and_clean_any_line(self):
         problem = {"line": '{ "k", "You acknowledge that you read it." },', "terms": []}
-        hit, other, none = ({"cites": c} for c in ([m67.norm(problem["line"])], ["another line"], []))
-        self.assertEqual([m67.flagged(r, problem) for r in (hit, other, none)], [True, False, False])
-        self.assertEqual([m67.flagged(r, None) for r in (hit, other, none)], [True, True, False])
+        line, other = m67.norm(problem["line"]), m67.norm(OTHER_LINE)
+        hit = {"items": ["Legal boilerplate: 'You acknowledge that you read it.'"], "cites": [line, other]}
+        wrong = {"items": [naming(OTHER_LINE)], "cites": [line, other]}
+        none = {"items": ["'You acknowledge that you read it.' is fine"], "cites": [line]}
+        self.assertEqual([m67.flagged(r, problem) for r in (hit, wrong, none)], [True, False, False])
+        self.assertEqual([m67.flagged(r, None) for r in (hit, wrong, none)], [True, True, False])
+
+    def test_a_flag_names_the_problem_on_a_quoted_ui_string(self):
+        line = m67.norm('{ "flash.warn_power", "Do not turn off the ignition while flashing." },')
+        for item, want in [
+                ("'Do not turn off the ignition while flashing' repeats the warning above", True),
+                ('"Do not turn off the ignition while flashing." reads as legal boilerplate', True),
+                ("the 'flash.warn_power' key repeats a warning", False),
+                ("'Do not turn off the ignition while flashing.' is clear", False),
+                ("this line repeats a warning already shown", False),
+                ("'Do not turn off the ignition while flashing.' does not repeat a warning or read as boilerplate",
+                 False),
+                ("Does 'Do not turn off the ignition while flashing.' repeat another warning?", False),
+                ("'Do not turn off the ignition while flashing.' is not new: it repeats flash.warn_cable", True)]:
+            self.assertEqual(m67.ui_flags([item], [line]) == [line], want, item)
+
+    def test_a_key_is_not_a_ui_string_and_closing_punctuation_is_dropped(self):
+        self.assertEqual(m67.ui_strings(m67.norm('"consent.risk_again": "A wrong tune may leave it unable to start.",')),
+                         ["a wrong tune may leave it unable to start"])
+        self.assertTrue(m67.names_problem("the hereby wording is legalese"))
+        self.assertFalse(m67.names_problem("key backup.hereby is new"))
 
     def test_real_false_flags_need_a_label(self):
-        row = {"arm": "new", "set": "real", "id": "5", "run": 1, "status": "first", "items": [], "cites": ["a line"],
-               "bugs": []}
+        row = {"arm": "new", "set": "real", "id": "5", "run": 1, "status": "first", "items": [naming(OTHER_LINE)],
+               "cites": [m67.norm(OTHER_LINE)], "bugs": []}
         for labels, key, want in [({"5": {"problem": False}}, "false_flags", ["5"]),
                                   ({"5": {"problem": True}}, "flagged_problems", ["5"]), ({}, "unlabeled", ["5"])]:
             got = m67.arm_score([row], SEEDED, CORPUS, labels)["real"]
             self.assertEqual(got[key], want)
+
+
+class StoredRunsTests(unittest.TestCase):
+    """M-67's 152 stored reads rescored by ui_flags, exploratory: the counts M-75's prediction is drawn from."""
+
+    def test_m67_rescored_counts(self):
+        got = m67.scored(m67.OUT)
+        cur, new = got["arms"]["current"], got["arms"]["new"]
+        self.assertEqual((cur["seeded"]["flagged"], cur["seeded"]["samples"]), (2, 20))
+        self.assertEqual((new["seeded"]["flagged"], new["seeded"]["samples"]), (16, 20))
+        self.assertEqual(new["seeded"]["missed"], ["ui_boilerplate_16", "ui_boilerplate_17", "ui_repeat_04",
+                                                   "ui_repeat_09"])
+        self.assertEqual((cur["clean"]["false_flags"], new["clean"]["false_flags"]), ([], ["ui_clean_15"]))
+        self.assertEqual((cur["real"]["diffs"], cur["real"]["false_flags"], new["real"]["false_flags"]),
+                         (27, [], ["382"]))
+        self.assertEqual((cur["real"]["flagged_problems"], new["real"]["flagged_problems"]), ([], []))
+        self.assertEqual((cur["recall"], new["recall"]), (Fraction(1, 11), Fraction(4, 11)))
+        self.assertEqual(got["checks"], {"seeded_flagged_at_least_60_percent": True,
+                                         "clean_controls_flagged_at_most_1": True, "no_recall_drop": True})
 
 
 class SwitchTests(unittest.TestCase):
