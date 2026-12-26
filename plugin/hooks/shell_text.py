@@ -45,8 +45,8 @@ SIMPLE = re.compile(r"[\w \t./:,=+%@~-]*")
 PS_TICK = re.compile(r"`(u\{[0-9a-fA-F]{1,6}\}|.)", re.S)
 PS_SIMPLE = {"0": "\0", "a": "\a", "b": "\b", "e": "\x1b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
 VALUE_BEFORE = re.compile(r"[<>=]")
-EVENTS = re.compile(r"[;&|\n(`)]")
-COMMAND_STATE = ("found", "nonblank", "name", "shell", "value", "reopen", "flag", "flag_letters", "flag_c", "lead")
+EVENTS = re.compile(r"[;&|\n(`)]|\.(?=\s)")
+COMMAND_STATE = ("found", "nonblank", "name", "shell", "value", "reopen", "flag", "flag_letters", "flag_c")
 WORD_FED = "_"
 _LEVEL, _UNCLOSED = [0], {}
 
@@ -328,7 +328,6 @@ class _Seen:
         self.value = ""
         self.reopen = False
         self.flag, self.flag_letters, self.flag_c = "", True, False
-        self.lead: Optional[str] = ""
 
     def feed(self, piece: str) -> None:
         for run in SPACE_RUNS.finditer(piece):
@@ -343,7 +342,8 @@ class _Seen:
         for found in EVENTS.finditer(piece):
             k, c = found.start(), found.group()
             before = piece[k - 1] if k else self.last
-            if c in "&|" and before and before in "<>" or piece.startswith("&>", k):
+            if (c in "&|" and before and before in "<>" or piece.startswith("&>", k)
+                    or c == "." and (self.nonblank or piece[pos:k].strip())):
                 continue
             self.grow(piece[pos:k + (c == ")")])
             pos = k + 1
@@ -374,21 +374,12 @@ class _Seen:
             setattr(self, key, value)
 
     def grow(self, text: str) -> None:
-        """Reads the text a command holds; a first word of `.` alone (PowerShell's dot-source call, bash's source)
-        starts the command again, so the word after it is read as the command word, as after PowerShell's `&`."""
         for run in SPACE_RUNS.finditer(text):
             if run.group(1):
-                dot = self.lead == "."
                 self.close_name(run.group())
                 self.close_flag()
-                if dot:
-                    self.command()
-                elif self.lead:
-                    self.lead = None
                 continue
             chunk = run.group()
-            if self.lead is not None:
-                self.lead = (self.lead + chunk)[:2]
             for part in NAME_RUNS.finditer(chunk):
                 if part.group(1):
                     self.name = (self.name + part.group())[:NAME_MAX + 1]
