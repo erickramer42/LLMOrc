@@ -163,7 +163,8 @@ def reapprove(board: Board, proj: Project, gh: GitHub, number: int, head: str, p
     got = gh.checks(head, proj.unrun_cancels)
     if not got.green:
         raise NotGreen(head, got)
-    posted = pr_review._post(gh, proj, number, head, APPROVE, CLOSED + "\n\n" + hold["approve_body"])
+    posted = pr_review._post(gh, proj, number, head, APPROVE, CLOSED + "\n\n" + hold["approve_body"],
+                             rules=str(old.get("review_rules") or ""))
     record.setdefault("earlier", []).append(old)
     record["review"] = {**posted, "followups": old.get("followups") or [], **pr_rules.rules_of(old), **pr_rules.GATED}
     pr_review._save(path, record)
@@ -186,7 +187,8 @@ def withdraw(board: Board, proj: Project, gh: GitHub, number: int, head: str, pa
         return ""
     body = "\n".join([REOPENED, "", *items_lines(items)]) + "\n\n" + old["body"]
     hold = {"items": [i.line() for i in items], "approve_body": old["body"]}
-    posted = pr_review._post(gh, proj, number, head, COMMENT, body)
+    rules = str(old.get("review_rules") or "")
+    posted = pr_review._post(gh, proj, number, head, COMMENT, body, rules=rules)
     message = DISMISSAL.format(n=len(items), head=head[:12], id=posted["id"])
     try:
         post_text.check(f"the dismissal message at {head[:12]}", message)
@@ -195,7 +197,7 @@ def withdraw(board: Board, proj: Project, gh: GitHub, number: int, head: str, pa
         kept, what = [{**old, "dismissed_utc": _now()}], f"posted: COMMENT at {head[:12]}, dismissing APPROVE {old['id']}"
     except TaskError as exc:
         kept, what = [old, posted], f"posted: REQUEST_CHANGES at {head[:12]} over APPROVE {old['id']} (dismissal failed: {exc})"
-        posted = pr_review._post(gh, proj, number, head, REQUEST_CHANGES, body)
+        posted = pr_review._post(gh, proj, number, head, REQUEST_CHANGES, body, rules=rules)
     record.setdefault("earlier", []).extend(kept)
     record["review"] = {**posted, "items_hold": hold, "followups": old.get("followups") or [], **pr_rules.rules_of(old),
                         **pr_rules.GATED}

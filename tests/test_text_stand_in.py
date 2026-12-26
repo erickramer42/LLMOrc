@@ -26,11 +26,15 @@ class StandIns(PullTestCase):
         record = {"repo": "owner/demo", "pr": 5, "head": head, "base": "b" * 40, "review": None, **fields}
         pr_review._save(pr_review.record_path(self.board, "owner/demo", 5, head), record)
 
-    def held(self, event, standing=None):
+    def held(self, event, standing=None, rules=""):
         text = "A robust review."
         held = post_text.TextHeld(f"the {event} review at {HA[:12]}", text, post_text.prose_tells.check_review(text))
-        held.event, held.standing = event, standing
+        held.event, held.standing, held.rules = event, standing, rules
         return held
+
+    def stand_in(self, held):
+        pr_watch._text_held(self.board, pr_review.github_project(self.board, "demo"), {"number": 5, "head": HA}, held)
+        return json.loads(pr_review.record_path(self.board, "owner/demo", 5, HA).read_text(encoding="utf-8"))
 
     def test_an_older_approval_never_carries_past_a_head_whose_comment_is_held(self):
         self.save(H0, review={"event": APPROVE, "id": 1, "posted_utc": "2026-12-24T00:00:00Z", "body": "ok"})
@@ -52,14 +56,40 @@ class StandIns(PullTestCase):
 
     def test_a_stand_in_names_the_review_rules_it_was_held_under_so_its_standing_carries(self):
         self.save(HA)
-        pr_watch._text_held(self.board, pr_review.github_project(self.board, "demo"), {"number": 5, "head": HA},
-                            self.held(REQUEST_CHANGES, {"event": REQUEST_CHANGES, "id": 9, "posted_utc": "x",
-                                                        "body": post_text.fixed(5)}))
-        record = json.loads(pr_review.record_path(self.board, "owner/demo", 5, HA).read_text(encoding="utf-8"))
+        record = self.stand_in(self.held(REQUEST_CHANGES, {"event": REQUEST_CHANGES, "id": 9, "posted_utc": "x",
+                                                           "body": post_text.fixed(5)}, pr_rules.REVIEW_RULES))
         shown = text_stand_in.as_posted(record)
         self.assertEqual((shown["review"]["review_rules"], pr_rules.stale_rules(shown)), (pr_rules.REVIEW_RULES, False))
-        self.assertFalse(pr_rules.stale_rules({"review": {"text_held": True}}))
         self.assertTrue(pr_rules.stale_rules({"review": {"text_held": True, "review_rules": "r18"}}))
+
+    def test_a_stand_in_that_names_no_review_rules_is_stale(self):
+        """A held APPROVE's stand-in that names no rules fails closed, so the next head's delta read
+        never carries its standing and no approval is taken from it."""
+        self.assertTrue(pr_rules.stale_rules({"review": {"text_held": True}}))
+        self.save(HA, review={"event": COMMENT, "id": 3, "posted_utc": "2026-12-24T00:00:00Z", "body": "c",
+                              "review_rules": pr_rules.REVIEW_RULES})
+        shown = text_stand_in.as_posted(self.stand_in(self.held(APPROVE)))
+        self.assertEqual((shown["review"]["event"], pr_rules.stale_rules(shown)), (APPROVE, True))
+
+    def test_a_stand_in_names_only_the_rules_its_review_was_decided_under(self):
+        """The stand-in carries the held post's rules, never the current ones stamped over a post that
+        named none; the held-texts entry keeps them for the keeper's late write."""
+        self.save(HA, review={"event": COMMENT, "id": 3, "posted_utc": "2026-12-24T00:00:00Z", "body": "c"})
+        record = self.stand_in(self.held(APPROVE))
+        self.assertNotIn("review_rules", record["held"])
+        self.assertTrue(pr_rules.stale_rules(text_stand_in.as_posted(record)))
+        self.assertEqual(self.stand_in(self.held(APPROVE, rules="r18"))["held"]["review_rules"], "r18")
+        self.assertEqual(post_text.load(self.board.dir.parent)["demo"]["5"]["review_rules"], "r18")
+
+    def test_a_held_post_names_the_rules_its_caller_decided_under(self):
+        proj = pr_review.github_project(self.board, "demo")
+        for given, kwargs in (("", {}), ("r18", {"rules": "r18"})):
+            with self.subTest(rules=given), self.assertRaises(post_text.TextHeld) as caught:
+                pr_review._post(self.gh, proj, 5, HA, APPROVE, "A robust review.", **kwargs)
+            self.assertEqual(caught.exception.rules, given)
+        with self.assertRaises(post_text.TextHeld) as caught:
+            pr_review._post_standing(self.gh, proj, 5, HA, APPROVE, "A robust review.", [])
+        self.assertEqual(caught.exception.rules, pr_rules.REVIEW_RULES)
 
     def test_the_dismissal_finds_every_nested_fixed_words_review(self):
         nested = {"event": REQUEST_CHANGES, "id": 8, "posted_utc": "2026-12-24T00:00:02Z",

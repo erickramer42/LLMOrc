@@ -33,6 +33,7 @@ class TextHeld(Exception):
         self.over: Optional[int] = None
         self.event: Optional[str] = None
         self.items: Optional[List[dict]] = None
+        self.rules = ""
         first = self.findings[0]
         super().__init__(f"{what} held for a person, nothing posted: {len(self.findings)} text findings, "
                          f"line {first.line} {first.rule}")
@@ -140,7 +141,8 @@ def record(records: Path, project: str, number: int, head: str, held: TextHeld) 
         "head": head, "what": held.what, "held_utc": now.isoformat(timespec="seconds"),
         "findings": [{"line": f.line, "rule": f.rule, "text": f.text, "fix": f.fix} for f in held.findings],
         "text": held.text, "digest": digest(held.text), **({"standing": held.standing} if held.standing else {}),
-        **({"over": held.over} if held.over is not None else {})}
+        **({"over": held.over} if held.over is not None else {}),
+        **({"review_rules": held.rules} if held.rules else {})}
     _write(records, data)
     return note
 

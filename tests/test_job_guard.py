@@ -70,6 +70,24 @@ class JobGuardTests(PullTestCase):
                 pr_watch.hold(self.board, "demo", 7, None)
         release.assert_not_called()
 
+    def test_a_job_releases_its_label_hold_but_never_a_text_hold_joined_to_it(self):
+        """A label reason in front of a text hold does not let a job release the held text, nor end a
+        text hold a person released already; its own label hold it still releases."""
+        pr_watch.hold(self.board, "demo", 7, "label x; " + post_text.TEXT + "the review")
+        with mock.patch.object(post_text, "release") as release, mock.patch.dict(os.environ, self.job):
+            with self.assertRaisesRegex(job_guard.JobRefused, REFUSED):
+                pr_watch.hold(self.board, "demo", 7, None)
+        release.assert_not_called()
+        self.assertIn(post_text.TEXT, pr_watch.holds(self.board, "demo")[7])
+        with mock.patch.object(post_text, "load", return_value={"demo": {"8": {"released": "d"}}}), \
+                mock.patch.object(post_text, "end_released") as ended, mock.patch.dict(os.environ, self.job):
+            with self.assertRaisesRegex(job_guard.JobRefused, REFUSED):
+                pr_watch.hold(self.board, "demo", 8, None)
+        ended.assert_not_called()
+        pr_watch.hold(self.board, "demo", 9, "label x")
+        with mock.patch.dict(os.environ, self.job):
+            self.assertNotIn(9, pr_watch.hold(self.board, "demo", 9, None))
+
     def test_every_route_to_a_persons_record_refuses_a_job_and_writes_nothing(self):
         proj = load_project("demo", self.projects)
         pr_watch.hold(self.board, "demo", 5, "owner reads it first")

@@ -132,7 +132,8 @@ def step(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
     if posted is None:
         passed = gh.checks(head, proj.unrun_cancels).passed_text()
         body = BODY.format(head=head[:12], owner=proj.owner, passed=passed)
-        posted = pr_review._post(gh, proj, number, head, pr_review.APPROVE, body)
+        posted = pr_review._post(gh, proj, number, head, pr_review.APPROVE, body,
+                                 rules=str(review.get("review_rules") or ""))
     record.setdefault("earlier", []).append(review)
     record["review"] = {**posted, "armed_by": pull["armed_by"], **pr_rules.rules_of(review), **pr_rules.GATED}
     pr_review._save(path, record)
