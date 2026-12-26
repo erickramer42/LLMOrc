@@ -180,8 +180,8 @@ read", on any pull request, and only a new push or read lifted it. This supersed
 
 - **The lift.** A full read by hand that names every changed file the note left unnamed (`all` names them all) lifts
   that COMMENT on any pull request. One that leaves an unnamed file out lifts nothing and is refused, naming the files.
-- **What stays.** A blocker still requests changes; on a labeled pull request a standing concern still goes to the owner
-  (ADR-0035) and the full-read rule still asks for every file read in part to be named. A named file outside the read's
+- **What stays.** A blocker still requests changes; on a labeled pull request a concern is a follow-up, as on any
+  (ADR-0092), and the full-read rule still asks for every file read in part to be named. A named file outside the read's
   diff, or no `HOW`, is refused. A hand read posts only when the review becomes an approval; one that lifts neither this
   COMMENT nor a labeled hold is refused and posts nothing. It stays on the review for later reviews at the head.
 
@@ -210,22 +210,22 @@ is not a directive or a one-line trap. A finding like that cannot be acted on an
 
 ## ADR-0092: No Concern Holds a Review; Every Concern Is a Follow-Up
 
-Status: Accepted; amended 2026-12-26 (the owner, from Havne #486's review: from the first review on)
+Status: Accepted; amended 2026-12-26: from the first review on
 Date: 2026-12-14
 
 Each push got a fresh read that found concerns in code the author already answered, so held concerns made a review a
 COMMENT, or on a `safety` or `abi` pull request a hold for the owner, round after round, with no blocker.
 
-- **The rule.** Every concern at every head, the first included, is a follow-up row with the reason "a concern does not
-  hold a review": a new or repeated one (a stood earlier finding included), a blocker a check, a hosted check or a hand
-  check kept as a concern, and an unverified concern confirmed by hand. It posts under "Follow-ups (these do not hold
-  this review):" (ADR-0036). A concern another follow-up rule names keeps its own reason. A review holds only blockers.
-- **No owner hold.** ADR-0035's COMMENT giving concerns to the owner no longer posts: a `safety` or `abi` read with no
-  blocker approves once the full-read rule passes. No concern stands, so an author's reply re-reads none (ADR-0013).
+- **The rule.** Every concern at every head is a follow-up row, "a concern does not hold a review", posted under
+  "Follow-ups (these do not hold this review):" (ADR-0036): a new or repeated one, a blocker a check, a hosted check or
+  a hand check kept as a concern, and an unverified one confirmed by hand. Another follow-up rule's reason stays.
+- **No owner hold.** ADR-0035's owner COMMENT no longer posts: a `safety` or `abi` read with no blocker approves once
+  the full-read rule passes, and an author's reply re-reads nothing (ADR-0013). An earlier owner COMMENT (`for_owner`)
+  is decided again from the same read once every check passed (`pr_reread`): no read is redone, one review posts.
 - **The roadmap.** With the project's `review_followups` on, a merge writes the merged head's rows (ADR-0143) and each
   row posted at another head whose quote is still at the merge commit, so a concern a later read was silent on lands.
-- **What stays.** Every round still reads the whole pull request; blockers, unverified quotes, the full-read rule, the
-  rounds and the size limits are unchanged. Records are not rewritten; review rules stay `r19`.
+- **What stays.** Every round reads the whole pull request; blockers, unverified quotes, the full-read rule, rounds
+  and size limits are unchanged. Records are not rewritten. Rules stay `r19`: carried `r19` concerns are follow-ups.
 
 `review_rules` `r13`.
 

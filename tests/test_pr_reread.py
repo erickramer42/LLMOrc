@@ -48,6 +48,23 @@ class RereadTests(PullTestCase):
         self.assertEqual((record["review"]["event"], record.get("rereads", [])), (pr_review.APPROVE, []))
         self.assertEqual([f["claim"] for f in record["review"]["followups"]], [CONCERN["claim"]])
 
+    def test_a_comment_that_gave_the_concerns_to_the_owner_is_decided_again_from_the_same_read(self):
+        record = json.loads(self.path.read_text(encoding="utf-8"))
+        approval = record["review"]
+        record["review"] = {**approval, "event": pr_review.COMMENT, "for_owner": [0], "review_rules": "r19",
+                            "body": "no blocker stands at this head: its concerns go to the owner"}
+        self.path.write_text(json.dumps(record), encoding="utf-8")
+        reads = len(self.board.list(limit=100))
+        self.assertEqual(self.step(), f"posted: APPROVE at {self.head[:12]} from the same read, "
+                                      "its concerns for the owner now follow-ups")
+        record = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertEqual((record["review"]["event"], "for_owner" in record["review"], record["earlier"][-1]["event"]),
+                         (pr_review.APPROVE, False, pr_review.COMMENT))
+        self.assertEqual([f["claim"] for f in record["review"]["followups"]], [CONCERN["claim"]])
+        self.assertNotIn("go to the owner", self.fake.posted[-1]["body"])
+        self.assertEqual(len(self.board.list(limit=100)), reads)
+        self.assertIsNone(self.step())
+
     def test_a_comment_over_the_review_cap_has_no_read_to_re_read(self):
         path = pr_review.record_path(self.board, "owner/demo", 5, self.head)
         record = json.loads(path.read_text(encoding="utf-8"))

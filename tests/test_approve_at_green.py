@@ -321,7 +321,7 @@ class ApproveAtGreenTests(PullTestCase):
         self.fake.pull["labels"] = [{"name": "safety"}]
         first, = pr_watch.watch_once(self.board, "demo", self.gh)
         self.answer(first.split()[3], [blocker(severity="concern")])
-        with mock.patch.object(pr_review, "_label_holds", return_value=(COMMENT, "Held for this test.", [], [])):
+        with mock.patch.object(pr_review, "_label_holds", return_value=(COMMENT, "Held for this test.", [])):
             self.assertIn("posted: COMMENT", pr_watch.watch_once(self.board, "demo", self.gh)[0])
         text = "A robust blocker."
         held = post_text.TextHeld(f"the REQUEST_CHANGES review at {self.head[:12]}", text,
@@ -337,7 +337,7 @@ class ApproveAtGreenTests(PullTestCase):
         self.fake.pull["labels"] = [{"name": "safety"}]
         first, = pr_watch.watch_once(self.board, "demo", self.gh)
         self.answer(first.split()[3], [blocker(severity="concern", claim="A robust counter.")])
-        held = mock.patch.object(pr_review, "_label_holds", return_value=(COMMENT, "Held for this test.", [], []))
+        held = mock.patch.object(pr_review, "_label_holds", return_value=(COMMENT, "Held for this test.", []))
         with held:
             self.assertIn("held: text check: the COMMENT review", pr_watch.watch_once(self.board, "demo", self.gh)[0])
         self.assertEqual((self.go(), self.fake.posted), (1, []))

@@ -41,7 +41,7 @@ def posted(record: dict) -> List[dict]:
 
 def other_heads(board: Board, proj: Project, record: dict, number: int, merge: str) -> List[dict]:
     """The follow-ups posted at the pull request's other heads whose quote is still at the merge commit, less those
-    the merged head's record already has or a blocker holding there names: a concern holds no review (ADR-0176), so
+    the merged head's record already has or a blocker holding there names: a concern holds no review (ADR-0092), so
     one a later read was silent on is still a roadmap item."""
     seen = {(f["file"], f.get("quote") or "") for f in posted(record)}
     seen |= {(f["file"], f["quote"]) for f in record.get("standing") or [] if f.get("severity") == "blocker"}
