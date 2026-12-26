@@ -7,9 +7,9 @@ import shlex
 import subprocess
 import sys
 from pathlib import Path
-from typing import Dict, List, NamedTuple, Optional, Set, Tuple
+from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
-from plugin.hooks import common, last_good, shell_text
+from plugin.hooks import common, dispatch_live, last_good, shell_text
 from plugin.hooks.deny_commands import plain_read
 from tasks import profile_pin
 from tasks.projects import ProjectError
@@ -18,8 +18,8 @@ SHELL_TOOLS = ("Bash", "PowerShell")
 EDIT_TOOLS = ("Edit", "Write", "NotebookEdit", "MultiEdit")
 GROUPS = {"shell": SHELL_TOOLS, "edit": EDIT_TOOLS}
 JOB_ENV = "LLMORCH_JOB_DENY_FILE"
-FIELDS = {"id", "tools", "match", "unless", "unless_whole", "cwd", "message", "ask", "unless_clean", "people_only"}
-FLAGS = ("ask", "unless_clean", "people_only")
+FIELDS = {"id", "tools", "match", "unless", "unless_whole", "cwd", "message", "ask", "unless_clean", "people_only", "live_branch"}
+FLAGS = ("ask", "unless_clean", "people_only", "live_branch")
 
 
 class DenyFileError(ValueError):
@@ -45,6 +45,7 @@ class Rule(NamedTuple):
     unless_clean: bool = False
     people_only: bool = False
     unless_whole: Optional["re.Pattern[str]"] = None
+    live_branch: bool = False
 
 
 def _regex(value, where: str, key: str) -> "re.Pattern[str]":
@@ -60,7 +61,7 @@ def _rule(raw, index: int, seen: set) -> Rule:
     where = f"rule {index + 1}"
     if not isinstance(raw, dict) or set(raw) - FIELDS or not {"id", "tools", "match", "message"} <= set(raw):
         raise DenyFileError(f"{where}: takes id, tools, match and message, and optional unless, unless_whole, cwd, "
-                            "unless_clean and people_only")
+                            "unless_clean, people_only and live_branch")
     name = raw["id"]
     if not isinstance(name, str) or not name.strip() or name in seen:
         raise DenyFileError(f"{where}: id takes a name no other rule has")
@@ -73,11 +74,11 @@ def _rule(raw, index: int, seen: set) -> Rule:
     if not isinstance(raw["message"], str) or not raw["message"].strip():
         raise DenyFileError(f"{where}: message takes the fix, in one sentence, shown with the refusal")
     if any(not isinstance(raw.get(k, False), bool) for k in FLAGS):
-        raise DenyFileError(f"{where}: ask, unless_clean and people_only take true or false")
+        raise DenyFileError(f"{where}: ask, unless_clean, people_only and live_branch take true or false")
     optional = {k: _regex(raw[k], where, k) for k in ("unless", "unless_whole", "cwd") if k in raw}
     return Rule(name, tuple(dict.fromkeys(t for g in tools for t in GROUPS[g])), _regex(raw["match"], where, "match"),
                 raw["message"].strip(), unless_clean=raw.get("unless_clean", False),
-                people_only=raw.get("people_only", False), **optional)
+                people_only=raw.get("people_only", False), live_branch=raw.get("live_branch", False), **optional)
 
 
 def load_rules(path: Path) -> List[Rule]:
@@ -529,7 +530,27 @@ def _hit(rule: Rule, texts: Tuple[str, ...], given: str) -> bool:
     return any(rule.match.search(t) and not (rule.unless and rule.unless.search(t)) for t in texts)
 
 
-def hits(rules: List[Rule], data: dict) -> List[Rule]:
+LiveOn = Callable[[List[str]], Optional[str]]
+
+
+def _live(rule: Rule, texts: Tuple[str, ...], live_on: Optional[LiveOn]) -> Optional[Rule]:
+    """A live_branch rule's hit kept only while the dispatcher has a live job on a dispatch/ branch the push names, its message
+    then naming that job; kept with a message naming the fault when the dispatcher's state cannot be read; any other rule as is."""
+    if not rule.live_branch:
+        return rule
+    named = sorted({b for t in texts if rule.match.search(t) for b in dispatch_live.branches(t)})
+    try:
+        if live_on is None:
+            raise dispatch_live.StateError("this call has no dispatcher to ask")
+        if not named:
+            raise dispatch_live.StateError("no dispatch/ branch name could be read from the push")
+        job = live_on(named)
+    except Exception as exc:  # trap: any fault reading the dispatcher's state refuses the push, never lets it through
+        return rule._replace(message=f"{rule.message} (the dispatcher's job records cannot be read, so the push is refused: {exc})")
+    return None if job is None else rule._replace(message=f"{rule.message} ({job})")
+
+
+def hits(rules: List[Rule], data: dict, live_on: Optional[LiveOn] = None) -> List[Rule]:
     """The rules a call hits; a shell command is matched as written and as the shell reads its escapes, a hit in either
     counting, and one left open hits UNREAD (DEEP when nested too deep) when any rule reads its tool. A shell command
     over a size limit hits that limit's rule alone, matched against no other."""
@@ -546,6 +567,7 @@ def hits(rules: List[Rule], data: dict) -> List[Rule]:
         return [DEEP if reading.deep else over]
     here = common.text(data.get("cwd")).replace("\\", "/")
     found = [r for r in live if _hit(r, reading.texts, given) and (r.cwd is None or r.cwd.search(here))]
+    found = [r for r in (_live(f, reading.texts, live_on) for f in found) if r is not None]
     if live and not reading.closed:
         found.append(DEEP if reading.deep else UNREAD)
     return [r for r in found if not (r.unless_clean and paths_clean(given, common.text(data.get("cwd"))))]
@@ -674,7 +696,7 @@ def _decide(ns, data: dict) -> int:
             rules, note = _usable(found.paths, found.recorded, note)
         else:
             rules = [r for path in found.paths for r in load_rules(path)]
-        return answer(hits(rules + job_rules(ns), data), note)
+        return answer(hits(rules + job_rules(ns), data, lambda named: dispatch_live.live_on(ns, named)), note)
     except (ProjectError, DenyFileError) as exc:
         fixes = [files[0], exc.path] if isinstance(exc, BrokenRecord) else files
         if _fixing(data, fixes) or _reading(data):

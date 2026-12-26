@@ -18,6 +18,7 @@ from agent_tools import brief, brief_deep, mutants, turn_route
 from tasks import dispatch_budget, dispatch_docs, dispatch_env, dispatch_pool, dispatch_readback, dispatch_state
 from tasks.dispatch_config import Config
 from tasks.dispatch_env import Files
+from tasks.dispatch_unpushed import BODY_FILE, dirty
 from tasks.pr_github import JOB_VAR
 
 SILENT = ("Silent terminal: write to the terminal only what the owner must act on; idle notices, CI results, merges "
@@ -38,7 +39,6 @@ BATCH_LAND = ("Land step for this run, replacing any land step above: this job i
               "wait for CI or review.")
 BATCH_BASE = ("This branch starts from {base}, which holds the commits of the earlier items of this batch: {items}. Build on "
               "them; do not redo, revert or rewrite them.")
-BODY_FILE = ".dispatch-body.md"
 DISALLOWED = ("Bash(gh pr merge:*)", "Bash(gh pr ready:*)", "Bash(gh api graphql:*)")
 SAFETY_DISALLOWED = ("Bash(gh pr create:*)",)
 REPORT_DISALLOWED = ("Bash(gh pr create:*)", "Bash(git push:*)", "Bash(git tag:*)")
@@ -80,6 +80,7 @@ ENDED = ("The last round of this task ended with no result ({how}), and this wor
          "any uncommitted files. Read its commits and the changed files first, finish what is left and commit it. This is "
          "the one continued round.")
 ENDS = {"lost": "its runner died", "failed": "its client exited with no result"}
+WIP_NOTE = "The last commit on this branch is a WIP stop commit the runner made when the last round stopped: continue from it."
 KEPT_STOP = "uncommitted"
 KEPT = ("The last round of this pull request ended with uncommitted work in this worktree, which the pull request does not "
         "have. Read the changed files first, finish what is left, commit it and push it. This is the one continued round.")
@@ -521,14 +522,6 @@ def remove_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> N
             raise
 
 
-def dirty(tree: Path, run: Callable = subprocess.run) -> bool:
-    """Whether the worktree has a changed or untracked path other than the runner's own body file, skipped only as an untracked
-    file (a tracked or staged body file is work); a status git cannot read counts as one, so the work is kept."""
-    out = run(["git", "-C", str(tree), "status", "--porcelain", "--untracked-files=all"], capture_output=True, text=True,
-              encoding="utf-8", check=False)
-    return out.returncode != 0 or any(ln.strip() and ln.rstrip() != f"?? {BODY_FILE}" for ln in (out.stdout or "").splitlines())
-
-
 def restore_mutants(tree) -> str:
     """The file a killed mutant run left planted in the worktree put back from its journal, one line said on stderr and
     returned; an empty string when nothing was journaled, the failure in a line when the file cannot be put back."""
@@ -645,6 +638,7 @@ def continued_note(rec: dict) -> str:
     it ended with uncommitted work its pull request lacks, and what that round said is left when it ended on a `RESUME:` line."""
     stop = rec["continued"]
     text = ENDED.format(how=ENDS[stop]) if stop in ENDS else KEPT if stop == KEPT_STOP else CONTINUED.format(stop=stop)
+    text = f"{text} {WIP_NOTE}" if rec.get("wip") else text
     return f"{text} {LEFT.format(left=rec['resume_note'])}" if rec.get("resume_note") else text
 
 
@@ -680,7 +674,7 @@ def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int
     elif rec.get("resumes"):
         text = f"{text}\n\n{RUNNER_DIED}"
     elif rec.get("retry") == "reuse":
-        text = f"{text}\n\n{RESUMED}"
+        text = f"{text}\n\n{RESUMED}" + (f" {WIP_NOTE}" if rec.get("wip") else "")
     if rec.get("retry") == "reuse" and not rec.get("answer"):
         text = "\n\n".join(x for x in (text, _strays(cfg, rec, tree, run)) if x)
     task.write_text(text, encoding="utf-8")

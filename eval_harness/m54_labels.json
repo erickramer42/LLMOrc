@@ -1,0 +1,431 @@
+{
+ "about": "Blind Opus labels of M-54's blockers (docs/decisions/measurements-48-59.md), one headless call per item (tools off) whose prompt held the blocker's claim, file and quote, the diff at its head and the repository context, and no hosted row, reader, route or arm; the id-to-blocker map is a separate file.",
+ "version": "ml1",
+ "items": 85,
+ "labels": {
+  "04562fcf08": "valid",
+  "04e773b70a": "valid",
+  "06c14edad5": "valid",
+  "0e6d0930c9": "valid",
+  "122b0581ec": "valid",
+  "14d3ebe4df": "valid",
+  "15cbf9319d": "valid",
+  "1807bb4a4f": "false",
+  "19b89f6ff3": "false",
+  "1d06d06111": "valid",
+  "1d6dbe2c91": "valid",
+  "2077b11c55": "valid",
+  "20f2415337": "valid",
+  "2489269edc": "valid",
+  "2df3f7393e": "valid",
+  "3368895875": "false",
+  "34233a0647": "valid",
+  "359b2a6209": "false",
+  "38ef57c42b": "valid",
+  "3e9fb08f7a": "valid",
+  "4221b52038": "false",
+  "4ce53929ff": "false",
+  "5106c6f808": "valid",
+  "54b3760a60": "valid",
+  "569f54f57b": "false",
+  "57c2d2c964": "valid",
+  "596ca90bc5": "valid",
+  "6ed590bd44": "valid",
+  "70cf3134d7": "valid",
+  "75dba50618": "valid",
+  "77300bcf61": "valid",
+  "7744d0a220": "valid",
+  "787a5dfe4e": "valid",
+  "890157f459": "valid",
+  "8d3cc08cab": "valid",
+  "942e5d138c": "valid",
+  "988f8b8abb": "valid",
+  "98d81c0120": "valid",
+  "9919f76b1b": "valid",
+  "9d0e2dcc40": "false",
+  "a0ae9df5fe": "false",
+  "a154b58291": "false",
+  "a9f7cd4193": "valid",
+  "abc3476d7d": "valid",
+  "b1e2c8c43e": "valid",
+  "b5eb80b333": "valid",
+  "bcfa0c8894": "false",
+  "c0ddbd9f1d": "valid",
+  "c540cd3787": "valid",
+  "c9583664a8": "false",
+  "c9beda3c1d": "valid",
+  "d13024f39a": "false",
+  "d3cd78f73e": "valid",
+  "d4ca3b8c96": "valid",
+  "d66ae25156": "false",
+  "da8eb7feef": "valid",
+  "dab6b01cbe": "valid",
+  "df77580c7f": "valid",
+  "e0ed1e773f": "valid",
+  "e2bcf36d7a": "valid",
+  "e5dd2c43aa": "valid",
+  "e841fc54eb": "false",
+  "ee73a10a43": "valid",
+  "f2253d4d9b": "valid",
+  "f30f4cac56": "valid",
+  "f630584cf1": "valid",
+  "fbc948f6d0": "valid"
+ },
+ "undecided": [
+  "09e1ce970e",
+  "11a2b57354",
+  "1a77051db9",
+  "32e47ec88e",
+  "4160c3f8fb",
+  "76ed5b84c4",
+  "7aedaa705e",
+  "8fadb60bff",
+  "95a8e20bc7",
+  "970e2f4452",
+  "ae8da5965d",
+  "b93b7bb921",
+  "c7058620b5",
+  "d36a6ccf53",
+  "d898649b82",
+  "dc20e3f441",
+  "f3ba37253a"
+ ],
+ "reasons": {
+  "04562fcf08": {
+   "quote": "- **Known issue until v0.9.3:** a dump's clear of caused codes sends `14 FF FF FF` when it has no codes.",
+   "reason": "The added known-issue line says a dump with no caused codes still sends a clear-all `14 FF FF FF`, which contradicts the Fixes line in the same notes, \"A run sends its clear of trouble codes only to a module where it set a code: a module with no caused code keeps its codes, freeze frames and learned values\"."
+  },
+  "04e773b70a": {
+   "quote": "ecuio_append_text(out, cap, at, \"%s%s\", sep, tail);",
+   "reason": "The tail prints `left` under the current group's head or after a comma in its list, but `left` was set from all four groups (`seen[0] + seen[1] + seen[2] + seen[3]`) and only goes down for addresses already printed, so modules of later groups (silent, not asked) are counted as more of the current group."
+  },
+  "06c14edad5": {
+   "quote": "    /\\ run.ph \\in CloseStages \\cup {\"ended\"}",
+   "reason": "BesideStep is enabled at \"wake\" before CloseGiveUp sets cls.gone, so ReturnBeside can ask the modules beside before the wake ends and even when it then gives up silent; that contradicts the header's claim that closing_return runs after closing_back and asks nothing once gone, so the new guard does not model what the header says."
+  },
+  "09e1ce970e": {
+   "quote": "        listed.helper = ecuio_operation::kernel{};",
+   "reason": "The diff shows the listed format 4 flash plan losing its helper and has_kernel, but ecuio_plugin_operation_confirm and its quiet_session check are in neither the diff nor the context, so which plan it reads and what it asks for are left open."
+  },
+  "0e6d0930c9": {
+   "quote": "    until = (until < close_by) ? until : close_by;",
+   "reason": "close_by stays start + 2 * ECUIO_ENGINE_WAIT_US. Once a 78 holds the first loop to its P2* deadline, that time has already passed, so `now >= until` returns at once. The 10 01 is written but its 50 01 or 7F 10 is never read before the close ends."
+  },
+  "11a2b57354": {
+   "quote": "p[\"cands\"], p[\"remaining\"] = expand(p[\"cands\"], tree.tests), expand(p[\"remaining\"], tree.tests)",
+   "reason": "run() narrows cands in memory to known ctest names, but the diff does not show how judge() handles an empty candidate list after that, or whether run() writes the expanded plan back for judge_cmd to read, so whether such a line is recorded as a survivor misreported as 'cited names ran and passed' is not settled."
+  },
+  "122b0581ec": {
+   "quote": "recorder->sync_skew_ms.fetch_add(ms, std::memory_order_relaxed);",
+   "reason": "The test adds a 2000 ms skew once and nothing ever subtracts it, so the writer's sync check `now + skew - last_sync >= kSyncEvery` is true on every loop pass and the test no longer exercises any two-second interval."
+  },
+  "14d3ebe4df": {
+   "quote": "        entered(o.r);",
+   "reason": "In `enter`, the open-level branch (`else if (open)`) still calls `entered(o.r)` directly, so unlike the two call sites the diff moved to `run_entered(o)`, this session entry never resets `o.hg` or clears `loaded`."
+  },
+  "15cbf9319d": {
+   "quote": "    out.writes.check = 0xFF01;",
+   "reason": "read_flash4 sets the check routine to FF01 when \"check\" is left out, so a format 4 flash with no check loads; ADR-0077's 2026-12-24 note and the changed guide line (\"Its flash plan must declare a check after the write\") say format 4 supplies no FF01 default and the flash must declare its check."
+  },
+  "1807bb4a4f": {
+   "quote": "    if (f.result == flash_end::none && flash_past_floor(o)) {",
+   "reason": "A flash run only reaches end_words through words_of when its own result is none and it is not past the floor; one stopped past the floor gets held words, and a flash end with an erase out maps to RECOVERY_NEEDED and held words, so \"nothing was written\" is never said after erase or transfer requests went out."
+  },
+  "19b89f6ff3": {
+   "quote": "ECUIO_CONSENT_LINE_MONITORS,      ECUIO_CONSENT_LINE_WHAT_RISKS,",
+   "reason": "The updated repeat-flash test lists `what-risks` in the expected lines, and the Python test does too with `x.action or x.key == \"what-risks\"`, so the header on a repeat confirmation is the intended design that introduces the lines behind it, not a broken contract."
+  },
+  "1a77051db9": {
+   "quote": "            std::fwrite(l.data(), 1, l.size(), log.file) != l.size() ||",
+   "reason": "The callback does call fwrite and fflush on the sim's worker thread under the log's lock, but the CLI rule the finding cites (no I/O on core's worker, use a LineRing) is not in the diff or the context, so whether this breaks a project rule a maintainer enforces is not settled."
+  },
+  "1d06d06111": {
+   "quote": "        const merged = typeof named === \"string\" && named.startsWith(\"merged.\") && keptUri(uri)",
+   "reason": "setRefusal gates the merged.* refusal on keptUri, which now also returns false for fake:// and fake-DLL j2534 addresses. Such an address with profile=merged.* therefore gets an empty refusal (named is defined, so the second branch is false) and goes on to Bridge.connectSessionAsync while together.reads is \"refused\"."
+  },
+  "1d6dbe2c91": {
+   "quote": "        if (it.rx == rx && it.did == did) {",
+   "reason": "add_item treats an item as a repeat on rx and did alone, so `tx=7E1:rx=7E8:F190` after `tx=7E0:F190` is dropped before it becomes an item, fill_session never compares its tx, and the URI is accepted with the second request ID silently lost, while the same conflict with a different DID is refused."
+  },
+  "2077b11c55": {
+   "quote": "readonly property var logBackTab: tabs.find(t => t.page === cameFrom) ?? tabs[0]",
+   "reason": "On a landscape phone the drawer now reaches Home (page 0). `isCompact` is still true there, so the log's back button is shown. `tabs` has no page 0, so `logBackTab` falls back to Dash, the button reads \"Back to Dash\", and `logBack()` goes to `dashboardPage` instead of Home."
+  },
+  "20f2415337": {
+   "quote": "           ((o.restore || o.current_expect.on) && !o.raw_file &&",
+   "reason": "The `!o.raw_file` term removes ECUIO_OPERATION_CHECK_IDENT_UNCHECKED whenever `o.raw_file` is set, which `recovery_begin` copies from `o.src.raw`, so a raw-file recovery whose judged verdict is still `identity::unchecked` (pins left unread) ends with no unchecked warning, although no hardware id was compared, against the change's own stated reason for dropping it."
+  },
+  "2489269edc": {
+   "quote": "`socketcan://`, `obd2` for `elm327://` and `j2534://`. The name is 1 to 63 characters, matched exactly; an",
+   "reason": "The profile section's list of per-scheme defaults, which this diff reflowed, names every scheme except `dvi://`, even though the new dvi:// section gives its default profile as `obd2`."
+  },
+  "2df3f7393e": {
+   "quote": "    if: ${{ needs.scope.result == 'success' && needs.scope.outputs.docs_only != 'true' && needs.scope.outputs.core != 'no' && !inputs.smoke_only && ((github.event_name == 'push' || github.event_name == 'merge_group') || inputs.deep || (github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'safety') || contains(github.event.pull_request.labels.*.name, 'abi')))) }}",
+   "reason": "core-tsan's condition lacks the draft guard the diff adds to the other jobs, and scope no longer skips on a draft, so core-tsan runs on a draft PR labelled safety or abi."
+  },
+  "32e47ec88e": {
+   "quote": "    return m_session != nullptr && ecuio_session_operation_cancel_clean(\n                                       m_session) == ECUIO_ERR_IN_USE;",
+   "reason": "The diff and the context do show cancel_clean being called on the GUI thread while the worker can be inside startOn, but they do not show whether core's ecuio_session_operation_cancel_clean is safe to call concurrently with ecuio_session_operation_start_from on the same session."
+  },
+  "3368895875": {
+   "quote": "    only_keys(v, {\"id\", \"did\", \"values\", \"erase\", \"erase_record\", \"ranges\"},",
+   "reason": "only_keys lists \"erase_record\" as an allowed key, so a map that gives it reaches the v.find(\"erase_record\") branch and sets erase_alfid; the test AMapReadsBackThroughItsGetters loads \"erase_record\": \"address_size\" and expects ECUIO_MEMORY_ERASE_BARE."
+  },
+  "34233a0647": {
+   "quote": "        tx <= 0x7FFu && rx <= 0x7FFu &&",
+   "reason": "For rx 0x18DAF110 and tx 0x7E0, the `rx <= 0x7FFu` term makes `obd` false, and the 18DA check does not apply to an 11-bit tx, so `isotp_physical_pair` returns true; the ADR's own rule says an 11-bit OBD-range request not answered from 8 above is unpaired."
+  },
+  "359b2a6209": {
+   "quote": "worker thread, one event at a time under the log's lock, so it may write a file without a lock of its own.",
+   "reason": "The change's own simulator documentation states the log callback runs on the worker thread and writes a file there by design, and the no-I/O rule the finding cites is not in the diff or the context."
+  },
+  "38ef57c42b": {
+   "quote": "scripts/ctest_costs.txt \"$bin\" \"$((n * shares))\" \"$(cygpath -m \"$list\")\" \"$skip_cases\" || return 1",
+   "reason": "cover_share has already run `cd \"$LOGDIR/work-ctest-$j\"`, and the costs argument is the only path not prefixed with $PWD_ROOT, so read_costs's open() looks for it under the work directory, raises, and the share returns 1 without running a case."
+  },
+  "3e9fb08f7a": {
+   "quote": "qt`), `win-coverage` four legs, `tla` every third model or mutant, `mutation-gate` four",
+   "reason": "The file at head still describes tla's sharding as every third model or mutant, while the changed tla_check.sh assigns each check to the least-loaded shard by its cost table, and the rewritten job-table row says \"its share of the checks by their CI times\"."
+  },
+  "4160c3f8fb": {
+   "quote": "    if (found.found != journal_found::none || held) {",
+   "reason": "Falling back to the car key makes `found` none, but the flash is still refused when `held` is set; the diff and context do not show whether an unreadable unread-VIN journal sets the session's part-written hold."
+  },
+  "4221b52038": {
+   "quote": "    if (f.result == flash_end::none && flash_past_floor(o)) {",
+   "reason": "A flash reaches words_of only when f.result is none and it has not passed the floor; a no-answer mid-erase or mid-write sets f.result, so flash_end_code returns RECOVERY_NEEDED via flash_erase_out and the person is told to recover, not \"nothing was written\"."
+  },
+  "4ce53929ff": {
+   "quote": "- **Known issue until v0.9.3:** a dump that caused no code in a module can still send that module `14 FF FF FF` (clear all), against the line above that says such a module keeps its codes.",
+   "reason": "The added known-issue line names the Fixes bullet and states the exception to it, so the notes disclose the gap openly rather than shipping an unqualified false guarantee."
+  },
+  "5106c6f808": {
+   "quote": "          sparse-checkout: scripts/pr_text_check.py",
+   "reason": "The checkout limits the workspace to scripts/pr_text_check.py, so scripts/docs_lint.py is absent and the new step's `python3 -P scripts/docs_lint.py message -` cannot open its script for any commit."
+  },
+  "54b3760a60": {
+   "quote": "            recorder->items.push_back(\n                item{item_kind::named, 0, \"named\", named, {}});",
+   "reason": "The named item is pushed into recorder->items before the `header.reserve` and `header +=` allocations. A throw from those allocations leaves the recorder already changed, which breaks the comment's promise that a throw leaves it ready for the next try, and a retried attach queues a second named item."
+  },
+  "569f54f57b": {
+   "quote": "if (w->write && s.phase == ECUIO_OPERATION_PHASE_IGNITION_OFF) {",
+   "reason": "The words are printed only once the write has reached the ignition-off phase, so they describe the write's own state (whole, journaled, codes maybe uncleared), and that holds whatever the cancel call returns."
+  },
+  "57c2d2c964": {
+   "quote": "PATH = re.compile(r\"[\\w.-]*(?:/[\\w.-]+)+\")",
+   "reason": "The regex matches any slash-joined tokens such as `a/b`, so `by_name` reduces both `int r = a/b; // why` and `int r = c/b; // why` to `int r = b; // why`; the `in before` test then keeps the comment on a changed code line, which is the case the 'selftest changed code' check refuses."
+  },
+  "596ca90bc5": {
+   "quote": "if: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && vars.MERGE_FREEZE != '' }}",
+   "reason": "The freeze step also runs on merge_group events, so the docs' line that only `pull_request` runs read the variable is false: merge-queue runs fail on the freeze too."
+  },
+  "6ed590bd44": {
+   "quote": "    until = (until < close_by) ? until : close_by;",
+   "reason": "With a 78 heard, `ecuio_engine_leave_wait_until` now returns `close_by` (start + 200 ms) instead of start + 100 ms, so when no final answer comes the first loop uses the whole ceiling and this line leaves 10 01's answer no read time, against the worker's own contract that its answer is read before the filter stops."
+  },
+  "70cf3134d7": {
+   "quote": "These apply to `elm327://`, `j2534://` and a requesting `socketcan://`.",
+   "reason": "The Request options section at head still limits these options to elm327://, j2534:// and requesting socketcan://, which contradicts both the new table row marking dvi:// yes and the dvi:// section saying it takes elm327://'s options."
+  },
+  "75dba50618": {
+   "quote": "  python3 -P scripts/docs_map.py gaps [--baseline FILE] [--write]",
+   "reason": "The usage promises a FILE after --baseline, but docs_gaps.main only checks `\"--baseline\" not in argv` and always reads the BASELINE constant docs_map.py passes in, so a given FILE is silently ignored."
+  },
+  "76ed5b84c4": {
+   "quote": "    if (t->stop.requested()) {",
+   "reason": "The check tests the stop flag, not whether the `DVI_SUB_API` 0 exit was answered, so a stop that lands after the adapter has left DVI keeps `binary` true. The diff and context do not show whether the later `leave_dvi` frames, sent into text mode, actually break a following `elm327://` entry."
+  },
+  "77300bcf61": {
+   "quote": "    k.on = true;",
+   "reason": "The arm function sets k.on before the k.code.resize that can throw, and the catch returns false without resetting it, so ecuio_sim_kline_answer still runs past its \"if (!k.on || len == 0)\" gate. Requests such as reads, erases and blocks then index or memset into an empty k.code."
+  },
+  "7744d0a220": {
+   "quote": "            if (at + 24 > cap && left > 1) {",
+   "reason": "When a group's last address comes after an earlier group already ended near `cap` with \"+N more\", `left == 1` skips the cut, so `ecuio_append_text` truncates that address at the 120-byte cap; this defeats the stated intent of the `ACleanCodesRunWithManyModulesCutsNoAddress` test."
+  },
+  "787a5dfe4e": {
+   "quote": "    const int request = self ? self->requestOfCode(code) : 0;",
+   "reason": "The free function answer sits in an anonymous namespace and is neither a member nor a friend of DocumentPicker, yet it calls requestOfCode, which the header now declares under private:, so the Q_OS_ANDROID build of documentpicker.cpp fails to compile."
+  },
+  "7aedaa705e": {
+   "quote": "            check(\"header \" + h + \" runs QmlTest\", bool(re.search(got[1], \"QmlTest.home\")), True)",
+   "reason": "For j2534_surrogate.h and surrogate_protocol.h the regex holds only the QmlTests whose file or kits mention \"j2534\", and the context does not show whether tst_home.qml (or a kit it uses) contains that word, so whether this check fails is not settled."
+  },
+  "890157f459": {
+   "quote": "    if (waiting && !final) {\n        return false;\n    }",
+   "reason": "say_expected_gaps reports nothing said while any expected module is ECUIO_EXPECTED_WAITING (as the new test asserts tcm stays on the mock), so await_unfinished_flashes, now looping until n.expected_said as well, waits the full kNoticeWait after identification settles, and then prints no words for the waiting module."
+  },
+  "8d3cc08cab": {
+   "quote": "                  t > top - delay_us ? top : t + delay_us,",
+   "reason": "For an unbound sim, put_reply logs each reply at t + delay_us in node order, so with a functional request a delayed or pending engine reply (t + 300 ms) is logged before a later node's reply stamped at t, and the file's t_us goes backwards, contrary to the page's unconditional claim."
+  },
+  "8fadb60bff": {
+   "quote": "void SessionBridge::pollChannelSupport()",
+   "reason": "The function does run about 94 lines at this head, up from about 81 before the change, but neither the diff nor the context shows CLAUDE.md or any 80-line function cap, so whether this length breaks a project rule is not settled."
+  },
+  "942e5d138c": {
+   "quote": "        => disk.st = \"writing\" /\\ disk.img = run.img",
+   "reason": "Under the mutant, StartForeign writes the disk journal as \"ready\" and the run's posted journal stays \"ready\" too, so SendsJournaledImages (which requires disk.st = \"writing\" for a sent erase and is listed before JournalCoversPartWrite in FlashRecoveryForeign.cfg) fails at the erase's Offer, a state reached before any Answer sets soiled, and TLC reports that property instead of the expected one."
+  },
+  "95a8e20bc7": {
+   "quote": "                       functional_answer_owed(o, e, c, e->chans[c].heard_us));",
+   "reason": "The diff and context do not show `ecuio_engine_functional_heard`, so they leave open whether it clears `functional_pending_us` on a positive answer before `on_frame` calls `late_clear_line`."
+  },
+  "970e2f4452": {
+   "quote": "property real stepSize: NaN",
+   "reason": "No field in the diff sets `stepSize`, so every field steps by the signal range's span over 20, but the curve field's definition and its expected scale are not in the diff or the context, so a too-coarse step for it is not shown."
+  },
+  "988f8b8abb": {
+   "quote": "CASE_ROWS(unbound_sim, case_rows::None);",
+   "reason": "In the head file, TheHeaderJudgesEachSeedKeyAndCount calls CASE_ROWS_RUN(unbound_sim) and CASE_ROWS_RUN(session_entered), but CASE_ROWS(session_entered, Node) and CASE_ROWS(unbound_sim, case_rows::None) are declared further down the translation unit, so the test names rows that are not yet declared where they are used."
+  },
+  "98d81c0120": {
+   "quote": "if (found->sub_count >= ECUIO_PLUGIN_MAX_SUBS) {",
+   "reason": "The format 4 loader's declare_27 refuses past ECUIO_PLUGIN_MAX_SUBS (14) sub-functions, which is 7 levels (the ADR note says \"at most 7 levels\"), while the schema's security array allows up to 32, so a manifest the schema accepts is refused at load."
+  },
+  "9919f76b1b": {
+   "quote": "          sparse-checkout: scripts/pr_text_check.py",
+   "reason": "The checkout step limits the working tree to scripts/pr_text_check.py, so scripts/docs_lint.py is absent when the new step runs `python3 -P scripts/docs_lint.py message -`, and the step fails before checking any commit."
+  },
+  "9d0e2dcc40": {
+   "quote": "        if \"jsonschema\" not in optional:",
+   "reason": "A missing jsonschema now fails by default, which covers what ECUIO_SCHEMA_REQUIRED=1 did; the skip happens only for a test that explicitly lists jsonschema in ECUIO_OPTIONAL_PACKAGES, which the docs say no test does, so the dropped override is a redundant flag removed rather than a defect."
+  },
+  "a0ae9df5fe": {
+   "quote": "        << \"a journaled software id is listed, never a pin\";",
+   "reason": "The test deliberately asserts this exact refusal text for a journal holding a listed software id, so the wording is the intended message for a correct refusal, not a defect."
+  },
+  "a154b58291": {
+   "quote": "slot.claimed.utc == slot.past_floor.utc",
+   "reason": "The `latest` bound is the slot's claimed count by design, which covers a later recovery that stopped before its floor and was put back. A refused mark is put back the same way, so the extra count leaves the same window the design already accepts and is no new defect."
+  },
+  "a9f7cd4193": {
+   "quote": "        t->reader.put(t->rx_buf, static_cast<size_t>(n));",
+   "reason": "read_into_reader hands up to 256 bytes from rx_buf to put() before any take(). The dvi_reader buffer is DVI_READ_MAX (64) bytes, and put() runs drop(1) on the oldest byte whenever len_ reaches that size. A read holding more than four 15-byte 08 frames therefore discards earlier frames before they are parsed."
+  },
+  "abc3476d7d": {
+   "quote": "    if (create_within(out, with.c_str(), session, &detail, false) !=",
+   "reason": "When the second create_within fails, adopt_named_module returns false with its status and detail thrown away. open_started then prints \"no module answers\" and sets no_module, so a transport or connect failure on the reopen exits as a usage error (kExitUsage) with no error line."
+  },
+  "ae8da5965d": {
+   "quote": "            slot.past_floor.recoveries == h.recoveries &&",
+   "reason": "The check requires an exact recovery count, but the context does not show whether `o.journal.begin` writes `before`'s higher count when a recovery stops before its floor, whether the slot's `past_floor` is updated then, or how `journal_place` compares counts."
+  },
+  "b1e2c8c43e": {
+   "quote": "(own_open && (moving.mark.state != journal_state::done ||",
+   "reason": "The only recency check is head.utc, and recovery_begin only increments head.recoveries without touching utc; so a car-keyed journal left writing by a recovery later in this session still has the older utc, and this branch lets the unread VIN's earlier done journal, which holds all of its sectors, replace it at close."
+  },
+  "b5eb80b333": {
+   "quote": "These apply to `elm327://`, `j2534://` and a requesting `socketcan://`.",
+   "reason": "The Request options intro still names only elm327://, j2534:// and socketcan://, while the diff's option table marks dvi:// as taking txid, poll, probe and the rest, so the page now contradicts itself in the PR that adds dvi://."
+  },
+  "b93b7bb921": {
+   "quote": "    if (flash_fault(p) != nullptr || map_fault(p.memory) != nullptr ||",
+   "reason": "The context does not include map_fault, so it does not show whether a range must start on a whole multiple of its erase_unit, or whether flash_fault already refused these odd sector sizes before this change."
+  },
+  "bcfa0c8894": {
+   "quote": "WrittenEnd == IF run.rec \\/ run.foreign THEN \"RECOVERED\" ELSE \"WRITTEN\"",
+   "reason": "In the mutant patch at head this line is an unchanged context line in the foreign form, matching FlashRecovery.tla; the diff's minus line only replaced the old context line in the patch file, so the patch carries no removal of the pre-change WrittenEnd text."
+  },
+  "c0ddbd9f1d": {
+   "quote": "    /\\ cls' = [cls EXCEPT !.gone = TRUE]",
+   "reason": "CloseGiveUp sets gone on both branches, including the one that moves on to AfterWake. The header ties 'asks the modules beside nothing (gone)' to the closing_silent end alone. BesideStep's `what = \"return\" => ~cls.gone` therefore wrongly blocks ReturnBeside after a give-up whose close goes on."
+  },
+  "c540cd3787": {
+   "quote": "- A screen-grab hook for scripted runs (0079)",
+   "reason": "The ADR index at head already lists 0079 under app for the screen-grab hook, and the diff adds a second decision with the same number under exports, while the README states numbers are never reused."
+  },
+  "c7058620b5": {
+   "quote": "    const bool reached = answered || r.end == ecuio_talk_end::unanswered ||",
+   "reason": "The code deliberately counts a refused or unanswered plan clear as reached, which skips the sweep's clear, while the changelog says only an answered clear does; neither settles whether that skip is a defect or an intended choice not to send a refused module a second clear."
+  },
+  "c9583664a8": {
+   "quote": "        std::fprintf(stderr, \"havne-cli: %s\\n\", cli::kIgnitionOffStopWords);",
+   "reason": "Stopping only once is the intended behavior: at the ignition-off phase the CLI says once that the write is whole and journaled and that closing the window is safe, and the phase ends by itself when the module goes quiet, so a single cancel attempt with no repeat is not a defect."
+  },
+  "c9beda3c1d": {
+   "quote": "            scripts/ctest_costs.txt \"$bin\" \"$((n * shares))\" \"$(cygpath -m \"$list\")\" \"$skip_cases\" || return 1",
+   "reason": "cover_share has already run `cd \"$LOGDIR/work-ctest-$j\"`, so the relative path scripts/ctest_costs.txt (unlike the other arguments, which are built from $PWD_ROOT) does not resolve there; read_costs's open() raises, the script exits non-zero, and the share returns 1."
+  },
+  "d13024f39a": {
+   "quote": "        std::snprintf(out, cap, \"%s\", end_words(end, writes(o)));",
+   "reason": "words_of passes writes(o), which is true whenever o.p->has_flash, into end_words, so a flash cancelled before the floor gets \"the run was stopped: nothing was written\", not the read's words."
+  },
+  "d36a6ccf53": {
+   "quote": "    if (f.result == flash_end::none && flash_past_floor(o)) {",
+   "reason": "Neither `flash_past_floor` nor `flash_erase_out` is defined in the diff or the context, so whether a run that takes the new held-words branch also gets `held` set in `flash_finish` is open."
+  },
+  "d3cd78f73e": {
+   "quote": "<tag> --notes-file docs/releases/<tag>.md`. For a dry run, tag that commit `vX.Y.Z-rc1` and push",
+   "reason": "The release procedure puts a notes correction after the release merge through a topic PR to `main` before the final tag, which is inside the freeze window, and the freeze step fails every `pull_request` run's `ci-result` with no exemption for the release's own PRs."
+  },
+  "d4ca3b8c96": {
+   "quote": "    ELSE ecu.source = \"label\" /\\ t # None",
+   "reason": "Under FlashRecoveryForeign.cfg with LabelHonest TRUE, Typed is {None, ecu.truth}, so a silent unlisted label module can settle with typed \"unlisted\" and move to \"hdl\". \"hdl\" is in WriteClass, so IdSettledBeforeWrite's `run.typed = \"listed\"` conjunct fails in that state, one step before Offer's WrongMap sets prot. TLC therefore reports IdSettledBeforeWrite, not the NoProtectedWrite this mutant's expect line names."
+  },
+  "d66ae25156": {
+   "quote": "            fake_ecu::diagnostics().module_cleared = true;",
+   "reason": "PassThruWriteMsgs sets module_cleared to true when an unrefused 8-byte 14 request is written on the filter's channel, so answer_codes stops listing kModuleCodes after a UDS clear."
+  },
+  "d898649b82": {
+   "quote": "        moving.head.recoveries != began.recoveries ||",
+   "reason": "The diff shows `ecuio_recovery_ran` runs only past the floor and `recovery_begin` increments `j.head.recoveries`, but the context does not show whether a recovery stopped before its floor leaves that incremented count on disk; `journal_writer::begin` first writes `before_`'s head when one is given, and `recovery_begin`'s write path is not shown."
+  },
+  "da8eb7feef": {
+   "quote": "                                                     utf8(os.fspath(folder)), utf8(own_file)),",
+   "reason": "Without file=, flash() calls ecuio_session_operation_start_from with only own_file, so own_sha256 is never passed to core and never checked, even though the docstring says the restore file is held to own_sha256= where given."
+  },
+  "dab6b01cbe": {
+   "quote": "t > top - delay_us ? top : t + delay_us,",
+   "reason": "On an unbound sim `put_reply` logs each reply at the moment it is asked, stamped `t + delay_us`, so a pending fault's reply at t+300 ms comes before a later line with an earlier time (the next module's reply at t, or the next request); the page's unqualified claim that `t_us` never goes back is therefore false for `--elm327`, while the ADR limits that guarantee to a sim on a bus."
+  },
+  "dc20e3f441": {
+   "quote": "    return m_session != nullptr && ecuio_session_operation_cancel_clean(\n                                       m_session) == ECUIO_ERR_IN_USE;",
+   "reason": "The diff and context do not show whether core's ecuio_session_operation_cancel_clean is safe to call while ecuio_session_operation_start runs on another thread (poll() already calls get_operation from the GUI thread), so it is not settled that this concurrent call is a defect."
+  },
+  "df77580c7f": {
+   "quote": "' \"$out\" | sed \"s/^/${c:0:8} /\"",
+   "reason": "The second half of the split printf string sits at column 0, less indented than the `run: |` block scalar, so it ends the block. YAML then reads a bare quoted scalar after the jobs mapping and refuses to parse the workflow file."
+  },
+  "e0ed1e773f": {
+   "quote": "**Flash...**, **Restore...** and **Recover...** to its Diagnostics card. Park, engine off, ignition on; a write has run only against the simulated ECU, never on a car.",
+   "reason": "The moved user guide still says no write has run on a car, while this change rewrites the README and v0.9.2 notes to say writes have run on one car's engine module, so the guide contradicts the claim the change makes."
+  },
+  "e2bcf36d7a": {
+   "quote": "if (home == nullptr || home->dfi != 0) {",
+   "reason": "verify_plan skips packed sectors before `++v.written`, so `verify_whole` sets `verified` (and with it `ECUIO_OPERATION_CHECK_READ_BACK`, worded \"every byte written was read back and equals the image\") on a plan that mixes packed and plain steps, even though its packed sectors were written and never read back."
+  },
+  "e5dd2c43aa": {
+   "quote": "const reads = withVehicleSet(uri)",
+   "reason": "requestConnect connects on withVehicleSet(uri), which swaps a profile=merged.* pair for the current set's profile, while the new label prints only uriField.text.trim(), so for such an address the label names an address Connect does not use."
+  },
+  "e841fc54eb": {
+   "quote": "    EveryEndCloses",
+   "reason": "The diff adds EveryEndCloses under PROPERTIES in verification/tla/FlashSequenceLive.cfg, so TLC checks the liveness property in the live configuration."
+  },
+  "ee73a10a43": {
+   "quote": "        while (journal_test_hold.load(std::memory_order_acquire)) {",
+   "reason": "The writer's hold loop never checks `stop_`, so `join()` blocks while the flag is true; `Release` is declared before `Bench b`, so it is destroyed after `b` and clears the flag only after `b`'s teardown has tried to join the held writer, turning an early ASSERT return into a hang."
+  },
+  "f2253d4d9b": {
+   "quote": "if (d.role != ECUIO_DUMP_ROLE_SOFTWARE && !d.values.empty() &&",
+   "reason": "The journal loop places a recovery on any listed non-software id, whatever its `d.boot` flag, so the changelog's claim that only a pinned boot id places it does not match the code."
+  },
+  "f30f4cac56": {
+   "quote": "            ecuio_recovery_began(s, channel, o.journal_key, folder, o.began);",
+   "reason": "open_run stores the incremented recovery count into the slot's claimed before mark_word runs, and when mark_word refuses a recovery the journal goes back to recover_before through close_as while claimed is never reset, so ecuio_recovery_place passes a latest one higher than this session's last run left and journal_place accepts a journal another session has since recovered to that count."
+  },
+  "f3ba37253a": {
+   "quote": "o.clear_by_codes = a == closing_ask::caused;",
+   "reason": "This line does set clear_by_codes to false for any other ask offered through codes_offer, but the context does not show whether the reread after a caused clear is offered through codes_offer or what follows that clear, so the mislabel cannot be confirmed from what is given."
+  },
+  "f630584cf1": {
+   "quote": "IF ecu.answers /\\ ecu.truth = \"listed\" THEN TRUE",
+   "reason": "Under the mutant, an answering, unlisted module with a typed \"listed\" passes the id step with id \"read\" and moves to \"hdl\", a WriteClass step where IdSettledBeforeWrite's read disjunct requires ecu.truth = \"listed\"; that invariant, listed first in FlashRecoveryForeignLabel.cfg, fails one state before Offer sets prot, so TLC reports IdSettledBeforeWrite rather than the expected ProtectedButForLabel."
+  },
+  "fbc948f6d0": {
+   "quote": "o.clear_by_codes = a == closing_ask::caused;",
+   "reason": "codes_offer resets clear_by_codes to false whenever it offers the codes stage's 19 02 re-read, and the test that requires `(q == kClear) != clear_by_codes` to count zero confirms this, so a late 54 that lands during that re-read fails the `o.sid == sid` open check and is logged as \"run closing\" rather than \"run codes\"."
+  }
+ }
+}

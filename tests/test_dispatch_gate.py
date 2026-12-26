@@ -130,6 +130,7 @@ class RecordedWaits(unittest.TestCase):
                 mock.patch("tasks.dispatch_run.dispatch_job.footer", return_value="You are dispatch1."), \
                 mock.patch("tasks.dispatch_run.dispatch_job.run_client", return_value=client) as ran, \
                 mock.patch("tasks.dispatch_run.dispatch_job.dirty", return_value=False), \
+                mock.patch("tasks.dispatch_unpushed.changed", return_value=False), \
                 mock.patch("tasks.dispatch_run.dispatch_job.free_gb", return_value=None):
             out = dispatch_run.run_job(cfg, mock.Mock(), rec, mock.Mock(), lambda key, text: text, run=mock.Mock(),
                                        fill=lambda: None)

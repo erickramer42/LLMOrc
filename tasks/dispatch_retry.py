@@ -215,7 +215,7 @@ def _continue(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dis
     new.update(pr=rec.get("pr"), head=rec.get("head"), lane=f"{cfg.lane_name}{dispatch_state.lane_number(records)}",
                retry="reuse", prev_worktree=rec["worktree"], continued=stop,
                note=f"continued by the dispatcher after {after}" + ("; the trunk, merged clean into the tree first" if merged else ""),
-               resume_note=rec.get("resume_note"),
+               resume_note=rec.get("resume_note"), wip=rec.get("wip"),
                avoid_call=rec.get("stop_call") if stop == "tool" else None)
     records.append(new)
     if not dispatch_run.launch(cfg, new, popen):
@@ -270,7 +270,7 @@ def _resume_args(cfg: Config, item: str, records: List[dict], run: Callable) -> 
         raise JobError(f"{item}: its worktree {kept} is gone: nothing to resume")
     if rec["state"] == "stopped" and not unpushed(rec, run):
         raise JobError(f"{item}: stopped with no unpushed commits in {kept}: nothing to resume")
-    return rec, f"resume after {rec['state']}", {}
+    return rec, f"resume after {rec['state']}", {"wip": rec.get("wip")}
 
 
 def _answer_args(item: str, text: str, records: List[dict]) -> Tuple[dict, str, dict]:

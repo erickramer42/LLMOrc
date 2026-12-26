@@ -248,7 +248,7 @@ reach 83% but lose 6 valid blockers, over the 3 the rule allows, so the vote sta
 
 ## M-54: The Hosted Blocker Check on Pull Request Reads, Live
 
-Status: Registered, not scored.
+Status: Recorded; 17 of 63 valid blockers demoted (27%), over the rule's 20%; the check goes off.
 Registered: 45d0966bbae66b1a8819e58d408d6edb3748fd23
 
 Question: with `LLMORCH_HOSTED_CHECK_COMMAND` set
@@ -272,3 +272,27 @@ Ship rule, with at least 20 valid in the sample (fewer: undecided): (1) at least
 stays on. (3) 10 to 20% or (4) over $0.30 a read: demote only `refuted`, measure again. (3) over 20% or (1) under 70%: off, the
 result lists each lost valid blocker by defect. Arm B shows the check's accuracy, not the step's wait.
 Labeling tool: `eval_harness/m54_items.py` and `eval_harness/m54_labeler.py` ([index-measurements.md](index-measurements.md)).
+
+Result: scored 2026-12-25 on arm A, the full 80 blockers of gating review records with a final `hosted` row, on blind labels committed
+in `68eb3e9c85e6814fcf593574f76cd0b99cb15843` (`eval_harness/m54_labels.json`) before any comparison. The hosted labeler answered 84
+of 85 items: 67 valid or false, 17 undecided, 1 unanswered. Of the 80 arm A blockers, 28 were settled by hand against the code at
+their head: 7 demoted blockers labeled valid, 4 supported blockers labeled false and 17 with no label. The 28 settle 20 valid, 7 false
+and 1 undecided (supported by the check; the mechanism holds, its effect needs a run). Final: 63 valid, 16 false, 1 undecided. An
+`unclear` verdict counts as demoted: the check supported 51 and demoted 29 (7 refuted, 22 unclear). Supported: 46 valid, 4 false, 1 undecided. Demoted: 17 valid, 12 false, none undecided.
+
+Measures. (1) Valid share of the blockers that stand: 46 of 50 decided (92%; 90% with the undecided counted against), beside 63 of 79
+before the check (80%). Precision 92%. Recall of the valid blockers: 46 of 63 (73%). (2) Valid share of the demoted: 17 of 29 (59%),
+against a predicted 0 to 15%. (3) Valid blockers lost: 17 of 63 (27%), against a predicted 0 to 10% and M-51's 7 of 76; all 17 are
+`unclear`, none `refuted`. (4) Cost: $29.76 over 80 blockers, $0.37 a blocker (median $0.35, highest $1.24), over the predicted $0.03 to
+$0.10; the run reached the 80-blocker stop at $29.76 of the $35 cap. (5) Retries: one attempt on every row; no failed or skipped row
+is in the stored rows. Arm B (replay on the tribunal and Lumo copies) and the split by reader are not scored here.
+
+Lost valid blockers by defect (17): state and recovery logic in C++, 8 (PR 486 a stripped plan hides a kernel's no-way-back; 393 an
+unreadable journal is dropped; 504, 422 and 348 recovery counts and the held message; 436 twice, a late answer labeled wrong; 494
+an allocation after a change); QML logic, 2 (447 back tab, 434 step size); a doc that contradicts the code or another doc, 4 (444,
+329, 493, 431); a range gate's alignment, 1 (304); a TLA mutant's expected break, 1 (442); a function over the size rule, 1 (358).
+Against the prediction: (1) held (85 to 95%); (2) missed; (3) missed; (4) missed; (5) held.
+
+Decision: off. The ship rule turns the check off at (3) over 20%, whatever (1) shows: the check keeps 92% valid among what stands but
+demotes 27% of the valid blockers. `LLMORCH_HOSTED_CHECK_COMMAND` stays unset after M-54's stop. A rerun that demotes only `refuted`
+(none of the 17 lost is `refuted`) is registered before its first sample.

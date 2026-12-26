@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from agent_tools import precheck
+from agent_tools import lane_config, precheck, precheck_caps
 from tasks import pr_ci, pr_review
 from tasks.board import Board
 from tasks.pr_github import GitHub
@@ -22,6 +22,27 @@ FIXES = (("docs_size", "cut the file named or merge it into another doc"),
          ("comment_check", "remove the comment named or make it a trap line"))
 FALLBACK = "merge main into the branch and rerun python -m agent_tools precheck origin/main..HEAD"
 Checker = Callable[[str, str], List[precheck.Result]]
+
+
+def remote_url(proj: Project) -> str:
+    return f"https://github.com/{proj.github}.git"
+
+
+def trunk_head(proj: Project, known: str, branch: str = "main") -> str:
+    """The remote's current head of the branch the main runs watch, its objects fetched when the clone lacks them; the known commit when the remote cannot be read."""
+    try:
+        listed = proj.git("ls-remote", remote_url(proj), f"refs/heads/{branch}").split()
+        tip = listed[0] if listed else ""
+        if not pr_ci.SHA.match(tip):
+            return known
+        try:
+            proj.resolve(tip)
+        except ProjectError:
+            proj.git("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", remote_url(proj), tip)
+        proj.resolve(tip)
+        return tip
+    except ProjectError:
+        return known
 
 
 def state_path(board: Board, project: str) -> Path:
@@ -69,8 +90,17 @@ def judge(main: str, head: str, check: Checker, proj: Project) -> Optional[List[
         return check(str(where), main)
 
 
-def cheap(repo: str, main: str) -> List[precheck.Result]:
-    return precheck.check(repo, f"{main}..HEAD", tidy=False)
+def cheap(repo: str, main: str, proj: Optional[Project] = None) -> List[precheck.Result]:
+    section = lane_config.precheck(proj) if proj else {}
+    generated = None if section.get("parity") else section.get("generated")
+    return precheck.check(repo, f"{main}..HEAD", tidy=False, test_paths=tuple(section.get("test_paths", ())),
+                          generated=generated, checks=section.get("checks"), ui_sources=lane_config.ui_sources(proj) if proj else [],
+                          ui_flows=lane_config.ui_flows(proj) if proj else [],
+                          screens=section.get("screens"), caps=precheck_caps.options(section))
+
+
+def checker_for(proj: Project) -> Checker:
+    return lambda repo, main: cheap(repo, main, proj)
 
 
 def failures(results: List[precheck.Result]) -> Dict[str, str]:
@@ -102,19 +132,21 @@ def new_failures(before: Optional[dict], now: Dict[str, str]) -> List[str]:
 
 
 def run(board: Board, project: str, main: str, github: Callable[[], GitHub], inbox: Optional[Path],
-        check: Checker = cheap, conflict: Optional[Callable] = None) -> List[str]:
+        check: Optional[Checker] = None, conflict: Optional[Callable] = None, branch: str = "main") -> List[str]:
     """Checks every open pull request merged with main, once per (main, head); messages the lane
     registered on the branch, else the project's inbox, for each new failure, one message per pull
     request; a pull request that conflicts goes to conflict(board, project, proj, pull, main, inbox) ->
     (lines, settled); raises TaskError or ProjectError when the pull requests or the clone cannot be read."""
     gh = github()
     proj = pr_review.github_project(board, project)
+    check = check or checker_for(proj)
     pulls = gh.pulls()
     lines = pr_review.fetch(proj, pulls)
+    main = trunk_head(proj, main, branch)
     try:
         proj.resolve(main)
     except ProjectError:
-        proj.git("fetch", "--quiet", "--no-tags", f"https://github.com/{proj.github}.git", main)
+        proj.git("fetch", "--quiet", "--no-tags", remote_url(proj), main)
     where = state_path(board, project)
     state = pr_ci.read_json(where)
     seen = {str(p["number"]): (state.get("pulls") or {}).get(str(p["number"])) for p in pulls}

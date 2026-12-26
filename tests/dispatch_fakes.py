@@ -144,6 +144,10 @@ class FakeHub:
         self.calls.append(f"body {number}")
         self.pulls[number]["body"] = body
 
+    def draft(self, number: int) -> None:
+        self.calls.append(f"draft {number}")
+        self.pulls[number]["isDraft"] = True
+
     def disarm(self, number: int) -> None:
         self.calls.append(f"disarm {number}")
         if self.disarm_works:

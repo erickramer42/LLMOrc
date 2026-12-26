@@ -154,12 +154,12 @@ class EventGates(Base):
             self.assertIn("writes are stopped", self.said[-1])
         self.popen.assert_not_called()
 
-    def test_a_safety_pull_request_is_held_and_reported_once_never_fixed(self):
-        out = dispatch_run.start_fix(self.cfg, FakeHub(raw_pull()), rec := job(safety=True, state="ready"), [rec], "red",
-                                     self.notify, self.popen)
-        self.assertIn("never auto-fixed", out)
-        self.assertEqual((rec["state"], len(self.sent)), ("held", 1))
-        self.popen.assert_not_called()
+    def test_a_safety_pull_request_gets_a_fix_round_and_is_never_armed_by_it(self):
+        hub = FakeHub(raw_pull())
+        out = dispatch_run.start_fix(self.cfg, hub, rec := job(safety=True, state="ready"), [rec], "red", self.notify, self.popen)
+        self.assertIn("fix job 1 for #7 started", out)
+        self.popen.assert_called_once()
+        self.assertNotIn("arm 7", hub.calls)
 
 
 class Spawn(Base):
