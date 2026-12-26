@@ -4,6 +4,7 @@ import clean_env  # noqa: F401  # isort: skip
 import json
 import sys
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -16,7 +17,8 @@ for p in (TESTS.parent, TESTS):
 from tasks import dispatch_acts, dispatch_config, dispatch_hold, pr_github, pr_watch  # noqa: E402
 from test_pr_review import FakeGh, PullTestCase, blocker  # noqa: E402
 
-ARMED_AT = "2026-12-26T10:00:00Z"
+# trap: a fixed arm time reads as a stale read-back once the arm line is more than SKEW_S after it
+ARMED_AT = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 class ArmGh(FakeGh):

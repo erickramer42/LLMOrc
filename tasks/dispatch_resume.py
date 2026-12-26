@@ -1,7 +1,6 @@
 """The resume of a job whose runner died, in its own worktree, before the one automatic retry (ADR-0143)."""
 
 import subprocess
-import sys
 from pathlib import Path
 from typing import Callable, List, Optional, Set
 
@@ -24,9 +23,6 @@ Say = Callable[[str], None]
 CRASH = "Traceback (most recent call last)"
 AUTO = ("fresh", "resume")
 KEPT = ("only", "owner_note", "extra_round", "question", "answer", "by_lean", "continued", "resume_note", "avoid_call")
-REPO = Path(__file__).resolve().parent.parent
-TASK = "llmorch dispatch-resume {project}"
-DELAY = "0002:00"
 
 
 def lost(records: List[dict]) -> List[dict]:
@@ -138,22 +134,17 @@ def resume_all(cfg: Config, hub: Hub, records: List[dict], notify: dispatch_run.
     return taken
 
 
-def install_line(project: str, python: str = sys.executable) -> str:
-    """The schtasks command that runs `dispatch resume-lost` two minutes after each logon; printed, never run."""
-    script = REPO / "scripts" / "run_tasks.py"
-    return (f'schtasks /Create /TN "{TASK.format(project=project)}" /SC ONLOGON /DELAY {DELAY} /F /TR '
-            f'"conhost.exe --headless \\"{python}\\" \\"{script}\\" dispatch resume-lost --project {project}"')
-
-
 def command(cfg: Config, say: Say, install: bool = False, hub: Optional[Hub] = None,
             notify: Optional[dispatch_run.Notify] = None, popen: Callable = subprocess.Popen,
             run: Callable = subprocess.run, free: Callable = dispatch_job.free_gb,
-            machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait) -> int:
+            machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait, apply: bool = False,
+            os_name: Optional[str] = None) -> int:
     """`dispatch resume-lost`: each running record with a dead runner made lost, then the resume pass, under the start lock;
-    with install, the logon task's schtasks command printed and nothing run."""
+    with install, the job that runs it two minutes after logon printed for `os_name` and nothing run (with apply,
+    registered here)."""
     if install:
-        say(install_line(cfg.project))
-        return 0
+        from tasks import job_install
+        return job_install.command("dispatch resume-lost", cfg.project, apply, os_name, say=say, run=run)
     why = stop_writes.reason(project=cfg.project, repo=cfg.github) or dispatch_hold.fill_paused(cfg)
     if why:
         say(f"resume-lost starts nothing: {why}")

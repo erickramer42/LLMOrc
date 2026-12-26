@@ -46,6 +46,18 @@ DAILY_TRIGGER ="""    <CalendarTrigger>
       <Enabled>true</Enabled>
     </CalendarTrigger>"""
 
+WEEKLY_TRIGGER = """    <CalendarTrigger>
+      <StartBoundary>2026-01-01T{at}:00</StartBoundary>
+      <ScheduleByWeek><DaysOfWeek><{day} /></DaysOfWeek><WeeksInterval>1</WeeksInterval></ScheduleByWeek>
+      <Enabled>true</Enabled>
+    </CalendarTrigger>"""
+
+LOGON_ONCE = """    <LogonTrigger>
+      <Enabled>true</Enabled>
+      <UserId>{user}</UserId>
+      <Delay>{delay}</Delay>
+    </LogonTrigger>"""
+
 TEMPLATE = """<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <Triggers>
@@ -86,19 +98,28 @@ def start_boundary(now: Optional[datetime] = None) -> str:
 
 
 def task_xml(argv: List[str], folder: Path = REPO, user: Optional[str] = None, repeat: str = REPEAT,
-             daily_at: Optional[str] = None, start: Optional[str] = None) -> str:
+             daily_at: Optional[str] = None, start: Optional[str] = None, weekday: Optional[str] = None,
+             logon_delay: Optional[int] = None) -> str:
     """One task: at logon of one user and from `start` (the install time), both repeating with no end so a stopped
     or exited service starts again even when the task is installed after logon (a logon trigger alone never fires
-    then), one instance, restarted on failure, no window; with `daily_at`, once a day at that time and restarted
-    three times at most. A logon trigger with no user needs an administrator to register."""
+    then), one instance, restarted on failure, no window; with `daily_at`, once a day at that time (with `weekday`,
+    a schedule_os.WEEKDAYS key, that day each week), or with `logon_delay`, once that many minutes after each logon
+    of the user, either restarted three times at most. A logon trigger with no user needs an administrator to
+    register."""
+    from agent_tools import schedule_os
     arguments = subprocess.list2cmdline(["--headless"] + argv)
     who = escape(user or current_user())
-    if daily_at:
+    if daily_at and weekday:
+        trigger = WEEKLY_TRIGGER.format(at=daily_at, day=schedule_os.WEEKDAYS[weekday][0])
+    elif daily_at:
         trigger = DAILY_TRIGGER.format(at=daily_at)
+    elif logon_delay is not None:
+        trigger = LOGON_ONCE.format(user=who, delay=f"PT{logon_delay}M")
     else:
         trigger = "\n".join([LOGON_TRIGGER.format(user=who, repeat=repeat),
                              TIME_TRIGGER.format(start=start or start_boundary(), repeat=repeat)])
-    return TEMPLATE.format(trigger=trigger, restart=RESTART, restarts=NIGHTLY_RESTARTS if daily_at else RESTARTS,
+    once = daily_at or logon_delay is not None
+    return TEMPLATE.format(trigger=trigger, restart=RESTART, restarts=NIGHTLY_RESTARTS if once else RESTARTS,
                            arguments=escape(arguments), folder=escape(str(folder)), user=who)
 
 

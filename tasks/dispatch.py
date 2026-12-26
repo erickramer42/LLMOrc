@@ -85,7 +85,9 @@ def add_parser(sub) -> None:
     d.add_argument("--scheduled", action="store_true",
                    help="fill: the repeating task's run, which does nothing unless a queued item has a free slot")
     d.add_argument("--install", action="store_true",
-                   help="resume-lost: print the schtasks command of its logon task, run nothing")
+                   help="resume-lost: print its job two minutes after logon (task XML, a systemd user timer with a "
+                        "crontab line, or a launchd plist), run nothing; with --apply, register it on this machine")
+    d.add_argument("--os", choices=("windows", "linux", "macos"), help="resume-lost --install: the target OS (default: this one)")
     d.add_argument("--close", action="store_true", help="drop: also close the job's open pull request (without it the pull request stays open)")
     d.add_argument("--dry-run", action="store_true", help="fill: print the plan and the command lines, start nothing; fix: print the job it would start, start nothing; drop, requeue: print what would change, write nothing")
 
@@ -595,7 +597,7 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
             else:
                 dispatch_prune.report(dispatch_prune.plan(cfg, records, hub), say)
         elif args.action == "resume-lost":
-            return dispatch_resume.command(cfg, say, args.install)
+            return dispatch_resume.command(cfg, say, args.install, apply=args.apply, os_name=args.os)
         elif args.action == "canary":
             return 0 if dispatch_canary.run_canary(cfg, load_project(cfg.project))["state"] == "passed" else 1
         else:

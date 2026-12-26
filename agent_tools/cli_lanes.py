@@ -25,6 +25,7 @@ from agent_tools import (
     reap,
     review,
     round_digest,
+    schedule_os,
     start,
     tidy,
     tidy_schedule,
@@ -148,7 +149,14 @@ def prune_command(args) -> int:
     try:
         proj = review.project(args.project)
         if args.install:
-            print("\n".join(prune_install.describe(proj.name, os_name=args.os)))
+            lines = prune_install.describe(proj.name, os_name=args.os)
+            if args.apply:
+                try:
+                    lines += prune_install.register(proj.name, os_name=args.os)
+                except schedule_os.ScheduleError as exc:
+                    print(f"cannot register the nightly task: {exc}", file=sys.stderr)
+                    return 2
+            print("\n".join(lines))
             return 0
         answer = prune.plan(proj, only=args.branch, remote=args.remote, auto=True)
         lines = prune.describe(answer, args.apply)
