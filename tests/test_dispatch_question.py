@@ -105,6 +105,20 @@ class Pause(unittest.TestCase):
         self.assertIsNone(dispatch_job.asked(log))
         self.assertIsNone(dispatch_job.asked(self.root / "missing.log"))
 
+    def test_the_briefs_template_text_is_no_question(self):
+        template = "X or Y? lean X"
+        for text in (f"QUESTION: {template}", "Pushed.\n\nQUESTION:  x or y?  LEAN x \n"):
+            with self.subTest(text=text):
+                out = self.go([finished(text)], opened=False)
+                self.assertNotEqual(out["state"], "question")
+                self.assertIsNone(out.get("question"))
+        log = self.root / "stream.log"
+        log.write_text(json.dumps(finished(f"QUESTION: {template}")), encoding="utf-8")
+        self.assertIsNone(dispatch_job.asked(log))
+        block = {"type": "tool_use", "id": "m", "name": "SendMessage", "input": {"to": "lane1", "message": f"QUESTION: {template}"}}
+        log.write_text(json.dumps({"type": "assistant", "message": {"content": [block]}}) + "\n" + json.dumps(finished("done")), encoding="utf-8")
+        self.assertIsNone(dispatch_job.asked(log, "lane1"))
+
     def test_a_question_that_ends_its_paragraph_before_one_closing_line_is_the_question(self):
         report = "Reported to havne1: dispatch/x@9859defc."
         cases = [("a report line after the question", f"Notes.\n\nQUESTION: {ASKED}\n\n{report}", "question"),
