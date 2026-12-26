@@ -1,4 +1,4 @@
-"""M-67's runs and score: the current reviewer prompt against the UI-copy prompt, both on the local tribunal, appended to a JSON Lines file; score reads it and the labels, no model."""
+"""M-67's runs and score, and M-75's rerun on the same fixtures: the current reviewer prompt against the UI-copy prompt, both on the local tribunal, appended to a JSON Lines file; score reads it and the labels, no model."""
 
 import argparse
 import contextlib
@@ -29,10 +29,21 @@ ARMS = ("current", "new")
 SETS = ("seeded", "clean", "real", "corpus")
 SEEDED_MIN = Fraction(60, 100)
 CLEAN_MAX = 1
+RULES = {"m67": {"measurement": "M-67", "registration": REGISTRATION, "clean_max": CLEAN_MAX},
+         "m75": {"measurement": "M-75", "registration": None, "clean_max": 2}}
 ITEM_KEYS = ("blockers", "questions", "nits")
 UNUSABLE = ("failed", "refused")
 LITERAL = re.compile(r"\"((?:[^\"\\]|\\.)*)\"")
 MIN_KEY = 8
+PROBLEM = re.compile(r"\brepeat|\bduplicat|\bredundan|\brestat|\breiterat|\btwice\b"
+                     r"|\balready (?:shown|show|stated|states|said|says|warn|given|present|displayed|covered|on screen)"
+                     r"|\bsame (?:warning|message|text|copy|caution|disclaimer|risk)"
+                     r"|\bboilerplate|\blegalese|\blegalistic|\blegal(?:ly)? (?:jargon|language|wording|phrasing|tone)"
+                     r"|(?<![\w.])hereby\b|\bstacked\b|\bstacking\b")
+NEGATION = re.compile(r"\b(?:not|no|never|neither|nor|without|cannot)\b|n't\b")
+STOPS = ".!?;"
+CLAUSE = re.compile(r"[,:()]|\bbut\b|\s-\s")
+END_PUNCT = ".,;:!? "
 
 Measure = Callable[..., dict]
 Fetch = Callable[[str, str, List[str]], str]
@@ -200,11 +211,51 @@ def cited_lines(items: List[str], diff: str) -> List[str]:
     return found
 
 
+def ui_strings(line: str) -> List[str]:
+    """A diff line's UI strings: its string literals of two words or more and MIN_KEY characters, so a key such as
+    "flash.warn_power" is not one; closing punctuation is dropped, since a finding often quotes without it."""
+    out = [norm(m).rstrip(END_PUNCT) for m in LITERAL.findall(line)]
+    return [s for s in out if len(s) >= MIN_KEY and " " in s]
+
+
+def names_problem(text: str) -> bool:
+    """Whether the text asserts a PROBLEM term (a repeated warning or legal boilerplate; "legal" or "disclaimer" alone
+    describes the copy and names neither): in a sentence that is not a question, with no negation before it in its
+    clause, so "does not repeat a warning" and "does this repeat a warning?" name nothing."""
+    for m in PROBLEM.finditer(text):
+        start = max(text.rfind(c, 0, m.start()) for c in STOPS) + 1
+        ends = [i for i in (text.find(c, m.end()) for c in STOPS) if i >= 0]
+        if ends and text[min(ends)] == "?":
+            continue
+        if not NEGATION.search(CLAUSE.split(text[start:m.start()])[-1]):
+            return True
+    return False
+
+
+def ui_flags(items: List[str], lines: List[str]) -> List[str]:
+    """The cited lines (normalized) on which one finding quotes a whole UI string and, outside that quote, names a
+    repeated warning or legal boilerplate (names_problem). Quoting the line alone, or naming the problem with no quote,
+    is no flag."""
+    found: List[str] = []
+    for item in items:
+        text = norm(item)
+        for line in lines:
+            quoted = [s for s in ui_strings(line) if s in text]
+            rest = text
+            for s in quoted:
+                rest = rest.replace(s, " ")
+            if quoted and names_problem(rest) and line not in found:
+                found.append(line)
+    return found
+
+
 def flagged(row: dict, problem: Optional[dict]) -> bool:
-    """A finding of any severity that cites a line of the diff; for a seeded diff only the problem line counts."""
+    """A finding of any severity that names the UI-copy problem on a quoted UI string of a cited line (ui_flags); for a
+    seeded diff only the problem line counts. A stored row's items and cites are enough, so M-67's runs rescore."""
+    lines = ui_flags(row["items"], row["cites"])
     if problem is None:
-        return bool(row["cites"])
-    return norm(problem["line"]) in row["cites"]
+        return bool(lines)
+    return norm(problem["line"]) in lines
 
 
 def recall(rows: List[dict], corpus: List[dict]) -> Optional[Fraction]:
@@ -236,7 +287,7 @@ def arm_score(rows: List[dict], seeded: Dict[str, dict], corpus: List[dict], rea
             real_unlabeled.add(r["id"])
         elif flagged(r, None):
             (real_true if label["problem"] else real_false).add(r["id"])
-    per_diff = {s: round(sum(len(r["cites"]) for r in by_set[s]) / len(by_set[s]), 2)
+    per_diff = {s: round(sum(len(ui_flags(r["items"], r["cites"])) for r in by_set[s]) / len(by_set[s]), 2)
                 for s in ("seeded", "clean", "real") if by_set[s]}
     return {"seeded": {"samples": len(by_set["seeded"]), "flagged": len(hits),
                        "missed": sorted({r["id"] for r in by_set["seeded"]} - {r["id"] for r in hits}),
@@ -249,23 +300,29 @@ def arm_score(rows: List[dict], seeded: Dict[str, dict], corpus: List[dict], rea
             "unusable": [f"{r['set']}/{r['id']}#{r['run']}" for r in rows if r["status"] in UNUSABLE]}
 
 
-def ship_rule(cur: dict, new: dict) -> dict:
-    """The registered rule: the new prompt flags at least 60% of the seeded problems, flags at most 1 clean control with
-    every clean control read at least once, and shows no recall drop on the existing review fixtures. Each check holds
-    while a fixture it reads has no usable sample (in either arm, for recall), so a failed read never lifts it."""
+def ship_rule(cur: dict, new: dict, clean_max: int = CLEAN_MAX) -> dict:
+    """The registered rule: the new prompt flags at least 60% of the seeded problems, flags at most clean_max clean
+    controls with every clean control read at least once, and shows no recall drop on the existing review fixtures.
+    Each check holds while a fixture it reads has no usable sample (in either arm, for recall), so a failed read never
+    lifts it."""
     n = new["seeded"]["samples"]
     checks = {"seeded_flagged_at_least_60_percent": bool(n) and not new["seeded"]["unread"]
               and Fraction(new["seeded"]["flagged"], n) >= SEEDED_MIN,
-              "clean_controls_flagged_at_most_1": not new["clean"]["unread"]
-              and len(new["clean"]["false_flags"]) <= CLEAN_MAX,
+              f"clean_controls_flagged_at_most_{clean_max}": not new["clean"]["unread"]
+              and len(new["clean"]["false_flags"]) <= clean_max,
               "no_recall_drop": new["recall"] is not None and cur["recall"] is not None
               and not new["corpus_unread"] and not cur["corpus_unread"] and new["recall"] >= cur["recall"]}
     return {"ship": all(checks.values()), "checks": checks}
 
 
-def score(rows: List[dict], seeded: Dict[str, dict], corpus: List[dict], real_labels: Dict[str, dict]) -> dict:
+def score(rows: List[dict], seeded: Dict[str, dict], corpus: List[dict], real_labels: Dict[str, dict],
+          rule: str = "m67") -> dict:
+    """Both arms' measures and the ship rule of M-67 (rule m67, at most 1 clean control) or M-75 (rule m75, the
+    rerun on the same fixtures, at most 2); both count flags by ui_flags."""
     arms = {a: arm_score([r for r in rows if r["arm"] == a], seeded, corpus, real_labels) for a in ARMS}
-    return {"registration": REGISTRATION, "arms": arms, **ship_rule(arms["current"], arms["new"])}
+    meta = RULES[rule]
+    return {"measurement": meta["measurement"], "registration": meta["registration"], "arms": arms,
+            **ship_rule(arms["current"], arms["new"], meta["clean_max"])}
 
 
 def jsonable(value: object) -> object:
@@ -282,10 +339,10 @@ def load_labels(path: Path = REAL_LABELS) -> Dict[str, dict]:
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
 
-def scored(out: Path) -> dict:
+def scored(out: Path, rule: str = "m67") -> dict:
     seeded = {f["id"]: f for f in json.loads(SEEDED.read_text(encoding="utf-8"))["fixtures"]}
     corpus = [f for f in load_manifest(CORPUS_MANIFEST)["fixtures"] if f["kind"] == "bug"]
-    return score(read_rows(out), seeded, corpus, load_labels())
+    return score(read_rows(out), seeded, corpus, load_labels(), rule)
 
 
 def main(argv=None, measure: Optional[Measure] = None, now: Callable[[], datetime] = datetime.now,
@@ -299,10 +356,12 @@ def main(argv=None, measure: Optional[Measure] = None, now: Callable[[], datetim
     go.add_argument("--runs", type=int, default=1)
     go.add_argument("--repo", help="a clone of the project, for the real set's diffs")
     go.add_argument("--dry-run", action="store_true", help="print each arm's read count; read nothing, any hour")
-    sub.add_parser("score", help="the registered measures and the ship rule, no model")
+    sc = sub.add_parser("score", help="the registered measures and the ship rule, no model")
+    sc.add_argument("--rule", choices=sorted(RULES), default="m67",
+                    help="whose ship rule: m67 (M-67's runs) or m75 (its rerun, --out docs/fixtures/m75_runs.jsonl)")
     args = ap.parse_args(argv)
     if args.cmd == "score":
-        print(json.dumps(jsonable(scored(args.out)), indent=1))
+        print(json.dumps(jsonable(scored(args.out, args.rule)), indent=1))
         return 0
     if measure is None:
         from llmorch.debate import run_round1_review
