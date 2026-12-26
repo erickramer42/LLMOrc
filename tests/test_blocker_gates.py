@@ -589,18 +589,21 @@ class DebateGateTests(NoSleep):
         env = {bg.GATES_ENV: "", "LLMORCH_PROJECTS_FILE": str(projects)}
         with mock.patch.dict(os.environ, env):
             os.environ.pop(bg.REPO_ENV, None)
+            os.environ.pop(bg.PACK_FACTS_REPO_ENV, None)
             profile = orchestrator.project_profile("demo")
             self.assertEqual(profile_of(types.SimpleNamespace(projects_file=projects), "demo").repo,
                              root.resolve())
             runs = {}
-            for name, chosen in (("project", profile), ("none", None)):
-                with fake_ollama(race):
+            for name, chosen, facts_repo in (("project", profile, ""), ("none", None, ""),
+                                             ("pack facts repo", None, str(root))):
+                with fake_ollama(race), mock.patch.dict(os.environ, {bg.PACK_FACTS_REPO_ENV: facts_repo}):
                     result = debate.run_round1_review("p", diff, "", profile=chosen)
                 rec = json.loads(Path(result["record_path"]).read_text(encoding="utf-8"))
                 runs[name] = rec["outputs"]["round_history"][0]
         self.assertEqual(profile.repo, root.resolve())
-        self.assertEqual(runs["project"]["gate_demotions"]["files_read"], 1)
-        self.assertEqual(runs["project"]["gate_demotions"]["reasons"], ["thread"])
+        for name in ("project", "pack facts repo"):
+            self.assertEqual(runs[name]["gate_demotions"]["files_read"], 1, name)
+            self.assertEqual(runs[name]["gate_demotions"]["reasons"], ["thread"], name)
         self.assertEqual(runs["none"]["gate_demotions"]["files_read"], 0)
         self.assertEqual(len(runs["none"]["reviewer"]["blockers"]), 1)
 

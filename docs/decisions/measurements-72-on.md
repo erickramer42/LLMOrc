@@ -261,7 +261,7 @@ it.
 ## M-76: The Combined Local Reader With a Plain Count Claim and Gates That Read the Base Files on Corpus v2
 
 Status: Registered 2026-12-26, before any sample. No sample yet.
-Registered: pending
+Registered: 34d9cc815bcda8d25f9a837de627b3ea56d93edb
 
 Question: do the fixes for two of [M-72](#m-72-the-combined-local-reader-with-flow-facts-and-a-comment-tolerant-quote-match-on-corpus-v2)'s
 causes lift the combined local reader to M-72's ship rule on corpus v2? (1) Three of four valid `count_under_error` items were
