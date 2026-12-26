@@ -216,6 +216,40 @@ class ReviewTest(unittest.TestCase):
                 self.assertEqual(rules(prose_tells.check_review(text)), found)
 
 
+class ReviewKeyboardTest(unittest.TestCase):
+    """The non-keyboard rule on a posted review skips what a code span or a fence quotes, whatever lines the span spans."""
+    DOT = chr(0xB7)
+    KEY = "non-keyboard character"
+
+    def test_a_character_in_quoted_code_is_skipped_and_one_in_prose_is_found(self):
+        d, tick = self.DOT, "`"
+        cases = [
+            ("a span on one line", f"The test asserts {tick}a {d} mock://demo{tick} is shown.", []),
+            ("a double-backtick span", f"The test asserts ``a {d} mock://demo`` is shown.", []),
+            ("a span after a span a later line closes",
+             f"It {tick}drops\nthe end{tick} and {tick}a {d} mock://demo{tick} here.", []),
+            ("a span a later line closes", f"It {tick}a\nb {d} mock://demo{tick} x\nc", []),
+            ("a line 7 shaped like #560's",
+             f"APPROVE at e6a35e97.\n\nFollow-up, one item:\n- {tick}tests/x.py{tick}: it\n  uses a mock\n  {tick}drops\n"
+             f"  the end{tick} and {tick}x {d} mock://demo{tick} here.\n", []),
+            ("a fenced block", f"Quoted:\n{tick * 3}\nx {d} mock://demo\n{tick * 3}\nDone.", []),
+            ("a quoted line", f"> x {d} mock://demo\nDone.", []),
+            ("prose on the line of a span", f"The test {d} asserts {tick}a{tick} is shown.", [(1, self.KEY)]),
+            ("prose beside a span", f"The {tick}a{tick} test asserts {d} mock://demo.", [(1, self.KEY)]),
+            ("prose after an open span the paragraph never closes", f"A {tick}b\nthen {d} here.", [(2, self.KEY)]),
+            ("prose below a fence", f"{tick * 3}\nx {d}\n{tick * 3}\nthen {d} here.", [(4, self.KEY)]),
+            ("prose in the next paragraph", f"A {tick}b\n\nthen {d} here {tick}c{tick}.", [(3, self.KEY)]),
+            ("prose between two spans", f"{tick}a {d}{tick} and {d} and {tick}b {d}{tick}.", [(1, self.KEY)]),
+        ]
+        for label, text, found in cases:
+            with self.subTest(label):
+                self.assertEqual(rules(prose_tells.check_review(text)), found)
+
+    def test_a_message_keeps_reading_every_character(self):
+        text = f"The test asserts `a {self.DOT} b` is shown."
+        self.assertEqual(rules(prose_tells.check_message(text, subject=False, git_comments=False)), [(1, self.KEY)])
+
+
 class ExtraTest(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())

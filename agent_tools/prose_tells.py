@@ -233,11 +233,13 @@ def _read_as(prose: str, name: str, review: bool) -> str:
 
 
 def line_checks(prose: str, raw: str, rules: List[Tuple["re.Pattern", str]], skip_history: bool = False,
-                dash_in: Optional[str] = None, allow: Iterable[str] = (), review: bool = False) -> List[Tuple[str, str]]:
+                dash_in: Optional[str] = None, allow: Iterable[str] = (), review: bool = False,
+                keys: Optional[str] = None) -> List[Tuple[str, str]]:
     """(rule, text) for one line: the rules on its prose, British spellings, the em dash in dash_in (the raw line when
     None, nothing when empty) and the characters a US keyboard cannot type. A review's line (`review`) quotes the
     reviewed project's own words: its code spans are already cut by the caller, the model-name and local-path rules
-    skip a file name with an extension and a word starting ./ or .claude/, and its spelling is not read."""
+    skip a file name with an extension and a word starting ./ or .claude/, and its spelling is not read. `keys` is the
+    text the keyboard rule reads when it is not the prose (a review's, with spans a later line closes cut too)."""
     out: List[Tuple[str, str]] = []
     seen: Set[str] = set()
     for rx, name in rules:
@@ -251,7 +253,8 @@ def line_checks(prose: str, raw: str, rules: List[Tuple["re.Pattern", str]], ski
                               if m.group(0).lower() not in ok]
     if EM_DASH in (raw if dash_in is None else dash_in):
         out.append(("em dash", raw))
-    out += [("non-keyboard character", char_label(c) + ": " + raw.strip()) for c in non_keyboard(prose)]
+    out += [("non-keyboard character", char_label(c) + ": " + raw.strip())
+            for c in non_keyboard(prose if keys is None else keys)]
     return out
 
 
@@ -381,9 +384,10 @@ def fence_step(raw: str, opened: Optional[str]) -> Tuple[bool, Optional[str]]:
     return False, opened
 
 
-def spans_cut(raw: str) -> Optional[str]:
+def spans_cut(raw: str, lenient: bool = False) -> Optional[str]:
     """The line without its code spans as GitHub reads them (a backslash before a backtick makes it no delimiter), or
-    None when a backtick run finds no closer on the line, since GitHub can close it on a later line."""
+    None when a backtick run finds no closer on the line, since GitHub can close it on a later line. With `lenient`
+    a run with no closer stays as text, and a span's own line breaks stay so the lines still count."""
     out: List[str] = []
     i = 0
     while i < len(raw):
@@ -398,9 +402,24 @@ def spans_cut(raw: str) -> Optional[str]:
         run = re.match(r"`+", raw[i:]).group(0)
         close = re.compile(r"(?<!`)" + run + r"(?!`)").search(raw, i + len(run))
         if not close:
-            return None
+            if not lenient:
+                return None
+            out.append(run)
+            i += len(run)
+            continue
+        out.append("\n" * raw.count("\n", i, close.end()) if lenient else "")
         i = close.end()
     return "".join(out)
+
+
+def paragraph_keys(lines: List[str], start: int) -> List[str]:
+    """The paragraph's lines from `start` (to a blank line, a fence or a quote) with the code spans cut, a span closed
+    on a later line of the paragraph included: what the non-keyboard rule reads, since a span's text is quoted as it is."""
+    end = start + 1
+    while end < len(lines) and lines[end].strip() and not FENCE_RUN.match(lines[end]) \
+            and not lines[end].lstrip().startswith(">"):
+        end += 1
+    return (spans_cut("\n".join(lines[start:end]), lenient=True) or "").split("\n")
 
 
 def check_review(text: str, extra: Extra = NO_EXTRA) -> List[Finding]:
@@ -410,7 +429,10 @@ def check_review(text: str, extra: Extra = NO_EXTRA) -> List[Finding]:
     out: List[Finding] = []
     opened: Optional[str] = None
     loose = False
-    for number, raw in enumerate(text.splitlines(), 1):
+    lines = text.splitlines()
+    keys: List[str] = []
+    key_from = 0
+    for number, raw in enumerate(lines, 1):
         fence, after = fence_step(raw, opened)
         inside, opened = opened is not None, after
         loose = loose and bool(raw.strip()) and not fence
@@ -418,6 +440,9 @@ def check_review(text: str, extra: Extra = NO_EXTRA) -> List[Finding]:
             cut = None if loose else spans_cut(raw)
             loose = cut is None
             plain = raw if cut is None else cut
-            found = line_checks(plain, raw, chosen, dash_in=plain, allow=extra.allow, review=True)
+            if not (key_from <= number - 1 < key_from + len(keys)):
+                key_from, keys = number - 1, paragraph_keys(lines, number - 1)
+            found = line_checks(plain, raw, chosen, dash_in=plain, allow=extra.allow, review=True,
+                                keys=keys[number - 1 - key_from])
             out += [_finding(extra, number, rule, shown) for rule, shown in _unique(found)]
     return out
