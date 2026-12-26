@@ -57,9 +57,11 @@ def trunk_ref(proj) -> str:
 
 
 def verify_paths(proj) -> Tuple[str, ...]:
-    """The paths the project's default turn queue runs from the tree; none when it has no turn section."""
+    """The paths the project's default turn queue runs from the tree, then its turn.batch_guard paths; none when it
+    has no turn section."""
     try:
-        return batch_pick.verify_paths(turn.load(proj, None)[1].commands.values())
+        plan = turn.load(proj, None)[1]
+        return (*batch_pick.verify_paths(plan.commands.values()), *plan.guard_paths)
     except turn.TurnError:
         return ()
 
