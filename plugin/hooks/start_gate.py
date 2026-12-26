@@ -146,8 +146,13 @@ def main(argv=None) -> int:
     if why:
         print(why, file=sys.stderr)
         return 2
-    started = common.start_name(common.text(common.tool_input(data).get("message")), rule)
+    message = common.text(common.tool_input(data).get("message"))
+    started = common.start_name(message, rule)
     if started and started != rule.coordinator:
+        why = common.lane_gate(ns, "start", started, message)
+        if why:
+            print(why, file=sys.stderr)
+            return 2
         fire_prune(ns.project)
     return 0
 

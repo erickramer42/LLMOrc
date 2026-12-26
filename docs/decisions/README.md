@@ -108,6 +108,7 @@ How the MCP server is packaged and probed, the web API and dashboard it serves b
 - Job Leases so Several Servers Share One Job Store (0073)
 - One Command Installs LLMOrc Into Another Repository (0119)
 - The Plugin Installs a Project's Coordination Hooks Into Its Client Settings (0138)
+- A Start Never Takes Work Another Lane Holds or Folds Work Unannounced, and a Clear Never Leaves Unpushed Work (0179)
 
 ## [Task Board](task-board.md)
 

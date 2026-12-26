@@ -250,6 +250,14 @@ def _add_lane_commands(sub) -> None:
                                             "state, verify slot and running precheck, read only")
     ls.add_argument("lane", help="the lane's row in the coordination table")
     ls.add_argument("--project", help="the projects.json project (default: the one with github)")
+    lg = sub.add_parser("lane-gate", help="What the start and clear hooks ask: `start` reads the start text on stdin and "
+                                          "refuses work another lane holds or several pull requests or branches with no "
+                                          "Fold: line; `clear` refuses a lane's unpushed or uncommitted work. Exit 0 passes, "
+                                          "2 refuses, 3 could not read the lanes")
+    lg.add_argument("gate", choices=("start", "clear"))
+    lg.add_argument("--lane", required=True, help="the lane's name")
+    lg.add_argument("--project", required=True, help="the projects.json project")
+    lg.add_argument("--projects-file", help="the projects.json to read (default: the checkout's)")
     la = sub.add_parser("lanes", help="One line per lane and per worktree no lane names: branch and push "
                                       "state, uncommitted changes, verify slot or queue place, newest log, "
                                       "precheck, pull request and CI, read only")
