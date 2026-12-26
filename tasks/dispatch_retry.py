@@ -174,7 +174,7 @@ def start(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatc
     why = held
     kind, mode = ("task", "") if why else how(cfg, rec, run)
     if kept and Path(kept).exists() and not why:
-        why = "has unpushed commits" if kind == "fix" and unpushed(rec, run) else ""
+        why = "has unpushed commits, or git could not say it has none" if kind == "fix" and unpushed(rec, run) else ""
     if why:
         dispatch_job.keep_worktree(cfg, Path(kept), run)
         rec.update(state="unfinished", note=f"{rec['state']} and the worktree {kept} {why}: finish it there")
@@ -240,14 +240,17 @@ def _continue(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dis
     if rec["state"] == "stopped" and stop in PAUSES and not _ahead(cfg, rec, run):
         return f"{rec['item']}: not continued after {after}: its branch has no commit"
     moved = [] if rec.get("pr") else dispatch_done.trunk_changed(cfg, rec, run)
-    merged = bool(moved) and stop == "tool" and dispatch_done.merge_trunk(cfg, rec, run)
+    unread = moved == [dispatch_done.UNREADABLE]
+    merged = bool(moved) and not unread and stop == "tool" and dispatch_done.merge_trunk(cfg, rec, run)
     if moved and not merged:
         dispatch_job.keep_worktree(cfg, Path(rec["worktree"]), run)
-        rec.update(state="unfinished", trunk_moved=moved[:5], note=f"{rec['state']} ({stop}); the trunk changed its files since ({', '.join(moved[:5])}): "
+        said = ("git could not say whether the trunk changed its files, so it counts as changed" if unread
+                else f"the trunk changed its files ({', '.join(moved[:5])})")
+        rec.update(state="unfinished", trunk_moved=moved[:5], note=f"{rec['state']} ({stop}); {said}: "
                    f"check the item still holds, then `dispatch resume {rec['item']} --project {cfg.project}` continues it in {rec['worktree']}")
         dispatch_run.notice(cfg, rec, notify)
         dispatch_state.write(cfg.state_dir, rec)
-        return f"{rec['item']}: not continued after {after}: the trunk changed its files ({', '.join(moved[:5])})"
+        return f"{rec['item']}: not continued after {after}: {said}"
     if rec.get("pr") and not rec["safety"]:
         try:
             dispatch_end.disarm_confirmed(hub, rec["pr"])
@@ -270,7 +273,8 @@ def _continue(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dis
 
 
 def unpushed(rec: dict, run: Callable = subprocess.run) -> bool:
-    """Whether the job's worktree holds commits its branch has not pushed (all its commits when the branch is not on the remote)."""
+    """Whether the job's worktree holds commits its branch has not pushed (all its commits when the branch is not on the remote).
+    When git cannot count them, or prints no count, the answer is True: an unreadable answer is unpushed work, never none."""
     tree, branch = rec.get("worktree"), rec["branch"]
     if not tree or not Path(tree).is_dir():
         return False
@@ -278,8 +282,8 @@ def unpushed(rec: dict, run: Callable = subprocess.run) -> bool:
         out = run(["git", "-C", str(tree), "rev-list", "--count", f"{base}..HEAD"],
                   capture_output=True, text=True, encoding="utf-8", check=False)
         if out.returncode == 0:
-            return (out.stdout or "").strip().isdigit() and int(out.stdout) > 0
-    return False
+            return not (out.stdout or "").strip().isdigit() or int(out.stdout) > 0
+    return True
 
 
 def reason(cfg: Config, rec: dict) -> str:

@@ -15,9 +15,13 @@ IN_PROGRESS = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", 
 NEEDS = re.compile(r"\bneeds\s+([a-z0-9][a-z0-9-]*)", re.I)
 
 
-def _lines(tree: Path, run: Callable, *args: str) -> List[str]:
+UNREADABLE = "unreadable"
+
+
+def _lines(tree: Path, run: Callable, *args: str) -> Optional[List[str]]:
+    """The non-blank lines git prints for the args in the tree, or None when git cannot answer."""
     out = run(["git", "-C", str(tree), *args], capture_output=True, text=True, encoding="utf-8", check=False)
-    return [x for x in (out.stdout or "").splitlines() if x.strip()] if out.returncode == 0 else []
+    return [x for x in (out.stdout or "").splitlines() if x.strip()] if out.returncode == 0 else None
 
 
 def no_change(cfg: Config, rec: dict, changes: dict, pushed: Optional[str], tree: Path, log: Path, run: Callable = subprocess.run) -> Optional[str]:
@@ -54,19 +58,24 @@ def no_pull_hint(cfg: Config, rec: dict, pushed: Optional[str], tree: Path, run:
 
 def trunk_changed(cfg: Config, rec: dict, run: Callable = subprocess.run) -> List[str]:
     """The short shas of trunk commits since the job's worktree branched that touch a file the job changed or left uncommitted; empty
-    when the worktree is gone, the trunk cannot be read or no file overlaps."""
+    when the worktree is gone or no file overlaps. When git cannot fetch or read the trunk or the tree, the answer is [UNREADABLE],
+    which counts as a changed trunk: an unreadable trunk is never taken as an unchanged one."""
     tree = rec.get("worktree")
     if not tree or not Path(tree).is_dir():
         return []
     try:
         dispatch_job.fetch(cfg, run=run)
     except dispatch_job.JobError:
-        return []
-    files = {*_lines(Path(tree), run, "diff", "--name-only", f"origin/{cfg.trunk}...HEAD"),
-             *(line[3:].strip().strip('"') for line in _lines(Path(tree), run, "status", "--porcelain", "--untracked-files=all"))}
+        return [UNREADABLE]
+    changed = _lines(Path(tree), run, "diff", "--name-only", f"origin/{cfg.trunk}...HEAD")
+    status = _lines(Path(tree), run, "status", "--porcelain", "--untracked-files=all")
+    if changed is None or status is None:
+        return [UNREADABLE]
+    files = {*changed, *(line[3:].strip().strip('"') for line in status)}
     if not files:
         return []
-    return _lines(Path(tree), run, "log", "--format=%h", f"HEAD..origin/{cfg.trunk}", "--", *sorted(files)[:FILE_CAP])
+    found = _lines(Path(tree), run, "log", "--format=%h", f"HEAD..origin/{cfg.trunk}", "--", *sorted(files)[:FILE_CAP])
+    return [UNREADABLE] if found is None else found
 
 
 def needs(text: str, own: str, known: set, merged: set, together: set) -> Optional[str]:
