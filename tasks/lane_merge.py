@@ -1,4 +1,4 @@
-"""A lane's pull request behind main takes main by a plain merge and a push with no model, as a dispatch job's does (ADR-0143); held, with a warning to the lane, when the merge would put a doc over its line cap (ADR-0078)."""
+"""A lane's pull request behind main takes main by a plain merge and a push with no model, as a dispatch job's does (ADR-0143), only for a project that sets merge_main and when the merge is needed; held, with a warning to the lane, when the merge would put a doc over its line cap (ADR-0078)."""
 
 import os
 import re
@@ -7,9 +7,9 @@ import tempfile
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from agent_tools import lane_config, owner
+from agent_tools import owner
 from agent_tools.precheck import Result
-from tasks import dispatch_event, dispatch_state, main_precheck, stop_writes
+from tasks import dispatch_event, dispatch_orphan, dispatch_state, main_precheck, stop_writes
 from tasks.board import Board
 from tasks.dispatch_config import DispatchError
 from tasks.projects import Project, ProjectError
@@ -19,7 +19,7 @@ DOC_CHECKS = ("docs_size", "size-caps")
 OVER = re.compile(r"\s*(?P<path>[^:]*\.md)\s*:\s*\d+ lines\b.*?(?:\bover\b\D*?(?P<over>\d+)|\blimit\D*?(?P<limit>\d+))",
                   re.IGNORECASE)
 NOT_RUN = ("cannot run", "did not run")
-UNREAD = (owner.OwnerError, lane_config.LaneConfigError, DispatchError, OSError, ValueError, KeyError)
+UNREAD = (owner.OwnerError, *dispatch_orphan.LANES_UNREAD, DispatchError, KeyError)
 
 
 def _git(root: Path, *args: str, ok: Tuple[int, ...] = (0,)) -> Tuple[int, str]:
@@ -96,6 +96,30 @@ def _candidate(proj: Project, pull: dict, main: str, trunk: str) -> bool:
     return code == 1
 
 
+def next_in_order(pull: dict, pulls: Optional[List[dict]], trunk: str) -> bool:
+    """Whether no lower-numbered open pull request, a draft too, goes into the trunk: merge order is by number, as
+    pr_ready keeps it. False when the open pull requests were not given."""
+    if pulls is None:
+        return False
+    return not any(p["number"] < pull["number"] and (p.get("base_ref") or trunk) == trunk for p in pulls)
+
+
+def _changed(root: Path, base: str, tip: str) -> set:
+    return set(_git(root, "diff", "--name-only", "--no-renames", base, tip)[1].splitlines())
+
+
+def shares_files(proj: Project, pull: dict, main: str) -> bool:
+    """Whether the main commits since the pull request's base changed a file the pull request changes."""
+    base = _git(proj.root, "merge-base", main, pull["head"])[1]
+    return bool(_changed(proj.root, base, main) & _changed(proj.root, base, pull["head"]))
+
+
+def needed(proj: Project, pull: dict, main: str, pulls: Optional[List[dict]], trunk: str) -> bool:
+    """Whether the merge is wanted now: the pull request is next in merge order, or main changed a file it changes.
+    Each push restarts a project's full CI, so a pull request that is neither waits."""
+    return next_in_order(pull, pulls, trunk) or shares_files(proj, pull, main)
+
+
 def _remote_head(where: Path, url: str, branch: str) -> str:
     return _git(where, "ls-remote", url, f"refs/heads/{branch}")[1].split("\t", 1)[0].strip()
 
@@ -124,15 +148,22 @@ def merge_push(proj: Project, pull: dict, main: str, trunk: str) -> str:
 
 
 def step(board: Board, project: str, proj: Project, pull: dict, main: str, results: List[Result],
-         inbox: Optional[Path], trunk: str = "main") -> Tuple[List[str], Dict[str, str]]:
+         inbox: Optional[Path], trunk: str = "main",
+         pulls: Optional[List[dict]] = None) -> Tuple[List[str], Dict[str, str]]:
     """For a lane's pull request behind main, a draft too, whose merge with main ran its cheap checks: (log lines,
-    the warnings for the lane keyed like main_precheck.failures). A merge that puts a doc over its line cap (over in
+    the warnings for the lane keyed like main_precheck.failures). Only for a project that sets merge_main (off by
+    default); only when the pull request is next in merge order among the open ones (`pulls`) or main changed a file
+    it changes; never while a live lane is busy on it (dispatch_orphan.holding). A merge that puts a doc over its line cap (over in
     the merged tree, within it at main) is held and warned of; one with a check that could not run is not merged,
     the line naming it; one with any other failed check is left to the failures the lane is told; a clean one is
     pushed and the lane told to pull it. Any other pull request gets ([], {})."""
     number, branch = pull["number"], pull.get("branch") or ""
+    if not getattr(proj, "merge_main", False):
+        return [], {}
     try:
         if not _candidate(proj, pull, main, trunk) or not lane_owned(board, project, proj, pull):
+            return [], {}
+        if not needed(proj, pull, main, pulls, trunk) or dispatch_orphan.holding(proj, number, branch):
             return [], {}
         over = put_over(proj, main, results)
     except (ProjectError, *UNREAD) as exc:

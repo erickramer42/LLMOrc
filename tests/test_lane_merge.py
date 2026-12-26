@@ -68,7 +68,15 @@ class Repo:
         git(self.root, "checkout", "-q", "main")
         return head, self.commit({DOC: lines(main_n - base_n, "m") + base})
 
-    def project(self):
+    def fork_files(self, pr_file: str, main_file: str):
+        """Two files; the branch changes pr_file, main changes main_file: they share a file only when the names match."""
+        self.commit({"a.md": lines(5), "b.md": lines(5)})
+        git(self.root, "checkout", "-q", "-b", "pr")
+        head = self.commit({pr_file: lines(5) + lines(1, "p")}, "pr")
+        git(self.root, "checkout", "-q", "main")
+        return head, self.commit({main_file: lines(2, "m") + lines(5)})
+
+    def project(self, merge_main=True):
         root = self.root
 
         def run_git(*args, cwd=None):
@@ -76,7 +84,7 @@ class Repo:
                 return git(cwd or root, *args)
             except subprocess.CalledProcessError as exc:
                 raise main_precheck.ProjectError(exc.stderr.decode("utf-8", "replace")) from None
-        return SimpleNamespace(name="demo", root=root, github="o/r", git=run_git,
+        return SimpleNamespace(name="demo", root=root, github="o/r", git=run_git, merge_main=merge_main,
                                resolve=lambda s: git(root, "rev-parse", s))
 
     def remote(self, branch="pr") -> str:
@@ -90,8 +98,9 @@ class Base(unittest.TestCase):
         self.repo = Repo(Path(self.tmp.name))
         self.board = Board(Path(self.tmp.name) / "board" / "tasks")
         self.inbox = Path(self.tmp.name) / "inbox.json"
-        self.sent, self.lanes, self.cfg, self.jobs = [], LANE, None, []
+        self.sent, self.lanes, self.cfg, self.jobs, self.busy = [], LANE, None, [], None
         for target, new in (("tasks.lane_merge.owner.lanes_for", lambda proj, branch, number: self.lanes),
+                            ("tasks.lane_merge.dispatch_orphan.holding", self.holding),
                             ("tasks.lane_merge.dispatch_event.load", lambda board, project: self.cfg),
                             ("tasks.lane_merge.dispatch_state.read_all", lambda state_dir: self.jobs),
                             ("tasks.main_precheck.pr_ci.send_texts",
@@ -100,12 +109,20 @@ class Base(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
+    def holding(self, proj, number, branch):
+        if isinstance(self.busy, Exception):
+            raise self.busy
+        return self.busy
+
     def pull(self, head, **over):
         return {"number": 522, "head": head, "branch": "pr", "head_repo": "o/r", "base_ref": "main", "draft": False,
                 **over}
 
-    def step(self, pull, main, results):
-        return lane_merge.step(self.board, "havne", self.repo.project(), pull, main, results, self.inbox)
+    def step(self, pull, main, results, pulls="self", merge_main=True):
+        """pulls: the open pull requests; by default the pull request alone, so it is next in merge order."""
+        pulls = [pull] if pulls == "self" else pulls
+        return lane_merge.step(self.board, "havne", self.repo.project(merge_main), pull, main, results, self.inbox,
+                               pulls=pulls)
 
 
 class LaneMerge(Base):
@@ -203,6 +220,66 @@ class LaneMerge(Base):
         self.assertEqual(self.repo.remote(), moved)
         self.assertIn("moved", lines_out[0])
         self.assertEqual(self.sent, [])
+
+
+class WhenToMerge(Base):
+    """Main goes into a lane's pull request only for a project that turns it on, when it is needed and no lane is busy
+    on it: each push restarts the project's full CI."""
+
+    def earlier(self, base_ref="main"):
+        return {"number": 500, "branch": "other", "base_ref": base_ref, "head": "0" * 40}
+
+    def merged(self, head, lines_out):
+        return git(self.repo.origin, "rev-list", "--parents", "-n1", self.repo.remote()).split()[0] != head
+
+    def test_the_setting_is_off_unless_a_project_sets_it(self):
+        from tasks import projects
+        self.assertFalse(projects.Project(name="p", root=Path(".")).merge_main)
+        self.assertEqual(projects._flag(True, "merge_main", "p"), True)
+        with self.assertRaises(projects.ProjectError):
+            projects._flag("yes", "merge_main", "p")
+        head, main = self.repo.fork(10, 12, 11)
+        out = self.step(self.pull(head), main, doc_check(str(self.repo.root), main), merge_main=False)
+        self.assertEqual((out, self.repo.remote(), self.sent), (([], {}), head, []))
+
+    def test_a_pull_request_next_in_merge_order_is_merged_though_main_shares_no_file(self):
+        head, main = self.repo.fork_files("a.md", "b.md")
+        pull = self.pull(head)
+        for name, pulls in (("alone", [pull]), ("a lower one goes to another base", [self.earlier("dev"), pull]),
+                            ("only higher ones", [pull, {**self.earlier(), "number": 600}])):
+            with self.subTest(name):
+                lines_out, _ = self.step(pull, main, [], pulls)
+                self.assertTrue(self.merged(head, lines_out), lines_out)
+                git(self.repo.origin, "update-ref", "refs/heads/pr", head)
+
+    def test_a_pull_request_behind_a_lower_one_waits_unless_main_changed_a_file_it_changes(self):
+        head, main = self.repo.fork_files("a.md", "b.md")
+        pull = self.pull(head)
+        self.assertEqual(self.step(pull, main, [], [self.earlier(), pull]), ([], {}))
+        self.assertEqual((self.repo.remote(), self.sent), (head, []))
+
+    def test_main_changing_a_file_the_pull_request_changes_merges_it_out_of_order(self):
+        head, main = self.repo.fork_files("a.md", "a.md")
+        pull = self.pull(head)
+        lines_out, _ = self.step(pull, main, [], [self.earlier(), pull])
+        self.assertNotEqual(self.repo.remote(), head, lines_out)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_a_busy_lane_on_the_pull_request_keeps_main_out_even_when_it_is_next(self):
+        head, main = self.repo.fork(10, 12, 11)
+        self.busy = "lane havne2 holds pr"
+        out = self.step(self.pull(head), main, doc_check(str(self.repo.root), main))
+        self.assertEqual((out, self.repo.remote(), self.sent), (([], {}), head, []))
+        self.busy = None
+        self.step(self.pull(head), main, doc_check(str(self.repo.root), main))
+        self.assertNotEqual(self.repo.remote(), head, "an idle lane's pull request is merged")
+
+    def test_lanes_that_cannot_be_read_are_not_merged_over(self):
+        head, main = self.repo.fork(10, 12, 11)
+        self.busy = lane_merge.dispatch_orphan.lane_status.LaneStatusError("no status")
+        lines_out, held = self.step(self.pull(head), main, doc_check(str(self.repo.root), main))
+        self.assertEqual((self.repo.remote(), held), (head, {}))
+        self.assertIn("not merged", lines_out[0])
 
 
 class ThroughMainPrecheck(Base):
