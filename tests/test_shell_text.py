@@ -132,6 +132,8 @@ DENIED_POWERSHELL = [
     ('git push "--for`ce" origin x', "force-push"),
     ("iex @'\ngit push -f\n'@", "force-push"),
     ("& 'C:\\Program Files\\Git\\cmd\\git.exe' push -f origin x", "force-push"),
+    (". 'C:\\Program Files\\Git\\cmd\\git.exe' push -f origin x", "force-push"),
+    ("Write-Output x; . git.exe push --force origin x", "force-push"),
     ("bash -c \"echo '$(git push --force origin x)'\"", "force-push"),
 ]
 ALLOWED_POWERSHELL = [
@@ -230,6 +232,14 @@ class ExtraReadingTests(unittest.TestCase):
         found = deny_rules.hits(self.rules, {"tool_name": "Bash", "tool_input": {"command": command}})
         self.assertIn("force-push", [r.id for r in found])
 
+    def test_a_dot_call_reads_its_quoted_command_word_as_an_and_call_does(self):
+        for ps, path in ((True, "'C:\\Program Files\\Git\\cmd\\git.exe'"), (False, "'/c/Program Files/Git/cmd/git.exe'")):
+            with self.subTest(ps=ps):
+                dot, amp = (shell_text.read(f"{lead} {path} push -f origin x", ps).texts[0] for lead in (".", "&"))
+                self.assertIn("Program Files", dot)
+                self.assertEqual(dot[1:], amp[1:])
+        self.assertNotIn("Program Files", shell_text.read(". ./x.ps1 'C:\\Program Files\\x'", True).texts[0])
+
     def test_a_heredoc_left_open_reads_its_body_once(self):
         text = shell_text.read("cat <<EOF\n$(git push --force origin x)").texts[0]
         self.assertEqual(text.count("git push --force"), 1)
@@ -272,6 +282,16 @@ class HookDeadlineTests(CoordCase):
                 self.assertIn(said, done.stderr)
                 self.assertIn("split", done.stderr)
                 self.assertLess(took, 5)
+
+    def test_a_slow_git_status_of_a_restored_tree_is_named_as_the_cause_not_the_command_length(self):
+        from plugin.hooks import deny_commands
+        self.assertIn("split", deny_commands._late())
+        deny_rules.STATUS_READING[:] = ["X:/slow/tree"]
+        self.addCleanup(deny_rules.STATUS_READING.clear)
+        said = deny_commands._late()
+        self.assertIn("git status in X:/slow/tree", said)
+        self.assertIn("does not help", said)
+        self.assertNotIn("split it into", said)
 
 
 class TargetsStayLive(unittest.TestCase):

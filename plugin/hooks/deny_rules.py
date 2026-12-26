@@ -357,6 +357,15 @@ def _keeps_fresh(git: List[str], here: str, fresh: Set[str], segment: str) -> bo
 
 ASSIGNMENT = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=([\w./:@+,-]*)")
 EXPANSION = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))")
+SHELL_OWNED = frozenset([
+    "PWD", "OLDPWD", "_", "IFS", "CDPATH", "HOME", "RANDOM", "SRANDOM", "SECONDS", "LINENO", "BASHPID", "BASH_COMMAND",
+    "BASH_SUBSHELL", "BASH_ARGV0", "BASH_LINENO", "BASH_SOURCE", "BASH_REMATCH", "EPOCHSECONDS", "EPOCHREALTIME",
+    "HISTCMD", "FUNCNAME", "GROUPS", "DIRSTACK", "PIPESTATUS", "PPID", "UID", "EUID", "SHELLOPTS", "BASHOPTS",
+    "COMP_WORDBREAKS", "OPTIND", "OPTARG", "REPLY"])
+IFS_SET = re.compile(r"(?<![\w$])IFS\+?=")
+CDPATH_SET = re.compile(r"(?<![\w$])CDPATH\+?=")
+LOCAL_DIRECTORY = re.compile(r"\.\.?(?:[/\\]|$)|[/\\]|[A-Za-z]:")
+STATUS_READING: List[str] = []
 
 
 def _assigned(segment: str) -> Optional[Dict[str, str]]:
@@ -396,9 +405,11 @@ def _expanded(segment: str, values: Dict[str, str]) -> str:
 class _Walk:
     """What paths_clean carries along a line: where it runs, the trees a git worktree add made, the variables the line
     set (kept: set at the start of a list; chained: set behind an &&, which hold only while && joins what follows), and
-    the restores it found with the trees to check."""
+    the restores it found with the trees to check. A PowerShell line follows no variable, and a CDPATH set in the line
+    or the hook's environment leaves a cd to a bare name unfollowed, since the shell may find it in another directory."""
 
-    def __init__(self, cwd: str):
+    def __init__(self, cwd: str, powershell: bool = False, cdpath: bool = False):
+        self.powershell, self.cdpath = powershell, cdpath
         self.here: Optional[str] = cwd if cwd and os.path.isdir(cwd) else None
         self.checks: List[Tuple[str, List[str]]] = []
         self.fresh: Set[str] = set()
@@ -416,7 +427,7 @@ class _Walk:
         for name, value in found.items():
             self.kept.pop(name, None)
             self.chained.pop(name, None)
-            if step.local and step.sure and (step.starts or step.joined):
+            if step.local and step.sure and (step.starts or step.joined) and name not in SHELL_OWNED:
                 (self.kept if step.starts else self.chained)[name] = value
 
     def step(self, step: Step) -> bool:
@@ -425,7 +436,7 @@ class _Walk:
         if not step.joined:
             self.fresh.clear()
             self.chained.clear()
-        found = _assigned(segment)
+        found = None if self.powershell else _assigned(segment)
         if found is not None:
             self.assign(step, found)
             return True
@@ -447,6 +458,8 @@ class _Walk:
             return False
         if words[0] in MOVES:
             if words[0] == "popd" or len(words) != 2 or self.here is None:
+                return False
+            if self.cdpath and not LOCAL_DIRECTORY.match(words[1]):
                 return False
             self.here = _in(self.here, words[1], self.fresh)
             return self.here is not None
@@ -473,24 +486,28 @@ class _Walk:
         return True
 
 
-def paths_clean(command: str, cwd: str) -> bool:
+def paths_clean(command: str, cwd: str, powershell: bool = False) -> bool:
     """Whether no git checkout or restore in the command can lose uncommitted work: each lands in a tree a git worktree
     add made earlier in the command, at a path that is empty now, joined to it by && alone and with only checkouts,
     restores, reads and cds between; or every path it names, or its whole tree when it names none it can tell, has no
-    uncommitted change to a tracked file, read where it runs. A tree may be named by a variable the line set to a plain
-    value. An untracked file does not count, nor does a path a merge, rebase or cherry-pick left unmerged."""
-    steps = _steps(command)
+    uncommitted change to a tracked file, read where it runs. A tree may be named by a variable a bash line set to a plain
+    value, but not by one the shell owns (SHELL_OWNED), and a line that sets IFS is never clean. An untracked file does
+    not count, nor does a path a merge, rebase or cherry-pick left unmerged."""
+    steps = None if not powershell and IFS_SET.search(command) else _steps(command)
     if steps is None:
         return False
-    walk = _Walk(cwd)
+    walk = _Walk(cwd, powershell, bool(os.environ.get("CDPATH")) or bool(CDPATH_SET.search(command)))
     if not all(walk.step(step) for step in steps) or not walk.restores:
         return False
     for where, paths in walk.checks:
+        STATUS_READING[:] = [where]
         try:
             done = subprocess.run(["git", "-C", where, "status", "--porcelain", "--untracked-files=no", "--", *paths],
                                   capture_output=True, text=True, timeout=10)
         except (OSError, subprocess.SubprocessError):
+            STATUS_READING.clear()
             return False
+        STATUS_READING.clear()
         if done.returncode != 0 or any(line[:2] not in UNMERGED for line in done.stdout.splitlines() if line.strip()):
             return False
     return True
@@ -570,7 +587,7 @@ def hits(rules: List[Rule], data: dict, live_on: Optional[LiveOn] = None) -> Lis
     found = [r for r in (_live(f, reading.texts, live_on) for f in found) if r is not None]
     if live and not reading.closed:
         found.append(DEEP if reading.deep else UNREAD)
-    return [r for r in found if not (r.unless_clean and paths_clean(given, common.text(data.get("cwd"))))]
+    return [r for r in found if not (r.unless_clean and paths_clean(given, common.text(data.get("cwd")), tool == "PowerShell"))]
 
 
 def answer(found: List[Rule], note: str = "") -> int:

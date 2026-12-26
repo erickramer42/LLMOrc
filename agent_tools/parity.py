@@ -84,7 +84,7 @@ def _build(proj, repo: str, section: dict, regex: str, work: Path, locked: Optio
                                       "jobs": str(section["jobs"]) if "jobs" in section else "$(nproc)"})
     script = f'cd "{src}" && ( {body} ) > {shlex.quote(mutate_changed.wsl_path(log))} 2>&1'
     try:
-        code = (locked or mutate_changed._locked)(root, plan, repo, env, section["wsl"] + [script])
+        code = (locked or mutate_changed._locked)(root, plan, repo, env, section["wsl"] + [script], proj)
     except (turn.TurnError, OSError) as exc:
         return Result(name, "warn", [f"cannot run: {exc}"])
     if code or not report.is_file():

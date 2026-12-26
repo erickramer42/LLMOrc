@@ -160,7 +160,7 @@ class Steps(unittest.TestCase):
         return str(self.work)
 
     def locked(self, rc=0, report=True):
-        def run(root, plan, top, env, argv):
+        def run(root, plan, top, env, argv, proj):
             self.calls.append(argv)
             if report:
                 (self.work / "report.json").write_text("{}", encoding="utf-8")
@@ -201,6 +201,25 @@ class Steps(unittest.TestCase):
         self.assertIs(run.call_args.kwargs["with_build"], True)
         self.assertIs(run.call_args.kwargs["build"], lock)
         self.assertEqual(attach.call_args.args[:3], (lock, proj, str(self.repo)))
+
+    def test_a_profile_with_a_build_home_reaches_the_build_slot_through_the_precheck(self):
+        profile = Path(self.dir.name) / "profile"
+        profile.mkdir()
+        (profile / "lanes.json").write_text(
+            json.dumps({"build_home": {"root": str(Path(self.dir.name) / "bh"), "trees": ["build"]}}), encoding="utf-8")
+        proj = SimpleNamespace(name="demo", profile=profile, root=Path(self.dir.name) / "proj")
+        slot = SimpleNamespace()
+        fake = FakeRun(changed=["core/src/a.cpp"], scripts={"diff_cover.py judge": (0, "90.0%\n")})
+        with mock.patch.object(mutate_changed.turn, "turn", return_value=SimpleNamespace(rc=0)), \
+                mock.patch.object(mutate_changed.turn, "slot_lock", return_value=slot), \
+                mock.patch.object(parity.turn, "load", return_value=(
+                    Path("/state"), SimpleNamespace(env={"SRC": "$HOME/src/{tree}"}, queue="linux", stale_hours=6))), \
+                mock.patch.object(mutate_changed.test_lock, "Queue"), \
+                mock.patch.object(mutate_changed.test_lock, "who", return_value="w"), \
+                mock.patch.object(mutate_changed, "_git", return_value=(0, "main")):
+            got = parity.coverage_checks(proj, str(self.repo), BASE, HEAD, SECTION, fake)
+        self.assertNotIn("cannot run", " ".join(got[0].detail))
+        self.assertEqual(slot.env_extra["SCCACHE_DIR"], (Path(self.dir.name) / "bh" / "sccache").as_posix())
 
     def test_a_judge_failure_is_a_failure_with_its_lines_and_a_missing_judge_only_a_warning(self):
         for code, out, status in ((1, "::error file=core/a.cpp::changed lines no test ran: 4-9\n78.0%\n", "fail"),

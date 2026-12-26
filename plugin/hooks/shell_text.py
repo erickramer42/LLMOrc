@@ -45,7 +45,7 @@ SIMPLE = re.compile(r"[\w \t./:,=+%@~-]*")
 PS_TICK = re.compile(r"`(u\{[0-9a-fA-F]{1,6}\}|.)", re.S)
 PS_SIMPLE = {"0": "\0", "a": "\a", "b": "\b", "e": "\x1b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
 VALUE_BEFORE = re.compile(r"[<>=]")
-EVENTS = re.compile(r"[;&|\n(`)]")
+EVENTS = re.compile(r"[;&|\n(`)]|\.(?=\s)")
 COMMAND_STATE = ("found", "nonblank", "name", "shell", "value", "reopen", "flag", "flag_letters", "flag_c")
 WORD_FED = "_"
 _LEVEL, _UNCLOSED = [0], {}
@@ -342,7 +342,8 @@ class _Seen:
         for found in EVENTS.finditer(piece):
             k, c = found.start(), found.group()
             before = piece[k - 1] if k else self.last
-            if c in "&|" and before and before in "<>" or piece.startswith("&>", k):
+            if (c in "&|" and before and before in "<>" or piece.startswith("&>", k)
+                    or c == "." and (self.nonblank or piece[pos:k].strip())):
                 continue
             self.grow(piece[pos:k + (c == ")")])
             pos = k + 1

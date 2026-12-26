@@ -168,6 +168,15 @@ def __getattr__(name: str):
 DEADLINE = 3.0
 LATE = (f"denied: the deny hook did not finish reading this command within {DEADLINE:g} seconds, so it refuses it: split "
         "it into smaller calls, or write the text to a file and pass the file")
+SLOW_STATUS = ("denied: git status in {tree} did not finish within {seconds:g} seconds, so the deny hook cannot show this "
+               "checkout or restore loses no uncommitted work and refuses it (splitting the command does not help): run "
+               "git status there first so the next one is quicker, then retry, or name only the paths to restore")
+
+
+def _late() -> str:
+    """The deadline refusal: the slow git status the discard check was reading when it was one, else LATE."""
+    reading = getattr(sys.modules.get("plugin.hooks.deny_rules"), "STATUS_READING", None)
+    return SLOW_STATUS.format(tree=reading[0], seconds=DEADLINE) if reading else LATE
 
 
 def _interrupt(signum, frame) -> None:
@@ -198,14 +207,15 @@ def _arm(seconds: float) -> Callable[[], None]:
 
 
 def main() -> int:
-    """The hook, refusing the call when it runs past DEADLINE seconds (a slow rule or a long command)."""
+    """The hook, refusing the call when it runs past DEADLINE seconds (a slow rule, a long command or a slow git status
+    of a tree a restore lands in, which the refusal names)."""
     disarm = _arm(DEADLINE)
     try:
         code = _decide()
         disarm()
     except KeyboardInterrupt:
         disarm()
-        print(LATE, file=sys.stderr)
+        print(_late(), file=sys.stderr)
         return 2
     return code
 
