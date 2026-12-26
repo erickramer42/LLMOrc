@@ -527,7 +527,7 @@ def _add_verify_commands(sub) -> None:
                                          "pull request's diff, plus one, and who claims which")
     an.add_argument("--project", help="the projects.json project (default: the one with github)")
     an.add_argument("--repo", help="the project's clone, holding GitHub's main (default: the project's root)")
-    an.add_argument("--branch", default="main", help="the branch whose ADRs are taken (default main)")
+    an.add_argument("--branch", help="the branch whose ADRs are taken (default: the project's dispatch trunk, else main)")
     an.add_argument("--dir", action="append", help="a folder of ADR files, repeatable (default docs/decisions and "
                                                "docs/adr)")
     ur = sub.add_parser("ui-run", help="Build an app tree in its worktree, run its desktop app offscreen or its CLI on "

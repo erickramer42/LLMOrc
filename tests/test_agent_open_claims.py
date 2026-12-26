@@ -89,7 +89,7 @@ class AdrNextTest(unittest.TestCase):
                 answer = self.answer(pulls, files)
                 out = open_claims.describe_adr(answer)
                 self.assertEqual(answer.next, nxt)
-                self.assertEqual(out[0][:24], f"adr-next: ADR-{nxt:04d} (main")
+                self.assertEqual(out[0][:30], f"adr-next: ADR-{nxt:04d} (trunk main")
                 self.assertEqual(out[1:], lines)
                 self.assertEqual(open_claims.adr_status(answer), status)
 
@@ -109,7 +109,10 @@ class AdrNextTest(unittest.TestCase):
         answer = open_claims.adr_next(gh, "repo", run=run)
         greps = [c for c in calls if c[3] == "grep"]
         self.assertTrue(all(c[-2:] == ["docs/decisions/", "docs/adr/"] for c in greps))
-        self.assertEqual((answer.on_main, set(answer.claims), answer.next), ({71, 72}, {73}, 74))
+        self.assertEqual((answer.on_main, answer.local, set(answer.claims), answer.next), ({71}, {72}, {73}, 74))
+        line = open_claims.describe_adr(answer)[0]
+        self.assertIn("trunk main ", line)
+        self.assertIn("ends at ADR-0071; this branch holds ADR-0072; 1 more claimed", line)
 
     def test_an_adr_file_github_sent_without_its_patch_is_named_and_fails(self):
         files = [dict(f) for f in fixture("pull_281_files.json")]
@@ -247,9 +250,28 @@ class CliTest(unittest.TestCase):
                 mock.patch.object(cli.open_claims, "adr_next", return_value=answer) as called, \
                 contextlib.redirect_stdout(io.StringIO()) as out:
             status = cli.main(["adr-next", "--project", "havne", "--dir", "docs/adr"])
-        self.assertEqual((status, out.getvalue()), (0, f"adr-next: ADR-0072 (main {MAIN[:12]} ends at ADR-0071; "
+        self.assertEqual((status, out.getvalue()), (0, f"adr-next: ADR-0072 (trunk main {MAIN[:12]} ends at ADR-0071; "
                                                        "0 more claimed by open pull requests)\n"))
         self.assertEqual(called.call_args.args[1:], ("r", "main", ("docs/adr/",)))
+
+    def test_adr_next_reads_the_projects_dispatch_trunk_unless_told_a_branch(self):
+        from unittest import mock
+
+        from agent_tools import __main__ as cli
+        answer = open_claims.AdrAnswer("dev", MAIN, {71}, {}, [])
+        for argv, trunk in ((["adr-next"], "dev"), (["adr-next", "--branch", "release"], "release")):
+            with mock.patch.object(cli.review, "project", return_value=mock.Mock(github="o/n", root="r")), \
+                    mock.patch.object(cli.dispatch_config, "load", return_value=mock.Mock(trunk="dev")), \
+                    mock.patch.object(cli.open_claims, "adr_next", return_value=answer) as called, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                cli.main(argv)
+            self.assertEqual(called.call_args.args[2], trunk)
+        with mock.patch.object(cli.review, "project", return_value=mock.Mock(github="o/n", root="r")), \
+                mock.patch.object(cli.dispatch_config, "load", side_effect=cli.dispatch_config.DispatchError("none")), \
+                mock.patch.object(cli.open_claims, "adr_next", return_value=answer) as called, \
+                contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["adr-next"])
+        self.assertEqual(called.call_args.args[2], "main")
 
     def test_precheck_prints_the_warning_after_the_checks_and_keeps_its_status(self):
         from unittest import mock

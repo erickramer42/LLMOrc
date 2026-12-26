@@ -86,7 +86,7 @@ from agent_tools.cli_precheck import precheck_command  # noqa: E402
 from agent_tools.cli_prose import pr_create_command, prose_check_command, unslop_command  # noqa: E402
 from agent_tools.logtext import read_log, shorten  # noqa: E402
 from agent_tools.weekly_cleanup import main as weekly_cleanup_command  # noqa: E402
-from tasks import pr_watch  # noqa: E402
+from tasks import dispatch_config, pr_watch  # noqa: E402
 from tasks.board import Board, records_dir  # noqa: E402
 
 _MAX_FAILURES = 15
@@ -781,12 +781,20 @@ def followups_command(args) -> int:
     return 0
 
 
+def trunk_branch(proj) -> str:
+    """The project's trunk from its dispatch config, else main."""
+    try:
+        return dispatch_config.load(proj.name).trunk
+    except (dispatch_config.DispatchError, OSError, ValueError, KeyError):
+        return "main"
+
+
 def adr_next_command(args) -> int:
     gh = None
     try:
         proj = review.project(args.project)
         gh = ci.Gh(proj.github)
-        answer = open_claims.adr_next(gh, args.repo or str(proj.root), args.branch,
+        answer = open_claims.adr_next(gh, args.repo or str(proj.root), args.branch or trunk_branch(proj),
                                       tuple(d.rstrip("/") + "/" for d in args.dir) if args.dir else open_claims.ADR_DIR)
     except (open_claims.ClaimsError, ci.CiError, review.ReviewError, json.JSONDecodeError, KeyError,
             TypeError, ValueError) as exc:

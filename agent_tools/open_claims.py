@@ -54,10 +54,10 @@ class AdrAnswer(NamedTuple):
     on_main: Set[int]
     claims: Dict[int, List[Tuple[Pull, str]]]
     unread: List[str]
-
+    local: Set[int] = frozenset()
     @property
     def next(self) -> int:
-        return max(self.on_main | set(self.claims) | {0}) + 1
+        return max(self.on_main | set(self.local) | set(self.claims) | {0}) + 1
 
 
 def pull_files(gh, number: int) -> List[dict]:
@@ -130,7 +130,8 @@ def adr_next(gh, repo: str, branch: str = "main",
     sha = (gh.json(f"git/ref/heads/{branch}") or {}).get("object", {}).get("sha", "")
     if not sha:
         raise ClaimsError(f"GitHub has no branch {branch}")
-    on_main = main_numbers(run, repo, sha, adr_dir) | local_numbers(run, repo, adr_dir)
+    on_main = main_numbers(run, repo, sha, adr_dir)
+    local = local_numbers(run, repo, adr_dir) - on_main
     claims: Dict[int, List[Tuple[Pull, str]]] = {}
     unread: List[str] = []
     for pull in open_pulls(gh, lambda name: name.startswith(as_dirs(adr_dir))):
@@ -138,7 +139,7 @@ def adr_next(gh, repo: str, branch: str = "main",
         unread += missed
         for number, name in sorted(found.items()):
             claims.setdefault(number, []).append((pull, name))
-    return AdrAnswer(branch, sha, on_main, claims, unread)
+    return AdrAnswer(branch, sha, on_main, claims, unread, local)
 
 
 def collisions(answer: AdrAnswer) -> List[str]:
@@ -156,8 +157,9 @@ def collisions(answer: AdrAnswer) -> List[str]:
 
 def describe_adr(answer: AdrAnswer) -> List[str]:
     pending = {n: h for n, h in answer.claims.items() if n not in answer.on_main}
-    out = [f"adr-next: ADR-{answer.next:04d} ({answer.branch} {answer.main_sha[:12]} ends at "
-           f"ADR-{max(answer.on_main):04d}; {len(pending)} more claimed by open pull requests)"]
+    here = f"; this branch holds ADR-{max(answer.local):04d}" if answer.local else ""
+    out = [f"adr-next: ADR-{answer.next:04d} (trunk {answer.branch} {answer.main_sha[:12]} ends at "
+           f"ADR-{max(answer.on_main):04d}{here}; {len(pending)} more claimed by open pull requests)"]
     out += [f"  ADR-{n:04d}: " + ", ".join(f"#{p.number} {p.branch} ({name})" for p, name in holders)
             for n, holders in sorted(pending.items())]
     out += [f"  {line}" for line in collisions(answer)]
@@ -172,6 +174,7 @@ def adr_status(answer: AdrAnswer) -> int:
 def adr_json(answer: AdrAnswer) -> dict:
     return {"next": answer.next, "branch": answer.branch, "main_sha": answer.main_sha,
             "main_highest": max(answer.on_main),
+            "branch_highest": max(answer.local) if answer.local else None,
             "claims": [{"adr": n, "pull": p.number, "branch": p.branch, "file": name}
                        for n, holders in sorted(answer.claims.items()) for p, name in holders],
             "collisions": collisions(answer), "unread": answer.unread}
