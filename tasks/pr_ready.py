@@ -42,15 +42,16 @@ def light_why(checks: Checks, light: Tuple[Tuple[str, bool], ...]) -> Optional[s
     return None
 
 
-def overlap_why(gh: GitHub, number: int) -> Optional[str]:
+def overlap_why(gh: GitHub, number: int, base_ref: Optional[str]) -> Optional[str]:
     """Why an earlier open pull request holds the ready back, or None: merge order is kept only among
-    pull requests that change one of the same files, so a draft waits for the lower-numbered open pull
-    request (draft or ready) that shares a file with it, and for one whose files cannot be listed."""
+    pull requests into the same base branch that change one of the same files, so a draft waits for the
+    lower-numbered open pull request (draft or ready) into its base that shares a file with it, and for
+    one whose files cannot be listed."""
     mine = gh.pull_files(number)
     if mine is None:
         return f"the changed files of #{number} could not be listed"
     for other in gh.pulls():
-        if other["number"] >= number:
+        if other["number"] >= number or other.get("base_ref") != base_ref:
             continue
         theirs = gh.pull_files(other["number"])
         if theirs is None:
@@ -87,7 +88,7 @@ def step(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
         why = light_why(gh.checks(head, proj.unrun_cancels), proj.light_checks)
         if why:
             return f"; not ready: {why}"
-        why = overlap_why(gh, number)
+        why = overlap_why(gh, number, pull.get("base_ref"))
         if why:
             return f"; not ready: {why}"
         fresh = gh.pull(number)

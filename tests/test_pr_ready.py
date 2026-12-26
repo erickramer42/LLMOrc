@@ -91,11 +91,12 @@ class LightChecksTests(unittest.TestCase):
 class StubGh:
     """The two reads overlap_why makes: the open pull requests and each one's changed files."""
 
-    def __init__(self, files):
+    def __init__(self, files, bases=None):
         self.files = files
+        self.bases = bases or {}
 
     def pulls(self):
-        return [{"number": n} for n in sorted(self.files)]
+        return [{"number": n, "base_ref": self.bases.get(n, "dev")} for n in sorted(self.files)]
 
     def pull_files(self, number):
         return self.files[number]
@@ -117,10 +118,14 @@ class OverlapTests(unittest.TestCase):
             ("an earlier one whose files are cut short", {3: None, 5: ["a.cpp"]},
              "the changed files of #3 could not be listed"),
             ("its own files cut short", {5: None}, "the changed files of #5 could not be listed"),
+            ("an earlier one into another base sharing a file", {3: ["a.cpp"], 5: ["a.cpp"]}, None,
+             {3: "release-1"}),
+            ("an earlier one into another base with files cut short", {3: None, 5: ["a.cpp"]}, None,
+             {3: "release-1"}),
         ]
-        for name, files, why in cases:
+        for name, files, why, *bases in cases:
             with self.subTest(name):
-                self.assertEqual(pr_ready.overlap_why(StubGh(files), 5), why)
+                self.assertEqual(pr_ready.overlap_why(StubGh(files, *bases), 5, "dev"), why)
 
 
 class CleanDraftReviewTests(unittest.TestCase):
@@ -284,7 +289,8 @@ class DraftFlowTests(PullTestCase):
         self.fake.files = {3: ["core/a.cpp"], 5: ["core/a.cpp"]}
         self.read_answered()
         mine = self.gh.pulls()
-        with mock.patch.object(pr_github.GitHub, "pulls", side_effect=[mine, [{"number": 3}] + mine]):
+        earlier = {"number": 3, "base_ref": mine[0]["base_ref"]}
+        with mock.patch.object(pr_github.GitHub, "pulls", side_effect=[mine, [earlier] + mine]):
             line, = self.watch()
         self.assertIn("; not ready: waits for #3, open before it and changing core/a.cpp", line)
         self.assertEqual(self.fake.readied, [])
