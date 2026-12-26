@@ -200,6 +200,12 @@ class DenyRules(unittest.TestCase):
                              ("python -m agent_tools batch --prs 1,2 \\\n  --apply", True),
                              ("A=--apply; python -m agent_tools batch --prs 1,2 $A", True),
                              ("python -m agent_tools batch --prs 1,2 '--app''ly'", True),
+                             ("A=pply; python -m agent_tools batch --prs 1,2 --$A", True),
+                             ("A=pply; python -m agent_tools batch --prs 1,2 \"--${A}\"", True),
+                             ("A=-apply; python -m agent_tools batch --prs 1,2 -$A", True),
+                             ("D=--; python -m agent_tools batch --prs 1,2 ${D}apply", True),
+                             ("python -m agent_tools batch --prs 1,2 --`echo apply`", True),
+                             ("python -m agent_tools batch --prs $PRS --project havne", False),
                              ("python -m agent_tools batch --project havne", False),
                              ("python -m agent_tools turn --apply-later", False)):
             for tool in ("Bash", "PowerShell"):

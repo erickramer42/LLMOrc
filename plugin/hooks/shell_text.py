@@ -1,5 +1,6 @@
-"""The text of a shell command that runs, read the way the shell reads it: line continuations joined, quoted text that holds whitespace, heredoc bodies fed to a non-shell command, here-strings and comments blanked, an empty quote pair inside a word dropped and a quoted word's `;`, `&` and `|` blanked; quoted words, a quoted command word, `$(...)`, backticks, `bash -c`, `cmd /c` and `eval` strings (each read as the shell that runs it reads it), text piped or process-substituted into a shell, wsl targets and shell heredocs stay. read() adds texts that only widen what a rule sees: substitutions moved after their command, `&` and `|` redirects blanked, git calls spelled `git <subcommand>`."""
+"""The text of a shell command that runs, read the way the shell reads it: line continuations joined, quoted text that holds whitespace, heredoc bodies fed to a non-shell command, here-strings and comments blanked, an empty quote pair inside a word dropped and a quoted word's `;`, `&` and `|` blanked; quoted words, a quoted command word, `$(...)`, backticks, `bash -c`, `cmd /c` and `eval` strings (each read as the shell that runs it reads it), text piped or process-substituted into a shell, wsl targets and shell heredocs stay. read() adds texts that only widen what a rule sees: substitutions moved after their command, `&` and `|` redirects blanked, git calls spelled `git <subcommand>`, a PowerShell -EncodedCommand decoded, and, when a command may hand code to an interpreter, a runner, a variable or a file it writes, every quoted word and heredoc body read as code."""
 
+import base64
 import bisect
 import functools
 import re
@@ -21,7 +22,13 @@ STOPS = re.compile(r"[;\n]|(?<![|<>])&(?!>)")
 LETTERS = re.compile(r"[a-z]*", re.I)
 HEREDOC_START = re.compile(r"<<(-?)[ \t]*")
 WORD_END = frozenset(" \t\r\n;&|<>()")
-CMD_FLAGS = frozenset(["/c", "//c", "/k", "//k"])
+CMD_FLAGS = frozenset(["/c", "//c", "/k", "//k", "/r", "//r"])
+COMMENT_AFTER = frozenset(" \t\r\n;&|(")
+PAREN_COMMENT_AFTER = COMMENT_AFTER | {")"}
+CASE_LEADS = frozenset(["then", "do", "else", "elif", "if", "while", "until", "{", "!", "time"])
+CASE_WORD = re.compile(r"case(?=[ \t\n])")
+ESAC_WORD = re.compile(r"esac(?=[\s;&|()]|$)")
+LAST_WORD = re.compile(r"(\S+)[ \t]*$")
 REDIRECT = re.compile(r"(?:\d+|\*)?(?:[<>]&(?:\d+-?|-)?|&>>?)|>\|")
 HERE_STRING = re.compile(r"@(['\"])[ \t]*\r?\n")
 CONTINUATION = re.compile(r"\\\r?\n")
@@ -58,12 +65,12 @@ class TooDeep(Exception):
 def _nest(scan):
     """A scanner that recurses into the constructs it passes, counted, so one nested past MAX_DEPTH raises TooDeep."""
     @functools.wraps(scan)
-    def counted(text: str, i: int) -> int:
+    def counted(text: str, i: int, *more) -> int:
         _LEVEL[0] += 1
         try:
             if _LEVEL[0] > MAX_DEPTH:
                 raise TooDeep()
-            return scan(text, i)
+            return scan(text, i, *more)
         finally:
             _LEVEL[0] -= 1
     return counted
@@ -237,18 +244,101 @@ def _ps_unescape(text: str) -> str:
     return PS_TICK.sub(_ps_one, text)
 
 
+def _comment_at(text: str, i: int, start: int, after: frozenset, escape: str = "\\", glued: bool = False) -> bool:
+    """Whether the `#` at text[i] starts a comment: it starts a word, so the character before it, once line continuations
+    are joined, is a blank or separator in after that no escape quotes (`\\ #` and `\\;#` are words), or it is the first
+    of the text (glued: the text is a quoted part joined to a word before it, as `a"#b"`, so it is not)."""
+    j = i
+    while True:
+        if j - 2 >= start and text[j - 2:j] == escape + "\n":
+            j -= 2
+        elif j - 3 >= start and text[j - 3:j] == escape + "\r\n":
+            j -= 3
+        else:
+            break
+    if j <= start:
+        return not glued
+    if text[j - 1] not in after:
+        return False
+    k = j - 1
+    while k - 1 >= start and text[k - 1] == escape:
+        k -= 1
+    return (j - 1 - k) % 2 == 0
+
+
+def _case_opens(text: str, i: int, start: int) -> bool:
+    """Whether the `case` at text[i] is a command word that opens a case statement: first in its command, or after a
+    reserved word such as then or do, so each `)` closing one of its patterns does not close a parenthesis."""
+    if not CASE_WORD.match(text, i) or i > start and text[i - 1] not in COMMENT_AFTER:
+        return False
+    before = text[start:i].rstrip(" \t")
+    if not before or before[-1] in ";&|(\n":
+        return True
+    last = LAST_WORD.search(before)
+    return bool(last) and last.group(1) in CASE_LEADS
+
+
 @functools.lru_cache(maxsize=8192)
 @_nest
-def _paren_end(text: str, i: int) -> int:
-    """The index of the parenthesis closing the one just before i, or -1."""
-    depth, pending = 1, []
+def _brace_end(text: str, i: int, powershell: bool = False) -> int:
+    """The index of the `}` closing a `${` whose text starts at i, or -1: PowerShell's ends at the first one no backtick
+    escapes; bash's passes quotes, substitutions and nested `${...}` whole, so a `)` or `#` inside it is a word's."""
+    if powershell:
+        while i < len(text):
+            if text[i] == "`":
+                i += 2
+                continue
+            if text[i] == "}":
+                return i
+            i += 1
+        return -1
     while i < len(text):
         c = text[i]
         if c == "\\":
             i += 2
             continue
-        if c in "'\"" or text.startswith("$'", i):
-            end = _ansi_end(text, i + 2) if c == "$" else _quote_end(text, i, False)
+        if c in "'\"`" or text.startswith("$(", i) or text.startswith("${", i):
+            end = (text.find("'", i + 1) if c == "'" else _quote_end(text, i, False) if c == '"'
+                   else _backtick_end(text, i + 1) if c == "`" else _paren_end(text, i + 2) if text[i + 1] == "("
+                   else _brace_end(text, i + 2))
+            if end < 0:
+                return -1
+            i = end
+        elif c == "}":
+            return i
+        i += 1
+    return -1
+
+
+@functools.lru_cache(maxsize=8192)
+@_nest
+def _paren_end(text: str, i: int) -> int:
+    """The index of the parenthesis closing the one just before i, or -1. Quotes, backticks, `${...}`, comments and heredoc
+    bodies are passed whole, and a `)` ending a pattern of a case statement inside closes nothing, so a `)` in any of them
+    does not end the substitution early; a `#` after a `)` is taken as a comment, so one that is a word's reads longer."""
+    depth, pending, start, cases = 1, [], i, []
+    while i < len(text):
+        c = text[i]
+        if c == "\\":
+            i += 2
+            continue
+        if c == "#" and _comment_at(text, i, start, PAREN_COMMENT_AFTER):
+            newline = text.find("\n", i)
+            if newline < 0:
+                return -1
+            i = newline
+            continue
+        if c == "c" and _case_opens(text, i, start):
+            cases.append(depth)
+            i += 4
+            continue
+        if c == "e" and cases and cases[-1] == depth and ESAC_WORD.match(text, i) and (i == start or text[i - 1] in PAREN_COMMENT_AFTER):
+            cases.pop()
+            i += 4
+            continue
+        if c in "'\"`" or text.startswith("$'", i) or text.startswith("${", i):
+            end = (_ansi_end(text, i + 2) if text.startswith("$'", i) else _brace_end(text, i + 2) if c == "$"
+                   else _backtick_end(text, i + 1) if c == "`" else _quote_end(text, i, False))
             if end < 0:
                 return -1
             i = end
@@ -271,7 +361,7 @@ def _paren_end(text: str, i: int) -> int:
             pending = []
         elif c == "(":
             depth += 1
-        elif c == ")":
+        elif c == ")" and not (cases and cases[-1] == depth):
             depth -= 1
             if depth == 0:
                 return i
@@ -441,10 +531,12 @@ class _Seen:
 
 class _Scan:
     def __init__(self, text: str, powershell: bool, targets: bool, expand_live: bool = False, all_live: bool = False,
-                 unescape: bool = False, lift: bool = False, cmd: bool = False, joined: bool = False):
+                 unescape: bool = False, lift: bool = False, cmd: bool = False, joined: bool = False, glued: bool = False,
+                 wide: bool = False):
         self.s, self.ps, self.targets, self.unescape = text, powershell, targets, unescape
         self.expand_live, self.all_live = expand_live or all_live, all_live
-        self.lift, self.cmd, self.joined = lift, cmd, joined
+        self.lift, self.cmd, self.joined, self.glued, self.wide = lift, cmd, joined, glued, wide
+        self.brace_end, self.ticks = -1, 0
         self.lifted: List[str] = []
         self.extras: List[Tuple[str, int]] = []
         self.substituted = self.coded = False
@@ -470,13 +562,15 @@ class _Scan:
         self.emit(self.s[start:])
         self.i = len(self.s)
 
-    def sub(self, text: str, expand: bool = False, everything: bool = False, mode: str = "", nested: bool = False) -> str:
+    def sub(self, text: str, expand: bool = False, everything: bool = False, mode: str = "", nested: bool = False,
+            glued: bool = False) -> str:
         """The live text of code inside the command, read as the shell of mode reads it ("ps", "cmd" or "sh"; "" for this
         one); a quote it leaves open keeps its rest as written but does not mark the command open, since a quoted string
-        is read as code by its words alone. nested: the code is a substitution's, so the extras it finds sit a level deeper."""
+        is read as code by its words alone. nested: the code is a substitution's, so the extras it finds sit a level deeper;
+        glued: the code is a quoted part joined to a word before it, so a `#` it starts with is that word's."""
         ps, cmd = (mode == "ps", mode == "cmd") if mode else (self.ps, self.cmd)
-        scan = _Scan(text, ps, self.targets, expand or self.expand_live, everything, self.unescape, self.lift, cmd,
-                     self.joined)
+        scan = _Scan(text, ps, self.targets, expand or self.expand_live, everything or self.wide, self.unescape, self.lift,
+                     cmd, self.joined, glued, self.wide)
         if self.joined:
             scan.walk()
             found = "".join(scan.out)
@@ -496,7 +590,8 @@ class _Scan:
         mode = "" if self.all_live or self.seen.has("eval") else self.seen.shell_mode()
         if ps_quoted and mode in ("sh", "cmd"):
             text = _ps_unescape(text)
-        return self.sub(text, True, mode=mode)
+        glued = self.i > 0 and self.s[self.i - 1] not in WORD_END
+        return self.sub(text, True, mode=mode, glued=glued)
 
     def code_string(self, quote: str, text: str, close: str, ps_quoted: bool = False) -> None:
         """A string the shell runs, its code between newlines, or with joined its code alone, as eval joins the parts of a
@@ -608,7 +703,8 @@ class _Scan:
         if self.string_is_code(end + 1):
             code = inner if self.ps else re.sub(r'\\(["\\$`])', r"\1", inner)
             self.code_string('"', code, '"', self.ps)
-            self.extras += [(code, 1) for code in _substitutions(inner, self.ps)]
+            if not self.cmd:
+                self.extras += [(code, 1) for code in _substitutions(inner, self.ps)]
         elif self.string_is_target():
             self.emit(s[i:end + 1])
         elif not self.targets and ("$(" in inner or "`" in inner and not self.ps) and not self.literal_space(inner):
@@ -762,8 +858,11 @@ class _Scan:
         return "".join(parts)
 
     def comment(self) -> None:
+        """A comment, to its line's end, or inside an open backtick to the backtick closing it, as bash ends it there."""
         end = self.s.find("\n", self.i)
-        self.i = len(self.s) if end < 0 else end
+        end = len(self.s) if end < 0 else end
+        tick = _backtick_end(self.s, self.i) if self.ticks % 2 else -1
+        self.i = tick if 0 <= tick < end else end
 
     def shell_ahead(self, i: int) -> bool:
         """Whether a shell or eval word follows i on its line."""
@@ -777,7 +876,7 @@ class _Scan:
         return self.shells[k][1] <= (self.lines[j] if j < len(self.lines) else len(self.s))
 
     def heredoc(self, head: _Head) -> None:
-        shell = self.seen.has("shell") or self.seen.has("eval") or self.shell_ahead(head.end)
+        shell = self.wide or self.seen.has("shell") or self.seen.has("eval") or self.shell_ahead(head.end)
         self.pending.append((head.word, head.tabs, head.quoted, shell))
         self.emit("<<" + " " * (head.end - self.i - 2))
         self.i = head.end
@@ -796,9 +895,9 @@ class _Scan:
             if shell or end == len(s):
                 self.emit(self.sub(body) + "\n")
             elif not quoted:
-                self.emit(self.blanked_body(body) + "\n")
+                self.emit(self.blanked_body(CONTINUATION.sub("", body)) + "\n")
             if shell and not quoted:
-                self.extras += [(code, 1) for code in _substitutions(body, self.ps)]
+                self.extras += [(code, 1) for code in _substitutions(CONTINUATION.sub("", body), self.ps)]
             self.i = after
         self.pending = []
 
@@ -814,9 +913,16 @@ class _Scan:
                 i = hit[1]
         return "".join(found)
 
+    def brace_ahead(self) -> int:
+        """The index of the `}` closing the `${` at self.i, -1 when none does, or NESTED for a PowerShell one spanning a line,
+        which is read as plain text (a `#` in it a comment), the reading that refuses more."""
+        end = _brace_end(self.s, self.i + 2, self.ps)
+        return NESTED if self.ps and end >= 0 and "\n" in self.s[self.i:end] else end
+
     def comment_start(self) -> bool:
-        """A `#` that starts a comment; cmd has none."""
-        return not self.cmd and (self.i == 0 or self.s[self.i - 1] in " \t\n;&|(")
+        """A `#` that starts a comment: at a word's start, not after an escape or inside `${...}`; cmd has none."""
+        return (not self.cmd and self.i >= self.brace_end
+                and _comment_at(self.s, self.i, 0, COMMENT_AFTER, "`" if self.ps else "\\", self.glued))
 
     def arithmetic_ahead(self, c: str) -> bool:
         if self.ps or self.cmd:
@@ -832,7 +938,8 @@ class _Scan:
         here = _head(s, self.i) if c == "<" and not self.ps and not self.cmd else None
         if self.arithmetic_ahead(c):
             self.arithmetic()
-        elif c in "<>" and s.startswith("(", self.i + 1) and not self.ps and (self.seen.has("shell") or self.seen.has("eval")):
+        elif (c in "<>" and s.startswith("(", self.i + 1) and not self.ps
+              and (self.seen.has("shell") or self.seen.has("eval") or self.wide)):
             self.process_substitution()
         elif s.startswith("<<<", self.i):
             self.emit("<<<")
@@ -843,6 +950,14 @@ class _Scan:
             self.i += 1
         elif (s.startswith("$(", self.i) or c == "`" and not self.ps) and self.code_expansion():
             self.code_substitution()
+        elif c == "$" and s.startswith("${", self.i) and not self.cmd and self.brace_ahead() != NESTED:
+            end = self.brace_ahead()
+            if end < 0:
+                self.rest(self.i)
+                return
+            self.brace_end = max(self.brace_end, end)
+            self.emit("${")
+            self.i += 2
         elif c == "#" and self.comment_start():
             self.comment()
         elif here:
@@ -856,6 +971,7 @@ class _Scan:
         else:
             plain = PLAIN.match(s, self.i)
             piece = plain.group() if plain else c
+            self.ticks += piece == "`" and not self.ps and not self.cmd
             self.emit(piece.replace("&>", "& >") if self.cmd else piece)
             self.i += len(piece)
 
@@ -951,7 +1067,90 @@ def git_calls(text: str) -> str:
     return "".join(out) + text[last:]
 
 
+AT_COMMAND = (r"(?:^|[\n;&|({`!]|\b(?:then|do|else|elif|if|while|until|exec|command|time|builtin|sudo|doas|env|nohup|xargs)"
+              r"[ \t])[ \t]*(?:\w+=[^\s;&|]*[ \t]+)*[\"']?(?:[\w.:~-]*[/\\])*")
+WRAPPED = re.compile(
+    AT_COMMAND + r"(?:python[\d.]*|pythonw|py|pypy[\d.]*|node(?:js)?|deno|bun|perl|ruby|php|lua(?:jit)?|rscript|r|osascript)"
+    r"(?:\.exe)?[\"']?[ \t][^\n;&|]*?(?<=\s)(?:-[a-z]*[ceEr]|-p|--(?:eval|print|command|run|execute))(?![\w-])"
+    "|" + AT_COMMAND + r"(?:tclsh[\d.]*|wish[\d.]*|expect|awk|gawk|mawk|nawk|busybox|sed|gsed|vim?|nvim|ex|view|make|gmake"
+    r"|trap|ssh|xargs|parallel|watch|start-process|start|saps|runas|schtasks|at|crontab|read|readarray|mapfile)"
+    r"(?:\.exe)?[\"']?(?![\w.-])"
+    "|" + AT_COMMAND + r"(?:su|runuser|script|flock|npm|npx|pnpm|yarn)(?:\.exe)?[\"']?[ \t][^\n;&|]*?(?<=\s)"
+    r"(?:-[a-z]*c|--(?:command|call|shell))(?![\w-])"
+    r"|(?<![\w.$-])env(?:\.exe)?[ \t][^\n;&|]*?(?<=\s)(?:-[a-z]*S|--split-string)"
+    r"|(?-i:\b(?:PROMPT_COMMAND|BASH_ENV|ENV|GIT_EXTERNAL_DIFF|GIT_SSH(?:_COMMAND)?|GIT_(?:PAGER|EDITOR|SEQUENCE_EDITOR|ASKPASS)"
+    r"|SSH_ASKPASS|PAGER|EDITOR|VISUAL|LESSOPEN|GIT_CONFIG_PARAMETERS)\b)"
+    r"|\$\{?(?:SHELL|COMSPEC|BASH)\b|%COMSPEC%"
+    r"|\b(?:alias|pager|filter|difftool|mergetool|diff|merge|credential)\.\w"
+    r"|\bcore\.(?:pager|sshcommand|editor|fsmonitor|hookspath|askpass)\b|\bsequence\.editor\b|\binteractive\.difffilter\b"
+    r"|\bgpg\.program\b|\bremote\.[^\s=]*\.(?:uploadpack|receivepack)\b"
+    r"|\bgit\b[^\n;&|]*\b(?:rebase\b[^\n;&|]*\s(?:-[a-z]*x|--exec)\b|submodule\b[^\n;&|]*\bforeach\b|bisect\s+run\b)"
+    "|" + AT_COMMAND + r"(?:\$[\w{(\n]|`(?![\s;&|)`]|$))"
+    r"|\b(?:eval|iex|invoke-expression|source)\b[^\n;&|]*[$`]|&[ \t]*[\"']?\$"
+    r"|(?<![\w.$-])(?:source|\.)[ \t]+[<>]\("
+    r"|\d<<|<&[ \t]*\d|<<[^\n]*\|[ \t]*\r?\n|\(\)[ \t]*\{|\bfunction\s"
+    r"|(?<![\w.$-])cmd(?:\.exe)?\b[^\n;&|]*\s//?r\b", re.I)
+WRITTEN = re.compile(r"""(?:\d?>>?\|?|\btee(?:\s+-a)?|\b(?:set-content|add-content|out-file|cp|mv|install)\b[^\n;&|]*?)\s*["']?"""
+                     r"""([\w.~:/\\-]+)""", re.I)
+ENCODED = re.compile(r"""(?i)\b(?:pwsh|powershell)(?:\.exe)?\b[^\n;&|]*?\s[-/](?:e|ec|en\w*)(?:[ \t]+|:)["']?([^\s"';&|]*)""")
+
+
+def _wide(texts: Tuple[str, ...], powershell: bool) -> bool:
+    """Whether the live text (quoted messages blanked) may hand code to something that runs it where the readings do not
+    look: an interpreter's or runner's code argument, a variable or substitution run as code, a hook a variable or git
+    setting names, heredoc text moved through a pipe, a group, a read loop, a function or a descriptor, or a file the
+    command writes and then names again; such a command is read again with every quoted word and heredoc body as code."""
+    for text in texts:
+        text = text.replace("`", " ") if powershell else text
+        if WRAPPED.search(text) or "<<" in text and SHELL_OR_EVAL.search(text):
+            return True
+        for found in WRITTEN.finditer(text):
+            name = found.group(1).replace("\\", "/").rsplit("/", 1)[-1]
+            if len(name) > 1 and name.lower() not in ("null", "nul", "dev", "-") and name in text[found.end():]:
+                return True
+    return False
+
+
+def _encoded(texts: Tuple[str, ...]) -> Tuple[List[str], bool]:
+    """The code of each PowerShell -EncodedCommand in the live text, decoded, and whether every one decoded."""
+    found, ok = [], True
+    for text in texts:
+        for hit in ENCODED.finditer(text):
+            try:
+                found.append(base64.b64decode(hit.group(1), validate=True).decode("utf-16-le"))
+            except (ValueError, UnicodeDecodeError):
+                ok = False
+    return found, ok
+
+
 def read(command: str, powershell: bool = False) -> Reading:
+    """read_plain's reading, with two more where the shell may run code it does not show: when the command may hand code to
+    an interpreter, a runner, a variable or a file it writes (_wide), every quoted word and heredoc body read as code too;
+    and each PowerShell -EncodedCommand decoded and read, one that does not decode leaving the command unread."""
+    reading = read_plain(command, powershell)
+    if reading.deep:
+        return reading
+    texts, closed = list(reading.texts), reading.closed
+    first = reading.texts[:2]
+    codes, decoded = _encoded(first)
+    closed = closed and decoded
+    if _wide(first, powershell):
+        try:
+            scans = [_Scan(command, powershell, False, all_live=True, unescape=unescape, wide=True) for unescape in (False, True)]
+            wide = [scan.run() for scan in scans]
+        except TooDeep:
+            return Reading(reading.texts, False, True)
+        texts += wide + [git_calls(bare(text)) for text in wide]
+        codes += [code for scan in scans for code, _ in scan.extras]
+    for code in codes:
+        more = read_plain(code, powershell)
+        if more.deep:
+            return Reading(tuple(dict.fromkeys(texts + list(more.texts))), False, True)
+        texts += more.texts
+    return Reading(tuple(dict.fromkeys(texts)), closed)
+
+
+def read_plain(command: str, powershell: bool = False) -> Reading:
     """The live texts of _read, and of each substitution the shell expands in a string it then runs as code or in an
     unquoted heredoc body fed to a shell (where quotes inside do not stop it), each read on its own as a separate command,
     so these only add texts. Each distinct code is read once, at the depth of the substitutions around it; when they
