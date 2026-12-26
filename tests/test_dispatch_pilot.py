@@ -494,6 +494,19 @@ class Retry(unittest.TestCase):
                 self.assertEqual("has unpushed commits" in out, kept)
                 self.assertEqual(rec["state"], "unfinished" if kept else "failed")
 
+    def test_a_fix_retry_whose_tree_git_cannot_count_is_kept_and_says_git_could_not_say(self):
+        tree = self.root / "kept-unreadable"
+        tree.mkdir()
+        rec = job(state="failed", pr=7, worktree=str(tree), round=0)
+
+        def run(cmd, **kw):
+            if "rev-list" in cmd:
+                return completed("", 128) if str(tree) in cmd else completed("3\n")
+            return completed("")
+        out = dispatch_retry.start(self.cfg, FakeHub(raw_pull()), rec, [rec], self.notify, self.popen, run)
+        self.assertIn("git could not say it has none", out)
+        self.assertEqual(rec["state"], "unfinished")
+
     def test_fill_reports_a_lost_job_and_retries_it_unless_its_own_gate_holds(self):
         for held, want in ((None, [("lost", "lost", None), ("running", None, "fresh")]),
                            ("the build slot is held by other-tree 3m", [("lost", "lost", None)])):
