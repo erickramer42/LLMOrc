@@ -143,9 +143,10 @@ def start(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatc
           popen: Callable = subprocess.Popen, run: Callable = subprocess.run) -> str:
     """One retry of a faulted job, or its block when it was retried before; a job paused at its wall or token budget, one with
     a pull request stopped on uncommitted work, or one whose lost, failed or tool-stopped round left uncommitted work, is
-    continued once in its own worktree instead (never a
-    safety job with a pull request, whose push would void its cold read); a job with a pull request whose lineage is at its
-    round cap is blocked instead of any of these; what happened, said in a line."""
+    continued once in its own worktree instead (never a safety job with a pull request, whose push would void its cold
+    read); a lost or failed safety job with a pull request and a clean kept tree gets its one fix round there instead
+    (`_safety_round`); a job with a pull request whose lineage is at its round cap is blocked instead of any of these;
+    what happened, said in a line."""
     if rec.get("pr") and dispatch_cap.reached(cfg, records, rec["item"]):
         return dispatch_cap.block(cfg, rec, notify, hub)
     if lock_due(rec):
@@ -163,6 +164,8 @@ def start(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatc
     due = "tool" if rec.get("stop") == "tool" else rec["state"] if rec["state"] in ENDS else None
     if rec["safety"] and rec.get("pr"):
         due = None
+        if rec["state"] in ENDS and kept and Path(kept).is_dir() and not held:
+            return _safety_round(cfg, hub, rec, records, notify, popen, run)
     if due and held == dispatch_job.UNCOMMITTED and not continued(records, rec["item"]):
         return _continue(cfg, hub, rec, records, notify, popen, run, due)
     if retried(records, rec):
@@ -198,6 +201,22 @@ def start(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatc
 LOCK_BLOCK = "build_lock"
 
 
+def safety_round_spent(records: List[dict], rec: dict) -> bool:
+    """Whether the item had its automatic safety fix round at the record's head already."""
+    head = rec.get("head") or ""
+    return any(r["item"] == rec["item"] and "safety_round" in r and (r["safety_round"] or "") == head for r in records)
+
+
+def _safety_round(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatch_run.Notify, popen: Callable,
+                  run: Callable) -> str:
+    """The one automatic fix round of a lost or failed safety job with a pull request, in its kept tree, which is clean: at
+    most once per head, and never disarmed, armed or marked ready, since the arm is the owner's; a second fault, the round
+    itself faulting or a head that had its round, is blocked."""
+    if rec.get("safety_round") is not None or retried(records, rec) or safety_round_spent(records, rec):
+        return block(cfg, rec, notify, records)
+    return _continue(cfg, hub, rec, records, notify, popen, run, rec["state"], safety_round=rec.get("head") or "")
+
+
 def lock_due(rec: dict) -> bool:
     """Whether the record is a block on the build lock that fill retries once the lock is free, in its kept worktree."""
     return (rec["state"] == "blocked" and rec.get("transient") == LOCK_BLOCK and bool(rec.get("worktree"))
@@ -214,8 +233,8 @@ def _continue(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dis
     """The item's one automatic round in the worktree that holds its work, after a wall or token stop (none for a job that left
     no commit and no uncommitted file), after a round with a pull request that ended with uncommitted work, or after a tool
     stop or a lost or failed round that left uncommitted work; a job with
-    a pull request continues as a fix round on it, disarmed first, and what a paused round said is left goes to the new
-    round. The caller holds the start lock and has passed the start gate."""
+    a pull request continues as a fix round on it, disarmed first unless it is a safety one, whose arm is the owner's, and
+    what a paused round said is left goes to the new round. The caller holds the start lock and has passed the start gate."""
     after = AFTER.get(stop, f"its {stop} budget")
     if rec["state"] == "stopped" and stop in PAUSES and not _ahead(cfg, rec, run):
         return f"{rec['item']}: not continued after {after}: its branch has no commit"
@@ -228,7 +247,7 @@ def _continue(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dis
         dispatch_run.notice(cfg, rec, notify)
         dispatch_state.write(cfg.state_dir, rec)
         return f"{rec['item']}: not continued after {after}: the trunk changed its files ({', '.join(moved[:5])})"
-    if rec.get("pr"):
+    if rec.get("pr") and not rec["safety"]:
         try:
             dispatch_end.disarm_confirmed(hub, rec["pr"])
         except dispatch_end.NotUnarmed as exc:

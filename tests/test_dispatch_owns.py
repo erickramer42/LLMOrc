@@ -213,6 +213,66 @@ class KeptWork(Base):
         self.assertEqual(dispatch_retry.paused([out]), [out])
 
 
+class SafetyRound(Base):
+    """A lost or failed safety job with a pull request gets one automatic fix round in its clean kept tree, at most once
+    per head, and the round never disarms, arms or marks it ready."""
+
+    def lost(self, **kw):
+        return job(**{"state": "lost", "fault": "lost", "pr": 7, "head": HEAD, "safety": True, "intent": "keep x",
+                      "worktree": str(self.tree), **kw})
+
+    def no_pull_writes(self, hub):
+        self.assertFalse([c for c in hub.calls if c.split()[0] in ("arm", "disarm", "ready", "draft")], hub.calls)
+
+    def test_a_clean_tree_gets_one_fix_round_there_never_disarmed(self):
+        for state in ("lost", "failed"):
+            with self.subTest(state):
+                self.cfg = make_config(self.root, state_dir=self.root / state)
+                self.popen.reset_mock()
+                hub = FakeHub(raw_pull(armed=self.cfg.owner))
+                recs = self.retry([self.lost(state=state, fault=state)], hub, dirty=False)
+                new = recs[-1]
+                self.assertEqual((new["kind"], new["retry"], new["continued"], new["safety_round"], new["prev_worktree"], new["pr"]),
+                                 ("fix", "reuse", state, HEAD, str(self.tree), 7))
+                self.assertEqual(self.popen.call_count, 1)
+                self.no_pull_writes(hub)
+                self.assertIn(dispatch_job.SAFETY_ROUND, dispatch_job.fix_lead(self.cfg, new))
+
+    def test_a_dirty_tree_gets_no_round(self):
+        recs = self.retry([self.lost()], FakeHub(raw_pull()), dirty=True)
+        self.assertEqual((len(recs), recs[-1]["state"], self.popen.call_count), (1, "unfinished", 0))
+
+    def test_no_second_round_at_a_head(self):
+        cases = [
+            ("the round itself faulted", [self.lost(), self.lost(kind="fix", round=1, retry="reuse", continued="lost", safety_round=HEAD)]),
+            ("a later round faulted at the same head",
+             [self.lost(state="draft", fault=None, kind="fix", round=1, retry="reuse", continued="lost", safety_round=HEAD),
+              self.lost(kind="fix", round=2, state="failed", fault="failed")]),
+        ]
+        for name, records in cases:
+            with self.subTest(name):
+                self.cfg = make_config(self.root, state_dir=self.root / name.replace(" ", "-"))
+                self.popen.reset_mock()
+                hub = FakeHub(raw_pull())
+                recs = self.retry(records, hub, dirty=False)
+                self.assertEqual((len(recs), recs[-1]["state"], self.popen.call_count), (len(records), "blocked", 0))
+                self.no_pull_writes(hub)
+        self.cfg = make_config(self.root, state_dir=self.root / "a-new-head")
+        moved = [self.lost(state="draft", fault=None, kind="fix", round=1, retry="reuse", continued="lost", safety_round=HEAD),
+                 self.lost(kind="fix", round=2, state="failed", fault="failed", head=NEXT)]
+        self.assertEqual(self.retry(moved, FakeHub(raw_pull(head=NEXT)), dirty=False)[-1]["safety_round"], NEXT)
+
+    def test_the_rounds_end_arms_nothing_and_marks_nothing_ready(self):
+        hub = FakeHub(raw_pull())
+        new = self.retry([self.lost()], hub, dirty=False)[-1]
+        for draft in (True, False):
+            with self.subTest(draft=draft):
+                hub = FakeHub(raw_pull(draft=draft))
+                with mock.patch.object(dispatch_run.dispatch_end, "others", return_value=[]):
+                    dispatch_run._finish(self.cfg, hub, dict(new), HEAD, self.git(dirty=False))
+                self.no_pull_writes(hub)
+
+
 class Causes(Base):
     def test_a_second_fault_keeps_what_the_round_ended_on(self):
         first = job(state="failed", fault="failed")
