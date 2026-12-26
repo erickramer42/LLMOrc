@@ -14,6 +14,7 @@ sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _HERE]
 sys.path.insert(0, str(_HERE.parents[1]))
 
 from plugin.hooks import common  # noqa: E402
+from tasks import profile_pin  # noqa: E402
 
 HASH_CHARS = 16
 PREFIX_CHARS = 40
@@ -55,7 +56,10 @@ def _drop_legacy(ns: argparse.Namespace) -> None:
 def remember(ns: argparse.Namespace, deny_file: Optional[Path]) -> None:
     """Records the deny file a config that loaded names (None: it names none), rewriting the record only when it changed
     and then removing one under the older name; a record that cannot be written is skipped and its scratch file removed, since the hook's own answer never depends on
-    it. Never raises."""
+    it. A runtime snapshot never writes it: the record is shared with the main checkout's hooks, and a snapshot's config is
+    its pinned copy read beside the live file, not the live file alone (tasks/profile_pin.py). Never raises."""
+    if profile_pin.in_snapshot():
+        return
     scratch = None
     try:
         where = path_for(ns)

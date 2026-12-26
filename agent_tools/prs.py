@@ -8,7 +8,7 @@ from pathlib import Path
 from agent_tools import review
 from agent_tools.logtext import shorten
 from agent_tools.runlog import fit
-from tasks import dispatch_config, dispatch_state, post_text, pr_escalate, pr_pair, pr_watch, text_stand_in
+from tasks import dispatch_config, dispatch_state, post_text, pr_escalate, pr_pair, pr_watch, profile_pin, text_stand_in
 from tasks.board import FAILED, Board, TaskError, records_dir
 from tasks.pr_actions import AUTHOR, CHECKS, OWNER, REVIEWER
 from tasks.pr_github import Checks, GitHub
@@ -108,7 +108,7 @@ def resolve(repo: str | None, name: str | None):
         return proj.github, proj
     path = projects_path()
     try:
-        entries = (json.loads(path.read_text(encoding="utf-8")).get("projects", {})
+        entries = (json.loads(profile_pin.read_path(path).read_text(encoding="utf-8")).get("projects", {})
                    if path.is_file() else {})
         names = [n for n, e in entries.items() if isinstance(e, dict) and e.get("github") == repo]
         return repo, (load_project(names[0]) if names else None)

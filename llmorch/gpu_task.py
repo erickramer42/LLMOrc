@@ -10,6 +10,8 @@ import sys
 from pathlib import Path
 from typing import Callable, Iterator, Optional
 
+from tasks import profile_pin
+
 ENV = "LLMORCH_TAKE_GPU"
 KEY = "tribunal_task"
 TIMEOUT_S = 60
@@ -21,7 +23,7 @@ def task_name(project: str, path: Optional[Path] = None) -> Optional[str]:
     """The project's tribunal_task in projects.json, or None."""
     path = Path(path or os.environ.get("LLMORCH_PROJECTS_FILE") or PROJECTS_FILE)
     try:
-        name = json.loads(path.read_text(encoding="utf-8"))["projects"][project].get(KEY)
+        name = json.loads(profile_pin.read_path(path).read_text(encoding="utf-8"))["projects"][project].get(KEY)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
     return name.strip() if isinstance(name, str) and name.strip() else None

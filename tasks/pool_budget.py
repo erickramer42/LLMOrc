@@ -247,7 +247,7 @@ def pool_entry(board: Board, project: str):
     """The project's pool entry as written; raises ProjectError when it has none."""
     path = Path(board.projects_file or projects_path())
     try:
-        entry = json.loads(path.read_text(encoding="utf-8"))["projects"][project]["pool"]
+        entry = json.loads(profile_pin.read_path(path).read_text(encoding="utf-8"))["projects"][project]["pool"]
     except (OSError, ValueError, KeyError, TypeError):
         entry = None
     if entry is None:

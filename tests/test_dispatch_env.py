@@ -225,6 +225,30 @@ class DenyRules(unittest.TestCase):
                 found = [r.id for r in deny_rules.hits(rules, {"tool_name": tool, "tool_input": {key: value}})]
                 self.assertTrue({"job-no-action-record-shell", "job-no-action-record-edit"} & set(found), found)
 
+    def test_a_job_never_writes_its_runtime_snapshots_pinned_config_by_shell_or_edit_tool(self):
+        _, rules = self.rules()
+        tree = "X:/s/state/runtime/639248745275"
+        shell = [(f"cp evil.json {tree}/.dispatch-profile/projects-file.json", True),
+                 (f"cp -r profiles/demo {tree}\\.dispatch-profile\\demo", True),
+                 (f"echo x > {tree}/.Dispatch-Profile/demo/lanes.json", True),
+                 (f"cp evil.json {tree}/.dispatch-p*/projects-file.json", True),
+                 (f"rm {tree}/.dispatch-runtime", True), (f"ls {tree}/.dispatch-profile", True),
+                 ("grep -rn dispatch-profile tasks/", False), ("git grep -n '.dispatch-profile'", False),
+                 (f"python {tree}/scripts/run_tasks.py ci-wait --project demo", False),
+                 ("git add .dispatch-body.md", False)]
+        for command, hit in shell:
+            for tool in ("Bash", "PowerShell"):
+                with self.subTest(command=command, tool=tool):
+                    self.assertEqual("job-no-snapshot-config-shell" in self.ids(rules, tool, command), hit)
+        for path, hit in ((f"{tree}/.dispatch-profile/projects-file.json", True),
+                          ("X:\\s\\state\\runtime\\639248745275\\.dispatch-profile\\demo\\lanes.json", True),
+                          (f"{tree}/.dispatch-runtime", True), ("X:/trees/h/tasks/profile_pin.py", False),
+                          ("X:/trees/h/.dispatch-body.md", False)):
+            for tool in ("Edit", "Write", "MultiEdit"):
+                with self.subTest(path=path, tool=tool):
+                    found = [r.id for r in deny_rules.hits(rules, {"tool_name": tool, "tool_input": {"file_path": path}})]
+                    self.assertEqual("job-no-snapshot-config-edit" in found, hit)
+
     def test_ordinary_job_commands_pass(self):
         _, rules = self.rules()
         for command in PASS:
