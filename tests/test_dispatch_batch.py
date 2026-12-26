@@ -345,6 +345,68 @@ class Finish(Base):
                 self.assertEqual(len(self.pushes()), pushes)
 
 
+def git(tree, *args):
+    return subprocess.run(["git", "-C", str(tree), *args], capture_output=True, text=True, encoding="utf-8",
+                          check=True).stdout.strip()
+
+
+class Amended(Base):
+    """A member that amended the batch head: its commits replayed onto the batch head with a tree check (real git)."""
+
+    def setUp(self):
+        super().setUp()
+        origin, self.tree = self.root / "origin.git", self.root / "tree"
+        subprocess.run(["git", "init", "--quiet", "--bare", str(origin)], check=True)
+        subprocess.run(["git", "clone", "--quiet", str(origin), str(self.tree)], check=True, capture_output=True)
+        for key, value in (("user.name", "t"), ("user.email", "t@example.com"), ("commit.gpgsign", "false")):
+            git(self.tree, "config", key, value)
+        self.commit("p.txt", "p", "chore: start")
+        git(self.tree, "push", "--quiet", "origin", "HEAD:refs/heads/main")
+        self.fork = git(self.tree, "rev-parse", "HEAD")
+        self.commit("a.txt", "batch head", "feat(x): a")
+        self.batch_head = git(self.tree, "rev-parse", "HEAD")
+        git(self.tree, "push", "--quiet", "origin", f"HEAD:refs/heads/{BRANCH}")
+        git(self.tree, "fetch", "--quiet", "origin")
+        hooks = self.root / "hooks"
+        hooks.mkdir()
+        own = mock.patch("tasks.dispatch_push_guard.own_hooks", return_value=hooks)
+        own.start()
+        self.addCleanup(own.stop)
+
+    def commit(self, name, text, message, *flags):
+        (self.tree / name).write_text(text + "\n", encoding="utf-8")
+        git(self.tree, "add", name)
+        git(self.tree, "commit", "--quiet", "-m", message, *flags)
+
+    def finish(self):
+        pushed = git(self.tree, "rev-parse", "HEAD")
+        rec = member("b", "running", worktree=str(self.tree), base=BRANCH)
+        return pushed, dispatch_batch_run.finish(self.cfg, rec, pushed, subprocess.run, dispatch_run._pushed)
+
+    def test_an_amended_batch_head_is_replayed_onto_it_and_the_batch_branch_fast_forwards(self):
+        self.commit("b.txt", "member", "feat(x): b", "--amend")
+        pushed, out = self.finish()
+        self.assertEqual((out["state"], out["replayed_from"]), ("batched", pushed))
+        self.assertNotEqual(out["head"], pushed)
+        self.assertEqual(git(self.tree, "ls-remote", "origin", f"refs/heads/{BRANCH}").split()[0], out["head"])
+        self.assertEqual(git(self.tree, "rev-parse", f"{out['head']}^"), self.batch_head)
+        self.assertEqual(git(self.tree, "rev-parse", f"{out['head']}^{{tree}}"), git(self.tree, "rev-parse", f"{pushed}^{{tree}}"))
+        self.assertEqual(git(self.tree, "log", "-1", "--format=%an %s", out["head"]), "t feat(x): b")
+
+    def test_a_member_that_dropped_the_batch_heads_work_is_blocked_and_the_branch_stays(self):
+        git(self.tree, "reset", "--quiet", "--hard", self.fork)
+        self.commit("b.txt", "member", "feat(x): b")
+        pushed, out = self.finish()
+        self.assertEqual((out["state"], out["head"]), ("blocked", pushed))
+        self.assertIn("do not give its tree", out["note"])
+        self.assertEqual(git(self.tree, "ls-remote", "origin", f"refs/heads/{BRANCH}").split()[0], self.batch_head)
+
+    def test_a_member_on_top_of_the_batch_head_is_pushed_as_it_is(self):
+        self.commit("b.txt", "member", "feat(x): b")
+        pushed, out = self.finish()
+        self.assertEqual((out["state"], out["head"], "replayed_from" in out), ("batched", pushed, False))
+
+
 class Records(Base):
     def test_the_newest_record_of_a_shared_pull_request_is_its_record_not_the_highest_round(self):
         early = [member("a", "batched", minute=n, round=n, pr=5) for n in range(3)]
