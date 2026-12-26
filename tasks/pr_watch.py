@@ -27,6 +27,7 @@ from tasks import (
     pr_open_items,
     pr_owner_approval,
     pr_pair,
+    pr_pool_read,
     pr_ready,
     pr_reapprove,
     pr_repro,
@@ -346,7 +347,7 @@ def _step_after(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[
         return f"skipped: a draft{after}"
     pr_ready.after_ready(board, proj, pull)
     try:
-        line = _next(board, proj, gh, number, head)
+        line = _next(board, proj, gh, number, head, pull.get("labels") or [])
     except Attributed as exc:
         line = _attributed(board, proj, gh, number, head, exc.matches)
     line += pr_ready.step(board, proj, gh, pull)
@@ -394,7 +395,7 @@ def _ready(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
         return ""
 
 
-def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> str:
+def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str, labels: List[str] = ()) -> str:
     path = pr_review.record_path(board, proj.github, number, head)
     if not path.is_file():
         try:
@@ -404,6 +405,9 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> st
                     f"(git fetch origin pull/{number}/head)")
         return _new_head(board, proj, gh, number, head)
     record = pr_hosted.restored(json.loads(path.read_text(encoding="utf-8")))
+    reread = _pool_reread(board, proj, gh, number, labels, record)
+    if reread:
+        return reread
     if record["review"] and not text_stand_in.unposted(record) and not pr_hosted.again(board, proj.github, record):
         dismissed = pr_dismiss.step(board, proj, gh, number, path, record)
         return (_reviewed(board, proj, gh, number, head, path, record) + dismissed
@@ -513,6 +517,19 @@ def _attributed(board: Board, proj: Project, gh: GitHub, number: int, head: str,
     data.setdefault(proj.name, {})[str(number)] = digest
     path.write_text(json.dumps(data, indent=2), encoding="utf-8")
     return f"blocked: refused text in {where}; posted COMMENT at {head[:12]}"
+
+
+def _pool_reread(board: Board, proj: Project, gh: GitHub, number: int, labels: List[str],
+                 record: dict) -> str:
+    """Reads the head again, held for the pool, when the head record's posted read is one the safety gate
+    never counts (pr_pool_read.off_pool), with no new push; "" when it is not."""
+    worker = pr_pool_read.off_pool(board, proj, labels, record)
+    if not worker:
+        return ""
+    out = pr_review.submit(board, proj.name, number, gh, fresh=True, off_pool=worker)
+    held = f" held for {', '.join(out['held_for'])}" if out.get("held_for") else ""
+    return (_submitted(out, record["head"]) + held + f", replacing {record['task_id']} (read by {worker}, "
+            f"not a pool reader, on a {pr_pool_read.label_of(proj, labels)} pull request)")
 
 
 def _new_head(board: Board, proj: Project, gh: GitHub, number: int, head: str) -> str:
