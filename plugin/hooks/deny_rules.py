@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
 from plugin.hooks import common, dispatch_live, last_good, shell_text
-from plugin.hooks.deny_commands import plain_read
+from plugin.hooks.deny_hook import plain_read
 from tasks import profile_pin
 from tasks.projects import ProjectError
 

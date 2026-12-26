@@ -105,8 +105,6 @@ holds their history).
   to `eval`, `bash -c` or `iex`; `source <(...)`; a script file written and then run; heredoc text piped into a shell
   across a line break, through a read loop, a group, a function or a numbered descriptor; `cmd //r`;
   `powershell -EncodedCommand`; `ssh host "..."`; `Start-Process -ArgumentList`.
-- **#39** A conflict marker or other break in `plugin/hooks/deny_commands.py` itself exits 1, so every call runs
-  unread; a break in `deny_rules.py` or the modules it imports refuses.
 - **#40** A dispatcher job runs as the same user, so it can write a pre-push pass for its own key under
   `precheck-verdicts` and push that HEAD unchecked; the job deny rules refuse the folder's name only. A job can also
   push with `LLMORC_DIR` at a missing folder, which lets the push through unchecked. A job can also write a batch

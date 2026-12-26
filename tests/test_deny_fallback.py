@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from plugin.hooks import deny_commands, deny_rules, last_good
+from plugin.hooks import deny_hook, deny_rules, last_good
 from tests.coord_support import CoordCase, run_hook
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -248,12 +248,47 @@ class ImportTests(unittest.TestCase):
                 for cache in copy.rglob("__pycache__"):
                     shutil.rmtree(cache, ignore_errors=True)
 
+    def test_a_break_in_the_hook_itself_refuses_all_but_its_edit_and_a_merge_abort_naming_the_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp).resolve()
+            for part in ("tasks", "plugin"):
+                shutil.copytree(ROOT / part, copy / part, ignore=shutil.ignore_patterns("__pycache__"))
+            broken = copy / "plugin" / "hooks" / "deny_hook.py"
+            keep = broken.read_bytes()
+            for label, change, kind in (("conflict marker", lambda b: b"<<<<<<< HEAD\n" + b, "SyntaxError"),
+                                        ("NUL byte", lambda b: b + b"\n\x00\n", "SyntaxError"),
+                                        ("name error", lambda b: b + b"\nBROKEN = undefined_name_here\n", "NameError"),
+                                        ("gone", None, "FileNotFoundError")):
+                broken.write_bytes(change(keep)) if change else broken.unlink()
+                for tool, ti, code in (("Bash", {"command": "make"}, 2), ("Bash", {"command": "git status"}, 2),
+                                       ("Bash", {"command": "git merge --abort; rm -rf x"}, 2),
+                                       ("Edit", {"file_path": str(copy / "plugin" / "hooks" / "deny_rules.py")}, 2),
+                                       ("Edit", {"file_path": str(copy / "plugin" / "hooks" / "deny_commands.py")}, 2),
+                                       ("Bash", {"command": "git merge --abort"}, 0), ("Edit", {"file_path": str(broken)}, 0),
+                                       ("Write", {"file_path": str(broken)}, 0)):
+                    with self.subTest(label, ti=ti):
+                        done = self.hook(copy, tool, ti)
+                        self.assertEqual(done.returncode, code, done.stderr)
+                        if code:
+                            self.assertEqual(len(done.stderr.strip().splitlines()), 1, done.stderr)
+                            self.assertIn(f"deny hook's own code in {broken} does not compile or import ({kind}", done.stderr)
+                            self.assertIn(f"fix {broken}", done.stderr)
+                broken.write_bytes(keep)
+                for cache in copy.rglob("__pycache__"):
+                    shutil.rmtree(cache, ignore_errors=True)
+            self.assertEqual(self.hook(copy, "Bash", {"command": "git status"}).returncode, 0)
+
+    def test_the_entry_forwards_the_hook_names_an_older_caller_reads_from_it(self):
+        from plugin.hooks import deny_commands
+        self.assertIs(deny_commands.plain_read, deny_hook.plain_read)
+        self.assertIs(deny_commands.DenyFileError, deny_rules.DenyFileError)
+
     def test_a_name_a_package_lacks_names_its_module_without_name_from_as_before_python_3_12(self):
         hooks = ROOT / "plugin" / "hooks"
         error = ImportError(f"cannot import name 'shell_text' from 'plugin.hooks' ({hooks / '__init__.py'})",
                             name="plugin.hooks", path=str(hooks / "__init__.py"))
         self.assertIsNone(getattr(error, "name_from", None))
-        self.assertEqual(deny_commands._named_file(error), (hooks / "shell_text.py").resolve())
+        self.assertEqual(deny_hook._named_file(error), (hooks / "shell_text.py").resolve())
 
     def test_an_older_caller_still_loads_rules_through_deny_commands(self):
         probe = ("import sys; sys.path.insert(0, '.'); from plugin.hooks.deny_commands import DenyFileError, load_rules; "
@@ -269,8 +304,8 @@ class ImportTests(unittest.TestCase):
                  "if getattr(m, '__file__', None) and Path(m.__file__).resolve().is_relative_to(root))))")
         done = subprocess.run([sys.executable, "-I", "-c", probe], capture_output=True, text=True, cwd=str(ROOT), timeout=120)
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(sorted(deny_commands.HOOK_MODULES), done.stdout.split(),
-                         "set deny_commands.HOOK_MODULES to the modules the hook imports, so an edit of each passes an import error")
+        self.assertEqual(sorted(deny_hook.HOOK_MODULES), done.stdout.split(),
+                         "set deny_hook.HOOK_MODULES to the modules the hook imports, so an edit of each passes an import error")
 
 
 if __name__ == "__main__":
