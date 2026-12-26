@@ -138,7 +138,7 @@ def run(board: Board, project: str, main: str, github: Callable[[], GitHub], inb
     registered on the branch, else the project's inbox, for each new failure, one message per pull
     request; a pull request that conflicts goes to conflict(board, project, proj, pull, main, inbox) ->
     (lines, settled), one that merges goes with its results to merge(board, project, proj, pull, main, results,
-    inbox, branch) -> (lines, warnings told like failures); raises TaskError or ProjectError when the pull requests
+    inbox, branch, pulls) -> (lines, warnings told like failures); raises TaskError or ProjectError when the pull requests
     or the clone cannot be read."""
     gh = github()
     proj = pr_review.github_project(board, project)
@@ -172,7 +172,7 @@ def run(board: Board, project: str, main: str, github: Callable[[], GitHub], inb
             continue
         now = failures(results)
         if merge:
-            merged, held = merge(board, project, proj, pull, main, results, inbox, branch)
+            merged, held = merge(board, project, proj, pull, main, results, inbox, branch, pulls)
             lines += merged
             now.update(held)
         fresh = new_failures(before, now)

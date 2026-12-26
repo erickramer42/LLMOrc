@@ -213,6 +213,7 @@ class Project:
     skills: Tuple[Tuple[str, Tuple[Tuple[str, str], ...]], ...] = ()
     lane_docs: Optional[lane_docs_rule.LaneDocs] = None
     review_followups: str = "off"
+    merge_main: bool = False
     sweeps: Optional[sweeps_rule.Sweeps] = None
     live_profile: Optional[Path] = None
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
@@ -553,6 +554,7 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    skills=_skills(entry.get("skills"), name),
                    lane_docs=_lane_docs(entry.get("lane_docs"), name),
                    review_followups=_review_followups(entry.get("review_followups", "off"), name),
+                   merge_main=_flag(entry.get("merge_main", False), "merge_main", name),
                    sweeps=_sweeps(entry.get("sweeps"), name))
 
 
