@@ -332,7 +332,7 @@ class Reread(Base):
 
     def test_a_note_alone_starts_a_round_and_only_still_needs_the_extra_round(self):
         def args(**kw):
-            return SimpleNamespace(action="fix", target="7", project="demo", **{"only": [], "note": None, "extra_round": False, **kw})
+            return SimpleNamespace(action="fix", target="7", project="demo", **{"only": [], "note": None, "extra_round": False, "dry_run": False, **kw})
         self.keep(job(pr=7, head=HEAD, state="ready"))
         with mock.patch.object(dispatch.dispatch_config, "load", return_value=self.cfg), mock.patch("sys.stderr"), \
                 mock.patch.object(dispatch, "handle_pull", return_value=0) as handle:
