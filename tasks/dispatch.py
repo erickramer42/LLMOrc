@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, List, Optional
 
-from agent_tools import brief_pr, followups
+from agent_tools import brief_pr, capacity, followups
 from tasks import (
     dispatch_admit,
     dispatch_batch,
@@ -509,7 +509,9 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
         elif args.action == "m68":
             dispatch_m68.report(cfg, say, args.since, args.log, Hub(cfg.github, acts=cfg.state_dir))
         elif args.action == "nightly":
-            dispatch_nightly.report(cfg, say, notifier(cfg) if args.send else None, args.hours, Hub(cfg.github, acts=cfg.state_dir), args.log)
+            stamp = datetime.now().astimezone()
+            dispatch_nightly.report(cfg, say, notifier(cfg) if args.send else None, args.hours, Hub(cfg.github, acts=cfg.state_dir), args.log,
+                                    stamp, capacity.live_day(cfg, stamp, args.hours))
         elif args.action in ("hold-arm", "hold-fill"):
             hold_command(cfg, args.action[5:], args.target, args.why or "", say)
         elif args.action == "drop":
