@@ -670,8 +670,8 @@ class ArmHold(unittest.TestCase):
         self.assertFalse(self.handle(other, job(state="armed"))["hand_armed"])
 
     def test_an_overlap_hold_and_a_safety_pull_request_keep_their_own_states(self):
-        both = FakeHub(raw_pull(), raw_pull(number=8, files=("src/a.py",)))
-        dispatch_state.write(self.cfg.state_dir, job(item="y", pr=8))
+        both = FakeHub(raw_pull(), raw_pull(number=6, files=("src/a.py",)))
+        dispatch_state.write(self.cfg.state_dir, job(item="y", pr=6))
         self.assertEqual(self.handle(both, job())["state"], "held")
         safety = FakeHub(raw_pull(files=("src/safe/x.py",), body="Design intent: x"))
         safety.pulls[8] = raw_pull(number=8, files=("src/safe/x.py",))
