@@ -61,6 +61,19 @@ class Plan:
     route: dict | None = None
     build_paths: tuple | None = None
     pass_s: float = float(precheck_pass.WINDOW)
+    guard_paths: tuple = ()
+
+
+def guard_paths(section: dict) -> tuple:
+    """turn.batch_guard: the repository paths (a folder ends in `/`) a batch member may not change besides the verify
+    scripts' own, since a change there can mask another member's failure; none when unset."""
+    paths = section.get("batch_guard")
+    if paths is None:
+        return ()
+    if not (isinstance(paths, list) and all(isinstance(p, str) and p for p in paths)):
+        raise TurnError("turn.batch_guard is a list of repository paths (a folder ends in /): what a batch member may "
+                        "not change")
+    return tuple(paths)
 
 
 def load(proj, queue: str | None) -> tuple[Path, Plan]:
@@ -128,7 +141,7 @@ def load(proj, queue: str | None) -> tuple[Path, Plan]:
         raise TurnError("lanes.json has no status.verify_dir: set the state folder the lock lives in")
     return root, Plan(name, commands, None if passes is None else tuple(passes), dict(env), float(stale), float(floor),
                       float(wait), float(per_build), float(ramp), rules[entry.get("slot", build_slots.DEFAULT)], rules,
-                      entry.get("route"), globs, float(kept))
+                      entry.get("route"), globs, float(kept), guard_paths(section))
 
 
 def slot_rules(proj) -> dict:
@@ -370,15 +383,17 @@ def _none(key: str, run: Run) -> int:
 
 
 def _plain(argv: list[str], cwd: str, env: dict | None = None) -> tuple[int, str]:
-    """precheck's runner bounded by a timer that kills the command after PLAIN_S, not by a timed wait: a POSIX wait with
+    """precheck's runner bounded by a timer that stops the command and its whole process tree after PLAIN_S, not by a timed wait: a POSIX wait with
     a timeout polls time.sleep, which a wait for the lock owns."""
-    child = subprocess.Popen(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    timer = threading.Timer(PLAIN_S, child.kill)
+    tree = proc_tree.start(argv, cwd, env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    child = tree.child
+    timer = threading.Timer(PLAIN_S, tree.stop)
     timer.start()
     try:
         out, err = child.communicate()
     finally:
         timer.cancel()
+        tree.close()
     return child.returncode, (out + err).decode("utf-8", "replace")
 
 

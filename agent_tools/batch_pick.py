@@ -193,13 +193,18 @@ def fetch_head(root, number: int, head: str) -> bool:
     return _git(root, ["cat-file", "-e", f"{head}^{{commit}}"])[0] == 0
 
 
+def _paths(out: str) -> Tuple[str, ...]:
+    """The paths of `git diff --name-only -z`: NUL-separated and never quoted, so a non-ASCII name reads whole."""
+    return tuple(sorted(p for p in out.split("\0") if p.strip()))
+
+
 def trunk_files(root, trunk_ref: str, number: int, head: str) -> Optional[Tuple[str, ...]]:
     """The files the head changes against its merge base with the trunk, read locally; None when the head cannot be
     read here."""
     if not fetch_head(root, number, head):
         return None
-    code, out = _git(root, ["diff", "--name-only", "--no-renames", f"{trunk_ref}...{head}"])
-    return tuple(sorted(line for line in out.splitlines() if line.strip())) if code == 0 else None
+    code, out = _git(root, ["diff", "--name-only", "--no-renames", "-z", f"{trunk_ref}...{head}"])
+    return _paths(out) if code == 0 else None
 
 
 def read_prs(proj, trunk_ref: str, run=user_run) -> List[Tuple[Member, str]]:
@@ -241,8 +246,8 @@ def queued_trees(verify_dir: Optional[Path], now: Optional[float] = None) -> set
 
 def changed(path: str, trunk: str, head: str) -> Tuple[str, ...]:
     code, base = _git(path, ["merge-base", trunk, head])
-    code2, out = _git(path, ["diff", "--name-only", "--no-renames", base.strip(), head]) if code == 0 else (1, "")
-    return tuple(sorted(line for line in out.splitlines() if line.strip())) if code2 == 0 else ()
+    code2, out = _git(path, ["diff", "--name-only", "--no-renames", "-z", base.strip(), head]) if code == 0 else (1, "")
+    return _paths(out) if code2 == 0 else ()
 
 
 def read_lanes(proj, trunk: str) -> List[Tuple[Member, str]]:

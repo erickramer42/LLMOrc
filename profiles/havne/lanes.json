@@ -220,6 +220,11 @@
     }
   },
   "turn": {
+    "batch_guard": [
+      "CMakeLists.txt",
+      "CMakePresets.json",
+      "tests/data/"
+    ],
     "min_free_gb": 7,
     "min_free_wait_s": 900,
     "build_paths": [

@@ -103,8 +103,8 @@ class CannotRun(Exception):
 
 def bisect(members: List[Member], verify: Callable[[List[Member]], str]) -> List[Tuple[List[Member], str]]:
     """What breaks a red batch: both halves verified, each red half searched in turn, so a member is named only by a
-    red run of its own; members whose halves pass apart are named together. A step that could not run raises
-    CannotRun."""
+    red run of its own, a single member's red confirmed by one more run before it is named (a red that turns green is
+    a flake); members whose halves pass apart are named together. A step that could not run raises CannotRun."""
     found: List[Tuple[List[Member], str]] = []
     halves = [members[:len(members) // 2], members[len(members) // 2:]]
     states = [verify(half) for half in halves]
@@ -113,7 +113,14 @@ def bisect(members: List[Member], verify: Callable[[List[Member]], str]) -> List
     for half, state in zip(halves, states):
         if state != FAIL:
             continue
-        found += [(half, f"{half[0].name} fails the verify on its own")] if len(half) == 1 else bisect(half, verify)
+        if len(half) > 1:
+            found += bisect(half, verify)
+            continue
+        again = verify(half)
+        if again == ERROR:
+            raise CannotRun(f"a verify of {half[0].name} could not run")
+        if again == FAIL:
+            found.append((half, f"{half[0].name} fails the verify on its own"))
     if not found:
         found.append((members, f"{' and '.join(m.name for m in members)} pass apart and fail together"))
     return found
