@@ -12,6 +12,7 @@ from llmorch.profiles import ProfileError
 from tasks import (
     board_handoff,
     ci_block,
+    commit_freeze,
     dispatch,
     escape_loop,
     gh_webhook,
@@ -61,6 +62,7 @@ def _parser() -> argparse.ArgumentParser:
     _watch_parsers(sub)
     _session_parsers(sub)
     dispatch.add_parser(sub)
+    commit_freeze.add_parser(sub)
     _pool_parsers(sub)
     _hand_off_parsers(sub)
     pi = sub.add_parser("profile-init", help="Draft a profile, its index and its projects.json "
@@ -668,6 +670,8 @@ def main(argv=None) -> int:
         return _stop_writes(args)
     if args.command == "dispatch":
         return dispatch.command(args)
+    if args.command == "commit-freeze":
+        return commit_freeze.command(args)
 
     board = Board()
     if args.command == "pr-watch":

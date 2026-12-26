@@ -468,6 +468,12 @@ def _unverified_task(hub: Hub, records: List[dict], number: int) -> Optional[dic
     return None
 
 
+def hold_command(cfg: Config, kind: str, verb: Optional[str], why: str, say: Say) -> None:
+    """`hold-<kind> on|off|status` for one project, with the live settle and disarm calls."""
+    dispatch_hold.command(cfg, kind, verb, why, say, lambda number: handle_pull(cfg, number, say),
+                          lambda: dispatch_end.disarm_held(cfg, Hub(cfg.github, acts=cfg.state_dir), say))
+
+
 def command(args: argparse.Namespace, say: Say = print) -> int:
     try:
         cfg = dispatch_config.load(args.project)
@@ -505,8 +511,7 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
         elif args.action == "nightly":
             dispatch_nightly.report(cfg, say, notifier(cfg) if args.send else None, args.hours, Hub(cfg.github, acts=cfg.state_dir), args.log)
         elif args.action in ("hold-arm", "hold-fill"):
-            dispatch_hold.command(cfg, args.action[5:], args.target, args.why or "", say, lambda number: handle_pull(cfg, number, say),
-                                  lambda: dispatch_end.disarm_held(cfg, Hub(cfg.github, acts=cfg.state_dir), say))
+            hold_command(cfg, args.action[5:], args.target, args.why or "", say)
         elif args.action == "drop":
             dispatch_drop.drop(cfg, args.target or "", args.why or "", say, Hub(cfg.github, acts=cfg.state_dir), args.dry_run, args.close)
         elif args.action == "requeue":

@@ -96,3 +96,19 @@ A worktree on a small or fast drive (a Dev Drive) fills with build trees, and a 
 - **Why a marker, not a registry.** The folder name carries the worktree's name for a person, and the marker its full path, so tidy needs no list kept in step with git; a folder with no marker is kept.
 
 Tests pin the config's refusals, a link made and re-made, a real folder swapped only while the slot is held and nothing uses it and left otherwise, the cache variable in a lock's environment and in a dispatcher prepare's, tidy's choice of folders and its removal through the apply path with a link inside left unfollowed, and a link made on both a junction and a symlink platform; each seen to fail with its rule reverted.
+
+## ADR-0177: One Command Freezes Every Automated Commit and Pull Request and Thaws It From a Record
+
+Status: Accepted
+Date: 2026-12-26
+
+Every project's work stops at a set date (2027-01-25, the freeze at AMD) and may start again later. Stopping it by hand means a hold on each dispatch project and a disable on each of a dozen scheduled tasks, and starting it again means remembering which of them were already off.
+
+- **One command.** `python -m tasks commit-freeze freeze|thaw|status [--until DATE] [--all] [--dry-run]`. `--until` (default 2027-01-25) is the freeze date, kept in the record and in each hold's reason; the freeze takes effect when the command runs.
+- **What freezes.** `dispatch hold-arm` and `dispatch hold-fill` on each project with a `dispatch` block (and a disarm of each armed job pull request, as `hold-arm on` does), and each scheduled task named `llmorch <kind> ...` whose kind commits, pushes or opens a pull request: `dispatch-fill`, `dispatch-nightly`, `dispatch-resume`, `drift-prs`, `prune` and `sweep`. `pr-watch`, `pr-watch-health` and the `gh-webhook` tasks stay running, since they read, review and answer; `--all` disables them too. Other tasks are never touched. A job already running, and a pull request already armed by the owner, runs on.
+- **The record.** `commit_freeze.json` in the records folder holds, for each frozen task, whether it was enabled and, for each project, each hold as it stood (the entry, or none). It is written before anything changes, so a freeze that fails halfway is restored by the same thaw. A second freeze refuses while the record exists, so the record never holds the frozen state as the prior one. A project whose hold file cannot be read is already held on both and is skipped.
+- **Thaw.** Each task is set to the state the record has (a task that was disabled stays disabled, one deleted since is said and skipped). A hold that was none is lifted with `hold-<kind> off`, which settles each job pull request the hold left ready; a hold that was on is written back as it was, reason and time included. The record is removed only when every step worked.
+- **Dry run.** Prints the freeze, the tasks it keeps running and the thaw that would restore it, and changes nothing.
+- **Portable parts.** The scheduler is one small interface; only Windows (`schtasks`) has a backend, and another OS stops with a message naming the gap rather than freezing the holds alone.
+
+Tests (`tests/test_commit_freeze.py`) pin that thaw after freeze leaves every task and hold as it was (a task already off, a hold already on and a project whose hold file cannot be read among them), the `--all` set, the record's content, the refusals, a task that will not disable, the dry run changing nothing and listing every committing task and both holds, and the `schtasks` listing's duplicate and disabled rows.
