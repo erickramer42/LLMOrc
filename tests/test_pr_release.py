@@ -398,7 +398,7 @@ class ReleaseFlowTests(PullTestCase):
     def test_a_sound_refuted_blocker_is_demoted_and_waits_for_no_hand_check(self):
         self.blocked_read()
         self.assertEqual(self.watch(cli("refuted", quote=NEW_LINE)), f"#5 posted: {pr_review.APPROVE} at {self.head[:12]}")
-        self.assertEqual([s["severity"] for s in self.record()["standing"]], ["concern"])
+        self.assertEqual(self.record()["standing"], [])
 
     def test_a_released_blocker_stays_a_blocker_beside_a_hand_refuted_one(self):
         second = blocker(finding=1, quote="int count = 0;", claim="count starts at zero and is never reset.")

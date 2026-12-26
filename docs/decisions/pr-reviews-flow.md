@@ -140,7 +140,7 @@ heading lines).
   or a test-only file (`follow_up_paths` in `projects.json`). On a `safety` or `abi` pull request a concern quoting code
   in a test file (`test_paths`) still holds. Rows post under their own heading (ADR-0036), never hold the review or
   carry into the next read, and go to `<records>/pr_reviews/<repo>.followups.jsonl` for hand labels (ADR-0002).
-  Blockers are not reclassified. After a pull request's first posted review every concern is a row too (ADR-0092).
+  Blockers are not reclassified. Every concern, at every head, is a row too (ADR-0092).
 - *Frozen code.* A record keeps `frozen_from`, the head of the first full read that was done and reviewed. A failed
   or withdrawn read, an over-cap change and a result predating the full/part marks (`large_diff_read` before `ld3`)
   freeze nothing. A read with `frozen_from` takes no delta rule: a concern quoting only lines unchanged since then

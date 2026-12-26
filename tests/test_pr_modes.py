@@ -45,12 +45,12 @@ class ModeTests(PullTestCase):
         return json.loads(path.read_text(encoding="utf-8"))
 
     def commented(self):
-        """A reviewed head: a safety read with a concern, posted as a COMMENT."""
+        """A reviewed head: a safety read with a concern, posted as an APPROVE (a concern holds nothing)."""
         self.label("safety")
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
         self.answer(rec["task_id"], [CONCERN])
         self.assertEqual(pr_review.review(self.board, "demo", 5, self.gh)["review"]["event"],
-                         pr_review.COMMENT)
+                         pr_review.APPROVE)
         self.fake.posted.clear()
 
     def test_the_mode_is_the_one_label_drive_without_one_and_check_for_any_doubt(self):
@@ -122,12 +122,12 @@ class ModeTests(PullTestCase):
                                         "(withdrawn); nothing posted"])
         self.assertEqual((self.fake.posted, self.record()["review"]), ([], None))
 
-    def test_check_counts_the_replies_a_drive_pass_would_answer(self):
+    def test_check_submits_no_re_read_for_a_reply_to_a_concern(self):
         self.commented()
         self.label("safety", "m:check")
         self.fake.threads["issues/5/comments"].append(reply(1))
         line, = self.watch()
-        self.assertEqual(line, "#5 check: would submit a re-read for 1 new replies; nothing posted")
+        self.assertNotIn("re-read", line)
         self.assertEqual(self.record().get("rereads", []), [])
 
     def test_threads_only_reads_no_head_and_refuses_a_read_label(self):
@@ -143,13 +143,14 @@ class ModeTests(PullTestCase):
         self.label("m:threads", NAMES["hold"])
         self.assertRegex(self.watch()[0], r"^#5 held: label pr:hold; label pr:hold: held")
 
-    def test_threads_only_answers_a_reply_as_drive_does_and_reads_no_new_head(self):
+    def test_threads_only_re_reads_no_reply_to_a_concern_and_reads_no_new_head(self):
         self.commented()
         self.label("safety", "m:threads")
-        self.assertEqual(self.watch(), [f"#5 threads-only: no new reply at {self.head[:12]}"])
+        before = self.tasks()
         self.fake.threads["issues/5/comments"].append(reply(1))
         line, = self.watch()
-        self.assertRegex(line, rf"^#5 submitted: re-read {TASK} at {self.head[:12]} for 1 replies$")
+        self.assertNotIn("re-read", line)
+        self.assertEqual(self.tasks(), before)
         self.fake.pull["head"]["sha"] = self.commit_on(self.head, "core/a.cpp", "int a = 1;\n")
         before = self.tasks()
         self.assertRegex(self.watch()[0], r"^#5 threads-only: no review stands at ")

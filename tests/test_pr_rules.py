@@ -140,8 +140,7 @@ class DeltaTests(PullTestCase):
         self.assertIn("over the review cap", self.fake.posted[-1]["body"])
 
     def test_a_delta_read_judges_earlier_findings_and_files_new_ones_outside_the_fix(self):
-        cases = [("concern", "fixed", APPROVE), ("blocker", "refuted", REQUEST_CHANGES),
-                 ("blocker", "fixed", APPROVE)]
+        cases = [("blocker", "refuted", REQUEST_CHANGES), ("blocker", "fixed", APPROVE)]
         for number, (severity, verdict, event) in enumerate(cases, start=5):
             with self.subTest(f"{severity} {verdict}"):
                 self.fake.pull["head"]["sha"] = self.head
@@ -166,7 +165,7 @@ class DeltaTests(PullTestCase):
                 self.assertEqual(out["review"].get("read_in_part"),
                                  [pr_review.DELTA_WHOLE] if event == APPROVE else None)
                 self.assertEqual([(f["quote"], f["why"]) for f in out["review"]["followups"]],
-                                 [(NEW_LINE, pr_rules.AFTER_FIRST)])
+                                 [(NEW_LINE, pr_rules.NO_HOLD)])
                 self.assertEqual(len(out["standing"]), 0 if event == APPROVE else 1)
                 if severity == "blocker" and verdict == "refuted":
                     out = pr_review.review(self.board, "demo", number, self.gh,
@@ -174,9 +173,9 @@ class DeltaTests(PullTestCase):
                     self.assertEqual((out["review"]["event"], out["standing"]), (COMMENT, []))
         self.assertIn("Earlier findings this push fixed or refuted:\n\n- `core/a.cpp:2`: "
                       "tick() stops at 10 and nothing reports the dropped ticks. Fixed: alpha "
-                      "bounds every tick.", self.fake.posted[1]["body"])
+                      "bounds every tick.", self.fake.posted[-1]["body"])
 
-    def test_a_concern_quoting_code_unchanged_since_the_first_full_read_stays_a_concern(self):
+    def test_a_concern_quoting_code_unchanged_since_the_first_full_read_is_a_follow_up(self):
         root = self.tmp / "proj"
         cases = [("full", "full"), ("full", "part")]
         for number, (later, mark) in enumerate(cases, start=5):
@@ -199,23 +198,24 @@ class DeltaTests(PullTestCase):
                 self.answer(rec["task_id"], [
                     blocker(finding=0), blocker(finding=1, severity="concern"),
                     blocker(finding=2, severity="concern", quote=alpha, claim="alpha is unused.")])
-                with mock.patch.object(pr_rules, "posted_before", return_value=False):
-                    held = pr_review.review(self.board, "demo", number, self.gh)
+                held = pr_review.review(self.board, "demo", number, self.gh)
                 self.assertEqual(held["review"]["event"], REQUEST_CHANGES)
-                self.assertEqual(held["review"]["followups"], [])
-                self.assertEqual({f["quote"] for f in held["standing"]}, {NEW_LINE, alpha})
-    def test_after_the_first_posted_review_every_concern_is_a_follow_up_and_a_read_without_a_blocker_approves(
-            self):
+                self.assertEqual([(f["quote"], f["why"]) for f in held["review"]["followups"]],
+                                 [(NEW_LINE, pr_rules.NO_HOLD), (alpha, pr_rules.NO_HOLD)])
+                self.assertEqual({f["quote"] for f in held["standing"]}, {NEW_LINE})
+    def test_every_concern_is_a_follow_up_and_a_read_without_a_blocker_approves(self):
         concern = blocker(severity="concern", claim="tick() drops a tick at 10.")
         other = blocker(severity="concern", claim="tick() never reports the count.")
         edited = blocker(severity="concern", quote="ALPHA", claim="alpha is unused.")
-        cases = [("first review keeps its concern", [], "full", [concern], None, APPROVE, [], 1),
+        cases = [("a first review's concern", [], "full", [concern], None, APPROVE, [pr_rules.NO_HOLD], 0),
+                 ("a first safety review's concern", ["safety"], "full", [concern], None, APPROVE,
+                  [pr_rules.NO_HOLD], 0),
                  ("a later head's new concern", [], "part", [], [other], APPROVE,
-                  [pr_rules.AFTER_FIRST], 0),
+                  [pr_rules.NO_HOLD], 0),
                  ("a later head's repeated concern", [], "part", [concern], [concern], APPROVE,
-                  [pr_rules.AFTER_FIRST], 0),
+                  [pr_rules.NO_HOLD], 0),
                  ("a later safety head with no blocker", ["safety"], "full", [concern], [edited],
-                  APPROVE, [pr_rules.AFTER_FIRST], 0)]
+                  APPROVE, [pr_rules.NO_HOLD], 0)]
         root = self.tmp / "proj"
         for number, (name, labels, mark, first, later, event, why, standing) in enumerate(
                 cases, start=5):
@@ -226,10 +226,11 @@ class DeltaTests(PullTestCase):
                 self.answer(rec["task_id"], first, note=f"Read core/a.cpp ({mark}).")
                 out = pr_review.review(self.board, "demo", number, self.gh)
                 if later is None:
-                    self.assertEqual((out["review"]["event"], out["review"]["followups"],
-                                      len(out["standing"])), (event, why, standing))
+                    self.assertEqual((out["review"]["event"], [f["why"] for f in out["review"]["followups"]],
+                                      len(out["standing"]), "for_owner" in out["review"]),
+                                     (event, why, standing, False))
                     continue
-                self.assertEqual(out["review"]["event"], COMMENT if labels else APPROVE)
+                self.assertEqual(out["review"]["event"], APPROVE)
                 self.push(f"int alpha{number} = 1;\n")
                 self.answer(pr_review.submit(self.board, "demo", number, self.gh)["task_id"], [])
                 pr_review.review(self.board, "demo", number, self.gh)
@@ -262,7 +263,7 @@ class DeltaTests(PullTestCase):
         out = pr_review.review(self.board, "demo", 5, self.gh)
         self.assertEqual(out["review"]["event"], APPROVE)
         self.assertEqual([(f["quote"], f["why"]) for f in out["review"]["followups"]],
-                         [(NEW_LINE, pr_rules.AFTER_FIRST)])
+                         [(NEW_LINE, pr_rules.NO_HOLD)])
         self.assertNotIn("Concerns:", self.fake.posted[-1]["body"])
 
     def test_a_failed_first_read_freezes_nothing(self):

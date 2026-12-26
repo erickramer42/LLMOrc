@@ -94,16 +94,17 @@ class FullReadTests(PullTestCase):
         with self.assertRaisesRegex(TaskError, "whole names files the change does not have"):
             self.board.submit(kinds.LARGE_DIFF_READ, "demo", self.head, payload)
 
-    def test_a_concern_from_the_full_read_goes_to_the_owner_in_a_comment(self):
+    def test_a_concern_from_the_full_read_is_a_follow_up_and_goes_to_no_owner(self):
         full = self.in_part("Read core/a.cpp (part), README.md (full).")
         self.answer(full, [blocker(severity="concern", claim="tick() drops a tick at 10.")])
         step = self.watch()
-        self.assertEqual(step, f"#5 posted: COMMENT at {self.head[:12]}")
-        self.assertIn("- `core/a.cpp:2`: tick() drops a tick at 10.", self.fake.posted[-1]["body"])
+        self.assertEqual(step, f"#5 posted: APPROVE at {self.head[:12]}")
+        self.assertIn("Follow-ups (these do not hold this review):\n\n- `core/a.cpp:2`: tick() drops a tick at 10.",
+                      self.fake.posted[-1]["body"])
         steps = {5: {"head": self.head, "draft": False, "step": step[3:]}}
         pull = pr_actions.build(self.board, "demo", steps, [], None,
                                 datetime.now(timezone.utc))["items"][0]
-        self.assertEqual(pull["move"], pr_actions.OWNER)
+        self.assertNotEqual(pull["move"], pr_actions.OWNER)
 
     def test_a_full_read_in_part_again_leaves_the_reviewer_a_move_that_turns_red(self):
         full = self.in_part("Read core/a.cpp (full), README.md (part).")
