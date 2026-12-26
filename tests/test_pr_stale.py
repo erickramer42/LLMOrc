@@ -57,8 +57,21 @@ class DueTests(unittest.TestCase):
             *[item(10 + n, since=300, draft=True, state=state, need=need) for n, (state, need) in enumerate(held)],
             item(20, since=500, draft=True, state="skipped: a draft", need="mark it ready for review"),
             item(21, since=500, draft=True, state="skipped: a draft (withdrew x)", need="mark it ready for review"),
-            item(22, since=119, draft=True)), NOW)
-        self.assertEqual([i["pr"] for i in got], [10, 11, 12])
+            item(22, since=119, draft=True),
+            item(23, since=450, draft=True, state="reviewed: COMMENT at 0123456789ab",
+                 need="answer the COMMENT: fix what it names and push"),
+            item(24, since=450, draft=True, state="reviewed: COMMENT at 0123456789ab; not ready: shares 5 files with #486",
+                 need="answer the COMMENT: fix what it names and push"),
+            item(25, since=200, draft=True, state="held: a blocker stands at this head", need="release the hold")),
+            NOW)
+        self.assertEqual([i["pr"] for i in got], [10, 11, 12, 25])
+
+    def test_a_draft_held_only_by_merge_order_with_a_comment_is_not_due_and_one_with_an_open_blocker_is(self):
+        comment = item(554, since=450, draft=True, state="reviewed: COMMENT at 0123456789ab",
+                       need="answer the COMMENT: fix what it names and push")
+        blocker = item(555, since=450, draft=True, state="posted: REQUEST_CHANGES at 0123456789ab (withdrew x)")
+        self.assertEqual([i["pr"] for i in pr_stale.due(actions(comment, blocker), NOW)], [555])
+        self.assertEqual([i["pr"] for i in pr_stale.due(actions(dict(comment, draft=False)), NOW)], [554])
 
     def test_a_push_starts_a_new_wait_with_its_own_key(self):
         self.assertNotEqual(pr_stale.key(item(), "owner"), pr_stale.key(item(head=OTHER_HEAD), "owner"))
@@ -122,7 +135,7 @@ class StepTests(PullTestCase):
         self.assertEqual(len(self.sent), 4)
 
     def row(self, lane, task, branch=None, ago=0.0, pr=None):
-        tree = owner.Tree("x/lane-tree", "b" * 40, branch, None, False) if branch else None
+        tree = owner.Tree("x/lane-tree", "b" * 40, branch, None, False) if branch is not None else None
         status = lane_status.Status(lane, task, tree=tree, committed=time.time() - ago)
         return lanes.Row(status, changes=0, pr=pr)
 
@@ -134,6 +147,9 @@ class StepTests(PullTestCase):
             ("a CLOSED row naming it, its worktree quiet", [self.row("havne4", "CLOSED 14:50. #486 held", "feat/x", ago=99 * 3600)], True),
             ("a cleared row naming the pull request, quiet", [self.row("havne4", "cleared #486", pr={"number": 486}, ago=99 * 3600)], True),
             ("a busy lane on another branch", [self.row("havne2", "fix y", "feat/y")], True),
+            ("a busy lane on another branch whose row text names the number",
+             [self.row("havne5", "#486 split by suite group; opened 14:30", "chore/prune-tests-2026-12-26")], False),
+            ("a busy lane on another branch naming another number", [self.row("havne5", "#4860 split", "feat/y")], True),
             ("no lane", [], True),
         ]
         for n, (why, rows, told) in enumerate(cases):
@@ -141,6 +157,13 @@ class StepTests(PullTestCase):
                 self.lanes = lanes.Lanes("demo", rows=rows)
                 lines = self.step(item(head=f"{n:040x}"), branches={486: "feat/x"})
                 self.assertEqual(len(lines), 2 if told else 0, lines)
+
+    def test_a_busy_detached_worktree_holds_a_pull_request_only_when_its_branch_is_known_to_match(self):
+        self.lanes = lanes.Lanes("demo", rows=[self.row(lanes.NO_ROW, "", "")])
+        self.assertEqual(len(self.step(item())), 2)
+        self.assertEqual(len(self.step(item(head=OTHER_HEAD), branches={486: ""})), 2)
+        self.lanes = lanes.Lanes("demo", rows=[self.row(lanes.NO_ROW, "", "feat/x")])
+        self.assertEqual(self.step(item(head="1" * 40), branches={486: "feat/x"}), [])
 
     def test_a_pull_request_is_told_again_when_its_lane_goes_quiet(self):
         self.lanes = lanes.Lanes("demo", rows=[self.row("havne2", "fix x", "feat/x")])
