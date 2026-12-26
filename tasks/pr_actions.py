@@ -20,11 +20,12 @@ WITHDREW = re.compile(r" \(withdrew [^)]*\)$")
 MERGE_IT = "merge it"
 READY = "ready: manual merge (auto-merge not set)"
 AUTO_MERGE = "wait for its checks or for GitHub's auto-merge"
+DRAFT_IDLE = "skipped: a draft"
 STEPS = (
     ("held: " + pr_escalate.HOLD, OWNER,
      "decide what its reason names, then release the hold (pr-hold --release)"),
     ("held:", REVIEWER, "release the hold or act on its reason"),
-    ("skipped: a draft", AUTHOR, "mark it ready for review"),
+    (DRAFT_IDLE, AUTHOR, "mark it ready for review"),
     ("fetch:", REVIEWER, "fetch its head into the clone"),
     ("blocked: refused text", AUTHOR, "remove the refused text the review names"),
     ("checks failed", AUTHOR, "fix the failed checks and push"),

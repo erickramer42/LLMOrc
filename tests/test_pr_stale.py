@@ -27,10 +27,10 @@ def at(minutes_ago: float) -> str:
     return (NOW - timedelta(minutes=minutes_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def item(pr=486, head=HEAD, since=18 * 60, move="author", draft=False, what="pull"):
-    return {"key": f"#{pr}", "what": what, "pr": pr, "head": head, "draft": draft, "move": move,
-            "need": "answer the REQUEST_CHANGES: fix what it names and push",
-            "state": "posted: REQUEST_CHANGES at " + head[:12], "since": at(since)}
+def item(pr=486, head=HEAD, since=18 * 60, move="author", draft=False, what="pull", state=None,
+         need="answer the REQUEST_CHANGES: fix what it names and push"):
+    return {"key": f"#{pr}", "what": what, "pr": pr, "head": head, "draft": draft, "move": move, "need": need,
+            "state": state or "posted: REQUEST_CHANGES at " + head[:12], "since": at(since)}
 
 
 def actions(*items):
@@ -42,9 +42,21 @@ class DueTests(unittest.TestCase):
     def test_only_a_ready_pull_request_at_the_author_s_move_for_two_hours_is_due_longest_first(self):
         got = pr_stale.due(actions(
             item(1, since=119), item(2, since=120), item(3, since=300), item(4, since=500, move="owner"),
-            item(5, since=500, draft=True), item(6, since=500, what="read"), item(7, since=500, move="reviewer")), NOW)
+            item(5, since=500, draft=True, state="skipped: a draft"), item(6, since=500, what="read"),
+            item(7, since=500, move="reviewer")), NOW)
         self.assertEqual([i["pr"] for i in got], [3, 2])
         self.assertEqual(pr_stale.due(None, NOW), [])
+
+    def test_a_draft_a_must_fix_item_holds_is_due_and_a_draft_with_no_hold_is_not(self):
+        held = [("posted: REQUEST_CHANGES at 0123456789ab", "answer the REQUEST_CHANGES: fix what it names and push"),
+                ("checks failed: build=failure", "fix the failed checks and push"),
+                ("blocked: refused text", "remove the refused text the review names")]
+        got = pr_stale.due(actions(
+            *[item(10 + n, since=300, draft=True, state=state, need=need) for n, (state, need) in enumerate(held)],
+            item(20, since=500, draft=True, state="skipped: a draft", need="mark it ready for review"),
+            item(21, since=500, draft=True, state="skipped: a draft (withdrew x)", need="mark it ready for review"),
+            item(22, since=119, draft=True)), NOW)
+        self.assertEqual([i["pr"] for i in got], [10, 11, 12])
 
     def test_a_push_starts_a_new_wait_with_its_own_key(self):
         self.assertNotEqual(pr_stale.key(item(), "owner"), pr_stale.key(item(head=OTHER_HEAD), "owner"))
@@ -91,6 +103,13 @@ class StepTests(PullTestCase):
         self.assertEqual(owner_text, "push the owner: " + session_text)
         self.assertEqual(self.step(item()), [])
         self.assertEqual(len(self.sent), 2)
+
+    def test_a_held_draft_is_told_and_a_draft_with_no_hold_is_not(self):
+        idle = item(1, draft=True, state="skipped: a draft", need="mark it ready for review")
+        self.assertEqual(self.step(idle), [])
+        self.assertEqual(self.sent, [])
+        self.assertEqual(len(self.step(item(2, draft=True))), 2)
+        self.assertEqual(len(self.told("project-session")), 1)
 
     def test_a_push_resets_the_wait_so_the_new_head_is_told_after_its_own_two_hours(self):
         self.step(item())

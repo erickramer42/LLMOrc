@@ -14,10 +14,12 @@ UNREAD = (owner.OwnerError, lane_config.LaneConfigError, DispatchError, OSError,
 
 
 def due(actions: Optional[dict], now: datetime, minutes: float = AFTER_MINUTES) -> List[dict]:
-    """The pull requests at the author's move for minutes or more, longest wait first. A draft is left out: it waits on
-    its author by design."""
+    """The pull requests at the author's move for minutes or more, longest wait first. A draft with nothing holding it
+    is left out: it waits on its author by design; one a must-fix item holds (changes requested, red checks, refused
+    text) counts like a ready pull request."""
     waited = [i for i in (actions or {}).get("items", [])
-              if i["what"] == "pull" and i["move"] == pr_actions.AUTHOR and not i.get("draft")
+              if i["what"] == "pull" and i["move"] == pr_actions.AUTHOR
+              and not (i.get("draft") and i["state"].startswith(pr_actions.DRAFT_IDLE))
               and pr_actions.waited(i, now) >= timedelta(minutes=minutes)]
     return sorted(waited, key=lambda i: i["since"])
 
@@ -53,7 +55,7 @@ def step(board: Board, project: str, actions: Optional[dict], now: datetime,
             return []
     except ProjectError as exc:
         return [f"stale: no pull request told: {exc}"]
-    waiting =[i for i in due(actions, now) if not all(pr_notify.told(board, project, key(i, to)) for to, _, _ in sends)]
+    waiting = [i for i in due(actions, now) if not all(pr_notify.told(board, project, key(i, to)) for to, _, _ in sends)]
     if not waiting:
         return []
     try:
