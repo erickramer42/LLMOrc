@@ -112,10 +112,41 @@ def _file_rules(path: Path, newer_ok: bool = False) -> List[Rule]:
         try:
             rules.append(_rule(r, i, seen))
         except Exception as exc:  # trap: any rule the checks above miss is a deny file error, so its fix goes through
+            typo = typo_of(r)
+            if typo is not None:
+                raise DenyFileError(f"{path}: rule {i + 1}: {typo[0]!r} is no rule key; fix it to {typo[1]!r}") from None
             if not (newer_ok and _newer(r, i, seen)):
                 raise DenyFileError(f"{path}: {exc}") from None
             print(f"deny: {path} rule {i + 1} has a key this code does not know ({exc}), so it is left out", file=sys.stderr)
     return rules
+
+
+TYPO_DISTANCE = 2
+
+
+def _distance(a: str, b: str) -> int:
+    """The edit distance between two keys: insertions, deletions and substitutions, each counted once."""
+    row = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        prev, row[0] = row[0], i
+        for j, cb in enumerate(b, 1):
+            prev, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, prev + (ca != cb))
+    return row[-1]
+
+
+def typo_of(raw) -> Optional[Tuple[str, str]]:
+    """A key of a rule this code does not know that is within TYPO_DISTANCE edits of one it does (unles for unless,
+    cwdd for cwd), with that known key; None when it has none. A typo is a fault of the file, never a newer key, so a
+    snapshot refuses it rather than leave the rule out."""
+    if not isinstance(raw, dict):
+        return None
+    for key in raw:
+        if not isinstance(key, str) or key in FIELDS:
+            continue
+        near = min(FIELDS, key=lambda k: (_distance(key.lower(), k), k))
+        if _distance(key.lower(), near) <= TYPO_DISTANCE:
+            return key, near
+    return None
 
 
 def _newer(raw, index: int, seen: set) -> bool:
@@ -674,8 +705,14 @@ def _deny_files(ns) -> Found:
     loads is recorded beside projects.json; one that does not (an edit broke it, or a key only a change not yet pulled
     knows) gives the deny file of the last one that did and the one the broken file still names, for the deny rules
     alone, so the fallback never has fewer rules than either config and the other hooks keep their own answers. Raises
-    ProjectError, naming projects.json as the fault, when neither is known."""
+    ProjectError, naming projects.json as the fault, when neither is known. In a runtime snapshot the live file is read
+    first and raises ProjectError when it is missing, unreadable or misshapen, so a deleted live file never falls back to
+    the deny file its copy names (tasks/profile_pin.py)."""
     name = common.projects_file(ns).name
+    try:
+        live = profile_pin.live_deny_name(common.projects_file(ns), ns.project, "coordination")
+    except profile_pin.LiveFileError as exc:
+        raise ProjectError(str(exc)) from None
     try:
         rule = common.load(ns)
     except Exception as exc:  # trap: a malformed value can raise more than ProjectError, and a crashed hook lets the call through unread
@@ -689,10 +726,6 @@ def _deny_files(ns) -> Found:
         return Found(found, (f"{name} does not load ({why}); these deny rules come from the deny files the last config "
                              f"that loaded and the broken one name, so run agent_tools config-check and fix {name}"),
                      recorded, True)
-    try:
-        live = profile_pin.live_deny_name(common.projects_file(ns), ns.project, "coordination")
-    except profile_pin.LiveFileError as exc:
-        raise ProjectError(str(exc)) from None
     if rule.deny_file is None and live is None:
         dropped = _dropped(ns, name)
         if dropped is not None:

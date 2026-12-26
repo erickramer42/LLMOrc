@@ -3,6 +3,7 @@
 import clean_env  # noqa: F401  # isort: skip
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -12,14 +13,17 @@ import unittest
 from contextlib import redirect_stderr
 from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from agent_tools import health, prs, review, start  # noqa: E402
+from llmorch import gpu_task  # noqa: E402
 from plugin.hooks import deny_rules, last_good  # noqa: E402
-from tasks import dispatch_deny, dispatch_runtime, profile_pin  # noqa: E402
+from tasks import cost_view, dispatch_deny, dispatch_runtime, pool_budget, pr_stall, profile_pin  # noqa: E402
 from tasks.projects import ProjectError  # noqa: E402
 from tests.dispatch_fakes import make_config  # noqa: E402
 
@@ -161,6 +165,86 @@ class SnapshotDeny(unittest.TestCase):
         with mock.patch.dict("os.environ", {deny_rules.JOB_ENV: str(merged)}), self.in_snapshot():
             with self.assertRaises(deny_rules.BrokenRecord):
                 deny_rules.job_rules(self.ns)
+
+    def test_a_deleted_live_projects_file_refuses_in_a_snapshot_with_no_job_and_no_last_good_record(self):
+        self.projects.unlink()
+        self.assertFalse(last_good.path_for(self.ns).exists())
+        with self.in_snapshot(), mock.patch.dict("os.environ"):
+            os.environ.pop(deny_rules.JOB_ENV, None)
+            with self.assertRaisesRegex(ProjectError, "live projects file"):
+                deny_rules._deny_files(self.ns)
+            with redirect_stderr(self.err):
+                code = deny_rules._decide(self.ns, {"tool_name": "Bash", "tool_input": {"command": "echo hi"}})
+        self.assertEqual(code, 2)
+        self.assertIn("live projects file", self.err.getvalue())
+
+    def test_a_typo_of_a_rule_key_refuses_in_a_snapshot_and_a_far_newer_key_is_still_left_out(self):
+        for typo in ("unles", "unless_whol", "cwdd", "people_onl", "askk", "Unless"):
+            self.write_rules(self.hook, self.rule("added", **{typo: "x"}))
+            with self.subTest(typo), self.in_snapshot(), redirect_stderr(self.err):
+                with self.assertRaisesRegex(deny_rules.DenyFileError, f"'{typo}' is no rule key"):
+                    deny_rules.load_rules(self.hook)
+            self.write_rules(self.job, self.rule("added", **{typo: "x"}))
+            with self.subTest(typo, file="dispatch"), self.in_snapshot():
+                with self.assertRaisesRegex(ValueError, f"'{typo}' is no rule key"):
+                    dispatch_deny.merged(self.cfg)
+        self.write_rules(self.hook, self.rule("added", newer_key=1))
+        with self.in_snapshot(), redirect_stderr(self.err):
+            self.assertEqual(self.hook_ids(), ["kept"])
+
+    def test_a_non_string_deny_file_in_the_live_projects_entry_refuses_in_a_snapshot(self):
+        for block in ("coordination", "dispatch"):
+            for value in (5, ["a.json"], {"path": "a.json"}):
+                self.entry[block]["deny_file"] = value
+                self.write_projects()
+                with self.subTest(block=block, value=value), self.in_snapshot(), \
+                        mock.patch.dict("os.environ", {deny_rules.JOB_ENV: str(self.job)}):
+                    with self.assertRaisesRegex(ProjectError, "no usable 'demo' entry"):
+                        deny_rules._deny_files(self.ns) if block == "coordination" else deny_rules.job_rules(self.ns)
+                    if block == "dispatch":
+                        with self.assertRaisesRegex(ValueError, "no usable 'demo' entry"):
+                            dispatch_deny.merged(self.cfg)
+            self.entry[block]["deny_file"] = f"orc/profiles/demo/{block}-deny.json"
+            self.write_projects()
+
+    def test_a_left_out_newer_format_rules_id_stays_taken(self):
+        self.write_rules(self.hook, self.rule("added", newer_key=1), self.rule("added"))
+        with self.in_snapshot(), redirect_stderr(self.err):
+            with self.assertRaisesRegex(deny_rules.DenyFileError, "id takes a name no other rule has"):
+                deny_rules.load_rules(self.hook)
+
+    def test_each_projects_file_reader_reads_the_snapshot_copy(self):
+        pinned = {**self.entry, "root": str(self.orc), "github": "o/pinned", "tribunal_task": "T-pinned",
+                  "watch_task": "W-pinned", "pool": {"workers": "w-"}, "notify": {"ci_line": True}}
+        copy = self.tree / profile_pin.FOLDER / profile_pin.PROJECTS
+        copy.write_text(json.dumps({"projects": {"demo": pinned}}), encoding="utf-8")
+        self.projects.write_text('{"projects": {}}', encoding="utf-8")
+        board = SimpleNamespace(projects_file=self.projects)
+        seen = []
+
+        def config(entry, name):
+            seen.append(entry)
+            raise LookupError("stop")
+
+        with self.in_snapshot(), mock.patch.dict("os.environ", {"LLMORCH_PROJECTS_FILE": str(self.projects)}):
+            self.assertEqual(gpu_task.task_name("demo", self.projects), "T-pinned")
+            self.assertEqual(pr_stall.task_name(board, "demo"), "W-pinned")
+            self.assertEqual(pool_budget.pool_entry(board, "demo"), {"workers": "w-"})
+            self.assertEqual(cost_view.projects(board)["projects"], [{"name": "demo", "pool": True}])
+            self.assertEqual(review.project(None).github, "o/pinned")
+            self.assertEqual(prs.resolve("o/pinned", None)[1].github, "o/pinned")
+            self.assertEqual(start._project(self.orc, None).github, "o/pinned")
+            self.assertEqual(start.ci_line_projects(), ["demo"])
+            with mock.patch.object(health, "config", config), self.assertRaises(LookupError):
+                health.build("demo", self.root / "records", self.projects)
+        self.assertEqual(seen[0]["github"], "o/pinned")
+
+    def test_a_snapshot_never_writes_the_last_good_record_by_any_caller(self):
+        with self.in_snapshot():
+            last_good.remember(self.ns, self.hook)
+        self.assertFalse(last_good.path_for(self.ns).exists())
+        last_good.remember(self.ns, self.hook)
+        self.assertEqual(last_good.recall(self.ns), last_good.Kept(self.hook))
 
     def test_three_versions_of_one_rule_id_get_three_ids(self):
         self.deny("dispatch-deny.json", "kept", match="b")

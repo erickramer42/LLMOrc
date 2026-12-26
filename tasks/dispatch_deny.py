@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 from typing import List
 
+from plugin.hooks import deny_rules
 from tasks import dispatch_sleep, profile_pin
 from tasks.dispatch_config import Config
 from tasks.pr_github import JOB_VAR, TOKEN_VAR
@@ -95,6 +96,7 @@ def builtin(trunk: str, folders: List[str] = ()) -> List[dict]:
         *review_token_rules(),
         *guard_rules(),
         *record_rules(),
+        *snapshot_rules(),
         {"id": "job-no-verdict-store", "tools": ["shell"], "match": VERDICT_STORE,
          "message": VERDICT_TOLD},
         {"id": "job-no-verdict-store-edit", "tools": ["edit"], "match": VERDICT_STORE,
@@ -215,6 +217,21 @@ def record_rules() -> List[dict]:
             {"id": "job-no-action-record-edit", "tools": ["edit"], "match": ACTS_NAME, "message": message}]
 
 
+SNAPSHOT_NAMES = (r"(?i)" + re.escape(profile_pin.FOLDER) + r"(?![\w-])|" + re.escape(profile_pin.MARKER) + r"(?![\w-])"
+                  r"|\.dispatch-[\w-]*[*?\[]")
+
+
+def snapshot_rules() -> List[dict]:
+    """The rules that keep a job off its runtime snapshot's pinned config (tasks/profile_pin.py): its .dispatch-profile
+    copies of the projects entry and profile, and its .dispatch-runtime marker, named by no command but a grep and by no
+    edited path, a glob of either name included."""
+    message = (f"never name a runtime snapshot's pinned config ({profile_pin.FOLDER}) or its {profile_pin.MARKER} marker: "
+               "the job's hooks read their rules from it; edit the live projects file or profile, outside the job")
+    return [{"id": "job-no-snapshot-config-shell", "tools": ["shell"], "match": SNAPSHOT_NAMES, "unless_whole": GREP_ONLY,
+             "message": message},
+            {"id": "job-no-snapshot-config-edit", "tools": ["edit"], "match": SNAPSHOT_NAMES, "message": message}]
+
+
 CONFIG_READ = r"(?:--get(?:-all|-regexp|-urlmatch|-color|-colorbool)?|--list|-l|get|list)(?![\w-])"
 CONFIG_KEY = r"""(?:\s-c\s*|--config-env[=\s]\s*|\bconfig\b(?:\s+(?!""" + CONFIG_READ + r""")[^\s;&|]+)*?\s+)["']?"""
 GIT_VALUE = r"""(?:"[^"\n]*"|'[^'\n]*'|\$\((?:[^()\n]|\([^()\n]*\))*\)|`[^`\n]*`|[^\s;&|()"'`])+"""
@@ -319,6 +336,10 @@ def _file_rules(path: Path, taken: set) -> List[dict]:
     clash = next((r.get("id") for r in extra if r.get("id") in taken), None)
     if clash:
         raise ValueError(f"{path}: the id {clash!r} is a built-in job rule; rename it")
+    for i, rule in enumerate(extra):
+        typo = deny_rules.typo_of(rule)
+        if typo is not None:
+            raise ValueError(f"{path}: rule {i + 1}: {typo[0]!r} is no rule key; fix it to {typo[1]!r}")
     return extra
 
 

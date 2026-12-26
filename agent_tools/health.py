@@ -15,6 +15,7 @@ from tasks import (
     pr_notify,
     pr_service,
     pr_watch,
+    profile_pin,
     stop_writes,
     tribunal_worker,
     worker_pool,
@@ -329,7 +330,7 @@ def build(name: str, records: Path, projects_file: Optional[Path] = None, now: O
     path = Path(projects_file or projects_path())
     board = Board(records / "tasks", projects_file=path)
     proj = load_project(name, path)
-    entry = json.loads(path.read_text(encoding="utf-8"))["projects"][name]
+    entry = json.loads(profile_pin.read_path(path).read_text(encoding="utf-8"))["projects"][name]
     cfg = config(entry, name)
     rows = _services(board, name, now, cfg, entry, probe or http_probe)
     waiting = reads(board, name, now, cfg, proj.pool_workers)
