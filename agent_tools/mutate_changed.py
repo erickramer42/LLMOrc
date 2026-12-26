@@ -11,7 +11,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from agent_tools import VERSION, build_home, build_lock, lane_config, precheck, test_lock, turn
+from agent_tools import VERSION, build_home, build_lock, build_slots, lane_config, precheck, test_lock, turn
 
 REQUIRED = ("queue", "src_env", "sync", "wsl", "vcan_check", "vcan_fix")
 STRINGS = ("queue", "src_env", "vcan_check", "vcan_fix", "python", "base", "scripts", "device")
@@ -258,7 +258,8 @@ def _run(args, proj, cfg: Config, top: str, work: Path) -> Report:
         return Report(0, over, [], "", 0, [])
     root, tplan = turn.load(proj, cfg.queue)
     where = turn.places(top, turn.main_tree(top), tempfile.gettempdir())
-    env = {**os.environ, **{k: turn.expand(v, where) for k, v in tplan.env.items()}}
+    env = {**os.environ, **{k: turn.expand(v, where) for k, v in tplan.env.items()},
+           **build_slots.local_env(tplan)}
     if cfg.src_env not in tplan.env:
         raise MutateError(f"turn.queues.{cfg.queue}.env has no {cfg.src_env}: the WSL tree's path")
     skipped = [] if _vcan(cfg, top, where, env) else without_device(cfg, plan)

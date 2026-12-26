@@ -256,6 +256,17 @@
       },
       "wsl": {
         "counts_in": "build"
+      },
+      "remote": {
+        "kind": "ssh",
+        "host_env": "HAVNE_LINUX_HOST",
+        "fallback": "wsl",
+        "src": "$HOME/src/havne",
+        "jobs": 6,
+        "env": {
+          "HAVNE_LINUX_JOBS": "{jobs}",
+          "HAVNE_SYNC_LOCK": "$HOME/havne-turn.lock"
+        }
       }
     },
     "queues": {

@@ -15,7 +15,18 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
-from agent_tools import affected, build_lock, mutate_changed, precheck, precheck_hook, precheck_pass, turn
+from agent_tools import (
+    affected,
+    build_lock,
+    build_slots,
+    mutate_changed,
+    precheck,
+    precheck_hook,
+    precheck_pass,
+    remote_slot,
+    test_lock,
+    turn,
+)
 from agent_tools.parity_config import COMPARED, STEPS, Evidence
 from agent_tools.precheck import Result
 
@@ -77,6 +88,12 @@ def _build(proj, repo: str, section: dict, regex: str, work: Path, locked: Optio
     if section["src_env"] not in plan.env:
         return Result(name, "warn", [f"turn.queues.{section['queue']}.env has no {section['src_env']}: the WSL tree's path"])
     report, log = work / "report.json", work / "build.log"
+    remote = build_slots.plan_remote(plan)
+    if remote is not None:
+        got = _on_host(repo, section, regex, root, plan, env, where, remote, report, log)
+        if got is not None:
+            return got
+        env = {**env, **build_slots.local_env(plan)}
     code, out = precheck.run_process([turn.expand(w, where) for w in section["sync"]], repo, env)
     if code:
         return Result(name, "warn", [f"the copy to WSL failed: {' | '.join(_tail(out))}"])
@@ -89,11 +106,36 @@ def _build(proj, repo: str, section: dict, regex: str, work: Path, locked: Optio
         code = (locked or mutate_changed._locked)(root, plan, repo, env, section["wsl"] + [script], proj)
     except (turn.TurnError, OSError) as exc:
         return Result(name, "warn", [f"cannot run: {exc}"])
+    return _built(name, code, regex, report, log, "")
+
+
+def _built(name: str, code: int, regex: str, report: Path, log: Path, where: str) -> Result:
     if code or not report.is_file():
         text = log.read_text(encoding="utf-8", errors="replace") if log.is_file() else "no log"
-        return Result(name, "fail", [f"ctest -R '{regex}'" + (f" exit {code}" if code else " wrote no coverage report")]
+        return Result(name, "fail", [f"ctest -R '{regex}'{where}" + (f" exit {code}" if code else " wrote no coverage report")]
                       + _tail(text))
-    return Result(name, "pass", [f"ctest -R '{regex}'"])
+    return Result(name, "pass", [f"ctest -R '{regex}'{where}"])
+
+
+def _on_host(repo: str, section: dict, regex: str, root: Path, plan, env: dict, where: dict, rule, report: Path,
+             log: Path) -> Optional[Result]:
+    """The parity build on the ssh slot that falls back to the parity queue's slot (ADR-0168); None, with one line on
+    stderr, when the host cannot take it, so the slot on this machine runs it at once."""
+    body = _expand(section["build"], {"ctest": shlex.quote(regex), "report": remote_slot.REPORT, "main": where["main"],
+                                      "tree": where["tree"], "tmp": where["tmp"],
+                                      "jobs": str(rule.jobs or section.get("jobs") or "$(nproc)")})
+    lock = build_lock.BuildLock.of(test_lock.Queue(root, rule.name, test_lock.who(repo, plan.stale_hours)), 0.0, env, rule)
+    try:
+        code = remote_slot.build(rule, env, [turn.expand(w, where) for w in section["sync"]], section["src_env"], body,
+                                 repo, log, report, lock)
+    except remote_slot.Fallback as exc:
+        build_lock.say_stderr(f"parity: {exc}: the build runs on the {plan.rule.label()} instead")
+        return None
+    except (turn.TurnError, OSError) as exc:
+        build_lock.say_stderr(f"parity: the {rule.label()} cannot run ({exc}): the build runs on the "
+                              f"{plan.rule.label()} instead")
+        return None
+    return _built("affected-suites", code, regex, report, log, f" on the {rule.label()}")
 
 
 def _judge(repo: str, base: str, head: str, section: dict, report: Path, run: precheck.Runner) -> Result:

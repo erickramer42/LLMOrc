@@ -64,8 +64,9 @@ def lines(readers: Readers) -> list[str]:
 
 
 def places(rules: dict, now: float) -> dict:
-    """The builds each slot runs at once, leaving out a slot that counts in a pool: its builds hold a place in the pool too."""
-    return {name: rule.room(now) for name, rule in rules.items() if rule.counts_in is None}
+    """The builds each slot on this machine runs at once, leaving out a slot that counts in a pool (its builds hold a
+    place in the pool too) and an ssh slot (its builds run on another host)."""
+    return {name: rule.room(now) for name, rule in rules.items() if rule.counts_in is None and not rule.remote}
 
 
 def slot_use(proj, now: float) -> tuple[Optional[int], Optional[int], Optional[float]]:

@@ -9,6 +9,10 @@ DEFAULT = "build"
 NAME = re.compile(r"^[a-z][a-z0-9]*$")
 FOLDER = re.compile(r"^build(?:-([a-z][a-z0-9]*))?(?:\.(\d+))?\.(lock|queue)$")
 KEYS = ("count", "until", "jobs", "env", "counts_in")
+SSH = "ssh"
+SSH_KEYS = ("kind", "host_env", "fallback", "src", "connect_timeout_s")
+VARIABLE = re.compile(r"^[A-Z_][A-Z0-9_]*$")
+CONNECT_S = 10
 JOBS = "{jobs}"
 
 
@@ -19,13 +23,24 @@ class SlotError(ValueError):
 @dataclass(frozen=True)
 class Rule:
     """One slot: `count` builds at once and `env` on each build until `until` (always, without one); one build and no env after.
-    With `counts_in`, each of its builds also takes a place in that slot, the pool, or waits for one."""
+    With `counts_in`, each of its builds also takes a place in that slot, the pool, or waits for one. A `kind` of ssh
+    runs its builds on the Linux host the `host_env` variable names, in its `src` copy of the tree, and serves only the
+    parity build of the slot named `fallback`, which takes the build whenever the host does not answer (ADR-0168)."""
     name: str = DEFAULT
     count: int = 1
     until: float | None = None
     jobs: int | None = None
     env: dict = field(default_factory=dict)
     counts_in: str | None = None
+    kind: str = "local"
+    host_env: str = ""
+    fallback: str = ""
+    src: str = ""
+    connect_timeout_s: int = CONNECT_S
+
+    @property
+    def remote(self) -> bool:
+        return self.kind == SSH
 
     @property
     def line(self) -> str:
@@ -120,12 +135,56 @@ def parse(section, queues: dict) -> dict:
         named.add(slot)
     rules = {name: Rule(name) for name in named}
     for name, entry in section.items():
-        if name not in named:
+        remote = isinstance(entry, dict) and entry.get("kind", "local") != "local"
+        if remote and entry["kind"] != SSH:
+            _rule(name, entry)
+        if remote and name in named:
+            raise SlotError(f"turn.slots.{name} is an ssh slot, which takes only the parity build and never a queue's "
+                            f"build or a whole lane: name it in no turn.queues.<q>.slot")
+        if not remote and name not in named:
             raise SlotError(f"turn.slots.{name} is no slot a queue names: the slots are {', '.join(sorted(named))}")
+        if remote and not NAME.match(name):
+            raise SlotError(f"turn.slots.{name} is a slot name in lowercase letters and digits")
         rules[name] = _rule(name, entry)
     for rule in rules.values():
         _check_pool(rule, rules)
+        _check_remote(rule, rules)
     return rules
+
+
+def _check_remote(rule: Rule, rules: dict) -> None:
+    if rule.counts_in is not None and rules[rule.counts_in].remote:
+        raise SlotError(f"turn.slots.{rule.name}.counts_in names {rule.counts_in}, an ssh slot: name a slot on this "
+                        f"machine")
+    if not rule.remote:
+        return
+    back = rules.get(rule.fallback)
+    if back is None or back.remote:
+        raise SlotError(f"turn.slots.{rule.name}.fallback names a slot on this machine whose parity build the host "
+                        f"takes and that takes it back when the host does not answer: the slots are "
+                        f"{', '.join(sorted(n for n, r in rules.items() if not r.remote))}")
+    twin = sorted(n for n, r in rules.items() if r.remote and r.fallback == rule.fallback and n != rule.name)
+    if twin:
+        raise SlotError(f"turn.slots.{rule.name} and turn.slots.{twin[0]} both fall back to {rule.fallback}: one ssh "
+                        f"slot per slot on this machine")
+
+
+def remote_for(rules: dict, slot: str) -> Rule | None:
+    """The ssh slot that takes the given slot's parity build, None when no slot falls back to it."""
+    return next((r for r in rules.values() if r.remote and r.fallback == slot), None)
+
+
+def plan_remote(plan) -> Rule | None:
+    """The ssh slot that falls back to a turn plan's slot, None without one (or for a plan with no slot rules)."""
+    return remote_for(getattr(plan, "rules", None) or {}, getattr(getattr(plan, "rule", None), "name", ""))
+
+
+def local_env(plan) -> dict:
+    """The host variable of the ssh slot that falls back to the plan's slot, emptied, for a run that copies the tree and
+    then builds through wsl.exe on this machine: its copy step (a sync script that reads the variable) then never sends
+    the tree to the host while the build reads the local copy."""
+    remote = plan_remote(plan)
+    return {remote.host_env: ""} if remote else {}
 
 
 def _check_pool(rule: Rule, rules: dict) -> None:
@@ -143,9 +202,15 @@ def _check_pool(rule: Rule, rules: dict) -> None:
 def _rule(name: str, entry) -> Rule:
     if not isinstance(entry, dict):
         raise SlotError(f"turn.slots.{name} is an object with {', '.join(KEYS)}")
-    unknown = sorted(set(entry) - set(KEYS))
+    kind = entry.get("kind", "local")
+    if kind not in ("local", SSH):
+        raise SlotError(f"turn.slots.{name}.kind is local (this machine, the default) or {SSH} (a Linux host)")
+    keys = KEYS + SSH_KEYS if kind == SSH else KEYS + ("kind",)
+    unknown = sorted(set(entry) - set(keys))
     if unknown:
-        raise SlotError(f"turn.slots.{name} has {unknown[0]}; it takes {', '.join(KEYS)}")
+        raise SlotError(f"turn.slots.{name} has {unknown[0]}; it takes {', '.join(keys)}")
+    if kind == SSH:
+        return _ssh_rule(name, entry, _rule(name, {k: v for k, v in entry.items() if k in KEYS}))
     for key in ("count", "jobs"):
         value = entry.get(key, 1)
         if isinstance(value, bool) or not isinstance(value, int) or value < 1:
@@ -166,3 +231,28 @@ def _rule(name: str, entry) -> Rule:
         raise SlotError(f"turn.slots.{name}.counts_in is a slot name in lowercase letters and digits: the slot whose "
                         f"places this slot's builds also take")
     return Rule(name, entry.get("count", 1), until, entry.get("jobs"), dict(env), pool)
+
+
+def _ssh_rule(name: str, entry: dict, base: Rule) -> Rule:
+    """An ssh slot's rule: the host comes from a variable at run time, never from the file, and its builds count in no
+    pool on this machine, so their admission reads no free memory here."""
+    at = f"turn.slots.{name}"
+    host = entry.get("host_env")
+    if not (isinstance(host, str) and VARIABLE.match(host)):
+        raise SlotError(f"{at}.host_env is the name of the variable that holds the host (user@host), like "
+                        f"HAVNE_LINUX_HOST: the host is never written in lanes.json")
+    if base.counts_in is not None:
+        raise SlotError(f"{at}.counts_in is not for an ssh slot: its builds run on the host, so they take no place "
+                        f"and read no free memory on this machine")
+    for key in ("fallback", "src"):
+        if not (isinstance(entry.get(key), str) and entry[key].strip()):
+            raise SlotError(f"{at}.{key} is a non-empty string: " + (
+                "the slot on this machine that takes the build when the host does not answer" if key == "fallback"
+                else "the host's copy of the tree, like $HOME/src/havne"))
+    if "sudo" in re.findall(r"[\w-]+", " ".join([entry["src"], *base.env.values()])):
+        raise SlotError(f"{at} runs sudo: an ssh slot never does")
+    wait = entry.get("connect_timeout_s", CONNECT_S)
+    if isinstance(wait, bool) or not isinstance(wait, int) or not 1 <= wait <= 60:
+        raise SlotError(f"{at}.connect_timeout_s is a whole number of seconds from 1 to 60: how long ssh waits for "
+                        f"the host before the build falls back")
+    return Rule(name, base.count, base.until, base.jobs, base.env, None, SSH, host, entry["fallback"], entry["src"], wait)
