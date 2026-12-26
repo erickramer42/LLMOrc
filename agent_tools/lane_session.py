@@ -1,4 +1,4 @@
-"""A lane's session as lane open starts it, standard library only since the terminal runs it by path: its pid into the lane's record, then the client with the start text, exec'd on POSIX so the pid is the client's, a child on Windows so the pid's tree is the session."""
+"""A lane's session as lane open starts it, standard library only since the terminal runs it by path: its pid into the lane's record, then the client with the start text, exec'd on Linux and macOS so the pid is the client's, a child on Windows so the pid's tree is the session; 127 when the client cannot start."""
 
 import json
 import os
@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 USAGE = "usage: lane_session.py --record <file> -- <client words>"
+WINDOWS = sys.platform.startswith("win")
 
 
 def main(argv=None) -> int:
@@ -25,9 +26,13 @@ def main(argv=None) -> int:
     except (OSError, ValueError, KeyError, TypeError) as exc:
         print(f"lane session: cannot read or write {record}: {exc}", file=sys.stderr)
         return 2
-    if os.name != "nt":
+    try:
+        if WINDOWS:
+            return subprocess.call([*client, text])
         os.execvp(client[0], [*client, text])
-    return subprocess.call([*client, text])
+    except OSError as exc:
+        print(f"lane session: cannot start {client[0]}: {exc}", file=sys.stderr)
+        return 127
 
 
 if __name__ == "__main__":

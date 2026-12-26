@@ -6,6 +6,7 @@ import io
 import json
 import os
 import sys
+import time
 import unittest
 from argparse import Namespace
 from pathlib import Path
@@ -16,7 +17,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from agent_tools import lane_config, lane_open, lane_session  # noqa: E402
+from agent_tools import lane_config, lane_open, lane_session, lane_status  # noqa: E402
 from tests.test_agent_prune import Case, git  # noqa: E402
 
 HEAD = ["## Sessions", "", "| Session | Model | Task | Status |", "|---|---|---|---|"]
@@ -158,9 +159,23 @@ class LaunchTests(OpenCase):
     def test_a_configured_launcher_replaces_the_default_and_an_os_with_none_is_refused(self):
         self.assertEqual(self.launch({"linux": ["term", "--name", "{project}/{lane}", "{command}"]}, "linux"),
                          ["term", "--name", "havne/lane3", "py", "s"])
-        with self.assertRaises(lane_open.LaneOpenError) as caught:
+        defaults = {k: v for k, v in lane_open.DEFAULTS.items() if k != "macos"}
+        with mock.patch.dict(lane_open.DEFAULTS, defaults, clear=True), \
+                self.assertRaises(lane_open.LaneOpenError) as caught:
             self.launch({}, "macos")
         self.assertIn("add launch.macos", str(caught.exception))
+
+    def test_each_os_has_a_default_launcher_that_runs_the_command_as_separate_words(self):
+        for os_name, head, tail in (
+                ("windows", ["wt.exe", "-w", "havne-lanes", "new-tab"], [str(Path("C:/w")), "py", "s"]),
+                ("linux", ["x-terminal-emulator", "-e"], ["py", "s"]),
+                ("macos", ["osascript", "-e", "on run argv"], ["end run", str(Path("C:/w")), "py", "s"])):
+            with self.subTest(os_name):
+                argv = self.launch(os_name=os_name)
+                self.assertEqual((argv[:len(head)], argv[-len(tail):]), (head, tail))
+        script = self.launch(os_name="macos")
+        self.assertIn('set custom title of (do script cmd) to "lane3"', script)
+        self.assertIn('tell application "Terminal"', script)
 
     def test_the_launch_section_is_checked(self):
         for section, words in (({"pos": "10x20"}, "launch.pos is x,y"),
@@ -238,14 +253,40 @@ class SessionAndCommandTests(OpenCase):
     def test_the_session_writes_its_pid_then_runs_the_client_with_the_start_text(self):
         record = self.dir / "rec.json"
         record.write_text(json.dumps({"start_file": str(self.start_file)}), encoding="utf-8")
-        with mock.patch.object(lane_session.os, "name", "nt"), \
+        argv = ["--record", str(record), "--", "agent", "--model", "x"]
+        with mock.patch.object(lane_session, "WINDOWS", True), \
                 mock.patch.object(lane_session.subprocess, "call", return_value=0) as call:
-            self.assertEqual(lane_session.main(["--record", str(record), "--", "agent", "--model", "x"]), 0)
+            self.assertEqual(lane_session.main(argv), 0)
         call.assert_called_once_with(["agent", "--model", "x", START])
         self.assertEqual(json.loads(record.read_text(encoding="utf-8"))["pid"], os.getpid())
+        with mock.patch.object(lane_session, "WINDOWS", False), \
+                mock.patch.object(lane_session.os, "execvp", create=True) as execvp:
+            lane_session.main(argv)
+        execvp.assert_called_once_with("agent", ["agent", "--model", "x", START])
+        with mock.patch.object(lane_session, "WINDOWS", False), contextlib.redirect_stderr(io.StringIO()) as err, \
+                mock.patch.object(lane_session.os, "execvp", create=True, side_effect=FileNotFoundError("agent")):
+            self.assertEqual(lane_session.main(argv), 127)
+        self.assertIn("cannot start agent", err.getvalue())
         with contextlib.redirect_stderr(io.StringIO()) as err:
             self.assertEqual(lane_session.main(["--record", str(record)]), 2)
         self.assertIn("usage:", err.getvalue())
+
+    def test_the_start_time_reads_proc_on_linux_and_ps_where_there_is_no_proc(self):
+        proc = self.dir / "proc"
+        (proc / "42").mkdir(parents=True)
+        (proc / "42" / "stat").write_text("42 (a b) S " + " ".join(str(n) for n in range(1, 30)), encoding="utf-8")
+        self.assertEqual(lane_status.posix_start_time(42, proc=proc), 19)
+        calls = []
+
+        def ps(argv, **kw):
+            calls.append((argv, kw["env"]["LC_ALL"]))
+            return SimpleNamespace(stdout="Sat Dec 26  9:05:01 2026\n")
+        none = self.dir / "none"
+        stamp = lane_status.posix_start_time(42, run=ps, proc=none)
+        self.assertEqual(calls, [(["ps", "-o", "lstart=", "-p", "42"], "C")])
+        self.assertEqual(time.localtime(stamp)[:6], (2026, 12, 26, 9, 5, 1))
+        empty = lane_status.posix_start_time(42, run=lambda argv, **kw: SimpleNamespace(stdout=""), proc=none)
+        self.assertIsNone(empty)
 
     def test_open_without_model_effort_or_start_file_is_refused(self):
         err = io.StringIO()
