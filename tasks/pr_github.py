@@ -451,6 +451,25 @@ class GitHub:
         if marked.get("isDraft") is not False:
             raise TaskError(f"GitHub did not take #{number} out of draft")
 
+    def arm(self, number: int, method: str, head: str) -> None:
+        """Turns auto-merge on as the user's own login with the repository's merge method, only while the head is still `head`;
+        raises unless GitHub answers with an auto-merge request."""
+        stop_writes.check("github arm", repo=self.repo)
+        node = (self._api(f"pulls/{number}") or {}).get("node_id")
+        if not node:
+            raise TaskError(f"GitHub gave no node id for #{number}")
+        if method not in ("merge", "squash", "rebase"):
+            raise TaskError(f"merge method {method!r} is not merge, squash or rebase")
+        query = ("mutation($id: ID!, $head: GitObjectID!) { enablePullRequestAutoMerge(input: {pullRequestId: $id, "
+                 f"mergeMethod: {method.upper()}, expectedHeadOid: $head}}) {{ pullRequest {{ autoMergeRequest {{ enabledAt }} }} }} }}")
+        out = self._gh(["graphql", "-f", f"query={query}", "-f", f"id={node}", "-f", f"head={head}"],
+                       f"graphql arm #{number}", user=True)
+        data = json.loads(out.decode("utf-8") or "null") or {}
+        got = (((data.get("data") or {}).get("enablePullRequestAutoMerge") or {}).get("pullRequest") or {}).get(
+            "autoMergeRequest")
+        if not got:
+            raise TaskError(f"GitHub did not arm auto-merge on #{number}")
+
     def armed_at(self, number: int) -> Optional[str]:
         """When GitHub says the pull request's standing auto-merge was enabled, or None when it names no time or no arm."""
         owner, _, name = self.repo.partition("/")
