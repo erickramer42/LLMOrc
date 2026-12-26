@@ -191,10 +191,16 @@ class Steps(unittest.TestCase):
                 self.assertIn(want, self.calls[0][-1])
 
     def test_the_build_runs_in_the_machines_build_slot(self):
-        with mock.patch.object(mutate_changed.turn, "turn", return_value=SimpleNamespace(rc=0)) as run:
-            with mock.patch.object(mutate_changed, "_git", return_value=(0, "main")):
-                mutate_changed._locked(Path("/state"), SimpleNamespace(queue="linux", stale_hours=6), str(self.repo), {}, ["x"])
+        lock = object()
+        proj = SimpleNamespace(name="p")
+        with mock.patch.object(mutate_changed.turn, "turn", return_value=SimpleNamespace(rc=0)) as run, \
+                mock.patch.object(mutate_changed.turn, "slot_lock", return_value=lock), \
+                mock.patch.object(mutate_changed.build_home, "attach") as attach, \
+                mock.patch.object(mutate_changed, "_git", return_value=(0, "main")):
+            mutate_changed._locked(Path("/state"), SimpleNamespace(queue="linux", stale_hours=6), str(self.repo), {}, ["x"], proj)
         self.assertIs(run.call_args.kwargs["with_build"], True)
+        self.assertIs(run.call_args.kwargs["build"], lock)
+        self.assertEqual(attach.call_args.args[:3], (lock, proj, str(self.repo)))
 
     def test_a_judge_failure_is_a_failure_with_its_lines_and_a_missing_judge_only_a_warning(self):
         for code, out, status in ((1, "::error file=core/a.cpp::changed lines no test ran: 4-9\n78.0%\n", "fail"),
