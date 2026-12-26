@@ -399,16 +399,8 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
     records = dispatch_state.read_all(cfg.state_dir)
     if not dry:
         dispatch_state.reap_lost(cfg.state_dir, records)
-    rec = dispatch_state.for_pr(records, number) or _unverified_task(hub, records, number) or _branch_job(cfg, hub, records, number)
-    if rec is None and asked:
-        rec = dispatch_orphan.adopt(cfg, hub, records, number, write=not dry)
-        if isinstance(rec, str):
-            say(rec)
-            return 1
-        if rec is not None:
-            records.append(rec)
+    rec = _pull_job(cfg, hub, records, number, say, asked, dry)
     if rec is None:
-        say(f"#{number} is not a dispatcher job's pull request" + (", and no review item holds at its head" if asked else ""))
         return 1
     if rec["state"] == "running":
         say(f"#{number}: its job is still running")
@@ -502,6 +494,22 @@ def _reread(cfg: Config, hub: Hub, rec: dict, others: list, number: int, say: Sa
     dispatch_state.write(cfg.state_dir, rec)
     say(f"#{number}: {rec['state']}, no longer {was}" + (f" ({rec['note']})" if rec.get("note") else ""))
     return 0
+
+
+def _pull_job(cfg: Config, hub: Hub, records: List[dict], number: int, say: Say, asked: bool, dry: bool) -> Optional[dict]:
+    """The record that holds this pull request, or with `dispatch fix` the one that adopts it (dispatch_orphan); else None,
+    the line saying why said."""
+    rec = dispatch_state.for_pr(records, number) or _unverified_task(hub, records, number) or _branch_job(cfg, hub, records, number)
+    if rec is None and asked:
+        rec = dispatch_orphan.adopt(cfg, hub, records, number, write=not dry)
+        if isinstance(rec, str):
+            say(rec)
+            return None
+        if rec is not None:
+            records.append(rec)
+    if rec is None:
+        say(f"#{number} is not a dispatcher job's pull request" + (", and no review item holds at its head" if asked else ""))
+    return rec
 
 
 def _branch_job(cfg: Config, hub: Hub, records: List[dict], number: int) -> Optional[dict]:
