@@ -1,14 +1,17 @@
 # LLMOrc
 
-Reliable results from unreliable LLMs. LLMOrc is a harness
-for running language models unattended on a real repository. Models
-only draft: deterministic Python checks every answer against the code it
-cites and decides, and a failure ends in manual review, never approval.
-It routes work by rule across local, free cloud and paid hosted models
-under a budget, records every run, and gives coding agents no-model
-tools. Its first workload
-is pull request review for [Havne](https://github.com/erickramer42/havne),
-my C++/Qt OBD-II scan tool, on one 12 GB GPU.
+Models draft, deterministic code checks and decides, and failure goes to
+a person. LLMOrc is a harness that applies that one rule to two halves of
+the work. The first is review: a pull request or diff is read by models,
+and Python checks every answer against the code it cites. The second is
+the dev workflow: queued roadmap items run as headless jobs, and coding
+agents get tools that need no model, with the same split between a draft
+and a check. A malformed reply, a timeout or an unverified claim ends in
+manual review, never approval. Work is routed by rule across local, free
+cloud and paid hosted models under a budget, and every run is recorded.
+Its first workload is pull request review for
+[Havne](https://github.com/erickramer42/havne), a C++/Qt OBD-II scan
+tool, on one 12 GB GPU.
 
 ## Highlights
 
@@ -79,7 +82,7 @@ Workloads on it
 
 More: [design and key decisions](docs/design.md).
 
-## Results
+## Review results
 
 On the bridge fixture, a refactor of Havne's Qt bridge (the fixtures'
 revisions use its earlier name, `QtTune`):
@@ -109,6 +112,42 @@ The gates shipped after M-41
 raise the valid share from 43% to 55% on held-out runs that also had
 computed facts; a gates-on number for the default reader waits on corpus
 v3.
+
+## Dispatcher and agent-tools results
+
+Recorded numbers only. A measurement that is still accruing has no number
+here.
+
+| Measure | Result |
+|---|---|
+| Dispatcher jobs that finish unattended after the dispatcher fixes, the first 20 Havne items ([M-70](docs/decisions/measurements-70-71.md#m-70-dispatcher-jobs-that-finish-unattended-after-the-intervention-fixes)) | Recorded 2026-12-24, missed: 2 of 20 unattended (10%), 2 of 8 counted (25%) against the 70% line; 4 dispatcher faults; the most common cause a failed `dispatch.prepare` |
+| The same, after the prepare fix ([M-73](docs/decisions/measurements-72-on.md#m-73-dispatcher-jobs-that-finish-unattended-after-the-prepare-fix)) | Accruing, no number; ship line a counted share of 70% with at most 1 fault |
+| Headless jobs on the first 10 tagged non-safety roadmap items, merge-ready rate and tokens per item ([M-65](docs/decisions/measurements-61-on.md#m-65-the-dispatchers-headless-jobs-on-mid-size-roadmap-items-merge-ready-rate-and-tokens-per-item)) | Accruing, no number |
+| Pull request reviews in production, `python -m tasks pr-scorecard --project havne` at `e7f6517` on 2026-12-16 ([STATUS](STATUS.md), [ADR-0013](docs/decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)) | 272 pull requests read, 987 reads (pool 316, Lumo 516, tribunal 39), 524 posted reviews (295 approve, 119 request changes, 110 comment), median 20 minutes from first sight of a head to its first posted review (p90 120), $2.30 a worker-pool read |
+
+After M-70 the dispatcher stays on for Havne and the next round of fixes
+starts with the prepare step. The scorecard figures are a count of
+activity, not a score: its escape candidates are unlabeled.
+
+## Use from another project
+
+The plugin and the MCP server make the harness usable from another
+project's agents and pipelines, with no model needed for the wiring.
+
+- [plugin/](plugin/): `python plugin install path/to/repo` names the
+  repository in projects.json (drafting its profile) and writes its skills
+  and MCP entry for the client in use (`--client`: `mcp-json` by default,
+  `gemini-settings` or `codex-toml`). `plugin hooks <repo> --apply` merges
+  the coordination hooks into the repository's agent settings file,
+  `plugin coord <repo> --apply` writes the coordinator and lane skills, and
+  `plugin check <repo>` checks an install with no model.
+- [mcp_server/](mcp_server/): serves reviews, the task board and the
+  no-model tools over stdio, or over HTTP with scoped tokens, tenants, an
+  audit log and limits, so another agent or pipeline calls them as tools
+  ([usage](docs/usage.md),
+  [ADR-0004](docs/decisions/mcp-server.md#adr-0004-mcp-server-over-http-tokens-audit-log-and-limits)).
+- [Adapting the tribunal to another codebase](docs/portability_guide.md)
+  covers the review half.
 
 ## Where to look
 
@@ -144,6 +183,8 @@ Every command, the board and the MCP server included: [usage](docs/usage.md).
 
 ## Limitations
 
+Review:
+
 - Review precision drops off the first fixture: 94% of stored blockers
   are valid there, 31% on corpus v2.
 - An accepted reviewer reply takes a median of 83 s on a 12 GB GPU, and
@@ -152,6 +193,24 @@ Every command, the board and the MCP server included: [usage](docs/usage.md).
   fooled reviewer that reports nothing is approved.
 - A checked quote can carry a wrong claim: 12 of one cloud worker's 18
   blockers were false.
+
+Dispatcher and agent tools:
+
+- Jobs run as the same user as the dispatcher, so the job deny rules are
+  a fence, not a boundary. A job can write a pre-push pass for its own key
+  and push unchecked (#40), the review token in the user registry stays
+  readable to it (#41), and the action record and the hand-check records
+  are writable by it (#42, #62). The structural fixes are a separate
+  account or a sandbox around the job; the open items are in the
+  [STATUS](STATUS.md) backlog.
+- A failed `dispatch.prepare` was the top cause in
+  [M-70](docs/decisions/measurements-70-71.md#m-70-dispatcher-jobs-that-finish-unattended-after-the-intervention-fixes),
+  where 2 of 20 items finished unattended. Whether the prepare fix helps
+  is open until
+  [M-73](docs/decisions/measurements-72-on.md#m-73-dispatcher-jobs-that-finish-unattended-after-the-prepare-fix)
+  records.
+- The scheduled-task backend (dispatch fill, pr-watch and the freeze
+  command) is Windows only.
 
 ## Links
 
