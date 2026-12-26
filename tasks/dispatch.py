@@ -352,7 +352,7 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
     stuck = {id(r) for r in records if (r["state"] in ("blocked", "stopped", "question") or (r["state"] == "unfinished" and r.get("prepare_stale")))
              and r is dispatch_state.latest(records, r["item"])}
     orphans = {id(r) for r in records if r.get("orphan") and Path(r["orphan"]).exists()}
-    shown = [r for r in records if every or r["state"] == "running" or id(r) in stuck or id(r) in orphans]
+    shown = [r for r in records if every or r["state"] in ("running", "unreadable") or id(r) in stuck or id(r) in orphans]
     if as_json:
         say(json.dumps([{**r, "age_min": int((now - datetime.fromisoformat(r["started"])).total_seconds() // 60),
                          "restart": dispatch_retry.restart_command(cfg, r) if id(r) in stuck else ""} for r in shown],
@@ -364,6 +364,7 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
         say(f"{r['item']} {r['kind']}{r['round']} {r['state']} {'#' + str(r['pr']) if r.get('pr') else '-'} "
             f"{int(age.total_seconds() // 60)}m" + (f" denied {r['denials']}" if r.get("denials") else "")
             + _waits(r, waiting)
+            + (f"; {r['note']}" if r["state"] == "unreadable" else "")
             + (f"; readied by {r['readied_by']}" if r.get("readied_by") else "")
             + (f"; {r['cap_skip']}: max_open does not count it" if r.get("cap_skip") and r.get("pr") else "")
             + (f"; orphan folder {r['orphan']}: check it, then delete it" if id(r) in orphans else "")

@@ -22,6 +22,7 @@ from tasks import (
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_job import JobError
+from tasks.dispatch_notify import UNSENT
 
 Say = Callable[[str], None]
 CAUSE_CHARS = 200
@@ -478,7 +479,8 @@ def _in_use(rec: dict, records: List[dict]) -> bool:
 
 def dispose(cfg: Config, rec: dict, state: str, notify, say: Say, run: Callable, records: List[dict] = ()) -> None:
     """A job whose pull request is merged or closed: its worktree goes, unless a running round uses it, and its record
-    settles; a merged record swept with no notify keeps `undisposed`, so the next notifying sweep sends the landed line."""
+    settles; a merged record swept with no notify, or whose landed line was not sent, keeps `undisposed`, so the next notifying
+    sweep sends the landed line again."""
     if _in_use(rec, records):
         say(f"{rec['item']}: worktree kept: a running round uses {rec['worktree']}")
     else:
@@ -489,13 +491,14 @@ def dispose(cfg: Config, rec: dict, state: str, notify, say: Say, run: Callable,
     rec.update(state=state, ended=rec["ended"] or dispatch_state.stamp())
     owed = rec.pop("undisposed", None) and rec.get("settled")
     said = owed or dispatch_source.settle(cfg, rec, state, run=run)
-    if state == "merged" and not notify:
+    sent = None
+    if state == "merged" and notify:
+        sent = notify(f"dispatch:{rec['item']}:landed", f"{rec['item']} #{rec['pr']} merged: {said or 'drop its line from the roadmap'}")
+    if state == "merged" and (not notify or str(sent or "").startswith(UNSENT)):
         rec["undisposed"] = True
     dispatch_state.write(cfg.state_dir, rec)
     if said:
         say(f"{rec['item']}: {said}")
-    if state == "merged" and notify:
-        notify(f"dispatch:{rec['item']}:landed", f"{rec['item']} #{rec['pr']} merged: {said or 'drop its line from the roadmap'}")
 
 
 def _settled(cfg: Config, hub: Hub, rec: dict, notify: dispatch_run.Notify, say: Say, run: Callable, records: List[dict]) -> bool:

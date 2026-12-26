@@ -14,7 +14,7 @@ from typing import Callable, Iterator, List, Optional
 from agent_tools import lane_status
 
 STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "blocked", "unfinished", "question", "stopped", "lost", "failed",
-          "unverified", "merged", "closed", "dropped", "stale", "reported", "batched", "done")
+          "unverified", "merged", "closed", "dropped", "stale", "reported", "batched", "done", "unreadable")
 SETTLED = ("merged", "closed", "dropped", "stale", "reported", "done")
 LOCK_WAIT_S = 30.0
 LOCK_STALE_S = 1800.0
@@ -99,14 +99,28 @@ def void(rec: dict, before: Optional[dict]) -> bool:
     return before["state"] == "running" or _later(before.get("ended"), rec.get("started"))
 
 
+def unreadable_record(path: Path, why: str) -> dict:
+    """The stand-in for a job record file that cannot be read: its item and round come from the file name, it counts as a live
+    job (one slot, one open pull request) and its item is never queued, answered or resumed until a person fixes or removes
+    the file, which is never changed here."""
+    named = re.fullmatch(r"(.+)-(\d+)", path.stem)
+    item, rnd = (named.group(1), int(named.group(2))) if named else (path.stem, 0)
+    rec = new_record(item, "task", "", "", "", False, None, rnd)
+    rec.update(state="unreadable", unreadable=str(path), note=f"its record file {path.name} cannot be read ({why}): fix or remove it")
+    return rec
+
+
 def read_all(state_dir: Path) -> List[dict]:
-    """Every job record, oldest start first; a file that does not parse is skipped, and so is a void retry."""
+    """Every job record, oldest start first; a void retry is skipped, and a file that does not parse stands in as an
+    `unreadable` record, so it still holds a slot and its item (fail closed)."""
     out = []
     for path in sorted(jobs_dir(state_dir).glob("*.json")):
-        with contextlib.suppress(OSError, ValueError):
+        try:
             rec = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(rec, dict) and {"item", "round", "state"} <= set(rec):
-                out.append(rec)
+        except (OSError, ValueError) as exc:
+            out.append(unreadable_record(path, type(exc).__name__))
+            continue
+        out.append(rec if isinstance(rec, dict) and {"item", "round", "state"} <= set(rec) else unreadable_record(path, "not a job record"))
     by_round = {(r["item"], r["round"]): r for r in out}
     out = [r for r in out if not void(r, by_round.get((r["item"], r["round"] - 1))) and r.get("settled_under") is None]
     return sorted(out, key=lambda r: (r.get("started") or "", r["round"]))
@@ -248,7 +262,14 @@ def runner_alive(rec: dict, alive: Callable[[int], bool] = alive_pid,
     return now is None or now == began
 
 
+def holds(rec: dict, live_of: Callable[[dict], bool]) -> bool:
+    """Whether the record holds a job slot: a running job `live_of` accepts, or a record file that cannot be read."""
+    return rec["state"] == "unreadable" or (rec["state"] == "running" and live_of(rec))
+
+
 def live(rec: dict, alive: Callable[[int], bool] = alive_pid) -> bool:
+    if rec["state"] == "unreadable":
+        return True
     return rec["state"] == "running" and bool(rec.get("runner_pid")) and runner_alive(rec, alive)
 
 
