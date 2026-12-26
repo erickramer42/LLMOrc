@@ -18,6 +18,7 @@ from tasks import (
     gh_webhook,
     gh_webhook_service,
     job_guard,
+    job_install,
     keeper,
     main_ci,
     merge_review,
@@ -65,6 +66,8 @@ def _parser() -> argparse.ArgumentParser:
     commit_freeze.add_parser(sub)
     _pool_parsers(sub)
     _hand_off_parsers(sub)
+    for name in job_install.COMMANDS:
+        _install_flags(sub.choices[name])
     pi = sub.add_parser("profile-init", help="Draft a profile, its index and its projects.json "
                         "entry from a repository")
     pi.add_argument("repo", help="the repository's folder")
@@ -190,6 +193,13 @@ def _pr_parsers(sub) -> None:
     hb.add_argument("--reason", required=True, help="why, in one line (ADR-0013)")
     hb.add_argument("--quote", required=True, help="code found verbatim in --file at the head")
     hb.add_argument("--file", help="the quote's file (default: the blocker's)")
+
+
+def _install_flags(p) -> None:
+    p.add_argument("--install", action="store_true", help="print the scheduled job that runs this command (task XML "
+                   "and its schtasks line, a systemd user timer with a crontab line, or a launchd plist) and run nothing")
+    p.add_argument("--os", choices=("windows", "linux", "macos"), help="with --install: the target OS (default: this one)")
+    p.add_argument("--apply", action="store_true", help="with --install: register the job on this machine")
 
 
 def _watch_parsers(sub) -> None:
@@ -674,6 +684,9 @@ def main(argv=None) -> int:
         return dispatch.command(args)
     if args.command == "commit-freeze":
         return commit_freeze.command(args)
+    if args.command in job_install.COMMANDS and args.install:
+        key = f"escape-loop {args.pass_name}" if args.command == "escape-loop" else args.command
+        return job_install.command(key, args.project, args.apply, args.os)
 
     board = Board()
     if args.command == "pr-watch":

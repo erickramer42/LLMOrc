@@ -5,7 +5,6 @@ import contextlib
 import io
 import json
 import os
-import shlex
 import subprocess
 import sys
 import tempfile
@@ -272,20 +271,18 @@ class ApplyTests(Project):
         self.assertEqual(data["dropped"]["docs/ok.md"], "over the 2-file cap")
 
     def test_install_prints_the_nightly_task_and_runs_nothing(self):
-        code, out, _ = self.run_cli("--install")
+        code, out, _ = self.run_cli("--install", "--os", "linux")
         self.assertEqual(code, 0)
-        self.assertIn('schtasks /Create /TN "llmorch drift-prs p" /SC DAILY', out)
+        self.assertIn("OnCalendar=*-*-* 02:00:00", out)
+        self.assertIn("-m agent_tools weekly-cleanup p --days 1 --pr", out)
         self.assertNotIn("<python.exe>", out)
         self.assertEqual((self.worktrees(), git(self.root, "branch", "--list", "cleanup/*")), (1, ""))
 
-    def test_the_task_line_parses_back_to_a_command_that_runs_the_package_with_its_arguments(self):
-        python, package = "C:" + BS + "Program Files" + BS + "Python" + BS + "python.exe", "E:" + BS + "my repo" + BS + "agent_tools"
-        line = weekly_cleanup.schtask("p", python, package)
-        parts = shlex.split(line)
-        self.assertEqual(parts[:4], ["schtasks", "/Create", "/TN", "llmorch drift-prs p"])
-        tr = parts[parts.index("/TR") + 1]
-        self.assertEqual(shlex.split(tr), ["conhost.exe", "--headless", python, package, "weekly-cleanup", "p", "--days", "1", "--pr"])
-        self.assertEqual(parts[-1], tr)
+    def test_install_on_windows_prints_the_drift_task_and_its_schtasks_line(self):
+        code, out, _ = self.run_cli("--install", "--os", "windows")
+        self.assertEqual(code, 0)
+        self.assertIn('schtasks /Create /F /TN "llmorch drift-prs p" /XML llmorch_drift-prs_p.xml', out)
+        self.assertIn("-m agent_tools weekly-cleanup p --days 1 --pr", out)
 
     def test_the_code_span_stays_when_a_line_has_both(self):
         self.assertEqual(weekly_cleanup.mechanical(f"{LQ}a{RQ} `{LQ}b{RQ}` {DOTS}"), '"a" `' + LQ + "b" + RQ + '` ...')
