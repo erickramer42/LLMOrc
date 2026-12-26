@@ -5,9 +5,7 @@ import itertools
 import json
 import os
 import re
-import shutil
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -17,10 +15,10 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from agent_tools import prose_tells, review_decided  # noqa: E402
+from agent_tools import prose_tells  # noqa: E402
 from tasks import post_text, pr_github, pr_review, pr_watch  # noqa: E402
 from test_pr_labels import NAMES, LabelGh  # noqa: E402
-from test_pr_review import NEW_LINE, TOKEN, PullTestCase, blocker  # noqa: E402
+from test_pr_review import TOKEN, PullTestCase, blocker  # noqa: E402
 
 RELEASED = {"id", "fixed"}
 FIXED_ITEM = {"earlier": 0, "verdict": "fixed", "file": "core/a.cpp", "quote": "int fixed = 1;",
@@ -84,38 +82,6 @@ class Routes(PullTestCase):
         line, = self.watch()
         self.answer(line.split()[3], [FIXED_ITEM])
 
-    def concerns(self):
-        self.fake.pull["labels"] = [{"name": "safety"}]
-        self.fake.pull["user"] = {"login": "dev-a"}
-        line, = self.watch()
-        self.answer(line.split()[3], [blocker(severity="concern", claim="tick() drops a tick at 10."),
-                                      blocker(finding=1, severity="concern", quote="int count = 0;",
-                                              claim="count is never reset.")])
-        self.watch()
-
-    def reread(self):
-        self.concerns()
-        self.fake.threads["issues/5/comments"].append(
-            {"id": 1, "user": {"login": "dev-a"}, "created_at": "2099-01-01T00:00:00Z",
-             "body": "Reply: the drop is the limit."})
-        line, = self.watch()
-        task = line.split()[3]
-        self.board.claim(task, "lumo")
-        self.board.submit_result(task, "lumo", [{"finding": 0, "verdict": "refuted", "file": "core/a.cpp",
-                                                 "quote": NEW_LINE, "reason": "tick() stops at the limit."}])
-
-    def decided(self):
-        records = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, records, ignore_errors=True)
-        self.enterContext(mock.patch.dict(os.environ, {"LLMORCH_RECORDS_DIR": str(records)}))
-        self.drafts = True
-        self.fake.pull["draft"] = True
-        item = blocker(severity="concern", claim="tick() drops a tick at 10.")
-        line, = self.watch()
-        self.answer(line.split()[3], [item])
-        self.watch()
-        review_decided.save("owner/demo", 5, {"file": item["file"], "quote": item["quote"], "id": "12-21-1",
-                                              "why": "the limit is the design"})
 
     def label(self):
         self.configure(pr_labels=NAMES)
@@ -156,7 +122,7 @@ class Routes(PullTestCase):
         return self.records(), self.writes(kept if held else before)
 
     def test_each_route_held_then_released_saves_and_posts_what_the_clean_route_does(self):
-        for name in ("first", "delta", "reread", "decided", "label", "reapproval"):
+        for name in ("first", "delta", "label", "reapproval"):
             with self.subTest(name):
                 runs = []
                 for held in (False, True):

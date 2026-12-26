@@ -184,7 +184,8 @@ def post(board: Board, proj: Project, gh: GitHub, pull: dict, got: Checks, body:
     if prior:
         record.setdefault("earlier", []).append(prior)
     try:
-        with post_text.released(board.dir.parent, proj.name, number, head, record):
+        with post_text.released(board.dir.parent, proj.name, number, head, record,
+                                text_stand_in.keeper(board, proj.github, number)):
             record["review"] = _post(gh, proj, number, head, APPROVE, body)
     except post_text.TextHeld as held:
         why = pr_watch.note_held(board, held)

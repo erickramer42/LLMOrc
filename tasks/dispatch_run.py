@@ -241,15 +241,21 @@ def notice(cfg: Config, rec: dict, notify: Notify) -> None:
         return
     said = notify(key, text)
     rec["reported"] = dispatch_state.stamp()
-    if rec["state"] == "question" and not str(said or "").startswith(UNSENT):
+    if str(said or "").startswith(UNSENT):
+        rec["unsent"] = rec["state"]
+        return
+    rec.pop("unsent", None)
+    if rec["state"] == "question":
         rec["told"] = rec["reported"]
 
 
 def tell_asked(cfg: Config, records: List[dict], notify: Notify) -> None:
-    """Each item's latest question that report_to was not yet told, told now with the job, its question and the answer command;
-    a send that fails is tried again on the next pass, and one that went through is never sent again."""
+    """Each item's latest question that report_to was not yet told, and each latest line whose send failed (`unsent`), told
+    now with the job, its text and the answer command; a send that fails is tried again on the next pass, and one that went
+    through is never sent again."""
     for rec in dispatch_state.latest_per_item(records):
-        if rec["state"] == "question" and not rec.get("told") and not rec.get("queued"):
+        asked = rec["state"] == "question" and not rec.get("told") and not rec.get("queued")
+        if asked or rec.get("unsent") == rec["state"]:
             notice(cfg, rec, notify)
             dispatch_state.write(cfg.state_dir, rec)
 

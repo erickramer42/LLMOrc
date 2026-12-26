@@ -167,12 +167,12 @@ def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, f
     merged = {r["item"] for r in records if r["state"] == "merged"} | landed
     ended = {r["item"]: r["state"] for r in dispatch_state.latest_per_item(records) if r["state"] in NO_MERGE}
     known = have | {i.id for i in items} | known
-    busy = [r for r in records if r["state"] == "running" and live(r)]
+    busy = [r for r in records if dispatch_state.holds(r, live)]
     forming = dispatch_batch.forming(records)
     inside = {id(r) for rows in forming.values() for r in rows}
     by_area = {rows[0].get("area"): (batch, rows) for batch, rows in forming.items()}
     alone = [r for r in dispatch_state.latest_per_item(records) if id(r) not in inside]
-    coming = sum(1 for r in alone if r["state"] == "running" and live(r) and r.get("kind", "task") == "task"
+    coming = sum(1 for r in alone if dispatch_state.holds(r, live) and r.get("kind", "task") == "task"
                  and not r.get("pr") and not r.get("report"))
     skipped = dispatch_state.cap_skipped(records)
     opens = sum(1 for r in dispatch_state.latest_per_pr(records) if r["state"] in COUNTED_STATES and r["pr"] not in skipped) + len(forming) + coming

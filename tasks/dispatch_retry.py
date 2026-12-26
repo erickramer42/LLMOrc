@@ -22,6 +22,7 @@ from tasks import (
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_job import JobError
+from tasks.dispatch_notify import UNSENT
 
 Say = Callable[[str], None]
 CAUSE_CHARS = 200
@@ -173,7 +174,7 @@ def start(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatc
     why = held
     kind, mode = ("task", "") if why else how(cfg, rec, run)
     if kept and Path(kept).exists() and not why:
-        why = "has unpushed commits" if kind == "fix" and unpushed(rec, run) else ""
+        why = "has unpushed commits, or git could not say it has none" if kind == "fix" and unpushed(rec, run) else ""
     if why:
         dispatch_job.keep_worktree(cfg, Path(kept), run)
         rec.update(state="unfinished", note=f"{rec['state']} and the worktree {kept} {why}: finish it there")
@@ -239,14 +240,17 @@ def _continue(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dis
     if rec["state"] == "stopped" and stop in PAUSES and not _ahead(cfg, rec, run):
         return f"{rec['item']}: not continued after {after}: its branch has no commit"
     moved = [] if rec.get("pr") else dispatch_done.trunk_changed(cfg, rec, run)
-    merged = bool(moved) and stop == "tool" and dispatch_done.merge_trunk(cfg, rec, run)
+    unread = moved == [dispatch_done.UNREADABLE]
+    merged = bool(moved) and not unread and stop == "tool" and dispatch_done.merge_trunk(cfg, rec, run)
     if moved and not merged:
         dispatch_job.keep_worktree(cfg, Path(rec["worktree"]), run)
-        rec.update(state="unfinished", trunk_moved=moved[:5], note=f"{rec['state']} ({stop}); the trunk changed its files since ({', '.join(moved[:5])}): "
+        said = ("git could not say whether the trunk changed its files, so it counts as changed" if unread
+                else f"the trunk changed its files ({', '.join(moved[:5])})")
+        rec.update(state="unfinished", trunk_moved=moved[:5], note=f"{rec['state']} ({stop}); {said}: "
                    f"check the item still holds, then `dispatch resume {rec['item']} --project {cfg.project}` continues it in {rec['worktree']}")
         dispatch_run.notice(cfg, rec, notify)
         dispatch_state.write(cfg.state_dir, rec)
-        return f"{rec['item']}: not continued after {after}: the trunk changed its files ({', '.join(moved[:5])})"
+        return f"{rec['item']}: not continued after {after}: {said}"
     if rec.get("pr") and not rec["safety"]:
         try:
             dispatch_end.disarm_confirmed(hub, rec["pr"])
@@ -269,7 +273,8 @@ def _continue(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dis
 
 
 def unpushed(rec: dict, run: Callable = subprocess.run) -> bool:
-    """Whether the job's worktree holds commits its branch has not pushed (all its commits when the branch is not on the remote)."""
+    """Whether the job's worktree holds commits its branch has not pushed (all its commits when the branch is not on the remote).
+    When git cannot count them, or prints no count, the answer is True: an unreadable answer is unpushed work, never none."""
     tree, branch = rec.get("worktree"), rec["branch"]
     if not tree or not Path(tree).is_dir():
         return False
@@ -277,8 +282,8 @@ def unpushed(rec: dict, run: Callable = subprocess.run) -> bool:
         out = run(["git", "-C", str(tree), "rev-list", "--count", f"{base}..HEAD"],
                   capture_output=True, text=True, encoding="utf-8", check=False)
         if out.returncode == 0:
-            return (out.stdout or "").strip().isdigit() and int(out.stdout) > 0
-    return False
+            return not (out.stdout or "").strip().isdigit() or int(out.stdout) > 0
+    return True
 
 
 def reason(cfg: Config, rec: dict) -> str:
@@ -478,7 +483,8 @@ def _in_use(rec: dict, records: List[dict]) -> bool:
 
 def dispose(cfg: Config, rec: dict, state: str, notify, say: Say, run: Callable, records: List[dict] = ()) -> None:
     """A job whose pull request is merged or closed: its worktree goes, unless a running round uses it, and its record
-    settles; a merged record swept with no notify keeps `undisposed`, so the next notifying sweep sends the landed line."""
+    settles; a merged record swept with no notify, or whose landed line was not sent, keeps `undisposed`, so the next notifying
+    sweep sends the landed line again."""
     if _in_use(rec, records):
         say(f"{rec['item']}: worktree kept: a running round uses {rec['worktree']}")
     else:
@@ -489,13 +495,14 @@ def dispose(cfg: Config, rec: dict, state: str, notify, say: Say, run: Callable,
     rec.update(state=state, ended=rec["ended"] or dispatch_state.stamp())
     owed = rec.pop("undisposed", None) and rec.get("settled")
     said = owed or dispatch_source.settle(cfg, rec, state, run=run)
-    if state == "merged" and not notify:
+    sent = None
+    if state == "merged" and notify:
+        sent = notify(f"dispatch:{rec['item']}:landed", f"{rec['item']} #{rec['pr']} merged: {said or 'drop its line from the roadmap'}")
+    if state == "merged" and (not notify or str(sent or "").startswith(UNSENT)):
         rec["undisposed"] = True
     dispatch_state.write(cfg.state_dir, rec)
     if said:
         say(f"{rec['item']}: {said}")
-    if state == "merged" and notify:
-        notify(f"dispatch:{rec['item']}:landed", f"{rec['item']} #{rec['pr']} merged: {said or 'drop its line from the roadmap'}")
 
 
 def _settled(cfg: Config, hub: Hub, rec: dict, notify: dispatch_run.Notify, say: Say, run: Callable, records: List[dict]) -> bool:

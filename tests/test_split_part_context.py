@@ -222,12 +222,12 @@ class SplitClaimReviewTests(base.SplitReviewTests):
         whole = {k: v for k, v in view.items() if k != "parts"}
         proj = load_project("demo", self.projects)
         rows = pr_rules.apply(self.board, proj, rec, whole, False, set())[1]
-        self.assertEqual(rows["followups"], [])
+        self.assertEqual([f["why"] for f in rows["followups"]], [pr_rules.NO_HOLD])
 
-    def test_a_claim_that_names_code_no_part_adds_stays_a_concern(self):
+    def test_a_claim_that_names_code_no_part_adds_is_a_follow_up_only_because_no_concern_holds(self):
         why, held = self.rows("`ticks` is set but `d_limit` is not in this diff, so nothing caps it.")
-        self.assertEqual(why, [])
-        self.assertEqual(len(held), 1)
+        self.assertEqual(why, [pr_rules.NO_HOLD])
+        self.assertEqual(held, [])
         self.assertEqual(pr_rules.REVIEW_RULES, "r19")
 
 

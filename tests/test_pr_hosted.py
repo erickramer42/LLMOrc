@@ -67,7 +67,8 @@ class HostedCheckTests(PullTestCase):
         body = self.fake.posted[-1]["body"]
         self.assertNotIn("Blockers:\n", body)
         self.assertIn(f"kept as a concern: the hosted check refuted it: {REASON}", body)
-        self.assertEqual([s["severity"] for s in self.record()["standing"]], ["concern"])
+        self.assertEqual(self.record()["standing"], [])
+        self.assertEqual([f["why"] for f in self.record()["review"]["followups"]], [pr_rules.NO_HOLD])
         item = self.record()["hosted"]["items"][0]
         self.assertEqual((item["version"], item["verdict"], item["demoted"]),
                          (hosted_check.HOSTED_CHECK_VERSION, "refuted", True))
@@ -193,7 +194,7 @@ class HostedCheckTests(PullTestCase):
         self.assertEqual(self.watch(cli("unclear", quote=NEW_LINE)),
                          f"#5 posted: {pr_review.APPROVE} at {self.head[:12]}")
         record = self.record()
-        self.assertEqual([s["severity"] for s in pr_hosted.restored(record)["standing"]], ["concern"])
+        self.assertEqual(pr_hosted.restored(record)["standing"], [])
         self.assertFalse(pr_hosted.unsettled(record))
         proj = pr_review.github_project(self.board, "demo")
         self.assertEqual(pr_armed_approval._blocked(self.board, proj, record), "")

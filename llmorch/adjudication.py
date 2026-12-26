@@ -32,6 +32,8 @@ JUDGE_VERSION = "j36-hosted-refuted-demotes"
 COMMENT_TOLERANT = local_reader.ENABLED
 if COMMENT_TOLERANT:
     JUDGE_VERSION = "j37-comment-state-hosted-refuted"
+REMOVED_QUOTES = local_reader.REMOVED_LINE_QUOTES
+JUDGE_VERSION += local_reader.JUDGE_SUFFIX
 
 
 # Verdicts
@@ -314,6 +316,15 @@ class ChangedLine(str):
     """A source line a hunk adds or removes, as _hunk_side_lines marks it:
     the only line a short whole-line quote matches (_whole_positions)."""
 
+
+class ArmLine(str):
+    """A context line of a before side only the removed setting reads
+    (local_reader.REMOVED_LINE_QUOTES): a hunk j32 reads after the change alone."""
+
+
+class ArmChanged(ChangedLine):
+    """A removed line of such a before side."""
+
 _ELLIPSIS = re.compile(r"\.\.\.|…")
 _LINE_SUFFIX = re.compile(r"(?::\d+(?:-\d+)?)+$")
 
@@ -362,14 +373,16 @@ def _word_added(lines) -> bool:
     return any(tag == "+" and re.search(r"\w", text) for tag, text, *_ in lines)
 
 
-def _hunk_side_lines(code_diff: str) -> Dict[str, List[str]]:
+def _hunk_side_lines(code_diff: str, removed: bool = False) -> Dict[str, List[str]]:
     """_side_lines with the sides chosen per hunk (judge j32): a hunk that
     adds a line with a letter, digit or underscore reads as after the
     change, and any other hunk (removals alone, or removals beside an added
     blank line, a lone brace or an operator) reads as after the change,
     then _SIDE_BREAK, then as before it, its removed lines in place. A
     deleted file's hunks read as after the change alone when the diff adds
-    such a line anywhere, so they hold no line."""
+    such a line anywhere, so they hold no line. With removed
+    (local_reader.REMOVED_LINE_QUOTES), every hunk that removes a line, a
+    deleted file's included, holds its before side too."""
     words = _word_added(read_diff(code_diff))
     files: Dict[str, List[str]] = {}
     hunk: List[Tuple[str, str, List[str]]] = []
@@ -379,13 +392,18 @@ def _hunk_side_lines(code_diff: str) -> Dict[str, List[str]]:
         if not hunk:
             return
         after = _word_added(hunk) or (words and bool(set(hunk[0][2]) & deleted))
+        arm = removed and after and any(t == "-" for t, _, _ in hunk)
         lines = [(t, x, ps) for t, x, ps in hunk if t != "-"]
-        if not after:
+        if not after or arm:
             lines += [("", _SIDE_BREAK, hunk[0][2])] + [(t, x, ps) for t, x, ps in hunk if t != "+"]
+        side = False
         for tag, text, paths in lines:
             line = _squash(text)
+            side = side or text == _SIDE_BREAK
+            kind = ((ArmChanged if arm and side else ChangedLine) if tag in ("+", "-")
+                    else ArmLine if arm and side and text != _SIDE_BREAK else str)
             for p in paths or [UNFILED_SOURCE]:
-                files.setdefault(p, []).append(ChangedLine(line) if tag in ("+", "-") else line)
+                files.setdefault(p, []).append(line if kind is str else kind(line))
         hunk.clear()
 
     for tag, text, paths in _walk(code_diff):
@@ -402,10 +420,12 @@ def _hunk_side_lines(code_diff: str) -> Dict[str, List[str]]:
         else:
             hunk.append((tag, text, list(paths)))
     flush()
-    return {p: [s for s in lines if s] for p, lines in files.items()}
+    kind = SidedLines if removed else list
+    return {p: kind(s for s in lines if s) for p, lines in files.items()}
 
 
-def evidence_sources(code_diff: str, code_context: str = "") -> Dict[str, List[str]]:
+def evidence_sources(code_diff: str, code_context: str = "",
+                     removed: Optional[bool] = None) -> Dict[str, List[str]]:
     """What blocker quotes are checked against: each file's code as it
     reads after the change (context and added lines in order; removed
     lines are not evidence), as non-blank lines with whitespace collapsed,
@@ -420,8 +440,10 @@ def evidence_sources(code_diff: str, code_context: str = "") -> Dict[str, List[s
     file in a diff that adds such a line has no lines. A renamed file's lines are
     under both its paths. Lines before any file header, as in a diff
     without file headers, are under UNFILED_SOURCE. A '+++' header that
-    does not follow a '---' starts a new file."""
-    sources = _hunk_side_lines(code_diff)
+    does not follow a '---' starts a new file. With removed (default
+    REMOVED_QUOTES), every hunk that removes a line holds its before side,
+    and quote_location reads each side apart."""
+    sources = _hunk_side_lines(code_diff, REMOVED_QUOTES if removed is None else removed)
     if code_context:
         sources[CONTEXT_SOURCE] = [s for s in map(_squash, code_context.split("\n")) if s]
     return sources
@@ -630,6 +652,7 @@ def quote_location(evidence: Optional[dict], sources: Dict[str, List[str]],
     matchers = [(_quote_fragments(quote), _fragment_positions)]
     if tolerant:
         matchers.append((_code_fragments(quote), _code_positions))
+    removal = bool(REMOVAL_CLAIM.search(evidence.get("assertion") or evidence.get("claim") or ""))
     for fragments, match in matchers:
         if not fragments:
             continue
@@ -641,7 +664,9 @@ def quote_location(evidence: Optional[dict], sources: Dict[str, List[str]],
             for source in _views(sources[p]):
                 spots = [match(f, source) for f in fragments]
                 if all(s is not None for s in spots):
-                    return p, sorted(set().union(*spots))
+                    found = sorted(set().union(*spots))
+                    if removal or not any(isinstance(source[i], (ArmLine, ArmChanged)) for i in found):
+                        return p, found
     return None
 
 
@@ -661,9 +686,41 @@ def before_side(source: List[str], positions: List[int]) -> bool:
     return any(view[i] == _SIDE_BREAK for i in positions)
 
 
+def before_view(source: List[str]) -> List[str]:
+    """The source with each hunk's after side as _SIDE_BREAK lines: the
+    lines before a hunk's _SIDE_BREAK, or, in a hunk without one, its added
+    lines; positions keep their meaning."""
+    out, start = list(source), 0
+    for end in [i for i, s in enumerate(source) if s == _HUNK_BREAK] + [len(source)]:
+        segment = range(start, end)
+        side = next((i for i in segment if source[i] == _SIDE_BREAK), None)
+        for i in segment:
+            if (i < side) if side is not None else isinstance(source[i], ChangedLine):
+                out[i] = _SIDE_BREAK
+        start = end + 1
+    return out
+
+
+class SidedLines(list):
+    """A file's evidence lines built with every removing hunk's before side
+    (evidence_sources with removed): quote_location reads its after side,
+    then its before side, never the two at once. A match on lines only the
+    setting adds (ArmLine, ArmChanged) counts only for a claim that names
+    the removal (REMOVAL_CLAIM), so removed code described as current
+    (M-10's deletion class) still fails; j32's before sides read as before."""
+
+
+REMOVAL_CLAIM = re.compile(r"\b(?:remov|delet|eliminat)\w*|\bno longer\b|\b(?:took|takes|taken|taking) out\b",
+                           re.IGNORECASE)
+
+
 def _views(source: List[str]) -> List[List[str]]:
     """The source's after side, then, when it holds a hunk's before side,
-    the whole source: a quote is found after the change first."""
+    the whole source: a quote is found after the change first. SidedLines
+    read as their after side, then their before side alone, so no quote's
+    fragments come from both."""
+    if isinstance(source, SidedLines):
+        return [after_view(source), before_view(source)]
     return [after_view(source), source] if _SIDE_BREAK in source else [source]
 
 

@@ -14,7 +14,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import dispatch_acts, pr_github, pr_open_items, pr_ready, pr_review, pr_watch, stop_writes  # noqa: E402
+from tasks import dispatch_acts, pr_github, pr_open_items, pr_ready, pr_review, pr_rules, pr_watch, stop_writes  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.dispatch_config import DispatchError  # noqa: E402
 from tasks.pr_github import Checks  # noqa: E402
@@ -260,14 +260,16 @@ class DraftFlowTests(PullTestCase):
         self.assertNotIn("ready", line)
         self.assertEqual(self.fake.readied, [])
 
-    def test_a_safety_draft_with_a_concern_for_the_owner_is_made_ready_too(self):
+    def test_a_safety_draft_with_a_concern_is_made_ready_and_the_concern_is_a_follow_up(self):
         concern = blocker(severity="concern", claim="a() returns 1 where 2 is meant.")
         self.fake.pull["labels"] = [{"name": "safety"}]
         self.read_answered([concern])
         line, = self.watch()
         self.assertEqual(self.posted_events(), ["COMMENT"])
-        self.assertIn("its concerns go to the owner", self.fake.posted[0]["body"])
-        self.assertIn(pr_review.DRAFT_REASON, self.fake.posted[0]["body"])
+        body = self.fake.posted[0]["body"]
+        self.assertNotIn("go to the owner", body)
+        self.assertIn(f"a() returns 1 where 2 is meant. ({pr_rules.NO_HOLD})", body)
+        self.assertIn(pr_review.DRAFT_REASON, body)
         self.assertIn("; ready: made ready", line)
         self.assertEqual(self.fake.readied, ["id=PR_node"])
 
