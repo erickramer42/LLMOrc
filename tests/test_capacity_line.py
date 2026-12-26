@@ -87,6 +87,28 @@ class Queue(unittest.TestCase):
         self.assertAlmostEqual(capacity.day_wait(runs, NOW.timestamp()), 12.0)
 
 
+class StaleQueued(unittest.TestCase):
+    CASES = [("queued 25 h ago adds nothing", 25 * 60, 0.0), ("queued 10 min ago adds 10", 10, 10.0),
+             ("queued just under the limit still counts", 24 * 60 - 1, 24 * 60 - 1.0)]
+
+    def test_queued_wait_skips_a_ghost_run_queued_over_a_day(self):
+        for name, minutes, want in self.CASES:
+            with self.subTest(name):
+                runs = [{"status": "queued", "created_at": stamp(minutes)}]
+                self.assertAlmostEqual(capacity.queued_wait(runs, NOW.timestamp()), want)
+
+    def test_day_wait_skips_a_ghost_run_queued_over_a_day(self):
+        for name, minutes, want in self.CASES:
+            with self.subTest(name):
+                runs = [{"status": "queued", "created_at": stamp(minutes)}]
+                self.assertAlmostEqual(capacity.day_wait(runs, NOW.timestamp()), want)
+
+    def test_a_ghost_run_does_not_hide_the_other_runs_wait(self):
+        runs = [{"status": "queued", "created_at": stamp(25 * 60)}, {"status": "queued", "created_at": stamp(10)}]
+        self.assertAlmostEqual(capacity.queued_wait(runs, NOW.timestamp()), 10.0)
+        self.assertAlmostEqual(capacity.day_wait(runs, NOW.timestamp()), 10.0)
+
+
 class Busy(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

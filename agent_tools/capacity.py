@@ -15,6 +15,7 @@ from tasks.projects import ProjectError, load_project, projects_path
 
 CPU_SPAN_S = 0.25
 RUNS_PER_PAGE = 100
+STALE_QUEUED_H = 24
 UNREAD = "unread"
 READ_FAILS = (turn.TurnError, lane_config.LaneConfigError, ci.CiError, dispatch_config.DispatchError, OSError, ValueError, KeyError,
               TypeError, json.JSONDecodeError)
@@ -129,11 +130,11 @@ def _stamp(text) -> Optional[float]:
 
 
 def queued_wait(runs: list[dict], now: float) -> float:
-    """The minutes the queued runs have waited so far, added up."""
+    """The minutes the queued runs have waited so far, added up; a run queued longer than STALE_QUEUED_H is a ghost and adds nothing."""
     total = 0.0
     for run in runs:
         made = _stamp(run.get("created_at"))
-        if run.get("status") in ("queued", "waiting", "pending") and made is not None:
+        if run.get("status") in ("queued", "waiting", "pending") and made is not None and now - made <= STALE_QUEUED_H * 3600:
             total += max(0.0, now - made)
     return total / 60.0
 
@@ -156,6 +157,8 @@ def day_wait(runs: list[dict], now: float) -> float:
             continue
         began = _stamp(run.get("run_started_at"))
         queued = run.get("status") in ("queued", "waiting", "pending")
+        if queued and now - made > STALE_QUEUED_H * 3600:
+            continue
         end = now if queued else began
         if end is not None:
             total += max(0.0, end - made)
