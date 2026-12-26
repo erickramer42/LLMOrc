@@ -35,7 +35,8 @@ class Base(unittest.TestCase):
         self.cfg = make_config(self.root)
         self.sent, self.said = [], []
         self.popen = mock.Mock(return_value=SimpleNamespace(pid=4242))
-        for name, value in (("tasks.stop_writes.reason", None), ("tasks.dispatch_end.held_items", [])):
+        for name, value in (("tasks.stop_writes.reason", None), ("tasks.dispatch_end.held_items", []),
+                            ("tasks.dispatch_orphan.lane_holding", None)):
             patcher = mock.patch(name, return_value=value)
             patcher.start()
             self.addCleanup(patcher.stop)
