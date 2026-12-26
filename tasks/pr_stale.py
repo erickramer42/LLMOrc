@@ -13,13 +13,23 @@ AFTER_MINUTES = 120
 UNREAD = (*dispatch_orphan.LANES_UNREAD, DispatchError, KeyError)
 
 
+def _must_fix(state: str) -> bool:
+    """Whether the step is a must-fix item holding the pull request: changes requested, a blocker hold, red checks or
+    refused text. A COMMENT (a draft's own reason) or a skipped draft, which waits on merge order or its author by
+    design, is not."""
+    state = pr_actions.WITHDREW.sub("", state)
+    event = pr_actions.EVENT.match(state)
+    return bool(event and event[1] == pr_review.REQUEST_CHANGES
+                or state.startswith(("held:", "checks failed", "blocked: refused text")))
+
+
 def due(actions: Optional[dict], now: datetime, minutes: float = AFTER_MINUTES) -> List[dict]:
-    """The pull requests at the author's move for minutes or more, longest wait first. A draft with nothing holding it
-    is left out: it waits on its author by design; one a must-fix item holds (changes requested, red checks, refused
-    text) counts like a ready pull request."""
+    """The pull requests at the author's move for minutes or more, longest wait first. A draft is counted only when a
+    must-fix item holds it (changes requested, a blocker hold, red checks, refused text); one whose only reason is the
+    draft's COMMENT or a wait on merge order is left out: it waits on its author or the earlier pull request by design."""
     waited = [i for i in (actions or {}).get("items", [])
               if i["what"] == "pull" and i["move"] == pr_actions.AUTHOR
-              and not (i.get("draft") and i["state"].startswith(pr_actions.DRAFT_IDLE))
+              and not (i.get("draft") and not _must_fix(i["state"]))
               and pr_actions.waited(i, now) >= timedelta(minutes=minutes)]
     return sorted(waited, key=lambda i: i["since"])
 

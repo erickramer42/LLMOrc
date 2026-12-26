@@ -20,18 +20,21 @@ LANES_UNREAD = (lane_config.LaneConfigError, lane_status.LaneStatusError, owner.
 
 
 def holding(proj, number: int, branch: str) -> Optional[str]:
-    """Which lane is live on this pull request's branch now: a lane or worktree row on the branch (or whose task names the
-    pull request) that is busy, as `agent_tools lanes` counts it, as a line; None when none is. Raises LANES_UNREAD when the
+    """Which lane is live on this pull request's branch now: a lane or worktree row on the branch (matched only when the
+    branch is known) or whose task names the pull request, by `#N` in its text whatever branch its worktree is on, that
+    is busy, as `agent_tools lanes` counts it, as a line; None when none is. Raises LANES_UNREAD when the
     lanes cannot be read. A closed or cleared row, or a quiet worktree, is not live."""
     now = time.time()
     answer = lanes.read(proj, pulls=lambda: [{"number": number, "headRefName": branch}], now=now)
     hours = float(lane_config.status(proj).get("quiet_hours", lanes.QUIET_HOURS))
     top = lane_status.trunk_name(proj.root)
     for row in answer.rows:
-        on = bool(row.status.tree and row.status.tree.branch == branch) or bool(row.pr and row.pr["number"] == number)
+        on = (bool(branch and row.status.tree and row.status.tree.branch == branch)
+              or bool(row.pr and row.pr["number"] == number)
+              or any(int(n) == number for n in lane_status.PR_REF.findall(row.status.task)))
         if on and lanes.busy(row, now, hours, top):
             who = "an unnamed worktree" if row.status.lane == lanes.NO_ROW else f"lane {row.status.lane}"
-            return f"{who} holds {branch}"
+            return f"{who} holds {branch or f'#{number}'}"
     return None
 
 
