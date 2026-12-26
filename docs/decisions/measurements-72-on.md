@@ -4,10 +4,11 @@ The measurements from M-72: each prediction as registered, the result and the de
 
 ## M-72: The Combined Local Reader With Flow Facts and a Comment-Tolerant Quote Match on Corpus v2
 
-Status: Registered 2026-12-23 and amended twice, both before any sample. On 2026-12-23 the count-before-status line quotes the
-call's code with its comments and strings blanked (pack `f9-diff-facts-lean-flow-code`, prompt `+combined3`). On 2026-12-26 the
-entry names the labels the setting reads at dev bf0a37c, after later gate, judge and pack fixes; the run uses that code.
-Prediction and ship rule are unchanged. No sample yet.
+Status: Recorded 2026-12-26; three of four ship-rule conditions fail (valid share 48.8%, mean recall 0.309, one run of
+`count_under_error` and none of the other two classes), so the setting is not a candidate. Registered 2026-12-23 and amended twice,
+both before any sample. On 2026-12-23 the count-before-status line quotes the call's code with its comments and strings blanked
+(pack `f9-diff-facts-lean-flow-code`, prompt `+combined3`). On 2026-12-26 the entry names the labels the setting reads at dev bf0a37c,
+after later gate, judge and pack fixes; the run uses that code. Prediction and ship rule are unchanged.
 Registered: db97ead368c42058f54b8d6c08ebf72ccca190ad
 Amended: 9fc1bff3db205a86d711abbc01f1bd46d94b089a
 Amended: 7e5ba060c76bc61aa7ecbc539dad02031426c939
@@ -55,6 +56,68 @@ two of the three checklist-only classes (`count_under_error`, `start_before_gui_
 runs each. All met: the setting is a candidate for one measurement on corpus v3 (held out), nothing ships from this entry, and j16
 stays inside the setting. Otherwise not a candidate, and the result says per cause (the two fact lines, question 5's gating, j16)
 what it changed against M-69, so a fix that did not work can be cut alone.
+
+Result: ran 2026-12-26 at dev bf0a37c with `LLMORCH_LOCAL_READER_COMBINED=1` and `LLMORCH_PACK_FACTS_REPO` naming the Havne clone;
+every kept record carries prompt `v11.4-marked-intent+combined5`, judge `j35-comment-state-thread-starts` and pack
+`f11-diff-facts-lean-flow-unread-base`. The run went in chunks under the daytime GPU limit. 72 round-1 records were written; 27 have
+0 reviewer attempts (the GPU window closed at its 30 minute limit; 25 written at 16:46 and 2 at 18:10) and are left out. The other 45
+each have one attempt that stopped normally: no retry, none failed closed, none at the `NUM_PREDICT` cap, median wall time 75 s; 5 per
+fixture. Items were labeled from `corpus score`'s unlabeled listing before the labeled score ran, by an Opus-family model under M-69's
+rules and classes; the labels file is kept outside the repository, as M-69's were. Per predicted range:
+
+- valid share of stored blockers 21 of 43 (48.8%), under 50 to 75%;
+- mean recall over the eleven known bugs 0.309 (0.364 with any item), under 0.32 to 0.45;
+- false blockers per run 0.489 (22 in 45 runs), over 0.15 to 0.45;
+- stored blockers per run on the two clean fixtures 0.60 (6 in 10 runs, all on `ecu_support`; `init_noops` none), over 0.0 to 0.4;
+- `count_under_error` 1 of 5 (b12388 #1), inside 1 to 4; `cumulative_gate_freeze` 0 of 5, under 2 to 5; `start_before_gui_owns` 0 of 5,
+  under 1 to 3;
+- `backoff_overshoot` 4 of 5 (a6ef9b, 8ea7e6, 4c4c82, 734b57), inside 4 or 5; `payload_length_unclamped` 5 of 5, inside 4 or 5;
+- `decode_length_8` 2 of 5 (2752c3 #1, 25cdbd #2), inside at its floor of 2; `frame_count_race` 4 of 5, inside (at least 1);
+- stored blockers raising question 5 off `marshaling` in 1 run (`scheduler`, 98436d #1, `data_length` above 64 dispatched unchecked),
+  inside 0 to 2;
+- the count-before-status line in all 5 `loader_count` records and the running-total line in all 5 `marshaling` records, neither in the
+  other 35, inside.
+
+Recall per bug, stored over any item, M-69 in brackets: `backoff_overshoot` 4/5 and 4/5 [5/5],
+`count_under_error` 1/5 and 3/5 [0/5 and 1/5], `start_before_gui_owns` 0/5 and 0/5 [1/5 and 2/5], `decode_length_8` 2/5 and 3/5 [3/5],
+`frame_count_race` 4/5 and 4/5 [2/5 and 3/5], `staging_clear_per_frame` 1/5 and 1/5 [0], `payload_length_unclamped` 5/5 [5/5], and 0 for `poll_ignored`,
+`poll_needs_filter_at_parse`, `drops_unreported_when_saturated` and `cumulative_gate_freeze`. Evidence-demoted items are 0.09 per run
+(4 valid items demoted). Runs with a stored blocker are 27 of 45, and 4 of 10 on the clean fixtures. False positives by class:
+thread-confusion 9, other-fp 8, invariant-elsewhere 3, fact-restated 2. Against M-69: valid share 58% to 49%, mean recall 0.291 to
+0.309, false blockers per run 0.311 to 0.489 (thread-confusion 3 to 9; `profile_channels` 2 to 3, `scheduler` 0 to 4, `coalescing` 3
+to 6), `start_before_gui_owns` 1 of 5 to 0 of 5.
+
+Ship rule: valid share 48.8% misses 50%; mean recall 0.309 misses 0.35; false blockers per run 0.489 meet 0.6; of the three
+checklist-only classes none reaches 2 runs (1, 0 and 0). Three of four conditions fail.
+
+Two labels are judgment calls. 5e9317 #1 ("checks current value vs cap, not scaled value vs cap", no overshoot stated) is labeled
+fact-restated; crediting it gives valid share 22 of 43 (51.2%), recall 0.327 and `backoff_overshoot` 5 of 5. ab227f #2 (drops at
+capacity never reported) is labeled real-defect, not `cumulative_gate_freeze`, since it does not say the gate drops every later frame
+(M-69's and v2's rule); crediting it adds 0.018 to recall and gives `cumulative_gate_freeze` 1 run. With both credited, recall is 0.345
+and no checklist-only class reaches 2 runs, so two conditions still fail and the verdict holds either way.
+
+Per cause, against M-69:
+
+1. The two fact lines. Both appear exactly where predicted. Count before status: `count_under_error` stored 0 of 5 to 1 of 5, any
+   item 1 of 5 to 3 of 5; `loader_count` false blockers 1 to 0 (M-69's c691e1 #1 kind is gone). The other three valid items (b12388 #h1,
+   9c6917 #h1, ac0574 #h1) are hedge-demoted for "potentially" in their claims, so the line lifts finding but the hedge check keeps 3
+   of 4 valid items from storing. Running total: `cumulative_gate_freeze` stays 0 of 5 stored and any item; the `marshaling` #2 items
+   read `m_currentFrameCount` as a race (`frame_count_race` 2 of 5 to 4 of 5 stored), and one item (ab227f #2) states the
+   unreported-drops half without the freeze. `marshaling` is 10 of 10 valid (M-69 8 of 9).
+2. Question 5's gating. `ecu_support` `request[0]` stored false blockers 3 to 0 (`bounds-fixed-array` 3 to 0). `scheduler` still
+   raises the length claim with no unchecked-length line: 2 evidence-demoted `memmove` items as in M-69 (5659f0 #e1, 98436d #e1) and one
+   stored (98436d #1), so the prompt gate does not hold there. Clean-fixture stored blockers still rise from 4 to 6 per 10 runs:
+   `ecu_support`'s 6 are all thread-confusion races on GUI-only state (M-69 1).
+3. j16 (the comment-tolerant match in j35). Replayed on the kept records with `replay_strict.py` on diff-only sources, 4 items pass the
+   quote check only through it: 9c6917 #h1 and ac0574 #h1 (valid `count_under_error`, then hedge-demoted, no recall gain) and 3a9611 #1
+   and e8c6b4 #1 (false, stored). Without it: valid share 21 of 41 (51.2%), false blockers per run 0.444, recall unchanged.
+   Evidence-demoted items fall from 17 to 4 (0.38 to 0.09 per run) and valid evidence-demoted items from 7 to 0, but the valid items it
+   recovers land in the hedge tier, and its net effect on stored blockers is two false ones; on this sample it is what puts valid share
+   under 50%.
+
+Decision: not a candidate; corpus v3 stays unopened and `LLMORCH_LOCAL_READER_COMBINED` stays off by default. A successor is registered
+before any fix for these causes (the hedge tier over recovered `count_under_error` items, question 5 on `scheduler`, the comment-tolerant
+match's two false stored blockers, thread-confusion on `ecu_support`) is measured.
 
 ## M-73: Dispatcher Jobs That Finish Unattended After the Prepare Fix
 
