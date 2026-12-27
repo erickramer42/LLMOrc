@@ -66,10 +66,10 @@ and one that failed on recall are told apart.
 ## M-80: Two Quote Arms on the Combined Local Reader Against a Fresh Control on Corpus v2
 
 Status: Registered 2026-12-26, before any sample. The run waits on a GPU night window (23:00 to 04:00) after this entry merges; the
-squash commit on origin/dev that lands this entry is cited on the Registered line below in a follow-up once this lands. The owner
-decided this design 2026-12-26; it replaces the two proposals in the pull request bodies of #302 (removal quotes) and #306 (removed-line
+squash commit on origin/dev that lands this entry is cited on the Registered line below in a follow-up once this lands. The design was
+decided 2026-12-26; it replaces the two proposals in the pull request bodies of #302 (removal quotes) and #306 (removed-line
 quotes and a kept removed-only pack), which were never registered, so no M-77 or M-78 entry exists. No sample yet.
-Registered: 1468602b506b3129ace6d67a971256a8027dfd68
+Registered: pending
 
 Question: on corpus v2, does either of two quote changes lift the combined local reader's stored recall over a control run in the same
 window? (1) Removal quotes, `LLMORCH_LOCAL_READER_REMOVAL_QUOTES=1`: M-19's rule that a removal-caused defect is quoted from the
@@ -100,7 +100,10 @@ control, then of the removal-quotes arm, then of arm A. Cost: 135 reads at M-72'
 
 Labels: one labeling pass over the pooled unlabeled listing of all three arms, before any labeled score runs, by an Opus-family model under
 M-69's rules and classes. Each item carries a code, never the arm, the prompt version or the judge version, and the listing is shuffled
-across arms, so the labels are blind to arm. v2 numbers are tuned-on evidence; corpus v3 stays unopened.
+across arms, so the labels are blind to arm. A second blind labeler, decided before any sample: a second model labels the same
+shuffled listing independently, under the same rules and classes, without seeing the first labels. `corpus score --labels2` (#326)
+reports the agreement (raw, Cohen's kappa, per class and pooled), the disagreements and each score under both label sets beside the
+decision; the decision, the bar and the selection read the first set only. v2 numbers are tuned-on evidence; corpus v3 stays unopened.
 
 Judge-off replay (no model): arm A's 45 round-1 records are re-judged with arm A's judge side off (judge `j37-comment-state-hosted-refuted`
 as the control reads it), the prompt arm's replies unchanged. The control's stored items against the replay are the prompt's share, and
