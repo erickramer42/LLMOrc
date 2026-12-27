@@ -34,7 +34,7 @@ tool, on one 12 GB GPU.
   ([ADR-0143](docs/decisions/dispatch.md#adr-0143-a-dispatcher-runs-queued-roadmap-items-as-headless-jobs-each-ending-merge-ready)).
   [M-73](docs/decisions/measurements-72-on.md#m-73-dispatcher-jobs-that-finish-unattended-after-the-prepare-fix)
   registers a 20-item sample with a ship rule of a 70% counted share.
-- 78 measurements, each with its prediction and ship rule written
+- 80 measurements, each with its prediction and ship rule written
   before the first sample ([measurements](docs/decisions/README.md)).
 - No-model tools for coding agents (session start, loop health, quality
   grades) and one command that wires them, the tribunal and a lane kit
@@ -231,10 +231,12 @@ Dispatcher and agent tools:
   tasks, systemd user timers or crontab lines on Linux, and launchd
   agents on macOS. The Windows path runs on a real machine every day.
   CI runs `scripts/scheduler_smoke.py` with the real `systemctl --user` and
-  `crontab` in the ubuntu core job and `launchctl` in the macOS job on dev
-  pushes: it registers one job, lists it enabled, disables it, lists it
-  disabled and removes it. A real timer firing, and a job running while logged
-  off, are not yet run on Linux or macOS.
+  `crontab` in the ubuntu core job and `launchctl` in the macOS job, which runs
+  nightly on dev and on a push or pull request that touches the scheduler,
+  hook, shell-text or path files, not on every dev push: it registers one
+  job, lists it enabled, disables it, lists it disabled and removes it. A
+  real timer firing, and a job running while logged off, are not yet run on
+  Linux or macOS.
 
 ## Links
 

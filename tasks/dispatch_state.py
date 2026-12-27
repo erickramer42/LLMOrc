@@ -17,6 +17,7 @@ from tasks import pool_live
 STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "blocked", "unfinished", "question", "stopped", "lost", "failed",
           "unverified", "merged", "closed", "dropped", "stale", "reported", "batched", "done", "unreadable")
 SETTLED = ("merged", "closed", "dropped", "stale", "reported", "done")
+OPEN_STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "unverified", "question", "batched")
 LOCK_WAIT_S = 30.0
 REPLACE_TRIES = 20
 REPLACE_WAIT_S = 0.05
@@ -55,7 +56,7 @@ def new_record(item_id: str, kind: str, text: str, model: str, effort: str, safe
             "model": model, "effort": effort, "safety": safety, "area": area, "round": rnd,
             "branch": f"dispatch/{item_id}", "worktree": None, "runner_pid": None, "runner_start": None, "client_pid": None,
             "started": stamp(), "ended": None, "state": "running", "tokens": 0, "cache_read_tokens": 0, "cost": 0.0, "cost_est": False, "wall_min": 0.0,
-            "pr": None, "head": None, "lane": None, "log": None, "reported": None, "note": None, "stop": None, "denials": 0, "first_denial": None,
+            "pr": None, "head": None, "lane": None, "log": None, "reported": None, "note": None, "stop": None, "denials": 0, "first_denial": None, "context_warn": None,
             "fault": None, "holder": None, "retry": None, "prev_worktree": None, "hand_armed": False, "rechecks": 0, "recheck_told": False,
             "waits": {}, "wait_min": 0.0, "intent": intent, "owner_armed": False, "question": None, "answer": None, "cold_wait_told": False, "cold_wait_since": None, "report": report,
             "batch": None, "base": None, "docs": docs}
@@ -252,6 +253,26 @@ def counts(records: List[dict]) -> str:
             f"answered by a person {sum(1 for r in records if r.get('answer') and not r.get('by_lean'))}; "
             f"{lean}"
             f"rechecks {sum(r.get('rechecks') or 0 for r in records)}")
+
+
+DENIAL_TARGET = 0.5
+DENIAL_WINDOW = 20
+
+
+def denial_line(records: List[dict], window: int = DENIAL_WINDOW, target: float = DENIAL_TARGET) -> str:
+    """Denied tool calls per job in one line: over every job that ran to its end, and over the last `window` of them by start
+    time, which shows whether a change to the brief or the hook rules moved the rate; empty with no ended job."""
+    ended = sorted((r for r in records if r.get("ended")), key=lambda r: r.get("started") or "")
+    if not ended:
+        return ""
+
+    def rate(rows: List[dict]) -> str:
+        denied = sum(r.get("denials") or 0 for r in rows)
+        return f"{denied} in {len(rows)} jobs, {denied / len(rows):.2f} per job"
+
+    last = ended[-window:]
+    mark = "over" if sum(r.get("denials") or 0 for r in last) / len(last) >= target else "under"
+    return f"denials: {rate(ended)}; last {len(last)}: {rate(last)} ({mark} the {target:g} target)"
 
 
 def refused(pid: int) -> bool:

@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Optional
 
-from agent_tools import build_lock, lane_status
+from agent_tools import build_lock, lane_status, tree_links
 from tasks import (
     dispatch_env,
     dispatch_job,
@@ -171,17 +171,46 @@ def _git(cfg: Config, run: Callable, *args: str) -> subprocess.CompletedProcess:
     return run(["git", "-C", str(cfg.repo), *args], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
 
 
-def _clear(cfg: Config, tree: Path, run: Callable) -> None:
+def _sweep(tree: Path) -> Optional[str]:
+    """What git leaves of a removed tree: a folder holding only links (the build links) and empty folders is removed, links as
+    links and never their targets. A folder holding a real file, such as a registered worktree's .git, is kept and named."""
+    if not os.path.lexists(tree):
+        return None
+    if tree_links.is_link(tree) or not tree.is_dir():
+        return f"{tree} is not a folder of links and was kept"
+    try:
+        found = list(os.scandir(tree))
+    except OSError as exc:
+        return f"{tree} could not be read and was kept ({exc})"
+    for entry in found:
+        if not tree_links.is_link(entry.path) and not (entry.is_dir(follow_symlinks=False) and not any(os.scandir(entry.path))):
+            return f"{tree} holds {entry.name}, not only links and empty folders, and was kept"
+    try:
+        for entry in found:
+            if tree_links.is_link(entry.path):
+                tree_links.unlink_link(entry.path)
+            else:
+                os.rmdir(entry.path)
+        os.rmdir(tree)
+    except OSError as exc:
+        return f"{tree} could not be removed ({exc})"
+    return None
+
+
+def _clear(cfg: Config, tree: Path, run: Callable) -> Optional[str]:
+    """The tree removed through git, then what git left of it; None when it is gone, else why it was kept."""
     _git(cfg, run, "worktree", "remove", "--force", str(tree))
     _git(cfg, run, "worktree", "prune")
+    return _sweep(tree)
 
 
 def _fresh(cfg: Config, tree: Path, trunk: str, run: Callable) -> None:
-    _clear(cfg, tree, run)
+    kept = _clear(cfg, tree, run)
     tree.parent.mkdir(parents=True, exist_ok=True)
     made = _git(cfg, run, "worktree", "add", "--detach", str(tree), trunk)
     if made.returncode != 0:
-        raise JobError(f"the canary's tree {tree} could not be made at {trunk[:9]}: {(made.stderr or made.stdout or '').strip()}")
+        why = (made.stderr or made.stdout or "").strip()
+        raise JobError(f"the canary's tree {tree} could not be made at {trunk[:9]}: {why}" + (f" ({kept})" if kept else ""))
 
 
 def run_canary(cfg: Config, proj, run: Callable = subprocess.run) -> dict:
@@ -208,8 +237,8 @@ def run_canary(cfg: Config, proj, run: Callable = subprocess.run) -> dict:
     except (JobError, OSError, build_lock.TurnError) as exc:
         outcome.update(state="lost", error=str(exc))
     finally:
-        _clear(cfg, tree, run)
-    state.update(outcome, ended=dispatch_state.stamp(), pid=None)
+        left = _clear(cfg, tree, run)
+    state.update(outcome, ended=dispatch_state.stamp(), pid=None, left=left or "")
     state["lost_runs"] = state.get("lost_runs", 0) + 1 if outcome["state"] == "lost" else 0
     spent = state["lost_runs"] >= LOST_RUNS
     state["open"] = _open(state) if outcome["state"] == "passed" else None if outcome["state"] == "failed" or spent else state.get("open")
@@ -224,4 +253,5 @@ def line(cfg: Config) -> Optional[str]:
         return None
     when = state.get("ended") or state.get("at")
     error = f": {state['error']}" if state.get("error") and state.get("state") != "passed" else ""
-    return f"prepare canary: {state['state']} at {when} (key {state.get('key')}){error}"
+    left = f"; left behind: {state['left']}" if state.get("left") else ""
+    return f"prepare canary: {state['state']} at {when} (key {state.get('key')}){error}{left}"

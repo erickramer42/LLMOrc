@@ -59,7 +59,7 @@ TOOL_RULES = ("Tool rules; each of these is denied and costs a turn: write a fil
               f"{RULE_NO_VERIFY}; build and test only through the verify command the brief names (a wrapper it names, "
               "not the script under it), never by calling cmake or another build tool directly. To show a "
               "test fails without your fix, commit the fix first, then check the test against the parent in a second "
-              "worktree (git worktree add), removed with git worktree remove --force when the check is done, or with git stash push -u -m <tag> and git stash apply; never git checkout "
+              "worktree (git worktree add under your scratch folder when the brief names one), removed with git worktree remove --force when the check is done, or with git stash push -u -m <tag> and git stash apply; never git checkout "
               "or git restore over uncommitted work, which is refused.")
 STATE_NOTE = ("The coordination state folder is {path}, already set as ${name} in your environment: read it from there "
               "and never run `find` from a drive or filesystem root to look for it.")
@@ -659,7 +659,7 @@ def fix_lead(cfg: Config, rec: dict) -> Tuple[str, ...]:
     continued round, or one that took an earlier round's worktree with uncommitted work, what its worktree holds."""
     due = " ".join(str(rec.get("note") or "").split())
     how = DUE.get(due, "").format(trunk=cfg.trunk)
-    lines = [f"this round is due: {due}" + (f" ({how})" if how else "")] if due else []
+    lines = ([f"this round is due: {due}" + (f" ({how})" if how else "")] if due else []) + cfg.rerun_lead()
     if rec.get("continued"):
         return (*lines, continued_note(rec), *((SAFETY_ROUND,) if "safety_round" in rec else ()))
     return (*lines, RESUMED) if rec.get("kept_work") else tuple(lines)

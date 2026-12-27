@@ -7,6 +7,8 @@ from typing import Callable, List, Optional
 
 from tasks import (
     dispatch_batch,
+    dispatch_batch_text,
+    dispatch_fill_holds,
     dispatch_fold,
     dispatch_job,
     dispatch_push_guard,
@@ -16,7 +18,7 @@ from tasks import (
     stop_writes,
 )
 from tasks.dispatch_config import Config
-from tasks.dispatch_hub import Hub, HubError
+from tasks.dispatch_hub import Hub, HubError, TextHeld
 from tasks.stop_writes import WritesStopped
 
 Say = Callable[[str], None]
@@ -199,18 +201,43 @@ def body(good: List[dict]) -> str:
     return "\n\n".join(f"## {r['item']}\n\n{(r.get('body') or r['text']).strip()}" for r in good) + "\n"
 
 
-def open_pull(cfg: Config, hub: Hub, batch: str, good: List[dict], notify: Optional[Callable], say: Say) -> Optional[int]:
+def _create(cfg: Config, hub: Hub, target: str, good: List[dict], run: Callable) -> int:
+    """The pull request opened with the drafted title and body; when the text check refuses them, once more with the model
+    names out of the body and, when the title was refused, the title of the batch's first commit. What it still refuses
+    raises TextHeld."""
+    drafted, text = title(good), body(good)
+    try:
+        return hub.create(target, drafted, text, cfg.trunk, [])
+    except TextHeld as held:
+        cleaned = dispatch_batch_text.strip_models(text)
+        subject = drafted
+        if any(where == "title" for where, _ in held.findings):
+            subject = dispatch_batch_text.commit_title(cfg.repo, cfg.trunk, good[-1].get("head"), run) \
+                or dispatch_batch_text.strip_models(drafted).strip() or good[0]["item"]
+            more = f" (+{len(good) - 1} more)" if len(good) > 1 else ""
+            subject = subject[:TITLE_CHARS - len(more)] + more
+        if (subject, cleaned) == (drafted, text):
+            raise
+        return hub.create(target, subject, cleaned, cfg.trunk, [])
+
+
+def open_pull(cfg: Config, hub: Hub, batch: str, good: List[dict], notify: Optional[Callable], say: Say,
+              run: Callable = subprocess.run) -> Optional[int]:
     """The batch's one draft pull request, from the batch branch: opened, or the open one of that branch taken. Every member's
     record gets its number, and the newest member's becomes the pull request's record: `draft`, on the batch branch, which
-    starts from the trunk, so a later round of it compares against the trunk."""
+    starts from the trunk, so a later round of it compares against the trunk. A title or body the text check refuses is cleaned
+    once (_create); a refusal that remains is a fill hold (dispatch_fill_holds), shown in status and told to the coordinator once."""
     target = dispatch_batch.branch(batch)
     lead = good[-1]
     try:
         found = hub.for_branch(target)
-        number = found[0] if found else hub.create(target, title(good), body(good), cfg.trunk, [])
+        number = found[0] if found else _create(cfg, hub, target, good, run)
     except (HubError, WritesStopped) as exc:
         say(f"batch {batch}: its pull request is not open yet: {exc}")
+        if isinstance(exc, TextHeld):
+            dispatch_fill_holds.put(cfg, f"{dispatch_fill_holds.BATCH}{batch}", str(exc), notify)
         return None
+    dispatch_fill_holds.clear(cfg, f"{dispatch_fill_holds.BATCH}{batch}")
     names = ", ".join(r["item"] for r in good)
     for rec in good:
         rec["pr"] = number
@@ -225,13 +252,19 @@ def open_pull(cfg: Config, hub: Hub, batch: str, good: List[dict], notify: Optio
 
 
 def settle(cfg: Config, records: List[dict], items: list, hub: Optional[Hub], notify: Optional[Callable], say: Say,
-           waits: tuple = (), landed: frozenset = frozenset()) -> None:
+           waits: tuple = (), landed: frozenset = frozenset(), known: frozenset = frozenset(), admit: Optional[Callable] = None,
+           run: Callable = subprocess.run) -> None:
     """Each batch with no job at work: a member that did not end batched leaves it and goes on as a job of its own on its own
     branch, and a batch that closes gets its pull request for the members before that one."""
-    for verdict in dispatch_batch.review(records, items, cfg.batch_max, waits, landed=landed, caps=dispatch_fold.caps(cfg)):
+    closing = set()
+    for verdict in dispatch_batch.review(records, items, cfg.batch_max, waits, landed=landed, caps=dispatch_fold.caps(cfg), known=known,
+                                         per_area=cfg.areas(), admit=admit, age_h=cfg.batch_age_h):
         for rec in verdict.left:
             rec.update(batch=None, left_batch=verdict.batch, left_from=verdict.good[-1].get("head") if verdict.good else None)
             dispatch_state.write(cfg.state_dir, rec)
             say(f"{rec['item']} left batch {verdict.batch} ({rec['state']}): it goes on as a job of its own on {rec['branch']}")
         if verdict.close and verdict.good and hub is not None:
-            open_pull(cfg, hub, verdict.batch, verdict.good, notify, say)
+            closing.add(verdict.batch)
+            open_pull(cfg, hub, verdict.batch, verdict.good, notify, say, run)
+    if hub is not None:
+        dispatch_fill_holds.clear_batches(cfg, frozenset(closing))
