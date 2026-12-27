@@ -35,6 +35,7 @@ from tasks import (
     dispatch_orphan,
     dispatch_own,
     dispatch_prepare,
+    dispatch_preread,
     dispatch_prune,
     dispatch_queue,
     dispatch_quiet,
@@ -59,7 +60,7 @@ from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_notify import notifier
 from tasks.projects import ProjectError, load_project
 
-ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "requeue", "stop", "resume", "answer", "recheck", "mark", "m68", "nightly", "hold-arm", "hold-fill", "hold-text", "canary", "resume-lost", "prune", "safety-read")
+ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "requeue", "stop", "resume", "answer", "recheck", "mark", "m68", "nightly", "hold-arm", "hold-fill", "hold-text", "canary", "resume-lost", "prune", "safety-read", "pre-read")
 Say = Callable[[str], None]
 WAIT_TEXT = {"slot": "on the build slot", "memory": "for memory", "test": "in the test line", "quiet": "in quiet hours"}
 WAITING_NOW = {"slot": "the build slot, held by", "memory": "memory:", "test": "the test line, held by"}
@@ -70,7 +71,7 @@ PERSONS = ("blocked", "stopped", "failed", "lost", "unfinished", "question", "me
 def add_parser(sub) -> None:
     d = sub.add_parser("dispatch", help="Run queued roadmap items as headless jobs, each ending merge-ready (ADR-0143)")
     d.add_argument("action", choices=ACTIONS)
-    d.add_argument("target", nargs="?", help="job, resume, recheck, drop, requeue, stop: the item id; fix, safety-read: the pull request number; hold-arm, hold-fill: on, off or status")
+    d.add_argument("target", nargs="?", help="job, resume, recheck, drop, requeue, stop: the item id; fix, safety-read, pre-read: the pull request number; hold-arm, hold-fill: on, off or status")
     d.add_argument("--project", required=True)
     d.add_argument("--extra-round", "--extra", action="store_true",
                    help="fix: one round past fix_rounds or past the round cap, a person's call, counted in the record")
@@ -101,7 +102,7 @@ def add_parser(sub) -> None:
                         "crontab line, or a launchd plist), run nothing; with --apply, register it on this machine")
     d.add_argument("--os", choices=("windows", "linux", "macos"), help="resume-lost --install: the target OS (default: this one)")
     d.add_argument("--close", action="store_true", help="drop: also close the job's open pull request (without it the pull request stays open)")
-    d.add_argument("--dry-run", action="store_true", help="fill: print the plan and the command lines, start nothing; fix: print the job it would start, start nothing; drop, requeue: print what would change, write nothing")
+    d.add_argument("--dry-run", action="store_true", help="fill: print the plan and the command lines, start nothing; fix: print the job it would start, start nothing; pre-read: read and print the note, write and post nothing; drop, requeue: print what would change, write nothing")
 
 
 def lines_of(cfg: Config) -> List[str]:
@@ -688,6 +689,8 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
                 dispatch_prune.report(dispatch_prune.plan(cfg, records, hub), say)
         elif args.action == "resume-lost":
             return dispatch_resume.command(cfg, say, args.install, apply=args.apply, os_name=args.os)
+        elif args.action == "pre-read":
+            return pre_read(cfg, int(args.target or 0), say, args.dry_run)
         elif args.action == "canary":
             return 0 if dispatch_canary.run_canary(cfg, load_project(cfg.project))["state"] == "passed" else 1
         else:
@@ -720,5 +723,40 @@ def _runner(cfg: Config, item_id: Optional[str]) -> int:
         except followups.FollowupsError as exc:
             print(f"dispatch: the next item did not start: {exc}", file=sys.stderr)
 
-    dispatch_run.run_job(cfg, load_project(cfg.project), rec, hub, notify, contain=contain, fill=next_item)
+    done = dispatch_run.run_job(cfg, load_project(cfg.project), rec, hub, notify, contain=contain, fill=next_item)
+    if isinstance(done, dict):
+        dispatch_preread.post(cfg, done, lambda note: pre_fix(cfg, done["pr"], note, hub, notify), notify)
+    return 0
+
+
+def pre_fix(cfg: Config, number: int, note: str, hub: Optional[Hub] = None, notify=None, popen: Callable = subprocess.Popen) -> str:
+    """`dispatch fix <pr> --note <the pre-read's findings>`, its round marked started_by pre-read; what it said."""
+    said: List[str] = []
+    handle_pull(cfg, number, said.append, hub, notify, popen, extra={"only": [], "note": note, "by": dispatch_preread.BY}, asked=True)
+    return "; ".join(said)
+
+
+def pre_read(cfg: Config, number: int, say: Say, dry: bool = False, run: Callable = subprocess.run,
+             client: Optional[dispatch_preread.Client] = None, fix: Optional[Callable[[str], str]] = None,
+             tell: Optional[Callable[[str, str], str]] = None) -> int:
+    """`dispatch pre-read <pr>`: the pull request's newest job round read again by hand at its head in its worktree, whatever
+    pre_read.on says; the record and the fix note (on a safety job, the line to report_to) as at a round's end. dry reads and
+    prints the note, writes and posts nothing."""
+    if cfg.pre_read is None:
+        raise DispatchError(f"project {cfg.project!r}: dispatch.pre_read is not set, so no model is named for the read")
+    rec = dispatch_state.for_pr(dispatch_state.read_all(cfg.state_dir), number)
+    if rec is None or rec["state"] == "running" or not rec.get("head") or not rec.get("worktree"):
+        say(f"#{number}: no ended job round with a head and a worktree holds it, nothing read")
+        return 1
+    got = dispatch_preread.read(cfg, rec, number, rec["head"], Path(rec["worktree"]), run, client)
+    say(f"#{number}: pre-read {got['note']}, ${got['cost']:.2f}")
+    if dry:
+        if got["state"] == dispatch_preread.FINDINGS:
+            say(dispatch_preread.note(got["findings"], got["model"], got["head"]))
+        return 0
+    rec["pre_read"] = got
+    dispatch_state.write(cfg.state_dir, rec)
+    said = dispatch_preread.post(cfg, rec, fix or (lambda note: pre_fix(cfg, number, note)), tell or notifier(cfg))
+    if said:
+        say(f"#{number}: {said}")
     return 0

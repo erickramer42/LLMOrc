@@ -53,6 +53,14 @@ class Pool(NamedTuple):
     key_command: Tuple[str, ...] = ()
 
 
+class PreRead(NamedTuple):
+    """The dispatch block's pre_read: a read of each job pull request by `model` while its CI runs (dispatch_preread)."""
+    on: bool = True
+    model: str = "fable"
+    max_cost_usd: float = 2.0
+    timeout_min: int = 15
+
+
 class Config(NamedTuple):
     project: str
     repo: Path
@@ -112,6 +120,7 @@ class Config(NamedTuple):
     safety_read: Optional[SafetyRead] = None
     state_table: str = ""
     state_table_body: bool = False
+    pre_read: Optional[PreRead] = None
 
     def budget(self, key: str) -> Optional[float]:
         return dict(self.budgets).get(key)
@@ -362,6 +371,22 @@ def _models(value, name: str) -> Tuple[str, ...]:
     return tuple(value)
 
 
+def _pre_read(value, name: str) -> Optional[PreRead]:
+    problem = (f"project {name!r}: dispatch.pre_read takes {{\"on\": true or false, \"model\": <the client's model name, default "
+               "fable>, \"max_cost_usd\": <a number over 0 a read may spend, default 2>, \"timeout_min\": <whole minutes, default 15>}}")
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) - set(PreRead._fields):
+        raise DispatchError(problem)
+    got = PreRead(**value)
+    cost, minutes = got.max_cost_usd, got.timeout_min
+    if (not isinstance(got.on, bool) or not isinstance(got.model, str) or not re.fullmatch(r"[a-z][a-z0-9.-]*", got.model)
+            or isinstance(cost, bool) or not isinstance(cost, (int, float)) or cost <= 0
+            or isinstance(minutes, bool) or not isinstance(minutes, int) or minutes < 1):
+        raise DispatchError(problem)
+    return got._replace(max_cost_usd=float(cost))
+
+
 def _rerun(value, name: str) -> Tuple[Tuple[str, ...], str]:
     """(command, cwd) of the rerun gate: a fix round's push gate runs the command with the failed tests CI named appended,
     each as one argument, from the folder cwd names under the worktree's root (the root itself when empty). The value is
@@ -424,7 +449,8 @@ def _safety_read(value, name: str) -> Optional[SafetyRead]:
 def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: Optional[Path] = None) -> Config:
     keys = ("client", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
             "budgets", "prices", "fix_rounds", "round_cap", "branch_keep_days", "resume_max", "max_open", "batch_max", "batch_age_h", "per_area", "fold_parts", "fold_files", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "quiet_hours", "task_note",
-            "pause_fill", "prepare", "admission", "fix_models", "fix_step_from", "rerun", "docs", "area_trees", "warm_pool", "run_in", "safety_read", "state_table")
+            "pause_fill", "prepare", "admission", "fix_models", "fix_step_from", "rerun", "docs", "area_trees", "warm_pool", "run_in", "safety_read", "state_table",
+            "pre_read")
     name = proj.name
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client", "settings_flag"} <= set(entry):
         raise DispatchError(f"project {name!r}: dispatch takes client, settings_flag, worktree_root and optional {', '.join(k for k in keys if k not in ('worktree_root', 'client', 'settings_flag'))}")
@@ -451,7 +477,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
     rerun, rerun_cwd = _rerun(entry.get("rerun"), name)
     state_table, state_table_body = _state_table(entry.get("state_table"), name)
     return Config(
-        run_in=run_in, safety_read=_safety_read(entry.get("safety_read"), name),
+        run_in=run_in, safety_read=_safety_read(entry.get("safety_read"), name), pre_read=_pre_read(entry.get("pre_read"), name),
         state_table=state_table, state_table_body=state_table_body,
         done_when=done_when, max_size=max_size, fix_models=_models(entry.get("fix_models"), name),
         fix_step_from=_count(entry, "fix_step_from", 2, name), rerun=rerun, rerun_cwd=rerun_cwd, docs=_docs(entry.get("docs"), name),

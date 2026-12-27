@@ -28,6 +28,7 @@ from tasks import (
     dispatch_merge,
     dispatch_pause,
     dispatch_prepare,
+    dispatch_preread,
     dispatch_runtime,
     dispatch_source,
     dispatch_state,
@@ -483,8 +484,14 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
         changes = {"state": "unfinished", "note": str(exc), "prepare_stale": True}
     except (JobError, dispatch_env.EnvError, dispatch_iso.IsoError) as exc:
         changes = {"state": "blocked", "note": f"the job could not run: {exc}", "config": isinstance(exc, dispatch_env.EnvError), **dispatch_prepare.failed_fields(exc)}
+    return _close(cfg, rec, _ending(cfg, hub, rec, changes, tree, run), started, notify, fill, hub, popen)
+
+
+def _ending(cfg: Config, hub: Hub, rec: dict, changes: dict, tree: Optional[Path], run: Callable) -> dict:
+    """The round's last change: settled when its pull request was merged or closed meanwhile, else with the pre-read when
+    one is due (dispatch_preread), made before the record leaves running so the report has it."""
     gone = _gone(hub, {**rec, "pr": changes.get("pr") or rec.get("pr")})
-    return _close(cfg, rec, {**changes, **gone} if gone else changes, started, notify, fill, hub, popen)
+    return {**changes, **(gone or dispatch_preread.fields(cfg, rec, changes, tree, run))}
 
 
 def _raised(effort: str, rnd: int) -> str:
@@ -534,7 +541,12 @@ def _scope(hub: Hub, cfg: Config, rec: dict, fixes: List[dict], extra: dict) -> 
         if not any(f" {name}:" in f" {line}" for line in held):
             raise DispatchError(f"{name} is not a review item holding at the head: "
                                 + ("; ".join(held) or "none hold"))
-    return {"extra_round": past, "only": list(extra["only"]), "owner_note": extra["note"]}
+    return {"extra_round": past, "only": list(extra["only"]), "owner_note": extra["note"], **_by(extra)}
+
+
+def _by(extra: dict) -> dict:
+    """What started a round on a note when it was not a person: `started_by`, which m68 does not count as a hand step."""
+    return {"started_by": extra["by"]} if extra.get("by") else {}
 
 
 def start_fix(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: str, notify: Notify,
@@ -630,7 +642,7 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
 
 def _past_cap(extra: dict) -> dict:
     """The record fields of the one more round a person asked past the round cap."""
-    return {"cap_extra": True, "only": list(extra["only"]), "owner_note": extra["note"]}
+    return {"cap_extra": True, "only": list(extra["only"]), "owner_note": extra["note"], **_by(extra)}
 
 
 def _hand_held(cfg: Config, rec: dict, why: str) -> str:
