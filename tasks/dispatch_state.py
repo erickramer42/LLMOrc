@@ -17,6 +17,7 @@ from tasks import pool_live
 STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "blocked", "unfinished", "question", "stopped", "lost", "failed",
           "unverified", "merged", "closed", "dropped", "stale", "reported", "batched", "done", "unreadable")
 SETTLED = ("merged", "closed", "dropped", "stale", "reported", "done")
+OPEN_STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "unverified", "question", "batched")
 LOCK_WAIT_S = 30.0
 REPLACE_TRIES = 20
 REPLACE_WAIT_S = 0.05
@@ -55,7 +56,7 @@ def new_record(item_id: str, kind: str, text: str, model: str, effort: str, safe
             "model": model, "effort": effort, "safety": safety, "area": area, "round": rnd,
             "branch": f"dispatch/{item_id}", "worktree": None, "runner_pid": None, "runner_start": None, "client_pid": None,
             "started": stamp(), "ended": None, "state": "running", "tokens": 0, "cache_read_tokens": 0, "cost": 0.0, "cost_est": False, "wall_min": 0.0,
-            "pr": None, "head": None, "lane": None, "log": None, "reported": None, "note": None, "stop": None, "denials": 0, "first_denial": None,
+            "pr": None, "head": None, "lane": None, "log": None, "reported": None, "note": None, "stop": None, "denials": 0, "first_denial": None, "context_warn": None,
             "fault": None, "holder": None, "retry": None, "prev_worktree": None, "hand_armed": False, "rechecks": 0, "recheck_told": False,
             "waits": {}, "wait_min": 0.0, "intent": intent, "owner_armed": False, "question": None, "answer": None, "cold_wait_told": False, "cold_wait_since": None, "report": report,
             "batch": None, "base": None, "docs": docs}

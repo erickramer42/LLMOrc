@@ -1,5 +1,6 @@
 """The runner of one job, the event handler for a job pull request, and the start of a fix job."""
 
+import json
 import os
 import subprocess
 import sys
@@ -9,6 +10,7 @@ from typing import Callable, List, Optional
 
 from agent_tools import build_lock, lane_config, lane_status
 from tasks import (
+    context_warn,
     dispatch_batch_run,
     dispatch_budget,
     dispatch_cap,
@@ -219,6 +221,23 @@ def job_notes(cfg: Config, rec: dict, tree: Path) -> str:
     return "\n\n".join(x for x in (dispatch_job.ci_note(cfg, rec), "" if rec.get("report") else scratch_run.note(tree, opens)) if x)
 
 
+def _context_warn(proj: Optional[Project], log: Path) -> Optional[str]:
+    """The long-context line for a job whose stream ran past the project's highest turn threshold reached, also appended to the job's log as a system event; None when it did not or the project turns it off."""
+    marks = getattr(getattr(proj, "coordination", None), "context_warn", None)
+    marks = marks if isinstance(marks, tuple) else context_warn.DEFAULT_TURNS
+    turns, cache = context_warn.turns_of(log)
+    due = context_warn.crossed(turns, marks)
+    if due is None:
+        return None
+    text = context_warn.line(turns, cache, due)
+    try:
+        with log.open("a", encoding="utf-8") as out:
+            out.write(json.dumps({"type": "system", "subtype": "context_warn", "text": text}) + "\n")
+    except OSError:
+        pass
+    return text
+
+
 def build_holder(proj: Optional[Project]) -> Optional[str]:
     """The tree holding the build lock now and for how long, or None."""
     try:
@@ -427,6 +446,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
         tokens, cache, cost, done = dispatch_job.usage(log)
         changes = {"tokens": max(tokens, client.tokens), "cache_read_tokens": max(cache, client.cache_read), "cost": cost}
         changes["denials"], changes["first_denial"] = dispatch_job.denials(log)
+        changes["context_warn"] = _context_warn(proj, log)
         changes["waits"] = client.waited or {}
         changes["wait_min"] = round(sum(changes["waits"].values()), 1)
         if not done and client.cost_est is not None:

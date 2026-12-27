@@ -11,7 +11,7 @@ from unittest import mock
 from tasks import dispatch_acts
 from tasks.dispatch_cold import Evidence
 from tasks.dispatch_config import Config
-from tasks.dispatch_hub import HubError, _pull
+from tasks.dispatch_hub import HubError, _pull, _pull_text
 
 
 def make_config(root: Path, **kw) -> Config:
@@ -49,6 +49,7 @@ class FakeHub:
         self.close_fails = False
         self.commit_lists: Dict[int, list] = {}
         self.create_fails, self.label_works, self.head = False, True, "a" * 40
+        self.text_check = False
         self.person: Dict[int, List[dict]] = {}
         self.changes: Dict[int, List[str]] = {}
         self.readied: Dict[int, list] = {}
@@ -127,6 +128,8 @@ class FakeHub:
 
     def create(self, branch: str, title: str, body: str, base: str, labels: List[str]) -> int:
         self.calls.append(f"create {branch}")
+        if self.text_check:
+            _pull_text(f"the pull request for {branch}", title, body)
         self.titles.append(title)
         if self.create_fails:
             raise HubError("gh pr create failed: refused")

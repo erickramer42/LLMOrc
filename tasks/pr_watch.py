@@ -27,6 +27,7 @@ from tasks import (
     pr_open_items,
     pr_owner_approval,
     pr_pair,
+    pr_pool_hold,
     pr_pool_read,
     pr_ready,
     pr_reapprove,
@@ -362,6 +363,8 @@ def _step_after(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[
     pr_ready.after_ready(board, proj, pull)
     try:
         line = _next(board, proj, gh, number, head, pull.get("labels") or [])
+    except pr_pool_hold.PoolHeld as exc:
+        line = str(exc)
     except Attributed as exc:
         line = _attributed(board, proj, gh, number, head, exc.matches)
     line += pr_ready.step(board, proj, gh, pull)
@@ -419,7 +422,7 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str, label
                     f"(git fetch origin pull/{number}/head)")
         return _new_head(board, proj, gh, number, head)
     record = pr_hosted.restored(json.loads(path.read_text(encoding="utf-8")))
-    reread = _pool_reread(board, proj, gh, number, labels, record)
+    reread = _pool_reread(board, proj, gh, number, head, labels, record)
     if reread:
         return reread
     if record["review"] and not text_stand_in.unposted(record) and not pr_hosted.again(board, proj.github, record):
@@ -438,7 +441,7 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str, label
         return f"waiting: read {record['task_id']} is {view['state']}{by}{_reopened(view)}"
     if (view["state"] in (FAILED, WITHDRAWN)
             and len(record.get("earlier_reads") or []) < pr_review.FRESH_READS):
-        out = pr_review.submit(board, proj.name, number, gh, fresh=True)
+        out = _submit(board, proj, gh, number, head, fresh=True)
         return _submitted(out, head) + f", replacing {record['task_id']} ({view['state']})"
     if view["state"] == WITHDRAWN:
         return f"stopped: the read at {head[:12]} was withdrawn; nothing to post"
@@ -451,7 +454,7 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str, label
         return checking
     if (len(record.get("earlier_reads") or []) < pr_review.FRESH_READS and not record.get("full_read")
             and pr_review.unanswered(board, proj, record)):
-        out = pr_review.submit(board, proj.name, number, gh, fresh=True)
+        out = _submit(board, proj, gh, number, head, fresh=True)
         return _submitted(out, head) + f", replacing {record['task_id']} (done, not approvable)"
     try:
         out = pr_review.review(board, proj.name, number, gh, require_checks=True,
@@ -461,7 +464,7 @@ def _next(board: Board, proj: Project, gh: GitHub, number: int, head: str, label
     except NoCarry as exc:
         record["carry"]["refused"] = str(exc)
         pr_review._save(path, record)
-        out = pr_review.submit(board, proj.name, number, gh, fresh=True)
+        out = _submit(board, proj, gh, number, head, fresh=True)
         return _submitted(out, head) + f", replacing {record['task_id']} ({exc})"
     if out.get("hand_waiting"):
         return pr_notify.hand_waiting(board, proj.name, number, head, out["hand_waiting"])
@@ -537,14 +540,20 @@ def _attributed(board: Board, proj: Project, gh: GitHub, number: int, head: str,
     return f"blocked: refused text in {where}; posted COMMENT at {head[:12]}"
 
 
-def _pool_reread(board: Board, proj: Project, gh: GitHub, number: int, labels: List[str],
+def _submit(board: Board, proj: Project, gh: GitHub, number: int, head: str, **kw) -> dict:
+    """pr_review.submit, unless a fix round runs or a confirmed blocker stands on the pull request (PoolHeld)."""
+    pr_pool_hold.check(board, proj, number, head)
+    return pr_review.submit(board, proj.name, number, gh, **kw)
+
+
+def _pool_reread(board: Board, proj: Project, gh: GitHub, number: int, head: str, labels: List[str],
                  record: dict) -> str:
     """Reads the head again, held for the pool, when the head record's posted read is one the safety gate
     never counts (pr_pool_read.off_pool), with no new push; "" when it is not."""
     worker = pr_pool_read.off_pool(board, proj, labels, record)
     if not worker:
         return ""
-    out = pr_review.submit(board, proj.name, number, gh, fresh=True, off_pool=worker)
+    out = _submit(board, proj, gh, number, head, fresh=True, off_pool=worker)
     held = f" held for {', '.join(out['held_for'])}" if out.get("held_for") else ""
     return (_submitted(out, record["head"]) + held + f", replacing {record['task_id']} (read by {worker}, "
             f"not a pool reader, on a {pr_pool_read.label_of(proj, labels)} pull request)")
@@ -576,7 +585,7 @@ def _new_head(board: Board, proj: Project, gh: GitHub, number: int, head: str) -
     settling = pr_settle.wait(board, proj, gh, number, head, first_seen)
     if settling:
         return settling + note
-    return _submitted(pr_review.submit(board, proj.name, number, gh), head) + note
+    return _submitted(_submit(board, proj, gh, number, head), head) + note
 
 
 
