@@ -97,8 +97,8 @@ def note(found: List[dict], model: str, head: str) -> str:
     brief_pr is imported here, not at the top: through tasks.board it brings llmorch.anchor into the MCP server's imports,
     which main_pull.RESTART_FILES does not list."""
     from agent_tools import brief_pr
-    out =[f"A {model} read of this pull request at {head[:7]}, made while its CI ran, names {len(found)} finding(s). Check each "
-           "against the code, fix the ones that hold, and say in the pull request body which you left and why."]
+    out = [f"A {model} read of this pull request at {head[:7]}, made while its CI ran, names {len(found)} finding(s). Check each "
+            "against the code, fix the ones that hold, and say in the pull request body which you left and why."]
     for i, f in enumerate(found, 1):
         line = f"{i}. {f['file']}:{f['line']}: {f['problem']} Fix: {f['fix']}"
         room = brief_pr.NOTE_LIMIT - len("\n".join(out)) - 1
@@ -174,9 +174,11 @@ def line(rec: dict) -> str:
 
 def post(cfg: Config, rec: dict, fix: Callable[[str], str]) -> Optional[str]:
     """The read's findings sent to the job as one fix note through `fix` (dispatch fix --note), once, while the pull request
-    is open; what it said is kept in the record. None when there is nothing to send."""
+    is open; what it said is kept in the record. None when there is nothing to send, and for a safety job, whose fix rounds
+    are the owner's to start: its read stays in the record and nothing is sent."""
     got = rec.get("pre_read") or {}
-    if got.get("state") != FINDINGS or "posted" in got or rec["state"] not in OPEN or not rec.get("pr"):
+    if (got.get("state") != FINDINGS or "posted" in got or rec.get("safety") or rec["state"] not in OPEN
+            or not rec.get("pr")):
         return None
     got["posted"] = dispatch_state.stamp()
     dispatch_state.write(cfg.state_dir, rec)

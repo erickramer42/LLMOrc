@@ -196,6 +196,15 @@ class RoundEnd(Base):
         self.assertIsNone(dispatch_preread.post(self.cfg, clean, sent.append))
         self.assertEqual(len(sent), 1)
 
+    def test_a_safety_job_keeps_its_read_and_gets_no_fix_note(self):
+        got = {"state": "findings", "findings": [finding()], "model": "fable", "head": HEAD, "cost": 0.3}
+        rec = self.job(safety=True, pre_read=dict(got))
+        sent = []
+        self.assertIsNone(dispatch_preread.post(self.cfg, rec, sent.append))
+        self.assertEqual(sent, [])
+        kept = dispatch_state.for_pr(dispatch_state.read_all(self.cfg.state_dir), 7)["pre_read"]
+        self.assertEqual(kept, got)
+
     def test_a_refused_fix_is_kept_as_not_posted(self):
         rec = self.job(pre_read={"state": "findings", "findings": [finding()], "model": "fable", "head": HEAD, "cost": 0.3})
 
