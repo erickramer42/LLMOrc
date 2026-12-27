@@ -303,12 +303,12 @@ the other four:
 Why the new prompt lost them: the note does not reach these lines. It asks for UI-copy nits only and "neither problem for any other
 code", and none of the new arm's 7 corpus reads mentions UI copy. What differs is how often the read stores a blocker: on the corpus
 2 stored in 7 reads against 10 (verdict reject in 2 against 5), while on the 27 real pull requests the arms store 11 against 10. M-67's
-reads of the same fixtures ran the other way (current 1 of 11, new 4 of 11). M-80's noise estimate from M-72 puts the SE of a
-two-arm difference near 0.12 at one read per fixture (0.054 at five), so this drop of 0.36 is about 3 SE; but the same two prompts
-on the same fixtures gave a gap of 0.27 the other way in M-67, so single reads swing by more than that estimate, and the no-drop check
-on 7 reads cannot tell the note's effect from sampling. The symbol match also credits a bug on a blocker that names one of its symbols: 3 of the current
-arm's 5 credits (items 1, 2 and 4) are other claims. Under M-69's stated-defect labels (exploratory, labeled here) recall is 2 of 11
-against 1 of 11, one bug (`frame_count_race`) lost to a question.
+reads of the same fixtures ran the other way (current 1 of 11, new 4 of 11). M-80 puts the SE of a two-arm difference at 0.054 at
+five reads per fixture; scaled by the square root of 5 (derived here), one read gives about 0.12, so this drop of 0.36 is about 3 SE.
+But the same two prompts on the same fixtures gave a gap of 0.27 the other way in M-67, so single reads swing by more than that
+estimate, and the no-drop check on 7 reads cannot tell the note's effect from sampling. The symbol match also credits a bug on a
+blocker that names one of its symbols: 3 of the current arm's 5 credits (items 1, 2 and 4) are other claims. Labeled here by the
+stated-defect rule of M-69 (exploratory), recall is 2 of 11 against 1 of 11, one bug (`frame_count_race`) lost to a question.
 
 Decision: the note stays off (`LLMORCH_UI_COPY_PROMPT` unset, no `PROMPT_VERSION` bump). The proposed successor keeps `+ui-copy1`
 unchanged, since its flag lines are met and the corpus reads give no sign it touches code findings, and changes the recall check:
