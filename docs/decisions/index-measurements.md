@@ -91,14 +91,15 @@ The review pipeline's measurements M-55 to M-60: each prediction as registered, 
 - Unslop's Code Patterns on Merged Commits, False-Hit Rate (M-59)
 - Replaying Stored Heads With a Cheaper Reader, Recall of the Valid Blockers (M-60)
 
-## [Measurements 61 to 64](measurements-61-64.md)
+## [Measurements 61 to 64, and 75](measurements-61-64.md)
 
-The measurements M-61 to M-64: each prediction as registered, the result and the decision.
+The measurements M-61 to M-64 and M-75: each prediction as registered, the result and the decision.
 
 - Prompt Cache Ordering of the Pool's Reads, Cost per Read (M-61)
 - A Written Repro of a Stated Blocker, on This Repository's Own Bugs, Pilot (M-62)
 - A Written Repro of a Stored Havne Blocker, Run at Its Head, on M-54's Labels (M-63)
 - A Leaner Base Context for Lanes and the Coordinator, Tokens per Task (M-64)
+- The UI-Copy Reviewer Prompt Rerun With a Flag That Names the Problem (M-75)
 
 ## [Measurements 65 to 69](measurements-61-on.md)
 
@@ -126,7 +127,6 @@ The measurements from M-72: each prediction as registered, the result and the de
 - The Combined Local Reader With Flow Facts and a Comment-Tolerant Quote Match on Corpus v2 (M-72)
 - Dispatcher Jobs That Finish Unattended After the Prepare Fix (M-73)
 - The Refuted-Only Hosted Check on 80 Fresh Havne Blockers (M-74)
-- The UI-Copy Reviewer Prompt Rerun With a Flag That Names the Problem (M-75)
 - The Combined Local Reader With a Plain Count Claim and Gates That Read the Base Files on Corpus v2 (M-76)
 
 ## [Measurements 80 and after](measurements-80-on.md)
