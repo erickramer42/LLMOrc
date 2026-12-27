@@ -9,7 +9,8 @@
   },
   "build_home": {
     "root": "X:/builds/havne",
-    "trees": ["build", "build-win32"]
+    "trees": ["build", "build-win32"],
+    "old_roots_env": "HAVNE_OLD_BUILD_ROOTS"
   },
   "template": [
     "You are {lane}. SILENT TERMINAL from your first turn (owner): print nothing in your terminal: no plans, no progress, no \"waiting\" lines, no CI results, no recap, no reply to callbacks or harness nudges (end such turns with no text at all). Status goes to havne1 by SendMessage only (one line when waiting >15 min on CI or blocked). Your only terminal text ever is the last line: `Reported to havne1: <branch>@<sha>.`",
@@ -334,6 +335,25 @@
           "jobs": 4,
           "run": "cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=${HAVNE_WSL_QT:-$HOME/Qt/6.12.0/gcc_64} > /dev/null && cmake --build build -j {jobs} && ctest --test-dir build --output-on-failure --no-tests=error -j {jobs} -R {ctest}",
           "log": "{tmp}/havne-logs/{tree}/wsl-gate.log"
+        },
+        "overflow": {
+          "host_env": "HAVNE_LAPTOP_HOST",
+          "src_env": "HAVNE_LAPTOP_SRC",
+          "args": [
+            "--changed"
+          ],
+          "never_paths": [
+            "app/**",
+            "third_party/**"
+          ],
+          "base": "origin/main",
+          "run": "HAVNE_BUILD_CORE_ONLY=ON bash scripts/verify.sh --changed",
+          "jobs": 1,
+          "env": {
+            "HAVNE_BUILD_JOBS": "{jobs}",
+            "_CL_": "-MP{jobs}"
+          },
+          "log": "{tmp}/havne-logs/{tree}/laptop-overflow.log"
         }
       },
       "linux": {
