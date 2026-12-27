@@ -34,6 +34,23 @@ LOG = "\n".join([
     "FAILED (failures=1)",
 ])
 CHECK = "import pathlib, sys\nsys.exit(1 if pathlib.Path('broken').exists() else 0)\n"
+REAL_CI_RUN = 52093033581
+REAL_ID = ("test_repro_runner.EnvironmentTests.test_a_test_s_own_loopback_server_is_reached_past_the_dead_proxy")
+REAL_LOG = "\n".join([
+    "2026-12-27T11:06:45.1745000Z " + "=" * 70,
+    f"2026-12-27T11:06:45.1747100Z FAIL: {REAL_ID.rsplit('.', 1)[1]} ({REAL_ID})",
+    "2026-12-27T11:06:45.1747200Z " + "-" * 70,
+    "2026-12-27T11:06:45.1747300Z Traceback (most recent call last):",
+    '2026-12-27T11:06:45.1747400Z   File "/Users/runner/work/r/r/tests/test_repro_runner.py", line 9, in test_x',
+    "2026-12-27T11:06:45.1747500Z AssertionError: False is not true",
+    "2026-12-27T11:06:45.1747600Z " + "-" * 70,
+    "2026-12-27T11:06:45.1747700Z Ran 1 test in 0.1s",
+    "2026-12-27T11:06:45.1747800Z FAILED (failures=1)",
+])
+HELPER = "import os\nos.environ['GATE_HELPER'] = '1'\n"
+REAL_TEST = ("import pathlib\nimport unittest\n\nimport gate_helper  # noqa: F401\n\n\nclass EnvironmentTests(unittest.TestCase):\n"
+             f"    def {REAL_ID.rsplit('.', 1)[1]}(self):\n"
+             "        self.assertFalse((pathlib.Path(__file__).resolve().parent.parent / 'broken').exists())\n")
 
 
 def red_job(name="core-macos", labels=("macos-latest",)) -> ci.Job:
@@ -67,9 +84,12 @@ class Excerpt(unittest.TestCase):
 
 class Config(unittest.TestCase):
     def test_rerun_takes_a_command_list(self):
-        self.assertEqual(dispatch_config._rerun(["python", "-m", "unittest"], "demo"), ("python", "-m", "unittest"))
-        self.assertEqual(dispatch_config._rerun(None, "demo"), ())
-        for bad in ("python", [], ["python", ""], [3]):
+        self.assertEqual(dispatch_config._rerun(["python", "-m", "unittest"], "demo"), (("python", "-m", "unittest"), ""))
+        self.assertEqual(dispatch_config._rerun(None, "demo"), ((), ""))
+        self.assertEqual(dispatch_config._rerun({"command": ["python", "-m", "unittest"], "cwd": "tests/"}, "demo"),
+                         (("python", "-m", "unittest"), "tests"))
+        for bad in ("python", [], ["python", ""], [3], {"command": ["python"], "cwd": "../x"}, {"command": ["python"], "cwd": "/abs"},
+                    {"command": ["python"], "cwd": "C:/x"}, {"command": ["python"], "dir": "tests"}, {"cwd": "tests"}):
             with self.assertRaisesRegex(dispatch_config.DispatchError, "dispatch.rerun takes a command"):
                 dispatch_config._rerun(bad, "demo")
 
@@ -121,6 +141,45 @@ class Gate(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("skipped the 1 failed tests of core-macos: it ran on macos, this machine is windows", out.stderr)
 
+    def test_a_real_ci_log_line_is_rerun_from_tests_where_its_module_and_helper_import(self):
+        job = ci.digest_job({"name": "core-macos", "id": 1, "conclusion": "failure", "labels": ["macos-latest"], "steps": []},
+                            REAL_LOG, [])
+        self.assertEqual(job.tests, [REAL_ID])
+        (self.repo / "tests").mkdir()
+        (self.repo / "tests" / "gate_helper.py").write_text(HELPER, encoding="utf-8")
+        (self.repo / "tests" / "test_repro_runner.py").write_text(REAL_TEST, encoding="utf-8")
+        python = Path(sys.executable).as_posix()
+        from_root = subprocess.run([python, "-m", "unittest", REAL_ID], cwd=self.repo, capture_output=True, text=True, timeout=60)
+        self.assertNotEqual(from_root.returncode, 0, "the id should not import from the root")
+        text = dispatch_rerun.script([python, "-m", "unittest"], [job], "macos", "tests")
+        self.assertIn("cd -- tests ||", text)
+        (self.folder / dispatch_push_guard.GATE).write_text(text, encoding="utf-8", newline="\n")
+        (self.repo / "broken").write_text("", encoding="utf-8")
+        out = self.push()
+        self.assertNotEqual(out.returncode, 0, out.stderr)
+        self.assertIn("refused: a test CI failed still fails here", out.stderr)
+        self.assertIn("AssertionError", out.stderr)
+        (self.repo / "broken").unlink()
+        out = self.push()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("Ran 1 test", out.stderr)
+
+    def test_a_gate_whose_command_cannot_start_refuses_the_push_with_the_reason(self):
+        missing = (Path(self.tmp.name) / "no-such-python").as_posix()
+        text = dispatch_rerun.script([missing, "-m", "unittest"], [red_job()], "macos")
+        (self.folder / dispatch_push_guard.GATE).write_text(text, encoding="utf-8", newline="\n")
+        out = self.push()
+        self.assertNotEqual(out.returncode, 0, out.stderr)
+        self.assertIn(f"refused: the rerun command could not start ({missing} -m unittest: not found or not executable)", out.stderr)
+        self.assertNotIn("still fails here", out.stderr)
+
+    def test_a_gate_whose_folder_is_missing_refuses_the_push(self):
+        text = dispatch_rerun.script(["python"], [red_job()], "macos", "tests")
+        (self.folder / dispatch_push_guard.GATE).write_text(text, encoding="utf-8", newline="\n")
+        out = self.push()
+        self.assertNotEqual(out.returncode, 0, out.stderr)
+        self.assertIn("refused: the rerun folder tests is not in this worktree", out.stderr)
+
     def test_no_gate_file_pushes_as_before_and_no_named_test_writes_none(self):
         self.assertEqual(self.push().returncode, 0)
         self.assertEqual(dispatch_rerun.script(["python"], [ci.Job("lint", 1, "failure", None, "other", "x")], "linux"), "")
@@ -139,6 +198,8 @@ class Gate(unittest.TestCase):
         lead = dispatch_job.fix_lead(make_config(root, rerun=cfg.rerun), {"note": "red"})
         self.assertIn("the push hook runs the failed tests CI named again with python -m unittest", lead[1])
         self.assertEqual(dispatch_job.fix_lead(make_config(root), {"note": "red"})[1:], ())
+        lead = dispatch_job.fix_lead(make_config(root, rerun=cfg.rerun, rerun_cwd="tests"), {"note": "red"})
+        self.assertIn("again with python -m unittest (from tests/)", lead[1])
 
     def test_this_machines_os(self):
         self.assertEqual([dispatch_rerun.here(p) for p in ("win32", "darwin", "linux")], ["windows", "macos", "linux"])

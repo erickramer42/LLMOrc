@@ -4,7 +4,7 @@ import json
 import os
 import re
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import NamedTuple, Optional, Tuple
 
 from tasks import dispatch_iso, dispatch_quiet, profile_pin
@@ -95,6 +95,7 @@ class Config(NamedTuple):
     fix_models: Tuple[str, ...] = ()
     fix_step_from: int = 2
     rerun: Tuple[str, ...] = ()
+    rerun_cwd: str = ""
     docs: Optional[Docs] = None
     area_trees: bool = False
     warm_pool: Optional[Pool] = None
@@ -109,7 +110,8 @@ class Config(NamedTuple):
 
     def rerun_lead(self) -> list:
         """The fix brief's line that names the push gate (tasks/dispatch_rerun.py), when the project has a rerun command."""
-        return [RERUN_NOTE.format(command=" ".join(self.rerun))] if self.rerun else []
+        where = f" (from {self.rerun_cwd}/)" if self.rerun_cwd else ""
+        return [RERUN_NOTE.format(command=" ".join(self.rerun) + where)] if self.rerun else []
 
     def stepped(self, model: str) -> str:
         """The model one step up `fix_models` from this one, an entry being a lower-case part of its name; the model itself
@@ -348,14 +350,21 @@ def _models(value, name: str) -> Tuple[str, ...]:
     return tuple(value)
 
 
-def _rerun(value, name: str) -> Tuple[str, ...]:
-    """The rerun command: a fix round's push gate runs it with the failed tests CI named appended, each as one argument."""
+def _rerun(value, name: str) -> Tuple[Tuple[str, ...], str]:
+    """(command, cwd) of the rerun gate: a fix round's push gate runs the command with the failed tests CI named appended,
+    each as one argument, from the folder cwd names under the worktree's root (the root itself when empty). The value is
+    the command as a list of words, or `{"command": [...], "cwd": "<folder>"}`."""
     if value is None:
-        return ()
-    if not isinstance(value, list) or not value or not all(isinstance(x, str) and x.strip() for x in value):
+        return (), ""
+    command, cwd = (value.get("command"), value.get("cwd", "")) if isinstance(value, dict) else (value, "")
+    parts = PurePosixPath(cwd).parts if isinstance(cwd, str) else ()
+    if (isinstance(value, dict) and set(value) - {"command", "cwd"}) or not isinstance(cwd, str) \
+            or cwd.startswith(("/", "\\")) or ":" in cwd or ".." in parts or "\\" in cwd \
+            or not isinstance(command, list) or not command or not all(isinstance(x, str) and x.strip() for x in command):
         raise DispatchError(f"project {name!r}: dispatch.rerun takes a command as a list of words, such as "
-                            "[\"python\", \"-m\", \"unittest\"]: a fix round's push hook runs it on the failed tests CI named")
-    return tuple(value)
+                            "[\"python\", \"-m\", \"unittest\"], or {\"command\": [...], \"cwd\": \"tests\"} with cwd a folder "
+                            "under the worktree's root: a fix round's push hook runs it on the failed tests CI named")
+    return tuple(command), cwd.strip("/")
 
 
 def _admission(value, name: str) -> Tuple[bool, Optional[str]]:
@@ -396,10 +405,11 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
     except ValueError as exc:
         raise DispatchError(f"project {name!r}: {exc}") from None
     per_area, area_limits = _per_area(entry, name)
+    rerun, rerun_cwd = _rerun(entry.get("rerun"), name)
     return Config(
         run_in=run_in,
         done_when=done_when, max_size=max_size, fix_models=_models(entry.get("fix_models"), name),
-        fix_step_from=_count(entry, "fix_step_from", 2, name), rerun=_rerun(entry.get("rerun"), name), docs=_docs(entry.get("docs"), name),
+        fix_step_from=_count(entry, "fix_step_from", 2, name), rerun=rerun, rerun_cwd=rerun_cwd, docs=_docs(entry.get("docs"), name),
         project=name, arm=arm, merge_method=method, owner=proj.owner, cold_wait_min=_count(entry, "cold_wait_min", 120, name),
         lean_after_min=_count(entry, "lean_after_min", 1, name) if "lean_after_min" in entry else None, repo=proj.root, github=proj.github, client=_client(entry, name),
         settings_flag=_flag(entry, "settings_flag", name),

@@ -27,9 +27,10 @@ def _echo(text: str) -> str:
     return f"echo {shlex.quote(f'{SAY}: {text}')} >&2"
 
 
-def script(command: Sequence[str], jobs: Iterable[ci.Job], local: str) -> str:
-    """The gate's shell text: a line for each job of another OS, then the command on every test the jobs of this OS (or of
-    no OS the log says) named, the push refused when it fails; empty when no job named a test."""
+def script(command: Sequence[str], jobs: Iterable[ci.Job], local: str, cwd: str = "") -> str:
+    """The gate's shell text: a line for each job of another OS, then the command, from the folder cwd names under the
+    worktree's root, on every test the jobs of this OS (or of no OS the log says) named, the push refused when it fails
+    or cannot start (exit 126 or 127: a missing or not executable program); empty when no job named a test."""
     skipped, run, names = [], [], []
     for job in jobs:
         tests = [t for t in dict.fromkeys(test_id(x) for x in job.tests) if t]
@@ -46,9 +47,18 @@ def script(command: Sequence[str], jobs: Iterable[ci.Job], local: str) -> str:
     lines = ["#!/bin/sh", MARK, *skipped]
     if run:
         argv = " ".join(shlex.quote(x) for x in (*command, *run))
+        said = " ".join(command)
+        if cwd:
+            lines += [f"cd -- {shlex.quote(cwd)} || {{ "
+                      + _echo(f"refused: the rerun folder {cwd} is not in this worktree; fix dispatch.rerun's cwd") + "; exit 1; }"]
         lines += [_echo(f"running the {len(run)} tests CI failed on {', '.join(names)} again: {' '.join(run)}"),
-                  f"if ! {argv} 1>&2; then",
-                  "    " + _echo(f"refused: a test CI failed still fails here ({' '.join(command)}); fix it, commit, push again"),
+                  f"{argv} 1>&2", "rc=$?",
+                  'if [ "$rc" -eq 126 ] || [ "$rc" -eq 127 ]; then',
+                  "    " + _echo(f"refused: the rerun command could not start ({said}: not found or not executable); "
+                                   "fix dispatch.rerun's command or install its program"),
+                  "    exit 1", "fi",
+                  'if [ "$rc" -ne 0 ]; then',
+                  "    " + _echo(f"refused: a test CI failed still fails here ({said}); fix it, commit, push again"),
                   "    exit 1", "fi"]
     return "\n".join([*lines, ""])
 
@@ -63,7 +73,7 @@ def write(cfg, rec: dict, folder: Optional[Path], run: Optional[Callable] = None
     except brief_pr.FAILS as exc:
         return f"rerun gate: none, CI not read ({brief_pr._why(exc)})"
     jobs = [job for flow in rep.flows if flow.red_now for job in flow.jobs]
-    text = script(cfg.rerun, jobs, local or here())
+    text = script(cfg.rerun, jobs, local or here(), getattr(cfg, "rerun_cwd", ""))
     if not text:
         return "rerun gate: none, no red job named a failed test"
     (folder / GATE).write_text(text, encoding="utf-8", newline="\n")
