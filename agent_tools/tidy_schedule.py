@@ -9,7 +9,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from agent_tools import lane_cleanup, lane_config, lane_status, prune, prune_archive, reap_guards, tidy
+from agent_tools import lane_cleanup, lane_config, lane_status, prune, prune_archive, reap_guards, tidy, tidy_copies
 from tasks import (
     dispatch_config,
     dispatch_job,
@@ -254,7 +254,8 @@ def describe(answer: prune.Plan, apply: bool = False, verbose: bool = False) -> 
     head = (f"scheduled tidy of {answer.project}: {answer.worktrees} worktrees, {answer.branches} local branches, "
             f"{answer.pulls} pull requests read; {acts} to remove, {len(answer.items) - acts} kept ({mode})")
     shown = [i for i in answer.items if i.act or verbose or i.reason.startswith(KEPT)]
-    return [head] + ([answer.note] if answer.note else []) + [prune.line(i) for i in shown]
+    return ([head] + ([answer.note] if answer.note else [])
+            + [prune.line(i) + (tidy_copies.suffix(answer.copies, i.path) if i.act else "") for i in shown])
 
 
 def apply(proj, answer: prune.Plan, run=None, now: float | None = None, client_dir: Path | None = None,

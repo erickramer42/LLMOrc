@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from agent_tools import lane_config, lane_status, owner, prune_archive, roadmap
+from agent_tools import lane_config, lane_status, owner, prune_archive, roadmap, tidy_copies
 from tasks import stop_writes
 from tasks.board import records_dir
 
@@ -51,6 +51,9 @@ class Plan:
     pulls: int = 0
     note: str = ""
     archive_dir: Path | None = None
+    copies: tidy_copies.Copies | None = None
+    orphans: list[tidy_copies.Orphan] = field(default_factory=list)
+    copy_notes: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -259,8 +262,9 @@ def _fresh_marks(marks: dict, now: float, days: float) -> dict:
 
 
 def plan(proj, run=None, now: float | None = None, only: str | None = None, pulls: list[dict] | None = None,
-         lane_days: float | None = None, remote: bool = False, auto: bool = False) -> Plan:
-    """Each worktree but the main checkout and each local branch no worktree holds, as remove or keep with the reason; lane_days lets a lane file older than that stop holding; remote adds the origin branch of each branch the trunk holds; auto applies the rules for a run with no person (ADR-0104)."""
+         lane_days: float | None = None, remote: bool = False, auto: bool = False,
+         scan_copies: bool = False, purge_copies: bool = False) -> Plan:
+    """Each worktree but the main checkout and each local branch no worktree holds, as remove or keep with the reason; lane_days lets a lane file older than that stop holding; remote adds the origin branch of each branch the trunk holds; auto applies the rules for a run with no person (ADR-0104); scan_copies lists the synced copies no worktree names and purge_copies marks them for removal."""
     run = run or subprocess.run
     day = time.strftime("%Y%m%d", time.localtime(time.time() if now is None else now))
     root = proj.root
@@ -307,6 +311,13 @@ def plan(proj, run=None, now: float | None = None, only: str | None = None, pull
     if only:
         answer.items = [i for i in answer.items if i.branch == only]
     answer.items.sort(key=lambda i: (not i.act, i.kind, i.name))
+    try:
+        answer.copies = tidy_copies.of(proj)
+    except lane_config.LaneConfigError as exc:
+        raise PruneError(str(exc)) from None
+    if answer.copies and scan_copies:
+        found = tidy_copies.scan(answer.copies, root, run, purge_copies)
+        answer.orphans, answer.copy_notes = found.orphans, found.notes
     return answer
 
 
@@ -423,7 +434,9 @@ def header(answer: Plan, apply: bool) -> str:
 
 
 def describe(answer: Plan, apply: bool = False) -> list[str]:
-    return [header(answer, apply)] + ([answer.note] if answer.note else []) + [line(i) for i in answer.items]
+    return ([header(answer, apply)] + ([answer.note] if answer.note else [])
+            + [line(i) + (tidy_copies.suffix(answer.copies, i.path) if i.act else "") for i in answer.items]
+            + tidy_copies.lines(answer.copies, answer.orphans, answer.copy_notes))
 
 
 def _steps(item: Item, answer: Plan, run) -> list[tuple[str, list[str], str]]:
@@ -484,6 +497,15 @@ def apply(answer: Plan, run=None) -> tuple[list[str], int]:
                 failed += 1
                 break
             done += [text] if text else []
+        else:
+            if item.path and answer.copies:
+                got, bad = tidy_copies.remove(answer.copies, answer.root, [Path(item.path).name], run)
+                done += got
+                failed += bad
+    if answer.copies and answer.orphans:
+        got, bad = tidy_copies.purge(answer.copies, answer.root, answer.orphans, run)
+        done += got
+        failed += bad
     return done, failed
 
 
