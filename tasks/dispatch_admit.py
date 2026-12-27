@@ -91,7 +91,8 @@ class Admission:
 
     def landed(self, item: Item) -> Optional[str]:
         """Why the item is stale: the trunk commit after its line's date that touches a file the line names and names a symbol
-        of it. A line with no date, file or symbol is never read against the trunk, and an unreadable trunk says nothing."""
+        of it, and that names the item's slug or id or touches most of the files the line names (a sibling pull request of
+        the same audit that touches one named file and symbol is not the item's work). A line with no date, file or symbol is never read against the trunk, and an unreadable trunk says nothing."""
         cites, limits = followups.extract(item.text, self.today), self.limits()
         if cites.day is None or not cites.files or not cites.symbols or not limits:
             return None
@@ -102,7 +103,7 @@ class Admission:
             return None
         commits, tip = self._trunk[0]
         row = followups.judge(str(self.cfg.repo), item.text, cites, max(cites.day + timedelta(days=1), floor), commits, tip,
-                              limits["common"], limits["ignore_files"])
+                              limits["common"], limits["ignore_files"], tuple(dict.fromkeys(i for i in (item.id, item.key) if i)))
         if row.verdict != followups.LANDED:
             return None
         hit = row.evidence[0]
