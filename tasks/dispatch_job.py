@@ -15,15 +15,7 @@ from pathlib import Path
 from typing import BinaryIO, Callable, List, NamedTuple, Optional, Tuple
 
 from agent_tools import brief, brief_deep, mutants, posix_ps, test_lock, turn_route
-from tasks import (
-    dispatch_budget,
-    dispatch_docs,
-    dispatch_env,
-    dispatch_pool,
-    dispatch_readback,
-    dispatch_state,
-    scratch_run,
-)
+from tasks import dispatch_budget, dispatch_docs, dispatch_env, dispatch_pool, dispatch_readback, dispatch_state
 from tasks.dispatch_config import Config
 from tasks.dispatch_env import Files
 from tasks.dispatch_unpushed import BODY_FILE, dirty
@@ -69,17 +61,6 @@ TOOL_RULES = ("Tool rules; each of these is denied and costs a turn: write a fil
               "test fails without your fix, commit the fix first, then check the test against the parent in a second "
               "worktree (git worktree add under your scratch folder when the brief names one), removed with git worktree remove --force when the check is done, or with git stash push -u -m <tag> and git stash apply; never git checkout "
               "or git restore over uncommitted work, which is refused.")
-SCRATCH_NOTE = ("Your scratch folder is {dir}. To run a script of your own, write it there with the Write tool and run "
-                "`python {root}/scripts/run_tasks.py scratch-run {dir}/<name>.py [args]`: it runs with {tree} as the working "
-                "directory and on the import path, so it needs no cd and no sys.path line; a python heredoc or python -c with "
-                "a dollar sign, backslash, backtick or apostrophe is denied, and so is a sed -i (use Edit, with replace_all "
-                "for a repeated change). For a check against the parent, git -C {tree} worktree add -q --detach {dir}/parent "
-                "HEAD~1 and later git -C {tree} worktree remove --force {dir}/parent, each as a call of its own (a worktree "
-                "remove anywhere else is denied, and a shell variable such as W=<path> chained with it hits the same rule). "
-                "Read and search files with the Read and Grep tools: a shell command naming eval_harness, orchestrator, "
-                "pr-review or tribunal is denied as a live model run, and no cd or git goes into the main checkout.")
-PR_NOTE = (" Write the pull request text with the Write tool to {tree}/{body} (untracked; the runner ignores it) and open the "
-           "pull request with gh pr create --body-file {tree}/{body}, never an inline --body.")
 STATE_NOTE = ("The coordination state folder is {path}, already set as ${name} in your environment: read it from there "
               "and never run `find` from a drive or filesystem root to look for it.")
 CI_NOTE = ("No CI line can reach this session: it has no inbox. When a step above says to wait for a CI callback or to register a "
@@ -159,23 +140,12 @@ def lane_of(cfg: Config, number: int) -> str:
     return f"{cfg.lane_name}{number}"
 
 
-def scratch_note(tree: Path, opens_pr: bool = True, root: Optional[str] = None) -> str:
-    """The brief's line on the job's scratch folder (made empty here): where a script and a parent-check worktree go, the
-    command that runs a script, and the calls the hook refuses that the job would otherwise try; with opens_pr, how the job
-    writes its pull request text (a safety or batch job's runner opens the pull request, and its land step names the body file)."""
-    folder = scratch_run.prepare(tree).as_posix()
-    fields = {"dir": folder, "root": root or dispatch_env.REPO_ROOT.as_posix(), "tree": tree.as_posix(), "body": BODY_FILE}
-    return (SCRATCH_NOTE + (PR_NOTE if opens_pr else "")).format(**fields)
-
-
-def prompt(footer: str, state_env: Tuple[Tuple[str, str], ...] = (), avoid: Optional[str] = None, ci_wait: str = "",
-           scratch: str = "") -> str:
+def prompt(footer: str, state_env: Tuple[Tuple[str, str], ...] = (), avoid: Optional[str] = None, ci_wait: str = "") -> str:
     """The brief with the silent-terminal rule on its first line: the brief's own when it opens with one, else the plugin's;
-    the foreground, tool and state-folder rules follow, with the scratch folder's line when the job has one, and a call a
-    retry must not repeat."""
+    the foreground, tool and state-folder rules follow, and a call a retry must not repeat."""
     first = next((ln for ln in footer.splitlines() if ln.strip()), "")
     head = footer if SILENT_FIRST.search(first) else f"{SILENT}\n\n{footer}"
-    parts = [head, FOREGROUND, TOOL_RULES, *([scratch] if scratch else []), *(STATE_NOTE.format(path=v, name=k) for k, v in state_env)]
+    parts = [head, FOREGROUND, TOOL_RULES, *(STATE_NOTE.format(path=v, name=k) for k, v in state_env)]
     if ci_wait:
         parts.append(ci_wait)
     if avoid:

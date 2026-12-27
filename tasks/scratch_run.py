@@ -8,8 +8,30 @@ import sys
 from pathlib import Path
 from typing import Callable, List, Optional, TextIO
 
+from tasks.dispatch_unpushed import BODY_FILE
+
 FOLDER = ".scratch"
 GIT_TIMEOUT_S = 20
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SCRATCH_NOTE = ("Your scratch folder is {dir}. To run a script of your own, write it there with the Write tool and run "
+                "`python {root}/scripts/run_tasks.py scratch-run {dir}/<name>.py [args]`: it runs with {tree} as the working "
+                "directory and on the import path, so it needs no cd and no sys.path line; a python heredoc or python -c with "
+                "a dollar sign, backslash, backtick or apostrophe is denied, and so is a sed -i (use Edit, with replace_all "
+                "for a repeated change). For a check against the parent, git -C {tree} worktree add -q --detach {dir}/parent "
+                "HEAD~1 and later git -C {tree} worktree remove --force {dir}/parent, each as a call of its own (a worktree "
+                "remove anywhere else is denied, and a shell variable such as W=<path> chained with it hits the same rule). "
+                "Read and search files with the Read and Grep tools: a shell command naming eval_harness, orchestrator, "
+                "pr-review or tribunal is denied as a live model run, and no cd or git goes into the main checkout.")
+PR_NOTE = (" Write the pull request text with the Write tool to {tree}/{body} (untracked; the runner ignores it) and open the "
+           "pull request with gh pr create --body-file {tree}/{body}, never an inline --body.")
+
+
+def note(tree: Path, opens_pr: bool = True, root: Optional[str] = None) -> str:
+    """The brief's line on the job's scratch folder (made empty here): where a script and a parent-check worktree go, the
+    command that runs a script, and the calls the hook refuses that the job would otherwise try; with opens_pr, how the job
+    writes its pull request text (a safety, batch or fix job's runner opens none, or the pull request is already open)."""
+    fields = {"dir": prepare(tree).as_posix(), "root": root or REPO_ROOT.as_posix(), "tree": tree.as_posix(), "body": BODY_FILE}
+    return (SCRATCH_NOTE + (PR_NOTE if opens_pr else "")).format(**fields)
 
 
 def folder(tree: Path) -> Path:

@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 from plugin.hooks import deny_rules
-from tasks import dispatch_deny, dispatch_job, dispatch_state, scratch_run
+from tasks import dispatch_deny, dispatch_job, dispatch_run, dispatch_state, scratch_run
 from tests.coord_support import EXAMPLE_DENY
 from tests.dispatch_fakes import make_config
 
@@ -128,7 +128,7 @@ class Brief(unittest.TestCase):
         self.tree.mkdir(parents=True)
 
     def test_the_scratch_line_names_the_folder_the_runner_command_and_the_body_file(self):
-        note = dispatch_job.scratch_note(self.tree, root="X:/tools/runtime/abc")
+        note = scratch_run.note(self.tree, root="X:/tools/runtime/abc")
         folder = (self.tree.parent / ".scratch" / "job-0").as_posix()
         self.assertTrue((self.tree.parent / ".scratch" / "job-0").is_dir())
         for part in (f"Your scratch folder is {folder}", f"python X:/tools/runtime/abc/scripts/run_tasks.py scratch-run {folder}/<name>.py",
@@ -139,15 +139,20 @@ class Brief(unittest.TestCase):
                 self.assertIn(part, note)
 
     def test_a_job_whose_runner_opens_the_pull_request_is_not_told_to_open_one(self):
-        note = dispatch_job.scratch_note(self.tree, opens_pr=False)
+        note = scratch_run.note(self.tree, opens_pr=False)
         self.assertNotIn("gh pr create", note)
         self.assertIn("scratch-run", note)
 
-    def test_the_prompt_puts_the_scratch_line_after_the_tool_rules_and_leaves_a_job_without_one_unchanged(self):
-        own = "Silent terminal: say nothing.\n\nTask: x"
-        self.assertEqual(dispatch_job.prompt(own, scratch="SCRATCH LINE"),
-                         f"{own}\n\n{dispatch_job.FOREGROUND}\n\n{dispatch_job.TOOL_RULES}\n\nSCRATCH LINE")
-        self.assertEqual(dispatch_job.prompt(own), f"{own}\n\n{dispatch_job.FOREGROUND}\n\n{dispatch_job.TOOL_RULES}")
+    def test_the_job_notes_follow_the_ci_note_and_leave_a_sandbox_and_a_report_job_their_share(self):
+        cfg, rec = make_config(Path(self.tmp.name)), {"safety": False, "kind": "task", "item": "x", "branch": "dispatch/x"}
+        both = dispatch_run.job_notes(cfg, rec, self.tree)
+        self.assertTrue(both.startswith(dispatch_job.ci_note(cfg, rec)))
+        self.assertIn("Your scratch folder is", both)
+        self.assertIn("gh pr create --body-file", both)
+        for changed in ({"safety": True}, {"batch": "b"}, {"kind": "fix"}):
+            self.assertNotIn("gh pr create", dispatch_run.job_notes(cfg, {**rec, **changed}, self.tree))
+        self.assertEqual(dispatch_run.job_notes(cfg, {**rec, "report": True}, self.tree), dispatch_job.ci_note(cfg, {**rec, "report": True}))
+        self.assertEqual(dispatch_run.job_notes(cfg._replace(run_in="host"), rec, self.tree), "")
 
 
 class DenialLine(unittest.TestCase):
