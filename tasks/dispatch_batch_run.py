@@ -10,6 +10,7 @@ from tasks import (
     dispatch_batch_text,
     dispatch_fill_holds,
     dispatch_fold,
+    dispatch_hold_text,
     dispatch_job,
     dispatch_push_guard,
     dispatch_readback,
@@ -201,11 +202,14 @@ def body(good: List[dict]) -> str:
     return "\n\n".join(f"## {r['item']}\n\n{(r.get('body') or r['text']).strip()}" for r in good) + "\n"
 
 
-def _create(cfg: Config, hub: Hub, target: str, good: List[dict], run: Callable) -> int:
-    """The pull request opened with the drafted title and body; when the text check refuses them, once more with the model
-    names out of the body and, when the title was refused, the title of the batch's first commit. What it still refuses
-    raises TextHeld."""
+def _create(cfg: Config, hub: Hub, target: str, good: List[dict], run: Callable, batch: str = "") -> int:
+    """The pull request opened with the drafted title and body, or with the text a person gave (dispatch_hold_text); when the
+    text check refuses them, once more with the model names out of the body and, when the title was refused, the title of the
+    batch's first commit. What it still refuses raises TextHeld."""
     drafted, text = title(good), body(good)
+    given = dispatch_hold_text.get(cfg, batch) if batch else None
+    if given:
+        drafted, text = given.get("title") or drafted, given["body"]
     try:
         return hub.create(target, drafted, text, cfg.trunk, [])
     except TextHeld as held:
@@ -231,13 +235,14 @@ def open_pull(cfg: Config, hub: Hub, batch: str, good: List[dict], notify: Optio
     lead = good[-1]
     try:
         found = hub.for_branch(target)
-        number = found[0] if found else _create(cfg, hub, target, good, run)
+        number = found[0] if found else _create(cfg, hub, target, good, run, batch)
     except (HubError, WritesStopped) as exc:
         say(f"batch {batch}: its pull request is not open yet: {exc}")
         if isinstance(exc, TextHeld):
             dispatch_fill_holds.put(cfg, f"{dispatch_fill_holds.BATCH}{batch}", str(exc), notify)
         return None
     dispatch_fill_holds.clear(cfg, f"{dispatch_fill_holds.BATCH}{batch}")
+    dispatch_hold_text.drop(cfg, batch)
     names = ", ".join(r["item"] for r in good)
     for rec in good:
         rec["pr"] = number
@@ -268,3 +273,4 @@ def settle(cfg: Config, records: List[dict], items: list, hub: Optional[Hub], no
             open_pull(cfg, hub, verdict.batch, verdict.good, notify, say, run)
     if hub is not None:
         dispatch_fill_holds.clear_batches(cfg, frozenset(closing))
+        dispatch_hold_text.drop_except(cfg, frozenset(closing))

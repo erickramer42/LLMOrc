@@ -25,6 +25,7 @@ from tasks import (
     dispatch_gate,
     dispatch_hc,
     dispatch_hold,
+    dispatch_hold_text,
     dispatch_job,
     dispatch_m68,
     dispatch_mark,
@@ -55,7 +56,7 @@ from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_notify import notifier
 from tasks.projects import ProjectError, load_project
 
-ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "requeue", "stop", "resume", "answer", "recheck", "mark", "m68", "nightly", "hold-arm", "hold-fill", "canary", "resume-lost", "prune")
+ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "requeue", "stop", "resume", "answer", "recheck", "mark", "m68", "nightly", "hold-arm", "hold-fill", "hold-text", "canary", "resume-lost", "prune")
 Say = Callable[[str], None]
 WAIT_TEXT = {"slot": "on the build slot", "memory": "for memory", "test": "in the test line", "quiet": "in quiet hours"}
 WAITING_NOW = {"slot": "the build slot, held by", "memory": "memory:", "test": "the test line, held by"}
@@ -75,6 +76,8 @@ def add_parser(sub) -> None:
                    help="fix --extra-round: fix only this held item (repeat for more)")
     d.add_argument("--note", help="fix: text added to the brief; it starts a round by itself, the one past fix_rounds included; at most 3000 characters, carried whole")
     d.add_argument("--why", help="drop, requeue, stop: the reason, kept in the record; hold-arm on, hold-fill on: why the project holds")
+    d.add_argument("--body-file", help="hold-text: the file holding the reworded pull request body of the held batch (target), checked by the text rules")
+    d.add_argument("--title", help="hold-text: the reworded pull request title; without it the drafted title is used")
     d.add_argument("--text", help="answer: the answer to the job's question, put in the next round's brief")
     d.add_argument("--since", default=dispatch_m68.SINCE, help="m68: the commit or ISO time the sample starts after")
     d.add_argument("--log", help=f"m68: the hand-step log, one JSON line per step (default: the file {dispatch_m68.LOG_ENV} names)")
@@ -413,7 +416,7 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
         say(slots)
     for line in dispatch_hold.lines(cfg):
         say(line)
-    for line in dispatch_fill_holds.lines(cfg):
+    for line in dispatch_fill_holds.lines(cfg) + dispatch_hold_text.lines(cfg):
         say(line)
     if cfg.pause_fill:
         say("fills paused: dispatch.pause_fill is on, so the webhook, a job's exit and the scheduled task start nothing; `dispatch fill` by hand does")
@@ -644,6 +647,8 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
                                     stamp, capacity.live_day(cfg, stamp, args.hours), roadmap_stale.lines(cfg.project, hub))
         elif args.action in ("hold-arm", "hold-fill"):
             hold_command(cfg, args.action[5:], args.target, args.why or "", say)
+        elif args.action == "hold-text":
+            dispatch_hold_text.command(cfg, args.target or "", args.body_file, args.title, say)
         elif args.action == "drop":
             dispatch_drop.drop(cfg, args.target or "", args.why or "", say, Hub(cfg.github, acts=cfg.state_dir), args.dry_run, args.close)
         elif args.action == "requeue":
