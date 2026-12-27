@@ -22,6 +22,7 @@ from tasks import (  # noqa: E402
     dispatch_config,
     dispatch_deny,
     dispatch_fill_holds,
+    dispatch_hold_text,
     dispatch_job,
     dispatch_m68,
     dispatch_queue,
@@ -180,6 +181,41 @@ class Close(Base):
         records[0]["body"] = "feat(core): close it\n\nClosed the gap."
         self.settle(records, hub, run=no_commit)
         self.assertEqual((len(hub.pulls), dispatch_fill_holds.read(self.cfg)), (1, {}))
+
+    def held_batch(self, hub):
+        records = [member("a", body="feat(core): close it\n\nWe read the review (owner decision) and went on.")]
+        no_commit = mock.Mock(return_value=completed("", 1))
+        self.settle(records, hub, run=no_commit)
+        self.assertEqual(list(dispatch_fill_holds.read(self.cfg)), ["batch:x-1"])
+        return records, no_commit
+
+    def give(self, body, title=None):
+        file = self.root / "body.md"
+        file.write_text(body, encoding="utf-8")
+        dispatch_hold_text.command(self.cfg, "x-1", str(file), title, self.said.append)
+
+    def test_a_given_body_opens_the_pull_request_names_in_status_and_is_dropped_once_open(self):
+        hub = FakeHub()
+        hub.text_check = True
+        records, no_commit = self.held_batch(hub)
+        self.give("Closed the gap by hand.\n", "feat(core): close the gap")
+        lines = []
+        dispatch.status(self.cfg, lines.append)
+        self.assertTrue(any(s.startswith("fill hold text for batch x-1") for s in lines), lines)
+        self.settle(records, hub, run=no_commit)
+        self.assertEqual(hub.pulls[1]["body"], "Closed the gap by hand.\n")
+        self.assertEqual(hub.titles, ["feat(core): close the gap"])
+        self.assertEqual((dispatch_fill_holds.read(self.cfg), dispatch_hold_text.read(self.cfg)), ({}, {}))
+
+    def test_a_refused_body_is_named_at_the_command_and_nothing_is_kept(self):
+        hub = FakeHub()
+        hub.text_check = True
+        self.held_batch(hub)
+        with self.assertRaisesRegex(dispatch_config.DispatchError, "text rules refuse this text, nothing kept: .* findings"):
+            self.give("A robust fix " + chr(0x2014) + " see it.\n")
+        self.assertEqual(dispatch_hold_text.read(self.cfg), {})
+        with self.assertRaisesRegex(dispatch_config.DispatchError, "no pull request text held"):
+            dispatch_hold_text.keep(self.cfg, "y-1", "Closed.\n", None, self.said.append)
 
     def test_a_hold_of_a_batch_that_no_longer_closes_goes(self):
         dispatch_fill_holds.put(self.cfg, "batch:gone-9", "held")

@@ -7,9 +7,11 @@ from typing import Callable, List, Optional
 
 from tasks import (
     dispatch_batch,
+    dispatch_batch_rebuild,
     dispatch_batch_text,
     dispatch_fill_holds,
     dispatch_fold,
+    dispatch_hold_text,
     dispatch_job,
     dispatch_push_guard,
     dispatch_readback,
@@ -201,11 +203,14 @@ def body(good: List[dict]) -> str:
     return "\n\n".join(f"## {r['item']}\n\n{(r.get('body') or r['text']).strip()}" for r in good) + "\n"
 
 
-def _create(cfg: Config, hub: Hub, target: str, good: List[dict], run: Callable) -> int:
-    """The pull request opened with the drafted title and body; when the text check refuses them, once more with the model
-    names out of the body and, when the title was refused, the title of the batch's first commit. What it still refuses
-    raises TextHeld."""
+def _create(cfg: Config, hub: Hub, target: str, good: List[dict], run: Callable, batch: str = "") -> int:
+    """The pull request opened with the drafted title and body, or with the text a person gave (dispatch_hold_text); when the
+    text check refuses them, once more with the model names out of the body and, when the title was refused, the title of the
+    batch's first commit. What it still refuses raises TextHeld."""
     drafted, text = title(good), body(good)
+    given = dispatch_hold_text.get(cfg, batch) if batch else None
+    if given:
+        drafted, text = given.get("title") or drafted, given["body"]
     try:
         return hub.create(target, drafted, text, cfg.trunk, [])
     except TextHeld as held:
@@ -231,13 +236,14 @@ def open_pull(cfg: Config, hub: Hub, batch: str, good: List[dict], notify: Optio
     lead = good[-1]
     try:
         found = hub.for_branch(target)
-        number = found[0] if found else _create(cfg, hub, target, good, run)
+        number = found[0] if found else _create(cfg, hub, target, good, run, batch)
     except (HubError, WritesStopped) as exc:
         say(f"batch {batch}: its pull request is not open yet: {exc}")
         if isinstance(exc, TextHeld):
             dispatch_fill_holds.put(cfg, f"{dispatch_fill_holds.BATCH}{batch}", str(exc), notify)
         return None
     dispatch_fill_holds.clear(cfg, f"{dispatch_fill_holds.BATCH}{batch}")
+    dispatch_hold_text.drop(cfg, batch)
     names = ", ".join(r["item"] for r in good)
     for rec in good:
         rec["pr"] = number
@@ -255,8 +261,10 @@ def settle(cfg: Config, records: List[dict], items: list, hub: Optional[Hub], no
            waits: tuple = (), landed: frozenset = frozenset(), known: frozenset = frozenset(), admit: Optional[Callable] = None,
            run: Callable = subprocess.run) -> None:
     """Each batch with no job at work: a member that did not end batched leaves it and goes on as a job of its own on its own
-    branch, and a batch that closes gets its pull request for the members before that one."""
+    branch, and a batch that closes gets its pull request for the members before that one. A batch with a member dropped as
+    landed is rebuilt without it first, and a batch pull request has its conflicts with the trunk read for status."""
     closing = set()
+    dispatch_batch_rebuild.rebuild(cfg, records, say, run)
     for verdict in dispatch_batch.review(records, items, cfg.batch_max, waits, landed=landed, caps=dispatch_fold.caps(cfg), known=known,
                                          per_area=cfg.areas(), admit=admit, age_h=cfg.batch_age_h):
         for rec in verdict.left:
@@ -268,3 +276,5 @@ def settle(cfg: Config, records: List[dict], items: list, hub: Optional[Hub], no
             open_pull(cfg, hub, verdict.batch, verdict.good, notify, say, run)
     if hub is not None:
         dispatch_fill_holds.clear_batches(cfg, frozenset(closing))
+        dispatch_hold_text.drop_except(cfg, frozenset(closing))
+    dispatch_batch_rebuild.conflicts(cfg, records, run)

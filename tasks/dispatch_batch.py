@@ -9,6 +9,7 @@ from tasks import dispatch_done, dispatch_state
 
 PREFIX = "dispatch/batch-"
 DONE = "batched"
+LANDED = "landed_from"
 
 
 class Caps(NamedTuple):
@@ -35,10 +36,11 @@ def joins(item, batch_max: int) -> bool:
 
 
 def forming(records: List[dict]) -> Dict[str, List[dict]]:
-    """Each batch with no pull request yet: the latest record of each of its items, oldest start first."""
+    """Each batch with no pull request yet: the latest record of each of its items, oldest start first. A member dropped
+    because its change landed on the trunk (`LANDED`) is not one: the batch is rebuilt without it."""
     out: Dict[str, List[dict]] = {}
     for rec in sorted(dispatch_state.latest_per_item(records), key=dispatch_state.newest):
-        if rec.get("batch") and not rec.get("pr"):
+        if rec.get("batch") and not rec.get("pr") and not rec.get(LANDED):
             out.setdefault(rec["batch"], []).append(rec)
     return out
 

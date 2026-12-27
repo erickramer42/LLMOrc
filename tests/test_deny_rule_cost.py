@@ -59,6 +59,39 @@ def patterns(root: Path) -> list:
     return out
 
 
+CALIBRATION = re.compile(r"(?i)\bgit\b[^\n;&|]*\bconfig\b[^\n;&|]*\s--worktree\b|zzz\d+")
+CALIBRATION_TEXT = "gh api -f x/reviews git config\n" * 400
+DEV_MACHINE_CALIBRATION_S = 0.010
+
+
+def slowdown() -> float:
+    """How many times slower than the development machine this runner reads a fixed, linear reference loop (1 when as fast
+    or faster), so the bound scales with the runner and not with a raised constant."""
+    best = float("inf")
+    for _ in range(5):
+        start = time.perf_counter()
+        for _ in range(20):
+            CALIBRATION.search(CALIBRATION_TEXT)
+        best = min(best, time.perf_counter() - start)
+    return max(1.0, best / DEV_MACHINE_CALIBRATION_S)
+
+
+def grown(pattern: "re.Pattern[str]", factor: int) -> float:
+    """The slowest read of the trigger texts at factor times the line length, over the read at the base length."""
+    times = []
+    for scale in (1, factor):
+        worst = 1e-9
+        for text in texts(pattern.pattern):
+            line = text.split("\n")[0]
+            long = "\n".join([(line * scale)[:LINE * scale]] * LINES)
+            for _ in range(RUNS):
+                start = time.perf_counter()
+                pattern.search(long)
+                worst = max(worst, time.perf_counter() - start)
+        times.append(worst)
+    return times[1] / times[0]
+
+
 def cost(pattern: "re.Pattern[str]", whole: bool) -> float:
     """The slowest of RUNS reads of each trigger text, a full match for an unless_whole pattern and a search for any other,
     as the hook reads each."""
@@ -77,11 +110,24 @@ class RuleCost(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             found = patterns(Path(tmp))
         self.assertGreater(len({name.split(" ")[0] for name, _ in found}), len(FILES))
+        bound = BOUND_S * slowdown()
         for name, pattern in found:
             with self.subTest(name):
                 spent = cost(pattern, name.endswith(" unless_whole"))
-                self.assertLess(spent, BOUND_S, f"{name} took {spent * 1000:.1f} ms on its trigger words: rewrite the "
-                                                "regular expression so no part of it backtracks over the line")
+                self.assertLess(spent, bound, f"{name} took {spent * 1000:.1f} ms on its trigger words: rewrite the "
+                                              "regular expression so no part of it backtracks over the line")
+
+    def test_the_review_and_worktree_config_rules_read_in_linear_time(self):
+        """A line four times as long reads in under ten times the time (a linear read is about four, a quadratic one sixteen)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            found = [(n, p) for n, p in patterns(Path(tmp))
+                     if n.startswith("tasks/dispatch_deny.py") and n.endswith(" match")
+                     and any(r in n for r in ("job-no-api-reviews", "job-no-worktree-config"))]
+        self.assertEqual(len(found), 2)
+        for name, pattern in found:
+            with self.subTest(name):
+                ratio = grown(pattern, 4)
+                self.assertLess(ratio, 10, f"{name} took {ratio:.1f} times as long on a line four times as long")
 
 
 if __name__ == "__main__":
