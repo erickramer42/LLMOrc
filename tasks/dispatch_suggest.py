@@ -1,8 +1,8 @@
-"""A suggestion of model and effort for a queued item, read from the merged jobs of its area and size; it never changes a tag."""
+"""A suggestion of model and effort for a queued item, read from the merged jobs of its area and size."""
 
 from collections import Counter
 from statistics import median
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from tasks import dispatch_queue
 
@@ -32,3 +32,61 @@ def suggest(item: dispatch_queue.Item, records: List[dict]) -> Optional[str]:
         return None
     wall = median(r.get("wall_min", 0.0) for r in past)
     return f"{model} {effort}: {count} of {len(past)} merged {size} jobs in area {item.area}, median {wall:.0f} min"
+
+
+APPLY_MIN = 3
+MODEL_COST = ("haiku", "sonnet", "opus", "fable")
+EFFORT_COST = ("low", "medium", "high", "xhigh", "max")
+
+
+def _cost_rank(model: str, effort: str) -> Optional[tuple]:
+    found = [i for i, name in enumerate(MODEL_COST) if name in model.lower()]
+    if not found or effort not in EFFORT_COST:
+        return None
+    return found[0], EFFORT_COST.index(effort)
+
+
+def costlier(model: str, effort: str, other_model: str, other_effort: str) -> bool:
+    """Whether the first pair costs more than the second: a dearer model, or the same model at a higher effort; an unknown model never does."""
+    a, b = _cost_rank(model, effort), _cost_rank(other_model, other_effort)
+    return a is not None and b is not None and a > b
+
+
+FIX_MAX = 1
+
+
+def _items(records: List[dict]) -> List[Tuple[dict, List[dict]]]:
+    """Each item that merged: its task record and all its records (its fix rounds with it), the latest of them merged."""
+    by_item: dict = {}
+    for r in records:
+        by_item.setdefault(r["item"], []).append(r)
+    out = []
+    for rows in by_item.values():
+        task = next((r for r in rows if r.get("kind", "task") == "task"), None)
+        if task and max(rows, key=lambda r: r["round"])["state"] == "merged":
+            out.append((task, rows))
+    return out
+
+
+def basis(area: Optional[str], text: str, records: List[dict]) -> Optional[Tuple[str, str, str]]:
+    """`(model, effort, basis)` of the items of the area and text size that merged with no fault and at most FIX_MAX fix rounds,
+    most often used, when at least APPLY_MIN exist; the basis names their count and median cost with the fix rounds. Else None."""
+    if not area:
+        return None
+    size = size_of(text)
+    past = [(t, rows) for t, rows in _items(records) if t.get("area") == area and size_of(t.get("text", "")) == size
+            and not any(r.get("fault") for r in rows) and sum(1 for r in rows if r.get("kind") == "fix") <= FIX_MAX]
+    if len(past) < APPLY_MIN:
+        return None
+    (model, effort), count = Counter((t["model"], t["effort"]) for t, _ in past).most_common(1)[0]
+    cost = median(sum(r.get("cost", 0.0) for r in rows) for _, rows in past)
+    return model, effort, (f"{count} of {len(past)} merged {size} jobs in area {area} with no fault and at most {FIX_MAX} fix round, "
+                           f"median ${cost:.2f} with fix rounds")
+
+
+def beside(model: str, effort: str, area: Optional[str], text: str, records: List[dict]) -> Optional[str]:
+    """The line to print beside a hand tag that names a costlier pair than the basis suggests; the tag stands."""
+    found = basis(area, text, records)
+    if found and costlier(model, effort, found[0], found[1]):
+        return f"suggestion (the tag stands): {found[0]} {found[1]}: {found[2]}"
+    return None
