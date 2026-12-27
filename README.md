@@ -176,7 +176,10 @@ project's agents and pipelines, with no model needed for the wiring.
 
 ## Quick start
 
+Needs Python 3.11+ and git (`python` below means `python3`, or the venv's python); [usage](docs/usage.md#setup) lists what each command adds (an authenticated `gh`, a coding client's CLI, Node, Ollama).
+
 ```sh
+python3 -m venv .venv && . .venv/bin/activate   # first: pip into the system Python fails on Debian 12+, Ubuntu 23.04+ and Homebrew
 pip install .
 python -m unittest discover -s tests      # no model needed
 python scripts/test_run.py               # the local run: the modules a change touches, in parallel; --all for every module
@@ -227,7 +230,8 @@ Dispatcher and agent tools:
   rerun, health-digest and the freeze command run on Windows scheduled
   tasks, systemd user timers or crontab lines on Linux, and launchd
   agents on macOS. Only the Windows path has run on a real machine; the
-  Linux and macOS paths are checked against fake schedulers.
+  Linux and macOS paths are checked against fake schedulers and by
+  `scripts/scheduler_smoke.py` in CI, which is not yet confirmed.
 
 ## Links
 

@@ -124,6 +124,8 @@ beside the forward corpus's 31%
 
 ## Install into another repository
 
+Run it from this checkout's venv (`python3 -m venv .venv && . .venv/bin/activate` first: pip into the system Python fails on Debian 12+, Ubuntu 23.04+ and Homebrew; `python` below means `python3` or the venv's python); it needs git, and `gh` for the commands that read GitHub.
+
 ```sh
 pip install ".[mcp]"
 python plugin install <repo> [--name <name>] [--client mcp-json,gemini-settings,codex-toml] [--commit] [--no-local-review] [--apply] [--adopt] [--user-attribution-off]   # --adopt rewrites an unmarked file at a plugin skill path with the marker line, listed under `adopted`; --user-attribution-off merges attribution-off into your user settings (backed up first); --apply also writes a commit-msg hook that refuses attribution trailers; its projects.json entry and drafted profile, skills and MCP entry; local by default (.git/info/exclude), --commit leaves the files showing
