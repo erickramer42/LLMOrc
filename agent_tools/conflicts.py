@@ -202,8 +202,8 @@ def _changelog_lines(item: Conflict) -> list:
     if not item.resolution:
         return []
     m = item.resolution
-    out = [f"    union written to {item.resolved}: {m.added} new head bullets, {m.exact} exact "
-           f"duplicates dropped, {m.dropped} removed by a side, {len(m.near)} near pairs in markers"]
+    out = [f"    union: {m.added} new head bullets, {m.exact} exact duplicates dropped, {m.dropped} removed by a side, "
+           f"{len(m.near)} near pairs in markers; written to {item.resolved}"]
     for heading, head_bullet, _ in m.near[:5]:
         out.append(f"    pick: {heading or 'Unreleased'}: {shorten(head_bullet, 90)}")
     return out

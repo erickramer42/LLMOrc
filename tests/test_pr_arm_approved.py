@@ -17,9 +17,6 @@ for p in (TESTS.parent, TESTS):
 from tasks import dispatch_acts, dispatch_config, dispatch_hold, pr_github, pr_watch  # noqa: E402
 from test_pr_review import FakeGh, PullTestCase, blocker  # noqa: E402
 
-# trap: a fixed arm time reads as a stale read-back once the arm line is more than SKEW_S after it
-ARMED_AT = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
 
 class ArmGh(FakeGh):
     """FakeGh that also lists changed files, answers the arm mutation and reads the arm time back."""
@@ -27,6 +24,8 @@ class ArmGh(FakeGh):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.armed, self.arm_took, self.files = [], True, ["core/a.cpp"]
+        # trap: an arm time fixed at import reads as a stale read-back once a slow run puts the arm line more than SKEW_S after it
+        self.armed_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         self.pull.update(node_id="PR_node", auto_merge=None)
 
     def __call__(self, args, input=None, capture_output=True, env=None, check=False, timeout=None):
@@ -39,10 +38,10 @@ class ArmGh(FakeGh):
             if self.arm_took:
                 self.pull["auto_merge"] = {"enabled_by": {"login": "the-owner"}, "merge_method": "squash"}
             body = {"data": {"enablePullRequestAutoMerge": {"pullRequest": {
-                "autoMergeRequest": {"enabledAt": ARMED_AT} if self.arm_took else None}}}}
+                "autoMergeRequest": {"enabledAt": self.armed_at} if self.arm_took else None}}}}
             return SimpleNamespace(returncode=0, stdout=json.dumps(body).encode(), stderr=b"")
         if args[2] == "graphql" and "autoMergeRequest { enabledAt }" in args[4]:
-            at = {"enabledAt": ARMED_AT} if self.pull["auto_merge"] else None
+            at = {"enabledAt": self.armed_at} if self.pull["auto_merge"] else None
             body = {"data": {"repository": {"pullRequest": {"autoMergeRequest": at}}}}
             return SimpleNamespace(returncode=0, stdout=json.dumps(body).encode(), stderr=b"")
         return super().__call__(args, input, capture_output, env, check, timeout)
@@ -97,8 +96,8 @@ class ArmTests(ArmCase):
         self.assertEqual((node, head), ("id=PR_node", f"head={self.head}"))
         acts = dispatch_acts.read(self.state)
         self.assertEqual([(a["pr"], a["head"], a["action"]) for a in acts], [(5, self.head, "arm"), (5, self.head, "confirm")])
-        self.assertEqual((acts[1]["ref"], acts[1]["at"]), (acts[0]["id"], ARMED_AT))
-        self.assertEqual(dispatch_acts.who_armed(acts, 5, ARMED_AT), dispatch_acts.OURS)
+        self.assertEqual((acts[1]["ref"], acts[1]["at"]), (acts[0]["id"], self.fake.armed_at))
+        self.assertEqual(dispatch_acts.who_armed(acts, 5, self.fake.armed_at),dispatch_acts.OURS)
         for _ in range(2):
             self.fake.pull["auto_merge"] = None
             self.assertNotIn("; armed:", self.watch())

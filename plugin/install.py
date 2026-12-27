@@ -236,6 +236,7 @@ def skill_config(project: str, projects_file: Path) -> dict:
 def stale_skills(root: Path, spec: dict, project: str, names: List[str],
                  projects_file: Optional[Path] = None) -> Tuple[List[str], List[str]]:
     """The skill files at the plugin's paths that differ from its copy now: (marked, unmarked)."""
+    root = Path(root).resolve()
     config = skill_config(project, Path(projects_file or projects_path()))
     planned = planned_files(spec, root, _relative(REPO_ROOT, root), project, names, repo_state(root), config)
     marked, unmarked = [], []

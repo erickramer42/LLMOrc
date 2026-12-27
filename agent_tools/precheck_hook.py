@@ -24,7 +24,7 @@ MIRROR_LINES = (
     'MIRROR=$(git config --get precheck.mirror 2>/dev/null)',
     'if [ "$status" = 0 ] && [ -n "$MIRROR" ] && [ "$MIRROR" != "$1" ]; then',
     '    SPECS=$(while read -r lref lsha rref rsha; do',
-    '        case $lsha in *[!0]*) echo "$lsha:$rref";; *) echo ":$rref";; esac',
+    '        case $lsha in (*[!0]*) echo "$lsha:$rref";; (*) echo ":$rref";; esac',
     '    done < "$IN")',
     '    LOG=$(git rev-parse --git-path precheck-mirror.log)',
     '    SOURCE=$1',

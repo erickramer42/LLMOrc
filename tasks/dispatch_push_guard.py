@@ -44,7 +44,7 @@ def guard_text(branch: str, hooks: Path) -> str:
         "IN=$(cat)",
         'BAD=$(printf "%s\\n" "$IN" | while read -r lref lsha rref rsha; do',
         '    [ -n "$lref$rref" ] || continue',
-        '    case "$lsha" in *[!0]*) del=0 ;; *) del=1 ;; esac',
+        '    case "$lsha" in (*[!0]*) del=0 ;; (*) del=1 ;; esac',
         '    if [ -z "$BRANCH" ] || [ "$rref" != "refs/heads/$BRANCH" ] || [ "$del" = 1 ]; then printf " %s" "$rref"; fi',
         "done)",
         'if [ -n "$BAD" ]; then',

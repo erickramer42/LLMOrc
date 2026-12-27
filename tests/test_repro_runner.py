@@ -228,7 +228,8 @@ class EnvironmentTests(RunnerCase):
 
     def test_a_test_s_own_loopback_server_is_reached_past_the_dead_proxy(self):
         got = self.run_it("python loop.py")
-        self.assertEqual((got["status"], got["log_tail"].split()[-1]), (repro_runner.PASSES, "200"), got)
+        self.assertEqual(got["status"], repro_runner.PASSES, got)
+        self.assertEqual(got["log_tail"].split()[-1], "200", got)
 
 
 class BuildTests(RunnerCase):
