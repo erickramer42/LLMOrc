@@ -375,6 +375,9 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     record.update(pr_settled.carried(board, proj.github, number, head))
     replies = _author_replies(gh, number, pull, records, head)
     record.update(pr_answers.answered(proj, records, replies, head))
+    skipped = proj.generated_changed(base, head)
+    if skipped:
+        record["generated_unread"] = skipped
     read_lines, read_files = _read_size(proj, record, lines, files)
     over = read_lines > kinds.MAX_DIFF_LINES or read_files > kinds.MAX_DIFF_FILES
     cut = pr_moves.plan(proj, record.get("delta_from", base), head) if over else None
