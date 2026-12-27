@@ -10,7 +10,8 @@ with n=5 per fixture and the early stop, as the owner decided 2026-12-26. No sam
 Registered: 6637ada6afa7d38fa5deb7e2212f77a43e7f6607
 
 Question: does any local model that fits a 12 GB GPU beat laguna-xs-2.1, the current reviewer, on corpus v2 under the combined local
-reader, at a lower wall time? [M-72](measurements-72-on.md#m-72-the-combined-local-reader-with-flow-facts-and-a-comment-tolerant-quote-match-on-corpus-v2)
+reader, at a lower wall time? Laguna's baseline is the control below (M-76's records). For scale only,
+[M-72](measurements-72-on.md#m-72-the-combined-local-reader-with-flow-facts-and-a-comment-tolerant-quote-match-on-corpus-v2)
 measured laguna at valid share 48.8%, mean recall 0.309 and 0.489 false blockers per run, with a median wall time of 75 s; it
 runs with CPU offload, since its weights (20 GB) do not fit. A model that fits runs faster per sample, so the screen asks which of
 the ten, if any, reaches M-72's ship rule.
@@ -22,21 +23,27 @@ cache; the other five offload to CPU (`gpt-oss:20b` 13 GB, `qwen3.8` 17 GB, `qwe
 `nemotron-3.5-lightning:30b` 25 GB). The four new models were not in that list when this was registered, so their sizes are not
 recorded here; the run lists them first. [Usage](../usage.md) has the Modelfile step for each new model's 24576 variant, not run.
 
-Configuration: `LLMORCH_LOCAL_READER_COMBINED=1` at the dev commit the run starts from, which holds the prompt, pack and judge
+Control: the records of
 [M-76](measurements-72-on.md#m-76-the-combined-local-reader-with-a-plain-count-claim-and-gates-that-read-the-base-files-on-corpus-v2)
-registers (`+combined6`, `f11-diff-facts-lean-flow-unread-base`, `j37-comment-state-hosted-refuted`); `LLMORCH_PACK_FACTS_REPO`
+(laguna, combined reader, gates reading the base files), not M-72's, which ran prompt `+combined5`, judge `j35` and gates that read
+no files. The screen runs at M-76's commit or later with byte-identical prompt, pack and judge versions, checked from each record's
+metadata; a record at another version is not kept.
+
+Configuration: `LLMORCH_LOCAL_READER_COMBINED=1` at the dev commit the run starts from, which holds the prompt, pack and judge
+M-76 registers (`+combined6`, `f11-diff-facts-lean-flow-unread-base`, `j37-comment-state-hosted-refuted`); `LLMORCH_PACK_FACTS_REPO`
 naming the Havne clone, gates G1+G2, the M-41 first stage, hosted check off, `--reviewer-model NAME` per model, each record
 showing `files_read` above 0 and the model under `models_used.code_reviewer`. The 9 corpus v2 fixtures (`docs/fixtures/corpus_v2.json`),
 first attempts only, retries excluded. Labels as M-72: an Opus-family model under M-69's rules and classes, from `corpus score`'s
-unlabeled listing before the labeled score runs. Laguna runs in the screen too, so each model is compared with laguna's reads under
-one prompt; M-72's number (under `+combined5`) is the second comparison. v2 numbers are tuned-on evidence, so the screen ranks;
-corpus v3 stays unopened.
+unlabeled listing before the labeled score runs, scored blind to the model: the model name is stripped from the listing before
+labeling. Laguna runs in the screen too, so each model is compared with laguna's reads under one prompt, and laguna's screen reads
+are checked against the control above. v2 numbers are tuned-on evidence, so the screen ranks; corpus v3 stays unopened.
 
 Sample, in two stages:
 
 1. Smoke, 1 first attempt per fixture (9 reads per model). A model is dropped when more than 2 of its 9 reads fail closed, hit the
    `NUM_PREDICT` cap or are refused, or when its median wall time is over 225 s (3 times laguna's 75 s).
-2. Survivors take 5 first attempts per fixture (45 reads, M-72's size), the smoke's reads counting as the first. After 3 per fixture
+2. Survivors take 5 first attempts per fixture (45 reads, M-72's size); the smoke's reads count toward the 45 as the first
+   attempt per fixture, and no smoke read is dropped or redone. After 3 per fixture
    (27 reads) a model is stopped when its mean recall over the eleven known bugs is under 0.20 and its false blockers per run are
    over 0.6; otherwise it runs to 45.
 
@@ -51,6 +58,7 @@ the checklist-only bugs than laguna did (1, 0 and 0 runs in M-72), so recall is 
 
 Ship rule: M-72's, per model: valid share of stored blockers at least 50%, mean recall over the eleven at least 0.35, false blockers
 per run at most 0.6, and at least two of the three checklist-only classes found in 2 or more runs each, on the full 45 reads. A
-model that meets all four is a candidate for one held-out measurement on corpus v3; nothing ships from this entry and the reviewer
-stays laguna. Otherwise the result lists, per model, the stage it stopped at and why, so a model that failed the smoke on wall time
+model that meets all four is a candidate for the one held-out measurement on corpus v3. Selection, named before any sample: at most
+one model goes to that run, the one that meets the ship rule with the highest mean recall; a tie goes to the lowest false blockers
+per run, then to the lowest median wall time. Nothing ships from this entry and the reviewer stays laguna. Otherwise the result lists, per model, the stage it stopped at and why, so a model that failed the smoke on wall time
 and one that failed on recall are told apart.
