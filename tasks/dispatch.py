@@ -112,7 +112,7 @@ def show_plan(cfg: Config, records: List[dict], say: Say, free: Optional[float],
     queue = queue_of(cfg)
     items, problems = queue.items, queue.problems
     entries, have = dispatch_queue.plan(items, records, cfg.max_jobs, cfg.max_open, free, cfg.min_free_gb,
-                                        dispatch_state.live, machine(cfg), cfg.batch_max, admit, queue.known, queue.landed, cfg.per_area,
+                                        dispatch_state.live, machine(cfg), cfg.batch_max, admit, queue.known, queue.landed, cfg.areas(),
                                         dispatch_fold.caps(cfg))
     for e in entries:
         tags = " ".join(w for w in ("trunk" if e.item.trunk else "", "safety" if e.item.safety else "", f"area={e.item.area}" if e.item.area else "",
@@ -248,7 +248,7 @@ def others(cfg: Config) -> List[dispatch_share.Other]:
             queue = queue_of(other)
             entries, _ = dispatch_queue.plan(queue.items, records, other.max_jobs, other.max_open, None, 0.0, dispatch_state.live,
                                              None, other.batch_max, dispatch_admit.Admission(other).hold, queue.known,
-                                             queue.landed, other.per_area)
+                                             queue.landed, other.areas())
         except OTHER_FAILS:
             out.append(dispatch_share.Other(name, (), tuple(records)))
             continue
@@ -263,7 +263,7 @@ def slot_free(cfg: Config) -> bool:
     items = queue.items
     records = dispatch_state.read_all(cfg.state_dir)
     entries, _ = dispatch_queue.plan(items, records, cfg.max_jobs, cfg.max_open, None, 0.0, dispatch_state.live, None, cfg.batch_max,
-                                     dispatch_admit.Admission(cfg).hold, queue.known, queue.landed, cfg.per_area,
+                                     dispatch_admit.Admission(cfg).hold, queue.known, queue.landed, cfg.areas(),
                                      dispatch_fold.caps(cfg))
     return (bool(dispatch_retry.queued(records) or dispatch_retry.fix_due(records)) or bool(dispatch_retry.lean_due(cfg, records))
             or any(e.blocker is None for e in entries)
@@ -283,7 +283,7 @@ def _skip_stale(cfg: Config, records: List[dict], say: Say, notify, run: Callabl
     while True:
         queue = queue_of(cfg)
         entries, _ = dispatch_queue.plan(queue.items, records, cfg.max_jobs, cfg.max_open, free(), cfg.min_free_gb, dispatch_state.live,
-                                         machine(cfg), cfg.batch_max, admission.hold, queue.known, queue.landed, cfg.per_area, dispatch_fold.caps(cfg))
+                                         machine(cfg), cfg.batch_max, admission.hold, queue.known, queue.landed, cfg.areas(), dispatch_fold.caps(cfg))
         hit = next(((e.item, why) for e in entries if e.blocker is None
                     and (why := dispatch_stale.reason(cfg, e.item, records, run) or admission.landed(e.item))), None)
         if hit is None:

@@ -36,6 +36,7 @@ How a dispatcher runs queued roadmap items as headless jobs, each ending merge-r
 - Dispatch Fill Shares the Machine Between Projects (0178)
 - Branch Rulesets on Main and Dev That a Job's Credential Cannot Bypass (0182)
 - A Dispatcher Job Runs in a Container or a Dedicated Distro Under WSL With Only the Job's Credentials (0184)
+- Dispatch per_area Also Takes a Number for Each Area (0185)
 
 ## [Pull Request Reviews](pr-reviews.md)
 

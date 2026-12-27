@@ -64,6 +64,7 @@ class Config(NamedTuple):
     max_open: int = 4
     batch_max: int = 1
     per_area: int = 1
+    area_limits: Tuple[Tuple[str, int], ...] = ()
     fold_parts: int = 3
     fold_files: int = 20
     deny_file: Optional[Path] = None
@@ -98,6 +99,10 @@ class Config(NamedTuple):
     def budget(self, key: str) -> Optional[float]:
         return dict(self.budgets).get(key)
 
+    def areas(self) -> dict:
+        """The jobs one area may hold at once: `{"default": n, "<area>": m, ...}`, as the queue plan takes it."""
+        return {"default": self.per_area, **dict(self.area_limits)}
+
     def stepped(self, model: str) -> str:
         """The model one step up `fix_models` from this one, an entry being a lower-case part of its name; the model itself
         when it is the last entry or none."""
@@ -124,6 +129,19 @@ def _count(entry: dict, key: str, default: int, name: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise DispatchError(f"project {name!r}: dispatch.{key} takes a whole number, 1 or more (default {default})")
     return value
+
+
+def _per_area(entry: dict, name: str) -> Tuple[int, Tuple[Tuple[str, int], ...]]:
+    """`per_area` as a whole number, or an object `{"default": n, "<area>": m}` giving some areas their own number."""
+    value = entry.get("per_area", 1)
+    if not isinstance(value, dict):
+        return _count(entry, "per_area", 1, name), ()
+    area = re.compile(r"[a-z0-9][a-z0-9_-]*")
+    for key, number in value.items():
+        if not area.fullmatch(key) or isinstance(number, bool) or not isinstance(number, int) or number < 1:
+            raise DispatchError(f"project {name!r}: dispatch.per_area takes a whole number, 1 or more (default 1), or an object "
+                                f"{{\"default\": n, \"<area>\": n}} of such numbers, not {key!r}: {number!r}")
+    return value.get("default", 1), tuple(sorted((k, v) for k, v in value.items() if k != "default"))
 
 
 def _word(entry: dict, key: str, default: str, name: str, pattern: str = r"[a-z][a-z0-9-]*") -> str:
@@ -359,6 +377,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
         run_in = dispatch_iso.parse(entry.get("run_in"))
     except ValueError as exc:
         raise DispatchError(f"project {name!r}: {exc}") from None
+    per_area, area_limits = _per_area(entry, name)
     return Config(
         run_in=run_in,
         done_when=done_when, max_size=max_size, fix_models=_models(entry.get("fix_models"), name), docs=_docs(entry.get("docs"), name),
@@ -373,7 +392,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
         trunk=_word(entry, "trunk", "main", name, r"[\w./-]+"), min_free_gb=_free(entry, name), wait_gpu=_gpu(entry, name), quiet_hours=_quiet(entry.get("quiet_hours"), name), task_note=_note(entry.get("task_note"), name),
         pause_fill=_pause(entry, name), area_trees=_areas(entry, name), warm_pool=_pool(entry.get("warm_pool"), name), prepare=_prepare(entry.get("prepare"), name),
         allowed_tools=_tools(entry.get("allowed_tools"), name), budgets=_budgets(entry.get("budgets"), name), prices=_prices(entry.get("prices"), name),
-        fix_rounds=_count(entry, "fix_rounds", 2, name), round_cap=_count(entry, "round_cap", 3, name), branch_keep_days=_count(entry, "branch_keep_days", 7, name), resume_max=_count(entry, "resume_max", 2, name), max_open=_count(entry, "max_open", 4, name), batch_max=_count(entry, "batch_max", 1, name), per_area=_count(entry, "per_area", 1, name),
+        fix_rounds=_count(entry, "fix_rounds", 2, name), round_cap=_count(entry, "round_cap", 3, name), branch_keep_days=_count(entry, "branch_keep_days", 7, name), resume_max=_count(entry, "resume_max", 2, name), max_open=_count(entry, "max_open", 4, name), batch_max=_count(entry, "batch_max", 1, name), per_area=per_area, area_limits=area_limits,
         fold_parts=_count(entry, "fold_parts", coord.fold_parts if coord else 3, name), fold_files=_count(entry, "fold_files", 20, name),
         deny_file=_path(entry, "deny_file", base, name) if deny else None,
         report_to=report or (coord.coordinator if coord else None),

@@ -2,7 +2,7 @@
 
 import re
 from collections import Counter
-from typing import Callable, List, NamedTuple, Optional, Tuple
+from typing import Callable, List, Mapping, NamedTuple, Optional, Tuple, Union
 
 from tasks import dispatch_batch, dispatch_done, dispatch_state
 from tasks.dispatch_config import SIZES
@@ -140,8 +140,15 @@ def _area_wait(area: str, count: int, per_area: int) -> str:
     return f"area {area} has {count} jobs running or open pull requests (per_area {per_area})"
 
 
+def _limit(per_area: Union[int, Mapping[str, int]], area: Optional[str]) -> int:
+    """The jobs `area` may hold: `per_area` itself when a number, else the area's own entry or the mapping's "default"."""
+    if isinstance(per_area, Mapping):
+        return per_area.get(area, per_area.get("default", 1))
+    return per_area
+
+
 def _peers(item: Item, busy: List[dict], out: List[Entry], per_area: int) -> List[Tuple[str, str]]:
-    """With per_area above 1, the id and line of each other job of the item's area that runs or starts in this fill."""
+    """With the item's area allowed more than one job, the id and line of each other job of that area that runs or starts in this fill."""
     if per_area == 1 or not item.area:
         return []
     mine = [(r["item"], r["text"]) for r in busy if r.get("area") == item.area and r["item"] != item.id]
@@ -152,7 +159,7 @@ def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, f
          min_free_gb: float = 0.0, live: Callable[[dict], bool] = lambda rec: True,
          machine: Optional[str] = None, batch_max: int = 1,
          admit: Optional[Callable[[Item], Optional[str]]] = None, known: frozenset = frozenset(),
-         landed: frozenset = frozenset(), per_area: int = 1,
+         landed: frozenset = frozenset(), per_area: Union[int, Mapping[str, int]] = 1,
          caps: Optional[dispatch_batch.Caps] = None) -> Tuple[List[Entry], List[str]]:
     """Each item not yet run with what blocks it now (None when it can start) and the batch it starts in, and the ids that
     have a job record. A pull request counts against max_open from its job's start, and a batch counts as one from its first
@@ -160,7 +167,7 @@ def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, f
     needs a job slot only, and its `after` is met by a member of that batch. An item with nothing else in its way is asked of
     `admit`, and an answer holds it. `known` and `landed` are a roadmap file's item ids and its done ones: an `after` or a
     `needs` naming one waits for it, and a done one counts as merged. An area holds an item once its open or running jobs and
-    those started in this fill reach `per_area`. An item tagged trunk (it fixes a red trunk) is planned ahead of the rest. A batch at the
+    those started in this fill reach `per_area`, a number or a mapping of an area to its number with "default" for the rest. An item tagged trunk (it fixes a red trunk) is planned ahead of the rest. A batch at the
     fold cap `caps` takes no item."""
     items = sorted(items, key=lambda i: not i.trunk)
     have = {r["item"] for r in records}
@@ -183,7 +190,8 @@ def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, f
             continue
         batched = dispatch_batch.joins(item, batch_max)
         found = by_area.get(item.area) if item.area else None
-        held = bool(item.area) and areas[item.area] + taken[item.area] >= per_area
+        limit = _limit(per_area, item.area)
+        held = bool(item.area) and areas[item.area] + taken[item.area] >= limit
         join = bool(batched and found and not held and dispatch_batch.joinable(found[1], batch_max, caps))
         together = {r["item"] for r in found[1]} if join else set()
         blocker = None
@@ -202,11 +210,11 @@ def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, f
         elif not join and opens + opened >= max_open:
             blocker = f"{opens + opened} job pull requests are open or on the way (max_open {max_open})"
         elif held:
-            blocker = _area_wait(item.area, areas[item.area] + taken[item.area], per_area)
+            blocker = _area_wait(item.area, areas[item.area] + taken[item.area], limit)
         elif found and not join:
             blocker = f"area {item.area}: batch {found[0]} has a job running or gets its pull request at the next fill"
         elif admit:
-            peers = _peers(item, busy, out, per_area)
+            peers = _peers(item, busy, out, limit)
             blocker = admit(item, peers) if peers else admit(item)
         batch = None
         if blocker is None:
