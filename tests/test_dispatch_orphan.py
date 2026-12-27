@@ -38,6 +38,7 @@ class Orphan(unittest.TestCase):
         self.project = self.patch("tasks.dispatch_orphan.load_project", return_value=SimpleNamespace(root=Path(self.tmp.name)))
         self.patch("tasks.dispatch_orphan.lane_config.status", return_value={})
         self.patch("tasks.dispatch_orphan.lane_status.trunk_name", return_value="origin/dev")
+        self.cell = self.patch("tasks.dispatch_orphan.lane_open.status_text", side_effect=lambda proj, key, text: text)
 
     def patch(self, target, **kw):
         patcher = mock.patch(target, **kw)
@@ -102,6 +103,38 @@ class Orphan(unittest.TestCase):
         self.lanes.return_value = lanes.Lanes("demo", rows=[row])
         self.assertEqual(self.fix(self.hub()), 0, self.said)
         self.assertEqual(self.popen.call_count, 1)
+
+    def test_a_closed_row_with_a_fresh_worktree_left_behind_does_not_hold_the_branch(self):
+        tree = owner.Tree("x/lane-tree", "b" * 40, "llmorc2/fix-x", None, False)
+        row = lanes.Row(lane_status.Status("havne4", "docs/adr-kline-recovery", tree=tree, committed=time.time()), changes=0)
+        self.lanes.return_value = lanes.Lanes("demo", rows=[row])
+        self.cell.side_effect = lambda proj, key, text: "CLOSED"
+        self.assertEqual(self.fix(self.hub()), 0, self.said)
+        self.assertEqual(self.popen.call_count, 1)
+
+    def test_a_closed_row_that_also_reads_running_still_holds_the_branch(self):
+        tree = owner.Tree("x/lane-tree", "b" * 40, "llmorc2/fix-x", None, False)
+        row = lanes.Row(lane_status.Status("havne4", "fix x", tree=tree, committed=time.time()), changes=0)
+        self.lanes.return_value = lanes.Lanes("demo", rows=[row])
+        self.cell.side_effect = lambda proj, key, text: "running; closed #3"
+        self.assertEqual(self.fix(self.hub()), 1)
+        self.assertIn("lane havne4 holds llmorc2/fix-x", self.said[-1])
+
+    def test_an_unnamed_worktree_is_never_read_as_closed(self):
+        tree = owner.Tree("x/lane-tree", "b" * 40, "llmorc2/fix-x", None, False)
+        row = lanes.Row(lane_status.Status(lanes.NO_ROW, "", tree=tree, committed=time.time()), changes=0)
+        self.lanes.return_value = lanes.Lanes("demo", rows=[row])
+        self.cell.side_effect = lambda proj, key, text: "CLOSED"
+        self.assertEqual(self.fix(self.hub()), 1)
+        self.assertIn("an unnamed worktree holds llmorc2/fix-x", self.said[-1])
+
+    def test_a_status_cell_that_cannot_be_read_adopts_nothing(self):
+        tree = owner.Tree("x/lane-tree", "b" * 40, "llmorc2/fix-x", None, False)
+        row = lanes.Row(lane_status.Status("havne4", "x", tree=tree, committed=time.time() - 99 * 3600), changes=0)
+        self.lanes.return_value = lanes.Lanes("demo", rows=[row])
+        self.cell.side_effect = lane_config.LaneConfigError("no board")
+        self.assertEqual(self.fix(self.hub()), 1)
+        self.assertIn("the lanes could not be read (no board)", self.said[-1])
 
     def test_a_lane_named_by_the_pull_request_number_holds_it(self):
         row = lanes.Row(lane_status.Status("llmorc3", "review #486", committed=time.time()), changes=0, pr={"number": 486})
