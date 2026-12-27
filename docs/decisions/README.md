@@ -111,6 +111,7 @@ How the MCP server is packaged and probed, the web API and dashboard it serves b
 - The Plugin Installs a Project's Coordination Hooks Into Its Client Settings (0138)
 - A Start Never Takes Work Another Lane Holds or Folds Work Unannounced, and a Clear Never Leaves Unpushed Work (0179)
 - A Lane Opens Only Through the Start Gate and Closes Only Idle With Nothing Unpushed, Stopping Only Its Own Session (0180)
+- Rules Anchored at a Command Start Also Read One Canonical Line per Simple Command (0183)
 
 ## [Task Board](task-board.md)
 
