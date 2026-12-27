@@ -307,8 +307,8 @@ reads of the same fixtures ran the other way (current 1 of 11, new 4 of 11). M-8
 five reads per fixture; scaled by the square root of 5 (derived here), one read gives about 0.12, so this drop of 0.36 is about 3 SE.
 But the same two prompts on the same fixtures gave a gap of 0.27 the other way in M-67, so single reads swing by more than that
 estimate, and the no-drop check on 7 reads cannot tell the note's effect from sampling. The symbol match also credits a bug on a
-blocker that names one of its symbols: 3 of the current arm's 5 credits (items 1, 2 and 4) are other claims. Labeled here by the
-stated-defect rule of M-69 (exploratory), recall is 2 of 11 against 1 of 11, one bug (`frame_count_race`) lost to a question.
+blocker that names one of its symbols: 3 of the current arm's 5 credits (items 1, 2 and 4) are other claims. Labeled here so that a
+bug counts only when the blocker states its defect (exploratory), recall is 2 of 11 against 1 of 11, one bug (`frame_count_race`) lost to a question.
 
 Decision: the note stays off (`LLMORCH_UI_COPY_PROMPT` unset, no `PROMPT_VERSION` bump). The proposed successor keeps `+ui-copy1`
 unchanged, since its flag lines are met and the corpus reads give no sign it touches code findings, and changes the recall check:
