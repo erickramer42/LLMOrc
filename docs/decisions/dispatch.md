@@ -179,7 +179,7 @@ Date: 2026-12-26
 
 Tests: `tests/test_dispatch_admit.py` pins the config's parse (the number, the object, the fill of `default`, the refusals) and the filled mapping `Config.areas()`; `tests/test_dispatch_queue.py` and `tests/test_dispatch_admit.py` pin an area with its own number running two jobs beside another at the default one, and the overlap wait holding a second job of the two-job area; `tests/test_dispatch_queue.py` also pins a second job starting beside a running batch at `batch_max` 1 and 3 when the area's number has room, the next waiting for the batch once it has none, and an area at 1 waiting as before.
 
-## ADR-0186: A Safety Task Writes Its State Table and Its Tests Before It Codes, and Its First Push Is Refused Without Them
+## ADR-0187: A Safety Task Writes Its State Table and Its Tests Before It Codes, and Its First Push Is Refused Without Them
 
 Status: Accepted
 Date: 2026-12-27

@@ -1,4 +1,4 @@
-"""A safety task's state table and tests before its code: the brief step, and the first-push gate (ADR-0186)."""
+"""A safety task's state table and tests before its code: the brief step, and the first-push gate (ADR-0187)."""
 
 import shlex
 from pathlib import Path
