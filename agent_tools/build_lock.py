@@ -257,6 +257,7 @@ class BuildLock:
     pool: "BuildLock | None" = None
     prepare: Callable[[], None] | None = None
     env_extra: dict = field(default_factory=dict)
+    quiet: "object | None" = None
 
     @classmethod
     def of(cls, tests: test_lock.Queue, min_free_gb: float = 0.0, environ: dict | None = None,
@@ -315,6 +316,9 @@ class BuildLock:
         way, then its own (ADR-0168)."""
         if self.q.held is not None:
             return
+        outer = test_lock.lent(self.environ, self.q)
+        if outer is None and self.quiet is not None and not self.passes_through():
+            self.quiet.wait(say, self.environ)
         if self.pool is not None:
             self.pool.environ = self.environ
             self.pool.take(priority, command, say)
@@ -324,7 +328,6 @@ class BuildLock:
             return
         self.nested = False
         prio = priority or self.priority
-        outer = test_lock.lent(self.environ, self.q)
         if outer is None:
             self.q.take_lock(prio, "", say, self.what(), command)
             self.claim(say, command)
@@ -348,7 +351,7 @@ class BuildLock:
     def ready_now(self) -> bool:
         """Whether a place is free with nobody in line and free memory, less what the ramping builds will take, reads at
         the floor, so taking waits for nothing."""
-        if not self.free_now():
+        if not self.free_now() or (self.quiet is not None and self.quiet.active()):
             return False
         free = self.free_gb() if self.min_free_gb > 0 else None
         return self.min_free_gb <= 0 or (free is not None and free - self.per_build_gb * self.ramping() >= self.min_free_gb)
@@ -453,6 +456,10 @@ def first_free(slots: list, priority: bool, command: str, say=print) -> BuildLoc
             slot.take(priority, command, say)
             return slot
     lead = slots[0].q
+    for slot in slots:
+        if slot.quiet is not None:
+            slot.quiet.wait(say, slot.environ)
+            break
     for slot in slots:
         slot.q.enter(priority or slot.priority)
     try:

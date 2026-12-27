@@ -31,7 +31,7 @@ LAST = ("nonce", "turnpid")
 MARKER = "AGENT_TOOLS_TEST_LOCK"
 WAIT_DIR = "AGENT_TOOLS_WAIT_DIR"
 WAIT_FRESH_S = 3 * POLL_S
-WAIT_KINDS = ("slot", "memory", "test")
+WAIT_KINDS = ("slot", "memory", "test", "quiet")
 _memo: list = [0.0, None]
 _program: list = []
 

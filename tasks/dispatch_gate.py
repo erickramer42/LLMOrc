@@ -1,11 +1,13 @@
-"""What holds a dispatch job back on this machine: the GPU, and the build line a running job's call waits in, with the status line of the build slots (ADR-0143, ADR-0168)."""
+"""What holds a dispatch job back on this machine: the project's quiet hours, the GPU, and the build line a running job's call waits in, with the status line of the build slots (ADR-0143, ADR-0168)."""
 
 import subprocess
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
 
 from agent_tools import build_lock, lane_config, lane_status, turn
+from tasks import dispatch_quiet
 from tasks.dispatch_config import Config
 from tasks.projects import ProjectError, load_project
 
@@ -105,8 +107,11 @@ def slots_line(cfg: Config, proj=None, now: Optional[float] = None) -> str:
     return "build slots: " + "; ".join(parts)
 
 
-def machine_wait(cfg: Config, gpu: Callable[[], str] = gpu_holder) -> Optional[str]:
-    """Why a start waits for the machine (the GPU loaded, or unreadable), or None; a held build slot holds no start, the job waits at its first build, and memory is the caller's own check."""
+def machine_wait(cfg: Config, gpu: Callable[[], str] = gpu_holder, now: Optional[datetime] = None) -> Optional[str]:
+    """Why a start waits for the machine (inside the project's quiet hours, the GPU loaded, or unreadable), or None; a held build slot holds no start, the job waits at its first build, and memory is the caller's own check."""
+    quiet = dispatch_quiet.why(cfg.quiet_hours, now or datetime.now())
+    if quiet:
+        return f"{quiet}: no job starts"
     if not cfg.wait_gpu:
         return None
     try:

@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple, Optional, Tuple
 
-from tasks import profile_pin
+from tasks import dispatch_quiet, profile_pin
 from tasks.board import records_dir
 from tasks.projects import Project, ProjectError, load_project, projects_path
 
@@ -83,6 +83,7 @@ class Config(NamedTuple):
     lean_after_min: Optional[int] = None
     state_env: Tuple[Tuple[str, str], ...] = ()
     wait_gpu: bool = False
+    quiet_hours: Tuple[dispatch_quiet.Window, ...] = ()
     task_note: Optional[Tuple[str, datetime]] = None
     pause_fill: bool = False
     prepare: Optional[Prepare] = None
@@ -183,6 +184,22 @@ def _gpu(entry: dict, name: str) -> bool:
     if not isinstance(value, bool):
         raise DispatchError(f"project {name!r}: dispatch.wait_gpu takes true (a start waits while an Ollama model is loaded) or false (the default)")
     return value
+
+
+def _quiet(value, name: str) -> Tuple[dispatch_quiet.Window, ...]:
+    if value is None:
+        return ()
+    fix = (f"project {name!r}: dispatch.quiet_hours takes a list of local windows written \"HH:MM-HH:MM\" on a 24-hour clock, "
+           "such as [\"23:00-04:00\"] (an end before the start crosses midnight; the two times differ)")
+    if not isinstance(value, list):
+        raise DispatchError(fix)
+    out = []
+    for item in value:
+        window = dispatch_quiet.parse_one(item)
+        if window is None:
+            raise DispatchError(f"{fix}; {item!r} is not one")
+        out.append(window)
+    return tuple(out)
 
 
 def _pause(entry: dict, name: str) -> bool:
@@ -317,7 +334,7 @@ def _admission(value, name: str) -> Tuple[bool, Optional[str]]:
 
 def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: Optional[Path] = None) -> Config:
     keys = ("client", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
-            "budgets", "prices", "fix_rounds", "round_cap", "branch_keep_days", "resume_max", "max_open", "batch_max", "per_area", "fold_parts", "fold_files", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "task_note",
+            "budgets", "prices", "fix_rounds", "round_cap", "branch_keep_days", "resume_max", "max_open", "batch_max", "per_area", "fold_parts", "fold_files", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "quiet_hours", "task_note",
             "pause_fill", "prepare", "admission", "fix_models", "docs", "area_trees", "warm_pool")
     name = proj.name
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client", "settings_flag"} <= set(entry):
@@ -347,7 +364,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
         state_dir=_path(entry, "state_dir", base, name, records / "dispatch" / name),
         worktree_root=_path(entry, "worktree_root", base, name),
         max_jobs=_count(entry, "max_jobs", 2, name), lane_name=_word(entry, "lane_name", "dispatch", name),
-        trunk=_word(entry, "trunk", "main", name, r"[\w./-]+"), min_free_gb=_free(entry, name), wait_gpu=_gpu(entry, name), task_note=_note(entry.get("task_note"), name),
+        trunk=_word(entry, "trunk", "main", name, r"[\w./-]+"), min_free_gb=_free(entry, name), wait_gpu=_gpu(entry, name), quiet_hours=_quiet(entry.get("quiet_hours"), name), task_note=_note(entry.get("task_note"), name),
         pause_fill=_pause(entry, name), area_trees=_areas(entry, name), warm_pool=_pool(entry.get("warm_pool"), name), prepare=_prepare(entry.get("prepare"), name),
         allowed_tools=_tools(entry.get("allowed_tools"), name), budgets=_budgets(entry.get("budgets"), name), prices=_prices(entry.get("prices"), name),
         fix_rounds=_count(entry, "fix_rounds", 2, name), round_cap=_count(entry, "round_cap", 3, name), branch_keep_days=_count(entry, "branch_keep_days", 7, name), resume_max=_count(entry, "resume_max", 2, name), max_open=_count(entry, "max_open", 4, name), batch_max=_count(entry, "batch_max", 1, name), per_area=_count(entry, "per_area", 1, name),
