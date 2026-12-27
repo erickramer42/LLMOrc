@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, NamedTuple
 
-from agent_tools import build_busy, build_slots, lane_status, test_lock
+from agent_tools import build_busy, build_slots, lane_status, posix_ps, test_lock
 
 MARKER = "AGENT_TOOLS_BUILD_LOCK"
 MARKER_SEP = "|"
@@ -47,19 +47,11 @@ def say_stderr(text: str) -> None:
     print(text, file=sys.stderr)
 
 
-def system_free_gb() -> float | None:
-    """Available physical memory in GB, None where this platform has no reader."""
-    if sys.platform.startswith("linux"):
-        try:
-            for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
-                if line.startswith("MemAvailable:"):
-                    return int(line.split()[1]) * 1024 / GIB
-        except (OSError, ValueError, IndexError):
-            return None
-        return None
+def system_free_gb(proc: Path = Path("/proc/meminfo"), run: Callable = subprocess.run) -> float | None:
+    """Available physical memory in GB (/proc/meminfo, else vm_stat on macOS), None where this platform has no reader."""
     if os.name == "nt":
         return _windows_free_gb()
-    return None
+    return posix_ps.available_gb(proc, run)
 
 
 def _windows_free_gb() -> float | None:

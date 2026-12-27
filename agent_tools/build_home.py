@@ -2,11 +2,12 @@
 
 import hashlib
 import os
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from agent_tools import lane_config, tree_links
+from agent_tools import lane_config, posix_ps, tree_links
 
 MARKER = ".worktree"
 TREES = "trees"
@@ -40,15 +41,16 @@ def key(worktree) -> str:
     return f"{Path(worktree).name}-{hashlib.sha1(full.encode('utf-8')).hexdigest()[:8]}"
 
 
-def _users(path: Path) -> bool:
-    if not Path("/proc").is_dir():
-        return False
+def _users(path: Path, proc: str = "/proc", run: Callable = subprocess.run) -> bool:
+    """Whether a process has its working directory in path: read from /proc, else (macOS, the BSDs) from lsof."""
+    if not Path(proc).is_dir():
+        return posix_ps.users(path, run) if os.name != "nt" else False
     prefix = os.path.realpath(path)
-    for entry in os.scandir("/proc"):
+    for entry in os.scandir(proc):
         if not entry.name.isdigit():
             continue
         try:
-            cwd = os.readlink(f"/proc/{entry.name}/cwd")
+            cwd = os.readlink(f"{proc}/{entry.name}/cwd")
         except OSError:
             continue
         if cwd == prefix or cwd.startswith(prefix + os.sep):
