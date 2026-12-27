@@ -347,7 +347,8 @@ def _left(cfg: Config, hub: Hub, rec: dict, iso, client, tree: Path, run: Callab
     return out
 
 
-def _close(cfg: Config, rec: dict, changes: dict, started: float, notify: Notify, fill: Callable[[], object]) -> dict:
+def _close(cfg: Config, rec: dict, changes: dict, started: float, notify: Notify, fill: Callable[[], object],
+           hub: Optional[Hub] = None, popen: Callable = subprocess.Popen) -> dict:
     changes["ended"] = dispatch_state.stamp()
     changes["wall_min"] = (time.monotonic() - started) / 60
     changes["client_started"] = bool(rec.get("client_pid"))
@@ -357,8 +358,31 @@ def _close(cfg: Config, rec: dict, changes: dict, started: float, notify: Notify
         dispatch_source.settle(cfg, rec, rec["state"])
     notice(cfg, rec, notify)
     dispatch_state.write(cfg.state_dir, rec)
+    if hub is not None:
+        late_round(cfg, hub, rec, notify, popen)
     fill()
     return rec
+
+
+def late_round(cfg: Config, hub: Hub, rec: dict, notify: Notify, popen: Callable) -> str:
+    """The notes a person left on a running job (dispatch_late) that ended with its pull request open start the next fix round,
+    as `dispatch fix --note` would under the same round_cap (the arm waits, start_fix disarms it); a safety job's go to
+    report_to, and a job with no pull request carries them in its resume or retry brief. Empty when nothing was waiting."""
+    notes = rec.get("late_notes") or []
+    if not notes or not rec.get("pr") or rec["state"] not in KEEPS:
+        return ""
+    key = f"dispatch:{rec['item']}:{rec['round']}:late-notes"
+    if rec["safety"]:
+        notify(key, f"{rec['item']} #{rec['pr']} ended with notes left on it: " + "; ".join(notes))
+        return "told"
+    try:
+        said = start_fix(cfg, hub, rec, dispatch_state.read_all(cfg.state_dir), "held: an extra round on the note, no item holds",
+                         notify, popen, {"only": [], "note": ""})
+    except (DispatchError, HubError, JobError, OSError) as exc:
+        said = f"no fix job for #{rec['pr']}: {exc}"
+    if not said.startswith("fix job"):
+        notify(key, f"{rec['item']} #{rec['pr']} ended with notes left on it and no round started: {said}")
+    return said
 
 
 def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run: Callable = subprocess.run,
@@ -440,7 +464,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
     except (JobError, dispatch_env.EnvError, dispatch_iso.IsoError) as exc:
         changes = {"state": "blocked", "note": f"the job could not run: {exc}", "config": isinstance(exc, dispatch_env.EnvError), **dispatch_prepare.failed_fields(exc)}
     gone = _gone(hub, {**rec, "pr": changes.get("pr") or rec.get("pr")})
-    return _close(cfg, rec, {**changes, **gone} if gone else changes, started, notify, fill)
+    return _close(cfg, rec, {**changes, **gone} if gone else changes, started, notify, fill, hub, popen)
 
 
 def _raised(effort: str, rnd: int) -> str:

@@ -11,7 +11,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from tasks import dispatch, dispatch_job, dispatch_retry, dispatch_state  # noqa: E402
+from tasks import dispatch, dispatch_job, dispatch_retry, dispatch_run, dispatch_state  # noqa: E402
 from tasks.dispatch_job import JobError  # noqa: E402
 from tests.dispatch_fakes import FakeHub, make_config, raw_pull  # noqa: E402
 
@@ -84,6 +84,51 @@ class Late(unittest.TestCase):
         self.assertEqual(self.stored()["late_notes"], ["late fact"])
         self.assertIn("still running", said[-1])
         self.assertTrue(records)
+
+    def _ended(self, state, **fields):
+        dispatch_retry.answer(self.cfg, "x", "use the lock", [self.rec], self.popen)
+        return dict(self.stored(), state=state, **fields)
+
+    def test_a_note_left_on_a_job_that_ends_merge_ready_starts_a_round_with_it(self):
+        ended = self._ended("merge-ready")
+        notify = mock.Mock()
+        with mock.patch("tasks.dispatch_run.start_fix", return_value="fix job 1 for #7 started: held") as start:
+            said = dispatch_run.late_round(self.cfg, FakeHub(raw_pull(branch="dispatch/x")), ended, notify, self.popen)
+        start.assert_called_once()
+        self.assertEqual(start.call_args.args[5], notify)
+        self.assertEqual(start.call_args.args[7], {"only": [], "note": ""})
+        self.assertTrue(said.startswith("fix job"))
+        notify.assert_not_called()
+        second = dispatch_state.carry(dispatch_state.new_record("x", "fix", "do x", "opus", "medium", False, "core", 2), ended)
+        self.assertIn("- use the lock", dispatch_state.told_brief(second))
+
+    def test_a_refused_round_tells_report_to_and_keeps_the_note(self):
+        ended = self._ended("armed")
+        notify = mock.Mock()
+        with mock.patch("tasks.dispatch_run.start_fix", return_value="no fix job for #7: round cap reached"):
+            dispatch_run.late_round(self.cfg, FakeHub(raw_pull(branch="dispatch/x")), ended, notify, self.popen)
+        notify.assert_called_once()
+        self.assertEqual(ended["late_notes"], ["use the lock"])
+
+    def test_a_safety_job_s_note_goes_to_report_to_and_starts_no_round(self):
+        ended = self._ended("draft", safety=True)
+        notify = mock.Mock()
+        with mock.patch("tasks.dispatch_run.start_fix") as start:
+            dispatch_run.late_round(self.cfg, FakeHub(raw_pull(branch="dispatch/x")), ended, notify, self.popen)
+        start.assert_not_called()
+        self.assertIn("use the lock", notify.call_args.args[1])
+
+    def test_a_note_left_on_a_job_that_ends_blocked_is_in_the_resume_brief(self):
+        ended = self._ended("blocked", pr=None)
+        with mock.patch("tasks.dispatch_run.start_fix") as start:
+            self.assertEqual(dispatch_run.late_round(self.cfg, FakeHub(raw_pull(branch="dispatch/x")), ended, mock.Mock(), self.popen), "")
+        start.assert_not_called()
+        second = dispatch_state.carry(dispatch_state.new_record("x", "task", "do x", "opus", "medium", False, "core", 2), ended)
+        second["retry"] = "reuse"
+        read = lambda proj, lane, task_file=None, pr=None: Path(task_file).read_text(encoding="utf-8")  # noqa: E731
+        with mock.patch("tasks.dispatch_job.brief.build", read):
+            text = dispatch_job.footer(mock.Mock(), self.cfg, second, "dispatch1", self.root)
+        self.assertEqual(text.count("- use the lock"), 1)
 
 
 if __name__ == "__main__":
