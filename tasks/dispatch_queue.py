@@ -167,8 +167,10 @@ def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, f
     needs a job slot only, and its `after` is met by a member of that batch. An item with nothing else in its way is asked of
     `admit`, and an answer holds it. `known` and `landed` are a roadmap file's item ids and its done ones: an `after` or a
     `needs` naming one waits for it, and a done one counts as merged. An area holds an item once its open or running jobs and
-    those started in this fill reach `per_area`, a number or a mapping of an area to its number with "default" for the rest. An item tagged trunk (it fixes a red trunk) is planned ahead of the rest. A batch at the
-    fold cap `caps` takes no item."""
+    those started in this fill reach `per_area`, a number or a mapping of an area to its number with "default" for the rest.
+    An area's forming batch counts as one of its jobs: with `per_area` above 1 and room left, an item that cannot join the
+    batch starts as a job of its own, in a batch of its own when batching is on. An item tagged trunk (it fixes a red
+    trunk) is planned ahead of the rest. A batch at the fold cap `caps` takes no item."""
     items = sorted(items, key=lambda i: not i.trunk)
     have = {r["item"] for r in records}
     merged = {r["item"] for r in records if r["state"] == "merged"} | landed
@@ -193,6 +195,7 @@ def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, f
         limit = _limit(per_area, item.area)
         held = bool(item.area) and areas[item.area] + taken[item.area] >= limit
         join = bool(batched and found and not held and dispatch_batch.joinable(found[1], batch_max, caps))
+        alongside = bool(found and not join and limit > 1 and areas[item.area] + taken[item.area] + 1 < limit)
         together = {r["item"] for r in found[1]} if join else set()
         blocker = None
         if item.after and item.after not in known:
@@ -211,7 +214,7 @@ def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, f
             blocker = f"{opens + opened} job pull requests are open or on the way (max_open {max_open})"
         elif held:
             blocker = _area_wait(item.area, areas[item.area] + taken[item.area], limit)
-        elif found and not join:
+        elif found and not join and not alongside:
             blocker = f"area {item.area}: batch {found[0]} has a job running or gets its pull request at the next fill"
         elif admit:
             peers = _peers(item, busy, out, limit)
@@ -222,6 +225,7 @@ def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, f
             opened += 0 if join or item.report else 1
             if item.area:
                 taken[item.area] += 1
-            batch = found[0] if join else dispatch_batch.next_id(records, item.area) if batched else None
+            fresh = records + [{"batch": e.batch} for e in out if e.batch]
+            batch = found[0] if join else dispatch_batch.next_id(fresh, item.area) if batched else None
         out.append(Entry(item, blocker, batch))
     return out, sorted(have)
