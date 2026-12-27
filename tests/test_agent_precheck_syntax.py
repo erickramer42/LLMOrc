@@ -95,6 +95,42 @@ class Syntax(unittest.TestCase):
         self.assertEqual(len(fake.calls), 1)
         self.assertIn("src/new.cpp: not in the compile database", result.detail[0])
 
+    def test_a_cl_exe_entry_is_read_with_clang_cl_and_keeps_its_slash_flags(self):
+        tree = self.tree()
+        root = tree.path.resolve().as_posix()
+        (tree.path / "src" / "c.cpp").write_text("int x;\n", encoding="utf-8")
+        entry = {"directory": f"{root}/{BUILD}", "file": f"{root}/src/c.cpp",
+                 "command": f'"C:/VS/bin/cl.exe" /nologo /c /DX=1 /I{root}/src /Fo:c.obj /Zi {root}/src/c.cpp'}
+        (tree.path / BUILD / "compile_commands.json").write_text(json.dumps([entry]), encoding="utf-8")
+        fake = FakeClang()
+        result = tree.check(fake, ["src/c.cpp"], env={"CLANG": "clang", "CLANG_CL": "clang-cl", "PATH": ""})
+        self.assertEqual(result.status, "pass")
+        argv = fake.calls[0][0]
+        self.assertEqual(argv[:2], ["clang-cl", "/Zs"])
+        self.assertIn("/DX=1", argv)
+        self.assertIn(f"/I{root}/src", argv)
+        for dropped in ("/c", "/nologo", "/Zi", "/Fo:c.obj"):
+            self.assertNotIn(dropped, argv)
+
+    def test_a_driver_error_about_the_command_line_is_a_skip_with_the_line(self):
+        fake = FakeClang({"a.cpp": (1, "clang: error: unknown argument: '-fno-gnu-thing'\n")})
+        result = self.tree().check(fake)
+        self.assertEqual(result.status, "skipped")
+        self.assertIn("clang: error: unknown argument", result.detail[0])
+
+    def test_a_located_error_still_fails_beside_a_skipped_file(self):
+        fake = FakeClang({"a.cpp": (1, "clang: error: unsupported option '-mfoo'\n"),
+                          "b.c": (1, "src/b.c:2:1: error: unknown type name 'x'\n")})
+        result = self.tree().check(fake, ["src/a.cpp", "src/b.c"])
+        self.assertEqual(result.status, "fail")
+        self.assertIn("src/b.c:2:1: error:", result.detail[0])
+
+    def test_the_source_is_dropped_by_its_full_path_not_its_name(self):
+        root = "/r"
+        entry = {"directory": f"{root}/build", "file": f"{root}/src/a.cpp",
+                 "command": f"clang++ -I{root}/other/a.cpp {root}/other/a.cpp {root}/src/a.cpp"}
+        self.assertEqual(precheck_syntax.flags(entry), [f"-I{root}/other/a.cpp", f"{root}/other/a.cpp"])
+
     def test_no_changed_source_gives_no_result(self):
         self.assertIsNone(self.tree().check(FakeClang(), ["README.md"]))
 
