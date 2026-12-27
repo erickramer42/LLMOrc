@@ -16,10 +16,12 @@ from tasks.projects import ProjectError
 
 SHELL_TOOLS = ("Bash", "PowerShell")
 EDIT_TOOLS = ("Edit", "Write", "NotebookEdit", "MultiEdit")
-GROUPS = {"shell": SHELL_TOOLS, "edit": EDIT_TOOLS}
+READ_TOOLS = ("Read", "Glob", "Grep")
+GROUPS = {"shell": SHELL_TOOLS, "edit": EDIT_TOOLS, "read": READ_TOOLS}
 JOB_ENV = "LLMORCH_JOB_DENY_FILE"
-FIELDS = {"id", "tools", "match", "unless", "unless_whole", "cwd", "message", "ask", "unless_clean", "people_only", "live_branch"}
-FLAGS = ("ask", "unless_clean", "people_only", "live_branch")
+FIELDS = {"id", "tools", "match", "unless", "unless_whole", "cwd", "message", "ask", "unless_clean", "people_only", "live_branch",
+          "outside_cwd"}
+FLAGS = ("ask", "unless_clean", "people_only", "live_branch", "outside_cwd")
 
 
 class DenyFileError(ValueError):
@@ -46,6 +48,7 @@ class Rule(NamedTuple):
     people_only: bool = False
     unless_whole: Optional["re.Pattern[str]"] = None
     live_branch: bool = False
+    outside_cwd: bool = False
 
 
 def _regex(value, where: str, key: str) -> "re.Pattern[str]":
@@ -61,7 +64,7 @@ def _rule(raw, index: int, seen: set) -> Rule:
     where = f"rule {index + 1}"
     if not isinstance(raw, dict) or set(raw) - FIELDS or not {"id", "tools", "match", "message"} <= set(raw):
         raise DenyFileError(f"{where}: takes id, tools, match and message, and optional unless, unless_whole, cwd, "
-                            "unless_clean, people_only and live_branch")
+                            "unless_clean, people_only, live_branch and outside_cwd")
     name = raw["id"]
     if not isinstance(name, str) or not name.strip() or name in seen:
         raise DenyFileError(f"{where}: id takes a name no other rule has")
@@ -69,16 +72,17 @@ def _rule(raw, index: int, seen: set) -> Rule:
     where = f"rule {name!r}"
     tools = raw["tools"]
     if not isinstance(tools, list) or not tools or any(not isinstance(t, str) or t not in GROUPS for t in tools):
-        raise DenyFileError(f"{where}: tools takes a list of \"shell\" (Bash, PowerShell) and \"edit\" "
-                            "(Edit, Write, NotebookEdit, MultiEdit)")
+        raise DenyFileError(f"{where}: tools takes a list of \"shell\" (Bash, PowerShell), \"edit\" "
+                            "(Edit, Write, NotebookEdit, MultiEdit) and \"read\" (Read, Glob, Grep)")
     if not isinstance(raw["message"], str) or not raw["message"].strip():
         raise DenyFileError(f"{where}: message takes the fix, in one sentence, shown with the refusal")
     if any(not isinstance(raw.get(k, False), bool) for k in FLAGS):
-        raise DenyFileError(f"{where}: ask, unless_clean, people_only and live_branch take true or false")
+        raise DenyFileError(f"{where}: ask, unless_clean, outside_cwd, people_only and live_branch take true or false")
     optional = {k: _regex(raw[k], where, k) for k in ("unless", "unless_whole", "cwd") if k in raw}
     return Rule(name, tuple(dict.fromkeys(t for g in tools for t in GROUPS[g])), _regex(raw["match"], where, "match"),
                 raw["message"].strip(), unless_clean=raw.get("unless_clean", False),
-                people_only=raw.get("people_only", False), live_branch=raw.get("live_branch", False), **optional)
+                people_only=raw.get("people_only", False), live_branch=raw.get("live_branch", False),
+                outside_cwd=raw.get("outside_cwd", False), **optional)
 
 
 def load_rules(path: Path) -> List[Rule]:
@@ -185,6 +189,8 @@ def job_rules(ns=None) -> List[Rule]:
 def subject(tool: str, tool_input: dict) -> str:
     if tool in SHELL_TOOLS:
         return common.text(tool_input.get("command"))
+    if tool in ("Glob", "Grep"):
+        return common.text(tool_input.get("path") or ".").replace("\\", "/")
     return common.text(tool_input.get("file_path") or tool_input.get("notebook_path")).replace("\\", "/")
 
 
@@ -684,6 +690,19 @@ def _hit(rule: Rule, texts: Tuple[str, ...], given: str, lines: Tuple[str, ...] 
     return not any(rule.unless.search(t) for t in texts) and any(not rule.unless.search(t) for t in hit)
 
 
+def _outside(path: str, base: str) -> bool:
+    """Whether a path (relative ones taken from the call's working folder, links resolved) is not inside that folder; true when
+    either is empty or they cannot be compared, so an unreadable call is refused."""
+    if not path or not base:
+        return True
+    try:
+        root = os.path.normcase(os.path.realpath(base))
+        target = os.path.normcase(os.path.realpath(os.path.join(base, path)))
+        return os.path.commonpath([root, target]) != root
+    except (ValueError, OSError):
+        return True
+
+
 LiveOn = Callable[[List[str]], Optional[str]]
 
 
@@ -726,7 +745,8 @@ def hits(rules: List[Rule], data: dict, live_on: Optional[LiveOn] = None) -> Lis
     powershell = tool == "PowerShell"
     lines = shell_commands.lines(reading.texts, powershell) if shell else ()
     texts = reading.texts + lines
-    found = [r for r in live if _hit(r, reading.texts, given, lines) and (r.cwd is None or r.cwd.search(here))]
+    found = [r for r in live if _hit(r, reading.texts, given, lines) and (r.cwd is None or r.cwd.search(here))
+             and (not r.outside_cwd or _outside(given, here))]
     found = [r for r in (_live(f, texts, live_on) for f in found) if r is not None]
     if shell and _built(reading.texts, powershell):
         found.append(BUILT)
@@ -878,7 +898,7 @@ def main(argv=None) -> int:
         print(f"denied: the deny hook cannot read the call on stdin ({type(exc).__name__}: {exc}), so it refuses it",
               file=sys.stderr)
         return 2
-    if data.get("tool_name") not in SHELL_TOOLS + EDIT_TOOLS:
+    if data.get("tool_name") not in SHELL_TOOLS + EDIT_TOOLS + READ_TOOLS:
         return 0
     try:
         return _decide(ns, data)

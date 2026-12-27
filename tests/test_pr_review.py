@@ -806,6 +806,38 @@ class FlowTests(PullTestCase):
         self.assertIn("over the review cap", self.fake.posted[0]["body"])
         self.assertEqual(self.board.list(), [])
 
+    def add_generated(self):
+        root = self.tmp / "proj"
+        (root / "gen").mkdir(exist_ok=True)
+        (root / "gen" / "out.ts").write_text("".join(f"row {i}\n" for i in range(30)), encoding="utf-8")
+        _git(root, "add", "gen/out.ts")
+        _git(root, "commit", "-qm", "generated output")
+        self.head = self.fake.pull["head"]["sha"] = _git(root, "rev-parse", "HEAD")
+
+    def test_a_generated_file_alone_over_the_cap_leaves_the_read_on_the_rest_and_is_named_unread(self):
+        self.commit_on(self.head, "core/a.cpp", "int f = 1;\n")
+        self.fake.pull["head"]["sha"] = self.head = _git(self.tmp / "proj", "rev-parse", "HEAD")
+        self.add_generated()
+        self.configure(review={"generated": ["gen/*.ts"]})
+        with mock.patch.object(kinds, "MAX_DIFF_LINES", 10):
+            rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.assertIsNotNone(rec["task_id"])
+        self.assertEqual(rec["generated_unread"], ["gen/out.ts"])
+        task = self.record(rec["task_id"])
+        self.assertNotIn("gen/out.ts", json.dumps(task["payload"]) + json.dumps(task.get("diff")))
+        self.answer(rec["task_id"], [])
+        pr_review.review(self.board, "demo", 5, self.gh)
+        self.assertIn("`gen/out.ts`", self.fake.posted[-1]["body"])
+        self.assertIn("Not read", self.fake.posted[-1]["body"])
+
+    def test_with_no_generated_setting_the_same_change_is_over_the_cap(self):
+        self.add_generated()
+        with mock.patch.object(kinds, "MAX_DIFF_LINES", 10):
+            rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.assertIsNone(rec["task_id"])
+        self.assertNotIn("generated_unread", rec)
+        self.assertIn("over the review cap", self.fake.posted[0]["body"])
+
     def test_refusals_post_nothing(self):
         pr_review.submit(self.board, "demo", 5, self.gh)
         leaked = view(blockers=[blocker(claim="zanzibar reads the counter.")])

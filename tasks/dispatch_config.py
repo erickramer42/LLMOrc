@@ -110,6 +110,8 @@ class Config(NamedTuple):
     warm_pool: Optional[Pool] = None
     run_in: Optional[dispatch_iso.RunIn] = None
     safety_read: Optional[SafetyRead] = None
+    state_table: str = ""
+    state_table_body: bool = False
 
     def budget(self, key: str) -> Optional[float]:
         return dict(self.budgets).get(key)
@@ -377,6 +379,23 @@ def _rerun(value, name: str) -> Tuple[Tuple[str, ...], str]:
     return tuple(command), cwd.strip("/")
 
 
+def _state_table(value, name: str) -> Tuple[str, bool]:
+    """Where a safety task writes its state table (ADR-0187): (the folder in the repository, False) for `{"dir": "<folder>"}`,
+    ("", True) for `{"in": "body"}`, the pull request body file; ("", False), no step and no gate, when unset."""
+    if value is None:
+        return "", False
+    if value == {"in": "body"}:
+        return "", True
+    folder = value.get("dir") if isinstance(value, dict) else None
+    parts = PurePosixPath(folder).parts if isinstance(folder, str) else ()
+    if not isinstance(value, dict) or set(value) != {"dir"} or not isinstance(folder, str) or not folder.strip("/") \
+            or folder.startswith(("/", "\\")) or ":" in folder or ".." in parts or "\\" in folder or " " in folder:
+        raise DispatchError(f"project {name!r}: dispatch.state_table takes {{\"in\": \"body\"}}, the table in the pull "
+                            "request body, or {\"dir\": \"<folder in the repository>\"}, such as {\"dir\": "
+                            "\"docs/state-tables\"}: a safety task writes its state table there before it codes")
+    return folder.strip("/"), False
+
+
 def _admission(value, name: str) -> Tuple[bool, Optional[str]]:
     """(done_when, max_size) of the admission block: what a queued line must carry before a job starts on it."""
     if value is None:
@@ -405,7 +424,7 @@ def _safety_read(value, name: str) -> Optional[SafetyRead]:
 def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: Optional[Path] = None) -> Config:
     keys = ("client", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
             "budgets", "prices", "fix_rounds", "round_cap", "branch_keep_days", "resume_max", "max_open", "batch_max", "batch_age_h", "per_area", "fold_parts", "fold_files", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "quiet_hours", "task_note",
-            "pause_fill", "prepare", "admission", "fix_models", "fix_step_from", "rerun", "docs", "area_trees", "warm_pool", "run_in", "safety_read")
+            "pause_fill", "prepare", "admission", "fix_models", "fix_step_from", "rerun", "docs", "area_trees", "warm_pool", "run_in", "safety_read", "state_table")
     name = proj.name
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client", "settings_flag"} <= set(entry):
         raise DispatchError(f"project {name!r}: dispatch takes client, settings_flag, worktree_root and optional {', '.join(k for k in keys if k not in ('worktree_root', 'client', 'settings_flag'))}")
@@ -430,8 +449,10 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
         raise DispatchError(f"project {name!r}: {exc}") from None
     per_area, area_limits = _per_area(entry, name)
     rerun, rerun_cwd = _rerun(entry.get("rerun"), name)
+    state_table, state_table_body = _state_table(entry.get("state_table"), name)
     return Config(
         run_in=run_in, safety_read=_safety_read(entry.get("safety_read"), name),
+        state_table=state_table, state_table_body=state_table_body,
         done_when=done_when, max_size=max_size, fix_models=_models(entry.get("fix_models"), name),
         fix_step_from=_count(entry, "fix_step_from", 2, name), rerun=rerun, rerun_cwd=rerun_cwd, docs=_docs(entry.get("docs"), name),
         project=name, arm=arm, merge_method=method, owner=proj.owner, cold_wait_min=_count(entry, "cold_wait_min", 120, name),
