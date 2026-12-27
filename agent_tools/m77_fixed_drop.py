@@ -1,6 +1,5 @@
 """M-77's count of the earlier blockers a stored delta read answered fixed that review rules r20 would hold, by git alone."""
 
-import argparse
 import json
 import re
 import sys
@@ -83,15 +82,18 @@ def summary(found: List[dict]) -> dict:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--records", type=Path, default=None, help="the records folder (default: the board's)")
-    parser.add_argument("--projects", type=Path, default=None, help="projects.json (default: the board's)")
-    parser.add_argument("--out", type=Path, help="write the rows and summary here as JSON")
-    args = parser.parse_args(argv)
-    found = rows(args.records or records_dir(), projects_by_repo(args.projects or projects_path()))
+    """`--records DIR` (default: the board's), `--projects FILE` (default: the board's), `--out FILE` for the rows as JSON."""
+    given = dict(zip((argv or sys.argv[1:])[::2], (argv or sys.argv[1:])[1::2]))
+    unknown = set(given) - {"--records", "--projects", "--out"}
+    if unknown:
+        print(main.__doc__)
+        return 2
+    records = Path(given["--records"]) if "--records" in given else records_dir()
+    projects = Path(given["--projects"]) if "--projects" in given else projects_path()
+    found = rows(records, projects_by_repo(projects))
     result = {"summary": summary(found), "rows": found}
-    if args.out:
-        args.out.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
+    if "--out" in given:
+        Path(given["--out"]).write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
     print(json.dumps(result["summary"], indent=1))
     return 0
 

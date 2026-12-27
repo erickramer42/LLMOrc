@@ -119,13 +119,18 @@ The measurements M-70 and M-71: each prediction as registered, the result and th
 
 ## [Measurements 72 and after](measurements-72-on.md)
 
-The measurements from M-72: each prediction as registered, the result and the decision.
+The measurements M-72 to M-76: each prediction as registered, the result and the decision.
 
 - The Combined Local Reader With Flow Facts and a Comment-Tolerant Quote Match on Corpus v2 (M-72)
 - Dispatcher Jobs That Finish Unattended After the Prepare Fix (M-73)
 - The Refuted-Only Hosted Check on 80 Fresh Havne Blockers (M-74)
 - The UI-Copy Reviewer Prompt Rerun With a Flag That Names the Problem (M-75)
 - The Combined Local Reader With a Plain Count Claim and Gates That Read the Base Files on Corpus v2 (M-76)
+
+## [Measurements 77 and after](measurements-77-on.md)
+
+The measurements from M-77: each prediction as registered, the result and the decision.
+
 - The Fixed-Label Drop Test of a Delta Read, Replayed on the Stored Delta Reads (M-77)
 
 ## Measurements
