@@ -255,6 +255,26 @@ def counts(records: List[dict]) -> str:
             f"rechecks {sum(r.get('rechecks') or 0 for r in records)}")
 
 
+DENIAL_TARGET = 0.5
+DENIAL_WINDOW = 20
+
+
+def denial_line(records: List[dict], window: int = DENIAL_WINDOW, target: float = DENIAL_TARGET) -> str:
+    """Denied tool calls per job in one line: over every job that ran to its end, and over the last `window` of them by start
+    time, which shows whether a change to the brief or the hook rules moved the rate; empty with no ended job."""
+    ended = sorted((r for r in records if r.get("ended")), key=lambda r: r.get("started") or "")
+    if not ended:
+        return ""
+
+    def rate(rows: List[dict]) -> str:
+        denied = sum(r.get("denials") or 0 for r in rows)
+        return f"{denied} in {len(rows)} jobs, {denied / len(rows):.2f} per job"
+
+    last = ended[-window:]
+    mark = "over" if sum(r.get("denials") or 0 for r in last) / len(last) >= target else "under"
+    return f"denials: {rate(ended)}; last {len(last)}: {rate(last)} ({mark} the {target:g} target)"
+
+
 def refused(pid: int) -> bool:
     """Whether Windows refuses this caller the pid's process, which says some process holds the pid."""
     if os.name != "nt" or pid <= 0:
