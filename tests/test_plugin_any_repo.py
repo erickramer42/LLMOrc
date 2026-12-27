@@ -234,7 +234,8 @@ class Settings(Base):
         allow = data["permissions"]["allow"]
         self.assertEqual(allow[:2], ["Bash(make:*)", "Bash(git status:*)"])
         self.assertEqual(allow.count("Bash(git status:*)"), 1)
-        self.assertTrue(any(a.startswith("Bash(python ") and a.endswith("/agent_tools:*)") for a in allow))
+        self.assertTrue(any(a.startswith(f"Bash({settings_hooks.interpreter()} ") and a.endswith("/agent_tools:*)")
+                            for a in allow))
         self.assertIn("Bash(python -m pytest:*)", allow)
         self.assertEqual(data["permissions"]["deny"], ["Read(**/.env)", "Read(**/*.sqlite)"])
         before = self.read(SETTINGS)
@@ -250,7 +251,8 @@ class Settings(Base):
         patch = mock.patch.object(install, "REPO_ROOT", root)
         patch.start()
         self.addCleanup(patch.stop)
-        return "Bash(python ../llmorch/agent_tools:*)", f"Bash(python {root.as_posix()}/agent_tools:*)"
+        py = settings_hooks.interpreter()
+        return f"Bash({py} ../llmorch/agent_tools:*)", f"Bash({py} {root.as_posix()}/agent_tools:*)"
 
     def test_local_mode_allows_agent_tools_by_the_relative_and_the_absolute_path_and_a_rerun_adds_nothing(self):
         relative, absolute = self.llmorch_beside_the_repo()

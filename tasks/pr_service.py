@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Iterator, List, NamedTuple, Optional
 
+from agent_tools import schedule_os
 from tasks import pool_budget, pool_live, pr_actions, pr_notify, pr_review, pr_stale, pr_watch
 from tasks.board import OPEN, POSTED_BY_PR, Board, TaskError
 from tasks.board import _now as board_now
@@ -86,14 +87,17 @@ def in_job() -> bool:
 
 
 def token() -> str:
-    """The token from this process's environment; on Windows, else from the
-    stored user environment, then the machine's, where setx puts it. Inside a
+    """The token from this process's environment; else on Windows from the
+    stored user environment, then the machine's, where setx puts it, and off
+    Windows from the env file a job register stores (schedule_os.ENV_FILE). Inside a
     dispatcher job, none from anywhere: the review account only reviews."""
     if in_job():
         return ""
     value = os.environ.get(TOKEN_VAR, "").strip()
-    if value or os.name != "nt":
+    if value:
         return value
+    if os.name != "nt":
+        return schedule_os.stored_token(TOKEN_VAR)
     for hive, key in ((winreg.HKEY_CURRENT_USER, "Environment"),
                       (winreg.HKEY_LOCAL_MACHINE, MACHINE_ENV)):
         try:

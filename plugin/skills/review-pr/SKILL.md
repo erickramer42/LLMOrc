@@ -24,7 +24,7 @@ this repository's root.
 2. Read it with the tribunal (needs Ollama and the models in its config.py):
 
    ```sh
-   (cd {llmorch} && python orchestrator.py --project {project} --proposal "<what the change is for>" --diff "$D")
+   (cd {llmorch} && {python} orchestrator.py --project {project} --proposal "<what the change is for>" --diff "$D")
    ```
 
    Exit status: 0 approved, 1 blockers stand, 2 usage error, 3 no decision (a
@@ -40,7 +40,7 @@ this repository's root.
 4. A pull request's open review items, each checked at its head:
 
    ```sh
-   python {llmorch}/agent_tools review <n> --project {project}
+   {python} {llmorch}/agent_tools review <n> --project {project}
    ```
 {{end}}
 {{if not remote}}
