@@ -11,7 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MODELS = ["laguna-xs-2.1", "gemma4-12b-ctx24k", "gpt-oss:20b", "qwen3-coder:30b", "qwen3.8",
-          "nemotron-3.5-lightning:30b"]
+          "nemotron-3.5-lightning:30b", "mimo-v2.6:9b", "qwen3.5:9b", "ministral-3:14b", "granite4.2:8b"]
 CHILD_WITH_FAKED_POST = """
 import contextlib, glob, io, json, os, sys, tempfile
 from unittest import mock
