@@ -1,8 +1,8 @@
-# Measurements 77 and after
+# Measurements 79 and after
 
-The measurements from M-77: each prediction as registered, the result and the decision.
+The measurements from M-79: each prediction as registered, the result and the decision.
 
-## M-77: A Screen of Ten Local Reviewer Models on Corpus v2
+## M-79: A Screen of Ten Local Reviewer Models on Corpus v2
 
 Status: Registered 2026-12-26, before any sample. The run waits on a GPU night window (23:00 to 04:00) after this entry merges; the
 merge commit is cited on the Registered line below. The design is the one the pull request of `test/corpus-v2-model` (#298) proposed,
