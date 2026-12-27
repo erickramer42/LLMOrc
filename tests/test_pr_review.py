@@ -806,6 +806,20 @@ class FlowTests(PullTestCase):
         self.assertIn("over the review cap", self.fake.posted[0]["body"])
         self.assertEqual(self.board.list(), [])
 
+    def test_fresh_replaces_a_cap_skipped_record_with_a_read_but_not_a_real_review(self):
+        with mock.patch.object(kinds, "MAX_DIFF_LINES", 1):
+            skipped = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.assertIsNone(skipped["task_id"])
+        new = pr_review.submit(self.board, "demo", 5, self.gh, fresh=True)
+        self.assertIsNotNone(new["task_id"])
+        old, = new["earlier_reads"]
+        self.assertEqual((old["task_id"], old["state"], old["review"]),
+                         (None, "not_reviewed", skipped["review"]))
+        self.answer(new["task_id"], [], note="Read core/a.cpp (full).")
+        pr_review.review(self.board, "demo", 5, self.gh)
+        with self.assertRaisesRegex(TaskError, "already has a review"):
+            pr_review.submit(self.board, "demo", 5, self.gh, fresh=True)
+
     def add_generated(self):
         root = self.tmp / "proj"
         (root / "gen").mkdir(exist_ok=True)

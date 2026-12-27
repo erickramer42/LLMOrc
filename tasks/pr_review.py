@@ -338,7 +338,8 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     under a rule without first_read. With fresh,
     a read at the head that failed or was withdrawn before any review, or is
     done but unanswered, is replaced, at most FRESH_READS times, and kept in
-    earlier_reads. With full, the read is a full one, whatever the plan. With
+    earlier_reads; so is a record that only posted the not-reviewed-over-the-cap
+    comment (no task), so a cap or generated-glob change gets its read. With full, the read is a full one, whatever the plan. With
     since (pr_reapprove.delta_since_approval), the plan's read fields are
     those of a delta from an approved ancestor head, unless the read is full.
     On a pull request carrying the project's safety label, a read that is no
@@ -580,6 +581,11 @@ def _earlier_reads(board: Board, proj: Project, record: dict) -> List[dict]:
     was withdrawn before any review, or is done but unanswered or its carry
     refused (ADR-0095), and the head has fresh reads left."""
     at = f"#{record['pr']} at {record['head'][:12]}"
+    if record.get("review") and not record.get("task_id"):
+        entry = {"task_id": None, "state": "not_reviewed", "why": "over the review cap",
+                 "review": record["review"], "created_utc": record["created_utc"],
+                 "replaced_utc": _now()}
+        return list(record.get("earlier_reads") or []) + [entry]
     if record.get("review") or not record.get("task_id"):
         raise NotReplaced(f"{at} already has a review")
     view = {**board.peek(record["task_id"]), "state": pr_pair.state(board, record)}
