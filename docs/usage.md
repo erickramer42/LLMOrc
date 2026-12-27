@@ -43,6 +43,12 @@ under `models_used`. Ollama's `/api/chat` takes `num_ctx` 24576 per request; its
 so make a variant once: `printf 'FROM gpt-oss:20b\nPARAMETER num_ctx 24576\n' > Modelfile.ctx24k`, then
 `ollama create gpt-oss-20b-ctx24k -f Modelfile.ctx24k`.
 
+`python -m eval_harness.corpus score <records> --labels2 <file>` takes a second labels file (another model,
+blind to the first, to the model and to the arm) and prints, beside the labeled score, the agreement of the two
+sets (raw and Cohen's kappa, per class and pooled over whole labels, plus valid against false), every item
+they label differently, and each headline score and per-bug recall under both. The decision still reads
+`--labels`; the second set only widens the error bar by the label noise. It calls no model.
+
 ## MCP server
 
 ```sh

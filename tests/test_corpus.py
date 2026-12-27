@@ -266,6 +266,71 @@ class CorpusTests(NoSleep):
         self.assertIn(("r2", "record"), s["unlabeled"])
         self.assertIn(("r1", "#h9 (labeled, no such item)"), s["unlabeled"])
 
+    def _agreement_inputs(self):
+        fixture = corpus.select(self.manifest, ["backoff_clamp_d1c20c0"])[0]
+        rows = [{"id": f"r{i}", "fingerprint": "f",
+                 "blockers": [{"text": "a", "bugs": []}, {"text": "b", "bugs": []}],
+                 "unquoted": [], "hedged": []} for i in (1, 2)]
+        scores = {"fixtures": {fixture["id"]: {"fixture": fixture, "rows": rows}}}
+        first = {"valid": ["unlisted"], "records": {
+            "r1": {"labels": {"#1": ["backoff_overshoot"], "#2": ["other-fp"]}},
+            "r2": {"labels": {"#1": ["other-fp"], "#2": ["unlisted"]}}}}
+        second = {"valid": ["unlisted"], "records": {
+            "r1": {"labels": {"#1": ["backoff_overshoot"], "#2": ["deletion"]}},
+            "r2": {"labels": {"#1": ["other-fp"], "#2": ["other-fp"]}}}}
+        return scores, first, second
+
+    def test_cohen_kappa_on_a_known_table(self):
+        table = {("y", "y"): 20, ("y", "n"): 5, ("n", "y"): 10, ("n", "n"): 15}
+        self.assertAlmostEqual(corpus.cohen_kappa(table), 0.4)
+        self.assertEqual(corpus.cohen_kappa({("a", "a"): 4, ("b", "b"): 4}), 1.0)
+        self.assertAlmostEqual(corpus.cohen_kappa({("a", "b"): 3, ("b", "a"): 3}), -1.0)
+        self.assertIsNone(corpus.cohen_kappa({("a", "a"): 5}))
+        self.assertIsNone(corpus.cohen_kappa({}))
+        three = {("a", "a"): 10, ("a", "b"): 2, ("b", "b"): 5, ("b", "c"): 3,
+                 ("c", "c"): 5, ("c", "a"): 5}
+        self.assertAlmostEqual(corpus.cohen_kappa(three),
+                               (20 / 30 - (12 * 15 + 8 * 7 + 10 * 8) / 900) / (1 - 316 / 900))
+
+    def test_label_agreement_lists_disagreements_per_class_and_pooled(self):
+        scores, first, second = self._agreement_inputs()
+        a = corpus.label_agreement(scores, first, second)
+        self.assertEqual((a["paired"], a["unpaired"]), (4, []))
+        self.assertEqual(a["differ"], [("r1", "#2", ["other-fp"], ["deletion"]),
+                                       ("r2", "#2", ["unlisted"], ["other-fp"])])
+        self.assertEqual(a["pooled"]["raw"], 0.5)
+        other = a["per_class"]["other-fp"]
+        self.assertEqual((other["items"], other["first"], other["second"]), (4, 2, 2))
+        self.assertEqual(other["raw"], 0.5)
+        self.assertEqual(other["kappa"], 0.0)
+        self.assertEqual(a["valid"]["raw"], 0.75)
+        self.assertAlmostEqual(a["valid"]["kappa"], 0.5)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            corpus.print_agreement(a)
+        self.assertIn("r1 #2: first ['other-fp'] / second ['deletion']", out.getvalue())
+        self.assertIn("2 paired item(s) labeled differently", out.getvalue())
+
+    def test_an_item_labeled_in_one_set_only_is_unpaired(self):
+        scores, first, second = self._agreement_inputs()
+        del second["records"]["r1"]["labels"]["#2"]
+        del second["records"]["r2"]
+        a = corpus.label_agreement(scores, first, second)
+        self.assertEqual(a["paired"], 1)
+        self.assertEqual(a["unpaired"], [("r1", "#2", "second"), ("r2", "record", "second")])
+
+    def test_the_first_labels_score_the_same_with_a_second_set(self):
+        scores, first, second = self._agreement_inputs()
+        before = corpus.labeled_summary(scores, json.loads(json.dumps(first)))
+        corpus.label_agreement(scores, first, second)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            corpus.print_score_pair(before, corpus.labeled_summary(scores, second))
+        self.assertEqual(corpus.labeled_summary(scores, first), before)
+        self.assertEqual((before["pooled"]["valid"], before["pooled"]["stored"]), (2, 4))
+        self.assertRegex(out.getvalue(), r"valid share of stored blockers\s+0\.500\s+0\.250\s+-0\.250")
+        self.assertRegex(out.getvalue(), r"recall backoff_overshoot\s+0\.500\s+0\.500\s+\+0\.000")
+
     def test_an_unlabeled_record_is_not_a_run(self):
         # An unlabeled record counted
         # in every denominator, so one labeled run that found the bug
