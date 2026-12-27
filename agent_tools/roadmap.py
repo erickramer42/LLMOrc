@@ -327,6 +327,16 @@ def _tag_area(tag: str) -> str | None:
     return found.group(1) if found else None
 
 
+def _area_of(item: dict, tag: str, records: list[dict]) -> str | None:
+    """The item's area as the queue reads it: the tag's area= word, else the item's own roadmap tag that names an area the
+    project's dispatch jobs carry."""
+    named = _tag_area(tag)
+    if named:
+        return named
+    known = {r.get("area") for r in records if r.get("area")}
+    return next((t for t in item.get("tags") or [] if t in known), None)
+
+
 def ready(cfg: Config, key: str, tag: str | None, records: list[dict] | None = None, notes: list[str] | None = None) -> dict:
     """The coordinator queues an open item for the dispatcher with a ready tag, checked the way the dispatcher reads it; no
     tag clears it. A tag with no model takes the model and effort the item's area and size most often merged with, from at
@@ -339,12 +349,13 @@ def ready(cfg: Config, key: str, tag: str | None, records: list[dict] | None = N
         if item["state"] != "open":
             raise RoadmapError(f"{key} is {item['state']}: only an open item is queued")
         words = " ".join(tag.split())
-        area = _tag_area(words)
+        area = _area_of(item, words, records or [])
         if _names_no_model(words):
             found = dispatch_suggest.basis(area, text(item), records or [])
             if not found:
                 raise RoadmapError(f"the tag names no model, and {'area ' + area if area else 'no area'} has no suggestion to apply "
-                                   f"(it needs area=<word> and {dispatch_suggest.APPLY_MIN} merged jobs of the same text size with no fault): "
+                                   f"(it needs an area, area=<word> or a roadmap tag naming one, and {dispatch_suggest.APPLY_MIN} merged jobs of the same "
+                                   f"text size with no fault and at most one fix round): "
                                    f"write {TAG_FORM}")
             words = f"{found[0]} {found[1]} {words}".strip()
             if notes is not None:

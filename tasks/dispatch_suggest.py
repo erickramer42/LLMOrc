@@ -52,19 +52,36 @@ def costlier(model: str, effort: str, other_model: str, other_effort: str) -> bo
     return a is not None and b is not None and a > b
 
 
+FIX_MAX = 1
+
+
+def _items(records: List[dict]) -> List[Tuple[dict, List[dict]]]:
+    """Each item that merged: its task record and all its records (its fix rounds with it), the latest of them merged."""
+    by_item: dict = {}
+    for r in records:
+        by_item.setdefault(r["item"], []).append(r)
+    out = []
+    for rows in by_item.values():
+        task = next((r for r in rows if r.get("kind", "task") == "task"), None)
+        if task and max(rows, key=lambda r: r["round"])["state"] == "merged":
+            out.append((task, rows))
+    return out
+
+
 def basis(area: Optional[str], text: str, records: List[dict]) -> Optional[Tuple[str, str, str]]:
-    """`(model, effort, basis)` the merged task jobs of the area and text size, none with a fault, most often used, when at least
-    APPLY_MIN exist; the basis names their count and median cost. Else None."""
+    """`(model, effort, basis)` of the items of the area and text size that merged with no fault and at most FIX_MAX fix rounds,
+    most often used, when at least APPLY_MIN exist; the basis names their count and median cost with the fix rounds. Else None."""
     if not area:
         return None
     size = size_of(text)
-    past = [r for r in records if r["state"] == "merged" and r.get("kind", "task") == "task" and r.get("area") == area
-            and not r.get("fault") and size_of(r.get("text", "")) == size]
+    past = [(t, rows) for t, rows in _items(records) if t.get("area") == area and size_of(t.get("text", "")) == size
+            and not any(r.get("fault") for r in rows) and sum(1 for r in rows if r.get("kind") == "fix") <= FIX_MAX]
     if len(past) < APPLY_MIN:
         return None
-    (model, effort), count = Counter((r["model"], r["effort"]) for r in past).most_common(1)[0]
-    cost = median(r.get("cost", 0.0) for r in past)
-    return model, effort, f"{count} of {len(past)} merged {size} jobs in area {area} with no fault, median ${cost:.2f}"
+    (model, effort), count = Counter((t["model"], t["effort"]) for t, _ in past).most_common(1)[0]
+    cost = median(sum(r.get("cost", 0.0) for r in rows) for _, rows in past)
+    return model, effort, (f"{count} of {len(past)} merged {size} jobs in area {area} with no fault and at most {FIX_MAX} fix round, "
+                           f"median ${cost:.2f} with fix rounds")
 
 
 def beside(model: str, effort: str, area: Optional[str], text: str, records: List[dict]) -> Optional[str]:

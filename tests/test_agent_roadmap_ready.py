@@ -36,7 +36,30 @@ class ReadyTests(RoadmapCase):
         self.assertEqual(status, 0)
         self.assertEqual(self.by_id()["one"]["ready"], "sonnet low area=ui")
         self.assertEqual(out.splitlines()[1],
-                         "suggestion applied (no model in the tag): sonnet low: 3 of 3 merged short jobs in area ui with no fault, median $1.50")
+                         "suggestion applied (no model in the tag): sonnet low: 3 of 3 merged short jobs in area ui with no fault and at most 1 fix round, "
+                         "median $1.50 with fix rounds")
+
+    def fixes(self, rounds, cost=0.25):
+        return [{"item": f"j{n}", "round": r, "state": "merged" if r == rounds else "ended", "kind": "fix", "area": "ui",
+                 "text": "Title one", "model": "sonnet", "effort": "low", "cost": cost, "fault": None}
+                for n in range(3) for r in range(1, rounds + 1)]
+
+    def test_a_tag_with_no_model_finds_the_area_from_the_items_roadmap_tags(self):
+        self.save([item("one", 1, tags=["ui"]), item("two", 2, tags=["other"])])
+        with mock.patch.object(roadmap, "history", return_value=self.merged(3)):
+            status, out, _ = self.run_cmd("ready", "one", "slug=one-ui", "--coordinator")
+            self.assertEqual((status, self.by_id()["one"]["ready"]), (0, "sonnet low slug=one-ui"))
+            self.assertIn("in area ui", out)
+            self.assertEqual(self.run_cmd("ready", "two", "slug=two-x", "--coordinator")[0], 1)
+
+    def test_a_job_with_more_than_one_fix_round_is_not_clean_and_fix_rounds_count_in_the_cost(self):
+        with mock.patch.object(roadmap, "history", return_value=self.merged(3) + self.fixes(2)):
+            self.assertEqual(self.run_cmd("ready", "one", "area=ui", "--coordinator")[0], 1)
+        records = [dict(r, state="ended") for r in self.merged(3)] + self.fixes(1)
+        with mock.patch.object(roadmap, "history", return_value=records):
+            status, out, _ = self.run_cmd("ready", "one", "area=ui", "--coordinator")
+        self.assertEqual(status, 0)
+        self.assertIn("at most 1 fix round, median $1.75 with fix rounds", out)
 
     def test_a_tag_with_no_model_is_refused_without_three_jobs_free_of_faults(self):
         for name, records in {"two jobs": self.merged(2), "faulted": self.merged(3, fault="lost"), "none": []}.items():
@@ -52,7 +75,8 @@ class ReadyTests(RoadmapCase):
             self.assertEqual(status, 0)
             self.assertEqual(self.by_id()["one"]["ready"], "opus high area=ui")
             self.assertEqual(out.splitlines()[1],
-                             "suggestion (the tag stands): sonnet low: 3 of 3 merged short jobs in area ui with no fault, median $1.50")
+                             "suggestion (the tag stands): sonnet low: 3 of 3 merged short jobs in area ui with no fault and at most 1 fix round, "
+                             "median $1.50 with fix rounds")
             _, cheaper, _ = self.run_cmd("ready", "one", "haiku low area=ui", "--coordinator")
             self.assertEqual(len(cheaper.splitlines()), 1)
 
