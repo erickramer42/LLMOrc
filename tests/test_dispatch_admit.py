@@ -242,6 +242,21 @@ class Landed(Base):
                 self.assertEqual(bool(got), landed, got)
                 self.assertEqual(bool(self.reads), read)
 
+    def test_a_sibling_commit_of_the_same_audit_is_not_the_items_work_unless_it_names_the_item_or_most_of_its_files(self):
+        line = ("- Port the services (core/src/a.cpp, core/src/b.cpp, core/src/c.cpp: parse_frame), seen 12-20 "
+                "[ready: sonnet low slug=port-services]")
+        one, two = ("core/src/a.cpp",), ("core/src/a.cpp", "core/src/b.cpp")
+        day = date(2026, 12, 21)
+        named = Commit("def5678", day, "fix(core): port-services (#440)", "", list(one), "parse_frame", 440)
+        cases = [("one file of three", [commit(day, files=one)], False),
+                 ("two files of three", [commit(day, files=two)], True),
+                 ("the slug and one file", [named], True),
+                 ("the slug in a longer word", [Commit("def5678", day, "fix: port-services-two (#440)", "", list(one), "parse_frame", 440)],
+                  False)]
+        for name, commits, landed in cases:
+            with self.subTest(name):
+                self.assertEqual(bool(self.admission(commits=commits).landed(item(line))), landed)
+
     def test_an_unreadable_trunk_or_follow_ups_config_says_nothing(self):
         down = dispatch_admit.Admission(self.cfg, None, lambda cfg, since: None, TODAY, LIMITS)
         self.assertIsNone(down.landed(item(BOUND)))

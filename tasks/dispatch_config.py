@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple, Optional, Tuple
 
-from tasks import dispatch_quiet, profile_pin
+from tasks import dispatch_iso, dispatch_quiet, profile_pin
 from tasks.board import records_dir
 from tasks.projects import Project, ProjectError, load_project, projects_path
 
@@ -93,6 +93,7 @@ class Config(NamedTuple):
     docs: Optional[Docs] = None
     area_trees: bool = False
     warm_pool: Optional[Pool] = None
+    run_in: Optional[dispatch_iso.RunIn] = None
 
     def budget(self, key: str) -> Optional[float]:
         return dict(self.budgets).get(key)
@@ -335,7 +336,7 @@ def _admission(value, name: str) -> Tuple[bool, Optional[str]]:
 def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: Optional[Path] = None) -> Config:
     keys = ("client", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
             "budgets", "prices", "fix_rounds", "round_cap", "branch_keep_days", "resume_max", "max_open", "batch_max", "per_area", "fold_parts", "fold_files", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "quiet_hours", "task_note",
-            "pause_fill", "prepare", "admission", "fix_models", "docs", "area_trees", "warm_pool")
+            "pause_fill", "prepare", "admission", "fix_models", "docs", "area_trees", "warm_pool", "run_in")
     name = proj.name
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client", "settings_flag"} <= set(entry):
         raise DispatchError(f"project {name!r}: dispatch takes client, settings_flag, worktree_root and optional {', '.join(k for k in keys if k not in ('worktree_root', 'client', 'settings_flag'))}")
@@ -354,7 +355,12 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
     if method not in ("merge", "squash", "rebase"):
         raise DispatchError(f"project {name!r}: dispatch.merge_method takes merge, squash or rebase, whichever the repository allows")
     done_when, max_size = _admission(entry.get("admission"), name)
+    try:
+        run_in = dispatch_iso.parse(entry.get("run_in"))
+    except ValueError as exc:
+        raise DispatchError(f"project {name!r}: {exc}") from None
     return Config(
+        run_in=run_in,
         done_when=done_when, max_size=max_size, fix_models=_models(entry.get("fix_models"), name), docs=_docs(entry.get("docs"), name),
         project=name, arm=arm, merge_method=method, owner=proj.owner, cold_wait_min=_count(entry, "cold_wait_min", 120, name),
         lean_after_min=_count(entry, "lean_after_min", 1, name) if "lean_after_min" in entry else None, repo=proj.root, github=proj.github, client=_client(entry, name),

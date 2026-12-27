@@ -138,8 +138,7 @@ def delta_since_approval(board: Board, proj: Project, number: int, pull: dict) -
     except (ProjectError, pr_carry.NoCarry):
         return None
     return {"read": "delta", "delta_from": auto,
-            "earlier_findings": [{k: f[k] for k in pr_rules.STANDING_KEYS}
-                                 for f in prior.get("standing") or []]}
+            "earlier_findings": [pr_rules.standing_item(f) for f in prior.get("standing") or []]}
 
 
 def _fixes(proj: Project, prior: dict, head: str, pull: dict, files: List[str]

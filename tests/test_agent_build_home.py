@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from agent_tools import build_home, lane_config, tidy, tidy_builds, tree_links, turn  # noqa: E402
 from test_agent_build_lock import BuildCase, _Proj  # noqa: E402
 from test_agent_lanes import LANES, ProjectCase, call  # noqa: E402
-from test_agent_tidy import LATER, TidyCase  # noqa: E402
+from test_agent_tidy import LATER, TidyCase, age  # noqa: E402
 from test_dispatch_prepare import Prepare_, Slot  # noqa: E402
 
 
@@ -49,9 +49,32 @@ class ConfigTests(unittest.TestCase):
                                         ("a nested name", {"root": "/b", "trees": ["a/b"]}, "one folder name"),
                                         ("a backslash name", {"root": "/b", "trees": ["a" + chr(92) + "b"]}, "one folder name"),
                                         ("a parent name", {"root": "/b", "trees": [".."]}, "one folder name"),
-                                        ("an unknown key", {"root": "/b", "trees": ["build"], "cache": "x"}, "has cache")):
+                                        ("an unknown key", {"root": "/b", "trees": ["build"], "cache": "x"}, "has cache"),
+                                        ("empty old roots", {"root": "/b", "trees": ["build"], "old_roots": []}, "list of non-empty strings"),
+                                        ("a zero idle", {"root": "/b", "trees": ["build"], "idle_days": 0}, "number above 0")):
                 with self.subTest(what), self.assertRaisesRegex(lane_config.LaneConfigError, want):
                     lane_config.build_home(project(folder, section))
+            old = dict(good, old_roots=["/a", "/c"], idle_days=3)
+            self.assertEqual(lane_config.build_home(project(folder, old)), old)
+            home = build_home.of(project(folder, old))
+            self.assertEqual((home.old_roots, home.idle_days), ((Path("/a"), Path("/c")), 3.0))
+            self.assertEqual((build_home.of(project(folder, good)).old_roots, build_home.of(project(folder, good)).idle_days), ((), 1.0))
+
+    def test_old_roots_env_names_a_variable_and_a_folder_is_never_written_there(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            good = {"root": "/b", "trees": ["build"], "old_roots": ["/a"], "old_roots_env": "DEMO_OLD_BUILD_ROOTS"}
+            self.assertEqual(lane_config.build_home(project(folder, good)), good)
+            for text in ("d:/x", "lower_case", "1ABC"):
+                with self.subTest(text), self.assertRaisesRegex(lane_config.LaneConfigError, "name of a variable"):
+                    lane_config.build_home(project(folder, dict(good, old_roots_env=text)))
+            proj = project(folder, good)
+            self.assertEqual(build_home.of(proj, {}).old_roots, (Path("/a"),))
+            self.assertEqual(build_home.of(proj, {"DEMO_OLD_BUILD_ROOTS": ""}).old_roots, (Path("/a"),))
+            both = os.pathsep.join(["/c", " ", "/d"])
+            self.assertEqual(build_home.of(proj, {"DEMO_OLD_BUILD_ROOTS": both}).old_roots, (Path("/a"), Path("/c"), Path("/d")))
+            only = project(folder, {"root": "/b", "trees": ["build"], "old_roots_env": "DEMO_OLD_BUILD_ROOTS"})
+            self.assertEqual(build_home.of(only, {}).old_roots, ())
 
     def test_the_root_and_trees_make_the_home_and_a_project_without_one_has_none(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -310,6 +333,112 @@ class TidyBuildTests(TidyCase):
         self.assertTrue((other / "keep.txt").is_file())
         self.assertEqual(tidy.apply_builds(answer)[1], 0)
         self.assertFalse(gone.exists())
+
+
+class TidyOldRootTests(TidyCase):
+    def setUp(self):
+        super().setUp()
+        self.bh, self.old = self.dir / "bh", self.dir / "old"
+        self.old.mkdir()
+        self.lanes(self.old)
+
+    def lanes(self, *roots, **more):
+        section = {"root": str(self.bh), "trees": ["build"], "old_roots": [str(r) for r in roots]} | more
+        self.write_lanes(build_home=section, tidy={"out_dirs": [str(self.out)], "days": 100})
+
+    def folder(self, name: str, days: float) -> Path:
+        """An old folder holding a build subfolder and a file, every write `days` before the plan's clock."""
+        base = self.old / name
+        write(base / "build" / "obj.o")
+        for path in (base / "build" / "obj.o", base / "build", base):
+            age(path, days)
+        return base
+
+    def test_each_folder_under_an_old_root_is_listed_with_its_last_write_and_the_idle_rule_decides(self):
+        self.folder("stale", 5)
+        self.folder("fresh", 0.2)
+        write(self.old / "note.txt")
+        answer = self.plan()
+        self.assertEqual(list(self.acts(answer)), ["stale"])
+        self.assertRegex(self.acts(answer)["stale"], r"last written \d{4}-\d\d-\d\d \d\d:\d\d \(5 days ago\)")
+        self.assertRegex(self.kept(answer)["fresh"], r"last written \d{4}-\d\d-\d\d .* under 1$")
+        self.assertNotIn("note.txt", {i.name for i in answer.items})
+        self.assertIn("1 build folders", tidy.describe(answer)[0])
+        self.assertTrue(any(f"({self.old / 'stale'})" in line for line in tidy.describe(answer)))
+        self.lanes(self.old, idle_days=10)
+        self.assertEqual(self.acts(self.plan()), {})
+        self.lanes(self.old, idle_days=2)
+        self.assertEqual(list(self.acts(self.plan())), ["stale"])
+
+    def test_an_old_root_named_by_a_variable_is_listed_when_set_and_nothing_when_unset(self):
+        self.folder("stale", 5)
+        section = {"root": str(self.bh), "trees": ["build"], "old_roots_env": "DEMO_OLD_BUILD_ROOTS"}
+        self.write_lanes(build_home=section, tidy={"out_dirs": [str(self.out)], "days": 100})
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("DEMO_OLD_BUILD_ROOTS", None)
+            self.assertEqual([i for i in self.plan().items if i.kind == "build"], [])
+        with mock.patch.dict(os.environ, {"DEMO_OLD_BUILD_ROOTS": str(self.old)}):
+            self.assertEqual(list(self.acts(self.plan())), ["stale"])
+
+    def test_a_missing_old_root_lists_nothing_and_a_root_that_holds_the_live_one_is_refused(self):
+        self.lanes(self.dir / "nowhere")
+        self.assertEqual([i for i in self.plan().items if i.kind == "build"], [])
+        self.lanes(self.dir)
+        with self.assertRaisesRegex(tidy.TidyError, "is or holds the root"):
+            self.plan()
+
+    def test_a_folder_a_live_worktrees_link_points_into_is_kept_and_a_link_in_the_old_root_is_never_followed(self):
+        live, _ = self.branch("feat/live")
+        held = self.folder("held", 30)
+        tree_links.make_link(live / "build", held / "build")
+        write(self.dir / "elsewhere" / "keep.txt")
+        age(self.dir / "elsewhere" / "keep.txt", 30)
+        tree_links.make_link(self.old / "jump", self.dir / "elsewhere")
+        self.folder("stale", 30)
+        answer = self.plan()
+        self.assertEqual(list(self.acts(answer)), ["stale"])
+        self.assertIn("a live worktree's build link points to", self.kept(answer)["held"])
+        self.assertEqual(self.kept(answer)["jump"], "a link, never followed")
+        done, failed = tidy.apply(answer, self.gh, LATER, self.client)
+        self.assertEqual(failed, 0)
+        self.assertTrue((held / "build" / "obj.o").is_file())
+        self.assertFalse((self.old / "stale").exists())
+        self.assertTrue((self.dir / "elsewhere" / "keep.txt").is_file())
+        self.assertIn(f"removed old build folder {self.old / 'stale'}", done)
+
+    def test_an_unreadable_link_or_worktree_list_keeps_every_old_folder(self):
+        live, _ = self.branch("feat/live")
+        elsewhere = self.dir / "elsewhere"
+        elsewhere.mkdir()
+        tree_links.make_link(live / "build", elsewhere)
+        gone = self.folder("stale", 30)
+        with mock.patch.object(tidy_builds.os, "readlink", side_effect=OSError("denied")):
+            answer = self.plan()
+            self.assertEqual(self.acts(answer), {})
+            self.assertIn("cannot be read", self.kept(answer)["stale"])
+        failed = SimpleNamespace(returncode=1, stdout=b"", stderr=b"")
+        rows = tidy_builds.old_rows(build_home.of(self.proj), self.root, LATER, lambda *a, **kw: failed)
+        self.assertEqual([r[2] for r in rows], [False])
+        self.assertIn("git worktree list failed: no old folder is removed", rows[0][3])
+        self.assertTrue(gone.is_dir())
+
+    def test_a_link_inside_an_old_folder_is_unlinked_not_followed_and_apply_reads_the_rules_again(self):
+        outside = write(self.dir / "outside" / "keep.txt")
+        mine = self.folder("stale", 30)
+        tree_links.make_link(mine / "build" / "jump", outside.parent)
+        late = self.folder("late", 30)
+        live, _ = self.branch("feat/live")
+        answer = self.plan()
+        self.assertEqual(sorted(self.acts(answer)), ["late", "stale"])
+        tree_links.make_link(live / "build", late / "build")
+        done, failed = tidy.apply(answer, self.gh, LATER, self.client)
+        self.assertEqual(failed, 0)
+        self.assertFalse(mine.exists())
+        self.assertTrue(outside.is_file())
+        self.assertTrue(late.is_dir())
+        self.assertTrue(any(line.startswith(f"skipped {late}: last written") and "link points" in line for line in done))
+        self.assertIn("not directly in an old root", tidy_builds.remove_old(
+            str(self.dir), build_home.of(self.proj), self.root, LATER, self.gh))
 
 
 if __name__ == "__main__":

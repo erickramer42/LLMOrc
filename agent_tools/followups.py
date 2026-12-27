@@ -43,7 +43,7 @@ PR_SUFFIX = re.compile(r"\s*\(#\d+\)\s*$")
 WORD = re.compile(r"\w+")
 RECORD, FIELD = "\x1e", "\x1f"
 START = re.compile(RECORD + "(?=[0-9a-f]{40}" + FIELD + ")")
-CACHE_VERSION = 1
+CACHE_VERSION = 2
 
 
 class FollowupsError(Exception):
@@ -339,7 +339,8 @@ def _fetch(repo: str, shas: list) -> dict:
     if not shas:
         return {}
     raw = _git(repo, ["log", "--no-walk=unsorted", "--stdin", "-p", "-U0", "--no-color", "--no-renames",
-                      "--no-ext-diff", f"--format={RECORD}%H{FIELD}%h{FIELD}%cs{FIELD}%s{FIELD}%b{FIELD}"],
+                      "--no-ext-diff", "--date=format-local:%Y-%m-%d",
+                      f"--format={RECORD}%H{FIELD}%h{FIELD}%cd{FIELD}%s{FIELD}%b{FIELD}"],
                stdin="".join(f"{s}\n" for s in shas).encode())
     return dict(_parse(r) for r in START.split(raw.decode("utf-8", "replace"))[1:])
 
@@ -423,18 +424,29 @@ def _merged(found: list) -> list:
     return list(by_sha.values())
 
 
+def _own(c: Commit, ids: tuple, files: list) -> bool:
+    """Whether a commit is the line's own work: it names the line's slug or item id, or touches most of the files the line names
+    (a sibling pull request of the same audit touches one file and one symbol of a line that names several)."""
+    if any(i and re.search(r"(?<![\w-])" + re.escape(i) + r"(?![\w-])", c.text) for i in ids):
+        return True
+    return bool(files) and 2 * sum(1 for f in files if any(_touches(f, p) for p in c.files)) > len(files)
+
+
 def judge(repo: str, text: str, cites: Cites, since: date, commits: list, tip: str, common: int,
-          ignore: list) -> Row:
+          ignore: list, ids: tuple | None = None) -> Row:
     """The row for one line: likely-landed on a commit after its date that touches a cited file and
     names a cited rare symbol or test; maybe on a cited pull request merged since or anything
-    weaker. What the line says landed is not evidence."""
+    weaker. What the line says landed is not evidence. With ids (the line's slug and item id), a commit
+    that touches a file and names a symbol counts as landed only when it also names an id or touches most
+    of the line's files; else it is weaker evidence."""
     window = [c for c in commits if c.day >= since]
     both, cited, single = [], [], []
+    files = [f for f in cites.files if f.rsplit("/", 1)[-1] not in ignore]
     for c in window:
         if c.pr is not None and c.pr in cites.cited:
             cited.append(Evidence(c.sha, c.subject, f"merges #{c.pr}, which the line cites", c.pr))
     for c, touched, named in _hits(cites, window, ignore, common):
-        if touched and named:
+        if touched and named and (ids is None or _own(c, ids, files)):
             both.append(Evidence(c.sha, c.subject, f"touches {touched} and names {named}", c.pr))
         else:
             single.append(Evidence(c.sha, c.subject,

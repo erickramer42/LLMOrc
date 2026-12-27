@@ -348,6 +348,15 @@ class BuildLock:
         free = self.free_gb() if self.min_free_gb > 0 else None
         return self.min_free_gb <= 0 or (free is not None and free - self.per_build_gb * self.ramping() >= self.min_free_gb)
 
+    def memory_low(self) -> str:
+        """The need line (`3.1 GB free, 7 needed`) when free memory, less the ramping builds, reads under the floor
+        now; empty without a floor, when memory cannot be read, or when it reads at the floor."""
+        free = self.free_gb() if self.min_free_gb > 0 else None
+        if free is None:
+            return ""
+        short = free - self.per_build_gb * self.ramping()
+        return "" if short >= self.min_free_gb else f"{free:.1f} GB free, {self.min_free_gb:g} needed"
+
     def claim(self, say, command: str, before_wait: Callable[[], None] | None = None) -> None:
         """The place just taken made this run's: the nonce and marker, the wait for memory, then the started mark;
         `before_wait` runs before each poll of the wait for the build ahead or the floor, and may stop the claim by raising."""

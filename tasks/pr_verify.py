@@ -187,7 +187,10 @@ def _facts(board: Board, proj: Project, record: dict,
         repro = next((r["status"] for r in (record.get("repro") or {}).get("items", [])
                       if r["task_id"] == task_id and r["finding"] == number), None)
         checked = "" if version == pr_release.RL1 else read(task_id)[0]
-        return pr_release.Facts(finder(_task(board, source), at)[0], *read(raised[0]), repro, checked)
+        task = _task(board, source)
+        mark = next((b.get("anchor") for b in (task.get("result") or {}).get("blockers") or []
+                     if b.get("finding") == at), None)
+        return pr_release.Facts(finder(task, at)[0], *read(raised[0]), repro, checked, mark)
     return facts_of
 
 

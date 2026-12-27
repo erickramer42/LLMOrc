@@ -109,11 +109,14 @@ holds their history).
 - **#41** A dispatcher job runs as the same user, so the review token in the user registry stays readable to it: the
   job deny rules refuse the known spellings (`reg`, `HKCU:`, `winreg`, `GetEnvironmentVariables(1)`, `env -i`), but
   code inside a quoted string and other spellings pass. The structural fix keeps the review token out of the user
-  registry, for example in a file only the pr-watch service's account can read.
+  registry, for example in a file only the pr-watch service's account can read. `dispatch.run_in` (ADR-0184) closes it
+  once the owner sets it up and turns it on: the job runs in a container or a distro with interop off, which cannot read
+  the registry.
 - **#42** The dispatcher's action record (`own-actions.jsonl`) is writable by jobs, which run as the same user, so the
   owner-armed approval rests on it: a rewritten record with well-formed lines can make the dispatcher's arm read as the
   owner's. The job deny rules cannot hold against a job running as that user; the structural fix keeps the record
-  where only the dispatcher's account can write it.
+  where only the dispatcher's account can write it. `dispatch.run_in` (ADR-0184) closes it once set up and on: the job
+  runs on a clone in a container or a distro with no Windows drive mounted, so the record is out of its reach.
 - **#43** A detached dispatch runner started inside a turn step falls back into the step's job object (its breakaway
   is refused), so a stop or a hard kill of the step ends it. The job cannot allow breakaway: Git Bash then starts
   every native child outside the job, and the step's tree escapes. A fix starts the runner from outside the job, by
@@ -124,7 +127,8 @@ holds their history).
   (#42); the job deny rules cannot hold against a job running as that user, and the structural fix is a separate
   dispatcher account or a sandbox around the job. The guard on `LLMORCH_JOB_DENY_FILE` is a fence, not a boundary:
   a job that edits its own environment passes it (`unset ${!LLMORCH_JOB_@}`, an `os.environ.pop` in Python), the same
-  power as writing the files.
+  power as writing the files. `dispatch.run_in` (ADR-0184) is that sandbox and closes it once set up and on, as for #42;
+  the signing key of ADR-0063 stays on the host in reach of the owner's own processes.
 - **#68** A dispatcher job's push guard rests on its worktree's `config.worktree` and the shared config's
   `extensions.worktreeConfig`, so a program the job writes and runs can pass `-c core.hooksPath`, rewrite either
   config file or push from another checkout of the repository, and no deny rule reads a written file. The branch
