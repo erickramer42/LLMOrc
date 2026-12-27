@@ -114,7 +114,7 @@ def show_plan(cfg: Config, records: List[dict], say: Say, free: Optional[float],
     items, problems = queue.items, queue.problems
     entries, have = dispatch_queue.plan(items, records, cfg.max_jobs, cfg.max_open, free, cfg.min_free_gb,
                                         dispatch_state.live, machine(cfg), cfg.batch_max, admit, queue.known, queue.landed, cfg.areas(),
-                                        dispatch_fold.caps(cfg))
+                                        dispatch_fold.caps(cfg), dispatch_fill_holds.read(cfg))
     for e in entries:
         tags = " ".join(w for w in ("trunk" if e.item.trunk else "", "safety" if e.item.safety else "", f"area={e.item.area}" if e.item.area else "",
                                            f"after={e.item.after}" if e.item.after else "", f"size={e.item.size}" if e.item.size else "") if w)
@@ -165,7 +165,7 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
                 return 0
             queue = queue_of(cfg)
             dispatch_batch_run.settle(cfg, records, queue.items, hub, notify or notifier(cfg), say, _waits_retry(records),
-                                      queue.landed, run)
+                                      queue.landed, queue.known, admission.hold, run)
             _skip_stale(cfg, records, say, notify, run, free, machine, admission)
         free_now = free()
         entries = show_plan(cfg, records, say, free_now, machine, admission.hold)
@@ -280,7 +280,8 @@ def slot_free(cfg: Config) -> bool:
     return (bool(dispatch_retry.queued(records) or dispatch_retry.fix_due(records)) or bool(dispatch_retry.lean_due(cfg, records))
             or any(e.blocker is None for e in entries)
             or dispatch_batch.due(records, items, cfg.batch_max, _waits_retry(records), dispatch_state.live, queue.landed,
-                                dispatch_fold.caps(cfg)))
+                                  dispatch_fold.caps(cfg), known=queue.known, per_area=cfg.areas(),
+                                  admit=dispatch_admit.Admission(cfg).hold, age_h=cfg.batch_age_h))
 
 
 def _waits_retry(records: List[dict]) -> tuple:
@@ -295,7 +296,8 @@ def _skip_stale(cfg: Config, records: List[dict], say: Say, notify, run: Callabl
     while True:
         queue = queue_of(cfg)
         entries, _ = dispatch_queue.plan(queue.items, records, cfg.max_jobs, cfg.max_open, free(), cfg.min_free_gb, dispatch_state.live,
-                                         machine(cfg), cfg.batch_max, admission.hold, queue.known, queue.landed, cfg.areas(), dispatch_fold.caps(cfg))
+                                         machine(cfg), cfg.batch_max, admission.hold, queue.known, queue.landed, cfg.areas(), dispatch_fold.caps(cfg),
+                                         dispatch_fill_holds.read(cfg))
         hit = next(((e.item, why) for e in entries if e.blocker is None
                     and (why := dispatch_stale.reason(cfg, e.item, records, run) or admission.landed(e.item))), None)
         if hit is None:

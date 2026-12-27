@@ -17,6 +17,7 @@ from tasks import pool_live
 STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "blocked", "unfinished", "question", "stopped", "lost", "failed",
           "unverified", "merged", "closed", "dropped", "stale", "reported", "batched", "done", "unreadable")
 SETTLED = ("merged", "closed", "dropped", "stale", "reported", "done")
+OPEN_STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "unverified", "question", "batched")
 LOCK_WAIT_S = 30.0
 REPLACE_TRIES = 20
 REPLACE_WAIT_S = 0.05
