@@ -1,4 +1,4 @@
-"""`dispatch.run_in`: a job's client in a container or a dedicated distro under WSL, on a clone, with only its credentials (ADR-0183)."""
+"""`dispatch.run_in`: a job's client in a container or a dedicated distro under WSL, on a clone, with only its credentials (ADR-0184)."""
 
 import os
 import re

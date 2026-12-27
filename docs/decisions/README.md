@@ -35,7 +35,7 @@ How a dispatcher runs queued roadmap items as headless jobs, each ending merge-r
 - One Command Freezes Every Automated Commit and Pull Request and Thaws It From a Record (0177)
 - Dispatch Fill Shares the Machine Between Projects (0178)
 - Branch Rulesets on Main and Dev That a Job's Credential Cannot Bypass (0182)
-- A Dispatcher Job Runs in a Container or a Dedicated Distro Under WSL With Only the Job's Credentials (0183)
+- A Dispatcher Job Runs in a Container or a Dedicated Distro Under WSL With Only the Job's Credentials (0184)
 
 ## [Pull Request Reviews](pr-reviews.md)
 

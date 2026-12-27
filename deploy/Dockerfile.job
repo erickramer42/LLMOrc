@@ -1,4 +1,4 @@
-# The image a dispatcher job runs in under dispatch.run_in (ADR-0183): Python, git, gh and the client CLI, run as a
+# The image a dispatcher job runs in under dispatch.run_in (ADR-0184): Python, git, gh and the client CLI, run as a
 # non-root user with no Docker socket and no host folder but the job's clone at /work. Build it inside the WSL distro,
 # from a checkout of this repository (docs/usage.md):
 #   docker build -f deploy/Dockerfile.job -t llmorc-job:1 --build-arg CLIENT_PACKAGE=<the client's npm package> \

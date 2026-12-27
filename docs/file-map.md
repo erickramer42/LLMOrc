@@ -42,7 +42,7 @@ Each module's docstring says its boundary; [design.md](design.md) says how the p
 | `coach_artifacts/`, `probe_logs/` | Decision and measurement records; git-ignored, with the ones a doc cites tracked |
 | `examples/` | `toy/`, a small Python repo for the toy profile; `projects.example.json`, `prices.example.json` and `lumo_keeper.example.json`, the shapes of the git-ignored `projects.json`, `prices.json` and `lumo_keeper.json` |
 | `web/` | The dashboard (React, TypeScript, Vite) |
-| `deploy/` | `Dockerfile`, `compose.yaml` and a Kubernetes example; `Dockerfile.job`, the image a dispatcher job runs in under `dispatch.run_in`, and `llmorc-job.sh`, its job-side script (ADR-0183) |
+| `deploy/` | `Dockerfile`, `compose.yaml` and a Kubernetes example; `Dockerfile.job`, the image a dispatcher job runs in under `dispatch.run_in`, and `llmorc-job.sh`, its job-side script (ADR-0184) |
 | `.agent_tools/` | `start.example.json`, the template of the git-ignored local config for `agent_tools start`: notes file, trunk, smoke command and health project ([ADR-0122](decisions/agent-tools-fixes.md#adr-0122-one-session-start-check-before-new-work)) |
 | `.github/workflows/` | CI, no model: Python 3.13 on a pull request, 3.11 and 3.13 on a push to dev or main; a job runs only when the change can break it (a Markdown-only change runs the tests that read the docs), and `ci-ok` passes when every job passes or is skipped; `release-pr.yml` keeps one pull request from dev to main and arms it when `ci-ok` passed on dev's head and no `hold` label is set (ADR-0173) |
 | `pyproject.toml` | The core's one dependency, the `mcp`, `web`, `otel` and `dev` extras (pinned) and the ruff rules |

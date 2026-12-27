@@ -47,7 +47,7 @@ stop)
     fi
     ;;
 *)
-    echo "llmorc-job: no step $step; the steps (ADR-0183):" >&2
+    echo "llmorc-job: no step $step; the steps (ADR-0184):" >&2
     echo "  prepare <clone> <url> <branch> <sha> [<build folder>...]  clone or move onto <branch> at <sha>, cleaned but for the build folders" >&2
     echo "  run <clone> <client> [<argument>...]                      the client in the clone" >&2
     echo "  push <clone> <branch>                                     the clone's HEAD pushed to <branch>" >&2
