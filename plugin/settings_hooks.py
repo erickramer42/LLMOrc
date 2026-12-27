@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from typing import Callable, List, NamedTuple, Optional, Tuple
 
-SCRIPTS = ("start_gate", "clear_gate", "deny_commands", "state_check", "ci_inbox", "premise_loop", "root_clutter", "where_hint", "message_shape", "prompt_alert", "model_gate")
+SCRIPTS = ("start_gate", "clear_gate", "deny_commands", "state_check", "ci_inbox", "premise_loop", "root_clutter", "where_hint", "message_shape", "prompt_alert", "model_gate", "context_warn")
 OURS = re.compile(r"plugin/hooks/(" + "|".join(SCRIPTS) + r")\.py\b")
 EDITS = "Bash|PowerShell|Edit|Write|NotebookEdit|MultiEdit"
 SHELLS = "Bash|PowerShell"
@@ -62,6 +62,7 @@ def wanted(llmorch: str, args: str, deny: bool, inbox: bool, python: str = "pyth
         out.append(Hook("PreToolUse", EDITS, "deny_commands", command("deny_commands")))
     out += [Hook("PostToolUse", "Edit|Write", "state_check", command("state_check", " --hook")),
             Hook("SessionStart", None, "state_check", command("state_check", " --session")),
+            Hook("PostToolUse", None, "context_warn", command("context_warn")),
             Hook("PostToolUse", SHELLS, "premise_loop", command("premise_loop")),
             Hook("PostToolUseFailure", SHELLS, "premise_loop", command("premise_loop"))]
     if inbox:

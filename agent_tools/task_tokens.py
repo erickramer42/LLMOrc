@@ -331,6 +331,29 @@ def summarize(rows: list[dict], bases: dict[str, list[int]], with_quality: bool)
     return out
 
 
+def warn_turns(args, cfg: dict) -> int | None:
+    """The turn count a task is counted past: --warn-turns, else the project's first coordination.context_warn, else the config's own "context_warn" list's first; None when there is none."""
+    if args.warn_turns:
+        return args.warn_turns
+    found = cfg.get("context_warn")
+    if not args.config and not isinstance(found, list):
+        try:
+            rule = load_project(args.project).coordination if args.project else review.project(None).coordination
+            found = list(rule.context_warn) if rule else None
+        except (ProjectError, review.ReviewError, OSError):
+            found = None
+    return found[0] if isinstance(found, list) and found and isinstance(found[0], int) else None
+
+
+def past_threshold(rows: list[dict], threshold: int | None) -> dict | None:
+    """The counted and cut tasks that ran more than `threshold` turns: how many, their median cache read and the biggest; None with no threshold."""
+    if not threshold:
+        return None
+    over = [r for r in rows if r["turns"] > threshold]
+    return {"turns": threshold, "tasks": len(over), "of": len(rows), "median_cache_read": _median([r["cache_read"] for r in over]),
+            "max_cache_read": max((r["cache_read"] for r in over), default=None)}
+
+
 def base_by_role(sessions: list[Session], chosen: list[tuple[Session, Task]], args, coordinator: str, now: datetime) -> dict:
     """Base tokens per role over the sessions that started in the window: lane sessions hold a chosen first task."""
     since = parse_local(args.since) if args.since else (now - timedelta(days=args.days) if args.days else None)
@@ -371,6 +394,10 @@ def describe(label: str, rows: list[dict], summary: dict, with_quality: bool) ->
     for role, value in summary["base_median"].items():
         out.append(f"median base tokens, {role}: {'none' if value is None else format(value, ',')} over "
                    f"{summary['base_sessions'][role]} sessions")
+    past = summary.get("past")
+    if past:
+        out.append(f"past {past['turns']} turns: {past['tasks']} of {past['of']} tasks"
+                   + (f", median cache read {past['median_cache_read']:,}, most {past['max_cache_read']:,}" if past["tasks"] else ""))
     if "mean_pushes" in summary:
         out.append(f"mean pushes per task {summary['mean_pushes']}, mean red runs per task {summary['mean_red_runs']}")
     return out
@@ -391,6 +418,7 @@ def main(args) -> int:
     rows = [row_of(task, repo, args.quality) for _, task in chosen]
     bases = base_by_role(sessions, chosen, args, cfg["coordinator"], now)
     summary = summarize(rows, bases, args.quality)
+    summary["past"] = past_threshold(rows, warn_turns(args, cfg))
     if args.json:
         print(json.dumps({"version": VERSION, "source": label, "tasks": rows, "summary": summary}, indent=1))
     else:
