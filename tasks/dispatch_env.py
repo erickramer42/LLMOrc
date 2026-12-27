@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import Callable, NamedTuple, Optional
 
-from agent_tools import test_lock
+from agent_tools import schedule_os, test_lock
 from plugin import settings_hooks
 from tasks import dispatch_deny, dispatch_push_guard, job_guard, profile_pin
 from tasks.dispatch_config import Config
@@ -75,10 +75,10 @@ def windows_names(env: dict) -> dict:
 
 
 def stored_review_token() -> str:
-    """The review account's token in the stored user or machine environment, where setx puts it; "" off Windows or when
-    none is stored."""
+    """The review account's token in the stored user or machine environment, where setx puts it, or off Windows in the
+    env file a job register stores (schedule_os.ENV_FILE); "" when none is stored."""
     if os.name != "nt":
-        return ""
+        return schedule_os.stored_token(TOKEN_VAR)
     for hive, key in ((winreg.HKEY_CURRENT_USER, "Environment"), (winreg.HKEY_LOCAL_MACHINE, MACHINE_ENV)):
         try:
             with winreg.OpenKey(hive, key) as opened:

@@ -4,10 +4,10 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
-import sys
 from pathlib import Path, PurePosixPath
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from agent_tools import precheck
 from llmorch import profiles
@@ -15,8 +15,7 @@ from plugin import clients, commit_msg_hook, install, settings_hooks
 from tasks.projects import ProjectError, load_project
 
 FIXTURE = install.PLUGIN_DIR / "check_fixture.json"
-SHELL_COMMAND = re.compile(r"^\s*python (\S+/agent_tools) ([a-z][a-z-]*)", re.MULTILINE)
-PYTHONS = ("python", "python3")
+SHELL_COMMAND = re.compile(r'^\s*("[^"\n]+"|\S+) (\S+/agent_tools) ([a-z][a-z-]*)', re.MULTILINE)
 STEP_TIMEOUT_S = 120
 LIST_LIMIT = 30
 
@@ -25,8 +24,15 @@ class CheckFailed(RuntimeError):
     """A step of the check failed; the message names the step."""
 
 
-def _python(word: str) -> str:
-    return sys.executable if word in PYTHONS else word
+def resolve(command: str, what: str, which: Callable[[str], Optional[str]] = shutil.which) -> str:
+    """The command as written (a shell word, quotes stripped), found on PATH as a client would run it; fails naming the
+    missing interpreter."""
+    word = command[1:-1] if len(command) >= 2 and command[0] == command[-1] == '"' else command
+    found = which(word)
+    if not found:
+        raise CheckFailed(f"{what} names {word}, which is not on PATH, so it cannot start: install Python 3 or put it "
+                          "on PATH, or rerun the install so it names the interpreter found here")
+    return found
 
 
 def installed_skills(root: Path, spec: dict, names: Optional[List[str]] = None) -> List[Path]:
@@ -38,12 +44,12 @@ def installed_skills(root: Path, spec: dict, names: Optional[List[str]] = None) 
     return paths
 
 
-def shell_commands(texts: List[str]) -> List[List[str]]:
-    """Each distinct agent_tools command the skills name, as the argv of its --help."""
-    seen = sorted({(m.group(1), m.group(2)) for t in texts for m in SHELL_COMMAND.finditer(t)})
+def shell_commands(texts: List[str], which: Callable[[str], Optional[str]] = shutil.which) -> List[List[str]]:
+    """Each distinct agent_tools command the skills name, as the argv of its --help behind the interpreter they name."""
+    seen = sorted({m.groups() for t in texts for m in SHELL_COMMAND.finditer(t)})
     if not seen:
         raise CheckFailed("the installed skills name no agent_tools command")
-    return [[sys.executable, tool, cmd, "--help"] for tool, cmd in seen]
+    return [[resolve(python, "the installed skills' command", which), tool, cmd, "--help"] for python, tool, cmd in seen]
 
 
 def run_shell(root: Path, argv: List[str]) -> str:
@@ -89,7 +95,7 @@ async def _session(entry: dict, root: Path, project: str, fixture: dict) -> dict
     import anyio
     from mcp import Client, StdioServerParameters
 
-    params = StdioServerParameters(command=_python(entry["command"]), args=list(entry.get("args", [])),
+    params = StdioServerParameters(command=entry["command"], args=list(entry.get("args", [])),
                                    cwd=str(root), env={**os.environ, **entry.get("env", {})})
     findings = [{k: f[k] for k in ("claim", "file", "quote")} for f in fixture["findings"]]
     with anyio.fail_after(STEP_TIMEOUT_S):
@@ -118,6 +124,7 @@ def check(repo: str, project: Optional[str] = None, fixture_path: Path = FIXTURE
     fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
     sessions = {}
     for name, entry in entries.items():
+        entry = {**entry, "command": resolve(entry["command"], f"the {name} MCP entry")}
         try:
             sessions[name] = anyio.run(_session, entry, root, project, fixture)
         except CheckFailed:

@@ -2,9 +2,12 @@
 
 import copy
 import json
+import os
 import re
+import shutil
+import sys
 from pathlib import Path
-from typing import List, NamedTuple, Optional, Tuple
+from typing import Callable, List, NamedTuple, Optional, Tuple
 
 SCRIPTS = ("start_gate", "clear_gate", "deny_commands", "state_check", "ci_inbox", "premise_loop", "root_clutter", "where_hint", "message_shape", "prompt_alert", "model_gate")
 OURS = re.compile(r"plugin/hooks/(" + "|".join(SCRIPTS) + r")\.py\b")
@@ -24,11 +27,29 @@ class Hook(NamedTuple):
     command: str
 
 
-def wanted(llmorch: str, args: str, deny: bool, inbox: bool) -> List[Hook]:
+def interpreter(which: Callable[[str], Optional[str]] = shutil.which, nt: bool = os.name == "nt",
+                executable: Optional[str] = sys.executable) -> str:
+    """The Python command an installed entry, hook, skill and allow rule name: the first of python, python3 on PATH on
+    Windows (where python3 can be the store's stub), of python3, python elsewhere (stock macOS and Debian have no python);
+    else this interpreter's path. Raises SettingsError when there is none."""
+    for name in ("python", "python3") if nt else ("python3", "python"):
+        if which(name):
+            return name
+    if executable:
+        return Path(executable).as_posix()
+    raise SettingsError("neither python3 nor python is on PATH: install Python 3 or put it on PATH, then rerun")
+
+
+def shell_word(python: str) -> str:
+    """The interpreter as one shell word: quoted when its path holds a space."""
+    return f'"{python}"' if " " in python else python
+
+
+def wanted(llmorch: str, args: str, deny: bool, inbox: bool, python: str = "python") -> List[Hook]:
     base = llmorch if re.match(r"(/|[A-Za-z]:)", llmorch) else f"{MAIN_ROOT}/{llmorch}"
 
     def command(script: str, extra: str = "") -> str:
-        return f'python -I "{base}/plugin/hooks/{script}.py" {args}{extra}'
+        return f'{shell_word(python)} -I "{base}/plugin/hooks/{script}.py" {args}{extra}'
 
     out = [Hook("PreToolUse", "SendMessage", "start_gate", command("start_gate")),
            Hook("PreToolUse", "Edit|Write|MultiEdit", "clear_gate", command("clear_gate")),

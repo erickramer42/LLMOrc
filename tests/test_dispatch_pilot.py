@@ -557,6 +557,16 @@ class Routing(unittest.TestCase):
         self.assertEqual(note.call_args_list[1].args[3], "for lane1 (its inbox does not answer): x asked")
         self.assertNotIn("to", note.call_args_list[1].kwargs)
 
+    def test_a_failed_session_tell_with_no_project_inbox_is_returned_unsent_so_it_is_resent(self):
+        inbox = self.root / ".claude" / "demo-inbox" / "lane1.json"
+        inbox.parent.mkdir(parents=True)
+        inbox.write_text("{}", encoding="utf-8")
+        unsent = "notify: the line for key is unsent, pipe closed (FileNotFoundError)"
+        with mock.patch("tasks.pr_notify.note", side_effect=[unsent, ""]):
+            said = dispatch_notify.notifier(self.cfg, mock.Mock(), self.root)("key", "x asked")
+        self.assertEqual(said, unsent)
+        self.assertTrue(said.startswith(dispatch_notify.UNSENT))
+
     def test_with_no_inbox_for_the_name_the_project_inbox_gets_the_line_naming_the_session(self):
         call = self.sends(self.root)
         self.assertEqual(call.args[3], "for lane1 (its inbox is gone): x #7 draft")
