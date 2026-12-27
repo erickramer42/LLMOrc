@@ -53,7 +53,8 @@ class CoordinationRule(NamedTuple):
     check on one branch before the premise hook speaks, ADR-0151), fold_parts (the
     most parts a start's Fold: line names), start_silent
     (a start and a helper's brief carry the silent-terminal rule) and start_model
-    (a start names its model and effort; ADR-0159)."""
+    (a start names its model and effort; ADR-0159) and context_warn (the turn
+    counts at which a session, hook or dispatch job, gets one line to split its task)."""
     lane_prefix: str
     coordinator: str
     state_dir: Path
@@ -84,6 +85,7 @@ class CoordinationRule(NamedTuple):
     clients: Tuple[str, ...] = ()
     ask_first_to: Optional[str] = None
     ask_first: Tuple[str, ...] = ()
+    context_warn: Tuple[int, ...] = (150, 300)
 
     def allows(self, rel: str) -> bool:
         return any(_glob(a).fullmatch(rel) for a in self.allowed)
@@ -179,12 +181,12 @@ def _coordination_rule(entry, name: str, base: Path) -> Optional[CoordinationRul
         return None
     keys = ("lane_prefix", "coordinator", "state_dir", "board", "deny_file", "role_env", "role_value", "replaces",
             "report_lines", "landing", "scratch_dir", "explain_in_full", "safety_globs", "safety_label",
-            "coordinator_hand_check", "coordinator_arms_non_safety", "premise_after", "fold_parts", "start_silent", "start_model", "clients", "ask_first")
+            "coordinator_hand_check", "coordinator_arms_non_safety", "premise_after", "fold_parts", "start_silent", "start_model", "clients", "ask_first", "context_warn")
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"lane_prefix", "coordinator", "state_dir"} <= set(entry):
         raise _error(f"project {name!r}: coordination takes lane_prefix, coordinator and state_dir, "
                            "and optional board, deny_file, role_env, role_value, replaces, report_lines, landing, "
                            "scratch_dir, explain_in_full, safety_globs, safety_label, coordinator_hand_check, "
-                           "coordinator_arms_non_safety, premise_after, fold_parts, start_silent, start_model, clients and ask_first")
+                           "coordinator_arms_non_safety, premise_after, fold_parts, start_silent, start_model, clients, ask_first and context_warn")
     clients = entry.get("clients", [])
     if not isinstance(clients, list) or not all(isinstance(c, str) and c for c in clients):
         raise _error(f"project {name!r}: coordination.clients takes a list of client names, for example [\"mcp-json\"]; "
@@ -201,6 +203,11 @@ def _coordination_rule(entry, name: str, base: Path) -> Optional[CoordinationRul
     if isinstance(lines, bool) or not isinstance(lines, int) or lines < 1:
         raise _error(f"project {name!r}: coordination.report_lines takes a whole number, 1 or more, "
                            "the most lines a lane's report to the coordinator has (default 6)")
+    warn = entry.get("context_warn", [150, 300])
+    if (not isinstance(warn, list) or not all(isinstance(w, int) and not isinstance(w, bool) and w >= 1 for w in warn)
+            or warn != sorted(set(warn))):
+        raise _error(f"project {name!r}: coordination.context_warn takes a list of turn counts, whole numbers 1 or more, "
+                     "rising, at which a session is told to split its task; [] turns the warning off (default [150, 300])")
     texts = _coordination_text_options(entry, name)
     prefix, coordinator = entry["lane_prefix"], entry["coordinator"]
     if not isinstance(prefix, str) or not re.fullmatch(r"[a-z]+", prefix):
@@ -218,7 +225,7 @@ def _coordination_rule(entry, name: str, base: Path) -> Optional[CoordinationRul
     return CoordinationRule(prefix, coordinator, (base / Path(entry["state_dir"]).expanduser()).resolve(),
                             **_board_limits(entry.get("board", {}), name),
                             deny_file=(base / Path(deny).expanduser()).resolve() if deny else None,
-                            replaces=_replaces(entry.get("replaces", []), name), report_lines=lines, premise_after=after, fold_parts=parts, clients=tuple(dict.fromkeys(clients)), **texts, **projects_ask.parse(entry, name),
+                            replaces=_replaces(entry.get("replaces", []), name), report_lines=lines, premise_after=after, fold_parts=parts, clients=tuple(dict.fromkeys(clients)), context_warn=tuple(warn), **texts, **projects_ask.parse(entry, name),
                             **_role(entry, coordinator, name))
 
 
