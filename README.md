@@ -229,9 +229,12 @@ Dispatcher and agent tools:
   command's `--install` in [usage](docs/usage.md)), pr-watch's stall
   rerun, health-digest and the freeze command run on Windows scheduled
   tasks, systemd user timers or crontab lines on Linux, and launchd
-  agents on macOS. Only the Windows path has run on a real machine; the
-  Linux and macOS paths are checked against fake schedulers and by
-  `scripts/scheduler_smoke.py` in CI, which is not yet confirmed.
+  agents on macOS. The Windows path runs on a real machine every day.
+  `scripts/scheduler_smoke.py` ran on 2026-12-27 in CI (pull request #355) with
+  the real `systemctl --user` and `crontab` on ubuntu and `launchctl` on macOS:
+  it registered one job, listed it enabled, disabled it, listed it disabled and
+  removed it, and every step passed. A real timer firing, and a job running
+  while logged off, are not yet run on Linux or macOS.
 
 ## Links
 
