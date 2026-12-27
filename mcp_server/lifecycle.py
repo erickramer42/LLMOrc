@@ -13,6 +13,7 @@ MARKER = "mcp_server"
 FLAG = "--http"
 ENV = "LLMORCH_MCP_PID_FILE"
 WINDOWS = os.name == "nt"
+PROC = Path("/proc")
 
 
 class Unreadable(Exception):
@@ -88,12 +89,30 @@ def command_line(pid: int) -> Optional[str]:
         if got.returncode:
             raise Unreadable(f"cannot read the command line of pid {pid}: powershell exit {got.returncode}")
         return got.stdout.strip() or None
+    if not PROC.is_dir():
+        text = _ps(["ps", "-o", "args=", "-p", str(int(pid))], f"cannot read the command line of pid {pid}", none_ok=True)
+        return (text or "").strip() or None
     try:
-        return Path(f"/proc/{int(pid)}/cmdline").read_text(encoding="utf-8").replace("\0", " ").strip() or None
+        return (PROC / str(int(pid)) / "cmdline").read_text(encoding="utf-8").replace("\0", " ").strip() or None
     except FileNotFoundError:
         return None
     except OSError as exc:
         raise Unreadable(f"cannot read the command line of pid {pid}: {exc}") from exc
+
+
+def _ps(argv: "list[str]", why: str, none_ok: bool = False) -> Optional[str]:
+    """What ps printed, read in the C locale, for a machine with no /proc (macOS, the BSDs); raises Unreadable when ps is
+    missing, times out or fails. With none_ok, ps's bare exit 1 (no such process) gives None."""
+    try:
+        got = subprocess.run(argv, capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL,
+                             env={**os.environ, "LC_ALL": "C"})
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise Unreadable(f"{why}: {exc}") from exc
+    if got.returncode == 1 and none_ok and not (got.stderr or "").strip():
+        return None
+    if got.returncode:
+        raise Unreadable(f"{why}: ps exit {got.returncode}")
+    return got.stdout or ""
 
 
 def servers() -> "list[int]":
@@ -110,10 +129,13 @@ def servers() -> "list[int]":
         if got.returncode:
             raise Unreadable(f"cannot list the processes: powershell exit {got.returncode}")
         rows = [r.strip().split(None, 1) for r in got.stdout.splitlines() if r.strip()]
+    elif not PROC.is_dir():
+        rows = [r.strip().split(None, 1) for r in (_ps(["ps", "-eo", "pid=,args="], "cannot list the processes") or "").splitlines()
+                if r.strip()]
     else:
         rows = []
         try:
-            for entry in Path("/proc").iterdir():
+            for entry in PROC.iterdir():
                 if entry.name.isdigit():
                     try:
                         rows.append([entry.name, (entry / "cmdline").read_text(encoding="utf-8").replace("\0", " ").strip()])
@@ -125,11 +147,16 @@ def servers() -> "list[int]":
 
 
 def kill(pid: int) -> bool:
-    """End the process and its children; True when it was ended."""
+    """End the process and its children; True when it was ended. Off Windows SIGTERM goes to its process group when it
+    leads one of its own (a service started in its own session), so its children end with it, else to the process alone;
+    never to this process's group."""
     if WINDOWS:
         return subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, text=True).returncode == 0
     try:
-        os.kill(pid, signal.SIGTERM)
+        if os.getpgid(pid) == pid != os.getpgrp():
+            os.killpg(pid, signal.SIGTERM)
+        else:
+            os.kill(pid, signal.SIGTERM)
     except OSError:
         return False
     return True

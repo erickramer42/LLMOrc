@@ -2,7 +2,6 @@
 
 import json
 import os
-import signal
 import subprocess
 import sys
 import threading
@@ -11,8 +10,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
 
-from agent_tools import lane_status
-from tasks import dispatch_job, dispatch_state
+from agent_tools import lane_status, posix_ps
+from tasks import dispatch_budget, dispatch_job, dispatch_state
 from tasks.dispatch_config import Config, DispatchError
 
 STOP = "person"
@@ -70,19 +69,37 @@ def end_pid(pid: int) -> Optional[str]:
         out = subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, text=True, check=False)
         return None if out.returncode == 0 else (out.stderr or out.stdout).strip() or f"taskkill exited {out.returncode}"
     try:
-        os.kill(pid, signal.SIGKILL)
+        os.kill(pid, dispatch_budget.KILL)
     except OSError as exc:
         return str(exc)
     return None
 
 
-def client_of(rec: dict) -> Optional[int]:
-    """The record's client pid while the OS names the runner as its parent, where no job object ends it with the runner; None on Windows."""
+def end_group(pid: int) -> Optional[str]:
+    """The client with this pid and everything it started ended now: off Windows the client leads its own session
+    (dispatch_budget.own_session), so its whole group gets SIGKILL; a pid that leads no group of its own is ended alone,
+    so this process's own group is never sent a signal. What the OS said when it refused, else None."""
+    if sys.platform == "win32":
+        return end_pid(pid)
+    try:
+        if os.getpgid(pid) == pid != os.getpgrp():
+            os.killpg(pid, dispatch_budget.KILL)
+            return None
+    except OSError as exc:
+        return str(exc)
+    return end_pid(pid)
+
+
+def client_of(rec: dict, proc: Path = Path("/proc"), run: Callable = subprocess.run) -> Optional[int]:
+    """The record's client pid while the OS names the runner as its parent, where no job object ends it with the runner; None
+    on Windows. The parent is read from /proc, else (macOS, the BSDs) from ps."""
     pid = rec.get("client_pid")
     if sys.platform == "win32" or not pid:
         return None
+    if not posix_ps.has_proc(proc):
+        return pid if posix_ps.parent_of(pid, run) == rec["runner_pid"] else None
     try:
-        fields = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()
+        fields = (proc / str(pid) / "stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()
         return pid if int(fields[1]) == rec["runner_pid"] else None
     except (OSError, IndexError, ValueError):
         return None
@@ -139,7 +156,7 @@ def _kept(cfg: Config, rec: dict, run: Callable) -> str:
 def stop(cfg: Config, item_id: str, why: str, say: Callable[[str], None], end: Callable[[int], Optional[str]] = end_pid,
          alive: Callable[[int], bool] = dispatch_state.alive_pid, start_of: Optional[Callable] = None,
          client: Callable[[dict], Optional[int]] = client_of, sleep: Callable[[float], None] = time.sleep,
-         run: Callable = subprocess.run) -> None:
+         run: Callable = subprocess.run, end_client: Optional[Callable[[int], Optional[str]]] = None) -> None:
     """Ends the runner of the item's running job and records it `stopped` with the reason, under the start lock so no fill
     retries it meanwhile. The runner is asked first through a stop request it polls, which works across sessions, and the
     OS ends it only when it does not answer; the only pid ever ended is the one the record holds, and only while its start
@@ -161,7 +178,7 @@ def stop(cfg: Config, item_id: str, why: str, say: Callable[[str], None], end: C
             child = client(rec)
             how = _end_runner(cfg, rec, why.strip(), end, alive, start_of, sleep)
             if child:
-                end(child)
+                (end_client or (end_group if end is end_pid else end))(child)
         now = dispatch_state.latest(dispatch_state.read_all(cfg.state_dir), item_id)
         if now is None or now["round"] != rec["round"] or now["state"] not in OURS:
             say(f"{item_id} ended by itself as {now['state'] if now else 'no record'} before the stop: its record is kept")

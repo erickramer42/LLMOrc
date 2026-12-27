@@ -493,7 +493,7 @@ def process_started(pid: object, run: Callable = subprocess.run) -> Optional[dat
             if WINDOWS else ["ps", "-o", "lstart=", "-p", str(pid)])
     try:
         got = run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                  timeout=GH_TIMEOUT, stdin=subprocess.DEVNULL)
+                  timeout=GH_TIMEOUT, stdin=subprocess.DEVNULL, **({} if WINDOWS else {"env": {**os.environ, "LC_ALL": "C"}}))
         text = (got.stdout or "").strip()
         when = datetime.fromisoformat(text) if WINDOWS else datetime.strptime(text, "%a %b %d %H:%M:%S %Y")
     except (OSError, ValueError, subprocess.SubprocessError):

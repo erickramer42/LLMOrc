@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Optional
 
-from agent_tools import build_busy, build_lock, ci, lane_config, turn
+from agent_tools import build_busy, build_lock, ci, lane_config, posix_ps, turn
 from tasks import dispatch_config, dispatch_state
 from tasks.projects import ProjectError, load_project, projects_path
 
@@ -108,6 +108,8 @@ def cpu_times() -> Optional[tuple[int, int]]:
     """(idle, total) CPU time since boot, in the platform's unit; None where this platform has no reader."""
     if sys.platform.startswith("linux"):
         return _cpu_times_linux()
+    if sys.platform == "darwin":
+        return posix_ps.cpu_times()
     return _cpu_times_windows() if os.name == "nt" else None
 
 

@@ -1,6 +1,7 @@
 """A process started outside the caller's process tree, through a middle process that exits at once."""
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -30,12 +31,18 @@ def start(argv: List[str], log: Path, cwd: str, env: dict, flags: int, fallback:
         raise OSError(f"the start gave no pid (exit {middle.returncode}){': ' + said if said else ''}") from None
 
 
+def session_keywords(name: str = os.name) -> dict:
+    """Popen keywords for a start outside the caller's session: a new session off Windows, so a signal to the caller's
+    process group, as a terminal's hangup is, does not reach it; nothing on Windows, where the creation flags do it."""
+    return {} if name == "nt" else {"start_new_session": True}
+
+
 def main(args: List[str]) -> int:
     log, cwd, flags, fallback, argv = args[0], args[1], int(args[2]), int(args[3]), args[4:]
     with open(log, "ab") as out:
         def run(creation: int):
             return subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
-                                    creationflags=creation, close_fds=True)
+                                    creationflags=creation, close_fds=True, **session_keywords())
         try:
             proc = run(flags)
         except PermissionError:
