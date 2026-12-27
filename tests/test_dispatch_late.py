@@ -1,0 +1,90 @@
+"""An answer or a fix note for a job that still runs is kept with it and told in its next round's brief once."""
+
+import clean_env  # noqa: F401  # isort: skip
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from tasks import dispatch, dispatch_job, dispatch_late, dispatch_retry, dispatch_state  # noqa: E402
+from tasks.dispatch_job import JobError  # noqa: E402
+from tests.dispatch_fakes import FakeHub, make_config, raw_pull  # noqa: E402
+
+
+class Late(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.cfg = make_config(self.root)
+        self.popen = mock.Mock(return_value=mock.Mock(pid=4242))
+        self.tree = self.root / "trees" / "dispatch-x-1"
+        self.tree.mkdir(parents=True)
+        self.rec = dispatch_state.new_record("x", "task", "do x", "opus", "medium", False, "core", 1)
+        self.rec.update(state="running", worktree=str(self.tree), lane="dispatch1", pr=7)
+        dispatch_state.write(self.cfg.state_dir, self.rec)
+
+    def stored(self):
+        return dispatch_state.latest(dispatch_state.read_all(self.cfg.state_dir), "x")
+
+    def test_an_answer_to_a_running_job_is_stored_with_it_and_starts_no_round(self):
+        said = dispatch_retry.answer(self.cfg, "x", " the lock is fixed ", [self.rec], self.popen)
+        self.assertIn("waits for its next round", said)
+        self.assertEqual(self.stored()["late_notes"], ["the lock is fixed"])
+        self.assertEqual((self.stored()["state"], self.stored()["round"]), ("running", 1))
+        self.popen.assert_not_called()
+        with self.assertRaises(JobError):
+            dispatch_retry.answer(self.cfg, "x", "  ", [self.rec], self.popen)
+
+    def test_a_second_note_adds_to_the_first_and_a_runner_close_keeps_both(self):
+        dispatch_retry.answer(self.cfg, "x", "one", [self.rec], self.popen)
+        dispatch_retry.answer(self.cfg, "x", "two", [self.rec], self.popen)
+        closing = dict(self.rec, state="draft")
+        closing.pop("late_notes", None)
+        dispatch_state.keep_marks(self.cfg.state_dir, closing)
+        self.assertEqual(closing["late_notes"], ["one", "two"])
+
+    def test_the_next_round_s_brief_carries_the_notes_once(self):
+        dispatch_retry.answer(self.cfg, "x", "use the lock", [self.rec], self.popen)
+        ended = dict(self.stored(), state="draft")
+        second = dispatch_state.carry(dispatch_state.new_record("x", "task", "do x", "opus", "medium", False, "core", 2), ended)
+        self.assertIn("- use the lock", dispatch_late.brief(second))
+        third = dispatch_state.carry(dispatch_state.new_record("x", "task", "do x", "opus", "medium", False, "core", 3), second)
+        self.assertEqual(dispatch_late.brief(third), "")
+        self.assertEqual(dispatch_late.brief(self.rec), "")
+
+    def test_a_task_round_s_brief_text_holds_the_note(self):
+        dispatch_retry.answer(self.cfg, "x", "use the lock", [self.rec], self.popen)
+        second = dispatch_state.carry(dispatch_state.new_record("x", "task", "do x", "opus", "medium", False, "core", 2),
+                                      dict(self.stored(), state="draft"))
+        read = lambda proj, lane, task_file=None, pr=None: Path(task_file).read_text(encoding="utf-8")  # noqa: E731
+        with mock.patch("tasks.dispatch_job.brief.build", read):
+            text = dispatch_job.footer(mock.Mock(), self.cfg, second, "dispatch1", self.root)
+        self.assertEqual(text.count("- use the lock"), 1)
+
+    def test_status_shows_the_pending_note(self):
+        dispatch_retry.answer(self.cfg, "x", "use the lock", [self.rec], self.popen)
+        lines = []
+        dispatch.status(self.cfg, lines.append)
+        self.assertIn("1 note pending for its next round", lines[0])
+
+    def test_fix_note_on_a_running_job_is_stored_and_a_dry_run_stores_nothing(self):
+        hub = FakeHub(raw_pull(branch="dispatch/x"))
+        records = [self.rec]
+        said = []
+        with mock.patch("tasks.dispatch._pull_job", return_value=self.rec):
+            dispatch.handle_pull(self.cfg, 7, said.append, hub=hub, extra={"only": [], "note": "late fact"}, asked=True, dry=True)
+            self.assertNotIn("late_notes", self.stored())
+            dispatch.handle_pull(self.cfg, 7, said.append, hub=hub, extra={"only": [], "note": "late fact"}, asked=True)
+        self.assertEqual(self.stored()["late_notes"], ["late fact"])
+        self.assertIn("still running", said[-1])
+        self.assertTrue(records)
+
+
+if __name__ == "__main__":
+    unittest.main()

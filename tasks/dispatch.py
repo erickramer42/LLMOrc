@@ -25,6 +25,7 @@ from tasks import (
     dispatch_hc,
     dispatch_hold,
     dispatch_job,
+    dispatch_late,
     dispatch_m68,
     dispatch_mark,
     dispatch_nightly,
@@ -72,9 +73,9 @@ def add_parser(sub) -> None:
     d.add_argument("--apply", action="store_true", help="prune: delete what the dry run lists as deletable; without it prune only reports")
     d.add_argument("--only", action="append", default=[], metavar="FILE:LINE",
                    help="fix --extra-round: fix only this held item (repeat for more)")
-    d.add_argument("--note", help="fix: text added to the brief; it starts a round by itself, the one past fix_rounds included; at most 3000 characters, carried whole")
+    d.add_argument("--note", help="fix: text added to the brief; it starts a round by itself, the one past fix_rounds included; at most 3000 characters, carried whole; on a running job it waits for its next round")
     d.add_argument("--why", help="drop, requeue, stop: the reason, kept in the record; hold-arm on, hold-fill on: why the project holds")
-    d.add_argument("--text", help="answer: the answer to the job's question, put in the next round's brief")
+    d.add_argument("--text", help="answer: the answer to the job's question, put in the next round's brief; on a running job it waits for its next round")
     d.add_argument("--since", default=dispatch_m68.SINCE, help="m68: the commit or ISO time the sample starts after")
     d.add_argument("--log", help=f"m68: the hand-step log, one JSON line per step (default: the file {dispatch_m68.LOG_ENV} names)")
     d.add_argument("--hours", type=int, default=dispatch_nightly.HOURS, help="nightly: how far back a job counts as touched")
@@ -385,6 +386,7 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
         say(f"{r['item']} {r['kind']}{r['round']} {r['state']} {'#' + str(r['pr']) if r.get('pr') else '-'} "
             f"{int(age.total_seconds() // 60)}m" + (f" denied {r['denials']}" if r.get("denials") else "")
             + _waits(r, waiting)
+            + dispatch_late.pending(r)
             + (f"; {r['note']}" if r["state"] == "unreadable" else "")
             + (f"; readied by {r['readied_by']}" if r.get("readied_by") else "")
             + (f"; {r['cap_skip']}: max_open does not count it" if r.get("cap_skip") and r.get("pr") else "")
@@ -429,7 +431,8 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
     if rec is None:
         return 1
     if rec["state"] == "running":
-        say(f"#{number}: its job is still running")
+        kept = dispatch_late.add(cfg, rec, extra["note"]) if extra and extra["note"] and not dry else ""
+        say(f"#{number}: its job is still running" + (f"; {kept}" if kept else ""))
         return 0
     spent = rec["state"] == "blocked" and dispatch_retry.retried(records, rec)
     if dry and not spent and any(r is rec for r in dispatch_retry.faulted(records)):

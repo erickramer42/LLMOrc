@@ -210,7 +210,7 @@ class Answer(unittest.TestCase):
             dispatch_retry.answer(make_config(self.root / "empty"), "x", "yes", [self.record()], self.popen)
 
     def test_an_answer_needs_a_question_some_text_and_the_tree(self):
-        for state in ("draft", "unfinished", "blocked", "running", "merged"):
+        for state in ("draft", "unfinished", "blocked", "merged"):
             with self.subTest(state), self.assertRaises(JobError):
                 dispatch_retry.answer(self.cfg, "x", "yes", [self.record(state)], self.popen)
         for text, rec in (("", self.record()), ("   ", self.record()), ("yes", self.record(tree=False))):
