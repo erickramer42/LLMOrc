@@ -1,6 +1,6 @@
 # Measurements 72 and after
 
-The measurements M-72 to M-76: each prediction as registered, the result and the decision.
+The measurements from M-72: each prediction as registered, the result and the decision.
 
 ## M-72: The Combined Local Reader With Flow Facts and a Comment-Tolerant Quote Match on Corpus v2
 
