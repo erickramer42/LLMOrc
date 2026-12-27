@@ -64,8 +64,7 @@ person has decided.
 - `--refuted N=HOW`: someone checked a rebuttal at the head by hand. It takes a blocker or concern that holds the review
   under the rules below: a new finding of a full or delta read, or an earlier finding that stands (numbered from 100;
   side B of a first read from 200, a scoped full read's from 400). A follow-up row holds nothing and cannot be refuted,
-  nor can an unverified item. One finding is not both confirmed and refuted. A blocker never drops on a model's answer,
-  only by hand or `fixed`.
+  nor can an unverified item. One finding is not both confirmed and refuted. A blocker drops only by hand or as `fixed`.
   - A refuted finding no longer holds the review and leaves the record's `standing`, so the next delta read does not
     carry it. The review lists it with `HOW` under its own heading; `review.refuted` keeps `N`, `HOW` and the finding as
     `item` (ADR-0026 carries it to later heads).
