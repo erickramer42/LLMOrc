@@ -35,6 +35,7 @@ How a dispatcher runs queued roadmap items as headless jobs, each ending merge-r
 - One Command Freezes Every Automated Commit and Pull Request and Thaws It From a Record (0177)
 - Dispatch Fill Shares the Machine Between Projects (0178)
 - Branch Rulesets on Main and Dev That a Job's Credential Cannot Bypass (0182)
+- Every Rule Reads the Canonical Names, a Built Git Word Is Refused, and One Table Holds the Discarding Git Forms (0184)
 
 ## [Pull Request Reviews](pr-reviews.md)
 
