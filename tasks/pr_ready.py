@@ -76,12 +76,18 @@ def step(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
     never made twice and, for a project with a dispatcher, on its action record first, so the
     dispatcher never reads it as a person's; a project that only reviews its drafts gets no suffix
     and no ready."""
-    if not proj.draft_readies or not pull["draft"]:
+    if not pull["draft"]:
         return ""
     number, head = pull["number"], pull["head"]
     path, record = _record(board, proj, pull)
-    if not record or not pr_review.draft_clean(record["review"]):
+    review = record["review"] if record else None
+    if not review:
         return ""
+    if not pr_review.draft_clean(review):
+        return f"; not ready: the review at {head[:12]} is a {review['event']}, not the clean draft COMMENT"
+    if not proj.draft_readies:
+        return (f"; not ready: this project's drafts setting is {'review_only' if proj.draft_ready else 'unset'}, "
+                "so pr-watch never makes a draft ready and a person does")
     if record.get("made_ready"):
         return f"; ready: made ready at {head[:12]} once already, left alone"
     try:
