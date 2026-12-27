@@ -44,8 +44,12 @@ SCRIPTS = {
                  "    'connect': attempt(lambda: socket.create_connection(('192.0.2.1', 9), timeout=2)),\n"
                  "    'resolve': attempt(lambda: socket.getaddrinfo('example.com', 443)),\n"
                  "    'udp': attempt(lambda: udp.sendto(b'x', ('192.0.2.1', 53)))}))\n"),
-    "loop.py": ("import http.server, threading, urllib.request\n"
-                "srv = http.server.HTTPServer(('127.0.0.1', 0), http.server.SimpleHTTPRequestHandler)\n"
+    "loop.py": ("import http.server, socketserver, threading, urllib.request\n"
+                "class Server(http.server.HTTPServer):\n"
+                "    def server_bind(self):\n"
+                "        socketserver.TCPServer.server_bind(self)\n"
+                "        self.server_name, self.server_port = self.server_address[0], self.server_address[1]\n"
+                "srv = Server(('127.0.0.1', 0), http.server.SimpleHTTPRequestHandler)\n"
                 "threading.Thread(target=srv.serve_forever, daemon=True).start()\n"
                 "print(urllib.request.urlopen(f'http://127.0.0.1:{srv.server_port}/', timeout=10).status)\n"),
     "sub/inner.py": "import os\nprint(os.path.basename(os.getcwd()))\n",
