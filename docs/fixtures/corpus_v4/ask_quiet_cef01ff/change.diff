@@ -1,0 +1,393 @@
+diff --git a/core/src/j2534_hold.h b/core/src/j2534_hold.h
+index 9a57d66fd..0e67e13ef 100644
+--- a/core/src/j2534_hold.h
++++ b/core/src/j2534_hold.h
+@@ -141,18 +141,19 @@ inline bool j2534_hold_on_bus(const ecuio_request_engine* e, uint32_t k)
+            ch.deadline_us - ch.sent_us <= ECUIO_ENGINE_WAIT_US;
+ }
+ 
+-/* Whether channel ch of e is asking a quiet module's first steps
+- * (request_engine_quiet.h), the ones for a module that missed a lap or
+- * woke: asked under the hold as a probe, so its first answer isn't lost */
++/* Whether channel ch of e is asking a quiet module's step as a probe
++ * (request_engine_quiet.h), so a waking module's first answer isn't lost:
++ * every step of one heard before (it can wake), the first four of one
++ * never heard (an absent module holds no one past them) */
+ inline bool j2534_hold_quiet_probe(const ecuio_engine_channel& ch)
+ {
+     return ch.quiet && ch.quiet_asks > 0 &&
+-           ch.quiet_asks < ECUIO_ENGINE_QUIET_STEP_COUNT;
++           (ch.heard || ch.quiet_asks < ECUIO_ENGINE_QUIET_STEP_COUNT);
+ }
+ 
+ /* Whether channel k is silent: its waits run out in a row from the
+  * second, but for the request after every eighth and a quiet module's
+- * first steps */
++ * probes */
+ inline bool j2534_hold_silent(const j2534_hold& h,
+                               const ecuio_request_engine* e, uint32_t k)
+ {
+diff --git a/core/src/request_engine_quiet.h b/core/src/request_engine_quiet.h
+index 9bd5654ca..c1c78e933 100644
+--- a/core/src/request_engine_quiet.h
++++ b/core/src/request_engine_quiet.h
+@@ -24,10 +24,13 @@
+ //      asks, times out and judges its link as it would.
+ //   3. Held, its rotation gives one row, never a pack, each time its step
+ //      has passed (ECUIO_ENGINE_QUIET_STEPS_US from going quiet, the last
+-//      repeating), and two held channels' rows go
+-//      ECUIO_ENGINE_QUIET_SPACING_US apart. What isn't held: a session's
+-//      request, a key or talk, the walk, a clear, the unpicked check, a
+-//      one-shot already in the slot.
++//      repeating); a channel with no rows (nothing picked of it) asks one
++//      of its unanswered items in turn in the row's place, at every step
++//      once heard, at the first four never heard. Held channels ask
++//      ECUIO_ENGINE_QUIET_SPACING_US apart, and none ahead of a later
++//      channel whose step passed first.
++//      What isn't held: a session's request, a key or talk, the walk, a
++//      clear, the unpicked check, a one-shot already in the slot.
+ //   4. Held, its unasked identification, diagnostics and scan items settle
+ //      unanswered unasked, as each would after its own wait, so the
+ //      reports complete.
+@@ -81,6 +84,7 @@ inline void ecuio_engine_quiet_expired(ecuio_request_engine* e, uint32_t c,
+     }
+     ch.quiet = true;
+     ch.quiet_asks = 0;
++    ch.quiet_item = 0;
+     ch.quiet_next_us = now_us + ECUIO_ENGINE_QUIET_STEPS_US[0];
+ }
+ 
+@@ -107,11 +111,98 @@ inline bool ecuio_engine_quiet_held(const ecuio_request_engine* e,
+     return false;
+ }
+ 
+-/* When held channel ch's next row may go: its step passed, and the
+- * spacing since any held channel's last */
++/* Whether channel c's item i went unanswered, its items counted as its
++ * identification list, its diagnostics list (not mid-clear), then the
++ * engine's scan entries */
++inline bool ecuio_engine_quiet_unanswered(const ecuio_request_engine* e,
++                                          uint32_t c, uint32_t i)
++{
++    const ecuio_engine_channel& ch = e->chans[c];
++    if (i < ch.ident_count) {
++        return ch.ident[i].outcome == ECUIO_IDENTITY_UNANSWERED;
++    }
++    i -= ch.ident_count;
++    if (i < ch.diag_count) {
++        return ch.clear_step == ECUIO_CLEAR_STEP_NONE &&
++               ch.diag_items[i].outcome == ECUIO_DIAG_UNANSWERED;
++    }
++    i -= ch.diag_count;
++    return e->scan[i].channel == c &&
++           e->scan[i].outcome == ECUIO_SCAN_UNANSWERED;
++}
++
++/* The service channel c's item i asks, counted as quiet_unanswered does */
++inline uint8_t ecuio_engine_quiet_service(const ecuio_request_engine* e,
++                                          uint32_t c, uint32_t i)
++{
++    const ecuio_engine_channel& ch = e->chans[c];
++    if (i < ch.ident_count) {
++        return ch.ident[i].request[0];
++    }
++    i -= ch.ident_count;
++    return i < ch.diag_count ? ch.diag_items[i].request[0] : uint8_t{0x22};
++}
++
++/* Rule 3 for a channel c with no rows: the item its next step asks, the
++ * first unanswered from quiet_item on, around, of another service than
++ * the last step's when there is one (a module may serve 22 and not 09);
++ * -1 with none, and past the first four steps of a channel never heard,
++ * which is absent and has nothing on screen to gain */
++inline int32_t ecuio_engine_quiet_item(const ecuio_request_engine* e,
++                                       uint32_t c)
++{
++    const ecuio_engine_channel& ch = e->chans[c];
++    if (!ch.heard && ch.quiet_asks >= ECUIO_ENGINE_QUIET_STEP_COUNT - 1) {
++        return -1;
++    }
++    const uint32_t n = ch.ident_count + ch.diag_count + e->scan_count;
++    const bool after = ch.quiet_item > 0 && ch.quiet_item <= n;
++    const uint8_t last =
++        after ? ecuio_engine_quiet_service(e, c, ch.quiet_item - 1) : 0;
++    int32_t any = -1;
++    for (uint32_t k = 0; k < n; ++k) {
++        const uint32_t i = (ch.quiet_item + k) % n;
++        if (!ecuio_engine_quiet_unanswered(e, c, i)) {
++            continue;
++        }
++        if (!after || ecuio_engine_quiet_service(e, c, i) != last) {
++            return static_cast<int32_t>(i);
++        }
++        any = any < 0 ? static_cast<int32_t>(i) : any;
++    }
++    return any;
++}
++
++/* Whether channel ch, one of e's, is held with no rows and an item to ask */
++inline bool ecuio_engine_quiet_asks_items(const ecuio_request_engine* e,
++                                          const ecuio_engine_channel& ch)
++{
++    return ch.requests == 0 && ecuio_engine_quiet_held(e, ch) &&
++           ecuio_engine_quiet_item(
++               e, static_cast<uint32_t>(&ch - e->chans.data())) >= 0;
++}
++
++/* Whether held channel c asks on its steps: a row, or with none an item */
++inline bool ecuio_engine_quiet_steps(const ecuio_request_engine* e, uint32_t c)
++{
++    return e->chans[c].requests > 0 || ecuio_engine_quiet_item(e, c) >= 0;
++}
++
++/* When held channel ch's next ask may go: its step passed and the spacing
++ * since any held channel's last; INT64_MAX while a later channel's step
++ * passed first. Each worker reaches the channels in their order (an
++ * ELM327's turns, the others' passes), so the oldest goes next and none
++ * starves when the slots are short (an ELM327 lap holds about one) */
+ inline int64_t ecuio_engine_quiet_due_us(const ecuio_request_engine* e,
+                                          const ecuio_engine_channel& ch)
+ {
++    for (uint32_t k = 0; k < e->chan_count; ++k) {
++        const ecuio_engine_channel& o = e->chans[k];
++        if (&o > &ch && o.quiet && o.quiet_next_us < ch.quiet_next_us &&
++            ecuio_engine_quiet_steps(e, k)) {
++            return INT64_MAX;
++        }
++    }
+     const int64_t spaced = e->quiet_ask_us + ECUIO_ENGINE_QUIET_SPACING_US;
+     return ch.quiet_next_us > spaced ? ch.quiet_next_us : spaced;
+ }
+diff --git a/core/src/request_engine_send.h b/core/src/request_engine_send.h
+index 4d9cd9cc8..c554f962c 100644
+--- a/core/src/request_engine_send.h
++++ b/core/src/request_engine_send.h
+@@ -129,75 +129,120 @@ inline void ecuio_engine_take_clear(ecuio_engine_channel& ch, uint32_t c)
+     ch.scan_turn = false;
+ }
+ 
++/* Identification item i into channel c's one-shot */
++inline void ecuio_engine_take_ident_at(ecuio_request_engine* e, uint32_t c,
++                                       uint32_t i)
++{
++    ecuio_engine_channel& ch = e->chans[c];
++    const ecuio_identity_item_t& it = ch.ident[i];
++    ch.once = ecuio_request{};
++    for (uint8_t k = 0; k < it.length; ++k) {
++        ch.once.bytes[k] = it.request[k];
++    }
++    ch.once.len = it.length;
++    ch.once.channel = static_cast<uint8_t>(c);
++    ch.identifying = true;
++    ch.ident_index = i;
++    ch.scan_turn = false;
++}
++
+ /* The next identification item into channel c's one-shot: false when
+  * none was unasked */
+ inline bool ecuio_engine_take_ident(ecuio_request_engine* e, uint32_t c)
+ {
+-    ecuio_engine_channel& ch = e->chans[c];
+     const int32_t i = ecuio_engine_ident_next(e, c);
+     if (i >= 0) {
+-        const ecuio_identity_item_t& it = ch.ident[i];
+-        ch.once = ecuio_request{};
+-        for (uint8_t k = 0; k < it.length; ++k) {
+-            ch.once.bytes[k] = it.request[k];
+-        }
+-        ch.once.len = it.length;
+-        ch.once.channel = static_cast<uint8_t>(c);
+-        ch.identifying = true;
+-        ch.ident_index = static_cast<uint32_t>(i);
+-        ch.scan_turn = false;
++        ecuio_engine_take_ident_at(e, c, static_cast<uint32_t>(i));
+         return true;
+     }
+-    ch.ident_pending = 0; /* the count had drifted; nothing is unasked */
++    e->chans[c].ident_pending = 0; /* the count had drifted; none unasked */
+     return false;
+ }
+ 
++/* Diagnostics item i into channel c's one-shot */
++inline void ecuio_engine_take_diag_at(ecuio_request_engine* e, uint32_t c,
++                                      uint32_t i)
++{
++    ecuio_engine_channel& ch = e->chans[c];
++    const ecuio_diag_item& it = ch.diag_items[i];
++    ch.once = ecuio_request{};
++    for (uint8_t k = 0; k < it.len; ++k) {
++        ch.once.bytes[k] = it.request[k];
++    }
++    ch.once.len = it.len;
++    ch.once.channel = static_cast<uint8_t>(c);
++    ch.diagnosing = true;
++    ch.diag_index = i;
++    ch.scan_turn = false;
++}
++
+ /* The next diagnostics item into channel c's one-shot: false when none
+  * was unasked */
+ inline bool ecuio_engine_take_diag(ecuio_request_engine* e, uint32_t c)
+ {
+-    ecuio_engine_channel& ch = e->chans[c];
+     const int32_t i = ecuio_engine_diag_next(e, c);
+     if (i >= 0) {
+-        const ecuio_diag_item& it = ch.diag_items[i];
+-        ch.once = ecuio_request{};
+-        for (uint8_t k = 0; k < it.len; ++k) {
+-            ch.once.bytes[k] = it.request[k];
+-        }
+-        ch.once.len = it.len;
+-        ch.once.channel = static_cast<uint8_t>(c);
+-        ch.diagnosing = true;
+-        ch.diag_index = static_cast<uint32_t>(i);
+-        ch.scan_turn = false;
++        ecuio_engine_take_diag_at(e, c, static_cast<uint32_t>(i));
+         return true;
+     }
+-    ch.diag_pending = 0; /* the count had drifted; nothing is unasked */
++    e->chans[c].diag_pending = 0; /* the count had drifted; none unasked */
+     return false;
+ }
+ 
++/* Scan entry i into channel c's one-shot */
++inline void ecuio_engine_take_scan_at(ecuio_request_engine* e, uint32_t c,
++                                      uint32_t i)
++{
++    ecuio_engine_channel& ch = e->chans[c];
++    const ecuio_scan_entry& s = e->scan[i];
++    ch.once = ecuio_request{};
++    ch.once.bytes[0] = 0x22;
++    ch.once.bytes[1] = static_cast<uint8_t>(s.did >> 8);
++    ch.once.bytes[2] = static_cast<uint8_t>(s.did);
++    ch.once.len = 3;
++    ch.once.channel = static_cast<uint8_t>(c);
++    ch.scanning = true;
++    ch.scan_index = i;
++    ch.scan_turn = false;
++}
++
+ /* The next scanned DID into channel c's one-shot: false when none was
+  * unasked */
+ inline bool ecuio_engine_take_scan(ecuio_request_engine* e, uint32_t c)
+ {
+-    ecuio_engine_channel& ch = e->chans[c];
+     const int32_t i = ecuio_engine_scan_next(e, c);
+     if (i >= 0) {
+-        const ecuio_scan_entry& s = e->scan[i];
+-        ch.once = ecuio_request{};
+-        ch.once.bytes[0] = 0x22;
+-        ch.once.bytes[1] = static_cast<uint8_t>(s.did >> 8);
+-        ch.once.bytes[2] = static_cast<uint8_t>(s.did);
+-        ch.once.len = 3;
+-        ch.once.channel = static_cast<uint8_t>(c);
+-        ch.scanning = true;
+-        ch.scan_index = static_cast<uint32_t>(i);
+-        ch.scan_turn = false;
++        ecuio_engine_take_scan_at(e, c, static_cast<uint32_t>(i));
+         return true;
+     }
+-    ch.scan_pending = 0; /* the count had drifted; nothing is unasked */
++    e->chans[c].scan_pending = 0; /* the count had drifted; none unasked */
+     return false;
+ }
+ 
++/* due's ask for held channel c with no rows (request_engine_quiet.h's
++ * rule 3): once its step has passed, an unanswered item into the
++ * one-shot, its outcome standing until the item settles again */
++inline int32_t ecuio_engine_due_quiet_item(ecuio_request_engine* e, uint32_t c,
++                                           int64_t now_us)
++{
++    ecuio_engine_channel& ch = e->chans[c];
++    const int32_t found = ecuio_engine_quiet_item(e, c);
++    if (found < 0 || now_us < ecuio_engine_quiet_due_us(e, ch)) {
++        return ECUIO_ENGINE_NONE;
++    }
++    const uint32_t i = static_cast<uint32_t>(found);
++    ch.quiet_item = i + 1;
++    if (i < ch.ident_count) {
++        ecuio_engine_take_ident_at(e, c, i);
++    } else if (i - ch.ident_count < ch.diag_count) {
++        ecuio_engine_take_diag_at(e, c, i - ch.ident_count);
++    } else {
++        ecuio_engine_take_scan_at(e, c, i - ch.ident_count - ch.diag_count);
++    }
++    ecuio_engine_quiet_asked(e, c, now_us);
++    return ECUIO_ENGINE_ONCE;
++}
++
+ /* due's one-shot lists in their turn: a clear's next request, the next
+  * identification item, the next diagnostics item, then a talk and the
+  * next scanned DID in turns; ECUIO_ENGINE_ONCE when one went into the
+@@ -291,8 +336,8 @@ inline int32_t ecuio_engine_due_rotation(ecuio_request_engine* e, uint32_t c,
+  * send; the rotation's own turn also waits for a focus's next sweep. A
+  * walk out of budget ends here. A quiet channel held back
+  * (request_engine_quiet.h) settles its lists unasked and asks a row at
+- * each step. Moves the rotation past the request it returns;
+- * ecuio_engine_sent records what became of it. */
++ * each step, with no rows an item. Moves the rotation past the request
++ * it returns; ecuio_engine_sent records what became of it. */
+ inline int32_t ecuio_engine_due(ecuio_request_engine* e, uint32_t c,
+                                 int64_t now_us)
+ {
+@@ -313,6 +358,9 @@ inline int32_t ecuio_engine_due(ecuio_request_engine* e, uint32_t c,
+     if (r >= 0) {
+         return r;
+     }
++    if (held && e->chans[c].requests == 0) {
++        return ecuio_engine_due_quiet_item(e, c, now_us);
++    }
+     return ecuio_engine_due_rotation(e, c, now_us, held);
+ }
+ 
+@@ -346,7 +394,8 @@ inline int64_t ecuio_engine_next_event_us(const ecuio_request_engine* e,
+             continue;
+         }
+         const bool window = ecuio_key_window_open(ch.key, now_us);
+-        if (ch.outstanding == ECUIO_ENGINE_NONE && ch.requests == 0 &&
++        const bool items = ch.quiet && ecuio_engine_quiet_asks_items(e, ch);
++        if (ch.outstanding == ECUIO_ENGINE_NONE && ch.requests == 0 && !items &&
+             !ch.walking && ch.scan_pending == 0 && ch.ident_pending == 0 &&
+             ch.diag_pending == 0 && ch.clear_step == ECUIO_CLEAR_STEP_NONE &&
+             !ch.talk.offered && !ecuio_engine_session_live(e, ch) && !window) {
+@@ -354,10 +403,10 @@ inline int64_t ecuio_engine_next_event_us(const ecuio_request_engine* e,
+         }
+         int64_t at = (ch.outstanding != ECUIO_ENGINE_NONE) ? ch.deadline_us
+                                                            : ch.next_send_us;
+-        const bool asks_more = ch.requests > 0 || ch.scan_pending > 0 ||
+-                               ch.ident_pending > 0 || ch.diag_pending > 0 ||
+-                               ch.walking || ch.talk.offered ||
+-                               ch.clear_step != ECUIO_CLEAR_STEP_NONE;
++        const bool asks_more =
++            ch.requests > 0 || items || ch.scan_pending > 0 ||
++            ch.ident_pending > 0 || ch.diag_pending > 0 || ch.walking ||
++            ch.talk.offered || ch.clear_step != ECUIO_CLEAR_STEP_NONE;
+         if (ch.outstanding == ECUIO_ENGINE_NONE && e->min_sweep_us > 0 &&
+             !ecuio_engine_once_waiting(ch) && ch.next_sweep_us > at) {
+             at = ch.next_sweep_us;
+diff --git a/core/src/request_engine_state.h b/core/src/request_engine_state.h
+index 9edc62232..3c771fd4d 100644
+--- a/core/src/request_engine_state.h
++++ b/core/src/request_engine_state.h
+@@ -198,6 +198,7 @@ struct ecuio_engine_channel {
+      * a pack's rows each; its rows asked while held */
+     uint32_t quiet_run = 0;
+     uint32_t quiet_asks = 0;
++    uint32_t quiet_item = 0; /* with no rows, where its next item ask starts */
+     bool in_step = true;        /* no request has timed out since the last
+                                  * positive reply: see ecuio_engine_on_frame */
+     bool heard = false; /* a frame came from it since the start or a rescan */
+diff --git a/core/src/request_turns.h b/core/src/request_turns.h
+index a02308534..b4d45364b 100644
+--- a/core/src/request_turns.h
++++ b/core/src/request_turns.h
+@@ -100,6 +100,9 @@ inline int64_t ecuio_engine_turn_next_us(const ecuio_request_engine* e,
+             const int64_t q = ecuio_engine_quiet_due_us(e, ch);
+             at = q > ch.next_send_us ? q : ch.next_send_us;
+         }
++    } else if (ch.quiet && ecuio_engine_quiet_asks_items(e, ch)) {
++        const int64_t q = ecuio_engine_quiet_due_us(e, ch);
++        at = q > ch.next_send_us ? q : ch.next_send_us;
+     }
+     const int64_t s = ecuio_engine_session_next_us(e, ch);
+     at = s < at ? s : at;

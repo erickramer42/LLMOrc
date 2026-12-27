@@ -304,6 +304,142 @@ def labeled_summary(scores: dict, labels: dict) -> dict:
     return {"fixtures": out, "pooled": pooled, "unlabeled": unlabeled}
 
 
+def cohen_kappa(table: Dict[Tuple[str, str], int]) -> Optional[float]:
+    """Cohen's kappa of a table {(label A, label B): count}: raw agreement
+    corrected for the agreement chance alone gives from the two label
+    sets' own rates. None when no item is paired or chance agreement is
+    1 (one class throughout), where kappa is undefined."""
+    n = sum(table.values())
+    if not n:
+        return None
+    rows: Dict[str, int] = {}
+    cols: Dict[str, int] = {}
+    for (a, b), c in table.items():
+        rows[a] = rows.get(a, 0) + c
+        cols[b] = cols.get(b, 0) + c
+    observed = sum(c for (a, b), c in table.items() if a == b) / n
+    chance = sum(rows[k] * cols.get(k, 0) for k in rows) / (n * n)
+    return None if chance == 1 else (observed - chance) / (1 - chance)
+
+
+def _agreement_row(table: Dict[Tuple[str, str], int]) -> dict:
+    n = sum(table.values())
+    return {"items": n,
+            "raw": sum(c for (a, b), c in table.items() if a == b) / n if n else None,
+            "kappa": cohen_kappa(table)}
+
+
+def label_agreement(scores: dict, first: dict, second: dict) -> dict:
+    """How two label sets agree on the scored rows' items. An item is
+    paired when both sets label it; one labeled in one set only is listed
+    in 'unpaired'. Per class (a known-bug id or a class name, as a yes/no
+    per item, and 'valid', the item the decision counts as valid) and
+    pooled over each item's whole label (its tags, sorted): raw
+    agreement and Cohen's kappa. 'differ' lists every paired item the two
+    sets label differently. Changes nothing the first set scores."""
+    valid_a, valid_b = set(first.get("valid", [])), set(second.get("valid", []))
+    pairs: List[Tuple[str, str, str, List[str], List[str], bool, bool]] = []
+    unpaired = []
+    for fixture_id, entry in scores["fixtures"].items():
+        bug_ids = {b["id"] for b in entry["fixture"].get("known_bugs", [])}
+        for row in entry["rows"]:
+            la = (first["records"].get(row["id"]) or {}).get("labels")
+            lb = (second["records"].get(row["id"]) or {}).get("labels")
+            if la is None or lb is None:
+                if la is not None or lb is not None:
+                    unpaired.append((row["id"], "record", "first" if la is None else "second"))
+                continue
+            for key, _ in _items(row):
+                ta, tb = la.get(key), lb.get(key)
+                if ta is None and tb is None:
+                    continue
+                if ta is None or tb is None:
+                    unpaired.append((row["id"], key, "first" if ta is None else "second"))
+                    continue
+                pairs.append((fixture_id, row["id"], key, sorted(ta), sorted(tb),
+                              bool(set(ta) & bug_ids or set(ta) & valid_a),
+                              bool(set(tb) & bug_ids or set(tb) & valid_b)))
+    tags = sorted({t for p in pairs for t in p[3] + p[4]})
+    per_class: Dict[str, dict] = {}
+    for tag in tags:
+        table: Dict[Tuple[str, str], int] = {}
+        for p in pairs:
+            cell = ("yes" if tag in p[3] else "no", "yes" if tag in p[4] else "no")
+            table[cell] = table.get(cell, 0) + 1
+        per_class[tag] = {**_agreement_row(table), "first": sum(tag in p[3] for p in pairs),
+                          "second": sum(tag in p[4] for p in pairs)}
+    valid_table: Dict[Tuple[str, str], int] = {}
+    pooled_table: Dict[Tuple[str, str], int] = {}
+    for p in pairs:
+        cell = ("valid" if p[5] else "fp", "valid" if p[6] else "fp")
+        valid_table[cell] = valid_table.get(cell, 0) + 1
+        whole = ("+".join(p[3]), "+".join(p[4]))
+        pooled_table[whole] = pooled_table.get(whole, 0) + 1
+    return {"paired": len(pairs), "unpaired": unpaired,
+            "per_class": per_class, "valid": _agreement_row(valid_table),
+            "pooled": _agreement_row(pooled_table),
+            "differ": [(p[1], p[2], p[3], p[4]) for p in pairs if p[3] != p[4]]}
+
+
+def _kfmt(x: Optional[float], digits: int = 3) -> str:
+    return "-" if x is None else f"{x:.{digits}f}"
+
+
+def print_agreement(agreement: dict) -> None:
+    """The agreement report, then each headline score under both label
+    sets side by side (first = the registered labels the decision reads)."""
+    print("\n==== label agreement (second labels reported beside the first; "
+          "the decision reads the first) ====")
+    print(f"{agreement['paired']} paired item(s); {len(agreement['unpaired'])} labeled in "
+          f"one set only")
+    for record_id, key, missing in agreement["unpaired"]:
+        print(f"UNPAIRED {record_id} {key}: no label in the {missing} set")
+    print(f"{'class':<32} {'items':>5} {'first':>5} {'second':>6} {'raw':>6} {'kappa':>6}")
+    for tag, r in agreement["per_class"].items():
+        print(f"{tag:<32} {r['items']:>5} {r['first']:>5} {r['second']:>6} "
+              f"{_kfmt(r['raw']):>6} {_kfmt(r['kappa']):>6}")
+    for name in ("valid", "pooled"):
+        r = agreement[name]
+        label = "valid vs false (decision)" if name == "valid" else "pooled, whole labels"
+        print(f"{label:<32} {r['items']:>5} {'':>5} {'':>6} "
+              f"{_kfmt(r['raw']):>6} {_kfmt(r['kappa']):>6}")
+    print(f"\n{len(agreement['differ'])} paired item(s) labeled differently")
+    for record_id, key, ta, tb in agreement["differ"]:
+        print(f"  {record_id} {key}: first {ta} / second {tb}")
+
+
+def print_score_pair(summary_a: dict, summary_b: dict) -> None:
+    """Headline scores under both label sets: the spread between them is
+    label noise the run's error bar carries."""
+    print("\n==== scores under both label sets ====")
+    print(f"{'score':<34} {'first':>8} {'second':>8} {'diff':>8}")
+
+    def line(name, a, b):
+        diff = None if a is None or b is None else b - a
+        print(f"{name:<34} {_kfmt(a):>8} {_kfmt(b):>8} "
+              f"{'-' if diff is None else format(diff, '+.3f'):>8}")
+
+    def share(s):
+        p = s["pooled"]
+        return p["valid"] / p["stored"] if p["stored"] else None
+
+    def fp_per_run(s):
+        p = s["pooled"]
+        return (p["stored"] - p["valid"]) / p["runs"] if p["runs"] else None
+    line("valid share of stored blockers", share(summary_a), share(summary_b))
+    line("false blockers per run", fp_per_run(summary_a), fp_per_run(summary_b))
+    for k, name in (("stored", "mean recall, stored"), ("any", "mean recall, any item")):
+        line(name, summary_a["pooled"]["mean_recall"][k], summary_b["pooled"]["mean_recall"][k])
+    for fixture_id, fa in summary_a["fixtures"].items():
+        fb = summary_b["fixtures"].get(fixture_id)
+        if fb is None:
+            continue
+        for bug, r in fa["recall"].items():
+            ra = r["stored"] / fa["runs"] if fa["runs"] else None
+            rb = fb["recall"][bug]["stored"] / fb["runs"] if fb["runs"] else None
+            line(f"recall {bug[:26]}", ra, rb)
+
+
 def print_labeled(summary: dict) -> None:
     print("\n==== hand labels ====")
     records = sum(1 for _, key in summary["unlabeled"] if key == "record")
@@ -444,6 +580,12 @@ def main(argv: Optional[List[str]] = None) -> None:
                               "engineer_labels.json for engineer records; "
                               "corpus_v2_labels.json and engineer_v2_labels.json "
                               "for v2)")
+    score_p.add_argument("--labels2", metavar="PATH",
+                         help="A second labels file (another model, blind to the "
+                              "first, the model and the arm): report the agreement "
+                              "(raw, Cohen's kappa, per class and pooled), the "
+                              "disagreements and each score under both sets; the "
+                              "decision still reads --labels")
     args = parser.parse_args(argv)
 
     manifest = load_manifest(Path(args.manifest))
@@ -459,7 +601,16 @@ def main(argv: Optional[List[str]] = None) -> None:
     if args.command == "run":
         _run(parser, args, manifest, profile)
         return
+    if args.labels2 and args.labels == "none":
+        parser.error("--labels2 needs the first labels")
     _score(args, manifest)
+
+
+def _read_labels(path: str) -> dict:
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"ERROR: cannot read labels {path}: {exc}") from exc
 
 
 def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, manifest: dict, profile) -> None:
@@ -496,12 +647,13 @@ def _score(args: argparse.Namespace, manifest: dict) -> None:
         print_report(scores)
         print_costs(call_costs(chosen, role), role)
         if args.labels != "none":
-            path = args.labels or str(default_labels(manifest, role))
-            try:
-                labels = json.loads(Path(path).read_text(encoding="utf-8"))
-            except (OSError, ValueError) as exc:
-                raise SystemExit(f"ERROR: cannot read labels {path}: {exc}") from exc
-            print_labeled(labeled_summary(scores, labels))
+            labels = _read_labels(args.labels or str(default_labels(manifest, role)))
+            summary = labeled_summary(scores, labels)
+            print_labeled(summary)
+            if args.labels2:
+                second = _read_labels(args.labels2)
+                print_agreement(label_agreement(scores, labels, second))
+                print_score_pair(summary, labeled_summary(scores, second))
 
 
 if __name__ == "__main__":

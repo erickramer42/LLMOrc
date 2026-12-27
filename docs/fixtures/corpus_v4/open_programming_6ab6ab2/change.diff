@@ -1,0 +1,292 @@
+diff --git a/core/src/request_operation_steps.h b/core/src/request_operation_steps.h
+index 171c640dd..dd498cf06 100644
+--- a/core/src/request_operation_steps.h
++++ b/core/src/request_operation_steps.h
+@@ -148,7 +148,8 @@ inline uint32_t phase_of(const session_run& o)
+         return ECUIO_OPERATION_PHASE_PRECONDITIONS;
+     }
+     if (o.own == own_step::leaving ||
+-        (o.own == own_step::entered && o.r.at == run_stage::done)) {
++        ((o.own == own_step::entered || o.own == own_step::tried) &&
++         o.r.at == run_stage::done)) {
+         return ECUIO_OPERATION_PHASE_LEAVING;
+     }
+     switch (o.r.at) {
+@@ -306,6 +307,8 @@ inline void drop_word(ecuio_bound_channel& b, session_run& o)
+         return;
+     }
+     o.word_given = true;
++    b.hold_settle = false;
++    b.settle_held = false;
+     ecuio_conversation_report& r = b.conversation.report;
+     b.word_taken = o.p->level;
+     r.level = o.p->level;
+@@ -314,6 +317,17 @@ inline void drop_word(ecuio_bound_channel& b, session_run& o)
+     ++r.words_ended;
+ }
+ 
++inline bool retry_left(session_run& o, int64_t now_us)
++{
++    if (o.busy_since_us == 0) {
++        o.busy_since_us = now_us;
++    }
++    const int64_t most = o.p->retry_ms != 0  ? int64_t{o.p->retry_ms} * 1000
++                         : o.pending_us != 0 ? o.pending_us
++                                             : ECUIO_ENGINE_PENDING_WAIT_US;
++    return now_us - o.busy_since_us < most;
++}
++
+ /* A request of the run's own session offered as the channel's talk */
+ inline bool offer_own(session_run& o, ecuio_request_engine* e, uint8_t sid,
+                       uint8_t sub, int64_t now_us)
+@@ -324,6 +338,7 @@ inline bool offer_own(session_run& o, ecuio_request_engine* e, uint8_t sid,
+     t.len = 2;
+     t.echo = 2;
+     t.kind = ecuio_talk_kind::session;
++    t.pending_us = static_cast<int32_t>(o.pending_us);
+     if (ecuio_engine_offer_talk(e, o.channel, t, now_us) !=
+         ecuio_talk_offer::taken) {
+         return false;
+@@ -346,9 +361,21 @@ inline void own_settle(session_run& o, ecuio_request_engine* e, int64_t now_us)
+     if (end == ecuio_talk_end::answered) {
+         ecuio_engine_session_handed(e, o.channel, now_us);
+         o.own = own_step::entered;
++        o.busy_since_us = 0;
+         return;
+     }
+-    o.own = own_step::left;
++    const bool silent =
++        end == ecuio_talk_end::unanswered &&
++        now_us - o.entry_first_us < int64_t{o.p->entry_wait_ms} * 1000;
++    const bool busy = end == ecuio_talk_end::refused &&
++                      o.own_end.nrc == ECUIO_NRC_BUSY_REPEAT_REQUEST &&
++                      retry_left(o, now_us);
++    if (o.r.at == run_stage::enter && (silent || busy)) {
++        o.own = own_step::none;
++        o.pause_until_us = busy ? now_us + kBusyGapUs : 0;
++        return;
++    }
++    o.own = own_step::tried;
+     if (o.r.at == run_stage::enter) {
+         not_entered(o.r,
+                     end == ecuio_talk_end::refused  ? run_end::refused
+@@ -363,7 +390,7 @@ inline void own_settle(session_run& o, ecuio_request_engine* e, int64_t now_us)
+  * nothing is left to leave. */
+ inline bool own_leave(session_run& o, ecuio_request_engine* e, int64_t now_us)
+ {
+-    if (o.own == own_step::entered) {
++    if (o.own == own_step::entered || o.own == own_step::tried) {
+         const bool reset = o.p->leave == ECUIO_OPERATION_LEAVE_RESET;
+         if (offer_own(o, e, reset ? kEcuReset : ECUIO_SESSION_CONTROL,
+                       reset ? kHardReset : ECUIO_SESSION_DEFAULT, now_us)) {
+@@ -378,6 +405,93 @@ inline bool own_leave(session_run& o, ecuio_request_engine* e, int64_t now_us)
+     return true;
+ }
+ 
++inline void let_settle(ecuio_bound_channel& b)
++{
++    b.hold_settle = false;
++    if (b.settle_held) {
++        b.settle_held = false;
++        --b.ends_seen;
++    }
++}
++
++inline void step_pause(session_run& o, int64_t now_us)
++{
++    if (o.p->step_pause_ms != 0 && !o.step_paused) {
++        o.step_paused = true;
++        o.pause_until_us = now_us + int64_t{o.p->step_pause_ms} * 1000;
++    }
++}
++
++inline void word_end(ecuio_bound_channel& b, session_run& o, int64_t now_us)
++{
++    const ecuio_conversation_report& r = b.conversation.report;
++    const ecuio_unlock_state u = r.unlock;
++    if (u == ecuio_unlock_state::unlocked) {
++        ++o.unlocks;
++    }
++    if (u == ecuio_unlock_state::unlocked ||
++        u == ecuio_unlock_state::already_unlocked) {
++        b.hold_settle = false;
++        b.settle_held = false;
++        o.busy_since_us = 0;
++        entered(o.r);
++        step_pause(o, now_us);
++    } else if (ecuio_conversation_seed_retried(r) && retry_left(o, now_us)) {
++        o.word_given = false;
++        o.pause_until_us = now_us + kBusyGapUs;
++    } else {
++        let_settle(b);
++        not_entered(o.r, run_end::unlock_refused, r.nrc);
++    }
++}
++
++inline void give_word(ecuio_bound_channel& b, session_run& o, int64_t now_us)
++{
++    ecuio_conversation& v = b.conversation;
++    if (o.p->unlock_pause_ms != 0 && !o.unlock_paused) {
++        o.unlock_paused = true;
++        o.pause_until_us = now_us + int64_t{o.p->unlock_pause_ms} * 1000;
++        return;
++    }
++    const uint32_t k = ecuio_security::find_level(v.access, o.p->level);
++    const int64_t until =
++        k < v.access.count ? v.access.levels[k].wait_until_us : 0;
++    if (until > now_us && o.busy_since_us != 0) {
++        if (retry_left(o, until)) {
++            o.pause_until_us = until;
++            return;
++        }
++        o.word_given = true;
++        let_settle(b);
++        not_entered(o.r, run_end::unlock_refused,
++                    ecuio_security::kNrcDelayNotExpired);
++        return;
++    }
++    o.ends_at = v.report.words_ended;
++    if (ecuio_conversation_unlock(&v, o.p->level)) {
++        b.word_taken = o.p->level;
++        b.hold_settle = true;
++        o.word_given = true;
++    } else {
++        o.word_given = false;
++        drop_word(b, o);
++        not_entered(o.r, run_end::unlock_refused);
++    }
++}
++
++inline void enter_own(session_run& o, ecuio_request_engine* e, int64_t now_us)
++{
++    if (o.entry_first_us == 0) {
++        o.entry_first_us = now_us;
++    }
++    if (offer_own(o, e, ECUIO_SESSION_CONTROL, ECUIO_STEP_SESSION_PROGRAMMING,
++                  now_us)) {
++        o.own = own_step::entering;
++    } else {
++        not_entered(o.r, run_end::link_lost);
++    }
++}
++
+ /* The machine's enter: the plan's session entered through the engine's
+  * own step, then its level open. A level found open costs no attempt; a
+  * locked one is opened only by the word the start saved a mark for, and
+@@ -394,12 +508,14 @@ inline void enter(ecuio_session_t* s, session_run& o, ecuio_request_engine* e,
+     if (o.entering_us == 0) {
+         o.entering_us = now_us;
+     }
+-    const ecuio_engine_channel& ch = e->chans[o.channel];
++    ecuio_engine_channel& ch = e->chans[o.channel];
+     const bool programming =
+         session_wanted(o.r) == ECUIO_STEP_SESSION_PROGRAMMING;
++    ch.run_entry = false;
+     if (!programming && ch.session_step != ECUIO_SESSION_STATE_ENTERED) {
+         if (ecuio_engine_session_enter(e, o.channel) &&
+             now_us - o.entering_us <= kEnterMostUs) {
++            ch.run_entry = true;
+             return;
+         }
+         if (ch.session_step == ECUIO_SESSION_STATE_UNANSWERED) {
+@@ -415,50 +531,25 @@ inline void enter(ecuio_session_t* s, session_run& o, ecuio_request_engine* e,
+         entered(o.r); /* its identifiers, read with no unlock */
+         return;
+     }
+-    if (programming) {
+-        if (o.own == own_step::none) {
+-            if (offer_own(o, e, ECUIO_SESSION_CONTROL,
+-                          ECUIO_STEP_SESSION_PROGRAMMING, now_us)) {
+-                o.own = own_step::entering;
+-            } else {
+-                not_entered(o.r, run_end::link_lost);
+-            }
+-            return;
+-        }
++    if (programming && o.own == own_step::none) {
++        enter_own(o, e, now_us);
++        return;
+     }
+-    ecuio_conversation& v = b->conversation;
+     if (o.word_given) {
+-        if (v.report.words_ended == o.ends_at) {
+-            return; /* the attempt runs */
+-        }
+-        const ecuio_unlock_state u = v.report.unlock;
+-        if (u == ecuio_unlock_state::unlocked) {
+-            ++o.unlocks;
+-        }
+-        if (u == ecuio_unlock_state::unlocked ||
+-            u == ecuio_unlock_state::already_unlocked) {
+-            entered(o.r);
+-        } else {
+-            not_entered(o.r, run_end::unlock_refused, v.report.nrc);
++        if (b->conversation.report.words_ended != o.ends_at) {
++            word_end(*b, o, now_us);
+         }
+         return;
+     }
++    const ecuio_conversation& v = b->conversation;
+     const uint32_t k = ecuio_security::find_level(v.access, o.p->level);
+     const bool open = k < v.access.count && v.access.levels[k].unlocked;
+-    if (!o.marked) {
+-        if (open) {
+-            entered(o.r);
+-        } else {
+-            not_entered(o.r, run_end::unlock_refused);
+-        }
+-        return;
+-    }
+-    o.ends_at = v.report.words_ended;
+-    if (ecuio_conversation_unlock(&v, o.p->level)) {
+-        b->word_taken = o.p->level;
+-        o.word_given = true;
++    if (o.marked) {
++        give_word(*b, o, now_us);
++    } else if (open) {
++        entered(o.r);
++        step_pause(o, now_us);
+     } else {
+-        drop_word(*b, o);
+         not_entered(o.r, run_end::unlock_refused);
+     }
+ }
+@@ -509,6 +600,7 @@ inline void offer(session_run& o, ecuio_request_engine* e, const run_request& q,
+     t.kind = q.write ? ecuio_talk_kind::write
+              : ident ? ecuio_talk_kind::plain
+                      : ecuio_talk_kind::read;
++    t.pending_us = static_cast<int32_t>(o.pending_us);
+     if (ecuio_engine_offer_talk(e, o.channel, t, now_us) ==
+         ecuio_talk_offer::taken) {
+         o.out = true;
+@@ -708,6 +800,8 @@ inline void finish(ecuio_session_t* s, session_run& o, ecuio_request_engine* e,
+     if (!own_leave(o, e, now_us)) {
+         return; /* the hold stands until the session is left */
+     }
++    ecuio_engine_session_returned(e, o.channel);
++    e->chans[o.channel].run_entry = false;
+     e->operation_hold = false;
+     if (ecuio_bound_channel* b = ecuio_bound_channel_of(s, o.channel)) {
+         drop_word(*b, o);
+@@ -767,9 +861,20 @@ inline void functional_step(const ecuio_session_t* s, session_run& o,
+ {
+     const kernel& k = o.p->helper;
+     const int64_t every_us = int64_t{k.keepalive_ms} * 1000;
+-    if (o.quiet_out && !e->aside_due) {
++    const int64_t again_us = int64_t{k.quiet_every_ms} * 1000;
++    const int64_t settle_us = int64_t{o.p->settle_ms} * 1000;
++    if (o.quiet_out && !e->aside_due && o.quiet_next_us != 0 &&
++        now_us - o.quiet_first_us < int64_t{k.quiet_for_ms} * 1000) {
++        if (now_us >= o.quiet_next_us) {
++            aside(s, o, e, 0x10, k.quiet_session);
++            o.quiet_next_us =
++                (std::max)(o.quiet_next_us + again_us, now_us + 1);
++        }
++    } else if (o.quiet_out && !e->aside_due) {
+         o.quiet_out = false;
++        o.quiet_next_us = 0;
+         silence(o.r);
++        o.pause_until_us = settle_us != 0 ? now_us + settle_us : 0;
+         o.keep_at_us = k.quiet_keepalive != 0 ? now_us + every_us : 0;
+     }
+     if (o.r.at == run_stage::done) {

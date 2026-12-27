@@ -171,7 +171,7 @@ class PartContextTests(base.SplitTestCase):
         self.assertNotIn("elsewhere", kinds.spec(kinds.LARGE_DIFF_READ, "ld13")["instructions"])
         self.assertEqual(kinds.LARGE_DIFF_READ_VERSION, "ld15")
         self.assertEqual((worker_pool.POOL_PROMPT_VERSION, worker_pool.CACHE_ORDER_PROMPT_VERSION),
-                         ("wp9", "wp9-diff-first"))
+                         ("wp10-fence", "wp10-fence-diff-first"))
 
 
 class SplitClaimReviewTests(base.SplitReviewTests):
@@ -228,7 +228,7 @@ class SplitClaimReviewTests(base.SplitReviewTests):
         why, held = self.rows("`ticks` is set but `d_limit` is not in this diff, so nothing caps it.")
         self.assertEqual(why, [pr_rules.NO_HOLD])
         self.assertEqual(held, [])
-        self.assertEqual(pr_rules.REVIEW_RULES, "r19")
+        self.assertEqual(pr_rules.REVIEW_RULES, "r20")
 
 
 if __name__ == "__main__":

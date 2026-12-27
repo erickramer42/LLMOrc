@@ -270,7 +270,7 @@ def reapprove(board: Board, project: str, number: int, gh: Optional[GitHub] = No
         raise NotEligible(f"the review at {prior['head'][:12]} stands on a blocker a hosted "
                           "answer demoted or a blocker it holds: run pr-submit")
     if pr_rules.stale_rules(prior):
-        raise NotEligible(f"the review at {prior['head'][:12]} predates review rules {pr_rules.REVIEW_RULES}: "
+        raise NotEligible(f"the review at {prior['head'][:12]} predates review rules r{pr_rules.SETTLED_RULES}: "
                           "run pr-submit")
     if same and same[0]["review"]["event"] != APPROVE:
         kept = pr_patch_id.keep(board, proj, gh, number, head, same[2], prior, same[1])

@@ -1,0 +1,199 @@
+diff --git a/core/include/ecuio/plugin.h b/core/include/ecuio/plugin.h
+index cbfbbffab..9099682c5 100644
+--- a/core/include/ecuio/plugin.h
++++ b/core/include/ecuio/plugin.h
+@@ -347,6 +347,31 @@ static_assert(offsetof(ecuio_plugin_security_level_t, delay_ms) == 12,
+               "plugin security level delay_ms offset is ABI");
+ static_assert(offsetof(ecuio_plugin_security_level_t, flags) == 20,
+               "plugin security level flags offset is ABI");
++#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
++_Static_assert(sizeof(ecuio_plugin_conversation_t) == 64,
++               "ecuio_plugin_conversation_t size is ABI");
++_Static_assert(offsetof(ecuio_plugin_conversation_t, budget) == 40,
++               "plugin conversation budget offset is ABI");
++_Static_assert(sizeof(ecuio_plugin_conversation_ecu_t) == 64,
++               "ecuio_plugin_conversation_ecu_t size is ABI");
++_Static_assert(offsetof(ecuio_plugin_conversation_ecu_t, id) == 12,
++               "plugin conversation ecu id offset is ABI");
++_Static_assert(offsetof(ecuio_plugin_conversation_ecu_t, flags) == 44,
++               "plugin conversation ecu flags offset is ABI");
++_Static_assert(sizeof(ecuio_plugin_service_t) == 32,
++               "ecuio_plugin_service_t size is ABI");
++_Static_assert(offsetof(ecuio_plugin_service_t, subs) == 6,
++               "plugin service subs offset is ABI");
++_Static_assert(offsetof(ecuio_plugin_service_t, flags) == 20,
++               "plugin service flags offset is ABI");
++_Static_assert(sizeof(ecuio_plugin_security_level_t) == 40,
++               "ecuio_plugin_security_level_t size is ABI");
++_Static_assert(offsetof(ecuio_plugin_security_level_t, level) == 8,
++               "plugin security level level offset is ABI");
++_Static_assert(offsetof(ecuio_plugin_security_level_t, delay_ms) == 12,
++               "plugin security level delay_ms offset is ABI");
++_Static_assert(offsetof(ecuio_plugin_security_level_t, flags) == 20,
++               "plugin security level flags offset is ABI");
+ #endif
+ 
+ /* The conversation tier's part of plugin. ECUIO_ERR_NULL_ARGUMENT for a
+diff --git a/core/src/plugin_loader.h b/core/src/plugin_loader.h
+index 19b394262..bc8943dcb 100644
+--- a/core/src/plugin_loader.h
++++ b/core/src/plugin_loader.h
+@@ -143,9 +143,10 @@ struct placed {
+ placed placed_json(const std::string& prefix, const ecuio_json::Error& error);
+ 
+ /* Whether p is a path in a package: relative, forward slashes, no "."
+- * or ".." part, no empty part, 1 to ECUIO_PLUGIN_PATH_MAX printable
+- * ASCII bytes but backslash and colon. path_of reads one from v (what a
+- * view, as text_of's). */
++ * or ".." part, no empty part, no part a Windows device name in any case
++ * with any extension or ending in a dot, 1 to ECUIO_PLUGIN_PATH_MAX
++ * printable ASCII bytes but backslash and colon. path_of reads one from
++ * v (what a view, as text_of's). */
+ bool path_ok(const std::string& p);
+ const std::string& path_of(const Value& v, std::string_view what);
+ 
+diff --git a/core/src/plugin_manifest.cpp b/core/src/plugin_manifest.cpp
+index bfc7307c4..359086ce6 100644
+--- a/core/src/plugin_manifest.cpp
++++ b/core/src/plugin_manifest.cpp
+@@ -20,6 +20,34 @@
+ 
+ namespace ecuio_plugin_loader {
+ 
++namespace {
++
++/* Whether a part names a Windows device whatever its case and extension
++ * (con.json, NUL, com1.txt), or ends in a dot, which Windows drops: a
++ * host on Windows would open the device or another file */
++bool windows_reserved(const std::string& part)
++{
++    if (part.back() == '.') {
++        return true;
++    }
++    std::string stem = part.substr(0, part.find('.'));
++    for (char& c : stem) {
++        c = (c >= 'a' && c <= 'z') ? static_cast<char>(c - 'a' + 'A') : c;
++    }
++    static const char* const kDevices[] = {"CON", "PRN",    "AUX",
++                                           "NUL", "CONIN$", "CONOUT$"};
++    for (const char* d : kDevices) {
++        if (stem == d) {
++            return true;
++        }
++    }
++    return stem.size() == 4 &&
++           (stem.compare(0, 3, "COM") == 0 || stem.compare(0, 3, "LPT") == 0) &&
++           stem[3] >= '0' && stem[3] <= '9';
++}
++
++} // namespace
++
+ bool path_ok(const std::string& p)
+ {
+     if (p.empty() || p.size() > ECUIO_PLUGIN_PATH_MAX || p.front() == '/') {
+@@ -29,7 +57,8 @@ bool path_ok(const std::string& p)
+     for (size_t i = 0; i <= p.size(); ++i) {
+         if (i == p.size() || p[i] == '/') {
+             const std::string part = p.substr(start, i - start);
+-            if (part.empty() || part == "." || part == "..") {
++            if (part.empty() || part == "." || part == ".." ||
++                windows_reserved(part)) {
+                 return false;
+             }
+             start = i + 1;
+@@ -50,7 +79,8 @@ const std::string& path_of(const Value& v, std::string_view what)
+         refuse(v,
+                std::string(what) + " " + q(p) +
+                    " isn't a path in the package: relative, forward slashes, "
+-                   "no \".\" or \"..\" part");
++                   "no \".\" or \"..\" part, and no part a Windows device "
++                   "name (con, nul, com1, ...) or ending in a dot");
+     }
+     return p;
+ }
+@@ -440,7 +470,9 @@ void loader::read_files(const Value& root, const ecuio_plugin& p)
+             if (!path_ok(m.key)) {
+                 refuse(m, "file " + q(m.key) +
+                               " isn't a path in the package: relative, forward "
+-                              "slashes, no \".\" or \"..\" part");
++                              "slashes, no \".\" or \"..\" part, and no part a "
++                              "Windows device name (con, nul, com1, ...) or "
++                              "ending in a dot");
+             }
+             if (m.value.type == Type::object &&
+                 m.value.find("kind") != nullptr) {
+diff --git a/core/src/plugin_wrap.cpp b/core/src/plugin_wrap.cpp
+index ba9427912..0eb8d4503 100644
+--- a/core/src/plugin_wrap.cpp
++++ b/core/src/plugin_wrap.cpp
+@@ -143,8 +143,8 @@ void check_packed(const char* packed, size_t length, const char* prefix)
+     ecuio_plugin_free(p);
+     if ((info.tiers & ECUIO_PLUGIN_TIER_CONVERSATION) != 0) {
+         throw refusal{"the plugin has the conversation tier, which a put or "
+-                      "a drop doesn't carry over: change its folder and pack "
+-                      "it again"};
++                      "a drop doesn't carry over: change the variant in the "
++                      "plugin's folder, which Havne loads as it stands"};
+     }
+ }
+ 
+diff --git a/core/src/wasm_sandbox.cpp b/core/src/wasm_sandbox.cpp
+index daaf0aa12..c1a547ff3 100644
+--- a/core/src/wasm_sandbox.cpp
++++ b/core/src/wasm_sandbox.cpp
+@@ -3,6 +3,7 @@
+ 
+ #include "wasm_sandbox.h"
+ 
++#include "ecuio/plugin.h"
+ #include "wasm_export.h"
+ 
+ #include <atomic>
+@@ -10,11 +11,16 @@
+ #include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
++#include <memory>
+ #include <mutex>
+ #include <new>
+ 
+ namespace ecuio_wasm {
+ 
++/* ADR-0066: a manifest's budget lowers the sandbox's, never raises it */
++static_assert(BUDGET_DEFAULT == ECUIO_PLUGIN_BUDGET_MAX,
++              "the sandbox's default budget is the most a manifest takes");
++
+ namespace {
+ 
+ /* Each block the runtime takes starts with its size, so a free and the
+@@ -300,7 +306,20 @@ ecuio_status_t make_instance(const uint8_t* bytes, size_t n,
+             return ECUIO_ERR_INVALID_ARGUMENT;
+         }
+     }
+-    const check_result checked = check_module(bytes, n, wants, want_count);
++    /* The check judges a copy and the runtime loads that copy, so bytes
++     * the caller changes meanwhile never load unjudged; past the size
++     * bound the check refuses whatever they hold */
++    std::unique_ptr<uint8_t[]> copy;
++    const uint8_t* judged = bytes;
++    if (bytes != nullptr && n > 0 && n <= MODULE_MAX_BYTES) {
++        copy.reset(new (std::nothrow) uint8_t[n]);
++        if (!copy) {
++            return ECUIO_ERR_OUT_OF_MEMORY;
++        }
++        std::memcpy(copy.get(), bytes, n);
++        judged = copy.get();
++    }
++    const check_result checked = check_module(judged, n, wants, want_count);
+     if (!checked.ok) {
+         std::snprintf(why, REFUSAL_MAX, "%s", checked.why);
+         return ECUIO_ERR_LOAD_FAILED;
+@@ -311,7 +330,7 @@ ecuio_status_t make_instance(const uint8_t* bytes, size_t n,
+     if (i == nullptr) {
+         return ECUIO_ERR_OUT_OF_MEMORY;
+     }
+-    if (!build(i, bytes, n, wants, want_count, why)) {
++    if (!build(i, judged, n, wants, want_count, why)) {
+         unmake(i);
+         if (t_refused) {
+             why[0] = '\0';

@@ -1,0 +1,125 @@
+diff --git a/app/consentflow.cpp b/app/consentflow.cpp
+index 98c84b947..24d866e91 100644
+--- a/app/consentflow.cpp
++++ b/app/consentflow.cpp
+@@ -216,6 +216,42 @@ QString ConsentFlow::storePath(const char* name)
+            QString::fromLatin1(name);
+ }
+ 
++QStringList ConsentFlow::classesOf(const ecuio_plugin_t* plugin, uint32_t* set)
++{
++    *set = 0;
++    if (ecuio_plugin_consent_set(plugin, set) != ECUIO_OK || *set == 0) {
++        *set = ECUIO_CONSENT_SET_CONVERSATION;
++    }
++    QStringList out;
++    for (const auto& [bit, name] :
++         {std::pair{ECUIO_CONSENT_SET_CONVERSATION, "conversation"},
++          std::pair{ECUIO_CONSENT_SET_READ, "read"},
++          std::pair{ECUIO_CONSENT_SET_WRITE, "write"}}) {
++        if ((*set & bit) != 0) {
++            out << QString::fromLatin1(name);
++        }
++    }
++    return out;
++}
++
++QVariantList ConsentFlow::linesOf(uint32_t set, const QString& name,
++                                  const QString& version)
++{
++    QVariantList lines;
++    ecuio_consent_line_t l{};
++    l.struct_size = sizeof l;
++    for (uint32_t i = 0; ecuio_consent_line(set, i, &l) == ECUIO_OK; ++i) {
++        lines << QVariantMap{
++            {QStringLiteral("id"), qint64{l.id}},
++            {QStringLiteral("key"), QString::fromUtf8(l.key)},
++            {QStringLiteral("heading"), QString::fromUtf8(l.heading)},
++            {QStringLiteral("text"), filled(l.text, name, version)},
++            {QStringLiteral("action"),
++             (l.flags & ECUIO_CONSENT_LINE_ACTION) != 0}};
++    }
++    return lines;
++}
++
+ QVariantMap ConsentFlow::readScreen(const ecuio_plugin_t* plugin) const
+ {
+     ecuio_plugin_info_t info{};
+@@ -237,30 +273,21 @@ QVariantMap ConsentFlow::readScreen(const ecuio_plugin_t* plugin) const
+     terms.truncate(static_cast<qsizetype>(n));
+     const QString name = QString::fromUtf8(info.name);
+     const QString version = QString::fromUtf8(info.version);
+-    const uint32_t set = ECUIO_CONSENT_SET_CONVERSATION;
+-    QVariantList lines;
+-    ecuio_consent_line_t l{};
+-    l.struct_size = sizeof l;
+-    for (uint32_t i = 0; ecuio_consent_line(set, i, &l) == ECUIO_OK; ++i) {
+-        lines << QVariantMap{
+-            {QStringLiteral("id"), qint64{l.id}},
+-            {QStringLiteral("key"), QString::fromUtf8(l.key)},
+-            {QStringLiteral("heading"), QString::fromUtf8(l.heading)},
+-            {QStringLiteral("text"), filled(l.text, name, version)},
+-            {QStringLiteral("action"),
+-             (l.flags & ECUIO_CONSENT_LINE_ACTION) != 0}};
+-    }
++    uint32_t set = 0;
++    const QStringList classes = classesOf(plugin, &set);
++    const QVariantList lines = linesOf(set, name, version);
+     const QByteArray print = printOf(plugin);
+     return {{QStringLiteral("id"), QString::fromUtf8(info.id)},
+             {QStringLiteral("name"), name},
+             {QStringLiteral("version"), version},
+             {QStringLiteral("set"), qint64{set}},
+-            {QStringLiteral("classes"), QStringList{QStringLiteral("conversation")}},
++            {QStringLiteral("classes"), classes},
+             {QStringLiteral("lines"), lines},
+             {QStringLiteral("publisher"),
+-             QVariantMap{{QStringLiteral("name"), QString::fromUtf8(pub.name)},
+-                         {QStringLiteral("contact"), QString::fromUtf8(pub.contact)},
+-                         {QStringLiteral("license"), QString::fromUtf8(pub.license)}}},
++             QVariantMap{
++                 {QStringLiteral("name"), QString::fromUtf8(pub.name)},
++                 {QStringLiteral("contact"), QString::fromUtf8(pub.contact)},
++                 {QStringLiteral("license"), QString::fromUtf8(pub.license)}}},
+             {QStringLiteral("terms"), QString::fromUtf8(terms)},
+             {QStringLiteral("fingerprint"), QString::fromLatin1(print.toHex())},
+             {QStringLiteral("fingerprintShort"), shortPrint(print)},
+diff --git a/app/consentflow.h b/app/consentflow.h
+index 89b14fff0..49778b9b8 100644
+--- a/app/consentflow.h
++++ b/app/consentflow.h
+@@ -103,6 +103,11 @@ public:
+     // The store files' folder rule, the plugin store's: consent.json and
+     // security.json beside its plugins folder
+     static QString storePath(const char* name);
++    // plugin's consent classes ("conversation", "read", "write") and its
++    // lines, as its screen shows them
++    static QStringList classesOf(const ecuio_plugin_t* plugin, uint32_t* set);
++    static QVariantList linesOf(uint32_t set, const QString& name,
++                                const QString& version);
+ 
+     // GUI thread, before the connect thread
+     ConsentNeed needFor(const QString& uri, const QString& vehicleLabel);
+diff --git a/app/qml/ConsentButtons.qml b/app/qml/ConsentButtons.qml
+index f31ca4b78..8fa72ec2d 100644
+--- a/app/qml/ConsentButtons.qml
++++ b/app/qml/ConsentButtons.qml
+@@ -13,6 +13,7 @@ ColumnLayout {
+     // The consent screen's map (Bridge.consent.ask)
+     required property var ask
+     readonly property bool again: (ask.changed ?? ({})).version !== undefined
++    readonly property var classes: ask.classes ?? []
+     // A short window drops the two notes the buttons stand without
+     readonly property bool notes: !Theme.shortLayout
+     readonly property alias declineButton: decline
+@@ -26,7 +27,9 @@ ColumnLayout {
+         textFormat: Text.PlainText
+         objectName: "consentAllowLine"
+         visible: root.notes
+-        text: qsTr("Allow %1 %2 to talk to your car's modules.").arg(root.ask.name).arg(root.ask.version)
++        text: (classes.indexOf("write") >= 0 ? qsTr("Allow %1 %2 to unlock and write to your car's modules.")
++               : classes.indexOf("read") >= 0 ? qsTr("Allow %1 %2 to unlock and read your car's modules.")
++               : qsTr("Allow %1 %2 to talk to your car's modules.")).arg(root.ask.name).arg(root.ask.version)
+         color: Theme.text
+         wrapMode: Text.Wrap
+         Layout.fillWidth: true

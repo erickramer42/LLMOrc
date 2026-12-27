@@ -192,7 +192,7 @@ class ServiceTasks(unittest.TestCase):
                 run.assert_not_called()
                 self.assertTrue(all(name in text for name in expected))
         linux = schedule_os.plan("linux", "llmorch dispatch-fill havne", ["py", "fill"], None, Path("/r"), every=10)
-        self.assertEqual(linux.cron, "*/10 * * * * cd /r && flock -n /tmp/llmorch-dispatch-fill-havne.lock py fill "
+        self.assertEqual(linux.cron, f"*/10 * * * * {schedule_os.CRON_ENV}cd /r && flock -n /tmp/llmorch-dispatch-fill-havne.lock py fill "
                                      "# llmorch-job: llmorch dispatch-fill havne")
         self.assertIn("X-Llmorch-Name=llmorch dispatch-fill havne", dict(linux.files)["llmorch-dispatch-fill-havne.timer"])
         mac = plistlib.loads(dict(schedule_os.plan("macos", "llmorch mcp-http", ["py"], None, Path("/r"), every=5).files)[
