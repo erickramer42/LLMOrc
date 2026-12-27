@@ -5,9 +5,9 @@ The measurements from M-79: each prediction as registered, the result and the de
 ## M-79: A Screen of Ten Local Reviewer Models on Corpus v2
 
 Status: Registered 2026-12-26, before any sample. The run waits on a GPU night window (23:00 to 04:00) after this entry merges; the
-registration commit is cited on the Registered line below. The design is the one the pull request of `test/corpus-v2-model` (#298) proposed,
+squash commit on origin/dev that lands this entry is cited on the Registered line below in a follow-up once this lands. The design is the one the pull request of `test/corpus-v2-model` (#298) proposed,
 with n=5 per fixture and the early stop, as the owner decided 2026-12-26. No sample yet.
-Registered: 454fa2dae2652ce8040fe6f4bc15d1bad2d5bfcc
+Registered: pending
 
 Question: does any local model that fits a 12 GB GPU beat laguna-xs-2.1, the current reviewer, on corpus v2 under the combined local
 reader, at a lower wall time? Laguna's baseline is the control below (M-76's records). For scale only,
