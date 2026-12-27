@@ -15,6 +15,7 @@ from agent_tools import (
     mutants,
     precheck_caps,
     precheck_checks,
+    precheck_syntax,
     proc_tree,
     stale_pins,
     ui_screens,
@@ -575,7 +576,20 @@ def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] =
     results += generated_check(repo, base, head, run, generated or {})
     if tidy and _read(repo, TIDY_SCRIPT):
         results.append(tidy_check(repo, base, head, run, env, compile_db, soft))
+    if tidy:
+        syntax = precheck_syntax.check(repo, changed_files(run, repo, base, head), _databases(repo, compile_db), run,
+                                       env, Result)
+        if syntax:
+            results.append(syntax)
     return results
+
+
+def _databases(repo: str, compile_db: str) -> List[Path]:
+    """The project's compile_db file when it names one, else each compile database under the repo's build folders."""
+    if compile_db:
+        path = Path(compile_db).expanduser()
+        return [path if path.is_absolute() else Path(repo) / path]
+    return [Path(repo) / tree / DATABASE for tree in _trees(repo)]
 
 
 def caps_check(repo: str, base: str, head: str, run: Runner, opts: Optional[dict] = None) -> Optional[Result]:
