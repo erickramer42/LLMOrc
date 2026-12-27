@@ -70,7 +70,7 @@ squash commit on origin/dev that lands this entry is cited on the Registered lin
 decided 2026-12-26; it replaces the two proposals in the pull request bodies of #302 (removal quotes) and #306 (removed-line
 quotes and a kept removed-only pack), which were never registered, so neither has an entry (M-77 is the fixed-label drop test; no M-78
 entry exists). No sample yet.
-Registered: pending
+Registered: d4374dcbc4ca97672443d5f9198ea39da0aa69d6
 
 Question: on corpus v2, does either of two quote changes lift the combined local reader's stored recall over a control run in the same
 window? (1) Removal quotes, `LLMORCH_LOCAL_READER_REMOVAL_QUOTES=1`: M-19's rule that a removal-caused defect is quoted from the
