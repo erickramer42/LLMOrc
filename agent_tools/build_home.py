@@ -19,6 +19,8 @@ CACHE_ENV = "SCCACHE_DIR"
 class Home:
     root: Path
     trees: tuple
+    old_roots: tuple = ()
+    idle_days: float = 1.0
 
     def env(self) -> dict:
         return {CACHE_ENV: (self.root / CACHE).as_posix()}
@@ -32,7 +34,8 @@ def of(proj) -> Home | None:
     section = lane_config.build_home(proj)
     if not section:
         return None
-    return Home(Path(section["root"]).expanduser(), tuple(section["trees"]))
+    return Home(Path(section["root"]).expanduser(), tuple(section["trees"]),
+                tuple(Path(r).expanduser() for r in section.get("old_roots", [])), float(section.get("idle_days", 1)))
 
 
 def key(worktree) -> str:

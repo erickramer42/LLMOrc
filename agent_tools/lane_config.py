@@ -134,8 +134,9 @@ def tidy(proj) -> dict:
 
 def build_home(proj) -> dict:
     """The project's optional build_home section: root, the folder that holds the worktrees' build trees (under trees/) and
-    the compiler cache (sccache/), and trees, the folder names in a worktree that become links into it; empty when absent."""
-    section = _paths(proj, "build_home", "root", lists=("trees",))
+    the compiler cache (sccache/), trees, the folder names in a worktree that become links into it, old_roots, earlier
+    roots whose folders tidy offers for removal, and idle_days, how long such a folder must be unwritten (default 1); empty when absent."""
+    section = _paths(proj, "build_home", "root", numbers=("idle_days",), lists=("trees", "old_roots"))
     if not section:
         return {}
     if "root" not in section or "trees" not in section:

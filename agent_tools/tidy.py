@@ -51,6 +51,7 @@ class Plan:
     copies: tidy_copies.Copies | None = None
     orphans: list[tidy_copies.Orphan] = field(default_factory=list)
     copy_notes: list[str] = field(default_factory=list)
+    home: build_home.Home | None = None
 
 
 def _age(now: float, stamp: float) -> float:
@@ -184,12 +185,14 @@ def _orphan_items(proj, days: int, now: float, run) -> list[Item]:
             for kind, name, path, act, reason, builds in tidy_orphans.scan(proj.root, days, now, run)]
 
 
-def _build_items(proj, trees: list[Item]) -> list[Item]:
+def _build_items(proj, trees: list[Item], now: float, run) -> list[Item]:
     home = build_home.of(proj)
     if home is None:
         return []
     leaving = {i.path for i in trees if i.act and i.path}
-    return [Item("build", name, path, act, reason, "build") for name, path, act, reason, _ in tidy_builds.rows(home, leaving)]
+    items = [Item("build", name, path, act, reason, "build") for name, path, act, reason, _ in tidy_builds.rows(home, leaving)]
+    return items + [Item("build", name, path, act, reason, "oldbuild")
+                    for name, path, act, reason, _ in tidy_builds.old_rows(home, proj.root, now, run)]
 
 
 def out_folders(proj, tmp: str | None = None) -> list[Path]:
@@ -252,7 +255,8 @@ def plan(proj, run=None, now: float | None = None, days: int | None = None, forc
         answer = Plan(proj.name, proj.root, int(days or section.get("days", DAYS)), int(section.get("out_days", OUT_DAYS)))
         answer.items += _root_items(proj, answer.days, prune._rows(proj), now, run)
         trees, answer.note = _worktree_items(proj, answer.days, force, now, run, pulls, client_dir)
-        answer.items += trees + _orphan_items(proj, answer.days, now, run) + _build_items(proj, trees) + _out_items(proj, answer.out_days, now, tmp)
+        answer.items += trees + _orphan_items(proj, answer.days, now, run) + _build_items(proj, trees, now, run) + _out_items(proj, answer.out_days, now, tmp)
+        answer.home = build_home.of(proj)
         answer.copies = tidy_copies.of(proj)
         if answer.copies:
             found = tidy_copies.scan(answer.copies, proj.root, run, purge)
@@ -401,6 +405,21 @@ def apply_builds(answer: Plan) -> tuple[list[str], int]:
     return done, failed
 
 
+def apply_old_builds(answer: Plan, run=None, now: float | None = None) -> tuple[list[str], int]:
+    """Removes each marked old-root folder that is still idle and not a live worktree's link target, read again first."""
+    stop_writes.check("tidy apply old builds", answer.project)
+    run = run or subprocess.run
+    now = time.time() if now is None else now
+    done, failed = [], 0
+    for item in (i for i in answer.items if i.act and i.source == "oldbuild"):
+        try:
+            done.append(tidy_builds.remove_old(item.path, answer.home, answer.root, now, run))
+        except OSError as exc:
+            done.append(f"failed old build folder {item.name}: {exc}")
+            failed += 1
+    return done, failed
+
+
 def apply_copies(answer: Plan, run=None) -> tuple[list[str], int]:
     """Removes each orphan synced copy the plan marked (--orphans), each read against the worktree table again."""
     stop_writes.check("tidy apply copies", answer.project)
@@ -412,7 +431,8 @@ def apply_copies(answer: Plan, run=None) -> tuple[list[str], int]:
 def apply(answer: Plan, run=None, now: float | None = None, client_dir: Path | None = None) -> tuple[list[str], int]:
     lines, failed = [], 0
     for got, bad in (apply_root(answer, run), apply_out(answer, now), apply_worktrees(answer, run, now, client_dir),
-                     apply_copies(answer, run), tidy_orphans.apply(answer, run), apply_builds(answer)):
+                     apply_copies(answer, run), tidy_orphans.apply(answer, run), apply_builds(answer),
+                     apply_old_builds(answer, run, now)):
         lines += got
         failed += bad
     return lines, failed
