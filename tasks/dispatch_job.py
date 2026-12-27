@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import BinaryIO, Callable, List, NamedTuple, Optional, Tuple
 
-from agent_tools import brief, brief_deep, mutants, test_lock, turn_route
+from agent_tools import brief, brief_deep, mutants, posix_ps, test_lock, turn_route
 from tasks import dispatch_budget, dispatch_docs, dispatch_env, dispatch_pool, dispatch_readback, dispatch_state
 from tasks.dispatch_config import Config
 from tasks.dispatch_env import Files
@@ -963,7 +963,7 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
     monitor = dispatch_budget.Monitor(dict(cfg.budgets), clock(), dispatch_budget.price_of(cfg.prices, rec["model"]))
     with log.open("wb") as out:
         proc = popen(command, cwd=str(tree), env=env(cfg, lane, files), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                     stderr=subprocess.STDOUT)
+                     stderr=subprocess.STDOUT, **dispatch_budget.own_session())
         try:
             contain(proc)
         except Exception as exc:
@@ -984,8 +984,8 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
     return Client(proc.returncode, trip, monitor.tokens, monitor.cache_read, monitor.cost_est, monitor.waited_min(clock()))
 
 
-def free_gb() -> Optional[float]:
-    """The machine's free memory in GB, or None when it cannot be read."""
+def free_gb(proc: Path = Path("/proc/meminfo"), run: Callable = subprocess.run) -> Optional[float]:
+    """The machine's free memory in GB (/proc/meminfo, else vm_stat on macOS), or None when it cannot be read."""
     if sys.platform == "win32":
         import ctypes
 
@@ -998,10 +998,4 @@ def free_gb() -> Optional[float]:
         if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
             return None
         return status.avail / 2 ** 30
-    try:
-        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
-            if line.startswith("MemAvailable:"):
-                return int(line.split()[1]) / 2 ** 20
-    except (OSError, ValueError):
-        pass
-    return None
+    return posix_ps.available_gb(proc, run)

@@ -428,7 +428,7 @@ class ImportTests(CoordCase):
     ALLOWED = {"__main__", "plugin", "plugin.hooks", "plugin.hooks.common", "tasks", "tasks.projects", "tasks.route_rules",
                "tasks.router", "tasks.pipe_inbox", "plugin.coord_text", "tasks.root_files", "plugin.hooks.lane_session",
                "tasks.skills_config", "tasks.sweeps_rule", "tasks.hidden_console", "tasks.lane_docs", "tasks.profile_pin",
-               "tasks.projects_ask", "tasks.projects_coordination", "plugin.hooks.self_serve", "plugin.hooks.prompt_alert", "plugin.hooks.shell_text", "plugin.hooks.shell_scan", "plugin.hooks.shell_code","plugin.hooks.last_good", "plugin.hooks.start_gate",
+               "tasks.projects_ask", "tasks.projects_coordination", "plugin.hooks.self_serve", "plugin.hooks.prompt_alert", "plugin.hooks.shell_text", "plugin.hooks.shell_scan", "plugin.hooks.shell_code", "plugin.hooks.shell_commands","plugin.hooks.last_good", "plugin.hooks.start_gate",
                "plugin.hooks.deny_rules", "plugin.hooks.deny_commands", "plugin.hooks.deny_hook", "deny_hook_entry",
                "plugin.hooks.dispatch_live"}
 

@@ -229,6 +229,20 @@ class PullTestCase(BoardTestCase):
         _git(root, "commit", "-qam", "a fix")
         return _git(root, "rev-parse", "HEAD")
 
+    def pad(self) -> None:
+        """Three more lines in the pull request, so a two-line edit is under half of it and reads as a delta."""
+        self.head = self.fake.pull["head"]["sha"] = self.commit_on(self.head, "core/a.cpp",
+                                                                   "int f = 1;\nint g = 2;\nint h = 3;\n")
+
+    def fix_on(self, start):
+        """A commit after start that rewrites the line blocker() quotes as `int fixed = 1;`, so a `fixed` answer quoting it is true."""
+        root = self.tmp / "proj"
+        _git(root, "checkout", "-q", "-B", "fix", start)
+        target = root / "core" / "a.cpp"
+        target.write_text(target.read_text(encoding="utf-8").replace(NEW_LINE, "int fixed = 1;"), encoding="utf-8")
+        _git(root, "commit", "-qam", "a fix")
+        return _git(root, "rev-parse", "HEAD")
+
     def unchecked_out(self, parent):
         """A commit after parent, with its tree, that no checkout is at."""
         return _git(self.tmp / "proj", "commit-tree", f"{parent}^{{tree}}", "-p", parent,

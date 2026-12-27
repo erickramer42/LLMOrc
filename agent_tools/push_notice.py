@@ -3,11 +3,11 @@
 import ctypes
 import os
 import re
-import sys
+import subprocess
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from agent_tools import lane_status, precheck
+from agent_tools import lane_status, posix_ps, precheck
 from tasks import pipe_inbox, pr_notify
 from tasks.board import Board, records_dir
 
@@ -47,9 +47,9 @@ def _windows_table() -> Table:
     return table
 
 
-def _proc_table() -> Table:
+def _proc_table(proc: Path = Path("/proc")) -> Table:
     table: Table = {}
-    for folder in Path("/proc").iterdir():
+    for folder in proc.iterdir():
         if not folder.name.isdigit():
             continue
         try:
@@ -63,11 +63,14 @@ def _proc_table() -> Table:
     return table
 
 
-def process_table() -> Table:
-    """{pid: (parent pid, program name)} of the running processes; empty where this platform has no reader."""
+def process_table(proc: Path = Path("/proc"), run: Callable = subprocess.run) -> Table:
+    """{pid: (parent pid, program name)} of the running processes, from /proc, else (macOS, the BSDs) from ps; empty where
+    neither can be read."""
     if os.name == "nt":
         return _windows_table()
-    return _proc_table() if sys.platform.startswith("linux") else {}
+    if posix_ps.has_proc(proc):
+        return _proc_table(proc)
+    return posix_ps.table(run)
 
 
 def is_git(name: str) -> bool:

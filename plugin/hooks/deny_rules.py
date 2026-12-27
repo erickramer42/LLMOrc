@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
-from plugin.hooks import common, dispatch_live, last_good, shell_text
+from plugin.hooks import common, dispatch_live, last_good, shell_commands, shell_text
 from plugin.hooks.deny_hook import plain_read
 from tasks import profile_pin
 from tasks.projects import ProjectError
@@ -637,8 +637,10 @@ def _live(rule: Rule, texts: Tuple[str, ...], live_on: Optional[LiveOn]) -> Opti
 
 def hits(rules: List[Rule], data: dict, live_on: Optional[LiveOn] = None) -> List[Rule]:
     """The rules a call hits; a shell command is matched as written and as the shell reads its escapes, a hit in either
-    counting, and one left open hits UNREAD (DEEP when nested too deep) when any rule reads its tool. A shell command
-    over a size limit hits that limit's rule alone, matched against no other."""
+    counting, and one left open hits UNREAD (DEEP when nested too deep) when any rule reads its tool. A rule anchored
+    where a command starts is matched on the canonical line of each simple command too (shell_commands), so a keyword,
+    assignment or wrapper before the command does not hide it. A shell command over a size limit hits that limit's rule
+    alone, matched against no other."""
     tool = data.get("tool_name", "")
     given = subject(tool, common.tool_input(data))
     job = bool(os.environ.get(JOB_ENV, "").strip())
@@ -651,8 +653,10 @@ def hits(rules: List[Rule], data: dict, live_on: Optional[LiveOn] = None) -> Lis
     if over is not None:
         return [DEEP if reading.deep else over]
     here = common.text(data.get("cwd")).replace("\\", "/")
-    found = [r for r in live if _hit(r, reading.texts, given) and (r.cwd is None or r.cwd.search(here))]
-    found = [r for r in (_live(f, reading.texts, live_on) for f in found) if r is not None]
+    lines = shell_commands.lines(reading.texts, tool == "PowerShell") if shell else ()
+    seen = lambda r: reading.texts + lines if lines and shell_commands.anchored(r.match) else reading.texts  # noqa: E731
+    found = [r for r in live if _hit(r, seen(r), given) and (r.cwd is None or r.cwd.search(here))]
+    found = [r for r in (_live(f, seen(f), live_on) for f in found) if r is not None]
     if live and not reading.closed:
         found.append(DEEP if reading.deep else UNREAD)
     return [r for r in found if not (r.unless_clean and paths_clean(given, common.text(data.get("cwd")), tool == "PowerShell"))]

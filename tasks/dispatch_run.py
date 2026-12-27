@@ -66,7 +66,7 @@ def detach(cfg: Config, args: List[str], log: Path, popen: Callable = subprocess
     with log.open("ab") as out:
         def start(flags: int):
             return popen(argv, cwd=str(root or REPO_ROOT), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
-                         creationflags=flags, close_fds=True, env=env)
+                         creationflags=flags, close_fds=True, env=env, **dispatch_detach.session_keywords())
         try:
             proc = start(hidden_console.flags(new_group=True, breakaway=True))
         except PermissionError:
