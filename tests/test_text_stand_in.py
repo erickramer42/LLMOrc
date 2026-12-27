@@ -167,6 +167,17 @@ class StandIns(PullTestCase):
         self.assertIn(f"the REQUEST_CHANGES review at {HA[:12]} is held for its text",
                       text_stand_in.refusal_or_hold(records, "demo", 5, self.head_record(HA)))
 
+    def test_a_failed_first_write_keeps_the_standing_blockers_for_the_next_full_read(self):
+        self.save(HA)
+        proj = pr_review.github_project(self.board, "demo")
+        held = self.held(REQUEST_CHANGES)
+        held.items = [{"id": "b1", "claim": "a standing blocker"}]
+        with mock.patch.object(pr_review, "_save", side_effect=PermissionError(13, "in use")):
+            pr_watch._text_held(self.board, proj, {"number": 5, "head": HA}, held)
+        text_stand_in.keeper(self.board, "owner/demo", 5)(post_text.entry(self.board.dir.parent, "demo", 5))
+        record = self.head_record(HA)
+        self.assertEqual(text_stand_in.held(record)["standing"], held.items)
+
     def test_a_pass_at_another_head_keeps_the_hold_while_the_stand_in_cannot_be_written(self):
         self.unwritten_hold()
         records = self.board.dir.parent

@@ -88,7 +88,9 @@ def keeper(board, repo: str, number: int) -> Callable[[dict], None]:
             raise ValueError(f"{path.name} is not a review record")
         if held(record) or post_text.superseded(record, found):
             return
-        keep(record, event, what, found.get("standing"), pr_review._now(), rules=str(found.get("review_rules") or ""))
+        items = found.get("items")
+        keep(record, event, what, found.get("standing"), pr_review._now(),
+             items if isinstance(items, list) else None, rules=str(found.get("review_rules") or ""))
         pr_review._save(path, record)
     return write
 
