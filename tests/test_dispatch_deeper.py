@@ -344,6 +344,41 @@ class RecordRaces(Base):
         remove.assert_not_called()
         self.assertIn(f"x: worktree kept: a running round uses {tree}", self.said)
 
+    def test_the_status_sweep_reads_github_before_the_start_lock_and_disposes_only_from_the_records_read_under_it(self):
+        tree = str(self.tree)
+        self.keep(job(state="draft", pr=7, head=HEAD, worktree=tree))
+        held, reads = [], []
+        real = dispatch_state.start_lock
+
+        @contextlib.contextmanager
+        def lock(state_dir, *args, **kw):
+            with real(state_dir, *args, **kw):
+                held.append(True)
+                try:
+                    yield
+                finally:
+                    held.pop()
+
+        hub = mock.Mock()
+        hub.view.side_effect = lambda n: reads.append(bool(held)) or {"state": "MERGED"}
+        with mock.patch.object(dispatch_state, "start_lock", lock), mock.patch.object(dispatch_state, "reap_lost", return_value=[]), \
+                mock.patch("tasks.dispatch_source.settle", return_value=None), mock.patch("tasks.dispatch_job.remove_worktree") as remove:
+            dispatch.status(self.cfg, self.said.append, hub=hub)
+        self.assertEqual(reads, [False])
+        remove.assert_called_once()
+
+    def test_the_status_sweep_does_not_dispose_a_record_that_ended_between_its_read_and_the_lock(self):
+        tree = str(self.tree)
+        self.keep(job(state="draft", pr=7, head=HEAD, worktree=tree))
+        hub = mock.Mock()
+        hub.view.return_value = {"state": "MERGED"}
+        with self.meanwhile(job(state="dropped", pr=7, head=HEAD, worktree=tree, ended="2026-01-01T00:00:00+00:00")), \
+                mock.patch.object(dispatch_state, "reap_lost", return_value=[]), \
+                mock.patch("tasks.dispatch_source.settle", return_value=None), mock.patch("tasks.dispatch_job.remove_worktree") as remove:
+            dispatch.status(self.cfg, self.said.append, hub=hub)
+        remove.assert_not_called()
+        self.assertEqual(dispatch_state.latest(self.disk(), "x")["state"], "dropped")
+
 
 def setUpModule():
     dispatch_fakes.unguarded()
