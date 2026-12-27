@@ -1,0 +1,99 @@
+diff --git a/core/src/core_operation.cpp b/core/src/core_operation.cpp
+index ec83bd324..c3e2623a1 100644
+--- a/core/src/core_operation.cpp
++++ b/core/src/core_operation.cpp
+@@ -406,6 +406,7 @@ void arm(ecuio_session_t* s, session_run& o, const plan& p,
+     o.closing_visit_until_us = 0;
+     o.closing_left_us = 0;
+     o.closing_keep_us = 0;
++    o.closing_burst_us = 0;
+     o.closing_floor_us = 0;
+     o.closing_hold_from_us = o.closing_hold_next_us = 0;
+     o.closing_hold_done = false;
+diff --git a/core/src/operation_session.h b/core/src/operation_session.h
+index a5d5ec9e8..51167c590 100644
+--- a/core/src/operation_session.h
++++ b/core/src/operation_session.h
+@@ -179,6 +179,7 @@ struct session_run {
+     int64_t closing_visit_until_us = 0;
+     int64_t closing_left_us = 0;
+     int64_t closing_keep_us = 0;
++    int64_t closing_burst_us = 0;
+     int64_t closing_look_from_us = 0;
+     int64_t closing_look_due_us = 0;
+     int64_t closing_floor_us = 0;
+diff --git a/core/src/request_operation.h b/core/src/request_operation.h
+index 6f3d8afc8..53f8e744e 100644
+--- a/core/src/request_operation.h
++++ b/core/src/request_operation.h
+@@ -58,6 +58,7 @@ inline void quiet_begin(ecuio_session_t* s, session_run& o,
+                         int64_t now_us)
+ {
+     aside(s, o, e, q.bytes[0], q.bytes[1]);
++    o.closing_burst_us = now_us;
+     o.quiet_out = true;
+     o.quiet_first_us = now_us;
+     o.quiet_next_us = o.p->helper.quiet_every_ms != 0
+diff --git a/core/src/request_operation_closing_modules.h b/core/src/request_operation_closing_modules.h
+index 74419392e..f82fcd1eb 100644
+--- a/core/src/request_operation_closing_modules.h
++++ b/core/src/request_operation_closing_modules.h
+@@ -233,9 +233,13 @@ inline bool closing_wakes(const session_run& o, uint32_t m)
+ 
+ inline int64_t closing_s3_us(const session_run& o)
+ {
+-    const int64_t kept =
+-        o.closing_keep_us != 0 ? o.closing_keep_us : o.closing_left_us;
+-    return kept + kClosingS3FloorUs;
++    const int64_t last = (std::max)(o.closing_keep_us, o.closing_burst_us);
++    return (std::max)(last, o.closing_left_us) + kClosingS3FloorUs;
++}
++
++inline bool closing_burst_held(const session_run& o, int64_t now_us)
++{
++    return o.closing_burst_us != 0 && now_us < closing_s3_us(o);
+ }
+ 
+ inline bool closing_held_by_burst(const session_run& o, int64_t now_us)
+diff --git a/core/src/request_operation_steps.h b/core/src/request_operation_steps.h
+index b416353ef..b2edd537d 100644
+--- a/core/src/request_operation_steps.h
++++ b/core/src/request_operation_steps.h
+@@ -823,7 +823,7 @@ inline void finish(ecuio_session_t* s, session_run& o, ecuio_request_engine* e,
+                    int64_t now_us)
+ {
+     if ((o.own == own_step::none || o.own == own_step::left) &&
+-        closing_done(o)) {
++        closing_done(o) && !closing_burst_held(o, now_us)) {
+         e->operation_hold = false;
+         e->closing_quiet = false;
+     }
+@@ -834,7 +834,7 @@ inline void finish(ecuio_session_t* s, session_run& o, ecuio_request_engine* e,
+     if (!own_leave(o, e, now_us)) {
+         return; /* the hold stands until the session is left */
+     }
+-    if (closing_due(s, o, e, now_us)) {
++    if (closing_due(s, o, e, now_us) || closing_burst_held(o, now_us)) {
+         return;
+     }
+     ecuio_engine_session_returned(e, o.channel);
+@@ -887,10 +887,17 @@ inline void functional_step(const ecuio_session_t* s, session_run& o,
+     const int64_t every_us = int64_t{k.keepalive_ms} * 1000;
+     const int64_t again_us = int64_t{k.quiet_every_ms} * 1000;
+     const int64_t settle_us = int64_t{o.p->settle_ms} * 1000;
+-    if (o.quiet_out && !e->aside_due && o.quiet_next_us != 0 &&
+-        now_us - o.quiet_first_us < int64_t{k.quiet_for_ms} * 1000) {
++    if (o.quiet_out && (o.r.at == run_stage::done || o.r.canceled)) {
++        o.quiet_out = false;
++        o.quiet_next_us = 0;
++        if (o.r.at == run_stage::quiet) {
++            silence(o.r);
++        }
++    } else if (o.quiet_out && !e->aside_due && o.quiet_next_us != 0 &&
++               now_us - o.quiet_first_us < int64_t{k.quiet_for_ms} * 1000) {
+         if (now_us >= o.quiet_next_us) {
+             aside(s, o, e, 0x10, k.quiet_session);
++            o.closing_burst_us = now_us;
+             o.quiet_next_us =
+                 (std::max)(o.quiet_next_us + again_us, now_us + 1);
+         }

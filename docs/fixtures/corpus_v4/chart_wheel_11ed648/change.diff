@@ -1,0 +1,215 @@
+diff --git a/app/CMakeLists.txt b/app/CMakeLists.txt
+index 3caf86e46..b86e92aef 100644
+--- a/app/CMakeLists.txt
++++ b/app/CMakeLists.txt
+@@ -75,6 +75,7 @@ qt_add_qml_module(app_ui
+         qml/BarGauge.qml
+         qml/ShiftLightBar.qml
+         qml/SignalFilterBar.qml
++        qml/DoubleTapHandler.qml
+ )
+ 
+ target_include_directories(app_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+diff --git a/app/qml/DoubleTapHandler.qml b/app/qml/DoubleTapHandler.qml
+new file mode 100644
+index 000000000..d23a90fc2
+--- /dev/null
++++ b/app/qml/DoubleTapHandler.qml
+@@ -0,0 +1,40 @@
++// File/layer: app/qml/DoubleTapHandler.qml | Qt6 Quick, UI layer
++// Testing: test_qml (tests/qml/tst_phone.qml): two taps on Live's chart
++//          a little apart within the interval toggle it, two far apart
++//          or past the interval don't, two clicks a little apart do; the
++//          viewer's chart and splitter and Live's splitter through it too.
++
++import QtQuick
++
++// A TapHandler whose double tap allows a thumb's drift. Qt's own
++// doubleTapped takes two touches as a double only within about 11
++// logical px of each other, closer than a thumb's two taps land; this
++// counts a tap within the double-click interval and kDoubleTapSlop of
++// the one before. The handler's tapped still fires for
++// every tap, so a page can use both
++TapHandler {
++    id: handler
++
++    signal doubleTap
++
++    // Android's double-tap slop is 100 dp; this is less, so two taps
++    // meant for different places on a chart stay two taps
++    readonly property real kDoubleTapSlop: 40
++
++    property double lastTapMs: -1
++    property point lastTapAt: Qt.point(0, 0)
++
++    onTapped: eventPoint => {
++        const now = Date.now()
++        const at = eventPoint.scenePosition
++        if (lastTapMs >= 0 && now - lastTapMs <= Application.styleHints.mouseDoubleClickInterval
++                && Math.hypot(at.x - lastTapAt.x, at.y - lastTapAt.y) <= kDoubleTapSlop) {
++            // A third tap starts afresh
++            lastTapMs = -1
++            handler.doubleTap()
++        } else {
++            lastTapMs = now
++            lastTapAt = at
++        }
++    }
++}
+diff --git a/app/qml/LiveViewPage.qml b/app/qml/LiveViewPage.qml
+index e8ea17381..3c8280206 100644
+--- a/app/qml/LiveViewPage.qml
++++ b/app/qml/LiveViewPage.qml
+@@ -12,8 +12,13 @@
+ //          app's window at the test phone's size (tests/qml/tst_phone.qml),
+ //          the chart maximized by shape and on request, the splitter's
+ //          share and the window's steps (stepWindow, which a pinch and
+-//          the wheel call) there too (the drag itself, the double-click and F are
+-//          manual smoke: run-havne at 384 x 832 and 832 x 384);
++//          the wheel call; the wheel a step per notch, a notch's parts
++//          added up, a sideways scroll none) there too, and a double tap
++//          on the chart or the splitter (DoubleTapHandler.qml: taps or
++//          clicks a little apart within the interval) as well; F toggling
++//          the chart, and typed into the filter staying a letter of it, by
++//          tst_liveview.qml (the drag itself is manual smoke: run-havne at
++//          384 x 832 and 832 x 384);
+ //          the drawing itself, sharp under zoom, is verified manually
+ //          (docs/testing.md).
+ 
+@@ -438,8 +443,8 @@ Page {
+                 }
+             }
+             // A double-click or double-tap maximizes it, or gives the list
+-            // back
+-            TapHandler { onDoubleTapped: root.toggleMaximized() }
++            // back; the two taps of a thumb may land a little apart
++            DoubleTapHandler { objectName: "chartDoubleTap"; onDoubleTap: root.toggleMaximized() }
+             // Fingers spreading show a shorter window, closing a longer
+             // one: a step each time the scale moves by kPinchStep since the
+             // last step, so one pinch can cross several windows
+@@ -462,12 +467,26 @@ Page {
+                     }
+                 }
+             }
+-            // The wheel the same way: up a shorter window, down a longer one
++            // The wheel the same way, a step per notch: up a shorter
++            // window, down a longer one. A high-resolution wheel or a
++            // touchpad sends a notch's 120 in parts, so they add up here,
++            // the remainder kept for the next event; turning the other way
++            // starts afresh, and a sideways scroll steps nothing
+             WheelHandler {
+                 target: null
++                property int pending: 0
+                 onWheel: event => {
+-                    if (event.angleDelta.y !== 0)
+-                        root.stepWindow(event.angleDelta.y > 0 ? -1 : 1)
++                    const dy = event.angleDelta.y
++                    if (dy === 0)
++                        return
++                    if ((pending > 0) !== (dy > 0))
++                        pending = 0
++                    pending += dy
++                    while (Math.abs(pending) >= 120) {
++                        const up = pending > 0
++                        root.stepWindow(up ? -1 : 1)
++                        pending -= up ? 120 : -120
++                    }
+                 }
+             }
+         }
+@@ -505,6 +524,6 @@ Page {
+                                                          / column.height)
+             }
+         }
+-        TapHandler { onDoubleTapped: liveSettings.listShare = -1 }
++        DoubleTapHandler { onDoubleTap: liveSettings.listShare = -1 }
+     }
+ }
+diff --git a/app/qml/LogPage.qml b/app/qml/LogPage.qml
+index 3cce44a47..c44c47a7f 100644
+--- a/app/qml/LogPage.qml
++++ b/app/qml/LogPage.qml
+@@ -7,9 +7,9 @@
+ //          view; either order button, and Latest, at the newest
+ //          row from a scrolled view (the top newest-first, the end
+ //          oldest-first); a row selected by a tap and a range by a
+-//          shift-click, copied by Copy (test_selectedFramesAreCopied;
+-//          the model's side, BridgeTest.FrameLogSelectionFollowsItsFrames;
+-//          Ctrl+C manual smoke); the paused status with and without a
++//          shift-click, copied by Copy (test_selectedFramesAreCopied)
++//          and by Ctrl+C (test_ctrlCCopiesTheSelectedFrames); the model's
++//          side, BridgeTest.FrameLogSelectionFollowsItsFrames; the paused status with and without a
+ //          recording under way (test_pausedSaysWhereNewFramesGo); the link lines in each link state
+ //          (tests/qml/tst_linkhealth.qml). The frame table: render
+ //          verified manually; the arbId column by the smoke
+diff --git a/app/qml/RecordingsPage.qml b/app/qml/RecordingsPage.qml
+index ec7dc381a..cf40ab04f 100644
+--- a/app/qml/RecordingsPage.qml
++++ b/app/qml/RecordingsPage.qml
+@@ -3,7 +3,8 @@
+ //          Bridge.recentRecordings, a recording that ends joining it, Replay
+ //          handing its URI on, Open reaching the viewer (signals, the
+ //          default plotted, the chart's series over the view), the cursor's
+-//          readout, pan and zoom kept inside the recording, the columns
++//          readout, pan and zoom kept inside the recording, the wheel's
++//          zoom by its share of a notch and none sideways, the columns
+ //          on their grid from time 0 through a pan, a second
+ //          recording overlaid and aligned (starts, UTC, a marker, a rise or
+ //          fall), a finding's row centering the view, the signal rows'
+@@ -11,8 +12,10 @@
+ //          the stretch in view, a refused folder's error, back to the list;
+ //          every item inside a phone's width (tst_phone.qml), maximized
+ //          on its side with the cursor's strip, then restored and scrolled
+-//          to its end (tst_phone.qml; the splitter's drag, the
+-//          double-click and F are manual smoke, and the phone's run).
++//          to its end, and a double tap on the chart or its splitter
++//          (DoubleTapHandler.qml: taps a little apart within the interval)
++//          (tst_phone.qml; the splitter's drag and F are manual smoke, and
++//          the phone's run).
+ //          RecordingView
+ //          itself: test_bridge (RecordingViewTest); the chart's layout:
+ //          tst_chartlayout.qml; the drawing is manual smoke (docs/testing.md).
+@@ -75,6 +78,7 @@ Page {
+         category: "recordings"
+         property real chartHeight: -1
+     }
++    property alias chartHeight: viewerSettings.chartHeight
+ 
+     // The part of the axis in view, in ms since the recording started
+     // (before it too, with a compared recording that starts earlier), and
+@@ -1176,15 +1180,22 @@ Page {
+                     lastScale = activeScale
+                 }
+             }
++            // A notch (120) in shows 0.8 of the span, out 1.25; a
++            // high-resolution wheel's or a touchpad's parts of a notch zoom
++            // by their share of it, and a sideways scroll doesn't zoom
+             WheelHandler {
+                 target: null
+-                onWheel: event => root.zoomAt(root.timeAt(event.x), event.angleDelta.y > 0 ? 0.8 : 1.25)
++                onWheel: event => {
++                    const dy = event.angleDelta.y
++                    if (dy !== 0)
++                        root.zoomAt(root.timeAt(event.x), Math.pow(0.8, dy / 120))
++                }
+             }
+-            TapHandler {
++            DoubleTapHandler {
+                 onTapped: (eventPoint, button) => root.setCursor(root.timeAt(eventPoint.position.x))
+                 // A double-click or double-tap maximizes it, or gives the
+-                // signals back
+-                onDoubleTapped: root.toggleMaximized()
++                // signals back; the two taps of a thumb may land a little apart
++                onDoubleTap: root.toggleMaximized()
+             }
+ 
+             ListView {
+@@ -1264,7 +1275,7 @@ Page {
+                         viewerSettings.chartHeight = Math.max(200, startHeight + activeTranslation.y)
+                 }
+             }
+-            TapHandler { onDoubleTapped: viewerSettings.chartHeight = -1 }
++            DoubleTapHandler { onDoubleTap: viewerSettings.chartHeight = -1 }
+         }
+ 
+         Label {

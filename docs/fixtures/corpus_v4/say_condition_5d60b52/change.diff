@@ -1,0 +1,323 @@
+diff --git a/cli/condition_lines.h b/cli/condition_lines.h
+index 10f85dac2..73ee28c3a 100644
+--- a/cli/condition_lines.h
++++ b/cli/condition_lines.h
+@@ -168,6 +168,8 @@ inline const char* condition_why_word(uint32_t why)
+         return "no_link";
+     case ECUIO_CONDITION_WHY_NO_CHECK:
+         return "no_check";
++    case ECUIO_CONDITION_WHY_NOT_RECEIVED:
++        return "not_received";
+     default:
+         return "unknown";
+     }
+diff --git a/core/include/ecuio/conditions.h b/core/include/ecuio/conditions.h
+index a169f8f44..9bef4baec 100644
+--- a/core/include/ecuio/conditions.h
++++ b/core/include/ecuio/conditions.h
+@@ -197,6 +197,10 @@ ecuio_status_t ecuio_condition_set_get_term(const ecuio_condition_set_t* set,
+ #define ECUIO_CONDITION_WHY_NO_CHECK     7u /* a check term, and the session
+                                                doesn't run that check on its
+                                                frames */
++#define ECUIO_CONDITION_WHY_NOT_RECEIVED 8u /* a state's alone: a term reads
++                                               a signal the session reports
++                                               it doesn't get (the states'
++                                               getter, below) */
+ 
+ /* How one condition's terms meet a set of signals */
+ typedef struct ecuio_condition_binding {
+@@ -416,7 +420,19 @@ typedef struct ecuio_condition_state {
+  * the set attached holds (0 with none), and the first capacity are
+  * copied. Any thread; readable after close, when the states are the
+  * last the session held. ECUIO_ERR_NULL_ARGUMENT for a NULL session or
+- * out_count, or a NULL out with a capacity. */
++ * out_count, or a NULL out with a capacity.
++ *
++ * Once the session has started, a condition never judged since the
++ * attach (STALE, since_us 0) whose terms read a signal the session
++ * reports it doesn't get reads
++ * ECUIO_CONDITION_UNAVAILABLE with ECUIO_CONDITION_WHY_NOT_RECEIVED: the
++ * signal is unsupported or absent (ecuio/profile.h's lists), its request
++ * was dropped (a refusal, the probe, a DID the scan hasn't found, a PID
++ * ?poll= doesn't ask), or it is computed from such a signal. Any term
++ * does it, or with ECUIO_CONDITION_INFO_ANY every term. Judged at each
++ * call from the lists as they stand, so it follows a walk or a rescan;
++ * a term's later references are never tried (ADR-0063 section 2: the
++ * first the set provides is the one read). */
+ ecuio_status_t ecuio_session_get_condition_states(
+     ecuio_session_t* session, ecuio_condition_state_t* out, uint32_t capacity,
+     uint32_t* out_count);
+diff --git a/core/src/core.cpp b/core/src/core.cpp
+index 8b7b85481..f61d2703e 100644
+--- a/core/src/core.cpp
++++ b/core/src/core.cpp
+@@ -1014,6 +1014,7 @@ ecuio_status_t ecuio_session_start(ecuio_session_t* session)
+         session->transport->ops->start(session, session->transport->impl);
+     if (st == ECUIO_OK && !session->started) {
+         session->started = true;
++        session->ran.store(true);
+         ECUIO_PROBE2(session_start, session, session->info.backend);
+     }
+     return st;
+@@ -1184,6 +1185,7 @@ ecuio_status_t ecuio_session_set_conditions(ecuio_session_t* session,
+     std::unique_ptr<ecuio_condition_eval> next;
+     std::shared_ptr<const ecuio_condition_record> record;
+     std::vector<ecuio_condition_state_t> states;
++    std::vector<ecuio_session::condition_read> reads;
+     /* The signals the conditions read, for the focus: the evaluator holds
+      * only those of the conditions it judges */
+     std::vector<uint8_t> watched;
+@@ -1203,8 +1205,18 @@ ecuio_status_t ecuio_session_set_conditions(ecuio_session_t* session,
+             }
+             record = std::move(made);
+             states.reserve(next->conditions.size());
++            reads.resize(next->conditions.size());
+             for (uint32_t i = 0; i < next->conditions.size(); ++i) {
+                 states.push_back(next->state_of(i));
++                const ecuio_condition_eval::condition& c = next->conditions[i];
++                reads[i].any = c.any;
++                for (uint32_t k = 0; c.available != 0 && k < c.term_count &&
++                                     k < ECUIO_CONDITION_MAX_TERMS;
++                     ++k) {
++                    const auto& t = next->terms[c.first_term + k];
++                    reads[i].ids[k] = next->signals[t.signal].id;
++                    reads[i].count = static_cast<uint8_t>(k + 1);
++                }
+             }
+             if (!next->signals.empty() && signals != nullptr &&
+                 signals->defs != nullptr) {
+@@ -1250,6 +1262,7 @@ ecuio_status_t ecuio_session_set_conditions(ecuio_session_t* session,
+             std::lock_guard<std::mutex> states_lock(
+                 session->condition_states_mutex);
+             session->condition_states.swap(states);
++            session->condition_reads.swap(reads);
+             session->condition_states_generation = generation;
+         }
+         /* The record before goes with the locks, freed outside them */
+@@ -1326,6 +1339,119 @@ ecuio_unregister_conditions_callback(ecuio_session_t* session,
+     return ECUIO_OK;
+ }
+ 
++namespace {
++
++/* Never judged since the attach: STALE with no event, and not left
++ * unavailable by the bind */
++bool never_judged(const ecuio_condition_state_t& s)
++{
++    return (s.flags & ECUIO_CONDITION_UNAVAILABLE) == 0 &&
++           (s.flags & ECUIO_CONDITION_STALE) != 0 && s.since_us == 0;
++}
++
++/* One byte per def of the session's set: 1 for a def the session reports
++ * it doesn't get (unsupported, absent, its request dropped), or computed
++ * from one. On the caller's thread, from the lists as they stand. */
++void defs_not_received(ecuio_session_t* session, std::vector<uint8_t>& gone)
++{
++    const ecuio_signal_set_t* set = session->active_signal_set;
++    gone.clear();
++    if (set == nullptr || set->defs == nullptr || set->count == 0) {
++        return;
++    }
++    gone.assign(set->count, 0);
++    std::vector<std::pair<uint16_t, uint32_t>> by_id;
++    by_id.reserve(set->count);
++    for (uint32_t i = 0; i < set->count; ++i) {
++        by_id.emplace_back(set->defs[i].id, i);
++    }
++    std::sort(by_id.begin(), by_id.end());
++    const auto mark = [&](const uint16_t* ids, uint32_t n) {
++        for (uint32_t k = 0; k < n; ++k) {
++            const auto it = std::lower_bound(by_id.begin(), by_id.end(),
++                                             std::make_pair(ids[k], 0u));
++            if (it != by_id.end() && it->first == ids[k]) {
++                gone[it->second] = 1;
++            }
++        }
++    };
++    using list_fn = ecuio_status_t (*)(const ecuio_session_t*, uint16_t*,
++                                       uint32_t, uint32_t*);
++    for (const list_fn list : {&ecuio_session_get_unsupported_signals,
++                               &ecuio_session_get_absent_signals}) {
++        uint32_t n = 0;
++        if (list(session, nullptr, 0, &n) != ECUIO_OK || n == 0) {
++            continue;
++        }
++        std::vector<uint16_t> ids(n);
++        uint32_t got = 0;
++        if (list(session, ids.data(), n, &got) == ECUIO_OK) {
++            mark(ids.data(), std::min(got, n));
++        }
++    }
++    /* A def with a request whose row is gone from the table */
++    std::vector<uint8_t> dropped(set->count, 0);
++    {
++        std::lock_guard<std::mutex> lock(session->focus_mutex);
++        for (uint32_t i = 0; session->focus_requests && i < set->count &&
++                             i < session->focus_askable.size();
++             ++i) {
++            uint8_t req[3] = {};
++            uint8_t len = 0;
++            dropped[i] =
++                session->focus_askable[i] == 0 &&
++                        ecuio_engine_request_for_def(&set->defs[i], req, &len)
++                    ? 1
++                    : 0;
++        }
++    }
++    const auto was_dropped = [&](uint32_t i) { return dropped[i] != 0; };
++    for (uint32_t i = 0; i < set->count; ++i) {
++        if (dropped[i] != 0 ||
++            ecuio_computed_input_gone(*set, set->defs[i], was_dropped)) {
++            gone[i] = 1;
++        }
++    }
++}
++
++/* ECUIO_CONDITION_WHY_NOT_RECEIVED for each condition never judged whose
++ * terms read a def not received: any term, or every term of an ANY */
++void mark_not_received(ecuio_session_t* session,
++                       const std::vector<ecuio_session::condition_read>& reads,
++                       ecuio_condition_state_t* out, uint32_t n)
++{
++    std::vector<uint8_t> gone;
++    defs_not_received(session, gone);
++    const ecuio_signal_set_t* set = session->active_signal_set;
++    if (gone.empty()) {
++        return;
++    }
++    const auto received = [&](uint16_t id) {
++        for (uint32_t i = 0; i < set->count; ++i) {
++            if (set->defs[i].id == id) {
++                return gone[i] == 0;
++            }
++        }
++        return true;
++    };
++    for (uint32_t i = 0; i < n && i < reads.size(); ++i) {
++        const ecuio_session::condition_read& r = reads[i];
++        if (!never_judged(out[i]) || r.count == 0) {
++            continue;
++        }
++        uint32_t missing = 0;
++        for (uint32_t k = 0; k < r.count; ++k) {
++            missing += received(r.ids[k]) ? 0u : 1u;
++        }
++        if (r.any != 0 ? missing == r.count : missing > 0) {
++            out[i].flags = ECUIO_CONDITION_UNAVAILABLE;
++            out[i].why = ECUIO_CONDITION_WHY_NOT_RECEIVED;
++        }
++    }
++}
++
++} // namespace
++
+ ecuio_status_t ecuio_session_get_condition_states(ecuio_session_t* session,
+                                                   ecuio_condition_state_t* out,
+                                                   uint32_t capacity,
+@@ -1335,13 +1461,34 @@ ecuio_status_t ecuio_session_get_condition_states(ecuio_session_t* session,
+         (out == nullptr && capacity > 0)) {
+         return ECUIO_ERR_NULL_ARGUMENT;
+     }
+-    std::lock_guard<std::mutex> lock(session->condition_states_mutex);
+-    const uint32_t count =
+-        static_cast<uint32_t>(session->condition_states.size());
+-    for (uint32_t i = 0; i < count && i < capacity; ++i) {
+-        out[i] = session->condition_states[i];
++    std::vector<ecuio_session::condition_read> reads;
++    uint32_t count = 0;
++    /* Before start the session has received nothing to judge by */
++    bool unjudged = false;
++    const bool ran = session->ran.load();
++    {
++        std::lock_guard<std::mutex> lock(session->condition_states_mutex);
++        count = static_cast<uint32_t>(session->condition_states.size());
++        for (uint32_t i = 0; i < count && i < capacity; ++i) {
++            out[i] = session->condition_states[i];
++            unjudged = unjudged || (ran && never_judged(out[i]));
++        }
++        try {
++            if (unjudged) {
++                reads = session->condition_reads;
++            }
++        } catch (const std::bad_alloc&) {
++            unjudged = false; /* the states as the worker left them */
++        }
+     }
+     *out_count = count;
++    if (unjudged) {
++        try {
++            mark_not_received(session, reads, out, std::min(count, capacity));
++        } catch (const std::bad_alloc&) {
++            return ECUIO_OK; /* the states as copied: none marked yet */
++        }
++    }
+     return ECUIO_OK;
+ }
+ 
+diff --git a/core/src/session.h b/core/src/session.h
+index 0238fd247..a955c641a 100644
+--- a/core/src/session.h
++++ b/core/src/session.h
+@@ -35,6 +35,9 @@ struct ecuio_session {
+      * and the session_start probe marks the first only (ADR-0034 section 4).
+      * The session's one caller alone reads and writes it. */
+     bool started = false;
++    /* started's copy for any thread: the conditions' states judge what the
++     * session gets only once it runs */
++    std::atomic<bool> ran{false};
+     std::mutex callback_mutex;
+     std::vector<std::pair<ecuio_frame_callback_t, void*>> callbacks;
+     /* Under the same mutex: the values callbacks (ADR-0024) */
+@@ -67,6 +70,15 @@ struct ecuio_session {
+     mutable std::mutex condition_states_mutex;
+     std::vector<ecuio_condition_state_t> condition_states;
+     uint32_t condition_states_generation = 0;
++    /* Set with the states: each condition's signal terms' def ids and its
++     * join, for the getter's ECUIO_CONDITION_WHY_NOT_RECEIVED (count 0 for
++     * one the bind left unavailable) */
++    struct condition_read {
++        uint16_t ids[ECUIO_CONDITION_MAX_TERMS] = {};
++        uint8_t count = 0;
++        uint8_t any = 0;
++    };
++    std::vector<condition_read> condition_reads;
+     ecuio_transport_t* transport = nullptr;
+     /* The profile's set: the registry's static one, or, under
+      * uds-generic, the session's own below (ADR-0020). */
+diff --git a/python/havne/_ecuio.py b/python/havne/_ecuio.py
+index c80e1a699..6e9ed9f53 100644
+--- a/python/havne/_ecuio.py
++++ b/python/havne/_ecuio.py
+@@ -129,6 +129,7 @@ ECUIO_CONDITION_WHY_DISABLED = 1
+ ECUIO_CONDITION_WHY_ENUM_ORDER = 5
+ ECUIO_CONDITION_WHY_NONE = 0
+ ECUIO_CONDITION_WHY_NOT_A_NUMBER = 4
++ECUIO_CONDITION_WHY_NOT_RECEIVED = 8
+ ECUIO_CONDITION_WHY_NO_CHECK = 7
+ ECUIO_CONDITION_WHY_NO_LINK = 6
+ ECUIO_CONDITION_WHY_NO_SIGNAL = 2
+diff --git a/python/havne/conditions.py b/python/havne/conditions.py
+index e7a1519fc..89953ab89 100644
+--- a/python/havne/conditions.py
++++ b/python/havne/conditions.py
+@@ -66,8 +66,8 @@ ConditionState = collections.namedtuple(
+     "ConditionState", "key state stale available why since_us fired value generation")
+ ConditionState.__doc__ = """A condition's state in a session: "on" or
+ "off", stale, whether the session can judge it and else why not (a
+-Binding's words, and "no_link" and "no_check" for a term the session
+-doesn't judge), the time of its last event, its firings since the attach
++Binding's words, "no_link" and "no_check" for a term the session
++doesn't judge, and "not_received" for a signal it reports it doesn't get), the time of its last event, its firings since the attach
+ and the sample that settled its last event"""
+ 
+ _TESTS = {e.ECUIO_TERM_ABOVE: "above", e.ECUIO_TERM_BELOW: "below",
+@@ -84,7 +84,8 @@ _WHYS = {e.ECUIO_CONDITION_WHY_DISABLED: "disabled",
+          e.ECUIO_CONDITION_WHY_NOT_A_NUMBER: "not_a_number",
+          e.ECUIO_CONDITION_WHY_ENUM_ORDER: "enum_order",
+          e.ECUIO_CONDITION_WHY_NO_LINK: "no_link",
+-         e.ECUIO_CONDITION_WHY_NO_CHECK: "no_check"}
++         e.ECUIO_CONDITION_WHY_NO_CHECK: "no_check",
++         e.ECUIO_CONDITION_WHY_NOT_RECEIVED: "not_received"}
+ _NONE = 0xFFFFFFFF
+ 
+ 

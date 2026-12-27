@@ -1,0 +1,246 @@
+diff --git a/app/healthreport.cpp b/app/healthreport.cpp
+new file mode 100644
+index 000000000..645445008
+--- /dev/null
++++ b/app/healthreport.cpp
+@@ -0,0 +1,119 @@
++// File/layer: app/healthreport.cpp | Qt6 Core, app layer, C++17
++// Testing: BRIDGE: BridgeTest, RecordingViewTest (test_bridge)
++
++#include "healthreport.h"
++
++#include "urlwrite.h"
++
++#include <QByteArray>
++#include <QDate>
++#include <QDateTime>
++#include <QDir>
++#include <QFile>
++#include <QTemporaryDir>
++
++#include "ecuio/core.h"
++
++uint32_t healthFormatFor(const QUrl& url, int filterIndex)
++{
++    if (filterIndex == 1 ||
++        url.path().endsWith(QStringLiteral(".json"), Qt::CaseInsensitive)) {
++        return ECUIO_HEALTH_JSON;
++    }
++    return ECUIO_HEALTH_TEXT;
++}
++
++uint64_t healthUtcNow()
++{
++    return static_cast<uint64_t>(QDateTime::currentMSecsSinceEpoch()) * 1000u;
++}
++
++uint32_t healthLatestModelYear()
++{
++    return static_cast<uint32_t>(QDate::currentDate().year() + 1);
++}
++
++namespace {
++
++// "1 ECU", "2 ECUs", "0 ECUs"
++QString counted(qulonglong n, const char* one, const char* many)
++{
++    return n == 1 ? QStringLiteral("1 %1").arg(QLatin1String(one))
++                  : QStringLiteral("%1 %2").arg(n).arg(QLatin1String(many));
++}
++
++QVariantMap failed(const QString& words)
++{
++    return {{QStringLiteral("ok"), false},
++            {QStringLiteral("words"), words},
++            {QStringLiteral("line"),
++             QStringLiteral("Health report not saved: %1").arg(words)}};
++}
++
++} // namespace
++
++QString healthSummary(const ecuio_health_report_t& report)
++{
++    return counted(report.ecus, "ECU", "ECUs") + QStringLiteral(", ") +
++           counted(report.codes, "trouble code", "trouble codes") +
++           QStringLiteral(", ") +
++           counted(report.values, "key value", "key values");
++}
++
++QString healthSavedLine(const ecuio_health_report_t& report)
++{
++    return QStringLiteral("Health report saved: %1 (%2 left out)")
++        .arg(healthSummary(report),
++             counted(report.left_out[ECUIO_EXPORT_LEFT_OUT_IDENTIFICATION],
++                     "identification item", "identification items"));
++}
++
++QVariantMap writeHealthReport(ecuio_health_options_t options, const QUrl& url)
++{
++    // Core's own name in a folder of the app's: never the vehicle's label
++    QTemporaryDir dir(QDir::tempPath() +
++                      QStringLiteral("/havne-health-XXXXXX"));
++    if (!dir.isValid()) {
++        return failed(QStringLiteral("Couldn't make a temporary folder"));
++    }
++    const QString path = dir.filePath(options.format == ECUIO_HEALTH_JSON
++                                          ? QStringLiteral("health.json")
++                                          : QStringLiteral("health.txt"));
++    const QByteArray out = QDir::toNativeSeparators(path).toUtf8();
++    options.out_path_utf8 = out.constData();
++
++    ecuio_health_report_t report{};
++    const ecuio_status_t rc = ecuio_health_export(&options, &report);
++    if (rc != ECUIO_OK) {
++        // Core's words name no path and no value
++        const QString detail = QString::fromUtf8(ecuio_last_error_detail());
++        return failed(detail.isEmpty()
++                          ? QStringLiteral("the report couldn't be written "
++                                           "(status %1)")
++                                .arg(static_cast<int>(rc))
++                          : detail);
++    }
++    QFile written(path);
++    if (!written.open(QIODevice::ReadOnly)) {
++        return failed(QStringLiteral("Couldn't read the report back"));
++    }
++    const QByteArray bytes = written.readAll();
++    written.close();
++    if (!writeToUrl(url, bytes)) {
++        return failed(QStringLiteral("Couldn't write the file"));
++    }
++
++    const qulonglong leftOut =
++        report.left_out[ECUIO_EXPORT_LEFT_OUT_IDENTIFICATION];
++    const bool vin = (report.flags & ECUIO_HEALTH_VIN_DECODED) != 0;
++    return {{QStringLiteral("ok"), true},
++            {QStringLiteral("words"), QString()},
++            {QStringLiteral("ecus"), report.ecus},
++            {QStringLiteral("codes"), report.codes},
++            {QStringLiteral("values"), report.values},
++            {QStringLiteral("sinceCleared"), report.since_cleared},
++            {QStringLiteral("identificationLeftOut"), leftOut},
++            {QStringLiteral("vinDecoded"), vin},
++            {QStringLiteral("summary"), healthSummary(report)},
++            {QStringLiteral("line"), healthSavedLine(report)}};
++}
+diff --git a/app/healthreport.h b/app/healthreport.h
+new file mode 100644
+index 000000000..ba6122f8a
+--- /dev/null
++++ b/app/healthreport.h
+@@ -0,0 +1,43 @@
++// File/layer: app/healthreport.h | Qt6 Core, app layer, C++17
++// Testing: BRIDGE: BridgeTest, RecordingViewTest (test_bridge)
++//
++// The health report (ADR-0054's appendix "the health report as built")
++// written to the file the user picked, for Diagnostics' and the log
++// viewer's Save report. Core writes only to a path and refuses one that
++// exists, while the picker has already asked about replacing a file and
++// on Android hands back a content:// URI. So core writes into a temporary
++// folder of the app's own, and the bytes its check passed go to the
++// picked file through writeToUrl. Callable from any thread.
++
++#pragma once
++
++#include <QString>
++#include <QUrl>
++#include <QVariantMap>
++
++#include <cstdint>
++
++#include "ecuio/recording.h"
++
++// The format the picked file takes: JSON for the dialog's second filter
++// (filterIndex 1) or a name ending .json, text otherwise. Android's
++// content:// URI carries no name, so the filter decides there
++uint32_t healthFormatFor(const QUrl& url, int filterIndex);
++
++// The report's time (now, microseconds since 1970 UTC) and the latest
++// model year a VIN's decode takes (this year + 1, as the front ends pass)
++uint64_t healthUtcNow();
++uint32_t healthLatestModelYear();
++
++// A written report's counts in words, each noun as its count wants it:
++// "1 ECU, 3 trouble codes, 0 key values"; and the log's line, "Health
++// report saved: <summary> (2 identification items left out)"
++QString healthSummary(const ecuio_health_report_t& report);
++QString healthSavedLine(const ecuio_health_report_t& report);
++
++// options: every field but out_path_utf8, which this sets. The result:
++// { ok, words, ecus, codes, values, sinceCleared, identificationLeftOut,
++// vinDecoded, summary, line }, words "" on success and never a path, a
++// folder's name or a value; summary healthSummary's ("" on failure);
++// line the log's, in the same words
++QVariantMap writeHealthReport(ecuio_health_options_t options, const QUrl& url);
+diff --git a/app/recordingview.cpp b/app/recordingview.cpp
+index 6cc14f361..b9c3ac535 100644
+--- a/app/recordingview.cpp
++++ b/app/recordingview.cpp
+@@ -3,6 +3,8 @@
+ 
+ #include "recordingview.h"
+ 
++#include "healthreport.h"
++
+ #include <QByteArray>
+ #include <QCryptographicHash>
+ #include <QDir>
+@@ -166,6 +168,10 @@ RecordingView::RecordingView(QObject* parent) : QObject(parent) {}
+ RecordingView::~RecordingView()
+ {
+     stop();
++    // Its end, posted to this object, is dropped with it
++    if (m_reportWorker.joinable()) {
++        m_reportWorker.join();
++    }
+ }
+ 
+ void RecordingView::run(const std::shared_ptr<Result>& res,
+@@ -403,6 +409,47 @@ void RecordingView::stop()
+     }
+ }
+ 
++bool RecordingView::saveHealthReport(const QUrl& url, int filterIndex)
++{
++    if (m_state != Open || m_reporting) {
++        return false;
++    }
++    if (m_reportWorker.joinable()) {
++        m_reportWorker.join(); // ended: its post is what cleared m_reporting
++    }
++    ecuio_health_options_t o{};
++    o.format = healthFormatFor(url, filterIndex);
++    o.units = m_units;
++    o.latest_model_year = healthLatestModelYear();
++    o.utc_us = healthUtcNow();
++    const quint64 generation = m_generation;
++    const QByteArray folder = m_folder.toUtf8();
++    m_reporting = true;
++    m_reportWorker = std::thread([this, o, folder, url, generation]() mutable {
++        o.folder_utf8 = folder.constData();
++        const QVariantMap result = writeHealthReport(o, url);
++        QMetaObject::invokeMethod(
++            this,
++            [this, result, generation] { reportFinished(result, generation); },
++            Qt::QueuedConnection);
++    });
++    emit reportingChanged();
++    return true;
++}
++
++void RecordingView::reportFinished(const QVariantMap& result,
++                                   quint64 generation)
++{
++    if (m_reportWorker.joinable()) {
++        m_reportWorker.join(); // it posted this as its last act
++    }
++    m_reporting = false;
++    emit reportingChanged();
++    if (generation == m_generation) {
++        emit reportSaved(result);
++    }
++}
++
+ void RecordingView::setProgress(double p, quint64 generation)
+ {
+     if (generation != m_generation || m_state != Opening || p == m_progress) {

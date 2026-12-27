@@ -1,0 +1,384 @@
+diff --git a/core/include/ecuio/core.h b/core/include/ecuio/core.h
+index 705bdb39e..fbe0eb8b0 100644
+--- a/core/include/ecuio/core.h
++++ b/core/include/ecuio/core.h
+@@ -921,8 +921,7 @@ ecuio_status_t ecuio_identity_vin(
+                                                  and no filter was free to
+                                                  visit it for the clear:
+                                                  04 not sent */
+-#define ECUIO_CLEAR_NOT_READ             11u   /* UDS 14: the module's 19 02
+-                                                 wasn't answered */
++#define ECUIO_CLEAR_NOT_READ             11u   /* UDS 14: 19 02 unanswered */
+ 
+ /* ecuio_session_clear_diagnostics_with's flags */
+ #define ECUIO_CLEAR_ALLOW_RUNNING        0x00000001u   /* send 04 at any engine
+diff --git a/core/src/clear_busy.h b/core/src/clear_busy.h
+new file mode 100644
+index 000000000..5670c3a4e
+--- /dev/null
++++ b/core/src/clear_busy.h
+@@ -0,0 +1,47 @@
++#ifndef ECUIO_CLEAR_BUSY_H
++#define ECUIO_CLEAR_BUSY_H
++
++#include "error_detail.h"
++#include "operation_session.h"
++#include "session.h"
++
++/* clear_mutex held: a clear and a run's start shut each other out under it */
++inline ecuio_status_t ecuio_clear_busy(const ecuio_session* s)
++{
++    if (s->clear_requests != s->clear_ended) {
++        return ECUIO_ERR_IN_USE;
++    }
++    const ecuio_operation::session_run* o = s->operation.get();
++    const uint8_t stage =
++        o == nullptr ? ecuio_operation::kStageIdle : o->stage.load();
++    if (s->operation_starting || stage == ecuio_operation::kStageArmed ||
++        stage == ecuio_operation::kStageRunning) {
++        ecuio_detail_set("a run is under way in this session");
++        return ECUIO_ERR_IN_USE;
++    }
++    return ECUIO_OK;
++}
++
++/* A run's start holds the clears off from its checks to its arm */
++struct ecuio_clear_hold {
++    ecuio_session* s;
++    bool taken = false;
++
++    explicit ecuio_clear_hold(ecuio_session* session) : s(session)
++    {
++        const std::lock_guard<std::mutex> lock(s->clear_mutex);
++        taken = s->clear_requests == s->clear_ended;
++        s->operation_starting = taken;
++    }
++    ~ecuio_clear_hold()
++    {
++        if (taken) {
++            const std::lock_guard<std::mutex> lock(s->clear_mutex);
++            s->operation_starting = false;
++        }
++    }
++    ecuio_clear_hold(const ecuio_clear_hold&) = delete;
++    ecuio_clear_hold& operator=(const ecuio_clear_hold&) = delete;
++};
++
++#endif /* ECUIO_CLEAR_BUSY_H */
+diff --git a/core/src/core_getters.cpp b/core/src/core_getters.cpp
+index f1c43527e..fae698f8a 100644
+--- a/core/src/core_getters.cpp
++++ b/core/src/core_getters.cpp
+@@ -3,7 +3,8 @@
+ 
+ #include "ecuio/core.h"
+ #include "ecuio/internal.h"
+-#include "operation_session.h"
++#include "clear_busy.h"
++#include "isotp.h"
+ #include "part_written.h"
+ #include "session.h"
+ #include "conversation_bind.h"
+@@ -392,6 +393,11 @@ ecuio_session_clear_diagnostics_set(ecuio_session_t* session,
+         count == 0 || count > ECUIO_MAX_CHANNELS) {
+         return ECUIO_ERR_INVALID_ARGUMENT;
+     }
++    std::lock_guard<std::mutex> clear(session->clear_mutex);
++    if (const ecuio_status_t busy = ecuio_clear_busy(session);
++        busy != ECUIO_OK) {
++        return busy;
++    }
+     {
+         std::lock_guard<std::mutex> lock(session->support_mutex);
+         if (!clear_targets_valid(session, targets, count)) {
+@@ -413,37 +419,18 @@ ecuio_session_clear_diagnostics_set(ecuio_session_t* session,
+             }
+         }
+     }
+-    std::lock_guard<std::mutex> lock(session->clear_mutex);
+-    if (session->clear_requests != session->clear_ended) {
+-        return ECUIO_ERR_IN_USE;
+-    }
+     for (uint32_t k = 0; k < count; ++k) {
+         session->clear_targets[k] = targets[k];
+     }
+     session->clear_count = count;
+     session->clear_flags = flags;
+-    session->clear_service = 0x04;
++    session->clear_service = ECUIO_CLEAR_SERVICE;
+     ++session->clear_requests;
+     return ECUIO_OK;
+ }
+ 
+ namespace {
+ 
+-bool operation_under_way(const ecuio_session_t* session)
+-{
+-    const ecuio_operation::session_run* o = session->operation.get();
+-    const uint8_t stage =
+-        o == nullptr ? ecuio_operation::kStageIdle : o->stage.load();
+-    return stage == ecuio_operation::kStageArmed ||
+-           stage == ecuio_operation::kStageRunning;
+-}
+-
+-bool module_functional(const ecuio_session_t* session, uint32_t c)
+-{
+-    const uint32_t tx = session->module_tx[c];
+-    return tx == 0x7DFu || tx == 0x18DB33F1u;
+-}
+-
+ /* support_mutex held */
+ ecuio_status_t module_clear_gate(const ecuio_session_t* session,
+                                  const ecuio_module_clear_t* targets,
+@@ -460,7 +447,7 @@ ecuio_status_t module_clear_gate(const ecuio_session_t* session,
+             return ECUIO_ERR_INVALID_ARGUMENT;
+         }
+         named |= 1u << t.channel;
+-        if (module_functional(session, t.channel)) {
++        if (isotp_functional_id(session->module_tx[t.channel])) {
+             ecuio_detail_set("a module's own clear goes to its physical ID: "
+                              "channel %u is functional",
+                              static_cast<unsigned>(t.channel));
+@@ -502,9 +489,15 @@ ecuio_session_clear_module_codes(ecuio_session_t* session,
+         count == 0 || count > ECUIO_MAX_CHANNELS) {
+         return ECUIO_ERR_INVALID_ARGUMENT;
+     }
+-    if (operation_under_way(session)) {
+-        ecuio_detail_set("a run is under way in this session");
+-        return ECUIO_ERR_IN_USE;
++    if (!session->codes.askable) {
++        ecuio_detail_set("this session sends no requests: it can't clear a "
++                         "module's codes");
++        return ECUIO_ERR_INVALID_ARGUMENT;
++    }
++    std::lock_guard<std::mutex> clear(session->clear_mutex);
++    if (const ecuio_status_t busy = ecuio_clear_busy(session);
++        busy != ECUIO_OK) {
++        return busy;
+     }
+     {
+         std::lock_guard<std::mutex> lock(session->support_mutex);
+@@ -513,10 +506,6 @@ ecuio_session_clear_module_codes(ecuio_session_t* session,
+             return st;
+         }
+     }
+-    std::lock_guard<std::mutex> lock(session->clear_mutex);
+-    if (session->clear_requests != session->clear_ended) {
+-        return ECUIO_ERR_IN_USE;
+-    }
+     for (uint32_t k = 0; k < count; ++k) {
+         session->clear_targets[k] = {
+             targets[k].channel, targets[k].generation, {0, 0}};
+@@ -524,7 +513,7 @@ ecuio_session_clear_module_codes(ecuio_session_t* session,
+     }
+     session->clear_count = count;
+     session->clear_flags = flags;
+-    session->clear_service = 0x14;
++    session->clear_service = ECUIO_CLEAR_UDS_SERVICE;
+     ++session->clear_requests;
+     return ECUIO_OK;
+ }
+diff --git a/core/src/core_operation.cpp b/core/src/core_operation.cpp
+index 835a4ac9c..7b831b041 100644
+--- a/core/src/core_operation.cpp
++++ b/core/src/core_operation.cpp
+@@ -13,6 +13,7 @@
+ #include "ecuio/operation.h"
+ #include "ecuio/internal.h"
+ #include "ecuio/version.h"
++#include "clear_busy.h"
+ #include "consent_gate.h"
+ #include "conversation_bind.h"
+ #include "error_detail.h"
+@@ -690,6 +691,11 @@ ecuio_status_t start(ecuio_session_t* s, const ecuio_operation_request_t& q,
+         return refuse(ECUIO_ERR_INVALID_ARGUMENT,
+                       "only a flash is judged against a copy");
+     }
++    const ecuio_clear_hold clears(s);
++    if (!clears.taken) {
++        return refuse(ECUIO_ERR_IN_USE,
++                      "a clear of trouble codes is under way in this session");
++    }
+     bool open = false;
+     st = judge_module(s, *p, *b, channel, q.flags, &open);
+     ecuio_operation::restore_source src;
+diff --git a/core/src/mock_ecu.h b/core/src/mock_ecu.h
+index f0da45e55..9e02cefa6 100644
+--- a/core/src/mock_ecu.h
++++ b/core/src/mock_ecu.h
+@@ -122,6 +122,12 @@ struct ecuio_mock_ecu {
+ inline uint8_t ecuio_mock_ecu_clear_codes(ecuio_mock_ecu* ecu,
+                                           const ecuio_request& q, uint8_t* out)
+ {
++    if (q.len != ECUIO_CLEAR_UDS_LEN) {
++        out[0] = 0x7F;
++        out[1] = ECUIO_CLEAR_UDS_SERVICE;
++        out[2] = 0x13;
++        return 3;
++    }
+     const uint32_t group =
+         (uint32_t{q.bytes[1]} << 16) | (uint32_t{q.bytes[2]} << 8) | q.bytes[3];
+     uint32_t gone = 0;
+@@ -183,7 +189,7 @@ inline uint8_t ecuio_mock_ecu_reply(ecuio_mock_ecu* ecu, const ecuio_request& q,
+         ecuio_engine_codes_request_allowed(q.bytes[0], q.bytes[1])) {
+         return ecuio_mock_ecu_codes(q, ecu->codes_gone, out);
+     }
+-    if (q.len == ECUIO_CLEAR_UDS_LEN && q.bytes[0] == ECUIO_CLEAR_UDS_SERVICE) {
++    if (q.len > 0 && q.bytes[0] == ECUIO_CLEAR_UDS_SERVICE) {
+         return ecuio_mock_ecu_clear_codes(ecu, q, out);
+     }
+     if (q.len == 1 && q.bytes[0] == ECUIO_CLEAR_SERVICE) {
+diff --git a/core/src/request_engine_diag.h b/core/src/request_engine_diag.h
+index a628b90a1..1974b1317 100644
+--- a/core/src/request_engine_diag.h
++++ b/core/src/request_engine_diag.h
+@@ -451,8 +451,7 @@ inline bool ecuio_engine_module_clear_gate(ecuio_request_engine* e, uint32_t c,
+     }
+     ecuio_engine_channel& ch = e->chans[c];
+     ecuio_module_codes_t& r = ch.codes.report;
+-    if (ch.part_written || ch.functional || ecuio_engine_clear_on(ch) ||
+-        group > ECUIO_MODULE_CLEAR_ALL) {
++    if (ecuio_engine_clear_on(ch)) {
+         return false;
+     }
+     r.clear_nrc = 0;
+@@ -462,12 +461,15 @@ inline bool ecuio_engine_module_clear_gate(ecuio_request_engine* e, uint32_t c,
+     r.flags &= ~(ECUIO_MODULE_CODES_CLEAR_RPM | ECUIO_MODULE_CODES_CLEAR_KMH);
+     ++r.generation;
+     if ((r.flags & ECUIO_MODULE_CODES_COMPLETE) == 0 ||
+-        r.generation != generation + 1) {
++        r.generation != generation + 1 || ch.codes.again || ch.part_written ||
++        ch.functional || group > ECUIO_MODULE_CLEAR_ALL) {
+         r.clear = ECUIO_CLEAR_REPORT_CHANGED;
++        ch.codes.after_clear = true;
+         return false;
+     }
+     if (r.list_outcome != ECUIO_DIAG_ANSWERED) {
+         r.clear = ECUIO_CLEAR_NOT_READ;
++        ch.codes.after_clear = true;
+         return false;
+     }
+     r.clear = ECUIO_CLEAR_NONE;
+@@ -711,18 +713,22 @@ inline void ecuio_engine_codes_start(ecuio_engine_channel& ch, uint8_t mask,
+                                      uint32_t read_id)
+ {
+     const ecuio_module_codes_t was = ch.codes.report;
+-    ch.codes.report = ecuio_module_codes_t{};
+-    ch.codes.report.generation = was.generation + 1;
+-    ch.codes.report.clear = was.clear;
+-    ch.codes.report.clear_nrc = was.clear_nrc;
+-    ch.codes.report.clear_kmh = was.clear_kmh;
+-    ch.codes.report.clear_rpm = was.clear_rpm;
+-    ch.codes.report.clear_group = was.clear_group;
+-    ch.codes.report.read_id = read_id;
+-    ch.codes.report.mask = mask;
+-    ch.codes.report.flags = ECUIO_MODULE_CODES_READING |
+-                            (was.flags & (ECUIO_MODULE_CODES_CLEAR_RPM |
+-                                          ECUIO_MODULE_CODES_CLEAR_KMH));
++    ecuio_module_codes_t& r = ch.codes.report;
++    r = ecuio_module_codes_t{};
++    r.generation = was.generation + 1;
++    r.read_id = read_id;
++    r.mask = mask;
++    r.flags = ECUIO_MODULE_CODES_READING;
++    if (ch.codes.after_clear) {
++        r.clear = was.clear;
++        r.clear_nrc = was.clear_nrc;
++        r.clear_kmh = was.clear_kmh;
++        r.clear_rpm = was.clear_rpm;
++        r.clear_group = was.clear_group;
++        r.flags |= was.flags & (ECUIO_MODULE_CODES_CLEAR_RPM |
++                                ECUIO_MODULE_CODES_CLEAR_KMH);
++    }
++    ch.codes.after_clear = false;
+     ch.codes.step = ECUIO_CODES_STEP_COUNT;
+     ch.codes.out = false;
+ }
+@@ -833,7 +839,6 @@ inline void ecuio_engine_codes_not_opened(ecuio_engine_channel& ch)
+     ++r.generation;
+ }
+ 
+-/* READING from the settle: the old read never passes for the new */
+ inline void ecuio_engine_module_clear_settle(ecuio_request_engine* e,
+                                              uint32_t c, uint8_t outcome,
+                                              uint8_t nrc)
+@@ -852,6 +857,7 @@ inline void ecuio_engine_module_clear_settle(ecuio_request_engine* e,
+     if (r.read_id != 0) {
+         r.flags = (r.flags & ~ECUIO_MODULE_CODES_COMPLETE) |
+                   ECUIO_MODULE_CODES_READING;
++        ch.codes.after_clear = true;
+         ecuio_engine_codes_again_after_clear(ch);
+     }
+     ecuio_engine_diagnose_channel_again(e, c);
+diff --git a/core/src/request_engine_services.h b/core/src/request_engine_services.h
+index d7d495157..3f578cfd8 100644
+--- a/core/src/request_engine_services.h
++++ b/core/src/request_engine_services.h
+@@ -81,7 +81,6 @@ static_assert(ecuio_engine_session_request_allowed(0x10, 0x03) &&
+  * never enters the table or a list, and the table refuses it. */
+ constexpr uint8_t ECUIO_CLEAR_SPEED_REQUEST[2] = {0x01, 0x0C};
+ constexpr uint8_t ECUIO_CLEAR_VEHICLE_SPEED_REQUEST[2] = {0x01, 0x0D};
+-constexpr uint8_t ECUIO_CLEAR_SERVICE = 0x04;
+ static_assert(
+     ecuio_engine_service_allowed(ECUIO_CLEAR_SPEED_REQUEST[0]) &&
+         ecuio_engine_service_allowed(ECUIO_CLEAR_VEHICLE_SPEED_REQUEST[0]) &&
+@@ -89,7 +88,6 @@ static_assert(
+     "a clear reads the engine and vehicle speeds, then sends 04, "
+     "which nothing else may");
+ 
+-constexpr uint8_t ECUIO_CLEAR_UDS_SERVICE = 0x14;
+ constexpr uint8_t ECUIO_CLEAR_UDS_LEN = 4;
+ static_assert(!ecuio_engine_service_allowed(ECUIO_CLEAR_UDS_SERVICE) &&
+                   ECUIO_CLEAR_UDS_LEN <= 1 + ECUIO_ENGINE_PACK_MAX,
+diff --git a/core/src/request_engine_state.h b/core/src/request_engine_state.h
+index 8ad286a4f..56ce15926 100644
+--- a/core/src/request_engine_state.h
++++ b/core/src/request_engine_state.h
+@@ -163,6 +163,9 @@ constexpr uint32_t ECUIO_DIAG_FIRST_COUNT =
+ constexpr uint32_t ECUIO_DIAG_MAX_ITEMS =
+     ECUIO_DIAG_FIRST_COUNT + 1 + ECUIO_DIAG_MAX_FREEZE;
+ 
++constexpr uint8_t ECUIO_CLEAR_SERVICE = 0x04;
++constexpr uint8_t ECUIO_CLEAR_UDS_SERVICE = 0x14;
++
+ /* A clear's steps: a target's (WAIT, then CLEAR) and the judgment's
+  * request on the module asking it (SPEED, VEHICLE) */
+ constexpr uint8_t ECUIO_CLEAR_STEP_NONE = 0;
+@@ -179,6 +182,7 @@ struct ecuio_engine_codes {
+     uint8_t step = ECUIO_CODES_STEP_NONE;
+     bool out = false;
+     bool again = false;
++    bool after_clear = false; /* the next read keeps the 14's outcome */
+     uint8_t again_mask = 0;
+     uint32_t again_id = 0;
+     ecuio_module_codes_t report = {};
+@@ -355,7 +359,7 @@ struct ecuio_engine_channel {
+     uint8_t clear_step = ECUIO_CLEAR_STEP_NONE;
+     uint8_t judge_step = ECUIO_CLEAR_STEP_NONE;
+     bool clearing = false; /* the one-shot is the clear's request */
+-    uint8_t clear_service = 0x04; /* 04, or 14 and clear_group */
++    uint8_t clear_service = ECUIO_CLEAR_SERVICE; /* 14: clear_group too */
+     uint32_t clear_group = 0;
+     ecuio_engine_codes codes;
+     /* Packing (ADR-0039 Appendix A): each PID's data length as its own
+@@ -637,7 +641,7 @@ inline bool ecuio_engine_ident_unasked(const ecuio_engine_channel& ch, bool obd)
+ inline bool ecuio_engine_clear_obd(const ecuio_engine_channel& ch)
+ {
+     return ch.judge_step != ECUIO_CLEAR_STEP_NONE ||
+-           (ch.clear_service != 0x14 &&
++           (ch.clear_service != ECUIO_CLEAR_UDS_SERVICE &&
+             (ch.clear_step != ECUIO_CLEAR_STEP_NONE || ch.clearing));
+ }
+ 
+diff --git a/core/src/session.h b/core/src/session.h
+index ac8e9f0a5..d26278eb5 100644
+--- a/core/src/session.h
++++ b/core/src/session.h
+@@ -258,6 +258,7 @@ struct ecuio_session {
+     uint32_t clear_count = 0;
+     uint32_t clear_flags = 0;
+     uint8_t clear_service = 0x04; /* 14: ecuio_session_clear_module_codes */
++    bool operation_starting = false; /* ecuio_clear_hold */
+     uint32_t clear_groups[ECUIO_MAX_CHANNELS] = {};
+     uint32_t clear_requests = 0;
+     uint32_t clear_ended = 0;

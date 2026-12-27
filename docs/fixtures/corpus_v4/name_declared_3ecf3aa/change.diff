@@ -1,0 +1,141 @@
+diff --git a/app/bridge_diagnostics.cpp b/app/bridge_diagnostics.cpp
+index 6df82fde7..3efc385f0 100644
+--- a/app/bridge_diagnostics.cpp
++++ b/app/bridge_diagnostics.cpp
+@@ -155,9 +155,9 @@ void SessionBridge::rebuildDiagnostics()
+     for (uint32_t c = 0; c < m_diagnosticsShownCount; ++c) {
+         QVariantMap entry = diagnosticsEntry(m_diagnosticsShown[c],
+                                              m_signalModel->unitSystem());
+-        entry[QStringLiteral("enhanced")] =
+-            moduleCodesEntry(m_codesShown[c], m_diagnosticsShown[c],
+-                             sessionOffered(m_currentUri));
++        entry[QStringLiteral("enhanced")] = moduleCodesEntry(
++            m_codesShown[c], m_diagnosticsShown[c],
++            sessionWay(m_supportReports[c], sessionOffered(m_currentUri)));
+         m_diagnostics << entry;
+     }
+     emit diagnosticsChanged();
+diff --git a/app/bridge_module_codes.cpp b/app/bridge_module_codes.cpp
+index 881b8dc45..83f3a7f50 100644
+--- a/app/bridge_module_codes.cpp
++++ b/app/bridge_module_codes.cpp
+@@ -72,7 +72,7 @@ uint32_t heldOf(const ecuio_module_codes_t& r)
+ QVariantMap
+ BridgeFormats::moduleCodesEntry(const ecuio_module_codes_t& r,
+                                 const ecuio_channel_diagnostics_t& standard,
+-                                bool sessionOffered)
++                                const QString& sessionWay)
+ {
+     QVariantMap m;
+     const QString outcome = outcomeKey(r);
+@@ -86,7 +86,7 @@ BridgeFormats::moduleCodesEntry(const ecuio_module_codes_t& r,
+         refused ? QStringLiteral("7F 19 %1").arg(hexByte(r.list_nrc))
+                 : QString();
+     m[QStringLiteral("extendedOnly")] = refused && r.list_nrc == kExtendedOnly;
+-    m[QStringLiteral("sessionOffered")] = sessionOffered;
++    m[QStringLiteral("sessionWay")] = sessionWay;
+     QStringList codes, titles, state, cls;
+     QVariantList lamp, emissions;
+     const uint32_t held = listCodes(r) ? heldOf(r) : 0;
+@@ -114,9 +114,9 @@ BridgeFormats::moduleCodesEntry(const ecuio_module_codes_t& r,
+ QString
+ BridgeFormats::moduleCodesText(const ecuio_module_codes_t& r,
+                                const ecuio_channel_diagnostics_t& standard,
+-                               bool sessionOffered)
++                               const QString& sessionWay)
+ {
+-    const QVariantMap e = moduleCodesEntry(r, standard, sessionOffered);
++    const QVariantMap e = moduleCodesEntry(r, standard, sessionWay);
+     const QString head =
+         QStringLiteral("ECU %1 enhanced codes: ").arg(hexId(r.rx_id));
+     const QString outcome = e.value(QStringLiteral("outcome")).toString();
+@@ -133,7 +133,11 @@ BridgeFormats::moduleCodesText(const ecuio_module_codes_t& r,
+         if (e.value(QStringLiteral("extendedOnly")).toBool()) {
+             text += QStringLiteral(
+                 ": the module reads its codes only in its extended session");
+-            if (sessionOffered) {
++            if (sessionWay == QLatin1String("consent")) {
++                text += QStringLiteral(
++                    ", allow the plugin that declares it in Settings, "
++                    "Plugins, then connect again");
++            } else if (sessionWay == QLatin1String("uri")) {
+                 text += QStringLiteral(", connect with ?session=03");
+             }
+         }
+@@ -302,8 +306,9 @@ void SessionBridge::pollModuleCodes()
+         if ((r.flags & ECUIO_MODULE_CODES_COMPLETE) != 0 && r.read_id != 0 &&
+             r.read_id != m_codesLogged[c]) {
+             m_codesLogged[c] = r.read_id;
+-            emit logMessage(moduleCodesText(r, m_diagnosticsShown[c],
+-                                            sessionOffered(m_currentUri)));
++            emit logMessage(moduleCodesText(
++                r, m_diagnosticsShown[c],
++                sessionWay(m_supportReports[c], sessionOffered(m_currentUri))));
+         }
+     }
+     if (changed && m_diagnosticsShownCount > 0) {
+@@ -312,6 +317,15 @@ void SessionBridge::pollModuleCodes()
+     advanceCodesVisit();
+ }
+ 
++QString BridgeFormats::sessionWay(const ecuio_channel_support_t& s,
++                                  bool offered)
++{
++    if (s.session_idle == ECUIO_SESSION_IDLE_NOT_ALLOWED) {
++        return QStringLiteral("consent");
++    }
++    return offered ? QStringLiteral("uri") : QString();
++}
++
+ bool BridgeFormats::sessionOffered(const QString& uri)
+ {
+     if (profileOfUri(uri) != QLatin1String("uds-generic")) {
+diff --git a/app/bridgeformats.h b/app/bridgeformats.h
+index bd604099b..d629a5daa 100644
+--- a/app/bridgeformats.h
++++ b/app/bridgeformats.h
+@@ -27,9 +27,9 @@ struct BridgeFormats
+     // a scheme this platform's core doesn't take, a malformed query or
+     // a bad profile= value. Static, so tests need no session.
+     static QString profileOfUri(const QString& uri);
+-    // Whether the address's profile and link offer ?session=03 and it isn't
+-    // asked already (the hint in a module's extended-session refusal)
+     static bool sessionOffered(const QString& uri);
++    // "consent", "uri" or "": the way into a module's extended session
++    static QString sessionWay(const ecuio_channel_support_t& s, bool offered);
+     static QString linkStateForError(int32_t errorCode);  /* code -> state string; static so tests need no session */
+     static QString sessionInfoText(const ecuio_session_info_t& info);  /* the activity log's "Session:" line */
+     static QString versionsText(const ecuio_session_info_t& info);  /* its versions clause; "" with none read */
+@@ -113,15 +113,11 @@ struct BridgeFormats
+     // without a session.
+     static QVariantMap diagnosticsEntry(const ecuio_channel_diagnostics_t& d,
+                                         uint32_t units);
+-    // A module's enhanced codes (UDS 0x19) for the page and the log: outcome
+-    // ("not_read", "answered", "refused", "no_response", "not_opened"), nrc,
+-    // extendedOnly, sessionOffered, and per code (codes, titles, state, cls,
+-    // lamp, emissions: the J1979 lists holding it in standard) plus more
+     static QVariantMap
+     moduleCodesEntry(const ecuio_module_codes_t& r,
+                      const ecuio_channel_diagnostics_t& standard,
+-                     bool sessionOffered);
++                     const QString& sessionWay);
+     static QString moduleCodesText(const ecuio_module_codes_t& r,
+                                    const ecuio_channel_diagnostics_t& standard,
+-                                   bool sessionOffered);
++                                   const QString& sessionWay);
+ };
+diff --git a/app/qml/EnhancedCodesSection.qml b/app/qml/EnhancedCodesSection.qml
+index 87630fc1f..59df68648 100644
+--- a/app/qml/EnhancedCodesSection.qml
++++ b/app/qml/EnhancedCodesSection.qml
+@@ -31,7 +31,9 @@ ColumnLayout {
+             return e.more > 0 ? qsTr("and %1 more").arg(e.more) : ""
+         case "refused":
+             if (e.extendedOnly)
+-                return e.sessionOffered
++                return e.sessionWay === "consent"
++                       ? qsTr("Refused (%1): the module reads its codes only in its extended session, allow the plugin that declares it in Settings, Plugins, then connect again").arg(e.nrc)
++                       : e.sessionWay === "uri"
+                        ? qsTr("Refused (%1): the module reads its codes only in its extended session, connect with ?session=03").arg(e.nrc)
+                        : qsTr("Refused (%1): the module reads its codes only in its extended session").arg(e.nrc)
+             return qsTr("Refused (%1)").arg(e.nrc)
