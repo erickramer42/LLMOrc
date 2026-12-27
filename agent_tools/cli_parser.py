@@ -275,6 +275,7 @@ def _add_lane_commands(sub) -> None:
     pr.add_argument("--project", help="the projects.json project (default: the one with github)")
     pr.add_argument("--apply", action="store_true", help="remove each worktree and delete each branch the dry run lists")
     pr.add_argument("--branch", help="only this branch")
+    pr.add_argument("--orphans", action="store_true", help="with --apply: also remove the synced WSL and Linux-host copies no worktree names (the dry run lists them)")
     pr.add_argument("--remote", action="store_true", help="also delete the origin branch of each branch no pull request names whose tip the trunk holds")
     pr.add_argument("--install", action="store_true", help="print the nightly scheduled task and the land hook line; with --apply, register the task on this machine")
     pr.add_argument("--os", choices=("windows", "linux", "macos"), help="with --install: the target OS (default: this one)")
@@ -294,6 +295,7 @@ def _add_lane_commands(sub) -> None:
                                                               "kept when dirty, unpushed, stashed or held by a live lane, session, running dispatch job or build lock; "
                                                               "never main, dev or the default branch, never --force, never reap; --apply removes them")
     td.add_argument("--reap", action="store_true", help="with --apply: also stop the processes the reap section lists")
+    td.add_argument("--orphans", action="store_true", help="with --apply: also remove the synced WSL and Linux-host copies no worktree names (the dry run lists them)")
     rp = sub.add_parser("reap", help="Processes a dead session left behind: parentless trees with no coding-agent client, live "
                                      "dispatch job, lock or listed service in them, past the grace; a dry run by default")
     rp.add_argument("--project", help="the projects.json project whose lanes.json reap section applies (default: the one with github)")

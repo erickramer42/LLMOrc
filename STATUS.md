@@ -102,8 +102,9 @@ holds their history).
   `precheck-verdicts` and push that HEAD unchecked; the job deny rules refuse the folder's name only. A job can also
   push with `LLMORC_DIR` at a missing folder, which lets the push through unchecked. A job can also write a batch
   pass by calling `precheck_pass.keep` from `python -c`, which `job-no-batch-apply` does not see, and its own
-  `turn` then reuses it. The structural fix keeps the pass
-  and the hook's checkout out of the job's reach, for example signed by a service account the job cannot read.
+  `turn` then reuses it. The branch rulesets of ADR-0182, once the owner applies them and a job pushes under its own
+  write-role credential, keep such a push off dev and main until CI's `ci-ok` and `prose` pass; what the precheck checks
+  beyond CI stays local, for a pass signed by a service account the job cannot read.
 - **#41** A dispatcher job runs as the same user, so the review token in the user registry stays readable to it: the
   job deny rules refuse the known spellings (`reg`, `HKCU:`, `winreg`, `GetEnvironmentVariables(1)`, `env -i`), but
   code inside a quoted string and other spellings pass. The structural fix keeps the review token out of the user
@@ -125,5 +126,8 @@ holds their history).
   power as writing the files.
 - **#68** A dispatcher job's push guard rests on its worktree's `config.worktree` and the shared config's
   `extensions.worktreeConfig`, so a program the job writes and runs can pass `-c core.hooksPath`, rewrite either
-  config file or push from another checkout of the repository, and no deny rule reads a written file. The
-  structural fix is a guard the job cannot drop, for example a remote branch ruleset its credential cannot bypass.
+  config file or push from another checkout of the repository, and no deny rule reads a written file. The branch
+  rulesets of ADR-0182 (`scripts/branch_rules.py show`, then `check`) refuse a push, force or deletion of main and dev
+  under a job's own write-role credential; they wait on the owner's apply and on the job getting that credential, and
+  tags and other branches stay with the local guard. They do not reach #41, #42 or #62, which are files on this
+  machine, and a job running as the owner's OS user can still read the owner's admin credential, which bypasses them.

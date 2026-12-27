@@ -166,6 +166,20 @@ def launch(proj) -> dict:
     return section
 
 
+def copies(proj) -> dict:
+    """The project's optional copies section: dir, the folder of the synced build copies on WSL and the Linux host, written $HOME/<folder> (a copy is dir/<worktree folder name>), wsl, the command words that run a script in WSL, and host_env, the name of the variable that holds the host's user@host (never the host itself); empty when absent."""
+    section = _paths(proj, "copies", "dir", "host_env", lists=("wsl",))
+    if not section:
+        return {}
+    if "dir" not in section or "wsl" not in section:
+        raise LaneConfigError("lanes.json: copies takes dir and wsl: add the missing one")
+    if not re.fullmatch(r"\$HOME(/[A-Za-z0-9._-]+)+", section["dir"]) or ".." in section["dir"].split("/"):
+        raise LaneConfigError(f"lanes.json: copies.dir is $HOME/<folder> in plain folder names, not {section['dir']!r}")
+    if "host_env" in section and not re.fullmatch(r"[A-Z][A-Z0-9_]*", section["host_env"]):
+        raise LaneConfigError("lanes.json: copies.host_env is the name of a variable like HAVNE_LINUX_HOST: the host is never written in the file")
+    return section
+
+
 def prune(proj) -> dict:
     """The project's optional prune section: archive_dir, where prune saves a dirty worktree's changes (a relative folder is read from the profile folder), branch_days, the age in days past which a branch with no pull request is archived and deleted, and active_hours, how long after its newest change a worktree stays (6)."""
     return _paths(proj, "prune", "archive_dir", numbers=("branch_days", "active_hours"))

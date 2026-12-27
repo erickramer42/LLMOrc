@@ -158,7 +158,8 @@ def prune_command(args) -> int:
                     return 2
             print("\n".join(lines))
             return 0
-        answer = prune.plan(proj, only=args.branch, remote=args.remote, auto=True)
+        answer = prune.plan(proj, only=args.branch, remote=args.remote, auto=True, scan_copies=True,
+                            purge_copies=args.orphans)
         lines = prune.describe(answer, args.apply)
         failed = 0
         if args.apply:
@@ -210,7 +211,7 @@ def tidy_command(args) -> int:
         return prune_command(args)
     try:
         proj = review.project(args.project)
-        answer = tidy.plan(proj, days=args.days, force=args.force)
+        answer = tidy.plan(proj, days=args.days, force=args.force, purge=args.orphans)
         lines = tidy.describe(answer, args.apply, args.verbose)
         failed = 0
         if args.apply:

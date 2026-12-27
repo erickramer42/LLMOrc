@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 
-from agent_tools import build_home, lane_config, lane_status, prune, tidy_builds, tidy_orphans
+from agent_tools import build_home, lane_config, lane_status, prune, tidy_builds, tidy_copies, tidy_orphans
 from tasks import root_files, stop_writes
 
 DAYS = 7
@@ -48,6 +48,9 @@ class Plan:
     out_days: int
     items: list[Item] = field(default_factory=list)
     note: str = ""
+    copies: tidy_copies.Copies | None = None
+    orphans: list[tidy_copies.Orphan] = field(default_factory=list)
+    copy_notes: list[str] = field(default_factory=list)
 
 
 def _age(now: float, stamp: float) -> float:
@@ -239,7 +242,8 @@ def _out_items(proj, out_days: int, now: float, tmp: str | None) -> list[Item]:
 
 
 def plan(proj, run=None, now: float | None = None, days: int | None = None, force: bool = False,
-         pulls: list[dict] | None = None, client_dir: Path | None = None, tmp: str | None = None) -> Plan:
+         pulls: list[dict] | None = None, client_dir: Path | None = None, tmp: str | None = None,
+         purge: bool = False) -> Plan:
     """The root clutter, each worktree and each out folder as remove or keep with the reason; nothing is written."""
     run = run or subprocess.run
     now = time.time() if now is None else now
@@ -249,6 +253,10 @@ def plan(proj, run=None, now: float | None = None, days: int | None = None, forc
         answer.items += _root_items(proj, answer.days, prune._rows(proj), now, run)
         trees, answer.note = _worktree_items(proj, answer.days, force, now, run, pulls, client_dir)
         answer.items += trees + _orphan_items(proj, answer.days, now, run) + _build_items(proj, trees) + _out_items(proj, answer.out_days, now, tmp)
+        answer.copies = tidy_copies.of(proj)
+        if answer.copies:
+            found = tidy_copies.scan(answer.copies, proj.root, run, purge)
+            answer.orphans, answer.copy_notes = found.orphans, found.notes
     except (prune.PruneError, lane_config.LaneConfigError) as exc:
         raise TidyError(str(exc)) from None
     answer.items.sort(key=lambda i: (not i.act, i.kind, i.name))
@@ -260,6 +268,10 @@ def line(item: Item) -> str:
     return f"{'remove' if item.act else 'keep'} {item.kind} {item.name}{where}: {item.reason}"
 
 
+def _line(item: Item, answer: Plan) -> str:
+    return line(item) + (tidy_copies.suffix(answer.copies, item.path) if item.act and item.kind == "worktree" else "")
+
+
 def describe(answer: Plan, apply: bool = False, verbose: bool = False) -> list[str]:
     acts = sum(i.act for i in answer.items)
     kinds = {k: sum(1 for i in answer.items if i.act and i.kind == k) for k in ("file", "folder", "worktree", "out", "orphan", "loose", "build")}
@@ -268,14 +280,15 @@ def describe(answer: Plan, apply: bool = False, verbose: bool = False) -> list[s
             f"{kinds['orphan']} orphan worktree folders, {kinds['loose']} loose worktree files, {kinds['build']} build folders), "
             f"{len(answer.items) - acts} kept; {answer.days} days, out folders {answer.out_days} days "
             f"({'applying' if apply else 'dry run, --apply acts'})")
+    more = tidy_copies.lines(answer.copies, answer.orphans, answer.copy_notes)
     if not verbose:
-        return [head] + ([answer.note] if answer.note else []) + [line(i) for i in answer.items if i.act]
+        return [head] + ([answer.note] if answer.note else []) + [_line(i, answer) for i in answer.items if i.act] + more
     kept: dict[tuple[str, str], list[str]] = {}
     for item in (i for i in answer.items if not i.act):
         kept.setdefault((item.kind, re.sub(r"[#\d.]+", "N", item.reason)), []).append(item.name)
     rows = [f"keep {len(names)} {kind}{'s' * (len(names) != 1)}: {why} ({', '.join(names[:KEPT_NAMES])}{', ...' * (len(names) > KEPT_NAMES)})"
             for (kind, why), names in sorted(kept.items(), key=lambda kv: (-len(kv[1]), kv[0]))]
-    return [head] + ([answer.note] if answer.note else []) + [line(i) for i in answer.items if i.act] + rows
+    return [head] + ([answer.note] if answer.note else []) + [_line(i, answer) for i in answer.items if i.act] + rows + more
 
 
 def _writable(func, path, _):
@@ -350,7 +363,7 @@ def apply_worktrees(answer: Plan, run=None, now: float | None = None, client_dir
             done.append(f"skipped worktree {item.name}: {live}")
             failed += 1
         elif item.source == "prune":
-            lines, bad = prune.apply(prune.Plan(answer.project, answer.root, items=[item.pruned]), run)
+            lines, bad = prune.apply(prune.Plan(answer.project, answer.root, items=[item.pruned], copies=answer.copies), run)
             done += lines
             failed += bad
         else:
@@ -358,6 +371,10 @@ def apply_worktrees(answer: Plan, run=None, now: float | None = None, client_dir
             try:
                 prune._git(answer.root, args, run)
                 done.append(f"removed worktree {item.path}; the branch stays")
+                if answer.copies:
+                    got, bad = tidy_copies.remove(answer.copies, answer.root, [Path(item.path).name], run)
+                    done += got
+                    failed += bad
             except prune.PruneError as exc:
                 done.append(f"failed worktree {item.name}: {exc}")
                 failed += 1
@@ -384,10 +401,18 @@ def apply_builds(answer: Plan) -> tuple[list[str], int]:
     return done, failed
 
 
+def apply_copies(answer: Plan, run=None) -> tuple[list[str], int]:
+    """Removes each orphan synced copy the plan marked (--orphans), each read against the worktree table again."""
+    stop_writes.check("tidy apply copies", answer.project)
+    if not (answer.copies and answer.orphans):
+        return [], 0
+    return tidy_copies.purge(answer.copies, answer.root, answer.orphans, run or subprocess.run)
+
+
 def apply(answer: Plan, run=None, now: float | None = None, client_dir: Path | None = None) -> tuple[list[str], int]:
     lines, failed = [], 0
     for got, bad in (apply_root(answer, run), apply_out(answer, now), apply_worktrees(answer, run, now, client_dir),
-                     tidy_orphans.apply(answer, run), apply_builds(answer)):
+                     apply_copies(answer, run), tidy_orphans.apply(answer, run), apply_builds(answer)):
         lines += got
         failed += bad
     return lines, failed
