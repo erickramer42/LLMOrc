@@ -20,6 +20,7 @@ from tasks import (  # noqa: E402
     dispatch_batch_run,
     dispatch_config,
     dispatch_deny,
+    dispatch_fill_holds,
     dispatch_job,
     dispatch_m68,
     dispatch_queue,
@@ -131,9 +132,59 @@ class Base(unittest.TestCase):
 
 
 class Close(Base):
-    def settle(self, records, hub, ids=("none",), waits=(), batch_max=3):
+    def settle(self, records, hub, ids=("none",), waits=(), batch_max=3, run=subprocess.run):
         self.cfg = self.cfg._replace(batch_max=batch_max)
-        dispatch_batch_run.settle(self.cfg, records, queue(*ids), hub, self.notify, self.said.append, waits)
+        dispatch_batch_run.settle(self.cfg, records, queue(*ids), hub, self.notify, self.said.append, waits, run=run)
+
+    def audit_records(self):
+        """The text of Havne's core-1: the roadmap line's model name quoted in the item's title and body."""
+        return [member("a", body="Fable audit of the core module\n\nThe Fable audit found two gaps in core."),
+                member("b", minute=1, base=BRANCH, body="Close the second gap; " + "Op" + "us 5.5 reviewed it.")]
+
+    def test_a_batch_text_the_check_refuses_posts_with_the_model_names_out_and_a_title_from_the_commits(self):
+        hub = FakeHub()
+        hub.text_check = True
+        log = []
+
+        def git(cmd, **kw):
+            log.append(cmd)
+            return completed("\nfeat(core): close the audit gaps\n") if "log" in cmd else completed()
+
+        self.settle(self.audit_records(), hub, run=git)
+        self.assertEqual(hub.calls, [f"branch {BRANCH}", f"create {BRANCH}", f"create {BRANCH}"])
+        self.assertEqual(hub.titles, ["feat(core): close the audit gaps (+1 more)"])
+        text = hub.pulls[1]["body"]
+        self.assertEqual(text, "## a\n\naudit of the core module\n\nThe audit found two gaps in core.\n\n## b\n\n"
+                               "Close the second gap; reviewed it.\n")
+        self.assertEqual((self.disk()["b"]["state"], self.disk()["b"]["pr"]), ("draft", 1))
+        self.assertEqual((self.sent, dispatch_fill_holds.read(self.cfg)), (["batch x-1 #1 draft: a, b"], {}))
+        self.assertEqual([c[-1] for c in log if "log" in c], [f"origin/main..{HEAD}"])
+
+    def test_a_text_the_check_still_refuses_is_a_fill_hold_told_once_and_ends_when_the_pull_request_opens(self):
+        hub = FakeHub()
+        hub.text_check = True
+        records = [member("a", body="feat(core): close it\n\nWe read the review (owner decision) and went on.")]
+        no_commit = mock.Mock(return_value=completed("", 1))
+        for _ in range(2):
+            self.settle(records, hub, run=no_commit)
+        self.assertEqual(hub.pulls, {})
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("fills never close batch x-1", self.sent[0])
+        self.assertIn("held for a person, nothing posted", self.sent[0])
+        holds = dispatch_fill_holds.read(self.cfg)
+        self.assertEqual(list(holds), ["batch:x-1"])
+        lines = dispatch_fill_holds.lines(self.cfg)
+        self.assertEqual(len(lines), 1)
+        self.assertIn("text findings", lines[0])
+        records[0]["body"] = "feat(core): close it\n\nClosed the gap."
+        self.settle(records, hub, run=no_commit)
+        self.assertEqual((len(hub.pulls), dispatch_fill_holds.read(self.cfg)), (1, {}))
+
+    def test_a_hold_of_a_batch_that_no_longer_closes_goes(self):
+        dispatch_fill_holds.put(self.cfg, "batch:gone-9", "held")
+        dispatch_fill_holds.put(self.cfg, dispatch_fill_holds.CANARY, "the prepare canary failed")
+        self.settle([member("a")], FakeHub())
+        self.assertEqual(list(dispatch_fill_holds.read(self.cfg)), ["canary"])
 
     def test_one_draft_pull_request_opens_for_the_members_when_the_batch_closes(self):
         records = [member("a", body="feat(x): first thing\n\nWhat a did."), member("b", minute=1, base=BRANCH)]
