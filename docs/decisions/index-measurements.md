@@ -126,6 +126,7 @@ The measurements from M-72: each prediction as registered, the result and the de
 - The Refuted-Only Hosted Check on 80 Fresh Havne Blockers (M-74)
 - The UI-Copy Reviewer Prompt Rerun With a Flag That Names the Problem (M-75)
 - The Combined Local Reader With a Plain Count Claim and Gates That Read the Base Files on Corpus v2 (M-76)
+- The Fixed-Label Drop Test of a Delta Read, Replayed on the Stored Delta Reads (M-77)
 
 ## Measurements
 
