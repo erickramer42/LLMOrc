@@ -15,11 +15,13 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from tasks import dispatch_budget, dispatch_config, dispatch_iso, dispatch_job  # noqa: E402
+from tasks import dispatch_budget, dispatch_config, dispatch_iso, dispatch_job, dispatch_run, dispatch_state  # noqa: E402
 from tasks.dispatch_config import DispatchError, Pool  # noqa: E402
 from tasks.dispatch_env import Files  # noqa: E402
 from tasks.dispatch_iso import IsoError, RunIn  # noqa: E402
-from tests.dispatch_fakes import completed, make_config  # noqa: E402
+from tasks.dispatch_unpushed import BODY_FILE  # noqa: E402
+from tests.dispatch_fakes import FakeClient, FakeHub, completed, make_config, raw_pull, result, with_hooks  # noqa: E402
+from tests.test_dispatch_unattended import Base  # noqa: E402
 
 FAKE_WSL = '''
 import json, os, sys
@@ -239,6 +241,68 @@ class Isolated(unittest.TestCase):
                                     run=run, poll_s=0.01, **iso.client_args())
 
 
+HOST, CLONE = "a" * 40, "c" * 40
+NOTHING = "Nothing needed changing."
+
+
+class CloneEnds(Base):
+    """A job's end under run_in reads its clone, as the host tree stays at the job's start: work the clone holds and origin's
+    branch lacks blocks the job naming the clone, where the clean host tree alone would end it as done with no change."""
+
+    def go(self, state, ancestor=False, body=""):
+        (self.root / "gh").write_text("job-token\n", encoding="utf-8")
+        cfg = self.cfg._replace(run_in=RunIn("docker", "Ubuntu-26.04", (("GH_TOKEN", str(self.root / "gh")),), "/srv/llmorc/clones",
+                                             image="llmorc-job:1"))
+        cfg.repo.mkdir(parents=True, exist_ok=True)
+        self.calls = []
+
+        def run(args, *a, **kw):
+            self.calls.append(args)
+            if args[0] != "git":
+                return completed(state if "state" in args else body if "body" in args else "")
+            if "add" in args:
+                Path(args[args.index("add") + 3]).mkdir(parents=True, exist_ok=True)
+            if args[3:] == ["rev-parse", "HEAD"]:
+                return completed(HOST + "\n")
+            if "merge-base" in args:
+                return completed("", 0 if ancestor else 1)
+            return completed("0\n" if "rev-list" in args else "")
+        rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", False, None)
+        rec["lane"] = "dispatch1"
+        with mock.patch("tasks.dispatch_job.footer", return_value="You are dispatch1.\n\nTask: x"), \
+                mock.patch("tasks.dispatch_budget.kill_tree", lambda p: None), mock.patch("tasks.dispatch_env.guard"), \
+                mock.patch("tasks.dispatch_run._pushed", return_value=None):
+            return dispatch_run.run_job(cfg, mock.Mock(profile=None), rec, FakeHub(raw_pull(branch="dispatch/other")), self.notify,
+                                        run=with_hooks(run, cfg.repo / "hooks"),
+                                        popen=lambda *a, **k: FakeClient([{**result(), "result": NOTHING}]), fill=lambda: None)
+
+    def removed(self):
+        return any(c[0] == "git" and "worktree" in c and "remove" in c for c in self.calls)
+
+    def test_a_commit_left_unpushed_in_the_clone_blocks_the_job_naming_the_clone(self):
+        out = self.go(f"{CLONE}\n")
+        self.assertEqual(out["state"], "blocked")
+        self.assertIn("the job's clone /srv/llmorc/clones/", out["note"])
+        self.assertIn(f"in Ubuntu-26.04 holds commit {CLONE[:7]}, which origin's branch lacks", out["note"])
+        self.assertFalse(self.removed())
+        self.assertTrue(any("state" in c for c in self.calls if c[0] != "git"))
+
+    def test_uncommitted_work_or_an_unreadable_clone_blocks_it_too(self):
+        for name, state, said in (("a changed path", f"{HOST}\n M src/a.py\n", "uncommitted work in 1 path(s) (src/a.py)"),
+                                  ("no state", "", "could not be read (no HEAD): look there")):
+            with self.subTest(name):
+                out = self.go(state, ancestor=True)
+                self.assertEqual(out["state"], "blocked")
+                self.assertIn(said, out["note"])
+                self.assertFalse(self.removed())
+
+    def test_a_clone_with_nothing_left_ends_as_no_change_with_its_body_file_brought_over(self):
+        out = self.go(f"{HOST}\n?? {BODY_FILE}\n", ancestor=True, body="the body\n")
+        self.assertEqual((out["state"], out["note"]), ("done", f"no change: {NOTHING}"))
+        self.assertEqual((Path(out["worktree"]) / BODY_FILE).read_text(encoding="utf-8"), "the body\n")
+        self.assertTrue(self.removed())
+
+
 @unittest.skipUnless(shutil.which("sh") and shutil.which("git"), "needs sh and git")
 class JobScript(unittest.TestCase):
     """deploy/llmorc-job.sh against a local origin: the clone made and moved, cleaned but for its build folders, refused with
@@ -283,6 +347,13 @@ class JobScript(unittest.TestCase):
             self.git(clone, "commit", "-q", "-am", "b")
             self.assertEqual(self.step("push", clone, "dispatch/y").returncode, 0)
             self.assertEqual(self.git(origin, "rev-parse", "dispatch/y"), self.git(clone, "rev-parse", "HEAD"))
+            Path(clone, ".dispatch-body.md").write_text("the body\n", encoding="utf-8")
+            state = self.step("state", clone)
+            self.assertEqual(state.returncode, 0)
+            self.assertEqual(state.stdout.splitlines()[0], self.git(clone, "rev-parse", "HEAD"))
+            self.assertIn("?? .dispatch-body.md", state.stdout.splitlines()[1:])
+            self.assertEqual(self.step("body", clone, ".dispatch-body.md").stdout, "the body\n")
+            self.assertEqual((self.step("body", clone, "absent.md").returncode, self.step("body", clone, "absent.md").stdout), (0, ""))
             self.assertEqual(self.step("prepare", clone, url, "dispatch/w", "f" * 40).returncode, 4)
 
 

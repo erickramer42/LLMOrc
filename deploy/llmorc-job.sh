@@ -39,6 +39,15 @@ run)
 push)
     git -C "$dir" push --quiet origin "HEAD:refs/heads/$1"
     ;;
+state)
+    git -C "$dir" rev-parse HEAD
+    git -C "$dir" status --porcelain --untracked-files=all
+    ;;
+body)
+    if [ -f "$dir/$1" ]; then
+        cat "$dir/$1"
+    fi
+    ;;
 stop)
     pid=$(cat "$dir/.git/llmorc-job.pid" 2>/dev/null || true)
     if [ -n "$pid" ]; then
@@ -51,6 +60,8 @@ stop)
     echo "  prepare <clone> <url> <branch> <sha> [<build folder>...]  clone or move onto <branch> at <sha>, cleaned but for the build folders" >&2
     echo "  run <clone> <client> [<argument>...]                      the client in the clone" >&2
     echo "  push <clone> <branch>                                     the clone's HEAD pushed to <branch>" >&2
+    echo "  state <clone>                                             the clone's HEAD, then its changed and untracked paths" >&2
+    echo "  body <clone> <file>                                       the file at the clone's top, nothing when it is absent" >&2
     echo "  stop <clone>                                              the clone's running client ended" >&2
     exit 2
     ;;

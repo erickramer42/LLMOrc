@@ -7,6 +7,8 @@ import subprocess
 from pathlib import Path, PureWindowsPath
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
+from tasks.dispatch_unpushed import BODY_FILE
+
 MODES = ("docker", "distro")
 WSL: Tuple[str, ...] = ("wsl.exe",)
 ENTRY = "llmorc-job"
@@ -195,6 +197,46 @@ def push(cfg, job: Job, branch: str, run: Callable = subprocess.run) -> bool:
         return False
 
 
+def _step(cfg, job: Job, step: str, run: Callable, *args: str) -> Tuple[Optional[subprocess.CompletedProcess], str]:
+    """One read-only step of the job-side script on the clone, and why it failed ('' when it ran and exited 0)."""
+    try:
+        out = _call(entry(cfg.run_in, job.clone, f"{job.name}-{step}", step, *args), job.env, run, STOP_S)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return None, str(exc)
+    said = ((out.stderr or "") + (out.stdout or "")).strip()[-200:]
+    return out, "" if out.returncode == 0 else f"exit {out.returncode}: {said}"
+
+
+def _ancestor(tree: Path, sha: str, ref: str, run: Callable) -> bool:
+    return run(["git", "-C", str(tree), "merge-base", "--is-ancestor", sha, ref], capture_output=True, text=True, check=False).returncode == 0
+
+
+def left(cfg, job: Job, tree: Path, pushed: Optional[str], run: Callable = subprocess.run) -> Optional[str]:
+    """The note naming the job's clone when it holds work origin's branch lacks, or None when it holds none. The runner's ends
+    read the host tree, which under run_in stays at the job's start head, so a job that committed in its clone and never pushed
+    would end as no change: the clone's HEAD counts when it is neither the pushed head's ancestor nor the host tree's, and so
+    do its changed and untracked paths but the runner's body file, which is brought into the host tree for the ends to read
+    there; a state or a body that cannot be read counts too, so the work is looked at before the job is settled."""
+    where = f"the job's clone {job.clone}" + (f" in {cfg.run_in.wsl}" if cfg.run_in.wsl else "")
+    out, why = _step(cfg, job, "state", run)
+    lines = (out.stdout or "").splitlines() if out else []
+    head = lines[0].strip() if lines else ""
+    if why or not re.fullmatch(r"[0-9a-f]{40}", head):
+        return f"{where} could not be read ({why or 'no HEAD'}): look there before the job is settled"
+    if f"?? {BODY_FILE}" in (x.rstrip() for x in lines[1:]):
+        body, why = _step(cfg, job, "body", run, BODY_FILE)
+        if why or not body or not (body.stdout or "").strip():
+            return f"{where} holds {BODY_FILE}, which could not be brought into the host tree ({why or 'empty'}): look there"
+        (tree / BODY_FILE).write_text(body.stdout, encoding="utf-8")
+    held = [] if any(_ancestor(tree, head, ref, run) for ref in (pushed, "HEAD") if ref) else [f"commit {head[:7]}, which origin's branch lacks"]
+    paths = [x[3:] for x in lines[1:] if x.strip() and x.rstrip() != f"?? {BODY_FILE}"]
+    if paths:
+        held.append(f"uncommitted work in {len(paths)} path(s) ({', '.join(paths[:5])})")
+    if not held:
+        return None
+    return f"{where} holds {' and '.join(held)}, which the host tree {tree} does not: push it from the clone or drop it there, then settle the job"
+
+
 class Isolate:
     """run_client's popen, kill and wall push for a job under run_in: the popen prepares the clone and starts the client in it
     with the job's environment alone, the kill stops the job inside first, and the push runs from the clone."""
@@ -212,6 +254,9 @@ class Isolate:
 
     def push(self) -> bool:
         return bool(self.job) and push(self.cfg, self.job, self.rec["branch"], self.run)
+
+    def left(self, pushed: Optional[str]) -> Optional[str]:
+        return left(self.cfg, self.job, self.tree, pushed, self.run) if self.job else None
 
     def client_args(self) -> dict:
         return {"popen": self.popen, "kill": self.kill, "push": self.push}
