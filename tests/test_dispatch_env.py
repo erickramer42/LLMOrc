@@ -123,6 +123,20 @@ class DenyRules(unittest.TestCase):
     def ids(self, rules, tool, command):
         return [r.id for r in deny_rules.hits(rules, {"tool_name": tool, "tool_input": {"command": command}})]
 
+    def test_a_safety_job_s_read_outside_its_worktree_is_refused(self):
+        tree = self.root / "tree"
+        (tree / "src").mkdir(parents=True)
+        cfg = make_config(self.root)
+        safety = deny_rules.load_rules(dispatch_deny.write(cfg, self.root / "safety.json", safety=True))
+        plain = deny_rules.load_rules(dispatch_deny.write(cfg, self.root / "plain.json"))
+        outside = str(self.root / "elsewhere.txt")
+        for path, refused in [(outside, True), ("../elsewhere.txt", True), (str(tree / ".." / "x"), True),
+                              (str(tree / "src" / "a.py"), False), ("src/a.py", False)]:
+            call = {"tool_name": "Read", "cwd": str(tree), "tool_input": {"file_path": path}}
+            with self.subTest(path=path):
+                self.assertEqual("job-safety-read-in-worktree" in [r.id for r in deny_rules.hits(safety, call)], refused)
+                self.assertEqual(deny_rules.hits(plain, call), [])
+
     def test_each_rule_hits_its_forms_in_bash_and_powershell(self):
         _, rules = self.rules()
         for command, rule, tools in [(c, r, ("Bash", "PowerShell")) for c, r in HIT] + [(c, r, ("Bash",)) for c, r in HIT_BASH]:

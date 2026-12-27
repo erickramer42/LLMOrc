@@ -282,6 +282,10 @@ def merged(cfg: Config, safety: bool = False, report: bool = False, batch: bool 
     rules = [*builtin(cfg.trunk, record_folders(cfg)), *dispatch_sleep.rules(cfg.budget("max_tool_min"))]
     if branch and not report:
         rules.append(own_branch(branch))
+    if safety:
+        rules.append({"id": "job-safety-read-in-worktree", "tools": ["read"], "match": r"(?s)\S", "outside_cwd": True,
+                      "message": "a safety job reads only inside its worktree: a diff must not steer a read to a file "
+                                 "outside the repository"})
     if safety or batch:
         rules.append({"id": "job-no-pr-create", "tools": ["shell"], "match": r"(?i)\bpr\s+create\b",
                       "message": f"a {'safety' if safety else 'batch'} job never opens its pull request: write the body to the body file and stop; the runner opens the draft"})

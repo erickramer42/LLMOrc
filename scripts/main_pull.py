@@ -25,7 +25,7 @@ BOARD_CODE = ("tasks/board.py", "tasks/board_split.py", "tasks/board_records.py"
               "tasks/board_files.py", "tasks/board_context.py", "tasks/board_moves.py",
               "tasks/kinds.py",
               "tasks/projects.py", "tasks/quotes.py", "llmorch/adjudication.py", "llmorch/diff_reader.py")
-RESTART_FILES = ("llmorch/__init__.py", "llmorch/adjudication.py", "llmorch/agent_client.py", "agent_tools/__init__.py",
+RESTART_FILES = ("llmorch/__init__.py", "llmorch/adjudication.py", "llmorch/anchor.py","llmorch/agent_client.py", "agent_tools/__init__.py",
                  "agent_tools/where.py", "llmorch/blocker_gates.py", "llmorch/config.py", "llmorch/data_fence.py", "llmorch/debate.py", "llmorch/decisions.py", "llmorch/diff_reader.py",
                  "llmorch/gpu_guard.py", "llmorch/hosted_check.py", "llmorch/index_symbols.py",
                  "mcp_server/__init__.py", "mcp_server/__main__.py", "mcp_server/board_code.py",

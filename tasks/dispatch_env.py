@@ -158,7 +158,7 @@ def build(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
     files = check(cfg, rec, run)
     root = resolve(cfg, run)
     args = f'--project {cfg.project} --projects-file "{cfg.projects_file.as_posix()}"'
-    data, _ = settings_hooks.merge({}, settings_hooks.wanted(root.as_posix(), args, True, False))
+    data, _ = settings_hooks.merge({}, settings_hooks.wanted(root.as_posix(), args, True, False, reads=True))
     data["env"] = {job_guard.ENV: str(files.deny)}
     minutes = cfg.budget("max_tool_min")
     if minutes:
