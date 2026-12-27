@@ -335,6 +335,7 @@ class DismissTests(PullTestCase):
 
     def setUp(self):
         super().setUp()
+        self.pad()
         clock = (f"2026-12-04T00:{i // 60:02d}:{i % 60:02d}Z" for i in itertools.count())
         self.enterContext(mock.patch.object(pr_review, "_now", side_effect=clock))
 
@@ -351,7 +352,7 @@ class DismissTests(PullTestCase):
         self.read([blocker()])
         line, = self.watch()
         self.assertRegex(line, rf"^#5 posted: REQUEST_CHANGES at {self.head[:12]}(; lane: .*)?$")
-        fix = self.commit_on(self.head, "core/a.cpp", "int fixed = 1;\n")
+        fix = self.fix_on(self.head)
         self.fake.pull["head"]["sha"] = fix
         return fix
 

@@ -11,7 +11,7 @@ from tasks.board import DONE, Board, TaskError
 from tasks.projects import Project, ProjectError, _glob
 from tasks.quotes import quote_lines
 
-REVIEW_RULES = "r19"
+REVIEW_RULES = "r20"
 SETTLED_RULES = 19
 GATED = {"items_gate": "g1"}
 NO_HOLD = "a concern does not hold a review"
@@ -96,7 +96,7 @@ def plan(proj: Project, records: List[dict], head: str, state_of: Callable[[dict
     with every pre-hc5 hosted demotion undone (pr_hosted.restored), and a
     last read whose posted review stands on such a demotion, or whose hosted
     rows cannot say where a concern came from (pr_hosted.needs_review),
-    or whose review predates review rules r19 (stale_rules), gives a full read.
+    or whose review predates review rules r19 (stale_rules; r20 changes only what a delta read drops, not what a standing means), gives a full read.
     A later full read is given that last read's standing blockers as its
     earlier findings, so each holds until a read shows it fixed (_earlier);
     a standing list that cannot be read raises TaskError, so nothing is read
@@ -363,15 +363,39 @@ def _changed(proj: Project, record: dict) -> Optional[Dict[str, Set[int]]]:
     return None
 
 
-def _earlier(record: dict, result: dict) -> Tuple[List[dict], List[dict]]:
+def fix_gap(proj: Project, record: dict, finding: dict, answer: dict) -> str:
+    """Why a delta read's `fixed` answer does not show an earlier blocker fixed (r20), or "" when
+    it does: the blocker's quote no longer occurs in its file at the head, and the answer's quote
+    lies in a hunk of the delta in that file. A model's label alone drops nothing; a blocker that
+    fails either test stands for a hand check. A read that is not a delta read takes no such test."""
+    if record.get("read") != "delta":
+        return ""
+    head = record["head"]
+    if answer["file"] != finding["file"]:
+        return "the answer quotes another file"
+    if _spans(proj, head, finding):
+        return "the blocker's quote is still in its file"
+    try:
+        changed = touched(proj, record["delta_from"], head).get(finding["file"], set())
+    except ProjectError:
+        return "the delta cannot be read"
+    return "" if _spans(proj, head, answer) & changed else "the answer's quote is outside the delta's hunks"
+
+
+def fix_in_delta(proj: Project, record: dict, finding: dict, answer: dict) -> bool:
+    return not fix_gap(proj, record, finding, answer)
+
+
+def _earlier(record: dict, result: dict, proj: Optional[Project] = None) -> Tuple[List[dict], List[dict]]:
     """(the earlier findings that stand, as items numbered past MAX_FINDINGS,
-    those that dropped with the item that dropped them)."""
+    those that dropped with the item that dropped them): a concern drops on a `fixed` or
+    `refuted` answer, a blocker only on a `fixed` one that fix_in_delta confirms."""
     verdicts = result.get("earlier") or {}
     passed = {i["earlier"]: i for v in ("fixed", "refuted") for i in verdicts.get(v, [])}
     stand, dropped = [], []
     for k, f in enumerate(record.get("earlier_findings") or []):
         item = passed.get(k)
-        if item and (item["verdict"] == "fixed" or f["severity"] == "concern"):
+        if item and (f["severity"] == "concern" or (item["verdict"] == "fixed" and fix_in_delta(proj, record, f, item))):
             dropped.append({**f, "earlier": k, "by": item})
         else:
             stand.append({**f, "finding": kinds.MAX_FINDINGS + k, "earlier": k})
@@ -445,7 +469,7 @@ def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
             unread.append({**item, "why": u["why"]})
         elif is_new(u["finding"]) and item:
             followups.append({**item, "why": NO_HOLD if u["finding"] in confirmed else f"unverified: {u['why']}"})
-    stand, dropped = _earlier(record, result)
+    stand, dropped = _earlier(record, result, proj)
     held["blockers"] += [f for f in stand if f["severity"] == "blocker"]
     for f in stand:
         if f["severity"] == "concern" and (f["file"], f["quote"]) not in {(r["file"], r["quote"]) for r in followups}:
