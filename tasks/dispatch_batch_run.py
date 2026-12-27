@@ -7,6 +7,7 @@ from typing import Callable, List, Optional
 
 from tasks import (
     dispatch_batch,
+    dispatch_batch_rebuild,
     dispatch_batch_text,
     dispatch_fill_holds,
     dispatch_fold,
@@ -255,8 +256,10 @@ def settle(cfg: Config, records: List[dict], items: list, hub: Optional[Hub], no
            waits: tuple = (), landed: frozenset = frozenset(), known: frozenset = frozenset(), admit: Optional[Callable] = None,
            run: Callable = subprocess.run) -> None:
     """Each batch with no job at work: a member that did not end batched leaves it and goes on as a job of its own on its own
-    branch, and a batch that closes gets its pull request for the members before that one."""
+    branch, and a batch that closes gets its pull request for the members before that one. A batch with a member dropped as
+    landed is rebuilt without it first, and a batch pull request has its conflicts with the trunk read for status."""
     closing = set()
+    dispatch_batch_rebuild.rebuild(cfg, records, say, run)
     for verdict in dispatch_batch.review(records, items, cfg.batch_max, waits, landed=landed, caps=dispatch_fold.caps(cfg), known=known,
                                          per_area=cfg.areas(), admit=admit, age_h=cfg.batch_age_h):
         for rec in verdict.left:
@@ -268,3 +271,4 @@ def settle(cfg: Config, records: List[dict], items: list, hub: Optional[Hub], no
             open_pull(cfg, hub, verdict.batch, verdict.good, notify, say, run)
     if hub is not None:
         dispatch_fill_holds.clear_batches(cfg, frozenset(closing))
+    dispatch_batch_rebuild.conflicts(cfg, records, run)
