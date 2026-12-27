@@ -372,6 +372,9 @@ class RestoreSpellingTests(unittest.TestCase):
             "echo \"a; cd ../clean; b\"; git checkout -- f", "echo 'x; cd ../clean; y' && git checkout -- f",
             "git -C ../clean status # x; cd ../clean\ngit checkout -- f",
             "git -C ../clean checkout -- f; /usr/bin/git checkout -- f", "git -C ../clean checkout -- f; git.exe checkout -- f",
+            "export GI''T_DIR=../clean/.git GI''T_WORK_TREE=../clean; git checkout -- f",
+            "export \"GIT\"_DIR=../clean/.git; git checkout -- f", "alias x=cd; x ../clean; git checkout -- f",
+            "alias x=cd\nx ../clean\ngit checkout -- f",
         ]:
             with self.subTest(command):
                 self.assertTrue(self.asks(command))
