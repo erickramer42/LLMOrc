@@ -69,7 +69,7 @@ Status: Registered 2026-12-26, before any sample. The run waits on a GPU night w
 squash commit on origin/dev that lands this entry is cited on the Registered line below in a follow-up once this lands. The owner
 decided this design 2026-12-26; it replaces the two proposals in the pull request bodies of #302 (removal quotes) and #306 (removed-line
 quotes and a kept removed-only pack), which were never registered, so no M-77 or M-78 entry exists. No sample yet.
-Registered: pending
+Registered: 1468602b506b3129ace6d67a971256a8027dfd68
 
 Question: on corpus v2, does either of two quote changes lift the combined local reader's stored recall over a control run in the same
 window? (1) Removal quotes, `LLMORCH_LOCAL_READER_REMOVAL_QUOTES=1`: M-19's rule that a removal-caused defect is quoted from the
