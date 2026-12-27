@@ -20,6 +20,7 @@ from tasks import (
     dispatch_drop,
     dispatch_end,
     dispatch_env,
+    dispatch_fill_holds,
     dispatch_fold,
     dispatch_gate,
     dispatch_hc,
@@ -164,7 +165,7 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
                 return 0
             queue = queue_of(cfg)
             dispatch_batch_run.settle(cfg, records, queue.items, hub, notify or notifier(cfg), say, _waits_retry(records),
-                                      queue.landed)
+                                      queue.landed, run)
             _skip_stale(cfg, records, say, notify, run, free, machine, admission)
         free_now = free()
         entries = show_plan(cfg, records, say, free_now, machine, admission.hold)
@@ -195,7 +196,7 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
         except dispatch_job.JobError as exc:
             say(f"fill starts nothing: the trunk could not be fetched ({exc})")
             return 0
-        held = dispatch_prepare.check(cfg, run) or dispatch_canary.gate(cfg, run, popen)
+        held = _start_gate(cfg, run, popen, notify or notifier(cfg))
         if held:
             say(f"fill starts nothing: {held}")
             return 0
@@ -207,6 +208,17 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
                 say(f"fill starts nothing: {exc}")
                 return 0
             return _launch(cfg, ready, records, say, popen)
+
+
+def _start_gate(cfg: Config, run: Callable, popen: Callable, notify: Callable) -> Optional[str]:
+    """Why a fill starts nothing, from prepare or its canary, or None. A lost or failed canary that keeps fills held is a
+    fill hold: shown in status and told to the coordinator once (dispatch_fill_holds)."""
+    held = dispatch_prepare.check(cfg, run)
+    if held:
+        return held
+    held = dispatch_canary.gate(cfg, run, popen)
+    dispatch_fill_holds.canary(cfg, held, dispatch_canary.read(cfg), notify)
+    return held
 
 
 def _launch(cfg: Config, ready: List[dispatch_queue.Entry], records: List[dict], say: Say, popen: Callable) -> int:
@@ -397,6 +409,8 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
     if slots:
         say(slots)
     for line in dispatch_hold.lines(cfg):
+        say(line)
+    for line in dispatch_fill_holds.lines(cfg):
         say(line)
     if cfg.pause_fill:
         say("fills paused: dispatch.pause_fill is on, so the webhook, a job's exit and the scheduled task start nothing; `dispatch fill` by hand does")
