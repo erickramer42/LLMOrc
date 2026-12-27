@@ -8,7 +8,6 @@ from tasks.dispatch_push_guard import TABLE_GATE
 
 MARK = ": dispatch state-table gate"
 SAY = "dispatch state-table gate"
-FOLDER = "docs/state-tables"
 STEP = ("State table first, before any code (this is a safety job): write {path} as a markdown table with the header "
         "`| State | Action | Front end | Expected |` and one row for each state the change touches, crossed with each "
         "action on that state and each front end that reaches the action (each way a person or a process gets there: a "
@@ -20,21 +19,21 @@ STEP = ("State table first, before any code (this is a safety job): write {path}
         "row, its Tests line or a named test file that this branch changes is missing.")
 
 
-def path(item: str) -> str:
-    """The table's path in the worktree for the item."""
-    return f"{FOLDER}/{item}.md"
+def path(cfg, item: str) -> str:
+    """The table's path in the worktree for the item, in the project's dispatch.state_table folder."""
+    return f"{cfg.state_table}/{item}.md"
 
 
-def due(rec: dict) -> bool:
-    """Whether the job gets the step and the gate: a safety task's own rounds, not a fix round, a report, a batch member or
-    a docs job."""
-    return (bool(rec.get("safety")) and rec.get("kind") == "task" and not rec.get("report") and not rec.get("batch")
-            and not dispatch_state.is_docs(rec))
+def due(cfg, rec: dict) -> bool:
+    """Whether the job gets the step and the gate: the project set dispatch.state_table, and the job is a safety task's own
+    round, not a fix round, a report, a batch member or a docs job."""
+    return (bool(getattr(cfg, "state_table", "")) and bool(rec.get("safety")) and rec.get("kind") == "task"
+            and not rec.get("report") and not rec.get("batch") and not dispatch_state.is_docs(rec))
 
 
-def step(rec: dict) -> str:
+def step(cfg, rec: dict) -> str:
     """The brief's state-table step for the job, empty when it is not due."""
-    return STEP.format(path=path(rec["item"])) if due(rec) else ""
+    return STEP.format(path=path(cfg, rec["item"])) if due(cfg, rec) else ""
 
 
 def script(table: str, trunk: str) -> str:
@@ -75,8 +74,8 @@ def script(table: str, trunk: str) -> str:
 
 def write(cfg, rec: dict, folder) -> str:
     """The gate written into the job's push guard folder for a due job; what it checks as one line, empty when not due."""
-    if not due(rec) or not isinstance(folder, Path):
+    if not due(cfg, rec) or not isinstance(folder, Path):
         return ""
-    table = path(rec["item"])
+    table = path(cfg, rec["item"])
     (folder / TABLE_GATE).write_text(script(table, f"origin/{cfg.trunk}"), encoding="utf-8", newline="\n")
     return f"state-table gate: the first push needs {table} and its tests"

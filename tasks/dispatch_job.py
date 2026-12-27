@@ -686,7 +686,7 @@ def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int
     task.parent.mkdir(parents=True, exist_ok=True)
     text = task_with_land(rec["text"], tree / BODY_FILE if rec["safety"] else None, bool(rec.get("report")),
                           "\n\n".join(part for part in (batch_note(rec), gate, dispatch_docs.note(cfg, rec),
-                                                        dispatch_state_table.step(rec)) if part),
+                                                        dispatch_state_table.step(cfg, rec)) if part),
                           tree / BODY_FILE if rec.get("batch") else None)
     if rec.get("answer"):
         said = LEANED if rec.get("by_lean") else ANSWERED

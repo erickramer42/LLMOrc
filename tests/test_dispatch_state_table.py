@@ -13,10 +13,13 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from tasks import dispatch_env, dispatch_job, dispatch_push_guard, dispatch_state, dispatch_state_table  # noqa: E402
+from tasks import dispatch_config, dispatch_env, dispatch_job, dispatch_push_guard, dispatch_state, dispatch_state_table  # noqa: E402
 from tests.dispatch_fakes import completed, make_config  # noqa: E402
 
-TABLE = "docs/state-tables/x.md"
+DIR = "tests/tables"
+ON = SimpleNamespace(state_table=DIR, trunk="main")
+OFF = SimpleNamespace(state_table="", trunk="main")
+TABLE = f"{DIR}/x.md"
 HEAD = "| State | Action | Front end | Expected |\n|---|---|---|---|\n"
 ROW = "| armed | merge | CLI | refused while a safety label holds |\n"
 TEST = "tests/test_x_table.py"
@@ -24,6 +27,24 @@ TEST = "tests/test_x_table.py"
 
 def safety(**kw) -> dict:
     return {**dispatch_state.new_record("x", "task", "do x", "sonnet", "low", True, None), **kw}
+
+
+class Setting(unittest.TestCase):
+    def test_the_config_takes_a_folder_and_is_off_without_one(self):
+        proj = mock.Mock(github="o/r", coordination=None, owner=None)
+        proj.name = "demo"
+        base = {"client": "agent", "settings_flag": "--settings", "worktree_root": "trees"}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(dispatch_config.parse(base, proj, root, root).state_table, "")
+            for block, want in (({"dir": "tests/tables"}, "tests/tables"), ({"dir": "docs/state/"}, "docs/state")):
+                with self.subTest(block=block):
+                    self.assertEqual(dispatch_config.parse({**base, "state_table": block}, proj, root, root).state_table, want)
+            for bad in ("docs", {}, {"dir": ""}, {"dir": "/abs"}, {"dir": "../out"}, {"dir": "C:/x"}, {"dir": "a\\b"},
+                        {"dir": "a b"}, {"dir": 3}, {"dir": "d", "on": True}):
+                with self.subTest(bad=bad), self.assertRaisesRegex(dispatch_config.DispatchError,
+                                                                   "dispatch.state_table takes"):
+                    dispatch_config.parse({**base, "state_table": bad}, proj, root, root)
 
 
 class Due(unittest.TestCase):
@@ -34,36 +55,49 @@ class Due(unittest.TestCase):
                  ("docs area", safety(area="docs"), False))
         for name, rec, want in cases:
             with self.subTest(name):
-                self.assertEqual(dispatch_state_table.due(rec), want)
-                self.assertEqual(bool(dispatch_state_table.step(rec)), want)
+                self.assertEqual(dispatch_state_table.due(ON, rec), want)
+                self.assertEqual(bool(dispatch_state_table.step(ON, rec)), want)
 
-    def test_the_step_names_the_table_its_columns_and_the_tests_line(self):
-        text = dispatch_state_table.step(safety())
+    def test_the_setting_off_gives_no_step_for_a_safety_task(self):
+        self.assertFalse(dispatch_state_table.due(OFF, safety()))
+        self.assertEqual(dispatch_state_table.step(OFF, safety()), "")
+        self.assertFalse(dispatch_state_table.due(SimpleNamespace(trunk="main"), safety()))
+
+    def test_the_step_names_the_table_in_the_given_folder_its_columns_and_the_tests_line(self):
+        text = dispatch_state_table.step(ON, safety())
         for part in (TABLE, "| State | Action | Front end | Expected |", "`Tests: <path>", "before the code",
                      "first push"):
             self.assertIn(part, text)
+        self.assertIn("docs/other/x.md", dispatch_state_table.step(SimpleNamespace(state_table="docs/other"), safety()))
 
-    def test_a_safety_task_brief_carries_the_step_and_others_do_not(self):
+    def test_a_safety_task_brief_carries_the_step_only_with_the_setting(self):
         with tempfile.TemporaryDirectory() as tmp:
-            cfg = make_config(Path(tmp))
+            on, off = make_config(Path(tmp), state_table=DIR), make_config(Path(tmp))
             with mock.patch("agent_tools.brief.build",
                             side_effect=lambda proj, lane, task_file: Path(task_file).read_text(encoding="utf-8")):
-                text = dispatch_job.footer(None, cfg, safety(), "dispatch1", Path(tmp))
-                plain = dispatch_job.footer(None, cfg, safety(safety=False), "dispatch1", Path(tmp))
-        self.assertIn(dispatch_state_table.step(safety()), text)
+                text = dispatch_job.footer(None, on, safety(), "dispatch1", Path(tmp))
+                plain = dispatch_job.footer(None, on, safety(safety=False), "dispatch1", Path(tmp))
+                unset = dispatch_job.footer(None, off, safety(), "dispatch1", Path(tmp))
+        self.assertIn(dispatch_state_table.step(on, safety()), text)
+        self.assertIn(TABLE, text)
         self.assertLess(text.index("State table first"), text.index("Land step"))
         self.assertNotIn("State table first", plain)
+        self.assertNotIn("State table first", unset)
 
-    def test_build_writes_the_gate_for_a_safety_task_only(self):
+    def test_build_writes_the_gate_for_a_safety_task_only_with_the_setting(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
 
             def git(*a, **k):
                 return completed(str(root / "hooks") if "--git-path" in a[0] else "")
-            for rec, want in ((safety(), True), (safety(safety=False), False), (safety(kind="fix"), False)):
-                with self.subTest(kind=rec["kind"], safety=rec["safety"]):
-                    files = dispatch_env.build(make_config(root), rec, git)
-                    self.assertEqual((files.hooks / dispatch_push_guard.TABLE_GATE).is_file(), want)
+            for state_table, rec, want in ((DIR, safety(), True), (DIR, safety(safety=False), False),
+                                           (DIR, safety(kind="fix"), False), ("", safety(), False)):
+                with self.subTest(state_table=state_table, kind=rec["kind"], safety=rec["safety"]):
+                    files = dispatch_env.build(make_config(root, state_table=state_table), rec, git)
+                    gate = files.hooks / dispatch_push_guard.TABLE_GATE
+                    self.assertEqual(gate.is_file(), want)
+                    if want:
+                        self.assertIn(TABLE, gate.read_text(encoding="utf-8"))
                     self.assertIn(dispatch_push_guard.TABLE_GATE, (files.hooks / "pre-push").read_text(encoding="utf-8"))
 
 
@@ -79,7 +113,7 @@ class Gate(unittest.TestCase):
         self.git(self.repo, "remote", "add", "origin", str(remote))
         self.assertEqual(self.git(self.repo, "push", "-q", "origin", "main").returncode, 0)
         dispatch_push_guard.write(self.folder, "dispatch/x", self.repo / ".git" / "hooks")
-        self.assertEqual(dispatch_state_table.write(SimpleNamespace(trunk="main"), safety(), self.folder),
+        self.assertEqual(dispatch_state_table.write(ON, safety(), self.folder),
                          f"state-table gate: the first push needs {TABLE} and its tests")
         self.git(self.repo, "config", "core.hooksPath", self.folder.as_posix())
 
@@ -149,7 +183,7 @@ class Gate(unittest.TestCase):
         self.assertNotIn("state-table gate", out.stderr)
 
     def test_an_unread_trunk_checks_the_tests_exist_and_says_so(self):
-        dispatch_state_table.write(SimpleNamespace(trunk="no-such-trunk"), safety(), self.folder)
+        dispatch_state_table.write(SimpleNamespace(state_table=DIR, trunk="no-such-trunk"), safety(), self.folder)
         self.put(TABLE, f"{HEAD}{ROW}\nTests: tests/test_old.py\n")
         self.commit("table")
         out = self.push()
