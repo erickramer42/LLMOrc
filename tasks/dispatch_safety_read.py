@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Iterator, List, Optional, Tuple
 
-from tasks import dispatch_end, dispatch_state
+from tasks import dispatch_end, dispatch_env, dispatch_state
 from tasks.dispatch_config import Config, DispatchError, SafetyRead
 from tasks.dispatch_hub import Hub, HubError
 
@@ -153,10 +153,23 @@ def checklist_of(last: Optional[dict], given: Optional[Path]) -> Tuple[List[dict
     return items, render(items), f"the read at {str(last.get('head'))[:7]}"
 
 
-def argv(cfg: Config, sr: SafetyRead) -> List[str]:
-    """The headless client's command line: JSON out, only the read tools allowed and the rest denied, the read's spend cap."""
+def argv(cfg: Config, sr: SafetyRead, settings: Path) -> List[str]:
+    """The headless client's command line: JSON out, only the read tools allowed and the rest denied, the read's spend cap,
+    and the settings file whose hook refuses a Read, Glob or Grep outside the client's working folder, the worktree."""
     return [cfg.client, "-p", "--model", sr.model, "--output-format", "json", "--permission-mode", "dontAsk",
-            "--allowed-tools", *READ_TOOLS, "--disallowed-tools", *NO_TOOLS, "--max-budget-usd", f"{sr.max_cost_usd:g}"]
+            "--allowed-tools", *READ_TOOLS, "--disallowed-tools", *NO_TOOLS, "--max-budget-usd", f"{sr.max_cost_usd:g}",
+            cfg.settings_flag, str(settings)]
+
+
+def settings_of(cfg: Config, pr: int, head: str, run: Run) -> Path:
+    """The read's settings file, written into its run folder beside its findings file (dispatch_env.read_settings);
+    DispatchError when there is no settings flag to pass it with, so no read runs unconfined."""
+    if not cfg.settings_flag:
+        raise DispatchError("dispatch.settings_flag is not set: the read passes its Read confinement hook with it")
+    try:
+        return dispatch_env.read_settings(cfg, reads_dir(cfg, pr) / f"{head[:12]}.run", run)
+    except dispatch_env.EnvError as exc:
+        raise DispatchError(str(exc)) from None
 
 
 def run_client(cmd: List[str], prompt: str, tree: Path, timeout_s: float) -> dict:
@@ -283,9 +296,9 @@ def read(cfg: Config, rec: Optional[dict], pull: dict, checklist: Tuple[List[dic
     prompt = BRIEF.format(pr=pull["number"], branch=pull.get("branch"), head=head, kind=kind, base=base, source=source,
                           most=MAX_FINDINGS, checklist=text or "(none: this is the first read)", task=(rec or {}).get("text") or "",
                           diff=diff)
-    started, cost = time.monotonic(), 0.0
+    cmd, started, cost = argv(cfg, sr, settings_of(cfg, pull["number"], head, run)), time.monotonic(), 0.0
     try:
-        obj = (client or run_client)(argv(cfg, sr), prompt, tree, sr.timeout_min * 60.0)
+        obj = (client or run_client)(cmd, prompt, tree, sr.timeout_min * 60.0)
         cost = float(obj.get("total_cost_usd") or 0.0)
         if obj.get("is_error") or obj.get("subtype") != "success":
             raise ValueError(f"the client said: {str(obj.get('result'))[:200]}")

@@ -39,10 +39,11 @@ class FakeClient:
     """Answers each read with the next answer, keeping the prompt, the command line and the gate file as the tree had it."""
 
     def __init__(self, *answers):
-        self.answers, self.prompts, self.cmds, self.seen = list(answers), [], [], []
+        self.answers, self.prompts, self.cmds, self.seen, self.trees = list(answers), [], [], [], []
 
     def __call__(self, cmd, prompt, tree, timeout_s):
         self.cmds.append(cmd)
+        self.trees.append(tree)
         self.prompts.append(prompt)
         self.seen.append((tree / GATE).read_text(encoding="utf-8"))
         return {"subtype": "success", "is_error": False, "total_cost_usd": 0.5, "result": json.dumps(self.answers.pop(0))}
@@ -110,6 +111,24 @@ class Reads(unittest.TestCase):
         self.assertIn("the dispatcher never sends it", self.told[0][1])
         self.assertEqual([c for c in self.hub.calls if not c.startswith("view")], [])
         self.assertEqual(list((Path(self.tmp.name) / "trees").iterdir()), [])
+
+    def test_the_client_runs_in_the_worktree_under_the_settings_that_confine_its_read_tools(self):
+        client = self.first()
+        cmd = client.cmds[0]
+        self.assertEqual(cmd[-2], self.cfg.settings_flag)
+        settings = Path(cmd[-1])
+        self.assertEqual(settings.parent, dispatch_safety_read.reads_dir(self.cfg, 7) / f"{self.head1[:12]}.run")
+        groups = json.loads(settings.read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
+        self.assertEqual([g["matcher"] for g in groups], ["Read|Glob|Grep"])
+        self.assertEqual(client.trees[0].parent, Path(self.tmp.name) / "trees")
+
+    def test_a_read_with_no_settings_flag_fails_and_runs_no_client(self):
+        self.cfg = self.cfg._replace(settings_flag="")
+        client = FakeClient()
+        self.assertEqual(self.read(client, self.head1), 1)
+        self.assertEqual(client.cmds, [])
+        got = json.loads(dispatch_safety_read.findings_path(self.cfg, 7, self.head1).read_text(encoding="utf-8"))
+        self.assertIn("settings_flag", got["note"])
 
     def test_the_next_push_reads_the_delta_with_the_last_findings_file_as_its_checklist(self):
         self.first()
