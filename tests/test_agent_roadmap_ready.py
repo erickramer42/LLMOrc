@@ -48,7 +48,7 @@ class ReadyTests(RoadmapCase):
         self.save([item("one", 1, tags=["ui"]), item("two", 2, tags=["other"])])
         with mock.patch.object(roadmap, "history", return_value=self.merged(3)):
             status, out, _ = self.run_cmd("ready", "one", "slug=one-ui", "--coordinator")
-            self.assertEqual((status, self.by_id()["one"]["ready"]), (0, "sonnet low slug=one-ui"))
+            self.assertEqual((status, self.by_id()["one"]["ready"]), (0, "sonnet low slug=one-ui area=ui"))
             self.assertIn("in area ui", out)
             self.assertEqual(self.run_cmd("ready", "two", "slug=two-x", "--coordinator")[0], 1)
 

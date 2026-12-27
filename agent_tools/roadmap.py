@@ -328,8 +328,9 @@ def _tag_area(tag: str) -> str | None:
 
 
 def _area_of(item: dict, tag: str, records: list[dict]) -> str | None:
-    """The item's area as the queue reads it: the tag's area= word, else the item's own roadmap tag that names an area the
-    project's dispatch jobs carry."""
+    """The item's area: the tag's area= word (the only place the queue reads an area from), else the item's own roadmap tag that
+    names an area the project's dispatch jobs carry. The queue does not read the fallback, so ready writes it into the stored tag
+    as area= when it applies a suggestion read from it."""
     named = _tag_area(tag)
     if named:
         return named
@@ -358,6 +359,8 @@ def ready(cfg: Config, key: str, tag: str | None, records: list[dict] | None = N
                                    f"text size with no fault and at most one fix round): "
                                    f"write {TAG_FORM}")
             words = f"{found[0]} {found[1]} {words}".strip()
+            if area and not _tag_area(words):
+                words = f"{words} area={area}"
             if notes is not None:
                 notes.append(f"suggestion applied (no model in the tag): {found[0]} {found[1]}: {found[2]}")
         elif notes is not None:
