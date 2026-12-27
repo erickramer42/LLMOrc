@@ -20,6 +20,7 @@ from tests.test_dispatch_nightly import NOW  # noqa: E402
 
 S = md_roadmap.settings({})
 M = md_roadmap.Merge
+OTHER = md_roadmap.other_projects({"havne"}, {"havne"})
 
 ROADMAP = """# Roadmap
 
@@ -185,10 +186,13 @@ class Stale(unittest.TestCase):
             return "merged"
         text = "- fix the queue #448 (Havne #425, havne1 #426 and Havne PR #427)\n"
         notes = []
-        got = md_roadmap.stale_roadmap(text, S, state_of, set(), notes)
+        got = md_roadmap.stale_roadmap(text, S, state_of, set(), notes, OTHER)
         self.assertEqual(asked, [448])
         self.assertEqual([s.why for s in got], ["cites merged #448"])
         self.assertEqual(notes, [])
+        asked.clear()
+        md_roadmap.stale_roadmap(text, S, state_of, set(), [])
+        self.assertEqual(asked, [425, 426, 427, 448])
 
     def test_a_run_of_numbers_after_the_project_name_is_all_left_out(self):
         asked = []
@@ -198,12 +202,20 @@ class Stale(unittest.TestCase):
             return "merged"
         text = ("- a #448 Havne #425 #426 #427 #434 #435\n- b #449 Havne #501, #502 and #503\n"
                 "- c #450 Havne's #479 and Havne pull request #126\n")
-        got = md_roadmap.stale_roadmap(text, S, state_of, set(), [])
+        got = md_roadmap.stale_roadmap(text, S, state_of, set(), [], OTHER)
         self.assertEqual(asked, [448, 449, 450])
         self.assertEqual(len(got), 3)
 
+    def test_a_bare_number_after_the_run_ends_is_still_read(self):
+        self.assertEqual(md_roadmap.cites("- Havne #425 #426 and #427 then #448", OTHER), [448])
+        self.assertEqual(md_roadmap.cites("- Havne #425, #426 and #427; fix #449", OTHER), [449])
+
     def test_only_the_occurrence_named_with_the_other_project_is_dropped(self):
-        self.assertEqual(md_roadmap.cites("- fix #425 and Havne #425"), [425])
+        self.assertEqual(md_roadmap.cites("- fix #425 and Havne #425", OTHER), [425])
+
+    def test_a_word_that_only_starts_with_the_name_is_not_the_project(self):
+        self.assertEqual(md_roadmap.cites("- fix Havnex #425 and wide-havne #426", OTHER), [425, 426])
+        self.assertIsNone(md_roadmap.other_projects((), ()))
 
     def test_a_board_row_naming_another_project_number_is_not_read_from_this_repo(self):
         asked = []
@@ -211,9 +223,28 @@ class Stale(unittest.TestCase):
         def state_of(n):
             asked.append(n)
             return "merged"
-        got = md_roadmap.stale_board("| havne3 | Havne #425 #426 pending, #9 waits |\n", S, state_of, [])
+        got = md_roadmap.stale_board("| havne3 | Havne #425 #426 pending, #9 waits |\n", S, state_of, [], OTHER)
         self.assertEqual(asked, [9])
         self.assertEqual(len(got), 1)
+
+    def test_a_merge_numbered_like_another_project_number_marks_no_line(self):
+        got = md_roadmap.settle("- port the fix of Havne #425\n- fix #425 here\n", [M(425)], S, OTHER)
+        self.assertEqual([p.line for p in got.marked], [2])
+
+    def test_the_other_projects_are_read_from_the_projects_file(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / "projects.json"
+        path.write_text(json.dumps({"projects": {
+            "demo": {"github": "me/demo", "coordination": {"lane_prefix": "lane"}},
+            "gadgets": {"github": "acme/WidgetWorks", "coordination": {"lane_prefix": "wid"}},
+            "bare": {"root": "x"}, "broken": "not an entry"}}), encoding="utf-8")
+        other = roadmap_stale.other_projects("demo", path)
+        text = "- #1 gadgets #11 #12, WidgetWorks #13 and #14, wid2 #15; bare #16, demo #17, lane1 #18, Havne #19\n"
+        self.assertEqual(md_roadmap.cites(text, other), [1, 17, 18, 19])
+        self.assertIsNone(roadmap_stale.other_projects("demo", Path(tmp.name) / "missing.json"))
+        path.write_text(json.dumps({"projects": {"demo": {}}}), encoding="utf-8")
+        self.assertIsNone(roadmap_stale.other_projects("demo", path))
 
     def test_the_scan_reads_no_more_pull_requests_than_its_cap_and_says_so(self):
         text = "".join(f"- item #{n}\n" for n in range(1, md_roadmap.LOOKUPS + 5))

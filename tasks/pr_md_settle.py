@@ -39,7 +39,8 @@ def step(board: Board, project: str, merges: List[Merged], records: Optional[Cal
     try:
         rules = md_roadmap.settings(cfg)
         held = (records or roadmap_stale.records_of)(project)
-        result = md_roadmap.settle_file(md_roadmap.config_path(cfg), [md_roadmap.Merge(m.number, names_of(m, held)) for m in merges], rules)
+        result = md_roadmap.settle_file(md_roadmap.config_path(cfg), [md_roadmap.Merge(m.number, names_of(m, held)) for m in merges], rules,
+                                        roadmap_stale.other_projects(project))
     except (followups.FollowupsError, roadmap.RoadmapError) as exc:
         raise pr_followups.Retry(str(exc)) from None
     text = md_roadmap.report(result)
