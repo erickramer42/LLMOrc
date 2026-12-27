@@ -133,6 +133,7 @@ The measurements from M-72: each prediction as registered, the result and the de
 The measurements from M-79: each prediction as registered, the result and the decision.
 
 - A Screen of Ten Local Reviewer Models on Corpus v2 (M-79)
+- Two Quote Arms on the Combined Local Reader Against a Fresh Control on Corpus v2 (M-80)
 
 ## Measurements
 
