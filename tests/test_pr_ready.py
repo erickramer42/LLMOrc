@@ -257,7 +257,8 @@ class DraftFlowTests(PullTestCase):
         self.read_answered([blocker()])
         line, = self.watch()
         self.assertEqual(self.posted_events(), ["REQUEST_CHANGES"])
-        self.assertNotIn("ready", line)
+        self.assertNotIn("; ready:", line)
+        self.assertIn("; not ready: the review at ", line)
         self.assertEqual(self.fake.readied, [])
 
     def test_a_safety_draft_with_a_concern_is_made_ready_and_the_concern_is_a_follow_up(self):
@@ -390,12 +391,35 @@ class DraftFlowTests(PullTestCase):
     def test_review_only_reviews_a_draft_and_never_makes_it_ready(self):
         self.configure(drafts="review_only")
         self.read_answered()
-        self.assertEqual(self.watch(), [f"#5 posted: COMMENT at {self.head[:12]}"])
+        why = "; not ready: this project's drafts setting is review_only, so pr-watch never makes a draft ready"
+        line, = self.watch()
+        self.assertTrue(line.startswith(f"#5 posted: COMMENT at {self.head[:12]}{why}"), line)
         self.assertEqual((self.posted_events(), self.fake.readied), (["COMMENT"], []))
         self.assertTrue(self.fake.pull["draft"])
         self.assertNotIn("made_ready", self.record())
-        self.assertNotIn("ready:", self.watch()[0])
+        self.assertIn(why, self.watch()[0])
+        self.assertNotIn("; ready:", self.watch()[0])
         self.assertEqual(self.fake.readied, [])
+
+    def test_a_draft_whose_review_is_not_the_clean_comment_logs_why_it_is_not_made_ready(self):
+        self.read_answered([blocker()])
+        line, = self.watch()
+        self.assertIn(f"; not ready: the review at {self.head[:12]} is a REQUEST_CHANGES, not the clean draft COMMENT",
+                      line)
+        self.assertEqual(self.fake.readied, [])
+
+    def test_a_draft_with_follow_ups_only_a_held_shadow_task_and_an_unrelated_earlier_pull_is_made_ready(self):
+        concern = blocker(severity="concern", claim="a() returns 1 where 2 is meant.")
+        self.fake.files = {3: ["other/b.cpp"], 5: ["core/a.cpp"]}
+        self.read_answered([concern])
+        path = pr_review.record_path(self.board, "owner/demo", 5, self.head)
+        record = json.loads(path.read_text(encoding="utf-8"))
+        record["held_for"] = ["stdio"]
+        record["shadow_copies"] = [{"pattern": "shadow-pr-5", "task_id": "t-shadow"}]
+        pr_review._save(path, record)
+        line, = self.watch()
+        self.assertIn("; ready: made ready for review at", line)
+        self.assertEqual(self.fake.readied, ["id=PR_node"])
 
     def test_review_only_reviews_the_head_again_under_the_ready_rules_once_a_person_readies_it(self):
         self.configure(drafts="review_only")
@@ -420,7 +444,8 @@ class DraftFlowTests(PullTestCase):
         line, = watch()
         self.assertRegex(line, rf"^#5 submitted: read {TASK} at {self.head[:12]}")
         self.answer(line.split()[3], [])
-        self.assertEqual(watch(), [f"#5 posted: COMMENT at {self.head[:12]}"])
+        self.assertEqual(watch(), [f"#5 posted: COMMENT at {self.head[:12]}; not ready: this project's drafts setting "
+                                   "is unset, so pr-watch never makes a draft ready and a person does"])
         self.assertEqual(self.fake.readied, [])
         self.fake.pull["draft"] = False
         self.assertEqual(watch(), [f"#5 posted: APPROVE at {self.head[:12]}"])
