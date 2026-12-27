@@ -21,6 +21,7 @@ Each module's docstring says its boundary; [design.md](design.md) says how the p
 | `pack_flow.py` | The lean pack's count-before-status and running-total facts ([ADR-0166](decisions/pr-reviews.md)) |
 | `local_reader.py` | The combined local-reader setting: lean facts, the class checklist and the comment-tolerant quote match, off by default ([ADR-0166](decisions/pr-reviews.md)) |
 | `ui_copy_prompt.py` | The UI-copy note at the end of the reviewer prompt, off by default (M-67) |
+| `data_fence.py` | The hash-marked data fence: a prompt's data section closes only on a line carrying the hash of its bytes ([ADR-0011](decisions/review-pipeline-checks.md)) |
 | `decisions.py` | A project's decided rules, read from a file or the board's Owner section, and the fenced data section every cold read carries ([ADR-0158](decisions/pr-reviews.md)) |
 | `reviewer_prompt.py`, `profiles.py`, `file_metadata.py` | Prompts and `PROMPT_VERSION`, project profiles, a path's layer |
 | `indexer.py`, `index_symbols.py`, `index_python.py`, `retrieval.py` | The repo context index and the review-time context pack (`PACK_FORMAT_VERSION`) |
