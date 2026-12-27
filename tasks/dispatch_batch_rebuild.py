@@ -146,9 +146,51 @@ def _without(cfg: Config, batch: str, gone: dict, rows: List[dict], say: Say, ru
     return True
 
 
+def _cherry(tree: Path, cfg: Config, rec: dict, since: str, run: Callable) -> Tuple[int, int]:
+    """(commits of the member the trunk holds a patch of, commits it does not): the member's commits are those after `since`
+    (the member before it, else the trunk's merge base) up to its head, read by `git cherry`."""
+    head = rec["head"]
+    if since and _git(tree, run, "merge-base", "--is-ancestor", since, head)[0] != 0:
+        return 0, 0
+    code, out = _git(tree, run, "cherry", f"origin/{cfg.trunk}", head, *([since] if since else []))
+    marks = [row[:1] for row in out.splitlines() if row.strip()]
+    return (marks.count("-"), marks.count("+")) if code == 0 else (0, 0)
+
+
+def detect(cfg: Config, records: List[dict], say: Say, run: Callable = subprocess.run) -> None:
+    """Each batch with no job at work: a batched member whose every commit has its patch on the trunk (`git cherry`) is dropped
+    as landed, as `dispatch drop` would, and left for the rebuild. A member only some of whose commits match is reported and
+    stays."""
+    for batch in sorted({r["batch"] for r in dispatch_state.latest_per_item(records) if r.get("batch")}):
+        rows = _members(records, batch)
+        tree = _tree(rows)
+        chain = [r for r in rows if r.get("head") and r["state"] in (dispatch_batch.DONE, *PR_STATES) and not r.get(dispatch_batch.LANDED)]
+        if tree is None or any(r["state"] == "running" for r in rows) or not any(r["state"] == "batched" for r in chain):
+            continue
+        if _git(tree, run, "fetch", "--quiet", "origin", cfg.trunk)[0] != 0:
+            continue
+        for i, rec in enumerate(chain):
+            if rec["state"] != "batched":
+                continue
+            since = chain[i - 1]["head"] if i else ""
+            same, other = _cherry(tree, cfg, rec, since, run)
+            if same and not other:
+                now = dispatch_state.stamp()
+                rec.update(state="dropped", dropped_why=f"every commit patch-matches {cfg.trunk}: it landed by another road",
+                           dropped=now, ended=rec.get("ended") or now)
+                mark(rec)
+                dispatch_state.write(cfg.state_dir, rec)
+                say(f"{rec['item']} dropped from batch {batch}: all {same} commits patch-match {cfg.trunk}, the branch is rebuilt without them")
+            elif same:
+                say(f"{rec['item']} in batch {batch}: {same} of {same + other} commits patch-match {cfg.trunk}, not dropped: "
+                    f"drop it by hand if it landed (dispatch drop {rec['item']} --why <text>)")
+
+
 def rebuild(cfg: Config, records: List[dict], say: Say, run: Callable = subprocess.run) -> None:
     """Each batch with a member dropped as landed, no job of it at work: its branch rebuilt without that member's commits, one
-    member after the other, the oldest first; the rest of the batch goes on with the same pull request."""
+    member after the other, the oldest first; the rest of the batch goes on with the same pull request. A batched member whose
+    commits all patch-match the trunk is dropped as landed first."""
+    detect(cfg, records, say, run)
     for batch, gone in pending(records).items():
         rows = _members(records, batch)
         if any(r["state"] == "running" for r in rows):
