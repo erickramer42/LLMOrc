@@ -21,12 +21,20 @@ def marker(data: dict) -> Path:
     return Path(tempfile.gettempdir()) / f"context_warn-{re.sub(r'[^A-Za-z0-9_-]', '', raw)}.json"
 
 
-def said_of(path: Path) -> List[int]:
+def state_of(path: Path) -> dict:
+    """The marker: the thresholds said, and the byte offset and per-message cache reads read so far (an old bare list is the said part)."""
     try:
         found = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return []
-    return [n for n in found if isinstance(n, int)] if isinstance(found, list) else []
+        return {}
+    if isinstance(found, list):
+        found = {"said": found}
+    return found if isinstance(found, dict) else {}
+
+
+def said_of(state: dict) -> List[int]:
+    said = state.get("said")
+    return [n for n in said if isinstance(n, int)] if isinstance(said, list) else []
 
 
 def main(argv=None) -> int:
@@ -41,16 +49,22 @@ def main(argv=None) -> int:
         return 0
     if not rule.context_warn:
         return 0
-    turns, cache_read = context_warn.turns_of(Path(transcript))
     done = marker(data)
-    said = said_of(done)
+    state = state_of(done)
+    said = said_of(state)
+    turns, cache_read, read = context_warn.advance(Path(transcript), state)
     due = context_warn.crossed(turns, rule.context_warn, said)
+    if due is not None:
+        said = sorted(set(said) | set(context_warn.lower(due, rule.context_warn)))
+    fresh = {"said": said, **read}
+    if due is not None or fresh != state:
+        try:
+            done.write_text(json.dumps(fresh), encoding="utf-8")
+        except OSError:
+            if due is not None:
+                return 0  # trap: a line that cannot be marked said would repeat on every call
     if due is None:
         return 0
-    try:
-        done.write_text(json.dumps(sorted(set(said) | set(context_warn.lower(due, rule.context_warn)))), encoding="utf-8")
-    except OSError:
-        return 0  # trap: a line that cannot be marked said would repeat on every call
     text = context_warn.line(turns, cache_read, due)
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}}))
     return 0

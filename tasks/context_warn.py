@@ -7,16 +7,25 @@ from typing import Iterable, List, Optional, Tuple
 DEFAULT_TURNS = (150, 300)
 
 
-def turns_of(path: Path) -> Tuple[int, int]:
-    """(the assistant turns, their cache-read tokens): a turn is one API message however many rows repeat it, a helper's rows are not the context's."""
-    seen: dict = {}
+def advance(path: Path, state: Optional[dict] = None) -> Tuple[int, int, dict]:
+    """(turns, cache-read tokens, the state to hand back next time): reads only the complete lines appended since state's byte offset, and starts over when the file got shorter. A turn is one API message however many rows repeat it, a helper's rows are not the context's."""
+    state = state if isinstance(state, dict) else {}
+    seen = state.get("seen") if isinstance(state.get("seen"), dict) else {}
+    offset = state.get("offset") if isinstance(state.get("offset"), int) else 0
     try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        size = path.stat().st_size
+        if size < offset or offset < 0:
+            seen, offset = {}, 0
+        with path.open("rb") as handle:
+            handle.seek(offset)
+            chunk = handle.read()
     except OSError:
-        return 0, 0
-    for line in lines:
+        return 0, 0, {"offset": 0, "seen": {}}
+    end = chunk.rfind(b"\n") + 1  # trap: a half-written last line waits for the next call
+    seen = dict(seen)
+    for raw in chunk[:end].splitlines():
         try:
-            row = json.loads(line)
+            row = json.loads(raw.decode("utf-8", errors="replace"))
         except ValueError:
             continue
         message = row.get("message") if isinstance(row, dict) else None
@@ -25,7 +34,13 @@ def turns_of(path: Path) -> Tuple[int, int]:
         use = message.get("usage") or {}
         key = str(message.get("id") or row.get("uuid") or len(seen))
         seen[key] = max(seen.get(key, 0), int(use.get("cache_read_input_tokens") or 0))
-    return len(seen), sum(seen.values())
+    return len(seen), sum(seen.values()), {"offset": offset + end, "seen": seen}
+
+
+def turns_of(path: Path) -> Tuple[int, int]:
+    """(the assistant turns, their cache-read tokens) over the whole file."""
+    turns, cache, _ = advance(path)
+    return turns, cache
 
 
 def crossed(turns: int, thresholds: Iterable[int], said: Iterable[int] = ()) -> Optional[int]:

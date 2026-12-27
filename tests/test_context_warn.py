@@ -75,6 +75,41 @@ class HookTests(WarnCase):
         self.assertIn("past 300", self.call(self.transcript(320)))
         self.assertEqual(self.call(self.transcript(321)), "")
 
+    def test_a_second_call_reads_only_the_appended_lines(self):
+        self.configure()
+        path = self.transcript(140)
+        self.assertEqual(self.call(path), "")
+        old = path.stat().st_size
+        with path.open("r+b") as handle:
+            handle.write(b"\x00" * old)
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write("\n".join(rows(20)[10:]) + "\n")
+            handle.write("\n".join(json.dumps({"type": "assistant", "message": {"id": f"n{i}", "usage": {"cache_read_input_tokens": 1000}}})
+                                   for i in range(10)) + "\n")
+        text = self.call(path)
+        self.assertIn("150 turns", text)
+        self.assertIn("150,000 cache-read tokens", text)
+
+    def test_a_half_written_last_line_waits_for_its_newline(self):
+        path = self.tmp / "half.jsonl"
+        path.write_text("\n".join(rows(3)) + "\n" + rows(4)[3][:20], encoding="utf-8")
+        turns, _, state = context_warn.advance(path)
+        self.assertEqual(turns, 3)
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(rows(4)[3][20:] + "\n")
+        self.assertEqual(context_warn.advance(path, state)[0], 4)
+
+    def test_a_shorter_file_starts_the_count_over(self):
+        self.configure()
+        path = self.transcript(160, cache=1)
+        self.assertIn("past 150", self.call(path))
+        state = hook.state_of(hook.marker({"session_id": f"{self.tmp.name}-s1"}))
+        self.assertEqual(len(state["seen"]), 160)
+        path.write_text("\n".join(rows(5, cache=7)) + "\n", encoding="utf-8")
+        turns, cache, again = context_warn.advance(path, state)
+        self.assertEqual((turns, cache, len(again["seen"])), (5, 35, 5))
+        self.assertEqual(again["offset"], path.stat().st_size)
+
     def test_a_session_is_judged_alone(self):
         self.configure()
         self.assertIn("past 150", self.call(self.transcript(160), session="a"))
