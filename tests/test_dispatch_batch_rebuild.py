@@ -32,7 +32,7 @@ def commit(cwd, name, text="x\n"):
     return git(cwd, "rev-parse", "HEAD")
 
 
-class Landed(unittest.TestCase):
+class Base(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -79,6 +79,7 @@ class Landed(unittest.TestCase):
     def files(self):
         return git(self.tree, "ls-tree", "--name-only", f"origin/{BATCH}").split()
 
+class Landed(Base):
     def test_drop_works_on_a_batched_job_and_marks_it_for_the_next_fill(self):
         self.drop("a", dry_run=True)
         self.assertIn("leaving batch x-1 as landed", self.say[-1])
@@ -168,6 +169,59 @@ class Landed(unittest.TestCase):
         out.clear()
         dispatch.status(self.cfg, out.append, alive=lambda pid: False, waiting=lambda rec: None)
         self.assertFalse([line for line in out if "conflicts with" in line or "landed on the trunk" in line])
+
+
+class Detected(Base):
+    """Fill drops a batched member whose commits all patch-match the trunk, and only then."""
+
+    def land(self, *shas):
+        git(self.tree, "checkout", "-q", "main")
+        for sha in shas:
+            git(self.tree, "cherry-pick", sha)
+        git(self.tree, "push", "-q", "origin", "main")
+
+    def test_a_member_whose_every_commit_is_on_the_trunk_is_dropped_and_the_batch_rebuilt_at_fill(self):
+        self.land(self.heads["b"])
+        dispatch_batch_run.settle(self.cfg, self.records(), [], None, None, self.say.append)
+        gone = self.one("b")
+        self.assertEqual((gone["state"], gone["batch"], gone["left_batch"], gone[dispatch_batch.LANDED]), ("dropped", None, "x-1", None))
+        self.assertIn("patch-matches main", gone["dropped_why"])
+        self.assertEqual(self.one("a")["state"], "batched")
+        self.assertEqual(self.files(), ["a.txt", "base.txt", "c.txt"])
+        self.assertEqual(git(self.tree, "log", "--format=%s", f"origin/main..origin/{BATCH}").splitlines(), ["add c.txt", "add a.txt"])
+        self.assertTrue(any("b dropped from batch x-1: all 1 commits patch-match main" in line for line in self.say))
+
+    def test_a_member_with_only_some_commits_on_the_trunk_is_reported_and_stays(self):
+        git(self.tree, "checkout", "-q", "-B", BATCH, self.heads["a"])
+        first = commit(self.tree, "b.txt", "job b\n")
+        second = commit(self.tree, "d.txt", "job b again\n")
+        tip = commit(self.tree, "c.txt", "job c\n")
+        git(self.tree, "push", "-q", "--force", "origin", BATCH)
+        for item, head in (("b", second), ("c", tip)):
+            rec = self.one(item)
+            rec["head"] = head
+            dispatch_state.write(self.cfg.state_dir, rec)
+        self.land(first)
+        self.say.clear()
+        dispatch_batch_rebuild.rebuild(self.cfg, self.records(), self.say.append)
+        self.assertEqual(self.one("b")["state"], "batched")
+        self.assertEqual(self.one("b")["batch"], "x-1")
+        self.assertTrue(any("b in batch x-1: 1 of 2 commits patch-match main, not dropped" in line for line in self.say))
+        self.assertEqual(self.remote(), tip)
+
+    def test_a_member_nothing_of_which_is_on_the_trunk_stays_unreported(self):
+        self.say.clear()
+        dispatch_batch_rebuild.rebuild(self.cfg, self.records(), self.say.append)
+        self.assertEqual(self.say, [])
+        self.assertEqual(self.one("b")["state"], "batched")
+
+    def test_a_running_member_holds_the_detection(self):
+        self.land(self.heads["b"])
+        running = self.one("c")
+        running.update(state="running")
+        dispatch_state.write(self.cfg.state_dir, running)
+        dispatch_batch_rebuild.rebuild(self.cfg, self.records(), self.say.append)
+        self.assertEqual(self.one("b")["state"], "batched")
 
 
 if __name__ == "__main__":
