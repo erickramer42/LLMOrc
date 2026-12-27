@@ -820,6 +820,17 @@ class FlowTests(PullTestCase):
         with self.assertRaisesRegex(TaskError, "already has a review"):
             pr_review.submit(self.board, "demo", 5, self.gh, fresh=True)
 
+    def test_fresh_keeps_a_task_less_approval_record_that_is_not_over_cap(self):
+        """A reapprove or armed-approval record has a review and no task, and is no over-cap skip."""
+        with mock.patch.object(kinds, "MAX_DIFF_LINES", 1):
+            skipped = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.assertTrue(skipped["over_cap"])
+        path = pr_review.record_path(self.board, skipped["repo"], 5, skipped["head"])
+        record = {k: v for k, v in skipped.items() if k != "over_cap"}
+        pr_review._save(path, record)
+        with self.assertRaisesRegex(TaskError, "already has a review"):
+            pr_review.submit(self.board, "demo", 5, self.gh, fresh=True)
+
     def add_generated(self):
         root = self.tmp / "proj"
         (root / "gen").mkdir(exist_ok=True)
