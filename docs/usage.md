@@ -122,21 +122,21 @@ python scripts/approve_at_green.py <n> --head <sha> --body-file <f> --session <i
 scripts/aag_launch.ps1 <n> <sha> <body-file> <inbox> [-Project <name>]   # start approve_at_green from a fresh worktree of origin/main; `python scripts/sign_approval.py --repo R --pr N --head SHA --key K` prints a signed approval comment that pr-watch records (ADR-0108)
 ```
 
-Finding numbers in `--refuted` are 0-based; a delta read's earlier
-findings start at 100, side B of two first readers at 200, a scoped full
-read at 400. A refutation carries to later heads while its quoted lines
-are unchanged ([ADR-0026](decisions/pr-reviews-gating.md#adr-0026-a-refutation-carries-to-later-heads)).
-With `"check_blockers": true` in the `pool` entry, the
-pool's other model checks each blocker; every blocker holds whatever it
-answers.
+Finding numbers in `--refuted` are 0-based; a delta read's earlier findings start at 100, side B of two first readers at 200, a scoped full read at 400. A refutation carries to later heads while its quoted lines are unchanged ([ADR-0026](decisions/pr-reviews-gating.md#adr-0026-a-refutation-carries-to-later-heads)). With `"check_blockers": true` in the `pool` entry, the pool's other model checks each blocker; every blocker holds whatever it answers.
+
+`dispatch.run_in` (absent by default, [ADR-0184](decisions/dispatch.md#adr-0184-a-dispatcher-job-runs-in-a-container-or-a-dedicated-distro-under-wsl-with-only-the-jobs-credentials)) runs each job's client inside WSL, on a clone there, with only the job's credentials: `{"docker": {"wsl": "<distro>", "image": "llmorc-job:1", "secrets": {"GH_TOKEN": "<file>", "<the client's token variable>": "<file>"}}}` (optional `root`, the clones' folder in the distro, default `/srv/llmorc/clones`, and `uid`, default 1000, its owner; with no `wsl`, on Linux or macOS, `docker` runs directly), or the fallback with no Docker, `{"distro": {"wsl": "llmorc-job", "user": "job", "secrets": {"GH_TOKEN": "<file>"}}}` (the same clones' folder, owned by `job`). Each secret is a file on the host that only you can read, handed to the job as that variable; `GH_TOKEN` is the write-role job token of ADR-0182, never your own. A job under it gets no host settings, MCP tools or CI note. A job that ends with work in its clone that its branch on origin lacks, uncommitted or committed and never pushed, ends blocked naming the clone, and a clone holding uncommitted work blocks the next job in it until you push or drop that work there. Set it up once; nothing here is done for you:
+
+```sh
+sudo usermod -aG docker <you>; sudo install -d -o 1000 -g 1000 /srv/llmorc/clones   # in the Docker distro, then wsl --terminate <distro>
+docker build -f deploy/Dockerfile.job -t llmorc-job:1 --build-arg CLIENT_PACKAGE=<the client's npm package> --build-arg GIT_NAME=<job account> --build-arg GIT_EMAIL=<its noreply email> .   # in the distro, from a checkout of this repository
+docker run --rm -it llmorc-job:1 <client> <its token command>   # the client's own login inside the image: save the token it prints to the file of its token variable
+wsl --import llmorc-job <folder> <Ubuntu rootfs tar>; wsl -d llmorc-job -u root   # the fallback with no Docker: a distro for jobs alone, then the next line in it as root
+useradd -m job; apt install git gh python3 nodejs npm procps; npm i -g <the client's npm package>; install -d -o job /srv/llmorc/clones; install -m 755 <checkout under /mnt>/deploy/llmorc-job.sh /usr/local/bin/llmorc-job; printf '[automount]\nenabled=false\n[interop]\nenabled=false\n[user]\ndefault=job\n' > /etc/wsl.conf   # job is in no sudo group; then as job: git config --global credential.https://github.com.helper '!gh auth git-credential', user.name and user.email, and the client's own login; then wsl --terminate llmorc-job
+```
 
 A project's `"drafts"` value in `projects.json` (with `light_checks`) has `pr-watch-service` review its draft pull requests ([ADR-0135](decisions/agent-tools-github.md#adr-0135-a-projects-pull-requests-stay-draft-until-a-review-at-the-head-holds-nothing)): `"review_then_ready"` also makes a draft ready once its read is clean, the light checks passed and no lower-numbered open pull request into the same base shares a changed file with it, and `"review_only"` never does, so a person marks each ready; the draft read is set aside either way once the pull request is ready.
 
-The pool's budget line names the cap (`daily_usd` plus
-`light_overflow_usd`) and the day's three costliest pull requests; a pass
-reserves each read it takes at that pull request's last full read, or the
-model's median, before it takes the next
-([ADR-0023](decisions/task-board-workers.md#adr-0023-the-pool-reserves-its-reads-estimates-the-budget-line-names-the-cap)).
+The pool's budget line names the cap (`daily_usd` plus `light_overflow_usd`) and the day's three costliest pull requests; a pass reserves each read it takes at that pull request's last full read, or the model's median, before it takes the next ([ADR-0023](decisions/task-board-workers.md#adr-0023-the-pool-reserves-its-reads-estimates-the-budget-line-names-the-cap)).
 
 pr-watch reads a pull request's later head once its checks finish or 15
 minutes pass since it first saw the head; a head replaced before then is
