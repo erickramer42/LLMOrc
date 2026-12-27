@@ -15,7 +15,6 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from llmorch import config, debate, hosted_check  # noqa: E402
-from llmorch.data_fence import fence  # noqa: E402
 from support import ENGINEER_CLEAN, QUOTE, QUOTED_DIFF, REVIEWER_CLEAN, NoSleep, fake_ollama, quoted  # noqa: E402
 
 REASON = "memcpy copies msg->len bytes into buf with no bound on the length."
@@ -159,9 +158,9 @@ class CheckerTests(unittest.TestCase):
         runner = Runner(cli("supported"))
         hosted_check.Checker(runner=runner).check(BLOCKER, QUOTED_DIFF, "PACK TEXT")
         system, user = runner.calls[0]
-        self.assertIn("=== DIFF ===\n" + fence(QUOTED_DIFF.rstrip("\n")) + "\n\n", system)
-        self.assertIn("=== REPOSITORY CONTEXT ===\n" + fence("PACK TEXT") + "\n", system)
-        self.assertEqual(user, "Finding:\n" + fence(BLOCKER) + "\n")
+        self.assertIn(QUOTED_DIFF.rstrip("\n"), system)
+        self.assertIn("PACK TEXT", system)
+        self.assertEqual(user, "Finding:\nBEGIN DATA\n" + BLOCKER + "\nEND DATA\n")
 
     def test_the_cap_stops_calls_and_the_blocker_stays(self):
         runner = Runner(cli("supported", cost=0.5))

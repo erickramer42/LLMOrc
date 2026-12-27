@@ -17,7 +17,6 @@ for p in (TESTS.parent, TESTS):
         sys.path.insert(0, str(p))
 
 from llmorch import debate, decisions, hosted_check, orchestrator, profiles  # noqa: E402
-from llmorch.data_fence import fence  # noqa: E402
 from tasks import pr_intent, pr_review, tribunal_worker  # noqa: E402
 from tasks.projects import ProjectError, load_project  # noqa: E402
 
@@ -261,7 +260,7 @@ class HostedCheckTests(unittest.TestCase):
         seen = []
         bare = self.run_check("", seen)
         self.assertEqual(seen[0], hosted_check.system_prompt(DIFF, "pack"))
-        self.assertTrue(seen[0].endswith(fence("pack") + "\n"))
+        self.assertTrue(seen[0].endswith("=== END REPOSITORY CONTEXT ===\n"))
         self.assertEqual(bare["version"], hosted_check.HOSTED_CHECK_VERSION)
         section = decisions.SECTION.format(fence="f", body="[a] b", note="")
         got = self.run_check(section, seen)

@@ -87,7 +87,7 @@ class DecisionTests(unittest.TestCase):
              FACTS._replace(texts={"core/a.cpp": "#include <string.h>\n" + TEXT}), BLOCKER, False, "holds no code"),
             ("an hc2 row whose quote shares no name with the finding",
              {"version": "hc2", "quote": "int unrelated_total = 3;", "blocker": pr_hosted.text_of(TICKS)},
-             FACTS._replace(texts={"core/a.cpp": TEXT + "int unrelated_total = 3;\n"}), TICKS, False, "stale under hc7"),
+             FACTS._replace(texts={"core/a.cpp": TEXT + "int unrelated_total = 3;\n"}), TICKS, False, "stale under hc6"),
             ("a passing repro", {}, FACTS._replace(repro="passes"), BLOCKER, False, "repro passes"),
             ("a failing repro does not hold it", {}, FACTS._replace(repro="fails"), BLOCKER, False, None),
             ("a worker the setting does not name", {}, FACTS._replace(worker="tribunal-1"), BLOCKER, False,
@@ -226,7 +226,7 @@ class DecisionTests(unittest.TestCase):
             ("a row with an error", {"error": "cli: overloaded"}, FACTS, BLOCKER, "error or a demotion"),
             ("a current row whose quote the current rules do not tie", {**current, "quote": "int unrelated_total = 3;",
                                                                         "blocker": pr_hosted.text_of(TICKS)},
-             FACTS._replace(texts={"core/a.cpp": TEXT + "int unrelated_total = 3;\n"}), TICKS, "stale under hc7"),
+             FACTS._replace(texts={"core/a.cpp": TEXT + "int unrelated_total = 3;\n"}), TICKS, "stale under hc6"),
         ]
         for name, row, facts, item, held in cases:
             with self.subTest(name):
