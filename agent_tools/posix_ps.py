@@ -3,12 +3,14 @@
 import os
 import re
 import subprocess
+from datetime import datetime
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 TIMEOUT_S = 10
 PAGE_SIZE = re.compile(r"page size of (\d+) bytes")
 PAGES = re.compile(r"^Pages ([a-z ]+):\s+(\d+)\.?\s*$", re.M)
+DETAIL_ROW = re.compile(r"^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\w{3} \w{3}\s+\d+ [\d:]{8} \d{4})\s+(\d+)\s+(.*)$")
 GIB = 2 ** 30
 HOST_CPU_LOAD_INFO = 3
 
@@ -48,6 +50,33 @@ def table(run: Callable = subprocess.run) -> Dict[int, Tuple[int, str]]:
         if len(fields) == 3 and fields[0].isdigit() and fields[1].isdigit():
             rows[int(fields[0])] = (int(fields[1]), fields[2].strip())
     return rows
+
+
+def detail(run: Callable = subprocess.run) -> List[dict]:
+    """One row per process from `ps -axo pid=,ppid=,pgid=,lstart=,rss=,args=`, keyed as the reap table is (ProcessId,
+    ParentProcessId, Name, CommandLine, CreationDate as an ISO time, WorkingSetSize in bytes); empty when ps cannot be read."""
+    rows: List[dict] = []
+    for line in (_read(run, ["ps", "-axo", "pid=,ppid=,pgid=,lstart=,rss=,args="]) or "").splitlines():
+        found = DETAIL_ROW.match(line)
+        if not found:
+            continue
+        try:
+            started = datetime.strptime(found.group(4), "%a %b %d %H:%M:%S %Y").isoformat()
+        except ValueError:
+            started = None
+        args = found.group(6).strip()
+        rows.append({"ProcessId": int(found.group(1)), "ParentProcessId": int(found.group(2)),
+                     "Name": os.path.basename(args.split(None, 1)[0]) if args else "", "CommandLine": args or None,
+                     "CreationDate": started, "WorkingSetSize": int(found.group(5)) * 1024})
+    return rows
+
+
+def pids_matching(match: str, run: Callable = subprocess.run) -> Optional[List[int]]:
+    """The pids whose command line holds match, never this process; None when ps cannot be read."""
+    rows = detail(run)
+    if not rows:
+        return None
+    return [r["ProcessId"] for r in rows if match in (r["CommandLine"] or "") and r["ProcessId"] != os.getpid()]
 
 
 def users(path: str, run: Callable = subprocess.run) -> bool:

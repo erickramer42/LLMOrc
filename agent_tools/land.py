@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -10,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-from agent_tools import affected, health, importers, owner, review, roadmap
+from agent_tools import affected, health, importers, owner, posix_ps, review, roadmap, schedule_os
 from tasks import profile_pin, stop_writes
 from tasks.board import records_dir
 from tasks.projects import projects_path
@@ -22,6 +23,7 @@ RESTART_ON = ("tasks/", "llmorch/")
 ALWAYS = ("tests.test_00_clean_env", "tests.test_coord_state", "tests.test_main_pull")
 CI_LINE = "tests.test_ci_line"
 TEST_DIRS = ("tests", "tests_mcp")
+WINDOWS = os.name == "nt"
 Run = Callable[[List[str], str, Optional[dict]], Tuple[int, str]]
 
 
@@ -85,8 +87,11 @@ class Lander:
     def __init__(self, proj, cfg: Config, branch: str, item: str, apply: bool, run: Run = _run,
                  find_affected: Callable = affected.find, say: Callable[[str], None] = print,
                  webhook_line: Optional[Callable[[], str]] = None, sleep: Callable[[float], None] = time.sleep,
-                 health_wait: float = HEALTH_WAIT_S):
+                 health_wait: float = HEALTH_WAIT_S, ps: Callable = posix_ps.pids_matching,
+                 kill: Callable[[int], None] = lambda pid: os.kill(pid, signal.SIGTERM),
+                 scheduler: Callable = schedule_os.default_scheduler):
         self.sleep, self.health_wait = sleep, health_wait
+        self.ps, self.kill, self.scheduler = ps, kill, scheduler
         self.proj, self.cfg, self.branch, self.item = proj, cfg, branch, item
         self.apply, self.run, self.find, self.say = apply, run, find_affected, say
         self.webhook_line = webhook_line or self.health_line
@@ -248,16 +253,39 @@ class Lander:
 
     def pids(self, match: str) -> Optional[List[int]]:
         """The PIDs whose command line holds match; None when the process list could not be read."""
+        if not WINDOWS:
+            return self.ps(match)
         quoted = match.replace("'", "''")
         script = ("(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*" + quoted
                   + f"*' -and $_.ProcessId -ne $PID -and $_.ProcessId -ne {os.getpid()} }}).ProcessId")
         code, out = self.run(["powershell", "-NoProfile", "-Command", script], self.root, None)
         return [int(w) for w in out.split() if w.isdigit()] if code == 0 else None
 
+    def end(self, pid: int) -> bool:
+        if WINDOWS:
+            return self.run(["taskkill", "/PID", str(pid), "/F"], self.root, None)[0] == 0
+        try:
+            self.kill(pid)
+        except OSError:
+            return False
+        return True
+
+    def start(self, task: str) -> Tuple[bool, str]:
+        """Starts the service's scheduled task: schtasks /Run on Windows, else the OS scheduler's run now."""
+        if WINDOWS:
+            code, text = self.run(["schtasks", "/Run", "/TN", task], self.root, None)
+            return code == 0, _last(text)
+        try:
+            self.scheduler().rerun(task)
+        except schedule_os.ScheduleError as exc:
+            return False, str(exc)
+        return True, ""
+
     def restart(self) -> None:
         names = ", ".join(s[0] for s in self.cfg.services)
+        how = "by PID and schtasks /Run" if os.name == "nt" else "by PID and the scheduler's run now"
         if not self.apply:
-            return self.step(f"would restart {names or 'no service'} by PID and schtasks /Run when {' or '.join(self.cfg.restart_on)} changed")
+            return self.step(f"would restart {names or 'no service'} {how} when {' or '.join(self.cfg.restart_on)} changed")
         hit = [p for p in self.changed if p.startswith(self.cfg.restart_on)]
         if not hit or not self.cfg.services:
             return self.step("no service restart" + ("" if hit else ": no restart path changed"))
@@ -271,16 +299,16 @@ class Lander:
             if pids is None:
                 stopped.append("process list unreadable")
                 continue
-            killed = [p for p in pids if self.run(["taskkill", "/PID", str(p), "/F"], self.root, None)[0] == 0]
+            killed = [p for p in pids if self.end(p)]
             stopped.append(len(killed) if len(killed) == len(pids)
-                           else f"taskkill refused for {len(pids) - len(killed)} of {len(pids)} processes")
+                           else f"{'taskkill' if WINDOWS else 'the stop'} refused for {len(pids) - len(killed)} of {len(pids)} processes")
         out = []
         for (name, _match, task), count in zip(self.cfg.services, stopped):
             if isinstance(count, str):
                 out.append(f"{name}: not restarted, {count}: restart it by hand")
                 continue
-            code, text = self.run(["schtasks", "/Run", "/TN", task], self.root, None)
-            out.append(f"{name}: stopped {count}, " + ("started" if code == 0 else f"task {task} did not start ({_last(text)})"))
+            started, why = self.start(task)
+            out.append(f"{name}: stopped {count}, " + ("started" if started else f"task {task} did not start ({why})"))
         self.step("; ".join(out))
         self.step(self.webhook_line())
 

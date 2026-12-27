@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -115,12 +116,24 @@ def cells_edit(proj, key: str, values: dict) -> board_rows.Edit:
     return board_rows.plan(proj.root, config, key, "| " + " | ".join(parts) + " |")
 
 
-def launch_argv(proj, lane: str, cwd: Path, command: list, os_name: str | None = None) -> list:
+def installed_terminal(which=shutil.which, environ=os.environ) -> list | None:
+    """The first Linux terminal on this machine, tried in lane_launch.json's order ($TERMINAL, gnome-terminal, konsole,
+    xterm, tmux), with $TERMINAL read from the environment; None when none is there."""
+    for words in DEFAULTS.get("linux_terminals", []):
+        head = environ.get(words[0][1:], "") if words[0].startswith("$") else words[0]
+        if head and which(head.split()[0]):
+            return [*head.split(), *words[1:]]
+    return None
+
+
+def launch_argv(proj, lane: str, cwd: Path, command: list, os_name: str | None = None, which=shutil.which,
+                environ=os.environ) -> list:
     """The terminal command for this OS from lanes.json launch, else the default (wt.exe on Windows, one named window per
-    project); {project}, {lane} and {cwd} filled, {pos} the configured --pos x,y or nothing, {command} the session's words."""
+    project; on Linux the first installed terminal, else x-terminal-emulator); {project}, {lane} and {cwd} filled, {pos}
+    the configured --pos x,y or nothing, {command} the session's words."""
     section = lane_config.launch(proj)
     os_name = os_name or schedule_os.current_os()
-    words = section.get(os_name) or DEFAULTS.get(os_name)
+    words = section.get(os_name) or (os_name == "linux" and installed_terminal(which, environ)) or DEFAULTS.get(os_name)
     if not words:
         raise LaneOpenError(f"no launcher for {os_name}: add launch.{os_name} to lanes.json, the terminal command "
                             "as a list of words with one {command}")

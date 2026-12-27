@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 from typing import Callable, Iterator, Optional
 
+from agent_tools import schedule_os
 from tasks import profile_pin
 
 ENV = "LLMORCH_TAKE_GPU"
@@ -46,15 +47,46 @@ def _say(text: str) -> None:
     print("gpu-hold: " + text, file=sys.stderr)
 
 
+def _posix_hold(scheduler: schedule_os.Scheduler, name: str) -> bool:
+    try:
+        if not scheduler.tasks().get(name, False):
+            _say(f"scheduled job {name!r} is disabled or not registered; left alone")
+            return False
+        scheduler.set_enabled(name, False)
+    except schedule_os.ScheduleError as exc:
+        _say(f"could not disable scheduled job {name!r} ({exc}); nothing held")
+        return False
+    return True
+
+
+def _posix_release(scheduler: schedule_os.Scheduler, name: str) -> None:
+    try:
+        scheduler.set_enabled(name, True)
+        scheduler.rerun(name)
+    except schedule_os.ScheduleError as exc:
+        return _say(f"scheduled job {name!r} NOT restored ({exc}); enable it and run it by hand")
+    _say(f"scheduled job {name!r} enabled and started")
+
+
 @contextlib.contextmanager
-def hold(project: Optional[str], run: Optional[Callable] = None, path: Optional[Path] = None) -> Iterator[None]:
-    """Disables the project's tribunal task for the block; at exit, on success, error or Ctrl-C, enables and starts it and logs one line. A task already disabled is left alone."""
+def hold(project: Optional[str], run: Optional[Callable] = None, path: Optional[Path] = None,
+         scheduler: Optional[schedule_os.Scheduler] = None) -> Iterator[None]:
+    """Disables the project's tribunal task for the block; at exit, on success, error or Ctrl-C, enables and starts it and logs one line. A task already disabled is left alone. Off Windows the task is a schedule_os job (systemd timer, crontab line, launch agent)."""
     run = run or subprocess.run
     name = task_name(project, path) if project else None
-    if project and (name is None or not WINDOWS):
-        _say(f"project {project!r} has no {KEY} or this is not Windows; nothing held")
+    if project and name is None:
+        _say(f"project {project!r} has no {KEY}; nothing held")
+    if name and not WINDOWS:
+        scheduler = scheduler or schedule_os.default_scheduler(run=run)
+        held = _posix_hold(scheduler, name)
+        try:
+            yield
+        finally:
+            if held:
+                _posix_release(scheduler, name)
+        return
     held = False
-    if name and WINDOWS:
+    if name:
         seen, listing = _schtasks(run, name, "/Query", "/FO", "CSV", "/NH")
         if not seen:
             _say(f"cannot read scheduled task {name!r} ({listing}); nothing held")
