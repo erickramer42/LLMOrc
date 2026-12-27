@@ -8,8 +8,8 @@ description: Run the repository's cheap CI checks locally on a git range, no mod
 Run from this repository's root:
 
 ```sh
-python {llmorch}/agent_tools precheck --project {project} --repo .              # {base}..HEAD
-python {llmorch}/agent_tools precheck <base>..<head> --project {project} --repo .
+{python} {llmorch}/agent_tools precheck --project {project} --repo .              # {base}..HEAD
+{python} {llmorch}/agent_tools precheck <base>..<head> --project {project} --repo .
 ```
 
 {{if workflow}}
@@ -39,5 +39,5 @@ check that could not run is a failure, not a pass.
 To run it on every push:
 
 ```sh
-python {llmorch}/agent_tools precheck --install-hook --project {project} --repo . --apply
+{python} {llmorch}/agent_tools precheck --install-hook --project {project} --repo . --apply
 ```
