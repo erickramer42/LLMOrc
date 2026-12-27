@@ -31,5 +31,7 @@ def notifier(cfg: Config, board: Optional[Board] = None, home: Optional[Path] = 
                 return said
         why = "its inbox does not answer" if own is not None else "its inbox is gone"
         line = pr_notify.note(board, cfg.project, key, f"for {cfg.report_to} ({why}): {text}" if cfg.report_to else text)
+        if said and not line:
+            return said
         return f"{said}; {line}" if said and line.startswith(UNSENT) else line
     return send
