@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -20,6 +21,7 @@ from tasks import (  # noqa: E402
     dispatch_batch_run,
     dispatch_config,
     dispatch_deny,
+    dispatch_hub,
     dispatch_job,
     dispatch_m68,
     dispatch_queue,
@@ -113,7 +115,7 @@ class Base(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.cfg = make_config(self.root, batch_max=3)
+        self.cfg = make_config(self.root, batch_max=3, batch_age_h=10 ** 6)
         self.said, self.sent = [], []
         stop = mock.patch("tasks.stop_writes.reason", return_value=None)
         self.stopped = stop.start()
@@ -170,6 +172,73 @@ class Close(Base):
                 hub = FakeHub()
                 self.settle(records, hub, ids, waits, cap)
                 self.assertEqual(any(c.startswith("create") for c in hub.calls), opens)
+
+    def test_a_batch_closes_when_every_queued_item_of_its_area_is_blocked(self):
+        items = dispatch_queue.parse(["- six [ready: sonnet low area=x slug=six] It needs nine first.", "- nine [ready: sonnet low area=y slug=nine]",
+                                      "- two [ready: sonnet low area=x]"])[0]
+        solo = member("solo", "draft", 2, batch=None, pr=5)
+        claim = lambda item: "an open pull request claims its files"  # noqa: E731
+        cases = [
+            ("a queued item can start", ("two",), {}, False),
+            ("its after waits outside", ("five",), {}, True),
+            ("its line needs an unmerged item", ("six",), {}, True),
+            ("the needed item has merged", ("six",), {"landed": frozenset({"nine"})}, False),
+            ("an open pull request of the area fills per_area", ("two",), {"jobs": [solo]}, True),
+            ("per_area leaves room", ("two",), {"jobs": [solo], "per_area": 2}, False),
+            ("an open pull request claims its files", ("two",), {"admit": claim}, True),
+            ("a pull request of another area", ("two",), {"jobs": [member("solo", "draft", 2, batch=None, pr=5, area="y")]}, False),
+        ]
+        for name, ids, kw, opens in cases:
+            with self.subTest(name):
+                chosen = [i for i in queue("five") + items if i.id in ids]
+                records = [member("a"), member("b", minute=1)] + kw.get("jobs", [])
+                got = dispatch_batch.due(records, chosen, 3, (), lambda r: True, kw.get("landed", frozenset()), None,
+                                         known=frozenset({"nine"}), per_area=kw.get("per_area", 1), admit=kw.get("admit"))
+                self.assertEqual(got, opens)
+                hub = FakeHub()
+                dispatch_batch_run.settle(self.cfg._replace(per_area=kw.get("per_area", 1)), records, chosen, hub, self.notify, self.said.append, (), kw.get("landed", frozenset()),
+                                          frozenset({"nine"}), kw.get("admit"))
+                self.assertEqual(any(c.startswith("create") for c in hub.calls), opens)
+
+    def test_a_batch_closes_when_it_is_open_past_the_age_limit(self):
+        records = [member("a"), member("b", minute=30)]
+        began = datetime.fromisoformat(records[0]["started"])
+        for name, hours, age_h, opens in (("before the limit", 3.9, 4, False), ("at the limit", 4, 4, True), ("long past it", 30, 4, True),
+                                          ("no limit", 30, None, False)):
+            with self.subTest(name):
+                got = dispatch_batch.due(records, queue("two"), 3, (), lambda r: True, age_h=age_h, now=began + timedelta(hours=hours))
+                self.assertEqual(got, opens)
+        unread = [dict(member("a"), started="not a time")]
+        self.assertFalse(dispatch_batch.due(unread, queue("two"), 3, (), lambda r: True, age_h=4, now=began + timedelta(hours=30)))
+        self.cfg = self.cfg._replace(batch_age_h=4)
+        hub = FakeHub()
+        dispatch_batch_run.settle(self.cfg, [dict(r) for r in records], queue("two"), hub, self.notify, self.said.append)
+        self.assertTrue(any(c.startswith("create") for c in hub.calls))
+
+    def test_a_job_still_at_work_holds_an_aged_batch_open(self):
+        records = [member("a"), member("b", "running", 1, runner_pid=1)]
+        self.assertFalse(dispatch_batch.due(records, queue("none"), 3, (), lambda r: True, age_h=1))
+
+    def test_a_pull_request_text_the_rules_hold_keeps_the_batch_open_and_says_so_once(self):
+        class Held(FakeHub):
+            def create(self, branch, title, body, base, labels):
+                dispatch_hub._pull_text(f"the pull request for {branch}", title, body)
+                return super().create(branch, title, body, base, labels)
+
+        records = [member("a"), member("b", minute=1), member("c", minute=2, body="fix(x): c\n\nSettled in the Fable audit of 12-24.")]
+        for _ in range(2):
+            dispatch_batch_run.settle(self.cfg, records, queue("none"), Held(), self.notify, self.said.append)
+        self.assertEqual((records[2]["state"], records[2]["pr"]), ("batched", None))
+        self.assertIn("model or assistant name", records[2]["pr_held"])
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("batch x-1: its pull request text is held for a person", self.sent[0])
+        entries, _ = dispatch_queue.plan(queue("two"), records, 3, 4, batch_max=3)
+        self.assertIn("cannot open its pull request, its text is held for a person: ", entries[0].blocker)
+        self.assertNotIn("next fill", entries[0].blocker)
+        records[2]["body"] = "fix(x): c\n\nSettled."
+        hub = FakeHub()
+        dispatch_batch_run.settle(self.cfg, records, queue("none"), hub, self.notify, self.said.append)
+        self.assertEqual((records[2]["state"], records[2]["pr"], records[2]["pr_held"]), ("draft", 1, None))
 
     def test_a_member_that_ends_another_way_leaves_and_the_batch_closes_with_the_members_before_it(self):
         for state in ("question", "blocked", "stopped", "unfinished"):
@@ -446,7 +515,8 @@ class Records(Base):
         self.assertEqual(self.sent, ["a #5 merged: drop its line from the roadmap", "b #5 merged: drop its line from the roadmap"])
 
     def test_the_config_key_and_the_status_line(self):
-        self.assertEqual(make_config(self.root).batch_max, 1)
+        self.assertEqual((make_config(self.root).batch_max, dispatch_config.Config._field_defaults["batch_age_h"]), (1, 4))
+        self.assertIn("batch_age_h", dispatch_config.parse.__code__.co_consts)
         self.assertIn("batch_max", dispatch_config.parse.__code__.co_consts)
         self.assertEqual(dispatch_batch.lines([member("a"), member("b", "running", 1)], 3),
                          ["batch x-1: 2 of 3 jobs, no pull request yet: a batched, b running"])

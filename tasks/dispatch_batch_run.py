@@ -16,7 +16,7 @@ from tasks import (
     stop_writes,
 )
 from tasks.dispatch_config import Config
-from tasks.dispatch_hub import Hub, HubError
+from tasks.dispatch_hub import Hub, HubError, TextHeld
 from tasks.stop_writes import WritesStopped
 
 Say = Callable[[str], None]
@@ -199,6 +199,20 @@ def body(good: List[dict]) -> str:
     return "\n\n".join(f"## {r['item']}\n\n{(r.get('body') or r['text']).strip()}" for r in good) + "\n"
 
 
+def hold_text(cfg: Config, batch: str, good: List[dict], why: str, notify: Optional[Callable]) -> None:
+    """A batch whose pull request text the prose rules hold stays forming until a person rewords a member's body; the reason is
+    kept on its newest member (`pr_held`, which the queue's wait names) and told once, since the fill that finds it says it only
+    to its own log."""
+    lead = good[-1]
+    if lead.get("pr_held") == why[:NOTE_CHARS]:
+        return
+    lead["pr_held"] = why[:NOTE_CHARS]
+    dispatch_state.write(cfg.state_dir, lead)
+    if notify:
+        notify(f"dispatch:batch:{batch}:text-held", f"batch {batch}: its pull request text is held for a person, so it stays open: "
+                                                    f"{why[:NOTE_CHARS]}; reword the member's body in its job record, then run dispatch fill")
+
+
 def open_pull(cfg: Config, hub: Hub, batch: str, good: List[dict], notify: Optional[Callable], say: Say) -> Optional[int]:
     """The batch's one draft pull request, from the batch branch: opened, or the open one of that branch taken. Every member's
     record gets its number, and the newest member's becomes the pull request's record: `draft`, on the batch branch, which
@@ -210,12 +224,14 @@ def open_pull(cfg: Config, hub: Hub, batch: str, good: List[dict], notify: Optio
         number = found[0] if found else hub.create(target, title(good), body(good), cfg.trunk, [])
     except (HubError, WritesStopped) as exc:
         say(f"batch {batch}: its pull request is not open yet: {exc}")
+        if isinstance(exc, TextHeld):
+            hold_text(cfg, batch, good, str(exc), notify)
         return None
     names = ", ".join(r["item"] for r in good)
     for rec in good:
         rec["pr"] = number
         if rec is lead:
-            rec.update(state="draft", member_branch=rec["branch"], branch=target, base=None, note=None)
+            rec.update(state="draft", member_branch=rec["branch"], branch=target, base=None, note=None, pr_held=None)
             if notify:
                 notify(f"dispatch:batch:{batch}:draft", f"batch {batch} #{number} draft: {names}")
                 rec["reported"] = dispatch_state.stamp()
@@ -225,10 +241,11 @@ def open_pull(cfg: Config, hub: Hub, batch: str, good: List[dict], notify: Optio
 
 
 def settle(cfg: Config, records: List[dict], items: list, hub: Optional[Hub], notify: Optional[Callable], say: Say,
-           waits: tuple = (), landed: frozenset = frozenset()) -> None:
+           waits: tuple = (), landed: frozenset = frozenset(), known: frozenset = frozenset(), admit: Optional[Callable] = None) -> None:
     """Each batch with no job at work: a member that did not end batched leaves it and goes on as a job of its own on its own
     branch, and a batch that closes gets its pull request for the members before that one."""
-    for verdict in dispatch_batch.review(records, items, cfg.batch_max, waits, landed=landed, caps=dispatch_fold.caps(cfg)):
+    for verdict in dispatch_batch.review(records, items, cfg.batch_max, waits, landed=landed, caps=dispatch_fold.caps(cfg), known=known,
+                                         per_area=cfg.areas(), admit=admit, age_h=cfg.batch_age_h):
         for rec in verdict.left:
             rec.update(batch=None, left_batch=verdict.batch, left_from=verdict.good[-1].get("head") if verdict.good else None)
             dispatch_state.write(cfg.state_dir, rec)

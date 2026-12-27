@@ -14,7 +14,7 @@ MODEL_ID = re.compile(r"[a-z][a-z0-9]*-[a-z0-9][a-z0-9.-]*")
 WORD = re.compile(r"[a-z0-9][a-z0-9_-]*")
 ID_WORDS = 6
 INTENT = re.compile(r"Design intent:\s*(.+?)(?=\s+[A-Z][A-Za-z ]{0,30}:\s|$)")
-OPEN_STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "unverified", "question", "batched")
+OPEN_STATES = dispatch_state.OPEN_STATES
 COUNTED_STATES = (*OPEN_STATES, "blocked")
 NO_MERGE = ("dropped", "closed", "done", "stale", "reported")
 
@@ -142,9 +142,7 @@ def _area_wait(area: str, count: int, per_area: int) -> str:
 
 def _limit(per_area: Union[int, Mapping[str, int]], area: Optional[str]) -> int:
     """The jobs `area` may hold: `per_area` itself when a number, else the area's own entry or the mapping's "default"."""
-    if isinstance(per_area, Mapping):
-        return per_area.get(area, per_area.get("default", 1))
-    return per_area
+    return dispatch_batch.limit(per_area, area)
 
 
 def _peers(item: Item, busy: List[dict], out: List[Entry], per_area: int) -> List[Tuple[str, str]]:
@@ -215,7 +213,9 @@ def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, f
         elif held:
             blocker = _area_wait(item.area, areas[item.area] + taken[item.area], limit)
         elif found and not join and not alongside:
-            blocker = f"area {item.area}: batch {found[0]} has a job running or gets its pull request at the next fill"
+            text_held = next((r["pr_held"] for r in found[1] if r.get("pr_held")), None)
+            blocker = (f"area {item.area}: batch {found[0]} cannot open its pull request, its text is held for a person: {text_held}" if text_held
+                       else f"area {item.area}: batch {found[0]} has a job running or gets its pull request at the next fill")
         elif admit:
             peers = _peers(item, busy, out, limit)
             blocker = admit(item, peers) if peers else admit(item)
