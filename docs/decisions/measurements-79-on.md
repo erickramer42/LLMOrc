@@ -68,7 +68,8 @@ and one that failed on recall are told apart.
 Status: Registered 2026-12-26, before any sample. The run waits on a GPU night window (23:00 to 04:00) after this entry merges; the
 squash commit on origin/dev that lands this entry is cited on the Registered line below in a follow-up once this lands. The design was
 decided 2026-12-26; it replaces the two proposals in the pull request bodies of #302 (removal quotes) and #306 (removed-line
-quotes and a kept removed-only pack), which were never registered, so no M-77 or M-78 entry exists. No sample yet.
+quotes and a kept removed-only pack), which were never registered, so neither has an entry (M-77 is the fixed-label drop test; no M-78
+entry exists). No sample yet.
 Registered: pending
 
 Question: on corpus v2, does either of two quote changes lift the combined local reader's stored recall over a control run in the same
