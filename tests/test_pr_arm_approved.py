@@ -97,7 +97,7 @@ class ArmTests(ArmCase):
         acts = dispatch_acts.read(self.state)
         self.assertEqual([(a["pr"], a["head"], a["action"]) for a in acts], [(5, self.head, "arm"), (5, self.head, "confirm")])
         self.assertEqual((acts[1]["ref"], acts[1]["at"]), (acts[0]["id"], self.fake.armed_at))
-        self.assertEqual(dispatch_acts.who_armed(acts, 5, self.fake.armed_at),dispatch_acts.OURS)
+        self.assertEqual(dispatch_acts.who_armed(acts, 5, self.fake.armed_at), dispatch_acts.OURS)
         for _ in range(2):
             self.fake.pull["auto_merge"] = None
             self.assertNotIn("; armed:", self.watch())

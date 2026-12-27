@@ -94,7 +94,7 @@ jobs:
 
   core-macos:
     needs: changes
-    if: needs.changes.outputs.code == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/dev') || github.head_ref == 'dispatch/port-docs-ci-4')
+    if: needs.changes.outputs.code == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/dev'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4

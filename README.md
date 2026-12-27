@@ -230,11 +230,11 @@ Dispatcher and agent tools:
   rerun, health-digest and the freeze command run on Windows scheduled
   tasks, systemd user timers or crontab lines on Linux, and launchd
   agents on macOS. The Windows path runs on a real machine every day.
-  `scripts/scheduler_smoke.py` ran on 2026-12-27 in CI (pull request #355) with
-  the real `systemctl --user` and `crontab` on ubuntu and `launchctl` on macOS:
-  it registered one job, listed it enabled, disabled it, listed it disabled and
-  removed it, and every step passed. A real timer firing, and a job running
-  while logged off, are not yet run on Linux or macOS.
+  CI runs `scripts/scheduler_smoke.py` with the real `systemctl --user` and
+  `crontab` in the ubuntu core job and `launchctl` in the macOS job on dev
+  pushes: it registers one job, lists it enabled, disables it, lists it
+  disabled and removes it. A real timer firing, and a job running while logged
+  off, are not yet run on Linux or macOS.
 
 ## Links
 
