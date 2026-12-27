@@ -20,6 +20,7 @@ from tasks import (
     dispatch_gate,
     dispatch_hc,
     dispatch_hold,
+    dispatch_iso,
     dispatch_job,
     dispatch_leave,
     dispatch_merge,
@@ -361,11 +362,14 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
         dispatch_prepare.prepare(cfg, proj, rec, tree, run)
         text = dispatch_job.prompt(dispatch_job.footer(proj, cfg, rec, rec["lane"], tree,
                                                        rec["pr"] if rec["kind"] == "fix" else None),
-                                     cfg.state_env, rec.get("avoid_call"), dispatch_job.ci_note(cfg, rec))
+                                     cfg.state_env, rec.get("avoid_call"), "" if cfg.run_in else dispatch_job.ci_note(cfg, rec))
         pause = dispatch_pause.Pause(cfg, rec, files.deny)
-        client = dispatch_job.run_client(cfg, rec, rec["lane"], tree, text, log, files, popen, contain=contain,
+        local = {"popen": popen}
+        if cfg.run_in:
+            local = dispatch_iso.Isolate(cfg, rec, tree, popen, dispatch_budget.kill_tree, run).client_args()
+        client = dispatch_job.run_client(cfg, rec, rec["lane"], tree, text, log, files, contain=contain,
                                          on_start=lambda pid: rec.update(client_pid=pid),
-                                         waiting=dispatch_gate.probe(proj, str(tree)), pause=pause)
+                                         waiting=dispatch_gate.probe(proj, str(tree)), pause=pause, **local)
         dispatch_job.restore_mutants(tree)
         tokens, cache, cost, done = dispatch_job.usage(log)
         changes = {"tokens": max(tokens, client.tokens), "cache_read_tokens": max(cache, client.cache_read), "cost": cost}
@@ -401,7 +405,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
     except dispatch_prepare.Stale as exc:
         dispatch_job.keep_worktree(cfg, tree, run)
         changes = {"state": "unfinished", "note": str(exc), "prepare_stale": True}
-    except (JobError, dispatch_env.EnvError) as exc:
+    except (JobError, dispatch_env.EnvError, dispatch_iso.IsoError) as exc:
         changes = {"state": "blocked", "note": f"the job could not run: {exc}", "config": isinstance(exc, dispatch_env.EnvError), **dispatch_prepare.failed_fields(exc)}
     gone = _gone(hub, {**rec, "pr": changes.get("pr") or rec.get("pr")})
     return _close(cfg, rec, {**changes, **gone} if gone else changes, started, notify, fill)

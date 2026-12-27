@@ -15,7 +15,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from tasks import dispatch_config, dispatch_iso, dispatch_job  # noqa: E402
+from tasks import dispatch_budget, dispatch_config, dispatch_iso, dispatch_job  # noqa: E402
 from tasks.dispatch_config import DispatchError, Pool  # noqa: E402
 from tasks.dispatch_env import Files  # noqa: E402
 from tasks.dispatch_iso import IsoError, RunIn  # noqa: E402
@@ -170,12 +170,13 @@ class Isolated(unittest.TestCase):
         files = Files(self.root / "s.json", None, self.root / "d.json")
 
         def client(run):
+            iso = dispatch_iso.Isolate(cfg, self.rec, self.tree, lambda *a, **k: started.append(a), lambda proc: None, run)
             return dispatch_job.run_client(cfg, self.rec, "dispatch1", self.tree, "go", self.root / "log" / "x.log", files,
-                                           popen=lambda *a, **k: started.append(a), run=run, poll_s=0.01)
-        with self.assertRaisesRegex(dispatch_job.JobError, "uncommitted work"):
+                                           run=run, poll_s=0.01, **iso.client_args())
+        with self.assertRaisesRegex(IsoError, "uncommitted work"):
             client(self.run_fake(3, "llmorc-job: /work holds uncommitted work of an earlier job"))
         (self.root / "gh").unlink()
-        with self.assertRaisesRegex(dispatch_job.JobError, "the GH_TOKEN file .* cannot be read"):
+        with self.assertRaisesRegex(IsoError, "the GH_TOKEN file .* cannot be read"):
             client(self.run_fake())
         (self.root / "gh").write_text("  \n", encoding="utf-8")
         with self.assertRaisesRegex(IsoError, "is empty"):
@@ -200,9 +201,12 @@ class Isolated(unittest.TestCase):
                 self.assertEqual(killed, ["proc"])
                 self.assertFalse(dispatch_iso.push(cfg, job, "dispatch/iso-spike", self.run_fake(1)))
 
-    def test_the_brief_names_no_host_ci_script_under_run_in(self):
-        self.assertEqual(dispatch_job.ci_note(self.cfg(), self.rec), "")
-        self.assertIn("ci-wait", dispatch_job.ci_note(make_config(self.root), self.rec))
+    def test_an_isolate_with_no_started_job_pushes_nothing_and_kills_as_the_runner(self):
+        killed = []
+        iso = dispatch_iso.Isolate(self.cfg(), self.rec, self.tree, None, killed.append, self.run_fake())
+        self.assertFalse(iso.push())
+        iso.kill("proc")
+        self.assertEqual((killed, self.calls), (["proc"], []))
 
     def test_a_client_runs_through_a_fake_wsl_with_only_the_job_credentials(self):
         fake = self.root / "fake" / "wsl.py"
@@ -216,8 +220,9 @@ class Isolated(unittest.TestCase):
             return completed("b" * 40 + "\n") if argv[0] == "git" else subprocess.run(argv, *a, **kw)
         with mock.patch.object(dispatch_iso, "WSL", (sys.executable, str(fake))), \
                 mock.patch.dict("os.environ", {"GH_TOKEN": "owner-token", "LLMORCH_RECORDS_DIR": "X:/records"}):
+            iso = dispatch_iso.Isolate(cfg, self.rec, self.tree, subprocess.Popen, dispatch_budget.kill_tree, run)
             out = dispatch_job.run_client(cfg, self.rec, "dispatch1", self.tree, "the brief", self.root / "log" / "x.log", files,
-                                          run=run, poll_s=0.01)
+                                          run=run, poll_s=0.01, **iso.client_args())
         calls = [json.loads(line) for line in (fake.parent / "calls.jsonl").read_text(encoding="utf-8").splitlines()]
         self.assertEqual([c["argv"][c["argv"].index("llmorc-job:1") + 2] for c in calls if "llmorc-job:1" in c["argv"]], ["prepare", "run"])
         ran = calls[-1]
@@ -229,9 +234,9 @@ class Isolated(unittest.TestCase):
         self.assertIn('"type": "result"', (self.root / "log" / "x.log").read_text(encoding="utf-8"))
         (fake.parent / "refuse").touch()
         with mock.patch.object(dispatch_iso, "WSL", (sys.executable, str(fake))), \
-                self.assertRaisesRegex(dispatch_job.JobError, "exit 3.*uncommitted work"):
+                self.assertRaisesRegex(IsoError, "exit 3.*uncommitted work"):
             dispatch_job.run_client(cfg, self.rec, "dispatch1", self.tree, "the brief", self.root / "log" / "y.log", files,
-                                    run=run, poll_s=0.01)
+                                    run=run, poll_s=0.01, **iso.client_args())
 
 
 @unittest.skipUnless(shutil.which("sh") and shutil.which("git"), "needs sh and git")

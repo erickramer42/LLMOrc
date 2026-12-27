@@ -15,15 +15,7 @@ from pathlib import Path
 from typing import BinaryIO, Callable, List, NamedTuple, Optional, Tuple
 
 from agent_tools import brief, brief_deep, mutants, test_lock, turn_route
-from tasks import (
-    dispatch_budget,
-    dispatch_docs,
-    dispatch_env,
-    dispatch_iso,
-    dispatch_pool,
-    dispatch_readback,
-    dispatch_state,
-)
+from tasks import dispatch_budget, dispatch_docs, dispatch_env, dispatch_pool, dispatch_readback, dispatch_state
 from tasks.dispatch_config import Config
 from tasks.dispatch_env import Files
 from tasks.dispatch_unpushed import BODY_FILE, dirty
@@ -162,9 +154,8 @@ def prompt(footer: str, state_env: Tuple[Tuple[str, str], ...] = (), avoid: Opti
 
 
 def ci_note(cfg: Config, rec: dict) -> str:
-    """The job's note on waiting for CI itself; none for a report job, which pushes nothing, or a job under run_in, which
-    cannot reach the host's script."""
-    if rec.get("report") or getattr(cfg, "run_in", None):
+    """The job's note on waiting for CI itself; none for a report job, which pushes nothing."""
+    if rec.get("report"):
         return ""
     return CI_NOTE.format(root=dispatch_env.REPO_ROOT.as_posix(), project=cfg.project, branch=rec["branch"])
 
@@ -961,27 +952,17 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
                popen: Callable = subprocess.Popen, on_start: Callable[[int], None] = lambda pid: None,
                contain: Callable = lambda proc: None, clock: Callable[[], float] = time.monotonic,
                kill: Callable = dispatch_budget.kill_tree, poll_s: float = 1.0, run: Callable = subprocess.run,
-               waiting: Callable[[], Optional[str]] = lambda: None, pause=None) -> Client:
+               waiting: Callable[[], Optional[str]] = lambda: None, pause=None, push: Optional[Callable[[], object]] = None) -> Client:
     """Starts the client in the worktree with the prompt on stdin, its stream into the log and the budget monitor, and waits
     for it; its exit code, the budget that stopped it (None when none), the tokens the stream showed and the minutes a pending
     call waited on the build slot or the memory floor (`waiting` names which, None when it does not; that time counts toward no budget).
-    `pause` (tasks/dispatch_pause.py) tells the job once when it is near its wall or token budget.
-    Under dispatch.run_in the client runs in the job's clone inside WSL with only the job's credentials (tasks/dispatch_iso.py),
-    and the wall budget's push and a kill go through the clone."""
+    `pause` (tasks/dispatch_pause.py) tells the job once when it is near its wall or token budget; `push` replaces the wall push."""
     log.parent.mkdir(parents=True, exist_ok=True)
     command = argv(cfg, rec, files)
     command[0] = shutil.which(command[0]) or command[0]
-    environ, push = env(cfg, lane, files), (lambda: push_branch(tree, rec["branch"], run))
-    if cfg.run_in:
-        try:
-            job = dispatch_iso.start(cfg, rec, tree, command, run)
-        except dispatch_iso.IsoError as exc:
-            raise JobError(str(exc)) from exc
-        command, environ, kill = job.argv, job.env, dispatch_iso.killer(cfg, job, kill, run)
-        push = (lambda: dispatch_iso.push(cfg, job, rec["branch"], run))
     monitor = dispatch_budget.Monitor(dict(cfg.budgets), clock(), dispatch_budget.price_of(cfg.prices, rec["model"]))
     with log.open("wb") as out:
-        proc = popen(command, cwd=str(tree), env=environ, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        proc = popen(command, cwd=str(tree), env=env(cfg, lane, files), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                      stderr=subprocess.STDOUT)
         try:
             contain(proc)
@@ -992,7 +973,7 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
         lines: "queue.Queue" = queue.Queue()
         threading.Thread(target=_pump, args=(proc.stdout, lines), daemon=True).start()
         threading.Thread(target=_feed, args=(proc.stdin, text.encode("utf-8")), daemon=True).start()
-        trip = _watch(proc, lines, out, monitor, clock, kill, poll_s, push,
+        trip = _watch(proc, lines, out, monitor, clock, kill, poll_s, push or (lambda: push_branch(tree, rec["branch"], run)),
                       dispatch_env.reported(files.deny, waiting),
                       lambda: touch(log), pause)
     keep_tail(log)

@@ -195,6 +195,28 @@ def push(cfg, job: Job, branch: str, run: Callable = subprocess.run) -> bool:
         return False
 
 
+class Isolate:
+    """run_client's popen, kill and wall push for a job under run_in: the popen prepares the clone and starts the client in it
+    with the job's environment alone, the kill stops the job inside first, and the push runs from the clone."""
+
+    def __init__(self, cfg, rec: dict, tree: Path, popen: Callable, kill: Callable, run: Callable = subprocess.run):
+        self.cfg, self.rec, self.tree, self._popen, self._kill, self.run = cfg, rec, tree, popen, kill, run
+        self.job: Optional[Job] = None
+
+    def popen(self, command: List[str], **kw):
+        self.job = start(self.cfg, self.rec, self.tree, command, self.run)
+        return self._popen(self.job.argv, **{**kw, "env": self.job.env})
+
+    def kill(self, proc) -> None:
+        (killer(self.cfg, self.job, self._kill, self.run) if self.job else self._kill)(proc)
+
+    def push(self) -> bool:
+        return bool(self.job) and push(self.cfg, self.job, self.rec["branch"], self.run)
+
+    def client_args(self) -> dict:
+        return {"popen": self.popen, "kill": self.kill, "push": self.push}
+
+
 def killer(cfg, job: Job, kill: Callable, run: Callable = subprocess.run) -> Callable:
     """The runner's kill, with the job inside stopped first: `docker kill` of its container, or the script's stop in the distro,
     since ending wsl.exe alone may leave it running."""
