@@ -53,7 +53,7 @@ RULE_GIT_C = ("run git as git -C <your worktree> and every other command from th
               "checkout's tool by its full path), never a cd chain such as cd <tree> && git ..., which the hook cannot follow")
 RULE_BRANCH = ("push only the branch this job started on, with git push -u origin HEAD, never under another name: the runner "
                "finds the pull request by that name alone")
-RULE_NO_VERIFY = "never git commit or git push with --no-verify: fix what the hook refused"
+RULE_NO_VERIFY ="never git commit or git push with --no-verify: fix what the hook refused"
 TOOL_RULES = ("Tool rules; each of these is denied and costs a turn: write a file with the Write tool, or quote a heredoc's "
               f"delimiter (<<'EOF') when its text holds a dollar sign or a backslash; {RULE_EDIT}; {RULE_REPORT}; {RULE_GIT_C}; {RULE_BRANCH}; "
               f"{RULE_NO_VERIFY}; build and test only through the verify command the brief names (a wrapper it names, "
@@ -659,7 +659,7 @@ def fix_lead(cfg: Config, rec: dict) -> Tuple[str, ...]:
     continued round, or one that took an earlier round's worktree with uncommitted work, what its worktree holds."""
     due = " ".join(str(rec.get("note") or "").split())
     how = DUE.get(due, "").format(trunk=cfg.trunk)
-    lines = [f"this round is due: {due}" + (f" ({how})" if how else "")] if due else []
+    lines = ([f"this round is due: {due}" + (f" ({how})" if how else "")] if due else []) + cfg.rerun_lead()
     if rec.get("continued"):
         return (*lines, continued_note(rec), *((SAFETY_ROUND,) if "safety_round" in rec else ()))
     return (*lines, RESUMED) if rec.get("kept_work") else tuple(lines)
