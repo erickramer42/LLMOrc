@@ -7,15 +7,16 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import brief_pr  # noqa: E402
-from tasks import dispatch, dispatch_config, dispatch_end, dispatch_m68, dispatch_preread, dispatch_state  # noqa: E402
+from tasks import dispatch, dispatch_config, dispatch_end, dispatch_m68, dispatch_preread, dispatch_run, dispatch_state  # noqa: E402
 from tasks.dispatch_config import DispatchError, PreRead  # noqa: E402
-from tests.dispatch_fakes import make_config  # noqa: E402
+from tests.dispatch_fakes import FakeHub, make_config, raw_pull  # noqa: E402
 
 HEAD = "b" * 40
 RECORD_KEYS = {"model", "pr", "head", "at", "state", "findings", "dropped", "cost", "secs", "note"}
@@ -160,6 +161,16 @@ class RoundEnd(Base):
         off = self.cfg._replace(pre_read=PreRead(on=False))
         self.assertEqual(dispatch_preread.fields(off, other, {"state": "draft"}, self.tree, git_run(), client), {})
         self.assertEqual(len(client.calls), 1)
+
+    def test_the_round_end_reads_an_open_pull_request_and_not_a_merged_one(self):
+        client = FakeClient(answer([finding()]))
+        changes = {"state": "draft", "pr": 7, "head": HEAD}
+        with mock.patch.object(dispatch_preread, "run_client", client):
+            got = dispatch_run._ending(self.cfg, FakeHub(raw_pull(state="MERGED")), self.job(state="running"), dict(changes),
+                                       self.tree, git_run())
+            self.assertEqual((got["state"], "pre_read" in got, client.calls), ("merged", False, []))
+            got = dispatch_run._ending(self.cfg, FakeHub(raw_pull()), self.job(state="running"), dict(changes), self.tree, git_run())
+        self.assertEqual((got["state"], got["pre_read"]["state"], len(client.calls)), ("draft", "findings", 1))
 
     def test_the_report_gives_the_read_and_its_cost(self):
         rec = self.job(pre_read={"state": "findings", "findings": [finding(), finding()], "cost": 0.374})
