@@ -94,7 +94,7 @@ def on_disk(state_dir: Path, rec: dict) -> Optional[dict]:
     return now if isinstance(now, dict) else None
 
 
-MARKS = ("cap_skip", "cap_skip_why")
+MARKS = ("cap_skip", "cap_skip_why", "late_notes")
 
 
 def keep_marks(state_dir: Path, rec: dict) -> dict:
@@ -218,9 +218,17 @@ def carry(new: dict, rec: dict) -> dict:
     new.update(branch=rec["branch"], batch=rec.get("batch"), base=rec.get("base"), docs=bool(rec.get("docs")))
     if rec.get("docs_turned"):
         new["docs_turned"] = True
+    if rec.get("late_notes"):
+        new["told_notes"] = list(rec["late_notes"])
     if rec.get("left_batch"):
         new.update(left_batch=rec["left_batch"], left_from=rec.get("left_from"))
     return new
+
+
+def told_brief(rec: dict) -> str:
+    """The brief's lines for the notes a person added while the earlier round ran (dispatch_late); empty when none."""
+    notes = rec.get("told_notes") or []
+    return "A person added this while the last round ran:\n" + "\n".join(f"- {n}" for n in notes) if notes else ""
 
 
 def hand_over(state_dir: Path, records: List[dict], tree: str, rec: dict) -> None:
