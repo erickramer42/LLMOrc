@@ -43,6 +43,7 @@ from tasks import (
     dispatch_retry,
     dispatch_run,
     dispatch_runtime,
+    dispatch_safety_read,
     dispatch_share,
     dispatch_source,
     dispatch_stale,
@@ -57,7 +58,7 @@ from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_notify import notifier
 from tasks.projects import ProjectError, load_project
 
-ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "requeue", "stop", "resume", "answer", "recheck", "mark", "m68", "nightly", "hold-arm", "hold-fill", "hold-text", "canary", "resume-lost", "prune")
+ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "requeue", "stop", "resume", "answer", "recheck", "mark", "m68", "nightly", "hold-arm", "hold-fill", "hold-text", "canary", "resume-lost", "prune", "safety-read")
 Say = Callable[[str], None]
 WAIT_TEXT = {"slot": "on the build slot", "memory": "for memory", "test": "in the test line", "quiet": "in quiet hours"}
 WAITING_NOW = {"slot": "the build slot, held by", "memory": "memory:", "test": "the test line, held by"}
@@ -68,7 +69,7 @@ PERSONS = ("blocked", "stopped", "failed", "lost", "unfinished", "question", "me
 def add_parser(sub) -> None:
     d = sub.add_parser("dispatch", help="Run queued roadmap items as headless jobs, each ending merge-ready (ADR-0143)")
     d.add_argument("action", choices=ACTIONS)
-    d.add_argument("target", nargs="?", help="job, resume, recheck, drop, requeue, stop: the item id; fix: the pull request number; hold-arm, hold-fill: on, off or status")
+    d.add_argument("target", nargs="?", help="job, resume, recheck, drop, requeue, stop: the item id; fix, safety-read: the pull request number; hold-arm, hold-fill: on, off or status")
     d.add_argument("--project", required=True)
     d.add_argument("--extra-round", "--extra", action="store_true",
                    help="fix: one round past fix_rounds or past the round cap, a person's call, counted in the record")
@@ -76,6 +77,9 @@ def add_parser(sub) -> None:
     d.add_argument("--only", action="append", default=[], metavar="FILE:LINE",
                    help="fix --extra-round: fix only this held item (repeat for more)")
     d.add_argument("--note", help="fix: text added to the brief; it starts a round by itself, the one past fix_rounds included; at most 3000 characters, carried whole")
+    d.add_argument("--note-file", help="fix: the note read from this file (such as a safety read's draft once a person edited it and deleted its DRAFT line)")
+    d.add_argument("--checklist", help="safety-read: the findings file the read checks (JSON from an earlier read, or any text); default the last read's")
+    d.add_argument("--head", help="safety-read: the head the read was started for; it skips when the pull request moved on")
     d.add_argument("--why", help="drop, requeue, stop: the reason, kept in the record; hold-arm on, hold-fill on: why the project holds")
     d.add_argument("--body-file", help="hold-text: the file holding the reworded pull request body of the held batch (target), checked by the text rules")
     d.add_argument("--title", help="hold-text: the reworded pull request title; without it the drafted title is used")
@@ -607,6 +611,21 @@ def hold_command(cfg: Config, kind: str, verb: Optional[str], why: str, say: Say
                           lambda: dispatch_end.disarm_held(cfg, Hub(cfg.github, acts=cfg.state_dir), say))
 
 
+def note_of(text: Optional[str], path: Optional[str]) -> str:
+    """The fix note of --note or --note-file, stripped; refused over the note limit, with both given, and while it holds a
+    safety read draft's DRAFT line, which only a person's edit deletes."""
+    if text and path:
+        raise DispatchError("give --note or --note-file, not both")
+    note = (Path(path).read_text(encoding="utf-8") if path else text or "").strip()
+    if dispatch_safety_read.MARK in note:
+        raise DispatchError("the note is a safety read's draft with its DRAFT line still in it: a person edits it and "
+                            "deletes that line before it is sent")
+    if len(note) > brief_pr.NOTE_LIMIT:
+        raise DispatchError(f"the note is {len(note)} characters, over the limit of {brief_pr.NOTE_LIMIT}: "
+                            "shorten it, or put the rest in a pull request comment")
+    return note
+
+
 def command(args: argparse.Namespace, say: Say = print) -> int:
     try:
         cfg = dispatch_config.load(args.project)
@@ -621,11 +640,12 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
         elif args.action == "fix":
             if args.only and not args.extra_round:
                 raise DispatchError("--only goes with --extra-round")
-            if len((args.note or "").strip()) > brief_pr.NOTE_LIMIT:
-                raise DispatchError(f"--note is {len(args.note.strip())} characters, over the limit of {brief_pr.NOTE_LIMIT}: "
-                                    "shorten it, or put the rest in a pull request comment")
-            extra = {"only": args.only, "note": (args.note or "").strip()} if args.extra_round or (args.note or "").strip() else None
+            note = note_of(args.note, getattr(args, "note_file", None))
+            extra = {"only": args.only, "note": note} if args.extra_round or note else None
             return handle_pull(cfg, int(args.target), say, extra=extra, asked=True, dry=args.dry_run)
+        elif args.action == "safety-read":
+            return dispatch_safety_read.command(cfg, int(args.target or 0), args.head, args.checklist, args.dry_run, say,
+                                                notify=None if args.dry_run else notifier(cfg))
         elif args.action == "resume":
             say(dispatch_retry.resume(cfg, args.target or "", dispatch_state.read_all(cfg.state_dir)))
         elif args.action == "answer":
