@@ -4,6 +4,8 @@ on:
   push:
     branches: [dev, main]
   pull_request:
+  schedule:
+    - cron: '17 3 * * *'
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -14,6 +16,7 @@ jobs:
       code: ${{ steps.flags.outputs.code }}
       image: ${{ steps.flags.outputs.image }}
       dashboard: ${{ steps.flags.outputs.dashboard }}
+      portability: ${{ steps.flags.outputs.portability }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,7 +29,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           all() {
-            printf 'code=true\nimage=true\ndashboard=true\n' >> "$GITHUB_OUTPUT"
+            printf 'code=true\nimage=true\ndashboard=true\nportability=true\n' >> "$GITHUB_OUTPUT"
             echo "every job runs: $1"
             exit 0
           }
@@ -37,7 +40,7 @@ jobs:
           files=$(git diff --name-only "$BASE" HEAD) || all "git diff $BASE HEAD failed"
           [ -n "$files" ] || all "no changed paths"
           echo "$files"
-          code=false image=false dashboard=false
+          code=false image=false dashboard=false portability=false
           while IFS= read -r f; do
             case "$f" in
               .github/*) all "$f changed" ;;
@@ -53,10 +56,13 @@ jobs:
             case "$f" in
               web/*) dashboard=true ;;
             esac
+            case "$f" in
+              agent_tools/schedule_os.py|agent_tools/tidy_schedule.py|agent_tools/reap*|agent_tools/build_paths.py|agent_tools/push_notice.py|agent_tools/lane_launch.json|agent_tools/precheck_hook.py|llmorch/gpu_*|plugin/hooks/*|plugin/commit_msg_hook.py|scripts/scheduler_smoke.py|scripts/*.sh|scripts/*.ps1|scripts/pr_watch_alert.py|scripts/aag_launch.py|docs/portability_guide.md|docs/fixtures/shell_probes.json) portability=true ;;
+            esac
           done <<EOF
           $files
           EOF
-          printf 'code=%s\nimage=%s\ndashboard=%s\n' "$code" "$image" "$dashboard" | tee -a "$GITHUB_OUTPUT"
+          printf 'code=%s\nimage=%s\ndashboard=%s\nportability=%s\n' "$code" "$image" "$dashboard" "$portability" | tee -a "$GITHUB_OUTPUT"
 
   core:
     needs: changes
@@ -94,12 +100,13 @@ jobs:
 
   core-macos:
     needs: changes
-    if: needs.changes.outputs.code == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    if: github.event_name == 'schedule' || needs.changes.outputs.portability == 'true'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: ${{ github.event_name == 'schedule' && 'dev' || github.sha }}
       - name: Set up Python
         uses: actions/setup-python@v5
         with:

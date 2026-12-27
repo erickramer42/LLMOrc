@@ -231,8 +231,9 @@ Dispatcher and agent tools:
   tasks, systemd user timers or crontab lines on Linux, and launchd
   agents on macOS. The Windows path runs on a real machine every day.
   CI runs `scripts/scheduler_smoke.py` with the real `systemctl --user` and
-  `crontab` in the ubuntu core job and `launchctl` in the macOS job on dev
-  pushes: it registers one job, lists it enabled, disables it, lists it
+  `crontab` in the ubuntu core job and `launchctl` in the macOS job, which runs
+  nightly on dev and on a push or pull request that touches the scheduler,
+  hook, shell-text or path files, not on every dev push: it registers one job, lists it enabled, disables it, lists it
   disabled and removes it. A real timer firing, and a job running while logged
   off, are not yet run on Linux or macOS.
 
