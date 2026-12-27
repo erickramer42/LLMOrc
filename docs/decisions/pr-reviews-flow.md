@@ -131,13 +131,10 @@ heading marks and spaces) and `refuse_pr_headings` (matched only against the bod
 - *Full and delta reads.* A first read is full; a later one is full or delta by ADR-0024. A delta read is the diff from
   the last done read's head plus the findings that stood, each answered `fixed`, `refuted` or `stands`; a `fixed` or
   `refuted` item needs a quote from the file at the new head and a reason that does not hedge, else the finding stands.
-  An earlier blocker drops only as `fixed`, in a delta read only with its quote gone and the answer's quote in a delta hunk
-  of its file (`pr_rules.fix_gap`, `r21`, M-77), and from `r22` (design 118-A) with the region of the anchor the judge
-  stored with the blocker (`llmorch/anchor.py`, its hunk at the anchor's head) changed since that head and every line of
-  the answer's quote inside that region at the new head (`anchor.carry`); a blocker with no anchor stands. A record keeps a
-  standing finding's anchor beside its standing keys, and the read's payload takes the keys alone. A new finding holds when its quote overlaps a line the delta added or
-  changed; elsewhere it is a follow-up row. A head not descended from the last read's head, or past a merge, gets a full
-  read, given the blockers that stood, judged alike (ADR-0181). A delta read's inputs are ADR-0034's.
+  An earlier blocker drops only as `fixed`, in a delta read only with its quote gone, the answer's quote in a delta hunk
+  of its file (`pr_rules.fix_gap`, `r21`, M-77) and, from `r22`, inside the blocker's anchored region, changed (ADR-0167's
+  anchor). A new finding holds when its quote overlaps a line the delta added or changed; elsewhere it is a follow-up row.
+  A head not descended from the last read's head, or past a merge, gets a full read, given the blockers that stood, judged alike (ADR-0181). A delta read's inputs are ADR-0034's.
 - *Follow-up rows.* A concern is a follow-up row when every quoted line is a comment or prose (no name
   `diff_reader.code_like` accepts and no code punctuation outside a comment), or its file is documentation, a changelog
   or a test-only file (`follow_up_paths` in `projects.json`). On a `safety` or `abi` pull request a concern quoting code
