@@ -1,0 +1,190 @@
+"""The pre-read of a job pull request by the project's pre_read model while its CI runs, its findings sent as one fix note (ADR-0143)."""
+
+import json
+import re
+import subprocess
+import time
+from pathlib import Path
+from typing import Callable, List, Optional, Tuple
+
+from tasks import dispatch_state
+from tasks.dispatch_config import Config, DispatchError, PreRead
+from tasks.dispatch_hub import HubError
+
+BY = "pre-read"
+MAX_FINDINGS = 10
+DIFF_CHARS = 120000
+READ_TOOLS = ("Read", "Glob", "Grep")
+NO_TOOLS = ("Bash", "PowerShell", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Agent", "Task")
+OPEN = ("draft", "ready", "held", "armed", "merge-ready")
+CLEAN, FINDINGS, FAILED, SKIPPED = "clean", "findings", "failed", "skipped"
+BRIEF = """\
+You read pull request #{pr} (branch {branch} at {head}) while its CI runs, before a person's hand check.
+Hand-check the diff against the task: read the changed code and every changed doc claim against the code.
+You are in the pull request's worktree with read-only tools (Read, Glob, Grep).
+Report the defects this change brings in and each changed doc claim the code does not bear out, the most serious first,
+at most {most}. Leave out style, taste and lines the change did not touch.
+Each finding names the file (its path from the worktree root), the line as the file stands at this head, the problem in a
+sentence, and the fix.
+Answer with one JSON object and nothing else: {{"findings": [{{"file": "path/to/file.py", "line": 12, "problem": "...",
+"fix": "..."}}]}}, an empty list when you find nothing.
+
+Task:
+{task}
+
+Diff against {trunk}:
+{diff}"""
+Client = Callable[[List[str], str, Path, float], dict]
+
+
+def argv(cfg: Config, pre: PreRead) -> List[str]:
+    """The headless client's command line: JSON out, only the read tools allowed and the rest denied, pre_read's spend cap."""
+    return [cfg.client, "-p", "--model", pre.model, "--output-format", "json", "--permission-mode", "dontAsk",
+            "--allowed-tools", *READ_TOOLS, "--disallowed-tools", *NO_TOOLS, "--max-budget-usd", f"{pre.max_cost_usd:g}"]
+
+
+def run_client(cmd: List[str], prompt: str, tree: Path, timeout_s: float) -> dict:
+    """The client's JSON object for one read in the worktree, the prompt on stdin; raises on a timeout or output that is not JSON."""
+    done = subprocess.run(cmd, input=prompt.encode("utf-8"), capture_output=True, cwd=str(tree), timeout=timeout_s, check=False)
+    return json.loads(done.stdout.decode("utf-8", "replace"))
+
+
+def parse(text: str) -> list:
+    """The findings list of the answer, a fenced block or JSON with words around it taken too; ValueError when there is none."""
+    st = text.strip()
+    if st.startswith("```") and st.endswith("```") and "\n" in st:
+        st = st[st.index("\n") + 1:-3].strip()
+    try:
+        obj = json.loads(st)
+    except ValueError:
+        m = re.search(r"\{.*\}", st, re.S)
+        obj = json.loads(m.group(0)) if m else None
+    if not isinstance(obj, dict) or not isinstance(obj.get("findings"), list):
+        raise ValueError(f"no findings object: {text[:200]!r}")
+    return obj["findings"]
+
+
+def _lines(tree: Path, name: str) -> Optional[Tuple[str, int]]:
+    """The finding's file as a path from the worktree root and its line count, or None when it is not a file in the tree."""
+    try:
+        root = tree.resolve()
+        path = (root / name.replace("\\", "/").lstrip("/")).resolve()
+        rel = path.relative_to(root).as_posix()
+        return rel, len(path.read_text(encoding="utf-8", errors="replace").splitlines())
+    except (OSError, ValueError):
+        return None
+
+
+def checked(found: list, tree: Path) -> Tuple[List[dict], int]:
+    """The findings that name a file in the worktree, a line inside it, a problem and a fix, the first MAX_FINDINGS of them;
+    and how many were dropped."""
+    keep: List[dict] = []
+    for f in found:
+        f = f if isinstance(f, dict) else {}
+        name, line, problem, fix = f.get("file"), f.get("line"), f.get("problem"), f.get("fix")
+        if not (isinstance(name, str) and isinstance(line, int) and not isinstance(line, bool) and line >= 1
+                and isinstance(problem, str) and problem.strip() and isinstance(fix, str) and fix.strip()):
+            continue
+        at = _lines(tree, name)
+        if at is None or line > at[1]:
+            continue
+        keep.append({"file": at[0], "line": line, "problem": " ".join(problem.split()), "fix": " ".join(fix.split())})
+    return keep[:MAX_FINDINGS], len(found) - len(keep[:MAX_FINDINGS])
+
+
+def note(found: List[dict], model: str, head: str) -> str:
+    """The fix note: a head line, then a line per finding while the note stays within `dispatch fix --note`'s limit.
+    brief_pr is imported here, not at the top: through tasks.board it brings llmorch.anchor into the MCP server's imports,
+    which main_pull.RESTART_FILES does not list."""
+    from agent_tools import brief_pr
+    out =[f"A {model} read of this pull request at {head[:7]}, made while its CI ran, names {len(found)} finding(s). Check each "
+           "against the code, fix the ones that hold, and say in the pull request body which you left and why."]
+    for i, f in enumerate(found, 1):
+        line = f"{i}. {f['file']}:{f['line']}: {f['problem']} Fix: {f['fix']}"
+        room = brief_pr.NOTE_LIMIT - len("\n".join(out)) - 1
+        if len(line) > room:
+            if i == 1:
+                out.append(line[:room])
+            break
+        out.append(line)
+    return "\n".join(out)
+
+
+def _git(run: Callable, tree: Path, *args: str) -> Optional[str]:
+    out = run(["git", "-C", str(tree), *args], capture_output=True, text=True, encoding="utf-8", check=False)
+    return (out.stdout or "") if out.returncode == 0 else None
+
+
+def read(cfg: Config, rec: dict, pr: int, head: str, tree: Path, run: Callable = subprocess.run,
+         client: Optional[Client] = None) -> dict:
+    """One read of the pull request at `head` in the job's worktree: the record kept under the job record's `pre_read`."""
+    pre = cfg.pre_read or PreRead()
+    out = {"model": pre.model, "pr": pr, "head": head, "at": dispatch_state.stamp(), "findings": [], "dropped": 0,
+           "cost": 0.0, "secs": 0.0}
+    if (_git(run, tree, "rev-parse", "HEAD") or "").strip() != head:
+        return {**out, "state": SKIPPED, "note": f"skipped: the worktree is not at the pushed head {head[:7]}"}
+    diff = _git(run, tree, "diff", "--no-color", f"origin/{cfg.trunk}...HEAD")
+    if not (diff or "").strip():
+        return {**out, "state": SKIPPED, "note": f"skipped: no diff against origin/{cfg.trunk} could be read"}
+    if len(diff) > DIFF_CHARS:
+        diff = diff[:DIFF_CHARS] + "\n[the diff is cut here: read the rest of the changed files in the worktree]\n"
+    prompt = BRIEF.format(pr=pr, branch=rec.get("branch"), head=head, most=MAX_FINDINGS, task=rec.get("text") or "",
+                          trunk=cfg.trunk, diff=diff)
+    started, cost = time.monotonic(), 0.0
+    try:
+        obj = (client or run_client)(argv(cfg, pre), prompt, tree, pre.timeout_min * 60.0)
+        cost = float(obj.get("total_cost_usd") or 0.0)
+        if obj.get("is_error") or obj.get("subtype") != "success":
+            raise ValueError(f"the client said: {str(obj.get('result'))[:200]}")
+        found, dropped = checked(parse(str(obj.get("result") or "")), tree)
+    except (subprocess.TimeoutExpired, OSError, ValueError, AttributeError, TypeError) as exc:
+        return {**out, "state": FAILED, "cost": round(cost, 4), "secs": round(time.monotonic() - started, 1),
+                "note": f"failed: {' '.join(str(exc).split())[:200]}"}
+    left = f" ({dropped} dropped: no such file or line, or past {MAX_FINDINGS})" if dropped else ""
+    said = f"{len(found)} finding(s) at {head[:7]}, for a fix note" if found else f"clean: no finding at {head[:7]}"
+    return {**out, "state": FINDINGS if found else CLEAN, "findings": found, "dropped": dropped, "cost": round(cost, 4),
+            "secs": round(time.monotonic() - started, 1), "note": said + left}
+
+
+def due(cfg: Config, rec: dict, changes: dict, records: List[dict]) -> bool:
+    """Whether the round's end reads its pull request: pre_read on, a job pull request left open, and no read of it yet."""
+    pr = changes.get("pr") or rec.get("pr")
+    return bool(cfg.pre_read and cfg.pre_read.on and pr and not rec.get("report") and changes.get("state") in OPEN
+                and not any(r.get("pre_read") and r.get("pr") == pr and r["item"] == rec["item"] for r in records))
+
+
+def fields(cfg: Config, rec: dict, changes: dict, tree: Optional[Path], run: Callable = subprocess.run,
+           client: Optional[Client] = None) -> dict:
+    """The round's `pre_read` change when one is due, the read made before the record leaves running; else nothing."""
+    head = changes.get("head") or rec.get("head")
+    if (tree is None or not head or not (cfg.pre_read and cfg.pre_read.on)
+            or not due(cfg, rec, changes, dispatch_state.read_all(cfg.state_dir))):
+        return {}
+    return {"pre_read": read(cfg, rec, changes.get("pr") or rec["pr"], head, Path(tree), run, client)}
+
+
+def line(rec: dict) -> str:
+    """The report's words on the round's read, with its cost; empty when there was none."""
+    got = rec.get("pre_read")
+    if not got:
+        return ""
+    count = f" {len(got['findings'])}" if got["state"] == FINDINGS else ""
+    return f", pre-read {got['state']}{count} ${got['cost']:.2f}"
+
+
+def post(cfg: Config, rec: dict, fix: Callable[[str], str]) -> Optional[str]:
+    """The read's findings sent to the job as one fix note through `fix` (dispatch fix --note), once, while the pull request
+    is open; what it said is kept in the record. None when there is nothing to send."""
+    got = rec.get("pre_read") or {}
+    if got.get("state") != FINDINGS or "posted" in got or rec["state"] not in OPEN or not rec.get("pr"):
+        return None
+    got["posted"] = dispatch_state.stamp()
+    dispatch_state.write(cfg.state_dir, rec)
+    try:
+        said = fix(note(got["findings"], got["model"], got["head"]))
+    except (DispatchError, HubError, OSError, ValueError) as exc:
+        said = f"not posted: {exc}"
+    fresh = next((r for r in dispatch_state.read_all(cfg.state_dir) if r["item"] == rec["item"] and r["round"] == rec["round"]), rec)
+    fresh.setdefault("pre_read", got)["post"] = " ".join(str(said).split())[:300]
+    dispatch_state.write(cfg.state_dir, fresh)
+    return said

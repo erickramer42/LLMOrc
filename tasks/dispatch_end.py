@@ -12,6 +12,7 @@ from tasks import (
     dispatch_acts,
     dispatch_cold,
     dispatch_hold,
+    dispatch_preread,
     dispatch_state,
     post_text,
     pr_hand_check,
@@ -594,7 +595,8 @@ def report(rec: dict, cfg: Config) -> str:
     pr = f"#{rec['pr']}" if rec.get("pr") else "none"
     denied = f", {rec['denials']} denied: {rec.get('first_denial')}" if rec.get("denials") else ""
     lines = [rec["item"], f"{rec['branch']}@{str(rec.get('head') or '-')[:7]}", f"pull request {pr}", said,
-             f"{rec['tokens']} tokens, {'~' if rec.get('cost_est') else ''}${rec['cost']:.2f}, {rec['wall_min']:.0f} min{denied}", f"next: {nxt}"]
+             f"{rec['tokens']} tokens, {'~' if rec.get('cost_est') else ''}${rec['cost']:.2f}, {rec['wall_min']:.0f} min{denied}"
+             + dispatch_preread.line(rec), f"next: {nxt}"]
     return "\n".join(lines[:cfg.report_lines])
 
 

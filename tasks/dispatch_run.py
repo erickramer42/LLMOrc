@@ -26,6 +26,7 @@ from tasks import (
     dispatch_merge,
     dispatch_pause,
     dispatch_prepare,
+    dispatch_preread,
     dispatch_runtime,
     dispatch_source,
     dispatch_state,
@@ -353,8 +354,9 @@ def _close(cfg: Config, rec: dict, changes: dict, started: float, notify: Notify
 
 def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run: Callable = subprocess.run,
             popen: Callable = subprocess.Popen, contain: Callable = lambda proc: None,
-            fill: Callable[[], object] = lambda: None) -> dict:
-    """One job from worktree to the end check; the record is written at each step and the next item is filled last."""
+            fill: Callable[[], object] = lambda: None, pre_client: Optional[dispatch_preread.Client] = None) -> dict:
+    """One job from worktree to the end check; the record is written at each step and the next item is filled last. A round
+    that leaves its pull request open is read by the project's pre_read model first (dispatch_preread), so the report has it."""
     started = time.monotonic()
     tree = None
     rec.update(runner_pid=os.getpid(), runner_start=lane_status.start_time(os.getpid()), state="running")
@@ -430,6 +432,8 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
     except (JobError, dispatch_env.EnvError, dispatch_iso.IsoError) as exc:
         changes = {"state": "blocked", "note": f"the job could not run: {exc}", "config": isinstance(exc, dispatch_env.EnvError), **dispatch_prepare.failed_fields(exc)}
     gone = _gone(hub, {**rec, "pr": changes.get("pr") or rec.get("pr")})
+    if not gone:
+        changes.update(dispatch_preread.fields(cfg, rec, changes, tree, run, pre_client))
     return _close(cfg, rec, {**changes, **gone} if gone else changes, started, notify, fill)
 
 
@@ -480,7 +484,12 @@ def _scope(hub: Hub, cfg: Config, rec: dict, fixes: List[dict], extra: dict) -> 
         if not any(f" {name}:" in f" {line}" for line in held):
             raise DispatchError(f"{name} is not a review item holding at the head: "
                                 + ("; ".join(held) or "none hold"))
-    return {"extra_round": past, "only": list(extra["only"]), "owner_note": extra["note"]}
+    return {"extra_round": past, "only": list(extra["only"]), "owner_note": extra["note"], **_by(extra)}
+
+
+def _by(extra: dict) -> dict:
+    """What started a round on a note when it was not a person: `started_by`, which m68 does not count as a hand step."""
+    return {"started_by": extra["by"]} if extra.get("by") else {}
 
 
 def start_fix(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: str, notify: Notify,
@@ -576,7 +585,7 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
 
 def _past_cap(extra: dict) -> dict:
     """The record fields of the one more round a person asked past the round cap."""
-    return {"cap_extra": True, "only": list(extra["only"]), "owner_note": extra["note"]}
+    return {"cap_extra": True, "only": list(extra["only"]), "owner_note": extra["note"], **_by(extra)}
 
 
 def _hand_held(cfg: Config, rec: dict, why: str) -> str:

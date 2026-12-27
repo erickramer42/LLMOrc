@@ -1,0 +1,234 @@
+"""The pre-read of a job pull request: config, a read with a fake client, its record, note, report words, dry run and m68."""
+
+import clean_env  # noqa: F401  # isort: skip
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from agent_tools import brief_pr  # noqa: E402
+from tasks import dispatch, dispatch_config, dispatch_end, dispatch_m68, dispatch_preread, dispatch_state  # noqa: E402
+from tasks.dispatch_config import DispatchError, PreRead  # noqa: E402
+from tests.dispatch_fakes import make_config  # noqa: E402
+
+HEAD = "b" * 40
+RECORD_KEYS = {"model", "pr", "head", "at", "state", "findings", "dropped", "cost", "secs", "note"}
+
+
+def git_run(head: str = HEAD, diff: str = "diff --git a/src/a.py b/src/a.py\n+x = 1\n"):
+    calls = []
+
+    def run(argv, **kw):
+        calls.append(argv)
+        if argv[3:] == ["rev-parse", "HEAD"]:
+            return subprocess.CompletedProcess(argv, 0, head + "\n", "")
+        if argv[3] == "diff":
+            return subprocess.CompletedProcess(argv, 0, diff, "")
+        return subprocess.CompletedProcess(argv, 1, "", "unknown")
+    run.calls = calls
+    return run
+
+
+def answer(findings, cost=0.37, **kw) -> dict:
+    return {"type": "result", "subtype": "success", "is_error": False, "total_cost_usd": cost,
+            "result": json.dumps({"findings": findings}), **kw}
+
+
+class FakeClient:
+    def __init__(self, obj):
+        self.obj, self.calls = obj, []
+
+    def __call__(self, cmd, prompt, tree, timeout_s):
+        self.calls.append((cmd, prompt, tree, timeout_s))
+        if isinstance(self.obj, Exception):
+            raise self.obj
+        return self.obj
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.tree = self.root / "trees" / "x"
+        (self.tree / "src").mkdir(parents=True)
+        (self.tree / "src" / "a.py").write_text("".join(f"line {i}\n" for i in range(1, 21)), encoding="utf-8")
+        self.cfg = make_config(self.root, trunk="dev", pre_read=PreRead(model="fable", max_cost_usd=1.5, timeout_min=4))
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def job(self, state="draft", **kw) -> dict:
+        rec = dispatch_state.new_record("x", "task", "add the thing", "sonnet", "high", False, None)
+        rec.update(state=state, pr=7, head=HEAD, worktree=str(self.tree), ended=dispatch_state.stamp(), **kw)
+        dispatch_state.write(self.cfg.state_dir, rec)
+        return rec
+
+
+def finding(file="src/a.py", line=3, problem="x is set and never read.", fix="Read x in f or drop it."):
+    return {"file": file, "line": line, "problem": problem, "fix": fix}
+
+
+class ConfigBlock(Base):
+    def test_the_block_parses_with_defaults_and_refuses_bad_values(self):
+        self.assertEqual(dispatch_config._pre_read({}, "demo"), PreRead(True, "fable", 2.0, 15))
+        self.assertEqual(dispatch_config._pre_read({"on": False, "model": "opus", "max_cost_usd": 3}, "demo"),
+                         PreRead(False, "opus", 3.0, 15))
+        self.assertIsNone(dispatch_config._pre_read(None, "demo"))
+        for bad in ({"on": "yes"}, {"model": "Has Spaces"}, {"max_cost_usd": 0}, {"timeout_min": 0}, {"tools": ["Bash"]}, ["fable"]):
+            with self.subTest(bad=bad), self.assertRaises(DispatchError):
+                dispatch_config._pre_read(bad, "demo")
+
+    def test_the_client_has_only_read_tools_and_the_spend_cap(self):
+        cmd = dispatch_preread.argv(self.cfg, self.cfg.pre_read)
+        self.assertEqual(cmd[:4], ["agent", "-p", "--model", "fable"])
+        allowed = cmd[cmd.index("--allowed-tools") + 1:cmd.index("--disallowed-tools")]
+        self.assertEqual(allowed, ["Read", "Glob", "Grep"])
+        for tool in ("Bash", "Edit", "Write", "PowerShell", "WebFetch"):
+            self.assertIn(tool, cmd[cmd.index("--disallowed-tools"):])
+        self.assertEqual(cmd[-2:], ["--max-budget-usd", "1.5"])
+        self.assertIn("dontAsk", cmd)
+
+
+class Read(Base):
+    def test_a_dry_run_with_a_fake_client_keeps_findings_that_name_a_real_line(self):
+        client = FakeClient(answer([finding(), finding(file="src/none.py"), finding(line=99), finding(fix=""),
+                                    finding(file="../outside.py"), finding(line=5, problem="Wrong\n  count.")]))
+        got = dispatch_preread.read(self.cfg, self.job(), 7, HEAD, self.tree, git_run(), client)
+        self.assertEqual(set(got), RECORD_KEYS)
+        self.assertEqual(got["state"], dispatch_preread.FINDINGS)
+        self.assertEqual([(f["file"], f["line"]) for f in got["findings"]], [("src/a.py", 3), ("src/a.py", 5)])
+        self.assertEqual(got["findings"][1]["problem"], "Wrong count.")
+        self.assertEqual((got["dropped"], got["cost"], got["model"], got["pr"], got["head"]), (4, 0.37, "fable", 7, HEAD))
+        self.assertIn("4 dropped", got["note"])
+        cmd, prompt, tree, timeout_s = client.calls[0]
+        self.assertEqual((tree, timeout_s), (self.tree, 240.0))
+        for words in ("every changed doc claim against the code", "add the thing", "+x = 1", "at most 10", "Diff against dev"):
+            self.assertIn(words, prompt)
+
+    def test_at_most_ten_findings_are_kept(self):
+        got = dispatch_preread.read(self.cfg, self.job(), 7, HEAD, self.tree, git_run(),
+                                    FakeClient(answer([finding(line=i) for i in range(1, 15)])))
+        self.assertEqual(len(got["findings"]), dispatch_preread.MAX_FINDINGS)
+        self.assertEqual(got["dropped"], 4)
+
+    def test_a_clean_read_is_one_line(self):
+        got = dispatch_preread.read(self.cfg, self.job(), 7, HEAD, self.tree, git_run(),
+                                    FakeClient({**answer([]), "result": "```json\n{\"findings\": []}\n```"}))
+        self.assertEqual((got["state"], got["note"], got["findings"]), ("clean", f"clean: no finding at {HEAD[:7]}", []))
+        self.assertNotIn("\n", got["note"])
+
+    def test_a_moved_tree_is_skipped_with_no_call_and_a_failed_call_keeps_its_cost(self):
+        client = FakeClient(answer([finding()]))
+        got = dispatch_preread.read(self.cfg, self.job(), 7, HEAD, self.tree, git_run(head="c" * 40), client)
+        self.assertEqual((got["state"], client.calls), ("skipped", []))
+        got = dispatch_preread.read(self.cfg, self.job(), 7, HEAD, self.tree, git_run(),
+                                    FakeClient(answer([], cost=0.9, subtype="error_max_budget_usd", is_error=True)))
+        self.assertEqual((got["state"], got["cost"]), ("failed", 0.9))
+        got = dispatch_preread.read(self.cfg, self.job(), 7, HEAD, self.tree, git_run(),
+                                    FakeClient(subprocess.TimeoutExpired("agent", 240)))
+        self.assertEqual(got["state"], "failed")
+
+    def test_the_note_names_each_finding_and_stays_in_the_limit(self):
+        text = dispatch_preread.note([finding(), finding(line=5)], "fable", HEAD)
+        self.assertIn("1. src/a.py:3: x is set and never read. Fix: Read x in f or drop it.", text)
+        self.assertIn("2. src/a.py:5:", text)
+        long = dispatch_preread.note([finding(problem="p" * 2000, line=i) for i in range(1, 11)], "fable", HEAD)
+        self.assertLessEqual(len(long), brief_pr.NOTE_LIMIT)
+        self.assertIn("1. src/a.py:1:", long)
+
+
+class RoundEnd(Base):
+    def test_a_read_is_due_once_per_pull_request_and_only_while_it_is_open(self):
+        rec = self.job(state="running")
+        client = FakeClient(answer([]))
+        got = dispatch_preread.fields(self.cfg, rec, {"state": "draft", "pr": 7, "head": HEAD}, self.tree, git_run(), client)
+        self.assertEqual(got["pre_read"]["state"], "clean")
+        rec.update(got)
+        dispatch_state.write(self.cfg.state_dir, rec)
+        nxt = dispatch_state.new_record("x", "fix", "add the thing", "sonnet", "high", False, None, 1)
+        nxt.update(pr=7, head=HEAD)
+        self.assertEqual(dispatch_preread.fields(self.cfg, nxt, {"state": "draft"}, self.tree, git_run(), client), {})
+        other = self.job(state="running", item="y")
+        for changes in ({"state": "blocked"}, {"state": "merged"}):
+            self.assertEqual(dispatch_preread.fields(self.cfg, other, changes, self.tree, git_run(), client), {})
+        off = self.cfg._replace(pre_read=PreRead(on=False))
+        self.assertEqual(dispatch_preread.fields(off, other, {"state": "draft"}, self.tree, git_run(), client), {})
+        self.assertEqual(len(client.calls), 1)
+
+    def test_the_report_gives_the_read_and_its_cost(self):
+        rec = self.job(pre_read={"state": "findings", "findings": [finding(), finding()], "cost": 0.374})
+        lines = dispatch_end.report(rec, self.cfg).splitlines()
+        self.assertTrue(lines[4].endswith(", pre-read findings 2 $0.37"), lines[4])
+        rec["pre_read"] = {"state": "clean", "findings": [], "cost": 0.2}
+        self.assertIn(", pre-read clean $0.20", dispatch_end.report(rec, self.cfg))
+        del rec["pre_read"]
+        self.assertNotIn("pre-read", dispatch_end.report(rec, self.cfg))
+
+    def test_findings_go_to_the_job_as_one_fix_note_once(self):
+        rec = self.job(pre_read={"state": "findings", "findings": [finding()], "model": "fable", "head": HEAD, "cost": 0.3})
+        sent = []
+        said = dispatch_preread.post(self.cfg, rec, lambda text: sent.append(text) or "fix job 1 for #7 started")
+        self.assertEqual(said, "fix job 1 for #7 started")
+        self.assertEqual(len(sent), 1)
+        self.assertIn("src/a.py:3", sent[0])
+        kept = dispatch_state.for_pr(dispatch_state.read_all(self.cfg.state_dir), 7)["pre_read"]
+        self.assertEqual(kept["post"], "fix job 1 for #7 started")
+        self.assertIn("posted", kept)
+        self.assertIsNone(dispatch_preread.post(self.cfg, {**rec, "pre_read": kept}, sent.append))
+        clean = self.job(item="z", pre_read={"state": "clean", "findings": []})
+        self.assertIsNone(dispatch_preread.post(self.cfg, clean, sent.append))
+        self.assertEqual(len(sent), 1)
+
+    def test_a_refused_fix_is_kept_as_not_posted(self):
+        rec = self.job(pre_read={"state": "findings", "findings": [finding()], "model": "fable", "head": HEAD, "cost": 0.3})
+
+        def refuse(text):
+            raise DispatchError("#7 has had its extra round")
+        self.assertEqual(dispatch_preread.post(self.cfg, rec, refuse), "not posted: #7 has had its extra round")
+
+    def test_the_note_round_is_the_dispatchers_in_m68(self):
+        fix = dispatch_state.new_record("x", "fix", "t", "sonnet", "high", False, None, 1)
+        fix.update(owner_note="n", started_by=dispatch_preread.BY)
+        self.assertEqual(dispatch_m68.record_steps("x", [fix]), [])
+        fix.pop("started_by")
+        self.assertEqual(len(dispatch_m68.record_steps("x", [fix])), 1)
+
+
+class ByHand(Base):
+    def test_the_dry_run_prints_the_note_and_writes_and_posts_nothing(self):
+        rec = self.job()
+        before = dispatch_state.read_all(self.cfg.state_dir)
+        out, sent = [], []
+        code = dispatch.pre_read(self.cfg, 7, out.append, dry=True, run=git_run(),
+                                 client=FakeClient(answer([finding()])), fix=sent.append)
+        self.assertEqual(code, 0)
+        self.assertEqual(out[0], f"#7: pre-read 1 finding(s) at {HEAD[:7]}, for a fix note, $0.37")
+        self.assertIn("1. src/a.py:3:", out[1])
+        self.assertEqual((sent, dispatch_state.read_all(self.cfg.state_dir)), ([], before))
+        self.assertNotIn("pre_read", rec)
+
+    def test_a_real_run_keeps_the_record_and_posts(self):
+        self.job()
+        out, sent = [], []
+        dispatch.pre_read(self.cfg, 7, out.append, run=git_run(), client=FakeClient(answer([finding()])),
+                          fix=lambda text: sent.append(text) or "fix job 1 for #7 started")
+        self.assertEqual(len(sent), 1)
+        kept = dispatch_state.for_pr(dispatch_state.read_all(self.cfg.state_dir), 7)["pre_read"]
+        self.assertEqual(set(kept) - {"posted", "post"}, RECORD_KEYS)
+        self.assertEqual(out[-1], "#7: fix job 1 for #7 started")
+
+    def test_no_block_or_no_round_refuses(self):
+        with self.assertRaises(DispatchError):
+            dispatch.pre_read(self.cfg._replace(pre_read=None), 7, print)
+        out = []
+        self.assertEqual(dispatch.pre_read(self.cfg, 8, out.append), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

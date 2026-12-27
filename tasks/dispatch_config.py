@@ -43,6 +43,14 @@ class Pool(NamedTuple):
     key_command: Tuple[str, ...] = ()
 
 
+class PreRead(NamedTuple):
+    """The dispatch block's pre_read: a read of each job pull request by `model` while its CI runs (dispatch_preread)."""
+    on: bool = True
+    model: str = "fable"
+    max_cost_usd: float = 2.0
+    timeout_min: int = 15
+
+
 class Config(NamedTuple):
     project: str
     repo: Path
@@ -95,6 +103,7 @@ class Config(NamedTuple):
     area_trees: bool = False
     warm_pool: Optional[Pool] = None
     run_in: Optional[dispatch_iso.RunIn] = None
+    pre_read: Optional[PreRead] = None
 
     def budget(self, key: str) -> Optional[float]:
         return dict(self.budgets).get(key)
@@ -340,6 +349,22 @@ def _models(value, name: str) -> Tuple[str, ...]:
     return tuple(value)
 
 
+def _pre_read(value, name: str) -> Optional[PreRead]:
+    problem = (f"project {name!r}: dispatch.pre_read takes {{\"on\": true or false, \"model\": <the client's model name, default "
+               "fable>, \"max_cost_usd\": <a number over 0 a read may spend, default 2>, \"timeout_min\": <whole minutes, default 15>}}")
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) - set(PreRead._fields):
+        raise DispatchError(problem)
+    got = PreRead(**value)
+    cost, minutes = got.max_cost_usd, got.timeout_min
+    if (not isinstance(got.on, bool) or not isinstance(got.model, str) or not re.fullmatch(r"[a-z][a-z0-9.-]*", got.model)
+            or isinstance(cost, bool) or not isinstance(cost, (int, float)) or cost <= 0
+            or isinstance(minutes, bool) or not isinstance(minutes, int) or minutes < 1):
+        raise DispatchError(problem)
+    return got._replace(max_cost_usd=float(cost))
+
+
 def _admission(value, name: str) -> Tuple[bool, Optional[str]]:
     """(done_when, max_size) of the admission block: what a queued line must carry before a job starts on it."""
     if value is None:
@@ -354,7 +379,7 @@ def _admission(value, name: str) -> Tuple[bool, Optional[str]]:
 def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: Optional[Path] = None) -> Config:
     keys = ("client", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
             "budgets", "prices", "fix_rounds", "round_cap", "branch_keep_days", "resume_max", "max_open", "batch_max", "per_area", "fold_parts", "fold_files", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "quiet_hours", "task_note",
-            "pause_fill", "prepare", "admission", "fix_models", "docs", "area_trees", "warm_pool", "run_in")
+            "pause_fill", "prepare", "admission", "fix_models", "docs", "area_trees", "warm_pool", "run_in", "pre_read")
     name = proj.name
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client", "settings_flag"} <= set(entry):
         raise DispatchError(f"project {name!r}: dispatch takes client, settings_flag, worktree_root and optional {', '.join(k for k in keys if k not in ('worktree_root', 'client', 'settings_flag'))}")
@@ -379,7 +404,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
         raise DispatchError(f"project {name!r}: {exc}") from None
     per_area, area_limits = _per_area(entry, name)
     return Config(
-        run_in=run_in,
+        run_in=run_in, pre_read=_pre_read(entry.get("pre_read"), name),
         done_when=done_when, max_size=max_size, fix_models=_models(entry.get("fix_models"), name), docs=_docs(entry.get("docs"), name),
         project=name, arm=arm, merge_method=method, owner=proj.owner, cold_wait_min=_count(entry, "cold_wait_min", 120, name),
         lean_after_min=_count(entry, "lean_after_min", 1, name) if "lean_after_min" in entry else None, repo=proj.root, github=proj.github, client=_client(entry, name),
