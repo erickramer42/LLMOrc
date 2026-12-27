@@ -134,6 +134,8 @@ The measurements from M-79: each prediction as registered, the result and the de
 
 - A Screen of Ten Local Reviewer Models on Corpus v2 (M-79)
 - Two Quote Arms on the Combined Local Reader Against a Fresh Control on Corpus v2 (M-80)
+- The Computed Facts Rerun at Ten Reads per Corpus v2 Fixture (M-81)
+- The Plain-Claim Clause Off on the Combined Local Reader, and a No-Model Replay of Hedge Demotion (M-82)
 
 ## Measurements
 
