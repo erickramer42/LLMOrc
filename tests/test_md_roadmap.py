@@ -190,6 +190,31 @@ class Stale(unittest.TestCase):
         self.assertEqual([s.why for s in got], ["cites merged #448"])
         self.assertEqual(notes, [])
 
+    def test_a_run_of_numbers_after_the_project_name_is_all_left_out(self):
+        asked = []
+
+        def state_of(n):
+            asked.append(n)
+            return "merged"
+        text = ("- a #448 Havne #425 #426 #427 #434 #435\n- b #449 Havne #501, #502 and #503\n"
+                "- c #450 Havne's #479 and Havne pull request #126\n")
+        got = md_roadmap.stale_roadmap(text, S, state_of, set(), [])
+        self.assertEqual(asked, [448, 449, 450])
+        self.assertEqual(len(got), 3)
+
+    def test_only_the_occurrence_named_with_the_other_project_is_dropped(self):
+        self.assertEqual(md_roadmap.cites("- fix #425 and Havne #425"), [425])
+
+    def test_a_board_row_naming_another_project_number_is_not_read_from_this_repo(self):
+        asked = []
+
+        def state_of(n):
+            asked.append(n)
+            return "merged"
+        got = md_roadmap.stale_board("| havne3 | Havne #425 #426 pending, #9 waits |\n", S, state_of, [])
+        self.assertEqual(asked, [9])
+        self.assertEqual(len(got), 1)
+
     def test_the_scan_reads_no_more_pull_requests_than_its_cap_and_says_so(self):
         text = "".join(f"- item #{n}\n" for n in range(1, md_roadmap.LOOKUPS + 5))
         notes = []

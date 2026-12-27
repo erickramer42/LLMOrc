@@ -19,8 +19,8 @@ CLAUSE = re.compile(r"[;|]")
 TAG = re.compile(r"\[ready:([^\]]*)\]")
 ORIGIN = re.compile(r"\b(?:since|from|caused by|introduced (?:by|in)|regress\w* (?:by|in|of)|follow-?ups? (?:of|to|from)|found (?:by|in)|"
                     r"reported (?:in|on)|review of|see)\s+(?:PRs?\s+)?#(\d{1,6})\b", re.I)
-OTHER_PROJECT = re.compile(r"\b(?:havne\d*)\s+(?:PRs?\s+)?#(\d{1,6})\b", re.I)
-INERT =re.compile(r"\(ready:[^)]*\)|\[done as #\d+[^\]]*\]")
+OTHER_PROJECT = re.compile(r"\bhavne\d*(?:'s)?\s+(?:(?:PRs?|pull requests?)\s+)?#\d{1,6}\b(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s+)#\d{1,6}\b)*", re.I)
+INERT = re.compile(r"\(ready:[^)]*\)|\[done as #\d+[^\]]*\]")
 SLUG = re.compile(r"(?<![\w-])slug=([a-z0-9][a-z0-9_-]*)")
 PR = re.compile(r"#(\d{1,6})\b")
 MERGED, CLOSED = "merged", "closed"
@@ -105,8 +105,12 @@ def cites(text: str) -> List[int]:
     line says is where the problem came from or was found (since #N, follow-up of #N), or one named with another project
     (Havne #N, havne1 #N), whose number is not this repo's."""
     origin = {int(n) for n in ORIGIN.findall(text)}
-    other = {int(n) for n in OTHER_PROJECT.findall(text)}
-    return [n for n in followups.cited_prs(text) if n not in origin and n not in other]
+    return [n for n in followups.cited_prs(without_other_project(text)) if n not in origin]
+
+
+def without_other_project(text: str) -> str:
+    """The text with each run of numbers named with another project blanked out, so only those occurrences are dropped."""
+    return OTHER_PROJECT.sub(lambda m: " " * len(m.group(0)), text)
 
 
 def how(text: str, merge: Merge) -> Optional[str]:
@@ -235,11 +239,11 @@ def stale_board(text: str, s: Settings, state_of: State, notes: List[str]) -> Li
     """The board rows with a clause that names a merged or closed pull request and says it waits, with no landing word
     beside it."""
     rows = [(at, line) for at, line in enumerate(text.splitlines()) if BOARD_ROW.match(line)]
-    states = states_of((int(n) for _, line in rows for n in PR.findall(line)), state_of, notes)
+    states = states_of((int(n) for _, line in rows for n in PR.findall(without_other_project(line))), state_of, notes)
     out = []
     for at, line in rows:
         found = []
-        clauses = CLAUSE.split(line)
+        clauses = CLAUSE.split(without_other_project(line))
         said_ended = {int(n) for c in clauses if RESOLVED.search(c) for n in PR.findall(c)}
         for clause in clauses:
             if s.pending.search(clause) and not RESOLVED.search(clause):
