@@ -282,10 +282,6 @@ def merged(cfg: Config, safety: bool = False, report: bool = False, batch: bool 
     rules = [*builtin(cfg.trunk, record_folders(cfg)), *dispatch_sleep.rules(cfg.budget("max_tool_min"))]
     if branch and not report:
         rules.append(own_branch(branch))
-    if safety:
-        rules.append({"id": "job-safety-read-in-worktree", "tools": ["read"], "match": r"(?s)\S", "outside_cwd": True,
-                      "message": "a safety job reads only inside its worktree: a diff must not steer a read to a file "
-                                 "outside the repository"})
     if safety or batch:
         rules.append({"id": "job-no-pr-create", "tools": ["shell"], "match": r"(?i)\bpr\s+create\b",
                       "message": f"a {'safety' if safety else 'batch'} job never opens its pull request: write the body to the body file and stop; the runner opens the draft"})
@@ -346,6 +342,18 @@ def _file_rules(path: Path, taken: set) -> List[dict]:
         if typo is not None:
             raise ValueError(f"{path}: rule {i + 1}: {typo[0]!r} is no rule key; fix it to {typo[1]!r}")
     return extra
+
+
+READ_ONLY_RULE = {"id": "read-in-worktree", "tools": ["read"], "match": r"(?s)^", "outside_cwd": True,
+                  "message": "a read-only reader reads only inside its worktree: a diff must not steer a read to a file "
+                             "outside the repository"}
+
+
+def write_read_only(path: Path) -> Path:
+    """The deny file of a read-only reader (the safety read): Read, Glob and Grep refused outside the working folder."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"rules": [READ_ONLY_RULE]}, indent=1), encoding="utf-8")
+    return path
 
 
 def write(cfg: Config, path: Path, safety: bool = False, report: bool = False, batch: bool = False, branch: str = "") -> Path:

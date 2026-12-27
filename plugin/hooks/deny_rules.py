@@ -16,7 +16,7 @@ from tasks.projects import ProjectError
 
 SHELL_TOOLS = ("Bash", "PowerShell")
 EDIT_TOOLS = ("Edit", "Write", "NotebookEdit", "MultiEdit")
-READ_TOOLS = ("Read",)
+READ_TOOLS = ("Read", "Glob", "Grep")
 GROUPS = {"shell": SHELL_TOOLS, "edit": EDIT_TOOLS, "read": READ_TOOLS}
 JOB_ENV = "LLMORCH_JOB_DENY_FILE"
 FIELDS = {"id", "tools", "match", "unless", "unless_whole", "cwd", "message", "ask", "unless_clean", "people_only", "live_branch",
@@ -73,7 +73,7 @@ def _rule(raw, index: int, seen: set) -> Rule:
     tools = raw["tools"]
     if not isinstance(tools, list) or not tools or any(not isinstance(t, str) or t not in GROUPS for t in tools):
         raise DenyFileError(f"{where}: tools takes a list of \"shell\" (Bash, PowerShell), \"edit\" "
-                            "(Edit, Write, NotebookEdit, MultiEdit) and \"read\" (Read)")
+                            "(Edit, Write, NotebookEdit, MultiEdit) and \"read\" (Read, Glob, Grep)")
     if not isinstance(raw["message"], str) or not raw["message"].strip():
         raise DenyFileError(f"{where}: message takes the fix, in one sentence, shown with the refusal")
     if any(not isinstance(raw.get(k, False), bool) for k in FLAGS):
@@ -189,6 +189,8 @@ def job_rules(ns=None) -> List[Rule]:
 def subject(tool: str, tool_input: dict) -> str:
     if tool in SHELL_TOOLS:
         return common.text(tool_input.get("command"))
+    if tool in ("Glob", "Grep"):
+        return common.text(tool_input.get("path") or ".").replace("\\", "/")
     return common.text(tool_input.get("file_path") or tool_input.get("notebook_path")).replace("\\", "/")
 
 
@@ -704,8 +706,6 @@ QUIET_REDIRECT = re.compile(r"\d?>&\d|\d?>>?\s*/dev/null")
 
 def _reading(data: dict) -> bool:
     tool = data.get("tool_name")
-    if tool in READ_TOOLS:
-        return not os.environ.get(JOB_ENV, "").strip()
     return tool in SHELL_TOOLS and plain_read(subject(tool, common.tool_input(data)), tool == "PowerShell")
 
 
