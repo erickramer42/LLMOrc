@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from agent_tools import VERSION, lane_status, review, stale_lock
-from tasks import dispatch_queue, profile_pin
+from tasks import dispatch_queue, dispatch_suggest, profile_pin
 from tasks.projects import ProjectError, load_project, projects_path
 
 STATES = ("open", "doing", "done")
@@ -308,9 +308,29 @@ def release(cfg: Config, key: str, lanes: set, run=None) -> dict:
     return _mutate(cfg, change, run=run)
 
 
-def ready(cfg: Config, key: str, tag: str | None) -> dict:
+def history(project: str) -> list[dict]:
+    """The project's dispatch job records, or none when it has no dispatcher or its records cannot be read."""
+    from tasks import dispatch_config, dispatch_state
+    try:
+        return dispatch_state.read_all(dispatch_config.load(project).state_dir)
+    except (dispatch_config.DispatchError, OSError, ValueError):
+        return []
+
+
+def _names_no_model(tag: str) -> bool:
+    first = tag.split()[0] if tag.split() else ""
+    return not first or "=" in first or first in ("safety", "report", "docs", "trunk")
+
+
+def _tag_area(tag: str) -> str | None:
+    found = re.search(r"(?:^|\s)area=([a-z0-9][a-z0-9_-]*)(?:\s|$)", tag)
+    return found.group(1) if found else None
+
+
+def ready(cfg: Config, key: str, tag: str | None, records: list[dict] | None = None, notes: list[str] | None = None) -> dict:
     """The coordinator queues an open item for the dispatcher with a ready tag, checked the way the dispatcher reads it; no
-    tag clears it."""
+    tag clears it. A tag with no model takes the model and effort the item's area and size most often merged with, from at
+    least three jobs without a fault; a hand tag that costs more than that gets the suggestion named beside it, in notes."""
     def change(items):
         item = _item(items, key)
         if tag is None:
@@ -318,7 +338,23 @@ def ready(cfg: Config, key: str, tag: str | None) -> dict:
             return dict(item)
         if item["state"] != "open":
             raise RoadmapError(f"{key} is {item['state']}: only an open item is queued")
-        item["ready"] = " ".join(tag.split())
+        words = " ".join(tag.split())
+        area = _tag_area(words)
+        if _names_no_model(words):
+            found = dispatch_suggest.basis(area, text(item), records or [])
+            if not found:
+                raise RoadmapError(f"the tag names no model, and {'area ' + area if area else 'no area'} has no suggestion to apply "
+                                   f"(it needs area=<word> and {dispatch_suggest.APPLY_MIN} merged jobs of the same text size with no fault): "
+                                   f"write {TAG_FORM}")
+            words = f"{found[0]} {found[1]} {words}".strip()
+            if notes is not None:
+                notes.append(f"suggestion applied (no model in the tag): {found[0]} {found[1]}: {found[2]}")
+        elif notes is not None:
+            model, effort = words.split()[:2]
+            beside = dispatch_suggest.beside(model, effort, area, text(item), records or [])
+            if beside:
+                notes.append(beside)
+        item["ready"] = words
         return dict(item)
     return _mutate(cfg, change, coordinator=True)
 
@@ -415,7 +451,7 @@ def _need_coordinator(args) -> None:
         raise RoadmapError(f"roadmap {args.action} is the coordinator's: {ASK}, who passes --coordinator")
 
 
-def _run(args, cfg: Config) -> tuple[object, list[str]]:
+def _run(args, cfg: Config, project: str = "") -> tuple[object, list[str]]:
     action = args.action
     if action == "list":
         found = listing(read(cfg.file), args.state)
@@ -444,8 +480,9 @@ def _run(args, cfg: Config) -> tuple[object, list[str]]:
     if action == "ready":
         if not args.clear and not (args.tag or "").strip():
             raise RoadmapError(f'roadmap ready needs a tag, "{TAG_FORM}", or --clear')
-        item = ready(cfg, args.id, None if args.clear else args.tag)
-        return item, [f"{item['id']}: ready {item['ready']}" if item.get("ready") else f"{item['id']}: not queued"]
+        notes: list[str] = []
+        item = ready(cfg, args.id, None if args.clear else args.tag, history(project) if not args.clear else None, notes)
+        return item, [f"{item['id']}: ready {item['ready']}" if item.get("ready") else f"{item['id']}: not queued", *notes]
     count = snapshot(cfg)
     return count, [f"snapshot saved: {count} items"]
 
@@ -469,7 +506,7 @@ def main(args) -> int:
                    if getattr(args, n, None) in (None, "")]
         if missing:
             raise RoadmapError(f"roadmap {args.action} needs {', '.join(missing)}")
-        payload, lines = _run(args, cfg)
+        payload, lines = _run(args, cfg, proj.name)
     except (RoadmapError, lane_status.LaneStatusError) as exc:
         print(f"cannot {args.action} the roadmap: {exc}", file=sys.stderr)
         return 1 if args.action in ("take", "done", "add", "intake", "rank", "ready") else 2

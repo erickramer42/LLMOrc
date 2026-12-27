@@ -5,6 +5,7 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -24,6 +25,36 @@ class ReadyTests(RoadmapCase):
         status, out, _ = self.run_cmd("ready", "one", "--clear", "--coordinator")
         self.assertEqual((status, out.strip(), "ready" in self.by_id()["one"]), (0, "one: not queued", False))
         self.assertEqual(self.run_cmd("check")[0], 0)
+
+    def merged(self, count, fault=None, model="sonnet", effort="low", cost=0.5):
+        return [{"item": f"j{n}", "round": 0, "state": "merged", "kind": "task", "area": "ui", "text": "Title one", "model": model,
+                 "effort": effort, "cost": cost + n, "fault": fault} for n in range(count)]
+
+    def test_a_tag_with_no_model_takes_the_suggestion_with_its_basis(self):
+        with mock.patch.object(roadmap, "history", return_value=self.merged(3)):
+            status, out, _ = self.run_cmd("ready", "one", "area=ui", "--coordinator")
+        self.assertEqual(status, 0)
+        self.assertEqual(self.by_id()["one"]["ready"], "sonnet low area=ui")
+        self.assertEqual(out.splitlines()[1],
+                         "suggestion applied (no model in the tag): sonnet low: 3 of 3 merged short jobs in area ui with no fault, median $1.50")
+
+    def test_a_tag_with_no_model_is_refused_without_three_jobs_free_of_faults(self):
+        for name, records in {"two jobs": self.merged(2), "faulted": self.merged(3, fault="lost"), "none": []}.items():
+            with self.subTest(name), mock.patch.object(roadmap, "history", return_value=records):
+                status, _, err = self.run_cmd("ready", "one", "area=ui", "--coordinator")
+                self.assertEqual(status, 1)
+                self.assertIn("names no model", err)
+                self.assertNotIn("ready", self.by_id()["one"])
+
+    def test_a_costlier_hand_tag_gets_the_suggestion_beside_it_and_stands(self):
+        with mock.patch.object(roadmap, "history", return_value=self.merged(3)):
+            status, out, _ = self.run_cmd("ready", "one", "opus high area=ui", "--coordinator")
+            self.assertEqual(status, 0)
+            self.assertEqual(self.by_id()["one"]["ready"], "opus high area=ui")
+            self.assertEqual(out.splitlines()[1],
+                             "suggestion (the tag stands): sonnet low: 3 of 3 merged short jobs in area ui with no fault, median $1.50")
+            _, cheaper, _ = self.run_cmd("ready", "one", "haiku low area=ui", "--coordinator")
+            self.assertEqual(len(cheaper.splitlines()), 1)
 
     def test_ready_refusals_change_nothing(self):
         self.run_cmd("take", "two", "--lane", "L1")
