@@ -139,7 +139,7 @@ Ship rule, rl6: rl6's valid share of releases is not below rl5's. Met: rl6 is th
 ## M-77: The Fixed-Label Drop Test of a Delta Read, Replayed on the Stored Delta Reads
 
 Status: Recorded 2026-12-26; registered the same day, before the count ran.
-Registered: pending
+Registered: cce89bc012b76ceec8a4e96b572eb7d3f328756e
 Registration commit on the branch `dispatch/cr-fixed-drop`: 6dab2f1046dd22392c012f599429e31870d36141, pushed before the count ran; a squash
 merge drops it, so the line above becomes the squash commit in a follow-up.
 
