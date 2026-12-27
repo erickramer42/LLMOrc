@@ -659,7 +659,7 @@ def fix_lead(cfg: Config, rec: dict) -> Tuple[str, ...]:
     continued round, or one that took an earlier round's worktree with uncommitted work, what its worktree holds."""
     due = " ".join(str(rec.get("note") or "").split())
     how = DUE.get(due, "").format(trunk=cfg.trunk)
-    lines = [f"this round is due: {due}" + (f" ({how})" if how else "")] if due else []
+    lines = ([f"this round is due: {due}" + (f" ({how})" if how else "")] if due else []) + cfg.rerun_lead()
     if rec.get("continued"):
         return (*lines, continued_note(rec), *((SAFETY_ROUND,) if "safety_round" in rec else ()))
     return (*lines, RESUMED) if rec.get("kept_work") else tuple(lines)

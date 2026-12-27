@@ -568,7 +568,7 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     except dispatch_end.NotUnarmed as exc:
         return f"no fix job for #{rec['pr']}: {exc}"
     rnd = len(fixes) + 1
-    model = cfg.stepped(rec["model"]) if rnd >= 2 else rec["model"]
+    model = cfg.stepped(rec["model"]) if rnd >= cfg.fix_step_from else rec["model"]
     first = min((r for r in known if r["item"] == rec["item"]), key=lambda r: r["round"], default=rec)
     new = dispatch_state.new_record(rec["item"], "fix", rec["text"], model, _raised(first["effort"], rnd),
                                     rec["safety"], rec["area"], rec["round"] + 1, rec.get("intent"))
