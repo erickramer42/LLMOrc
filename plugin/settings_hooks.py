@@ -45,7 +45,7 @@ def shell_word(python: str) -> str:
     return f'"{python}"' if " " in python else python
 
 
-def wanted(llmorch: str, args: str, deny: bool, inbox: bool, python: str = "python") -> List[Hook]:
+def wanted(llmorch: str, args: str, deny: bool, inbox: bool, python: str = "python", matcher: str = EDITS) -> List[Hook]:
     base = llmorch if re.match(r"(/|[A-Za-z]:)", llmorch) else f"{MAIN_ROOT}/{llmorch}"
 
     def command(script: str, extra: str = "") -> str:
@@ -59,7 +59,7 @@ def wanted(llmorch: str, args: str, deny: bool, inbox: bool, python: str = "pyth
            Hook("PreToolUse", None, "model_gate", command("model_gate")),
            Hook("UserPromptSubmit", None, "model_gate", command("model_gate"))]
     if deny:
-        out.append(Hook("PreToolUse", EDITS, "deny_commands", command("deny_commands")))
+        out.append(Hook("PreToolUse", matcher, "deny_commands", command("deny_commands")))
     out += [Hook("PostToolUse", "Edit|Write", "state_check", command("state_check", " --hook")),
             Hook("SessionStart", None, "state_check", command("state_check", " --session")),
             Hook("PostToolUse", None, "context_warn", command("context_warn")),

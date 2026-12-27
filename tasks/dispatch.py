@@ -13,6 +13,7 @@ from agent_tools import brief_pr, capacity, followups, roadmap_stale
 from tasks import (
     dispatch_admit,
     dispatch_batch,
+    dispatch_batch_rebuild,
     dispatch_batch_run,
     dispatch_canary,
     dispatch_config,
@@ -25,6 +26,7 @@ from tasks import (
     dispatch_gate,
     dispatch_hc,
     dispatch_hold,
+    dispatch_hold_text,
     dispatch_job,
     dispatch_m68,
     dispatch_mark,
@@ -42,6 +44,7 @@ from tasks import (
     dispatch_retry,
     dispatch_run,
     dispatch_runtime,
+    dispatch_safety_read,
     dispatch_share,
     dispatch_source,
     dispatch_stale,
@@ -56,7 +59,7 @@ from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_notify import notifier
 from tasks.projects import ProjectError, load_project
 
-ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "requeue", "stop", "resume", "answer", "recheck", "mark", "m68", "nightly", "hold-arm", "hold-fill", "canary", "resume-lost", "prune", "pre-read")
+ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "requeue", "stop", "resume", "answer", "recheck", "mark", "m68", "nightly", "hold-arm", "hold-fill", "hold-text", "canary", "resume-lost", "prune", "safety-read", "pre-read")
 Say = Callable[[str], None]
 WAIT_TEXT = {"slot": "on the build slot", "memory": "for memory", "test": "in the test line", "quiet": "in quiet hours"}
 WAITING_NOW = {"slot": "the build slot, held by", "memory": "memory:", "test": "the test line, held by"}
@@ -67,7 +70,7 @@ PERSONS = ("blocked", "stopped", "failed", "lost", "unfinished", "question", "me
 def add_parser(sub) -> None:
     d = sub.add_parser("dispatch", help="Run queued roadmap items as headless jobs, each ending merge-ready (ADR-0143)")
     d.add_argument("action", choices=ACTIONS)
-    d.add_argument("target", nargs="?", help="job, resume, recheck, drop, requeue, stop: the item id; fix, pre-read: the pull request number; hold-arm, hold-fill: on, off or status")
+    d.add_argument("target", nargs="?", help="job, resume, recheck, drop, requeue, stop: the item id; fix, safety-read, pre-read: the pull request number; hold-arm, hold-fill: on, off or status")
     d.add_argument("--project", required=True)
     d.add_argument("--extra-round", "--extra", action="store_true",
                    help="fix: one round past fix_rounds or past the round cap, a person's call, counted in the record")
@@ -75,7 +78,12 @@ def add_parser(sub) -> None:
     d.add_argument("--only", action="append", default=[], metavar="FILE:LINE",
                    help="fix --extra-round: fix only this held item (repeat for more)")
     d.add_argument("--note", help="fix: text added to the brief; it starts a round by itself, the one past fix_rounds included; at most 3000 characters, carried whole")
+    d.add_argument("--note-file", help="fix: the note read from this file (such as a safety read's draft once a person edited it and deleted its DRAFT line)")
+    d.add_argument("--checklist", help="safety-read: the findings file the read checks (JSON from an earlier read, or any text); default the last read's")
+    d.add_argument("--head", help="safety-read: the head the read was started for; it skips when the pull request moved on")
     d.add_argument("--why", help="drop, requeue, stop: the reason, kept in the record; hold-arm on, hold-fill on: why the project holds")
+    d.add_argument("--body-file", help="hold-text: the file holding the reworded pull request body of the held batch (target), checked by the text rules")
+    d.add_argument("--title", help="hold-text: the reworded pull request title; without it the drafted title is used")
     d.add_argument("--text", help="answer: the answer to the job's question, put in the next round's brief")
     d.add_argument("--since", default=dispatch_m68.SINCE, help="m68: the commit or ISO time the sample starts after")
     d.add_argument("--log", help=f"m68: the hand-step log, one JSON line per step (default: the file {dispatch_m68.LOG_ENV} names)")
@@ -279,7 +287,7 @@ def slot_free(cfg: Config) -> bool:
                                      dispatch_admit.Admission(cfg).hold, queue.known, queue.landed, cfg.areas(),
                                      dispatch_fold.caps(cfg))
     return (bool(dispatch_retry.queued(records) or dispatch_retry.fix_due(records)) or bool(dispatch_retry.lean_due(cfg, records))
-            or any(e.blocker is None for e in entries)
+            or any(e.blocker is None for e in entries) or dispatch_batch_rebuild.due(records)
             or dispatch_batch.due(records, items, cfg.batch_max, _waits_retry(records), dispatch_state.live, queue.landed,
                                   dispatch_fold.caps(cfg), known=queue.known, per_area=cfg.areas(),
                                   admit=dispatch_admit.Admission(cfg).hold, age_h=cfg.batch_age_h))
@@ -407,14 +415,14 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
             + (f"; orphan folder {r['orphan']}: check it, then delete it" if id(r) in orphans else "")
             + (f"; {dispatch_retry.reason(cfg, r)}" if id(r) in stuck and dispatch_retry.reason(cfg, r) else "")
             + (f"; restart: {restart}" if restart else ""))
-    for line in dispatch_batch.lines(records, cfg.batch_max):
+    for line in dispatch_batch.lines(records, cfg.batch_max) + dispatch_batch_rebuild.lines(records):
         say(line)
     slots = dispatch_gate.slots_line(cfg)
     if slots:
         say(slots)
     for line in dispatch_hold.lines(cfg):
         say(line)
-    for line in dispatch_fill_holds.lines(cfg):
+    for line in dispatch_fill_holds.lines(cfg) + dispatch_hold_text.lines(cfg):
         say(line)
     if cfg.pause_fill:
         say("fills paused: dispatch.pause_fill is on, so the webhook, a job's exit and the scheduled task start nothing; `dispatch fill` by hand does")
@@ -604,6 +612,21 @@ def hold_command(cfg: Config, kind: str, verb: Optional[str], why: str, say: Say
                           lambda: dispatch_end.disarm_held(cfg, Hub(cfg.github, acts=cfg.state_dir), say))
 
 
+def note_of(text: Optional[str], path: Optional[str]) -> str:
+    """The fix note of --note or --note-file, stripped; refused over the note limit, with both given, and while it holds a
+    safety read draft's DRAFT line, which only a person's edit deletes."""
+    if text and path:
+        raise DispatchError("give --note or --note-file, not both")
+    note = (Path(path).read_text(encoding="utf-8") if path else text or "").strip()
+    if dispatch_safety_read.MARK in note:
+        raise DispatchError("the note is a safety read's draft with its DRAFT line still in it: a person edits it and "
+                            "deletes that line before it is sent")
+    if len(note) > brief_pr.NOTE_LIMIT:
+        raise DispatchError(f"the note is {len(note)} characters, over the limit of {brief_pr.NOTE_LIMIT}: "
+                            "shorten it, or put the rest in a pull request comment")
+    return note
+
+
 def command(args: argparse.Namespace, say: Say = print) -> int:
     try:
         cfg = dispatch_config.load(args.project)
@@ -618,11 +641,12 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
         elif args.action == "fix":
             if args.only and not args.extra_round:
                 raise DispatchError("--only goes with --extra-round")
-            if len((args.note or "").strip()) > brief_pr.NOTE_LIMIT:
-                raise DispatchError(f"--note is {len(args.note.strip())} characters, over the limit of {brief_pr.NOTE_LIMIT}: "
-                                    "shorten it, or put the rest in a pull request comment")
-            extra = {"only": args.only, "note": (args.note or "").strip()} if args.extra_round or (args.note or "").strip() else None
+            note = note_of(args.note, getattr(args, "note_file", None))
+            extra = {"only": args.only, "note": note} if args.extra_round or note else None
             return handle_pull(cfg, int(args.target), say, extra=extra, asked=True, dry=args.dry_run)
+        elif args.action == "safety-read":
+            return dispatch_safety_read.command(cfg, int(args.target or 0), args.head, args.checklist, args.dry_run, say,
+                                                notify=None if args.dry_run else notifier(cfg))
         elif args.action == "resume":
             say(dispatch_retry.resume(cfg, args.target or "", dispatch_state.read_all(cfg.state_dir)))
         elif args.action == "answer":
@@ -645,6 +669,8 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
                                     stamp, capacity.live_day(cfg, stamp, args.hours), roadmap_stale.lines(cfg.project, hub))
         elif args.action in ("hold-arm", "hold-fill"):
             hold_command(cfg, args.action[5:], args.target, args.why or "", say)
+        elif args.action == "hold-text":
+            dispatch_hold_text.command(cfg, args.target or "", args.body_file, args.title, say)
         elif args.action == "drop":
             dispatch_drop.drop(cfg, args.target or "", args.why or "", say, Hub(cfg.github, acts=cfg.state_dir), args.dry_run, args.close)
         elif args.action == "requeue":

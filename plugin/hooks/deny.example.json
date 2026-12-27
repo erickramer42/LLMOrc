@@ -59,9 +59,21 @@
     {
       "id": "restore-by-checkout",
       "tools": ["shell"],
-      "match": "\\bgit\\s+(?:(?:-[Cc]|--(?:git-dir|work-tree|namespace|exec-path))(?:\\s+|=)\\S+\\s+|--?[\\w-]+(?:=\\S+)?\\s+)*(?:checkout\\s+(?:[^;&|\\n]*\\s)?--\\s+\\S|restore\\s+(?!(?:--staged|-S)\\b(?![^;&|\\n]*\\s(?:--worktree\\b|-[A-Za-z]*W)))[^;&|\\n]*\\S)",
-      "message": "refused because it discards uncommitted work; do the same safely: set the change aside in its own call with git stash push -- <path> (or commit it) and run this command again, which passes once the path has no uncommitted change; or keep a copy and write the old text over the file: cp <path> <path>.bak && git show <ref>:<path> > <path>; to see a test fail with a fix reverted, use python -m agent_tools mutants",
+      "match": "\\bgit\\s+(?:(?:-[Cc]|--(?:git-dir|work-tree|namespace|exec-path))(?:\\s+|=)\\S+\\s+|--?[\\w-]+(?:=\\S+)?\\s+)*(?:checkout\\s+(?:[^;&|\\n]*\\s)?(?:--\\s+\\S|(?:-[a-zA-Z]*f[a-zA-Z]*|--force)(?![\\w-])|\\.(?=[\\s;&|)'\\\"]|$))|checkout(?![^;&|\\n]*\\s(?:-[bB]|--orphan|--detach|-t|--track)(?![\\w-]))(?:[ \\t]+-[^\\s;&|]*)*[ \\t]+(?!\\d*[<>])[^\\s;&|<>()-][^\\s;&|<>()]*[ \\t]+(?!\\d*[<>])[^\\s;&|<>()#-]|restore\\s+(?!(?:--staged|-S)\\b(?![^;&|\\n]*\\s(?:--worktree\\b|-[A-Za-z]*W)))[^;&|\\n]*\\S|reset\\s+(?:[^;&|\\n]*\\s)?--hard(?![\\w-])|clean\\s+(?:[^;&|\\n]*\\s)?(?:-[a-zA-Z]*f[a-zA-Z]*|--force)(?![\\w-]))",
+      "message": "refused because it discards uncommitted work (git checkout -- <path>, checkout ., checkout -f, checkout <ref> <path>, restore, reset --hard, clean -f); it passes once the tree has nothing it would discard: set the change aside in its own call with git stash push -- <path> (or commit it) and run this command again; or keep a copy and write the old text over the file: cp <path> <path>.bak && git show <ref>:<path> > <path>; to see a test fail with a fix reverted, use python -m agent_tools mutants",
       "unless_clean": true
+    },
+    {
+      "id": "stash-drop",
+      "tools": ["shell"],
+      "match": "\\bgit\\b[^;&|\\n]*\\sstash\\s+(?:drop|clear)\\b",
+      "message": "git stash drop and clear discard stashed work, and the stash stack is shared with every worktree: apply it first (git stash apply <sha>), commit what you keep, and leave the entry"
+    },
+    {
+      "id": "push-version-tag",
+      "tools": ["shell"],
+      "match": "\\bgit\\b[^;&|\\n]*\\spush\\b[^;&|\\n]*\\s(?:tag\\s+)?[+:]?(?:refs/tags/)?v\\d+(?:\\.\\d+)+(?:[-+.][\\w.-]*)?(?::\\S*)?(?=[\\s;&|)'\\\"]|$)",
+      "message": "no push of a version tag (v1.2.3): a release tag is the owner's; push your branch, and the owner tags the release (the remote close is a GitHub tag ruleset on v*)"
     },
     {
       "id": "pr-body-inline",
