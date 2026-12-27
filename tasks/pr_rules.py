@@ -6,12 +6,12 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from llmorch.diff_reader import IDENT, code_like
-from tasks import job_guard, kinds, pr_hand_check, pr_hosted, pr_split_claims, text_stand_in
+from tasks import job_guard, kinds, post_fence, pr_hand_check, pr_hosted, pr_split_claims, text_stand_in
 from tasks.board import DONE, Board, TaskError
 from tasks.projects import Project, ProjectError, _glob
 from tasks.quotes import quote_lines
 
-REVIEW_RULES = "r19"
+REVIEW_RULES = "r20"
 SETTLED_RULES = 19
 GATED = {"items_gate": "g1"}
 NO_HOLD = "a concern does not hold a review"
@@ -528,18 +528,19 @@ def body_lines(rows: dict, line_of) -> List[str]:
     new = [f for f in rows["followups"] if (f["file"], f["quote"]) not in seen]
     if new:
         out += ["", "Follow-ups (these do not hold this review):", ""]
-        out += [f"- `{_where(f, line_of)}`: {f['claim']} ({f['why']})" for f in new]
+        out += [post_fence.item(_where(f, line_of), f["claim"], f" ({f['why']})") for f in new]
     if len(new) < len(rows["followups"]):
         out += ["", f"Follow-ups found again from the last review: "
                     f"{len(rows['followups']) - len(new)}, listed at {link}"]
     if rows.get("unread_quotes"):
         out += ["", "Blockers whose quote the board could not read at this head (each holds this "
                     "review):", ""]
-        out += [f"- `{f['file']}`: {f['claim']} ({f['why']})" for f in rows["unread_quotes"]]
+        out += [post_fence.item(f["file"], f["claim"], f" ({f['why']})") for f in rows["unread_quotes"]]
     if rows["dropped"]:
         out += ["", "Earlier findings this push fixed or refuted:", ""]
-        out += [f"- `{_where(f, line_of)}`: {f['claim']} {f['by']['verdict'].capitalize()}: "
-                f"{f['by']['reason']}" for f in rows["dropped"]]
+        out += [post_fence.item(_where(f, line_of), f["claim"],
+                                f" {f['by']['verdict'].capitalize()}: {f['by']['reason']}")
+                for f in rows["dropped"]]
     return out
 
 

@@ -67,7 +67,7 @@ def _blocked(board: Board, proj: Project, record: dict) -> str:
     if pr_hosted.needs_review(record):
         return "the review stands on a hosted answer that demoted a blocker, so the head is reviewed again"
     if pr_rules.stale_rules(record):
-        return f"the review predates review rules {pr_rules.REVIEW_RULES}, so a read under them comes first"
+        return f"the review predates review rules r{pr_rules.SETTLED_RULES}, so a read under them comes first"
     if any(item.get("severity") != "concern" for item in pr_hosted.restored(record)["standing"]):
         return "a blocker stands at this head"
     if pr_pair.view(board, proj, record)["state"] != DONE:
