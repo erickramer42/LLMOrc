@@ -11,6 +11,7 @@ Each module's docstring says its boundary; [design.md](design.md) says how the p
 | `agent_client.py` | The model client (Ollama and OpenAI-compatible) and the only core module that touches the network; fails closed |
 | `gpu_guard.py`, `gpu_run.py`, `gpu_task.py` | The GPU quiet-window guard and the frame of a live-model command: wait by day, stop at the cap, unload the models at the end, and hold the project's tribunal worker task off while a measurement has the GPU ([ADR-0088](decisions/review-pipeline.md)) |
 | `adjudication.py`, `diff_input.py` | The pure judge: schema, evidence, linkage and hedge checks, derived verdicts, `JUDGE_VERSION`; the changed lines the input check reads |
+| `anchor.py` | A blocker's anchor: the hunk of the read's diff that holds its quote, stored with the blocker; the release's `rl6` and a delta read's fixed drop read it |
 | `debate.py` | The debate loop and the decision record |
 | `transcript_text.py` | The debate transcript's model-facing templates, its fenced code section and the next round's critiques |
 | `blocker_gates.py`, `thread_roles.py` | The gates on stored blockers and the thread-role map they read; thread and claim on by default ([ADR-0090](decisions/review-pipeline-checks.md)) |

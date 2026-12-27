@@ -3,7 +3,7 @@
 import re
 from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
-from llmorch import blocker_gates, hosted_check, thread_roles
+from llmorch import anchor, blocker_gates, hosted_check, thread_roles
 from llmorch.adjudication import (
     HEDGE_PATTERNS,
     MIN_QUOTE_CHARS,
@@ -19,8 +19,8 @@ from tasks import pr_hand_check, pr_hosted
 from tasks.projects import worker_matches
 
 RELEASE_VERSION = "rl5"
-RL1, RL2, RL3, RL4 = "rl1", "rl2", "rl3", "rl4"
-RELEASES = (RL1, RL2, RL3, RL4, RELEASE_VERSION)
+RL1, RL2, RL3, RL4, RL6 = "rl1", "rl2", "rl3", "rl4", "rl6"
+RELEASES = (RL1, RL2, RL3, RL4, RELEASE_VERSION, RL6)
 OLD_RELEASES = (RL1, RL2, RL3, RL4)
 GATES = ("thread", "claim")
 SUPPORTED_ALIKE = (*hosted_check.OLDER_VERSIONS, hosted_check.HOSTED_CHECK_VERSION)
@@ -40,12 +40,14 @@ AUTOLINK = re.compile(r"(?<![A-Za-z0-9])_(?=\S).*(?<=\S)_(?![A-Za-z0-9])|\*(?=\S
 class Facts(NamedTuple):
     """What a blocker's release reads besides its row: the worker that raised it, the diff of
     the read it came from, each changed file of that read at the head, the status of its repro,
-    and the diff of the read at this head, which the hosted check read."""
+    and the diff of the read at this head, which the hosted check read; and the anchor the judge
+    stored with the blocker in the raising read (anchor.find), None on a record from before it."""
     worker: Optional[str]
     diff: str
     texts: Dict[str, str]
     repro: Optional[str]
     checked: str = ""
+    anchor: Optional[dict] = None
 
 
 def _starts(quote: str, text: str) -> List[int]:
@@ -98,6 +100,37 @@ def place(quote: str, blocker: dict, texts: Dict[str, str],
         if near:
             return own, near[0]
     return where if version in OLD_RELEASES and tied(quote, blocker, version) else None
+
+
+def anchored(quote: str, blocker: dict, facts: Facts) -> Tuple[Optional[int], str]:
+    """rl6's tie (M-71's steps (a) to (e)): (the line of the hosted quote's start in the blocker's
+    own file, "") when a start within NEAR_LINES lines of the blocker's quote has every line of the
+    hosted quote inside the blocker's anchored hunk at this head, else (None, why it holds). The
+    anchor is the one the judge stored (Facts.anchor); none, or one on a hunk's before side, holds.
+    The anchored hunk at this head is the hunk of the diff at this head (Facts.checked) whose
+    new side holds the one start of the blocker's quote in its file."""
+    mark = facts.anchor
+    if not anchor.readable(mark) or mark["file"] != blocker["file"]:
+        return None, "the blocker carries no anchor of its own file, so no hunk ties the hosted quote"
+    if mark["side"] != anchor.NEW:
+        return None, "the blocker's quote is anchored on a hunk's before side alone"
+    text = facts.texts.get(blocker["file"], "")
+    mine = _starts(blocker["quote"], text)
+    if len(mine) != 1:
+        return None, "the blocker's quote does not start exactly once in its file at this head"
+    span = anchor.hunk_span(facts.checked, blocker["file"], mine[0])
+    if span is None:
+        return None, "no hunk of the diff at this head holds the blocker's quote"
+    size = max(1, len(quote.strip().splitlines()))
+    near = [n for n in _starts(quote, text) if abs(n - mine[0]) <= NEAR_LINES]
+    inside = [n for n in near if span[0] <= n and n + size - 1 <= span[1]]
+    if inside:
+        return inside[0], ""
+    if not near:
+        return None, f"the hosted quote is not within {NEAR_LINES} lines of the blocker's quote"
+    if any(span[0] <= n <= span[1] for n in near):
+        return None, f"the hosted quote runs past the end of the blocker's anchored hunk, lines {span[0]} to {span[1]}"
+    return None, f"the hosted quote is near the blocker's quote but outside its anchored hunk, lines {span[0]} to {span[1]}"
 
 
 def _spot(quote: str, blocker: dict, texts: Dict[str, str], version: str) -> Optional[Tuple[str, int]]:
@@ -220,6 +253,10 @@ def _held(row: Optional[dict], blocker: dict, patterns: Tuple[str, ...], facts: 
     if _spot(quote, blocker, facts.texts, version) is None:
         return (f"the hosted quote is not within {NEAR_LINES} lines of the blocker's quote "
                 "and names no identifier of its claim")
+    if version == RL6:
+        why = anchored(quote, blocker, facts)[1]
+        if why:
+            return why
     if addressed_text(facts.diff) or addressed_text(facts.checked):
         return "the read's diff carries addressed text"
     if version not in (RL1, RL2, RL3):
@@ -245,7 +282,9 @@ def judge(blocker: dict, row: Optional[dict], patterns: Tuple[str, ...], facts_o
         why = ("a safety or abi pull request" if safety
                else _held(row, blocker, patterns, facts_of(blocker), version))
         if why is None:
-            file, line = _spot(row["quote"], blocker, facts_of(blocker).texts, version)
+            facts = facts_of(blocker)
+            file, line = ((blocker["file"], anchored(row["quote"], blocker, facts)[0]) if version == RL6
+                          else _spot(row["quote"], blocker, facts.texts, version))
             return {**out, "released": True, "file": file, "line": line, "quote": row["quote"],
                     "reason": row["reason"] if version == RL1 else row["reason"].strip()}
         return {**out, "held": why}

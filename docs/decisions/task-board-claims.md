@@ -215,9 +215,10 @@ made a worktree by hand.
   and leaves the author's tree alone; without one it refuses for the changes. The
   rule files, hashes and checks do not move.
 
-`BOARD_VERSION` is `b31`. From `b30` a claim record may carry `worktree`, a fallback
-`stale_minutes`, and `b31` reads a quote of a hunk's removed lines as the debate's evidence check
-does (ADR-0006's checks).
+`BOARD_VERSION` is `b32`. From `b30` a claim record may carry `worktree`, a fallback
+`stale_minutes`, `b31` reads a quote of a hunk's removed lines as the debate's evidence check
+does (ADR-0006's checks), and `b32` stores an `anchor` with each blocker of a read with a diff
+(`llmorch/anchor.py`, ADR-0167's `rl6` and `review_rules` `r22` read it).
 
 ## ADR-0089: A Deterministic Keeper Keeps the Lumo Desktop App Working the Board
 

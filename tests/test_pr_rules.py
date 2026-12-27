@@ -189,11 +189,18 @@ class DeltaTests(PullTestCase):
                       "tick() stops at 10 and nothing reports the dropped ticks. Fixed: alpha "
                       "bounds every tick.", self.fake.posted[-1]["body"])
 
-    def fixed_answer(self, number: int, move, quote: str) -> dict:
-        """The review of a delta read that answers the first read's blocker `fixed` with this quote, after the push `move`."""
+    def fixed_answer(self, number: int, move, quote: str, mend=None) -> dict:
+        """The review of a delta read that answers the first read's blocker `fixed` with this quote, after the push
+        `move`; mend rewrites the blocker the first read's task stored, as an older record or another anchor."""
         self.pad()
         first = pr_review.submit(self.board, "demo", number, self.gh)
         self.answer(first["task_id"], [blocker()])
+        self.first_task = first["task_id"]
+        if mend:
+            path = self.board.dir / f"{first['task_id']}.json"
+            task = json.loads(path.read_text(encoding="utf-8"))
+            task["result"]["blockers"] = [mend(b) for b in task["result"]["blockers"]]
+            path.write_text(json.dumps(task), encoding="utf-8")
         self.assertEqual(pr_review.review(self.board, "demo", number, self.gh)["review"]["event"], REQUEST_CHANGES)
         move()
         rec = pr_review.submit(self.board, "demo", number, self.gh)
@@ -206,7 +213,23 @@ class DeltaTests(PullTestCase):
         line = "void tick() { if (count < 10) count++; else report(); }"
         out = self.fixed_answer(5, lambda: self.edit(NEW_LINE, line), line)
         self.assertEqual((out["review"]["event"], out["standing"]), (APPROVE, []))
-        self.assertEqual(out["review"]["review_rules"], "r21")
+        self.assertEqual(out["review"]["review_rules"], "r22")
+        mark = self.board.peek(self.first_task)["result"]["blockers"][0]["anchor"]
+        self.assertEqual((mark["file"], mark["side"], mark["head"]), ("core/a.cpp", "new", self.head))
+
+    def test_a_fixed_label_leaves_a_blocker_whose_anchored_region_the_fix_is_outside(self):
+        line = "void tick() { if (count < 10) count++; else report(); }"
+        out = self.fixed_answer(5, lambda: self.edit(NEW_LINE, line), line, lambda f: {
+            **f, "anchor": {**f["anchor"], "hunk": [40, 1, 40, 1]}})
+        self.assertEqual((out["review"]["event"], [f["quote"] for f in out["standing"]]),
+                         (REQUEST_CHANGES, [NEW_LINE]))
+
+    def test_a_fixed_label_leaves_a_blocker_from_a_record_with_no_anchor(self):
+        line = "void tick() { if (count < 10) count++; else report(); }"
+        out = self.fixed_answer(5, lambda: self.edit(NEW_LINE, line), line,
+                                lambda f: {k: v for k, v in f.items() if k != "anchor"})
+        self.assertEqual((out["review"]["event"], [f["quote"] for f in out["standing"]]),
+                         (REQUEST_CHANGES, [NEW_LINE]))
 
     def test_a_fixed_label_leaves_a_blocker_whose_quote_is_still_in_the_file(self):
         out = self.fixed_answer(5, lambda: self.push("int alpha = 1;\n"), "int alpha = 1;")
