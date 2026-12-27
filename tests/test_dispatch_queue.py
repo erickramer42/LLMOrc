@@ -121,6 +121,35 @@ class Holds(unittest.TestCase):
                 entries, _ = dispatch_queue.plan(items, records, 9, 9, per_area=per_area)
                 self.assertEqual({e.item.id: e.blocker for e in entries}, want)
 
+    def test_per_area_as_a_mapping_gives_one_area_its_own_number(self):
+        items, _ = dispatch_queue.parse([f"- {n} [ready: sonnet low area={a}]" for n, a in (("a", "x"), ("b", "x"), ("c", "x"), ("d", "y"), ("e", "y"))])
+        old = "area {} has a job running or an open pull request".format
+        many = "area x has {} jobs running or open pull requests (per_area {})".format
+        open1 = rec("p", state="armed", pr=3, area="x", pid=None)
+        cases = [({"default": 1, "x": 2}, [], dict(a=None, b=None, c=many(2, 2), d=None, e=old("y"))),
+                 ({"default": 1, "x": 2}, [open1], dict(a=None, b=many(2, 2), c=many(2, 2), d=None, e=old("y"))),
+                 ({"default": 2}, [], dict(a=None, b=None, c=many(2, 2), d=None, e=None)),
+                 ({"x": 2}, [], dict(a=None, b=None, c=many(2, 2), d=None, e=old("y"))),
+                 ({"default": 2, "x": 1}, [], dict(a=None, b=old("x"), c=old("x"), d=None, e=None))]
+        for per_area, records, want in cases:
+            with self.subTest(per_area=per_area, open=len(records)):
+                entries, _ = dispatch_queue.plan(items, records, 9, 9, per_area=per_area)
+                self.assertEqual({e.item.id: e.blocker for e in entries}, want)
+
+    def test_a_second_job_of_an_area_starts_beside_its_batch_when_per_area_has_room(self):
+        items, _ = dispatch_queue.parse([f"- {n} [ready: sonnet low area=core]" for n in "abc"])
+        wait = "area core: batch core-1 has a job running or gets its pull request at the next fill"
+        batched = dict(rec("p", area="core"), batch="core-1")
+        cases = [(1, {"default": 1, "core": 2}, dict(a=(None, None), b=(wait, None), c=(wait, None))),
+                 (3, {"default": 1, "core": 2}, dict(a=(None, "core-2"), b=(wait, None), c=(wait, None))),
+                 (3, {"default": 1, "core": 3}, dict(a=(None, "core-2"), b=(None, "core-3"), c=(wait, None))),
+                 (3, {"default": 1}, dict(a=(wait, None), b=(wait, None), c=(wait, None))),
+                 (3, 1, dict(a=(wait, None), b=(wait, None), c=(wait, None)))]
+        for batch_max, per_area, want in cases:
+            with self.subTest(batch_max=batch_max, per_area=per_area):
+                entries, _ = dispatch_queue.plan(items, [batched], 9, 12, batch_max=batch_max, per_area=per_area)
+                self.assertEqual({e.item.id: (e.blocker, e.batch) for e in entries}, want)
+
     def test_a_job_waiting_on_an_answer_holds_its_area_and_its_open_pull_request_slot(self):
         got, _ = self.blockers([rec("old", state="question", area="x", pid=None)])
         self.assertIn("area x", got["one"])
