@@ -56,7 +56,7 @@ def root_of(path: str, cwd: str) -> Optional[str]:
     if os.path.lexists(full) or not os.path.isdir(folder):
         return None
     top = _git(folder, "rev-parse", "--show-toplevel")
-    if top is None or top.returncode != 0 or os.path.normcase(os.path.abspath(top.stdout.strip())) != os.path.normcase(folder):
+    if top is None or top.returncode != 0 or os.path.normcase(os.path.realpath(top.stdout.strip())) != os.path.normcase(os.path.realpath(folder)):
         return None
     ignored = _git(folder, "check-ignore", "-q", "--", full)
     return None if ignored is None or ignored.returncode == 0 else top.stdout.strip()

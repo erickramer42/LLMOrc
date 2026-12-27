@@ -16,7 +16,7 @@ from tasks.projects import CoordinationRule, ProjectError  # noqa: E402
 
 def same_file(path: str, rule: CoordinationRule) -> bool:
     board = rule.state_dir / rule.board_file
-    return bool(path) and os.path.normcase(os.path.abspath(path)) == os.path.normcase(os.path.abspath(board))
+    return bool(path) and os.path.normcase(os.path.realpath(path)) == os.path.normcase(os.path.realpath(board))
 
 
 def after(data: dict, before: str) -> Optional[str]:
