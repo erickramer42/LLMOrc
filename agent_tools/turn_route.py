@@ -8,7 +8,17 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from agent_tools import build_lock, build_paths, build_slots, mutate_changed, precheck, proc_tree, test_lock, turn
+from agent_tools import (
+    build_lock,
+    build_paths,
+    build_slots,
+    mutate_changed,
+    precheck,
+    proc_tree,
+    test_lock,
+    turn,
+    turn_overflow,
+)
 
 ENV = "AGENT_TOOLS_TURN_ROUTE"
 REQUIRED = ("queue", "args", "scope", "plans", "src_env", "sync", "wsl", "run")
@@ -194,5 +204,5 @@ def serve(proj, q: test_lock.Queue, plan: turn.Plan, mode: str, extra: list, top
 
 
 def command(args, proj) -> int:
-    """The turn command, a routed run served by the first free slot."""
-    return turn.command(args, proj, serve)
+    """The turn command: a run the laptop takes while memory is low, else a routed run served by the first free slot."""
+    return turn.command(args, proj, lambda *a: turn_overflow.serve(*a) or serve(*a))

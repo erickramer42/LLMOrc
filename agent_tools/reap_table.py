@@ -1,12 +1,13 @@
 """The machine's processes for reap: one Win32_Process table from PowerShell, the MSYS listing that links a pipeline's peers, and the parentless families they form (ADR-0156)."""
 
 import json
+import os
 import re
 import subprocess
 from dataclasses import dataclass
 from datetime import datetime
 
-from agent_tools import test_lock
+from agent_tools import posix_ps, test_lock
 
 QUERY = ("Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine,CreationDate,"
          "WorkingSetSize | ConvertTo-Json -Compress")
@@ -14,6 +15,7 @@ READ_TIMEOUT_S = 120
 DATE = re.compile(r"/Date\((-?\d+)\)/")
 PS_ROW = re.compile(r"^\s*[A-Za-z]?\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s")
 MB = 1048576
+WINDOWS = os.name == "nt"
 
 
 class ReapError(Exception):
@@ -46,7 +48,12 @@ class Family:
 
 
 def read_table(run=subprocess.run) -> list:
-    """Every process's row from one PowerShell Get-CimInstance call, parsed from its JSON."""
+    """Every process's row: off Windows from ps (posix_ps.detail), else from one PowerShell Get-CimInstance call, parsed from its JSON."""
+    if not WINDOWS:
+        rows = posix_ps.detail(run)
+        if not rows:
+            raise ReapError("cannot read the process table: ps -axo printed no rows; install ps (procps)")
+        return rows
     try:
         done = run(["powershell", "-NoProfile", "-NonInteractive", "-Command", QUERY], capture_output=True,
                    check=False, timeout=READ_TIMEOUT_S)

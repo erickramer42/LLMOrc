@@ -32,7 +32,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from llmorch import adjudication, diff_reader
+from llmorch import adjudication, anchor, diff_reader
 from llmorch.diff_reader import diff_paths
 from tasks import board_split, board_worktrees, kinds, pool_live
 from tasks.board_files import _deny, _index_context, _read_diff, _Sources
@@ -65,7 +65,7 @@ from tasks.board_records import (
 from tasks.board_split import SPLIT
 from tasks.projects import CLAIM_MINUTES, Project, ProjectError, load_project
 
-BOARD_VERSION = "b31"
+BOARD_VERSION = "b32"
 TASK_ID = re.compile(r"task_\d{8}_\d{6}_[0-9a-f]{6}")
 ID_TRIES = 8
 MAX_ATTEMPTS = 2   # the answer, then one retry of its rejected items
@@ -755,6 +755,10 @@ class Board:
         unverified = [{"finding": f, "why": why} for f, why in sorted(last.items())
                       if f not in passed]
         task["result"] = spec["result"](passed, unverified, task["payload"], note)
+        if spec["diff"] and task["result"].get("blockers"):
+            diff = self._diff_text(task)
+            task["result"]["blockers"] = [{**b, "anchor": anchor.find(diff, b["file"], b["quote"], task["commit"])}
+                                          for b in task["result"]["blockers"]]
         task["finished_utc"] = _now()
         if task.get("diff", {}).get("moved") is not None:
             task["result"]["moved"] = task["diff"]["moved"]

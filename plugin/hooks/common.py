@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 from typing import List, Optional
 
+from plugin.hooks import notice_cmd
 from tasks import projects
 from tasks.projects import CoordinationRule, ProjectError
 
@@ -91,12 +92,18 @@ NOTICE_SECONDS = 10
 
 
 def desktop_notice(title: str, message: str) -> None:
-    """Raises a desktop toast so the owner sees a waiting session without the coordinator; Windows only, a no-op elsewhere or when LLMORCH_NO_DESKTOP_NOTICE is set, bounded to NOTICE_SECONDS, and it never raises: a failure is one stderr line."""
-    if sys.platform != "win32" or os.environ.get("LLMORCH_NO_DESKTOP_NOTICE"):
+    """Raises a desktop notice so the owner sees a waiting session without the coordinator: a hidden toast on Windows, notify-send on Linux, osascript on macOS; a no-op where the tool is missing or when LLMORCH_NO_DESKTOP_NOTICE is set, bounded to NOTICE_SECONDS, and it never raises: a failure is one stderr line."""
+    if os.environ.get("LLMORCH_NO_DESKTOP_NOTICE"):
         return
     env = {**os.environ, "LLMORC_NOTICE_TITLE": title, "LLMORC_NOTICE_TEXT": message}
+    if sys.platform == "win32":
+        argv = ["powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", TOAST]
+    else:
+        argv = notice_cmd.argv(title, message, sys.platform)
+        if argv is None:
+            return
     try:
-        done = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", TOAST],
+        done = subprocess.run(argv,
                               env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=NOTICE_SECONDS,
                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except subprocess.TimeoutExpired:
@@ -106,7 +113,7 @@ def desktop_notice(title: str, message: str) -> None:
     else:
         if done.returncode == 0:
             return
-        why = " ".join((done.stderr or "").split())[:120] or f"powershell exited {done.returncode}"
+        why = " ".join((done.stderr or "").split())[:120] or f"{argv[0]} exited {done.returncode}"
     print(f"desktop notice: not shown: {why}", file=sys.stderr)
 
 

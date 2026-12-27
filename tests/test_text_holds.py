@@ -47,6 +47,10 @@ def held_error(text="A robust fix."):
 
 
 class HeldTexts(PullTestCase):
+    def setUp(self):
+        super().setUp()
+        self.pad()
+
     def watch(self):
         return pr_watch.watch_once(self.board, "demo", self.gh)
 
@@ -229,7 +233,7 @@ class HeldTexts(PullTestCase):
         self.enterContext(mock.patch.object(pr_review, "_now", side_effect=clock))
         self.held_blocker()
         fixed_id = self.fake.threads["pulls/5/reviews"][-1]["id"]
-        self.push(self.commit_on(self.head, "core/a.cpp", "int fixed = 1;\n"))
+        self.push(self.fix_on(self.head))
         self.watch()
         pr_watch.hold(self.board, "demo", 5, None)
         line, = self.watch()
@@ -248,7 +252,7 @@ class HeldTexts(PullTestCase):
         self.held_blocker()
         pr_watch.hold(self.board, "demo", 5, None)
         self.watch()
-        self.push(self.commit_on(self.head, "core/a.cpp", "int fixed = 1;\n"))
+        self.push(self.fix_on(self.head))
         line, = self.watch()
         self.answer(line.split()[3], [FIXED_ITEM], note="Read core/a.cpp (full).")
         self.watch()

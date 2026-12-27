@@ -64,8 +64,7 @@ person has decided.
 - `--refuted N=HOW`: someone checked a rebuttal at the head by hand. It takes a blocker or concern that holds the review
   under the rules below: a new finding of a full or delta read, or an earlier finding that stands (numbered from 100;
   side B of a first read from 200, a scoped full read's from 400). A follow-up row holds nothing and cannot be refuted,
-  nor can an unverified item. One finding is not both confirmed and refuted. A blocker never drops on a model's answer,
-  only by hand or `fixed`.
+  nor can an unverified item. One finding is not both confirmed and refuted. A blocker drops only by hand or as `fixed`.
   - A refuted finding no longer holds the review and leaves the record's `standing`, so the next delta read does not
     carry it. The review lists it with `HOW` under its own heading; `review.refuted` keeps `N`, `HOW` and the finding as
     `item` (ADR-0026 carries it to later heads).
@@ -127,14 +126,15 @@ heading marks and spaces) and `refuse_pr_headings` (matched only against the bod
   line (blocking the merge under the code-owner rule). Once clean and green it approves again from the same read; the
   record keeps later approvals in `attribution_reviews`.
 
-**Classifying a read's findings** (`pr_rules`, `review_rules` `r19`). The verdict still comes from checked items and these rules.
+**Classifying a read's findings** (`pr_rules`, `review_rules` `r22`). The verdict still comes from checked items and these rules.
 
 - *Full and delta reads.* A first read is full; a later one is full or delta by ADR-0024. A delta read is the diff from
   the last done read's head plus the findings that stood, each answered `fixed`, `refuted` or `stands`; a `fixed` or
   `refuted` item needs a quote from the file at the new head and a reason that does not hedge, else the finding stands.
-  An earlier blocker drops only as `fixed`. A new finding holds when its quote overlaps a line the delta added or
-  changed; elsewhere it is a follow-up row. A head not descended from the last read's head, or past a merge, gets a
-  full read, given the blockers that stood, judged alike (ADR-0181). A delta read's inputs are ADR-0034's.
+  An earlier blocker drops only as `fixed`, in a delta read only with its quote gone, the answer's quote in a delta hunk
+  of its file (`pr_rules.fix_gap`, `r21`, M-77) and, from `r22`, inside the blocker's anchored region, changed (ADR-0167's
+  anchor). A new finding holds when its quote overlaps a line the delta added or changed; elsewhere it is a follow-up row.
+  A head not descended from the last read's head, or past a merge, gets a full read, given the blockers that stood, judged alike (ADR-0181). A delta read's inputs are ADR-0034's.
 - *Follow-up rows.* A concern is a follow-up row when every quoted line is a comment or prose (no name
   `diff_reader.code_like` accepts and no code punctuation outside a comment), or its file is documentation, a changelog
   or a test-only file (`follow_up_paths` in `projects.json`). On a `safety` or `abi` pull request a concern quoting code
@@ -272,9 +272,9 @@ sent once as `#<n> <head8> | merge-ready: approved and green | <pass line>`. A p
   waiter stays. A `gh` failure keeps the waiter and exits 1. Each result its own session took is also copied to the
   project's inbox, and a copy no pipe takes is retried (ADR-0082).
 
-**Versions.** `review_rules` `r20`; blocker checks `bc1`; `second_read` `sr4`; `large_diff_read` `ld15` (ADR-0117,
-ADR-0137; the board keeps earlier instructions for reads in flight); the pool's prompt `wp9`. No rule here changes
-`JUDGE_VERSION`.
+**Versions.** `review_rules` `r22` (`r19` to `r21` reviews stay current: `stale_rules` keeps its line at `r19`); blocker
+checks `bc1`; `second_read` `sr4`; `large_diff_read` `ld15` (ADR-0117, ADR-0137; the board keeps earlier instructions for
+reads in flight); the pool's prompt `wp9`. No rule here changes `JUDGE_VERSION`.
 
 ## ADR-0165: A Coordinator Clears a Review Hold It Refuted by Hand, at One Head
 

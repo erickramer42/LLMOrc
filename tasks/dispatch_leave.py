@@ -42,7 +42,8 @@ def _remote_head(tree: Path, branch: str, run: Callable) -> List[str]:
 
 def rebase(cfg: Config, rec: dict, tree: Path, records: List[dict], run: Callable = subprocess.run) -> str:
     """When the batch this record left has merged, its branch moved onto the trunk without the batch's commits and the remote
-    branch replaced under a lease on the head it had; returns a line saying so, or an empty string when none is due or the
+    branch replaced under a lease on the head it had (a branch that already contains the trunk is left as it is, and one
+    whose range holds merge commits merges the trunk and pushes plainly); returns a line saying so, or an empty string when none is due or the
     tree holds uncommitted work (the round goes on, the rebase waits for a clean one). JobError ends the job blocked, a
     conflict after `git rebase --abort`, so the tree is as it was."""
     if not due(rec, records) or dispatch_job.dirty(tree, run):
@@ -53,15 +54,29 @@ def rebase(cfg: Config, rec: dict, tree: Path, records: List[dict], run: Callabl
         raise JobError(f"{branch} was not rebased onto {target}: {why}")
     dispatch_job.fetch(cfg, run=run)
     held = _remote_head(tree, branch, run)
-    out = _git(tree, "rebase", "--onto", target, rec["left_from"], run=run)
-    if out.returncode != 0:
-        _git(tree, "rebase", "--abort", run=run)
-        raise JobError(f"{branch} does not rebase onto {target} now that batch {rec['left_batch']} merged "
-                       f"({_failed(out) or 'git rebase failed'}): rebase it by hand and resume")
+    if _git(tree, "merge-base", "--is-ancestor", target, "HEAD", run=run).returncode == 0:
+        rec.update(left_from=None, base=None)
+        return f"{branch} already contains {target}: no rebase needed"
+    merges = _git(tree, "rev-list", "--merges", f"{rec['left_from']}..HEAD", run=run).stdout.split()
+    if merges:
+        out = _git(tree, "merge", "--no-edit", target, run=run)
+        if out.returncode != 0:
+            _git(tree, "merge", "--abort", run=run)
+            raise JobError(f"{branch} does not merge {target} now that batch {rec['left_batch']} merged "
+                           f"({_failed(out) or 'git merge failed'}): merge it by hand and resume")
+        push = ("push", "origin", f"HEAD:refs/heads/{branch}")
+        verb = "merged with"
+    else:
+        out = _git(tree, "rebase", "--onto", target, rec["left_from"], run=run)
+        if out.returncode != 0:
+            _git(tree, "rebase", "--abort", run=run)
+            raise JobError(f"{branch} does not rebase onto {target} now that batch {rec['left_batch']} merged "
+                           f"({_failed(out) or 'git rebase failed'}): rebase it by hand and resume")
+        push = ("push", f"--force-with-lease=refs/heads/{branch}:{held[0] if held else ''}", "origin", f"HEAD:refs/heads/{branch}")
+        verb = "rebased onto"
     if held:
-        pushed = _git(tree, "push", f"--force-with-lease=refs/heads/{branch}:{held[0]}", "origin",
-                      f"HEAD:refs/heads/{branch}", run=run)
+        pushed = _git(tree, *push, run=run)
         if pushed.returncode != 0:
-            raise JobError(f"{branch} was rebased in {tree} but the push to replace it failed: {_failed(pushed)}")
+            raise JobError(f"{branch} was updated in {tree} but the push to replace it failed: {_failed(pushed)}")
     rec.update(left_from=None, base=None)
-    return f"{branch} rebased onto {target}: batch {rec['left_batch']} merged"
+    return f"{branch} {verb} {target}: batch {rec['left_batch']} merged"

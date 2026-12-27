@@ -218,7 +218,7 @@ class OrphanTests(CopyCase):
 
 class ConfigTests(CopyCase):
     def test_a_bad_copies_section_is_refused_naming_the_key(self):
-        for label, section, says in (("no wsl", {"dir": "$HOME/src"}, "takes dir and wsl"),
+        for label, section, says in (("no dir", {"wsl": ["wsl-fake"]}, "copies takes dir"),
                                      ("a dir outside home", {**SECTION, "dir": "/src"}, "copies.dir is $HOME/<folder>"),
                                      ("a dir that climbs", {**SECTION, "dir": "$HOME/../x"}, "copies.dir is $HOME/<folder>"),
                                      ("a shell in the dir", {**SECTION, "dir": "$HOME/src;x"}, "copies.dir is $HOME/<folder>"),

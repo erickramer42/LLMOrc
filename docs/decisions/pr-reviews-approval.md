@@ -72,7 +72,7 @@ approves only under that rule.
 - **The checked head only.** A head that moved, a clean merge of main included, calls back with the delta to check by
   hand, to record with `pr-hand-check` before a new launch. A `safety` or `abi` label neither blocks nor allows an
   approval here.
-- **`scripts/aag_launch.ps1 <pr> <head> <body-file> <session-inbox> [-Project P]`** fetches `origin main`, adds a
+- **`scripts/aag_launch.py <pr> <head> <body-file> <session-inbox> [--project P]`** fetches `origin main`, adds a
   detached worktree of it under the temp folder, and starts the script there, hidden, with the records and projects.json
   of the checkout it sits in; its output goes to the records' `approve_at_green/`. Code only on dev never approves. A rule deleted or edited without the pinned key's signature
   on `origin/main` stops every approval at green at the next post.

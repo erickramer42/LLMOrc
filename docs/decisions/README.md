@@ -25,7 +25,7 @@ How this repository records decisions, checks its comments and Markdown (size, c
 
 ## [Dispatch](dispatch.md)
 
-How a dispatcher runs queued roadmap items as headless jobs, each ending merge-ready, how the jobs of one area share a batch branch and one pull request, and how a pool of fixed worktree paths keeps each build folder warm, how the plugin's cleanup sweeps run on a schedule, how a project's build trees and compiler cache sit under one root off the worktree's drive, and the branch rulesets a job's credential cannot bypass.
+How a dispatcher runs queued roadmap items as headless jobs, each ending merge-ready, how the jobs of one area share a batch branch and one pull request, and how a pool of fixed worktree paths keeps each build folder warm, how the plugin's cleanup sweeps run on a schedule, how a project's build trees and compiler cache sit under one root off the worktree's drive, the branch rulesets a job's credential cannot bypass, and a job run in a container or a dedicated distro with only its own credentials.
 
 - A Dispatcher Runs Queued Roadmap Items as Headless Jobs, Each Ending Merge-Ready (0143)
 - The Jobs of One Area Share a Batch Branch and One Pull Request (0169)
@@ -35,7 +35,9 @@ How a dispatcher runs queued roadmap items as headless jobs, each ending merge-r
 - One Command Freezes Every Automated Commit and Pull Request and Thaws It From a Record (0177)
 - Dispatch Fill Shares the Machine Between Projects (0178)
 - Branch Rulesets on Main and Dev That a Job's Credential Cannot Bypass (0182)
-- Every Rule Reads the Canonical Names, a Built Git Word Is Refused, and One Table Holds the Discarding Git Forms (0184)
+- A Dispatcher Job Runs in a Container or a Dedicated Distro Under WSL With Only the Job's Credentials (0184)
+- Dispatch per_area Also Takes a Number for Each Area (0185)
+- Every Rule Reads the Canonical Names, a Built Git Word Is Refused, and One Table Holds the Discarding Git Forms (0186)
 
 ## [Pull Request Reviews](pr-reviews.md)
 

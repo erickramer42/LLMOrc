@@ -158,6 +158,36 @@ class Claimed(Base):
                 entries, _ = dispatch_queue.plan(dispatch_queue.parse(lines)[0], records, 4, 4, admit=self.admission(FakeHub()).hold, per_area=per_area)
                 self.assertEqual([e.blocker for e in entries], want)
 
+    def test_the_file_overlap_wait_holds_in_the_area_with_its_own_number_only(self):
+        hub = FakeHub(raw_pull(9, files=("core/src/a.cpp",), branch="lane/other"))
+        mine = dispatch_queue.parse(["- Bound the read in parse_frame (core/src/a.cpp:10), seen 12-20 [ready: sonnet low area=x slug=bound]",
+                                     "- Cache the index [ready: sonnet low area=x slug=cache]"])[0]
+        open_job = {"item": "old", "state": "armed", "pr": 9, "area": "x", "runner_pid": None, "round": 0}
+        for per_area, want in (({"default": 1}, ["area x has a job running or an open pull request"] * 2),
+                               ({"default": 1, "x": 2}, ["waits for #9 (lane/other): it changes core/src/a.cpp, which the line names", None]),
+                               ({"default": 2, "x": 1}, ["area x has a job running or an open pull request"] * 2)):
+            with self.subTest(per_area=per_area):
+                entries, _ = dispatch_queue.plan(mine, [open_job], 4, 4, admit=self.admission(hub).hold, per_area=per_area)
+                self.assertEqual([e.blocker for e in entries], want)
+
+    def test_the_config_takes_per_area_as_a_number_or_an_object_per_area(self):
+        proj = mock.Mock(github="o/r", coordination=None, owner=None)
+        proj.name = "demo"
+        base, root = {"client": "agent", "settings_flag": "--settings", "worktree_root": "trees"}, Path(self.tmp.name)
+        cases = [({"per_area": {"default": 1, "core": 2}}, 1, {"default": 1, "core": 2}),
+                 ({"per_area": {"core": 3}}, 1, {"default": 1, "core": 3}),
+                 ({"per_area": {"default": 2, "core": 1, "ui-x": 4}}, 2, {"default": 2, "core": 1, "ui-x": 4}),
+                 ({"per_area": {}}, 1, {"default": 1}),
+                 ({"per_area": 2}, 2, {"default": 2}),
+                 ({}, 1, {"default": 1})]
+        for extra, default, want in cases:
+            with self.subTest(extra=extra):
+                cfg = dispatch_config.parse({**base, **extra}, proj, root, root)
+                self.assertEqual((cfg.per_area, cfg.areas()), (default, want))
+        for bad in ({"core": 0}, {"core": "2"}, {"core": True}, {"Core": 2}, {"default": 0}, {"a b": 2}, {"core": 1.5}):
+            with self.subTest(bad=bad), self.assertRaisesRegex(dispatch_config.DispatchError, "dispatch.per_area takes a whole number"):
+                dispatch_config.parse({**base, "per_area": bad}, proj, root, root)
+
     def test_the_config_takes_per_area_as_a_whole_number(self):
         proj = mock.Mock(github="o/r", coordination=None, owner=None)
         proj.name = "demo"
@@ -241,6 +271,21 @@ class Landed(Base):
                 got = self.admission(commits=commits).landed(item(line))
                 self.assertEqual(bool(got), landed, got)
                 self.assertEqual(bool(self.reads), read)
+
+    def test_a_sibling_commit_of_the_same_audit_is_not_the_items_work_unless_it_names_the_item_or_most_of_its_files(self):
+        line = ("- Port the services (core/src/a.cpp, core/src/b.cpp, core/src/c.cpp: parse_frame), seen 12-20 "
+                "[ready: sonnet low slug=port-services]")
+        one, two = ("core/src/a.cpp",), ("core/src/a.cpp", "core/src/b.cpp")
+        day = date(2026, 12, 21)
+        named = Commit("def5678", day, "fix(core): port-services (#440)", "", list(one), "parse_frame", 440)
+        cases = [("one file of three", [commit(day, files=one)], False),
+                 ("two files of three", [commit(day, files=two)], True),
+                 ("the slug and one file", [named], True),
+                 ("the slug in a longer word", [Commit("def5678", day, "fix: port-services-two (#440)", "", list(one), "parse_frame", 440)],
+                  False)]
+        for name, commits, landed in cases:
+            with self.subTest(name):
+                self.assertEqual(bool(self.admission(commits=commits).landed(item(line))), landed)
 
     def test_an_unreadable_trunk_or_follow_ups_config_says_nothing(self):
         down = dispatch_admit.Admission(self.cfg, None, lambda cfg, since: None, TODAY, LIMITS)

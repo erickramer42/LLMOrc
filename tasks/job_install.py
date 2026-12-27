@@ -12,6 +12,7 @@ from agent_tools import schedule_os
 REPO = Path(__file__).resolve().parent.parent
 RUN_TASKS = REPO / "scripts" / "run_tasks.py"
 ALERT = REPO / "scripts" / "pr_watch_alert.ps1"
+ALERT_PY = REPO / "scripts" / "pr_watch_alert.py"
 LOGGED_OFF = ('to run it while logged off on Windows, give the task your password once: schtasks /Change /TN '
               '"{name}" /RU <user> /RP *')
 
@@ -56,12 +57,14 @@ COMMANDS = ("pr-watch-service", "pr-watch-health", "worker-pool", "worker-pool-h
 
 
 def argv_of(job: Job, project: str, os_name: str, python: str) -> List[str]:
-    """The job's command line on one OS; on Windows pr-watch-health runs through pr_watch_alert.ps1, which shows
-    its problems as a notification."""
+    """The job's command line on one OS; pr-watch-health runs through pr_watch_alert.ps1 on Windows and
+    pr_watch_alert.py elsewhere, which show its problems as a notification (notify-send, osascript, else stderr)."""
     args = [a.replace(P, project) for a in job.args]
     if os_name == "windows" and job.args[0] == "pr-watch-health":
         return ["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File",
                 str(ALERT), "-Project", project, "-Python", python]
+    if job.args[0] == "pr-watch-health":
+        return [python, str(ALERT_PY), "--project", project, "--python", python]
     return [python, "-m", job.module, *args] if job.module else [python, str(RUN_TASKS), *args]
 
 

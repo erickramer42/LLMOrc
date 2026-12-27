@@ -110,12 +110,13 @@ The measurements M-65 to M-69: each prediction as registered, the result and the
 - Dispatcher Jobs That Finish Unattended After the Self-Recovery Fixes (M-68)
 - The Combined Local Reader on Corpus v2 (M-69)
 
-## [Measurements 70 and 71](measurements-70-71.md)
+## [Measurements 70, 71 and 77](measurements-70-71.md)
 
-The measurements M-70 and M-71: each prediction as registered, the result and the decision.
+The measurements M-70, M-71 and M-77: each prediction as registered, the result and the decision.
 
 - Dispatcher Jobs That Finish Unattended After the Intervention Fixes (M-70)
 - Releasing a Hosted-Supported Blocker From the Hand Check, on M-54's Labels (M-71)
+- The Fixed-Label Drop Test of a Delta Read, Replayed on the Stored Delta Reads (M-77)
 
 ## [Measurements 72 and after](measurements-72-on.md)
 
@@ -132,6 +133,7 @@ The measurements from M-72: each prediction as registered, the result and the de
 The measurements from M-79: each prediction as registered, the result and the decision.
 
 - A Screen of Ten Local Reviewer Models on Corpus v2 (M-79)
+- Two Quote Arms on the Combined Local Reader Against a Fresh Control on Corpus v2 (M-80)
 
 ## Measurements
 

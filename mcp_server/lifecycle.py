@@ -196,13 +196,18 @@ def stop(path: Path, cmdline: Callable[[int], Optional[str]] = lambda pid: comma
 def restart(path: Path, run: Callable = subprocess.run,
             cmdline: Callable[[int], Optional[str]] = lambda pid: command_line(pid),
             end: Callable[[int], bool] = lambda pid: kill(pid),
-            scan: Callable[[], "list[int]"] = lambda: servers()) -> "tuple[int, str]":
-    """`stop`, then start the scheduled task; (1, why) when either step failed."""
+            scan: Callable[[], "list[int]"] = lambda: servers(), scheduler=None) -> "tuple[int, str]":
+    """`stop`, then start the scheduled task (off Windows the OS scheduler's run now); (1, why) when either step failed."""
     code, said = stop(path, cmdline, end, scan)
     if code:
         return code, said
     if not WINDOWS:
-        return 1, f"{said}; start it again by hand (the scheduled task is Windows only)"
+        from agent_tools import schedule_os
+        try:
+            (scheduler or schedule_os.default_scheduler(run=run)).rerun(TASK)
+        except schedule_os.ScheduleError as exc:
+            return 1, f"{said}; could not start the job '{TASK}' ({exc}): start it by hand"
+        return 0, f"{said}; started the job '{TASK}'"
     got = run(["schtasks", "/Run", "/TN", TASK], capture_output=True, text=True)
     if got.returncode:
         return 1, f"{said}; schtasks /Run failed: {(got.stderr or got.stdout).strip()}"

@@ -108,6 +108,16 @@ class DeltaTests(PullTestCase):
                                                        "core/a.cpp", line)
         return self.fake.pull["head"]["sha"]
 
+    def edit(self, old: str, new: str) -> str:
+        """A push that rewrites a line of core/a.cpp, so the line it replaced is gone at the new head."""
+        root = self.tmp / "proj"
+        _git(root, "checkout", "-q", "-B", "fix", self.fake.pull["head"]["sha"])
+        target = root / "core" / "a.cpp"
+        target.write_text(target.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
+        _git(root, "commit", "-qam", "an edit")
+        self.fake.pull["head"]["sha"] = _git(root, "rev-parse", "HEAD")
+        return self.fake.pull["head"]["sha"]
+
     def pushed_past_a_review(self):
         """The line count of a one-line push after a reviewed full read, with the whole pull request larger."""
         first = pr_review.submit(self.board, "demo", 5, self.gh)
@@ -144,21 +154,24 @@ class DeltaTests(PullTestCase):
         cases = [("blocker", "refuted", REQUEST_CHANGES), ("blocker", "fixed", APPROVE)]
         for number, (severity, verdict, event) in enumerate(cases, start=5):
             with self.subTest(f"{severity} {verdict}"):
-                self.fake.pull["head"]["sha"] = self.head
+                self.pad()
                 self.fake.pull["labels"] = [{"name": "safety"}]
                 first = pr_review.submit(self.board, "demo", number, self.gh)
                 self.assertEqual((first["read"], first["round"]), ("full", 1))
                 self.answer(first["task_id"], [blocker(severity=severity)])
                 pr_review.review(self.board, "demo", number, self.gh)
-                self.push("int alpha = 1;\n")
+                fixed_line = "void tick() { if (count < 10) count++; else report(); }"
+                elsewhere = "int count = 0;" if verdict == "fixed" else NEW_LINE
+                (self.edit(NEW_LINE, fixed_line) if verdict == "fixed" else self.push("int alpha = 1;\n"))
                 self.fake.pull["labels"] = []
                 rec = pr_review.submit(self.board, "demo", number, self.gh)
                 self.fake.pull["labels"] = [{"name": "safety"}]
                 self.assertEqual((rec["read"], rec["delta_from"], len(rec["earlier_findings"])),
                                  ("delta", self.head, 1))
                 answer = [{"earlier": 0, "verdict": verdict, "file": "core/a.cpp",
-                           "quote": "int alpha = 1;", "reason": "alpha bounds every tick."},
-                          blocker(severity="concern", claim="tick() drops a tick at 10.")]
+                           "quote": fixed_line if verdict == "fixed" else "int alpha = 1;",
+                           "reason": "alpha bounds every tick."},
+                          blocker(severity="concern", claim="tick() drops a tick at 10.", quote=elsewhere)]
                 self.answer(rec["task_id"], answer)
                 out = pr_review.review(self.board, "demo", number, self.gh)
                 gated = COMMENT if event == APPROVE else event
@@ -166,15 +179,79 @@ class DeltaTests(PullTestCase):
                 self.assertEqual(out["review"].get("read_in_part"),
                                  [pr_review.DELTA_WHOLE] if event == APPROVE else None)
                 self.assertEqual([(f["quote"], f["why"]) for f in out["review"]["followups"]],
-                                 [(NEW_LINE, pr_rules.NO_HOLD)])
+                                 [(elsewhere, pr_rules.NO_HOLD)])
                 self.assertEqual(len(out["standing"]), 0 if event == APPROVE else 1)
                 if severity == "blocker" and verdict == "refuted":
                     out = pr_review.review(self.board, "demo", number, self.gh,
                                            refuted={pr_rules.kinds.MAX_FINDINGS: "no such line"})
                     self.assertEqual((out["review"]["event"], out["standing"]), (COMMENT, []))
-        self.assertIn("Earlier findings this push fixed or refuted:\n\n- `core/a.cpp:2`: "
+        self.assertIn("Earlier findings this push fixed or refuted:\n\n- `core/a.cpp`: "
                       "tick() stops at 10 and nothing reports the dropped ticks. Fixed: alpha "
                       "bounds every tick.", self.fake.posted[-1]["body"])
+
+    def fixed_answer(self, number: int, move, quote: str, mend=None) -> dict:
+        """The review of a delta read that answers the first read's blocker `fixed` with this quote, after the push
+        `move`; mend rewrites the blocker the first read's task stored, as an older record or another anchor."""
+        self.pad()
+        first = pr_review.submit(self.board, "demo", number, self.gh)
+        self.answer(first["task_id"], [blocker()])
+        self.first_task = first["task_id"]
+        if mend:
+            path = self.board.dir / f"{first['task_id']}.json"
+            task = json.loads(path.read_text(encoding="utf-8"))
+            task["result"]["blockers"] = [mend(b) for b in task["result"]["blockers"]]
+            path.write_text(json.dumps(task), encoding="utf-8")
+        self.assertEqual(pr_review.review(self.board, "demo", number, self.gh)["review"]["event"], REQUEST_CHANGES)
+        move()
+        rec = pr_review.submit(self.board, "demo", number, self.gh)
+        self.assertEqual((rec["read"], rec["delta_from"]), ("delta", self.head))
+        self.answer(rec["task_id"], [{"earlier": 0, "verdict": "fixed", "file": "core/a.cpp", "quote": quote,
+                                      "reason": "the count is reported at 10."}])
+        return pr_review.review(self.board, "demo", number, self.gh)
+
+    def test_a_fixed_label_drops_a_blocker_whose_quote_is_gone_and_the_fix_lies_in_the_delta(self):
+        line = "void tick() { if (count < 10) count++; else report(); }"
+        out = self.fixed_answer(5, lambda: self.edit(NEW_LINE, line), line)
+        self.assertEqual((out["review"]["event"], out["standing"]), (APPROVE, []))
+        self.assertEqual(out["review"]["review_rules"], "r22")
+        mark = self.board.peek(self.first_task)["result"]["blockers"][0]["anchor"]
+        self.assertEqual((mark["file"], mark["side"], mark["head"]), ("core/a.cpp", "new", self.head))
+
+    def test_a_fixed_label_leaves_a_blocker_whose_anchored_region_the_fix_is_outside(self):
+        line = "void tick() { if (count < 10) count++; else report(); }"
+        out = self.fixed_answer(5, lambda: self.edit(NEW_LINE, line), line, lambda f: {
+            **f, "anchor": {**f["anchor"], "hunk": [40, 1, 40, 1]}})
+        self.assertEqual((out["review"]["event"], [f["quote"] for f in out["standing"]]),
+                         (REQUEST_CHANGES, [NEW_LINE]))
+
+    def test_a_fixed_label_leaves_a_blocker_from_a_record_with_no_anchor(self):
+        line = "void tick() { if (count < 10) count++; else report(); }"
+        out = self.fixed_answer(5, lambda: self.edit(NEW_LINE, line), line,
+                                lambda f: {k: v for k, v in f.items() if k != "anchor"})
+        self.assertEqual((out["review"]["event"], [f["quote"] for f in out["standing"]]),
+                         (REQUEST_CHANGES, [NEW_LINE]))
+
+    def test_a_fixed_label_leaves_a_blocker_whose_quote_is_still_in_the_file(self):
+        out = self.fixed_answer(5, lambda: self.push("int alpha = 1;\n"), "int alpha = 1;")
+        self.assertEqual((out["review"]["event"], [f["quote"] for f in out["standing"]]),
+                         (REQUEST_CHANGES, [NEW_LINE]))
+
+    def test_a_fixed_label_leaves_a_blocker_whose_fix_is_outside_the_delta(self):
+        line = "void tick() { if (count < 10) count++; else report(); }"
+        out = self.fixed_answer(5, lambda: self.edit(NEW_LINE, line), "int count = 0;")
+        self.assertEqual((out["review"]["event"], [f["quote"] for f in out["standing"]]),
+                         (REQUEST_CHANGES, [NEW_LINE]))
+
+    def test_a_concern_still_drops_on_either_label_and_a_full_read_takes_no_delta_test(self):
+        proj = load_project("demo", self.projects)
+        finding = {"severity": "blocker", "file": "core/a.cpp", "quote": NEW_LINE, "claim": "c"}
+        answer = {"verdict": "fixed", "file": "core/a.cpp", "quote": NEW_LINE, "reason": "r"}
+        self.assertTrue(pr_rules.fix_in_delta(proj, {"read": "full", "head": self.head}, finding, answer))
+        for verdict in ("fixed", "refuted"):
+            record = {"read": "delta", "head": self.head, "delta_from": self.base,
+                      "earlier_findings": [{**finding, "severity": "concern"}]}
+            result = {"earlier": {verdict: [{**answer, "earlier": 0, "verdict": verdict}]}}
+            self.assertEqual([len(x) for x in pr_rules._earlier(record, result, proj)], [0, 1])
 
     def test_a_concern_quoting_code_unchanged_since_the_first_full_read_is_a_follow_up(self):
         root = self.tmp / "proj"

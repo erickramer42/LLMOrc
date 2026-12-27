@@ -5,13 +5,14 @@ import re
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
+from llmorch import anchor
 from llmorch.diff_reader import IDENT, code_like
 from tasks import job_guard, kinds, post_fence, pr_hand_check, pr_hosted, pr_split_claims, text_stand_in
 from tasks.board import DONE, Board, TaskError
 from tasks.projects import Project, ProjectError, _glob
 from tasks.quotes import quote_lines
 
-REVIEW_RULES = "r20"
+REVIEW_RULES = "r22"
 SETTLED_RULES = 19
 GATED = {"items_gate": "g1"}
 NO_HOLD = "a concern does not hold a review"
@@ -96,7 +97,7 @@ def plan(proj: Project, records: List[dict], head: str, state_of: Callable[[dict
     with every pre-hc5 hosted demotion undone (pr_hosted.restored), and a
     last read whose posted review stands on such a demotion, or whose hosted
     rows cannot say where a concern came from (pr_hosted.needs_review),
-    or whose review predates review rules r19 (stale_rules), gives a full read.
+    or whose review predates review rules r19 (stale_rules; r21 changes only what a delta read drops, not what a standing means), gives a full read.
     A later full read is given that last read's standing blockers as its
     earlier findings, so each holds until a read shows it fixed (_earlier);
     a standing list that cannot be read raises TaskError, so nothing is read
@@ -138,7 +139,14 @@ def _readable(record: dict) -> List[dict]:
         if not (isinstance(f, dict) and f.get("severity") in kinds.SEVERITIES
                 and all(isinstance(f.get(k), str) and f[k].strip() for k in STANDING_KEYS[1:])):
             raise TaskError(f"{where} cannot be read at entry {i}, so no later read is posted until it is mended")
-    return [{k: f[k] for k in STANDING_KEYS} for f in standing]
+    return [standing_item(f) for f in standing]
+
+
+def standing_item(finding: dict) -> dict:
+    """A finding as a record keeps it standing: its standing keys and, when the judge stored one, its
+    anchor (llmorch/anchor.py), which fix_gap reads; the read's payload takes the standing keys alone."""
+    mark = finding.get("anchor")
+    return {**{k: finding[k] for k in STANDING_KEYS}, **({"anchor": mark} if mark is not None else {})}
 
 
 def stale_rules(record: dict) -> bool:
@@ -363,15 +371,56 @@ def _changed(proj: Project, record: dict) -> Optional[Dict[str, Set[int]]]:
     return None
 
 
-def _earlier(record: dict, result: dict) -> Tuple[List[dict], List[dict]]:
+def fix_gap(proj: Project, record: dict, finding: dict, answer: dict) -> str:
+    """Why a delta read's `fixed` answer does not show an earlier blocker fixed (r21), or "" when
+    it does: the blocker's quote no longer occurs in its file at the head, and the answer's quote
+    lies in a hunk of the delta in that file. A model's label alone drops nothing; a blocker that
+    fails either test stands for a hand check. A read that is not a delta read takes no such test.
+    From r22 the blocker's anchor (the hunk the judge stored with it, llmorch/anchor.py) must also
+    have changed between the anchor's head and this one, and every line of the answer's quote lie in
+    that region as it reads at this head (anchor.carry); a blocker with no anchor stands."""
+    if record.get("read") != "delta":
+        return ""
+    head = record["head"]
+    if answer["file"] != finding["file"]:
+        return "the answer quotes another file"
+    if _spans(proj, head, finding):
+        return "the blocker's quote is still in its file"
+    try:
+        changed = touched(proj, record["delta_from"], head).get(finding["file"], set())
+    except ProjectError:
+        return "the delta cannot be read"
+    fix = _spans(proj, head, answer)
+    if not fix & changed:
+        return "the answer's quote is outside the delta's hunks"
+    mark = finding.get("anchor")
+    if not anchor.readable(mark) or mark["file"] != finding["file"]:
+        return "the blocker carries no anchor, so no region shows it fixed"
+    try:
+        moved = proj.git("diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames",
+                         mark["head"], head, "--", finding["file"])
+    except ProjectError:
+        return "the anchor's head cannot be read"
+    region = anchor.carry(moved, finding["file"], anchor.region(mark))
+    if region is None:
+        return "the blocker's anchored region did not change"
+    return "" if fix <= region else "the answer's quote lies outside the blocker's anchored region"
+
+
+def fix_in_delta(proj: Project, record: dict, finding: dict, answer: dict) -> bool:
+    return not fix_gap(proj, record, finding, answer)
+
+
+def _earlier(record: dict, result: dict, proj: Optional[Project] = None) -> Tuple[List[dict], List[dict]]:
     """(the earlier findings that stand, as items numbered past MAX_FINDINGS,
-    those that dropped with the item that dropped them)."""
+    those that dropped with the item that dropped them): a concern drops on a `fixed` or
+    `refuted` answer, a blocker only on a `fixed` one that fix_in_delta confirms."""
     verdicts = result.get("earlier") or {}
     passed = {i["earlier"]: i for v in ("fixed", "refuted") for i in verdicts.get(v, [])}
     stand, dropped = [], []
     for k, f in enumerate(record.get("earlier_findings") or []):
         item = passed.get(k)
-        if item and (item["verdict"] == "fixed" or f["severity"] == "concern"):
+        if item and (f["severity"] == "concern" or (item["verdict"] == "fixed" and fix_in_delta(proj, record, f, item))):
             dropped.append({**f, "earlier": k, "by": item})
         else:
             stand.append({**f, "finding": kinds.MAX_FINDINGS + k, "earlier": k})
@@ -445,7 +494,7 @@ def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
             unread.append({**item, "why": u["why"]})
         elif is_new(u["finding"]) and item:
             followups.append({**item, "why": NO_HOLD if u["finding"] in confirmed else f"unverified: {u['why']}"})
-    stand, dropped = _earlier(record, result)
+    stand, dropped = _earlier(record, result, proj)
     held["blockers"] += [f for f in stand if f["severity"] == "blocker"]
     for f in stand:
         if f["severity"] == "concern" and (f["file"], f["quote"]) not in {(r["file"], r["quote"]) for r in followups}:
@@ -674,7 +723,7 @@ def standing_items(view: dict, gone: List[Tuple[dict, str]], unread: Sequence[di
     refuted = {i["finding"] for i, _ in gone}
     result = view.get("result") or {}
     found = (result.get("blockers") or []) + (result.get("settled_only") or []) + (result.get("concerns") or [])
-    return [{k: f[k] for k in STANDING_KEYS} for f in found + list(unread) if f["finding"] not in refuted]
+    return [standing_item(f) for f in found + list(unread) if f["finding"] not in refuted]
 
 
 def keep(board: Board, record: dict, view: dict, rows: dict, gone: List[Tuple[dict, str]]) -> None:

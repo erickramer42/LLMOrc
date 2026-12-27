@@ -31,6 +31,7 @@ PLIST_VARS = ("PATH", "LLMORCH_PROJECTS_FILE", "LLMORCH_RECORDS_DIR")
 ENV_FILE = ".config/llmorch/env"
 UNIT_ENV = f"EnvironmentFile=-%h/{ENV_FILE}\n"
 CRON_ENV = f'set -a; [ -r "$HOME/{ENV_FILE}" ] && . "$HOME/{ENV_FILE}"; set +a; '
+CRON_COMMAND = re.compile(r"^(?:@\w+|(?:\S+\s+){5})\s*(?:sleep \d+ && )?(.*?)\s*" + re.escape(MARK))
 ENV_LINE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
 
 
@@ -322,6 +323,9 @@ def register(plans: list, os_name: str, run: Callable = subprocess.run, home: Op
             for item in plans:
                 step(["systemctl", "--user", "enable", "--now", f"{item.unit}.timer"], item.job)
     elif os_name == "linux" and which("crontab"):
+        if not which("flock") and any(" flock -n " in p.cron for p in plans):
+            raise ScheduleError("the crontab lines run under flock, which is not on PATH: install util-linux (flock), "
+                                "or register the jobs by hand without it")
         step(["crontab", "-"], "crontab", merge_cron(read_cron(run), plans))
     elif os_name == "linux":
         raise ScheduleError("neither systemctl nor crontab is on PATH: register the jobs above by hand")
@@ -461,8 +465,8 @@ class Systemd(Scheduler):
 class Crontab(Scheduler):
     """The user's crontab lines that end in the llmorch-job mark; a disabled one is the same line behind a `#`."""
 
-    def __init__(self, run: Callable = subprocess.run):
-        self.run = run
+    def __init__(self, run: Callable = subprocess.run, spawn: Callable = subprocess.Popen):
+        self.run, self.spawn = run, spawn
 
     def tasks(self) -> Dict[str, bool]:
         found: Dict[str, bool] = {}
@@ -487,7 +491,18 @@ class Crontab(Scheduler):
             raise ScheduleError(f"crontab - failed: {err}")
 
     def rerun(self, name: str) -> None:
-        raise ScheduleError(f"cron has no run now for {name!r}: run its command from crontab -l by hand")
+        for line in read_cron(self.run).splitlines():
+            if cron_name(line) == name:
+                found = CRON_COMMAND.match(line.lstrip("#").strip())
+                if not found:
+                    raise ScheduleError(f"the crontab line of {name!r} has no command to run: run it by hand")
+                try:
+                    self.spawn(["sh", "-c", found.group(1)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, start_new_session=True)
+                except OSError as exc:
+                    raise ScheduleError(f"cannot run {name!r} from its crontab line: {exc}") from None
+                return
+        raise ScheduleError(f"cron has no run now for {name!r}: no crontab line is marked with it")
 
 
 class Launchd(Scheduler):
