@@ -1,9 +1,10 @@
 """`dispatch fix <pr>` on an open pull request no job record holds and no ended job's branch matches: once a review item holds at its head, a record adopts it and the fix round starts from there (ADR-0143)."""
 
+import re
 import time
 from typing import List, Optional, Union
 
-from agent_tools import lane_config, lane_status, lanes, owner
+from agent_tools import lane_config, lane_open, lane_status, lanes, owner
 from tasks import dispatch_end, dispatch_state
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import Hub, HubError
@@ -17,6 +18,22 @@ def item_id(number: int) -> str:
 
 
 LANES_UNREAD = (lane_config.LaneConfigError, lane_status.LaneStatusError, owner.OwnerError, OSError, ValueError)
+ENDED = re.compile(r"\b(closed|cleared)\b", re.I)
+
+
+def ended(proj, row: lanes.Row) -> bool:
+    """The row's Status cell reads closed or cleared and nothing running: the session is gone, so a worktree left
+    behind (its commit minutes old) is not a live lane. A worktree no row names has no such cell, and a project with no
+    board configured has none to read: both answer False, so lanes.busy judges the row as before. A configured board
+    that cannot be read raises."""
+    status = row.status
+    if status.lane == lanes.NO_ROW:
+        return False
+    try:
+        cell = lane_open.status_text(proj, status.lane, status.task)
+    except lane_config.NoBoard:
+        return False
+    return bool(ENDED.search(cell)) and not lane_open.BUSY.search(cell)
 
 
 def holding(proj, number: int, branch: str) -> Optional[str]:
@@ -32,7 +49,7 @@ def holding(proj, number: int, branch: str) -> Optional[str]:
         on = (bool(branch and row.status.tree and row.status.tree.branch == branch)
               or bool(row.pr and row.pr["number"] == number)
               or any(int(n) == number for n in lane_status.PR_REF.findall(row.status.task)))
-        if on and lanes.busy(row, now, hours, top):
+        if on and not ended(proj, row) and lanes.busy(row, now, hours, top):
             who = "an unnamed worktree" if row.status.lane == lanes.NO_ROW else f"lane {row.status.lane}"
             return f"{who} holds {branch or f'#{number}'}"
     return None

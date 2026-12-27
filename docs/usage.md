@@ -41,7 +41,7 @@ A corpus run names the reviewer model with `LLMORCH_LOCAL_READER_COMBINED=1 pyth
 --manifest docs/fixtures/corpus_v2.json run --fixture all --reviewer-model gpt-oss:20b`; each record stamps it
 under `models_used`. Ollama's `/api/chat` takes `num_ctx` 24576 per request; its `/v1` endpoint ignores it,
 so make a variant once: `printf 'FROM gpt-oss:20b\nPARAMETER num_ctx 24576\n' > Modelfile.ctx24k`, then
-`ollama create gpt-oss-20b-ctx24k -f Modelfile.ctx24k`.
+`ollama create gpt-oss-20b-ctx24k -f Modelfile.ctx24k`. The same two steps, not run, for each 12 GB model of [M-79](decisions/measurements-79-on.md): `mimo-v2.6:9b` to `mimo-v2.6-9b-ctx24k`, `qwen3.5:9b` to `qwen3.5-9b-ctx24k`, `ministral-3:14b` to `ministral-3-14b-ctx24k`, `granite4.2:8b` to `granite4.2-8b-ctx24k`.
 
 ## MCP server
 
@@ -177,7 +177,7 @@ in the `pool` entry, its own ledger key; it posts nothing, keeps a record per
 merge and a dated digest, and sends one inbox line when it finds anything
 ([ADR-0080](decisions/task-board-workers.md#adr-0080-each-commit-merged-to-the-main-line-gets-one-cold-read-through-the-side-route)).
 
-Scheduled jobs: each command below prints its job for one OS (`--os windows|linux|macos`, default this one: the task XML and its `schtasks /Create /XML` line, a systemd user service and timer with a crontab line, or a launchd plist) and runs nothing; `--apply` registers it on this machine through `agent_tools/schedule_os.py`, as `services-install` does (ADR-0174):
+Scheduled jobs: each command below prints its job for one OS (`--os windows|linux|macos`, default this one: the task XML and its `schtasks /Create /XML` line, a systemd user service and timer with a crontab line, or a launchd plist) and runs nothing; `--apply` registers it on this machine through `agent_tools/schedule_os.py`, as `services-install` does (ADR-0174). Off Windows `--apply` first writes `~/.config/llmorch/env` (mode 600) with this shell's `PATH` and `LLMORC_GH_TOKEN`, `LLMORCH_PROJECTS_FILE` and `LLMORCH_RECORDS_DIR` when set, over what the file held (a rerun from a shell without the token keeps the stored one; a value with a single quote or a line break is refused): a systemd unit reads it as `EnvironmentFile=`, a crontab line sources it before its command, and a launchd plist carries `PATH` and the two file variables as `EnvironmentVariables`, never the token; off Windows the review account's token falls back to this file, as it falls back to the stored user environment on Windows:
 
 ```sh
 python -m tasks pr-watch-service --project <name> --install [--os <os>] [--apply]       # llmorch pr-watch <name>, every 5 minutes, with --drafts

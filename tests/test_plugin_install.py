@@ -6,8 +6,9 @@ import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from plugin import check, clients, install
+from plugin import check, clients, install, settings_hooks
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TOY = REPO_ROOT / "examples" / "toy"
@@ -127,7 +128,7 @@ class InstallTests(unittest.TestCase):
         self.assertEqual({k: (v["file"], v["llmorch"]) for k, v in done["mcp"].items()},
                          {"gemini-settings": (".gemini/settings.json", "created"), "codex-toml": (".codex/config.toml", "created")})
         self.assertFalse((self.repo / ".mcp.json").exists())
-        want = {"command": "python", "args": [json.loads(self.read(".gemini/settings.json"))
+        want = {"command": settings_hooks.interpreter(), "args": [json.loads(self.read(".gemini/settings.json"))
                                               ["mcpServers"]["llmorch"]["args"][0]],
                 "env": {"LLMORCH_PROJECTS_FILE": self.projects.resolve().as_posix()}}
         self.assertTrue(want["args"][0].endswith("/mcp_server"))
@@ -153,7 +154,7 @@ class InstallTests(unittest.TestCase):
         self.assertTrue(raw.startswith(mine.replace("\n", "\r\n").rstrip("\r\n")))
         servers = tomllib.loads(raw)
         self.assertEqual((servers["model"], servers["mcp_servers"]["other"]), ("m", {"command": "x"}))
-        self.assertEqual(servers["mcp_servers"]["llmorch"]["command"], "python")
+        self.assertEqual(servers["mcp_servers"]["llmorch"]["command"], settings_hooks.interpreter())
 
     def test_a_toml_file_the_install_cannot_extend_is_refused_and_nothing_is_written(self):
         entry = clients.toml_block({"command": "python", "args": ["a"]})
@@ -261,12 +262,38 @@ class CheckTests(unittest.TestCase):
                  for s in install.manifest()["skills"]]
         argvs = check.shell_commands([install.render(t, "../llmorch", "p") for t in texts])
         self.assertEqual([a[2] for a in argvs], ["pre-land", "precheck", "review"])
+        self.assertEqual({a[0] for a in argvs}, {shutil.which(settings_hooks.interpreter())})
         fixture = json.loads(check.FIXTURE.read_text(encoding="utf-8"))
         right = {"results": [{"outcome": f["expect"]} for f in fixture["findings"]]}
         self.assertEqual(check.expect(fixture, right), [])
         wrong = {"results": [{"outcome": "kept"} for _ in fixture["findings"]]}
         self.assertEqual(check.expect(fixture, wrong), ["finding 1: kept, expected quote", "finding 2: kept, expected hedge"])
         self.assertEqual(check.expect(fixture, {"results": []}), ["0 outcomes for 3 findings"])
+
+    def test_skills_rendered_for_python3_name_it_and_check_runs_it_as_written(self):
+        text = (install.PLUGIN_DIR / "skills/precheck/SKILL.md").read_text(encoding="utf-8")
+        rendered = install.render(text, "../llmorch", "p", python="python3")
+        self.assertIn("python3 ../llmorch/agent_tools precheck", rendered)
+        self.assertNotIn("{python}", rendered)
+        seen = []
+        argvs = check.shell_commands([rendered], lambda w: seen.append(w) or f"/usr/bin/{w}")
+        self.assertEqual((seen, argvs[0][:3]), (["python3"], ["/usr/bin/python3", "../llmorch/agent_tools", "precheck"]))
+        quoted = install.render(text, "../llmorch", "p", python="/opt/py 3/python3")
+        self.assertIn('"/opt/py 3/python3" ../llmorch/agent_tools precheck', quoted)
+        self.assertEqual(check.shell_commands([quoted], lambda w: w)[0][0], "/opt/py 3/python3")
+
+    def test_check_fails_naming_an_interpreter_that_is_not_on_path(self):
+        rendered = install.render("python {llmorch}/agent_tools precheck --help", "../llmorch", "p")
+        with self.assertRaisesRegex(check.CheckFailed, "names python, which is not on PATH, so it cannot start"):
+            check.shell_commands([rendered], lambda w: None)
+        with self.assertRaisesRegex(check.CheckFailed, "the mcp-json MCP entry names python3, which is not on PATH"):
+            check.resolve("python3", "the mcp-json MCP entry", lambda w: None)
+
+    def test_the_mcp_entry_names_the_interpreter_resolved_at_install(self):
+        spec = install.manifest()
+        with mock.patch.object(settings_hooks, "interpreter", return_value="python3"):
+            entry = install.mcp_entry(spec, "../llmorch", "p", install.projects_path())
+        self.assertEqual((entry["command"], entry["args"]), ("python3", ["../llmorch/mcp_server"]))
 
 
 if __name__ == "__main__":

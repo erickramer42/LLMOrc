@@ -809,7 +809,8 @@ class InstallTests(unittest.TestCase):
                 if os_name != "windows":
                     self.assertIn(f"--- {file}", text)
         cron = "\n".join(svc.install("demo", 8775, False, mock.Mock(), os_name="linux"))
-        self.assertIn("*/10 * * * * cd ", cron)
+        self.assertIn("*/10 * * * * set -a; ", cron)
+        self.assertIn("set +a; cd ", cron)
         self.assertIn("flock -n /tmp/llmorch-gh-webhook-demo.lock", cron)
 
 

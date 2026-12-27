@@ -15,6 +15,10 @@ class LaneConfigError(Exception):
     """The config is missing or cannot be used; the message names the fix."""
 
 
+class NoBoard(LaneConfigError):
+    """The config configures no board at all (as against a board that is malformed or cannot be read)."""
+
+
 def load(proj) -> dict:
     """The project's lanes.json, checked: a template with {lane} and {task}, and a board."""
     if proj.profile is None:
@@ -52,7 +56,7 @@ def board(config: dict, name: str = "lanes.json") -> dict:
     """The config's board section, checked."""
     section = config.get("board")
     if not isinstance(section, dict):
-        raise LaneConfigError(f"{name} has no board: add one with {', '.join(BOARD_KEYS)}")
+        raise NoBoard(f"{name} has no board: add one with {', '.join(BOARD_KEYS)}")
     missing = [k for k in BOARD_KEYS if k not in section]
     if missing:
         raise LaneConfigError(f"{name}: board lacks {', '.join(missing)}")

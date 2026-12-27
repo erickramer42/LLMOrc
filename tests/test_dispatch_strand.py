@@ -313,6 +313,15 @@ class Prune(Repos):
         old = self.judge(rec, now=time.time() + 8 * DAY, days=7)[branch]
         self.assertTrue(old.delete, old.why)
 
+    def test_a_stand_in_for_an_unreadable_record_keeps_its_branch(self):
+        branch, tree = self.branch(commits=0)
+        git(tree, "push", "-q", "origin", f"HEAD:refs/heads/{branch}")
+        stand_in = self.record(branch, tree, state="unreadable")
+        verdict = self.judge(stand_in)[branch]
+        self.assertFalse(verdict.delete)
+        self.assertIn("live job", verdict.why)
+        self.assertNotEqual(self.holds(self.origin, branch), "")
+
     def test_the_keeps_each_say_why(self):
         live, live_tree = self.branch("live", back=True)
         opened, opened_tree = self.branch("opened", back=True)
