@@ -239,6 +239,30 @@ def index_problems(root: Path) -> list:
 CHECKS = (number_problems, status_problems, supersede_problems, index_problems)
 
 
+def cite_warnings(root: Path) -> list:
+    """Warnings for the staged lines of the measurement files: a cited figure its linked entry does not state, an SE sum
+    that its counts do not give. Printed, never a failure."""
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    from agent_tools import measure
+    try:
+        diff = subprocess.run(["git", "-C", str(root), "diff", "--cached", "-U0", "--no-color", "-M", "--", FOLDER],
+                              capture_output=True, text=True, encoding="utf-8").stdout
+    except OSError:
+        return []
+    out = []
+    for path, found in sorted(measure.parse_diff(diff).items()):
+        name = path.rsplit("/", 1)[-1]
+        target = root / path
+        if not (path.startswith(f"{FOLDER}/measurements-") and name.endswith(".md") and target.is_file()):
+            continue
+        added = {n for n, _ in found.added}
+        for ident, _, lo, hi in measure.entries(read(target)):
+            if ident.startswith("M-") and any(lo <= n <= hi for n in added):
+                out += [f"{path} {w}" for w in measure.cite_warnings(root, ident, added)]
+    return out
+
+
 def main(argv=None) -> int:
     args = sys.argv[1:] if argv is None else argv
     staged = "--staged" in args
@@ -252,6 +276,9 @@ def main(argv=None) -> int:
     problems = [p for check in CHECKS for p in check(root)] + measurement_problems(root, staged, trunk)
     for problem in problems:
         print(problem)
+    if staged:
+        for warning in cite_warnings(root):
+            print(f"warning: {warning}")
     if problems:
         return 1
     print("adr: every number once, a Status on each, supersede links agree, measurements registered, the index matches")
