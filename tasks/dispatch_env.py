@@ -181,6 +181,23 @@ def build(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
     return files
 
 
+READ_TOOLS_MATCHER = "Read|Glob|Grep"
+
+
+def read_settings(cfg: Config, folder: Path, run: Callable = subprocess.run) -> Path:
+    """A read-only reader's settings file, written into its run folder: a PreToolUse hook runs deny_commands on Read, Glob
+    and Grep with one rule that refuses a path outside the working folder (a missing path is the folder itself)."""
+    root = resolve(cfg, run)
+    args = f'--project {cfg.project} --projects-file "{cfg.projects_file.as_posix()}"'
+    hooks = [h for h in settings_hooks.wanted(root.as_posix(), args, True, False, matcher=READ_TOOLS_MATCHER)
+             if h.script == "deny_commands"]
+    data, _ = settings_hooks.merge({}, hooks)
+    data["env"] = {job_guard.ENV: str(dispatch_deny.write_read_only(folder / "read_deny.json"))}
+    path = folder / "read_settings.json"
+    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    return path
+
+
 def guard(cfg: Config, tree: Path, files: Files, run: Callable = subprocess.run) -> None:
     """The job's worktree set to run the push guard build wrote; EnvError, which starts no client, when it cannot be."""
     if not isinstance(files.hooks, Path):

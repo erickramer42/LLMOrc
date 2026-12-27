@@ -123,6 +123,37 @@ class DenyRules(unittest.TestCase):
     def ids(self, rules, tool, command):
         return [r.id for r in deny_rules.hits(rules, {"tool_name": tool, "tool_input": {"command": command}})]
 
+    def test_a_read_only_reader_s_read_glob_and_grep_outside_its_worktree_are_refused(self):
+        tree = self.root / "tree"
+        (tree / "src").mkdir(parents=True)
+        cfg = make_config(self.root)
+        reader = deny_rules.load_rules(dispatch_deny.write_read_only(self.root / "reader.json"))
+        coding = deny_rules.load_rules(dispatch_deny.write(cfg, self.root / "coding.json"))
+        coding_safety = deny_rules.load_rules(dispatch_deny.write(cfg, self.root / "safety.json", safety=True))
+        outside = str(self.root / "elsewhere.txt")
+        for tool, key in [("Read", "file_path"), ("Glob", "path"), ("Grep", "path")]:
+            for path, refused in [(outside, True), ("../elsewhere.txt", True), (str(tree / ".." / "x"), True),
+                                  (str(tree / "src" / "a.py"), False), ("src/a.py", False)]:
+                call = {"tool_name": tool, "cwd": str(tree), "tool_input": {key: path}}
+                with self.subTest(tool=tool, path=path):
+                    self.assertEqual(bool(deny_rules.hits(reader, call)), refused)
+                    self.assertEqual(deny_rules.hits(coding, call), [])
+                    self.assertEqual(deny_rules.hits(coding_safety, call), [])
+        for tool, inside in [("Glob", True), ("Grep", True), ("Read", False)]:
+            with self.subTest(missing=tool):
+                call = {"tool_name": tool, "cwd": str(tree), "tool_input": {}}
+                self.assertEqual(not deny_rules.hits(reader, call), inside)
+
+    def test_read_settings_hook_only_the_read_tools_and_name_the_one_rule_file(self):
+        cfg = make_config(self.root)
+        path = dispatch_env.read_settings(cfg, self.root / "run")
+        data = json.loads(path.read_text(encoding="utf-8"))
+        groups = data["hooks"]["PreToolUse"]
+        self.assertEqual([g["matcher"] for g in groups], ["Read|Glob|Grep"])
+        self.assertIn("deny_commands.py", groups[0]["hooks"][0]["command"])
+        named = Path(next(iter(data["env"].values())))
+        self.assertEqual([r.id for r in deny_rules.load_rules(named)], ["read-in-worktree"])
+
     def test_each_rule_hits_its_forms_in_bash_and_powershell(self):
         _, rules = self.rules()
         for command, rule, tools in [(c, r, ("Bash", "PowerShell")) for c, r in HIT] + [(c, r, ("Bash",)) for c, r in HIT_BASH]:
