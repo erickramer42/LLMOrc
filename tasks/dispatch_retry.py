@@ -13,6 +13,7 @@ from tasks import (
     dispatch_end,
     dispatch_gate,
     dispatch_job,
+    dispatch_late,
     dispatch_readback,
     dispatch_resume,
     dispatch_run,
@@ -370,6 +371,10 @@ def resume(cfg: Config, item: str, records: List[dict], popen: Callable = subpro
 
 def answer(cfg: Config, item: str, text: str, records: List[dict], popen: Callable = subprocess.Popen) -> str:
     """A new round of an item that ended on a question, in its own worktree with the person's answer in the brief. At a closed start gate the answer is kept on the record and `fill` starts it first."""
+    live = dispatch_state.latest(records, item)
+    if live is not None and live["state"] == "running" and text.strip():
+        if kept := dispatch_late.add(cfg, live, text):
+            return kept
     rec, note, fields = _answer_args(item, text, records)
     return _new_round(cfg, rec, popen, note, "answer", **fields)
 

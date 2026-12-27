@@ -677,7 +677,7 @@ def fix_lead(cfg: Config, rec: dict) -> Tuple[str, ...]:
 def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int] = None,
            run: Callable = subprocess.run, now: Optional[datetime] = None) -> str:
     """The brief rendered for the lane: from the item's text for a task, from the pull request for a fix; the project's task note is in both while it lasts."""
-    gate = gate_note(cfg, now)
+    gate = "\n\n".join(x for x in (gate_note(cfg, now), dispatch_state.told_brief(rec)) if x)
     if pr is not None:
         return brief.build(proj, lane, pr=pr, only=rec.get("only") or None,
                            note="\n\n".join(part for part in (rec.get("owner_note") or "", gate, dispatch_docs.note(cfg, rec)) if part),
