@@ -62,7 +62,7 @@ def judge(cfg: Config, records: List[dict], hub: Hub, branch: str, stamp: int, r
     recs = [r for r in records if r.get("branch") == branch]
     if not recs:
         return Verdict(branch, False, "kept: no job record, not a dispatcher branch")
-    if any(r["state"] in ("running", "queued") or r.get("queued") for r in recs):
+    if any(r["state"] in ("running", "queued", "unreadable") or r.get("queued") for r in recs):
         return Verdict(branch, False, "kept: a live job")
     try:
         merged, opened, heads = _pulls(hub, recs, branch)

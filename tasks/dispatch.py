@@ -312,15 +312,31 @@ def _new(cfg: Config, item: dispatch_queue.Item, records: List[dict], batch: Opt
     return dispatch_batch.enter(rec, batch or "", records)
 
 
-def sweep(cfg: Config, records: List[dict], hub: Optional[Hub], notify: Optional[dispatch_run.Notify], say: Say,
-          run: Callable = subprocess.run) -> None:
-    """A merged or closed pull request lets its worktree go and is reported as landed, also one a job's own check or an event
-    marked merged or closed; a pull request is read once however many records share it, and no branch is deleted."""
+def read_pulls(hub: Hub, records: List[dict]) -> dict:
+    """The state GitHub gives each pull request of the records a sweep would read (None when it cannot be read)."""
     seen: dict = {}
+    for rec in records:
+        if rec["state"] not in ENDED and rec.get("pr") and rec["pr"] not in seen:
+            try:
+                seen[rec["pr"]] = hub.view(rec["pr"])["state"]
+            except HubError:
+                seen[rec["pr"]] = None
+    return seen
+
+
+def sweep(cfg: Config, records: List[dict], hub: Optional[Hub], notify: Optional[dispatch_run.Notify], say: Say,
+          run: Callable = subprocess.run, read: Optional[dict] = None) -> None:
+    """A merged or closed pull request lets its worktree go and is reported as landed, also one a job's own check or an event
+    marked merged or closed; a pull request is read once however many records share it, and no branch is deleted.
+    `read` is the states read earlier, outside a lock: with it the sweep makes no GitHub call, and a pull request not in it is
+    left for the next sweep."""
+    seen: dict = {} if read is None else dict(read)
     for rec in records:
         if rec.get("undisposed") and rec["state"] in ("merged", "closed") and notify:
             dispatch_retry.dispose(cfg, rec, rec["state"], notify, say, run, records)
         elif hub is not None and rec["state"] not in ENDED and rec.get("pr"):
+            if rec["pr"] not in seen and read is not None:
+                seen[rec["pr"]] = None
             if rec["pr"] not in seen:
                 try:
                     seen[rec["pr"]] = hub.view(rec["pr"])["state"]
@@ -343,13 +359,15 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
            hub: Optional[Hub] = None, run: Callable = subprocess.run, waiting: Optional[Callable] = None,
            as_json: bool = False) -> None:
     """The job lines; as_json prints one JSON array of the records those lines are about (each with age_min and restart) and
-    sends what the sweep says to stderr, so stdout parses. The sweep reads and disposes under the start lock, so a fix round
-    started meanwhile is in the records that decide whether a worktree is in use."""
+    sends what the sweep says to stderr, so stdout parses. GitHub is read before the start lock (a start waits on that lock
+    only 30 s); the records are read again under it and the sweep disposes from those, so a fix round started meanwhile is in
+    the records that decide whether a worktree is in use, and no write comes from the earlier read."""
+    pulls = read_pulls(hub, dispatch_state.read_all(cfg.state_dir)) if hub else None
     with dispatch_state.start_lock(cfg.state_dir) if hub else contextlib.nullcontext():
         records = dispatch_state.read_all(cfg.state_dir)
         dispatch_state.reap_lost(cfg.state_dir, records, alive)
         if hub:
-            sweep(cfg, records, hub, None, (lambda text: print(text, file=sys.stderr)) if as_json else say, run)
+            sweep(cfg, records, hub, None, (lambda text: print(text, file=sys.stderr)) if as_json else say, run, pulls)
     now = datetime.now().astimezone()
     waiting = waiting or dispatch_gate.reader(cfg)
     stuck = {id(r) for r in records if (r["state"] in ("blocked", "stopped", "question") or (r["state"] == "unfinished" and r.get("prepare_stale")))
