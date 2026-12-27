@@ -127,6 +127,12 @@ The measurements from M-72: each prediction as registered, the result and the de
 - The UI-Copy Reviewer Prompt Rerun With a Flag That Names the Problem (M-75)
 - The Combined Local Reader With a Plain Count Claim and Gates That Read the Base Files on Corpus v2 (M-76)
 
+## [Measurements 77 and after](measurements-77-on.md)
+
+The measurements from M-77: each prediction as registered, the result and the decision.
+
+- A Screen of Ten Local Reviewer Models on Corpus v2 (M-77)
+
 ## Measurements
 
 The eval harness runs ADR-0002's measurements; each module's `--help` lists its subcommands.
