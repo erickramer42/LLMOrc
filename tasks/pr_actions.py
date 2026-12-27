@@ -26,6 +26,7 @@ STEPS = (
      "decide what its reason names, then release the hold (pr-hold --release)"),
     ("held:", REVIEWER, "release the hold or act on its reason"),
     (DRAFT_IDLE, AUTHOR, "mark it ready for review"),
+    ("skipped: no pool read", AUTHOR, "wait for the fix round's push, or settle the confirmed blocker"),
     ("fetch:", REVIEWER, "fetch its head into the clone"),
     ("blocked: refused text", AUTHOR, "remove the refused text the review names"),
     ("checks failed", AUTHOR, "fix the failed checks and push"),
