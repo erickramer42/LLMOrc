@@ -38,6 +38,14 @@ class Docs(NamedTuple):
     timeout_min: int = 5
 
 
+class SafetyRead(NamedTuple):
+    """dispatch.safety_read: the delta cold read of a safety pull request at each push (tasks/dispatch_safety_read.py)."""
+    on: bool = False
+    model: str = "opus"
+    max_cost_usd: float = 5.0
+    timeout_min: int = 30
+
+
 class Pool(NamedTuple):
     size: int
     build_dirs: Tuple[str, ...]
@@ -100,6 +108,7 @@ class Config(NamedTuple):
     area_trees: bool = False
     warm_pool: Optional[Pool] = None
     run_in: Optional[dispatch_iso.RunIn] = None
+    safety_read: Optional[SafetyRead] = None
 
     def budget(self, key: str) -> Optional[float]:
         return dict(self.budgets).get(key)
@@ -378,10 +387,24 @@ def _admission(value, name: str) -> Tuple[bool, Optional[str]]:
     return value.get("done_when", False), value.get("max_size")
 
 
+def _safety_read(value, name: str) -> Optional[SafetyRead]:
+    """The safety_read block, checked; None when it is absent."""
+    if value is None:
+        return None
+    number = (lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0)
+    if (not isinstance(value, dict) or set(value) - set(SafetyRead._fields) or not isinstance(value.get("on", False), bool)
+            or not re.fullmatch(r"[\w.\[\]-]+", str(value.get("model", "opus"))) or not number(value.get("max_cost_usd", 5.0))
+            or not (isinstance(value.get("timeout_min", 30), int) and number(value.get("timeout_min", 30)))):
+        raise DispatchError(f"project {name!r}: dispatch.safety_read takes \"on\": true or false, \"model\": the client's model "
+                            "name, \"max_cost_usd\": a number above 0 and \"timeout_min\": a whole number above 0")
+    return SafetyRead(value.get("on", False), str(value.get("model", "opus")), float(value.get("max_cost_usd", 5.0)),
+                      value.get("timeout_min", 30))
+
+
 def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: Optional[Path] = None) -> Config:
     keys = ("client", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
             "budgets", "prices", "fix_rounds", "round_cap", "branch_keep_days", "resume_max", "max_open", "batch_max", "per_area", "fold_parts", "fold_files", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "quiet_hours", "task_note",
-            "pause_fill", "prepare", "admission", "fix_models", "fix_step_from", "rerun", "docs", "area_trees", "warm_pool", "run_in")
+            "pause_fill", "prepare", "admission", "fix_models", "fix_step_from", "rerun", "docs", "area_trees", "warm_pool", "run_in", "safety_read")
     name = proj.name
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client", "settings_flag"} <= set(entry):
         raise DispatchError(f"project {name!r}: dispatch takes client, settings_flag, worktree_root and optional {', '.join(k for k in keys if k not in ('worktree_root', 'client', 'settings_flag'))}")
@@ -407,7 +430,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
     per_area, area_limits = _per_area(entry, name)
     rerun, rerun_cwd = _rerun(entry.get("rerun"), name)
     return Config(
-        run_in=run_in,
+        run_in=run_in, safety_read=_safety_read(entry.get("safety_read"), name),
         done_when=done_when, max_size=max_size, fix_models=_models(entry.get("fix_models"), name),
         fix_step_from=_count(entry, "fix_step_from", 2, name), rerun=rerun, rerun_cwd=rerun_cwd, docs=_docs(entry.get("docs"), name),
         project=name, arm=arm, merge_method=method, owner=proj.owner, cold_wait_min=_count(entry, "cold_wait_min", 120, name),
