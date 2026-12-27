@@ -5,13 +5,14 @@ import re
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
+from llmorch import anchor
 from llmorch.diff_reader import IDENT, code_like
 from tasks import job_guard, kinds, post_fence, pr_hand_check, pr_hosted, pr_split_claims, text_stand_in
 from tasks.board import DONE, Board, TaskError
 from tasks.projects import Project, ProjectError, _glob
 from tasks.quotes import quote_lines
 
-REVIEW_RULES = "r21"
+REVIEW_RULES = "r22"
 SETTLED_RULES = 19
 GATED = {"items_gate": "g1"}
 NO_HOLD = "a concern does not hold a review"
@@ -138,7 +139,14 @@ def _readable(record: dict) -> List[dict]:
         if not (isinstance(f, dict) and f.get("severity") in kinds.SEVERITIES
                 and all(isinstance(f.get(k), str) and f[k].strip() for k in STANDING_KEYS[1:])):
             raise TaskError(f"{where} cannot be read at entry {i}, so no later read is posted until it is mended")
-    return [{k: f[k] for k in STANDING_KEYS} for f in standing]
+    return [standing_item(f) for f in standing]
+
+
+def standing_item(finding: dict) -> dict:
+    """A finding as a record keeps it standing: its standing keys and, when the judge stored one, its
+    anchor (llmorch/anchor.py), which fix_gap reads; the read's payload takes the standing keys alone."""
+    mark = finding.get("anchor")
+    return {**{k: finding[k] for k in STANDING_KEYS}, **({"anchor": mark} if mark is not None else {})}
 
 
 def stale_rules(record: dict) -> bool:
@@ -367,7 +375,10 @@ def fix_gap(proj: Project, record: dict, finding: dict, answer: dict) -> str:
     """Why a delta read's `fixed` answer does not show an earlier blocker fixed (r21), or "" when
     it does: the blocker's quote no longer occurs in its file at the head, and the answer's quote
     lies in a hunk of the delta in that file. A model's label alone drops nothing; a blocker that
-    fails either test stands for a hand check. A read that is not a delta read takes no such test."""
+    fails either test stands for a hand check. A read that is not a delta read takes no such test.
+    From r22 the blocker's anchor (the hunk the judge stored with it, llmorch/anchor.py) must also
+    have changed between the anchor's head and this one, and every line of the answer's quote lie in
+    that region as it reads at this head (anchor.carry); a blocker with no anchor stands."""
     if record.get("read") != "delta":
         return ""
     head = record["head"]
@@ -379,7 +390,21 @@ def fix_gap(proj: Project, record: dict, finding: dict, answer: dict) -> str:
         changed = touched(proj, record["delta_from"], head).get(finding["file"], set())
     except ProjectError:
         return "the delta cannot be read"
-    return "" if _spans(proj, head, answer) & changed else "the answer's quote is outside the delta's hunks"
+    fix = _spans(proj, head, answer)
+    if not fix & changed:
+        return "the answer's quote is outside the delta's hunks"
+    mark = finding.get("anchor")
+    if not anchor.readable(mark) or mark["file"] != finding["file"]:
+        return "the blocker carries no anchor, so no region shows it fixed"
+    try:
+        moved = proj.git("diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames",
+                         mark["head"], head, "--", finding["file"])
+    except ProjectError:
+        return "the anchor's head cannot be read"
+    region = anchor.carry(moved, finding["file"], anchor.region(mark))
+    if region is None:
+        return "the blocker's anchored region did not change"
+    return "" if fix <= region else "the answer's quote lies outside the blocker's anchored region"
 
 
 def fix_in_delta(proj: Project, record: dict, finding: dict, answer: dict) -> bool:
@@ -698,7 +723,7 @@ def standing_items(view: dict, gone: List[Tuple[dict, str]], unread: Sequence[di
     refuted = {i["finding"] for i, _ in gone}
     result = view.get("result") or {}
     found = (result.get("blockers") or []) + (result.get("settled_only") or []) + (result.get("concerns") or [])
-    return [{k: f[k] for k in STANDING_KEYS} for f in found + list(unread) if f["finding"] not in refuted]
+    return [standing_item(f) for f in found + list(unread) if f["finding"] not in refuted]
 
 
 def keep(board: Board, record: dict, view: dict, rows: dict, gone: List[Tuple[dict, str]]) -> None:

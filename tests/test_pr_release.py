@@ -12,7 +12,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from llmorch import config, hosted_check  # noqa: E402
+from llmorch import anchor, config, hosted_check  # noqa: E402
 from llmorch.decisions import SUFFIX  # noqa: E402
 from tasks import kinds, pr_hand_check, pr_hosted, pr_release, pr_review, pr_rules, pr_verify, pr_watch  # noqa: E402
 from tasks.pr_review import REQUEST_CHANGES  # noqa: E402
@@ -195,7 +195,7 @@ class DecisionTests(unittest.TestCase):
             with self.subTest(name):
                 record = {"hosted": {"items": [{**ROW, **row}]}}
                 got = [pr_release.decide(record, [item], PATTERNS, lambda b, f=facts: f, False, v)[0]["released"]
-                       for v in pr_release.RELEASES]
+                       for v in (*pr_release.OLD_RELEASES, pr_release.RELEASE_VERSION)]
                 self.assertEqual(tuple(got), want)
         with self.assertRaisesRegex(ValueError, "no release version rl0"):
             pr_release.decide({"hosted": {"items": [ROW]}}, [BLOCKER], PATTERNS, lambda b: FACTS, False, "rl0")
@@ -297,6 +297,55 @@ class DecisionTests(unittest.TestCase):
                                  ("Ticks are likely dropped.", False)]:
             with self.subTest(reason):
                 self.assertEqual(decided({"reason": reason})["released"], released)
+
+
+class AnchorTests(unittest.TestCase):
+    """rl6 (M-71): the hosted quote must lie in the blocker's anchored hunk as well as near its quote."""
+
+    PADDED = TEXT + "".join(f"int pad{n} = {n};\n" for n in range(5)) + "int spare = count + 1;\n"
+    MARK = anchor.find(DIFF, "core/a.cpp", NEW_LINE, "a" * 40)
+
+    def decided(self, quote, facts, version=pr_release.RL6):
+        row = {**ROW, "quote": quote, "version": hosted_check.HOSTED_CHECK_VERSION}
+        [out] = pr_release.decide({"hosted": {"items": [row]}}, [BLOCKER], PATTERNS, lambda b: facts, False, version)
+        return out
+
+    def test_the_judge_s_anchor_is_the_hunk_that_holds_the_blocker_s_quote(self):
+        self.assertEqual(self.MARK, {"file": "core/a.cpp", "side": "new", "hunk": [1, 1, 1, 2], "lines": [2, 2],
+                                     "head": "a" * 40})
+
+    def test_padding_near_the_blocker_s_quote_but_outside_its_hunk_is_refused(self):
+        facts = FACTS._replace(texts={"core/a.cpp": self.PADDED}, anchor=self.MARK)
+        self.assertTrue(self.decided("int spare = count + 1;", facts, pr_release.RELEASE_VERSION)["released"])
+        got = self.decided("int spare = count + 1;", facts)
+        self.assertFalse(got["released"], got)
+        self.assertIn("near the blocker's quote but outside its anchored hunk, lines 1 to 2", got["held"])
+        got = self.decided(f"{NEW_LINE}\nint pad0 = 0;", facts)
+        self.assertFalse(got["released"], got)
+        self.assertIn("runs past the end of the blocker's anchored hunk", got["held"])
+
+    def test_a_hosted_quote_in_the_anchored_hunk_releases(self):
+        got = self.decided(NEW_LINE, FACTS._replace(texts={"core/a.cpp": self.PADDED}, anchor=self.MARK))
+        self.assertTrue(got["released"], got)
+        self.assertEqual((got["file"], got["line"]), ("core/a.cpp", 2))
+
+    def test_a_record_with_no_anchor_or_another_shape_fails_closed(self):
+        cases = [("a record from before the anchor", None, "carries no anchor"),
+                 ("an anchor of another file", {**self.MARK, "file": "core/b.cpp"}, "carries no anchor"),
+                 ("an anchor with no head", {k: v for k, v in self.MARK.items() if k != "head"}, "carries no anchor"),
+                 ("an anchor on the before side", {**self.MARK, "side": anchor.OLD}, "before side alone")]
+        for name, mark, held in cases:
+            with self.subTest(name):
+                got = self.decided(NEW_LINE, FACTS._replace(anchor=mark))
+                self.assertFalse(got["released"], got)
+                self.assertIn(held, got["held"])
+
+    def test_the_blocker_s_quote_must_start_once_in_a_hunk_of_the_diff_at_this_head(self):
+        twice = FACTS._replace(texts={"core/a.cpp": TEXT + NEW_LINE + "\n"}, anchor=self.MARK)
+        self.assertIn("exactly once", self.decided(NEW_LINE, twice)["held"])
+        moved = DIFF.replace("@@ -1 +1,2 @@\n int count = 0;\n+", "@@ -1 +1 @@\n-int count = 1;\n+int count = 0;\n ")
+        unchanged = FACTS._replace(checked=moved, anchor=self.MARK)
+        self.assertIn("no hunk of the diff at this head", self.decided(NEW_LINE, unchanged)["held"])
 
 
 class ReleaseFlowTests(PullTestCase):
