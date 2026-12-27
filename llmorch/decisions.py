@@ -6,6 +6,8 @@ import re
 from pathlib import Path
 from typing import List, NamedTuple, Optional, Tuple
 
+from llmorch.data_fence import mark as fence
+
 DECISIONS_VERSION = "dc1"
 SUFFIX = "+decisions-" + DECISIONS_VERSION
 KINDS = ("file", "board")
@@ -117,10 +119,6 @@ def strip(text: str) -> str:
     """The text without the decisions section a question carries: a debate carries the project's
     decisions once, in its own static section, and the proposal stays the author's text."""
     return SECTION_SHAPE.sub("", text)
-
-
-def fence(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
 def load(rule: Optional[Rule]) -> Decisions:

@@ -1,0 +1,216 @@
+diff --git a/core/include/ecuio/plugin.h b/core/include/ecuio/plugin.h
+index dc896bf8f..5b681fd5c 100644
+--- a/core/include/ecuio/plugin.h
++++ b/core/include/ecuio/plugin.h
+@@ -901,7 +901,8 @@ typedef struct ecuio_plugin_operation_timing {
+     uint32_t step_pause_ms;
+     uint32_t retry_ms; /* 0: the module's P2* */
+     uint32_t closing_settle_ms;
+-    uint32_t reserved[4];
++    uint32_t closing_hold_ms;
++    uint32_t reserved[3];
+ } ecuio_plugin_operation_timing_t;
+ 
+ /* One step of a plan: a range of the module's memory. POD, 88 bytes. */
+@@ -1002,6 +1003,8 @@ static_assert(offsetof(ecuio_plugin_operation_timing_t, retry_ms) == 24,
+ static_assert(offsetof(ecuio_plugin_operation_timing_t, closing_settle_ms) ==
+                   28,
+               "plugin operation timing closing_settle_ms offset is ABI");
++static_assert(offsetof(ecuio_plugin_operation_timing_t, closing_hold_ms) == 32,
++              "plugin operation timing closing_hold_ms offset is ABI");
+ static_assert(sizeof(ecuio_plugin_operation_step_t) == 88,
+               "ecuio_plugin_operation_step_t size is ABI");
+ static_assert(offsetof(ecuio_plugin_operation_step_t, chunk) == 32,
+diff --git a/core/src/core_operation.cpp b/core/src/core_operation.cpp
+index 77924a943..f75b71563 100644
+--- a/core/src/core_operation.cpp
++++ b/core/src/core_operation.cpp
+@@ -406,6 +406,8 @@ void arm(ecuio_session_t* s, session_run& o, const plan& p,
+     o.closing_left_us = 0;
+     o.closing_keep_us = 0;
+     o.closing_floor_us = 0;
++    o.closing_hold_from_us = o.closing_hold_next_us = 0;
++    o.closing_hold_done = false;
+     o.ask = ecuio_operation::closing_ask::none;
+     o.closing_woken = false;
+     for (ecuio_operation::module_closing& m : o.mods) {
+diff --git a/core/src/operation_plan.h b/core/src/operation_plan.h
+index 5dcde1230..0823fb990 100644
+--- a/core/src/operation_plan.h
++++ b/core/src/operation_plan.h
+@@ -129,6 +129,7 @@ struct plan {
+     uint32_t step_pause_ms = 0;
+     uint32_t retry_ms = 0;
+     uint32_t closing_settle_ms = 0;
++    uint32_t closing_hold_ms = 0;
+     bool has_flash = false;
+     flash writes;
+     std::vector<closing_step> closing;
+diff --git a/core/src/operation_session.h b/core/src/operation_session.h
+index 1ad4cdd70..c08b4f41a 100644
+--- a/core/src/operation_session.h
++++ b/core/src/operation_session.h
+@@ -69,7 +69,7 @@ enum class own_step : uint8_t {
+     tried /* the leave still goes */
+ };
+ 
+-enum class closing_ask : uint8_t { none, wake, clear, read };
++enum class closing_ask : uint8_t { none, wake, clear, read, hold };
+ 
+ enum class closing_next : uint8_t {
+     wake,
+@@ -170,6 +170,9 @@ struct session_run {
+     int64_t closing_left_us = 0;
+     int64_t closing_keep_us = 0;
+     int64_t closing_floor_us = 0;
++    int64_t closing_hold_from_us = 0;
++    int64_t closing_hold_next_us = 0;
++    bool closing_hold_done = false;
+     closing_ask ask = closing_ask::none;
+     bool closing_woken = false;
+     bool got_read = false;
+diff --git a/core/src/plugin_operation_getters.cpp b/core/src/plugin_operation_getters.cpp
+index ff81ca891..73be7d702 100644
+--- a/core/src/plugin_operation_getters.cpp
++++ b/core/src/plugin_operation_getters.cpp
+@@ -206,6 +206,7 @@ ecuio_plugin_operation_timing(const ecuio_plugin_t* plugin, uint32_t operation,
+     t.step_pause_ms = p->step_pause_ms;
+     t.retry_ms = p->retry_ms;
+     t.closing_settle_ms = p->closing_settle_ms;
++    t.closing_hold_ms = p->closing_hold_ms;
+     *out = t;
+     return ECUIO_OK;
+ }
+diff --git a/core/src/plugin_operations.cpp b/core/src/plugin_operations.cpp
+index 0d40f83ab..3eb45bd05 100644
+--- a/core/src/plugin_operations.cpp
++++ b/core/src/plugin_operations.cpp
+@@ -624,6 +624,15 @@ void read_pauses(const Value& op, plan& out)
+         out.closing_settle_ms = ms_of(*settle, 0, kClosingSettleMaxMs,
+                                       what + "'s closing_settle_ms");
+     }
++    if (const Value* hold = op.find("closing_hold_ms")) {
++        if (op.find("closing") == nullptr ||
++            !ecuio_operation::programming_of(out)) {
++            refuse(*hold, what + "'s closing_hold_ms follows a programming "
++                                 "plan's closing: it has none");
++        }
++        out.closing_hold_ms =
++            ms_of(*hold, 0, kClosingSettleMaxMs, what + "'s closing_hold_ms");
++    }
+     if (const Value* retry = op.find("retry_ms")) {
+         out.retry_ms =
+             ms_of(*retry, kEntryWaitMinMs, kRetryMaxMs, what + "'s retry_ms");
+@@ -732,7 +741,7 @@ plan read_operation(const Value& op, const conversation& c)
+               {"id", "kind", "title", "ecu", "level", "ident", "kernel",
+                "flash", "steps", "leave", "entry_wait_ms", "settle_ms",
+                "unlock_pause_ms", "step_pause_ms", "retry_ms", "closing",
+-               "closing_settle_ms"},
++               "closing_settle_ms", "closing_hold_ms"},
+               "an operation");
+     plan out;
+     out.id = id_of(required(op, "id", "an operation"), "an operation's id");
+diff --git a/core/src/request_operation_closing.h b/core/src/request_operation_closing.h
+index 07bd0866f..163bea5ca 100644
+--- a/core/src/request_operation_closing.h
++++ b/core/src/request_operation_closing.h
+@@ -56,7 +56,7 @@ constexpr uint8_t kClosingCleanReads = 2;
+ inline bool closing_done(const session_run& o)
+ {
+     return o.closing_at >= o.p->closing.size() && !o.closing_aside &&
+-           !o.closing_out;
++           !o.closing_out && (o.p->closing_hold_ms == 0 || o.closing_hold_done);
+ }
+ 
+ inline ecuio_talk_offer offer_talk_to(session_run& o, ecuio_request_engine* e,
+diff --git a/core/src/request_operation_closing_modules.h b/core/src/request_operation_closing_modules.h
+index 18d7abede..04d6bef22 100644
+--- a/core/src/request_operation_closing_modules.h
++++ b/core/src/request_operation_closing_modules.h
+@@ -70,8 +70,10 @@ inline void closing_module_told(session_run& o, uint32_t m, closing_ask a,
+         d.due_us = now_us + kClosingAgainUs;
+     } else if (a == closing_ask::clear) {
+         closing_cleared(d, r, now_us);
+-    } else {
++    } else if (a == closing_ask::read) {
+         closing_read(o, d, r, now_us);
++    } else {
++        o.closing_hold_next_us = now_us + kClosingAgainUs;
+     }
+ }
+ 
+@@ -429,6 +431,33 @@ inline void closing_summary(const ecuio_session_t* s, const session_run& o,
+     }
+ }
+ 
++/* true while the run's module is still asked 10 01 after the closing */
++inline bool closing_hold(ecuio_session_t* s, session_run& o,
++                         ecuio_request_engine* e, int64_t now_us)
++{
++    const int64_t hold_us = int64_t{o.p->closing_hold_ms} * 1000;
++    if (o.closing_hold_done || hold_us == 0 || o.own == own_step::none ||
++        module_part_written(s, o, e, o.channel)) {
++        o.closing_hold_done = true;
++        return false;
++    }
++    if (o.closing_hold_from_us == 0) {
++        o.closing_hold_from_us = now_us;
++    }
++    if (now_us - o.closing_hold_from_us >= hold_us) {
++        o.closing_hold_done = true;
++        return false;
++    }
++    if (now_us >= o.closing_hold_next_us &&
++        offer_talk_to(
++            o, e, o.channel,
++            closing_request(kClosingWake, 2, ecuio_talk_kind::session),
++            now_us) == ecuio_talk_offer::taken) {
++        o.ask = closing_ask::hold;
++    }
++    return true;
++}
++
+ /* true while a closing step is out or due */
+ inline bool closing_due(ecuio_session_t* s, session_run& o,
+                         ecuio_request_engine* e, int64_t now_us)
+@@ -481,7 +510,7 @@ inline bool closing_due(ecuio_session_t* s, session_run& o,
+         log_closing(s, o, "sent to every module");
+         ++o.closing_at;
+     }
+-    return o.out;
++    return o.out || closing_hold(s, o, e, now_us);
+ }
+ 
+ } // namespace ecuio_operation
+diff --git a/python/havne/_ecuio.py b/python/havne/_ecuio.py
+index 9e657c3f9..bbff31110 100644
+--- a/python/havne/_ecuio.py
++++ b/python/havne/_ecuio.py
+@@ -1973,7 +1973,8 @@ ecuio_plugin_operation_timing_t._fields_ = [
+     ('step_pause_ms', c_uint32),
+     ('retry_ms', c_uint32),
+     ('closing_settle_ms', c_uint32),
+-    ('reserved', (c_uint32 * 4)),
++    ('closing_hold_ms', c_uint32),
++    ('reserved', (c_uint32 * 3)),
+ ]
+ ecuio_plugin_page_t._fields_ = [
+     ('struct_size', c_uint32),
+diff --git a/schema/plugin-manifest.schema.json b/schema/plugin-manifest.schema.json
+index cde8d83e6..d8f7d7e48 100644
+--- a/schema/plugin-manifest.schema.json
++++ b/schema/plugin-manifest.schema.json
+@@ -461,6 +461,13 @@
+           "minimum": 0,
+           "maximum": 60000
+         },
++        "closing_hold_ms": {
++          "title": "Closing hold",
++          "description": "How long in milliseconds, 0 to 60000 (0: none), the plan's module is still asked 10 01 every 500 ms after the closing, before the session's reads go on, so none restarts on a module still settling. Only on a programming plan with \"closing\".",
++          "type": "integer",
++          "minimum": 0,
++          "maximum": 60000
++        },
+         "retry_ms": {
+           "title": "Retry",
+           "description": "How long in milliseconds a request answered busy (21), or a seed answered with its delay (37), is sent again, 25 to 60000; left out, the module's P2*.",

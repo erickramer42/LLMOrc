@@ -6,12 +6,12 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from llmorch.diff_reader import IDENT, code_like
-from tasks import job_guard, kinds, pr_hand_check, pr_hosted, pr_split_claims, text_stand_in
+from tasks import job_guard, kinds, post_fence, pr_hand_check, pr_hosted, pr_split_claims, text_stand_in
 from tasks.board import DONE, Board, TaskError
 from tasks.projects import Project, ProjectError, _glob
 from tasks.quotes import quote_lines
 
-REVIEW_RULES = "r20"
+REVIEW_RULES = "r21"
 SETTLED_RULES = 19
 GATED = {"items_gate": "g1"}
 NO_HOLD = "a concern does not hold a review"
@@ -96,7 +96,7 @@ def plan(proj: Project, records: List[dict], head: str, state_of: Callable[[dict
     with every pre-hc5 hosted demotion undone (pr_hosted.restored), and a
     last read whose posted review stands on such a demotion, or whose hosted
     rows cannot say where a concern came from (pr_hosted.needs_review),
-    or whose review predates review rules r19 (stale_rules; r20 changes only what a delta read drops, not what a standing means), gives a full read.
+    or whose review predates review rules r19 (stale_rules; r21 changes only what a delta read drops, not what a standing means), gives a full read.
     A later full read is given that last read's standing blockers as its
     earlier findings, so each holds until a read shows it fixed (_earlier);
     a standing list that cannot be read raises TaskError, so nothing is read
@@ -364,7 +364,7 @@ def _changed(proj: Project, record: dict) -> Optional[Dict[str, Set[int]]]:
 
 
 def fix_gap(proj: Project, record: dict, finding: dict, answer: dict) -> str:
-    """Why a delta read's `fixed` answer does not show an earlier blocker fixed (r20), or "" when
+    """Why a delta read's `fixed` answer does not show an earlier blocker fixed (r21), or "" when
     it does: the blocker's quote no longer occurs in its file at the head, and the answer's quote
     lies in a hunk of the delta in that file. A model's label alone drops nothing; a blocker that
     fails either test stands for a hand check. A read that is not a delta read takes no such test."""
@@ -552,18 +552,19 @@ def body_lines(rows: dict, line_of) -> List[str]:
     new = [f for f in rows["followups"] if (f["file"], f["quote"]) not in seen]
     if new:
         out += ["", "Follow-ups (these do not hold this review):", ""]
-        out += [f"- `{_where(f, line_of)}`: {f['claim']} ({f['why']})" for f in new]
+        out += [post_fence.item(_where(f, line_of), f["claim"], f" ({f['why']})") for f in new]
     if len(new) < len(rows["followups"]):
         out += ["", f"Follow-ups found again from the last review: "
                     f"{len(rows['followups']) - len(new)}, listed at {link}"]
     if rows.get("unread_quotes"):
         out += ["", "Blockers whose quote the board could not read at this head (each holds this "
                     "review):", ""]
-        out += [f"- `{f['file']}`: {f['claim']} ({f['why']})" for f in rows["unread_quotes"]]
+        out += [post_fence.item(f["file"], f["claim"], f" ({f['why']})") for f in rows["unread_quotes"]]
     if rows["dropped"]:
         out += ["", "Earlier findings this push fixed or refuted:", ""]
-        out += [f"- `{_where(f, line_of)}`: {f['claim']} {f['by']['verdict'].capitalize()}: "
-                f"{f['by']['reason']}" for f in rows["dropped"]]
+        out += [post_fence.item(_where(f, line_of), f["claim"],
+                                f" {f['by']['verdict'].capitalize()}: {f['by']['reason']}")
+                for f in rows["dropped"]]
     return out
 
 

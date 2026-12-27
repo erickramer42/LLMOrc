@@ -142,6 +142,7 @@ def record(records: Path, project: str, number: int, head: str, held: TextHeld) 
         "findings": [{"line": f.line, "rule": f.rule, "text": f.text, "fix": f.fix} for f in held.findings],
         "text": held.text, "digest": digest(held.text), **({"standing": held.standing} if held.standing else {}),
         **({"over": held.over} if held.over is not None else {}),
+        **({"items": [dict(i) for i in held.items]} if held.items is not None else {}),
         **({"review_rules": held.rules} if held.rules else {})}
     _write(records, data)
     return note

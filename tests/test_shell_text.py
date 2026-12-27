@@ -29,6 +29,10 @@ ALLOWED = [
     "grep -rn eval \"don't\" src",
     "bash scripts/land.sh -c \"don't\"",
 ]
+ALLOWED_WRITTEN = [
+    "sed -n '/[/]/p' f", "awk '/\"/ {print $1}' f", "git log > out.txt; wc -l out.txt", "echo ok > out.txt; cat out.txt",
+    "echo 'git push --force origin x' > b.md; bash scripts/land.sh --body-file b.md",
+]
 ALLOWED_BASH = [
     "git commit -m \"say \\\"git push -f\\\" never\"",
     "cat <<EOF > notes.txt\nlist: --no-verify, sed -i, git push --force\nEOF",
@@ -74,6 +78,10 @@ HIDDEN_BASH = [
     "awk '{ print | \"" + FORCE + "\" }' f", "awk 'BEGIN { \"" + FORCE + "\" | getline }'",
     "awk -F: -v a=1 'BEGIN { system(\"" + FORCE + "\") }'", "echo '" + FORCE + "' | while read l; do bash -c \"$l\"; done",
     "echo a | xargs -I{} python -c 'import os; os.system(\"" + FORCE + "\")'", "echo '" + FORCE + "' > x.sh; ./x.sh",
+    "sed -n '/[/]/e " + FORCE + "' f", "sed -n '/[^]/]/e " + FORCE + "' f", "sed 's/[/]/" + FORCE + "/e' f",
+    "awk '/\"/ {system(\"" + FORCE + "\")}' f", "awk '/\"/ {print | \"" + FORCE + "\"}' f",
+    "echo '" + FORCE + "' > x.sh; bash -o pipefail x.sh", "echo '" + FORCE + "' > x.sh; bash < x.sh",
+    "echo '" + FORCE + "' > x.sh; timeout 60 bash x.sh", "echo '" + FORCE + "' > x.sh; cat x.sh | bash",
 ]
 HIDDEN_POWERSHELL = [
     "echo a` #; " + FORCE, "echo ${x #}; " + FORCE, "Start-Process bash -ArgumentList '-c','" + FORCE + "'",
@@ -222,7 +230,7 @@ class ShellTextTests(CoordCase):
         return [r.id for r in deny_rules.hits(self.rules, {"tool_name": tool, "tool_input": {"command": command}})]
 
     def test_quoted_text_comments_and_non_shell_heredocs_trip_no_rule(self):
-        for tool, commands in (("Bash", ALLOWED + ALLOWED_BASH), ("PowerShell", ALLOWED + ALLOWED_POWERSHELL)):
+        for tool, commands in (("Bash", ALLOWED + ALLOWED_BASH + ALLOWED_WRITTEN), ("PowerShell", ALLOWED + ALLOWED_POWERSHELL)):
             for command in commands:
                 with self.subTest(command, tool=tool):
                     self.assertEqual(self.hit(tool, command), [])

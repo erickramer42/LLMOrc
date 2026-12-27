@@ -19,7 +19,7 @@ from agent_tools import affected  # noqa: E402
 from tasks import projects, repro_runner, verify_run  # noqa: E402
 from test_repro_runner import git  # noqa: E402
 
-INSTRUCTIONS_SHA = "f179c2327dc4c12e"
+INSTRUCTIONS_SHA = "d60e0d84c4ffb0ae"
 PROBE_TEXT = "import unittest\n"
 PROJ = projects.Project(name="demo", root=Path("repo"))
 FAKE_CLI = """\
@@ -50,7 +50,7 @@ seen = {k: os.environ.get(k) for k in ("CLAUDECODE", "LLMORC_GH_TOKEN", "NO_PROX
 system = open(sys.argv[2], encoding="utf-8").read()
 print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "num_turns": 3,
                   "total_cost_usd": 0.42, "result": json.dumps({"seen": seen,
-                  "system_starts": system[:16], "prompt_has_subject": "BEGIN DATA\\nfeat: x" in prompt})}))
+                  "system_starts": system[:16], "prompt_has_subject": "\\nfeat: x\\n<<<END DATA " in prompt})}))
 """
 
 
@@ -181,7 +181,7 @@ class CommandTests(unittest.TestCase):
     def test_the_worker_instructions_are_pinned_to_their_version(self):
         self.assertEqual((verify_run.VERIFY_VERSION,
                           hashlib.sha256(verify_run.INSTRUCTIONS.encode("utf-8")).hexdigest()[:16]),
-                         ("vr3", INSTRUCTIONS_SHA))
+                         ("vr4-fence", INSTRUCTIONS_SHA))
 
 
 HEAD = "import unittest\n\n\n"

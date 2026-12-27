@@ -1,4 +1,4 @@
-"""Tests of M-77's count of the fixed answers that review rules r20 turns into holds."""
+"""Tests of M-77's count of the fixed answers that review rules r21 turns into holds."""
 
 import clean_env  # noqa: F401  # isort: skip
 import sys

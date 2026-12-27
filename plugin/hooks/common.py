@@ -34,7 +34,7 @@ def load(ns: argparse.Namespace) -> CoordinationRule:
     """The project's coordination rule; raises ProjectError naming the fix."""
     try:
         project = projects.load_project(ns.project, projects_file(ns))
-    except (OSError, ValueError) as exc:
+    except Exception as exc:
         raise ProjectError(f"cannot read {projects_file(ns)}: {exc}") from None
     if project.coordination is None:
         raise NoCoordinationBlock(f"project {ns.project!r} has no coordination block: add one to "

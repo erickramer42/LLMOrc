@@ -200,7 +200,7 @@ MOVE_WORD = re.compile(r"(?<![\w./-])(?:cd|pushd|popd)(?![\w./-])")
 GIT_VARIABLE = re.compile(r"(?i:GIT_\w*\+?=)|GIT_\w")
 ENV_GIT = re.compile(r"(?i)env:GIT_")
 ASSIGNMENT_WORD = re.compile(r"[A-Za-z_]\w*\+?=")
-OPAQUE = {"source", ".", "eval"}
+OPAQUE = {"source", ".", "eval", "alias"}
 GIT_WORD = re.compile(r"(?<![\w.-])git(?![\w.-])")
 OTHER_MOVE = re.compile(r"(?i)(?<![\w./-])(?:set-location|sl|chdir|push-location|pop-location)(?![\w./-])")
 
@@ -306,7 +306,7 @@ def _unfollowed(words: List[str]) -> bool:
 
 
 def _opaque(words: List[str], powershell: bool) -> bool:
-    """A command whose effect the check cannot read from its words: a sourced script or eval, or a command word built
+    """A command whose effect the check cannot read from its words: a sourced script, eval or alias, or a command word built
     from a variable (a PowerShell $name = value assignment aside)."""
     if powershell:
         return words[0] == "." or "$" in words[0] and not ("=" in words[0] or len(words) > 1 and words[1].endswith("="))
@@ -489,7 +489,7 @@ class _Walk:
     def step(self, step: Step) -> bool:
         """Reads one command, by the words the shell reads from it (quotes taken out, so c''d is cd and g''it is git);
         False when the check cannot follow it: a bash backslash, a PowerShell env:GIT_ variable, a command word built
-        from a variable, a sourced script or eval, or a cd spelled with quotes."""
+        from a variable, a sourced script, eval or alias, or a cd spelled with quotes."""
         segment = step.text
         if not step.joined:
             self.fresh.clear()
@@ -515,7 +515,7 @@ class _Walk:
         if inner is None:
             return False
         if not ({"git"} | MOVES) & set(inner) and not any(GIT_WORD.search(w) or MOVE_WORD.search(w) for w in inner) \
-                and not re.search(r"(?i)[(){}`]|GIT_", segment):
+                and not re.search(r"(?i)[(){}`]|GIT_", segment) and not any("GIT_" in w.upper() for w in inner):
             self.forget()
             return True
         if "\\" in segment or ({"git"} | MOVES) & set(inner[len(words):]):

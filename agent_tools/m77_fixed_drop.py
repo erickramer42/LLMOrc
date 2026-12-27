@@ -1,4 +1,4 @@
-"""M-77's count of the earlier blockers a stored delta read answered fixed that review rules r20 would hold, by git alone."""
+"""M-77's count of the earlier blockers a stored delta read answered fixed that review rules r21 would hold, by git alone."""
 
 import json
 import re

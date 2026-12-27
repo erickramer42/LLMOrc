@@ -1,0 +1,106 @@
+diff --git a/app/qml/LogPage.qml b/app/qml/LogPage.qml
+index 27538eb77..cad8d40f4 100644
+--- a/app/qml/LogPage.qml
++++ b/app/qml/LogPage.qml
+@@ -2,7 +2,10 @@
+ // Testing: render verified manually; the arbId column by the smoke
+ //          recipe's "Frames + arbId column" row (docs/testing.md). The
+ //          role names this delegate binds are pinned by
+-//          BridgeTest.FrameRoleNamesMatchLogPageBindings.
++//          BridgeTest.FrameRoleNamesMatchLogPageBindings. Oldest-first
++//          follow: manual smoke — while mock:// streams, scroll up by
++//          drag, wheel and scroll bar (the view holds), then "Latest"
++//          or scrolling to the end resumes following.
+ 
+ import QtQuick
+ import QtQuick.Controls
+@@ -96,7 +99,48 @@ Pane {
+                 clip: true
+                 model: QtTune.model          // FrameSortProxy over the bridge's FrameListModel
+ 
+-                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
++                // Oldest-first reads as a tail: new rows land at the
++                // bottom, and the view follows them while it's at the
++                // end. Scrolling up stops following; scrolling back to
++                // the end, or "Latest", resumes it. Newest-first needs no
++                // follow, since new rows land at the top.
++                property bool follow: true
++                readonly property bool tailing: !QtTune.model.newestFirst
++
++                // Position first, then follow: positioning cancels a flick
++                // still coasting, and that flick's movementEnded would
++                // otherwise clear follow before the view reaches the end.
++                function jumpToLatest() {
++                    positionViewAtEnd()
++                    follow = true
++                }
++                // Named, so Qt.callLater folds a burst of frames into one
++                // reposition per event-loop turn. Re-checks follow: a
++                // scroll may have started since the call was queued.
++                function followTail() { if (follow) jumpToLatest() }
++
++                onCountChanged: {
++                    if (count === 0) follow = true   // cleared or new session
++                    else if (tailing && follow) Qt.callLater(frameList.followTail)
++                }
++                // User scrolling decides. Following stops as a drag, flick
++                // or wheel starts, or the next frame would pull the view
++                // back to the end; where the scroll comes to rest decides
++                // whether it resumes. positionViewAtEnd emits neither.
++                onMovementStarted: follow = false
++                onMovementEnded: follow = atYEnd
++
++                Connections {
++                    target: QtTune.model
++                    function onNewestFirstChanged() {
++                        if (frameList.tailing) Qt.callLater(frameList.jumpToLatest)
++                    }
++                }
++
++                ScrollBar.vertical: ScrollBar {
++                    policy: ScrollBar.AsNeeded
++                    onPressedChanged: frameList.follow = !pressed && frameList.atYEnd
++                }
+ 
+                 delegate: RowLayout {
+                     width: frameList.width
+@@ -157,6 +201,16 @@ Pane {
+                     color: Theme.textDim
+                 }
+             }
++
++            // Resumes following after a scroll up; on a phone there's
++            // no scroll bar to drag back down
++            ThemedButton {
++                anchors { right: parent.right; bottom: parent.bottom; margins: 12 }
++                z: 3
++                visible: frameList.tailing && !frameList.follow && frameList.count > 0
++                text: qsTr("Latest ↓")
++                onClicked: frameList.jumpToLatest()
++            }
+         }
+     }
+ }
+diff --git a/app/qttunebridge.cpp b/app/qttunebridge.cpp
+index 828d9bed4..45213fdee 100644
+--- a/app/qttunebridge.cpp
++++ b/app/qttunebridge.cpp
+@@ -299,6 +299,9 @@ QtTuneBridge::QtTuneBridge(QObject* parent)
+         // inside the 3 s dim threshold and the span emission is one
+         // signal for the whole model.
+         m_signalModel->refreshAges();
++        // Drop count at tick rate rather than per frame; onFrame also
++        // queues a report as it drops (at most one pending).
++        notifyDropped();
+         if (!m_stagingBuffer.empty()) {
+             m_signalModel->updateValues(m_stagingBuffer);
+             m_stagingBuffer.clear();
+@@ -609,8 +612,6 @@ void QtTuneBridge::handleFrameInternal(const qttune_frame_t* frame)
+     ++m_guiNotifyCount;
+     emit frameCountChanged();
+     emit notifyCountChanged(m_guiNotifyCount);
+-
+-    notifyDropped();
+ }
+ 
+ void QtTuneBridge::notifyDropped()

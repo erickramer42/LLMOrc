@@ -206,7 +206,7 @@ class DeltaTests(PullTestCase):
         line = "void tick() { if (count < 10) count++; else report(); }"
         out = self.fixed_answer(5, lambda: self.edit(NEW_LINE, line), line)
         self.assertEqual((out["review"]["event"], out["standing"]), (APPROVE, []))
-        self.assertEqual(out["review"]["review_rules"], "r20")
+        self.assertEqual(out["review"]["review_rules"], "r21")
 
     def test_a_fixed_label_leaves_a_blocker_whose_quote_is_still_in_the_file(self):
         out = self.fixed_answer(5, lambda: self.push("int alpha = 1;\n"), "int alpha = 1;")
