@@ -110,10 +110,10 @@ jobs:
         run: pip install .
       - name: Syntax check
         run: python -m py_compile $(ls llmorch/*.py) orchestrator.py $(ls eval_harness/*.py) $(ls tests/*.py) $(ls tasks/*.py) $(ls plugin/*.py) $(ls plugin/hooks/*.py)
-      - name: Regression tests
-        run: python -m unittest discover -s tests -v
       - name: A job registered, listed, disabled and removed with the real launchctl
         run: python scripts/scheduler_smoke.py launchd
+      - name: Regression tests
+        run: python -m unittest discover -s tests -v
 
   docs:
     needs: changes
