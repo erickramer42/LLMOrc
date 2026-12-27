@@ -14,7 +14,13 @@ class CiTriggers(unittest.TestCase):
         block = re.search(r"^on:\r?\n((?:[ \t]+.*\n|\r?\n)+)", text, re.M)
         self.assertIsNotNone(block, "ci.yml needs a block-form on: with push and pull_request keys, so a branch list fits")
         keys = re.findall(r"^  (\w+):", block.group(1), re.M)
-        self.assertEqual(keys, ["push", "pull_request"])
+        self.assertEqual(keys, ["push", "pull_request", "schedule"])
+        self.assertRegex(block.group(1), r"schedule:\s+- cron: '17 3 \* \* \*'")
+        self.assertIn('if [ "$EVENT" = schedule ]; then', text)
+        self.assertIn(
+            "printf 'code=false\\nimage=false\\ndashboard=false\\nportability=true\\n'", text
+        )
+        self.assertIn("github.event_name == 'schedule' || needs.changes.outputs.portability == 'true'", text)
         branches = re.search(r"push:\s+branches:\s*\[([^\]]*)\]", block.group(1))
         self.assertIsNotNone(branches, "push needs branches: [dev, main]: a bare push trigger runs CI twice on a pull request branch")
         self.assertEqual(sorted(x.strip() for x in branches.group(1).split(",")), ["dev", "main"])

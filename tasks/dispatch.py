@@ -20,6 +20,7 @@ from tasks import (
     dispatch_drop,
     dispatch_end,
     dispatch_env,
+    dispatch_fill_holds,
     dispatch_fold,
     dispatch_gate,
     dispatch_hc,
@@ -113,7 +114,7 @@ def show_plan(cfg: Config, records: List[dict], say: Say, free: Optional[float],
     items, problems = queue.items, queue.problems
     entries, have = dispatch_queue.plan(items, records, cfg.max_jobs, cfg.max_open, free, cfg.min_free_gb,
                                         dispatch_state.live, machine(cfg), cfg.batch_max, admit, queue.known, queue.landed, cfg.areas(),
-                                        dispatch_fold.caps(cfg))
+                                        dispatch_fold.caps(cfg), dispatch_fill_holds.read(cfg))
     for e in entries:
         tags = " ".join(w for w in ("trunk" if e.item.trunk else "", "safety" if e.item.safety else "", f"area={e.item.area}" if e.item.area else "",
                                            f"after={e.item.after}" if e.item.after else "", f"size={e.item.size}" if e.item.size else "") if w)
@@ -164,7 +165,7 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
                 return 0
             queue = queue_of(cfg)
             dispatch_batch_run.settle(cfg, records, queue.items, hub, notify or notifier(cfg), say, _waits_retry(records),
-                                      queue.landed, queue.known, admission.hold)
+                                      queue.landed, queue.known, admission.hold, run)
             _skip_stale(cfg, records, say, notify, run, free, machine, admission)
         free_now = free()
         entries = show_plan(cfg, records, say, free_now, machine, admission.hold)
@@ -195,7 +196,7 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
         except dispatch_job.JobError as exc:
             say(f"fill starts nothing: the trunk could not be fetched ({exc})")
             return 0
-        held = dispatch_prepare.check(cfg, run) or dispatch_canary.gate(cfg, run, popen)
+        held = _start_gate(cfg, run, popen, notify or notifier(cfg))
         if held:
             say(f"fill starts nothing: {held}")
             return 0
@@ -207,6 +208,17 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
                 say(f"fill starts nothing: {exc}")
                 return 0
             return _launch(cfg, ready, records, say, popen)
+
+
+def _start_gate(cfg: Config, run: Callable, popen: Callable, notify: Callable) -> Optional[str]:
+    """Why a fill starts nothing, from prepare or its canary, or None. A lost or failed canary that keeps fills held is a
+    fill hold: shown in status and told to the coordinator once (dispatch_fill_holds)."""
+    held = dispatch_prepare.check(cfg, run)
+    if held:
+        return held
+    held = dispatch_canary.gate(cfg, run, popen)
+    dispatch_fill_holds.canary(cfg, held, dispatch_canary.read(cfg), notify)
+    return held
 
 
 def _launch(cfg: Config, ready: List[dispatch_queue.Entry], records: List[dict], say: Say, popen: Callable) -> int:
@@ -284,7 +296,8 @@ def _skip_stale(cfg: Config, records: List[dict], say: Say, notify, run: Callabl
     while True:
         queue = queue_of(cfg)
         entries, _ = dispatch_queue.plan(queue.items, records, cfg.max_jobs, cfg.max_open, free(), cfg.min_free_gb, dispatch_state.live,
-                                         machine(cfg), cfg.batch_max, admission.hold, queue.known, queue.landed, cfg.areas(), dispatch_fold.caps(cfg))
+                                         machine(cfg), cfg.batch_max, admission.hold, queue.known, queue.landed, cfg.areas(), dispatch_fold.caps(cfg),
+                                         dispatch_fill_holds.read(cfg))
         hit = next(((e.item, why) for e in entries if e.blocker is None
                     and (why := dispatch_stale.reason(cfg, e.item, records, run) or admission.landed(e.item))), None)
         if hit is None:
@@ -385,6 +398,7 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
         restart = dispatch_retry.restart_command(cfg, r) if id(r) in stuck else ""
         say(f"{r['item']} {r['kind']}{r['round']} {r['state']} {'#' + str(r['pr']) if r.get('pr') else '-'} "
             f"{int(age.total_seconds() // 60)}m" + (f" denied {r['denials']}" if r.get("denials") else "")
+            + (f"; {r['context_warn']}" if r.get("context_warn") else "")
             + _waits(r, waiting)
             + (f"; {r['note']}" if r["state"] == "unreadable" else "")
             + (f"; readied by {r['readied_by']}" if r.get("readied_by") else "")
@@ -398,6 +412,8 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
     if slots:
         say(slots)
     for line in dispatch_hold.lines(cfg):
+        say(line)
+    for line in dispatch_fill_holds.lines(cfg):
         say(line)
     if cfg.pause_fill:
         say("fills paused: dispatch.pause_fill is on, so the webhook, a job's exit and the scheduled task start nothing; `dispatch fill` by hand does")

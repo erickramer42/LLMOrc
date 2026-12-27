@@ -4,7 +4,7 @@ import re
 from collections import Counter
 from typing import Callable, List, Mapping, NamedTuple, Optional, Tuple, Union
 
-from tasks import dispatch_batch, dispatch_done, dispatch_state
+from tasks import dispatch_batch, dispatch_done, dispatch_fill_holds, dispatch_state
 from tasks.dispatch_config import SIZES
 
 TAG = re.compile(r"\[ready:([^\]]*)\]")
@@ -158,7 +158,8 @@ def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, f
          machine: Optional[str] = None, batch_max: int = 1,
          admit: Optional[Callable[[Item], Optional[str]]] = None, known: frozenset = frozenset(),
          landed: frozenset = frozenset(), per_area: Union[int, Mapping[str, int]] = 1,
-         caps: Optional[dispatch_batch.Caps] = None) -> Tuple[List[Entry], List[str]]:
+         caps: Optional[dispatch_batch.Caps] = None,
+         fill_holds: Optional[Mapping[str, dict]] = None) -> Tuple[List[Entry], List[str]]:
     """Each item not yet run with what blocks it now (None when it can start) and the batch it starts in, and the ids that
     have a job record. A pull request counts against max_open from its job's start, and a batch counts as one from its first
     job's start, except a pull request marked folded or held for merge order (`dispatch mark`); an item that joins a batch
@@ -168,7 +169,8 @@ def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, f
     those started in this fill reach `per_area`, a number or a mapping of an area to its number with "default" for the rest.
     An area's forming batch counts as one of its jobs: with `per_area` above 1 and room left, an item that cannot join the
     batch starts as a job of its own, in a batch of its own when batching is on. An item tagged trunk (it fixes a red
-    trunk) is planned ahead of the rest. A batch at the fold cap `caps` takes no item."""
+    trunk) is planned ahead of the rest. A batch at the fold cap `caps` takes no item. `fill_holds` is the fill holds by key
+    (dispatch_fill_holds.read): a batch whose pull request text is held for a person is named in its area's wait."""
     items = sorted(items, key=lambda i: not i.trunk)
     have = {r["item"] for r in records}
     merged = {r["item"] for r in records if r["state"] == "merged"} | landed
@@ -213,7 +215,7 @@ def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, f
         elif held:
             blocker = _area_wait(item.area, areas[item.area] + taken[item.area], limit)
         elif found and not join and not alongside:
-            text_held = next((r["pr_held"] for r in found[1] if r.get("pr_held")), None)
+            text_held = (fill_holds or {}).get(f"{dispatch_fill_holds.BATCH}{found[0]}", {}).get("why")
             blocker = (f"area {item.area}: batch {found[0]} cannot open its pull request, its text is held for a person: {text_held}" if text_held
                        else f"area {item.area}: batch {found[0]} has a job running or gets its pull request at the next fill")
         elif admit:
