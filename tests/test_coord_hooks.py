@@ -682,7 +682,8 @@ class DenyFileTests(CoordCase):
         self.assertEqual(self.call("Edit", file_path=str(self.projects))[0], 0)
         self.assertEqual(self.call("Edit", file_path=str(self.tmp / "other.py"))[0], 2)
         self.assertEqual(self.call("Bash", command=f"echo x > {self.tmp / 'deny.json'}")[0], 2)
-        self.assertEqual(self.call("Read", file_path="x")[0], 0)
+        self.assertEqual(self.call("Read", file_path="x")[0], 2)
+        self.assertEqual(self.call("WebSearch", query="x")[0], 0)
 
 
 class LastGoodTests(CoordCase):

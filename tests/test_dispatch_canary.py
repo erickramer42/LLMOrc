@@ -1,6 +1,7 @@
 """The prepare canary: fills hold on its failure, its key moves with the block, the prepare files and the runtime snapshot, and its pass restarts prepare-blocked jobs."""
 
 import clean_env  # noqa: F401  # isort: skip
+import os
 import sys
 import tempfile
 import unittest
@@ -12,6 +13,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from agent_tools import tree_links  # noqa: E402
 from tasks import dispatch, dispatch_canary, dispatch_config, dispatch_reprepare, dispatch_retry, dispatch_state  # noqa: E402
 from tasks.dispatch_config import DispatchError, Prepare  # noqa: E402
 from tests.dispatch_fakes import FakeHub, completed, make_config, raw_pull  # noqa: E402
@@ -205,6 +207,62 @@ class Gate(Base):
         self.assertEqual(ran[1], (self.cfg.worktree_root / "dispatch-prepare-canary").as_posix() + "/scripts/seed.sh")
         removed = [i for i, c in enumerate(self.git.calls) if "remove" in c and c[-1] == tree]
         self.assertGreater(removed[-1], self.git.calls.index(ran))
+
+
+class Leftover(Base):
+    """What git leaves of the canary's folder when it forgets the tree: the build links, or a real file."""
+
+    def setUp(self):
+        super().setUp()
+        self.tree = self.cfg.worktree_root / "dispatch-prepare-canary"
+        self.build = self.root / "build-home"
+        self.build.mkdir()
+        (self.build / "cache.txt").write_text("keep", encoding="utf-8")
+
+    def links(self):
+        self.tree.mkdir(parents=True)
+        for name in ("build", "build-win32"):
+            tree_links.make_link(self.tree / name, self.build)
+
+    def test_a_folder_of_only_build_links_is_cleared_before_the_canary_starts_and_its_targets_are_kept(self):
+        self.links()
+        self.gate()
+        self.assertEqual(self.canary()["state"], "passed")
+        self.assertFalse(os.path.lexists(self.tree))
+        self.assertEqual((self.build / "cache.txt").read_text(encoding="utf-8"), "keep")
+
+    def test_a_folder_with_a_real_file_is_kept_and_reported(self):
+        self.links()
+        (self.tree / "notes.txt").write_text("mine", encoding="utf-8")
+        self.gate()
+        self.git.add_code = 128
+        state = self.canary()
+        self.assertEqual(state["state"], "lost")
+        self.assertIn("notes.txt", state["error"])
+        self.assertIn("notes.txt", state["left"])
+        self.assertIn("left behind", dispatch_canary.line(self.cfg))
+        self.assertEqual((self.tree / "notes.txt").read_text(encoding="utf-8"), "mine")
+        self.assertTrue(os.path.lexists(self.tree / "build"))
+        self.assertEqual((self.build / "cache.txt").read_text(encoding="utf-8"), "keep")
+
+    def test_a_registered_worktrees_git_file_keeps_its_folder(self):
+        self.links()
+        (self.tree / ".git").write_text("gitdir: x", encoding="utf-8")
+        self.assertIn(".git", dispatch_canary._sweep(self.tree))
+        self.assertTrue((self.tree / ".git").exists())
+
+    def test_the_folder_a_pass_leaves_with_only_build_links_is_gone_after_it(self):
+        def linking(args, **kw):
+            if args[0] != "git" and not self.tree.exists():
+                self.links()
+            return self.git(args, **kw)
+
+        self.gate()
+        state = dispatch_canary.run_canary(self.cfg, None, linking)
+        self.assertEqual(state["state"], "passed")
+        self.assertEqual(state["left"], "")
+        self.assertFalse(os.path.lexists(self.tree))
+        self.assertTrue((self.build / "cache.txt").exists())
 
 
 class Restart(Base):
