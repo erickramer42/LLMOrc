@@ -63,6 +63,7 @@ class Plan:
     build_paths: tuple | None = None
     pass_s: float = float(precheck_pass.WINDOW)
     guard_paths: tuple = ()
+    overflow: dict | None = None
 
 
 def guard_paths(section: dict) -> tuple:
@@ -142,7 +143,7 @@ def load(proj, queue: str | None) -> tuple[Path, Plan]:
         raise TurnError("lanes.json has no status.verify_dir: set the state folder the lock lives in")
     return root, Plan(name, commands, None if passes is None else tuple(passes), dict(env), float(stale), float(floor),
                       float(wait), float(per_build), float(ramp), rules[entry.get("slot", build_slots.DEFAULT)], rules,
-                      entry.get("route"), globs, float(kept), guard_paths(section))
+                      entry.get("route"), globs, float(kept), guard_paths(section), entry.get("overflow"))
 
 
 def slot_rules(proj) -> dict:

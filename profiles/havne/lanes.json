@@ -334,6 +334,25 @@
           "jobs": 4,
           "run": "cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=${HAVNE_WSL_QT:-$HOME/Qt/6.12.0/gcc_64} > /dev/null && cmake --build build -j {jobs} && ctest --test-dir build --output-on-failure --no-tests=error -j {jobs} -R {ctest}",
           "log": "{tmp}/havne-logs/{tree}/wsl-gate.log"
+        },
+        "overflow": {
+          "host_env": "HAVNE_LAPTOP_HOST",
+          "src_env": "HAVNE_LAPTOP_SRC",
+          "args": [
+            "--changed"
+          ],
+          "never_paths": [
+            "app/**",
+            "third_party/**"
+          ],
+          "base": "origin/main",
+          "run": "HAVNE_BUILD_CORE_ONLY=ON bash scripts/verify.sh --changed",
+          "jobs": 1,
+          "env": {
+            "HAVNE_BUILD_JOBS": "{jobs}",
+            "_CL_": "-MP{jobs}"
+          },
+          "log": "{tmp}/havne-logs/{tree}/laptop-overflow.log"
         }
       },
       "linux": {
