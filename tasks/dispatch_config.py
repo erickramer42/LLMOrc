@@ -102,6 +102,7 @@ class Config(NamedTuple):
     warm_pool: Optional[Pool] = None
     run_in: Optional[dispatch_iso.RunIn] = None
     state_table: str = ""
+    state_table_body: bool = False
 
     def budget(self, key: str) -> Optional[float]:
         return dict(self.budgets).get(key)
@@ -369,18 +370,21 @@ def _rerun(value, name: str) -> Tuple[Tuple[str, ...], str]:
     return tuple(command), cwd.strip("/")
 
 
-def _state_table(value, name: str) -> str:
-    """The folder in the repository a safety task writes its state table to (ADR-0187); empty, no step and no gate, when
-    unset. The value is `{"dir": "<folder>"}`."""
+def _state_table(value, name: str) -> Tuple[str, bool]:
+    """Where a safety task writes its state table (ADR-0187): (the folder in the repository, False) for `{"dir": "<folder>"}`,
+    ("", True) for `{"in": "body"}`, the pull request body file; ("", False), no step and no gate, when unset."""
     if value is None:
-        return ""
+        return "", False
+    if value == {"in": "body"}:
+        return "", True
     folder = value.get("dir") if isinstance(value, dict) else None
     parts = PurePosixPath(folder).parts if isinstance(folder, str) else ()
     if not isinstance(value, dict) or set(value) != {"dir"} or not isinstance(folder, str) or not folder.strip("/") \
             or folder.startswith(("/", "\\")) or ":" in folder or ".." in parts or "\\" in folder or " " in folder:
-        raise DispatchError(f"project {name!r}: dispatch.state_table takes {{\"dir\": \"<folder in the repository>\"}}, such as "
-                            "{\"dir\": \"docs/state-tables\"}: a safety task writes its state table there before it codes")
-    return folder.strip("/")
+        raise DispatchError(f"project {name!r}: dispatch.state_table takes {{\"in\": \"body\"}}, the table in the pull "
+                            "request body, or {\"dir\": \"<folder in the repository>\"}, such as {\"dir\": "
+                            "\"docs/state-tables\"}: a safety task writes its state table there before it codes")
+    return folder.strip("/"), False
 
 
 def _admission(value, name: str) -> Tuple[bool, Optional[str]]:
@@ -422,8 +426,9 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
         raise DispatchError(f"project {name!r}: {exc}") from None
     per_area, area_limits = _per_area(entry, name)
     rerun, rerun_cwd = _rerun(entry.get("rerun"), name)
+    state_table, state_table_body = _state_table(entry.get("state_table"), name)
     return Config(
-        run_in=run_in, state_table=_state_table(entry.get("state_table"), name),
+        run_in=run_in, state_table=state_table, state_table_body=state_table_body,
         done_when=done_when, max_size=max_size, fix_models=_models(entry.get("fix_models"), name),
         fix_step_from=_count(entry, "fix_step_from", 2, name), rerun=rerun, rerun_cwd=rerun_cwd, docs=_docs(entry.get("docs"), name),
         project=name, arm=arm, merge_method=method, owner=proj.owner, cold_wait_min=_count(entry, "cold_wait_min", 120, name),
