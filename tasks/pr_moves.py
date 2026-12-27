@@ -300,6 +300,13 @@ def lines(record: dict) -> List[str]:
     """The review's lines for a read cut by moves: what was read and each moved block
     checked unchanged, the first SHOWN_BLOCKS of them, then the lines rewritten for a renamed
     file, per file."""
+    skipped = record.get("generated_unread") or []
+    out = ["", f"Not read, generated files the project leaves out of a read ({len(skipped)}): "
+           + ", ".join(f"`{p}`" for p in skipped)] if skipped else []
+    return out + _moves_lines(record)
+
+
+def _moves_lines(record: dict) -> List[str]:
     got = record.get("moves") or (record.get("full_read") or {}).get("moves")
     if not got:
         return []

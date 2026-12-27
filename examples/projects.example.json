@@ -37,6 +37,7 @@
       "repro": {"allow": ["python -m unittest"], "build": [], "timeout_s": 120, "pass_s": 300, "per_head": 5},
       "refuse_pr_text": ["Generated with", "Co-Authored-By", "claude.ai/code", "Claude-Session", "\ud83e\udd16"],
       "refuse_pr_headings": ["owner"],
+      "review": {"generated": ["app/translations/*.ts"]},
       "follow_up_paths": ["docs/**", "**/*.md", "CHANGELOG*", "tests/**", "test/**"],
       "test_paths": ["tests/**", "test/**"],
       "notify": {"inbox_file": "~/.llmorch/example-session.inbox.json"},
