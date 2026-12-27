@@ -132,7 +132,7 @@ def review_token_rules() -> List[dict]:
         {"id": "job-no-pr-review", "tools": ["shell"], "match": pr_verb("review"),
          "message": f"no gh pr review: {REVIEW_ONLY}"},
         {"id": "job-no-api-reviews", "tools": ["shell"],
-         "match": r"(?i)\bgh(?:\.exe)?\b[^\n|;&]*\bapi\b(?=[^\n|;&]*" + WRITE_FLAG + r")[^\n|;&]*/reviews\b",
+         "match": r"(?i)(?<![^\n|;&])(?>[^\n|;&]*?\bgh(?:\.exe)?\b)(?>[^\n|;&]*?\bapi\b)(?=[^\n|;&]*" + WRITE_FLAG + r")[^\n|;&]*/reviews\b",
          "message": f"no gh api write on a pull request's reviews (a read with no -X, -f, -F or --input passes): {REVIEW_ONLY}"},
         {"id": "job-no-api-built-write", "tools": ["shell"],
          "match": r"(?is)\bgh(?:\.exe)?\b[^\n]*\bapi\b(?=[^\n]*[$`%])(?=[^\n]*" + WRITE_FLAG + ")",
@@ -163,8 +163,8 @@ RAW_PUSH = r"(?i)\b(?:send-pack|http-push|receive-pack|remote-(?:https?|ftps?|cu
 GUARD_NAMES = (r"\bjob-files\b|\bpush-guard\b|\bconfig\.worktree\b|\.git[\\/]+config\b"
                r"|--git-common-dir\b[^\n;&|]*[\\/]config\b")
 GUARD_FILES = "(?i)" + GUARD_NAMES
-WORKTREE_CONFIG = (r"""(?i)extensions\.worktreeconfig\b|\bgit\b[^\n;&|]*\bconfig\b[^\n;&|]*\s--worktree\b"""
-                   r"""|\bgit\b[^\n;&|]*\bconfig\b[^\n;&|]*\s(?:--)?(?:remove|rename)-section\s+["']?(?:core|extensions)\b""")
+WORKTREE_CONFIG = (r"""(?i)extensions\.worktreeconfig\b|(?<![^\n;&|])(?>[^\n;&|]*?\bgit\b)(?>[^\n;&|]*?\bconfig\b)[^\n;&|]*\s--worktree\b"""
+                   r"""|(?<![^\n;&|])(?>[^\n;&|]*?\bgit\b)(?>[^\n;&|]*?\bconfig\b)[^\n;&|]*\s(?:--)?(?:remove|rename)-section\s+["']?(?:core|extensions)\b""")
 REF_PATHS = r"(?:git/(?:refs|tags)\b|/releases\b|/merges\b|/merge-upstream\b|/rename\b)"
 GUARD = ("the push guard hook, set by the job worktree's config.worktree, refuses any pushed ref but the job's own "
          "branch, so nothing may skip or move it")
