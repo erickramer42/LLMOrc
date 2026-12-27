@@ -11,6 +11,7 @@ GIT_TIMEOUT_S = 20
 MARKER = ": dispatch push guard"
 FOLDER = "push-guard"
 GATE = "rerun-gate.sh"
+TABLE_GATE = "state-table-gate.sh"
 HOOK_NAMES = ("applypatch-msg", "pre-applypatch", "post-applypatch", "pre-commit", "pre-merge-commit",
               "prepare-commit-msg", "commit-msg", "post-commit", "pre-rebase", "post-checkout", "post-merge",
               "pre-push", "pre-auto-gc", "post-rewrite", "reference-transaction", "post-index-change")
@@ -35,10 +36,11 @@ def own_hooks(repo: Path, run: Callable = subprocess.run) -> Path:
     return Path(text)
 
 
-def guard_text(branch: str, hooks: Path, gate: Optional[Path] = None) -> str:
+def guard_text(branch: str, hooks: Path, gate: Optional[Path] = None, table: Optional[Path] = None) -> str:
     """The pre-push guard: any pushed ref but refs/heads/<branch>, or a deletion, refuses the whole push; an empty branch
     refuses every push; the `gate` script, when it is there at push time (a fix round's rerun of the tests CI failed),
-    refuses it when it fails. The refs pass on unchanged to the repository's own pre-push hook."""
+    refuses it when it fails; so does the `table` script (a safety task's state-table check), run with the pushed and
+    the remote sha. The refs pass on unchanged to the repository's own pre-push hook."""
     return "\n".join([
         "#!/bin/sh", MARKER,
         f"BRANCH={shlex.quote(branch)}",
@@ -56,6 +58,13 @@ def guard_text(branch: str, hooks: Path, gate: Optional[Path] = None) -> str:
         "    exit 1",
         "fi",
         *([f"GATE={shlex.quote(gate.as_posix())}", 'if [ -f "$GATE" ]; then sh "$GATE" || exit 1; fi'] if gate else []),
+        *([f"TABLE={shlex.quote(table.as_posix())}",
+           'if [ -f "$TABLE" ]; then',
+           '    PUSHED=$(printf "%s\\n" "$IN" | while read -r lref lsha rref rsha; do',
+           '        if [ -n "$lref$rref" ]; then printf "%s %s" "$lsha" "$rsha"; break; fi',
+           "    done)",
+           '    sh "$TABLE" $PUSHED || exit 1',
+           "fi"] if table else []),
         '[ -x "$OWN" ] || exit 0',
         'if [ -n "$IN" ]; then printf "%s\\n" "$IN"; fi | "$OWN" "$@"',
         ""])
@@ -78,7 +87,7 @@ def write(folder: Path, branch: str, hooks: Path) -> Path:
     for old in folder.iterdir():
         if old.is_file():
             old.unlink()
-    _write(folder / "pre-push", guard_text(branch, hooks, folder / GATE))
+    _write(folder / "pre-push", guard_text(branch, hooks, folder / GATE, folder / TABLE_GATE))
     for name in HOOK_NAMES:
         if name != "pre-push" and (hooks / name).is_file():
             _write(folder / name, forward_text(name, hooks))
