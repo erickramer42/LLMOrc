@@ -24,6 +24,7 @@ from agent_tools import (
     precheck_hook,
     precheck_pass,
     proc_tree,
+    quiet_hold,
     test_lock,
     turn_locks,
 )
@@ -447,6 +448,7 @@ def project_build_lock(proj, tree: str, branch: str | None = None, environ: dict
     found = _git(tree, "rev-parse", "--abbrev-ref", "HEAD") if branch is None else branch
     lock = slot_lock(q, plan, env, plan.rules[slot or build_slots.DEFAULT], priority=_priority(q, found, env))
     build_home.attach(lock, proj, tree, build_lock.say_stderr)
+    lock.quiet = quiet_hold.of(proj, env)
     return lock
 
 
@@ -517,6 +519,7 @@ def command(args, proj, route=None) -> int:
     q = test_lock.Queue(root, plan.queue, test_lock.who(top, plan.stale_hours))
     slot = slot_lock(q, plan, env)
     build_home.attach(slot, proj, top, build_lock.say_stderr)
+    slot.quiet = quiet_hold.of(proj, env)
     if args.result:
         Path(args.result).unlink(missing_ok=True)
     run = Run(mode)

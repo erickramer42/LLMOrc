@@ -193,7 +193,7 @@ class Steps(unittest.TestCase):
                 self.assertIn(want, self.calls[0][-1])
 
     def test_the_build_runs_in_the_machines_build_slot(self):
-        lock = object()
+        lock = SimpleNamespace()
         proj = SimpleNamespace(name="p")
         with mock.patch.object(mutate_changed.turn, "turn", return_value=SimpleNamespace(rc=0)) as run, \
                 mock.patch.object(mutate_changed.turn, "slot_lock", return_value=lock), \

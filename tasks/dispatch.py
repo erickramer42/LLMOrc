@@ -33,6 +33,7 @@ from tasks import (
     dispatch_prepare,
     dispatch_prune,
     dispatch_queue,
+    dispatch_quiet,
     dispatch_reprepare,
     dispatch_requeue,
     dispatch_resume,
@@ -55,7 +56,7 @@ from tasks.projects import ProjectError, load_project
 
 ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "requeue", "stop", "resume", "answer", "recheck", "mark", "m68", "nightly", "hold-arm", "hold-fill", "canary", "resume-lost", "prune")
 Say = Callable[[str], None]
-WAIT_TEXT = {"slot": "on the build slot", "memory": "for memory", "test": "in the test line"}
+WAIT_TEXT = {"slot": "on the build slot", "memory": "for memory", "test": "in the test line", "quiet": "in quiet hours"}
 WAITING_NOW = {"slot": "the build slot, held by", "memory": "memory:", "test": "the test line, held by"}
 ENDED = ("running", "merged", "closed", "dropped", "stale", "reported", "done")
 PERSONS = ("blocked", "stopped", "failed", "lost", "unfinished", "question", "merged", "closed", "dropped", "stale")
@@ -381,6 +382,8 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
         say(line)
     if cfg.pause_fill:
         say("fills paused: dispatch.pause_fill is on, so the webhook, a job's exit and the scheduled task start nothing; `dispatch fill` by hand does")
+    if quiet := dispatch_quiet.why(cfg.quiet_hours, datetime.now()):
+        say(f"fills held: {quiet}; a running job's next build-slot claim waits too")
     if held := dispatch_prepare.barred(cfg):
         say(f"fills held: {held}")
     if canary := dispatch_canary.line(cfg):
