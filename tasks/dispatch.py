@@ -421,6 +421,8 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
     if canary := dispatch_canary.line(cfg):
         say(canary)
     say(("counts: " + dispatch_state.counts(records)) if records else "no jobs")
+    if denied := dispatch_state.denial_line(records):
+        say(denied)
 
 
 def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, notify=None, popen=subprocess.Popen,

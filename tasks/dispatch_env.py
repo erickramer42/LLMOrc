@@ -3,13 +3,14 @@
 import json
 import os
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Callable, NamedTuple, Optional
 
 from agent_tools import schedule_os, test_lock
 from plugin import settings_hooks
-from tasks import dispatch_deny, dispatch_push_guard, job_guard, profile_pin
+from tasks import dispatch_deny, dispatch_push_guard, dispatch_rerun, job_guard, profile_pin
 from tasks.dispatch_config import Config
 from tasks.pr_github import TOKEN_VAR, USER_DROPS
 
@@ -171,6 +172,9 @@ def build(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
     except dispatch_push_guard.GuardError as exc:
         raise EnvError(str(exc)) from None
     dispatch_push_guard.write(files.hooks, "" if rec.get("report") else rec.get("branch") or "", hooks)
+    gate = dispatch_rerun.write(cfg, rec, files.hooks)
+    if gate:
+        print(f"dispatch: {gate}", file=sys.stderr)
     return files
 
 

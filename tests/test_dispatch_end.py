@@ -525,13 +525,15 @@ class Fill(unittest.TestCase):
         dispatch_state.write(self.cfg.state_dir, rec)
         lines = []
         dispatch.status(self.cfg, lines.append, alive=lambda pid: False)
-        self.assertEqual(len(lines), 1)
+        self.assertEqual(len(lines), 2)
         self.assertTrue(lines[0].startswith("counts: "))
+        self.assertEqual(lines[1], "denials: 0 in 1 jobs, 0.00 per job; last 1: 0 in 1 jobs, 0.00 per job (under the 0.5 target)")
         lines.clear()
         dispatch.status(self.cfg, lines.append, alive=lambda pid: False, every=True)
-        self.assertEqual(len(lines), 2)
+        self.assertEqual(len(lines), 3)
         self.assertRegex(lines[0], r"^one task0 lost - \d+m$")
         self.assertEqual(lines[1], "counts: lost 1, unverified 0, failed 0; stops: none; armed after a hand check 0; armed by the owner 0; answered by a person 0; rechecks 0")
+        self.assertTrue(lines[2].startswith("denials: "))
 
     def test_status_names_who_readied_a_done_jobs_pull_request(self):
         rec = dispatch_state.new_record("one", "task", "t", "sonnet", "low", False, None)

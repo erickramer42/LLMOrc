@@ -96,6 +96,33 @@ class Job:
     context: list[str] = field(default_factory=list)
     tests: list[str] = field(default_factory=list)
     found: list[str] = field(default_factory=list)
+    traces: list[tuple[str, list[str]]] = field(default_factory=list)
+    os: str = ""
+
+
+TRACE_LINES = 8
+_RUNNER_IN = re.compile(_RUNNER_ROOT.pattern.lstrip("^"))
+_OS_WORDS = (("macos", ("macos", "mac-", "osx")), ("windows", ("windows", "win-")), ("linux", ("ubuntu", "linux")))
+
+
+def job_os(job: dict) -> str:
+    """The runner OS a job ran on, `linux`, `macos` or `windows`, from its runner labels, then its name; empty when neither says."""
+    for text in [*(str(x).lower() for x in job.get("labels") or []), str(job.get("name") or "").lower()]:
+        for name, words in _OS_WORDS:
+            if any(w in text for w in words):
+                return name
+    return ""
+
+
+def py_failures(plain: list[str]) -> list[tuple[str, list[str]]]:
+    """Each Python test the log names as failed (unittest's FAIL and ERROR blocks, then pytest's), its test id and the last
+    TRACE_LINES lines of its first traceback, runner paths cut."""
+    for module in (unittest_log, pytest_log):
+        failures = [f for run in module.parse(plain) for f in run.failures]
+        if failures:
+            return [(f.test, [shorten(_RUNNER_IN.sub("", x.strip()), 160) for x in f.body if x.strip()][-TRACE_LINES:])
+                    for f in failures]
+    return []
 
 
 @dataclass
@@ -377,10 +404,11 @@ def digest_job(job: dict, text: str | None, other_failing: list[str]) -> Job:
         line = f"job {job.get('conclusion')}" + (f" at step {step}" if step else "")
     plain = [_MARKER.sub("", x) for x in lines]
     tests = [r.name for r in ctest_log.parse(plain).failures()]
+    traces = [] if tests else py_failures(plain)
     return Job(job.get("name") or "?", job.get("id") or 0, job.get("conclusion") or "?",
                step, kind, shorten(line, 220),
-               [shorten(_RUNNER_ROOT.sub("", x.strip()), 160) for x in context], tests,
-               [shorten(_RUNNER_ROOT.sub("", x.strip()), 160) for x in ci_found.failing_lines(plain)])
+               [shorten(_RUNNER_ROOT.sub("", x.strip()), 160) for x in context], tests or [t for t, _ in traces],
+               [shorten(_RUNNER_ROOT.sub("", x.strip()), 160) for x in ci_found.failing_lines(plain)], traces, job_os(job))
 
 
 def failing(job: dict) -> bool:

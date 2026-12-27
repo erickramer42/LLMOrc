@@ -4,7 +4,8 @@
       "id": "job-no-branch-delete",
       "tools": ["shell"],
       "match": "(?i)\\bgit\\b[^\\n;&|]*\\b(?:branch\\b[^\\n;&|]*\\s(?:-d|--delete|-m|--move)\\b|update-ref\\b[^\\n;&|]*\\s-d\\b|worktree\\s+(?:remove|prune)\\b)",
-      "message": "no branch delete, rename or worktree removal: the dispatcher cleans up its own branches and trees"
+      "unless_whole": "(?!.*\\.\\.)git(?:[ \\t]+-C[ \\t]+[A-Za-z0-9_./:-]+)?[ \\t]+worktree[ \\t]+remove(?:[ \\t]+--force)?[ \\t]+[A-Za-z0-9_./:-]*/\\.scratch/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+[ \\t]*",
+      "message": "no branch delete, rename or worktree removal: the dispatcher cleans up its own branches and trees (a worktree you added under your scratch folder, <wt-parent>/.scratch/<name>/<dir>, is yours to remove: git -C <your worktree> worktree remove --force <it>, as a call of its own)"
     },
     {
       "id": "job-no-api-write",

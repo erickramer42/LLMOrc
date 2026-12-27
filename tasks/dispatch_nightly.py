@@ -87,6 +87,8 @@ def report(cfg: Config, say: Say, notify: Optional[Notify] = None, hours: int = 
     jobs, notes = lines_of(cfg, now - timedelta(hours=hours), now, hub, log or os.environ.get(dispatch_m68.LOG_ENV) or "")
     head = f"dispatch nightly {cfg.project}, {now.date().isoformat()}, last {hours} h: "
     numbers = [capacity.day_line(cfg.project, day)] if day is not None else []
+    if denied := dispatch_state.denial_line([r for r in dispatch_state.read_all(cfg.state_dir) if not r.get("report")]):
+        numbers.append(denied)
     left = [f"roadmap stale: {len(stale)} line(s) a merge left behind", *stale[:STALE_SHOWN],
             *([f"and {len(stale) - STALE_SHOWN} more: agent_tools roadmap stale --project {cfg.project}"] if len(stale) > STALE_SHOWN else [])] if stale else []
     text = "\n".join([head + (f"{len(jobs)} jobs a person touched" if jobs else "no job a person touched"), *numbers, *dispatch_hold.lines(cfg), *jobs, *notes, *left])

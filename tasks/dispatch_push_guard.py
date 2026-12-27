@@ -5,11 +5,12 @@ import shlex
 import stat
 import subprocess
 from pathlib import Path
-from typing import Callable, Tuple
+from typing import Callable, Optional, Tuple
 
 GIT_TIMEOUT_S = 20
 MARKER = ": dispatch push guard"
 FOLDER = "push-guard"
+GATE = "rerun-gate.sh"
 HOOK_NAMES = ("applypatch-msg", "pre-applypatch", "post-applypatch", "pre-commit", "pre-merge-commit",
               "prepare-commit-msg", "commit-msg", "post-commit", "pre-rebase", "post-checkout", "post-merge",
               "pre-push", "pre-auto-gc", "post-rewrite", "reference-transaction", "post-index-change")
@@ -34,9 +35,10 @@ def own_hooks(repo: Path, run: Callable = subprocess.run) -> Path:
     return Path(text)
 
 
-def guard_text(branch: str, hooks: Path) -> str:
+def guard_text(branch: str, hooks: Path, gate: Optional[Path] = None) -> str:
     """The pre-push guard: any pushed ref but refs/heads/<branch>, or a deletion, refuses the whole push; an empty branch
-    refuses every push. The refs pass on unchanged to the repository's own pre-push hook."""
+    refuses every push; the `gate` script, when it is there at push time (a fix round's rerun of the tests CI failed),
+    refuses it when it fails. The refs pass on unchanged to the repository's own pre-push hook."""
     return "\n".join([
         "#!/bin/sh", MARKER,
         f"BRANCH={shlex.quote(branch)}",
@@ -53,6 +55,7 @@ def guard_text(branch: str, hooks: Path) -> str:
         'branch or a deletion; refused:$BAD; push with git push -u origin HEAD:refs/heads/$BRANCH" >&2; fi',
         "    exit 1",
         "fi",
+        *([f"GATE={shlex.quote(gate.as_posix())}", 'if [ -f "$GATE" ]; then sh "$GATE" || exit 1; fi'] if gate else []),
         '[ -x "$OWN" ] || exit 0',
         'if [ -n "$IN" ]; then printf "%s\\n" "$IN"; fi | "$OWN" "$@"',
         ""])
@@ -75,7 +78,7 @@ def write(folder: Path, branch: str, hooks: Path) -> Path:
     for old in folder.iterdir():
         if old.is_file():
             old.unlink()
-    _write(folder / "pre-push", guard_text(branch, hooks))
+    _write(folder / "pre-push", guard_text(branch, hooks, folder / GATE))
     for name in HOOK_NAMES:
         if name != "pre-push" and (hooks / name).is_file():
             _write(folder / name, forward_text(name, hooks))

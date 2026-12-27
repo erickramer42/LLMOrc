@@ -4,7 +4,7 @@ import json
 import os
 import re
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import NamedTuple, Optional, Tuple
 
 from tasks import dispatch_iso, dispatch_quiet, profile_pin
@@ -12,6 +12,8 @@ from tasks.board import records_dir
 from tasks.projects import Project, ProjectError, load_project, projects_path
 
 SIZES = ("S", "S-M", "M", "M-L", "L")
+RERUN_NOTE = ("the push hook runs the failed tests CI named again with {command} and refuses the push while one still fails; "
+              "a red job of another OS than this machine's is skipped with a line, so fix that one from its log")
 
 
 class DispatchError(ValueError):
@@ -91,6 +93,9 @@ class Config(NamedTuple):
     done_when: bool = False
     max_size: Optional[str] = None
     fix_models: Tuple[str, ...] = ()
+    fix_step_from: int = 2
+    rerun: Tuple[str, ...] = ()
+    rerun_cwd: str = ""
     docs: Optional[Docs] = None
     area_trees: bool = False
     warm_pool: Optional[Pool] = None
@@ -102,6 +107,11 @@ class Config(NamedTuple):
     def areas(self) -> dict:
         """The jobs one area may hold at once: `{"default": n, "<area>": m, ...}`, as the queue plan takes it."""
         return {"default": self.per_area, **dict(self.area_limits)}
+
+    def rerun_lead(self) -> list:
+        """The fix brief's line that names the push gate (tasks/dispatch_rerun.py), when the project has a rerun command."""
+        where = f" (from {self.rerun_cwd}/)" if self.rerun_cwd else ""
+        return [RERUN_NOTE.format(command=" ".join(self.rerun) + where)] if self.rerun else []
 
     def stepped(self, model: str) -> str:
         """The model one step up `fix_models` from this one, an entry being a lower-case part of its name; the model itself
@@ -340,6 +350,23 @@ def _models(value, name: str) -> Tuple[str, ...]:
     return tuple(value)
 
 
+def _rerun(value, name: str) -> Tuple[Tuple[str, ...], str]:
+    """(command, cwd) of the rerun gate: a fix round's push gate runs the command with the failed tests CI named appended,
+    each as one argument, from the folder cwd names under the worktree's root (the root itself when empty). The value is
+    the command as a list of words, or `{"command": [...], "cwd": "<folder>"}`."""
+    if value is None:
+        return (), ""
+    command, cwd = (value.get("command"), value.get("cwd", "")) if isinstance(value, dict) else (value, "")
+    parts = PurePosixPath(cwd).parts if isinstance(cwd, str) else ()
+    if (isinstance(value, dict) and set(value) - {"command", "cwd"}) or not isinstance(cwd, str) \
+            or cwd.startswith(("/", "\\")) or ":" in cwd or ".." in parts or "\\" in cwd \
+            or not isinstance(command, list) or not command or not all(isinstance(x, str) and x.strip() for x in command):
+        raise DispatchError(f"project {name!r}: dispatch.rerun takes a command as a list of words, such as "
+                            "[\"python\", \"-m\", \"unittest\"], or {\"command\": [...], \"cwd\": \"tests\"} with cwd a folder "
+                            "under the worktree's root: a fix round's push hook runs it on the failed tests CI named")
+    return tuple(command), cwd.strip("/")
+
+
 def _admission(value, name: str) -> Tuple[bool, Optional[str]]:
     """(done_when, max_size) of the admission block: what a queued line must carry before a job starts on it."""
     if value is None:
@@ -354,7 +381,7 @@ def _admission(value, name: str) -> Tuple[bool, Optional[str]]:
 def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: Optional[Path] = None) -> Config:
     keys = ("client", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
             "budgets", "prices", "fix_rounds", "round_cap", "branch_keep_days", "resume_max", "max_open", "batch_max", "per_area", "fold_parts", "fold_files", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "quiet_hours", "task_note",
-            "pause_fill", "prepare", "admission", "fix_models", "docs", "area_trees", "warm_pool", "run_in")
+            "pause_fill", "prepare", "admission", "fix_models", "fix_step_from", "rerun", "docs", "area_trees", "warm_pool", "run_in")
     name = proj.name
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client", "settings_flag"} <= set(entry):
         raise DispatchError(f"project {name!r}: dispatch takes client, settings_flag, worktree_root and optional {', '.join(k for k in keys if k not in ('worktree_root', 'client', 'settings_flag'))}")
@@ -378,9 +405,11 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
     except ValueError as exc:
         raise DispatchError(f"project {name!r}: {exc}") from None
     per_area, area_limits = _per_area(entry, name)
+    rerun, rerun_cwd = _rerun(entry.get("rerun"), name)
     return Config(
         run_in=run_in,
-        done_when=done_when, max_size=max_size, fix_models=_models(entry.get("fix_models"), name), docs=_docs(entry.get("docs"), name),
+        done_when=done_when, max_size=max_size, fix_models=_models(entry.get("fix_models"), name),
+        fix_step_from=_count(entry, "fix_step_from", 2, name), rerun=rerun, rerun_cwd=rerun_cwd, docs=_docs(entry.get("docs"), name),
         project=name, arm=arm, merge_method=method, owner=proj.owner, cold_wait_min=_count(entry, "cold_wait_min", 120, name),
         lean_after_min=_count(entry, "lean_after_min", 1, name) if "lean_after_min" in entry else None, repo=proj.root, github=proj.github, client=_client(entry, name),
         settings_flag=_flag(entry, "settings_flag", name),

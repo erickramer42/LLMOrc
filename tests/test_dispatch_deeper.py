@@ -258,6 +258,10 @@ class FixModel(Base):
         said, new = self.fix(make_config(self.root, state_dir=self.root / "none"), first)
         self.assertEqual((new["model"], said), ("sonnet", "fix job 2 for #7 started: red"))
 
+    def test_fix_step_from_1_steps_the_first_fix_round_up_too(self):
+        said, new = self.fix(make_config(self.root, state_dir=self.root / "early", fix_models=("sonnet", "opus"), fix_step_from=1))
+        self.assertEqual((new["round"], new["model"], said), (1, "opus", "fix job 1 for #7 started on opus: red"))
+
 
 class LostCause(Base):
     def test_a_lost_record_says_where_its_stream_ended(self):
