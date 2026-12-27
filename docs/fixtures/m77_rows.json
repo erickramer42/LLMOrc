@@ -1,0 +1,488 @@
+{
+ "summary": {
+  "drops_before": 47,
+  "unreadable": 0,
+  "replayed": 47,
+  "still_dropped": 33,
+  "now_held": 14,
+  "held_share": 0.298,
+  "held_by_why": {
+   "the blocker's quote is still in its file": 8,
+   "the answer quotes another file": 4,
+   "the answer's quote is outside the delta's hunks": 2
+  },
+  "prs_with_a_hold": 12
+ },
+ "rows": [
+  {
+   "repo": "erickramer42__havne",
+   "pr": 103,
+   "head": "a313f949b161",
+   "file": "core/src/sim.cpp",
+   "quote": "    if (!ecuio_sim_faults_reach(config.faults, config.aimed, nodes,",
+   "before": "drop",
+   "after": "drop",
+   "why": ""
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 104,
+   "head": "5f9cdfa21f34",
+   "file": "scripts/verify_scope.py",
+   "quote": "return own + \"\".join(t for n, t in kits.items() if re.search(r\"\\b\" + n + r\"\\s*\\{",
+   "before": "drop",
+   "after": "drop",
+   "why": ""
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 104,
+   "head": "6f17a594faf0",
+   "file": "scripts/verify_scope.py",
+   "quote": "return own + \"\".join(t for n, t in kits.items() if re.search(r\"\\b\" + n + r\"\\s*\\{",
+   "before": "drop",
+   "after": "drop",
+   "why": ""
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 139,
+   "head": "052de9e587da",
+   "file": "core/src/request_setup.h",
+   "quote": "    if (ecuio_recovery_judge(session, c)) {",
+   "before": "drop",
+   "after": "drop",
+   "why": ""
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 139,
+   "head": "052de9e587da",
+   "file": "core/src/core_conversation.cpp",
+   "quote": "        serial = key != nullptr ? key->serial.c_str() : \"\";",
+   "before": "drop",
+   "after": "hold",
+   "why": "the blocker's quote is still in its file"
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 139,
+   "head": "052de9e587da",
+   "file": "CHANGELOG.md",
+   "quote": "- **After a failed flash, recover with any flashable file, and a module's last f",
+   "before": "drop",
+   "after": "drop",
+   "why": ""
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 139,
+   "head": "052de9e587da",
+   "file": "CHANGELOG.md",
+   "quote": "- **After a failed flash, recover with any flashable file, and a module's last f",
+   "before": "drop",
+   "after": "drop",
+   "why": ""
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 139,
+   "head": "052de9e587da",
+   "file": "tests/test_session_journal_car.cpp",
+   "quote": "        ASSERT_NO_FATAL_FAILURE(connected(next, journal, kThis, \"SN-B\"));",
+   "before": "drop",
+   "after": "drop",
+   "why": ""
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 146,
+   "head": "730ff99962ca",
+   "file": "cli/operation_run.cpp",
+   "quote": "    if (!a->parked) {",
+   "before": "drop",
+   "after": "drop",
+   "why": ""
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 146,
+   "head": "730ff99962ca",
+   "file": "cli/operation_words.h",
+   "quote": "        return \"the vehicle is moving (\" + std::to_string(s.kmh) +",
+   "before": "drop",
+   "after": "drop",
+   "why": ""
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 146,
+   "head": "a1deb11b578e",
+   "file": "app/qml/OperationPanel.qml",
+   "quote": "                enabled: (parkedBox.checked || root.kind === \"dump\") && root.sou",
+   "before": "drop",
+   "after": "drop",
+   "why": ""
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 146,
+   "head": "a1deb11b578e",
+   "file": "app/qml/OperationPanel.qml",
+   "quote": "            visible: !root.running && root.kind !== \"dump\"",
+   "before": "drop",
+   "after": "hold",
+   "why": "the blocker's quote is still in its file"
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 146,
+   "head": "aaf7a9ef1363",
+   "file": "cli/operation_run.cpp",
+   "quote": "    if (!a->parked) {",
+   "before": "drop",
+   "after": "drop",
+   "why": ""
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 146,
+   "head": "aaf7a9ef1363",
+   "file": "cli/operation_words.h",
+   "quote": "        return \"the vehicle is moving (\" + std::to_string(s.kmh) +",
+   "before": "drop",
+   "after": "drop",
+   "why": ""
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 149,
+   "head": "cdfd23301632",
+   "file": "core/src/operation_run.h",
+   "quote": "/* The plan's session is left: the identifiers are read again in default */",
+   "before": "drop",
+   "after": "drop",
+   "why": ""
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 149,
+   "head": "cdfd23301632",
+   "file": "core/src/operation_run.h",
+   "quote": "    leave,  /* a kernel read's session left before the identifiers again */",
+   "before": "drop",
+   "after": "drop",
+   "why": ""
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 156,
+   "head": "6a882f5c5d7d",
+   "file": "docs/releases/v0.9.1.md",
+   "quote": "- **A module left part-written is asked nothing until a recovery writes it back,",
+   "before": "drop",
+   "after": "drop",
+   "why": ""
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 156,
+   "head": "6a882f5c5d7d",
+   "file": "docs/adr/writes.md",
+   "quote": "  clean and wrote its journal removes it as the writer closes (`journal_writer::",
+   "before": "drop",
+   "after": "drop",
+   "why": ""
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 158,
+   "head": "0b5a07f860ae",
+   "file": "core/src/j2534_transport.cpp",
+   "quote": "        *dev = devices[ecuio_j2534_pick(devices, count, \"\",\n                    ",
+   "before": "drop",
+   "after": "hold",
+   "why": "the answer quotes another file"
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 158,
+   "head": "c577cb7187ad",
+   "file": "core/src/j2534_transport.cpp",
+   "quote": "        *dev = devices[ecuio_j2534_pick(devices, count, \"\",\n                    ",
+   "before": "drop",
+   "after": "hold",
+   "why": "the answer quotes another file"
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 159,
+   "head": "d40d02122fd2",
+   "file": "docs/bench.md",
+   "quote": "has met only the fake.",
+   "before": "drop",
+   "after": "drop",
+   "why": ""
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 165,
+   "head": "0dbcd9a8e0e0",
+   "file": "scripts/feature_map.py",
+   "quote": "    (root / MAP).write_text(json.dumps(new, indent=1, ensure_ascii=True) + \"\\n\",",
+   "before": "drop",
+   "after": "hold",
+   "why": "the answer's quote is outside the delta's hunks"
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 166,
+   "head": "37ddddc42063",
+   "file": "scripts/train_selftest.py",
+   "quote": "    w.flag(\"main_jobs_docs\", \"success scope\\nskipped test-size\\nskipped core-san",
+   "before": "drop",
+   "after": "drop",
+   "why": ""
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 166,
+   "head": "37ddddc42063",
+   "file": "scripts/train.sh",
+   "quote": "PUSH_SKIPS=' test-size '",
+   "before": "drop",
+   "after": "drop",
+   "why": ""
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 171,
+   "head": "256336443375",
+   "file": "tests/CMakeLists.txt",
+   "quote": "    set(_qml_cost_phone 4)",
+   "before": "drop",
+   "after": "hold",
+   "why": "the answer's quote is outside the delta's hunks"
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 185,
+   "head": "494e3a64aa06",
+   "file": ".github/workflows/ci.yml",
+   "quote": "# the macOS app, iOS and their smokes never run on a PR; a draft runs none.",
+   "before": "drop",
+   "after": "drop",
+   "why": ""
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 244,
+   "head": "8997cc4bf811",
+   "file": "core/src/request_operation_closing_modules.h",
+   "quote": "                e->chans[m].functional_until_us = 0;",
+   "before": "drop",
+   "after": "drop",
+   "why": ""
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 255,
+   "head": "b51d6b1e6335",
+   "file": "core/src/request_engine_send.h",
+   "quote": "        now_us < ecuio_engine_floor_us(ch)) {",
+   "before": "drop",
+   "after": "drop",
+   "why": ""
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 257,
+   "head": "23fd1ec2834e",
+   "file": "tests/fake_elm327.h",
+   "quote": "commands = requests = packs = resets = bare_crs = stops = reads = 0;",
+   "before": "drop",
+   "after": "hold",
+   "why": "the blocker's quote is still in its file"
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 264,
+   "head": "eb7cc0dfd6a5",
+   "file": "scripts/flake_gate.py",
+   "quote": "            failed = sorted(set(re.findall(r\"^\\[  FAILED  \\] (\\S+?)(?:,|\\s|$)\", ",
+   "before": "drop",
+   "after": "drop",
+   "why": ""
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 265,
+   "head": "efd4efd59924",
+   "file": "tests/test_j2534_car.cpp",
+   "quote": "#if ECUIO_HAVE_J2534",
+   "before": "drop",
+   "after": "hold",
+   "why": "the blocker's quote is still in its file"
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 267,
+   "head": "11bd5315ccaf",
+   "file": "core/src/request_operation_keyoff.h",
+   "quote": "            closing_wake_line(s, o, \"unanswered: the ignition is off\");",
+   "before": "drop",
+   "after": "hold",
+   "why": "the blocker's quote is still in its file"
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 267,
+   "head": "3175e73450f5",
+   "file": "schema/plugin-manifest.schema.json",
+   "quote": "          \"description\": \"\\\"ignition_off\\\" (not a flash; its closing holds a cle",
+   "before": "drop",
+   "after": "drop",
+   "why": ""
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 277,
+   "head": "1544af20ac0a",
+   "file": "tests/test_bridge_property.cpp",
+   "quote": "    if (w.asked.value(QStringLiteral(\"kind\")).toString() ==",
+   "before": "drop",
+   "after": "drop",
+   "why": ""
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 277,
+   "head": "6ed0037e7f06",
+   "file": "tests/bridge_property_support.h",
+   "quote": "    ask.insert(QStringLiteral(\"index\"), w.planOf(w.kind));",
+   "before": "drop",
+   "after": "drop",
+   "why": ""
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 281,
+   "head": "639a8cb9bdbe",
+   "file": "core/src/plugin_memory.cpp",
+   "quote": "            out.writes.boot.push_back({r.address, r.bytes});",
+   "before": "drop",
+   "after": "hold",
+   "why": "the answer quotes another file"
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 281,
+   "head": "648a85ef6970",
+   "file": "core/src/memory_gate.h",
+   "quote": "        return len == 1 && (!g.open || g.acked == p.helper.blob.size());",
+   "before": "drop",
+   "after": "drop",
+   "why": ""
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 286,
+   "head": "95106b930c23",
+   "file": "tests/cli_dids_pace.py",
+   "quote": "    if not 2 <= paced <= 4 or free < 50:",
+   "before": "drop",
+   "after": "drop",
+   "why": ""
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 298,
+   "head": "15d58a64029e",
+   "file": ".github/workflows/pr-text.yml",
+   "quote": "            git log -1 --format=%B \"$c\" | python3 -P scripts/docs_lint.py messag",
+   "before": "drop",
+   "after": "drop",
+   "why": ""
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 328,
+   "head": "5014cef22ff3",
+   "file": "app/documentpicker.cpp",
+   "quote": "    const int request = self ? self->requestOfCode(code) : 0;",
+   "before": "drop",
+   "after": "hold",
+   "why": "the answer quotes another file"
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 421,
+   "head": "4b7cae5ee217",
+   "file": "core/src/transports/dvi_setup.cpp",
+   "quote": "    if (t->stop.requested()) {\n        return;\n    }\n    t->configured = false;\n",
+   "before": "drop",
+   "after": "drop",
+   "why": ""
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 427,
+   "head": "758590bfeeff",
+   "file": "app/qml/SettingsConnectFrom.qml",
+   "quote": "        const merged = typeof named === \"string\" && named.startsWith(\"merged.\") ",
+   "before": "drop",
+   "after": "drop",
+   "why": ""
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 512,
+   "head": "494d1f3f4f12",
+   "file": "core/src/transports/replay_transport.cpp",
+   "quote": "        size_t next_named = 0;",
+   "before": "drop",
+   "after": "hold",
+   "why": "the blocker's quote is still in its file"
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 512,
+   "head": "74690dd95c08",
+   "file": "core/src/transports/replay_transport.cpp",
+   "quote": "        size_t next_named = 0;",
+   "before": "drop",
+   "after": "hold",
+   "why": "the blocker's quote is still in its file"
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 523,
+   "head": "f1960635d258",
+   "file": "docs/adr/app.md",
+   "quote": "## ADR-0084: Connecting without hunting: grouped adapters and a reconnect on ope",
+   "before": "drop",
+   "after": "drop",
+   "why": ""
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 526,
+   "head": "c6296771e542",
+   "file": "docs/adr/research.md",
+   "quote": "  `can_send` or `listen` applies without consent: it only narrows what is writte",
+   "before": "drop",
+   "after": "drop",
+   "why": ""
+  },
+  {
+   "repo": "erickramer42__havne",
+   "pr": 561,
+   "head": "f6491bf04191",
+   "file": "cli/cmd_info.cpp",
+   "quote": "    ecuio_status_t st = ECUIO_ERR_UNKNOWN_PROFILE;",
+   "before": "drop",
+   "after": "hold",
+   "why": "the blocker's quote is still in its file"
+  }
+ ]
+}

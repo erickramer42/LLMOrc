@@ -138,7 +138,7 @@ class Rendered(unittest.TestCase):
         self.assertIn("- `core/a.cpp`:\n\n  ```\n  ping @a\n  ```\n\n  (unread)", out)
 
     def test_rules_version_is_bumped(self):
-        self.assertEqual(pr_rules.REVIEW_RULES, "r20")
+        self.assertEqual(pr_rules.REVIEW_RULES, "r21")
         self.assertFalse(pr_rules.stale_rules({"review": {"review_rules": "r19"}}))
 
 
