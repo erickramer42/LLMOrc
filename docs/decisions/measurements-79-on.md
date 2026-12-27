@@ -149,8 +149,9 @@ Registered: pending
 
 Question: [M-48](measurements-48-59.md#m-48-fewer-computed-facts-in-the-pack-on-corpus-v2) missed its all-bug recall line, 0.236 against
 0.25, by less than one run's find (one more stored find in 45 runs is 0.018), on 5 first attempts per fixture, and the facts were
-dropped for it. The 0.014 gap is 0.65 SE of one arm at 10 per fixture (below), so that line cannot be decided at this n; the gain over
-a control can. Does the same pack beat a fresh control by +0.05 mean recall at 10 per fixture, with M-48's other lines met? M-41's 0.158
+dropped for it. The 0.014 gap is 0.65 SE of one arm at 10 per fixture (below), so a line at 0.25 itself is a coin flip at this n; the
+floor is set one SE lower, at 0.229, and the gain over a control decides beside it. Does the same pack beat a fresh control by +0.05
+mean recall at 10 per fixture, with a mean of at least 0.229 and M-48's other lines met? M-41's 0.158
 was read at another commit and over 285 runs, so it does not stand in for a control. The facts are the local reader's only
 (`f6-diff-facts`, prompt `+diff-facts2`); the combined reader's lean pack is a different fact set and is not measured here.
 
@@ -191,7 +192,7 @@ the eleven bugs, divided by 11. M-48's per-bug rates (stored finds in 5 runs: 4,
 M-41's (28 of 33, 23 of 34, 3 of 33, 2 of 34, 1 of 31, 1 of 29, five zeros) give 0.55. At n = 10 the facts arm's SE is the square root
 of 0.56/10 over 11, 0.021, and the control's is the square root of 0.55/10 over 11, 0.021. The difference has SE the square root of
 (0.56 + 0.55)/10 = 0.111 over 11, 0.030. So the +0.05 gain line is 1.7 SE, M-48's +0.078 over M-41 is 2.6 SE, and the 0.014 gap to the
-0.25 line is 0.65 SE, a coin flip that this entry does not decide on.
+0.25 line is 0.65 SE, which is why the mean floor below is 0.25 less 1 SE, 0.229.
 
 Prediction (before any sample): the facts arm lands near M-48 and the control near M-41. Facts arm: mean recall over the eleven 0.20 to
 0.30 (M-48 0.236, M-46 0.255); target recall 0.45 to 0.70 (M-48 0.60), with `payload_length_unclamped` found in 0.8 to 1.0 of runs and
@@ -202,12 +203,11 @@ blockers 35 to 55% (M-48 41%); false blockers per run 0.35 to 0.75 (M-48 0.444);
 M-41's (0.028 above the line against an SE of 0.030). Basis: the length and cap facts carried M-46's and M-48's lift and nothing in the rerun
 changes them, so the arm is expected to repeat M-48's numbers with the noise of 10 per fixture.
 
-Ship rule: the gain over the fresh control is the deciding line. On the 90 facts-arm reads: target recall at least 0.40, false blockers per
-run at most 0.6, valid share of stored blockers at least 32%, and a gain of at least +0.05 mean recall over the fresh control. All four
-met: facts on by default for the local reader, with the `PACK_FORMAT_VERSION` and `PROMPT_VERSION` change the setting already carries, as
-an owner decision, since a default change moves every local-reader record. The all-bug mean is reported with its SE and is not a line:
-a result where the gain clears and the mean is under 0.25 within 1 SE (at least 0.229) ships on the four lines above. Otherwise the facts
-stay off, the result lists, per fact kind, whether it fired and whether a run found its bug and says which line was missed and by how
+Ship rule: five lines on the 90 facts-arm reads: target recall at least 0.40, mean recall over the eleven at least 0.229 (0.25 less 1 SE
+of one arm), false blockers per run at most 0.6, valid share of stored blockers at least 32%, and, the deciding line beside the floor, a
+gain of at least +0.05 mean recall over the fresh control. All five met: facts on by default for the local reader, with the
+`PACK_FORMAT_VERSION` and `PROMPT_VERSION` change the setting already carries, as an owner decision, since a default change moves every
+local-reader record. The mean is also reported against M-48's 0.25 with its SE. Otherwise the facts stay off, the result lists, per fact kind, whether it fired and whether a run found its bug and says which line was missed and by how
 many finds, and there is no third rerun.
 
 ## M-82: The Plain-Claim Clause Off on the Combined Local Reader, and a No-Model Replay of Hedge Demotion
@@ -238,8 +238,8 @@ here and get no exemption in either part. Two questions:
 2. Replay (no model). Over stored, labeled corpus v2 records, how many valid items does the unchanged hedge check demote, and what does it
    keep out? This bounds what any prompt arm could recover.
 
-Arms: two, one entry, 65 first attempts each (9 corpus v2 fixtures at 5 per fixture, retries excluded, `docs/fixtures/corpus_v2.json`,
-plus 20 extra `loader_count` first attempts, 25 on that fixture), 130 reads in all:
+Arms: two, one entry, 100 first attempts each (the 8 other corpus v2 fixtures at 5 per fixture and `loader_count` at 60, 5 base plus 55
+extra, retries excluded, `docs/fixtures/corpus_v2.json`), 200 reads in all:
 
 1. Control, fresh: `LLMORCH_LOCAL_READER_COMBINED=1`, no arm. Not M-76's or M-80's records, which were written at other commits.
 2. Hedge ban off: control plus `LLMORCH_LOCAL_READER_HEDGE_BAN_OFF=1`.
@@ -247,9 +247,10 @@ plus 20 extra `loader_count` first attempts, 25 on that fixture), 130 reads in a
 One dev commit for both, the one the run starts from. Versions are byte-identical within an arm and, apart from the arm's own prompt label,
 across arms: pack `f11-diff-facts-lean-flow-unread-base`, judge `j37-comment-state-hosted-refuted`, checked from each record's metadata.
 The rest as M-76: `LLMORCH_PACK_FACTS_REPO` naming the Havne clone, gates G1+G2, the M-41 first stage, hosted check off, laguna-xs-2.1,
-each kept record showing `files_read` above 0. Order: interleaved by fixture, the control read then the arm read alternating, so the 25
-`loader_count` reads per arm are spread through the run and a window that closes early leaves the arms matched. Cost: 130 reads at M-72's
-median of 75 s is about 2.7 h of GPU, one window (the 40 extra reads are under 1 h). Labels: as M-80, one pass over the pooled shuffled
+each kept record showing `files_read` above 0. Order: interleaved by fixture, the control read then the arm read alternating, so the 60
+`loader_count` reads per arm are spread through the run and a window that closes early leaves the arms matched. Cost: 200 reads at M-72's
+median of 75 s is about 4.2 h of GPU (the 110 extra reads are about 2.3 h), which fits one 5 h window with 0.8 h to spare; a median
+over 90 s needs a second window, and the interleave leaves the arms matched at the break. Labels: as M-80, one pass over the pooled shuffled
 listing of both arms, blind to arm, by an Opus-family model under M-69's rules and classes, with the second blind labeler and `corpus score
 --labels2`; the decision reads the first set. v2 numbers are tuned-on evidence; corpus v3 stays unopened.
 
@@ -260,7 +261,7 @@ whether every other check passed; the item counts as hedge-demoted when the clai
 moved it. Per hedge word the replay reports valid and false items demoted. The replay changes no record and proposes no exemption and no
 pattern change; its numbers are reported beside the arms and do not enter the arm's rule.
 
-Primary measure, per arm, on `loader_count` (25 first attempts): of the reviewer's blocker claims before hedge demotion (stored blockers
+Primary measure, per arm, on `loader_count` (60 first attempts): of the reviewer's blocker claims before hedge demotion (stored blockers
 plus hedge-demoted ones), the share whose claim matches `HEDGE_PATTERNS`. Other fixtures are reported as spillover, with the same
 share, and carry no weight in the rule.
 
@@ -278,18 +279,20 @@ would have with the check off beside its stored recall, and the false blockers p
 precision, and the decision reads both.
 
 Noise: M-80's, from M-72's per-bug counts: one arm's SE of mean recall is 0.038 at 5 per fixture and the difference of two arms 0.054, so a
-difference of 0.05 is under 1 SE; the 20 extra `loader_count` reads move only that fixture. The primary share rests on about one claim
-per `loader_count` read, so about 25 claims per arm; a share near 0.25 then has SE about 0.09 and the difference of two arms about 0.12,
-which is more than the +0.10 margin below, so the primary can show a large hedge increase and cannot clear a small one. M-72's hedge-demoted
+difference of 0.05 is under 1 SE; the 55 extra `loader_count` reads move only that fixture. The primary share rests on about one claim
+per `loader_count` read, so about 60 claims per arm; a share near 0.25 then has SE 0.056 (the square root of 0.25 x 0.75 / 60) and the
+difference of two arms 0.079; near 0.10 the SEs are 0.039 and 0.055. The +0.10 margin is then 1.3 SE of the difference at 0.25, so a
+true rise of +0.10 is placed on either side of the line about 9 times in 10 only when it is 2 SE away, at about +0.16; the rule resolves a rise
+of +0.16 or more and a rise of 0.00, and the band between is decided by the observed share against the margin, with a tie keeping the clause. M-72's hedge-demoted
 valid items, 3 in 45 runs (0.07 per run), set the scale for the replay's per-run rates.
 
 Prediction (before any sample): the clause does little, and the replay's headroom is small. On `loader_count`, the share of claims
 before demotion matching `HEDGE_PATTERNS`: control 0.00 to 0.20 and arm 0.05 to 0.35, a difference of at most +0.15 (M-76 predicted
-0 or 1 valid hedge-demoted `count_under_error` items in 45 runs for the clause on, M-72 had 3 without it). Across the 65 runs: mean stored
+0 or 1 valid hedge-demoted `count_under_error` items in 45 runs for the clause on, M-72 had 3 without it). Across the 100 runs: mean stored
 recall of the arm within 0.04 of the control's either way (inside about 1 SE of the difference), recall with demoted items within 0.03;
-false blockers per run within 0.15 of the control's; `count_under_error` stored in 0 to 2 more runs in the control than in the arm; claims
-matching `MORE_HEDGES` but not `HEDGE_PATTERNS` on `loader_count`, within 3 of the control's; false stored blockers on `loader_count`
-within 2 of the control's. Replay, pooled (frozen set): valid hedge-demoted items 0.04 to 0.15 per labeled run, 25 to 70% of the demoted
+false blockers per run within 0.15 of the control's; `count_under_error` stored in 0 to 6 more runs in the control than in the arm; claims
+matching `MORE_HEDGES` but not `HEDGE_PATTERNS` on `loader_count`, within 7 of the control's; false stored blockers on `loader_count`
+within 5 of the control's. Replay, pooled (frozen set): valid hedge-demoted items 0.04 to 0.15 per labeled run, 25 to 70% of the demoted
 items valid (M-72's tuning: 2 of 5 newly kept items were valid; M-26's other reviewer: 6 of 7, 86%, from a different reader whose
 prompt is not this one's, so it sets the top of the range, not its middle), mean recall with the check off +0.01 to +0.06 over stored
 (M-72's three count items are +0.036, `count_under_error` 1 of 5 runs stored against 3 of 5 with any item; M-41 +0.018, M-48 +0.037 and
@@ -298,10 +301,10 @@ the reviewer template's ban lines were removed (0.11 per run against 0.1 on 9 sc
 move few claims, and the prompt then returned to v6 on its other line, so the clause's effect on this reader is not known; judge-only levers cap near +0.02 to +0.06 recall on v2 (the three figures above).
 
 Ship rule: the clause stays unless the arm shows no hedge increase on the primary measure by a stated margin and no cost on the no-harm
-lines. The clause is removed from the prompt (a follow-up pull request, `PROMPT_VERSION` bump) only when all hold on the full 65 reads per
+lines. The clause is removed from the prompt (a follow-up pull request, `PROMPT_VERSION` bump) only when all hold on the full 100 first attempts per
 arm: the arm's primary share exceeds the control's by less than 0.10; mean stored recall at least the control's less 0.02; false blockers
 per run at most the control's plus 0.05; runs finding `count_under_error` at least the control's; and false stored blockers on
-`loader_count` at most the control's plus 1. A tie (a difference exactly at its margin or a line exactly at its limit) keeps the clause,
+`loader_count` at most the control's plus 3. A tie (a difference exactly at its margin or a line exactly at its limit) keeps the clause,
 and so does any line the data cannot place. Nothing else ships and `LLMORCH_LOCAL_READER_COMBINED` stays off by default. Replay: report
 only, on the frozen pooled set. If the replay's pooled valid hedge-demoted items reach 0.15 per labeled run, the registered response is a
 prompt-side successor arm, registered before its first sample, that asks for every blocker's claim to be stated as what the code does. The
