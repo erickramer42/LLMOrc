@@ -14,10 +14,19 @@ from datetime import datetime
 from pathlib import Path
 from typing import BinaryIO, Callable, List, NamedTuple, Optional, Tuple
 
-from agent_tools import brief, brief_deep, mutants, posix_ps, test_lock, turn_route
-from tasks import dispatch_budget, dispatch_docs, dispatch_env, dispatch_pool, dispatch_readback, dispatch_state
+from agent_tools import brief, brief_deep, mutants, test_lock, turn_route
+from tasks import (
+    dispatch_budget,
+    dispatch_docs,
+    dispatch_env,
+    dispatch_pool,
+    dispatch_readback,
+    dispatch_state,
+    dispatch_state_table,
+)
 from tasks.dispatch_config import Config
 from tasks.dispatch_env import Files
+from tasks.dispatch_memory import free_gb as free_gb
 from tasks.dispatch_unpushed import BODY_FILE, dirty
 from tasks.pr_github import JOB_VAR
 
@@ -676,7 +685,8 @@ def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int
     task = cfg.state_dir / "tasks" / f"{rec['item']}-{rec['round']}.txt"
     task.parent.mkdir(parents=True, exist_ok=True)
     text = task_with_land(rec["text"], tree / BODY_FILE if rec["safety"] else None, bool(rec.get("report")),
-                          "\n\n".join(part for part in (batch_note(rec), gate, dispatch_docs.note(cfg, rec)) if part),
+                          "\n\n".join(part for part in (batch_note(rec), gate, dispatch_docs.note(cfg, rec),
+                                                        dispatch_state_table.step(cfg, rec, tree / BODY_FILE)) if part),
                           tree / BODY_FILE if rec.get("batch") else None)
     if rec.get("answer"):
         said = LEANED if rec.get("by_lean") else ANSWERED
@@ -982,20 +992,3 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
     except subprocess.TimeoutExpired:
         _end(proc, kill)
     return Client(proc.returncode, trip, monitor.tokens, monitor.cache_read, monitor.cost_est, monitor.waited_min(clock()))
-
-
-def free_gb(proc: Path = Path("/proc/meminfo"), run: Callable = subprocess.run) -> Optional[float]:
-    """The machine's free memory in GB (/proc/meminfo, else vm_stat on macOS), or None when it cannot be read."""
-    if sys.platform == "win32":
-        import ctypes
-
-        class Status(ctypes.Structure):
-            _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [
-                (n, ctypes.c_ulonglong) for n in ("total", "avail", "ptotal", "pavail", "vtotal", "vavail", "ext")]
-
-        status = Status()
-        status.length = ctypes.sizeof(Status)
-        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
-            return None
-        return status.avail / 2 ** 30
-    return posix_ps.available_gb(proc, run)
