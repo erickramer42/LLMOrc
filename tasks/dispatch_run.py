@@ -33,6 +33,7 @@ from tasks import (
     dispatch_unpushed,
     dispatch_wip,
     hidden_console,
+    scratch_run,
     stop_writes,
 )
 from tasks.board import records_dir
@@ -209,6 +210,15 @@ def _cleared(cfg: Config, rec: dict, tree: Path, note: str, run: Callable) -> st
     return note
 
 
+def job_notes(cfg: Config, rec: dict, tree: Path) -> str:
+    """The brief's closing notes: how to wait on CI and where scripts go (a pull request text is the job's own only when it
+    opens the pull request); none for a job in a sandbox, the scratch folder's none for a report job."""
+    if cfg.run_in:
+        return ""
+    opens = not (rec["safety"] or rec.get("batch") or rec["kind"] == "fix")
+    return "\n\n".join(x for x in (dispatch_job.ci_note(cfg, rec), "" if rec.get("report") else scratch_run.note(tree, opens)) if x)
+
+
 def build_holder(proj: Optional[Project]) -> Optional[str]:
     """The tree holding the build lock now and for how long, or None."""
     try:
@@ -383,7 +393,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
         dispatch_prepare.prepare(cfg, proj, rec, tree, run)
         text = dispatch_job.prompt(dispatch_job.footer(proj, cfg, rec, rec["lane"], tree,
                                                        rec["pr"] if rec["kind"] == "fix" else None),
-                                     cfg.state_env, rec.get("avoid_call"), "" if cfg.run_in else dispatch_job.ci_note(cfg, rec))
+                                     cfg.state_env, rec.get("avoid_call"), job_notes(cfg, rec, tree))
         pause = dispatch_pause.Pause(cfg, rec, files.deny)
         iso = dispatch_iso.Isolate(cfg, rec, tree, popen, dispatch_budget.kill_tree, run) if cfg.run_in else None
         client = dispatch_job.run_client(cfg, rec, rec["lane"], tree, text, log, files, contain=contain,

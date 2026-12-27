@@ -38,6 +38,7 @@ from tasks import (
     pr_verify,
     pr_watch,
     profile_init,
+    scratch_run,
     services_install,
     stop_writes,
     worker_pool,
@@ -64,6 +65,7 @@ def _parser() -> argparse.ArgumentParser:
     _session_parsers(sub)
     dispatch.add_parser(sub)
     commit_freeze.add_parser(sub)
+    scratch_run.add_parser(sub)
     _pool_parsers(sub)
     _hand_off_parsers(sub)
     for name in job_install.COMMANDS:
@@ -684,6 +686,8 @@ def main(argv=None) -> int:
         return dispatch.command(args)
     if args.command == "commit-freeze":
         return commit_freeze.command(args)
+    if args.command == "scratch-run":
+        return scratch_run.command(args.script, args.args)
     if args.command in job_install.COMMANDS and args.install:
         key = f"escape-loop {args.pass_name}" if args.command == "escape-loop" else args.command
         return job_install.command(key, args.project, args.apply, args.os)
