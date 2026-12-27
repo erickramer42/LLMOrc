@@ -13,6 +13,7 @@ from agent_tools import brief_pr, capacity, followups, roadmap_stale
 from tasks import (
     dispatch_admit,
     dispatch_batch,
+    dispatch_batch_rebuild,
     dispatch_batch_run,
     dispatch_canary,
     dispatch_config,
@@ -278,7 +279,7 @@ def slot_free(cfg: Config) -> bool:
                                      dispatch_admit.Admission(cfg).hold, queue.known, queue.landed, cfg.areas(),
                                      dispatch_fold.caps(cfg))
     return (bool(dispatch_retry.queued(records) or dispatch_retry.fix_due(records)) or bool(dispatch_retry.lean_due(cfg, records))
-            or any(e.blocker is None for e in entries)
+            or any(e.blocker is None for e in entries) or dispatch_batch_rebuild.due(records)
             or dispatch_batch.due(records, items, cfg.batch_max, _waits_retry(records), dispatch_state.live, queue.landed,
                                   dispatch_fold.caps(cfg), known=queue.known, per_area=cfg.areas(),
                                   admit=dispatch_admit.Admission(cfg).hold, age_h=cfg.batch_age_h))
@@ -406,7 +407,7 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
             + (f"; orphan folder {r['orphan']}: check it, then delete it" if id(r) in orphans else "")
             + (f"; {dispatch_retry.reason(cfg, r)}" if id(r) in stuck and dispatch_retry.reason(cfg, r) else "")
             + (f"; restart: {restart}" if restart else ""))
-    for line in dispatch_batch.lines(records, cfg.batch_max):
+    for line in dispatch_batch.lines(records, cfg.batch_max) + dispatch_batch_rebuild.lines(records):
         say(line)
     slots = dispatch_gate.slots_line(cfg)
     if slots:
