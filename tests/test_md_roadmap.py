@@ -177,6 +177,19 @@ class Stale(unittest.TestCase):
         self.assertEqual(md_roadmap.stale_roadmap(ROADMAP, S, state_of, set(), notes), [])
         self.assertIn("#448 unread (gh down): its lines are unchecked", notes)
 
+    def test_a_number_named_with_another_project_is_not_read_from_this_repo(self):
+        asked = []
+
+        def state_of(n):
+            asked.append(n)
+            return "merged"
+        text = "- fix the queue #448 (Havne #425, havne1 #426 and Havne PR #427)\n"
+        notes = []
+        got = md_roadmap.stale_roadmap(text, S, state_of, set(), notes)
+        self.assertEqual(asked, [448])
+        self.assertEqual([s.why for s in got], ["cites merged #448"])
+        self.assertEqual(notes, [])
+
     def test_the_scan_reads_no_more_pull_requests_than_its_cap_and_says_so(self):
         text = "".join(f"- item #{n}\n" for n in range(1, md_roadmap.LOOKUPS + 5))
         notes = []

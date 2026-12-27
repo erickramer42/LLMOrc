@@ -19,7 +19,8 @@ CLAUSE = re.compile(r"[;|]")
 TAG = re.compile(r"\[ready:([^\]]*)\]")
 ORIGIN = re.compile(r"\b(?:since|from|caused by|introduced (?:by|in)|regress\w* (?:by|in|of)|follow-?ups? (?:of|to|from)|found (?:by|in)|"
                     r"reported (?:in|on)|review of|see)\s+(?:PRs?\s+)?#(\d{1,6})\b", re.I)
-INERT = re.compile(r"\(ready:[^)]*\)|\[done as #\d+[^\]]*\]")
+OTHER_PROJECT = re.compile(r"\b(?:havne\d*)\s+(?:PRs?\s+)?#(\d{1,6})\b", re.I)
+INERT =re.compile(r"\(ready:[^)]*\)|\[done as #\d+[^\]]*\]")
 SLUG = re.compile(r"(?<![\w-])slug=([a-z0-9][a-z0-9_-]*)")
 PR = re.compile(r"#(\d{1,6})\b")
 MERGED, CLOSED = "merged", "closed"
@@ -101,9 +102,11 @@ def slugs(text: str) -> List[str]:
 
 def cites(text: str) -> List[int]:
     """The pull requests a line cites as its own work: not one beside a landing word, one the sentence waits on, or one the
-    line says is where the problem came from or was found (since #N, follow-up of #N)."""
+    line says is where the problem came from or was found (since #N, follow-up of #N), or one named with another project
+    (Havne #N, havne1 #N), whose number is not this repo's."""
     origin = {int(n) for n in ORIGIN.findall(text)}
-    return [n for n in followups.cited_prs(text) if n not in origin]
+    other = {int(n) for n in OTHER_PROJECT.findall(text)}
+    return [n for n in followups.cited_prs(text) if n not in origin and n not in other]
 
 
 def how(text: str, merge: Merge) -> Optional[str]:
