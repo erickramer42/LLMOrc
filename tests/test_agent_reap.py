@@ -137,6 +137,11 @@ class ApplyTests(unittest.TestCase):
 
 
 class TableTests(unittest.TestCase):
+    def setUp(self):
+        patched = mock.patch.object(reap_table, "WINDOWS", True)
+        patched.start()
+        self.addCleanup(patched.stop)
+
     def test_the_table_is_parsed_from_powershell_json_and_a_failure_names_it(self):
         one = row(30, DEAD, "bash.exe", "bash", 90)
         for label, done, expect in [

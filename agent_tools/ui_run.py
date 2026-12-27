@@ -82,6 +82,13 @@ def plugin_path(plan: Plan, env: dict) -> str | None:
                      f"platforms folder that has it (without it the app opens an error dialog on the desktop)")
 
 
+def font_dir(env: dict, windows: bool = os.name == "nt") -> dict:
+    """QT_QPA_FONTDIR from the environment when it is set, else the Windows fonts folder on Windows; off Windows Qt reads fontconfig, so none."""
+    if env.get("QT_QPA_FONTDIR"):
+        return {"QT_QPA_FONTDIR": env["QT_QPA_FONTDIR"]}
+    return {"QT_QPA_FONTDIR": "C:/Windows/Fonts"} if windows else {}
+
+
 def app_env(folder: Path, env: dict, plugins: str | None = None) -> dict:
     out = {k: v for k, v in env.items() if not k.startswith("ECUIO_FAKE_")}
     appdata = folder / "appdata"
@@ -90,7 +97,7 @@ def app_env(folder: Path, env: dict, plugins: str | None = None) -> dict:
     extra = {"QT_QPA_PLATFORM_PLUGIN_PATH": plugins} if plugins else {}
     return out | extra | {"HAVNE_SETTINGS_DIR": str(folder / "settings"), "APPDATA": str(appdata),
                   "LOCALAPPDATA": str(folder / "local"), "QT_QPA_PLATFORM": "offscreen",
-                  "QT_QUICK_BACKEND": "software", "QT_QPA_FONTDIR": "C:/Windows/Fonts"}
+                  "QT_QUICK_BACKEND": "software"} | font_dir(env)
 
 
 def stop(pid: int, kill=None, windows: bool = os.name == "nt") -> None:

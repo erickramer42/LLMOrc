@@ -9,6 +9,7 @@
   },
   "build_home": {
     "root": "X:/builds/havne",
+    "root_env": "HAVNE_BUILD_ROOT",
     "trees": ["build", "build-win32"],
     "old_roots_env": "HAVNE_OLD_BUILD_ROOTS"
   },

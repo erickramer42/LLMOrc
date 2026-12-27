@@ -16,6 +16,7 @@ from agent_tools import schedule_os
 from tasks.board import TaskError
 from tasks.projects import projects_path
 
+NO_KEEPER = "lumo-keeper is not planned here: it is Windows only; run it on a Windows machine"
 REPO = Path(__file__).resolve().parent.parent
 RUN_TASKS = REPO / "scripts" / "run_tasks.py"
 WINDOWS = os.name == "nt"
@@ -133,13 +134,14 @@ def dispatch_projects(path: Optional[Path] = None) -> List[str]:
 
 
 def jobs(python: str = sys.executable, config: Optional[str] = None,
-         projects: Optional[List[str]] = None) -> List[Tuple[str, List[str], Optional[int], Optional[str]]]:
+         projects: Optional[List[str]] = None,
+         keeper_on: bool = True) -> List[Tuple[str, List[str], Optional[int], Optional[str]]]:
     """Each job as (name, argv, repeat minutes, daily time), one of the last two set: the keeper and the MCP server
     every 5 minutes and, for each project with a dispatch block, `dispatch fill` every 10 minutes and `dispatch
-    nightly` at 06:00."""
+    nightly` at 06:00; with keeper_on false the keeper is left out (it is Windows only)."""
     keeper = [python, str(RUN_TASKS), "lumo-keeper", "watch"] + (["--config", config] if config else [])
-    out = [("llmorch lumo-keeper", keeper, REPEAT_MINUTES, None),
-           ("llmorch mcp-http", [python, "-m", "mcp_server", "--http"], REPEAT_MINUTES, None)]
+    out = [("llmorch lumo-keeper", keeper, REPEAT_MINUTES, None)] if keeper_on else []
+    out.append(("llmorch mcp-http", [python, "-m", "mcp_server", "--http"], REPEAT_MINUTES, None))
     for name in dispatch_projects() if projects is None else projects:
         out.append((f"llmorch dispatch-fill {name}",
                     [python, str(RUN_TASKS), "dispatch", "fill", "--project", name, "--scheduled"], FILL_MINUTES, None))
@@ -167,8 +169,8 @@ def install(apply: bool, python: Optional[str] = None, config: Optional[str] = N
     python = python or schedule_os.python_for(os_name)
     if os_name != "windows":
         plans = [schedule_os.plan(os_name, name, argv, at, REPO, every=every)
-                 for name, argv, every, at in jobs(python, config, projects)]
-        lines = schedule_os.describe(plans)
+                 for name, argv, every, at in jobs(python, config, projects, keeper_on=False)]
+        lines = [NO_KEEPER] + schedule_os.describe(plans)
         if apply:
             try:
                 schedule_os.check_apply(os_name)

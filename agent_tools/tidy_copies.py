@@ -30,6 +30,11 @@ class Copies:
     def path(self, name: str) -> str:
         return f"{self.dir}/{name}"
 
+    @property
+    def targets(self) -> tuple[str, ...]:
+        """The WSL copy folder only where lanes.json names a wsl command; the Linux host always."""
+        return (WSL, HOST) if self.wsl else (HOST,)
+
 
 @dataclass(frozen=True)
 class Orphan:
@@ -111,7 +116,7 @@ def scan(copies: Copies, root, run, purge: bool = False, environ=None) -> Scan:
     except CopiesError as exc:
         found.notes.append(f"copies: not listed, {exc}")
         return found
-    for target in (WSL, HOST):
+    for target in copies.targets:
         try:
             there = listing(copies, target, run, environ)
         except CopiesError as exc:
@@ -135,7 +140,7 @@ def _remove_on(copies: Copies, target: str, name: str, run, environ) -> tuple[st
             else f"no copy {copies.path(name)} on {target}", False)
 
 
-def remove(copies: Copies, root, names: list[str], run, targets=(WSL, HOST), environ=None) -> tuple[list[str], int]:
+def remove(copies: Copies, root, names: list[str], run, targets=None, environ=None) -> tuple[list[str], int]:
     """Removes the copy of each name on each target after the worktree table is read again: a name some worktree holds, or that is no plain folder name, is kept; an unreadable table removes nothing."""
     environ = os.environ if environ is None else environ
     try:
@@ -149,7 +154,7 @@ def remove(copies: Copies, root, names: list[str], run, targets=(WSL, HOST), env
         elif name in held:
             done.append(f"kept copy {name}: its worktree exists")
         else:
-            for target in targets:
+            for target in targets or copies.targets:
                 text, bad = _remove_on(copies, target, name, run, environ)
                 done.append(text)
                 failed += bad
@@ -172,7 +177,8 @@ def suffix(copies: Copies | None, path: str | None) -> str:
     """The note a worktree's removal line carries when its copies go with it."""
     if copies is None or not path:
         return ""
-    return f"; its copy {copies.path(Path(path).name)} on WSL and the host goes with it"
+    where = "WSL and the host" if copies.wsl else "the host"
+    return f"; its copy {copies.path(Path(path).name)} on {where} goes with it"
 
 
 def lines(copies: Copies | None, scanned: list[Orphan], notes: list[str]) -> list[str]:

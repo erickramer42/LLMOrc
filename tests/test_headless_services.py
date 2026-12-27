@@ -190,7 +190,8 @@ class ServiceTasks(unittest.TestCase):
             with self.subTest(os=os_name, step="install prints"):
                 text = "\n".join(services_install.install(False, PY, run=run, projects=["havne"], os_name=os_name))
                 run.assert_not_called()
-                self.assertTrue(all(name in text for name in expected))
+                self.assertTrue(all(name in text for name in expected if name != "llmorch lumo-keeper"))
+                self.assertEqual(services_install.NO_KEEPER in text, os_name != "windows")
         linux = schedule_os.plan("linux", "llmorch dispatch-fill havne", ["py", "fill"], None, Path("/r"), every=10)
         self.assertEqual(linux.cron, f"*/10 * * * * {schedule_os.CRON_ENV}cd /r && flock -n /tmp/llmorch-dispatch-fill-havne.lock py fill "
                                      "# llmorch-job: llmorch dispatch-fill havne")
@@ -209,18 +210,18 @@ class ServiceTasks(unittest.TestCase):
             services_install.install(True, PY, run=fake, projects=["havne"], os_name="linux", home=home, which=fake.which)
             self.assertEqual(sorted(p.name for p in (home / ".config/systemd/user").glob("*.timer")),
                              ["llmorch-dispatch-fill-havne.timer", "llmorch-dispatch-nightly-havne.timer",
-                              "llmorch-lumo-keeper.timer", "llmorch-mcp-http.timer"])
+                              "llmorch-mcp-http.timer"])
             self.assertEqual(set(fake.units.values()), {"enabled"})
-            fake.have = {"crontab"}
+            fake.have = {"crontab", "flock"}
             fake.cron = "MAILTO=me\n"
             services_install.install(True, PY, run=fake, projects=["havne"], os_name="linux", home=home, which=fake.which)
             services_install.install(True, PY, run=fake, projects=["havne"], os_name="linux", home=home, which=fake.which)
-            self.assertEqual(fake.cron.count("# llmorch-job: "), 4)
+            self.assertEqual(fake.cron.count("# llmorch-job: "), 3)
             self.assertTrue(fake.cron.startswith("MAILTO=me\n"))
         fake = FakeOS()
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(schedule_os, "current_os", return_value="macos"):
             services_install.install(True, PY, run=fake, projects=[], os_name="macos", home=Path(tmp), which=fake.which)
-            self.assertEqual(fake.loaded, {"com.llmorch.llmorch-lumo-keeper", "com.llmorch.llmorch-mcp-http"})
+            self.assertEqual(fake.loaded, {"com.llmorch.llmorch-mcp-http"})
 
 
 class GpuHold(unittest.TestCase):

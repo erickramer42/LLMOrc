@@ -65,6 +65,7 @@ TABLE = {
               *daily(5, 15)),
 }
 WINDOWS_TAIL = {"pr-watch-health": ["scripts/pr_watch_alert.ps1", "-Project", "demo", "-Python", PY]}
+POSIX_TAIL = {"pr-watch-health": ["scripts/pr_watch_alert.py", "--project", "demo", "--python", PY]}
 SCHEDULE_KEYS = ("RunAtLoad", "StartInterval", "StartCalendarInterval")
 
 
@@ -100,6 +101,7 @@ class EveryInstall(unittest.TestCase):
     def test_each_job_on_linux(self):
         for key, (name, tail, _, timer_line, cron_when, _) in TABLE.items():
             with self.subTest(key):
+                tail = POSIX_TAIL.get(key, tail)
                 [plan] = plan_of(key, "linux")
                 unit = schedule_os.slug(name)
                 files = dict(plan.files)
@@ -117,6 +119,7 @@ class EveryInstall(unittest.TestCase):
     def test_each_job_on_macos(self):
         for key, (name, tail, _, _, _, when) in TABLE.items():
             with self.subTest(key):
+                tail = POSIX_TAIL.get(key, tail)
                 [plan] = plan_of(key, "macos")
                 (file, text), = plan.files
                 body = plistlib.loads(text.encode("utf-8"))
@@ -193,7 +196,7 @@ class EnvFile(unittest.TestCase):
                 self.assertEqual(schedule_os.env_path(Path(tmp)).stat().st_mode & 0o777, 0o600)
 
     def test_crontab_lines_source_the_env_file_before_the_command(self):
-        fake = FakeOS(have=("crontab",))
+        fake = FakeOS(have=("crontab", "flock"))
         with tempfile.TemporaryDirectory() as tmp:
             self.register("linux", fake, tmp)
             self.assertTrue(schedule_os.env_path(Path(tmp)).is_file())

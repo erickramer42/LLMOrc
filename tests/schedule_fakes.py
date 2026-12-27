@@ -15,7 +15,7 @@ class FakeOS:
     """systemd user timers (stem to enabled or disabled), one crontab (None for none) and launchd's disabled and
     loaded labels; a command on no tool in `have` is not found."""
 
-    def __init__(self, have=("systemctl", "crontab", "launchctl")):
+    def __init__(self, have=("systemctl", "crontab", "launchctl", "flock")):
         self.have = set(have)
         self.units = {}
         self.cron = None
