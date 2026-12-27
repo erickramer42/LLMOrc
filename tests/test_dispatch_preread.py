@@ -184,33 +184,43 @@ class RoundEnd(Base):
     def test_findings_go_to_the_job_as_one_fix_note_once(self):
         rec = self.job(pre_read={"state": "findings", "findings": [finding()], "model": "fable", "head": HEAD, "cost": 0.3})
         sent = []
-        said = dispatch_preread.post(self.cfg, rec, lambda text: sent.append(text) or "fix job 1 for #7 started")
+        told = []
+        said = dispatch_preread.post(self.cfg, rec, lambda text: sent.append(text) or "fix job 1 for #7 started",
+                                     lambda key, text: told.append(key))
         self.assertEqual(said, "fix job 1 for #7 started")
-        self.assertEqual(len(sent), 1)
+        self.assertEqual((len(sent), told), (1, []))
         self.assertIn("src/a.py:3", sent[0])
         kept = dispatch_state.for_pr(dispatch_state.read_all(self.cfg.state_dir), 7)["pre_read"]
         self.assertEqual(kept["post"], "fix job 1 for #7 started")
         self.assertIn("posted", kept)
-        self.assertIsNone(dispatch_preread.post(self.cfg, {**rec, "pre_read": kept}, sent.append))
+        self.assertIsNone(dispatch_preread.post(self.cfg, {**rec, "pre_read": kept}, sent.append, told.append))
         clean = self.job(item="z", pre_read={"state": "clean", "findings": []})
-        self.assertIsNone(dispatch_preread.post(self.cfg, clean, sent.append))
-        self.assertEqual(len(sent), 1)
+        self.assertIsNone(dispatch_preread.post(self.cfg, clean, sent.append, told.append))
+        self.assertEqual((len(sent), told), (1, []))
 
-    def test_a_safety_job_keeps_its_read_and_gets_no_fix_note(self):
+    def test_a_safety_job_tells_report_to_and_gets_no_fix_note(self):
         got = {"state": "findings", "findings": [finding()], "model": "fable", "head": HEAD, "cost": 0.3}
         rec = self.job(safety=True, pre_read=dict(got))
-        sent = []
-        self.assertIsNone(dispatch_preread.post(self.cfg, rec, sent.append))
-        self.assertEqual(sent, [])
+        sent, told = [], []
+        said = dispatch_preread.post(self.cfg, rec, sent.append, lambda key, text: told.append((key, text)) or "noted")
+        self.assertEqual((said, sent), ("noted", []))
+        self.assertEqual(len(told), 1)
+        self.assertEqual(told[0][0], f"dispatch:x:{rec['round']}:pre-read")
+        self.assertIn("x #7 is a safety pull request, so no fix round starts", told[0][1])
+        self.assertIn("src/a.py:3", told[0][1])
         kept = dispatch_state.for_pr(dispatch_state.read_all(self.cfg.state_dir), 7)["pre_read"]
-        self.assertEqual(kept, got)
+        self.assertEqual({k: kept[k] for k in got}, got)
+        self.assertEqual(kept["post"], "noted")
+        self.assertIsNone(dispatch_preread.post(self.cfg, {**rec, "pre_read": kept}, sent.append, told.append))
+        self.assertEqual((len(told), sent), (1, []))
 
     def test_a_refused_fix_is_kept_as_not_posted(self):
         rec = self.job(pre_read={"state": "findings", "findings": [finding()], "model": "fable", "head": HEAD, "cost": 0.3})
 
         def refuse(text):
             raise DispatchError("#7 has had its extra round")
-        self.assertEqual(dispatch_preread.post(self.cfg, rec, refuse), "not posted: #7 has had its extra round")
+        self.assertEqual(dispatch_preread.post(self.cfg, rec, refuse, lambda key, text: "noted"),
+                         "not posted: #7 has had its extra round")
 
     def test_the_note_round_is_the_dispatchers_in_m68(self):
         fix = dispatch_state.new_record("x", "fix", "t", "sonnet", "high", False, None, 1)
@@ -226,7 +236,7 @@ class ByHand(Base):
         before = dispatch_state.read_all(self.cfg.state_dir)
         out, sent = [], []
         code = dispatch.pre_read(self.cfg, 7, out.append, dry=True, run=git_run(),
-                                 client=FakeClient(answer([finding()])), fix=sent.append)
+                                 client=FakeClient(answer([finding()])), fix=sent.append, tell=lambda key, text: sent.append(key))
         self.assertEqual(code, 0)
         self.assertEqual(out[0], f"#7: pre-read 1 finding(s) at {HEAD[:7]}, for a fix note, $0.37")
         self.assertIn("1. src/a.py:3:", out[1])
@@ -237,7 +247,7 @@ class ByHand(Base):
         self.job()
         out, sent = [], []
         dispatch.pre_read(self.cfg, 7, out.append, run=git_run(), client=FakeClient(answer([finding()])),
-                          fix=lambda text: sent.append(text) or "fix job 1 for #7 started")
+                          fix=lambda text: sent.append(text) or "fix job 1 for #7 started", tell=lambda key, text: "noted")
         self.assertEqual(len(sent), 1)
         kept = dispatch_state.for_pr(dispatch_state.read_all(self.cfg.state_dir), 7)["pre_read"]
         self.assertEqual(set(kept) - {"posted", "post"}, RECORD_KEYS)

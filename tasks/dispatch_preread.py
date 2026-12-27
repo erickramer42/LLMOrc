@@ -1,4 +1,4 @@
-"""The pre-read of a job pull request by the project's pre_read model while its CI runs, its findings sent as one fix note (ADR-0143)."""
+"""The pre-read of a job pull request by the project's pre_read model while its CI runs, its findings sent as one fix note, or on a safety job to report_to alone (ADR-0143)."""
 
 import json
 import re
@@ -172,18 +172,20 @@ def line(rec: dict) -> str:
     return f", pre-read {got['state']}{count} ${got['cost']:.2f}"
 
 
-def post(cfg: Config, rec: dict, fix: Callable[[str], str]) -> Optional[str]:
-    """The read's findings sent to the job as one fix note through `fix` (dispatch fix --note), once, while the pull request
-    is open; what it said is kept in the record. None when there is nothing to send, and for a safety job, whose fix rounds
-    are the owner's to start: its read stays in the record and nothing is sent."""
+def post(cfg: Config, rec: dict, fix: Callable[[str], str], tell: Callable[[str, str], str]) -> Optional[str]:
+    """The read's findings sent once while the pull request is open, what was said kept in the record: to the job as one fix
+    note through `fix` (dispatch fix --note), or for a safety job, whose fix rounds are the owner's to start, to report_to
+    alone through `tell` (the notifier), with no fix round. None when there is nothing to send."""
     got = rec.get("pre_read") or {}
-    if (got.get("state") != FINDINGS or "posted" in got or rec.get("safety") or rec["state"] not in OPEN
-            or not rec.get("pr")):
+    if got.get("state") != FINDINGS or "posted" in got or rec["state"] not in OPEN or not rec.get("pr"):
         return None
     got["posted"] = dispatch_state.stamp()
     dispatch_state.write(cfg.state_dir, rec)
+    text = note(got["findings"], got["model"], got["head"])
     try:
-        said = fix(note(got["findings"], got["model"], got["head"]))
+        said = (tell(f"dispatch:{rec['item']}:{rec['round']}:{BY}",
+                     f"{rec['item']} #{rec['pr']} is a safety pull request, so no fix round starts: for its hand check. {text}")
+                if rec.get("safety") else fix(text))
     except (DispatchError, HubError, OSError, ValueError) as exc:
         said = f"not posted: {exc}"
     fresh = next((r for r in dispatch_state.read_all(cfg.state_dir) if r["item"] == rec["item"] and r["round"] == rec["round"]), rec)

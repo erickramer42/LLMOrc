@@ -696,7 +696,7 @@ def _runner(cfg: Config, item_id: Optional[str]) -> int:
 
     done = dispatch_run.run_job(cfg, load_project(cfg.project), rec, hub, notify, contain=contain, fill=next_item)
     if isinstance(done, dict):
-        dispatch_preread.post(cfg, done, lambda note: pre_fix(cfg, done["pr"], note, hub, notify))
+        dispatch_preread.post(cfg, done, lambda note: pre_fix(cfg, done["pr"], note, hub, notify), notify)
     return 0
 
 
@@ -708,9 +708,11 @@ def pre_fix(cfg: Config, number: int, note: str, hub: Optional[Hub] = None, noti
 
 
 def pre_read(cfg: Config, number: int, say: Say, dry: bool = False, run: Callable = subprocess.run,
-             client: Optional[dispatch_preread.Client] = None, fix: Optional[Callable[[str], str]] = None) -> int:
+             client: Optional[dispatch_preread.Client] = None, fix: Optional[Callable[[str], str]] = None,
+             tell: Optional[Callable[[str, str], str]] = None) -> int:
     """`dispatch pre-read <pr>`: the pull request's newest job round read again by hand at its head in its worktree, whatever
-    pre_read.on says; the record and the fix note as at a round's end. dry reads and prints the note, writes and posts nothing."""
+    pre_read.on says; the record and the fix note (on a safety job, the line to report_to) as at a round's end. dry reads and
+    prints the note, writes and posts nothing."""
     if cfg.pre_read is None:
         raise DispatchError(f"project {cfg.project!r}: dispatch.pre_read is not set, so no model is named for the read")
     rec = dispatch_state.for_pr(dispatch_state.read_all(cfg.state_dir), number)
@@ -725,7 +727,7 @@ def pre_read(cfg: Config, number: int, say: Say, dry: bool = False, run: Callabl
         return 0
     rec["pre_read"] = got
     dispatch_state.write(cfg.state_dir, rec)
-    said = dispatch_preread.post(cfg, rec, fix or (lambda note: pre_fix(cfg, number, note)))
+    said = dispatch_preread.post(cfg, rec, fix or (lambda note: pre_fix(cfg, number, note)), tell or notifier(cfg))
     if said:
         say(f"#{number}: {said}")
     return 0
