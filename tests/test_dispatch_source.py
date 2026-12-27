@@ -120,7 +120,7 @@ class Batch(unittest.TestCase):
                 with tempfile.TemporaryDirectory() as tmp, mock.patch("tasks.stop_writes.reason", return_value=None), \
                         mock.patch("tasks.dispatch_fold.changed", return_value=0):
                     hub = FakeHub()
-                    dispatch_batch_run.settle(make_config(Path(tmp), batch_max=3), [dict(r) for r in records], queue("five"),
+                    dispatch_batch_run.settle(make_config(Path(tmp), batch_max=3, batch_age_h=10 ** 6), [dict(r) for r in records], queue("five"),
                                               hub, lambda key, text: text, lambda text: None, (), landed)
                     self.assertEqual(any(c.startswith("create") for c in hub.calls), opens)
 
