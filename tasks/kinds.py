@@ -12,11 +12,11 @@ instructions, item and checked of each earlier version a posted task still
 reads under (spec).
 """
 
-import hashlib
 import re
 from typing import Dict, List, Optional, Tuple
 
 from llmorch.adjudication import normalize_repro
+from llmorch.data_fence import fence
 
 MAX_FINDINGS = 100
 MAX_FILES = 50  # files a submitter adds beyond the findings' own
@@ -372,12 +372,6 @@ def partial(note: str, paths: List[str]) -> List[str]:
 
 
 # second_read
-
-def fence(text: str) -> str:
-    """The text between data lines marked with a hash of it (ADR-0011)."""
-    mark = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
-    return f"<<<BEGIN DATA {mark}>>>\n{text}\n<<<END DATA {mark}>>>"
-
 
 def _replies(value) -> List[dict]:
     """A re-read's or a delta read's replies, each text fenced; at most MAX_REPLIES and

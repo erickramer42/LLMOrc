@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
-from plugin.hooks import common, dispatch_live, last_good, shell_text
+from plugin.hooks import common, dispatch_live, last_good, shell_commands, shell_text
 from plugin.hooks.deny_hook import plain_read
 from tasks import profile_pin
 from tasks.projects import ProjectError
@@ -112,10 +112,41 @@ def _file_rules(path: Path, newer_ok: bool = False) -> List[Rule]:
         try:
             rules.append(_rule(r, i, seen))
         except Exception as exc:  # trap: any rule the checks above miss is a deny file error, so its fix goes through
+            typo = typo_of(r)
+            if typo is not None:
+                raise DenyFileError(f"{path}: rule {i + 1}: {typo[0]!r} is no rule key; fix it to {typo[1]!r}") from None
             if not (newer_ok and _newer(r, i, seen)):
                 raise DenyFileError(f"{path}: {exc}") from None
             print(f"deny: {path} rule {i + 1} has a key this code does not know ({exc}), so it is left out", file=sys.stderr)
     return rules
+
+
+TYPO_DISTANCE = 2
+
+
+def _distance(a: str, b: str) -> int:
+    """The edit distance between two keys: insertions, deletions and substitutions, each counted once."""
+    row = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        prev, row[0] = row[0], i
+        for j, cb in enumerate(b, 1):
+            prev, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, prev + (ca != cb))
+    return row[-1]
+
+
+def typo_of(raw) -> Optional[Tuple[str, str]]:
+    """A key of a rule this code does not know that is within TYPO_DISTANCE edits of one it does (unles for unless,
+    cwdd for cwd), with that known key; None when it has none. A typo is a fault of the file, never a newer key, so a
+    snapshot refuses it rather than leave the rule out."""
+    if not isinstance(raw, dict):
+        return None
+    for key in raw:
+        if not isinstance(key, str) or key in FIELDS:
+            continue
+        near = min(FIELDS, key=lambda k: (_distance(key.lower(), k), k))
+        if _distance(key.lower(), near) <= TYPO_DISTANCE:
+            return key, near
+    return None
 
 
 def _newer(raw, index: int, seen: set) -> bool:
@@ -166,7 +197,10 @@ WORKTREE_VALUE_OPTIONS = {"-b", "-B", "--reason"}
 KEEPS_FRESH = {"checkout", "restore", "status", "log", "diff", "show"}
 MOVES = {"cd", "pushd", "popd"}
 MOVE_WORD = re.compile(r"(?<![\w./-])(?:cd|pushd|popd)(?![\w./-])")
-GIT_VARIABLE = re.compile(r"GIT_\w*=")
+GIT_VARIABLE = re.compile(r"(?i:GIT_\w*\+?=)|GIT_\w")
+ENV_GIT = re.compile(r"(?i)env:GIT_")
+ASSIGNMENT_WORD = re.compile(r"[A-Za-z_]\w*\+?=")
+OPAQUE = {"source", ".", "eval", "alias"}
 GIT_WORD = re.compile(r"(?<![\w.-])git(?![\w.-])")
 OTHER_MOVE = re.compile(r"(?i)(?<![\w./-])(?:set-location|sl|chdir|push-location|pop-location)(?![\w./-])")
 
@@ -263,12 +297,34 @@ def _restored(words: List[str], base: str, fresh: Set[str]) -> Optional[Tuple[st
 
 def _unfollowed(words: List[str]) -> bool:
     """A command whose directory or repository the check cannot follow: a cd that does not open it, a group, subshell,
-    substitution or compound body, a GIT_ variable set, git inside a quoted string, or any word ahead of git."""
+    substitution or compound body, a GIT_ variable set or named, git inside a quoted string, or any word ahead of git."""
     if MOVES & set(words[1:]) or any(c in w for w in words for c in "(){}`") or any(GIT_VARIABLE.match(w) for w in words):
         return True
     if any(w != "git" and any(c.isspace() for c in w) and GIT_WORD.search(w) for w in words):
         return True
     return "git" in words and words.index("git") != 0 and words[0] not in MOVES
+
+
+def _opaque(words: List[str], powershell: bool) -> bool:
+    """A command whose effect the check cannot read from its words: a sourced script, eval or alias, or a command word built
+    from a variable (a PowerShell $name = value assignment aside)."""
+    if powershell:
+        return words[0] == "." or "$" in words[0] and not ("=" in words[0] or len(words) > 1 and words[1].endswith("="))
+    command = next((w for w in words if not ASSIGNMENT_WORD.match(w)), "")
+    return command in OPAQUE or "$" in command
+
+
+def _inner(words: List[str]) -> Optional[List[str]]:
+    """The words, with the words of each one that holds whitespace (a string a shell -c may run) added, read as git;
+    None when such a string leaves a quote open."""
+    found = list(words)
+    for word in words:
+        if any(c.isspace() for c in word):
+            try:
+                found += [_git_word(w) for w in shlex.split(word)]
+            except ValueError:
+                return None
+    return found
 
 
 def _split(command: str) -> Optional[List[str]]:
@@ -431,7 +487,9 @@ class _Walk:
                 (self.kept if step.starts else self.chained)[name] = value
 
     def step(self, step: Step) -> bool:
-        """Reads one command; False when the check cannot follow it."""
+        """Reads one command, by the words the shell reads from it (quotes taken out, so c''d is cd and g''it is git);
+        False when the check cannot follow it: a bash backslash, a PowerShell env:GIT_ variable, a command word built
+        from a variable, a sourced script, eval or alias, or a cd spelled with quotes."""
         segment = step.text
         if not step.joined:
             self.fresh.clear()
@@ -440,10 +498,7 @@ class _Walk:
         if found is not None:
             self.assign(step, found)
             return True
-        if "git" not in segment.lower() and not MOVE_WORD.search(segment) and not re.search(r"[(){}`]|GIT_", segment):
-            self.forget()
-            return True
-        if "\\" in segment:
+        if not self.powershell and "\\" in segment or self.powershell and ENV_GIT.search(segment):
             return False
         try:
             words = [_git_word(w) for w in shlex.split(_expanded(segment, {**self.kept, **self.chained}))]
@@ -454,7 +509,20 @@ class _Walk:
             self.chained.clear()
         if not words:
             return True
+        if _opaque(words, self.powershell):
+            return False
+        inner = _inner(words)
+        if inner is None:
+            return False
+        if not ({"git"} | MOVES) & set(inner) and not any(GIT_WORD.search(w) or MOVE_WORD.search(w) for w in inner) \
+                and not re.search(r"(?i)[(){}`]|GIT_", segment) and not any("GIT_" in w.upper() for w in inner):
+            self.forget()
+            return True
+        if "\\" in segment or ({"git"} | MOVES) & set(inner[len(words):]):
+            return False
         if _unfollowed(words):
+            return False
+        if words[0] in MOVES and segment.split()[0] != words[0]:
             return False
         if words[0] in MOVES:
             if words[0] == "popd" or len(words) != 2 or self.here is None:
@@ -569,8 +637,10 @@ def _live(rule: Rule, texts: Tuple[str, ...], live_on: Optional[LiveOn]) -> Opti
 
 def hits(rules: List[Rule], data: dict, live_on: Optional[LiveOn] = None) -> List[Rule]:
     """The rules a call hits; a shell command is matched as written and as the shell reads its escapes, a hit in either
-    counting, and one left open hits UNREAD (DEEP when nested too deep) when any rule reads its tool. A shell command
-    over a size limit hits that limit's rule alone, matched against no other."""
+    counting, and one left open hits UNREAD (DEEP when nested too deep) when any rule reads its tool. A rule anchored
+    where a command starts is matched on the canonical line of each simple command too (shell_commands), so a keyword,
+    assignment or wrapper before the command does not hide it. A shell command over a size limit hits that limit's rule
+    alone, matched against no other."""
     tool = data.get("tool_name", "")
     given = subject(tool, common.tool_input(data))
     job = bool(os.environ.get(JOB_ENV, "").strip())
@@ -583,8 +653,10 @@ def hits(rules: List[Rule], data: dict, live_on: Optional[LiveOn] = None) -> Lis
     if over is not None:
         return [DEEP if reading.deep else over]
     here = common.text(data.get("cwd")).replace("\\", "/")
-    found = [r for r in live if _hit(r, reading.texts, given) and (r.cwd is None or r.cwd.search(here))]
-    found = [r for r in (_live(f, reading.texts, live_on) for f in found) if r is not None]
+    lines = shell_commands.lines(reading.texts, tool == "PowerShell") if shell else ()
+    seen = lambda r: reading.texts + lines if lines and shell_commands.anchored(r.match) else reading.texts  # noqa: E731
+    found = [r for r in live if _hit(r, seen(r), given) and (r.cwd is None or r.cwd.search(here))]
+    found = [r for r in (_live(f, seen(f), live_on) for f in found) if r is not None]
     if live and not reading.closed:
         found.append(DEEP if reading.deep else UNREAD)
     return [r for r in found if not (r.unless_clean and paths_clean(given, common.text(data.get("cwd")), tool == "PowerShell"))]
@@ -674,8 +746,14 @@ def _deny_files(ns) -> Found:
     loads is recorded beside projects.json; one that does not (an edit broke it, or a key only a change not yet pulled
     knows) gives the deny file of the last one that did and the one the broken file still names, for the deny rules
     alone, so the fallback never has fewer rules than either config and the other hooks keep their own answers. Raises
-    ProjectError, naming projects.json as the fault, when neither is known."""
+    ProjectError, naming projects.json as the fault, when neither is known. In a runtime snapshot the live file is read
+    first and raises ProjectError when it is missing, unreadable or misshapen, so a deleted live file never falls back to
+    the deny file its copy names (tasks/profile_pin.py)."""
     name = common.projects_file(ns).name
+    try:
+        live = profile_pin.live_deny_name(common.projects_file(ns), ns.project, "coordination")
+    except profile_pin.LiveFileError as exc:
+        raise ProjectError(str(exc)) from None
     try:
         rule = common.load(ns)
     except Exception as exc:  # trap: a malformed value can raise more than ProjectError, and a crashed hook lets the call through unread
@@ -689,10 +767,6 @@ def _deny_files(ns) -> Found:
         return Found(found, (f"{name} does not load ({why}); these deny rules come from the deny files the last config "
                              f"that loaded and the broken one name, so run agent_tools config-check and fix {name}"),
                      recorded, True)
-    try:
-        live = profile_pin.live_deny_name(common.projects_file(ns), ns.project, "coordination")
-    except profile_pin.LiveFileError as exc:
-        raise ProjectError(str(exc)) from None
     if rule.deny_file is None and live is None:
         dropped = _dropped(ns, name)
         if dropped is not None:

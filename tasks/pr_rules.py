@@ -5,16 +5,17 @@ import re
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
+from llmorch import anchor
 from llmorch.diff_reader import IDENT, code_like
-from tasks import job_guard, kinds, pr_hand_check, pr_hosted, pr_split_claims, text_stand_in
+from tasks import job_guard, kinds, post_fence, pr_hand_check, pr_hosted, pr_split_claims, text_stand_in
 from tasks.board import DONE, Board, TaskError
 from tasks.projects import Project, ProjectError, _glob
 from tasks.quotes import quote_lines
 
-REVIEW_RULES = "r19"
+REVIEW_RULES = "r22"
 SETTLED_RULES = 19
 GATED = {"items_gate": "g1"}
-AFTER_FIRST = "a concern after the first posted review does not hold this one"
+NO_HOLD = "a concern does not hold a review"
 SIDE_B = 2 * kinds.MAX_FINDINGS
 SCOPED = 2 * SIDE_B
 UNREAD_SHOWN = 20
@@ -96,18 +97,25 @@ def plan(proj: Project, records: List[dict], head: str, state_of: Callable[[dict
     with every pre-hc5 hosted demotion undone (pr_hosted.restored), and a
     last read whose posted review stands on such a demotion, or whose hosted
     rows cannot say where a concern came from (pr_hosted.needs_review),
-    or whose review predates review rules r19 (stale_rules), gives a full read."""
+    or whose review predates review rules r19 (stale_rules; r21 changes only what a delta read drops, not what a standing means), gives a full read.
+    A later full read is given that last read's standing blockers as its
+    earlier findings, so each holds until a read shows it fixed (_earlier);
+    a standing list that cannot be read raises TaskError, so nothing is read
+    or posted (ADR-0181)."""
     reads = [text_stand_in.as_posted(r) for r in records if r.get("task_id") and r["head"] != head]
     number = len(reads) + 1
     full = {"read": "full", "round": number}
-    if number == 1 or labeled:
+    if number == 1:
         return full
     done = [r for r in reads if r.get("review") and _done(r, state_of)]
     kept = [r for r in done if "standing" in r]
     if not kept:
         return full
     last = pr_hosted.restored(max(kept, key=_latest))
-    if pr_hosted.stale_demotions(last)[1] or pr_hosted.needs_review(last) or stale_rules(last):
+    standing = _readable(last)
+    blockers = [f for f in standing if f["severity"] == "blocker"]
+    full = {**full, **({"earlier_findings": blockers} if blockers else {})}
+    if labeled or pr_hosted.stale_demotions(last)[1] or pr_hosted.needs_review(last) or stale_rules(last):
         return full
     try:
         if (proj.git("merge-base", last["head"], head).strip() != last["head"]
@@ -117,19 +125,36 @@ def plan(proj: Project, records: List[dict], head: str, state_of: Callable[[dict
             return full
     except ProjectError:
         return full
-    return {"read": "delta", "round": number, "delta_from": last["head"],
-            "earlier_findings": [{k: f[k] for k in STANDING_KEYS} for f in last["standing"]]}
+    return {"read": "delta", "round": number, "delta_from": last["head"], "earlier_findings": standing}
+
+
+def _readable(record: dict) -> List[dict]:
+    """The record's standing findings as their standing keys; TaskError when the list or an entry is not a
+    blocker or concern with a file, quote and claim of text, so an unreadable standing holds the pull request."""
+    standing = record.get("standing")
+    where = f"the standing of the read at {str(record.get('head'))[:12]}"
+    if not isinstance(standing, list):
+        raise TaskError(f"{where} is not a list, so no later read is posted until it is mended")
+    for i, f in enumerate(standing):
+        if not (isinstance(f, dict) and f.get("severity") in kinds.SEVERITIES
+                and all(isinstance(f.get(k), str) and f[k].strip() for k in STANDING_KEYS[1:])):
+            raise TaskError(f"{where} cannot be read at entry {i}, so no later read is posted until it is mended")
+    return [standing_item(f) for f in standing]
+
+
+def standing_item(finding: dict) -> dict:
+    """A finding as a record keeps it standing: its standing keys and, when the judge stored one, its
+    anchor (llmorch/anchor.py), which fix_gap reads; the read's payload takes the standing keys alone."""
+    mark = finding.get("anchor")
+    return {**{k: finding[k] for k in STANDING_KEYS}, **({"anchor": mark} if mark is not None else {})}
 
 
 def stale_rules(record: dict) -> bool:
     """Whether the record's posted review predates review rules r19, or names none: before r19 a
     settled comment could keep a blocker as a concern, so its standing is not carried and its
-    approval is not taken (ADR-0094). A held text's stand-in records the rules it was written
-    under (text_stand_in.keep); one that names none keeps its standing, as its blockers stand."""
-    review = record.get("review") or {}
-    rules = str(review.get("review_rules") or "")
-    if review.get("text_held") and not rules:
-        return False
+    approval is not taken (ADR-0094). A held text's stand-in records the rules it was decided
+    under (text_stand_in.keep); one that names none is stale too, failing closed."""
+    rules = str((record.get("review") or {}).get("review_rules") or "")
     return not (rules[1:].isdigit() and int(rules[1:]) >= SETTLED_RULES)
 
 
@@ -346,15 +371,56 @@ def _changed(proj: Project, record: dict) -> Optional[Dict[str, Set[int]]]:
     return None
 
 
-def _earlier(record: dict, result: dict) -> Tuple[List[dict], List[dict]]:
+def fix_gap(proj: Project, record: dict, finding: dict, answer: dict) -> str:
+    """Why a delta read's `fixed` answer does not show an earlier blocker fixed (r21), or "" when
+    it does: the blocker's quote no longer occurs in its file at the head, and the answer's quote
+    lies in a hunk of the delta in that file. A model's label alone drops nothing; a blocker that
+    fails either test stands for a hand check. A read that is not a delta read takes no such test.
+    From r22 the blocker's anchor (the hunk the judge stored with it, llmorch/anchor.py) must also
+    have changed between the anchor's head and this one, and every line of the answer's quote lie in
+    that region as it reads at this head (anchor.carry); a blocker with no anchor stands."""
+    if record.get("read") != "delta":
+        return ""
+    head = record["head"]
+    if answer["file"] != finding["file"]:
+        return "the answer quotes another file"
+    if _spans(proj, head, finding):
+        return "the blocker's quote is still in its file"
+    try:
+        changed = touched(proj, record["delta_from"], head).get(finding["file"], set())
+    except ProjectError:
+        return "the delta cannot be read"
+    fix = _spans(proj, head, answer)
+    if not fix & changed:
+        return "the answer's quote is outside the delta's hunks"
+    mark = finding.get("anchor")
+    if not anchor.readable(mark) or mark["file"] != finding["file"]:
+        return "the blocker carries no anchor, so no region shows it fixed"
+    try:
+        moved = proj.git("diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames",
+                         mark["head"], head, "--", finding["file"])
+    except ProjectError:
+        return "the anchor's head cannot be read"
+    region = anchor.carry(moved, finding["file"], anchor.region(mark))
+    if region is None:
+        return "the blocker's anchored region did not change"
+    return "" if fix <= region else "the answer's quote lies outside the blocker's anchored region"
+
+
+def fix_in_delta(proj: Project, record: dict, finding: dict, answer: dict) -> bool:
+    return not fix_gap(proj, record, finding, answer)
+
+
+def _earlier(record: dict, result: dict, proj: Optional[Project] = None) -> Tuple[List[dict], List[dict]]:
     """(the earlier findings that stand, as items numbered past MAX_FINDINGS,
-    those that dropped with the item that dropped them)."""
+    those that dropped with the item that dropped them): a concern drops on a `fixed` or
+    `refuted` answer, a blocker only on a `fixed` one that fix_in_delta confirms."""
     verdicts = result.get("earlier") or {}
     passed = {i["earlier"]: i for v in ("fixed", "refuted") for i in verdicts.get(v, [])}
     stand, dropped = [], []
     for k, f in enumerate(record.get("earlier_findings") or []):
         item = passed.get(k)
-        if item and (item["verdict"] == "fixed" or f["severity"] == "concern"):
+        if item and (f["severity"] == "concern" or (item["verdict"] == "fixed" and fix_in_delta(proj, record, f, item))):
             dropped.append({**f, "earlier": k, "by": item})
         else:
             stand.append({**f, "finding": kinds.MAX_FINDINGS + k, "earlier": k})
@@ -370,14 +436,6 @@ def pr_records(board: Board, repo: str, number: Optional[int] = None) -> List[Tu
     paths = sorted(folder.iterdir()) if folder.is_dir() else []
     return [(p, pr_hosted.restored(json.loads(p.read_text(encoding="utf-8"))))
             for p in paths if name.fullmatch(p.name)]
-
-
-def posted_before(board: Board, record: dict) -> bool:
-    """Whether the pull request has a posted review at another head than the record's."""
-    if "repo" not in record or "pr" not in record:
-        return False
-    return any(r.get("review") and r["head"] != record["head"]
-               for _, r in pr_records(board, record["repo"], record["pr"]))
 
 
 def gate_blockers(board: Board, view: dict, labeled: bool) -> Set[int]:
@@ -415,7 +473,6 @@ def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
     no_comments = proj.comments_forbidden()
     split_claim = _split_claim(board, view)
     gate = gate_blockers(board, view, labeled)
-    later = posted_before(board, record)
     held: Dict[str, List[dict]] = {"blockers": [], "concerns": []}
     followups = []
     split_notes = []
@@ -428,23 +485,20 @@ def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
             if key == "blockers" and not why and split_claim and (note := split_claim(item)):
                 split_notes.append({**{k: item.get(k) for k in ("finding", "file", "quote")},
                                     "why": note})
-            why = why or (AFTER_FIRST if later and key == "concerns" else None)
+            why = why or (NO_HOLD if key == "concerns" else None)
             (followups.append({**item, "why": why}) if why else held[key].append(item))
     unread = []
     for u in result.get("unverified") or []:
         item = sent(board, view, u)
         if is_new(u["finding"]) and unread_blocker(item, u["why"]):
             unread.append({**item, "why": u["why"]})
-        elif is_new(u["finding"]) and u["finding"] not in confirmed and item:
-            followups.append({**item, "why": f"unverified: {u['why']}"})
-    stand, dropped = _earlier(record, result)
+        elif is_new(u["finding"]) and item:
+            followups.append({**item, "why": NO_HOLD if u["finding"] in confirmed else f"unverified: {u['why']}"})
+    stand, dropped = _earlier(record, result, proj)
     held["blockers"] += [f for f in stand if f["severity"] == "blocker"]
     for f in stand:
-        if f["severity"] == "concern" and later:
-            if (f["file"], f["quote"]) not in {(r["file"], r["quote"]) for r in followups}:
-                followups.append({**f, "why": AFTER_FIRST})
-        elif f["severity"] == "concern":
-            held["concerns"].append(f)
+        if f["severity"] == "concern" and (f["file"], f["quote"]) not in {(r["file"], r["quote"]) for r in followups}:
+            followups.append({**f, "why": NO_HOLD})
     held_quotes = {u["finding"] for u in unread}
     kept = [u for u in result.get("unverified") or [] if u["finding"] in set(confirmed) | held_quotes]
     return ({**view, "result": {**result, **held, "unverified": kept}},
@@ -453,15 +507,14 @@ def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
              **({"unread_quotes": unread} if unread else {})})
 
 
-def after_first(board: Board, record: dict, view: dict, rows: dict) -> Tuple[dict, dict]:
-    """After the pull request's first posted review, every concern the view
-    still holds (a blocker kept as a concern included) is a follow-up row, so
-    a later head's review holds only blockers."""
+def concern_rows(view: dict, rows: dict) -> Tuple[dict, dict]:
+    """Every concern the view still holds (a blocker kept as a concern
+    included) is a follow-up row, so a review holds only blockers."""
     result = view.get("result") or {}
-    if view["state"] != DONE or not result.get("concerns") or not posted_before(board, record):
+    if view["state"] != DONE or not result.get("concerns"):
         return view, rows
     seen = {(r["file"], r["quote"]) for r in rows["followups"]}
-    moved = [{**c, "why": AFTER_FIRST} for c in result["concerns"]
+    moved = [{**c, "why": NO_HOLD} for c in result["concerns"]
              if (c["file"], c["quote"]) not in seen]
     return ({**view, "result": {**result, "concerns": []}},
             {**rows, "followups": rows["followups"] + moved})
@@ -524,18 +577,19 @@ def body_lines(rows: dict, line_of) -> List[str]:
     new = [f for f in rows["followups"] if (f["file"], f["quote"]) not in seen]
     if new:
         out += ["", "Follow-ups (these do not hold this review):", ""]
-        out += [f"- `{_where(f, line_of)}`: {f['claim']} ({f['why']})" for f in new]
+        out += [post_fence.item(_where(f, line_of), f["claim"], f" ({f['why']})") for f in new]
     if len(new) < len(rows["followups"]):
         out += ["", f"Follow-ups found again from the last review: "
                     f"{len(rows['followups']) - len(new)}, listed at {link}"]
     if rows.get("unread_quotes"):
         out += ["", "Blockers whose quote the board could not read at this head (each holds this "
                     "review):", ""]
-        out += [f"- `{f['file']}`: {f['claim']} ({f['why']})" for f in rows["unread_quotes"]]
+        out += [post_fence.item(f["file"], f["claim"], f" ({f['why']})") for f in rows["unread_quotes"]]
     if rows["dropped"]:
         out += ["", "Earlier findings this push fixed or refuted:", ""]
-        out += [f"- `{_where(f, line_of)}`: {f['claim']} {f['by']['verdict'].capitalize()}: "
-                f"{f['by']['reason']}" for f in rows["dropped"]]
+        out += [post_fence.item(_where(f, line_of), f["claim"],
+                                f" {f['by']['verdict'].capitalize()}: {f['by']['reason']}")
+                for f in rows["dropped"]]
     return out
 
 
@@ -669,7 +723,7 @@ def standing_items(view: dict, gone: List[Tuple[dict, str]], unread: Sequence[di
     refuted = {i["finding"] for i, _ in gone}
     result = view.get("result") or {}
     found = (result.get("blockers") or []) + (result.get("settled_only") or []) + (result.get("concerns") or [])
-    return [{k: f[k] for k in STANDING_KEYS} for f in found + list(unread) if f["finding"] not in refuted]
+    return [standing_item(f) for f in found + list(unread) if f["finding"] not in refuted]
 
 
 def keep(board: Board, record: dict, view: dict, rows: dict, gone: List[Tuple[dict, str]]) -> None:

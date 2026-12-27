@@ -1,6 +1,7 @@
 """A project's lanes.json: the start-footer template and the coordination table's place and limits."""
 
 import json
+import os
 import re
 
 from agent_tools import generated_files, parity_config, precheck_caps, precheck_checks, ui_copy, ui_screens
@@ -13,6 +14,10 @@ BOARD_KEYS = ("file", "section", "max_lines", "max_line_chars")
 
 class LaneConfigError(Exception):
     """The config is missing or cannot be used; the message names the fix."""
+
+
+class NoBoard(LaneConfigError):
+    """The config configures no board at all (as against a board that is malformed or cannot be read)."""
 
 
 def load(proj) -> dict:
@@ -52,7 +57,7 @@ def board(config: dict, name: str = "lanes.json") -> dict:
     """The config's board section, checked."""
     section = config.get("board")
     if not isinstance(section, dict):
-        raise LaneConfigError(f"{name} has no board: add one with {', '.join(BOARD_KEYS)}")
+        raise NoBoard(f"{name} has no board: add one with {', '.join(BOARD_KEYS)}")
     missing = [k for k in BOARD_KEYS if k not in section]
     if missing:
         raise LaneConfigError(f"{name}: board lacks {', '.join(missing)}")
@@ -130,12 +135,20 @@ def tidy(proj) -> dict:
 
 def build_home(proj) -> dict:
     """The project's optional build_home section: root, the folder that holds the worktrees' build trees (under trees/) and
-    the compiler cache (sccache/), and trees, the folder names in a worktree that become links into it; empty when absent."""
-    section = _paths(proj, "build_home", "root", lists=("trees",))
+    the compiler cache (sccache/), root_env, the name of a variable that holds the root and wins over root when set, trees, the
+    folder names in a worktree that become links into it, old_roots, earlier roots whose folders tidy offers for removal,
+    old_roots_env, the name of a variable that holds more of them (separated by the platform's path separator; none when it
+    is unset), and idle_days, how long such a folder must be unwritten (default 1); empty when absent."""
+    section = _paths(proj, "build_home", "root", "root_env", "old_roots_env", numbers=("idle_days",), lists=("trees", "old_roots"))
     if not section:
         return {}
+    named = os.environ.get(section.get("root_env", ""), "").strip()
+    if named:
+        section["root"] = named
     if "root" not in section or "trees" not in section:
-        raise LaneConfigError("lanes.json: build_home takes root and trees: add the missing one")
+        raise LaneConfigError("lanes.json: build_home takes root and trees (root_env, a set variable, stands in for root): add the missing one")
+    if "old_roots_env" in section and not re.fullmatch(r"[A-Z][A-Z0-9_]*", section["old_roots_env"]):
+        raise LaneConfigError("lanes.json: build_home.old_roots_env is the name of a variable like HAVNE_OLD_BUILD_ROOTS: the folders are never written in the file")
     bad = [t for t in section["trees"] if t in (".", "..") or "/" in t or chr(92) in t]
     if bad:
         raise LaneConfigError(f"lanes.json: build_home.trees names {bad[0]!r}; each is one folder name directly in the worktree")
@@ -163,6 +176,21 @@ def launch(proj) -> dict:
     bad = next((k for k in LAUNCH_OS if k in section and section[k].count("{command}") != 1), None)
     if bad:
         raise LaneConfigError(f"lanes.json: launch.{bad} names {{command}} once, the word the session's command takes")
+    return section
+
+
+def copies(proj) -> dict:
+    """The project's optional copies section: dir, the folder of the synced build copies on WSL and the Linux host, written $HOME/<folder> (a copy is dir/<worktree folder name>), wsl, the command words that run a script in WSL (absent off Windows: only the host's copies are tidied), and host_env, the name of the variable that holds the host's user@host (never the host itself); empty when absent."""
+    section = _paths(proj, "copies", "dir", "host_env", lists=("wsl",))
+    if not section:
+        return {}
+    if "dir" not in section:
+        raise LaneConfigError("lanes.json: copies takes dir (and wsl on a machine that builds through WSL): add dir")
+    section.setdefault("wsl", [])
+    if not re.fullmatch(r"\$HOME(/[A-Za-z0-9._-]+)+", section["dir"]) or ".." in section["dir"].split("/"):
+        raise LaneConfigError(f"lanes.json: copies.dir is $HOME/<folder> in plain folder names, not {section['dir']!r}")
+    if "host_env" in section and not re.fullmatch(r"[A-Z][A-Z0-9_]*", section["host_env"]):
+        raise LaneConfigError("lanes.json: copies.host_env is the name of a variable like HAVNE_LINUX_HOST: the host is never written in the file")
     return section
 
 

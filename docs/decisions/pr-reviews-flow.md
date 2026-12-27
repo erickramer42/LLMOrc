@@ -64,8 +64,7 @@ person has decided.
 - `--refuted N=HOW`: someone checked a rebuttal at the head by hand. It takes a blocker or concern that holds the review
   under the rules below: a new finding of a full or delta read, or an earlier finding that stands (numbered from 100;
   side B of a first read from 200, a scoped full read's from 400). A follow-up row holds nothing and cannot be refuted,
-  nor can an unverified item. One finding is not both confirmed and refuted. A blocker never drops on a model's answer,
-  only by hand or `fixed`.
+  nor can an unverified item. One finding is not both confirmed and refuted. A blocker drops only by hand or as `fixed`.
   - A refuted finding no longer holds the review and leaves the record's `standing`, so the next delta read does not
     carry it. The review lists it with `HOW` under its own heading; `review.refuted` keeps `N`, `HOW` and the finding as
     `item` (ADR-0026 carries it to later heads).
@@ -112,9 +111,9 @@ A REQUEST_CHANGES or COMMENT does not wait. The approval says how many checks pa
   has no runner name and no steps, is excused: it counts as neither passed nor failed, and at least one other check
   must have passed.
 
-**Attribution.** A project lists text it refuses in pull requests as `refuse_pr_text` (strings matched in any case: a
-tool footer, a co-author trailer, a session link) and `refuse_pr_headings` (matched only against the body's Markdown
-heading lines).
+**Attribution.** A project lists text it refuses in pull requests as `refuse_pr_text` (substrings matched in any
+case: a tool footer, a co-author trailer; an entry starting with `^` matches only at a line's start, after optional
+heading marks and spaces) and `refuse_pr_headings` (matched only against the body's Markdown heading lines).
 
 - Before an APPROVE and before `pr-reapprove`, the title, body and commit messages are read through gh. A match stops
   the approval and records nothing for that head; a blocker or COMMENT still posts. GitHub listing fewer commits than
@@ -127,20 +126,21 @@ heading lines).
   line (blocking the merge under the code-owner rule). Once clean and green it approves again from the same read; the
   record keeps later approvals in `attribution_reviews`.
 
-**Classifying a read's findings** (`pr_rules`, `review_rules` `r19`). The verdict still comes from checked items and these rules.
+**Classifying a read's findings** (`pr_rules`, `review_rules` `r22`). The verdict still comes from checked items and these rules.
 
 - *Full and delta reads.* A first read is full; a later one is full or delta by ADR-0024. A delta read is the diff from
   the last done read's head plus the findings that stood, each answered `fixed`, `refuted` or `stands`; a `fixed` or
   `refuted` item needs a quote from the file at the new head and a reason that does not hedge, else the finding stands.
-  An earlier blocker drops only as `fixed`. A new finding holds when its quote overlaps a line the delta added or
-  changed; elsewhere it is a follow-up row. A head that does not descend from the last read's head, or whose commits
-  since include a merge, gets a full read. A delta read's inputs are ADR-0034's.
+  An earlier blocker drops only as `fixed`, in a delta read only with its quote gone, the answer's quote in a delta hunk
+  of its file (`pr_rules.fix_gap`, `r21`, M-77) and, from `r22`, inside the blocker's anchored region, changed (ADR-0167's
+  anchor). A new finding holds when its quote overlaps a line the delta added or changed; elsewhere it is a follow-up row.
+  A head not descended from the last read's head, or past a merge, gets a full read, given the blockers that stood, judged alike (ADR-0181). A delta read's inputs are ADR-0034's.
 - *Follow-up rows.* A concern is a follow-up row when every quoted line is a comment or prose (no name
   `diff_reader.code_like` accepts and no code punctuation outside a comment), or its file is documentation, a changelog
   or a test-only file (`follow_up_paths` in `projects.json`). On a `safety` or `abi` pull request a concern quoting code
   in a test file (`test_paths`) still holds. Rows post under their own heading (ADR-0036), never hold the review or
   carry into the next read, and go to `<records>/pr_reviews/<repo>.followups.jsonl` for hand labels (ADR-0002).
-  Blockers are not reclassified. After a pull request's first posted review every concern is a row too (ADR-0092).
+  Blockers are not reclassified. Every concern, at every head, is a row too (ADR-0092).
 - *Frozen code.* A record keeps `frozen_from`, the head of the first full read that was done and reviewed. A failed
   or withdrawn read, an over-cap change and a result predating the full/part marks (`large_diff_read` before `ld3`)
   freeze nothing. A read with `frozen_from` takes no delta rule: a concern quoting only lines unchanged since then
@@ -272,9 +272,9 @@ sent once as `#<n> <head8> | merge-ready: approved and green | <pass line>`. A p
   waiter stays. A `gh` failure keeps the waiter and exits 1. Each result its own session took is also copied to the
   project's inbox, and a copy no pipe takes is retried (ADR-0082).
 
-**Versions.** `review_rules` `r19`; blocker checks `bc1`; `second_read` `sr4`; `large_diff_read` `ld15` (ADR-0117,
-ADR-0137; the board keeps earlier instructions for reads in flight); the pool's prompt `wp9`. No rule here changes
-`JUDGE_VERSION`.
+**Versions.** `review_rules` `r22` (`r19` to `r21` reviews stay current: `stale_rules` keeps its line at `r19`); blocker
+checks `bc1`; `second_read` `sr4`; `large_diff_read` `ld15` (ADR-0117, ADR-0137; the board keeps earlier instructions for
+reads in flight); the pool's prompt `wp9`. No rule here changes `JUDGE_VERSION`.
 
 ## ADR-0165: A Coordinator Clears a Review Hold It Refuted by Hand, at One Head
 

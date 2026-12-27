@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -194,6 +195,38 @@ class MutantsTest(unittest.TestCase):
                 for leftover in mutants.state_dir(self.root).glob("pending.*"):
                     leftover.unlink()
         self.source.write_bytes(SOURCE.encode())
+
+    def test_a_second_run_never_takes_the_first_runs_mutant_for_the_original(self):
+        plan = self.write_plan([{"old": "x < 10", "new": "x <= 10"}])
+        mutated = mutants._mutated(plan.mutants[0], SOURCE.encode())
+        logs = mutants.state_dir(self.root) / "logs"
+        logs.mkdir(parents=True)
+        first_builds, let_first_finish, builds = threading.Event(), threading.Event(), []
+
+        def build_and_test(plan, m, logs, tag, mutated_run):
+            builds.append(tag)
+            if len(builds) == 1:
+                first_builds.set()
+                let_first_finish.wait(30)
+            return {"outcome": mutants.SURVIVED, "why": "stub"}
+        first = threading.Thread(target=mutants.run_step, args=(plan, plan.mutants[0], logs))
+        with mock.patch.object(mutants, "_build_and_test", build_and_test):
+            first.start()
+            try:
+                self.assertTrue(first_builds.wait(30))
+                self.assertEqual(self.source.read_bytes(), mutated)
+                with mock.patch.object(mutants, "_pending", return_value=""):
+                    for mutate in (True, False):
+                        with self.subTest(mutate=mutate), self.assertRaisesRegex(mutants.RestoreError, "another mutants run holds"):
+                            mutants.run_step(plan, plan.mutants[0], logs, mutate)
+                self.assertEqual(self.source.read_bytes(), mutated)
+                self.assertEqual(builds, ["M1"])
+            finally:
+                let_first_finish.set()
+                first.join(30)
+        self.assert_restored()
+        self.assertEqual(mutants.run_step(plan, plan.mutants[0], logs)["outcome"], mutants.KILLED)
+        self.assert_restored()
 
     def test_a_planter_windows_will_not_open_for_us_still_runs(self):
         info = {"pid": 4, "started": None}

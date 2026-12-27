@@ -97,6 +97,8 @@ to 50% and the real rate to 74%, and raises the seeded rate from 40% to 85%.
 
 Decision: of the three checks, the seeded rate (85% at least 60%) and the recall (no drop) pass, and clean false flags (10, at most
 1) fail, so the new prompt stays off and `LLMORCH_UI_COPY_PROMPT` stays unset. No `PROMPT_VERSION` change is made for it.
+The successor [M-75](measurements-72-on.md#m-75-the-ui-copy-reviewer-prompt-rerun-with-a-flag-that-names-the-problem) reruns
+these fixtures with a flag that needs the finding to name the problem; its entry rescores these reads, exploratory.
 
 ## M-68: Dispatcher Jobs That Finish Unattended After the Self-Recovery Fixes
 

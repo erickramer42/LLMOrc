@@ -12,7 +12,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from llmorch import config, hosted_check  # noqa: E402
+from llmorch import anchor, config, hosted_check  # noqa: E402
 from llmorch.decisions import SUFFIX  # noqa: E402
 from tasks import kinds, pr_hand_check, pr_hosted, pr_release, pr_review, pr_rules, pr_verify, pr_watch  # noqa: E402
 from tasks.pr_review import REQUEST_CHANGES  # noqa: E402
@@ -87,7 +87,7 @@ class DecisionTests(unittest.TestCase):
              FACTS._replace(texts={"core/a.cpp": "#include <string.h>\n" + TEXT}), BLOCKER, False, "holds no code"),
             ("an hc2 row whose quote shares no name with the finding",
              {"version": "hc2", "quote": "int unrelated_total = 3;", "blocker": pr_hosted.text_of(TICKS)},
-             FACTS._replace(texts={"core/a.cpp": TEXT + "int unrelated_total = 3;\n"}), TICKS, False, "stale under hc5"),
+             FACTS._replace(texts={"core/a.cpp": TEXT + "int unrelated_total = 3;\n"}), TICKS, False, "stale under hc6"),
             ("a passing repro", {}, FACTS._replace(repro="passes"), BLOCKER, False, "repro passes"),
             ("a failing repro does not hold it", {}, FACTS._replace(repro="fails"), BLOCKER, False, None),
             ("a worker the setting does not name", {}, FACTS._replace(worker="tribunal-1"), BLOCKER, False,
@@ -195,7 +195,7 @@ class DecisionTests(unittest.TestCase):
             with self.subTest(name):
                 record = {"hosted": {"items": [{**ROW, **row}]}}
                 got = [pr_release.decide(record, [item], PATTERNS, lambda b, f=facts: f, False, v)[0]["released"]
-                       for v in pr_release.RELEASES]
+                       for v in (*pr_release.OLD_RELEASES, pr_release.RELEASE_VERSION)]
                 self.assertEqual(tuple(got), want)
         with self.assertRaisesRegex(ValueError, "no release version rl0"):
             pr_release.decide({"hosted": {"items": [ROW]}}, [BLOCKER], PATTERNS, lambda b: FACTS, False, "rl0")
@@ -209,7 +209,9 @@ class DecisionTests(unittest.TestCase):
                         "The count stops, see [x][1] here.", "The count stops :tada: here now.",
                         "The count stops **now** here.", "The count stops @ octocat here.",
                         "The count stops, mailto:a.b.c here.", "The count stops at 0123abc4567 here.",
-                        "The count stops in owner/repo here.", "The count stops, _really_ here.")],
+                        "The count stops in owner/repo here.", "The count stops, _really_ here.",
+                        "The count stops `now` here.", "The count stops | here now.", "The count stops ~ here now.",
+                        "The count stops ^ here now.", "The count stops $ here now.")],
             *[(f"the reason {r!r}", {"reason": r}, FACTS, BLOCKER, "outside printable ASCII")
               for r in ("The count stops\there now.", "The count stops \u202e here.",
                         "The count stops \uff20octocat here.")],
@@ -218,21 +220,24 @@ class DecisionTests(unittest.TestCase):
             ("a hedge", {"reason": "I have not checked the caller but count stops."}, FACTS, BLOCKER, "hedges"),
             ("a name claimed undefined in a header no gate reads", {"blocker": pr_hosted.text_of(member)}, FACTS,
              member, "undefined or not a member"),
-            ("the own file read as empty text", {}, FACTS._replace(texts={"core/a.cpp": "\n"}), BLOCKER,
-             "not in a changed file"),
             ("an empty read diff", {}, FACTS._replace(diff=""), BLOCKER, "is empty"),
             ("an empty diff at this head", {}, FACTS._replace(checked=""), BLOCKER, "is empty"),
             ("a row marked demoted", {"demoted": True}, FACTS, BLOCKER, "error or a demotion"),
             ("a row with an error", {"error": "cli: overloaded"}, FACTS, BLOCKER, "error or a demotion"),
             ("a current row whose quote the current rules do not tie", {**current, "quote": "int unrelated_total = 3;",
                                                                         "blocker": pr_hosted.text_of(TICKS)},
-             FACTS._replace(texts={"core/a.cpp": TEXT + "int unrelated_total = 3;\n"}), TICKS, "stale under hc5"),
+             FACTS._replace(texts={"core/a.cpp": TEXT + "int unrelated_total = 3;\n"}), TICKS, "stale under hc6"),
         ]
         for name, row, facts, item, held in cases:
             with self.subTest(name):
                 got = decided(row, facts, item)
                 self.assertFalse(got["released"], got)
                 self.assertIn(held, got["held"])
+
+    def test_the_shape_hold_on_an_own_file_read_as_empty_text_is_checked_itself_since_decide_holds_it_earlier(self):
+        empty = FACTS._replace(texts={"core/a.cpp": "\n"})
+        self.assertIn("own file is empty", pr_release._shape_held({**ROW, "version": hosted_check.HOSTED_CHECK_VERSION},
+                                                                  BLOCKER, empty))
 
     def test_a_plain_cpp_reason_and_an_unset_value_claim_release_under_rl5(self):
         for reason in ("Bridge::tick copies count bytes into buf with no bound.",
@@ -292,6 +297,55 @@ class DecisionTests(unittest.TestCase):
                                  ("Ticks are likely dropped.", False)]:
             with self.subTest(reason):
                 self.assertEqual(decided({"reason": reason})["released"], released)
+
+
+class AnchorTests(unittest.TestCase):
+    """rl6 (M-71): the hosted quote must lie in the blocker's anchored hunk as well as near its quote."""
+
+    PADDED = TEXT + "".join(f"int pad{n} = {n};\n" for n in range(5)) + "int spare = count + 1;\n"
+    MARK = anchor.find(DIFF, "core/a.cpp", NEW_LINE, "a" * 40)
+
+    def decided(self, quote, facts, version=pr_release.RL6):
+        row = {**ROW, "quote": quote, "version": hosted_check.HOSTED_CHECK_VERSION}
+        [out] = pr_release.decide({"hosted": {"items": [row]}}, [BLOCKER], PATTERNS, lambda b: facts, False, version)
+        return out
+
+    def test_the_judge_s_anchor_is_the_hunk_that_holds_the_blocker_s_quote(self):
+        self.assertEqual(self.MARK, {"file": "core/a.cpp", "side": "new", "hunk": [1, 1, 1, 2], "lines": [2, 2],
+                                     "head": "a" * 40})
+
+    def test_padding_near_the_blocker_s_quote_but_outside_its_hunk_is_refused(self):
+        facts = FACTS._replace(texts={"core/a.cpp": self.PADDED}, anchor=self.MARK)
+        self.assertTrue(self.decided("int spare = count + 1;", facts, pr_release.RELEASE_VERSION)["released"])
+        got = self.decided("int spare = count + 1;", facts)
+        self.assertFalse(got["released"], got)
+        self.assertIn("near the blocker's quote but outside its anchored hunk, lines 1 to 2", got["held"])
+        got = self.decided(f"{NEW_LINE}\nint pad0 = 0;", facts)
+        self.assertFalse(got["released"], got)
+        self.assertIn("runs past the end of the blocker's anchored hunk", got["held"])
+
+    def test_a_hosted_quote_in_the_anchored_hunk_releases(self):
+        got = self.decided(NEW_LINE, FACTS._replace(texts={"core/a.cpp": self.PADDED}, anchor=self.MARK))
+        self.assertTrue(got["released"], got)
+        self.assertEqual((got["file"], got["line"]), ("core/a.cpp", 2))
+
+    def test_a_record_with_no_anchor_or_another_shape_fails_closed(self):
+        cases = [("a record from before the anchor", None, "carries no anchor"),
+                 ("an anchor of another file", {**self.MARK, "file": "core/b.cpp"}, "carries no anchor"),
+                 ("an anchor with no head", {k: v for k, v in self.MARK.items() if k != "head"}, "carries no anchor"),
+                 ("an anchor on the before side", {**self.MARK, "side": anchor.OLD}, "before side alone")]
+        for name, mark, held in cases:
+            with self.subTest(name):
+                got = self.decided(NEW_LINE, FACTS._replace(anchor=mark))
+                self.assertFalse(got["released"], got)
+                self.assertIn(held, got["held"])
+
+    def test_the_blocker_s_quote_must_start_once_in_a_hunk_of_the_diff_at_this_head(self):
+        twice = FACTS._replace(texts={"core/a.cpp": TEXT + NEW_LINE + "\n"}, anchor=self.MARK)
+        self.assertIn("exactly once", self.decided(NEW_LINE, twice)["held"])
+        moved = DIFF.replace("@@ -1 +1,2 @@\n int count = 0;\n+", "@@ -1 +1 @@\n-int count = 1;\n+int count = 0;\n ")
+        unchanged = FACTS._replace(checked=moved, anchor=self.MARK)
+        self.assertIn("no hunk of the diff at this head", self.decided(NEW_LINE, unchanged)["held"])
 
 
 class ReleaseFlowTests(PullTestCase):
@@ -388,12 +442,17 @@ class ReleaseFlowTests(PullTestCase):
                 self.assertEqual([p["event"] for p in self.fake.posted], [event] if event else [])
                 self.assertNotIn("release", self.record())
 
-    def test_a_refuted_blocker_is_never_dropped_and_waits_for_its_hand_check(self):
+    def test_an_unclear_blocker_is_never_dropped_and_waits_for_its_hand_check(self):
         self.blocked_read()
-        self.assertTrue(self.watch(cli("refuted", quote=NEW_LINE)).startswith(self.waiting()))
+        self.assertTrue(self.watch(cli("unclear", quote=NEW_LINE)).startswith(self.waiting()))
         self.assertEqual(self.fake.posted, [])
         [item] = self.record()["release"]["items"]
-        self.assertIn("is refuted", item["held"])
+        self.assertIn("is unclear", item["held"])
+
+    def test_a_sound_refuted_blocker_is_demoted_and_waits_for_no_hand_check(self):
+        self.blocked_read()
+        self.assertEqual(self.watch(cli("refuted", quote=NEW_LINE)), f"#5 posted: {pr_review.APPROVE} at {self.head[:12]}")
+        self.assertEqual(self.record()["standing"], [])
 
     def test_a_released_blocker_stays_a_blocker_beside_a_hand_refuted_one(self):
         second = blocker(finding=1, quote="int count = 0;", claim="count starts at zero and is never reset.")

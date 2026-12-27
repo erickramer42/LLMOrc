@@ -13,6 +13,7 @@ from tasks.dispatch_m68 import Step
 
 HOURS = 24
 SHORT = 160
+STALE_SHOWN = 25
 SETTLED = ("merged", "closed", "dropped")
 Say = Callable[[str], None]
 Notify = Callable[[str, str], str]
@@ -78,14 +79,17 @@ def lines_of(cfg: Config, since: datetime, now: datetime, hub=None, log: str = "
 
 
 def report(cfg: Config, say: Say, notify: Optional[Notify] = None, hours: int = HOURS, hub=None, log: Optional[str] = None,
-           now: Optional[datetime] = None, day: Optional[capacity.Day] = None) -> None:
+           now: Optional[datetime] = None, day: Optional[capacity.Day] = None, stale: Optional[List[str]] = None) -> None:
     """The jobs a person touched in the last `hours` and each hold the project has on, said and, with a notifier, sent to report_to; writes no record.
-    With `day`, one line after the head gives the window's idle build-slot minutes and CI wait minutes."""
+    With `day`, one line after the head gives the window's idle build-slot minutes and CI wait minutes. With `stale` (the lines of
+    `roadmap stale`), a count line and the lines end the report: finished work still open on the roadmap or the board."""
     now = now or datetime.now().astimezone()
     jobs, notes = lines_of(cfg, now - timedelta(hours=hours), now, hub, log or os.environ.get(dispatch_m68.LOG_ENV) or "")
     head = f"dispatch nightly {cfg.project}, {now.date().isoformat()}, last {hours} h: "
     numbers = [capacity.day_line(cfg.project, day)] if day is not None else []
-    text = "\n".join([head + (f"{len(jobs)} jobs a person touched" if jobs else "no job a person touched"), *numbers, *dispatch_hold.lines(cfg), *jobs, *notes])
+    left = [f"roadmap stale: {len(stale)} line(s) a merge left behind", *stale[:STALE_SHOWN],
+            *([f"and {len(stale) - STALE_SHOWN} more: agent_tools roadmap stale --project {cfg.project}"] if len(stale) > STALE_SHOWN else [])] if stale else []
+    text = "\n".join([head + (f"{len(jobs)} jobs a person touched" if jobs else "no job a person touched"), *numbers, *dispatch_hold.lines(cfg), *jobs, *notes, *left])
     for row in text.splitlines():
         say(row)
     if notify is not None:

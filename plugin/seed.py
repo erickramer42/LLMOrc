@@ -62,7 +62,8 @@ def seed_checks(profile: Optional[Path], checks: List[dict]) -> str:
     return "created"
 
 
-def instructions(repo: Path, project: str, llmorch: str, layers: List[str], checks: List[dict], remote: bool, base: str) -> str:
+def instructions(repo: Path, project: str, llmorch: str, layers: List[str], checks: List[dict], remote: bool, base: str,
+                 python: str = "python") -> str:
     """A first agent-instructions file drafted from the README's first paragraph, the profile's layers and the install's commands."""
     about = profile_init.readme_paragraph(repo)
     lines = [f"# {project}", "", "Drafted by the llmorch install from this repository's profile; edit it, it is yours.", ""]
@@ -72,9 +73,9 @@ def instructions(repo: Path, project: str, llmorch: str, layers: List[str], chec
         lines += [f"Layers (each has a note in {llmorch}/profiles/{project}/): {', '.join(layers)}.", ""]
     lines += ["## Checks", "",
               "Before a push, run the cheap checks on the branch:", "",
-              "```sh", f"python {llmorch}/agent_tools precheck --project {project} --repo .", "```", ""]
+              "```sh", f"{python} {llmorch}/agent_tools precheck --project {project} --repo .", "```", ""]
     if checks:
         lines += ["Without a CI workflow it runs these commands:", ""] + [f"- `{' '.join(c['argv'])}`" for c in checks] + [""]
-    lines += ["Before landing on the trunk:", "", "```sh", f"python {llmorch}/agent_tools pre-land --project {project} --repo .", "```", ""]
+    lines += ["Before landing on the trunk:", "", "```sh", f"{python} {llmorch}/agent_tools pre-land --project {project} --repo .", "```", ""]
     lines += [f"The trunk is `{base}`." + ("" if remote else " There is no origin remote, so pull request checks are unavailable."), ""]
     return "\n".join(lines)

@@ -20,6 +20,7 @@ from tasks import (
     dispatch_gate,
     dispatch_hc,
     dispatch_hold,
+    dispatch_iso,
     dispatch_job,
     dispatch_leave,
     dispatch_merge,
@@ -65,7 +66,7 @@ def detach(cfg: Config, args: List[str], log: Path, popen: Callable = subprocess
     with log.open("ab") as out:
         def start(flags: int):
             return popen(argv, cwd=str(root or REPO_ROOT), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
-                         creationflags=flags, close_fds=True, env=env)
+                         creationflags=flags, close_fds=True, env=env, **dispatch_detach.session_keywords())
         try:
             proc = start(hidden_console.flags(new_group=True, breakaway=True))
         except PermissionError:
@@ -241,15 +242,24 @@ def notice(cfg: Config, rec: dict, notify: Notify) -> None:
         return
     said = notify(key, text)
     rec["reported"] = dispatch_state.stamp()
-    if rec["state"] == "question" and not str(said or "").startswith(UNSENT):
+    if str(said or "").startswith(UNSENT):
+        rec["unsent"] = rec["state"]
+        return
+    rec.pop("unsent", None)
+    if rec["state"] == "question":
         rec["told"] = rec["reported"]
 
 
 def tell_asked(cfg: Config, records: List[dict], notify: Notify) -> None:
-    """Each item's latest question that report_to was not yet told, told now with the job, its question and the answer command;
-    a send that fails is tried again on the next pass, and one that went through is never sent again."""
+    """Each item's latest question that report_to was not yet told, and each latest line whose send failed (`unsent`), told
+    now with the job, its text and the answer command; a send that fails is tried again on the next pass, and one that went
+    through is never sent again. A record whose file changed state since it was read (a drop) is left as the file has it."""
     for rec in dispatch_state.latest_per_item(records):
-        if rec["state"] == "question" and not rec.get("told") and not rec.get("queued"):
+        asked = rec["state"] == "question" and not rec.get("told") and not rec.get("queued")
+        if asked or rec.get("unsent") == rec["state"]:
+            now = dispatch_state.on_disk(cfg.state_dir, rec)
+            if now is not None and now.get("state") != rec["state"]:
+                continue
             notice(cfg, rec, notify)
             dispatch_state.write(cfg.state_dir, rec)
 
@@ -306,10 +316,32 @@ def _kept(cfg: Config, hub: Hub, rec: dict, changes: dict, tree: Path, run: Call
     return {**wip, **out}
 
 
+def _left(cfg: Config, hub: Hub, rec: dict, iso, client, tree: Path, run: Callable) -> Optional[dict]:
+    """Under run_in, the end of a job whose clone holds work origin's branch lacks (dispatch_iso.left): blocked naming the
+    clone, in place of every end that reads the host tree (no change, a report, a draft, _kept), since that tree stays at the
+    job's start; its pull request kept and disarmed as _kept disarms over work left in a host tree, and the host tree locked.
+    None with no run_in or nothing left in the clone."""
+    note = iso.left(_pushed(tree, rec["branch"], run)) if iso else None
+    if not note:
+        return None
+    found = dispatch_end.end_check(hub, rec) if rec["kind"] == "task" else {}
+    out = {"state": "blocked", "note": f"{client.stop.text}; {note}" if client.stop else note,
+           **{k: found[k] for k in ("pr", "head") if found.get(k)}}
+    pr = out.get("pr") or rec.get("pr")
+    if pr and not rec["safety"]:
+        try:
+            dispatch_end.disarm_confirmed(hub, pr)
+        except dispatch_end.NotUnarmed as exc:
+            out["note"] += f"; {exc}"
+    dispatch_job.keep_worktree(cfg, tree, run)
+    return out
+
+
 def _close(cfg: Config, rec: dict, changes: dict, started: float, notify: Notify, fill: Callable[[], object]) -> dict:
     changes["ended"] = dispatch_state.stamp()
     changes["wall_min"] = (time.monotonic() - started) / 60
     changes["client_started"] = bool(rec.get("client_pid"))
+    dispatch_state.keep_marks(cfg.state_dir, rec)
     dispatch_end.update(cfg.state_dir, rec, changes)
     if rec["state"] in dispatch_source.NO_PULL and not rec.get("pr"):
         dispatch_source.settle(cfg, rec, rec["state"])
@@ -351,11 +383,12 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
         dispatch_prepare.prepare(cfg, proj, rec, tree, run)
         text = dispatch_job.prompt(dispatch_job.footer(proj, cfg, rec, rec["lane"], tree,
                                                        rec["pr"] if rec["kind"] == "fix" else None),
-                                     cfg.state_env, rec.get("avoid_call"), dispatch_job.ci_note(cfg, rec))
+                                     cfg.state_env, rec.get("avoid_call"), "" if cfg.run_in else dispatch_job.ci_note(cfg, rec))
         pause = dispatch_pause.Pause(cfg, rec, files.deny)
-        client = dispatch_job.run_client(cfg, rec, rec["lane"], tree, text, log, files, popen, contain=contain,
-                                         on_start=lambda pid: rec.update(client_pid=pid),
-                                         waiting=dispatch_gate.probe(proj, str(tree)), pause=pause)
+        iso = dispatch_iso.Isolate(cfg, rec, tree, popen, dispatch_budget.kill_tree, run) if cfg.run_in else None
+        client = dispatch_job.run_client(cfg, rec, rec["lane"], tree, text, log, files, contain=contain,
+                                         on_start=lambda pid: rec.update(client_pid=pid), waiting=dispatch_gate.probe(proj, str(tree)),
+                                         pause=pause, **(iso.client_args() if iso else {"popen": popen}))
         dispatch_job.restore_mutants(tree)
         tokens, cache, cost, done = dispatch_job.usage(log)
         changes = {"tokens": max(tokens, client.tokens), "cache_read_tokens": max(cache, client.cache_read), "cost": cost}
@@ -364,7 +397,10 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
         changes["wait_min"] = round(sum(changes["waits"].values()), 1)
         if not done and client.cost_est is not None:
             changes.update(cost=round(client.cost_est, 4), cost_est=True)
-        if client.stop:
+        left = _left(cfg, hub, rec, iso, client, tree, run)
+        if left:
+            changes.update(left)
+        elif client.stop:
             changes.update(_stopped(hub, rec, client.stop, proj))
         elif dispatch_job.capped(log):
             changes.update(_stopped(hub, rec, dispatch_budget.Trip("cost", "cost: the client stopped at its own max_cost_usd")))
@@ -384,14 +420,14 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
                 changes.update(state="done", note=_cleared(cfg, rec, tree, said, run))
             elif changes.get("state") == "blocked" and changes.get("note") == dispatch_done.NO_PULL:
                 changes["note"] = dispatch_done.no_pull_hint(cfg, rec, pushed, tree, run)
-        if tree:
+        if tree and not left:
             changes.update(_kept(cfg, hub, rec, changes, tree, run))
     except (dispatch_job.Transient, OSError) as exc:
         changes = {"state": "blocked", "note": f"the job could not run: {exc}", "transient": True}
     except dispatch_prepare.Stale as exc:
         dispatch_job.keep_worktree(cfg, tree, run)
         changes = {"state": "unfinished", "note": str(exc), "prepare_stale": True}
-    except (JobError, dispatch_env.EnvError) as exc:
+    except (JobError, dispatch_env.EnvError, dispatch_iso.IsoError) as exc:
         changes = {"state": "blocked", "note": f"the job could not run: {exc}", "config": isinstance(exc, dispatch_env.EnvError), **dispatch_prepare.failed_fields(exc)}
     gone = _gone(hub, {**rec, "pr": changes.get("pr") or rec.get("pr")})
     return _close(cfg, rec, {**changes, **gone} if gone else changes, started, notify, fill)
@@ -481,6 +517,9 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     disk = dispatch_state.read_all(cfg.state_dir)
     if any(r["kind"] == "fix" and r.get("pr") == rec["pr"] and dispatch_state.live(r) for r in disk):
         return f"#{rec['pr']}: a fix job is already running"
+    fresh = dispatch_state.latest(disk, rec["item"])
+    if fresh is not None and fresh["round"] != rec["round"]:
+        return f"no fix job for #{rec['pr']}: {rec['item']} moved to round {fresh['round']} {fresh['state']} since round {rec['round']} was read"
     if problem in MERGEABLE and not extra:
         merged = dispatch_merge.merge(cfg, hub, rec)
         if merged:

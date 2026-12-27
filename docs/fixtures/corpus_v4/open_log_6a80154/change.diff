@@ -1,0 +1,211 @@
+diff --git a/app/qml/DashConnectList.qml b/app/qml/DashConnectList.qml
+index b51600084..d6f4e5c4f 100644
+--- a/app/qml/DashConnectList.qml
++++ b/app/qml/DashConnectList.qml
+@@ -21,6 +21,7 @@ Rectangle {
+     signal picked(int index)
+     signal connectTo(string uri)
+     signal otherAddress()
++    signal showLog()
+ 
+     // Every row and button a touch's size (ThemedButton reads this)
+     readonly property real touchMin: Theme.touchTarget
+@@ -137,17 +138,29 @@ Rectangle {
+             }
+         }
+ 
+-        // The bridge's words for a connect that failed; the Log has them too
+-        Label {
+-            objectName: "connectError"
++        // The bridge's words for a connect that failed, and the Log beside
++        // them, which has the rest
++        RowLayout {
+             visible: list.errorText !== ""
+             Layout.fillWidth: true
+-            wrapMode: Text.WordWrap
+-            maximumLineCount: 3
+-            elide: Text.ElideRight
+-            font.pixelSize: Theme.fontCaption
+-            color: Theme.danger
+-            text: list.errorText
++            spacing: 8
++            Label {
++                objectName: "connectError"
++                Layout.fillWidth: true
++                wrapMode: Text.WordWrap
++                maximumLineCount: 3
++                elide: Text.ElideRight
++                font.pixelSize: Theme.fontCaption
++                color: Theme.danger
++                text: list.errorText
++            }
++            ThemedButton {
++                objectName: "connectShowLog"
++                flat: true
++                text: qsTr("Show log")
++                Layout.alignment: Qt.AlignTop
++                onClicked: list.showLog()
++            }
+         }
+ 
+         RowLayout {
+diff --git a/app/qml/DashboardPage.qml b/app/qml/DashboardPage.qml
+index 875eceb1e..81b992fdb 100644
+--- a/app/qml/DashboardPage.qml
++++ b/app/qml/DashboardPage.qml
+@@ -1632,6 +1632,7 @@ Page {
+     readonly property bool connectShown: form === "phone" && !Bridge.connected && !editing
+     signal connectToUri(string uri)
+     signal otherAddressRequested()
++    signal logRequested()
+     onConnectUrisChanged: connectTapped = ""
+     onConnectVehicleUriChanged: connectTapped = ""
+     Connections {
+@@ -1650,6 +1651,7 @@ Page {
+                 root.connectToUri(uri)
+             }
+             onOtherAddress: root.otherAddressRequested()
++            onShowLog: root.logRequested()
+         }
+     }
+ 
+diff --git a/app/qml/LogPage.qml b/app/qml/LogPage.qml
+index 6f7229147..00ea98c7f 100644
+--- a/app/qml/LogPage.qml
++++ b/app/qml/LogPage.qml
+@@ -74,6 +74,13 @@ Pane {
+         function onLogMessage(message) { page.appendLog(message) }
+     }
+ 
++    // The activity at its newest line: where Show log and Settings' Log row
++    // land, the developer's Frames view included
++    function showActivityEnd() {
++        page.view = "activity"
++        activityLog.cursorPosition = activityLog.length
++    }
++
+     // The Frames view's selected rows to the clipboard, a header line
+     // first and one tab-separated line each (FrameListModel::selectedText)
+     function copySelectedFrames() {
+diff --git a/app/qml/Main.qml b/app/qml/Main.qml
+index 643dd5e81..0970747b9 100644
+--- a/app/qml/Main.qml
++++ b/app/qml/Main.qml
+@@ -158,6 +158,12 @@ ApplicationWindow {
+         settingsView.showAdapters()
+         gotoPage(settingsPage)
+     }
++    // Settings' Log row and Show log beside a failed connect: the Log at its
++    // newest line; Back returns to the page that asked
++    function openLog() {
++        logView.showActivityEnd()
++        gotoPage(logPage)
++    }
+     // Dash's "Other address...": Back returns to Dash, not to Settings' list
+     function openConnectFromDash() {
+         openConnect()
+@@ -646,6 +652,7 @@ ApplicationWindow {
+                         connectVehicleUri: settingsView.vehicleUri
+                         onConnectToUri: uri => settingsView.connectFromList(uri)
+                         onOtherAddressRequested: root.openConnectFromDash()
++                        onLogRequested: root.openLog()
+                         driveHideMs: settingsView.driveHideMs
+                         driveOrientation: settingsView.driveOrientation
+                         driveHeaderHeight: headerBar.height
+@@ -664,7 +671,10 @@ ApplicationWindow {
+                         vehicles: settingsView.vehicles
+                         onConnectRequested: root.openConnect()
+                     }
+-                    LogPage { objectName: "logPage" }
++                    LogPage {
++                        id: logView
++                        objectName: "logPage"
++                    }
+                     RecordingsPage {
+                         id: recordingsView
+                         objectName: "recordingsPage"
+@@ -676,6 +686,7 @@ ApplicationWindow {
+                     SettingsPage {
+                         id: settingsView
+                         objectName: "settingsPage"
++                        onLogRequested: root.openLog()
+                     }
+                 }
+             }
+diff --git a/app/qml/SettingsConnect.qml b/app/qml/SettingsConnect.qml
+index 8c324e1f3..054524576 100644
+--- a/app/qml/SettingsConnect.qml
++++ b/app/qml/SettingsConnect.qml
+@@ -76,6 +76,7 @@ ColumnLayout {
+                 if (Bridge.connected) {
+                     Bridge.disconnectSession()
+                     errorLabel.visible = false
++                    errorLabel.text = ""
+                 } else {
+                     root.host.requestConnect(uriField.text)
+                 }
+@@ -83,13 +84,27 @@ ColumnLayout {
+         }
+     }
+ 
+-    Label {
+-        id: errorLabel
+-        objectName: "errorLabel"
+-        visible: false
+-        color: Theme.danger
+-        wrapMode: Text.WrapAnywhere
++    // A refusal's words, and the Log beside them: the moment it's wanted.
++    // The row follows the words: a child's visible reads false in a hidden row
++    RowLayout {
++        visible: errorLabel.text !== ""
+         Layout.fillWidth: true
+-        text: ""
++        spacing: Theme.spacing
++        Label {
++            id: errorLabel
++            objectName: "errorLabel"
++            visible: false
++            color: Theme.danger
++            wrapMode: Text.WrapAnywhere
++            Layout.fillWidth: true
++            text: ""
++        }
++        ThemedButton {
++            objectName: "errorShowLog"
++            flat: true
++            text: qsTr("Show log")
++            Layout.alignment: Qt.AlignTop
++            onClicked: root.host.logRequested()
++        }
+     }
+ }
+diff --git a/app/qml/SettingsPage.qml b/app/qml/SettingsPage.qml
+index 30cb272af..c1fc7f420 100644
+--- a/app/qml/SettingsPage.qml
++++ b/app/qml/SettingsPage.qml
+@@ -840,9 +840,24 @@ Pane {
+                    + " · " + Theme.nightSummary() },
+         { key: "advanced", title: qsTr("Advanced"),
+           summary: Theme.developerMode ? qsTr("developer mode") : qsTr("off") }
+-    ]
++    ].concat(Theme.compact ? [{ key: "log", title: qsTr("Log"), summary: lastActivity }] : [])
++
++    // The tab-bar form has no sidebar to list the Log: its row, last, opens
++    // the Log page itself, as does Show log beside a failed connect
++    signal logRequested()
++    // The newest activity line, the Log row's summary: the Log's first line
++    // until another comes
++    property string lastActivity: qsTr("Ready.")
++    Connections {
++        target: Bridge
++        function onLogMessage(message) { page.lastActivity = message }
++    }
+ 
+     function open(key) {
++        if (key === "log") {
++            logRequested()
++            return
++        }
+         pageKey = key
+     }
+     // Back from a page: the form returns to Signals, the rest to the list

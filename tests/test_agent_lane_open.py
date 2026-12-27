@@ -149,7 +149,7 @@ class LaunchTests(OpenCase):
         if section is not None:
             config = json.loads((self.profile / "lanes.json").read_text(encoding="utf-8"))
             (self.profile / "lanes.json").write_text(json.dumps({**config, "launch": section}), encoding="utf-8")
-        return lane_open.launch_argv(self.proj, "lane3", Path("C:/w"), ["py", "s"], os_name)
+        return lane_open.launch_argv(self.proj, "lane3", Path("C:/w"), ["py", "s"], os_name, which=lambda name: None, environ={})
 
     def test_windows_opens_a_tab_in_one_named_window_per_project_and_pos_is_optional(self):
         self.assertEqual(self.launch(), ["wt.exe", "-w", "havne-lanes", "new-tab", "--title", "lane3", "-d",

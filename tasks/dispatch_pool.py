@@ -1,5 +1,6 @@
 """dispatch.warm_pool: fixed worktree paths whose build folders outlive each job, one job to a slot, each folder under its key (ADR-0172)."""
 
+import contextlib
 import hashlib
 import json
 import os
@@ -7,8 +8,9 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, Iterator, List, Optional
 
 from tasks import dispatch_state
 from tasks.dispatch_config import Config
@@ -18,6 +20,8 @@ CACHE = "CMakeCache.txt"
 CACHE_KEYS = ("CMAKE_HOME_DIRECTORY", "CMAKE_CACHEFILE_DIR")
 KEY_TIMEOUT_S = 120
 ABSENT = b"<absent>"
+CLAIM_WAIT_S = 10.0
+UNREAD_GRACE_S = 10.0
 
 
 def slot_path(cfg: Config, n: int) -> Path:
@@ -81,24 +85,51 @@ def _break(cfg: Config, n: int) -> None:
     aside.unlink(missing_ok=True)
 
 
-def claim(cfg: Config, n: int, rec: dict, alive: Callable[[int], bool] = dispatch_state.alive_pid) -> bool:
-    """Slot n locked for the job, by a file only one taker can create; a lock that no longer holds is broken first. False when
-    another job holds the slot."""
-    path = _lock(cfg, n)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    body = json.dumps({"item": rec["item"], "round": rec["round"], "pid": os.getpid(), "at": dispatch_state.stamp()})
-    for _ in range(2):
+@contextlib.contextmanager
+def _guard(cfg: Config) -> Iterator[bool]:
+    """The pool's claim lock, an operating-system lock the system frees when its holder ends, held while a slot lock is
+    judged, broken, written or removed: True once held, False when another claim held it past CLAIM_WAIT_S."""
+    with contextlib.ExitStack() as stack:
         try:
-            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except FileExistsError:
-            lock = holder(cfg, n)
-            if lock is not None and live(cfg, n, lock, alive):
-                return False
-            _break(cfg, n)
-            continue
-        with os.fdopen(fd, "w", encoding="utf-8") as out:
-            out.write(body)
-        return True
+            stack.enter_context(dispatch_state.os_lock(_dir(cfg) / "claim.lock", CLAIM_WAIT_S, "another pool claim is running"))
+        except TimeoutError:
+            yield False
+            return
+        yield True
+
+
+def _held(cfg: Config, n: int, lock: dict, alive: Callable[[int], bool]) -> bool:
+    """Whether a slot lock found under the claim lock holds: an unreadable one (empty or garbled) holds until
+    UNREAD_GRACE_S after it last changed, so a taker an earlier version runs is never taken over mid-write."""
+    if not lock:
+        try:
+            return time.time() - _lock(cfg, n).stat().st_mtime < UNREAD_GRACE_S
+        except OSError:
+            return False
+    return live(cfg, n, lock, alive)
+
+
+def claim(cfg: Config, n: int, rec: dict, alive: Callable[[int], bool] = dispatch_state.alive_pid) -> bool:
+    """Slot n locked for the job, by a file only one taker can create, under the pool's claim lock (`_guard`) so no claim
+    reads a lock another is still writing; a lock that no longer holds is broken first. False when another job holds the
+    slot or the claim lock cannot be had."""
+    path = _lock(cfg, n)
+    body = json.dumps({"item": rec["item"], "round": rec["round"], "pid": os.getpid(), "at": dispatch_state.stamp()})
+    with _guard(cfg) as guarded:
+        if not guarded:
+            return False
+        for _ in range(2):
+            try:
+                fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            except FileExistsError:
+                lock = holder(cfg, n)
+                if lock is not None and _held(cfg, n, lock, alive):
+                    return False
+                _break(cfg, n)
+                continue
+            with os.fdopen(fd, "w", encoding="utf-8") as out:
+                out.write(body)
+            return True
     return False
 
 
@@ -109,11 +140,14 @@ def owned(cfg: Config, rec: dict, n: int) -> bool:
 
 
 def release(cfg: Config, rec: dict, n: int) -> bool:
-    """Slot n's lock removed when it names the job's item; a lock a later job took stays. Whether the slot was the job's."""
-    if not owned(cfg, rec, n):
-        return False
-    _lock(cfg, n).unlink(missing_ok=True)
-    return True
+    """Slot n's lock removed when it names the job's item, under the pool's claim lock; a lock a later job took stays, as
+    does every lock while the claim lock cannot be had (it then frees once the job's record settles). Whether the slot was
+    the job's and is given back."""
+    with _guard(cfg) as guarded:
+        if not guarded or not owned(cfg, rec, n):
+            return False
+        _lock(cfg, n).unlink(missing_ok=True)
+        return True
 
 
 def _key_output(cfg: Config, run: Callable) -> Optional[bytes]:

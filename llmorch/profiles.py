@@ -52,7 +52,7 @@ class Profile:
             raise ProfileError(f"{self.name}: a hosted-only profile has no reviewer or engineer text; "
                                "add them and drop local_review from profile.json to run the tribunal")
         scope = self.header_scope if header else self.impl_scope
-        return self.reviewer + scope + ui_copy_prompt.addendum() + local_reader.addendum()
+        return local_reader.quote_rule(self.reviewer) + scope + ui_copy_prompt.addendum() + local_reader.addendum()
 
     def layer_of(self, path: Optional[str]) -> Layer:
         """The first layer with a pattern found in the lowercased path, else the fallback."""

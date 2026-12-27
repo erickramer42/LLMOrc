@@ -5,7 +5,8 @@
   "license": "MIT",
   "placeholders": {
     "{llmorch}": "the LLM Orchestrator checkout, relative to the target repository's root",
-    "{project}": "the target's name in projects.json"
+    "{project}": "the target's name in projects.json",
+    "{python}": "the Python command on PATH at install: python3 or python (python first on Windows), else the installing interpreter's path"
   },
   "skills": [
     {"name": "llmorch-review-pr", "source": "skills/review-pr/SKILL.md"},
@@ -15,9 +16,9 @@
     {"name": "llmorch-review", "source": "skills/review/SKILL.md", "config": "review"}
   ],
   "mcpServers": {
-    "llmorch": {"type": "stdio", "command": "python", "args": ["{llmorch}/mcp_server"]}
+    "llmorch": {"type": "stdio", "command": "{python}", "args": ["{llmorch}/mcp_server"]}
   },
-  "shell": ["python", "{llmorch}/agent_tools"],
+  "shell": ["{python}", "{llmorch}/agent_tools"],
   "clients": {
     "mcp-json": {"file": ".mcp.json", "format": "json", "type": true, "skills_dirs": [".claude/skills"],
                  "instructions": "CLAUDE.md", "settings": ".claude/settings.json"},

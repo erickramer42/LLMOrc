@@ -13,6 +13,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
+from llmorch.data_fence import fence  # noqa: E402
 from tasks import board_handoff, board_split, kinds, pr_actions, pr_review, pr_verify, pr_watch, worker_pool  # noqa: E402
 from tasks.board import Board, TaskError  # noqa: E402
 from tasks.projects import ProjectError, load_project  # noqa: E402
@@ -118,7 +119,7 @@ class SplitTests(SplitTestCase):
             (["core/b.cpp", "rules/core.md"], ["README.md"], "ld15"),
             (["core/c.cpp", "README.md", "core/b.cpp", "rules/core.md"], [], "ld8")])
         self.assertEqual(bundles[2]["instructions"], kinds.LD8_INSTRUCTIONS)
-        self.assertIn("=== FILE README.md ===\nA counter.", worker_pool.prompt(bundles[1], ""))
+        self.assertIn("=== FILE README.md ===\n" + fence("A counter.\n"), worker_pool.prompt(bundles[1], ""))
         self.assertEqual(worker_pool.unquoted(bundles[1], [concern(0, "README.md", README,
                                                                    README_CONCERN)]), [])
 

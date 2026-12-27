@@ -25,7 +25,7 @@ How this repository records decisions, checks its comments and Markdown (size, c
 
 ## [Dispatch](dispatch.md)
 
-How a dispatcher runs queued roadmap items as headless jobs, each ending merge-ready, how the jobs of one area share a batch branch and one pull request, and how a pool of fixed worktree paths keeps each build folder warm, how the plugin's cleanup sweeps run on a schedule, and how a project's build trees and compiler cache sit under one root off the worktree's drive.
+How a dispatcher runs queued roadmap items as headless jobs, each ending merge-ready, how the jobs of one area share a batch branch and one pull request, and how a pool of fixed worktree paths keeps each build folder warm, how the plugin's cleanup sweeps run on a schedule, how a project's build trees and compiler cache sit under one root off the worktree's drive, the branch rulesets a job's credential cannot bypass, and a job run in a container or a dedicated distro with only its own credentials.
 
 - A Dispatcher Runs Queued Roadmap Items as Headless Jobs, Each Ending Merge-Ready (0143)
 - The Jobs of One Area Share a Batch Branch and One Pull Request (0169)
@@ -34,6 +34,9 @@ How a dispatcher runs queued roadmap items as headless jobs, each ending merge-r
 - A Project's Build Trees and Compiler Cache Live Under One Root Off the Worktree's Drive (0176)
 - One Command Freezes Every Automated Commit and Pull Request and Thaws It From a Record (0177)
 - Dispatch Fill Shares the Machine Between Projects (0178)
+- Branch Rulesets on Main and Dev That a Job's Credential Cannot Bypass (0182)
+- A Dispatcher Job Runs in a Container or a Dedicated Distro Under WSL With Only the Job's Credentials (0184)
+- Dispatch per_area Also Takes a Number for Each Area (0185)
 
 ## [Pull Request Reviews](pr-reviews.md)
 
@@ -72,7 +75,7 @@ When a pull request head gets a read and of what kind, what holds a review, and 
 - A Review Lists Only What Is New (0036)
 - A Full Read by Hand Lifts the COMMENT on Files a Note Left Unnamed (0054)
 - A Project That Forbids Comments Never Gets a Read That Asks for One (0087)
-- After the First Posted Review, Every Concern Is a Follow-Up (0092)
+- No Concern Holds a Review; Every Concern Is a Follow-Up (0092)
 - Full Reads Accumulate Coverage, and Files Left Unread Get a Follow-Up Read Before the Review Posts (0093)
 - A Signed Comment Approves One Head (0108)
 - Only Must-Fix Review Items Hold an APPROVE; Concerns Are Listed (0175)
@@ -110,6 +113,7 @@ How the MCP server is packaged and probed, the web API and dashboard it serves b
 - The Plugin Installs a Project's Coordination Hooks Into Its Client Settings (0138)
 - A Start Never Takes Work Another Lane Holds or Folds Work Unannounced, and a Clear Never Leaves Unpushed Work (0179)
 - A Lane Opens Only Through the Start Gate and Closes Only Idle With Nothing Unpushed, Stopping Only Its Own Session (0180)
+- Rules Anchored at a Command Start Also Read One Canonical Line per Simple Command (0183)
 
 ## [Task Board](task-board.md)
 
@@ -265,3 +269,4 @@ The guardrails applied to findings that did not come from a debate (other review
 - An Executable Verifier Runs a Head's Tests and One Worker-Written Probe, Off Until M-58 Clears (0111)
 - A Pull Request's Design Intent Line Goes to the Readers as Data (0117)
 - Only a Pull Request's Own Workflow Runs Decide Its Head (0118)
+- A Full Read Carries the Last Read's Standing Blockers (0181)

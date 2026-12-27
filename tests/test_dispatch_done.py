@@ -273,6 +273,58 @@ class Moved(Base):
         recs = self.retry(self.stopped(), False)
         self.assertEqual((len(recs), recs[-1]["continued"]), (2, "wall"))
 
+    def unreadable(self, failing):
+        """The trunk check of a stopped tree when the git call whose first word is in `failing` exits non-zero."""
+        rec = self.stopped()
+
+        def git(cmd, **k):
+            if failing in cmd:
+                return completed("", 128)
+            return completed("2\n" if "rev-list" in cmd else "src/a.py\n" if "diff" in cmd else "")
+        return rec, git
+
+    def test_a_trunk_git_cannot_read_counts_as_a_changed_trunk(self):
+        for failing in ("fetch", "diff", "status", "log"):
+            with self.subTest(failing=failing):
+                rec, git = self.unreadable(failing)
+                self.assertEqual(dispatch_done.trunk_changed(self.cfg, rec, git), [dispatch_done.UNREADABLE])
+
+    def test_a_stop_whose_trunk_cannot_be_read_is_kept_for_a_person_and_says_so(self):
+        rec, git = self.unreadable("diff")
+        self.keep(rec)
+        dispatch_retry.retry_all(self.cfg, FakeHub(), [rec], self.notify, self.said.append, self.popen, git,
+                                 lambda: 64.0, lambda cfg: None)
+        recs = self.disk()
+        self.assertEqual((len(recs), recs[0]["state"]), (1, "unfinished"))
+        self.assertIn("git could not say whether the trunk changed its files", recs[0]["note"])
+        self.popen.assert_not_called()
+
+    def test_a_trunk_git_reads_with_no_overlap_is_unchanged(self):
+        rec = self.stopped()
+        self.assertEqual(dispatch_done.trunk_changed(self.cfg, rec, lambda cmd, **k: completed("")), [])
+
+
+class Unpushed(Base):
+    def tree(self):
+        tree = self.root / "tree"
+        tree.mkdir(exist_ok=True)
+        return job(pr=None, state="stopped", stop="wall", worktree=str(tree))
+
+    def test_a_branch_git_cannot_count_is_unpushed_work(self):
+        rec = self.tree()
+        cases = [("both counts fail", lambda cmd, **k: completed("", 128)),
+                 ("a count that is no number", lambda cmd, **k: completed("fatal\n"))]
+        for name, git in cases:
+            with self.subTest(name):
+                self.assertTrue(dispatch_retry.unpushed(rec, git))
+
+    def test_a_readable_count_still_decides_and_a_missing_tree_holds_nothing(self):
+        rec = self.tree()
+        self.assertEqual([dispatch_retry.unpushed(rec, lambda cmd, n=n, **k: completed(f"{n}\n")) for n in (0, 2)], [False, True])
+        no_remote_branch = lambda cmd, **k: completed("0\n") if cmd[-1].startswith("origin/HEAD") else completed("", 128)  # noqa: E731
+        self.assertFalse(dispatch_retry.unpushed(rec, no_remote_branch))
+        self.assertFalse(dispatch_retry.unpushed({**rec, "worktree": str(self.root / "gone")}, lambda cmd, **k: completed("", 128)))
+
 
 def setUpModule():
     dispatch_fakes.unguarded()

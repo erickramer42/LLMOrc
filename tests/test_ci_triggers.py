@@ -19,6 +19,14 @@ class CiTriggers(unittest.TestCase):
         self.assertIsNotNone(branches, "push needs branches: [dev, main]: a bare push trigger runs CI twice on a pull request branch")
         self.assertEqual(sorted(x.strip() for x in branches.group(1).split(",")), ["dev", "main"])
 
+    def test_push_runs_get_a_group_per_sha_and_only_pull_request_runs_cancel(self):
+        text = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+        group = re.search(r"^  group: (.*)$", text, re.M)
+        self.assertIsNotNone(group)
+        self.assertIn("github.event_name == 'push' && github.sha", group.group(1))
+        self.assertIn("github.ref", group.group(1))
+        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", text)
+
     def test_pr_text_runs_on_pull_requests_only(self):
         text = (WORKFLOWS / "pr-text.yml").read_text(encoding="utf-8")
         block = re.search(r"^on:\r?\n((?:[ \t]+.*\n|\r?\n)+)", text, re.M)

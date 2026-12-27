@@ -12,12 +12,12 @@ from pathlib import Path
 from typing import Callable, Iterator, List, Optional
 
 from agent_tools import lane_status
+from tasks import pool_live
 
 STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "blocked", "unfinished", "question", "stopped", "lost", "failed",
-          "unverified", "merged", "closed", "dropped", "stale", "reported", "batched", "done")
+          "unverified", "merged", "closed", "dropped", "stale", "reported", "batched", "done", "unreadable")
 SETTLED = ("merged", "closed", "dropped", "stale", "reported", "done")
 LOCK_WAIT_S = 30.0
-LOCK_STALE_S = 1800.0
 REPLACE_TRIES = 20
 REPLACE_WAIT_S = 0.05
 AUTO_RETRIES = ("fresh", "resume")
@@ -84,6 +84,31 @@ def write(state_dir: Path, rec: dict, sleep: Callable[[float], None] = time.slee
             sleep(REPLACE_WAIT_S)
 
 
+def on_disk(state_dir: Path, rec: dict) -> Optional[dict]:
+    """The record's file as it is now, or None when it is gone or does not parse."""
+    try:
+        now = json.loads(record_path(state_dir, rec).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return now if isinstance(now, dict) else None
+
+
+MARKS = ("cap_skip", "cap_skip_why")
+
+
+def keep_marks(state_dir: Path, rec: dict) -> dict:
+    """The record with the mark `dispatch mark` set or cleared on its file since it was read, so a holder writing its own
+    copy back (a runner's close) does not undo the mark."""
+    now = on_disk(state_dir, rec)
+    if now is not None:
+        for key in MARKS:
+            if key in now:
+                rec[key] = now[key]
+            else:
+                rec.pop(key, None)
+    return rec
+
+
 def _later(one: Optional[str], other: Optional[str]) -> bool:
     try:
         return datetime.fromisoformat(str(one)) > datetime.fromisoformat(str(other))
@@ -99,14 +124,28 @@ def void(rec: dict, before: Optional[dict]) -> bool:
     return before["state"] == "running" or _later(before.get("ended"), rec.get("started"))
 
 
+def unreadable_record(path: Path, why: str) -> dict:
+    """The stand-in for a job record file that cannot be read: its item and round come from the file name, it counts as a live
+    job (one slot, one open pull request) and its item is never queued, answered or resumed until a person fixes or removes
+    the file, which is never changed here."""
+    named = re.fullmatch(r"(.+)-(\d+)", path.stem)
+    item, rnd = (named.group(1), int(named.group(2))) if named else (path.stem, 0)
+    rec = new_record(item, "task", "", "", "", False, None, rnd)
+    rec.update(state="unreadable", unreadable=str(path), note=f"its record file {path.name} cannot be read ({why}): fix or remove it")
+    return rec
+
+
 def read_all(state_dir: Path) -> List[dict]:
-    """Every job record, oldest start first; a file that does not parse is skipped, and so is a void retry."""
+    """Every job record, oldest start first; a void retry is skipped, and a file that does not parse stands in as an
+    `unreadable` record, so it still holds a slot and its item (fail closed)."""
     out = []
     for path in sorted(jobs_dir(state_dir).glob("*.json")):
-        with contextlib.suppress(OSError, ValueError):
+        try:
             rec = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(rec, dict) and {"item", "round", "state"} <= set(rec):
-                out.append(rec)
+        except (OSError, ValueError) as exc:
+            out.append(unreadable_record(path, type(exc).__name__))
+            continue
+        out.append(rec if isinstance(rec, dict) and {"item", "round", "state"} <= set(rec) else unreadable_record(path, "not a job record"))
     by_round = {(r["item"], r["round"]): r for r in out}
     out = [r for r in out if not void(r, by_round.get((r["item"], r["round"] - 1))) and r.get("settled_under") is None]
     return sorted(out, key=lambda r: (r.get("started") or "", r["round"]))
@@ -248,7 +287,14 @@ def runner_alive(rec: dict, alive: Callable[[int], bool] = alive_pid,
     return now is None or now == began
 
 
+def holds(rec: dict, live_of: Callable[[dict], bool]) -> bool:
+    """Whether the record holds a job slot: a running job `live_of` accepts, or a record file that cannot be read."""
+    return rec["state"] == "unreadable" or (rec["state"] == "running" and live_of(rec))
+
+
 def live(rec: dict, alive: Callable[[int], bool] = alive_pid) -> bool:
+    if rec["state"] == "unreadable":
+        return True
     return rec["state"] == "running" and bool(rec.get("runner_pid")) and runner_alive(rec, alive)
 
 
@@ -351,37 +397,41 @@ def reap_lost(state_dir: Path, records: List[dict], alive: Callable[[int], bool]
 
 
 @contextlib.contextmanager
-def start_lock(state_dir: Path, wait_s: float = LOCK_WAIT_S, alive: Callable[[int], bool] = alive_pid) -> Iterator[None]:
-    """The lock file held only for the write of a start; a lock whose owner is dead or old is taken over."""
-    path = state_dir / "start.lock"
+def start_lock(state_dir: Path, wait_s: float = LOCK_WAIT_S) -> Iterator[None]:
+    """`start.lock` held only for the write of a start, by an operating-system lock the system frees when its holder
+    ends, so a holder still writing its pid in, or one whose pid another process took, is never taken over. The pid
+    is written in while held and emptied at the end, so an earlier version, which judges the file by that pid, waits
+    for a holder and takes a file left empty (on Windows it can neither read nor remove a held file, so it waits)."""
+    with os_lock(state_dir / "start.lock", wait_s, "another start is running; run again in a minute") as handle:
+        handle.seek(0)
+        handle.truncate()
+        handle.write(str(os.getpid()).encode())
+        handle.flush()
+        try:
+            yield
+        finally:
+            with contextlib.suppress(OSError):
+                handle.seek(0)
+                handle.truncate()
+
+
+@contextlib.contextmanager
+def os_lock(path: Path, wait_s: float, busy: str) -> Iterator:
+    """The file at `path` opened and held by an operating-system lock until the block ends, waited for up to wait_s;
+    TimeoutError (naming `busy`) while another handle holds it past that."""
     path.parent.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + wait_s
-    while True:
+    with open(path, "a+b") as handle:
+        while True:
+            try:
+                pool_live.flock(handle, True)
+                break
+            except OSError:
+                if time.monotonic() > deadline:
+                    raise TimeoutError(f"{path} is held: {busy}") from None
+                time.sleep(0.05)
         try:
-            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            os.write(fd, str(os.getpid()).encode())
-            os.close(fd)
-            break
-        except FileExistsError:
-            if _stale(path, alive):
-                with contextlib.suppress(OSError):
-                    path.unlink()
-                continue
-            if time.monotonic() > deadline:
-                raise TimeoutError(f"{path} is held: another start is running; run again in a minute") from None
-            time.sleep(0.2)
-    try:
-        yield
-    finally:
-        with contextlib.suppress(OSError):
-            if path.read_text(encoding="utf-8").strip() == str(os.getpid()):
-                path.unlink()
-
-
-def _stale(path: Path, alive: Callable[[int], bool]) -> bool:
-    try:
-        pid = int(path.read_text(encoding="utf-8").strip() or 0)
-        old = time.time() - path.stat().st_mtime > LOCK_STALE_S
-    except (OSError, ValueError):
-        return True
-    return old or not alive(pid)
+            yield handle
+        finally:
+            with contextlib.suppress(OSError):
+                pool_live.flock(handle, False)

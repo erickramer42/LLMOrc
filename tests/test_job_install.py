@@ -3,6 +3,7 @@
 import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
+import os
 import plistlib
 import shlex
 import subprocess
@@ -64,6 +65,7 @@ TABLE = {
               *daily(5, 15)),
 }
 WINDOWS_TAIL = {"pr-watch-health": ["scripts/pr_watch_alert.ps1", "-Project", "demo", "-Python", PY]}
+POSIX_TAIL = {"pr-watch-health": ["scripts/pr_watch_alert.py", "--project", "demo", "--python", PY]}
 SCHEDULE_KEYS = ("RunAtLoad", "StartInterval", "StartCalendarInterval")
 
 
@@ -99,6 +101,7 @@ class EveryInstall(unittest.TestCase):
     def test_each_job_on_linux(self):
         for key, (name, tail, _, timer_line, cron_when, _) in TABLE.items():
             with self.subTest(key):
+                tail = POSIX_TAIL.get(key, tail)
                 [plan] = plan_of(key, "linux")
                 unit = schedule_os.slug(name)
                 files = dict(plan.files)
@@ -116,6 +119,7 @@ class EveryInstall(unittest.TestCase):
     def test_each_job_on_macos(self):
         for key, (name, tail, _, _, _, when) in TABLE.items():
             with self.subTest(key):
+                tail = POSIX_TAIL.get(key, tail)
                 [plan] = plan_of(key, "macos")
                 (file, text), = plan.files
                 body = plistlib.loads(text.encode("utf-8"))
@@ -167,6 +171,75 @@ class Apply(unittest.TestCase):
         with mock.patch.object(schedule_os, "current_os", return_value="windows"):
             with self.assertRaises(schedule_os.ScheduleError):
                 job_install.install("worker-pool", "demo", True, "linux", run=FakeOS())
+
+
+class EnvFile(unittest.TestCase):
+    """Off Windows a scheduled job gets PATH and the llmorch variables from the env file register writes."""
+
+    ENV = {"PATH": "/opt/bin:/usr/bin", "LLMORC_GH_TOKEN": "ghp_x", "LLMORCH_PROJECTS_FILE": "/p/projects.json",
+           "LLMORCH_RECORDS_DIR": "/r", "HOME": "/home/u", "LLMORCH_OTHER": "no"}
+
+    def register(self, os_name, fake, tmp, environ=None):
+        plans = job_install.plans("worker-pool", "demo", os_name, python=PY)
+        return schedule_os.register(plans, os_name, fake, Path(tmp), fake.which, uid=501,
+                                    environ=self.ENV if environ is None else environ)
+
+    def test_linux_units_read_the_env_file_register_writes_with_path_and_the_three_variables(self):
+        fake = FakeOS()
+        with tempfile.TemporaryDirectory() as tmp:
+            self.register("linux", fake, tmp)
+            unit = (Path(tmp) / ".config/systemd/user/llmorch-worker-pool-demo.service").read_text(encoding="utf-8")
+            self.assertIn("EnvironmentFile=-%h/.config/llmorch/env\n", unit)
+            self.assertEqual(schedule_os.read_env(Path(tmp)), {k: v for k, v in self.ENV.items()
+                                                               if k in ("PATH", *schedule_os.ENV_VARS)})
+            if os.name != "nt":
+                self.assertEqual(schedule_os.env_path(Path(tmp)).stat().st_mode & 0o777, 0o600)
+
+    def test_crontab_lines_source_the_env_file_before_the_command(self):
+        fake = FakeOS(have=("crontab", "flock"))
+        with tempfile.TemporaryDirectory() as tmp:
+            self.register("linux", fake, tmp)
+            self.assertTrue(schedule_os.env_path(Path(tmp)).is_file())
+        self.assertIn('*/2 * * * * set -a; [ -r "$HOME/.config/llmorch/env" ] && . "$HOME/.config/llmorch/env"; set +a; cd ',
+                      fake.cron)
+
+    def test_a_macos_plist_carries_path_and_the_files_but_never_the_token(self):
+        fake = FakeOS()
+        with tempfile.TemporaryDirectory() as tmp:
+            self.register("macos", fake, tmp)
+            [path] = (Path(tmp) / "Library/LaunchAgents").glob("*.plist")
+            body = plistlib.loads(path.read_bytes())
+            self.assertEqual(schedule_os.read_env(Path(tmp))["LLMORC_GH_TOKEN"], "ghp_x")
+        self.assertEqual(body["EnvironmentVariables"], {"PATH": "/opt/bin:/usr/bin", "LLMORCH_PROJECTS_FILE": "/p/projects.json",
+                                                        "LLMORCH_RECORDS_DIR": "/r"})
+
+    def test_a_rerun_without_the_token_keeps_the_stored_one_and_a_quote_is_refused(self):
+        fake = FakeOS()
+        with tempfile.TemporaryDirectory() as tmp:
+            self.register("linux", fake, tmp)
+            self.register("linux", fake, tmp, {"PATH": "/new"})
+            self.assertEqual(schedule_os.read_env(Path(tmp))["LLMORC_GH_TOKEN"], "ghp_x")
+            self.assertEqual(schedule_os.read_env(Path(tmp))["PATH"], "/new")
+            with self.assertRaisesRegex(schedule_os.ScheduleError, "PATH holds a single quote"):
+                self.register("linux", fake, tmp, {"PATH": "/it's"})
+
+    def test_windows_writes_no_env_file(self):
+        fake = mock.Mock(return_value=subprocess.CompletedProcess([], 0, "", ""))
+        with tempfile.TemporaryDirectory() as tmp:
+            self.register("windows", fake, tmp)
+            self.assertFalse(schedule_os.env_path(Path(tmp)).exists())
+
+    def test_off_windows_the_token_falls_back_to_the_env_file_and_on_windows_it_does_not(self):
+        from tasks import dispatch_env, pr_service
+        with tempfile.TemporaryDirectory() as tmp:
+            schedule_os.write_env(Path(tmp), {"LLMORC_GH_TOKEN": "ghp_s"})
+            with mock.patch.object(schedule_os, "env_path", return_value=schedule_os.env_path(Path(tmp))), \
+                    mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("LLMORC_GH_TOKEN", None)
+                with mock.patch.object(os, "name", "posix"):
+                    self.assertEqual((pr_service.token(), dispatch_env.stored_review_token()), ("ghp_s", "ghp_s"))
+                with mock.patch.object(os, "name", "nt"):
+                    self.assertEqual(schedule_os.stored_token(), "")
 
 
 class Cli(unittest.TestCase):

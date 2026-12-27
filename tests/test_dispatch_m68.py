@@ -219,7 +219,7 @@ class Report(unittest.TestCase):
             "log, outside the sample: ghost slug re-tag (havne1: stale)",
         ):
             self.assertIn(want, said)
-        self.assertNotIn("old", said.split("unattended 1 of 20")[0])
+        self.assertNotRegex(said.split("unattended 1 of 20")[0], r"\bold\b")
 
     def test_a_missing_log_is_a_line_and_an_unread_pull_request_is_a_note_not_an_error(self):
         self.put(rec("clean", hour=1, pr=1), rec("lost", hour=2, state="running", runner_pid=77, ended=None))

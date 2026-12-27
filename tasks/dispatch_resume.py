@@ -23,7 +23,7 @@ Say = Callable[[str], None]
 CRASH = "Traceback (most recent call last)"
 AUTO = ("fresh", "resume")
 KEPT = ("only", "owner_note", "extra_round", "question", "answer", "by_lean", "continued", "resume_note", "avoid_call",
-        "block_note", "landed_head", "body", "lock_retry")
+        "block_note", "landed_head", "body", "lock_retry", "safety_round")
 
 
 def lost(records: List[dict]) -> List[dict]:

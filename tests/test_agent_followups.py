@@ -167,6 +167,16 @@ class FollowupsTest(unittest.TestCase):
         cache.write_bytes(b"not a cache")
         self.assertEqual(followups.history(str(self.work), new, since, cache), second)
 
+    def test_a_commit_day_is_the_local_day_not_the_day_of_the_zone_the_commit_was_written_in(self):
+        (self.work / "late.h").write_text("late\n", encoding="utf-8")
+        run(self.work, "add", "-A")
+        env = dict(os.environ, GIT_COMMITTER_DATE="2026-12-27T02:00:00+0000", GIT_AUTHOR_DATE="2026-12-27T02:00:00+0000")
+        subprocess.run(["git", "-C", str(self.work), "commit", "-q", "-m", "feat: late (#402)"], check=True, env=env)
+        sha = run(self.work, "rev-parse", "HEAD")
+        for zone, day in (("UTC0", date(2026, 12, 27)), ("EST5", date(2026, 12, 26))):
+            with self.subTest(zone), mock.patch.dict(os.environ, {"TZ": zone}):
+                self.assertEqual(followups.history(str(self.work), sha, date(2026, 12, 26))[0].day, day)
+
     def test_a_changed_line_that_holds_the_record_separator_stays_in_its_commit(self):
         sha = commit(self.work, {"sep.cpp": "rest.find('\x1e');\nsplit_marker();\n", "tail.h": "tail\n"},
                      "fix: split on the separator (#401)", "2026-12-14")

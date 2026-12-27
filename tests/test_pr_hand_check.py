@@ -83,13 +83,13 @@ class HandCheckTests(PullTestCase):
                 self.assertIn(said, posted["body"])
                 self.assertIn("count is bounded by the guard", posted["body"])
 
-    def test_a_refuted_blocker_is_listed_as_a_concern(self):
+    def test_a_refuted_blocker_is_listed_as_a_follow_up(self):
         self.held([blocker()])
         self.check(0, REFUTED)
         self.watch()
         body = self.fake.posted[0]["body"]
         self.assertNotIn("Blockers:\n", body)
-        self.assertIn("Concerns:\n\n- `core/a.cpp:2`: tick() stops at 10", body)
+        self.assertIn("Follow-ups (these do not hold this review):\n\n- `core/a.cpp:2`: tick() stops at 10", body)
         record = json.loads(pr_review.record_path(self.board, "owner/demo", 5, self.head)
                             .read_text(encoding="utf-8"))
         self.assertEqual([(c["finding"], c["verdict"]) for c in record["review"]["hand_checks"]],

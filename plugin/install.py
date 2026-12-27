@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 from datetime import datetime
@@ -126,8 +127,19 @@ def _blocks(text: str, state: RepoState) -> str:
     return re.sub(r"\n{3,}", "\n\n", "\n".join(out))
 
 
-def render(text: str, llmorch: str, project: str, state: RepoState = DEFAULT_STATE) -> str:
-    return _blocks(text, state).replace("{llmorch}", llmorch).replace("{project}", project).replace("{base}", state.base)
+def render(text: str, llmorch: str, project: str, state: RepoState = DEFAULT_STATE, python: Optional[str] = None) -> str:
+    """The template with its flags' blocks resolved and {llmorch}, {project}, {base} and {python} (the interpreter on
+    PATH, settings_hooks.interpreter, by default) filled in."""
+    word = settings_hooks.shell_word(python or _interpreter())
+    return (_blocks(text, state).replace("{llmorch}", llmorch).replace("{project}", project)
+            .replace("{base}", state.base).replace("{python}", word))
+
+
+def _interpreter() -> str:
+    try:
+        return settings_hooks.interpreter()
+    except settings_hooks.SettingsError as exc:
+        raise InstallError(str(exc)) from None
 
 
 def repo_state(root: Path) -> RepoState:
@@ -144,6 +156,8 @@ def repo_state(root: Path) -> RepoState:
 
 def mcp_entry(spec: dict, llmorch: str, project: str, projects_file: Path) -> dict:
     entry = json.loads(render(json.dumps(spec["mcpServers"]["llmorch"]), llmorch, project))
+    if spec["mcpServers"]["llmorch"].get("command") == "{python}":
+        entry["command"] = _interpreter()
     if not _same(projects_file, projects_path()):
         entry["env"] = {"LLMORCH_PROJECTS_FILE": projects_file.resolve().as_posix()}
     return entry
@@ -222,6 +236,7 @@ def skill_config(project: str, projects_file: Path) -> dict:
 def stale_skills(root: Path, spec: dict, project: str, names: List[str],
                  projects_file: Optional[Path] = None) -> Tuple[List[str], List[str]]:
     """The skill files at the plugin's paths that differ from its copy now: (marked, unmarked)."""
+    root = Path(root).resolve()
     config = skill_config(project, Path(projects_file or projects_path()))
     planned = planned_files(spec, root, _relative(REPO_ROOT, root), project, names, repo_state(root), config)
     marked, unmarked = [], []
@@ -300,7 +315,8 @@ def _extras(spec: dict, root: Path, names: List[str], llmorch: str, project: str
     rules = {_rel(root, p): settings_hooks.apply(p, before, after) for p, (before, after, _) in settings.items()}
     drafted = {}
     for path in _instruction_files(spec, root, names):
-        _write(path, seed.instructions(root, project, llmorch, _layers(folder), found, state.remote, state.base))
+        _write(path, seed.instructions(root, project, llmorch, _layers(folder), found, state.remote, state.base,
+                                       settings_hooks.shell_word(_interpreter())))
         drafted[_rel(root, path)] = "created"
     return ({"checks": checks, "precheck_checks": found, "permissions": rules, "instructions": drafted or "kept: the repository has one"},
             [*settings, *(root / p for p in drafted)])
@@ -406,7 +422,7 @@ def _exclude(root: Path, paths: List[Path]) -> List[str]:
 
 
 def next_step(project: str, llmorch: str, edit: List[str]) -> str:
-    check = f"python {llmorch}/plugin check . --project {project}"
+    check = f"{settings_hooks.shell_word(_interpreter())} {llmorch}/plugin check . --project {project}"
     if edit:
         return (f"edit the marked lines in {llmorch}/profiles/{project}/ ({', '.join(edit)}), "
                 f"then run {check}")
@@ -445,6 +461,8 @@ def hooks(repo: str, project: Optional[str] = None, projects_file: Optional[Path
                      "local": settings_hooks.plan(paths["local"], [], replaces)}
     except settings_hooks.SettingsError as exc:
         raise InstallError(str(exc)) from None
+    if apply and not uninstall:
+        unresolved(wanted)
     report = [{**h, "file": paths[k].name} for k, (_, _, rows) in plans.items() for h in rows]
     wrote = {k: settings_hooks.apply(paths[k], before, after) if apply else "dry run"
              for k, (before, after, _) in plans.items()}
@@ -453,6 +471,16 @@ def hooks(repo: str, project: Optional[str] = None, projects_file: Optional[Path
             **({"local_result": wrote["local"]} if "local" in wrote and any(h["file"] == "settings.local.json" for h in report) else {}),
             "next": ("rerun with --apply to write it" if changed and not apply else "nothing to change" if not changed
                      else f"restart the session so the client reads {SETTINGS}")}
+
+
+def unresolved(found: List[settings_hooks.Hook], which=None) -> None:
+    """Raises InstallError naming the interpreter of a hook command that is not on PATH: a client runs a hook whose
+    command is not found as a non-blocking error, so the gate would stop gating."""
+    which = which or shutil.which
+    missing = sorted({w for w in (shlex.split(h.command)[0] for h in found) if not which(w)})
+    if missing:
+        raise InstallError(f"the hook commands name {', '.join(missing)}, which is not on PATH: install Python 3 or put "
+                           "it on PATH, then rerun; nothing was written")
 
 
 def _coordination(root: Path, project: Optional[str], projects_file: Path) -> Tuple[str, CoordinationRule]:
@@ -534,5 +562,6 @@ def _wanted(root: Path, project: Optional[str], projects_file: Path,
     if not _same(projects_file, projects_path()):
         args += f' --projects-file "{projects_file.as_posix()}"'
     inbox = pr_notify.inbox_file(Board(projects_file=projects_file), name) is not None
-    found = settings_hooks.wanted(_relative(REPO_ROOT, main_root(root)), args, rule.deny_file is not None, inbox)
+    found = settings_hooks.wanted(_relative(REPO_ROOT, main_root(root)), args, rule.deny_file is not None, inbox,
+                                  _interpreter())
     return found, tuple(dict.fromkeys([*rule.replaces, *replace]))

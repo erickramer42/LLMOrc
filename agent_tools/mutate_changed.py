@@ -11,7 +11,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from agent_tools import VERSION, build_home, build_lock, build_slots, lane_config, precheck, test_lock, turn
+from agent_tools import VERSION, build_home, build_lock, build_slots, lane_config, precheck, quiet_hold, test_lock, turn
 
 REQUIRED = ("queue", "src_env", "sync", "wsl", "vcan_check", "vcan_fix")
 STRINGS = ("queue", "src_env", "vcan_check", "vcan_fix", "python", "base", "scripts", "device")
@@ -216,6 +216,7 @@ def _locked(root: Path, tplan, top: str, env: dict, argv: list, proj) -> int:
     try:
         slot = turn.slot_lock(q, tplan, env)
         build_home.attach(slot, proj, top, build_lock.say_stderr)
+        slot.quiet = quiet_hold.of(proj, env)
         return turn.turn(q, tplan, "run", argv, top, branch, env, say=build_lock.say_stderr, build=slot, with_build=True).rc
     finally:
         q.release()

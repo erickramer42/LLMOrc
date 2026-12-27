@@ -1,5 +1,6 @@
 """A mutant loop run as one command: apply, build, test, restore, rebuild, one line per mutant; its fail-safe rules are in the agent tools ADR."""
 
+import contextlib
 import hashlib
 import json
 import os
@@ -279,9 +280,42 @@ def _build_and_test(plan: Plan, m: Mutant, logs: Path, tag: str, mutated: bool) 
     return {"outcome": outcome, "why": why}
 
 
+def _os_lock(handle, take: bool) -> None:
+    if os.name == "nt":
+        import msvcrt
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK if take else msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB if take else fcntl.LOCK_UN)
+
+
+@contextlib.contextmanager
+def step_lock(plan: Plan):
+    """The worktree's one-step lock, an operating-system lock the system frees when its holder ends. A second run whose
+    step starts while another run's step holds it is refused, so it never reads the first run's mutant as its original
+    file and puts that back."""
+    plan.state.mkdir(parents=True, exist_ok=True)
+    with open(plan.state / "step.lock", "a+b") as handle:
+        try:
+            _os_lock(handle, True)
+        except OSError:
+            raise RestoreError(f"another mutants run holds {plan.state / 'step.lock'}: it is running a step in {plan.worktree}; "
+                               "wait for it to finish") from None
+        try:
+            yield
+        finally:
+            _os_lock(handle, False)
+
+
 def run_step(plan: Plan, m: Mutant, logs: Path, mutate: bool = True) -> dict:
     """One mutant end to end; with mutate False, its kill test's baseline
     (build and test with no edit), which must survive."""
+    with step_lock(plan):
+        return _run_step(plan, m, logs, mutate)
+
+
+def _run_step(plan: Plan, m: Mutant, logs: Path, mutate: bool) -> dict:
     note = _pending(plan)
     if note:
         print(note, file=sys.stderr)

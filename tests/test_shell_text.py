@@ -1,4 +1,5 @@
 import clean_env  # noqa: F401  # isort: skip
+import base64
 import json
 import os
 import subprocess
@@ -28,6 +29,10 @@ ALLOWED = [
     "grep -rn eval \"don't\" src",
     "bash scripts/land.sh -c \"don't\"",
 ]
+ALLOWED_WRITTEN = [
+    "sed -n '/[/]/p' f", "awk '/\"/ {print $1}' f", "git log > out.txt; wc -l out.txt", "echo ok > out.txt; cat out.txt",
+    "echo 'git push --force origin x' > b.md; bash scripts/land.sh --body-file b.md",
+]
 ALLOWED_BASH = [
     "git commit -m \"say \\\"git push -f\\\" never\"",
     "cat <<EOF > notes.txt\nlist: --no-verify, sed -i, git push --force\nEOF",
@@ -43,6 +48,45 @@ ALLOWED_BASH = [
     "echo $'a\\tb' && git status",
     "echo '$(git push --force origin x)'",
     "bash -c \"echo '\\$(git push --force origin x)'\"",
+    "cmd /c \"bash -c \\\"echo '\\$(git push --force origin x)'\\\"\"",
+]
+FORCE = "git push --force origin x"
+HIDDEN_BASH = [
+    "echo a\\ #; " + FORCE, "echo a\\;#; " + FORCE, "echo a\\\n#; " + FORCE, "echo a\\\r\n#; " + FORCE,
+    "echo ${x:- #}; " + FORCE, "echo `echo #`; " + FORCE, "eval a\"#b; " + FORCE + "\"", "bash -c a\"#b; " + FORCE + "\"",
+    "python -c \"import os; os.system('" + FORCE + "')\"", "node -e \"require('child_process').execSync('" + FORCE + "')\"",
+    "perl -e 'system(\"" + FORCE + "\")'", "ruby -e 'system(\"" + FORCE + "\")'", "php -r 'system(\"" + FORCE + "\");'",
+    "lua -e 'os.execute(\"" + FORCE + "\")'", "Rscript -e 'system(\"" + FORCE + "\")'", "echo 'exec " + FORCE + "' | tclsh",
+    "awk 'BEGIN { system(\"" + FORCE + "\") }'", "sed -n '1e " + FORCE + "' f", "vim -c '!" + FORCE + "' f",
+    "make -f - <<EOF\nall:\n\t" + FORCE + "\nEOF", "su -c '" + FORCE + "' me", "script -c '" + FORCE + "' /dev/null",
+    "flock /tmp/l -c '" + FORCE + "'", "npm exec -c '" + FORCE + "'", "npx -c '" + FORCE + "'", "env -S '" + FORCE + "'",
+    "trap '" + FORCE + "' EXIT", "PROMPT_COMMAND='" + FORCE + "' bash -i", "BASH_ENV=<(echo '" + FORCE + "') bash x",
+    "$SHELL -c '" + FORCE + "'", "$COMSPEC /c '" + FORCE + "'", "git -c alias.x='!" + FORCE + "' x",
+    "git -c core.pager='" + FORCE + "' log", "git -c core.sshCommand='" + FORCE + "' fetch", "git rebase -x '" + FORCE + "' HEAD~2",
+    "git submodule foreach '" + FORCE + "'", "GIT_EXTERNAL_DIFF='" + FORCE + "' git diff",
+    "GIT_SSH_COMMAND='" + FORCE + "' git fetch", "X='" + FORCE + "'; $X", "X='" + FORCE + "'; eval \"$X\"",
+    "X='" + FORCE + "'; bash -c \"$X\"", "source <(echo '" + FORCE + "')", "echo '" + FORCE + "' > x.sh; bash x.sh",
+    "cat <<EOF |\nbash\n" + FORCE + "\nEOF", "cat <<EOF | while read l; do $l; done\n" + FORCE + "\nEOF",
+    "{ cat <<EOF\n" + FORCE + "\nEOF\n} | bash", "f() { cat <<EOF\n" + FORCE + "\nEOF\n}; f | bash",
+    "exec 3<<EOF\n" + FORCE + "\nEOF\nbash <&3", "cmd //r '" + FORCE + "'", "ssh host '" + FORCE + "'",
+    "echo \"$(case a in a) echo;; esac; " + FORCE + ")\"", "echo \"$(echo ${x%)}; " + FORCE + ")\"",
+    "echo \"$(echo # )\n" + FORCE + ")\"", "echo \"$(echo `echo )`; " + FORCE + ")\"",
+    "bash -c \"echo '$(case a in (a) echo;; esac; " + FORCE + ")'\"",
+    "bash <<EOF\necho '$\\\n(" + FORCE + ")'\nEOF", "cat <<EOF | bash\necho '$\\\n(" + FORCE + ")'\nEOF",
+    "cat <<EOF\n$\\\n(" + FORCE + ")\nEOF",
+    "sed 's/a/" + FORCE + "/e' f", "sed -n -e p -e '$e " + FORCE + "' f", "grep x f | sed -n '/x/{e " + FORCE + "\n}'",
+    "awk '{ print | \"" + FORCE + "\" }' f", "awk 'BEGIN { \"" + FORCE + "\" | getline }'",
+    "awk -F: -v a=1 'BEGIN { system(\"" + FORCE + "\") }'", "echo '" + FORCE + "' | while read l; do bash -c \"$l\"; done",
+    "echo a | xargs -I{} python -c 'import os; os.system(\"" + FORCE + "\")'", "echo '" + FORCE + "' > x.sh; ./x.sh",
+    "sed -n '/[/]/e " + FORCE + "' f", "sed -n '/[^]/]/e " + FORCE + "' f", "sed 's/[/]/" + FORCE + "/e' f",
+    "awk '/\"/ {system(\"" + FORCE + "\")}' f", "awk '/\"/ {print | \"" + FORCE + "\"}' f",
+    "echo '" + FORCE + "' > x.sh; bash -o pipefail x.sh", "echo '" + FORCE + "' > x.sh; bash < x.sh",
+    "echo '" + FORCE + "' > x.sh; timeout 60 bash x.sh", "echo '" + FORCE + "' > x.sh; cat x.sh | bash",
+]
+HIDDEN_POWERSHELL = [
+    "echo a` #; " + FORCE, "echo ${x #}; " + FORCE, "Start-Process bash -ArgumentList '-c','" + FORCE + "'",
+    "pwsh -EncodedCommand " + base64.b64encode(FORCE.encode("utf-16-le")).decode(),
+    "python -c \"import os; os.system('" + FORCE + "')\"", "Invoke-Expression $x; $x = '" + FORCE + "'",
 ]
 DENIED = [
     ('git push "--force"', "force-push"),
@@ -119,7 +163,6 @@ DENIED_BASH = [
     ("eval \"echo '$(git push --force origin x)'\"", "force-push"),
     ("bash <<EOF\necho '$(git push --force origin x)'\nEOF", "force-push"),
     ("cat <<EOF | bash\n# `git push --force origin x`\nEOF", "force-push"),
-    ("cmd /c \"bash -c \\\"echo '\\$(git push --force origin x)'\\\"\"", "force-push"),
 ]
 DENIED_POWERSHELL = [
     ("pwsh -c \"git push --force\"", "force-push"),
@@ -187,7 +230,7 @@ class ShellTextTests(CoordCase):
         return [r.id for r in deny_rules.hits(self.rules, {"tool_name": tool, "tool_input": {"command": command}})]
 
     def test_quoted_text_comments_and_non_shell_heredocs_trip_no_rule(self):
-        for tool, commands in (("Bash", ALLOWED + ALLOWED_BASH), ("PowerShell", ALLOWED + ALLOWED_POWERSHELL)):
+        for tool, commands in (("Bash", ALLOWED + ALLOWED_BASH + ALLOWED_WRITTEN), ("PowerShell", ALLOWED + ALLOWED_POWERSHELL)):
             for command in commands:
                 with self.subTest(command, tool=tool):
                     self.assertEqual(self.hit(tool, command), [])
@@ -197,6 +240,30 @@ class ShellTextTests(CoordCase):
             for command, rule in cases:
                 with self.subTest(command, tool=tool):
                     self.assertIn(rule, self.hit(tool, command))
+
+    def test_code_handed_on_cut_short_or_split_by_a_continuation_is_still_refused(self):
+        for tool, commands in (("Bash", HIDDEN_BASH), ("PowerShell", HIDDEN_POWERSHELL)):
+            for command in commands:
+                with self.subTest(command, tool=tool):
+                    self.assertTrue({"force-push", deny_rules.UNREAD.id} & set(self.hit(tool, command)))
+
+    def test_an_encoded_command_that_does_not_decode_is_left_unread(self):
+        self.assertEqual(self.hit("PowerShell", "pwsh -EncodedCommand not-base64!"), [deny_rules.UNREAD.id])
+
+    def test_ordinary_commands_near_a_wrapper_still_pass(self):
+        for command in ("gh pr view 12", "git diff HEAD~1", "python -m pytest -q tests/x.py", "sed -n '1,5p' f",
+                        "git commit -m 'fix sed -i handling'", "echo ${x:-a} # git push -f", "x=$(git rev-parse HEAD)",
+                        "echo $(case a in a) echo b;; esac)", "git log --format='%h #%s'",
+                        "grep -n \"" + FORCE + "\" notes.txt | sed -n 1p", "sed -n '/" + FORCE + "/p' notes.txt",
+                        "grep -c '" + FORCE + "' f | sed -e 's/^/n=/g' -e '/x/d'", "awk '/" + FORCE + "/ { print $1 }' notes.txt",
+                        "grep '" + FORCE + "' f | awk -F: '{ print $1 \"|\" $2 }'", "ls | xargs grep -l '" + FORCE + "'",
+                        "echo '" + FORCE + "' | while read l; do echo \"$l\"; done", "python -m pip install -e '" + FORCE + "'",
+                        "echo '" + FORCE + "' > notes.txt; cat notes.txt",
+                        "printf '" + FORCE + "' > b.md; python tool.py pr-create --body-file b.md",
+                        "grep -n \"^FAIL!\" \"$L\"/x.log | grep -v '" + FORCE + "'",
+                        "cat > body.md <<'EOF'\n" + FORCE + "\nEOF\nbash scripts/x.sh; gh pr create --body-file body.md"):
+            with self.subTest(command):
+                self.assertEqual(self.hit("Bash", command), [])
 
     def test_a_command_left_open_is_refused_naming_the_fix(self):
         for tool, command in UNREAD:
@@ -259,6 +326,27 @@ class ExtraReadingTests(unittest.TestCase):
                 found = [r.id for r in deny_rules.hits(self.rules, {"tool_name": "Bash", "tool_input": {"command": command}})]
                 self.assertEqual((found[-1], deny_rules.UNREAD.id in found), (deny_rules.DEEP.id, False))
         self.assertTrue(shell_text.read(quoted(shell_text.MAX_DEPTH)).closed)
+
+
+    def test_the_cap_holds_at_the_cap_whatever_quotes_hold_the_levels(self):
+        push = "git push --force origin x"
+        shapes = {
+            "double": ('eval "$({})"', ""),
+            "single": ("eval '$({})'", ""),
+            "bare": ("echo $({})", ""),
+            "single word beside": ("echo 'a' $({}) 'b'", ""),
+            "single, read wide": ("echo '$({})'", "python -c 1; "),
+            "double, read wide": ('echo "$({})"', "python -c 1; "),
+        }
+        for name, (template, lead) in shapes.items():
+            for depth, refused in ((shell_text.MAX_DEPTH, False), (shell_text.MAX_DEPTH + 1, True), (14, True)):
+                with self.subTest(shape=name, depth=depth):
+                    command = push
+                    for _ in range(depth):
+                        command = template.replace("{}", command)
+                    reading = shell_text.read(lead + command)
+                    self.assertEqual((reading.closed, reading.deep), (not refused, refused))
+                    self.assertIn(push, "\n".join(reading.texts))
 
 
 class HookDeadlineTests(CoordCase):

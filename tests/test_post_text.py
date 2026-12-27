@@ -1,6 +1,7 @@
 """Tests of the text check before a post: held text never reaches gh, and the fixed texts pr-watch posts pass it."""
 
 import clean_env  # noqa: F401  # isort: skip
+import contextlib
 import json
 import sys
 import tempfile
@@ -66,9 +67,10 @@ class HubWrites(unittest.TestCase):
     def test_a_held_closing_comment_leaves_the_drop_undone(self):
         hub = mock.Mock()
         hub.close.side_effect = TextHeld("the comment closing #7", [("comment", prose_tells.check_review(DIRTY)[0])])
-        rec = {"item": "i", "state": "blocked", "pr": 7}
+        rec = {"item": "i", "round": 0, "state": "blocked", "pr": 7}
         with mock.patch("tasks.dispatch_drop.dispatch_state.latest", return_value=rec), \
                 mock.patch("tasks.dispatch_drop.dispatch_state.read_all", return_value=[]), \
+                mock.patch("tasks.dispatch_drop.dispatch_state.start_lock", return_value=contextlib.nullcontext()), \
                 mock.patch("tasks.dispatch_drop._pull_open", return_value=True), \
                 self.assertRaisesRegex(DispatchError, "not closed, record unchanged: .*held for a person"):
             dispatch_drop.drop(SimpleNamespace(state_dir=Path(".")), "i", DIRTY, lambda s: None, hub, close=True)

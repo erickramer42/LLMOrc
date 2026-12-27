@@ -47,6 +47,10 @@ def held_error(text="A robust fix."):
 
 
 class HeldTexts(PullTestCase):
+    def setUp(self):
+        super().setUp()
+        self.pad()
+
     def watch(self):
         return pr_watch.watch_once(self.board, "demo", self.gh)
 
@@ -229,7 +233,7 @@ class HeldTexts(PullTestCase):
         self.enterContext(mock.patch.object(pr_review, "_now", side_effect=clock))
         self.held_blocker()
         fixed_id = self.fake.threads["pulls/5/reviews"][-1]["id"]
-        self.push(self.commit_on(self.head, "core/a.cpp", "int fixed = 1;\n"))
+        self.push(self.fix_on(self.head))
         self.watch()
         pr_watch.hold(self.board, "demo", 5, None)
         line, = self.watch()
@@ -248,7 +252,7 @@ class HeldTexts(PullTestCase):
         self.held_blocker()
         pr_watch.hold(self.board, "demo", 5, None)
         self.watch()
-        self.push(self.commit_on(self.head, "core/a.cpp", "int fixed = 1;\n"))
+        self.push(self.fix_on(self.head))
         line, = self.watch()
         self.answer(line.split()[3], [FIXED_ITEM], note="Read core/a.cpp (full).")
         self.watch()
@@ -336,8 +340,7 @@ class HeldTexts(PullTestCase):
         self.assertEqual(([e for e, _ in self.posted()], post_text.entry(records, "demo", 5)), ([APPROVE], None))
 
     def test_a_released_approval_the_heads_step_now_decides_otherwise_is_not_posted_and_that_step_holds_its_own(self):
-        changes = [("a draft", lambda: self.fake.pull.update(draft=True)),
-                   ("a label since", lambda: self.fake.pull.update(labels=[{"name": "safety"}]))]
+        changes = [("a draft", lambda: self.fake.pull.update(draft=True))]
         for name, change in changes:
             with self.subTest(name):
                 self.doCleanups()
@@ -480,9 +483,8 @@ class HeldTexts(PullTestCase):
         pr_watch.hold(self.board, "demo", 5, None)
         self.assertIn("posted: COMMENT", pr_watch.watch_once(self.board, "demo", self.gh, drafts=True)[0])
         self.fake.pull["draft"] = False
-        self.assertIn("held: text check: the APPROVE review", self.watch()[0])
-        pr_watch.hold(self.board, "demo", 5, None)
         self.assertIn("posted: APPROVE", self.watch()[0])
+        self.assertNotIn(WORDY, self.fake.posted[-1]["body"])
         self.assertEqual([e for e, _ in self.posted()], [COMMENT, APPROVE])
 
     def test_a_released_approval_whose_reader_left_the_projects_workers_errs_as_a_first_post_does(self):

@@ -26,7 +26,7 @@ with MCP use `list_tasks`, `claim_task`, `submit_result`, `new_worker_name` and
 `rules_for_paths`. The core package never imports `mcp`. `claim_task` and
 `submit_result` need the review scope, `list_tasks` and `rules_for_paths` the read
 scope; none takes a review slot. An answer's items and note reach the audit log by
-hash and size only. Each record stamps `BOARD_VERSION` (`b31`), the kind's version
+hash and size only. Each record stamps `BOARD_VERSION` (`b32`), the kind's version
 and `JUDGE_VERSION`.
 
 **Projects.** A git-ignored `projects.json` names each project: its root, its rule

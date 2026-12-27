@@ -11,6 +11,7 @@ from tasks.projects import Project
 
 MAX_REREADS = 2
 DECIDED = "pr-decide"
+REDECIDED = "no-concern-holds"
 QUESTION = ("The pull request's author replied to these findings after the review. "
             "Judge each from the code at this commit.")
 
@@ -95,13 +96,27 @@ def _decided(board: Board, proj: Project, gh: pr_github.GitHub, number: int, rec
             f"{len(dropped)} concerns")
 
 
+def _redecided(board: Board, proj: Project, gh: pr_github.GitHub, number: int, record: dict) -> Optional[str]:
+    """The step for a COMMENT that gave a safety or abi pull request's concerns to the owner (its record's
+    for_owner, ADR-0035), posted before no concern held a review: the review is decided again from the same read,
+    no read redone, so its concerns are follow-up rows and a read with no blocker approves once every check passed
+    and the full-read rule holds (ADR-0092); None for any other review."""
+    if record["review"]["event"] != pr_review.COMMENT or not record["review"].get("for_owner"):
+        return None
+    out = pr_review.review(board, proj.name, number, gh, require_checks=True, reread=(REDECIDED, []))
+    return (f"posted: {out['review']['event']} at {record['head'][:12]} from the same read, "
+            "its concerns for the owner now follow-ups")
+
+
 def step(board: Board, proj: Project, gh: pr_github.GitHub, number: int, path: Path,
          record: dict) -> Optional[str]:
-    """pr-watch's step for a head whose review is not an approval: settle the
-    latest re-read, or post one for the author's new replies, or None when
-    neither applies."""
+    """pr-watch's step for a head whose review is not an approval: decide again a COMMENT that gave the concerns
+    to the owner, settle the latest re-read, or post one for the author's new replies, or None when none applies."""
     if record["review"]["event"] not in (pr_review.COMMENT, pr_review.REQUEST_CHANGES) or not record.get("task_id"):
         return None
+    redecided = _redecided(board, proj, gh, number, record)
+    if redecided:
+        return redecided
     rereads = record.setdefault("rereads", [])
     if rereads and not rereads[-1].get("settled"):
         line = _settle(board, proj, gh, number, record, rereads[-1])

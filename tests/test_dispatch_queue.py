@@ -2,9 +2,11 @@
 
 import clean_env  # noqa: F401  # isort: skip
 import json
+import os
 import re
 import sys
 import tempfile
+import threading
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -15,7 +17,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from plugin.hooks import deny_rules  # noqa: E402
-from tasks import dispatch_config, dispatch_job, dispatch_queue, dispatch_state  # noqa: E402
+from tasks import dispatch_config, dispatch_job, dispatch_queue, dispatch_state, pool_live  # noqa: E402
 from tasks.dispatch_env import Files  # noqa: E402
 from tests.dispatch_fakes import make_config  # noqa: E402
 
@@ -118,6 +120,35 @@ class Holds(unittest.TestCase):
             with self.subTest(per_area=per_area, open=len(records)):
                 entries, _ = dispatch_queue.plan(items, records, 9, 9, per_area=per_area)
                 self.assertEqual({e.item.id: e.blocker for e in entries}, want)
+
+    def test_per_area_as_a_mapping_gives_one_area_its_own_number(self):
+        items, _ = dispatch_queue.parse([f"- {n} [ready: sonnet low area={a}]" for n, a in (("a", "x"), ("b", "x"), ("c", "x"), ("d", "y"), ("e", "y"))])
+        old = "area {} has a job running or an open pull request".format
+        many = "area x has {} jobs running or open pull requests (per_area {})".format
+        open1 = rec("p", state="armed", pr=3, area="x", pid=None)
+        cases = [({"default": 1, "x": 2}, [], dict(a=None, b=None, c=many(2, 2), d=None, e=old("y"))),
+                 ({"default": 1, "x": 2}, [open1], dict(a=None, b=many(2, 2), c=many(2, 2), d=None, e=old("y"))),
+                 ({"default": 2}, [], dict(a=None, b=None, c=many(2, 2), d=None, e=None)),
+                 ({"x": 2}, [], dict(a=None, b=None, c=many(2, 2), d=None, e=old("y"))),
+                 ({"default": 2, "x": 1}, [], dict(a=None, b=old("x"), c=old("x"), d=None, e=None))]
+        for per_area, records, want in cases:
+            with self.subTest(per_area=per_area, open=len(records)):
+                entries, _ = dispatch_queue.plan(items, records, 9, 9, per_area=per_area)
+                self.assertEqual({e.item.id: e.blocker for e in entries}, want)
+
+    def test_a_second_job_of_an_area_starts_beside_its_batch_when_per_area_has_room(self):
+        items, _ = dispatch_queue.parse([f"- {n} [ready: sonnet low area=core]" for n in "abc"])
+        wait = "area core: batch core-1 has a job running or gets its pull request at the next fill"
+        batched = dict(rec("p", area="core"), batch="core-1")
+        cases = [(1, {"default": 1, "core": 2}, dict(a=(None, None), b=(wait, None), c=(wait, None))),
+                 (3, {"default": 1, "core": 2}, dict(a=(None, "core-2"), b=(wait, None), c=(wait, None))),
+                 (3, {"default": 1, "core": 3}, dict(a=(None, "core-2"), b=(None, "core-3"), c=(wait, None))),
+                 (3, {"default": 1}, dict(a=(wait, None), b=(wait, None), c=(wait, None))),
+                 (3, 1, dict(a=(wait, None), b=(wait, None), c=(wait, None)))]
+        for batch_max, per_area, want in cases:
+            with self.subTest(batch_max=batch_max, per_area=per_area):
+                entries, _ = dispatch_queue.plan(items, [batched], 9, 12, batch_max=batch_max, per_area=per_area)
+                self.assertEqual({e.item.id: (e.blocker, e.batch) for e in entries}, want)
 
     def test_a_job_waiting_on_an_answer_holds_its_area_and_its_open_pull_request_slot(self):
         got, _ = self.blockers([rec("old", state="question", area="x", pid=None)])
@@ -279,17 +310,41 @@ class State(unittest.TestCase):
                 self.assertEqual([r["state"] for r in dispatch_state.read_all(Path(tmp))], [state])
                 self.assertEqual(len(lost), state == "lost")
 
-    def test_a_stale_start_lock_is_taken_over_and_a_live_one_times_out(self):
+    def test_a_start_lock_no_handle_holds_is_taken_and_a_held_one_times_out(self):
         with tempfile.TemporaryDirectory() as tmp:
             state = Path(tmp)
             (state / "start.lock").write_text("99", encoding="utf-8")
-            with dispatch_state.start_lock(state, alive=lambda pid: False):
-                self.assertTrue((state / "start.lock").exists())
-            self.assertFalse((state / "start.lock").exists())
-            (state / "start.lock").write_text("99", encoding="utf-8")
-            with self.assertRaises(TimeoutError):
-                with dispatch_state.start_lock(state, wait_s=0.1, alive=lambda pid: True):
-                    pass
+            with dispatch_state.start_lock(state):
+                if os.name != "nt":
+                    self.assertEqual((state / "start.lock").read_bytes(), str(os.getpid()).encode())
+                outcome = self.second_start(state)
+            self.assertEqual(((state / "start.lock").read_bytes(), outcome), (b"", "timeout"))
+
+    def test_an_empty_start_lock_another_handle_holds_is_not_taken_within_the_wait(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            with open(state / "start.lock", "a+b") as held:
+                pool_live.flock(held, True)
+                outcome = self.second_start(state)
+                pool_live.flock(held, False)
+            self.assertEqual(outcome, "timeout")
+
+    @staticmethod
+    def second_start(state: Path) -> str | None:
+        """What a start from another handle meets: `timeout`, `taken`, or None while it has not finished in 5 s."""
+        found = []
+
+        def start():
+            try:
+                with dispatch_state.start_lock(state, wait_s=0.2):
+                    found.append("taken")
+            except TimeoutError:
+                found.append("timeout")
+
+        runner = threading.Thread(target=start, daemon=True)
+        runner.start()
+        runner.join(5)
+        return found[0] if found else None
 
 
 class ConfigBlock(unittest.TestCase):

@@ -1,0 +1,403 @@
+diff --git a/app/CMakeLists.txt b/app/CMakeLists.txt
+index 18e9496cf..6c40f20cd 100644
+--- a/app/CMakeLists.txt
++++ b/app/CMakeLists.txt
+@@ -260,7 +260,8 @@ qt_add_qml_module(app_ui
+ 
+ target_include_directories(app_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+ # havne-cli's diagnostics line (cli/diagnostics_line.h, public headers
+-# only), which a clear's saved report is written in (ADR-0038)
++# only), which a clear's saved report is written in, and its one clear
++# request over the ECUs (cli/clear_request.h; ADR-0038)
+ target_include_directories(app_ui PRIVATE ${CMAKE_SOURCE_DIR}/cli)
+ target_link_libraries(app_ui PUBLIC
+     Qt6::Quick
+diff --git a/app/bridge_diagnostics.cpp b/app/bridge_diagnostics.cpp
+index fa0106acc..11b92fe7d 100644
+--- a/app/bridge_diagnostics.cpp
++++ b/app/bridge_diagnostics.cpp
+@@ -3,6 +3,7 @@
+ 
+ #include "sessionbridge.h"
+ #include "bridgetext.h"
++#include "clear_request.h"    /* cli/: one clear request over the ECUs */
+ #include "diagnostics_line.h" /* cli/: havne-cli's diagnostics line */
+ 
+ #include <QByteArray>
+@@ -17,9 +18,22 @@
+ 
+ #include <algorithm>
+ #include <cstring>
++#include <vector>
+ 
+ using namespace bridgetext;
+ 
++namespace {
++
++/* A clear core took none of, for the Log */
++QString clearNotSent(ecuio_status_t rc)
++{
++    return rc == ECUIO_ERR_REPORT_CHANGED
++               ? QStringLiteral("the report changed")
++               : QString::fromUtf8(ecuio_status_string(rc));
++}
++
++} // namespace
++
+ /* What each channel's ECU said it is (ADR-0021), in the activity log
+  * once the whole list has an outcome, and again when a recovery re-asks
+  * the unanswered items and they settle. One line per ECU, so the VIN
+@@ -272,19 +286,20 @@ QString SessionBridge::clearDiagnostics()
+     }
+     emit clearMovingChanged();
+ 
++    /* One request: the engine and vehicle speed judged once for every ECU */
++    std::vector<ecuio_clear_target_t> targets;
++    for (uint32_t i = 0; i < n; ++i) {
++        targets.push_back({channels[i], reports[i].generation, {0, 0}});
++    }
++    const std::vector<ecuio_status_t> rc =
++        cli::ask_clears(m_session, targets, ECUIO_CLEAR_ALLOW_RUNNING);
+     for (uint32_t i = 0; i < n; ++i) {
+-        const ecuio_status_t rc = ecuio_session_clear_diagnostics_with(
+-            m_session, channels[i], reports[i].generation,
+-            ECUIO_CLEAR_ALLOW_RUNNING);
+-        if (rc == ECUIO_OK) {
++        if (rc[i] == ECUIO_OK) {
+             m_clearAsked[channels[i]] = true;
+         } else {
+             emit logMessage(
+                 QStringLiteral("ECU %1 clear: not sent: %2")
+-                    .arg(hexId(reports[i].rx_id),
+-                         rc == ECUIO_ERR_REPORT_CHANGED
+-                             ? QStringLiteral("the report changed")
+-                             : QString::fromUtf8(ecuio_status_string(rc))));
++                    .arg(hexId(reports[i].rx_id), clearNotSent(rc[i])));
+         }
+     }
+     return shown;
+@@ -332,23 +347,24 @@ void SessionBridge::clearDiagnosticsMoving()
+     emit logMessage(QStringLiteral("Clearing while moving; the report was "
+                                    "saved before the clear: %1")
+                         .arg(m_clearSavedTo));
++    std::vector<ecuio_clear_target_t> targets;
+     for (uint32_t c = 0; c < m_channelCount; ++c) {
+-        if (!m_clearWaiting[c]) {
+-            continue;
++        if (m_clearWaiting[c]) {
++            m_clearWaiting[c] = false;
++            targets.push_back({c, m_clearWaitGeneration[c], {0, 0}});
+         }
+-        m_clearWaiting[c] = false;
+-        const ecuio_status_t rc = ecuio_session_clear_diagnostics_with(
+-            m_session, c, m_clearWaitGeneration[c],
+-            ECUIO_CLEAR_ALLOW_RUNNING | ECUIO_CLEAR_ALLOW_MOVING);
+-        if (rc == ECUIO_OK) {
++    }
++    const std::vector<ecuio_status_t> rc =
++        cli::ask_clears(m_session, targets,
++                        ECUIO_CLEAR_ALLOW_RUNNING | ECUIO_CLEAR_ALLOW_MOVING);
++    for (size_t k = 0; k < targets.size(); ++k) {
++        const uint32_t c = targets[k].channel;
++        if (rc[k] == ECUIO_OK) {
+             m_clearAsked[c] = true;
+         } else {
+-            emit logMessage(
+-                QStringLiteral("ECU %1 clear: not sent: %2")
+-                    .arg(hexId(m_diagnosticsShown[c].rx_id),
+-                         rc == ECUIO_ERR_REPORT_CHANGED
+-                             ? QStringLiteral("the report changed")
+-                             : QString::fromUtf8(ecuio_status_string(rc))));
++            emit logMessage(QStringLiteral("ECU %1 clear: not sent: %2")
++                                .arg(hexId(m_diagnosticsShown[c].rx_id),
++                                     clearNotSent(rc[k])));
+         }
+     }
+     emit clearMovingChanged();
+diff --git a/app/bridge_diagnostics_entries.cpp b/app/bridge_diagnostics_entries.cpp
+index b4d8d7118..c37959fed 100644
+--- a/app/bridge_diagnostics_entries.cpp
++++ b/app/bridge_diagnostics_entries.cpp
+@@ -281,6 +281,12 @@ BridgeFormats::diagnosticsEntry(const ecuio_channel_diagnostics_t& s,
+             clearNrc = QStringLiteral("7F 01 %1").arg(hexByte(s.clear_nrc));
+         }
+         break;
++    case ECUIO_CLEAR_NOT_EMISSIONS:
++        clear = QStringLiteral("notEmissions");
++        break;
++    case ECUIO_CLEAR_NOT_OPENED:
++        clear = QStringLiteral("notOpened");
++        break;
+     default:
+         clear = QStringLiteral("none");
+         break;
+diff --git a/app/bridge_diagnostics_text.cpp b/app/bridge_diagnostics_text.cpp
+index 9777ed590..c4aa6d887 100644
+--- a/app/bridge_diagnostics_text.cpp
++++ b/app/bridge_diagnostics_text.cpp
+@@ -121,6 +121,12 @@ QString BridgeFormats::channelClearText(const ecuio_channel_diagnostics_t& s,
+                          .arg(hexByte(s.clear_nrc))
+                    : QStringLiteral("not sent: no vehicle speed");
+         break;
++    case ECUIO_CLEAR_NOT_EMISSIONS:
++        what = QStringLiteral("not sent: not an emissions module");
++        break;
++    case ECUIO_CLEAR_NOT_OPENED:
++        what = QStringLiteral("not sent: no room to open the module");
++        break;
+     default:
+         what = QStringLiteral("not asked");
+         break;
+diff --git a/app/qml/DiagnosticsPage.qml b/app/qml/DiagnosticsPage.qml
+index 201631b12..1828d4c2a 100644
+--- a/app/qml/DiagnosticsPage.qml
++++ b/app/qml/DiagnosticsPage.qml
+@@ -140,6 +140,10 @@ Page {
+             return e.clearNrc !== ""
+                 ? qsTr("Not sent: the ECU didn't give the vehicle speed (%1)").arg(e.clearNrc)
+                 : qsTr("Not sent: the ECU didn't give the vehicle speed")
++        case "notEmissions":
++            return qsTr("Not sent: this ECU gave no emissions answer (01 00 or 03), so it isn't cleared with them")
++        case "notOpened":
++            return qsTr("Not sent: no room to open this ECU for the clear: live data holds every filter the adapter has")
+         default:
+             return ""
+         }
+diff --git a/cli/clear_request.h b/cli/clear_request.h
+new file mode 100644
+index 000000000..5146e03e1
+--- /dev/null
++++ b/cli/clear_request.h
+@@ -0,0 +1,78 @@
++// File/layer: cli/clear_request.h | havne-cli and the app's bridge: one
++//             clear request over many ECUs; public headers only
++// Testing: HARNESS: CliClearRunTest.TwoEcusAreOneRequest (tests/
++//          cli_clear.py); BridgeTest.ClearCodesAsksEveryEcuInOneRequest
++//
++// Core takes one clear request at a time and refuses a whole request
++// when one target's report has moved since the caller read it
++// (ADR-0038, ecuio_session_clear_diagnostics_set). A front end clearing
++// every ECU it read asks once through ask_clears, which leaves those
++// targets out and asks again for the rest, so each ECU still gets an
++// outcome of its own.
++
++#ifndef HAVNE_CLI_CLEAR_REQUEST_H
++#define HAVNE_CLI_CLEAR_REQUEST_H
++
++#include "ecuio/core.h"
++
++#include <cstddef>
++#include <cstdint>
++#include <vector>
++
++namespace cli {
++
++/* Whether target's report is still the one its generation names: read
++ * to the end and not clearing */
++inline bool clear_report_still(ecuio_session_t* s,
++                               const ecuio_clear_target_t& target)
++{
++    ecuio_channel_diagnostics_t d{};
++    return ecuio_session_get_channel_diagnostics(s, target.channel, &d) ==
++               ECUIO_OK &&
++           d.generation == target.generation &&
++           (d.flags & ECUIO_DIAG_COMPLETE) != 0 &&
++           (d.flags & ECUIO_DIAG_CLEARING) == 0;
++}
++
++/* One clear request (ADR-0038) for targets under flags; each target's
++ * status, in their order, OK when taken. Core refuses the whole request
++ * when one target's report moved, so those targets are left out
++ * (ECUIO_ERR_REPORT_CHANGED) and the rest asked again; any other refusal
++ * is every target's. */
++inline std::vector<ecuio_status_t>
++ask_clears(ecuio_session_t* s, std::vector<ecuio_clear_target_t> targets,
++           uint32_t flags)
++{
++    std::vector<ecuio_status_t> st(targets.size(), ECUIO_ERR_REPORT_CHANGED);
++    std::vector<size_t> at(targets.size());
++    for (size_t k = 0; k < at.size(); ++k) {
++        at[k] = k;
++    }
++    while (!targets.empty()) {
++        const ecuio_status_t rc = ecuio_session_clear_diagnostics_set(
++            s, targets.data(), static_cast<uint32_t>(targets.size()), flags);
++        std::vector<ecuio_clear_target_t> kept;
++        std::vector<size_t> kept_at;
++        for (size_t k = 0; rc == ECUIO_ERR_REPORT_CHANGED && k < at.size();
++             ++k) {
++            if (clear_report_still(s, targets[k])) {
++                kept.push_back(targets[k]);
++                kept_at.push_back(at[k]);
++            }
++        }
++        if (rc == ECUIO_ERR_REPORT_CHANGED && kept.size() < targets.size()) {
++            targets.swap(kept);
++            at.swap(kept_at);
++            continue;
++        }
++        for (const size_t k : at) {
++            st[k] = rc;
++        }
++        break;
++    }
++    return st;
++}
++
++} // namespace cli
++
++#endif /* HAVNE_CLI_CLEAR_REQUEST_H */
+diff --git a/cli/clear_run.h b/cli/clear_run.h
+index 9c22167f4..719806d85 100644
+--- a/cli/clear_run.h
++++ b/cli/clear_run.h
+@@ -6,17 +6,18 @@
+ // `havne-cli clear <uri> --yes [--engine-running [--moving]]` clears
+ // each ECU's trouble codes through core's own gate (ADR-0038): the
+ // report the caller saved (its generation), the engine off by its own
+-// 01 0C unless the caller gives its word, each ECU by its own request
+-// ID. A script's word is --yes; core's gate is the rest. The report is
+-// written first: every ECU's `diagnostics` line goes out and the output
+-// is flushed before any clear is asked, and output that fails asks none.
+-// Then a `clear` line per ECU as its clear settles, the `diagnostics`
+-// line of the read that follows a 44 (or no answer), and the caller's
+-// end line from the result.
++// 01 0C unless the caller gives its word, every ECU read in one request
++// (its engine and vehicle speed judged once). A script's word is --yes;
++// core's gate is the rest. The report is written first: every ECU's
++// `diagnostics` line goes out and the output is flushed before any clear
++// is asked, and output that fails asks none. Then a `clear` line per ECU
++// as its clear settles, the `diagnostics` line of the read that follows
++// a 44 (or no answer), and the caller's end line from the result.
+ 
+ #ifndef HAVNE_CLI_CLEAR_RUN_H
+ #define HAVNE_CLI_CLEAR_RUN_H
+ 
++#include "clear_request.h"
+ #include "diagnostics_line.h"
+ #include "jsonl.h"
+ 
+@@ -55,6 +56,10 @@ inline const char* clear_outcome_word(uint8_t outcome)
+         return "moving";
+     case ECUIO_CLEAR_NO_VEHICLE_SPEED:
+         return "no-vehicle-speed";
++    case ECUIO_CLEAR_NOT_EMISSIONS:
++        return "not-emissions";
++    case ECUIO_CLEAR_NOT_OPENED:
++        return "not-opened";
+     default:
+         return "unknown";
+     }
+@@ -95,6 +100,17 @@ inline void clear_line(Line& l, const ecuio_channel_diagnostics_t& d,
+     l.ch('}');
+ }
+ 
++/* The word for a clear core refused before anything was sent: the
++ * report moved on since it was written, or core took no clear at all;
++ * nullptr for one it took */
++inline const char* clear_refused_word(ecuio_status_t st)
++{
++    if (st == ECUIO_OK) {
++        return nullptr;
++    }
++    return st == ECUIO_ERR_REPORT_CHANGED ? "report-changed" : "not-asked";
++}
++
+ /* Whether d holds the outcome of a clear asked at report generation
+  * asked: the worker takes a clear by moving the generation on with the
+  * outcome none, which it stays while the clear runs (ECUIO_DIAG_CLEARING),
+@@ -211,27 +227,25 @@ run_clear(ecuio_session_t* s, uint32_t channels, uint32_t flags,
+         return r;
+     }
+ 
+-    /* 2. Each ECU's clear at the generation written */
++    /* 2. One clear request for every ECU read, at the generation written */
++    std::vector<ecuio_clear_target_t> targets;
+     for (uint32_t c = 0; c < channels; ++c) {
+         if (state[c] == kUnread) {
+             put([&](Line& l) { clear_line(l, d[c], "not-read"); });
+             state[c] = kDone;
+-            continue;
++        } else {
++            targets.push_back({c, asked[c], {0, 0}});
+         }
+-        const ecuio_status_t st =
+-            ecuio_session_clear_diagnostics_with(s, c, asked[c], flags);
+-        if (st == ECUIO_OK) {
+-            state[c] = kAsked;
+-            continue;
++    }
++    const std::vector<ecuio_status_t> st = ask_clears(s, targets, flags);
++    for (size_t k = 0; k < targets.size(); ++k) {
++        const uint32_t c = targets[k].channel;
++        const char* refused = clear_refused_word(st[k]);
++        state[c] = kAsked;
++        if (refused != nullptr) {
++            put([&](Line& l) { clear_line(l, d[c], refused); });
++            state[c] = kDone;
+         }
+-        /* refused before anything was sent: the report moved on since
+-         * it was written (or core took no clear at all) */
+-        put([&](Line& l) {
+-            clear_line(l, d[c],
+-                       st == ECUIO_ERR_REPORT_CHANGED ? "report-changed"
+-                                                      : "not-asked");
+-        });
+-        state[c] = kDone;
+     }
+     io.flush();
+ 
+diff --git a/python/havne/session.py b/python/havne/session.py
+index df68d6b27..cd6cb9331 100644
+--- a/python/havne/session.py
++++ b/python/havne/session.py
+@@ -707,25 +707,34 @@ class Session:
+         return out
+ 
+     def clear(self, channel=0, confirm=False, engine_running=False, moving=False):
+-        """Asks the channel's ECU to clear its trouble codes (ADR-0038):
+-        Service 04, which also erases the freeze frame and sets the
+-        readiness monitors back to incomplete. confirm=True is the
+-        caller's word, as havne-cli clear --yes. Core's gate applies
+-        whatever is asked: the report read first must be complete and
+-        still the channel's, and 04 goes out only with the engine stopped
+-        (0 rpm) and the car standing still, unless engine_running or
+-        moving gives the caller's word for that too. Returns at once; the
+-        report's `clear` field says what became of it. The package's
+-        tests clear only the simulated car."""
++        """Asks the ECU of channel, or of each channel in a list, to clear
++        its trouble codes (ADR-0038): Service 04, which also erases the
++        freeze frame and sets the readiness monitors back to incomplete.
++        A list is one request: the engine and vehicle speed are judged
++        once for them all, and a second clear while one runs raises
++        IN_USE. confirm=True is the caller's word, as havne-cli clear
++        --yes. Core's gate applies whatever is asked: each report read
++        first must be complete and still the channel's, and 04 goes out
++        only with the engine stopped (0 rpm) and the car standing still,
++        unless engine_running or moving gives the caller's word for that
++        too. Returns at once with the generation each report was read
++        at (one for a channel, a list for a list); each report's `clear`
++        field says what became of it. The package's tests clear only the
++        simulated car."""
+         if not confirm:
+             raise ValueError("clear() erases the car's trouble codes: pass confirm=True")
+         flags = ((e.ECUIO_CLEAR_ALLOW_RUNNING if engine_running else 0) |
+                  (e.ECUIO_CLEAR_ALLOW_MOVING if moving else 0))
+-        report = self.diagnostics(channel)
+-        check(lib.ecuio_session_clear_diagnostics_with(self._handle(), channel,
+-                                                       report.generation, flags),
+-              "ecuio_session_clear_diagnostics_with")
+-        return report.generation
++        channels = [channel] if isinstance(channel, int) else list(channel)
++        targets = (e.ecuio_clear_target_t * len(channels))()
++        for k, c in enumerate(channels):
++            targets[k].channel = c
++            targets[k].generation = self.diagnostics(c).generation
++        check(lib.ecuio_session_clear_diagnostics_set(self._handle(), targets,
++                                                      len(channels), flags),
++              "ecuio_session_clear_diagnostics_set")
++        generations = [t.generation for t in targets]
++        return generations[0] if isinstance(channel, int) else generations
+ 
+     def reports_settled(self):
+         """Whether every channel's diagnostics are complete or were never

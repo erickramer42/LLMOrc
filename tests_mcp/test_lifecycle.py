@@ -162,7 +162,7 @@ class Lifecycle(unittest.TestCase):
                 self.assertIsNone(lifecycle.command_line(4242))
             with mock.patch.object(lifecycle.subprocess, "run", return_value=done(0, LINE + "\n")):
                 self.assertEqual(lifecycle.command_line(4242), LINE)
-        with mock.patch.object(lifecycle, "WINDOWS", False):
+        with mock.patch.object(lifecycle, "WINDOWS", False), mock.patch.object(lifecycle, "PROC", Path(tempfile.gettempdir())):
             with mock.patch.object(Path, "read_text", side_effect=FileNotFoundError()):
                 self.assertIsNone(lifecycle.command_line(4242))
             with mock.patch.object(Path, "read_text", side_effect=PermissionError()):

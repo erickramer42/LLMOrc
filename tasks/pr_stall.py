@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Callable, List, Optional
 
 from agent_tools import schedule_os
-from tasks import pr_notify, pr_service
+from tasks import pr_notify, pr_service, profile_pin
 from tasks.board import Board
 from tasks.projects import ProjectError, projects_path
 
@@ -47,7 +47,7 @@ def task_name(board: Board, project: str) -> Optional[str]:
     or None when the config names none."""
     path = Path(board.projects_file or projects_path())
     try:
-        name = json.loads(path.read_text(encoding="utf-8"))["projects"][project].get("watch_task")
+        name = json.loads(profile_pin.read_path(path).read_text(encoding="utf-8"))["projects"][project].get("watch_task")
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
     if name is not None and not (isinstance(name, str) and name.strip()):
@@ -95,7 +95,7 @@ def classify(health: Optional[dict], now: datetime, stale_minutes: float = pr_se
 
 def _rerun(run, name: str) -> tuple:
     """Ends the job's run, if any, and runs it again through this OS's scheduler (schtasks, a systemd user service,
-    a launch agent; cron has none): whether it started, and why not."""
+    a launch agent, a crontab line): whether it started, and why not."""
     try:
         schedule_os.default_scheduler(OS_NAME, run).rerun(name)
     except schedule_os.ScheduleError as exc:
@@ -163,7 +163,7 @@ def _stalled(board: Board, project: str, since: str, now: datetime, run,
         return [f"{head}; {exc}"]
     if name is None:
         return [f"{head}; set watch_task in the project config to the scheduled job's name (a Windows task, "
-                "a systemd user timer or a launch agent) to have it rerun"]
+                "a systemd user timer, a crontab line or a launch agent) to have it rerun"]
     if _recorded(board, project) == since:
         return [f"{head}; scheduled task {name!r} was rerun for it and no pass has finished"]
     lines = _recover(board, project, name, since, now, run, head)

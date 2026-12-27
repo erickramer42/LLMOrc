@@ -386,7 +386,7 @@ class RefusalTests(Project):
                 self.assertIn(fix, self.refuses(entry))
 
     def test_a_trunk_with_no_commit_older_than_the_window_is_refused(self):
-        self.assertIn("pass --days with a smaller number", self.refuses(self.entry, "--days", "100000"))
+        self.assertIn("pass --days with a smaller number", self.refuses(self.entry, "--days", "20000"))
 
     def test_a_leftover_worktree_is_refused(self):
         (self.root / ".wt" / f"cleanup-{TODAY}").mkdir(parents=True)

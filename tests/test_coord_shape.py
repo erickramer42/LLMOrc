@@ -4,7 +4,7 @@ import os
 import unittest
 from unittest import mock
 
-from plugin.hooks import lane_session, message_shape, model_gate
+from plugin.hooks import lane_session, message_shape, model_gate, start_gate
 from tasks.projects import ProjectError, load_project
 from tests.coord_support import CoordCase, run_hook
 
@@ -104,6 +104,26 @@ class ReportLengthTests(ShapeCase):
         code, err = self.shape(send("x" * 700, "lane1"), report_lines=2)
         self.assertEqual(code, 2)
         self.assertIn("at most 600 characters (700 here", err)
+
+
+class BrokenConfigTests(ShapeCase):
+
+    def test_an_unreadable_or_malformed_projects_file_refuses_with_the_error(self):
+        report = send("x" * 5000, "lane1")
+        for name, text in (("missing", None), ("not json", "{"), ("a bad knob", json.dumps(
+                {"projects": {"demo": {"root": ".", "coordination": {**BLOCK, "start_silent": "yes"}}}}))):
+            with self.subTest(name):
+                self.configure()
+                self.projects.unlink()
+                if text is not None:
+                    self.projects.write_text(text, encoding="utf-8")
+                code, err = run_hook(message_shape, self.argv(), report)[::2]
+                self.assertEqual(code, 2)
+                self.assertIn(str(self.projects) if name != "a bad knob" else "start_silent", err)
+
+    def test_a_project_without_a_coordination_block_still_passes(self):
+        self.configure(None)
+        self.assertEqual(run_hook(message_shape, self.argv(), send("x" * 5000, "lane1"))[0], 0)
 
 
 class LaneModelTests(ShapeCase):
@@ -265,6 +285,33 @@ class ModelGateTests(ShapeCase):
                 code, err, sent = self.gate(prompt, *rows)
                 self.assertEqual((code, err), (0, ""))
                 sent.assert_not_called()
+
+
+class BadProjectsFileCase(CoordCase):
+    """A projects file with a null, wrong-typed or missing field refuses with a message; a hook error would switch the check off."""
+
+    BAD = {
+        "null root": {"projects": {"demo": {"root": None, "coordination": BLOCK}}},
+        "null projects": {"projects": None},
+        "null project entry": {"projects": {"demo": None}},
+        "null coordination field": {"projects": {"demo": {"root": ".", "coordination": {**BLOCK, "state_dir": None}}}},
+        "wrong-type root": {"projects": {"demo": {"root": 5, "coordination": BLOCK}}},
+        "wrong-type projects": {"projects": []},
+        "wrong-type coordination": {"projects": {"demo": {"root": ".", "coordination": "x"}}},
+        "missing root": {"projects": {"demo": {"coordination": BLOCK}}},
+        "missing projects": {},
+        "top level a list": [],
+    }
+
+    def test_each_bad_file_refuses_in_both_hooks_naming_the_fix(self):
+        for name, body in self.BAD.items():
+            self.projects.write_text(json.dumps(body), encoding="utf-8")
+            data = send(f"You are lane2. {SILENT}")
+            for module in (message_shape, start_gate):
+                with self.subTest(name, hook=module.__name__):
+                    code, _, err = run_hook(module, self.argv(), data)
+                    self.assertEqual(code, 2)
+                    self.assertIn(f"cannot read {self.projects}", err)
 
 
 if __name__ == "__main__":

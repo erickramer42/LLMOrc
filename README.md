@@ -34,7 +34,7 @@ tool, on one 12 GB GPU.
   ([ADR-0143](docs/decisions/dispatch.md#adr-0143-a-dispatcher-runs-queued-roadmap-items-as-headless-jobs-each-ending-merge-ready)).
   [M-73](docs/decisions/measurements-72-on.md#m-73-dispatcher-jobs-that-finish-unattended-after-the-prepare-fix)
   registers a 20-item sample with a ship rule of a 70% counted share.
-- 72 measurements, each with its prediction and ship rule written
+- 78 measurements, each with its prediction and ship rule written
   before the first sample ([measurements](docs/decisions/README.md)).
 - No-model tools for coding agents (session start, loop health, quality
   grades) and one command that wires them, the tribunal and a lane kit
@@ -84,8 +84,38 @@ More: [design and key decisions](docs/design.md).
 
 ## Review results
 
-On the bridge fixture, a refactor of Havne's Qt bridge (the fixtures'
-revisions use its earlier name, `QtTune`):
+The held-out score is corpus v2: nine real Havne diffs, the commits that
+brought each bug in, never tuned on when first scored. There (285 runs),
+31% of the local reviewer's stored blockers are valid, with a mean recall
+of 0.16 per known bug
+([M-41](docs/decisions/measurements-37-47.md#m-41-the-corpus-v2-baseline)).
+Opus scores 86% and 0.58 on the same requests
+([M-44](docs/decisions/measurements-37-47.md#m-44-opus-on-corpus-v2)).
+Corpus v1's 64% and 0.41 are leaked: its reversed fixes carry comments
+that name the bug. The quote rule costs recall where a bug is a deleted
+safety check, and one false-positive class has resisted every lever
+tried. Details: [results](docs/results.md) and the
+[measurements](docs/decisions/README.md).
+
+Progress since M-41, from recorded entries:
+
+- The gates
+  ([M-53](docs/decisions/measurements-48-59.md#m-53-deterministic-gates-on-stored-blockers-held-out))
+  raise the valid share from 43% to 55% on 85 runs they were not fitted
+  on, whose packs also carried computed facts.
+- The combined local reader
+  ([M-72](docs/decisions/measurements-72-on.md#m-72-the-combined-local-reader-with-flow-facts-and-a-comment-tolerant-quote-match-on-corpus-v2))
+  stores 21 of 43 valid blockers (49%) at a mean recall of 0.309 over 45
+  runs. Its ship rule (50% and 0.35) is not met, so it is not a
+  candidate.
+
+Corpus v2 is now the tuning set: M-72's fixes were fitted on it, so its
+numbers are tuned-on evidence. Corpus v3 stays unopened for one held-out
+score.
+
+The development fixture is a refactor of Havne's Qt bridge (the fixtures'
+revisions use its earlier name, `QtTune`). The rules were built on it, so
+its numbers show tuning, not held-out accuracy:
 
 | Stage | Valid blockers |
 |---|---|
@@ -93,25 +123,6 @@ revisions use its earlier name, `QtTune`):
 | Layer rules and a hedge guardrail (one debate) | 4 of 6 (67%) |
 | Blockers must quote post-change code (10 samples) | 17 of 18 (94%) |
 | Shipped: code fenced as data, claim-quote linkage (19 samples) | 30 of 32 (94%), 0.11 false positives per review |
-
-Corpus v2 is nine other real Havne diffs, the commits that brought
-each bug in. There (285 runs), 31% of the local reviewer's stored
-blockers are valid, with a mean recall of 0.16 per known bug
-([M-41](docs/decisions/measurements-37-47.md#m-41-the-corpus-v2-baseline)).
-Opus scores 86% and 0.58 on the same requests
-([M-44](docs/decisions/measurements-37-47.md#m-44-opus-on-corpus-v2)).
-Corpus v1's 64% and 0.41 are leaked: its reversed fixes carry comments
-that name the bug. The quote
-rule costs recall where a bug is a deleted safety check, and one
-false-positive class has resisted every lever tried. Details:
-[results](docs/results.md) and the
-[measurements](docs/decisions/README.md).
-
-The gates shipped after M-41
-([M-53](docs/decisions/measurements-48-59.md#m-53-deterministic-gates-on-stored-blockers-held-out))
-raise the valid share from 43% to 55% on held-out runs that also had
-computed facts; a gates-on number for the default reader waits on corpus
-v3.
 
 ## Dispatcher and agent-tools results
 
@@ -165,7 +176,10 @@ project's agents and pipelines, with no model needed for the wiring.
 
 ## Quick start
 
+Needs Python 3.11+ and git (`python` below means `python3`, or the venv's python); [usage](docs/usage.md#setup) lists what each command adds (an authenticated `gh`, a coding client's CLI, Node, Ollama).
+
 ```sh
+python3 -m venv .venv && . .venv/bin/activate   # first: pip into the system Python fails on Debian 12+, Ubuntu 23.04+ and Homebrew
 pip install .
 python -m unittest discover -s tests      # no model needed
 python scripts/test_run.py               # the local run: the modules a change touches, in parallel; --all for every module
@@ -185,8 +199,10 @@ Every command, the board and the MCP server included: [usage](docs/usage.md).
 
 Review:
 
-- Review precision drops off the first fixture: 94% of stored blockers
-  are valid there, 31% on corpus v2.
+- Held-out review precision is low: 31% of stored blockers are valid on
+  corpus v2 at a recall of 0.16 (M-41), 49% and 0.309 after the later
+  fixes (M-72, tuned on v2). The 94% on the development fixture is what
+  the rules were built on.
 - An accepted reviewer reply takes a median of 83 s on a 12 GB GPU, and
   diffs above about 30K characters are refused.
 - A quote proves that code exists, not that it supports the claim, and a
@@ -213,8 +229,12 @@ Dispatcher and agent tools:
   command's `--install` in [usage](docs/usage.md)), pr-watch's stall
   rerun, health-digest and the freeze command run on Windows scheduled
   tasks, systemd user timers or crontab lines on Linux, and launchd
-  agents on macOS. Only the Windows path has run on a real machine; the
-  Linux and macOS paths are checked against fake schedulers.
+  agents on macOS. The Windows path runs on a real machine every day.
+  CI runs `scripts/scheduler_smoke.py` with the real `systemctl --user` and
+  `crontab` in the ubuntu core job and `launchctl` in the macOS job on dev
+  pushes: it registers one job, lists it enabled, disables it, lists it
+  disabled and removes it. A real timer firing, and a job running while logged
+  off, are not yet run on Linux or macOS.
 
 ## Links
 

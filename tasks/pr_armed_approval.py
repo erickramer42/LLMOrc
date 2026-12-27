@@ -67,7 +67,7 @@ def _blocked(board: Board, proj: Project, record: dict) -> str:
     if pr_hosted.needs_review(record):
         return "the review stands on a hosted answer that demoted a blocker, so the head is reviewed again"
     if pr_rules.stale_rules(record):
-        return f"the review predates review rules {pr_rules.REVIEW_RULES}, so a read under them comes first"
+        return f"the review predates review rules r{pr_rules.SETTLED_RULES}, so a read under them comes first"
     if any(item.get("severity") != "concern" for item in pr_hosted.restored(record)["standing"]):
         return "a blocker stands at this head"
     if pr_pair.view(board, proj, record)["state"] != DONE:
@@ -132,7 +132,8 @@ def step(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
     if posted is None:
         passed = gh.checks(head, proj.unrun_cancels).passed_text()
         body = BODY.format(head=head[:12], owner=proj.owner, passed=passed)
-        posted = pr_review._post(gh, proj, number, head, pr_review.APPROVE, body)
+        posted = pr_review._post(gh, proj, number, head, pr_review.APPROVE, body,
+                                 rules=str(review.get("review_rules") or ""))
     record.setdefault("earlier", []).append(review)
     record["review"] = {**posted, "armed_by": pull["armed_by"], **pr_rules.rules_of(review), **pr_rules.GATED}
     pr_review._save(path, record)

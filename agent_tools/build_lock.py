@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, NamedTuple
 
-from agent_tools import build_busy, build_slots, lane_status, test_lock
+from agent_tools import build_busy, build_slots, lane_status, posix_ps, test_lock
 
 MARKER = "AGENT_TOOLS_BUILD_LOCK"
 MARKER_SEP = "|"
@@ -47,19 +47,11 @@ def say_stderr(text: str) -> None:
     print(text, file=sys.stderr)
 
 
-def system_free_gb() -> float | None:
-    """Available physical memory in GB, None where this platform has no reader."""
-    if sys.platform.startswith("linux"):
-        try:
-            for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
-                if line.startswith("MemAvailable:"):
-                    return int(line.split()[1]) * 1024 / GIB
-        except (OSError, ValueError, IndexError):
-            return None
-        return None
+def system_free_gb(proc: Path = Path("/proc/meminfo"), run: Callable = subprocess.run) -> float | None:
+    """Available physical memory in GB (/proc/meminfo, else vm_stat on macOS), None where this platform has no reader."""
     if os.name == "nt":
         return _windows_free_gb()
-    return None
+    return posix_ps.available_gb(proc, run)
 
 
 def _windows_free_gb() -> float | None:
@@ -257,6 +249,7 @@ class BuildLock:
     pool: "BuildLock | None" = None
     prepare: Callable[[], None] | None = None
     env_extra: dict = field(default_factory=dict)
+    quiet: "object | None" = None
 
     @classmethod
     def of(cls, tests: test_lock.Queue, min_free_gb: float = 0.0, environ: dict | None = None,
@@ -315,6 +308,9 @@ class BuildLock:
         way, then its own (ADR-0168)."""
         if self.q.held is not None:
             return
+        outer = test_lock.lent(self.environ, self.q)
+        if outer is None and self.quiet is not None and not self.passes_through():
+            self.quiet.wait(say, self.environ)
         if self.pool is not None:
             self.pool.environ = self.environ
             self.pool.take(priority, command, say)
@@ -324,7 +320,6 @@ class BuildLock:
             return
         self.nested = False
         prio = priority or self.priority
-        outer = test_lock.lent(self.environ, self.q)
         if outer is None:
             self.q.take_lock(prio, "", say, self.what(), command)
             self.claim(say, command)
@@ -348,10 +343,19 @@ class BuildLock:
     def ready_now(self) -> bool:
         """Whether a place is free with nobody in line and free memory, less what the ramping builds will take, reads at
         the floor, so taking waits for nothing."""
-        if not self.free_now():
+        if not self.free_now() or (self.quiet is not None and self.quiet.active()):
             return False
         free = self.free_gb() if self.min_free_gb > 0 else None
         return self.min_free_gb <= 0 or (free is not None and free - self.per_build_gb * self.ramping() >= self.min_free_gb)
+
+    def memory_low(self) -> str:
+        """The need line (`3.1 GB free, 7 needed`) when free memory, less the ramping builds, reads under the floor
+        now; empty without a floor, when memory cannot be read, or when it reads at the floor."""
+        free = self.free_gb() if self.min_free_gb > 0 else None
+        if free is None:
+            return ""
+        short = free - self.per_build_gb * self.ramping()
+        return "" if short >= self.min_free_gb else f"{free:.1f} GB free, {self.min_free_gb:g} needed"
 
     def claim(self, say, command: str, before_wait: Callable[[], None] | None = None) -> None:
         """The place just taken made this run's: the nonce and marker, the wait for memory, then the started mark;
@@ -453,6 +457,10 @@ def first_free(slots: list, priority: bool, command: str, say=print) -> BuildLoc
             slot.take(priority, command, say)
             return slot
     lead = slots[0].q
+    for slot in slots:
+        if slot.quiet is not None:
+            slot.quiet.wait(say, slot.environ)
+            break
     for slot in slots:
         slot.q.enter(priority or slot.priority)
     try:

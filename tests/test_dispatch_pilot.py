@@ -494,6 +494,19 @@ class Retry(unittest.TestCase):
                 self.assertEqual("has unpushed commits" in out, kept)
                 self.assertEqual(rec["state"], "unfinished" if kept else "failed")
 
+    def test_a_fix_retry_whose_tree_git_cannot_count_is_kept_and_says_git_could_not_say(self):
+        tree = self.root / "kept-unreadable"
+        tree.mkdir()
+        rec = job(state="failed", pr=7, worktree=str(tree), round=0)
+
+        def run(cmd, **kw):
+            if "rev-list" in cmd:
+                return completed("", 128) if str(tree) in cmd else completed("3\n")
+            return completed("")
+        out = dispatch_retry.start(self.cfg, FakeHub(raw_pull()), rec, [rec], self.notify, self.popen, run)
+        self.assertIn("git could not say it has none", out)
+        self.assertEqual(rec["state"], "unfinished")
+
     def test_fill_reports_a_lost_job_and_retries_it_unless_its_own_gate_holds(self):
         for held, want in ((None, [("lost", "lost", None), ("running", None, "fresh")]),
                            ("the build slot is held by other-tree 3m", [("lost", "lost", None)])):
@@ -543,6 +556,16 @@ class Routing(unittest.TestCase):
         self.assertEqual(said, "noted: for lane1")
         self.assertEqual(note.call_args_list[1].args[3], "for lane1 (its inbox does not answer): x asked")
         self.assertNotIn("to", note.call_args_list[1].kwargs)
+
+    def test_a_failed_session_tell_with_no_project_inbox_is_returned_unsent_so_it_is_resent(self):
+        inbox = self.root / ".claude" / "demo-inbox" / "lane1.json"
+        inbox.parent.mkdir(parents=True)
+        inbox.write_text("{}", encoding="utf-8")
+        unsent = "notify: the line for key is unsent, pipe closed (FileNotFoundError)"
+        with mock.patch("tasks.pr_notify.note", side_effect=[unsent, ""]):
+            said = dispatch_notify.notifier(self.cfg, mock.Mock(), self.root)("key", "x asked")
+        self.assertEqual(said, unsent)
+        self.assertTrue(said.startswith(dispatch_notify.UNSENT))
 
     def test_with_no_inbox_for_the_name_the_project_inbox_gets_the_line_naming_the_session(self):
         call = self.sends(self.root)

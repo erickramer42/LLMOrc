@@ -1,6 +1,6 @@
-# Measurements 70 and 71
+# Measurements 70, 71 and 77
 
-The measurements M-70 and M-71: each prediction as registered, the result and the decision.
+The measurements M-70, M-71 and M-77: each prediction as registered, the result and the decision.
 
 ## M-70: Dispatcher Jobs That Finish Unattended After the Intervention Fixes
 
@@ -100,17 +100,18 @@ blocked with no person's step. The successor is [M-73](measurements-72-on.md#m-7
 
 ## M-71: Releasing a Hosted-Supported Blocker From the Hand Check, on M-54's Labels
 
-Status: Parked, unscored. The hosted blocker check is off after [M-54](measurements-48-59.md#m-54-the-hosted-blocker-check-on-pull-request-reads-live) (17 of 63 valid blockers demoted, all `unclear`, none `refuted`), and rule `rl6` and the replay are unbuilt. M-71 is scored on M-54's labels only if a registered rerun of the hosted check that demotes only `refuted` ships. Registered 2026-12-22. The primary score is the release rule `rl2`, set 2026-12-23 before any label, under the prediction and ship rule as registered; `rl1` is scored beside it in the same replay and reported apart, to show what the stricter rule costs. Measure (3) counts rl2's quote tie with the located-quote check and its reason shape with the hedge re-read. Amended 2026-12-24, before any label: `rl5` and `rl6` are scored in the same replay and reported apart, under rl6's own prediction and ship rule below; the primary score, prediction and ship rule stay rl2's.
+Status: Parked, unscored. The hosted blocker check is off after [M-54](measurements-48-59.md#m-54-the-hosted-blocker-check-on-pull-request-reads-live) (17 of 63 valid blockers demoted, all `unclear`, none `refuted`), and the replay is unbuilt. M-71 is scored on M-54's labels only if a registered rerun of the hosted check that demotes only `refuted` ships. Registered 2026-12-22. The primary score is the release rule `rl2`, set 2026-12-23 before any label, under the prediction and ship rule as registered; `rl1` is scored beside it in the same replay and reported apart, to show what the stricter rule costs. Measure (3) counts rl2's quote tie with the located-quote check and its reason shape with the hedge re-read. Amended 2026-12-24, before any label: `rl5` and `rl6` are scored in the same replay and reported apart, under rl6's own prediction and ship rule below; the primary score, prediction and ship rule stay rl2's. Amended 2026-12-26, before any label and any replay: rl6's anchor moves from one the replay derives to the one the judge stores with each blocker (`llmorch/anchor.py`), as step (a) below reads; the prediction and ship rules stay.
 Registered: 687e4874f0ad157fe8565653d499468e556ac0fc
 Amended: 474bf243ea027b7de7d1a77ac60c5056ed550a05
 Amended: ffdc8bb4d1ebe7ca6a411e801462baf2472b5ef7
+Amended: 55d582295c5c885e71935a32af131a501d09d3cd (the squash commit of #345, from the branch `dispatch/cr-anchor`)
 
 Question: of the blockers the release rule of [ADR-0167](review-pipeline-checks.md#adr-0167-a-blocker-the-hosted-check-supports-posts-without-a-hand-check-off-by-default) would post with no hand check, how many are valid? It releases a blocker whose final hosted row is `supported` with its quote located in a changed file and tied to the blocker (within 20 lines of the blocker's quote in its own file, or holding a code identifier its claim names) and an unhedged one-line reason of at least three words, unless a veto keeps the hand check (a safety label or glob, addressed text, G1 or G2, a passing repro, a missing or failed row); a standing blocker's checks read the read that raised it. It only turns "waiting: hand check" into a REQUEST_CHANGES.
 [M-54](measurements-48-59.md#m-54-the-hosted-blocker-check-on-pull-request-reads-live) scores the check, not this set.
 
 Design: a second score over M-54's blind labels at M-54's stop, as [M-63](measurements-61-64.md#m-63-a-written-repro-of-a-stored-havne-blocker-run-at-its-head-on-m-54s-labels) rides on them: no new sample, label, model call or GPU; the release reads stored rows and files, so a replay equals the live decision. The replay runs `pr_release.decide` under `rl2` and again under `rl1` (its `version`, with `pr_verify._facts` under `rl1` reading a standing blocker's delta read, as rl1 did). It runs again under `rl5` and under `rl6`.
 
-Release rule rl6: rl5 with one more tie, the hosted quote held to the blocker's anchored hunk. Every rl5 check stands, so rl6 releases only what rl5 releases. The record stores no anchor today, only the blocker's file, quote and claim, the raising read's diff and the diff at this head, so the replay derives it: (a) the anchor is the hunk of the blocker's own file in the raising read's diff (`Facts.diff`) where `adjudication.quote_location` finds the blocker's quote, as the judge found it; a quote found in no hunk of that file, in more than one, or on a hunk's before side only has no anchor and holds; (b) at this head the blocker's quote starts exactly once in its own file (`pr_release._starts` over the head file), else it holds; (c) the anchored hunk at this head is the hunk of the blocker's file in the diff at this head (`Facts.checked`) whose new-side span, lines `start` to `start + count - 1` of its `@@ +start,count @@` header, holds that start, and no such hunk holds; (d) near is rl5's: a start of the hosted quote in the blocker's own file within `NEAR_LINES` (20) lines of the blocker's quote's start; (e) the hosted quote ties when some near start has every line of the quote, from that start through its last line, inside the anchored hunk's span; a near start outside the span, or a quote that runs past the span's end, holds with its own reason in `release`. Code that stores the anchor reads it, and on M-71's records, which carry none, gives the decisions (a) to (e) give.
+Release rule rl6: rl5 with one more tie, the hosted quote held to the blocker's anchored hunk. Every rl5 check stands, so rl6 releases only what rl5 releases. (a) the anchor is the one the judge stores with the blocker when the raising read finishes (`anchor.find` over that read's diff: the file, the side, the hunk of the blocker's own file whose lines hold the blocker's quote, whitespace collapsed, and the quote's lines there); a quote found in no hunk of that file, in more than one, or on a hunk's before side only has no anchor and holds, and so does a blocker whose record carries no anchor, so the live release fails closed on a record from before the anchor. M-71's records carry none, so the replay gives each blocker the anchor `anchor.find` returns over the raising read's diff (`Facts.diff`), the function the judge runs, and rl6 reads it as stored; (b) at this head the blocker's quote starts exactly once in its own file (`pr_release._starts` over the head file), else it holds; (c) the anchored hunk at this head is the hunk of the blocker's file in the diff at this head (`Facts.checked`) whose new-side span, lines `start` to `start + count - 1` of its `@@ +start,count @@` header, holds that start, and no such hunk holds; (d) near is rl5's: a start of the hosted quote in the blocker's own file within `NEAR_LINES` (20) lines of the blocker's quote's start; (e) the hosted quote ties when some near start has every line of the quote, from that start through its last line, inside the anchored hunk's span; a near start outside the span, or a quote that runs past the span's end, holds with its own reason in `release`.
 
 Sample: M-54's arm A blockers at its stop (80, or what 2026-12-28 gives; about 48 supported and 18 on pull requests with no `safety` or `abi` label at the 12-22 mix), each with M-54's blind label (valid or false). The would-release set is every blocker with a final `supported` row that passes the release's own checks (located quote, unhedged reason, no veto but the label and the globs), labeled pull requests included, since the label decides where the rule applies, not how well the checker judges. The live set is the would-release blockers with no safety label and no safety-globbed file.
 
@@ -135,3 +136,39 @@ The live set's own precision is reported, not a second bar.
 Prediction, rl6 (2026-12-24, before any label exists): rl6 releases 0 to 2 fewer blockers than rl5 on M-71's set, and every blocker rl6 holds that rl5 releases is one whose hosted quote is outside the anchored hunk.
 
 Ship rule, rl6: rl6's valid share of releases is not below rl5's. Met: rl6 is the release rule the code ships. Not met: rl5 stays the default, and the result lists each valid blocker rl6 holds with the step of (a) to (e) that holds it.
+
+## M-77: The Fixed-Label Drop Test of a Delta Read, Replayed on the Stored Delta Reads
+
+Status: Recorded 2026-12-26; registered the same day, before the count ran.
+Registered: cce89bc012b76ceec8a4e96b572eb7d3f328756e
+Registration commit on the branch `dispatch/cr-fixed-drop`: 6dab2f1046dd22392c012f599429e31870d36141, pushed before the count ran; a squash
+merge drops it, so the line above becomes the squash commit in a follow-up.
+
+Question: review rules r21 (decided 2026-12-26, registered as r20 until #330 took that version; delta reads are ADR-0024's) drop an earlier blocker on a delta read's `fixed`
+answer only when the blocker's own quote no longer occurs in its file at the new head and the answer's quote lies in a hunk of the
+delta in that file (`pr_rules.fix_gap`); before r21 a `fixed` answer with a quote found in the file dropped it, so a model's label
+decided. Of the blockers the stored delta reads dropped that way, how many does the r21 test turn into holds, which a person checks
+by hand? A deterministic replay, no model: `python -m agent_tools.m77_fixed_drop --out <file>` reads each stored delta read's record and
+done task (`pr_reviews/*.json`, `tasks/*.json`), takes every earlier blocker its task answered `fixed`, and judges it with `fix_gap`
+against git at the record's head and `delta_from`; a head the project's clone does not hold is `unreadable` and left out of the share.
+Before this entry the replay's denominator alone was counted (47 `fixed` answers on blockers across 103 stored delta reads, done or
+not, found by a count that applied no test); no hold was counted.
+
+Prediction (2026-12-26, before the count ran): readable drops 36 to 47 of about 47 (the rest `unreadable`, at most 11); the share of
+the readable drops that become holds 25 to 50% (point guess 35%); of those holds, "the blocker's quote is still in its file" the
+largest cause, "the answer's quote is outside the delta's hunks" the next, "the answer quotes another file" under 4 holds. Basis: a
+real fix usually changes the quoted line, so the two tests pass it; a `fixed` label on a blocker whose line stands, or whose quote
+cites code beside the change, is the case the rule targets.
+
+Decision rule: the rule is decided and ships with r21 whatever the number. The result is recorded so the hand-check load is known.
+Over 60% of the readable drops held would be reported with the largest cause, as a question whether the hunk test should widen to
+the whole delta of the file; under 10% would be reported as a rule that rarely binds.
+
+Result (2026-12-26, at the branch's tip; rows in `docs/fixtures/m77_rows.json`): 47 blockers dropped as `fixed` across the stored delta
+reads, all 47 readable (0 `unreadable`); 33 stay dropped and 14 (29.8%) become holds, on 12 pull requests, every one Havne's. Holds by
+cause: the blocker's quote is still in its file 8, the answer quotes another file 4, the answer's quote is outside the delta's hunks 2.
+Against the prediction: readable drops 47 (36 to 47, met); share held 29.8% (25 to 50%, met, under the 35% guess); the largest cause
+is the quote still in the file (met). The next cause was another file, not the hunks, and it caused 4 holds, not under 4 (both missed).
+The share is between the 10% and 60% marks, so neither report named in the decision rule applies; the rule stays as shipped. A
+`fixed` answer that quotes another file than its blocker's holds 4 drops whose fix may lie in a second file; the next question for
+a later round is whether the file test should take a fix in a file the delta changed.

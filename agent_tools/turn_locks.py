@@ -92,6 +92,8 @@ def take_both(slot: build_lock.BuildLock, tests: test_lock.Queue, priority: bool
     bound = BOUND_POLLS * test_lock.POLL_S if bound_s is None else bound_s
     build_prio = priority or slot.priority
     q = slot.q
+    if q.held is None and slot.quiet is not None:
+        slot.quiet.wait(say, slot.environ)
     if slot.pool is not None:
         slot.pool.environ = slot.environ
         slot.pool.take(build_prio, command, say)

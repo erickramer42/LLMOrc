@@ -1,0 +1,155 @@
+diff --git a/cli/dump_lines.h b/cli/dump_lines.h
+index a09e7a1e7..1edfc1f72 100644
+--- a/cli/dump_lines.h
++++ b/cli/dump_lines.h
+@@ -56,6 +56,7 @@ constexpr DumpWarning kDumpWarnings[] = {
+     {ECUIO_OPERATION_CHECK_IDENT_UNREAD, "ident_unread"},
+     {ECUIO_OPERATION_CHECK_NOT_HELD_AWAKE, "not_held_awake"},
+     {ECUIO_OPERATION_CHECK_ON_BATTERY, "on_battery"},
++    {ECUIO_OPERATION_CHECK_DFI_CLAIMED, "dfi_claimed"},
+ };
+ 
+ inline std::string dump_volts(uint32_t mv)
+@@ -89,6 +90,9 @@ inline std::string dump_warning_words(uint32_t bit,
+         return "this computer may sleep during the read: keep it awake";
+     case ECUIO_OPERATION_CHECK_ON_BATTERY:
+         return "this computer is on battery: keep it on mains power";
++    case ECUIO_OPERATION_CHECK_DFI_CLAIMED:
++        return "the helper is sent encrypted as the plugin states; Havne "
++               "cannot check its contents";
+     default:
+         return "";
+     }
+@@ -233,6 +237,12 @@ inline void dump_line(Line& l, const ecuio_operation_state_t& s,
+     l.key("differ_offset");
+     s.end == ECUIO_OPERATION_END_DIFFER ? l.u64(s.differ_offset)
+                                         : l.raw("null");
++    l.key("routine_status");
++    if (s.routine_status_given != 0) {
++        l.hex_bytes(&s.routine_status, 1);
++    } else {
++        l.raw("null");
++    }
+     dump_volts_keys(l, s);
+     l.ch('}');
+ }
+diff --git a/core/src/core_operation.cpp b/core/src/core_operation.cpp
+index 26d0ade61..83b8152d0 100644
+--- a/core/src/core_operation.cpp
++++ b/core/src/core_operation.cpp
+@@ -215,11 +215,12 @@ ecuio_status_t helper_fits(const plan& p, uint32_t write_bound)
+ {
+     const ecuio_operation::kernel& k = p.helper;
+     const uint32_t opening = 3u + k.address_bytes + k.size_bytes;
+-    const uint32_t need = opening > 4u ? opening : 4u;
++    const uint32_t start = 4u + k.option_len;
++    const uint32_t need = opening > start ? opening : start;
+     if (p.has_kernel && write_bound < need) {
+-        ecuio_detail_set("the helper's download is asked in %u bytes: this "
+-                         "adapter carries no write that long",
+-                         need);
++        ecuio_detail_set("the helper's %s is asked in %u bytes: this adapter "
++                         "carries no write that long",
++                         opening >= start ? "download" : "start", need);
+         return ECUIO_ERR_INVALID_ARGUMENT;
+     }
+     return ECUIO_OK;
+@@ -355,7 +356,7 @@ void arm(ecuio_session_t* s, session_run& o, const plan& p,
+     o.cancel.store(false);
+     o.r = ecuio_operation::run{};
+     o.out = o.fed = o.orphan = o.word_given = o.closed_sink = false;
+-    o.checking = false;
++    o.checking = o.status_logged = false;
+     o.talk_at = channel;
+     o.sid = 0;
+     o.ends_at = 0;
+diff --git a/core/src/operation_session.h b/core/src/operation_session.h
+index 5e8efe461..3549eecd3 100644
+--- a/core/src/operation_session.h
++++ b/core/src/operation_session.h
+@@ -86,6 +86,7 @@ struct session_run {
+     int64_t keep_at_us = 0;  /* the next functional 3E 80; 0 none */
+     own_step own = own_step::none;
+     bool own_out = false; /* the talk out is the session's */
++    bool status_logged = false;
+     ecuio_talk_result own_end;
+ 
+     /* What the getter reads, under the session's support mutex */
+diff --git a/core/src/request_operation.h b/core/src/request_operation.h
+index 814db94b4..e5f9b9e42 100644
+--- a/core/src/request_operation.h
++++ b/core/src/request_operation.h
+@@ -204,7 +204,10 @@ inline uint32_t checks_of(const session_run& o)
+            (v.low_warn ? ECUIO_OPERATION_CHECK_VOLTS_LOW : 0u) |
+            (v.high_warn ? ECUIO_OPERATION_CHECK_VOLTS_HIGH : 0u) |
+            (v.sagged ? ECUIO_OPERATION_CHECK_VOLTS_SAG : 0u) |
+-           (o.r.ident_unread ? ECUIO_OPERATION_CHECK_IDENT_UNREAD : 0u);
++           (o.r.ident_unread ? ECUIO_OPERATION_CHECK_IDENT_UNREAD : 0u) |
++           (o.p->has_kernel && o.p->helper.dfi != 0
++                ? ECUIO_OPERATION_CHECK_DFI_CLAIMED
++                : 0u);
+ }
+ 
+ /* The view follows the machine: taken under the lock only when it moved.
+@@ -223,10 +226,13 @@ inline void publish(ecuio_session_t* s, session_run& o)
+     const uint32_t checks = checks_of(o);
+     if (v.phase == phase && v.pass == pass && v.step == step &&
+         v.bytes_done == o.r.handed && v.checks == checks &&
+-        v.volts_mv == o.v.mv && v.volts_min_mv == o.v.min_mv) {
++        v.volts_mv == o.v.mv && v.volts_min_mv == o.v.min_mv &&
++        v.routine_status_given == uint8_t{o.r.h.status_given}) {
+         return;
+     }
+     const std::lock_guard<std::mutex> lock(s->support_mutex);
++    v.routine_status = o.r.h.status;
++    v.routine_status_given = o.r.h.status_given ? 1 : 0;
+     v.phase = phase;
+     v.pass = pass;
+     v.step = step;
+@@ -538,6 +544,30 @@ inline void log_envelope(ecuio_session_t* s, const session_run& o)
+                   static_cast<unsigned>(checks));
+ }
+ 
++inline void log_dfi(ecuio_session_t* s, const session_run& o)
++{
++    if (o.p->has_kernel && o.p->helper.dfi != 0) {
++        if (char* line = log_slot(s)) {
++            std::snprintf(line, sizeof s->run_lines.text[0],
++                          "run helper  dfi %02X: the plugin's claim, unchecked",
++                          static_cast<unsigned>(o.p->helper.dfi));
++        }
++    }
++}
++
++inline void log_status(ecuio_session_t* s, session_run& o)
++{
++    if (o.status_logged || !o.r.h.status_given) {
++        return;
++    }
++    o.status_logged = true;
++    if (char* line = log_slot(s)) {
++        std::snprintf(line, sizeof s->run_lines.text[0],
++                      "run helper  started, status %02X",
++                      static_cast<unsigned>(o.r.h.status));
++    }
++}
++
+ inline void log_sag(ecuio_session_t* s, const session_run& o)
+ {
+     if (char* line = log_slot(s)) {
+@@ -638,6 +668,7 @@ inline void check_step(ecuio_session_t* s, session_run& o,
+         o.v.from_ecu = true;
+     }
+     log_envelope(s, o);
++    log_dfi(s, o);
+     if (k.result == check_end::engine_running) {
+         stop(o.r, run_end::engine_running);
+     } else if (k.result == check_end::moving) {
+@@ -781,6 +812,7 @@ inline void drive(ecuio_session_t* s, session_run& o, ecuio_request_engine* e,
+             break; /* the leave runs; hold: the ring's room first; done */
+         }
+     }
++    log_status(s, o);
+     if (r.at == run_stage::done) {
+         finish(s, o, e, now_us);
+     }

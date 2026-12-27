@@ -180,6 +180,18 @@ class Settle(SourceCase):
                 self.assertIn(want, said)
                 self.assertEqual((rec["settled"], self.by_id()["b"]["state"]), (said, want_state))
 
+    def test_an_item_already_done_is_settled_not_refused_and_keeps_its_own_sha(self):
+        mine = "b" * 40
+        want = f"its roadmap item b is already done at {mine[:10]}"
+        for state in ("merged", "dropped"):
+            with self.subTest(state=state):
+                self.save([item("b", 1, state="done", lane="dispatch1", sha=mine, taken_utc="2026-12-01T00:00:00Z", done_utc="2026-12-02T00:00:00Z")])
+                rec = self.record("b", state, pr=7)
+                said = dispatch_source.settle(self.cfg, rec, state, hub=FakeMerges(self.landed), run=lambda cmd, **kw: completed())
+                self.assertEqual((said, self.by_id()["b"]["state"], self.by_id()["b"]["sha"]), (want, "done", mine))
+                again = dispatch_source.settle(self.cfg, rec, state, hub=FakeMerges(self.landed), run=lambda cmd, **kw: completed())
+                self.assertEqual(again, want)
+
     def test_a_later_round_without_the_key_settles_through_the_first_record_and_its_lane(self):
         self.save([item("b", 1, state="doing", lane="dispatch1", taken_utc="2026-12-01T00:00:00Z")])
         dispatch_state.write(self.cfg.state_dir, self.record("b", "blocked"))

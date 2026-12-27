@@ -72,6 +72,9 @@ class Fake:
 
 class LandCase(unittest.TestCase):
     def setUp(self):
+        patched = mock.patch.object(land, "WINDOWS", True)
+        patched.start()
+        self.addCleanup(patched.stop)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tree = Path(tmp.name) / "commit"

@@ -2,11 +2,12 @@
 
 import hashlib
 import os
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from agent_tools import lane_config, tree_links
+from agent_tools import lane_config, posix_ps, tree_links
 
 MARKER = ".worktree"
 TREES = "trees"
@@ -18,6 +19,8 @@ CACHE_ENV = "SCCACHE_DIR"
 class Home:
     root: Path
     trees: tuple
+    old_roots: tuple = ()
+    idle_days: float = 1.0
 
     def env(self) -> dict:
         return {CACHE_ENV: (self.root / CACHE).as_posix()}
@@ -26,12 +29,17 @@ class Home:
         return self.root / TREES / key(worktree)
 
 
-def of(proj) -> Home | None:
-    """The project's build_home setting, None when lanes.json has none."""
+def of(proj, environ=None) -> Home | None:
+    """The project's build_home setting, None when lanes.json has none. Its old roots are the listed ones and the folders the
+    variable old_roots_env names holds (none when it is unset)."""
     section = lane_config.build_home(proj)
     if not section:
         return None
-    return Home(Path(section["root"]).expanduser(), tuple(section["trees"]))
+    environ = os.environ if environ is None else environ
+    named = (environ.get(section.get("old_roots_env", "")) or "").split(os.pathsep)
+    olds = [*section.get("old_roots", []), *(r.strip() for r in named if r.strip())]
+    return Home(Path(section["root"]).expanduser(), tuple(section["trees"]),
+                tuple(Path(r).expanduser() for r in olds), float(section.get("idle_days", 1)))
 
 
 def key(worktree) -> str:
@@ -40,15 +48,16 @@ def key(worktree) -> str:
     return f"{Path(worktree).name}-{hashlib.sha1(full.encode('utf-8')).hexdigest()[:8]}"
 
 
-def _users(path: Path) -> bool:
-    if not Path("/proc").is_dir():
-        return False
+def _users(path: Path, proc: str = "/proc", run: Callable = subprocess.run) -> bool:
+    """Whether a process has its working directory in path: read from /proc, else (macOS, the BSDs) from lsof."""
+    if not Path(proc).is_dir():
+        return posix_ps.users(path, run) if os.name != "nt" else False
     prefix = os.path.realpath(path)
-    for entry in os.scandir("/proc"):
+    for entry in os.scandir(proc):
         if not entry.name.isdigit():
             continue
         try:
-            cwd = os.readlink(f"/proc/{entry.name}/cwd")
+            cwd = os.readlink(f"{proc}/{entry.name}/cwd")
         except OSError:
             continue
         if cwd == prefix or cwd.startswith(prefix + os.sep):

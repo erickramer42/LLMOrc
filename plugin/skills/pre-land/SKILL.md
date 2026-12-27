@@ -8,8 +8,8 @@ description: Run the precheck against the trunk and rebuild the branch's last me
 Run from this repository's root, after rebasing onto or merging the trunk:
 
 ```sh
-python {llmorch}/agent_tools pre-land --project {project} --repo .                    # trunk {base}
-python {llmorch}/agent_tools pre-land --base <trunk> --project {project} --repo .
+{python} {llmorch}/agent_tools pre-land --project {project} --repo .                    # trunk {base}
+{python} {llmorch}/agent_tools pre-land --base <trunk> --project {project} --repo .
 ```
 {{if not remote}}
 

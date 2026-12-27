@@ -13,6 +13,7 @@ for p in (TESTS.parent, TESTS):
         sys.path.insert(0, str(p))
 
 import test_worker_pool as pool_tests  # noqa: E402
+from llmorch.data_fence import fence  # noqa: E402
 from tasks import pool_budget, worker_pool  # noqa: E402
 from tasks.projects import ProjectError  # noqa: E402
 from test_pr_review import PullTestCase  # noqa: E402
@@ -41,7 +42,8 @@ class PromptOrderTests(PullTestCase):
         b = bundle(directory=self.tmp)
         head = f"INSTR\n{worker_pool.NO_TOOLS}\n"
         own = "Task t1, commit abc.\nQuestion: Q?\n\n"
-        diff, files = "=== DIFF ===\nD\n", "=== FILE core/a.cpp ===\nint a;\n\n"
+        diff = "=== DIFF ===\n" + fence("D") + "\n"
+        files = "=== FILE core/a.cpp ===\n" + fence("int a;\n") + "\n"
         self.assertEqual(worker_pool.prompt(b, "D"), head + own + diff + files)
         self.assertEqual(worker_pool.prompt(b, "D", False), worker_pool.prompt(b, "D"))
         self.assertEqual(worker_pool.prompt(b, "D", True), head + diff + own + files)

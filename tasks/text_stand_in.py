@@ -2,7 +2,7 @@
 
 import json
 from pathlib import Path
-from typing import Iterator, List, Optional
+from typing import Callable, Iterator, List, Optional
 
 from tasks import post_text
 
@@ -69,6 +69,32 @@ def unwritten(records: Path, project: str, number: int, record: Optional[dict]) 
     return None
 
 
+def keeper(board, repo: str, number: int) -> Callable[[dict], None]:
+    """What writes a held COMMENT or REQUEST_CHANGES review's stand-in into its head record from its held-texts entry
+    before that entry clears with the text unposted (post_text.released, end_released), so a stand-in whose write
+    failed when the text was held still refuses an approval at that head (unwritten) once the entry is gone. It
+    writes nothing for another hold, a head with no record, or a record that keeps a stand-in or has a posted review
+    superseding the held one (post_text.superseded); an OSError or ValueError, when the record cannot be read or
+    written, keeps the entry."""
+    def write(found: dict) -> None:
+        from tasks import pr_review
+        what, head = str(found.get("what") or ""), str(found.get("head") or "")
+        event = next((e for e in NOT_APPROVABLE if what.startswith(f"the {e} review at ")), None)
+        path = pr_review.record_path(board, repo, number, head) if event and head else None
+        if path is None or not path.is_file():
+            return
+        record = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(record, dict):
+            raise ValueError(f"{path.name} is not a review record")
+        if held(record) or post_text.superseded(record, found):
+            return
+        items = found.get("items")
+        keep(record, event, what, found.get("standing"), pr_review._now(),
+             items if isinstance(items, list) else None, rules=str(found.get("review_rules") or ""))
+        pr_review._save(path, record)
+    return write
+
+
 def refusal_or_hold(records: Path, project: str, number: int, record: Optional[dict]) -> Optional[str]:
     """Why the head is not approvable: its stand-in (refusal), else a text hold with no stand-in (unwritten)."""
     return refusal(record) or unwritten(records, project, number, record)
@@ -105,7 +131,8 @@ def keep(record: dict, event: str, what: str, standing: Optional[dict], now: str
     stand after the held review (items, kept as standing; an earlier stand-in's when the held post gave none); with
     no posted review at the head a stand-in with a fixed-words review is the record's review too, marked text_held,
     so its dismissal finds it, and the review route runs again from there. rules is the review rules version the
-    held review was decided under (pr_rules.REVIEW_RULES), which the stand-in carries as a posted review would."""
+    held review was decided under (TextHeld.rules, kept in its held-texts entry), which the stand-in carries as a
+    posted review would; "" when its post named none, which stale_rules reads as stale."""
     old = held(record) or {}
     fixed = dict(standing) if standing else None
     if fixed:

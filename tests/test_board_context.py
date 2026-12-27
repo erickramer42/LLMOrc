@@ -13,6 +13,7 @@ for p in (TESTS.parent, TESTS):
         sys.path.insert(0, str(p))
 
 from llmorch import index_symbols  # noqa: E402
+from llmorch.data_fence import fence  # noqa: E402
 from tasks import board_context, kinds, worker_pool  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.board_context import Hunk  # noqa: E402
@@ -203,8 +204,8 @@ class IndexReadTests(BoardTestCase):
         self.assertEqual(
             worker_pool.prompt(plain, "D"),
             "\n".join(["I", worker_pool.NO_TOOLS, "Task t, commit c.", "Question: Q", "",
-                       "=== DIFF ===", "D", "=== FILE core/a.cpp ===",
-                       path.read_text(encoding="utf-8")]) + "\n")
+                       "=== DIFF ===", fence("D"), "=== FILE core/a.cpp ===",
+                       fence(path.read_text(encoding="utf-8"))]) + "\n")
         self.configure(index_reads=True)
         bundle = self.board.claim(self.post_read(), "pool-2")
         self.assertEqual([f["path"] for f in bundle["files"] if f.get("context")],

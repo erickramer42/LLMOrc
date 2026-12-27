@@ -1,5 +1,6 @@
 """A batch at a member's exit and at a fill: the batch branch moved to the member's push, a member that ended another way taken out, and the one draft pull request opened when the batch closes (ADR-0169)."""
 
+import os
 import subprocess
 from pathlib import Path
 from typing import Callable, List, Optional
@@ -41,6 +42,48 @@ def _own_commits(tree: Path, since: str, head: str, run: Callable) -> Optional[i
     return int(text) if out.returncode == 0 and text.isdigit() else None
 
 
+def _git(tree: Path, run: Callable, *args: str, **kw) -> tuple:
+    out = run(["git", "-C", str(tree), *args], capture_output=True, text=True, encoding="utf-8", check=False, **kw)
+    return out.returncode, (out.stdout or "").strip()
+
+
+def _replay(tree: Path, base: str, head: str, run: Callable) -> tuple:
+    """(the head base..head gives replayed onto base, the refusal): each commit merged onto the one before with its own
+    parent as the merge base and recommitted with its author and message; refused at a merge commit, at a conflict, or when
+    the replayed tree is not the job's tree, since then the job dropped or changed work of the batch head."""
+    code, text = _git(tree, run, "rev-list", "--reverse", "--parents", f"{base}..{head}")
+    rows = [line.split() for line in text.splitlines()]
+    if code != 0 or not rows or any(len(row) != 2 for row in rows):
+        return head, f"its commits past {base[:7]} cannot be read as a line of single-parent commits"
+    at = base
+    for commit, parent in rows:
+        code, out = _git(tree, run, "merge-tree", "--write-tree", f"--merge-base={parent}", at, commit)
+        code_meta, meta = _git(tree, run, "show", "-s", "--date=raw", "--format=%an%x00%ae%x00%ad%x00%B", commit)
+        parts = meta.split("\0", 3)
+        if code != 0 or not out or code_meta != 0 or len(parts) != 4:
+            return head, f"its commit {commit[:7]} does not apply on {base[:7]}"
+        name, email, date, message = parts
+        env = {**os.environ, "GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email, "GIT_AUTHOR_DATE": date}
+        code, at = _git(tree, run, "commit-tree", out.split()[0], "-p", at, "-F", "-", input=message + "\n", env=env)
+        if code != 0 or not at:
+            return head, f"its commit {commit[:7]} could not be recommitted on {base[:7]}"
+    if _git(tree, run, "rev-parse", f"{at}^{{tree}}")[1] != _git(tree, run, "rev-parse", f"{head}^{{tree}}")[1]:
+        return head, (f"its commits replayed onto {base[:7]} do not give its tree: it dropped or changed work of the batch "
+                      "head (an amend or a rebase of it?)")
+    return at, ""
+
+
+def onto_batch_head(tree: Path, target: str, head: str, run: Callable) -> tuple:
+    """(the head to push, the refusal) for a member that starts from the batch branch: its own head while that holds the
+    batch head; else its commits past the batch head replayed onto it (see _replay), as when the job amended the batch
+    head and folded its work into it. An unread batch head leaves the head as it is, for the push to judge."""
+    _git(tree, run, "fetch", "--quiet", "origin", target)
+    code, base = _git(tree, run, "rev-parse", "--verify", "--quiet", f"origin/{target}^{{commit}}")
+    if code != 0 or not base or base == head or _git(tree, run, "merge-base", "--is-ancestor", base, head)[0] != 1:
+        return head, ""
+    return _replay(tree, base, head, run)
+
+
 def _forward(cfg: Config, tree: Path, head: str, target: str, run: Callable) -> Optional[str]:
     """The batch branch pushed to the head with no force, so git refuses anything but a fast-forward; the failure, or None.
     The runner pushes from the member's tree with the repository's own hooks in place of the job's push guard, which refuses
@@ -65,7 +108,9 @@ def finish(cfg: Config, rec: dict, pushed: Optional[str], run: Callable, head_of
     fast-forwarded to that head and reads back there; else blocked with the reason, the batch branch not moved. A push that
     timed out or failed counts as done when origin's batch branch holds the head; `landed` skips the push for a member whose
     earlier push is known to have landed (`dispatch recheck`), and so does a resumed round that went on from the head the
-    batch branch already held (`landed_head`) and pushed nothing past it."""
+    batch branch already held (`landed_head`) and pushed nothing past it. A member from the batch branch whose head no longer
+    holds the batch head (it amended or rebased it) has its commits replayed onto the batch head first, and the replayed head
+    is the one pushed and kept (`replayed_from` names the job's own), or it is blocked when the replay fails its tree check."""
     tree = Path(rec["worktree"])
     text = rec.get("body") if landed and rec.get("body") else take_body(tree, {**rec, "text": rec.get("body") or rec["text"]})
     target = dispatch_batch.branch(rec["batch"])
@@ -82,15 +127,19 @@ def finish(cfg: Config, rec: dict, pushed: Optional[str], run: Callable, head_of
     why = stop_writes.reason(project=cfg.project, repo=cfg.github)
     if why:
         return {"state": "blocked", "head": pushed, "note": f"the batch branch {target} was not moved: {why}"}
-    failed = None if landed else _forward(cfg, tree, pushed, target, run)
+    head, refused = (pushed, "") if landed or rec.get("base") != target else onto_batch_head(tree, target, pushed, run)
+    if refused:
+        return {"state": "blocked", "head": pushed, "body": text, "note": f"the batch branch {target} was not moved: {refused}"}
+    failed = None if landed else _forward(cfg, tree, head, target, run)
     if failed:
         return {"state": "blocked", "head": pushed, "transient": "rejected" not in failed, "body": text,
-                "note": f"the batch branch {target} did not fast-forward to {pushed[:7]}: {failed}"}
+                "note": f"the batch branch {target} did not fast-forward to {head[:7]}: {failed}"}
     now = head_of(tree, target, run)
-    if now != pushed:
+    if now != head:
         return {"state": "blocked", "head": pushed,
-                "note": f"moved: the batch branch head {str(now)[:7]} is not the job's push {pushed[:7]}"}
-    return {"state": dispatch_batch.DONE, "head": pushed, "body": text, "note": None}
+                "note": f"moved: the batch branch head {str(now)[:7]} is not the job's push {head[:7]}"}
+    replayed = {"replayed_from": pushed} if head != pushed else {}
+    return {"state": dispatch_batch.DONE, "head": head, "body": text, "note": None, **replayed}
 
 
 def _retry_of_blocked(rec: dict, records: list, run: Callable) -> tuple:

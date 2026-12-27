@@ -2,10 +2,14 @@
 
 import contextlib
 import json
+import os
+import signal
 import subprocess
 import sys
-from typing import Dict, NamedTuple, Optional
+from typing import Callable, Dict, NamedTuple, Optional
 
+PR_SET_PDEATHSIG = 1
+KILL = getattr(signal, "SIGKILL", 9)
 REPEAT = 8
 PUSH_LEAD_MIN = 3.0
 PAUSE_SHARE = 0.9
@@ -181,9 +185,43 @@ class Monitor:
         return None
 
 
-def kill_tree(proc) -> None:
-    """The client and every process it started end now."""
+def _die_with_parent(prctl: Optional[Callable] = None) -> Optional[Callable[[], None]]:
+    """A function for Popen's preexec_fn that has the Linux kernel send SIGKILL to the child when its parent dies, so a dead
+    runner leaves no client running; None where prctl cannot be reached through ctypes (macOS, the BSDs), which gets the
+    group kill of the next stop or prune instead. The library is loaded here, not in the child, which only makes the call."""
+    if prctl is None:
+        if not sys.platform.startswith("linux"):
+            return None
+        try:
+            import ctypes
+            prctl = ctypes.CDLL(None, use_errno=True).prctl
+        except (OSError, AttributeError):
+            return None
+    return lambda: prctl(PR_SET_PDEATHSIG, KILL)
+
+
+def own_session(prctl: Optional[Callable] = None) -> dict:
+    """Popen keywords that start the client as the leader of its own session and process group off Windows, so kill_tree
+    signals it and everything it started and no terminal signal to the runner reaches it; on Linux also that the kernel ends
+    it when the runner dies. Nothing on Windows, where the job object holds the client."""
+    if sys.platform == "win32":
+        return {}
+    keywords: dict = {"start_new_session": True}
+    die = _die_with_parent(prctl)
+    if die is not None:
+        keywords["preexec_fn"] = die
+    return keywords
+
+
+def kill_tree(proc, killpg: Callable = None, getpgid: Callable = None, own: Optional[int] = None) -> None:
+    """The client and every process it started end now: taskkill /T on Windows; elsewhere SIGKILL to its process group when
+    it leads one of its own (own_session), never this process's group."""
     if sys.platform == "win32":
         subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, check=False)
+    else:
+        with contextlib.suppress(OSError):
+            group = (getpgid or os.getpgid)(proc.pid)
+            if group == proc.pid != (os.getpgrp() if own is None else own):
+                (killpg or os.killpg)(group, KILL)
     with contextlib.suppress(OSError):
         proc.kill()

@@ -188,7 +188,7 @@ def _projects(path: Path, name: str) -> dict:
 
 def _relative(path: Path, start: Path) -> str:
     try:
-        return Path(os.path.relpath(path, start)).as_posix()
+        return Path(os.path.relpath(path, start.resolve())).as_posix()
     except ValueError:
         return path.as_posix()
 

@@ -1,0 +1,123 @@
+diff --git a/core/src/conversation.cpp b/core/src/conversation.cpp
+index fb7613fe2..7feb48f75 100644
+--- a/core/src/conversation.cpp
++++ b/core/src/conversation.cpp
+@@ -109,6 +109,9 @@ bool tell(ecuio_conversation* v, ecuio_request_engine* e, int32_t kind,
+ void word_ended(ecuio_conversation* v, ecuio_request_engine* e, conv_unlock u,
+                 uint8_t result, uint8_t nrc)
+ {
++    if (u == conv_unlock::unlocked) {
++        ecuio_engine_rejoin(e, ECUIO_NRC_SECURITY_ACCESS_DENIED);
++    }
+     ecuio_conversation_report& r = v->report;
+     r.level = v->access.levels[v->access.in_flight].level;
+     r.unlock = u;
+diff --git a/core/src/conversation_bind.h b/core/src/conversation_bind.h
+index d9c438643..2ea090811 100644
+--- a/core/src/conversation_bind.h
++++ b/core/src/conversation_bind.h
+@@ -80,12 +80,10 @@ struct ecuio_bound_channel {
+     /* The unlock caller's: the words given, and the store's key known */
+     uint32_t words_given = 0;
+     bool vehicle_known = false;
+-    /* The worker's: the level of the word it last took, the 33 drops put
+-     * back once, the box on the store, and at its close whether the
+-     * module's end came while the channel's session stood (before the
+-     * engine's 10 01) */
++    /* The worker's: the level of the word it last took, the box on the
++     * store, and at its close whether the module's end came while the
++     * channel's session stood (before the engine's 10 01) */
+     uint8_t word_taken = 0;
+-    bool rejoined = false;
+     bool box_attached = false;
+     bool ended_in_session = false;
+ };
+diff --git a/core/src/request_conversation.h b/core/src/request_conversation.h
+index 069d2441c..1e8f3f8cc 100644
+--- a/core/src/request_conversation.h
++++ b/core/src/request_conversation.h
+@@ -12,7 +12,7 @@
+ //                              module's begin decides
+ //   ecuio_conversations_frame  after ecuio_engine_on_frame
+ //   ecuio_step_conversations   once a pass: the caller's word, the step,
+-//                              the settle, the rejoin, the publish
++//                              the settle, the publish
+ //   ecuio_conversations_next_us   bounds the worker's wait
+ //   ecuio_conversations_end    at the close, before the engine's 10 01
+ //
+@@ -31,35 +31,6 @@
+ #include <cstdint>
+ #include <mutex>
+ 
+-/* The requests of channel c that a refusal of code nrc dropped, put back
+- * in the rotation once each (ADR-0066 section 2.4: after an unlock, a
+- * DID refused for security access may now answer). A row refused again
+- * is dropped as any other. */
+-inline void ecuio_engine_rejoin(ecuio_request_engine* e, uint32_t c,
+-                                uint8_t nrc)
+-{
+-    if (c >= e->chan_count) {
+-        return;
+-    }
+-    ecuio_engine_channel& ch = e->chans[c];
+-    bool moved = false;
+-    for (uint32_t i = 0; i < e->count; ++i) {
+-        ecuio_request& r = e->requests[i];
+-        if (r.channel != c || r.dropped != ECUIO_DROP_ACCESS || r.nrc != nrc) {
+-            continue;
+-        }
+-        r.dropped = 0;
+-        r.nrc = 0;
+-        if (r.parked == 0) {
+-            ++ch.requests;
+-        }
+-        moved = true;
+-    }
+-    if (moved) {
+-        ++ch.generation;
+-    }
+-}
+-
+ /* Once before the worker's loop: no built-in session step on a bound
+  * channel (ADR-0060 section 4) */
+ inline void ecuio_conversations_start(ecuio_session_t* s,
+@@ -204,10 +175,6 @@ inline void ecuio_step_one(ecuio_session_t* s, ecuio_session_talk& t,
+             ecuio_conversation_settle(t, b);
+         }
+     }
+-    if (!b.rejoined && v.report.unlock == ecuio_unlock_state::unlocked) {
+-        b.rejoined = true;
+-        ecuio_engine_rejoin(e, v.channel, 0x33);
+-    }
+     const bool moved = !ecuio_conversation_same(v.report, b.published);
+     if (moved || ecuio_conversation_levels_moved(b)) {
+         const std::lock_guard<std::mutex> lock(s->support_mutex);
+diff --git a/core/src/request_engine_rotation.h b/core/src/request_engine_rotation.h
+index 9d4a6c3a3..3207565ab 100644
+--- a/core/src/request_engine_rotation.h
++++ b/core/src/request_engine_rotation.h
+@@ -118,6 +118,24 @@ inline void ecuio_engine_drop(ecuio_request_engine* e, uint32_t i,
+     ++ch.generation;
+ }
+ 
++/* Every channel's: one module's unlock can open another's (a gateway's) */
++inline void ecuio_engine_rejoin(ecuio_request_engine* e, uint8_t nrc)
++{
++    for (uint32_t i = 0; i < e->count; ++i) {
++        ecuio_request& r = e->requests[i];
++        if (r.dropped != ECUIO_DROP_ACCESS || r.nrc != nrc) {
++            continue;
++        }
++        r.dropped = 0;
++        r.nrc = 0;
++        ecuio_engine_channel& ch = e->chans[r.channel];
++        if (r.parked == 0) {
++            ++ch.requests;
++        }
++        ++ch.generation;
++    }
++}
++
+ inline bool ecuio_engine_pid_bit(const uint8_t* bits, uint8_t pid)
+ {
+     return (bits[(pid - 1) / 8] & (0x80u >> ((pid - 1) % 8))) != 0;

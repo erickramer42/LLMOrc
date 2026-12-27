@@ -52,7 +52,7 @@ def hook_hit(root: Path, data: dict) -> bool:
     if not path:
         return False
     try:
-        Path(os.path.normcase(os.path.abspath(path))).relative_to(os.path.normcase(os.path.abspath(root)))
+        Path(os.path.normcase(os.path.realpath(path))).relative_to(os.path.normcase(os.path.realpath(root)))
     except ValueError:
         return False
     return True

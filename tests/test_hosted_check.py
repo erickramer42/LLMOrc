@@ -109,7 +109,7 @@ class CheckerTests(unittest.TestCase):
                 runner = Runner(*replies)
                 row = hosted_check.Checker(runner=runner).check(BLOCKER, QUOTED_DIFF, "")
                 self.assertEqual((row["verdict"], row["demoted"], row["calls"]),
-                                 (verdict, False, calls))
+                                 (verdict, verdict == "refuted", calls))
                 self.assertEqual(len(runner.calls), calls)
 
     def test_a_refuting_quote_must_be_code_tied_to_the_finding(self):
@@ -138,7 +138,7 @@ class CheckerTests(unittest.TestCase):
             with self.subTest(name):
                 runner = Runner(*[cli("refuted", quote=quote)] * 2)
                 row = hosted_check.Checker(runner=runner).check(finding, TIE_DIFF, pack)
-                self.assertEqual((row["verdict"], row["demoted"]), (verdict, False))
+                self.assertEqual((row["verdict"], row["demoted"]), (verdict, verdict == "refuted"))
 
     def test_the_tie_ignores_keywords_short_names_and_the_finding_s_field_names(self):
         self.assertEqual(hosted_check.finding_names("claim: x is NULL; file: a.c; quote: if (p) return n;"), set())
@@ -224,7 +224,7 @@ class DebateTests(NoSleep):
         self.assertEqual(len(entry["reviewer"]["blockers"]), 1)
         self.assertEqual(result["final_verdict"], "MAX_ROUNDS_EXCEEDED - MANUAL_REVIEW_REQUIRED")
 
-    def test_no_hosted_answer_drops_a_blocker(self):
+    def test_a_sound_refuted_answer_demotes_and_unclear_or_supported_keeps(self):
         own = "Who frees buf?"
         for answer, verdict in ((cli("supported"), "supported"), (cli("refuted"), "refuted"),
                                 (cli("unclear", reason="The diff does not show buf."), "unclear")):
@@ -232,37 +232,45 @@ class DebateTests(NoSleep):
                 result, record, run = self.run_debate(*[answer] * debate.MAX_DEBATE_ROUNDS,
                                                       questions=[own])
                 entry = record["outputs"]["round_history"][0]
-                self.assertEqual(len(entry["reviewer"]["blockers"]), 1)
-                self.assertEqual(entry["reviewer"]["questions"], [own])
-                self.assertEqual([r["verdict"] for r in entry["hosted_check"]["rows"]], [verdict])
+                demoted = verdict == "refuted"
+                self.assertEqual(len(entry["reviewer"]["blockers"]), 0 if demoted else 1)
+                self.assertEqual(entry["reviewer"]["questions"][0], own)
+                self.assertEqual(len(entry["reviewer"]["questions"]), 2 if demoted else 1)
+                self.assertEqual([(r["verdict"], r["demoted"]) for r in entry["hosted_check"]["rows"]],
+                                 [(verdict, demoted)])
                 self.assertEqual(entry["hosted_check"]["summary"]["cost_usd"], 0.04)
                 self.assertEqual(record["metadata"]["hosted_check"]["version"],
                                  hosted_check.HOSTED_CHECK_VERSION)
-                self.assertEqual(result["final_verdict"], "MAX_ROUNDS_EXCEEDED - MANUAL_REVIEW_REQUIRED")
+                self.assertEqual(result["final_verdict"], "APPROVED_WITH_OPEN_QUESTIONS" if demoted
+                                 else "MAX_ROUNDS_EXCEEDED - MANUAL_REVIEW_REQUIRED")
 
-    def test_each_answer_that_once_released_a_blocker_keeps_it(self):
+    def test_each_answer_hc5_found_releasing_a_blocker_under_unsound_as_now(self):
+        """hc6 keeps unsound() as it is (M-74): a hedge or an unclear answer keeps the blocker,
+        while an echoed quote, a short plain reason, a comment quoted without its slashes and
+        a tie on a common name pass it and demote; M-74 measures what that costs."""
         diff = ("+++ b/core/src/x.cpp\n@@ -0,0 +1,3 @@\n+// memcpy into buf when idle\n"
                 "+size_t used = strlen(dst);\n+" + QUOTE + "\n")
         size = "claim: size_t used overflows dst; file: core/src/x.cpp; quote: size_t used = strlen(dst);"
         classes = [
-            ("the blocker's own quote echoed", BLOCKER, [cli("refuted", reason="It is bounded here.")]),
-            ("'It is fine.' as the reason", BLOCKER, [cli("refuted", reason="It is fine.")]),
+            ("the blocker's own quote echoed", BLOCKER, [cli("refuted", reason="It is bounded here.")], True),
+            ("'It is fine.' as the reason", BLOCKER, [cli("refuted", reason="It is fine.")], True),
             ("a comment quoted without its slashes", BLOCKER,
-             [cli("refuted", quote="memcpy into buf when idle", reason="The copy happens when idle only.")]),
+             [cli("refuted", quote="memcpy into buf when idle", reason="The copy happens when idle only.")], True),
             ("a tie on a common word", size,
-             [cli("refuted", quote="size_t used = strlen(dst);", reason="The length fits in size_t.")]),
-            *[(f"the hedge {h!r}", BLOCKER, [cli("refuted", reason=h)] * 2)
+             [cli("refuted", quote="size_t used = strlen(dst);", reason="The length fits in size_t.")], True),
+            *[(f"the hedge {h!r}", BLOCKER, [cli("refuted", reason=h)] * 2, False)
               for h in ("I expect the caller checks it.", "I have not checked the caller but it holds.",
                         "Pretty sure the caller checks it.", "Generally the caller checks it.",
                         "It sh\u200bould be fine here.")],
-            ("an unclear first answer", BLOCKER, [cli("unclear", quote="", reason="")]),
+            ("an unclear first answer", BLOCKER, [cli("unclear", quote="", reason="")], False),
         ]
-        for name, finding, answers in classes:
+        for name, finding, answers, demoted in classes:
             with self.subTest(name):
                 entry = hosted_check.check_round({"reviewer": {"blockers": [finding], "questions": []}},
                                                  diff, "", hosted_check.Checker(runner=Runner(*answers)))
-                self.assertEqual(entry["reviewer"], {"blockers": [finding], "questions": []})
-                self.assertEqual([r["demoted"] for r in entry["hosted_check"]["rows"]], [False])
+                self.assertEqual(entry["reviewer"], {"blockers": [], "questions": [finding]} if demoted
+                                 else {"blockers": [finding], "questions": []})
+                self.assertEqual([r["demoted"] for r in entry["hosted_check"]["rows"]], [demoted])
 
     def test_a_failed_check_keeps_the_blocker_and_is_counted(self):
         result, record, _ = self.run_debate(*[TIMEOUT] * (2 * debate.MAX_DEBATE_ROUNDS))

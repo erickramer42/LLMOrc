@@ -187,7 +187,10 @@ def _facts(board: Board, proj: Project, record: dict,
         repro = next((r["status"] for r in (record.get("repro") or {}).get("items", [])
                       if r["task_id"] == task_id and r["finding"] == number), None)
         checked = "" if version == pr_release.RL1 else read(task_id)[0]
-        return pr_release.Facts(finder(_task(board, source), at)[0], *read(raised[0]), repro, checked)
+        task = _task(board, source)
+        mark = next((b.get("anchor") for b in (task.get("result") or {}).get("blockers") or []
+                     if b.get("finding") == at), None)
+        return pr_release.Facts(finder(task, at)[0], *read(raised[0]), repro, checked, mark)
     return facts_of
 
 
@@ -416,8 +419,8 @@ def body_lines(rows: dict, line_of) -> List[str]:
                     "answers):", ""]
         out += [f"- `{pr_rules._where(c, line_of)}`: {_check_line(c)}" for c in rows["checks"]]
     if rows.get("hosted"):
-        out += ["", "Blockers checked by a hosted model (every blocker holds whatever the check "
-                    "answers):", ""]
+        out += ["", "Blockers checked by a hosted model (a blocker holds unless the check refutes it "
+                    "soundly):", ""]
         out += [f"- `{pr_rules._where(c, line_of)}`: {pr_hosted.line(c)}" for c in rows["hosted"]]
     if rows.get("released"):
         out += ["", "Blockers the hosted check supported, posted without a hand check (its quote "

@@ -72,7 +72,7 @@ class HooksInstallTests(unittest.TestCase):
             ("UserPromptSubmit", None, "model_gate.py"),
         ])
         commands = [h["command"] for gs in self.saved()["hooks"].values() for g in gs for h in g["hooks"]]
-        self.assertTrue(all(c.startswith("python -I ") and "/plugin/hooks/" in c and "--project demo" in c for c in commands))
+        self.assertTrue(all(c.startswith(f"{settings_hooks.interpreter()} -I ") and "/plugin/hooks/" in c and "--project demo" in c for c in commands))
         self.assertEqual(sorted(c.rsplit(" ", 1)[1] for c in commands if c.endswith(("--hook", "--session"))),
                          ["--hook", "--session"])
 
@@ -207,6 +207,25 @@ class HooksInstallTests(unittest.TestCase):
             for g in gs:
                 for h in g["hooks"]:
                     self.assertIn(f'--projects-file "{self.projects.resolve().as_posix()}"', h["command"])
+
+    def test_the_interpreter_is_python3_first_off_windows_python_first_on_it_else_this_one(self):
+        both = {"python": "/usr/bin/python", "python3": "/usr/bin/python3"}.get
+        self.assertEqual(settings_hooks.interpreter(both, nt=False), "python3")
+        self.assertEqual(settings_hooks.interpreter(both, nt=True), "python")
+        self.assertEqual(settings_hooks.interpreter({"python": "/x"}.get, nt=False), "python")
+        self.assertEqual(settings_hooks.interpreter(lambda n: None, nt=False, executable="/opt/py 3/bin/python3"),
+                         "/opt/py 3/bin/python3")
+        with self.assertRaisesRegex(settings_hooks.SettingsError, "neither python3 nor python is on PATH"):
+            settings_hooks.interpreter(lambda n: None, nt=False, executable="")
+        [hook] = settings_hooks.wanted("/opt/llmorch", "--project demo", False, False, "/opt/py 3/bin/python3")[:1]
+        self.assertTrue(hook.command.startswith('"/opt/py 3/bin/python3" -I "/opt/llmorch/plugin/hooks/'), hook.command)
+
+    def test_apply_refuses_a_hook_interpreter_that_is_not_on_path_and_writes_nothing(self):
+        with mock.patch.object(settings_hooks, "interpreter", return_value="python3"), \
+                mock.patch.object(install.shutil, "which", return_value=None):
+            with self.assertRaisesRegex(install.InstallError, "name python3, which is not on PATH"):
+                self.hooks(apply=True)
+        self.assertFalse((self.repo / install.SETTINGS).exists())
 
     def test_an_absolute_checkout_path_is_not_joined_to_the_project_dir(self):
         for llmorch in ("/opt/llmorch", "E:/code/llmorch"):

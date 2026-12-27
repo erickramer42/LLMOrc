@@ -3,7 +3,7 @@
 import re
 from typing import Callable, Iterable, List, Optional, Tuple
 
-from tasks import pr_pair
+from tasks import post_fence, pr_pair
 from tasks.projects import STDIO, worker_matches
 
 APPROVE, REQUEST_CHANGES, COMMENT = "APPROVE", "REQUEST_CHANGES", "COMMENT"
@@ -35,10 +35,10 @@ def _fenced(text: str) -> str:
     return "\n".join("  " + line for line in [fence, *text.splitlines(), fence])
 
 
-def _item(item: dict, show: Callable[[str], Optional[str]], with_quote: bool) -> str:
+def _item(item: dict, show: Callable[[str], Optional[str]], with_quote: bool, tail: str = "") -> str:
     line = line_of(show(item["file"]), item["quote"])
     where = f"{item['file']}:{line}" if line else item["file"]
-    out = f"- `{where}`: {item['claim']}"
+    out = post_fence.item(where, item["claim"], tail)
     return out + "\n\n" + _fenced(item["quote"]) if with_quote else out
 
 
@@ -70,19 +70,19 @@ def render(view: dict, event: str, why: str, show: Callable[[str], Optional[str]
     confirmed = list(confirmed)
     if confirmed:
         out += ["", "Concerns the board could not check, checked by hand at this head:", ""]
-        out += [_item(i, show, False) + f" Checked: {how}" for i, how in confirmed]
+        out += [_item(i, show, False, f" Checked: {how}") for i, how in confirmed]
     for severity, title in (("blocker", "Blockers"), ("concern", "Concerns")):
         rows = [(i, how) for i, how in refuted if i["severity"] == severity]
         if rows:
             out += ["", f"{title} refuted by hand at this head:", ""]
-            out += [_item(i, show, False) + f" Refuted: {how}" for i, how in rows]
+            out += [_item(i, show, False, f" Refuted: {how}") for i, how in rows]
     if earlier:
         out += ["", "Concerns a re-read refuted earlier at this head:", ""]
-        out += [_item(i, show, False) + f" Refuted: {r['how']}" for i, r in earlier]
+        out += [_item(i, show, False, f" Refuted: {r['how']}") for i, r in earlier]
     if dropped:
         out += ["", "Concerns decided by hand after the review:" if reread[0] == "pr-decide"
                 else f"Concerns the re-read {reread[0]} refuted after the author's reply:", ""]
-        out += [_item(c, show, False) + f" Refuted from `{r['file']}`: {r['reason']}\n\n"
+        out += [_item(c, show, False, f" Refuted from {post_fence.span(r['file'])}: {r['reason']}") + "\n\n"
                 + _fenced(r["quote"]) for c, r in dropped]
     extra = list(extra)
     out += extra

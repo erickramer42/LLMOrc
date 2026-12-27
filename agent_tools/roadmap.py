@@ -256,6 +256,11 @@ def _mutate(cfg: Config, change, coordinator: bool = False, run=None) -> dict:
         return result
 
 
+def current(cfg: Config, key: str) -> dict:
+    """The item as the file holds it now."""
+    return dict(_item(read(cfg.file), key))
+
+
 def take(cfg: Config, key: str, lane: str, clock=now_utc, run=None) -> dict:
     def change(items):
         item = _item(items, key)
@@ -450,6 +455,9 @@ NEEDS = {"take": ("id", "lane"), "done": ("id", "sha"), "add": ("id", "title", "
 
 
 def main(args) -> int:
+    if args.action == "stale":
+        from agent_tools import roadmap_stale
+        return roadmap_stale.main(args)
     try:
         proj = load_project(args.project) if args.project else review.project(None)
         cfg = config(proj)

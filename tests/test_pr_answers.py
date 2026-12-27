@@ -26,7 +26,7 @@ def comment(n: int, body: str, who: str = "dev-a") -> dict:
 
 class DeltaReplyTests(PullTestCase):
 
-    def test_a_delta_read_gets_the_author_s_replies_since_the_last_review_and_answers_carry(self):
+    def test_a_delta_read_gets_the_author_s_replies_since_the_last_review_and_no_concern_needs_an_answer(self):
         self.fake.pull["user"] = {"login": "dev-a"}
         first = pr_review.submit(self.board, "demo", 5, self.gh)
         self.assertNotIn("replies", self.record(first["task_id"])["payload"])
@@ -39,8 +39,7 @@ class DeltaReplyTests(PullTestCase):
         rec = pr_review.submit(self.board, "demo", 5, self.gh)
         self.assertEqual((rec["read"], rec["replies"], rec["replies_left_out"]),
                          ("delta", ["c1"], 1))
-        self.assertEqual([a["how"] for a in rec["answered_before"]],
-                         ["reply c1 cites core/a.cpp:1"])
+        self.assertNotIn("answered_before", rec)
         bundle = self.board.claim(rec["task_id"], "lumo")
         self.assertEqual(bundle["instructions"], pr_rules.kinds.LARGE_DIFF_READ_INSTRUCTIONS)
         text = worker_pool.prompt(bundle, "the diff")
@@ -48,8 +47,7 @@ class DeltaReplyTests(PullTestCase):
         self.assertIn("starts count at zero.", text)
         self.board.submit_result(rec["task_id"], "lumo", [CONCERN], "Read core/a.cpp (full).")
         out = pr_review.review(self.board, "demo", 5, self.gh)
-        why = f"answered at {self.head[:12]}, unchanged: reply c1 cites core/a.cpp:1"
-        self.assertEqual([f["why"] for f in out["review"]["followups"]], [why])
+        self.assertEqual([f["why"] for f in out["review"]["followups"]], [pr_rules.NO_HOLD])
 
 
 class AnsweredTests(PullTestCase):
@@ -84,4 +82,5 @@ class AnsweredTests(PullTestCase):
                         "result": {"blockers": [], "concerns": [], "unverified": [],
                                    key: [blocker(severity=severity)]}}
                 rows = pr_rules.apply(self.board, proj, record, view, False, set())[1]
-                self.assertEqual([f["why"] for f in rows["followups"]], [want] if want else [])
+                self.assertEqual([f["why"] for f in rows["followups"]],
+                                 [want or pr_rules.NO_HOLD] if severity == "concern" else [])

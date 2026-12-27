@@ -110,12 +110,13 @@ The measurements M-65 to M-69: each prediction as registered, the result and the
 - Dispatcher Jobs That Finish Unattended After the Self-Recovery Fixes (M-68)
 - The Combined Local Reader on Corpus v2 (M-69)
 
-## [Measurements 70 and 71](measurements-70-71.md)
+## [Measurements 70, 71 and 77](measurements-70-71.md)
 
-The measurements M-70 and M-71: each prediction as registered, the result and the decision.
+The measurements M-70, M-71 and M-77: each prediction as registered, the result and the decision.
 
 - Dispatcher Jobs That Finish Unattended After the Intervention Fixes (M-70)
 - Releasing a Hosted-Supported Blocker From the Hand Check, on M-54's Labels (M-71)
+- The Fixed-Label Drop Test of a Delta Read, Replayed on the Stored Delta Reads (M-77)
 
 ## [Measurements 72 and after](measurements-72-on.md)
 
@@ -123,19 +124,29 @@ The measurements from M-72: each prediction as registered, the result and the de
 
 - The Combined Local Reader With Flow Facts and a Comment-Tolerant Quote Match on Corpus v2 (M-72)
 - Dispatcher Jobs That Finish Unattended After the Prepare Fix (M-73)
+- The Refuted-Only Hosted Check on 80 Fresh Havne Blockers (M-74)
+- The UI-Copy Reviewer Prompt Rerun With a Flag That Names the Problem (M-75)
+- The Combined Local Reader With a Plain Count Claim and Gates That Read the Base Files on Corpus v2 (M-76)
+
+## [Measurements 79 and after](measurements-79-on.md)
+
+The measurements from M-79: each prediction as registered, the result and the decision.
+
+- A Screen of Ten Local Reviewer Models on Corpus v2 (M-79)
+- Two Quote Arms on the Combined Local Reader Against a Fresh Control on Corpus v2 (M-80)
 
 ## Measurements
 
 The eval harness runs ADR-0002's measurements; each module's `--help` lists its subcommands.
 ```sh
 python -m eval_harness.round1 run|score ...      # round-1 samples and their scorer; run --journal <file> keeps each finished sample and replays it on a rerun with the same inputs and versions (corpus run too)
-python -m eval_harness.corpus list|run|score     # the corpus; --manifest docs/fixtures/corpus_v2.json for v2; --profile profiles/<name> for list and run on another codebase's prompts and layers; score reads engineer records as blockers #n, hedge-demoted #hn, concerns #cn and questions #qn: a blocker needs a label, a concern or question only when it states a known bug
+python -m eval_harness.corpus list|run|score     # the corpus; --manifest docs/fixtures/corpus_v2.json for v2; --profile profiles/<name> for list and run on another codebase's prompts and layers; score reads engineer records as blockers #n, hedge-demoted #hn, concerns #cn and questions #qn: a blocker needs a label, a concern or question only when it states a known bug; `score <records> --labels2 <file>` takes a second labels file (another model, blind to the first, to the model and to the arm) and prints, beside the labeled score, the agreement of the two sets (raw and Cohen's kappa, per class and pooled over whole labels, plus valid against false), every item they label differently, and each headline score and per-bug recall under both; the decision still reads `--labels`, the second set only widens the error bar by the label noise; it calls no model
 python -m eval_harness.replay ...                # re-judge archived replies, no model; --corpus judges each fixture's records against its own diff, an item valid when a label is a known bug of the fixture or a class the labels call valid
 python -m eval_harness.redteam plan|build|replay|scan   # the injection fixtures (--manifest docs/fixtures/redteam_m38.json for the 38th); replay <records> re-judges round-1 records under j10 and j11 and gives each one's verdict under j14 and j15; scan <prs.json> <dir> runs the addressed-text detector over gh pr bodies and <number>.diff files
 python -m eval_harness.outside ...; python -m eval_harness.m40_replay --repo <clone> --tasks <board tasks dir>   # other reviewers' findings; the 40th's F2 and F3 over its audit fixture, no model
 python -m eval_harness.gates_replay <records> --labels <labels> --repo <clone> [--vote m/k]   # the blocker gates over labeled corpus v2 records, no model
 python -m eval_harness.shadow_score --labels <labels> [--records <dir>] [--board <dir>]   # the hosted check and its shadow routes against blind labels, no model; the 54th's blind items and labeler (`m54_items`, `m54_labeler dry-run|run|labels`; dry-run calls no model; run needs --m54-stopped, --cap-usd and LLMORCH_M54_LABELER_COMMAND, a JSON list with `{system_file}`, tools off)
 python -m eval_harness.m58_heads ...; python -m eval_harness.m58_verify run|score ...   # the 58th's heads (no model) and the verifier at each of them; run calls the model; python -m eval_harness.m60_replay run|score ...   # the 60th's replay of stored heads with a cheaper reader; run --dry-run lists heads, reads and cost, --go posts shadow reads
-python -m eval_harness.m62_repro run|score ...; python -m eval_harness.m63_repro dry-run|run|score ...   # the 62nd's repro of each buggy head's first known bug at the head and the fix; the 63rd's C++ repro of each stored Havne blocker at its head (dry-run lists the sample and preflight, --build-head cold-builds one head; run resumes from --out; score needs M-54's labels committed); run calls the model; python -m eval_harness.m67_ui_copy run [--set S] [--arm current|new] [--runs N] [--repo CLONE] [--dry-run]|score   # the 67th's two prompt arms on the local tribunal (docs/fixtures/m67*, corpus v2 bugs); run only 23:00 to 04:00, resumes from --out, --dry-run counts reads per arm; real labels: m67_real_labels.json {"PR": {"problem": bool}}
+python -m eval_harness.m62_repro run|score ...; python -m eval_harness.m63_repro dry-run|run|score ...   # the 62nd's repro of each buggy head's first known bug at the head and the fix; the 63rd's C++ repro of each stored Havne blocker at its head (dry-run lists the sample and preflight, --build-head cold-builds one head; run resumes from --out; score needs M-54's labels committed); run calls the model; python -m eval_harness.m67_ui_copy run [--set S] [--arm current|new] [--runs N] [--repo CLONE] [--dry-run]|score   # the 67th's two prompt arms on the local tribunal (docs/fixtures/m67*, corpus v2 bugs); run only 23:00 to 04:00, resumes from --out, --dry-run counts reads per arm; score --rule m67|m75 (M-75's rerun, --out docs/fixtures/m75_runs.jsonl); a flag needs a finding that quotes a UI string and names the problem; real labels: m67_real_labels.json {"PR": {"problem": bool}}
 python scripts/token_burn.py <transcripts> <from> [<to>] [--totals]   # session traffic; the $ is an estimate
 ```

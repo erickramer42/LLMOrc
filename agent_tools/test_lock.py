@@ -24,12 +24,14 @@ REMOVE_TRIES = 50
 REMOVE_PAUSE_S = 0.02
 WRITE_S = 2.0
 TICKET_GRACE_S = 2.0
+# trap: Windows reads a start and an mtime off one clock; Linux's boot time is re-estimated, so it gets a wider grace
+REUSE_GRACE_S = TICKET_GRACE_S if os.name == "nt" else 60.0
 FILETIME_EPOCH = 116444736000000000
 LAST = ("nonce", "turnpid")
 MARKER = "AGENT_TOOLS_TEST_LOCK"
 WAIT_DIR = "AGENT_TOOLS_WAIT_DIR"
 WAIT_FRESH_S = 3 * POLL_S
-WAIT_KINDS = ("slot", "memory", "test")
+WAIT_KINDS = ("slot", "memory", "test", "quiet")
 _memo: list = [0.0, None]
 _program: list = []
 
@@ -160,6 +162,35 @@ def write_start(folder: Path, pid: int, start_of=lane_status.start_time) -> None
     write_file(folder / "winstart", f"{pid} {began}\n")
 
 
+def start_epoch(began: int | None, proc: Path = Path("/proc")) -> float | None:
+    """A start time `lane_status.start_time` gave, as epoch seconds: Windows ticks since 1601, Linux clock ticks since
+    boot (`btime` in /proc/stat), else epoch seconds already; None when it cannot be read."""
+    if began is None:
+        return None
+    if os.name == "nt":
+        return (began - FILETIME_EPOCH) / 10 ** 7
+    if not proc.is_dir():
+        return float(began)
+    try:
+        lines = (proc / "stat").read_text(encoding="utf-8").splitlines()
+        boot = next(int(line.split()[1]) for line in lines if line.startswith("btime "))
+        return boot + began / os.sysconf("SC_CLK_TCK")
+    except (OSError, StopIteration, ValueError, IndexError, AttributeError):
+        return None
+
+
+def wrote(path: Path, pid: int, start_of) -> bool:
+    """Whether the process at `pid` now can be the run that wrote `path`: False only when it started more than
+    REUSE_GRACE_S after the file last changed, so the pid was given out again after its writer was gone; True when
+    either time cannot be read, so a holder that cannot be judged holds."""
+    began = start_epoch(start_of(pid)) if start_of else None
+    try:
+        changed = path.stat().st_mtime
+    except OSError:
+        return True
+    return began is None or began <= changed + REUSE_GRACE_S
+
+
 def _same_start(folder: Path, winpid: int, start_of) -> bool:
     try:
         pid, began = (folder / "winstart").read_text(encoding="utf-8").split()
@@ -182,11 +213,12 @@ def holder_alive(folder: Path, me: Who, now: float, is_alive=lane_status.alive, 
     lives, as does any folder with no `pid` to read under WRITE_S after it changed (one this tool or a shell script is
     writing); past that a folder with no pid holds nothing: a release's remnant, a taker stopped before its first file
     was moved in (a dot file alone), or a clear that left a file a reader had open. Any other holder is judged by its
-    pid, off Windows by the OS and on Windows by a fresh MSYS process table, never by `kill -0`."""
+    pid, off Windows by the OS and on Windows by a fresh MSYS process table, never by `kill -0`. A pid whose process
+    started after the file naming it last changed (`wrote`) is another process's now, so its holder is gone."""
     winpid = _read_int(folder / "winpid")
     if winpid is not None:
-        return (is_alive(winpid) and _same_start(folder, winpid, start_of)) or _turn_alive(folder, winpid, is_alive,
-                                                                                            start_of)
+        return ((is_alive(winpid) and _same_start(folder, winpid, start_of) and wrote(folder / "winpid", winpid, start_of))
+                or _turn_alive(folder, winpid, is_alive, start_of))
     young = _young(folder, Who(0, 0, "", WRITE_S), now)
     if file_text(folder / "turnpid").split()[:1]:
         return young and _turn_alive(folder, 0, is_alive, start_of)
@@ -197,8 +229,8 @@ def holder_alive(folder: Path, me: Who, now: float, is_alive=lane_status.alive, 
     if pid is None:
         return young
     if not windows:
-        return is_alive(pid)
-    return _msys_alive(pid, folder, me, now, table)
+        return is_alive(pid) and wrote(folder / "pid", pid, start_of)
+    return _msys_alive(pid, folder, me, now, table, start_of, folder / "pid")
 
 
 def _names(folder: Path) -> list[str]:
@@ -217,17 +249,23 @@ def _turn_alive(folder: Path, winpid: int, is_alive, start_of) -> bool:
     pid = int(parts[0])
     if not is_alive(pid):
         return False
-    now = start_of(pid) if len(parts) > 1 else None
+    if len(parts) < 2:
+        return wrote(folder / "turnpid", pid, start_of)
+    now = start_of(pid)
     return now is None or str(now) == parts[1]
 
 
-def _msys_alive(pid: int, path: Path, me: Who, now: float, table) -> bool:
+def _msys_alive(pid: int, path: Path, me: Who, now: float, table, start_of=None, written: Path | None = None) -> bool:
+    """Whether a shell script's MSYS pid runs, by the MSYS table, and while the Windows pid the table gives it can be
+    the run that wrote `written` (the path itself when none is named)."""
     known = table()
     if known is not None and pid not in known:
         _memo[1] = None
         known = table()
     # trap: with no MSYS ps to ask, a shell script's pid cannot be checked: alive until stale_s
-    return _young(path, me, now) if known is None else pid in known
+    if known is None:
+        return _young(path, me, now)
+    return pid in known and wrote(written or path, known[pid], start_of)
 
 
 def _young(path: Path, me: Who, now: float) -> bool:
@@ -251,16 +289,17 @@ def reused(name: str, pid: int, start_of) -> bool:
 def ticket_alive(path: Path, me: Who, now: float, is_alive=lane_status.alive, windows: bool = WINDOWS,
                  table=msys_table, start_of=None) -> bool:
     """Whether the run that wrote a ticket still waits: by the Windows pid in its name, on Windows only while that pid
-    is still the process that wrote it (`reused`), else by the shell pid as the shell scripts check it."""
+    is still the process that wrote it (`reused`), else by the shell pid as the shell scripts check it, while that
+    process can be the one that last touched the ticket (`wrote`)."""
     found = WINPID.search(path.name)
     if found:
         pid = int(found.group(1))
         return is_alive(pid) and not (windows and reused(path.name, pid, start_of))
     parsed = TICKET.match(path.name)
     if parsed and not windows:
-        return is_alive(int(parsed.group(3)))
+        return is_alive(int(parsed.group(3))) and wrote(path, int(parsed.group(3)), start_of)
     if parsed:
-        return _msys_alive(int(parsed.group(3)), path, me, now, table)
+        return _msys_alive(int(parsed.group(3)), path, me, now, table, start_of)
     return _young(path, me, now)
 
 

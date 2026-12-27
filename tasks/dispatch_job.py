@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import BinaryIO, Callable, List, NamedTuple, Optional, Tuple
 
-from agent_tools import brief, brief_deep, mutants, test_lock, turn_route
+from agent_tools import brief, brief_deep, mutants, posix_ps, test_lock, turn_route
 from tasks import dispatch_budget, dispatch_docs, dispatch_env, dispatch_pool, dispatch_readback, dispatch_state
 from tasks.dispatch_config import Config
 from tasks.dispatch_env import Files
@@ -85,6 +85,7 @@ KEPT_STOP = "uncommitted"
 KEPT = ("The last round of this pull request ended with uncommitted work in this worktree, which the pull request does not "
         "have. Read the changed files first, finish what is left, commit it and push it. This is the one continued round.")
 LEFT = "Before it ended, the last round said what is left: {left}"
+SAFETY_ROUND = "This is a safety pull request: push the fix and stop. Do not mark it ready or arm it; the owner does both."
 UNCOMMITTED = "has uncommitted work"
 LOCKED = "is locked"
 LOCK_REASON = "dispatch: unfinished work"
@@ -107,6 +108,7 @@ LEANED = ("No one answered your question ({question}) in time, so go on with you
 QUESTION_LINE = re.compile(r"^QUESTION:\s*(\S.*)$", re.M)
 QUESTION_CAP = 300
 QUESTION_TAIL = 1
+QUESTION_TEMPLATE = "X or Y? lean X"
 LEAN = re.compile(r".*\blean\s+(\S.*?)[\s.]*$", re.I)
 LOG_CAP = 2_000_000
 WAIT_S = 30.0
@@ -659,7 +661,7 @@ def fix_lead(cfg: Config, rec: dict) -> Tuple[str, ...]:
     how = DUE.get(due, "").format(trunk=cfg.trunk)
     lines = [f"this round is due: {due}" + (f" ({how})" if how else "")] if due else []
     if rec.get("continued"):
-        return (*lines, continued_note(rec))
+        return (*lines, continued_note(rec), *((SAFETY_ROUND,) if "safety_round" in rec else ()))
     return (*lines, RESUMED) if rec.get("kept_work") else tuple(lines)
 
 
@@ -745,8 +747,14 @@ def _closing(message: List[str]) -> Optional[str]:
         if hit:
             rest = [line.strip() for line in message[i + 1:]]
             said = [line for line in rest if line]
-            return hit.group(1).strip()[:QUESTION_CAP] if not said or (not rest[0] and len(said) <= QUESTION_TAIL) else None
+            return _real(hit.group(1)) if not said or (not rest[0] and len(said) <= QUESTION_TAIL) else None
     return None
+
+
+def _real(line: str) -> Optional[str]:
+    """The question line capped, or None when it is the brief's own template text, which asks nothing."""
+    text = line.strip()[:QUESTION_CAP]
+    return None if " ".join(text.split()).lower() == QUESTION_TEMPLATE.lower() else text
 
 
 def lean_of(question: Optional[str]) -> Optional[str]:
@@ -784,7 +792,7 @@ def _sent_question(log: Path, report_to: str) -> Optional[str]:
                 args = block.get("input") or {}
                 if args.get("to") == report_to:
                     lines = QUESTION_LINE.findall(str(args.get("message") or ""))
-                    found = lines[-1].strip()[:QUESTION_CAP] if lines else found
+                    found = _real(lines[-1]) if lines else found
     return found
 
 
@@ -944,18 +952,18 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
                popen: Callable = subprocess.Popen, on_start: Callable[[int], None] = lambda pid: None,
                contain: Callable = lambda proc: None, clock: Callable[[], float] = time.monotonic,
                kill: Callable = dispatch_budget.kill_tree, poll_s: float = 1.0, run: Callable = subprocess.run,
-               waiting: Callable[[], Optional[str]] = lambda: None, pause=None) -> Client:
+               waiting: Callable[[], Optional[str]] = lambda: None, pause=None, push: Optional[Callable[[], object]] = None) -> Client:
     """Starts the client in the worktree with the prompt on stdin, its stream into the log and the budget monitor, and waits
     for it; its exit code, the budget that stopped it (None when none), the tokens the stream showed and the minutes a pending
     call waited on the build slot or the memory floor (`waiting` names which, None when it does not; that time counts toward no budget).
-    `pause` (tasks/dispatch_pause.py) tells the job once when it is near its wall or token budget."""
+    `pause` (tasks/dispatch_pause.py) tells the job once when it is near its wall or token budget; `push` replaces the wall push."""
     log.parent.mkdir(parents=True, exist_ok=True)
     command = argv(cfg, rec, files)
     command[0] = shutil.which(command[0]) or command[0]
     monitor = dispatch_budget.Monitor(dict(cfg.budgets), clock(), dispatch_budget.price_of(cfg.prices, rec["model"]))
     with log.open("wb") as out:
         proc = popen(command, cwd=str(tree), env=env(cfg, lane, files), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                     stderr=subprocess.STDOUT)
+                     stderr=subprocess.STDOUT, **dispatch_budget.own_session())
         try:
             contain(proc)
         except Exception as exc:
@@ -965,7 +973,7 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
         lines: "queue.Queue" = queue.Queue()
         threading.Thread(target=_pump, args=(proc.stdout, lines), daemon=True).start()
         threading.Thread(target=_feed, args=(proc.stdin, text.encode("utf-8")), daemon=True).start()
-        trip = _watch(proc, lines, out, monitor, clock, kill, poll_s, lambda: push_branch(tree, rec["branch"], run),
+        trip = _watch(proc, lines, out, monitor, clock, kill, poll_s, push or (lambda: push_branch(tree, rec["branch"], run)),
                       dispatch_env.reported(files.deny, waiting),
                       lambda: touch(log), pause)
     keep_tail(log)
@@ -976,8 +984,8 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
     return Client(proc.returncode, trip, monitor.tokens, monitor.cache_read, monitor.cost_est, monitor.waited_min(clock()))
 
 
-def free_gb() -> Optional[float]:
-    """The machine's free memory in GB, or None when it cannot be read."""
+def free_gb(proc: Path = Path("/proc/meminfo"), run: Callable = subprocess.run) -> Optional[float]:
+    """The machine's free memory in GB (/proc/meminfo, else vm_stat on macOS), or None when it cannot be read."""
     if sys.platform == "win32":
         import ctypes
 
@@ -990,10 +998,4 @@ def free_gb() -> Optional[float]:
         if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
             return None
         return status.avail / 2 ** 30
-    try:
-        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
-            if line.startswith("MemAvailable:"):
-                return int(line.split()[1]) / 2 ** 20
-    except (OSError, ValueError):
-        pass
-    return None
+    return posix_ps.available_gb(proc, run)

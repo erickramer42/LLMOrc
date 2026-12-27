@@ -137,6 +137,63 @@ class Rebase(unittest.TestCase):
         self.assertIn("rebased", self.rebase())
         self.assertEqual(git(self.tree, "ls-remote", "origin", "refs/heads/dispatch/b"), "")
 
+    def test_the_move_follows_the_range_a_branch_holds_over_the_trunk(self):
+        base = git(self.tree, "rev-parse", "origin/main~2")
+        squash = git(self.tree, "rev-parse", "origin/main~1")
+
+        def contains_trunk():
+            git(self.tree, "checkout", "-q", "-b", "dispatch/c", "origin/main")
+            commit(self.tree, "own.txt")
+
+        def merge_range():
+            git(self.tree, "checkout", "-q", "-b", "dispatch/c", base)
+            commit(self.tree, "own.txt")
+            git(self.tree, "merge", "-q", "--no-edit", squash)
+            commit(self.tree, "more.txt")
+            git(self.tree, "checkout", "-q", "main")
+            commit(self.tree, "later.txt")
+            git(self.tree, "push", "-q", "origin", "main")
+            git(self.tree, "checkout", "-q", "dispatch/c")
+
+        def linear_range():
+            git(self.tree, "checkout", "-q", "-b", "dispatch/c", self.batch_head)
+            commit(self.tree, "own.txt")
+
+        cases = {"contains the trunk": (contains_trunk, base, "no rebase needed", False),
+                 "a merge in the range": (merge_range, base, "merged with origin/main", True),
+                 "a linear range": (linear_range, self.batch_head, "rebased onto origin/main", False)}
+        for name, (build, left, said, merges) in cases.items():
+            with self.subTest(name):
+                build()
+                git(self.tree, "push", "-q", "origin", "dispatch/c")
+                before = git(self.tree, "rev-parse", "HEAD")
+                self.rec.update(branch="dispatch/c", left_from=left, base=BATCH)
+                self.assertIn(said, self.rebase())
+                after = git(self.tree, "rev-parse", "HEAD")
+                self.assertEqual((self.rec["left_from"], self.rec["base"]), (None, None))
+                self.assertEqual(after == before, name == "contains the trunk")
+                self.assertEqual(git(self.tree, "ls-remote", "origin", "refs/heads/dispatch/c").split()[0], after)
+                self.assertEqual(git(self.tree, "rev-list", "--count", "--merges", "origin/main..HEAD") != "0", merges)
+                if merges:
+                    git(self.tree, "merge-base", "--is-ancestor", before, after)
+                git(self.tree, "checkout", "-q", "dispatch/b")
+                git(self.tree, "branch", "-q", "-D", "dispatch/c")
+                git(self.tree, "push", "-q", "origin", "--delete", "dispatch/c")
+
+    def test_a_trunk_merge_that_conflicts_is_aborted_and_blocks_the_job(self):
+        base = git(self.tree, "rev-parse", "origin/main~2")
+        git(self.tree, "checkout", "-q", "-b", "dispatch/c", base)
+        commit(self.tree, "first.txt", "mine\n")
+        git(self.tree, "merge", "-q", "--no-edit", "-s", "ours", "origin/main~1")
+        git(self.tree, "push", "-q", "origin", "dispatch/c")
+        before = git(self.tree, "rev-parse", "HEAD")
+        self.rec.update(branch="dispatch/c", left_from=base)
+        with self.assertRaisesRegex(dispatch_job.JobError, r"does not merge origin/main now that batch x-1 merged.*by hand"):
+            self.rebase()
+        self.assertEqual(git(self.tree, "rev-parse", "HEAD"), before)
+        self.assertEqual(git(self.tree, "status", "--porcelain"), "")
+        self.assertEqual(self.rec["left_from"], base)
+
     def test_the_batch_head_and_name_follow_the_member_through_its_later_rounds(self):
         new = dispatch_state.carry(member("b", "draft", round=1), self.rec)
         self.assertEqual((new["left_batch"], new["left_from"]), ("x-1", self.batch_head))
