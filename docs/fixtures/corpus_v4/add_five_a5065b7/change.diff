@@ -1,0 +1,232 @@
+diff --git a/app/qml/DashboardPage.qml b/app/qml/DashboardPage.qml
+index d497965bb..b306c3d3c 100644
+--- a/app/qml/DashboardPage.qml
++++ b/app/qml/DashboardPage.qml
+@@ -1457,6 +1457,22 @@ Page {
+         }
+     }
+ 
++    // One channel of the custom color: a whole number 0 to 255, committed with its two siblings
++    component ChannelField: ThemedTextField {
++        required property int index
++        required property var row
++        Layout.fillWidth: true
++        Layout.minimumWidth: 40
++        Layout.preferredWidth: 64
++        Layout.preferredHeight: Theme.touchTarget
++        inputMethodHints: Qt.ImhDigitsOnly
++        maximumLength: 3
++        text: String(row.channel(index))
++        Accessible.name: [qsTr("Red value of the color, 0 to 255"), qsTr("Green value of the color, 0 to 255"),
++                          qsTr("Blue value of the color, 0 to 255")][index]
++        onEditingFinished: row.commit()
++    }
++
+     component Caption: Label {
+         color: Theme.textDim
+         font.pixelSize: Theme.fontCaption
+@@ -1861,13 +1877,26 @@ Page {
+                         readonly property string current: panelCard.cell && panelCard.cell.options
+                                                           && Theme.gaugeColorNames.indexOf(panelCard.cell.options.color) >= 0
+                                                           ? panelCard.cell.options.color : ""
++                        // A custom color: "#rrggbb" as stored, else ""
++                        readonly property string custom: panelCard.cell && panelCard.cell.options
++                                                         && Theme.isGaugeHex(panelCard.cell.options.color)
++                                                         ? panelCard.cell.options.color : ""
++                        // The Custom entry's fields show while it is open or a custom color is set
++                        property bool customOpen: false
++                        readonly property bool customShown: customOpen || custom !== ""
++                        // The panel is one instance for every gauge: another gauge starts closed
++                        Connections {
++                            target: root
++                            function onSelectedChanged() { colorRow.customOpen = false }
++                            function onPageIndexChanged() { colorRow.customOpen = false }
++                        }
+                         ThemedButton {
+                             objectName: "panelColor_default"
+                             text: qsTr("Default")
+                             Accessible.name: qsTr("Default color")
+                             checkable: true
+-                            checked: colorRow.current === ""
+-                            onClicked: root.setOptions({ color: null })
++                            checked: colorRow.current === "" && colorRow.custom === ""
++                            onClicked: { colorRow.customOpen = false; root.setOptions({ color: null }) }
+                         }
+                         Repeater {
+                             model: Theme.gaugeColorNames
+@@ -1880,7 +1909,7 @@ Page {
+                                 checkable: true
+                                 checked: colorRow.current === modelData
+                                 Accessible.name: qsTr("Color %1").arg(Theme.gaugeColorLabel(modelData))
+-                                onToggled: { toggle(); root.setOptions({ color: modelData }) }
++                                onToggled: { toggle(); colorRow.customOpen = false; root.setOptions({ color: modelData }) }
+                                 contentItem: Item {}
+                                 background: Rectangle {
+                                     anchors.centerIn: parent
+@@ -1893,6 +1922,77 @@ Page {
+                                 }
+                             }
+                         }
++                        ThemedButton {
++                            objectName: "panelColor_custom"
++                            text: qsTr("Custom...")
++                            Accessible.name: qsTr("Custom color")
++                            // Not checkable: a click would flip the state the row's own rules decide
++                            checked: colorRow.customShown
++                            onClicked: colorRow.customOpen = !colorRow.customShown || colorRow.custom === ""
++                        }
++                    }
++                }
++
++                // Three whole numbers make a color of the user's own, stored as
++                // "#rrggbb"; nothing is refused for being hard to see, it is said
++                RowLayout {
++                    id: customRow
++                    objectName: "panelColorCustom"
++                    Layout.fillWidth: true
++                    visible: panelCard.drawsValue && colorRow.customShown
++                    spacing: 4
++                    // The color the fields start from: the stored custom one, else what the gauge draws now
++                    readonly property color base: colorRow.custom !== "" ? colorRow.custom
++                        : Theme.gaugeColor(panelCard.cell && panelCard.cell.options ? panelCard.cell.options.color : "") || Theme.gaugeValue
++                    function channel(i) { return Math.round([base.r, base.g, base.b][i] * 255) }
++                    // "#rrggbb" for three well-formed whole numbers 0 to 255, else ""
++                    function typed() {
++                        let out = "#"
++                        for (const f of [fieldR, fieldG, fieldB]) {
++                            const t = f.text.trim()
++                            if (!/^[0-9]{1,3}$/.test(t) || Number(t) > 255)
++                                return ""
++                            out += (Number(t) < 16 ? "0" : "") + Number(t).toString(16)
++                        }
++                        return out
++                    }
++                    readonly property string previewHex: { void fieldR.text; void fieldG.text; void fieldB.text; return typed() }
++                    function commit() {
++                        const hex = typed()
++                        // A focus pass-through sends editingFinished with the text unchanged: nothing to store
++                        if (hex !== "" && !Qt.colorEqual(hex, base))
++                            root.setOptions({ color: hex })
++                        fieldR.text = Qt.binding(() => String(customRow.channel(0)))
++                        fieldG.text = Qt.binding(() => String(customRow.channel(1)))
++                        fieldB.text = Qt.binding(() => String(customRow.channel(2)))
++                    }
++                    Caption { text: "R" }
++                    ChannelField { id: fieldR; objectName: "panelColorR"; index: 0; row: customRow }
++                    Caption { text: "G" }
++                    ChannelField { id: fieldG; objectName: "panelColorG"; index: 1; row: customRow }
++                    Caption { text: "B" }
++                    ChannelField { id: fieldB; objectName: "panelColorB"; index: 2; row: customRow }
++                }
++                // The preview, and under 3:1 what it means
++                RowLayout {
++                    Layout.fillWidth: true
++                    visible: customRow.visible
++                    spacing: 8
++                    Rectangle {
++                        objectName: "panelColorPreview"
++                        Layout.preferredWidth: 32
++                        Layout.preferredHeight: 32
++                        radius: 6
++                        color: customRow.previewHex !== "" ? customRow.previewHex : "transparent"
++                        border.width: 1
++                        border.color: Theme.outline
++                    }
++                    Caption {
++                        objectName: "panelColorHard"
++                        Layout.fillWidth: true
++                        wrapMode: Text.Wrap
++                        visible: customRow.previewHex !== "" && Theme.gaugeContrast(customRow.previewHex) < 3
++                        text: qsTr("Hard to read on this background")
+                     }
+                 }
+ 
+diff --git a/app/qml/Theme.qml b/app/qml/Theme.qml
+index 9ccdd05b4..a21d0bf3b 100644
+--- a/app/qml/Theme.qml
++++ b/app/qml/Theme.qml
+@@ -327,41 +327,72 @@ QtObject {
+     })
+     readonly property var colors: palettes[active]
+ 
+-    // A gauge's picked colors (a stored name, never a hex): each at least
+-    // 3:1 on its look's surface. Night has none, so a pick draws in its tint
+-    // None is near the zones' colors (warning, danger, cold), which keep their meaning
+-    readonly property var gaugeColorNames: ["teal", "green", "lime", "cyan", "pink", "magenta", "stone"]
++    // A gauge's picked colors (a stored name, or a custom "#rrggbb"): each
++    // name at least 3:1 on its look's surface. Night has none, so a pick draws in its tint
++    // The first seven are apart from the zones' colors (warning, danger, cold),
++    // which keep their meaning; the last five are the standard colors, and sit
++    // near the zones on purpose. A custom color is stored as "#rrggbb" instead
++    // of a name and is the user's own: no rule applies to it
++    readonly property var gaugeColorNames: ["teal", "green", "lime", "cyan", "pink", "magenta", "stone",
++                                            "red", "blue", "yellow", "truegreen", "lightblue"]
+     readonly property var gaugePalettes: ({
+         dark: { teal: "#3fd1c0", green: "#4ade80", lime: "#b5e04a", cyan: "#5ad8e8",
+-                pink: "#f48fb1", magenta: "#e879c8", stone: "#a8a8b3" },
++                pink: "#f48fb1", magenta: "#e879c8", stone: "#a8a8b3",
++                red: "#ff601f", blue: "#34cafb", yellow: "#e5fd15",
++                truegreen: "#39ff14", lightblue: "#60a5fa" },
+         daylight: { teal: "#0f7f84", green: "#1e7d3f", lime: "#4f7a0a", cyan: "#0a7d95",
+-                    pink: "#b83a73", magenta: "#a81f8c", stone: "#5b5b66" }
++                    pink: "#b83a73", magenta: "#a81f8c", stone: "#5b5b66",
++                    red: "#fc5d1c", blue: "#1f9ec6", yellow: "#946c00",
++                    truegreen: "#38a721", lightblue: "#2458b8" }
+     })
+     // A name as the picker says it
+     function gaugeColorLabel(name) {
+         switch (name) {
+         case "teal": return qsTr("Teal")
+-        case "green": return qsTr("Green")
++        case "green": return qsTr("Light green")
+         case "lime": return qsTr("Lime")
+         case "cyan": return qsTr("Cyan")
+         case "pink": return qsTr("Pink")
+         case "magenta": return qsTr("Magenta")
+         case "stone": return qsTr("Stone")
++        case "red": return qsTr("Red")
++        case "blue": return qsTr("Blue")
++        case "yellow": return qsTr("Yellow")
++        case "truegreen": return qsTr("Green")
++        case "lightblue": return qsTr("Light blue")
+         default: return name
+         }
+     }
+-    // The picked color for a stored name in the look shown, "" for none: the
+-    // default, a name this version doesn't know, or Night
++    // A custom color as stored: "#rrggbb", lowercase, nothing else
++    function isGaugeHex(value) {
++        return typeof value === "string" && /^#[0-9a-f]{6}$/.test(value)
++    }
++    // The picked color for a stored name or custom hex in the look shown, ""
++    // for none: the default, a name this version doesn't know, or Night
+     function gaugeColor(name) {
+         const set = gaugePalettes[active]
+-        return set !== undefined && typeof name === "string"
+-               && Object.prototype.hasOwnProperty.call(set, name) ? set[name] : ""
++        if (set === undefined)
++            return ""
++        if (isGaugeHex(name))
++            return name
++        return typeof name === "string" && Object.prototype.hasOwnProperty.call(set, name) ? set[name] : ""
+     }
+-    // A name as the picker shows it, in the palette's look (Dark's when Night is on)
++    // A name as the picker shows it, in the palette's look (Dark's when Night
++    // is on); a custom color shows as itself
+     function gaugeSwatch(name) {
++        if (isGaugeHex(name))
++            return name
+         const set = gaugePalettes[active] ?? gaugePalettes[nightActive ? "dark" : active]
+         return set !== undefined && Object.prototype.hasOwnProperty.call(set, name) ? set[name] : "transparent"
+     }
++    // WCAG's contrast of a "#rrggbb" against the look's surface (Dark's at
++    // Night): below 3 a gauge in it is hard to read, which the picker says
++    function gaugeContrast(hex) {
++        const lin = v => v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)
++        const lum = c => 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
++        const a = lum(Qt.color(hex)), b = lum(Qt.color(palettes[nightActive ? "dark" : active].surface))
++        return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
++    }
+ 
+     readonly property color bg:             colors.bg
+     readonly property color surface:        colors.surface

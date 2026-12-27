@@ -1,0 +1,446 @@
+diff --git a/core/src/request_engine_declared.h b/core/src/request_engine_declared.h
+index ab07a7b05..d0da41602 100644
+--- a/core/src/request_engine_declared.h
++++ b/core/src/request_engine_declared.h
+@@ -11,6 +11,17 @@ inline bool ecuio_engine_declared_wanted(const ecuio_engine_channel& ch)
+            (ch.reasons & ECUIO_ENGINE_REASON_READ) != 0;
+ }
+ 
++inline void ecuio_engine_declared_let_go(ecuio_engine_channel& ch)
++{
++    if (ch.session_source == ECUIO_SESSION_SOURCE_SET) {
++        ch.session_asked = 0;
++        ch.session_source = ECUIO_SESSION_SOURCE_NONE;
++        ch.obd_out = false;
++        ch.retry_us = 0;
++        ch.reentry = ECUIO_ENGINE_REENTRY_NONE;
++    }
++}
++
+ /* Channel c's declared session follows what is read on it: asked when a
+  * signal on it is, given up when none is (an entered one leaves by
+  * ecuio_engine_declared_leave_due). A refusal stands; the URI's session
+@@ -32,8 +43,7 @@ inline void ecuio_engine_session_follow(ecuio_request_engine* e, uint32_t c)
+                !ch.sessioning &&
+                (ch.session_step == ECUIO_SESSION_STATE_ENTERING ||
+                 ch.session_step == ECUIO_SESSION_STATE_UNANSWERED)) {
+-        ch.session_asked = 0;
+-        ch.session_source = ECUIO_SESSION_SOURCE_NONE;
++        ecuio_engine_declared_let_go(ch);
+         ecuio_engine_session_step(ch, ECUIO_SESSION_STATE_NOT_ASKED);
+         ++ch.generation;
+     }
+@@ -64,14 +74,6 @@ inline void ecuio_engine_session_allow(ecuio_request_engine* e, uint32_t c,
+     ++ch.generation;
+ }
+ 
+-inline void ecuio_engine_declared_let_go(ecuio_engine_channel& ch)
+-{
+-    if (ch.session_source == ECUIO_SESSION_SOURCE_SET) {
+-        ch.session_asked = 0;
+-        ch.session_source = ECUIO_SESSION_SOURCE_NONE;
+-    }
+-}
+-
+ inline void ecuio_engine_sessions_follow(ecuio_request_engine* e)
+ {
+     for (uint32_t c = 0; c < e->chan_count; ++c) {
+@@ -96,4 +98,48 @@ inline bool ecuio_engine_declared_leave_due(ecuio_request_engine* e, uint32_t c)
+     return true;
+ }
+ 
++/* Held module c's 10 01 ahead of a front end's OBD item or a clear's
++ * step, into the one-shot; true when it went there */
++inline bool ecuio_engine_obd_leave_due(ecuio_request_engine* e, uint32_t c)
++{
++    ecuio_engine_channel& ch = e->chans[c];
++    if (e->operation_hold || !ecuio_engine_obd_in_session(ch) ||
++        ecuio_engine_obd_waits(ch) || !ecuio_engine_obd_work(ch) ||
++        !ecuio_engine_session_leave(e, c, &ch.once)) {
++        return false;
++    }
++    ch.obd_out = true;
++    ch.sessioning = true;
++    ++ch.generation;
++    return true;
++}
++
++/* Channel c's pass out over (no OBD item or clear step left), or a
++ * clear's retry due: entered again while a signal on it is read, else let
++ * go */
++inline void ecuio_engine_obd_return(ecuio_request_engine* e, uint32_t c,
++                                    int64_t now_us)
++{
++    ecuio_engine_channel& ch = e->chans[c];
++    if (ch.sessioning || ecuio_engine_obd_work(ch)) {
++        return;
++    }
++    ch.obd_leave = false;
++    const bool wanted = ecuio_engine_declared_wanted(ch);
++    if (ch.session_source != ECUIO_SESSION_SOURCE_SET ||
++        (!ch.obd_out &&
++         (ch.retry_us == 0 || (wanted && now_us < ch.retry_us)))) {
++        return;
++    }
++    ch.obd_out = false;
++    ch.retry_us = 0;
++    if (wanted) {
++        ecuio_engine_session_step(ch, ECUIO_SESSION_STATE_ENTERING);
++    } else {
++        ecuio_engine_declared_let_go(ch);
++        ecuio_engine_session_step(ch, ECUIO_SESSION_STATE_NOT_ASKED);
++    }
++    ++ch.generation;
++}
++
+ #endif
+diff --git a/core/src/request_engine_send.h b/core/src/request_engine_send.h
+index 74adc8162..ea0028887 100644
+--- a/core/src/request_engine_send.h
++++ b/core/src/request_engine_send.h
+@@ -114,9 +114,11 @@ inline bool ecuio_engine_due_lead(ecuio_request_engine* e, uint32_t c,
+         *r = ECUIO_ENGINE_NONE; /* nothing but the key, not yet offered */
+         return true;
+     }
++    ecuio_engine_obd_return(e, c, now_us);
+     /* ADR-0060: the entry first; while 10 03 is due nothing else goes */
+     if (ecuio_engine_session_entry_due(e, c, now_us) ||
+-        ecuio_engine_declared_leave_due(e, c)) {
++        ecuio_engine_declared_leave_due(e, c) ||
++        ecuio_engine_obd_leave_due(e, c)) {
+         *r = ECUIO_ENGINE_ONCE;
+         return true;
+     }
+@@ -162,6 +164,9 @@ inline void ecuio_engine_take_clear(ecuio_engine_channel& ch, uint32_t c)
+     } else {
+         ch.once.bytes[0] = ECUIO_CLEAR_SERVICE;
+         ch.once.len = 1;
++        if (ch.obd_out) {
++            ch.reentry = ECUIO_ENGINE_REENTRY_CLEAR;
++        }
+     }
+     ch.once.channel = static_cast<uint8_t>(c);
+     ch.clearing = true;
+@@ -185,16 +190,19 @@ inline void ecuio_engine_take_ident_at(ecuio_request_engine* e, uint32_t c,
+     ch.scan_turn = false;
+ }
+ 
+-/* The next identification item into channel c's one-shot: false when
+- * none was unasked */
+-inline bool ecuio_engine_take_ident(ecuio_request_engine* e, uint32_t c)
++/* The next identification item into channel c's one-shot, but OBD's
++ * services when skip_obd: false when none was unasked */
++inline bool ecuio_engine_take_ident(ecuio_request_engine* e, uint32_t c,
++                                    bool skip_obd = false)
+ {
+-    const int32_t i = ecuio_engine_ident_next(e, c);
++    const int32_t i = ecuio_engine_ident_next(e, c, skip_obd);
+     if (i >= 0) {
+         ecuio_engine_take_ident_at(e, c, static_cast<uint32_t>(i));
+         return true;
+     }
+-    e->chans[c].ident_pending = 0; /* the count had drifted; none unasked */
++    if (!skip_obd) {
++        e->chans[c].ident_pending = 0; /* the count had drifted */
++    }
+     return false;
+ }
+ 
+@@ -298,13 +306,16 @@ inline int32_t ecuio_engine_due_once(ecuio_request_engine* e, uint32_t c)
+         ecuio_engine_take_clear(ch, c);
+         return ECUIO_ENGINE_ONCE;
+     }
+-    if (ch.ident_pending > 0 && once_turn && ecuio_engine_take_ident(e, c)) {
++    const bool waits = ecuio_engine_obd_waits(ch);
++    if (ch.ident_pending > 0 && once_turn &&
++        ecuio_engine_take_ident(e, c, waits)) {
+         return ECUIO_ENGINE_ONCE;
+     }
+-    if (ch.diag_pending > 0 && once_turn) {
++    if (ecuio_engine_diag_due(ch) && once_turn) {
+         ecuio_engine_diag_skip_unsupported(e, c);
+     }
+-    if (ch.diag_pending > 0 && once_turn && ecuio_engine_take_diag(e, c)) {
++    if (ecuio_engine_diag_due(ch) && once_turn &&
++        ecuio_engine_take_diag(e, c)) {
+         return ECUIO_ENGINE_ONCE;
+     }
+     if (once_turn && ecuio_talk_turn(ch.talk, false, ch.scan_pending > 0)) {
+@@ -410,6 +421,19 @@ inline int32_t ecuio_engine_due_visit(ecuio_request_engine* e, uint32_t c,
+     return ECUIO_ENGINE_NONE;
+ }
+ 
++/* Closing module c's 10 01 into the one-shot, when it owes one */
++inline bool ecuio_engine_closing_leave(ecuio_request_engine* e, uint32_t c)
++{
++    ecuio_engine_channel& ch = e->chans[c];
++    if (!ecuio_engine_closing_leaves(e, ch) ||
++        !ecuio_engine_session_leave(e, c, &ch.once)) {
++        return false;
++    }
++    ecuio_engine_declared_let_go(ch);
++    ch.sessioning = true;
++    return true;
++}
++
+ /* due for a module that isn't open: a closing one finishes what it began
+  * (a one-shot already in, a clear's next step, the diagnostics read's
+  * next item), then leaves its session (10 01); nothing else, and nothing
+@@ -425,6 +449,10 @@ inline int32_t ecuio_engine_due_closing(ecuio_request_engine* e, uint32_t c,
+     if (ch.diagnosing || ch.clearing || ch.sessioning) {
+         return ECUIO_ENGINE_ONCE;
+     }
++    if (ch.session_source == ECUIO_SESSION_SOURCE_SET &&
++        ecuio_engine_closing_leave(e, c)) {
++        return ECUIO_ENGINE_ONCE; /* ahead of its clear and its read */
++    }
+     if (ecuio_engine_clear_asks(ch)) {
+         ecuio_engine_take_clear(ch, c);
+         return ECUIO_ENGINE_ONCE;
+@@ -435,13 +463,8 @@ inline int32_t ecuio_engine_due_closing(ecuio_request_engine* e, uint32_t c,
+     if (ch.diag_pending > 0 && ecuio_engine_take_diag(e, c)) {
+         return ECUIO_ENGINE_ONCE;
+     }
+-    if (ecuio_engine_closing_leaves(e, ch) &&
+-        ecuio_engine_session_leave(e, c, &ch.once)) {
+-        ecuio_engine_declared_let_go(ch);
+-        ch.sessioning = true;
+-        return ECUIO_ENGINE_ONCE;
+-    }
+-    return ECUIO_ENGINE_NONE;
++    return ecuio_engine_closing_leave(e, c) ? ECUIO_ENGINE_ONCE
++                                            : ECUIO_ENGINE_NONE;
+ }
+ 
+ /* The driver's check (ecuio_engine_ask_check), once: its row, else
+@@ -493,6 +516,26 @@ inline int32_t ecuio_engine_due_rotation(ecuio_request_engine* e, uint32_t c,
+     return asked;
+ }
+ 
++/* due for open module c out of its declared session: a clear's
++ * request, identification and diagnostics items alone, its rows waiting */
++inline int32_t ecuio_engine_due_obd(ecuio_request_engine* e, uint32_t c)
++{
++    ecuio_engine_channel& ch = e->chans[c];
++    if (ecuio_engine_clear_asks(ch)) {
++        ecuio_engine_take_clear(ch, c);
++        return ECUIO_ENGINE_ONCE;
++    }
++    if (ch.ident_pending > 0 && ecuio_engine_take_ident(e, c)) {
++        return ECUIO_ENGINE_ONCE;
++    }
++    if (ch.diag_pending > 0) {
++        ecuio_engine_diag_skip_unsupported(e, c);
++    }
++    return ch.diag_pending > 0 && ecuio_engine_take_diag(e, c)
++               ? ECUIO_ENGINE_ONCE
++               : ECUIO_ENGINE_NONE;
++}
++
+ /* What channel c sends next: ECUIO_ENGINE_ONCE for an identification
+  * item, a diagnostics item, a clear's request or a scanned DID already
+  * in the one-shot (its write failed), then for a key, and nothing more
+@@ -531,6 +574,9 @@ inline int32_t ecuio_engine_due(ecuio_request_engine* e, uint32_t c,
+     if (held) {
+         ecuio_engine_quiet_settle(e, c);
+     }
++    if (ecuio_engine_obd_holds(e->chans[c])) {
++        return ecuio_engine_due_obd(e, c);
++    }
+     r = ecuio_engine_due_once(e, c);
+     if (r != ECUIO_ENGINE_NONE) {
+         return r;
+@@ -582,8 +628,8 @@ inline int32_t ecuio_engine_due_session(ecuio_request_engine* e, uint32_t c,
+  * focus's wait between sweeps doesn't hold back. */
+ inline bool ecuio_engine_once_waiting(const ecuio_engine_channel& ch)
+ {
+-    return ch.walking || ch.scan_pending > 0 || ch.ident_pending > 0 ||
+-           ch.diag_pending > 0 || ecuio_engine_clear_asks(ch) ||
++    return ch.walking || ch.scan_pending > 0 || ecuio_engine_ident_due(ch) ||
++           ecuio_engine_diag_due(ch) || ecuio_engine_clear_asks(ch) ||
+            ch.identifying || ch.diagnosing || ch.scanning || ch.clearing ||
+            ch.sessioning || ch.session_step == ECUIO_SESSION_STATE_ENTERING ||
+            ch.talk.offered || ch.talk.out;
+@@ -640,8 +686,8 @@ inline int64_t ecuio_engine_limited_in_us(const ecuio_request_engine* e,
+ inline bool ecuio_engine_asks_more(const ecuio_engine_channel& ch, bool items)
+ {
+     return ch.requests > 0 || items || ch.scan_pending > 0 ||
+-           ch.ident_pending > 0 || ch.diag_pending > 0 || ch.walking ||
+-           ch.talk.offered || ecuio_engine_clear_asks(ch);
++           ecuio_engine_ident_due(ch) || ecuio_engine_diag_due(ch) ||
++           ch.walking || ch.talk.offered || ecuio_engine_clear_asks(ch);
+ }
+ 
+ /* The same under an operation's hold: a talk offered, or a one-shot taken
+@@ -652,6 +698,17 @@ inline bool ecuio_engine_hold_asks(const ecuio_engine_channel& ch)
+            ch.scanning || ch.clearing || ch.sessioning;
+ }
+ 
++/* When open module ch out of its declared session next sends: an item or
++ * its return at its floor, else a clear's retry */
++inline int64_t ecuio_engine_obd_at_us(const ecuio_engine_channel& ch)
++{
++    if (ecuio_engine_clear_asks(ch) || ch.ident_pending > 0 ||
++        ch.diag_pending > 0 || (ch.obd_out && !ecuio_engine_obd_work(ch))) {
++        return ch.next_send_us;
++    }
++    return ch.retry_us != 0 ? ch.retry_us : INT64_MAX;
++}
++
+ /* next_event_us's moment for open module ch: its reply's deadline, else
+  * its next send behind the sweep floor, the quiet pace, the session's
+  * keepalive and the key's hold (window: its key's window is open) */
+@@ -663,6 +720,9 @@ inline int64_t ecuio_engine_open_at_us(const ecuio_request_engine* e,
+         return window && ch.deadline_us == INT64_MAX ? ch.key.until_us
+                                                      : ch.deadline_us;
+     }
++    if (ecuio_engine_obd_holds(ch) && !e->operation_hold) {
++        return ecuio_engine_obd_at_us(ch);
++    }
+     int64_t at = ch.next_send_us;
+     if (e->min_sweep_us > 0 && !ecuio_engine_once_waiting(ch) &&
+         ch.next_sweep_us > at) {
+diff --git a/core/src/request_engine_state.h b/core/src/request_engine_state.h
+index d3d570144..6620ea72a 100644
+--- a/core/src/request_engine_state.h
++++ b/core/src/request_engine_state.h
+@@ -101,6 +101,11 @@ static_assert(ECUIO_ENGINE_S3_US - ECUIO_ENGINE_S3_MARGIN_US <
+ constexpr int64_t ECUIO_ENGINE_LOSS_WINDOW_US =
+     int64_t{ECUIO_SESSION_LOSS_WINDOW_MS} * 1000;
+ 
++constexpr int64_t ECUIO_ENGINE_REENTRY_RETRY_US = 2000000;
++constexpr uint8_t ECUIO_ENGINE_REENTRY_NONE = 0;
++constexpr uint8_t ECUIO_ENGINE_REENTRY_CLEAR = 1;
++constexpr uint8_t ECUIO_ENGINE_REENTRY_RETRIED = 2;
++
+ /* A count that stops at the ABI's 65535 */
+ inline void ecuio_engine_count16(uint16_t& n)
+ {
+@@ -373,6 +378,9 @@ struct ecuio_engine_channel {
+     bool sessioning = false;
+     bool session_fresh = false;
+     bool refused_own = false;
++    bool obd_leave = false; /* OBD items that go outside the session */
++    bool obd_out = false;   /* left the declared session for OBD items */
++    uint8_t reentry = ECUIO_ENGINE_REENTRY_NONE;
+     /* The channel's requests go to a functional address (0x7DF,
+      * 0x18DB33F1), which every module hears: it sends nothing while any
+      * channel's window is open, and never a seed, a key or a talk longer
+@@ -387,6 +395,7 @@ struct ecuio_engine_channel {
+     uint32_t refused_losses = 0;  /* 7E or 7F re-entries in this window */
+     int64_t loss_window_us = 0;   /* when that window started */
+     int64_t last_sent_us = 0;
++    int64_t retry_us = 0; /* a clear's refused re-entry is asked again then */
+     /* The key's window (request_talk.h): while it is open the channel
+      * sends only a key */
+     ecuio_key_window key;
+@@ -425,17 +434,6 @@ inline uint8_t ecuio_engine_session_sub(const ecuio_engine_channel& ch)
+     return ch.handed ? ECUIO_SESSION_EXTENDED : ch.session_asked;
+ }
+ 
+-/* Why channel ch's declared session isn't in force now */
+-inline uint8_t ecuio_engine_session_idle(const ecuio_engine_channel& ch)
+-{
+-    if (!ch.session_declared) {
+-        return ch.session_idle;
+-    }
+-    return ch.session_source == ECUIO_SESSION_SOURCE_NONE
+-               ? uint8_t{ECUIO_SESSION_IDLE_NOT_READ}
+-               : uint8_t{ECUIO_SESSION_IDLE_NONE};
+-}
+-
+ /* Sets channel ch's session step. A key's window lasts only while the
+  * session is entered: every other step ends it (request_talk.h). */
+ inline void ecuio_engine_session_step(ecuio_engine_channel& ch, uint8_t step)
+@@ -598,6 +596,91 @@ inline bool ecuio_engine_clear_asks(const ecuio_engine_channel& ch)
+            ch.clear_step == ECUIO_CLEAR_STEP_CLEAR;
+ }
+ 
++inline bool ecuio_engine_obd_service(uint8_t sid)
++{
++    return sid >= 0x01 && sid <= 0x0A;
++}
++
++/* Whether channel ch has an identification item unasked of OBD's
++ * services (obd) or of another */
++inline bool ecuio_engine_ident_unasked(const ecuio_engine_channel& ch, bool obd)
++{
++    for (uint32_t i = 0; i < ch.ident_count; ++i) {
++        if (ch.ident[i].outcome == ECUIO_IDENTITY_UNASKED &&
++            ecuio_engine_obd_service(ch.ident[i].request[0]) == obd) {
++            return true;
++        }
++    }
++    return false;
++}
++
++/* Whether channel ch has an OBD-service item unsettled or a clear's step
++ * on it */
++inline bool ecuio_engine_obd_work(const ecuio_engine_channel& ch)
++{
++    return ecuio_engine_clear_on(ch) || ch.clearing || ch.diag_pending > 0 ||
++           ch.diagnosing ||
++           (ch.identifying &&
++            ecuio_engine_obd_service(ch.ident[ch.ident_index].request[0])) ||
++           ecuio_engine_ident_unasked(ch, true);
++}
++
++inline bool ecuio_engine_obd_in_session(const ecuio_engine_channel& ch)
++{
++    return ch.session_source == ECUIO_SESSION_SOURCE_SET && !ch.handed &&
++           ch.session_step == ECUIO_SESSION_STATE_ENTERED;
++}
++
++/* Whether channel ch's OBD items go outside its declared session: an
++ * open's, a front end's or a clear's. Core's own re-asks wait in it for
++ * its next pass out. */
++inline bool ecuio_engine_obd_forced(const ecuio_engine_channel& ch)
++{
++    return ch.obd_leave || ecuio_engine_clear_on(ch);
++}
++
++inline bool ecuio_engine_obd_waits(const ecuio_engine_channel& ch)
++{
++    return ecuio_engine_obd_in_session(ch) && !ecuio_engine_obd_forced(ch);
++}
++
++/* Whether channel ch's rows wait, neither asked nor dropped, while it is
++ * out of its declared session for OBD items or a clear's re-entry */
++inline bool ecuio_engine_obd_holds(const ecuio_engine_channel& ch)
++{
++    return ch.session_source == ECUIO_SESSION_SOURCE_SET && !ch.handed &&
++           (ch.obd_out || ch.retry_us != 0 ||
++            (ch.session_step == ECUIO_SESSION_STATE_ENTERING &&
++             ecuio_engine_obd_forced(ch) && ecuio_engine_obd_work(ch)));
++}
++
++inline bool ecuio_engine_ident_due(const ecuio_engine_channel& ch)
++{
++    return ch.ident_pending > 0 && (!ecuio_engine_obd_waits(ch) ||
++                                    ecuio_engine_ident_unasked(ch, false));
++}
++
++inline bool ecuio_engine_diag_due(const ecuio_engine_channel& ch)
++{
++    return ch.diag_pending > 0 && !ecuio_engine_obd_waits(ch);
++}
++
++/* Why channel ch's declared session isn't in force now */
++inline uint8_t ecuio_engine_session_idle(const ecuio_engine_channel& ch)
++{
++    if (!ch.session_declared) {
++        return ch.session_idle;
++    }
++    if (ch.session_source == ECUIO_SESSION_SOURCE_NONE) {
++        return uint8_t{ECUIO_SESSION_IDLE_NOT_READ};
++    }
++    if (ch.retry_us != 0) {
++        return uint8_t{ECUIO_SESSION_IDLE_RETRY};
++    }
++    return ecuio_engine_obd_holds(ch) ? uint8_t{ECUIO_SESSION_IDLE_OBD_ITEM}
++                                      : uint8_t{ECUIO_SESSION_IDLE_NONE};
++}
++
+ /* Whether request r is asked in the rotation: not dropped by the probe
+  * and not parked by a focus (ADR-0056 section 2) */
+ inline bool ecuio_engine_in_rotation(const ecuio_request& r)

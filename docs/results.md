@@ -143,6 +143,16 @@ Two bugs carry most of the recall, the hardcoded 8-byte decode (28 of
 never stored. Thread confusion is 62 of the 171 false blockers. Five
 runs per fixture land within 1 point and 0.01 of the 35-run values.
 
+Corpus v4 is a second held-out set beside v3: 59 known bugs in 57
+forward diffs, mined by script from Havne's merged history. A fix
+commit that changes a test names the bug, and blame of the lines it
+replaced, at its parent, names the commit that brought the bug in. Two
+hosted models labeled each of 140 candidates alone. A bug is kept only
+when both call it real, both find it in the earlier diff and both name
+the same class; the other 81 are listed with their labels. No local
+reader runs on it and nothing is fitted to it. The notes of
+[its manifest](fixtures/corpus_v4.json) give the rules.
+
 ## Levers that did not ship
 
 Each was registered with a prediction and a ship rule and failed it;

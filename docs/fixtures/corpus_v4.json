@@ -1,0 +1,4124 @@
+{
+  "version": 4,
+  "built": "2026-12-26",
+  "source_repo": "https://github.com/erickramer42/havne",
+  "notes": [
+    "Corpus v4 is a second held-out set for the local reader, like v3: no local reader runs on it and no prompt, pack or judge change is fitted to it. A script mined it from Havne's merged history, read-only, with no build.",
+    "A candidate is a commit whose subject starts with fix and that changes a test and one to eight source files. The code lines its source diff replaces (or, when it replaces none, the lines next to what it adds) are blamed at its parent, following moves and copies. The commit that wrote the most of them, and at least four in ten, is the introducing commit, and the fixture is that commit's forward diff (git diff <commit>^ <commit>).",
+    "Left out before any label ('mined'): a fix or an introducing commit that corpus v1, v2 or v3, the m67 candidates, the judge or red-team cases, the Havne profile's prompts or a pack extractor names; a fix with no one introducing commit; a diff over 24000 characters even when scoped to the files that hold the bug.",
+    "Each diff excludes tests (any tests or test folder), docs/, *.md, changelog.d/ and verification/. The proposal is the commit's own subject line. base_rev is the tree the diff applies to and post_rev is the commit.",
+    "Two hosted models ('labelers') each read the numbered diff, the fix's message, its source diff and part of its tests, alone and with no tools. Each said whether the fix corrects a real defect, whether the earlier diff's added lines bring it in, and which class ('classes') it is. A bug is kept when both say yes to both and name the same class; every other candidate is in 'left_out' with both labels.",
+    "A kept bug's id, summary, line and symbols are those of the first labeler whose line is an added line of the diff. 'line' is the line in the file at post_rev, 'fixed_by' is the fix commit, and 'blame' says whether the fix replaced the introducing commit's lines or added code adjacent to them.",
+    "No index is committed, at about 1.2 MB each: before a run, build a fixture's repo_context.json with orchestrator.py --index <a Havne checkout at base_rev> --no-llm --index-out <the fixture's index path>."
+  ],
+  "labelers": [
+    "claude-opus-5-5",
+    "claude-sonnet-5-5"
+  ],
+  "classes": {
+    "missing-case": "an input, state or event the code does not handle at all",
+    "boundary": "an off-by-one, a limit, a length, a range or an overflow judged wrongly",
+    "effect-ordering": "the right steps in the wrong order on one thread",
+    "concurrency": "a data race, a thread-ownership or a lifetime fault between threads",
+    "stale-data": "state kept, reused or not reset after it stopped being true",
+    "fail-open": "a failure, a refusal or an error taken as success or dropped",
+    "skipped-path": "a path that goes around a step every path must take",
+    "wrong-value": "a wrong constant, unit, variable, operator or condition",
+    "ordering-key": "items ordered, compared or chosen by the wrong key",
+    "key-collision": "two different things stored or looked up under one key"
+  },
+  "mined": {
+    "commits": 3502,
+    "fix_commits": 900,
+    "candidates": 370,
+    "labeled": 140,
+    "dropped_before_labels": {
+      "no source file or more than eight": 141,
+      "fix named in this repository": 74,
+      "blames to a commit named in this repository": 71,
+      "fix changes no test": 108,
+      "no one introducing commit": 36,
+      "introducing diff over the size cap": 80,
+      "introducing commit is not a code change": 11,
+      "no blamed code line": 7,
+      "introducing commit not on the main line": 2
+    }
+  },
+  "fixtures": [
+    {
+      "id": "clearing_warns_22cc2cd",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "22cc2cd",
+      "subject": "feat(ui): clearing warns about a running engine and asks once more while moving",
+      "base_rev": "22858be",
+      "post_rev": "22cc2cd",
+      "scope": [
+        "app/sessionbridge.cpp"
+      ],
+      "diff": "docs/fixtures/corpus_v4/clearing_warns_22cc2cd/change.diff",
+      "index": "docs/fixtures/corpus_v4/clearing_warns_22cc2cd/repo_context.json",
+      "proposal": "feat(ui): clearing warns about a running engine and asks once more while moving",
+      "known_bugs": [
+        {
+          "id": "clear_log_speed_ignores_unit_system",
+          "summary": "channelClearText formats the clear's vehicle speed as raw km/h in the log lines (\"cleared (… 48 km/h)\", \"not sent: moving (48 km/h)\"), ignoring the user's unit system, so imperial users see km/h while the page and clearMovingSpeed show mph.",
+          "file": "app/sessionbridge.cpp",
+          "line": 2905,
+          "class": "wrong-value",
+          "symbols": [
+            "channelClearText",
+            "clear_kmh",
+            "ECUIO_CLEAR_MOVING",
+            "km/h",
+            "kmh_read"
+          ],
+          "fixed_by": "05f52e8",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "wrong-value"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "wrong-value"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff, scoped to the files that hold the bug."
+    },
+    {
+      "id": "viewer_frames_a8f3c9a",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "a8f3c9a",
+      "subject": "feat(ui): the viewer's Frames view",
+      "base_rev": "adee410",
+      "post_rev": "a8f3c9a",
+      "scope": [
+        "app/qml/FrameTable.qml"
+      ],
+      "diff": "docs/fixtures/corpus_v4/viewer_frames_a8f3c9a/change.diff",
+      "index": "docs/fixtures/corpus_v4/viewer_frames_a8f3c9a/repo_context.json",
+      "proposal": "feat(ui): the viewer's Frames view",
+      "known_bugs": [
+        {
+          "id": "hidden_table_binds_live_rows",
+          "summary": "The ListView binds table.frames unconditionally, so a hidden table still creates and destroys a delegate for every live frame. With Android accessibility on, each destroyed row label rebuilds a node on the main thread and the app hangs.",
+          "file": "app/qml/FrameTable.qml",
+          "line": 102,
+          "class": "missing-case",
+          "symbols": [
+            "model: table.frames",
+            "frameList",
+            "delegate",
+            "Label",
+            "table.live"
+          ],
+          "fixed_by": "08a8876",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "missing-case"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "missing-case"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff, scoped to the files that hold the bug."
+    },
+    {
+      "id": "open_log_6a80154",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "6a80154",
+      "subject": "feat(ui): open the Log from Settings and from a failed connect",
+      "base_rev": "42666ea",
+      "post_rev": "6a80154",
+      "scope": "all source",
+      "diff": "docs/fixtures/corpus_v4/open_log_6a80154/change.diff",
+      "index": "docs/fixtures/corpus_v4/open_log_6a80154/repo_context.json",
+      "proposal": "feat(ui): open the Log from Settings and from a failed connect",
+      "known_bugs": [
+        {
+          "id": "log_summary_takes_display_lines",
+          "summary": "The Settings Log row's summary takes every Bridge logMessage as the newest activity, including the display's inset/screen lines. Those lines arrive after a connect, so the row shows screen geometry instead of the session event.",
+          "file": "app/qml/SettingsPage.qml",
+          "line": 853,
+          "class": "missing-case",
+          "symbols": [
+            "lastActivity",
+            "onLogMessage",
+            "Bridge",
+            "Connections",
+            "summary: lastActivity"
+          ],
+          "fixed_by": "0903379",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "missing-case"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "missing-case"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff."
+    },
+    {
+      "id": "judge_saved_a9709b1",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "a9709b1",
+      "subject": "feat(bridge): judge the saved conditions in each session",
+      "base_rev": "9d513a1",
+      "post_rev": "a9709b1",
+      "scope": [
+        "app/sessionbridge.cpp"
+      ],
+      "diff": "docs/fixtures/corpus_v4/judge_saved_a9709b1/change.diff",
+      "index": "docs/fixtures/corpus_v4/judge_saved_a9709b1/repo_context.json",
+      "proposal": "feat(bridge): judge the saved conditions in each session",
+      "known_bugs": [
+        {
+          "id": "apply_term_reentrant_attach_frees_slots",
+          "summary": "flushConditions calls m_conditionModel->applyTerm while it is still walking the staged slot vector. applyTerm emits dataChanged, and a handler that saves the conditions re-attaches, which reassigns that vector under the loop and leaves the old set's terms applied to the new set's rows.",
+          "file": "app/sessionbridge.cpp",
+          "line": 4562,
+          "class": "effect-ordering",
+          "symbols": [
+            "applyTerm",
+            "flushConditions",
+            "attachConditions",
+            "prepareConditionStaging",
+            "m_conditionStaging"
+          ],
+          "fixed_by": "0c3844c",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "effect-ordering"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "effect-ordering"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff, scoped to the files that hold the bug."
+    },
+    {
+      "id": "core_judges_a6ee64c",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "a6ee64c",
+      "subject": "feat(core): core judges unsupported signals, the VIN and the PID count",
+      "base_rev": "955e15a",
+      "post_rev": "a6ee64c",
+      "scope": [
+        "core/src/pid_support.h"
+      ],
+      "diff": "docs/fixtures/corpus_v4/core_judges_a6ee64c/change.diff",
+      "index": "docs/fixtures/corpus_v4/core_judges_a6ee64c/repo_context.json",
+      "proposal": "feat(core): core judges unsupported signals, the VIN and the PID count",
+      "known_bugs": [
+        {
+          "id": "chain_end_pids_not_marked_unsupported",
+          "summary": "ecuio_pid_marked_unsupported returns false for any PID whose range bitmap was never answered, even when the walk completed and the last answered bitmap's link bit is clear. J1979 reads that as every later PID unsupported, so those signals are never listed and wait forever, even though the request engine already drops them.",
+          "file": "core/src/pid_support.h",
+          "line": 68,
+          "class": "missing-case",
+          "symbols": [
+            "ecuio_pid_marked_unsupported",
+            "s.ranges",
+            "range",
+            "pid_bitmap",
+            "ecuio_unsupported_signals"
+          ],
+          "fixed_by": "0cb9232",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "missing-case"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "missing-case"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff, scoped to the files that hold the bug."
+    },
+    {
+      "id": "read_vehicle_adad8d0",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "adad8d0",
+      "subject": "feat(bridge): read a vehicle's picks together",
+      "base_rev": "1f0f3c5",
+      "post_rev": "adad8d0",
+      "scope": [
+        "app/bridge_together.cpp"
+      ],
+      "diff": "docs/fixtures/corpus_v4/read_vehicle_adad8d0/change.diff",
+      "index": "docs/fixtures/corpus_v4/read_vehicle_adad8d0/repo_context.json",
+      "proposal": "feat(bridge): read a vehicle's picks together",
+      "known_bugs": [
+        {
+          "id": "retired_set_freed_while_worker_decodes",
+          "summary": "releaseTogether decides which retired merged set is still in use from m_session and the m_connecting/m_disconnecting flags, but a disconnect clears m_session before setting m_disconnecting and a sync connect never sets m_connecting. A vehicleSet in those gaps frees a merged set a worker thread still decodes with.",
+          "file": "app/bridge_together.cpp",
+          "line": 359,
+          "class": "concurrency",
+          "symbols": [
+            "releaseTogether",
+            "m_disconnecting",
+            "m_connecting",
+            "m_session",
+            "ecuio_session_signal_set"
+          ],
+          "fixed_by": "0d02f21",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "concurrency"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "concurrency"
+            }
+          }
+        },
+        {
+          "id": "together_cache_key_omits_own_variant",
+          "summary": "keyOf builds the together cache key from obd2, profiles with hashes and missing picks but not the own variant, while mergedAnswer marks parts with own flags. The same picks with a different own return the cached answer carrying the first call's own flags.",
+          "file": "app/bridge_together.cpp",
+          "line": 232,
+          "class": "key-collision",
+          "symbols": [
+            "keyOf",
+            "m_together.key",
+            "own",
+            "vehicleSet",
+            "partsOf"
+          ],
+          "fixed_by": "5a1ecf2",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "key-collision"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "key-collision"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff, scoped to the files that hold the bug."
+    },
+    {
+      "id": "advance_closing_6fd9e6f",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "6fd9e6f",
+      "subject": "feat(core): advance the closing on each module's answers",
+      "base_rev": "012c8ba",
+      "post_rev": "6fd9e6f",
+      "scope": [
+        "core/src/core_operation.cpp",
+        "core/src/operation_session.h",
+        "core/src/request_operation_closing_modules.h"
+      ],
+      "diff": "docs/fixtures/corpus_v4/advance_closing_6fd9e6f/change.diff",
+      "index": "docs/fixtures/corpus_v4/advance_closing_6fd9e6f/repo_context.json",
+      "proposal": "feat(core): advance the closing on each module's answers",
+      "known_bugs": [
+        {
+          "id": "refused_wake_treated_as_unheard",
+          "summary": "A module's 10 01 wake result is classed as woken only when answered. A refusal, which shows the module is running, marks it passive, and an unanswered wake is never re-sent, so the clear waits out the whole closing ceiling instead of following promptly.",
+          "file": "core/src/request_operation_closing_modules.h",
+          "line": 60,
+          "class": "wrong-value",
+          "symbols": [
+            "closing_module_told",
+            "closing_next::passive",
+            "ecuio_talk_end::answered",
+            "closing_wake",
+            "closing_ceiling_us"
+          ],
+          "fixed_by": "0d6e297",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "wrong-value"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "wrong-value"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff, scoped to the files that hold the bug."
+    },
+    {
+      "id": "add_settings_b6d97e6",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "b6d97e6",
+      "subject": "feat(ui): add Settings' Alerts page and a gauge's Alert",
+      "base_rev": "8182e5a",
+      "post_rev": "b6d97e6",
+      "scope": [
+        "app/qml/SettingsAlerts.qml"
+      ],
+      "diff": "docs/fixtures/corpus_v4/add_settings_b6d97e6/change.diff",
+      "index": "docs/fixtures/corpus_v4/add_settings_b6d97e6/repo_context.json",
+      "proposal": "feat(ui): add Settings' Alerts page and a gauge's Alert",
+      "known_bugs": [
+        {
+          "id": "converted_level_shown_three_decimals",
+          "summary": "The Alerts list shows a unit-converted level with shownNumber's fixed three decimals instead of the signal's own decimals. In imperial units a metric level like 20 km/h reads as 12.427 mph.",
+          "file": "app/qml/SettingsAlerts.qml",
+          "line": 186,
+          "class": "wrong-value",
+          "symbols": [
+            "shownNumber",
+            "toFixed(3)",
+            "Bridge.displayValue",
+            "termWords",
+            "nameOfRefs"
+          ],
+          "fixed_by": "0e96d62",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "wrong-value"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "wrong-value"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff, scoped to the files that hold the bug."
+    },
+    {
+      "id": "write_dump_6fe90fe",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "6fe90fe",
+      "subject": "feat(core): write a dump off the worker and seal it by its checksum",
+      "base_rev": "052856b",
+      "post_rev": "6fe90fe",
+      "scope": [
+        "core/src/operation_sink.cpp"
+      ],
+      "diff": "docs/fixtures/corpus_v4/write_dump_6fe90fe/change.diff",
+      "index": "docs/fixtures/corpus_v4/write_dump_6fe90fe/repo_context.json",
+      "proposal": "feat(core): write a dump off the worker and seal it by its checksum",
+      "known_bugs": [
+        {
+          "id": "equal_copy_name_taken_fails_seal",
+          "summary": "place() treats any refusal of the non-replacing rename as a failure. When a second equal read in the same UTC second already has a file with the identical content-derived name, that file holds the same bytes, yet the seal still fails instead of keeping that file as the copy.",
+          "file": "core/src/operation_sink.cpp",
+          "line": 576,
+          "class": "missing-case",
+          "symbols": [
+            "rename_to",
+            "kSinkFailRename",
+            "partial_",
+            "place",
+            "name_of"
+          ],
+          "fixed_by": "0ebaedf",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "missing-case"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "missing-case"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff, scoped to the files that hold the bug."
+    },
+    {
+      "id": "remove_only_5990233",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "5990233",
+      "subject": "fix(android): remove only the document a failed save's own pick made",
+      "base_rev": "b72796f",
+      "post_rev": "5990233",
+      "scope": [
+        "app/documentpicker.cpp"
+      ],
+      "diff": "docs/fixtures/corpus_v4/remove_only_5990233/change.diff",
+      "index": "docs/fixtures/corpus_v4/remove_only_5990233/repo_context.json",
+      "proposal": "fix(android): remove only the document a failed save's own pick made",
+      "known_bugs": [
+        {
+          "id": "save_mime_type_not_android_csv_type",
+          "summary": "pickSave asks the CREATE_DOCUMENT picker for the app's own table type, text/csv for a .csv. Android lists CSV files as text/comma-separated-values, so the picker grays out every existing CSV and the user cannot pick one to replace.",
+          "file": "app/documentpicker.cpp",
+          "line": 83,
+          "class": "wrong-value",
+          "symbols": [
+            "pickSave",
+            "mimeTypeOf",
+            "m_mimeType",
+            "text/csv",
+            "setType"
+          ],
+          "fixed_by": "109a832",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "wrong-value"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "wrong-value"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff, scoped to the files that hold the bug."
+    },
+    {
+      "id": "strip_chart_c11b87e",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "c11b87e",
+      "subject": "feat(ui): the strip chart maximized, and splitters on Live and the viewer",
+      "base_rev": "2ae2f58",
+      "post_rev": "c11b87e",
+      "scope": "all source",
+      "diff": "docs/fixtures/corpus_v4/strip_chart_c11b87e/change.diff",
+      "index": "docs/fixtures/corpus_v4/strip_chart_c11b87e/repo_context.json",
+      "proposal": "feat(ui): the strip chart maximized, and splitters on Live and the viewer",
+      "known_bugs": [
+        {
+          "id": "double_tap_touch_slop_too_tight",
+          "summary": "The charts and splitters rely on TapHandler's built-in onDoubleTapped, which counts two touches as a double tap only when they land within about 11 px. A thumb's two taps on a phone usually land farther apart, so the maximize toggle and the splitter reset often fail to fire on touch.",
+          "file": "app/qml/LiveViewPage.qml",
+          "line": 430,
+          "class": "boundary",
+          "symbols": [
+            "TapHandler",
+            "onDoubleTapped",
+            "toggleMaximized",
+            "listShare",
+            "chartHeight"
+          ],
+          "fixed_by": "11ed648",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "boundary"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "boundary"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff."
+    },
+    {
+      "id": "tighten_hold_8743629",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "8743629",
+      "subject": "fix(j2534): tighten the hold's silence, held and session rules",
+      "base_rev": "2303f06",
+      "post_rev": "8743629",
+      "scope": "all source",
+      "diff": "docs/fixtures/corpus_v4/tighten_hold_8743629/change.diff",
+      "index": "docs/fixtures/corpus_v4/tighten_hold_8743629/repo_context.json",
+      "proposal": "fix(j2534): tighten the hold's silence, held and session rules",
+      "known_bugs": [
+        {
+          "id": "s3_margin_below_longest_keepalive",
+          "summary": "J2534_HOLD_S3_MARGIN_US is 1 s, so the session gate opens at S3 minus 1 s (4 s). Keep-alives of 4 s or more are therefore let through the hold at their own due time, where they can be lost beside another module's segmented reply.",
+          "file": "core/src/j2534_hold.h",
+          "line": 73,
+          "class": "wrong-value",
+          "symbols": [
+            "J2534_HOLD_S3_MARGIN_US",
+            "1000000",
+            "j2534_hold_session_due",
+            "ECUIO_ENGINE_S3_US",
+            "last_sent_us"
+          ],
+          "fixed_by": "1263f47",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "wrong-value"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "wrong-value"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff."
+    },
+    {
+      "id": "jump_between_120c3b7",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "120c3b7",
+      "subject": "feat(ui): jump between a recording's pulls and cruises in the viewer",
+      "base_rev": "d679a0e",
+      "post_rev": "120c3b7",
+      "scope": [
+        "app/qml/StretchesPanel.qml"
+      ],
+      "diff": "docs/fixtures/corpus_v4/jump_between_120c3b7/change.diff",
+      "index": "docs/fixtures/corpus_v4/jump_between_120c3b7/repo_context.json",
+      "proposal": "feat(ui): jump between a recording's pulls and cruises in the viewer",
+      "known_bugs": [
+        {
+          "id": "unit_change_remakes_cells_empty",
+          "summary": "The fields model binds panel.speedUnit into its entries, so a change of unit system rebuilds the model and the Repeater remakes every cell with an empty field; typed levels are lost and the next Apply sends only what was retyped, dropping the stored levels.",
+          "file": "app/qml/StretchesPanel.qml",
+          "line": 37,
+          "class": "stale-data",
+          "symbols": [
+            "fields",
+            "panel.speedUnit",
+            "fieldRepeater",
+            "fill",
+            "rules"
+          ],
+          "fixed_by": "1389406",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "stale-data"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "stale-data"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff, scoped to the files that hold the bug."
+    },
+    {
+      "id": "ask_quiet_cef01ff",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "cef01ff",
+      "subject": "fix(core): ask a quiet module with no rows and take quiet steps in turn",
+      "base_rev": "5aaa321",
+      "post_rev": "cef01ff",
+      "scope": "all source",
+      "diff": "docs/fixtures/corpus_v4/ask_quiet_cef01ff/change.diff",
+      "index": "docs/fixtures/corpus_v4/ask_quiet_cef01ff/repo_context.json",
+      "proposal": "fix(core): ask a quiet module with no rows and take quiet steps in turn",
+      "known_bugs": [
+        {
+          "id": "quiet_due_only_defers_to_later_channels",
+          "summary": "quiet_due_us makes a held channel wait only when a later-numbered quiet channel's step passed first (&o > &ch), assuming workers scan channels in rising order. ELM327 turns and SocketCAN passes start after the last channel asked, so a quiet module numbered below the live ones keeps losing its slot and is never asked again.",
+          "file": "core/src/request_engine_quiet.h",
+          "line": 201,
+          "class": "wrong-value",
+          "symbols": [
+            "ecuio_engine_quiet_due_us",
+            "&o > &ch",
+            "quiet_next_us",
+            "INT64_MAX",
+            "ecuio_engine_quiet_steps"
+          ],
+          "fixed_by": "170f400",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "wrong-value"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "wrong-value"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff."
+    },
+    {
+      "id": "havne_cli_e8a3449",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "e8a3449",
+      "subject": "feat(cli): havne-cli streams a session as JSON lines",
+      "base_rev": "a2f2568",
+      "post_rev": "e8a3449",
+      "scope": [
+        "cli/main.cpp"
+      ],
+      "diff": "docs/fixtures/corpus_v4/havne_cli_e8a3449/change.diff",
+      "index": "docs/fixtures/corpus_v4/havne_cli_e8a3449/repo_context.json",
+      "proposal": "feat(cli): havne-cli streams a session as JSON lines",
+      "known_bugs": [
+        {
+          "id": "port_line_fixed_buffer_drops_long_paths",
+          "summary": "run_devices builds each port line in a fixed 1024-byte buffer, although it holds the port name, the device path and a URI built from the name, each escaped at up to six bytes per byte. A long or escape-heavy name or device makes finish() fail, and the port line is silently left out of the output.",
+          "file": "cli/main.cpp",
+          "line": 618,
+          "class": "boundary",
+          "symbols": [
+            "char buf[1024]",
+            "cli::Line l(buf, sizeof buf)",
+            "p.device",
+            "p.name",
+            "write_line"
+          ],
+          "fixed_by": "1a077e9",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "boundary"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "boundary"
+            }
+          }
+        },
+        {
+          "id": "replay_early_stop_never_ends_stream",
+          "summary": "For a non-looping replay, the stream loop ends only when `covered` reaches `info.replay_frames`. If the replay worker stops early because the recording changed, the frame count never gets there, and the CLI hangs until it is interrupted.",
+          "file": "cli/main.cpp",
+          "line": 519,
+          "class": "missing-case",
+          "symbols": [
+            "replay_ends",
+            "info.replay_frames",
+            "ecuio_session_get_error_state",
+            "now_error",
+            "reason"
+          ],
+          "fixed_by": "502ae52",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "missing-case"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "missing-case"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff, scoped to the files that hold the bug."
+    },
+    {
+      "id": "keep_firings_c3c73b7",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "c3c73b7",
+      "subject": "fix(bridge): keep the firings of a set replaced mid-session",
+      "base_rev": "f9fa0ef",
+      "post_rev": "c3c73b7",
+      "scope": "all source",
+      "diff": "docs/fixtures/corpus_v4/keep_firings_c3c73b7/change.diff",
+      "index": "docs/fixtures/corpus_v4/keep_firings_c3c73b7/repo_context.json",
+      "proposal": "fix(bridge): keep the firings of a set replaced mid-session",
+      "known_bugs": [
+        {
+          "id": "late_firing_tones_disabled_kept_row",
+          "summary": "A late firing of the set before takes its tone level from the row in the new set that keeps its key. When the edit turned that condition off, toneLevel still answers its alert level, because core keeps a disabled condition's alert block, so the disabled condition sounds.",
+          "file": "app/bridge_conditions.cpp",
+          "line": 454,
+          "class": "missing-case",
+          "symbols": [
+            "rowOfKey",
+            "toneLevel",
+            "kept",
+            "ask",
+            "ConditionModel::Rows::Before"
+          ],
+          "fixed_by": "1a53c93",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "missing-case"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "missing-case"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff."
+    },
+    {
+      "id": "stop_absent_37c25b4",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "37c25b4",
+      "subject": "fix(j2534): stop absent modules holding the bus, and judge a waking one again",
+      "base_rev": "99106ae",
+      "post_rev": "37c25b4",
+      "scope": "all source",
+      "diff": "docs/fixtures/corpus_v4/stop_absent_37c25b4/change.diff",
+      "index": "docs/fixtures/corpus_v4/stop_absent_37c25b4/repo_context.json",
+      "proposal": "fix(j2534): stop absent modules holding the bus, and judge a waking one again",
+      "known_bugs": [
+        {
+          "id": "wake_on_unanswered_row_run",
+          "summary": "j2534_hold_answered treats any run of J2534_HOLD_ASLEEP_MISSES misses as the module asleep and forgets its rows' run-out waits, even when the run is just 8+ rows the module never answers. Those rows are judged long again every lap and hold the bus 100 ms each time.",
+          "file": "core/src/j2534_hold.h",
+          "line": 432,
+          "class": "wrong-value",
+          "symbols": [
+            "j2534_hold_answered",
+            "J2534_HOLD_ASLEEP_MISSES",
+            "ecuio_engine_forget_ran_out",
+            "misses"
+          ],
+          "fixed_by": "1e874dd",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "wrong-value"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "wrong-value"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff."
+    },
+    {
+      "id": "hold_run_f5570b1",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "f5570b1",
+      "subject": "feat(core): hold a run's module after its closing for a plan-set time",
+      "base_rev": "0fd0d61",
+      "post_rev": "f5570b1",
+      "scope": "all source",
+      "diff": "docs/fixtures/corpus_v4/hold_run_f5570b1/change.diff",
+      "index": "docs/fixtures/corpus_v4/hold_run_f5570b1/repo_context.json",
+      "proposal": "feat(core): hold a run's module after its closing for a plan-set time",
+      "known_bugs": [
+        {
+          "id": "closing_hold_ignores_cancel_and_unsent",
+          "summary": "closing_hold only ends early when the hold is done, the hold is zero, the run owns no module, or the module was partly written. A cancelled run, or a closing whose step was never sent, still keeps sending 10 01 for the full closing_hold_ms. An offer that is not taken is also retried on every tick instead of being spaced by kClosingAgainUs.",
+          "file": "core/src/request_operation_closing_modules.h",
+          "line": 439,
+          "class": "missing-case",
+          "symbols": [
+            "closing_hold",
+            "closing_hold_done",
+            "closing_hold_next_us",
+            "offer_talk_to",
+            "closing_ask::hold"
+          ],
+          "fixed_by": "2a3f130",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "missing-case"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "missing-case"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff."
+    },
+    {
+      "id": "leave_declared_c1892c9",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "c1892c9",
+      "subject": "feat(core): leave a declared session for OBD items and enter again after",
+      "base_rev": "ccb6955",
+      "post_rev": "c1892c9",
+      "scope": [
+        "core/src/request_engine_declared.h",
+        "core/src/request_engine_send.h",
+        "core/src/request_engine_state.h"
+      ],
+      "diff": "docs/fixtures/corpus_v4/leave_declared_c1892c9/change.diff",
+      "index": "docs/fixtures/corpus_v4/leave_declared_c1892c9/repo_context.json",
+      "proposal": "feat(core): leave a declared session for OBD items and enter again after",
+      "known_bugs": [
+        {
+          "id": "declared_obd_fields_not_reset_off_set",
+          "summary": "The new obd_out, retry_us and reentry fields are reset only through ecuio_engine_declared_let_go, which runs on some paths only. A conversation's entry, a consent withdrawal or a closing module that owes nothing leaves them set, so ecuio_engine_obd_holds keeps reporting a held module from stale state, and the session's due and urgent times still cut turns for an entry that cannot go.",
+          "file": "core/src/request_engine_state.h",
+          "line": 652,
+          "class": "stale-data",
+          "symbols": [
+            "obd_out",
+            "retry_us",
+            "reentry",
+            "ecuio_engine_obd_holds",
+            "ecuio_engine_declared_let_go"
+          ],
+          "fixed_by": "2aa7d55",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "stale-data"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "stale-data"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff, scoped to the files that hold the bug."
+    },
+    {
+      "id": "list_adapters_3b63eb6",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "3b63eb6",
+      "subject": "feat(ui): list the adapters on Dash's connect list",
+      "base_rev": "e8861ba",
+      "post_rev": "3b63eb6",
+      "scope": "all source",
+      "diff": "docs/fixtures/corpus_v4/list_adapters_3b63eb6/change.diff",
+      "index": "docs/fixtures/corpus_v4/list_adapters_3b63eb6/repo_context.json",
+      "proposal": "feat(ui): list the adapters on Dash's connect list",
+      "known_bugs": [
+        {
+          "id": "connect_adapters_rebuild_device_rows",
+          "summary": "connectAdapters builds its own adapter URIs, titles and kinds from j2534Devices, serialPorts, canInterfaces and bluetoothAdapters by hand, instead of using Connection's device rows. The connect list's rows can then differ from what Connection offers and connects to.",
+          "file": "app/qml/SettingsPage.qml",
+          "line": 1259,
+          "class": "wrong-value",
+          "symbols": [
+            "connectAdapters",
+            "j2534Devices",
+            "bluetoothAdapters",
+            "\"elm327://\"",
+            "\"j2534://\""
+          ],
+          "fixed_by": "2baf763",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "wrong-value"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "wrong-value"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff."
+    },
+    {
+      "id": "ask_every_833fb88",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "833fb88",
+      "subject": "feat(core): ask every channel's rows refused 33 again after any unlock",
+      "base_rev": "6a24cb6",
+      "post_rev": "833fb88",
+      "scope": "all source",
+      "diff": "docs/fixtures/corpus_v4/ask_every_833fb88/change.diff",
+      "index": "docs/fixtures/corpus_v4/ask_every_833fb88/repo_context.json",
+      "proposal": "feat(core): ask every channel's rows refused 33 again after any unlock",
+      "known_bugs": [
+        {
+          "id": "inflight_33_across_unlock_dropped",
+          "summary": "ecuio_engine_rejoin only restores rows already dropped for 33 when an unlock happens. A read sent before another module's unlock but refused 33 after it is dropped for good, and every later unlock, even a second level of a module already open, re-runs the rejoin.",
+          "file": "core/src/request_engine_rotation.h",
+          "line": 126,
+          "class": "missing-case",
+          "symbols": [
+            "ecuio_engine_rejoin",
+            "ECUIO_DROP_ACCESS",
+            "conv_unlock::unlocked",
+            "ECUIO_NRC_SECURITY_ACCESS_DENIED",
+            "word_ended"
+          ],
+          "fixed_by": "2c50f46",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "missing-case"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "missing-case"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff."
+    },
+    {
+      "id": "check_work_9964916",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "9964916",
+      "subject": "feat(python): check and work out an expression through the package",
+      "base_rev": "fbbac3a",
+      "post_rev": "9964916",
+      "scope": "all source",
+      "diff": "docs/fixtures/corpus_v4/check_work_9964916/change.diff",
+      "index": "docs/fixtures/corpus_v4/check_work_9964916/repo_context.json",
+      "proposal": "feat(python): check and work out an expression through the package",
+      "known_bugs": [
+        {
+          "id": "evaluate_accepts_non_finite_values",
+          "summary": "_evaluate converts each given value with float(value) and passes it to core without checking that it is finite. NaN or infinity is fed into the evaluation instead of being refused as a bad value, as havne-cli refuses it.",
+          "file": "python/havne/signals.py",
+          "line": 165,
+          "class": "missing-case",
+          "symbols": [
+            "_evaluate",
+            "float(value)",
+            "inputs[i].value",
+            "ecuio_signal_file_evaluate"
+          ],
+          "fixed_by": "2c794a6",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "missing-case"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "missing-case"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff."
+    },
+    {
+      "id": "open_programming_6ab6ab2",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "6ab6ab2",
+      "subject": "fix(core): open a programming run the way the module's bootloader asks",
+      "base_rev": "a02b37a",
+      "post_rev": "6ab6ab2",
+      "scope": [
+        "core/src/request_operation_steps.h"
+      ],
+      "diff": "docs/fixtures/corpus_v4/open_programming_6ab6ab2/change.diff",
+      "index": "docs/fixtures/corpus_v4/open_programming_6ab6ab2/repo_context.json",
+      "proposal": "fix(core): open a programming run the way the module's bootloader asks",
+      "known_bugs": [
+        {
+          "id": "tried_entry_leaves_without_taking_sessio",
+          "summary": "A failed own programming entry now moves to own_step::tried, and own_leave then sends the leave for that state, but this path never hands or takes the channel's session. ecuio_engine_session_returned finds nothing handed, so the channel keeps ENTERED while the module is back in its default session, and the next run skips 10 03 and fails identification.",
+          "file": "core/src/request_operation_steps.h",
+          "line": 378,
+          "class": "skipped-path",
+          "symbols": [
+            "own_step::tried",
+            "own_leave",
+            "ecuio_engine_session_returned",
+            "ecuio_engine_session_handed"
+          ],
+          "fixed_by": "2d9ff2a",
+          "blame": "adjacent",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "skipped-path"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "skipped-path"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff, scoped to the files that hold the bug."
+    },
+    {
+      "id": "save_report_c4ba99c",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "c4ba99c",
+      "subject": "feat(ui): Save report on Diagnostics and in the log viewer (ADR-0054)",
+      "base_rev": "2b9b988",
+      "post_rev": "c4ba99c",
+      "scope": [
+        "app/healthreport.cpp",
+        "app/healthreport.h",
+        "app/recordingview.cpp"
+      ],
+      "diff": "docs/fixtures/corpus_v4/save_report_c4ba99c/change.diff",
+      "index": "docs/fixtures/corpus_v4/save_report_c4ba99c/repo_context.json",
+      "proposal": "feat(ui): Save report on Diagnostics and in the log viewer (ADR-0054)",
+      "known_bugs": [
+        {
+          "id": "destructor_joins_report_worker_no_cancel",
+          "summary": "RecordingView's destructor joins the health-report worker on the GUI thread, and writeHealthReport offers no way to stop core's export. Quitting the app while a long report runs freezes the UI until the report finishes.",
+          "file": "app/recordingview.cpp",
+          "line": 173,
+          "class": "missing-case",
+          "symbols": [
+            "m_reportWorker",
+            "join",
+            "writeHealthReport",
+            "ecuio_health_export",
+            "~RecordingView"
+          ],
+          "fixed_by": "2f48332",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "missing-case"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "missing-case"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff, scoped to the files that hold the bug."
+    },
+    {
+      "id": "oldest_first_523cf28",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "523cf28",
+      "subject": "fix(ui): oldest-first log follows the tail; drop reports move to the tick",
+      "base_rev": "8470a11",
+      "post_rev": "523cf28",
+      "scope": "all source",
+      "diff": "docs/fixtures/corpus_v4/oldest_first_523cf28/change.diff",
+      "index": "docs/fixtures/corpus_v4/oldest_first_523cf28/repo_context.json",
+      "proposal": "fix(ui): oldest-first log follows the tail; drop reports move to the tick",
+      "known_bugs": [
+        {
+          "id": "newest_first_switch_leaves_view_at_end",
+          "summary": "The order-change handler and jumpToLatest only reposition for oldest-first, by going to the end; when the order switches to newest-first nothing moves the view. A view that was following the tail stays at the bottom, among the oldest rows, and the Latest button is hidden in that order.",
+          "file": "app/qml/LogPage.qml",
+          "line": 136,
+          "class": "missing-case",
+          "symbols": [
+            "onNewestFirstChanged",
+            "tailing",
+            "jumpToLatest",
+            "positionViewAtEnd",
+            "visible: frameList.tailing && !frameList.follow"
+          ],
+          "fixed_by": "30ae9f9",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "missing-case"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "missing-case"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff."
+    },
+    {
+      "id": "time_module_d4e5db8",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "d4e5db8",
+      "subject": "feat(sim): time each module's replies as a car's ECU does",
+      "base_rev": "afd5718",
+      "post_rev": "d4e5db8",
+      "scope": [
+        "core/src/sim_timing.h"
+      ],
+      "diff": "docs/fixtures/corpus_v4/time_module_d4e5db8/change.diff",
+      "index": "docs/fixtures/corpus_v4/time_module_d4e5db8/repo_context.json",
+      "proposal": "feat(sim): time each module's replies as a car's ECU does",
+      "known_bugs": [
+        {
+          "id": "uniform_rounds_to_one_at_max_output",
+          "summary": "The uniform is built from the generator's top 53 bits plus 0.5, times 2^-53. For the largest output, 2^53 - 0.5 is not representable and rounds to 2^53, so u becomes exactly 1.0; inverse_normal(1.0) returns NaN and the draw falls to the 60 s DRAW_MAX_US ceiling.",
+          "file": "core/src/sim_timing.h",
+          "line": 216,
+          "class": "boundary",
+          "symbols": [
+            "x >> 11",
+            "0x1.0p-53",
+            "inverse_normal",
+            "DRAW_MAX_US",
+            "rng()"
+          ],
+          "fixed_by": "3177400",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "boundary"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "boundary"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff, scoped to the files that hold the bug."
+    },
+    {
+      "id": "judge_plugin_db67b7b",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "db67b7b",
+      "subject": "fix(core): judge a plugin's module on a copy and refuse Windows device names",
+      "base_rev": "d3f18df",
+      "post_rev": "db67b7b",
+      "scope": "all source",
+      "diff": "docs/fixtures/corpus_v4/judge_plugin_db67b7b/change.diff",
+      "index": "docs/fixtures/corpus_v4/judge_plugin_db67b7b/repo_context.json",
+      "proposal": "fix(core): judge a plugin's module on a copy and refuse Windows device names",
+      "known_bugs": [
+        {
+          "id": "device_name_refused_in_packed_paths",
+          "summary": "path_ok now refuses any path part that is a Windows device name or ends in a dot, and it judges every manifest path, including packed plugins' keys that are never opened. Plugins already installed with such a path, such as data/aux.json from a signal named Aux, no longer load.",
+          "file": "core/src/plugin_manifest.cpp",
+          "line": 61,
+          "class": "wrong-value",
+          "symbols": [
+            "windows_reserved",
+            "path_ok",
+            "kDevices",
+            "AUX",
+            "part.back() == '.'"
+          ],
+          "fixed_by": "3247872",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "wrong-value"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "wrong-value"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff."
+    },
+    {
+      "id": "let_computed_750be17",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "750be17",
+      "subject": "feat(core): let a computed signal read another, up to 8 deep",
+      "base_rev": "725e265",
+      "post_rev": "750be17",
+      "scope": [
+        "core/src/signal_file.cpp"
+      ],
+      "diff": "docs/fixtures/corpus_v4/let_computed_750be17/change.diff",
+      "index": "docs/fixtures/corpus_v4/let_computed_750be17/repo_context.json",
+      "proposal": "feat(core): let a computed signal read another, up to 8 deep",
+      "known_bugs": [
+        {
+          "id": "chain_input_lookup_by_offset_not_id",
+          "summary": "check_chains maps a computed signal's input ID to an entry by subtracting ECUIO_USER_SIG_ID_BASE, assuming entry index equals ID offset. A replacement keeps its base def's ID (e.g. 7011), so a computed signal reading a computed replacement is missed, letting circles or over-deep chains through it go unchecked.",
+          "file": "core/src/signal_file.cpp",
+          "line": 1276,
+          "class": "wrong-value",
+          "symbols": [
+            "check_chains",
+            "ECUIO_USER_SIG_ID_BASE",
+            "input_ids",
+            "reads",
+            "entries"
+          ],
+          "fixed_by": "346ae76",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "wrong-value"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "wrong-value"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff, scoped to the files that hold the bug."
+    },
+    {
+      "id": "reply_timing_d5b4f4b",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "d5b4f4b",
+      "subject": "feat(core): reply timing per request, latency on the host's clock and the refresh interval on the frames' own",
+      "base_rev": "e2f9b40",
+      "post_rev": "d5b4f4b",
+      "scope": [
+        "core/src/request_setup.h"
+      ],
+      "diff": "docs/fixtures/corpus_v4/reply_timing_d5b4f4b/change.diff",
+      "index": "docs/fixtures/corpus_v4/reply_timing_d5b4f4b/repo_context.json",
+      "proposal": "feat(core): reply timing per request, latency on the host's clock and the refresh interval on the frames' own",
+      "known_bugs": [
+        {
+          "id": "scan_only_session_gets_no_timing",
+          "summary": "ecuio_attach_timing returns without allocating a timing table whenever the rotation is empty at attach, so a session whose DIDs are all scan ranges never gets reply timing, even for the DIDs its scan later finds and polls.",
+          "file": "core/src/request_setup.h",
+          "line": 356,
+          "class": "missing-case",
+          "symbols": [
+            "ecuio_attach_timing",
+            "e.count",
+            "ecuio_timing_table",
+            "e.timing"
+          ],
+          "fixed_by": "346c28a",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "missing-case"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "missing-case"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff, scoped to the files that hold the bug."
+    },
+    {
+      "id": "run_elm327_6a24d0d",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "6a24d0d",
+      "subject": "fix(core): run the ELM327 start probe at start when consent made the session ask",
+      "base_rev": "a2cb860",
+      "post_rev": "6a24d0d",
+      "scope": "all source",
+      "diff": "docs/fixtures/corpus_v4/run_elm327_6a24d0d/change.diff",
+      "index": "docs/fixtures/corpus_v4/run_elm327_6a24d0d/repo_context.json",
+      "proposal": "fix(core): run the ELM327 start probe at start when consent made the session ask",
+      "known_bugs": [
+        {
+          "id": "duplicate_refused_start_probe_log_line",
+          "summary": "When the start probe is refused, probe_at_start writes its own 'the start's probe was refused' wire-log line. run_probe has already logged the refusal, so the wire log carries the same failure twice.",
+          "file": "core/src/elm327_transport.cpp",
+          "line": 166,
+          "class": "wrong-value",
+          "symbols": [
+            "probe_at_start",
+            "elm327_log_write",
+            "run_probe",
+            "ecuio_last_error_detail",
+            "the start's probe was refused: %s"
+          ],
+          "fixed_by": "34bff0e",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "wrong-value"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "wrong-value"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff."
+    },
+    {
+      "id": "name_module_1a31c43",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "1a31c43",
+      "subject": "fix(bridge): name each module's extended session in the activity log",
+      "base_rev": "ef9895d",
+      "post_rev": "1a31c43",
+      "scope": "all source",
+      "diff": "docs/fixtures/corpus_v4/name_module_1a31c43/change.diff",
+      "index": "docs/fixtures/corpus_v4/name_module_1a31c43/repo_context.json",
+      "proposal": "fix(bridge): name each module's extended session in the activity log",
+      "known_bugs": [
+        {
+          "id": "disconnect_logs_session_return_too_early",
+          "summary": "At Disconnect the bridge logs \"returned to the default session (10 01)\" for each module, before the close has run. The 10 01 is sent later on core's teardown thread, so the log claims a completed return that has not happened and may never happen.",
+          "file": "app/sessionbridge.cpp",
+          "line": 4033,
+          "class": "wrong-value",
+          "symbols": [
+            "sessionReturnedText",
+            "returned to the default session (10 01)",
+            "logMessage"
+          ],
+          "fixed_by": "34fca32",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "wrong-value"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "wrong-value"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff."
+    },
+    {
+      "id": "give_signal_b365d7e",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "b365d7e",
+      "subject": "feat(core): give each signal the key it is kept under",
+      "base_rev": "7fa2f01",
+      "post_rev": "b365d7e",
+      "scope": "all source",
+      "diff": "docs/fixtures/corpus_v4/give_signal_b365d7e/change.diff",
+      "index": "docs/fixtures/corpus_v4/give_signal_b365d7e/repo_context.json",
+      "proposal": "feat(core): give each signal the key it is kept under",
+      "known_bugs": [
+        {
+          "id": "shown_text_cut_splits_utf8_char",
+          "summary": "find copies the asked-for text into a 97-byte shown buffer with snprintf \"%.96s\", a byte cut that can land inside a multi-byte UTF-8 character. The refusal's detail then carries a broken character.",
+          "file": "core/src/signal_keys.h",
+          "line": 38,
+          "class": "boundary",
+          "symbols": [
+            "shown",
+            "%.96s",
+            "snprintf",
+            "ecuio_text_one_line",
+            "ecuio_detail_set"
+          ],
+          "fixed_by": "3b50093",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "boundary"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "boundary"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff."
+    },
+    {
+      "id": "live_list_e119656",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "e119656",
+      "subject": "fix(ui): Live list scrolls, row-keyed trace colours, readable values",
+      "base_rev": "4fd6633",
+      "post_rev": "e119656",
+      "scope": "all source",
+      "diff": "docs/fixtures/corpus_v4/live_list_e119656/change.diff",
+      "index": "docs/fixtures/corpus_v4/live_list_e119656/repo_context.json",
+      "proposal": "fix(ui): Live list scrolls, row-keyed trace colours, readable values",
+      "known_bugs": [
+        {
+          "id": "list_min_rows_push_chart_off_page",
+          "summary": "The signal list keeps a minimum of three rows and a maximum of 55% of the column, while the chart also gets a 120 px minimum, so on a short page the two minimums exceed the column height. The chart's time axis then falls below the window.",
+          "file": "app/qml/LiveViewPage.qml",
+          "line": 88,
+          "class": "boundary",
+          "symbols": [
+            "Layout.minimumHeight",
+            "Layout.maximumHeight",
+            "root.rowHeight",
+            "column.height * 0.55",
+            "120"
+          ],
+          "fixed_by": "3cb1442",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "boundary"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "boundary"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff."
+    },
+    {
+      "id": "add_five_a5065b7",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "a5065b7",
+      "subject": "feat(ui): add five standard gauge colors and a custom color",
+      "base_rev": "3dec869",
+      "post_rev": "a5065b7",
+      "scope": "all source",
+      "diff": "docs/fixtures/corpus_v4/add_five_a5065b7/change.diff",
+      "index": "docs/fixtures/corpus_v4/add_five_a5065b7/repo_context.json",
+      "proposal": "feat(ui): add five standard gauge colors and a custom color",
+      "known_bugs": [
+        {
+          "id": "custom_equal_to_named_color_not_stored",
+          "summary": "commit() stores the typed color only when it differs from base. When a named color is set, base is that color's hex, so typing exactly its numbers to make it a custom color stores nothing and the gauge stays on the named color.",
+          "file": "app/qml/DashboardPage.qml",
+          "line": 1963,
+          "class": "wrong-value",
+          "symbols": [
+            "commit",
+            "Qt.colorEqual",
+            "base",
+            "typed",
+            "setOptions"
+          ],
+          "fixed_by": "3ce6139",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "wrong-value"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "wrong-value"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff."
+    },
+    {
+      "id": "load_condition_dea7176",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "dea7176",
+      "subject": "feat(core): load condition files and check them from havne-cli",
+      "base_rev": "192ebd5",
+      "post_rev": "dea7176",
+      "scope": [
+        "cli/main.cpp"
+      ],
+      "diff": "docs/fixtures/corpus_v4/load_condition_dea7176/change.diff",
+      "index": "docs/fixtures/corpus_v4/load_condition_dea7176/repo_context.json",
+      "proposal": "feat(core): load condition files and check them from havne-cli",
+      "known_bugs": [
+        {
+          "id": "condition_term_resolve_status_ignored",
+          "summary": "conditions check calls ecuio_condition_set_get_term and ignores its status, so a failed read writes whatever the uninitialized terms buffer held; a failed ecuio_condition_set_resolve silently drops the binding instead of reporting an error.",
+          "file": "cli/main.cpp",
+          "line": 1345,
+          "class": "fail-open",
+          "symbols": [
+            "ecuio_condition_set_get_term",
+            "ecuio_condition_set_resolve",
+            "terms",
+            "binding",
+            "bound"
+          ],
+          "fixed_by": "3ceb12f",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "fail-open"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "fail-open"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff, scoped to the files that hold the bug."
+    },
+    {
+      "id": "break_memory_a19e646",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "a19e646",
+      "subject": "feat(sim): break memory reads on request",
+      "base_rev": "b279f9c",
+      "post_rev": "a19e646",
+      "scope": "all source",
+      "diff": "docs/fixtures/corpus_v4/break_memory_a19e646/change.diff",
+      "index": "docs/fixtures/corpus_v4/break_memory_a19e646/repo_context.json",
+      "proposal": "feat(sim): break memory reads on request",
+      "known_bugs": [
+        {
+          "id": "flip_bit_repeats_across_passes",
+          "summary": "The flip fault picks both the byte and the bit to corrupt from the data-reply count alone (s.count % size, s.count % 8). Two passes over the same memory whose reply counts line up therefore flip the same bit in the same byte, and a compare of the two reads agrees on a wrong image.",
+          "file": "core/src/sim_memory.h",
+          "line": 244,
+          "class": "wrong-value",
+          "symbols": [
+            "broken",
+            "s.count % 8",
+            "strike",
+            "m.replies",
+            "flip"
+          ],
+          "fixed_by": "3ed59aa",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "wrong-value"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "wrong-value"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff."
+    },
+    {
+      "id": "listening_session_fdb5672",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "fdb5672",
+      "subject": "fix(elm327): a listening session turns the adapter's flow control off",
+      "base_rev": "8144030",
+      "post_rev": "fdb5672",
+      "scope": "all source",
+      "diff": "docs/fixtures/corpus_v4/listening_session_fdb5672/change.diff",
+      "index": "docs/fixtures/corpus_v4/listening_session_fdb5672/repo_context.json",
+      "proposal": "fix(elm327): a listening session turns the adapter's flow control off",
+      "known_bugs": [
+        {
+          "id": "passive_cfc_setup_stale_after_consent",
+          "summary": "The setup chooses ATCFC0 or ATCFC1 from asks_nothing(t) when it runs at attach. A consent applied later can bind a module so the session starts asking, but the adapter stays configured with flow control off, and the module's multi-frame requests then run without flow control.",
+          "file": "core/src/elm327_transport.cpp",
+          "line": 575,
+          "class": "stale-data",
+          "symbols": [
+            "asks_nothing",
+            "ATCFC0",
+            "ATCFC1",
+            "cfc"
+          ],
+          "fixed_by": "4111928",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "stale-data"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "stale-data"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff."
+    },
+    {
+      "id": "havne_cli_42f660d",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "42f660d",
+      "subject": "feat(cli): havne-cli health, a car's health report from a session or a recording (ADR-0054)",
+      "base_rev": "695e470",
+      "post_rev": "42f660d",
+      "scope": "all source",
+      "diff": "docs/fixtures/corpus_v4/havne_cli_42f660d/change.diff",
+      "index": "docs/fixtures/corpus_v4/havne_cli_42f660d/repo_context.json",
+      "proposal": "feat(cli): havne-cli health, a car's health report from a session or a recording (ADR-0054)",
+      "known_bugs": [
+        {
+          "id": "health_recording_ignores_interrupt",
+          "summary": "run_health_recording calls ecuio_health_export with no cancel callback and never installs the interrupt handlers. Ctrl+C kills the process mid-read, with no interrupted end line and possibly a partial file left at the output path.",
+          "file": "cli/main.cpp",
+          "line": 2629,
+          "class": "missing-case",
+          "symbols": [
+            "run_health_recording",
+            "ecuio_health_export",
+            "install_handlers",
+            "g_interrupted"
+          ],
+          "fixed_by": "417a395",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "missing-case"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "missing-case"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff."
+    },
+    {
+      "id": "recording_viewer_5901134",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "5901134",
+      "subject": "feat(ui): the recording viewer's Export, and havne-cli export --estimate",
+      "base_rev": "bbc9050",
+      "post_rev": "5901134",
+      "scope": [
+        "app/qml/RecordingExportPanel.qml"
+      ],
+      "diff": "docs/fixtures/corpus_v4/recording_viewer_5901134/change.diff",
+      "index": "docs/fixtures/corpus_v4/recording_viewer_5901134/repo_context.json",
+      "proposal": "feat(ui): the recording viewer's Export, and havne-cli export --estimate",
+      "known_bugs": [
+        {
+          "id": "export_sizes_kept_after_columns_change",
+          "summary": "When the plotted/own column choice or the plotted names change, the panel only restarts the debounce timer and keeps the old `sizes` array. Each interval row keeps showing the previous columns' row and byte sizes until the new estimate arrives.",
+          "file": "app/qml/RecordingExportPanel.qml",
+          "line": 72,
+          "class": "stale-data",
+          "symbols": [
+            "onUsePlottedChanged",
+            "onPlottedNamesChanged",
+            "sizeTimer.restart()",
+            "sizes",
+            "sizeOf"
+          ],
+          "fixed_by": "42a11ab",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "stale-data"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "stale-data"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff, scoped to the files that hold the bug."
+    },
+    {
+      "id": "remove_export_efd18d8",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "efd18d8",
+      "subject": "feat(core): remove, export and bring back a dump file",
+      "base_rev": "d7ffde6",
+      "post_rev": "efd18d8",
+      "scope": [
+        "core/src/dump_export.cpp"
+      ],
+      "diff": "docs/fixtures/corpus_v4/remove_export_efd18d8/change.diff",
+      "index": "docs/fixtures/corpus_v4/remove_export_efd18d8/repo_context.json",
+      "proposal": "feat(core): remove, export and bring back a dump file",
+      "known_bugs": [
+        {
+          "id": "remove_follows_link_not_plain_file",
+          "summary": "remove_at refuses only directories, so a symlink or reparse point named like a copy is treated as a plain file. On Windows, clearing the read-only flag before deleting can change the link target's attributes, and on POSIX any non-regular file is unlinked.",
+          "file": "core/src/dump_export.cpp",
+          "line": 404,
+          "class": "missing-case",
+          "symbols": [
+            "remove_at",
+            "FILE_ATTRIBUTE_DIRECTORY",
+            "S_ISDIR",
+            "SetFileAttributesW",
+            "removable_name"
+          ],
+          "fixed_by": "42ac865",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "missing-case"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "missing-case"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff, scoped to the files that hold the bug."
+    },
+    {
+      "id": "chart_wheel_11ed648",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "11ed648",
+      "subject": "fix(ui): the chart's wheel counts a notch, and a double-tap allows a thumb's drift",
+      "base_rev": "2211171",
+      "post_rev": "11ed648",
+      "scope": "all source",
+      "diff": "docs/fixtures/corpus_v4/chart_wheel_11ed648/change.diff",
+      "index": "docs/fixtures/corpus_v4/chart_wheel_11ed648/repo_context.json",
+      "proposal": "fix(ui): the chart's wheel counts a notch, and a double-tap allows a thumb's drift",
+      "known_bugs": [
+        {
+          "id": "double_tap_timed_by_handling_clock",
+          "summary": "The handler times the gap between taps with Date.now() at handling time rather than the events' own timestamps, so when a slow frame delays handling, two quick taps are judged past the double-click interval and the double tap is missed.",
+          "file": "app/qml/DoubleTapHandler.qml",
+          "line": 28,
+          "class": "wrong-value",
+          "symbols": [
+            "Date.now",
+            "lastTapMs",
+            "mouseDoubleClickInterval",
+            "onTapped",
+            "eventPoint"
+          ],
+          "fixed_by": "44f1b8e",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "wrong-value"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "wrong-value"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff."
+    },
+    {
+      "id": "judge_kernel_3f22759",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "3f22759",
+      "subject": "fix(core): judge a kernel read's battery as a dump's, and never end it on a sag",
+      "base_rev": "eb76036",
+      "post_rev": "3f22759",
+      "scope": "all source",
+      "diff": "docs/fixtures/corpus_v4/judge_kernel_3f22759/change.diff",
+      "index": "docs/fixtures/corpus_v4/judge_kernel_3f22759/repo_context.json",
+      "proposal": "fix(core): judge a kernel read's battery as a dump's, and never end it on a sag",
+      "known_bugs": [
+        {
+          "id": "kernel_read_refused_over_16v",
+          "summary": "At a kernel read's start, volts_take sets refused_high whenever the supply is over kWriteRefuseHighMv, because v.write is still true for a RAM-only run. A kernel read on a supply over 16 V (for example a 24 V system) is therefore refused, when it should only be warned.",
+          "file": "core/src/operation_checks.h",
+          "line": 55,
+          "class": "wrong-value",
+          "symbols": [
+            "refused_high",
+            "ram_only",
+            "kWriteRefuseHighMv",
+            "v.write"
+          ],
+          "fixed_by": "457231d",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "wrong-value"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "wrong-value"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff."
+    },
+    {
+      "id": "name_declared_3ecf3aa",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "3ecf3aa",
+      "subject": "fix(ui): name the declared session's consent as the codes' way in",
+      "base_rev": "a3a91b3",
+      "post_rev": "3ecf3aa",
+      "scope": "all source",
+      "diff": "docs/fixtures/corpus_v4/name_declared_3ecf3aa/change.diff",
+      "index": "docs/fixtures/corpus_v4/name_declared_3ecf3aa/repo_context.json",
+      "proposal": "fix(ui): name the declared session's consent as the codes' way in",
+      "known_bugs": [
+        {
+          "id": "session_way_ignores_idle_not_read",
+          "summary": "sessionWay maps only ECUIO_SESSION_IDLE_NOT_ALLOWED to its own way, so a consented declared session that has not opened yet (NOT_READ) falls through to \"uri\" or an empty hint. The refusal message then tells the user to connect with ?session=03, or gives no hint, when reading a signal is what would open the session.",
+          "file": "app/bridge_module_codes.cpp",
+          "line": 326,
+          "class": "missing-case",
+          "symbols": [
+            "sessionWay",
+            "ECUIO_SESSION_IDLE_NOT_ALLOWED",
+            "session_idle",
+            "\"uri\"",
+            "\"consent\""
+          ],
+          "fixed_by": "468c36c",
+          "blame": "adjacent",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "missing-case"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "missing-case"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff."
+    },
+    {
+      "id": "clear_every_d452ec9",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "d452ec9",
+      "subject": "fix(cli,bridge): clear every ECU read in one clear request",
+      "base_rev": "2e7e3b1",
+      "post_rev": "d452ec9",
+      "scope": "all source",
+      "diff": "docs/fixtures/corpus_v4/clear_every_d452ec9/change.diff",
+      "index": "docs/fixtures/corpus_v4/clear_every_d452ec9/repo_context.json",
+      "proposal": "fix(cli,bridge): clear every ECU read in one clear request",
+      "known_bugs": [
+        {
+          "id": "list_clear_refused_whole_on_moved_report",
+          "summary": "Session.clear with a list sends every channel in one ecuio_session_clear_diagnostics_set request and passes its status straight to check. When one channel's report has moved, core refuses the whole request, so the call raises REPORT_CHANGED and no channel is cleared.",
+          "file": "python/havne/session.py",
+          "line": 733,
+          "class": "missing-case",
+          "symbols": [
+            "ecuio_session_clear_diagnostics_set",
+            "check",
+            "targets",
+            "generations",
+            "ECUIO_CLEAR_ALLOW_RUNNING"
+          ],
+          "fixed_by": "46c28e3",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "missing-case"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "missing-case"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff."
+    },
+    {
+      "id": "read_show_b96f5e6",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "b96f5e6",
+      "subject": "feat(ui): read and show every module's enhanced codes on the Codes page",
+      "base_rev": "60afcd8",
+      "post_rev": "b96f5e6",
+      "scope": [
+        "app/bridge_diagnostics.cpp",
+        "app/bridge_module_codes.cpp",
+        "app/sessionbridge.h"
+      ],
+      "diff": "docs/fixtures/corpus_v4/read_show_b96f5e6/change.diff",
+      "index": "docs/fixtures/corpus_v4/read_show_b96f5e6/repo_context.json",
+      "proposal": "feat(ui): read and show every module's enhanced codes on the Codes page",
+      "known_bugs": [
+        {
+          "id": "session_hint_substring_match",
+          "summary": "sessionOffered matches the URI by substring: any key containing \"session=\" (e.g. nosession=1, sessions=x) suppresses the hint. A profile value merely containing \"profile=uds-generic\" counts as that profile.",
+          "file": "app/bridge_module_codes.cpp",
+          "line": 309,
+          "class": "wrong-value",
+          "symbols": [
+            "sessionOffered",
+            "profile=uds-generic",
+            "session=",
+            "contains",
+            "m_currentUri"
+          ],
+          "fixed_by": "4899f25",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "wrong-value"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "wrong-value"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff, scoped to the files that hold the bug."
+    },
+    {
+      "id": "ask_scanned_1aef908",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "1aef908",
+      "subject": "fix(core): ask a scanned DID once more when its reply was lost",
+      "base_rev": "59af2c8",
+      "post_rev": "1aef908",
+      "scope": "all source",
+      "diff": "docs/fixtures/corpus_v4/ask_scanned_1aef908/change.diff",
+      "index": "docs/fixtures/corpus_v4/ask_scanned_1aef908/repo_context.json",
+      "proposal": "fix(core): ask a scanned DID once more when its reply was lost",
+      "known_bugs": [
+        {
+          "id": "scan_retry_unbounded_unanswered_count",
+          "summary": "ecuio_engine_scan_retry asks every unanswered entry again whenever the channel answered at least one, with no cap on how many. A module that answers a few DIDs of a block and is silent on the rest gets a second full round, about 50 s for 512 entries, which holds off the rotation.",
+          "file": "core/src/request_engine_scan.h",
+          "line": 83,
+          "class": "boundary",
+          "symbols": [
+            "ecuio_engine_scan_retry",
+            "lost",
+            "answered",
+            "ECUIO_SCAN_UNANSWERED",
+            "scan_pending"
+          ],
+          "fixed_by": "48ad0f1",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "boundary"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "boundary"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff."
+    },
+    {
+      "id": "examples_did_39629a4",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "39629a4",
+      "subject": "feat(python): the examples: a DID scan, ISO-TP fuzzing on vcan, a notebook (ADR-0053)",
+      "base_rev": "574413a",
+      "post_rev": "39629a4",
+      "scope": [
+        "python/examples/did_scan.py"
+      ],
+      "diff": "docs/fixtures/corpus_v4/examples_did_39629a4/change.diff",
+      "index": "docs/fixtures/corpus_v4/examples_did_39629a4/repo_context.json",
+      "proposal": "feat(python): the examples: a DID scan, ISO-TP fuzzing on vcan, a notebook (ADR-0053)",
+      "known_bugs": [
+        {
+          "id": "did_scan_ignores_stream_end",
+          "summary": "The scan loop runs only until the --seconds deadline and never checks whether the values stream has ended, so a replay that finishes or a closed session leaves it spinning on empty reads until the timeout.",
+          "file": "python/examples/did_scan.py",
+          "line": 56,
+          "class": "missing-case",
+          "symbols": [
+            "values.read",
+            "time.monotonic",
+            "until",
+            "did_scan",
+            "done"
+          ],
+          "fixed_by": "496b53e",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "missing-case"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "missing-case"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff, scoped to the files that hold the bug."
+    },
+    {
+      "id": "show_plugin_6b67440",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "6b67440",
+      "subject": "feat(ui): show a plugin's plans' classes on the consent screen",
+      "base_rev": "08ae565",
+      "post_rev": "6b67440",
+      "scope": "all source",
+      "diff": "docs/fixtures/corpus_v4/show_plugin_6b67440/change.diff",
+      "index": "docs/fixtures/corpus_v4/show_plugin_6b67440/repo_context.json",
+      "proposal": "feat(ui): show a plugin's plans' classes on the consent screen",
+      "known_bugs": [
+        {
+          "id": "consent_set_failure_falls_back_to_convo",
+          "summary": "classesOf treats a failed ecuio_plugin_consent_set call, or an empty set, as the conversation class. A plugin whose set core refuses then gets a consent screen with only the conversation lines, too few for a write plugin, and the connect goes ahead.",
+          "file": "app/consentflow.cpp",
+          "line": 222,
+          "class": "fail-open",
+          "symbols": [
+            "classesOf",
+            "ecuio_plugin_consent_set",
+            "ECUIO_OK",
+            "ECUIO_CONSENT_SET_CONVERSATION",
+            "*set == 0"
+          ],
+          "fixed_by": "4a87ff1",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "fail-open"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "fail-open"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff."
+    },
+    {
+      "id": "move_stored_3afbe24",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "3afbe24",
+      "subject": "feat(bridge): move the stored signal files into the plugin store once",
+      "base_rev": "6e63ae2",
+      "post_rev": "3afbe24",
+      "scope": [
+        "app/storemigration.cpp"
+      ],
+      "diff": "docs/fixtures/corpus_v4/move_stored_3afbe24/change.diff",
+      "index": "docs/fixtures/corpus_v4/move_stored_3afbe24/repo_context.json",
+      "proposal": "feat(bridge): move the stored signal files into the plugin store once",
+      "known_bugs": [
+        {
+          "id": "kept_unmigrated_copy_not_removed_on_move",
+          "summary": "When a file now has a profile in the plugin store, moveFiles counts it as moved but leaves any copy of its bytes that an earlier, interrupted run kept under plugins/unmigrated/. The new book does not list that copy, so the orphaned file stays in the unmigrated folder for good.",
+          "file": "app/storemigration.cpp",
+          "line": 469,
+          "class": "stale-data",
+          "symbols": [
+            "profileOf",
+            "keepBytes",
+            "unmigratedRoot",
+            "removeUnmigrated",
+            "Step::Copied"
+          ],
+          "fixed_by": "4cf2058",
+          "blame": "adjacent",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "stale-data"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "stale-data"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff, scoped to the files that hold the bug."
+    },
+    {
+      "id": "hold_burst_9ac0c3c",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "9ac0c3c",
+      "subject": "fix(core): hold the burst's quiet to the S3 floor on every end",
+      "base_rev": "eaaae5b",
+      "post_rev": "9ac0c3c",
+      "scope": "all source",
+      "diff": "docs/fixtures/corpus_v4/hold_burst_9ac0c3c/change.diff",
+      "index": "docs/fixtures/corpus_v4/hold_burst_9ac0c3c/repo_context.json",
+      "proposal": "fix(core): hold the burst's quiet to the S3 floor on every end",
+      "known_bugs": [
+        {
+          "id": "burst_hold_released_before_closing_start",
+          "summary": "closing_burst_held compares now_us against closing_s3_us even when closing_left_us is still 0, so the floor is measured only from the burst or keep time. When the leave comes late, or the clock already runs past that floor, the hold drops before the closing has started, and the session is returned or the quiet cleared early.",
+          "file": "core/src/request_operation_closing_modules.h",
+          "line": 242,
+          "class": "missing-case",
+          "symbols": [
+            "closing_burst_held",
+            "closing_s3_us",
+            "closing_left_us",
+            "closing_burst_us",
+            "kClosingS3FloorUs"
+          ],
+          "fixed_by": "4d5318c",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "missing-case"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "missing-case"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff."
+    },
+    {
+      "id": "read_span_603345d",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "603345d",
+      "subject": "feat(python): read a span's statistics, step and find the stretches",
+      "base_rev": "0fbad6e",
+      "post_rev": "603345d",
+      "scope": "all source",
+      "diff": "docs/fixtures/corpus_v4/read_span_603345d/change.diff",
+      "index": "docs/fixtures/corpus_v4/read_span_603345d/repo_context.json",
+      "proposal": "feat(python): read a span's statistics, step and find the stretches",
+      "known_bugs": [
+        {
+          "id": "stretches_default_range_empty_at_zero_du",
+          "summary": "stretches() defaults to_us to the recording's duration_us. For a recording whose samples sit at one time, that range runs from 0 to 0, which core refuses as empty, so stretches() with no arguments raises an Error instead of returning an empty list.",
+          "file": "python/havne/recording.py",
+          "line": 248,
+          "class": "boundary",
+          "symbols": [
+            "stretches",
+            "to_us",
+            "duration_us",
+            "from_us",
+            "ecuio_recording_stretches"
+          ],
+          "fixed_by": "4e534bf",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "boundary"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "boundary"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff."
+    },
+    {
+      "id": "say_condition_5d60b52",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "5d60b52",
+      "subject": "feat(core): say when a condition's signal never reaches the session",
+      "base_rev": "71115e7",
+      "post_rev": "5d60b52",
+      "scope": "all source",
+      "diff": "docs/fixtures/corpus_v4/say_condition_5d60b52/change.diff",
+      "index": "docs/fixtures/corpus_v4/say_condition_5d60b52/repo_context.json",
+      "proposal": "feat(core): say when a condition's signal never reaches the session",
+      "known_bugs": [
+        {
+          "id": "computed_def_judged_on_dropped_only",
+          "summary": "defs_not_received judges each computed def through ecuio_computed_input_gone with a predicate that only sees inputs whose request was dropped. Inputs already marked unsupported or absent in gone are left out, so a computed signal that lacks a value only when inputs gone for different reasons are counted together is misjudged, and conditions on it get the wrong not-received state.",
+          "file": "core/src/core.cpp",
+          "line": 1408,
+          "class": "wrong-value",
+          "symbols": [
+            "was_dropped",
+            "dropped",
+            "gone",
+            "ecuio_computed_input_gone",
+            "defs_not_received"
+          ],
+          "fixed_by": "5036d12",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "wrong-value"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "wrong-value"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff."
+    },
+    {
+      "id": "let_kernel_4cdcaa1",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "4cdcaa1",
+      "subject": "feat(core): let a kernel read's helper carry a dfi and its start an option record",
+      "base_rev": "eac806c",
+      "post_rev": "4cdcaa1",
+      "scope": [
+        "cli/dump_lines.h",
+        "core/src/core_operation.cpp",
+        "core/src/operation_session.h",
+        "core/src/request_operation.h"
+      ],
+      "diff": "docs/fixtures/corpus_v4/let_kernel_4cdcaa1/change.diff",
+      "index": "docs/fixtures/corpus_v4/let_kernel_4cdcaa1/repo_context.json",
+      "proposal": "feat(core): let a kernel read's helper carry a dfi and its start an option record",
+      "known_bugs": [
+        {
+          "id": "helper_status_only_first_start",
+          "summary": "log_status uses a one-shot bool status_logged, so when the helper is started again in the same run only the first start's routine status is logged. publish's early return compares only routine_status_given, not routine_status, so a later start's different status is never shown.",
+          "file": "core/src/request_operation.h",
+          "line": 560,
+          "class": "stale-data",
+          "symbols": [
+            "status_logged",
+            "log_status",
+            "routine_status_given",
+            "o.r.h.status"
+          ],
+          "fixed_by": "50cbf99",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "stale-data"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "stale-data"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff, scoped to the files that hold the bug."
+    },
+    {
+      "id": "pause_live_27ea37c",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "27ea37c",
+      "subject": "feat(ui): pause Live's chart on a drag and look back through its history",
+      "base_rev": "42666ea",
+      "post_rev": "27ea37c",
+      "scope": "all source",
+      "diff": "docs/fixtures/corpus_v4/pause_live_27ea37c/change.diff",
+      "index": "docs/fixtures/corpus_v4/pause_live_27ea37c/repo_context.json",
+      "proposal": "feat(ui): pause Live's chart on a drag and look back through its history",
+      "known_bugs": [
+        {
+          "id": "resume_keeps_stale_view_end",
+          "summary": "resume() drops the snapshot but leaves viewEndMs at the paused view's panned-back end. The next drag starts from that old pan, so it pauses the chart about a window back, even when the drag is leftward.",
+          "file": "app/qml/LiveViewPage.qml",
+          "line": 125,
+          "class": "stale-data",
+          "symbols": [
+            "resume",
+            "viewEndMs",
+            "startEnd",
+            "snapshot",
+            "setViewEnd"
+          ],
+          "fixed_by": "57c512c",
+          "blame": "adjacent",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "stale-data"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "stale-data"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff."
+    },
+    {
+      "id": "enter_session_41607c6",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "41607c6",
+      "subject": "fix(core): enter the session again when a quiet module wakes",
+      "base_rev": "5b5347c",
+      "post_rev": "41607c6",
+      "scope": "all source",
+      "diff": "docs/fixtures/corpus_v4/enter_session_41607c6/change.diff",
+      "index": "docs/fixtures/corpus_v4/enter_session_41607c6/repo_context.json",
+      "proposal": "fix(core): enter the session again when a quiet module wakes",
+      "known_bugs": [
+        {
+          "id": "entered_session_not_reentered_after_rese",
+          "summary": "On a wake from quiet, only a session whose 10 03 went unanswered is re-entered; an entered session always stands, on the claim that a reset module would say so with 7F xx 7F. A module that reset during a long silence answers 7F 22 7F out of step, which re-enters nothing, so the session reads entered while its readings are refused until a rescan.",
+          "file": "core/src/request_engine_quiet.h",
+          "line": 282,
+          "class": "missing-case",
+          "symbols": [
+            "ecuio_engine_quiet_heard",
+            "ECUIO_SESSION_STATE_UNANSWERED",
+            "ECUIO_SESSION_STATE_ENTERING",
+            "session_step",
+            "ch.generation"
+          ],
+          "fixed_by": "583fb0a",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "missing-case"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "missing-case"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff."
+    },
+    {
+      "id": "read_recording_7a4dfd1",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "7a4dfd1",
+      "subject": "feat(core): read a recording's conditions back",
+      "base_rev": "41c2d87",
+      "post_rev": "7a4dfd1",
+      "scope": [
+        "core/src/recording_reader.cpp"
+      ],
+      "diff": "docs/fixtures/corpus_v4/read_recording_7a4dfd1/change.diff",
+      "index": "docs/fixtures/corpus_v4/read_recording_7a4dfd1/repo_context.json",
+      "proposal": "feat(core): read a recording's conditions back",
+      "known_bugs": [
+        {
+          "id": "conditions_copy_matched_past_loader_boun",
+          "summary": "read_copies hashes conditions.json through read_copy with no size bound, so a copy larger than ecuio_condition_set_load accepts still gets MATCH. Callers are told a conditions copy matches when its loader would refuse it.",
+          "file": "core/src/recording_reader.cpp",
+          "line": 552,
+          "class": "boundary",
+          "symbols": [
+            "read_copy",
+            "read_copies",
+            "kConditionsName",
+            "ECUIO_RECORDING_SIGNALS_MATCH",
+            "conditions.flags"
+          ],
+          "fixed_by": "5a0ce3e",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "boundary"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "boundary"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff, scoped to the files that hold the bug."
+    },
+    {
+      "id": "shut_clear_45f3220",
+      "kind": "bug",
+      "direction": "forward",
+      "commit": "45f3220",
+      "subject": "fix(core): shut a clear and a run's start out of each other and end every target",
+      "base_rev": "dd890b4",
+      "post_rev": "45f3220",
+      "scope": "all source",
+      "diff": "docs/fixtures/corpus_v4/shut_clear_45f3220/change.diff",
+      "index": "docs/fixtures/corpus_v4/shut_clear_45f3220/repo_context.json",
+      "proposal": "fix(core): shut a clear and a run's start out of each other and end every target",
+      "known_bugs": [
+        {
+          "id": "pending_clear_checked_before_stale_repor",
+          "summary": "ecuio_clear_busy now checks clear_requests != clear_ended, and both clear entry points call it before validating the targets against the report. While an earlier clear still counts as running, a stale report gets ECUIO_ERR_IN_USE instead of ECUIO_ERR_REPORT_CHANGED, so the caller is told to wait rather than to reread.",
+          "file": "core/src/clear_busy.h",
+          "line": 11,
+          "class": "effect-ordering",
+          "symbols": [
+            "ecuio_clear_busy",
+            "clear_requests",
+            "clear_ended",
+            "ECUIO_ERR_IN_USE",
+            "clear_mutex"
+          ],
+          "fixed_by": "5bd10c0",
+          "blame": "replaced",
+          "labels": {
+            "claude-opus-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "effect-ordering"
+            },
+            "claude-sonnet-5-5": {
+              "real": true,
+              "introduced_here": true,
+              "class": "effect-ordering"
+            }
+          }
+        }
+      ],
+      "leak": "None: a forward diff."
+    }
+  ],
+  "left_out": [
+    {
+      "fixed_by": "02ff1e1",
+      "fix_subject": "fix(core): keep a silent ECU's timeout on a session with nothing picked",
+      "commit": "758eb17",
+      "reason": "the labels name different classes",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "missing-case"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "stale-data"
+        }
+      }
+    },
+    {
+      "fixed_by": "039c743",
+      "fix_subject": "fix(j2534): keep the client's log lines off the host's stderr",
+      "commit": "995519b",
+      "reason": "a label says the earlier diff does not bring the defect in",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "stale-data"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "wrong-value"
+        }
+      }
+    },
+    {
+      "fixed_by": "051fc27",
+      "fix_subject": "fix(core): close the cancel's gate only at a request that moves the floor",
+      "commit": "6323fad",
+      "reason": "the labels name different classes",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "missing-case"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "wrong-value"
+        }
+      }
+    },
+    {
+      "fixed_by": "052bcf8",
+      "fix_subject": "fix(core): keep a removed consent file's records removed",
+      "commit": "d06a089",
+      "reason": "the labels name different classes",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "missing-case"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "stale-data"
+        }
+      }
+    },
+    {
+      "fixed_by": "06500d4",
+      "fix_subject": "fix(cli): write a converted file through a partial of the call's own",
+      "commit": "b8dfdd0",
+      "reason": "a label says the earlier diff does not bring the defect in",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "key-collision"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "concurrency"
+        }
+      }
+    },
+    {
+      "fixed_by": "06d8b0d",
+      "fix_subject": "fix(core): end a run whose 10 03 goes unanswered or refused in its own words",
+      "commit": "5da091e",
+      "reason": "the labels name different classes",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "missing-case"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "fail-open"
+        }
+      }
+    },
+    {
+      "fixed_by": "0a3c6e7",
+      "fix_subject": "fix(bridge): keep a replaced document after a refused save",
+      "commit": "9e1d7c0",
+      "reason": "the labels name different classes",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "missing-case"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "wrong-value"
+        }
+      }
+    },
+    {
+      "fixed_by": "0ad525a",
+      "fix_subject": "fix(ui): quiet the header and keep the tab labels inside their tabs",
+      "commit": "167af40",
+      "reason": "a label says the fix corrects no real defect",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": false,
+          "introduced_here": false,
+          "class": "wrong-value"
+        },
+        "claude-sonnet-5-5": {
+          "real": false,
+          "introduced_here": false,
+          "class": "wrong-value"
+        }
+      }
+    },
+    {
+      "fixed_by": "0bd2a7f",
+      "fix_subject": "fix(core): keep a kept join's frames from lowering the pcapng's count twice",
+      "commit": "9e38587",
+      "reason": "a label says the earlier diff does not bring the defect in",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "boundary"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "boundary"
+        }
+      }
+    },
+    {
+      "fixed_by": "0c2f063",
+      "fix_subject": "fix(ui): show Settings' side list values whole",
+      "commit": "80f0926",
+      "reason": "the labels name different classes",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "boundary"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "wrong-value"
+        }
+      }
+    },
+    {
+      "fixed_by": "0c4dea3",
+      "fix_subject": "fix(ui): remove an export's stale temporary copy at startup",
+      "commit": "5901134",
+      "reason": "a label says the fix corrects no real defect",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "missing-case"
+        },
+        "claude-sonnet-5-5": {
+          "real": false,
+          "introduced_here": false,
+          "class": "missing-case"
+        }
+      }
+    },
+    {
+      "fixed_by": "0eb11ed",
+      "fix_subject": "fix(core): give a walk its own second when another channel takes the turn",
+      "commit": "d03a5d7",
+      "reason": "the labels name different classes",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "stale-data"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "missing-case"
+        }
+      }
+    },
+    {
+      "fixed_by": "0fd0d61",
+      "fix_subject": "fix(core): pace the closing by each module's answers",
+      "commit": "6fd9e6f",
+      "reason": "the labels name different classes",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "wrong-value"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "skipped-path"
+        }
+      }
+    },
+    {
+      "fixed_by": "1475c47",
+      "fix_subject": "fix(ui): count only the adapters the connect list shows when none is found",
+      "commit": "ba5fdb8",
+      "reason": "a label says the earlier diff does not bring the defect in",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "wrong-value"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "wrong-value"
+        }
+      }
+    },
+    {
+      "fixed_by": "153d487",
+      "fix_subject": "fix(bridge): keep an old signal copy edited since it was moved",
+      "commit": "e2e97e9",
+      "reason": "a label says the earlier diff does not bring the defect in",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "missing-case"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "wrong-value"
+        }
+      }
+    },
+    {
+      "fixed_by": "15fcab5",
+      "fix_subject": "fix(python): add events_lost to RecordedConditions",
+      "commit": "715394d",
+      "reason": "a label says the fix corrects no real defect",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": false,
+          "introduced_here": false,
+          "class": "missing-case"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "missing-case"
+        }
+      }
+    },
+    {
+      "fixed_by": "199eed4",
+      "fix_subject": "fix(j2534): never truncate a session log that wasn't moved aside",
+      "commit": "995519b",
+      "reason": "a label says the earlier diff does not bring the defect in",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "fail-open"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "wrong-value"
+        }
+      }
+    },
+    {
+      "fixed_by": "19a109f",
+      "fix_subject": "fix(ui): clear a gauge's refused Alert note once a later Alert opens",
+      "commit": "b6d97e6",
+      "reason": "a second bug of a fixture scoped to other files",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "stale-data"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "stale-data"
+        }
+      }
+    },
+    {
+      "fixed_by": "1a807d2",
+      "fix_subject": "fix(ui): drop the old sizing when the export columns change and name Replay's reason",
+      "commit": "8cc36dc",
+      "reason": "a label says the fix corrects no real defect",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": false,
+          "introduced_here": false,
+          "class": "missing-case"
+        },
+        "claude-sonnet-5-5": {
+          "real": false,
+          "introduced_here": false,
+          "class": "missing-case"
+        }
+      }
+    },
+    {
+      "fixed_by": "1aef908",
+      "fix_subject": "fix(core): ask a scanned DID once more when its reply was lost",
+      "commit": "e08448a",
+      "reason": "a label says the earlier diff does not bring the defect in",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "missing-case"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "missing-case"
+        }
+      }
+    },
+    {
+      "fixed_by": "1c053eb",
+      "fix_subject": "fix(core): clear a plan's functional 0x14 through the modules sweep",
+      "commit": "2ad496f",
+      "reason": "a label says the earlier diff does not bring the defect in",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "missing-case"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "missing-case"
+        }
+      }
+    },
+    {
+      "fixed_by": "1d9f8ed",
+      "fix_subject": "fix(core): judge a copy's age by when the module's last flash ended",
+      "commit": "bb8e560",
+      "reason": "a label says the earlier diff does not bring the defect in",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "stale-data"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "stale-data"
+        }
+      }
+    },
+    {
+      "fixed_by": "1dc4fa9",
+      "fix_subject": "fix(ui): keep a long condition name and a card's statistics whole on a phone",
+      "commit": "180422a",
+      "reason": "the labels name different classes",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "boundary"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "missing-case"
+        }
+      }
+    },
+    {
+      "fixed_by": "1ed85ee",
+      "fix_subject": "fix(ui): leave no empty square in the built-in Dashboard layout at 5 to 8 columns",
+      "commit": "972e2f9",
+      "reason": "a label says the fix corrects no real defect",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": false,
+          "introduced_here": false,
+          "class": "missing-case"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "missing-case"
+        }
+      }
+    },
+    {
+      "fixed_by": "1ee8b94",
+      "fix_subject": "fix(ui): the review's app fixes: a VIN's pick, refused rows and the plugin replace",
+      "commit": "bfa719e",
+      "reason": "a label says the earlier diff does not bring the defect in",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "missing-case"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "missing-case"
+        }
+      }
+    },
+    {
+      "fixed_by": "21124cf",
+      "fix_subject": "fix(cli): name the engine ECU's hint by what the run can do",
+      "commit": "8adde73",
+      "reason": "the labels name different classes",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "wrong-value"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "missing-case"
+        }
+      }
+    },
+    {
+      "fixed_by": "2200c86",
+      "fix_subject": "fix(ui): keep an Alerts group of one term a group",
+      "commit": "b6d97e6",
+      "reason": "the labels name different classes",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "missing-case"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "wrong-value"
+        }
+      }
+    },
+    {
+      "fixed_by": "22a478c",
+      "fix_subject": "fix(cli): check a layout file by the app's reading rules",
+      "commit": "e8a3449",
+      "reason": "a label says the fix corrects no real defect",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "missing-case"
+        },
+        "claude-sonnet-5-5": {
+          "real": false,
+          "introduced_here": false,
+          "class": "missing-case"
+        }
+      }
+    },
+    {
+      "fixed_by": "23a5912",
+      "fix_subject": "fix(core): enter a session again when a keep-alive would land past S3",
+      "commit": "e08448a",
+      "reason": "a label says the earlier diff does not bring the defect in",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "boundary"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "wrong-value"
+        }
+      }
+    },
+    {
+      "fixed_by": "2583aa6",
+      "fix_subject": "fix(core): end a hard failure on clean reads with nothing picked",
+      "commit": "4723b3f",
+      "reason": "a label says the earlier diff does not bring the defect in",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "missing-case"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "missing-case"
+        }
+      }
+    },
+    {
+      "fixed_by": "260a6e1",
+      "fix_subject": "fix(ui): name the light look Light",
+      "commit": "1840f82",
+      "reason": "a label says the fix corrects no real defect",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": false,
+          "introduced_here": false,
+          "class": "wrong-value"
+        },
+        "claude-sonnet-5-5": {
+          "real": false,
+          "introduced_here": false,
+          "class": "wrong-value"
+        }
+      }
+    },
+    {
+      "fixed_by": "2913786",
+      "fix_subject": "fix(bridge): format condition and read-once values in the locale",
+      "commit": "a9709b1",
+      "reason": "a second bug of a fixture scoped to other files",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "wrong-value"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "wrong-value"
+        }
+      }
+    },
+    {
+      "fixed_by": "29b58ca",
+      "fix_subject": "fix(core): hand a clear over when next_event_us says it is due",
+      "commit": "a742335",
+      "reason": "a label says the earlier diff does not bring the defect in",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "missing-case"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "missing-case"
+        }
+      }
+    },
+    {
+      "fixed_by": "2ad9d60",
+      "fix_subject": "fix(ui): dim a locked segment row and restore the shared theme",
+      "commit": "4ee2328",
+      "reason": "a label says the fix corrects no real defect",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "missing-case"
+        },
+        "claude-sonnet-5-5": {
+          "real": false,
+          "introduced_here": false,
+          "class": "missing-case"
+        }
+      }
+    },
+    {
+      "fixed_by": "2bb76d7",
+      "fix_subject": "fix(cli): say a held name means a different file",
+      "commit": "99f3165",
+      "reason": "a label says the earlier diff does not bring the defect in",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "wrong-value"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "wrong-value"
+        }
+      }
+    },
+    {
+      "fixed_by": "2c00bfa",
+      "fix_subject": "fix(core): size the plugin's service and security-level structs",
+      "commit": "cbd5acd",
+      "reason": "a label says the fix corrects no real defect",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": false,
+          "introduced_here": false,
+          "class": "wrong-value"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "wrong-value"
+        }
+      }
+    },
+    {
+      "fixed_by": "2e7e3b1",
+      "fix_subject": "fix(core): visit a closed module to clear it, or end its clear NOT_OPENED",
+      "commit": "f6eb0f4",
+      "reason": "a label says the earlier diff does not bring the defect in",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "missing-case"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "missing-case"
+        }
+      }
+    },
+    {
+      "fixed_by": "301c6b4",
+      "fix_subject": "fix(core): tell a part-written module's person to recover it",
+      "commit": "dbee322",
+      "reason": "a label says the earlier diff does not bring the defect in",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "wrong-value"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "wrong-value"
+        }
+      }
+    },
+    {
+      "fixed_by": "3039575",
+      "fix_subject": "fix(ui): drop session= under every profile but UDS DIDs and say the unloaded files",
+      "commit": "84b1a34",
+      "reason": "the labels name different classes",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "stale-data"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "missing-case"
+        }
+      }
+    },
+    {
+      "fixed_by": "30a051a",
+      "fix_subject": "fix(ui): keep the Jump row's buttons out of the splitter's grip on a phone",
+      "commit": "a767ed4",
+      "reason": "a label says the earlier diff does not bring the defect in",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "boundary"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "wrong-value"
+        }
+      }
+    },
+    {
+      "fixed_by": "31b1ba4",
+      "fix_subject": "fix(core): refuse a write-class run over dvi:// and every unnamed link by name (#417)",
+      "commit": "fccb794",
+      "reason": "the labels name different classes",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "fail-open"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "missing-case"
+        }
+      }
+    },
+    {
+      "fixed_by": "31de224",
+      "fix_subject": "fix(ui): keep a paused chart's samples and find its window by search",
+      "commit": "27ea37c",
+      "reason": "a label says the earlier diff does not bring the defect in",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "wrong-value"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "wrong-value"
+        }
+      }
+    },
+    {
+      "fixed_by": "32d5720",
+      "fix_subject": "fix(core): narrow a module's open reasons so the session's source and idle bytes fit the reserved room",
+      "commit": "45ccef3",
+      "reason": "a label says the fix corrects no real defect",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": false,
+          "introduced_here": false,
+          "class": "wrong-value"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "wrong-value"
+        }
+      }
+    },
+    {
+      "fixed_by": "335dd55",
+      "fix_subject": "fix(ui): keep a released dashboard cell out of the page",
+      "commit": "9609dc5",
+      "reason": "a label says the earlier diff does not bring the defect in",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "missing-case"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "stale-data"
+        }
+      }
+    },
+    {
+      "fixed_by": "33810b3",
+      "fix_subject": "fix(ui): log the relay's refusal without the adapter's address",
+      "commit": "6327b1c",
+      "reason": "a label says the fix corrects no real defect",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": false,
+          "introduced_here": false,
+          "class": "wrong-value"
+        },
+        "claude-sonnet-5-5": {
+          "real": false,
+          "introduced_here": false,
+          "class": "wrong-value"
+        }
+      }
+    },
+    {
+      "fixed_by": "33edaa6",
+      "fix_subject": "fix(j2534): keep a segmented reply alone on the bus with two or more modules",
+      "commit": "28d8ab3",
+      "reason": "a label says the earlier diff does not bring the defect in",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "concurrency"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "missing-case"
+        }
+      }
+    },
+    {
+      "fixed_by": "33f3b46",
+      "fix_subject": "fix(core): let a read still out end before SocketCAN's close sends 10 01",
+      "commit": "25c5176",
+      "reason": "a label says the earlier diff does not bring the defect in",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "effect-ordering"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "missing-case"
+        }
+      }
+    },
+    {
+      "fixed_by": "34fbe71",
+      "fix_subject": "fix(j2534): trust the vendor clock again once it agrees with the host",
+      "commit": "b3b1487",
+      "reason": "a label says the earlier diff does not bring the defect in",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "stale-data"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "stale-data"
+        }
+      }
+    },
+    {
+      "fixed_by": "37a78e5",
+      "fix_subject": "fix(core): send a recovery that meets another module to the one it was flashing",
+      "commit": "dbee322",
+      "reason": "a label says the earlier diff does not bring the defect in",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "missing-case"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "missing-case"
+        }
+      }
+    },
+    {
+      "fixed_by": "37ab5cf",
+      "fix_subject": "fix(ui): keep a live session's picked vehicle when the VIN names another",
+      "commit": "deb944d",
+      "reason": "a label says the earlier diff does not bring the defect in",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "stale-data"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "wrong-value"
+        }
+      }
+    },
+    {
+      "fixed_by": "37c25b4",
+      "fix_subject": "fix(j2534): stop absent modules holding the bus, and judge a waking one again",
+      "commit": "d5624f1",
+      "reason": "a label says the earlier diff does not bring the defect in",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "missing-case"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "missing-case"
+        }
+      }
+    },
+    {
+      "fixed_by": "3cebc5c",
+      "fix_subject": "fix(ui): a vehicle's signal file of one signal says 1 signal",
+      "commit": "37c2627",
+      "reason": "the labels name different classes",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "missing-case"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "wrong-value"
+        }
+      }
+    },
+    {
+      "fixed_by": "3e79a7e",
+      "fix_subject": "fix(ui): pin the Settings title row and keep its rows whole",
+      "commit": "80f0926",
+      "reason": "a label says the fix corrects no real defect",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": false,
+          "introduced_here": false,
+          "class": "missing-case"
+        },
+        "claude-sonnet-5-5": {
+          "real": false,
+          "introduced_here": false,
+          "class": "missing-case"
+        }
+      }
+    },
+    {
+      "fixed_by": "3e7c062",
+      "fix_subject": "fix(core): set a recovery's identity match only from the ids it read",
+      "commit": "6b1fa42",
+      "reason": "the labels name different classes",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "stale-data"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "wrong-value"
+        }
+      }
+    },
+    {
+      "fixed_by": "3ecf3aa",
+      "fix_subject": "fix(ui): name the declared session's consent as the codes' way in",
+      "commit": "b96f5e6",
+      "reason": "a label says the fix corrects no real defect",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": false,
+          "introduced_here": false,
+          "class": "missing-case"
+        },
+        "claude-sonnet-5-5": {
+          "real": false,
+          "introduced_here": false,
+          "class": "missing-case"
+        }
+      }
+    },
+    {
+      "fixed_by": "3f22759",
+      "fix_subject": "fix(core): judge a kernel read's battery as a dump's, and never end it on a sag",
+      "commit": "943d32c",
+      "reason": "a label says the fix corrects no real defect",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": false,
+          "introduced_here": false,
+          "class": "wrong-value"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "wrong-value"
+        }
+      }
+    },
+    {
+      "fixed_by": "3fb180e",
+      "fix_subject": "fix(ui): hold Home's needle still at idle and test the blip timer off screen",
+      "commit": "970ad95",
+      "reason": "a label says the fix corrects no real defect",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": false,
+          "introduced_here": false,
+          "class": "wrong-value"
+        },
+        "claude-sonnet-5-5": {
+          "real": false,
+          "introduced_here": false,
+          "class": "wrong-value"
+        }
+      }
+    },
+    {
+      "fixed_by": "3fd626b",
+      "fix_subject": "fix(core): put carried condition events ahead of a link transition",
+      "commit": "5748d61",
+      "reason": "a label says the earlier diff does not bring the defect in",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "effect-ordering"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "effect-ordering"
+        }
+      }
+    },
+    {
+      "fixed_by": "4064aa4",
+      "fix_subject": "fix(core): keep the note beside obd2 when a later part replaces its signal",
+      "commit": "4b7f682",
+      "reason": "the labels name different classes",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "stale-data"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "wrong-value"
+        }
+      }
+    },
+    {
+      "fixed_by": "41607c6",
+      "fix_subject": "fix(core): enter the session again when a quiet module wakes",
+      "commit": "96bf86e",
+      "reason": "the labels name different classes",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "stale-data"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "missing-case"
+        }
+      }
+    },
+    {
+      "fixed_by": "431f08d",
+      "fix_subject": "fix(ui): keep Space for a focused button and the first-pause hint for a real pause",
+      "commit": "27ea37c",
+      "reason": "the labels name different classes",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "effect-ordering"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "skipped-path"
+        }
+      }
+    },
+    {
+      "fixed_by": "439664a",
+      "fix_subject": "fix(core): decode only the defs a frame's ID and key can match",
+      "commit": "0ea4126",
+      "reason": "a label says the fix corrects no real defect",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": false,
+          "introduced_here": false,
+          "class": "missing-case"
+        },
+        "claude-sonnet-5-5": {
+          "real": false,
+          "introduced_here": false,
+          "class": "missing-case"
+        }
+      }
+    },
+    {
+      "fixed_by": "44154fb",
+      "fix_subject": "fix(python): clear at the report the script read (#95)",
+      "commit": "c69e240",
+      "reason": "the labels name different classes",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "skipped-path"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "stale-data"
+        }
+      }
+    },
+    {
+      "fixed_by": "46e49ac",
+      "fix_subject": "fix(core): call the car's VIN settled as none only when every VIN item was refused",
+      "commit": "6b1fa42",
+      "reason": "the labels name different classes",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "fail-open"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "wrong-value"
+        }
+      }
+    },
+    {
+      "fixed_by": "477d7b9",
+      "fix_subject": "fix(ui): say when a report couldn't start",
+      "commit": "c4ba99c",
+      "reason": "a second bug of a fixture scoped to other files",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "fail-open"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "fail-open"
+        }
+      }
+    },
+    {
+      "fixed_by": "4820a39",
+      "fix_subject": "fix(core): let a recorder's attach and a new set of conditions exclude each other",
+      "commit": "371320f",
+      "reason": "the labels name different classes",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "concurrency"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "effect-ordering"
+        }
+      }
+    },
+    {
+      "fixed_by": "483984d",
+      "fix_subject": "fix(core): report PROBED once a walk has ended, not once a range answered",
+      "commit": "ec57bea",
+      "reason": "the labels name different classes",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "wrong-value"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "stale-data"
+        }
+      }
+    },
+    {
+      "fixed_by": "499d56d",
+      "fix_subject": "fix(bridge): open the Signals import through openPicked",
+      "commit": "37c2627",
+      "reason": "the labels name different classes",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "wrong-value"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "skipped-path"
+        }
+      }
+    },
+    {
+      "fixed_by": "4a28af0",
+      "fix_subject": "fix(core): teach a row its frames only from a reply that can be its own",
+      "commit": "652127d",
+      "reason": "the labels name different classes",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "key-collision"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "wrong-value"
+        }
+      }
+    },
+    {
+      "fixed_by": "4c4ce66",
+      "fix_subject": "fix(core): let a bare keep-alive give way to a due row",
+      "commit": "b3d94df",
+      "reason": "a label says the earlier diff does not bring the defect in",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "missing-case"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "ordering-key"
+        }
+      }
+    },
+    {
+      "fixed_by": "4d306b3",
+      "fix_subject": "fix(ui): hold the Read button while a visit runs, and pin the visit's edges",
+      "commit": "b96f5e6",
+      "reason": "a label says the fix corrects no real defect",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": false,
+          "introduced_here": false,
+          "class": "missing-case"
+        },
+        "claude-sonnet-5-5": {
+          "real": false,
+          "introduced_here": false,
+          "class": "missing-case"
+        }
+      }
+    },
+    {
+      "fixed_by": "4e5d7cd",
+      "fix_subject": "fix(ui): say which form an exported layout loads on",
+      "commit": "092bc6f",
+      "reason": "a label says the fix corrects no real defect",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": false,
+          "introduced_here": false,
+          "class": "missing-case"
+        },
+        "claude-sonnet-5-5": {
+          "real": false,
+          "introduced_here": false,
+          "class": "missing-case"
+        }
+      }
+    },
+    {
+      "fixed_by": "525d973",
+      "fix_subject": "fix(core): name the base program when a program's depth comes through one",
+      "commit": "4f4ad7a",
+      "reason": "a label says the fix corrects no real defect",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": false,
+          "introduced_here": false,
+          "class": "wrong-value"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "wrong-value"
+        }
+      }
+    },
+    {
+      "fixed_by": "54515c5",
+      "fix_subject": "fix(core): reset a repeated sa='s delay and refuse a gateway ID of 0",
+      "commit": "ea2f010",
+      "reason": "the labels name different classes",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "missing-case"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "boundary"
+        }
+      }
+    },
+    {
+      "fixed_by": "55c208a",
+      "fix_subject": "fix(merge): meet dev's demo car and the request pace's gap key",
+      "commit": "ff76554",
+      "reason": "a label says the earlier diff does not bring the defect in",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "missing-case"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "missing-case"
+        }
+      }
+    },
+    {
+      "fixed_by": "5629d4a",
+      "fix_subject": "fix(ui): follow the readout's A with the chart's value labels",
+      "commit": "5e98a3d",
+      "reason": "a label says the earlier diff does not bring the defect in",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "wrong-value"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "wrong-value"
+        }
+      }
+    },
+    {
+      "fixed_by": "58ceea2",
+      "fix_subject": "fix(core): refuse a consent while a recorder is attached",
+      "commit": "2d54c9b",
+      "reason": "the labels name different classes",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "missing-case"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "skipped-path"
+        }
+      }
+    },
+    {
+      "fixed_by": "59d761a",
+      "fix_subject": "fix(app): name the night switch and the Display choice segments for the feature map (#170)",
+      "commit": "93adf30",
+      "reason": "a label says the fix corrects no real defect",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": false,
+          "introduced_here": false,
+          "class": "missing-case"
+        },
+        "claude-sonnet-5-5": {
+          "real": false,
+          "introduced_here": false,
+          "class": "missing-case"
+        }
+      }
+    },
+    {
+      "fixed_by": "5a69390",
+      "fix_subject": "fix(core): end a module's codes read whole",
+      "commit": "59fd0aa",
+      "reason": "the labels name different classes",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "stale-data"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": true,
+          "class": "wrong-value"
+        }
+      }
+    },
+    {
+      "fixed_by": "5bb0e2f",
+      "fix_subject": "fix(ui): ask before removing a variant or a kept unmigrated file",
+      "commit": "92667a9",
+      "reason": "a label says the earlier diff does not bring the defect in",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "skipped-path"
+        },
+        "claude-sonnet-5-5": {
+          "real": true,
+          "introduced_here": false,
+          "class": "skipped-path"
+        }
+      }
+    },
+    {
+      "fixed_by": "5c8505b",
+      "fix_subject": "fix(app): show the address Connect uses and why a plain adapter has no profile (#427)",
+      "commit": "ba2faec",
+      "reason": "a label says the fix corrects no real defect",
+      "labels": {
+        "claude-opus-5-5": {
+          "real": false,
+          "introduced_here": false,
+          "class": "missing-case"
+        },
+        "claude-sonnet-5-5": {
+          "real": false,
+          "introduced_here": false,
+          "class": "missing-case"
+        }
+      }
+    }
+  ]
+}

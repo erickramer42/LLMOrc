@@ -1,0 +1,528 @@
+diff --git a/core/CMakeLists.txt b/core/CMakeLists.txt
+index b5a7a7d1b..185e06f92 100644
+--- a/core/CMakeLists.txt
++++ b/core/CMakeLists.txt
+@@ -37,6 +37,7 @@ add_library(ecuio-core STATIC
+     src/signal_file.cpp
+     src/signal_expr.cpp
+     src/signal_file_expr.cpp
++    src/signal_keys.cpp
+     src/condition_file.cpp
+     src/condition_eval.cpp
+     src/plugin.cpp
+diff --git a/core/include/ecuio/signals.h b/core/include/ecuio/signals.h
+index 037769e2c..85d09749c 100644
+--- a/core/include/ecuio/signals.h
++++ b/core/include/ecuio/signals.h
+@@ -1080,6 +1080,97 @@ const char* ecuio_signal_file_text(const ecuio_signal_file_t* file,
+  * session using the set must be destroyed before this. */
+ void ecuio_signal_file_free(ecuio_signal_file_t* file);
+ 
++/*
++ * A signal's key (ADR-0065 section 9): what identifies it wherever
++ * something is kept, a recording's values and a vehicle's ticks. A
++ * name is a label, and two signals of a set may share one.
++ *
++ * Most signals are kept under their address key, core's text for where
++ * the value is read:
++ *
++ *   <id>:<key>[@<offset>]:<byte>.<bit>:<bits>    a number or an enum
++ *   <id>:<key>[@<offset>]:<byte>:t<bytes>        a text or hex field
++ *
++ * <id> is message_id in upper-case hex, 3 digits up to 0x7FF and 8
++ * above it; <key> the mux key's mux_length bytes in upper-case hex,
++ * empty with no mux, and @<offset> its mux_offset when that isn't 0;
++ * then start_byte, bit_offset and bit_length in decimal, or for a text
++ * kind start_byte and byte_length (t0: to the payload's end).
++ * "7E8:410C:2.0:16" is two bytes of the engine ECU's PID 0C,
++ * "7E9:62F190:3:t17" seventeen bytes of a DID's reply. The byte order,
++ * the kind, the scale and the offset are no part of it: two defs over
++ * the same bits are one address, however each reads them.
++ *
++ * One address has one text in every set, so the key stands whatever
++ * the signal is called and whatever else is read with it. It is never
++ * an author's key (1 to 31 of a-z, 0-9 and _) nor "id:<n>", holds no
++ * comma, quote, space or line break, starts with a hex digit, and is
++ * at most ECUIO_SIGNAL_KEY_MAX bytes.
++ */
++#define ECUIO_SIGNAL_KEY_MAX 31u /* bytes, as an author's key */
++#define ECUIO_SIGNAL_KEY_LEN 32u /* its room: bytes, NUL, zeros after */
++
++typedef struct ecuio_signal_key {
++    char text[ECUIO_SIGNAL_KEY_LEN];
++} ecuio_signal_key_t;
++
++#if defined(__cplusplus)
++static_assert(sizeof(ecuio_signal_key_t) == 32, "ecuio_signal_key_t size is ABI");
++#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
++_Static_assert(sizeof(ecuio_signal_key_t) == 32, "ecuio_signal_key_t size is ABI");
++#endif
++
++/* The def's address key, out zeroed past it. "" for a computed def
++ * (ECUIO_DEF_FLAG_COMPUTED), which reads no address.
++ * ECUIO_ERR_NULL_ARGUMENT for a NULL argument, out untouched;
++ * ECUIO_ERR_INVALID_ARGUMENT, out "", for a def whose text has no room,
++ * which only one ecuio_validate_signal refuses can be (a mux_length
++ * over 3, a text field longer than a frame). Reads the def alone, so
++ * any thread may call it. */
++ecuio_status_t ecuio_signal_address_key(const ecuio_signal_def_t* def,
++                                        ecuio_signal_key_t* out);
++
++/*
++ * The key each def of set is kept under, in the set's order, by the
++ * serial ports' contract (serial.h): *count is every def, the first
++ * capacity are copied, and a capacity of 0 with keys NULL asks for the
++ * count. A def's key is its address key, unless it has none of its own:
++ * a computed def, and a def at the address of one before it in the set,
++ * take the author's key file gives them (ecuio_signal_file_key), and
++ * "id:<n>", n the def's id in decimal, where it gives none. In a set
++ * ecuio_validate_signal_set takes, no two defs share a key.
++ *
++ * file is the signal file whose set this is, or NULL for a set that has
++ * none (a built-in set, one registered by hand): pass the file wherever
++ * there is one, or a computed signal is kept under an id that means
++ * nothing outside its set. ECUIO_ERR_NULL_ARGUMENT for a NULL set or
++ * count, or NULL keys with a capacity; ECUIO_ERR_INVALID_ARGUMENT for a
++ * file of another set; ECUIO_ERR_OUT_OF_MEMORY. On a failure nothing is
++ * written but *count, 0. Reads the set and the file alone.
++ */
++ecuio_status_t ecuio_signal_set_keys(const ecuio_signal_set_t* set,
++                                     const ecuio_signal_file_t* file,
++                                     ecuio_signal_key_t* keys,
++                                     uint32_t capacity, uint32_t* count);
++
++/*
++ * The def text_utf8 names, among set's first count defs and their keys
++ * (ecuio_signal_set_keys'): the def with that key, else the one def
++ * with that name. *index is its place in the set. One rule wherever a
++ * person names a signal (havne-cli's --signal, a tick kept by name).
++ * ECUIO_ERR_NULL_ARGUMENT for a NULL argument;
++ * ECUIO_ERR_INVALID_ARGUMENT, *index untouched and the detail
++ * (ecuio_last_error_detail) saying why, for text no def has ("no signal
++ * with the key or name 'Boost'") and for a name several defs have,
++ * which lists their keys ("2 signals are named 'Battery voltage': name
++ * one by its key (7E8:6201A4:3.0:8, 7E9:6201A4:3.0:8)"; the first 8,
++ * then "and N more").
++ */
++ecuio_status_t ecuio_signal_set_find(const ecuio_signal_set_t* set,
++                                     const ecuio_signal_key_t* keys,
++                                     uint32_t count, const char* text_utf8,
++                                     uint32_t* index);
++
+ /* A group's name ("Engine", "Oxygen sensors"; ECUIO_SIGNAL_GROUP_*),
+  * static and never NULL: "" for a code this core doesn't know, which a
+  * UI shows as Other (ADR-0050). */
+diff --git a/core/src/signal_keys.cpp b/core/src/signal_keys.cpp
+new file mode 100644
+index 000000000..7eeaf4bdb
+--- /dev/null
++++ b/core/src/signal_keys.cpp
+@@ -0,0 +1,170 @@
++// File/layer: core/src/signal_keys.cpp | C++17, Qt-free, every platform
++// Testing: UNIT: SignalKeysTest (test_signals)
++//
++// A signal's key (ADR-0065 section 9, signals.h): the address key's
++// text, the key each def of a set is kept under, and the def a person's
++// text names.
++
++#include "ecuio/signals.h"
++
++#include "signal_file_build.h" /* a file's keys by def */
++#include "signal_keys.h"
++
++#include <algorithm>
++#include <cstdio>
++#include <cstring>
++#include <new>
++#include <vector>
++
++namespace {
++
++bool is_text_kind(uint8_t kind)
++{
++    return kind == ECUIO_VALUE_TEXT || kind == ECUIO_VALUE_HEX;
++}
++
++/* The def's address into out, zeroed past it; false, out "", when the
++ * text has no room. A computed def's is "". */
++bool address_of(const ecuio_signal_def_t& d, ecuio_signal_key_t* out)
++{
++    std::memset(out, 0, sizeof *out);
++    if ((d.flags & ECUIO_DEF_FLAG_COMPUTED) != 0) {
++        return true;
++    }
++    char text[96];
++    int at = std::snprintf(text, sizeof text,
++                           d.message_id > 0x7FFu ? "%08lX:" : "%03lX:",
++                           static_cast<unsigned long>(d.message_id));
++    if (d.mux_length > 0) {
++        /* The key's bytes, its first the most significant of them */
++        const unsigned bytes = d.mux_length < 4 ? d.mux_length : 4;
++        const unsigned long key =
++            bytes == 4 ? static_cast<unsigned long>(d.mux_key)
++                       : static_cast<unsigned long>(d.mux_key &
++                                                    ((1ul << (8 * bytes)) - 1));
++        at += std::snprintf(text + at, sizeof text - static_cast<size_t>(at),
++                            "%0*lX", static_cast<int>(2 * bytes), key);
++        if (d.mux_offset != 0) {
++            at +=
++                std::snprintf(text + at, sizeof text - static_cast<size_t>(at),
++                              "@%u", static_cast<unsigned>(d.mux_offset));
++        }
++    }
++    if (is_text_kind(d.kind)) {
++        at += std::snprintf(text + at, sizeof text - static_cast<size_t>(at),
++                            ":%u:t%u", static_cast<unsigned>(d.start_byte),
++                            static_cast<unsigned>(d.byte_length));
++    } else {
++        at += std::snprintf(text + at, sizeof text - static_cast<size_t>(at),
++                            ":%u.%u:%u", static_cast<unsigned>(d.start_byte),
++                            static_cast<unsigned>(d.bit_offset),
++                            static_cast<unsigned>(d.bit_length));
++    }
++    if (at < 0 || static_cast<size_t>(at) > ECUIO_SIGNAL_KEY_MAX) {
++        return false;
++    }
++    std::memcpy(out->text, text, static_cast<size_t>(at));
++    return true;
++}
++
++} // namespace
++
++extern "C" {
++
++ecuio_status_t ecuio_signal_address_key(const ecuio_signal_def_t* def,
++                                        ecuio_signal_key_t* out)
++{
++    if (def == nullptr || out == nullptr) {
++        return ECUIO_ERR_NULL_ARGUMENT;
++    }
++    return address_of(*def, out) ? ECUIO_OK : ECUIO_ERR_INVALID_ARGUMENT;
++}
++
++ecuio_status_t ecuio_signal_set_keys(const ecuio_signal_set_t* set,
++                                     const ecuio_signal_file_t* file,
++                                     ecuio_signal_key_t* keys,
++                                     uint32_t capacity, uint32_t* count)
++{
++    if (count != nullptr) {
++        *count = 0;
++    }
++    if (set == nullptr || count == nullptr ||
++        (keys == nullptr && capacity > 0)) {
++        return ECUIO_ERR_NULL_ARGUMENT;
++    }
++    if (file != nullptr && &file->set != set) {
++        return ECUIO_ERR_INVALID_ARGUMENT;
++    }
++    const uint32_t n = set->defs != nullptr ? set->count : 0;
++    std::vector<ecuio_signal_key_t> made;
++    std::vector<uint32_t> order;
++    std::vector<const char*> authors; /* by def, NULL with none */
++    std::vector<uint8_t> own;         /* by def: its address is its key */
++    try {
++        made.resize(n);
++        order.resize(n);
++        authors.assign(n, nullptr);
++        own.assign(n, 0);
++    } catch (...) {
++        return ECUIO_ERR_OUT_OF_MEMORY;
++    }
++    if (file != nullptr) {
++        for (const auto& k : file->keys) {
++            if (k.second < n && authors[k.second] == nullptr) {
++                authors[k.second] = k.first.c_str();
++            }
++        }
++    }
++    for (uint32_t i = 0; i < n; ++i) {
++        (void)address_of(set->defs[i], &made[i]); /* no room: no address */
++        order[i] = i;
++    }
++    /* Defs of one address side by side, the set's order among them: the
++     * first keeps the address, the rest have none of their own */
++    std::sort(order.begin(), order.end(), [&made](uint32_t a, uint32_t b) {
++        const int c = std::strcmp(made[a].text, made[b].text);
++        return c != 0 ? c < 0 : a < b;
++    });
++    for (uint32_t k = 0; k < n; ++k) {
++        const uint32_t i = order[k];
++        own[i] =
++            made[i].text[0] != '\0' &&
++            (k == 0 || std::strcmp(made[order[k - 1]].text, made[i].text) != 0);
++    }
++    for (uint32_t i = 0; i < n; ++i) {
++        if (own[i] != 0) {
++            continue;
++        }
++        std::memset(&made[i], 0, sizeof made[i]);
++        if (authors[i] != nullptr) {
++            std::snprintf(made[i].text, sizeof made[i].text, "%s", authors[i]);
++        } else {
++            std::snprintf(made[i].text, sizeof made[i].text, "id:%u",
++                          static_cast<unsigned>(set->defs[i].id));
++        }
++    }
++    *count = n;
++    for (uint32_t i = 0; i < n && i < capacity; ++i) {
++        keys[i] = made[i];
++    }
++    return ECUIO_OK;
++}
++
++ecuio_status_t ecuio_signal_set_find(const ecuio_signal_set_t* set,
++                                     const ecuio_signal_key_t* keys,
++                                     uint32_t count, const char* text_utf8,
++                                     uint32_t* index)
++{
++    if (set == nullptr || text_utf8 == nullptr || index == nullptr ||
++        (keys == nullptr && count > 0)) {
++        return ECUIO_ERR_NULL_ARGUMENT;
++    }
++    const uint32_t n = set->defs != nullptr ? set->count : 0;
++    return ecuio_keys::find(
++        count < n ? count : n,
++        [keys](uint32_t i) { return ecuio_keys::view_of(keys[i].text); },
++        [set](uint32_t i) { return ecuio_keys::view_of(set->defs[i].name); },
++        text_utf8, index);
++}
++
++} // extern "C"
+diff --git a/core/src/signal_keys.h b/core/src/signal_keys.h
+new file mode 100644
+index 000000000..bb400b8ca
+--- /dev/null
++++ b/core/src/signal_keys.h
+@@ -0,0 +1,107 @@
++// File/layer: core/src/signal_keys.h | internal, C++17, Qt-free,
++//             header-only; no platform headers
++// Testing: UNIT: SignalKeysTest (test_signals)
++//
++// The one rule for a signal a person names (ADR-0065 section 9), over
++// anything that has keys and names: a set's defs (ecuio_signal_set_find)
++// and a recording's signals.
++
++#ifndef ECUIO_SIGNAL_KEYS_H
++#define ECUIO_SIGNAL_KEYS_H
++
++#include "ecuio/core.h"
++#include "ecuio/signals.h"
++#include "error_detail.h"
++
++#include <cstdint>
++#include <cstdio>
++#include <cstring>
++#include <string_view>
++
++namespace ecuio_keys {
++
++/* The most keys a repeated name's refusal lists */
++constexpr uint32_t kListed = 8;
++
++/* text among count signals, key_of(i) and name_of(i) each one's as a
++ * string_view: the signal with that key, else the one signal with that
++ * name. A signal with no key ("") goes by its name alone.
++ * ECUIO_ERR_INVALID_ARGUMENT with the detail set when none has it or
++ * several are named so; *index is written only on ECUIO_OK. Allocates
++ * nothing. */
++template <typename KeyOf, typename NameOf>
++ecuio_status_t find(uint32_t count, KeyOf key_of, NameOf name_of,
++                    const char* text, uint32_t* index)
++{
++    const std::string_view want(text);
++    char shown[97];
++    std::snprintf(shown, sizeof shown, "%.96s", text);
++    ecuio_text_one_line(shown);
++    if (want.empty()) {
++        ecuio_detail_set("a signal's key or name is empty");
++        return ECUIO_ERR_INVALID_ARGUMENT;
++    }
++    for (uint32_t i = 0; i < count; ++i) {
++        if (key_of(i) == want) {
++            *index = i;
++            return ECUIO_OK;
++        }
++    }
++    uint32_t named = 0;
++    uint32_t first = 0;
++    for (uint32_t i = 0; i < count; ++i) {
++        if (name_of(i) == want) {
++            if (named == 0) {
++                first = i;
++            }
++            ++named;
++        }
++    }
++    if (named == 1) {
++        *index = first;
++        return ECUIO_OK;
++    }
++    if (named == 0) {
++        ecuio_detail_set("no signal with the key or name '%s'", shown);
++        return ECUIO_ERR_INVALID_ARGUMENT;
++    }
++    /* Their keys, the first kListed: each at most ECUIO_SIGNAL_KEY_MAX
++     * bytes and a ", " */
++    char list[kListed * (ECUIO_SIGNAL_KEY_MAX + 2) + 1] = "";
++    size_t at = 0;
++    uint32_t listed = 0;
++    for (uint32_t i = 0; i < count && listed < kListed; ++i) {
++        if (name_of(i) != want) {
++            continue;
++        }
++        const std::string_view key = key_of(i);
++        const int n = std::snprintf(list + at, sizeof list - at, "%s%.*s",
++                                    listed > 0 ? ", " : "",
++                                    static_cast<int>(key.size()), key.data());
++        if (n < 0 || static_cast<size_t>(n) >= sizeof list - at) {
++            break;
++        }
++        at += static_cast<size_t>(n);
++        ++listed;
++    }
++    if (named > listed) {
++        ecuio_detail_set("%u signals are named '%s': name one by its key "
++                         "(%s and %u more)",
++                         static_cast<unsigned>(named), shown, list,
++                         static_cast<unsigned>(named - listed));
++    } else {
++        ecuio_detail_set("%u signals are named '%s': name one by its key (%s)",
++                         static_cast<unsigned>(named), shown, list);
++    }
++    return ECUIO_ERR_INVALID_ARGUMENT;
++}
++
++/* A fixed text field's bytes up to its NUL */
++template <size_t N> inline std::string_view view_of(const char (&text)[N])
++{
++    return std::string_view(text, strnlen(text, N));
++}
++
++} // namespace ecuio_keys
++
++#endif /* ECUIO_SIGNAL_KEYS_H */
+diff --git a/python/havne/_ecuio.py b/python/havne/_ecuio.py
+index 7a6ae0f08..0ad21e4f2 100644
+--- a/python/havne/_ecuio.py
++++ b/python/havne/_ecuio.py
+@@ -356,6 +356,8 @@ ECUIO_SIGNAL_GROUP_FUEL = 3
+ ECUIO_SIGNAL_GROUP_OTHER = 0
+ ECUIO_SIGNAL_GROUP_OXYGEN = 4
+ ECUIO_SIGNAL_GROUP_VEHICLE = 6
++ECUIO_SIGNAL_KEY_LEN = 32
++ECUIO_SIGNAL_KEY_MAX = 31
+ ECUIO_SIGNAL_SET_LAYOUT = 5
+ ECUIO_SIGNAL_SET_MAX_BYTES = 0x400000
+ ECUIO_SIGNAL_SET_MAX_SIGNALS = 0x4000
+@@ -706,6 +708,9 @@ class ecuio_signal_file_t(Structure):
+ class ecuio_signal_gauge_t(Structure):
+     pass
+ 
++class ecuio_signal_key_t(Structure):
++    pass
++
+ class ecuio_signal_set_t(Structure):
+     pass
+ 
+@@ -1419,6 +1424,9 @@ ecuio_signal_gauge_t._fields_ = [
+     ('flags', c_uint32),
+     ('reserved', (c_uint32 * 3)),
+ ]
++ecuio_signal_key_t._fields_ = [
++    ('text', (c_char * 32)),
++]
+ ecuio_signal_set_t._fields_ = [
+     ('layout_version', c_uint32),
+     ('count', c_uint32),
+@@ -1659,6 +1667,7 @@ FUNCTIONS = {
+     'ecuio_session_signal_set': (POINTER(ecuio_signal_set_t), [POINTER(ecuio_session_t)]),  # profile.h
+     'ecuio_session_start': (c_int, [POINTER(ecuio_session_t)]),  # core.h
+     'ecuio_shutdown': (None, []),  # core.h
++    'ecuio_signal_address_key': (c_int, [POINTER(ecuio_signal_def_t), POINTER(ecuio_signal_key_t)]),  # signals.h
+     'ecuio_signal_file_check_expr': (c_int, [POINTER(ecuio_signal_file_t), c_char_p, c_char_p, c_size_t, POINTER(ecuio_expr_check_t)]),  # signals.h
+     'ecuio_signal_file_evaluate': (c_int, [POINTER(ecuio_signal_file_t), POINTER(ecuio_computed_t), POINTER(ecuio_eval_input_t), c_uint32, POINTER(ecuio_eval_result_t)]),  # signals.h
+     'ecuio_signal_file_expr': (c_char_p, [POINTER(ecuio_signal_file_t), POINTER(ecuio_signal_def_t)]),  # signals.h
+@@ -1678,6 +1687,8 @@ FUNCTIONS = {
+     'ecuio_signal_file_source': (c_int, [POINTER(ecuio_signal_file_t), POINTER(ecuio_signal_source_t)]),  # signals.h
+     'ecuio_signal_file_text': (c_char_p, [POINTER(ecuio_signal_file_t), POINTER(c_size_t)]),  # signals.h
+     'ecuio_signal_group_name': (c_char_p, [c_uint32]),  # signals.h
++    'ecuio_signal_set_find': (c_int, [POINTER(ecuio_signal_set_t), POINTER(ecuio_signal_key_t), c_uint32, c_char_p, POINTER(c_uint32)]),  # signals.h
++    'ecuio_signal_set_keys': (c_int, [POINTER(ecuio_signal_set_t), POINTER(ecuio_signal_file_t), POINTER(ecuio_signal_key_t), c_uint32, POINTER(c_uint32)]),  # signals.h
+     'ecuio_sim_ask': (c_int, [POINTER(ecuio_sim_t), c_uint32, POINTER(c_uint8), c_uint32, c_int64, POINTER(ecuio_sim_reply_t), c_uint32, POINTER(c_uint32)]),  # sim.h
+     'ecuio_sim_create': (c_int, [c_char_p, c_char_p, POINTER(POINTER(ecuio_sim_t))]),  # sim.h
+     'ecuio_sim_create_unbound': (c_int, [c_char_p, c_uint32, POINTER(POINTER(ecuio_sim_t))]),  # sim.h
+diff --git a/python/havne/signals.py b/python/havne/signals.py
+index 526ff7a81..abbf92597 100644
+--- a/python/havne/signals.py
++++ b/python/havne/signals.py
+@@ -221,6 +221,28 @@ def _expr(file, key):
+     return found or None
+ 
+ 
++def _keys(file):
++    """The key each def of file's set is kept under, as core's array"""
++    sset = lib.ecuio_signal_file_set(file)
++    count = ctypes.c_uint32()
++    check(lib.ecuio_signal_set_keys(sset, file, None, 0, ctypes.byref(count)),
++          "ecuio_signal_set_keys")
++    keys = (e.ecuio_signal_key_t * count.value)()
++    check(lib.ecuio_signal_set_keys(sset, file, keys, count.value, ctypes.byref(count)),
++          "ecuio_signal_set_keys")
++    return keys
++
++
++def _key_of(file, name_or_key):
++    """The key of the signal of file's set that name_or_key names"""
++    keys = _keys(file)
++    index = ctypes.c_uint32()
++    check(lib.ecuio_signal_set_find(lib.ecuio_signal_file_set(file), keys, len(keys),
++                                    utf8(name_or_key), ctypes.byref(index)),
++          "ecuio_signal_set_find")
++    return text(keys[index.value].text)
++
++
+ class SignalFile:
+     """A signal file (ADR-0051), from its text or a path; registered as
+     its profile ("user.<slug>") on load. recorded=True reads a recording's
+@@ -299,6 +321,21 @@ class SignalFile:
+         """Where the file's signals come from: its "source" as a Source"""
+         return _source(self._handle)
+ 
++    def keys(self):
++        """The key each signal of the file's set is kept under, in the
++        set's order (ADR-0065 section 9): its address key
++        ("7E8:410C:2.0:16"), or the author's key for a computed signal
++        and for the later of two at one address. The base's signals come
++        first in a file that extends one."""
++        return [text(k.text) for k in _keys(self._handle)]
++
++    def key_of(self, name_or_key):
++        """The key of the signal name_or_key names: the signal with that
++        key, else the one signal with that name. An Error with core's
++        words for text no signal has and for a name several have, which
++        lists their keys."""
++        return _key_of(self._handle, name_or_key)
++
+     def __repr__(self):
+         return f"SignalFile({self.name!r}, profile {self.profile!r})"
+ 
+@@ -418,6 +455,19 @@ class Plugin:
+             lib.ecuio_plugin_variant_file(self._handle, self.variant_index(variant)),
+             expr, values, key)
+ 
++    def keys(self, variant=None):
++        """The key each signal of a variant's set is kept under (the first
++        variant when None), as SignalFile.keys"""
++        return [text(k.text) for k in _keys(
++            lib.ecuio_plugin_variant_file(self._handle, self.variant_index(variant)))]
++
++    def key_of(self, name_or_key, variant=None):
++        """The key of the signal name_or_key names in a variant's set (the
++        first variant when None), as SignalFile.key_of"""
++        return _key_of(
++            lib.ecuio_plugin_variant_file(self._handle, self.variant_index(variant)),
++            name_or_key)
++
+     def format(self, variant=None):
+         """A variant's signal-file format (the first variant when None):
+         the newest "havne_signals" among its files"""

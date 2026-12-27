@@ -1,0 +1,494 @@
+diff --git a/app/bridge_conditions.cpp b/app/bridge_conditions.cpp
+index 076f5a5f6..736be6c13 100644
+--- a/app/bridge_conditions.cpp
++++ b/app/bridge_conditions.cpp
+@@ -13,6 +13,8 @@
+ #include <QtGlobal>
+ 
+ #include <algorithm>
++#include <initializer_list>
++#include <utility>
+ 
+ using namespace bridgetext;
+ 
+@@ -40,16 +42,26 @@ void SessionBridge::onConditions(const ecuio_condition_event_t* events,
+         return;
+     }
+     std::lock_guard<std::mutex> lock(self->m_conditionsMutex);
+-    std::vector<ConditionSlot>& window =
+-        self->m_conditionStaging[self->m_activeConditions];
+     for (uint32_t i = 0; i < count; ++i) {
+         const ecuio_condition_event_t& e = events[i];
+-        // A set since replaced: its index means another condition now
+-        if (e.generation != self->m_stagingGeneration ||
+-            e.condition >= window.size()) {
++        // The set before has slots of its own (its index means another
++        // condition now), as has the one before it while core is attaching
++        ConditionWindow* window = nullptr;
++        if (e.generation == self->m_conditionWindow.generation) {
++            window = &self->m_conditionWindow;
++        } else if (e.generation == self->m_conditionWindowBefore.generation) {
++            window = &self->m_conditionWindowBefore;
++        } else if (e.generation == self->m_conditionWindowOlder.generation) {
++            window = &self->m_conditionWindowOlder;
++        } else {
++            // Lost: two attaches came within one of the worker's dispatches
++            continue;
++        }
++        std::vector<ConditionSlot>& buffer = window->staging[window->active];
++        if (e.condition >= buffer.size()) {
+             continue;
+         }
+-        ConditionSlot& slot = window[e.condition];
++        ConditionSlot& slot = buffer[e.condition];
+         if ((e.flags & ECUIO_CONDITION_FIRED) != 0 && slot.firings++ == 0) {
+             slot.first = e;
+         }
+@@ -58,44 +70,63 @@ void SessionBridge::onConditions(const ecuio_condition_event_t* events,
+     }
+ }
+ 
+-void SessionBridge::prepareConditionStaging(uint32_t count, uint32_t generation)
++void SessionBridge::clearConditionStaging()
+ {
++    ConditionWindow now;
++    ConditionWindow before;
+     std::lock_guard<std::mutex> lock(m_conditionsMutex);
+-    for (std::vector<ConditionSlot>& window : m_conditionStaging) {
+-        window.assign(count, ConditionSlot{});
+-    }
+-    m_activeConditions = 0;
+-    m_stagingGeneration = generation;
++    std::swap(m_conditionWindow, now);
++    std::swap(m_conditionWindowBefore, before);
+ }
+ 
+ bool SessionBridge::attachConditions(ecuio_session_t* session,
+                                      const ecuio_condition_set_t* set,
+                                      QString* why)
+ {
+-    if (m_conditionsGeneration != 0) {
+-        flushConditions(session);
+-    }
+-    size_t staged = 0;
+-    {
+-        std::lock_guard<std::mutex> lock(m_conditionsMutex);
+-        staged = m_conditionStaging[0].size();
+-    }
+     // The slots first, under the generation core is about to begin: a
+     // first judgment can come before the call returns
+     const uint32_t count = ecuio_condition_set_count(set);
+     const uint32_t next = m_conditionsGeneration + 1;
+-    prepareConditionStaging(count, next);
++    ConditionWindow spare;
++    for (std::vector<ConditionSlot>& buffer : spare.staging) {
++        buffer.assign(count, ConditionSlot{});
++    }
++    spare.generation = next;
++    // The set judged keeps its window, whole, as the set before's: its
++    // events come until the worker's dispatch under way has ended
++    {
++        std::lock_guard<std::mutex> lock(m_conditionsMutex);
++        std::swap(m_conditionWindowOlder, m_conditionWindowBefore);
++        std::swap(m_conditionWindowBefore, m_conditionWindow);
++        std::swap(m_conditionWindow, spare);
++    }
+     const ecuio_signal_set_t* signalSet = ecuio_session_signal_set(session);
+     const ecuio_signal_file_t* file = fileOfSet(signalSet);
++    const auto refusedForTesting = [this]() {
++        --m_failAttaches;
++        if (m_duringFailedAttach) {
++            m_duringFailedAttach();
++        }
++        return ECUIO_ERR_OUT_OF_MEMORY;
++    };
+     const ecuio_status_t rc =
+-        m_failAttaches > 0 ? (--m_failAttaches, ECUIO_ERR_OUT_OF_MEMORY)
++        m_failAttaches > 0 ? refusedForTesting()
+                            : ecuio_session_set_conditions(session, set, file);
++    // The window no longer heard, freed once the lock is let go
++    ConditionWindow dropped;
+     if (rc != ECUIO_OK) {
+         *why = detailOr(rc);
+-        prepareConditionStaging(static_cast<uint32_t>(staged),
+-                                m_conditionsGeneration);
++        // Each window back in its place, with what it gathered meanwhile
++        std::lock_guard<std::mutex> lock(m_conditionsMutex);
++        std::swap(m_conditionWindow, m_conditionWindowBefore);
++        std::swap(m_conditionWindowBefore, m_conditionWindowOlder);
++        std::swap(m_conditionWindowOlder, dropped);
+         return false;
+     }
++    {
++        std::lock_guard<std::mutex> lock(m_conditionsMutex);
++        std::swap(m_conditionWindowOlder, dropped);
++    }
+     m_conditionsGeneration = next;
+     m_conditionStates.assign(count, ecuio_condition_state_t{});
+     // A condition whose key the new set keeps keeps its last tone: an edit
+@@ -107,7 +138,9 @@ bool SessionBridge::attachConditions(ecuio_session_t* session,
+                                m_toneAtUs[i]);
+         }
+     }
++    m_conditionModel->keepRowsBefore();
+     m_conditionModel->setConditions(set, signalSet, file);
++    m_toneBeforeAtUs.swap(m_toneAtUs);
+     m_toneAtUs.assign(count, NoTone);
+     for (const auto& [key, at] : toned) {
+         const int row = m_conditionModel->rowOfKey(key);
+@@ -129,7 +162,7 @@ void SessionBridge::attachSessionConditions(ecuio_session_t* session,
+     m_conditionsPending.clear();
+     m_conditionsFromRecording = false;
+     m_conditionsLines.clear();
+-    prepareConditionStaging(0, 0);
++    clearConditionStaging();
+     // ADR-0063 decision 12: a replay is judged by its recording's own copy
+     QString unused;
+     const ConditionSetPtr own = recordingConditions(uri, &unused);
+@@ -214,6 +247,13 @@ void SessionBridge::applySavedConditions()
+         showSavedConditions();
+         return;
+     }
++    // The window's firings first, by the rows of the set that gave them. A
++    // handler of their lines that saves has attached the store's set itself
++    const uint32_t generation = m_conditionsGeneration;
++    flushConditions(m_session);
++    if (m_conditionsGeneration != generation) {
++        return;
++    }
+     QString why;
+     const ecuio_condition_set_t* set = m_conditionStore.set();
+     const uint32_t count = ecuio_condition_set_count(set);
+@@ -228,9 +268,11 @@ void SessionBridge::applySavedConditions()
+ void SessionBridge::endSessionConditions()
+ {
+     m_conditionsGeneration = 0;
+-    prepareConditionStaging(0, 0);
++    clearConditionStaging();
+     m_conditionStates.clear();
+     m_toneAtUs.clear();
++    m_toneBeforeAtUs.clear();
++    m_conditionModel->dropRowsBefore();
+     m_conditionsPending.clear();
+     m_conditionsFromRecording = false;
+     m_conditionsLines.clear();
+@@ -363,16 +405,21 @@ void SessionBridge::flushConditions(ecuio_session_t* session)
+         return;
+     }
+     std::vector<ConditionSlot>* full = nullptr;
++    std::vector<ConditionSlot>* before = nullptr;
+     {
+         std::lock_guard<std::mutex> lock(m_conditionsMutex);
+-        full = &m_conditionStaging[m_activeConditions];
+-        m_activeConditions ^= 1;
++        full = &m_conditionWindow.staging[m_conditionWindow.active];
++        m_conditionWindow.active ^= 1;
++        before =
++            &m_conditionWindowBefore.staging[m_conditionWindowBefore.active];
++        m_conditionWindowBefore.active ^= 1;
+     }
+-    // The worker writes the other one now. Each firing is a line, in the
++    // The worker writes the other ones now. Each firing is a line, in the
+     // order they fired; several of one condition's in a window, one line
+     struct Fired {
+         uint64_t at;
+         int row;
++        ConditionModel::Rows rows;
+     };
+     std::vector<Fired> fired;
+     // The model's value terms, applied once the slots are cleared: its
+@@ -383,6 +430,34 @@ void SessionBridge::flushConditions(ecuio_session_t* session)
+     // heard or not: one the player drops (stale, a failed generator) too
+     const uint64_t now = ecuio_clock_us() + m_toneTimeAddedForTesting;
+     uint32_t tone = ECUIO_ALERT_NONE;
++    const auto ask = [&tone, now](uint32_t level, uint64_t* at) {
++        if (level != ECUIO_ALERT_NONE && at != nullptr &&
++            (*at == NoTone || now - *at >= ToneGapUs)) {
++            *at = now;
++            tone = std::max(tone, level);
++        }
++    };
++    // The set before's firings, ahead of the attached set's at one time.
++    // Its rows are gone from the model, so it gives lines and tones alone
++    for (size_t i = 0; i < before->size(); ++i) {
++        if ((*before)[i].firings == 0) {
++            continue;
++        }
++        const int row = static_cast<int>(i);
++        fired.push_back({(*before)[i].first.timestamp_us, row,
++                         ConditionModel::Rows::Before});
++        // Its tone is its key's: the row that keeps the key gives the level
++        // and the 5 s, a key the edit dropped keeps its own
++        const int kept = m_conditionModel->rowOfKey(
++            m_conditionModel->key(row, ConditionModel::Rows::Before));
++        if (kept >= 0 && static_cast<size_t>(kept) < m_toneAtUs.size()) {
++            ask(m_conditionModel->toneLevel(kept),
++                &m_toneAtUs[static_cast<size_t>(kept)]);
++        } else if (i < m_toneBeforeAtUs.size()) {
++            ask(m_conditionModel->toneLevel(row, ConditionModel::Rows::Before),
++                &m_toneBeforeAtUs[i]);
++        }
++    }
+     for (size_t i = 0; i < full->size(); ++i) {
+         ConditionSlot& slot = (*full)[i];
+         if (!slot.has) {
+@@ -392,13 +467,10 @@ void SessionBridge::flushConditions(ecuio_session_t* session)
+         if (slot.firings == 0) {
+             continue;
+         }
+-        fired.push_back({slot.first.timestamp_us, static_cast<int>(i)});
+-        const uint32_t level = m_conditionModel->toneLevel(static_cast<int>(i));
+-        if (level != ECUIO_ALERT_NONE && i < m_toneAtUs.size() &&
+-            (m_toneAtUs[i] == NoTone || now - m_toneAtUs[i] >= ToneGapUs)) {
+-            m_toneAtUs[i] = now;
+-            tone = std::max(tone, level);
+-        }
++        fired.push_back({slot.first.timestamp_us, static_cast<int>(i),
++                         ConditionModel::Rows::Now});
++        ask(m_conditionModel->toneLevel(static_cast<int>(i)),
++            i < m_toneAtUs.size() ? &m_toneAtUs[i] : nullptr);
+     }
+     if (tone != ECUIO_ALERT_NONE) {
+         m_tone.play(tone);
+@@ -410,14 +482,19 @@ void SessionBridge::flushConditions(ecuio_session_t* session)
+     // and the model are done with
+     QStringList lines;
+     for (const Fired& f : fired) {
+-        const ConditionSlot& slot = (*full)[static_cast<size_t>(f.row)];
++        const std::vector<ConditionSlot>& of =
++            f.rows == ConditionModel::Rows::Before ? *before : *full;
++        const ConditionSlot& slot = of[static_cast<size_t>(f.row)];
+         lines << (slot.firings == 1
+                       ? m_conditionModel->firingText(f.row, slot.first.value,
+-                                                     slot.first.term)
+-                      : m_conditionModel->firingsText(f.row, slot.firings));
++                                                     slot.first.term, f.rows)
++                      : m_conditionModel->firingsText(f.row, slot.firings,
++                                                      f.rows));
+     }
+-    for (ConditionSlot& slot : *full) {
+-        slot = ConditionSlot{};
++    for (std::vector<ConditionSlot>* buffer : {full, before}) {
++        for (ConditionSlot& slot : *buffer) {
++            slot = ConditionSlot{};
++        }
+     }
+     for (const auto& t : terms) {
+         if (m_conditionsGeneration != generation) {
+diff --git a/app/conditionmodel.cpp b/app/conditionmodel.cpp
+index ae2f375b8..e72d62e3e 100644
+--- a/app/conditionmodel.cpp
++++ b/app/conditionmodel.cpp
+@@ -376,12 +376,32 @@ QString ConditionModel::prefix(const Row& r) const
+                : QStringLiteral("Condition");
+ }
+ 
+-QString ConditionModel::firingText(int row, double value, uint32_t term) const
++void ConditionModel::keepRowsBefore()
+ {
+-    if (row < 0 || static_cast<size_t>(row) >= m_rows.size()) {
++    m_rowsBefore = m_rows;
++}
++
++void ConditionModel::dropRowsBefore()
++{
++    std::vector<Row>().swap(m_rowsBefore);
++}
++
++const ConditionModel::Row* ConditionModel::rowOf(int row, Rows rows) const
++{
++    const std::vector<Row>& list = rows == Rows::Before ? m_rowsBefore : m_rows;
++    return row < 0 || static_cast<size_t>(row) >= list.size()
++               ? nullptr
++               : &list[static_cast<size_t>(row)];
++}
++
++QString ConditionModel::firingText(int row, double value, uint32_t term,
++                                   Rows rows) const
++{
++    const Row* at = rowOf(row, rows);
++    if (at == nullptr) {
+         return {};
+     }
+-    const Row& r = m_rows[static_cast<size_t>(row)];
++    const Row& r = *at;
+     const bool signal =
+         term < r.terms.size() && r.terms[term].defId != UINT32_MAX;
+     if (!signal || !std::isfinite(value)) {
+@@ -395,22 +415,21 @@ QString ConditionModel::firingText(int row, double value, uint32_t term) const
+                      .arg(prefix(r), r.name, number, QString::fromUtf8(v.unit));
+ }
+ 
+-QString ConditionModel::firingsText(int row, uint64_t firings) const
++QString ConditionModel::firingsText(int row, uint64_t firings, Rows rows) const
+ {
+-    if (row < 0 || static_cast<size_t>(row) >= m_rows.size()) {
++    const Row* at = rowOf(row, rows);
++    if (at == nullptr) {
+         return {};
+     }
+-    const Row& r = m_rows[static_cast<size_t>(row)];
+     return QStringLiteral("%1: %2 fired %3 times")
+-        .arg(prefix(r), r.name)
++        .arg(prefix(*at), at->name)
+         .arg(firings);
+ }
+ 
+-QString ConditionModel::key(int row) const
++QString ConditionModel::key(int row, Rows rows) const
+ {
+-    return row < 0 || static_cast<size_t>(row) >= m_rows.size()
+-               ? QString()
+-               : m_rows[static_cast<size_t>(row)].key;
++    const Row* at = rowOf(row, rows);
++    return at == nullptr ? QString() : at->key;
+ }
+ 
+ int ConditionModel::rowOfKey(const QString& key) const
+@@ -423,15 +442,15 @@ int ConditionModel::rowOfKey(const QString& key) const
+     return -1;
+ }
+ 
+-uint32_t ConditionModel::toneLevel(int row) const
++uint32_t ConditionModel::toneLevel(int row, Rows rows) const
+ {
+-    if (row < 0 || static_cast<size_t>(row) >= m_rows.size()) {
++    const Row* at = rowOf(row, rows);
++    if (at == nullptr) {
+         return ECUIO_ALERT_NONE;
+     }
+-    const Row& r = m_rows[static_cast<size_t>(row)];
+     constexpr uint32_t kSounds =
+         ECUIO_CONDITION_USE_ALERT | ECUIO_CONDITION_ALERT_SOUND;
+-    return (r.uses & kSounds) == kSounds ? r.level : ECUIO_ALERT_NONE;
++    return (at->uses & kSounds) == kSounds ? at->level : ECUIO_ALERT_NONE;
+ }
+ 
+ bool ConditionModel::sounds() const
+diff --git a/app/conditionmodel.h b/app/conditionmodel.h
+index e96dffd04..eabfc268d 100644
+--- a/app/conditionmodel.h
++++ b/app/conditionmodel.h
+@@ -86,18 +86,28 @@ public:
+     // ECUIO_UNITS_*; the value roles of every row are notified
+     void setUnitSystem(uint32_t units);
+ 
++    // Which rows a firing's words are read from: the model's, or the copy
++    // keepRowsBefore made of the set since replaced
++    enum class Rows { Now, Before };
++    // Copies the rows as they are, for the firings of the set they show
++    // that arrive once setConditions has replaced it
++    void keepRowsBefore();
++    // The copy let go: the session whose sets they were has ended
++    void dropRowsBefore();
++
+     // A firing's activity line: "Alert: <name>, <value> <unit>" for a
+     // condition with an alert, "Condition: <name>, ..." for one without
+-    QString firingText(int row, double value, uint32_t term) const;
++    QString firingText(int row, double value, uint32_t term,
++                       Rows rows = Rows::Now) const;
+     // "Alert: <name> fired N times", or "Condition: ..."
+-    QString firingsText(int row, uint64_t firings) const;
++    QString firingsText(int row, uint64_t firings, Rows rows = Rows::Now) const;
+     // For each def an alert ON reads, its highest level (ECUIO_ALERT_*)
+     std::map<uint32_t, int> alertLevels() const;
+     // A row's key, "" past the rows; the row of a key, -1 for none
+-    QString key(int row) const;
++    QString key(int row, Rows rows = Rows::Now) const;
+     int rowOfKey(const QString& key) const;
+     // A row's level when its alert sounds, ECUIO_ALERT_NONE when not
+-    uint32_t toneLevel(int row) const;
++    uint32_t toneLevel(int row, Rows rows = Rows::Now) const;
+     // Whether any row's alert sounds
+     bool sounds() const;
+ 
+@@ -134,7 +144,10 @@ private:
+     ecuio_display_value_t shown(const Row& r, double value,
+                                 uint32_t term) const;
+     QString prefix(const Row& r) const;
++    // The row of either list, nullptr past it
++    const Row* rowOf(int row, Rows rows) const;
+ 
+     std::vector<Row> m_rows;
++    std::vector<Row> m_rowsBefore; // keepRowsBefore's copy
+     uint32_t m_units = ECUIO_UNITS_METRIC;
+ };
+diff --git a/app/sessionbridge.h b/app/sessionbridge.h
+index 5aca5d9d8..2c5c53c06 100644
+--- a/app/sessionbridge.h
++++ b/app/sessionbridge.h
+@@ -520,8 +520,14 @@ public:
+     {
+         return m_conditionsGeneration;
+     }
+-    // The next n attaches refused where core's call is made
+-    void failConditionsAttachesForTesting(int n) { m_failAttaches = n; }
++    // The next n attaches refused where core's call is made; during, when
++    // given, runs there first, as the worker's callback can meanwhile
++    void failConditionsAttachesForTesting(int n,
++                                          std::function<void()> during = {})
++    {
++        m_failAttaches = n;
++        m_duringFailedAttach = std::move(during);
++    }
+     // The alert tones asked, and a later time for the tone's 5 s
+     const AlertTone& alertToneForTesting() const { return m_tone; }
+     void addToneTimeForTesting(uint64_t us) { m_toneTimeAddedForTesting += us; }
+@@ -946,13 +952,13 @@ private:
+     // event into its condition's slot under m_conditionsMutex
+     static void onConditions(const ecuio_condition_event_t* events,
+                              uint32_t count, void* user_data);
+-    // GUI thread: count slots for the attach of this generation, the
+-    // events of any other passed by
+-    void prepareConditionStaging(uint32_t count, uint32_t generation);
++    // GUI thread: no slots for any attach, every event passed by
++    void clearConditionStaging();
+     // GUI thread: set (nullptr: none) attached to session, judged with its
+     // signal file, and the model's rows; false with *why core's words,
+-    // nothing changed. Core copies the set. The window's events of the set
+-    // before are flushed first.
++    // nothing changed. Core copies the set. The set before keeps its slots
++    // and its rows' copy, so its firings that arrive later are still lines.
++    // The caller flushes the window first (applySavedConditions).
+     bool attachConditions(ecuio_session_t* session,
+                           const ecuio_condition_set_t* set, QString* why);
+     // GUI thread, before the start: the replay's own copy, else the saved set
+@@ -1140,13 +1146,25 @@ private:
+         ecuio_condition_event_t newest{};
+         ecuio_condition_event_t first{}; // the window's first firing
+     };
+-    std::mutex m_conditionsMutex; // guards the staging and its generation
+-    std::vector<ConditionSlot> m_conditionStaging[2];
+-    int m_activeConditions = 0;       // the one onConditions writes
+-    uint32_t m_stagingGeneration = 0; // the attach whose events are kept
++    // One attach's slots, twice: the worker writes staging[active] and the
++    // tick swaps them to read the other
++    struct ConditionWindow {
++        std::vector<ConditionSlot> staging[2];
++        int active = 0;
++        uint32_t generation = 0; // the attach whose events it keeps
++    };
++    std::mutex m_conditionsMutex; // guards both windows
++    ConditionWindow m_conditionWindow;
++    // The set before's: the worker's dispatch under way at an attach took
++    // that set, and gives its events after core's call returns
++    ConditionWindow m_conditionWindowBefore;
++    // The one before that, held only while core's call runs: a refusal
++    // makes it the set before's again
++    ConditionWindow m_conditionWindowOlder;
+     ConditionStore m_conditionStore;
+     ConditionModel* m_conditionModel = nullptr;
+     int m_failAttaches = 0; // failConditionsAttachesForTesting
++    std::function<void()> m_duringFailedAttach;
+     uint32_t m_conditionsGeneration =
+         0; // this session's attaches, core's count
+     std::vector<ecuio_condition_state_t> m_conditionStates; // the tick's read
+@@ -1160,6 +1178,8 @@ private:
+     static constexpr uint64_t NoTone = UINT64_MAX;
+     AlertTone m_tone;
+     std::vector<uint64_t> m_toneAtUs;
++    // The set before's stamps, for a key the set attached dropped
++    std::vector<uint64_t> m_toneBeforeAtUs;
+     uint64_t m_toneTimeAddedForTesting = 0;
+ 
+     SignalListModel* m_signalModel = nullptr;

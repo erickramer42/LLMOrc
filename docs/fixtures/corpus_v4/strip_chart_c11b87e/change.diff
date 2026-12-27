@@ -1,0 +1,499 @@
+diff --git a/app/qml/LiveViewPage.qml b/app/qml/LiveViewPage.qml
+index 2ae6873c0..c60976aa2 100644
+--- a/app/qml/LiveViewPage.qml
++++ b/app/qml/LiveViewPage.qml
+@@ -9,7 +9,10 @@
+ //          chart stays whole on a short page; the strip chart's layout (ranges,
+ //          lanes, gaps, ticks, labels, a crowded trace's band) by tst_chartlayout.qml through
+ //          ChartLayout, drawn by StripChart.qml; every item inside 320 px alone and inside the
+-//          app's window at the test phone's size (tests/qml/tst_phone.qml);
++//          app's window at the test phone's size (tests/qml/tst_phone.qml),
++//          the chart maximized by shape and on request and the splitter's
++//          share there too (the drag itself, the double-click and F are
++//          manual smoke: run-havne at 384 x 832 and 832 x 384);
+ //          the drawing itself, sharp under zoom, is verified manually
+ //          (docs/testing.md).
+ 
+@@ -39,6 +42,31 @@ Page {
+         id: liveSettings
+         category: "live"
+         property int chartWindowS: 30
++        // The splitter's place: the list's share of the page's height,
++        // or -1 for the list sized to its rows (the default)
++        property real listShare: -1
++    }
++
++    // The chart maximized: it takes the page but for the link banner and
++    // the window row. Kept apart for a short layout (a phone on its side,
++    // where it starts maximized) and a tall one, so turning the phone
++    // never undoes a choice made the other way up. Not kept between runs
++    // The splitter's share, as the page's own
++    property alias listShare: liveSettings.listShare
++    property bool maximizedTall: false
++    property bool maximizedShort: true
++    readonly property bool chartMaximized: Theme.shortLayout ? maximizedShort : maximizedTall
++    function toggleMaximized() {
++        if (Theme.shortLayout)
++            maximizedShort = !maximizedShort
++        else
++            maximizedTall = !maximizedTall
++    }
++    // F on a keyboard; a text field takes its own letters first
++    Shortcut {
++        sequence: "F"
++        enabled: root.visible && !Theme.mobile
++        onActivated: root.toggleMaximized()
+     }
+ 
+     readonly property int rowHeight: Theme.rowHeight
+@@ -112,6 +140,7 @@ Page {
+         spacing: 12
+ 
+         PageHeader {
++            visible: !root.chartMaximized
+             title: qsTr("Live signals")
+ 
+             // Finding a signal among many (ADR-0050): the list's own
+@@ -148,6 +177,7 @@ Page {
+ 
+         // Status line; disconnected, the empty state with a way to connect
+         RowLayout {
++            visible: !root.chartMaximized
+             Layout.fillWidth: true
+             spacing: Theme.spacing
+ 
+@@ -174,6 +204,7 @@ Page {
+         ListView {
+             id: signalList
+             objectName: "signalList"
++            visible: !root.chartMaximized
+             readonly property bool overflows: contentHeight > height
+             readonly property real oneRow: Math.min(count, 1) * root.rowHeight
+             // Below the list: the hidden note when shown, the window row,
+@@ -182,12 +213,17 @@ Page {
+                                               - (hiddenNote.visible ? hiddenNote.height + column.spacing : 0)
+                                               - windowRow.height - column.spacing
+                                               - root.chartMinHeight
++            // The splitter's height, once dragged: within one row and
++            // what the chart leaves, and never past the rows themselves
++            readonly property real dragged: liveSettings.listShare < 0 ? -1
++                : Math.max(oneRow, Math.min(liveSettings.listShare * column.height, roomAbove,
++                                            count * root.rowHeight))
+ 
+             Layout.fillWidth: true
+-            Layout.preferredHeight: count * root.rowHeight
+-            Layout.maximumHeight: Math.max(oneRow, Math.min(Math.max(3 * root.rowHeight,
+-                                                                     column.height * 0.55),
+-                                                            roomAbove))
++            Layout.preferredHeight: dragged >= 0 ? dragged : count * root.rowHeight
++            Layout.maximumHeight: dragged >= 0 ? dragged
++                : Math.max(oneRow, Math.min(Math.max(3 * root.rowHeight, column.height * 0.55),
++                                            roomAbove))
+             Layout.minimumHeight: oneRow
+             clip: true
+             boundsBehavior: Flickable.StopAtBounds
+@@ -300,7 +336,7 @@ Page {
+         Label {
+             id: hiddenNote
+             objectName: "hiddenNote"
+-            visible: Bridge.signalModel.hiddenCount > 0
++            visible: Bridge.signalModel.hiddenCount > 0 && !root.chartMaximized
+             Layout.fillWidth: true
+             wrapMode: Text.WordWrap
+             color: Theme.textDim
+@@ -337,6 +373,15 @@ Page {
+                 }
+             }
+             Item { Layout.fillWidth: true }
++            ThemedButton {
++                objectName: "maximizeChart"
++                text: root.chartMaximized ? qsTr("List") : qsTr("Chart")
++                Layout.minimumWidth: 52
++                Layout.maximumWidth: 72
++                Accessible.name: root.chartMaximized ? qsTr("Show the list again")
++                                                     : qsTr("Give the chart the page")
++                onClicked: root.toggleMaximized()
++            }
+         }
+ 
+         // ---- Strip chart: per-signal rolling history, one repaint per
+@@ -380,6 +425,44 @@ Page {
+                     function onConnectedChanged() { chart.requestPaint() }
+                 }
+             }
++            // A double-click or double-tap maximizes it, or gives the list
++            // back
++            TapHandler { onDoubleTapped: root.toggleMaximized() }
++        }
++    }
++
++    // The splitter: drag it to give the list or the chart more of the
++    // page, kept between runs; a double-tap sizes the list to its rows
++    // again. It sits in the column's gap below the list, outside the
++    // layout, so a short page loses no height to it
++    Item {
++        id: splitter
++        objectName: "listSplitter"
++        visible: signalList.visible && signalList.count > 0
++        x: column.x + signalList.x
++        y: column.y + signalList.y + signalList.height + (column.spacing - height) / 2
++        width: signalList.width
++        height: column.spacing
++        Rectangle {
++            anchors.centerIn: parent
++            width: 40
++            height: 4
++            radius: 2
++            color: splitDrag.active || splitHover.hovered ? Theme.textDim : Theme.outline
++        }
++        HoverHandler { id: splitHover; cursorShape: Qt.SizeVerCursor }
++        DragHandler {
++            id: splitDrag
++            target: null
++            xAxis.enabled: false
++            property real startHeight: 0
++            onActiveChanged: if (active) startHeight = signalList.height
++            onActiveTranslationChanged: {
++                if (active && column.height > 0)
++                    liveSettings.listShare = Math.max(0, (startHeight + activeTranslation.y)
++                                                         / column.height)
++            }
+         }
++        TapHandler { onDoubleTapped: liveSettings.listShare = -1 }
+     }
+ }
+diff --git a/app/qml/Main.qml b/app/qml/Main.qml
+index 97a2dc630..ff3f6f852 100644
+--- a/app/qml/Main.qml
++++ b/app/qml/Main.qml
+@@ -75,6 +75,7 @@ ApplicationWindow {
+     // A phone on its side, or a window as short
+     readonly property bool isShort: zoomRoot.height < 480
+     Binding { target: Theme; property: "dense"; value: root.isCompact || root.isShort }
++    Binding { target: Theme; property: "shortLayout"; value: root.isShort }
+     readonly property int currentPage: stack.currentIndex
+ 
+     // Page indices, in the order of the sidebar, stack and tab bar
+diff --git a/app/qml/RecordingsPage.qml b/app/qml/RecordingsPage.qml
+index 23ffa8d46..651b2b3f0 100644
+--- a/app/qml/RecordingsPage.qml
++++ b/app/qml/RecordingsPage.qml
+@@ -8,10 +8,15 @@
+ //          fall), a finding's row centering the view, the signal rows'
+ //          filter (SignalFilterBar.qml, ADR-0050), Replay view handing on
+ //          the stretch in view, a refused folder's error, back to the list;
+-//          every item inside a phone's width (tst_phone.qml). RecordingView
++//          every item inside a phone's width (tst_phone.qml), maximized
++//          on its side with the cursor's strip, then restored and scrolled
++//          to its end (tst_phone.qml; the splitter's drag, the
++//          double-click and F are manual smoke, and the phone's run).
++//          RecordingView
+ //          itself: test_bridge (RecordingViewTest); the chart's layout:
+ //          tst_chartlayout.qml; the drawing is manual smoke (docs/testing.md).
+ 
++import QtCore
+ import QtQuick
+ import QtQuick.Controls
+ import QtQuick.Layouts
+@@ -42,6 +47,34 @@ Page {
+     property string openedUri: ""
+     readonly property bool viewing: recording.state !== RecordingView.Closed
+ 
++    // The chart maximized: it takes the page but for the zoom row, and the
++    // cursor's values move to a strip beside it. Kept apart for a short
++    // layout (a phone on its side, where it starts maximized) and a tall
++    // one, as Live keeps them. Only while a recording is open
++    property bool maximizedTall: false
++    property bool maximizedShort: true
++    readonly property bool chartMaximized: recording.state === RecordingView.Open
++                                           && (Theme.shortLayout ? maximizedShort : maximizedTall)
++    function toggleMaximized() {
++        if (Theme.shortLayout)
++            maximizedShort = !maximizedShort
++        else
++            maximizedTall = !maximizedTall
++    }
++    // F on a keyboard; a text field takes its own letters first
++    Shortcut {
++        sequence: "F"
++        enabled: root.visible && recording.state === RecordingView.Open && !Theme.mobile
++        onActivated: root.toggleMaximized()
++    }
++    // The splitter below the chart: its height once dragged, -1 for the
++    // page's own (the default), kept between runs
++    Settings {
++        id: viewerSettings
++        category: "recordings"
++        property real chartHeight: -1
++    }
++
+     // The part of the axis in view, in ms since the recording started
+     // (before it too, with a compared recording that starts earlier), and
+     // the cursor's time (NaN for none)
+@@ -66,7 +99,7 @@ Page {
+     // Signal index -> { text, unit } at the cursor
+     property var readout: ({})
+     readonly property real minSpanMs: 200
+-    readonly property int rowHeight: 40
++    readonly property int rowHeight: Theme.dense ? 36 : 40
+     // A column narrower than a second reads the recording's raw rows of
+     // every signal in it (ADR-0049 section 5); a second or wider, the
+     // reader's per-second summaries. Past this many rows in view, columns
+@@ -614,7 +647,7 @@ Page {
+         height: scroller.contentHeight - 2 * Theme.pageMargin
+         spacing: 10
+ 
+-        PageHeader { title: qsTr("Recordings") }
++        PageHeader { title: qsTr("Recordings"); visible: !root.chartMaximized }
+ 
+         // ---- The list ----
+         Label {
+@@ -706,7 +739,7 @@ Page {
+ 
+         // ---- The viewer ----
+         RowLayout {
+-            visible: root.viewing
++            visible: root.viewing && !root.chartMaximized
+             Layout.fillWidth: true
+             spacing: Theme.spacing
+             ThemedButton {
+@@ -758,7 +791,7 @@ Page {
+ 
+         Label {
+             objectName: "recordingInfo"
+-            visible: recording.state === RecordingView.Open
++            visible: recording.state === RecordingView.Open && !root.chartMaximized
+             Layout.fillWidth: true
+             wrapMode: Text.WordWrap
+             color: Theme.textDim
+@@ -767,7 +800,7 @@ Page {
+ 
+         // Another recording to overlay, and how the two line up
+         RowLayout {
+-            visible: recording.state === RecordingView.Open
++            visible: recording.state === RecordingView.Open && !root.chartMaximized
+             Layout.fillWidth: true
+             spacing: Theme.spacing
+             ComboBox {
+@@ -794,7 +827,7 @@ Page {
+             }
+         }
+         Flow {
+-            visible: root.comparing && recording.state === RecordingView.Open
++            visible: root.comparing && recording.state === RecordingView.Open && !root.chartMaximized
+             Layout.fillWidth: true
+             spacing: 6
+             ComboBox {
+@@ -846,7 +879,7 @@ Page {
+         }
+         Label {
+             objectName: "compareStatus"
+-            visible: root.comparing && recording.state === RecordingView.Open
++            visible: root.comparing && recording.state === RecordingView.Open && !root.chartMaximized
+             Layout.fillWidth: true
+             wrapMode: Text.WordWrap
+             color: Theme.textDim
+@@ -855,7 +888,7 @@ Page {
+ 
+         SignalFilterBar {
+             objectName: "recordingFilter"
+-            visible: recording.state === RecordingView.Open
++            visible: recording.state === RecordingView.Open && !root.chartMaximized
+             Layout.fillWidth: true
+             filter: signalFilter
+             codes: recording.signalList.map(s => s.group)
+@@ -866,7 +899,7 @@ Page {
+         ListView {
+             id: signalRows
+             objectName: "signalRows"
+-            visible: recording.state === RecordingView.Open
++            visible: recording.state === RecordingView.Open && !root.chartMaximized
+             Layout.fillWidth: true
+             Layout.preferredHeight: count * root.rowHeight
+             Layout.maximumHeight: Math.max(root.rowHeight, column.height * 0.3)
+@@ -947,7 +980,7 @@ Page {
+         // the chart draws: the chart keeps every ticked signal (ADR-0050)
+         Label {
+             objectName: "filterCount"
+-            visible: recording.state === RecordingView.Open && signalFilter.active
++            visible: recording.state === RecordingView.Open && signalFilter.active && !root.chartMaximized
+             Layout.fillWidth: true
+             wrapMode: Text.WordWrap
+             color: Theme.textDim
+@@ -997,6 +1030,15 @@ Page {
+                 text: !root.hasCursor ? qsTr("Tap the chart to read the values at a time")
+                                       : qsTr("At %1").arg(root.timeText(root.cursorMs, true))
+             }
++            ThemedButton {
++                objectName: "maximizeChart"
++                text: root.chartMaximized ? qsTr("Signals") : qsTr("Chart")
++                Layout.minimumWidth: 52
++                Layout.maximumWidth: 84
++                Accessible.name: root.chartMaximized ? qsTr("Show the signals again")
++                                                     : qsTr("Give the chart the page")
++                onClicked: root.toggleMaximized()
++            }
+         }
+ 
+         Rectangle {
+@@ -1004,20 +1046,28 @@ Page {
+             objectName: "chartFrame"
+             visible: recording.state === RecordingView.Open
+             Layout.fillWidth: true
+-            Layout.fillHeight: true
+-            // Tall enough to read on a phone; the page scrolls to it
+-            Layout.minimumHeight: 200
++            // Tall enough to read on a phone; the page scrolls to it. The
++            // splitter below sets it once dragged (not while maximized)
++            readonly property bool sized: viewerSettings.chartHeight > 0 && !root.chartMaximized
++            Layout.minimumHeight: sized ? Math.max(200, viewerSettings.chartHeight) : 200
++            Layout.preferredHeight: sized ? Math.max(200, viewerSettings.chartHeight) : -1
++            Layout.fillHeight: !sized
+             color: Theme.surface
+             radius: 4
+             border.color: Theme.textDim
+             border.width: 1
+ 
++            // Maximized, the cursor's values in a strip at the right, as
++            // the signal rows show them otherwise
++            readonly property real stripWidth: root.chartMaximized
++                ? Math.min(200, Math.round(width * 0.35)) : 0
++
+             StripChart {
+                 id: chart
+                 objectName: "chart"
+                 x: 4
+                 y: 4
+-                shownW: parent.width - 8
++                shownW: parent.width - 8 - chartFrame.stripWidth
+                 shownH: parent.height - 8
+                 emptyText: qsTr("No signals plotted; tick a row to plot it")
+                 fetch: function(widthPx) { return root.series(widthPx) }
+@@ -1110,12 +1160,94 @@ Page {
+             }
+             TapHandler {
+                 onTapped: (eventPoint, button) => root.setCursor(root.timeAt(eventPoint.position.x))
++                // A double-click or double-tap maximizes it, or gives the
++                // signals back
++                onDoubleTapped: root.toggleMaximized()
+             }
++
++            ListView {
++                objectName: "cursorStrip"
++                visible: chartFrame.stripWidth > 0
++                anchors.top: parent.top
++                anchors.bottom: parent.bottom
++                anchors.right: parent.right
++                anchors.margins: 4
++                width: chartFrame.stripWidth - 4
++                clip: true
++                boundsBehavior: Flickable.StopAtBounds
++                model: visible ? recording.signalList.filter(s => root.plotted[s.index] === true) : []
++                delegate: Item {
++                    id: stripRow
++                    required property var modelData
++                    readonly property var at: root.readout[modelData.index]
++                    width: ListView.view.width
++                    height: 40
++                    Rectangle {
++                        x: 0
++                        y: 6
++                        width: 8
++                        height: 8
++                        radius: 2
++                        color: Theme.seriesColor(stripRow.modelData.index)
++                    }
++                    Label {
++                        objectName: "stripName"
++                        x: 12
++                        width: parent.width - 12
++                        text: stripRow.modelData.name
++                        color: Theme.textDim
++                        font.pixelSize: 11
++                        elide: Text.ElideRight
++                    }
++                    Label {
++                        objectName: "stripValue"
++                        x: 12
++                        y: 16
++                        width: parent.width - 12
++                        text: !stripRow.at || stripRow.at.atMs < 0 ? qsTr("—")
++                              : stripRow.modelData.isText ? stripRow.at.text
++                              : root.valueText(Number(stripRow.at.text), stripRow.modelData.decimals,
++                                               stripRow.at.unit)
++                        color: Theme.text
++                        font.family: Theme.monoFamily
++                        elide: Text.ElideRight
++                    }
++                }
++            }
++        }
++
++        // The splitter: drag it to make the chart taller or shorter, kept
++        // between runs; a double-tap gives the chart the page's own height
++        Item {
++            objectName: "chartSplitter"
++            visible: recording.state === RecordingView.Open && !root.chartMaximized
++            Layout.fillWidth: true
++            implicitHeight: 12
++            Rectangle {
++                anchors.centerIn: parent
++                width: 40
++                height: 4
++                radius: 2
++                color: chartDrag.active || chartSplitHover.hovered ? Theme.textDim : Theme.outline
++            }
++            HoverHandler { id: chartSplitHover; cursorShape: Qt.SizeVerCursor }
++            DragHandler {
++                id: chartDrag
++                target: null
++                xAxis.enabled: false
++                property real startHeight: 0
++                onActiveChanged: if (active) startHeight = chartFrame.height
++                onActiveTranslationChanged: {
++                    if (active)
++                        viewerSettings.chartHeight = Math.max(200, startHeight + activeTranslation.y)
++                }
++            }
++            TapHandler { onDoubleTapped: viewerSettings.chartHeight = -1 }
+         }
+ 
+         Label {
+             objectName: "frameTestResult"
+-            visible: Theme.developerMode && root.frameTestResult !== ""
++            visible: Theme.developerMode && root.frameTestResult !== "" && !root.chartMaximized
+                      && recording.state === RecordingView.Open
+             Layout.fillWidth: true
+             wrapMode: Text.WordWrap
+@@ -1127,7 +1259,7 @@ Page {
+         // its finding
+         Label {
+             objectName: "checkSummary"
+-            visible: recording.state === RecordingView.Open
++            visible: recording.state === RecordingView.Open && !root.chartMaximized
+             Layout.fillWidth: true
+             wrapMode: Text.WordWrap
+             color: Theme.textDim
+@@ -1136,7 +1268,7 @@ Page {
+         ListView {
+             id: findingList
+             objectName: "findingList"
+-            visible: recording.state === RecordingView.Open && count > 0
++            visible: recording.state === RecordingView.Open && count > 0 && !root.chartMaximized
+             Layout.fillWidth: true
+             Layout.preferredHeight: Math.min(count, 3) * 32
+             clip: true
+diff --git a/app/qml/Theme.qml b/app/qml/Theme.qml
+index 78e67facc..9582fe6ca 100644
+--- a/app/qml/Theme.qml
++++ b/app/qml/Theme.qml
+@@ -34,6 +34,9 @@ QtObject {
+     // control heights then shrink, so a page shows more of itself at
+     // 100 %: the test phone's run of v0.4.0 read best at 75 %.
+     property bool dense: false
++    // Shorter than 480 px: a phone on its side, where Live's and the
++    // viewer's charts start maximized (Main.qml sets it with dense)
++    property bool shortLayout: false
+     readonly property int spacing:          dense ? 6 : 8
+     readonly property int pageMargin:       dense ? 10 : 16
+     readonly property int controlHeight:    dense ? 32 : 36
