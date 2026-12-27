@@ -224,6 +224,12 @@ def carry(new: dict, rec: dict) -> dict:
     return new
 
 
+def told_brief(rec: dict) -> str:
+    """The brief's lines for the notes a person added while the earlier round ran (dispatch_late); empty when none."""
+    notes = rec.get("told_notes") or []
+    return "A person added this while the last round ran:\n" + "\n".join(f"- {n}" for n in notes) if notes else ""
+
+
 def hand_over(state_dir: Path, records: List[dict], tree: str, rec: dict) -> None:
     """The worktree a batch member took from the member before it belongs to the new record only."""
     for other in records:

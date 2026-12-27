@@ -15,15 +15,7 @@ from pathlib import Path
 from typing import BinaryIO, Callable, List, NamedTuple, Optional, Tuple
 
 from agent_tools import brief, brief_deep, mutants, posix_ps, test_lock, turn_route
-from tasks import (
-    dispatch_budget,
-    dispatch_docs,
-    dispatch_env,
-    dispatch_late,
-    dispatch_pool,
-    dispatch_readback,
-    dispatch_state,
-)
+from tasks import dispatch_budget, dispatch_docs, dispatch_env, dispatch_pool, dispatch_readback, dispatch_state
 from tasks.dispatch_config import Config
 from tasks.dispatch_env import Files
 from tasks.dispatch_unpushed import BODY_FILE, dirty
@@ -676,11 +668,10 @@ def fix_lead(cfg: Config, rec: dict) -> Tuple[str, ...]:
 def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int] = None,
            run: Callable = subprocess.run, now: Optional[datetime] = None) -> str:
     """The brief rendered for the lane: from the item's text for a task, from the pull request for a fix; the project's task note is in both while it lasts."""
-    gate = gate_note(cfg, now)
+    gate = "\n\n".join(x for x in (gate_note(cfg, now), dispatch_state.told_brief(rec)) if x)
     if pr is not None:
         return brief.build(proj, lane, pr=pr, only=rec.get("only") or None,
-                           note="\n\n".join(part for part in (rec.get("owner_note") or "", dispatch_late.brief(rec), gate,
-                                                              dispatch_docs.note(cfg, rec)) if part),
+                           note="\n\n".join(part for part in (rec.get("owner_note") or "", gate, dispatch_docs.note(cfg, rec)) if part),
                            deep=brief_deep.Deep(fix_lead(cfg, rec)))
     task = cfg.state_dir / "tasks" / f"{rec['item']}-{rec['round']}.txt"
     task.parent.mkdir(parents=True, exist_ok=True)
@@ -696,7 +687,7 @@ def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int
         text = f"{text}\n\n{RUNNER_DIED}"
     elif rec.get("retry") == "reuse":
         text = f"{text}\n\n{RESUMED}" + (f" {WIP_NOTE}" if rec.get("wip") else "")
-    text = "\n\n".join(x for x in (text, rec.get("block_note"), dispatch_late.brief(rec)) if x)
+    text = "\n\n".join(x for x in (text, rec.get("block_note")) if x)
     if rec.get("retry") == "reuse" and not rec.get("answer"):
         text = "\n\n".join(x for x in (text, _strays(cfg, rec, tree, run)) if x)
     task.write_text(text, encoding="utf-8")

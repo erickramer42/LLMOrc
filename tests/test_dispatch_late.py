@@ -11,7 +11,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from tasks import dispatch, dispatch_job, dispatch_late, dispatch_retry, dispatch_state  # noqa: E402
+from tasks import dispatch, dispatch_job, dispatch_retry, dispatch_state  # noqa: E402
 from tasks.dispatch_job import JobError  # noqa: E402
 from tests.dispatch_fakes import FakeHub, make_config, raw_pull  # noqa: E402
 
@@ -53,10 +53,10 @@ class Late(unittest.TestCase):
         dispatch_retry.answer(self.cfg, "x", "use the lock", [self.rec], self.popen)
         ended = dict(self.stored(), state="draft")
         second = dispatch_state.carry(dispatch_state.new_record("x", "task", "do x", "opus", "medium", False, "core", 2), ended)
-        self.assertIn("- use the lock", dispatch_late.brief(second))
+        self.assertIn("- use the lock", dispatch_state.told_brief(second))
         third = dispatch_state.carry(dispatch_state.new_record("x", "task", "do x", "opus", "medium", False, "core", 3), second)
-        self.assertEqual(dispatch_late.brief(third), "")
-        self.assertEqual(dispatch_late.brief(self.rec), "")
+        self.assertEqual(dispatch_state.told_brief(third), "")
+        self.assertEqual(dispatch_state.told_brief(self.rec), "")
 
     def test_a_task_round_s_brief_text_holds_the_note(self):
         dispatch_retry.answer(self.cfg, "x", "use the lock", [self.rec], self.popen)
