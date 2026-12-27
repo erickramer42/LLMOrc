@@ -1,0 +1,174 @@
+"""The sanctioned paths that cut a dispatcher job's denied calls, and the denials-per-job line of dispatch status."""
+
+import clean_env  # noqa: F401  # isort: skip
+import contextlib
+import io
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from plugin.hooks import deny_rules
+from tasks import dispatch_deny, dispatch_job, dispatch_state, scratch_run
+from tests.coord_support import EXAMPLE_DENY
+from tests.dispatch_fakes import make_config
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+PROFILE_DENY = REPO_ROOT / "profiles" / "llmorch" / "dispatch-deny.json"
+TREE = "D:/wt/dispatch-demo-0"
+SCRATCH = "D:/wt/.scratch/dispatch-demo-0"
+RUNNER = "python D:/orc/runtime/0123456789ab/scripts/run_tasks.py"
+
+
+class SanctionedCalls(unittest.TestCase):
+    """What the brief's scratch line tells a job to run passes every rule of its merged deny file; the look-alikes stay denied."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cfg = make_config(Path(cls.tmp.name), deny_file=PROFILE_DENY)
+        job = deny_rules.load_rules(dispatch_deny.write(cfg, Path(cls.tmp.name) / "deny.json", branch="dispatch/demo"))
+        cls.rules = job + deny_rules.load_rules(EXAMPLE_DENY)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def ids(self, command, tool="Bash"):
+        return [r.id for r in deny_rules.hits(self.rules, {"tool_name": tool, "tool_input": {"command": command}})]
+
+    def test_the_scratch_script_runner_command_passes_where_a_heredoc_or_a_python_c_with_a_dollar_sign_does_not(self):
+        self.assertEqual(self.ids(f"{RUNNER} scratch-run {SCRATCH}/check.py --flag 3"), [])
+        self.assertIn("script-in-shell-string", self.ids("python - <<'EOF'\nprint('$x')\nEOF\ngrep -n x f"))
+        self.assertIn("script-in-shell-string", self.ids('python -c "print(1)\\n$x"'))
+
+    def test_the_parent_check_worktree_is_added_and_removed_in_the_scratch_folder(self):
+        self.assertEqual(self.ids(f"git -C {TREE} worktree add -q --detach {SCRATCH}/parent HEAD~1"), [])
+        for remove in (f"git -C {TREE} worktree remove --force {SCRATCH}/parent", f"git worktree remove {SCRATCH}/parent",
+                       f"git -C . worktree remove --force {SCRATCH}/parent"):
+            with self.subTest(remove=remove):
+                self.assertEqual(self.ids(remove), [])
+
+    def test_a_worktree_removal_anywhere_else_or_chained_is_still_denied(self):
+        for remove in (f"git -C {TREE} worktree remove --force {TREE}", "git worktree remove --force ../other",
+                       f"git -C {TREE} worktree remove --force {SCRATCH}/../../dispatch-other-0",
+                       f"git -C {TREE} worktree remove --force D:/wt/.scratch/a/b/c",
+                       f"git -C {TREE} worktree remove --force {SCRATCH}/parent; git branch -D dispatch/other",
+                       f"git -C {TREE} worktree remove --force {SCRATCH}/parent && git push origin HEAD:main",
+                       f"W={SCRATCH}/parent; git -C {TREE} worktree remove --force $W", f"git -C {TREE} worktree prune",
+                       f"git -C {TREE} branch -D dispatch/other"):
+            with self.subTest(remove=remove):
+                self.assertIn("job-no-branch-delete", self.ids(remove))
+
+    def test_the_pull_request_opens_from_the_body_file_and_an_inline_body_is_denied(self):
+        body = f"{TREE}/{dispatch_job.BODY_FILE}"
+        self.assertEqual(self.ids(f'gh pr create --draft --base dev --head dispatch/demo --title "fix(x): y" --body-file {body}'), [])
+        self.assertIn("pr-body-inline", self.ids('gh pr create --draft --base dev --head dispatch/demo --title "t" --body "text $5"'))
+
+
+class Runner(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.tree = Path(self.tmp.name).resolve() / "trees" / "job-0"
+        self.tree.mkdir(parents=True)
+        subprocess.run(["git", "-C", str(self.tree), "init", "-q"], check=True)
+        (self.tree / "mine.py").write_text("VALUE = 7\n", encoding="utf-8")
+        self.scratch = scratch_run.prepare(self.tree)
+
+    def run_script(self, text, name="check.py", args=(), cwd=None, script=None):
+        (self.scratch / name).write_text(text, encoding="utf-8")
+        err = io.StringIO()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = scratch_run.command(script or str(self.scratch / name), list(args), cwd or self.tree, err=err)
+        return code, err.getvalue()
+
+    def test_the_scratch_folder_sits_beside_the_worktree_outside_the_repository(self):
+        self.assertEqual(self.scratch, self.tree.parent / ".scratch" / "job-0")
+        top = subprocess.run(["git", "-C", str(self.scratch), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+        self.assertNotEqual(top.returncode, 0)
+
+    def test_prepare_empties_what_an_earlier_run_left(self):
+        (self.scratch / "old.py").write_text("x = 1\n", encoding="utf-8")
+        self.assertEqual(list(scratch_run.prepare(self.tree).iterdir()), [])
+
+    def test_a_script_runs_with_the_worktree_as_its_directory_and_on_the_import_path(self):
+        probe = self.tree.parent / "probe.txt"
+        code, err = self.run_script("import os, sys\nfrom pathlib import Path\nimport mine\n"
+                                    f"Path(r'{probe}').write_text(f'{{os.getcwd()}}|{{mine.VALUE}}|{{sys.argv[1:]}}')\n"
+                                    "sys.exit(3)\n", args=["a", "--b"])
+        self.assertEqual((code, err), (3, ""))
+        cwd, value, argv = probe.read_text(encoding="utf-8").split("|")
+        self.assertEqual((Path(cwd).resolve(), value, argv), (self.tree, "7", "['a', '--b']"))
+
+    def test_a_script_outside_the_scratch_folder_or_not_python_is_refused(self):
+        for script in (str(self.tree / "mine.py"), str(self.tree.parent / "other.py"), str(self.scratch / ".." / "mine.py"),
+                       str(self.scratch / "note.txt"), str(self.scratch / "missing.py")):
+            (self.scratch / "note.txt").write_text("x", encoding="utf-8")
+            with self.subTest(script=script):
+                code, err = self.run_script("x = 1\n", script=script)
+                self.assertEqual(code, 2)
+                self.assertIn("scratch-run: runs only a .py file in your scratch folder", err)
+
+    def test_a_relative_script_path_reads_from_the_working_directory(self):
+        code, err = self.run_script("raise SystemExit(0)\n", script="../.scratch/job-0/check.py")
+        self.assertEqual((code, err), (0, ""))
+
+    def test_a_working_directory_in_no_worktree_is_refused(self):
+        code, err = self.run_script("x = 1\n", cwd=Path(self.tmp.name))
+        self.assertEqual((code, err), (2, "scratch-run: run it from your worktree\n"))
+
+
+class Brief(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.tree = Path(self.tmp.name) / "trees" / "job-0"
+        self.tree.mkdir(parents=True)
+
+    def test_the_scratch_line_names_the_folder_the_runner_command_and_the_body_file(self):
+        note = dispatch_job.scratch_note(self.tree, root="X:/tools/runtime/abc")
+        folder = (self.tree.parent / ".scratch" / "job-0").as_posix()
+        self.assertTrue((self.tree.parent / ".scratch" / "job-0").is_dir())
+        for part in (f"Your scratch folder is {folder}", f"python X:/tools/runtime/abc/scripts/run_tasks.py scratch-run {folder}/<name>.py",
+                     f"git -C {self.tree.as_posix()} worktree add -q --detach {folder}/parent HEAD~1",
+                     f"worktree remove --force {folder}/parent", "Read and Grep tools", "eval_harness, orchestrator",
+                     f"--body-file {self.tree.as_posix()}/{dispatch_job.BODY_FILE}", "never an inline --body"):
+            with self.subTest(part=part):
+                self.assertIn(part, note)
+
+    def test_a_job_whose_runner_opens_the_pull_request_is_not_told_to_open_one(self):
+        note = dispatch_job.scratch_note(self.tree, opens_pr=False)
+        self.assertNotIn("gh pr create", note)
+        self.assertIn("scratch-run", note)
+
+    def test_the_prompt_puts_the_scratch_line_after_the_tool_rules_and_leaves_a_job_without_one_unchanged(self):
+        own = "Silent terminal: say nothing.\n\nTask: x"
+        self.assertEqual(dispatch_job.prompt(own, scratch="SCRATCH LINE"),
+                         f"{own}\n\n{dispatch_job.FOREGROUND}\n\n{dispatch_job.TOOL_RULES}\n\nSCRATCH LINE")
+        self.assertEqual(dispatch_job.prompt(own), f"{own}\n\n{dispatch_job.FOREGROUND}\n\n{dispatch_job.TOOL_RULES}")
+
+
+class DenialLine(unittest.TestCase):
+    def job(self, n, denied, ended=True):
+        return {"item": f"i{n}", "started": f"2026-12-27T{n // 60:02d}:{n % 60:02d}:00-06:00", "denials": denied,
+                "ended": "2026-12-27T23:00:00-06:00" if ended else None}
+
+    def test_the_line_gives_the_rate_over_every_ended_job_and_over_the_last_twenty(self):
+        records = [self.job(n, 3) for n in range(10)] + [self.job(10 + n, 0) for n in range(20)] + [self.job(40, 9, ended=False)]
+        self.assertEqual(dispatch_state.denial_line(records),
+                         "denials: 30 in 30 jobs, 1.00 per job; last 20: 0 in 20 jobs, 0.00 per job (under the 0.5 target)")
+
+    def test_a_rate_at_or_over_the_target_says_over(self):
+        records = [self.job(n, 1) for n in range(4)]
+        self.assertEqual(dispatch_state.denial_line(records),
+                         "denials: 4 in 4 jobs, 1.00 per job; last 4: 4 in 4 jobs, 1.00 per job (over the 0.5 target)")
+
+    def test_no_ended_job_gives_no_line(self):
+        self.assertEqual(dispatch_state.denial_line([self.job(1, 5, ended=False)]), "")
+        self.assertEqual(dispatch_state.denial_line([]), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

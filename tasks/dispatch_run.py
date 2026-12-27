@@ -383,7 +383,8 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
         dispatch_prepare.prepare(cfg, proj, rec, tree, run)
         text = dispatch_job.prompt(dispatch_job.footer(proj, cfg, rec, rec["lane"], tree,
                                                        rec["pr"] if rec["kind"] == "fix" else None),
-                                     cfg.state_env, rec.get("avoid_call"), "" if cfg.run_in else dispatch_job.ci_note(cfg, rec))
+                                     cfg.state_env, rec.get("avoid_call"), "" if cfg.run_in else dispatch_job.ci_note(cfg, rec),
+                                     "" if cfg.run_in or rec.get("report") else dispatch_job.scratch_note(tree, not (rec["safety"] or rec.get("batch") or rec["kind"] == "fix")))
         pause = dispatch_pause.Pause(cfg, rec, files.deny)
         iso = dispatch_iso.Isolate(cfg, rec, tree, popen, dispatch_budget.kill_tree, run) if cfg.run_in else None
         client = dispatch_job.run_client(cfg, rec, rec["lane"], tree, text, log, files, contain=contain,
