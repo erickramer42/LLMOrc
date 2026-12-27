@@ -360,9 +360,19 @@ class RestoreSpellingTests(unittest.TestCase):
     def git(repo, *args):
         subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
 
-    def asks(self, command):
-        data = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(self.dirty)}
+    def asks(self, command, cwd=None):
+        data = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(cwd or self.dirty)}
         return "restore-by-checkout" in [r.id for r in deny_rules.hits(self.rules, data)]
+
+    def test_a_git_variable_spelled_with_quotes_or_an_alias_moves_the_tree_the_check_cannot_follow(self):
+        tree = self.dirty.as_posix()
+        for command in [
+            f"export GI''T_DIR={tree}/.git GI''T_WORK_TREE={tree}; git checkout -- f",
+            f"export \"GIT\"_DIR={tree}/.git GIT''_WORK_TREE={tree}; git checkout -- f",
+            f"alias x=cd; x {tree}; git checkout -- f", f"alias x=cd\nx {tree}\ngit checkout -- f",
+        ]:
+            with self.subTest(command):
+                self.assertTrue(self.asks(command, self.clean))
 
     def test_a_restore_the_old_reading_let_through_asks(self):
         for command in [
