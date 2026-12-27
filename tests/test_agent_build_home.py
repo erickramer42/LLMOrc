@@ -60,6 +60,22 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual((home.old_roots, home.idle_days), ((Path("/a"), Path("/c")), 3.0))
             self.assertEqual((build_home.of(project(folder, good)).old_roots, build_home.of(project(folder, good)).idle_days), ((), 1.0))
 
+    def test_old_roots_env_names_a_variable_and_a_folder_is_never_written_there(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            good = {"root": "/b", "trees": ["build"], "old_roots": ["/a"], "old_roots_env": "DEMO_OLD_BUILD_ROOTS"}
+            self.assertEqual(lane_config.build_home(project(folder, good)), good)
+            for text in ("d:/x", "lower_case", "1ABC"):
+                with self.subTest(text), self.assertRaisesRegex(lane_config.LaneConfigError, "name of a variable"):
+                    lane_config.build_home(project(folder, dict(good, old_roots_env=text)))
+            proj = project(folder, good)
+            self.assertEqual(build_home.of(proj, {}).old_roots, (Path("/a"),))
+            self.assertEqual(build_home.of(proj, {"DEMO_OLD_BUILD_ROOTS": ""}).old_roots, (Path("/a"),))
+            both = os.pathsep.join(["/c", " ", "/d"])
+            self.assertEqual(build_home.of(proj, {"DEMO_OLD_BUILD_ROOTS": both}).old_roots, (Path("/a"), Path("/c"), Path("/d")))
+            only = project(folder, {"root": "/b", "trees": ["build"], "old_roots_env": "DEMO_OLD_BUILD_ROOTS"})
+            self.assertEqual(build_home.of(only, {}).old_roots, ())
+
     def test_the_root_and_trees_make_the_home_and_a_project_without_one_has_none(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
@@ -353,6 +369,16 @@ class TidyOldRootTests(TidyCase):
         self.assertEqual(self.acts(self.plan()), {})
         self.lanes(self.old, idle_days=2)
         self.assertEqual(list(self.acts(self.plan())), ["stale"])
+
+    def test_an_old_root_named_by_a_variable_is_listed_when_set_and_nothing_when_unset(self):
+        self.folder("stale", 5)
+        section = {"root": str(self.bh), "trees": ["build"], "old_roots_env": "DEMO_OLD_BUILD_ROOTS"}
+        self.write_lanes(build_home=section, tidy={"out_dirs": [str(self.out)], "days": 100})
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("DEMO_OLD_BUILD_ROOTS", None)
+            self.assertEqual([i for i in self.plan().items if i.kind == "build"], [])
+        with mock.patch.dict(os.environ, {"DEMO_OLD_BUILD_ROOTS": str(self.old)}):
+            self.assertEqual(list(self.acts(self.plan())), ["stale"])
 
     def test_a_missing_old_root_lists_nothing_and_a_root_that_holds_the_live_one_is_refused(self):
         self.lanes(self.dir / "nowhere")

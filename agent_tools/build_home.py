@@ -29,13 +29,17 @@ class Home:
         return self.root / TREES / key(worktree)
 
 
-def of(proj) -> Home | None:
-    """The project's build_home setting, None when lanes.json has none."""
+def of(proj, environ=None) -> Home | None:
+    """The project's build_home setting, None when lanes.json has none. Its old roots are the listed ones and the folders the
+    variable old_roots_env names holds (none when it is unset)."""
     section = lane_config.build_home(proj)
     if not section:
         return None
+    environ = os.environ if environ is None else environ
+    named = (environ.get(section.get("old_roots_env", "")) or "").split(os.pathsep)
+    olds = [*section.get("old_roots", []), *(r.strip() for r in named if r.strip())]
     return Home(Path(section["root"]).expanduser(), tuple(section["trees"]),
-                tuple(Path(r).expanduser() for r in section.get("old_roots", [])), float(section.get("idle_days", 1)))
+                tuple(Path(r).expanduser() for r in olds), float(section.get("idle_days", 1)))
 
 
 def key(worktree) -> str:

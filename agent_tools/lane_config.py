@@ -135,12 +135,15 @@ def tidy(proj) -> dict:
 def build_home(proj) -> dict:
     """The project's optional build_home section: root, the folder that holds the worktrees' build trees (under trees/) and
     the compiler cache (sccache/), trees, the folder names in a worktree that become links into it, old_roots, earlier
-    roots whose folders tidy offers for removal, and idle_days, how long such a folder must be unwritten (default 1); empty when absent."""
-    section = _paths(proj, "build_home", "root", numbers=("idle_days",), lists=("trees", "old_roots"))
+    roots whose folders tidy offers for removal, old_roots_env, the name of a variable that holds more of them (separated
+    by the platform's path separator; none when it is unset), and idle_days, how long such a folder must be unwritten (default 1); empty when absent."""
+    section = _paths(proj, "build_home", "root", "old_roots_env", numbers=("idle_days",), lists=("trees", "old_roots"))
     if not section:
         return {}
     if "root" not in section or "trees" not in section:
         raise LaneConfigError("lanes.json: build_home takes root and trees: add the missing one")
+    if "old_roots_env" in section and not re.fullmatch(r"[A-Z][A-Z0-9_]*", section["old_roots_env"]):
+        raise LaneConfigError("lanes.json: build_home.old_roots_env is the name of a variable like HAVNE_OLD_BUILD_ROOTS: the folders are never written in the file")
     bad = [t for t in section["trees"] if t in (".", "..") or "/" in t or chr(92) in t]
     if bad:
         raise LaneConfigError(f"lanes.json: build_home.trees names {bad[0]!r}; each is one folder name directly in the worktree")
