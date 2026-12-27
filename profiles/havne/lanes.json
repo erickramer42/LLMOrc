@@ -2,6 +2,11 @@
   "tidy": {
     "keep": ["release-092", "release-v0.9.2", "release*", "feat/v010-discovery-p0", "feat/v010-discovery-p1"]
   },
+  "copies": {
+    "dir": "$HOME/src",
+    "wsl": ["wsl.exe", "-e", "bash", "-lc"],
+    "host_env": "HAVNE_LINUX_HOST"
+  },
   "build_home": {
     "root": "X:/builds/havne",
     "trees": ["build", "build-win32"]
