@@ -384,6 +384,7 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
         restart = dispatch_retry.restart_command(cfg, r) if id(r) in stuck else ""
         say(f"{r['item']} {r['kind']}{r['round']} {r['state']} {'#' + str(r['pr']) if r.get('pr') else '-'} "
             f"{int(age.total_seconds() // 60)}m" + (f" denied {r['denials']}" if r.get("denials") else "")
+            + (f"; {r['context_warn']}" if r.get("context_warn") else "")
             + _waits(r, waiting)
             + (f"; {r['note']}" if r["state"] == "unreadable" else "")
             + (f"; readied by {r['readied_by']}" if r.get("readied_by") else "")

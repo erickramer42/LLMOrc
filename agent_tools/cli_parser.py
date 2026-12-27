@@ -366,6 +366,8 @@ def _add_report_commands(sub) -> None:
     tt.add_argument("--until", metavar="TIME", help="tasks that start at or before a local time")
     tt.add_argument("--ended-since", metavar="TIME", help="counted tasks that end at or after a local time")
     tt.add_argument("--first", type=int, metavar="N", help="stop after the first N counted tasks in the window")
+    tt.add_argument("--warn-turns", type=int, metavar="N", help="count the tasks that ran more than N turns (default: the project's first "
+                                                                "coordination.context_warn threshold)")
     tt.add_argument("--quality", action="store_true", help="add pushes and red CI runs of each task's branch (reads gh)")
     rc = sub.add_parser("rule-check", help="A deterministic check for a rule the agent docs only state in prose, run "
                                            "on a checkout with no model: list names them, all runs each, exit 1 "
