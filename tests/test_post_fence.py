@@ -40,7 +40,8 @@ class Passes(unittest.TestCase):
                   "mention": "ask @someone to check it",
                   "comment": "<!-- hidden --> then a claim",
                   "tag": "the <b>bold</b> tag",
-                  "backtick": "the `-merge=1` flag runs over every corpus",
+                  "unbalanced span": "the `-merge=1 flag runs over every corpus",
+                  "unequal runs": "the ``-merge=1` flag runs",
                   "path": "see core/a.cpp for it",
                   "emphasis": "the _first_ and the *second* case",
                   "issue": "see #12 for it",
@@ -48,6 +49,33 @@ class Passes(unittest.TestCase):
                   "two lines": "first line\nsecond line"}
         for name, claim in shapes.items():
             self.assertFalse(post_fence.passes(claim), name)
+
+
+class Spans(unittest.TestCase):
+    def test_balanced_spans_post_as_prose(self):
+        for claim in ("the `-merge=1` flag runs over every corpus",
+                      "`a` and `b` differ",
+                      "call `f(x)` before `g`",
+                      "the ``a`b`` run holds a backtick",
+                      "see `core/a.cpp` and `https://e.com/x` and `@someone` and `<!-- x -->` there",
+                      "just `x`"):
+            self.assertTrue(post_fence.passes(claim), claim)
+            self.assertEqual(post_fence.item("a.cpp", claim), f"- `a.cpp`: {claim}")
+
+    def test_unbalanced_or_malformed_span_posts_as_a_block(self):
+        for claim in ("the `-merge=1 flag runs", "a `x` and `y", "``a` b", "a `x\ny` b", "a ``` b"):
+            self.assertFalse(post_fence.passes(claim), claim)
+            self.assertIn("\n\n  ```", post_fence.item("a.cpp", claim))
+
+    def test_live_shape_outside_a_span_posts_as_a_block(self):
+        for claim in ("see `x` and [t](https://e.com)", "`x` and ![i](y.png)", "ping @someone about `x`",
+                      "see `x` and https://e.com", "`x` and <b>bold</b>", "see `x` and #12", "`x` and a &amp; b",
+                      "see `x` and core/a.cpp", "`x` then\nthe claim"):
+            self.assertFalse(post_fence.passes(claim), claim)
+
+    def test_span_does_not_hide_a_character_outside_postable(self):
+        self.assertFalse(post_fence.passes("`x` and a \\ b"))
+        self.assertFalse(post_fence.passes("`x` and a | b"))
 
 
 class Shapes(unittest.TestCase):
@@ -70,11 +98,11 @@ class Shapes(unittest.TestCase):
         self.assertEqual(text, "- `a.cpp`:\n\n  ```\n  <!-- x -->\n  the claim\n  ```")
 
     def test_fence_is_longer_than_any_backtick_run(self):
-        text = post_fence.item("a.cpp", "run `x` and ```y``` and ````z````")
-        self.assertIn("  `````\n  run `x` and ```y``` and ````z````\n  `````", text)
+        text = post_fence.item("a.cpp", "run `x` and ```y``` and ````z```` @a")
+        self.assertIn("  `````\n  run `x` and ```y``` and ````z```` @a\n  `````", text)
 
     def test_short_run_still_gets_three_backticks(self):
-        self.assertIn("  ```\n  use `x` here\n  ```", post_fence.item("a.cpp", "use `x` here"))
+        self.assertIn("  ```\n  use `x` here @a\n  ```", post_fence.item("a.cpp", "use `x` here @a"))
 
     def test_path_with_backtick_posts_in_a_longer_span(self):
         self.assertEqual(post_fence.span("a/b.cpp"), "`a/b.cpp`")
@@ -116,7 +144,7 @@ class Rendered(unittest.TestCase):
 
 class Replay(unittest.TestCase):
     def test_counts_each_claim_once_per_pull_request_and_the_blocks(self):
-        rows = [blocker(PLAIN), blocker("see `x` here"), blocker("![a](b.png)")]
+        rows = [blocker(PLAIN), blocker("see `x here"), blocker("![a](b.png)")]
         with tempfile.TemporaryDirectory() as tmp:
             for head in ("aaaaaaaaaaaa", "bbbbbbbbbbbb"):
                 rec = {"repo": "o/r", "pr": 4, "review": {"followups": rows}, "standing": rows[:1]}
@@ -125,7 +153,7 @@ class Replay(unittest.TestCase):
             Path(tmp, "o__r.followups.jsonl").write_text("{}", encoding="utf-8")
             claims, blocks, sample = post_fence.replay(Path(tmp))
         self.assertEqual((claims, blocks), (3, 2))
-        self.assertEqual(sorted(sample), ["![a](b.png)", "see `x` here"])
+        self.assertEqual(sorted(sample), ["![a](b.png)", "see `x here"])
 
 
 if __name__ == "__main__":

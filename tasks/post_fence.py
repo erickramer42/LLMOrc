@@ -1,4 +1,4 @@
-"""A review's claim posts as prose when rl5 would post it, else in a code fence, and a path in a span, so none goes live (review rules r20, design 117-A)."""
+"""A review's claim posts as prose when rl5 would post it (balanced code spans aside), else in a code fence, and a path in a span, so none goes live (review rules r20, design 117-A)."""
 
 import json
 import re
@@ -15,13 +15,35 @@ def _longest(text: str) -> int:
     return max((len(r) for r in re.findall(r"`+", text)), default=0)
 
 
+def outside_spans(claim: str) -> Optional[str]:
+    """The claim with each code span replaced by a space, or None when a span is not well formed: a backtick
+    run that no later run of the same length closes, or a newline inside a span. Text inside a span is
+    inert on GitHub, so it may hold any other character."""
+    runs = list(re.finditer(r"`+", claim))
+    out, at, i = [], 0, 0
+    while i < len(runs):
+        opener = runs[i]
+        closer = next((j for j in range(i + 1, len(runs)) if len(runs[j].group()) == len(opener.group())), None)
+        if closer is None or "\n" in claim[opener.end():runs[closer].start()]:
+            return None
+        out += [claim[at:opener.start()], " "]
+        at, i = runs[closer].end(), closer + 1
+    return "".join(out) + claim[at:]
+
+
 def passes(claim: str) -> bool:
-    """Whether the claim posts as prose: blank, or one line of POSTABLE characters with no AUTOLINK or
-    MARKUP4 shape (links, images, mentions, issue numbers, entities, tags), the rl5 test of a reason. Any
-    other claim could let an image, a link, a mention or a line-leading comment go live. Nothing here
-    holds a review."""
-    return (not claim.strip()
-            or bool(POSTABLE.fullmatch(claim.strip())) and not AUTOLINK.search(claim) and not MARKUP4.search(claim))
+    """Whether the claim posts as prose: blank, or one line whose text outside its balanced code spans is
+    POSTABLE characters with no AUTOLINK or MARKUP4 shape (links, images, mentions, issue numbers, entities,
+    tags), the rl5 test of a reason, each span opened and closed by equal backtick runs with no newline
+    inside. Any other claim could let an image, a link, a mention or a line-leading comment go live. Nothing
+    here holds a review."""
+    if not claim.strip():
+        return True
+    outside = outside_spans(claim)
+    if outside is None:
+        return False
+    text = outside.strip()
+    return (not text or bool(POSTABLE.fullmatch(text))) and not AUTOLINK.search(outside) and not MARKUP4.search(outside)
 
 
 def span(text: str) -> str:
