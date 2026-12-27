@@ -7,11 +7,12 @@ import time
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-from tasks import dispatch_state
+from tasks import dispatch_env, dispatch_state
 from tasks.dispatch_config import Config, DispatchError, PreRead
 from tasks.dispatch_hub import HubError
 
 BY = "pre-read"
+FOLDER = "pre_reads"
 MAX_FINDINGS = 10
 DIFF_CHARS = 120000
 READ_TOOLS = ("Read", "Glob", "Grep")
@@ -37,10 +38,28 @@ Diff against {trunk}:
 Client = Callable[[List[str], str, Path, float], dict]
 
 
-def argv(cfg: Config, pre: PreRead) -> List[str]:
-    """The headless client's command line: JSON out, only the read tools allowed and the rest denied, pre_read's spend cap."""
+def run_dir(cfg: Config, pr: int, head: str) -> Path:
+    """The read's run folder, which holds its settings and deny files: one per pull request and head."""
+    return cfg.state_dir / FOLDER / f"pr-{pr}" / f"{head[:12]}.run"
+
+
+def argv(cfg: Config, pre: PreRead, settings: Path) -> List[str]:
+    """The headless client's command line: JSON out, only the read tools allowed and the rest denied, pre_read's spend cap,
+    and the settings file whose hook refuses a Read, Glob or Grep outside the client's working folder, the worktree."""
     return [cfg.client, "-p", "--model", pre.model, "--output-format", "json", "--permission-mode", "dontAsk",
-            "--allowed-tools", *READ_TOOLS, "--disallowed-tools", *NO_TOOLS, "--max-budget-usd", f"{pre.max_cost_usd:g}"]
+            "--allowed-tools", *READ_TOOLS, "--disallowed-tools", *NO_TOOLS, "--max-budget-usd", f"{pre.max_cost_usd:g}",
+            cfg.settings_flag, str(settings)]
+
+
+def settings_of(cfg: Config, pr: int, head: str, run: Callable) -> Path:
+    """The read's settings file, written into its run folder (dispatch_env.read_settings); DispatchError when there is no
+    settings flag to pass it with, so no read runs unconfined."""
+    if not cfg.settings_flag:
+        raise DispatchError("dispatch.settings_flag is not set: the pre-read passes its Read confinement hook with it")
+    try:
+        return dispatch_env.read_settings(cfg, run_dir(cfg, pr, head), run)
+    except dispatch_env.EnvError as exc:
+        raise DispatchError(str(exc)) from None
 
 
 def run_client(cmd: List[str], prompt: str, tree: Path, timeout_s: float) -> dict:
@@ -130,9 +149,13 @@ def read(cfg: Config, rec: dict, pr: int, head: str, tree: Path, run: Callable =
         diff = diff[:DIFF_CHARS] + "\n[the diff is cut here: read the rest of the changed files in the worktree]\n"
     prompt = BRIEF.format(pr=pr, branch=rec.get("branch"), head=head, most=MAX_FINDINGS, task=rec.get("text") or "",
                           trunk=cfg.trunk, diff=diff)
+    try:
+        settings = settings_of(cfg, pr, head, run)
+    except (DispatchError, OSError) as exc:
+        return {**out, "state": FAILED, "note": f"failed: {' '.join(str(exc).split())[:200]}"}
     started, cost = time.monotonic(), 0.0
     try:
-        obj = (client or run_client)(argv(cfg, pre), prompt, tree, pre.timeout_min * 60.0)
+        obj = (client or run_client)(argv(cfg, pre, settings), prompt, tree, pre.timeout_min * 60.0)
         cost = float(obj.get("total_cost_usd") or 0.0)
         if obj.get("is_error") or obj.get("subtype") != "success":
             raise ValueError(f"the client said: {str(obj.get('result'))[:200]}")

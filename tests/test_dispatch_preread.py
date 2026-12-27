@@ -86,13 +86,13 @@ class ConfigBlock(Base):
                 dispatch_config._pre_read(bad, "demo")
 
     def test_the_client_has_only_read_tools_and_the_spend_cap(self):
-        cmd = dispatch_preread.argv(self.cfg, self.cfg.pre_read)
+        cmd = dispatch_preread.argv(self.cfg, self.cfg.pre_read, self.root / "s.json")
         self.assertEqual(cmd[:4], ["agent", "-p", "--model", "fable"])
         allowed = cmd[cmd.index("--allowed-tools") + 1:cmd.index("--disallowed-tools")]
         self.assertEqual(allowed, ["Read", "Glob", "Grep"])
         for tool in ("Bash", "Edit", "Write", "PowerShell", "WebFetch"):
             self.assertIn(tool, cmd[cmd.index("--disallowed-tools"):])
-        self.assertEqual(cmd[-2:], ["--max-budget-usd", "1.5"])
+        self.assertEqual(cmd[-4:], ["--max-budget-usd", "1.5", "--settings", str(self.root / "s.json")])
         self.assertIn("dontAsk", cmd)
 
 
@@ -111,6 +111,29 @@ class Read(Base):
         self.assertEqual((tree, timeout_s), (self.tree, 240.0))
         for words in ("every changed doc claim against the code", "add the thing", "+x = 1", "at most 10", "Diff against dev"):
             self.assertIn(words, prompt)
+
+    def test_the_client_runs_under_the_settings_that_confine_its_read_tools_to_the_worktree(self):
+        client = FakeClient(answer([]))
+        dispatch_preread.read(self.cfg, self.job(), 7, HEAD, self.tree, git_run(), client)
+        cmd = client.calls[0][0]
+        self.assertEqual(cmd[-2], self.cfg.settings_flag)
+        settings = Path(cmd[-1])
+        self.assertEqual(settings.parent, dispatch_preread.run_dir(self.cfg, 7, HEAD))
+        self.assertEqual(settings.parent, self.cfg.state_dir / "pre_reads" / "pr-7" / f"{HEAD[:12]}.run")
+        data = json.loads(settings.read_text(encoding="utf-8"))
+        groups = data["hooks"]["PreToolUse"]
+        self.assertEqual([g["matcher"] for g in groups], ["Read|Glob|Grep"])
+        self.assertIn("deny_commands", json.dumps(groups))
+        deny = Path(next(iter(data["env"].values())))
+        self.assertEqual(deny.parent, settings.parent)
+        self.assertTrue(json.loads(deny.read_text(encoding="utf-8"))["rules"])
+
+    def test_a_read_with_no_settings_flag_fails_and_runs_no_client(self):
+        client = FakeClient(answer([finding()]))
+        got = dispatch_preread.read(self.cfg._replace(settings_flag=""), self.job(), 7, HEAD, self.tree, git_run(), client)
+        self.assertEqual((got["state"], client.calls), ("failed", []))
+        self.assertIn("settings_flag", got["note"])
+        self.assertEqual(set(got), RECORD_KEYS)
 
     def test_at_most_ten_findings_are_kept(self):
         got = dispatch_preread.read(self.cfg, self.job(), 7, HEAD, self.tree, git_run(),
