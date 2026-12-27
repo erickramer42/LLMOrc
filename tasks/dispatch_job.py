@@ -15,7 +15,15 @@ from pathlib import Path
 from typing import BinaryIO, Callable, List, NamedTuple, Optional, Tuple
 
 from agent_tools import brief, brief_deep, mutants, posix_ps, test_lock, turn_route
-from tasks import dispatch_budget, dispatch_docs, dispatch_env, dispatch_pool, dispatch_readback, dispatch_state
+from tasks import (
+    dispatch_budget,
+    dispatch_docs,
+    dispatch_env,
+    dispatch_pool,
+    dispatch_readback,
+    dispatch_state,
+    dispatch_state_table,
+)
 from tasks.dispatch_config import Config
 from tasks.dispatch_env import Files
 from tasks.dispatch_unpushed import BODY_FILE, dirty
@@ -676,7 +684,8 @@ def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int
     task = cfg.state_dir / "tasks" / f"{rec['item']}-{rec['round']}.txt"
     task.parent.mkdir(parents=True, exist_ok=True)
     text = task_with_land(rec["text"], tree / BODY_FILE if rec["safety"] else None, bool(rec.get("report")),
-                          "\n\n".join(part for part in (batch_note(rec), gate, dispatch_docs.note(cfg, rec)) if part),
+                          "\n\n".join(part for part in (batch_note(rec), gate, dispatch_docs.note(cfg, rec),
+                                                        dispatch_state_table.step(rec)) if part),
                           tree / BODY_FILE if rec.get("batch") else None)
     if rec.get("answer"):
         said = LEANED if rec.get("by_lean") else ANSWERED
