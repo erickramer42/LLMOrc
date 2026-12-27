@@ -138,9 +138,10 @@ Ship rule, rl6: rl6's valid share of releases is not below rl5's. Met: rl6 is th
 
 ## M-77: The Fixed-Label Drop Test of a Delta Read, Replayed on the Stored Delta Reads
 
-Status: Registered 2026-12-26, before the count ran. No count yet.
+Status: Recorded 2026-12-26; registered the same day, before the count ran.
 Registered: pending
-Registration commit on the branch `dispatch/cr-fixed-drop`: the one whose message says it registers M-77 (its sha is cited in the pull request).
+Registration commit on the branch `dispatch/cr-fixed-drop`: 6dab2f1046dd22392c012f599429e31870d36141, pushed before the count ran; a squash
+merge drops it, so the line above becomes the squash commit in a follow-up.
 
 Question: review rules r20 (decided 2026-12-26; delta reads are ADR-0024's) drop an earlier blocker on a delta read's `fixed`
 answer only when the blocker's own quote no longer occurs in its file at the new head and the answer's quote lies in a hunk of the
@@ -161,3 +162,12 @@ cites code beside the change, is the case the rule targets.
 Decision rule: the rule is decided and ships with r20 whatever the number. The result is recorded so the hand-check load is known.
 Over 60% of the readable drops held would be reported with the largest cause, as a question whether the hunk test should widen to
 the whole delta of the file; under 10% would be reported as a rule that rarely binds.
+
+Result (2026-12-26, at the branch's tip; rows in `docs/fixtures/m77_rows.json`): 47 blockers dropped as `fixed` across the stored delta
+reads, all 47 readable (0 `unreadable`); 33 stay dropped and 14 (29.8%) become holds, on 12 pull requests, every one Havne's. Holds by
+cause: the blocker's quote is still in its file 8, the answer quotes another file 4, the answer's quote is outside the delta's hunks 2.
+Against the prediction: readable drops 47 (36 to 47, met); share held 29.8% (25 to 50%, met, under the 35% guess); the largest cause
+is the quote still in the file (met). The next cause was another file, not the hunks, and it caused 4 holds, not under 4 (both missed).
+The share is between the 10% and 60% marks, so neither report named in the decision rule applies; the rule stays as shipped. A
+`fixed` answer that quotes another file than its blocker's holds 4 drops whose fix may lie in a second file; the next question for
+a later round is whether the file test should take a fix in a file the delta changed.
