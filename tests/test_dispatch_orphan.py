@@ -136,6 +136,14 @@ class Orphan(unittest.TestCase):
         self.assertEqual(self.fix(self.hub()), 1)
         self.assertIn("the lanes could not be read (no board)", self.said[-1])
 
+    def test_a_project_with_no_board_judges_the_row_by_busy_alone(self):
+        tree = owner.Tree("x/lane-tree", "b" * 40, "llmorc2/fix-x", None, False)
+        row = lanes.Row(lane_status.Status("havne4", "fix x", tree=tree, committed=time.time()), changes=0)
+        self.lanes.return_value = lanes.Lanes("demo", rows=[row])
+        self.cell.side_effect = lane_config.NoBoard("lanes.json has no board")
+        self.assertEqual(self.fix(self.hub()), 1)
+        self.assertIn("lane havne4 holds llmorc2/fix-x", self.said[-1])
+
     def test_a_lane_named_by_the_pull_request_number_holds_it(self):
         row = lanes.Row(lane_status.Status("llmorc3", "review #486", committed=time.time()), changes=0, pr={"number": 486})
         self.lanes.return_value = lanes.Lanes("demo", rows=[row])

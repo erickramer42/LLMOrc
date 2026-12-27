@@ -23,11 +23,16 @@ ENDED = re.compile(r"\b(closed|cleared)\b", re.I)
 
 def ended(proj, row: lanes.Row) -> bool:
     """The row's Status cell reads closed or cleared and nothing running: the session is gone, so a worktree left
-    behind (its commit minutes old) is not a live lane. A worktree no row names has no such cell."""
+    behind (its commit minutes old) is not a live lane. A worktree no row names has no such cell, and a project with no
+    board configured has none to read: both answer False, so lanes.busy judges the row as before. A configured board
+    that cannot be read raises."""
     status = row.status
     if status.lane == lanes.NO_ROW:
         return False
-    cell = lane_open.status_text(proj, status.lane, status.task)
+    try:
+        cell = lane_open.status_text(proj, status.lane, status.task)
+    except lane_config.NoBoard:
+        return False
     return bool(ENDED.search(cell)) and not lane_open.BUSY.search(cell)
 
 
