@@ -1,7 +1,8 @@
-"""The command reader's lines, wrappers, keywords and slots, and that the lines only add refusals."""
+"""The command reader's lines and slots, the rules that read them, and that the lines only add refusals."""
 
 import clean_env  # noqa: F401  # isort: skip
 import re
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -129,14 +130,35 @@ class CommandLineTests(unittest.TestCase):
         self.assertIn("rm {}", lines)
         self.assertIn("pkill {}", lines)
 
-    def test_only_anchored_rules_read_the_lines(self):
-        self.assertTrue(shell_commands.anchored(re.compile(r"(?:^|[;&|]\s*)pkill\b")))
-        self.assertTrue(shell_commands.anchored(re.compile(r"\Apkill")))
-        self.assertFalse(shell_commands.anchored(re.compile(r"[^;&|]*\bpkill\b")))
+    def test_every_rule_reads_the_lines(self):
         loose = deny_rules.Rule("loose", ("Bash",), re.compile(r"(?<![\w/])pkill x\Z"), "no")
-        self.assertEqual(_ids([loose], "/usr/bin/pkill x"), [])
+        self.assertEqual(_ids([loose], "/usr/bin/pkill x"), ["loose"])
         anchored = loose._replace(id="anchored", match=re.compile(r"(?:^|;\s*)pkill x\Z"))
         self.assertEqual(_ids([anchored], "/usr/bin/pkill x"), ["anchored"])
+
+    def test_rules_match_the_canonical_names(self):
+        self.assertEqual(_ids(self.example, "GH pr create --body x"), ["pr-body-inline"])
+        self.assertEqual(_ids(self.example, "/usr/bin/GH.exe pr create --body x"), ["pr-body-inline"])
+        self.assertEqual(_ids(self.example, "GH pr create --body-file f"), [])
+        self.assertEqual(_ids(self.example, "spps -Name x", "PowerShell"), ["kill-by-name"])
+        havne = deny_rules.load_rules(HAVNE / "coordination-deny.json")
+        self.assertEqual(_ids(havne, "stdbuf -o0 ctest"), ["verify-and-ctest"])
+        self.assertEqual(_ids(havne, "GH pr create --body x"), ["pr-body-inline"])
+
+    def test_an_unless_on_a_peeled_prefix_still_clears_the_line(self):
+        rule = deny_rules.Rule("arm", ("Bash",), re.compile(r"\bgh\s+pr\s+merge\b"), "no", unless=re.compile(r"TOKEN="))
+        self.assertEqual(_ids([rule], "TOKEN=1 GH pr merge 1"), [])
+        self.assertEqual(_ids([rule], "GH pr merge 1"), ["arm"])
+
+    def test_a_version_tag_push_is_refused(self):
+        for command in ("git push origin v1.2.3", "git push origin tag v0.4", "git -C w push origin refs/tags/v1.2",
+                        "sudo GIT push origin v2.0.0-rc1"):
+            with self.subTest(command):
+                self.assertIn("push-version-tag", _ids(self.example, command))
+        for command in ("git push -u origin HEAD", "git push origin dev", "git push origin dispatch/v1.2-notes",
+                        "git tag -l v1.2.3"):
+            with self.subTest(command):
+                self.assertNotIn("push-version-tag", _ids(self.example, command))
 
 
 class SlotsTests(unittest.TestCase):
@@ -153,6 +175,103 @@ class SlotsTests(unittest.TestCase):
         self.assertIsNone(shell_commands.slots("pkill x"))
         self.assertIsNone(shell_commands.slots(""))
         self.assertEqual(shell_commands.slots("git --version"), shell_commands.Slots("git", "", ("--version",), ()))
+
+
+BUILT_WORDS = [
+    ("Bash", "git $SUB x"), ("Bash", 'git "$SUB" x'), ("Bash", "git $(echo status)"), ("Bash", "git `echo status`"),
+    ("Bash", "git {status,log}"), ("Bash", "git log --for${X}mat"), ("Bash", 'git commit --no-ver"$X"'),
+    ("Bash", "git -$N log"), ("Bash", "git -C w $SUB"), ("Bash", "gh pr $C 1"), ("Bash", "gh $G list"),
+    ("Bash", "GH pr $C 1"), ("Bash", "sudo git $SUB"), ("PowerShell", "git $cmd"), ("PowerShell", "git @args"),
+]
+WRITTEN_OUT = [
+    ("Bash", 'git commit -m "$(cat msg.txt)"'), ("Bash", 'git push origin "$B"'), ("Bash", 'git commit --message="$M"'),
+    ("Bash", 'git -C "$W" status'), ("Bash", 'git log -S"$n" -- t'), ("Bash", "git log -n $N"),
+    ("Bash", "git show HEAD@{1}"), ("Bash", 'git commit -m "see `gh pr view`"'), ("Bash", "echo $X git"),
+    ("Bash", "git grep -n 'x\\${' -- f"), ("Bash", "gh -R $R pr view 1"), ("PowerShell", "git log -n $n"),
+]
+
+
+class BuiltWordTests(unittest.TestCase):
+    """A git or gh subcommand or option the shell builds at run time is refused; an expansion in an argument passes."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.example = deny_rules.load_rules(EXAMPLE_DENY)
+
+    def test_a_built_subcommand_or_option_is_refused(self):
+        for tool, command in BUILT_WORDS:
+            with self.subTest(command, tool=tool):
+                self.assertIn("git-word-expansion", _ids(self.example, command, tool))
+
+    def test_an_expansion_in_an_argument_passes(self):
+        for tool, command in WRITTEN_OUT:
+            with self.subTest(command, tool=tool):
+                self.assertNotIn("git-word-expansion", _ids(self.example, command, tool))
+
+    def test_the_refusal_names_the_fix(self):
+        self.assertIn("write the word out", deny_rules.BUILT.message)
+        self.assertEqual(shell_commands.expanded_slot("git push --for${X}ce"), "--for${X}ce")
+        self.assertIsNone(shell_commands.expanded_slot("pkill $X"))
+
+
+DISCARD_FORMS = {
+    "git reset --hard": "a.txt", "git checkout .": "a.txt", "git checkout -f": "a.txt",
+    "git checkout HEAD a.txt": "a.txt", "git checkout -- a.txt": "a.txt", "git restore a.txt": "a.txt",
+    "git clean -fd": "u.txt",
+}
+STASH_FORMS = ["git stash drop", "git stash clear"]
+
+
+class DiscardFormTests(unittest.TestCase):
+    """Each discarding git form in DISCARDS is refused over uncommitted work and passes on a clean tree; a stash drop or
+    clear is refused whatever the tree, naming apply it first."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name)
+        for args in (["init", "-q"], ["config", "user.email", "a@b"], ["config", "user.name", "n"]):
+            subprocess.run(["git", *args], cwd=self.repo, check=True, capture_output=True)
+        (self.repo / "a.txt").write_text("x\n", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=self.repo, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-qm", "c"], cwd=self.repo, check=True, capture_output=True)
+        self.example = deny_rules.load_rules(EXAMPLE_DENY)
+
+    def ids(self, command):
+        data = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(self.repo)}
+        return sorted({r.id for r in deny_rules.hits(self.example, data)})
+
+    def test_every_tree_form_has_a_row(self):
+        self.assertEqual(set(deny_rules.DISCARDS), {c.split()[1] for c in DISCARD_FORMS} | {"stash"})
+
+    def test_each_form_passes_on_a_clean_tree(self):
+        for command in DISCARD_FORMS:
+            with self.subTest(command):
+                self.assertEqual(self.ids(command), [])
+
+    def test_each_form_is_refused_over_uncommitted_work(self):
+        for command, dirty in DISCARD_FORMS.items():
+            with self.subTest(command):
+                (self.repo / dirty).write_text("y\n", encoding="utf-8")
+                self.assertEqual(self.ids(command), ["restore-by-checkout"])
+                if dirty == "u.txt":
+                    (self.repo / dirty).unlink()
+                else:
+                    subprocess.run(["git", "checkout", "--", dirty], cwd=self.repo, check=True, capture_output=True)
+
+    def test_a_stash_drop_or_clear_is_refused_on_a_clean_tree(self):
+        for command in STASH_FORMS:
+            with self.subTest(command):
+                self.assertEqual(self.ids(command), ["stash-drop"])
+        rule = next(r for r in self.example if r.id == "stash-drop")
+        self.assertIn("apply it first", rule.message)
+
+    def test_forms_that_discard_nothing_pass_over_uncommitted_work(self):
+        (self.repo / "a.txt").write_text("y\n", encoding="utf-8")
+        for command in ("git checkout -b x", "git reset --soft HEAD", "git clean -n", "git stash list",
+                        "git checkout main 2>/dev/null", "git stash push -m t -- a.txt"):
+            with self.subTest(command):
+                self.assertEqual(self.ids(command), [])
 
 
 class UnionTests(unittest.TestCase):

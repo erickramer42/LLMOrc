@@ -37,6 +37,7 @@ How a dispatcher runs queued roadmap items as headless jobs, each ending merge-r
 - Branch Rulesets on Main and Dev That a Job's Credential Cannot Bypass (0182)
 - A Dispatcher Job Runs in a Container or a Dedicated Distro Under WSL With Only the Job's Credentials (0184)
 - Dispatch per_area Also Takes a Number for Each Area (0185)
+- Every Rule Reads the Canonical Names, a Built Git Word Is Refused, and One Table Holds the Discarding Git Forms (0186)
 
 ## [Pull Request Reviews](pr-reviews.md)
 

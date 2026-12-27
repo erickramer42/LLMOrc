@@ -1,6 +1,5 @@
-"""One canonical line per simple command of a shell command's live texts, for deny rules anchored at a command start."""
+"""One canonical line per simple command of a shell command's live texts, for the deny rules to read by canonical names."""
 
-import functools
 import re
 from typing import Iterable, List, NamedTuple, Optional, Tuple
 
@@ -138,49 +137,39 @@ def _peel(segment: str, words: List["re.Match[str]"], at: int, powershell: bool,
     return []
 
 
-def _segments(text: str, powershell: bool) -> List[str]:
-    out, part = [], []
+def _segments(text: str, powershell: bool, ticks: bool = False) -> List[str]:
+    out, part, opened = [], [], False
     for token in (POWERSHELL_TOKEN if powershell else BASH_TOKEN).finditer(text):
         if token.group(1):
-            out.append("".join(part))
+            opened = not opened if token.group(1) == "`" else opened
+            out.append("".join(part) + ("`" if ticks and token.group(1) == "`" and opened else ""))
             part = []
         else:
             part.append(token.group())
     return out + ["".join(part)]
 
 
-def commands(text: str, powershell: bool = False) -> List[str]:
+def commands(text: str, powershell: bool = False, ticks: bool = False) -> List[str]:
     """One canonical line per simple command in one live text: the text split where a command ends or starts (`;`, `&`,
     `|`, a newline, a parenthesis, a backtick in bash, a brace in PowerShell), with redirects holding `&` or `|` blanked
     first so they split nothing; an escaped separator (`\\;`) splits nothing, and neither does a parenthesis, backtick
-    or brace inside quotes (the live text has already blanked a quoted `;`, `&` or `|`, so those split anywhere)."""
+    or brace inside quotes (the live text has already blanked a quoted `;`, `&` or `|`, so those split anywhere). With
+    ticks a bash backtick that opens a substitution stays at the end of the line before it, as a `$(` leaves its `$`, so
+    a word built from a substitution still shows it."""
     out: List[str] = []
-    for segment in _segments(shell_text.bare(text), powershell):
+    for segment in _segments(shell_text.bare(text), powershell, ticks):
         words = list(WORD.finditer(segment))
         if words:
             out += _peel(segment, words, 0, powershell)
     return out
 
 
-def lines(texts: Iterable[str], powershell: bool = False) -> Tuple[str, ...]:
+def lines(texts: Iterable[str], powershell: bool = False, ticks: bool = False) -> Tuple[str, ...]:
     """The canonical lines of every live text, each once, in the order first found: each simple command with its
     keywords, assignment prefixes, leading redirects and wrappers peeled, its command word canonical and its arguments as
-    written, so `sudo pkill x`, `X=1 pkill x`, `then pkill x` and `/usr/bin/pkill x` all read `pkill x`."""
-    return tuple(dict.fromkeys(line for text in texts for line in commands(text, powershell) if line))
-
-
-ANCHOR = re.compile(r"(?<![\\\[])\^|\\A")
-
-
-@functools.lru_cache(maxsize=1024)
-def _anchored(pattern: str) -> bool:
-    return bool(ANCHOR.search(pattern))
-
-
-def anchored(pattern: "re.Pattern[str]") -> bool:
-    """Whether a rule pattern is anchored where a command starts (a `^` outside a character class, or `\\A`), the rules
-    matched on the canonical lines as well as on the texts."""
-    return _anchored(pattern.pattern)
+    written, so `sudo pkill x`, `X=1 pkill x`, `then pkill x` and `/usr/bin/pkill x` all read `pkill x`, and `GH pr
+    create` reads `gh pr create`. Every rule is matched on these lines as well as on the texts."""
+    return tuple(dict.fromkeys(line for text in texts for line in commands(text, powershell, ticks) if line))
 
 
 class Slots(NamedTuple):
@@ -215,3 +204,39 @@ def slots(line: str) -> Optional[Slots]:
         sub, i = f"{sub} {words[i]}", i + 1
     rest = words[i:]
     return Slots(tool, sub, tuple(w for w in rest if w.startswith("-")), tuple(w for w in rest if not w.startswith("-")))
+
+
+BASH_EXPANSION = re.compile(r"[$`]|\{[^{}\s]*(?:,|\.\.)[^{}\s]*\}")
+POWERSHELL_EXPANSION = re.compile(r"[$@]")
+ESCAPED = {False: re.compile(r"\\."), True: re.compile(r"`.")}
+
+
+def expanded_slot(line: str, powershell: bool = False) -> Optional[str]:
+    """The first word of a git or gh line (from lines with ticks) that the shell builds at run time in a slot a rule
+    reads: the subcommand (gh's group and its command), quoted or not, or an option's name, before the subcommand or
+    after it, holding a `$`, a backtick or a brace list (`$` or `@` in PowerShell) that no escape quotes. A long option's
+    name ends at its `=` and a short one's after its letter, the rest being its value, an argument; no argument is read,
+    so `-m "$(cat msg.txt)"`, `--message="$M"`, `-S"$n"` and `push origin "$B"` pass, and `--no-ver$X`,
+    `--no-ver"$X"` and `-$N` do not. None when there is none."""
+    words = line.split()
+    if not words or words[0] not in ("git", "gh"):
+        return None
+    expansion = POWERSHELL_EXPANSION if powershell else BASH_EXPANSION
+    globals_ = shell_text.GIT_VALUE_GLOBALS if words[0] == "git" else GH_GLOBALS
+    option = lambda w: QUOTES.sub("", w).startswith("-")  # noqa: E731
+
+    def built(word: str) -> bool:
+        bare = ESCAPED[powershell].sub("", word)
+        name = bare.split("=", 1)[0] if bare.startswith("--") else bare[:2] if bare.startswith("-") else bare
+        return bool(expansion.search(name))
+    i = 1
+    while i < len(words) and option(words[i]):
+        if built(words[i]):
+            return words[i]
+        i += 2 if QUOTES.sub("", words[i]) in globals_ else 1
+    if i >= len(words):
+        return None
+    slot = [words[i]]
+    if words[0] == "gh" and QUOTES.sub("", words[i]) in GH_GROUPS and i + 1 < len(words) and not option(words[i + 1]):
+        slot.append(words[i + 1])
+    return next((w for w in slot + [w for w in words[i + len(slot):] if option(w)] if built(w)), None)
