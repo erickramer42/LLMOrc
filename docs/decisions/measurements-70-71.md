@@ -104,7 +104,7 @@ Status: Parked, unscored. The hosted blocker check is off after [M-54](measureme
 Registered: 687e4874f0ad157fe8565653d499468e556ac0fc
 Amended: 474bf243ea027b7de7d1a77ac60c5056ed550a05
 Amended: ffdc8bb4d1ebe7ca6a411e801462baf2472b5ef7
-Amended: 7b8c6091b15b3a888b2c4e4424cb8232bc651186 (on the branch `dispatch/cr-anchor`; a squash merge drops it)
+Amended: 55d582295c5c885e71935a32af131a501d09d3cd (the squash commit of #345, from the branch `dispatch/cr-anchor`)
 
 Question: of the blockers the release rule of [ADR-0167](review-pipeline-checks.md#adr-0167-a-blocker-the-hosted-check-supports-posts-without-a-hand-check-off-by-default) would post with no hand check, how many are valid? It releases a blocker whose final hosted row is `supported` with its quote located in a changed file and tied to the blocker (within 20 lines of the blocker's quote in its own file, or holding a code identifier its claim names) and an unhedged one-line reason of at least three words, unless a veto keeps the hand check (a safety label or glob, addressed text, G1 or G2, a passing repro, a missing or failed row); a standing blocker's checks read the read that raised it. It only turns "waiting: hand check" into a REQUEST_CHANGES.
 [M-54](measurements-48-59.md#m-54-the-hosted-blocker-check-on-pull-request-reads-live) scores the check, not this set.
