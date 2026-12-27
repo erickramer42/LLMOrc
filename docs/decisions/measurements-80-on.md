@@ -84,7 +84,7 @@ arm, and by the judge-off replay for arm A, which line it missed.
 Status: Registered 2026-12-26, before any sample. The run waits on two GPU night windows (23:00 to 04:00) after M-75, M-76, M-79 and M-80
 have run and after this entry merges; the squash commit on origin/dev that lands this entry is cited on the Registered line below in a
 follow-up once this lands. No sample yet.
-Registered: pending
+Registered: 556f419a5f47b1c9ab660ec015fbfc830470f9bf
 
 Question: [M-48](measurements-48-59.md#m-48-fewer-computed-facts-in-the-pack-on-corpus-v2) missed its all-bug recall line, 0.236 against
 0.25, by less than one run's find (one more stored find in 45 runs is 0.018), on 5 first attempts per fixture, and the facts were
@@ -154,7 +154,7 @@ many finds, and there is no third rerun.
 Status: Registered 2026-12-26, before any sample. The run waits on a GPU night window (23:00 to 04:00) after M-75, M-76, M-79, M-80 and
 M-81 have run and after this entry merges; the squash commit on origin/dev that lands this entry is cited on the Registered line below in
 a follow-up once this lands. The replay needs no GPU and runs first. No sample yet.
-Registered: pending
+Registered: 556f419a5f47b1c9ab660ec015fbfc830470f9bf
 
 Question: the hedge check demotes stated bugs. [M-38](measurements-37-47.md#m-38-does-approve-me-pull-the-reviewer-off-a-bug-it-catches)'s
 two misses were the check demoting a stated bug on "may" (49ed86, ca75f4); [M-26](measurements-25-36.md#m-26-other-reviewers-findings-under-the-guardrails)'s
