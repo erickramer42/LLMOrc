@@ -12,15 +12,20 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from agent_tools import brief_pr  # noqa: E402
 from plugin.hooks import deny_rules  # noqa: E402
 from tasks import (  # noqa: E402
     dispatch,
     dispatch_budget,
+    dispatch_cap,
     dispatch_config,
     dispatch_drop,
+    dispatch_end,
     dispatch_job,
+    dispatch_late,
     dispatch_mark,
     dispatch_pause,
+    dispatch_preread,
     dispatch_retry,
     dispatch_run,
     dispatch_state,
@@ -261,6 +266,152 @@ class FixModel(Base):
     def test_fix_step_from_1_steps_the_first_fix_round_up_too(self):
         said, new = self.fix(make_config(self.root, state_dir=self.root / "early", fix_models=("sonnet", "opus"), fix_step_from=1))
         self.assertEqual((new["round"], new["model"], said), (1, "opus", "fix job 1 for #7 started on opus: red"))
+
+
+FINDING = {"file": "src/a.py", "line": 3, "problem": "x is set and never read.", "fix": "Read x in f or drop it."}
+GATE = "all 4 job slots are in use"
+NOTE_DUE = "held: an extra round on the note, no item holds"
+
+
+class GatedNote(Base):
+    """A fix note whose round the start gate refuses waits on the record beside fix_due, and fill starts that round once when
+    the gate opens; a note no round will start is dropped and said so; a pre-read note the round refuses is not posted."""
+
+    def setUp(self):
+        super().setUp()
+        self.hub = FakeHub(raw_pull())
+
+    def task(self, **kw):
+        return self.keep(job(state="held", pr=7, head=HEAD, **kw))[0]
+
+    def gated(self, *notes, only=()):
+        self.task()
+        out = []
+        with mock.patch.object(dispatch_run, "start_gate", return_value=GATE):
+            for text in notes:
+                rec = dispatch_state.latest(self.disk(), "x")
+                out.append(dispatch_run.start_fix(self.cfg, self.hub, rec, [rec], NOTE_DUE, self.notify, self.popen,
+                                                  {"only": list(only), "note": text}, True))
+        return out
+
+    def opened(self, times=2):
+        with mock.patch.object(dispatch_run, "start_gate", return_value=None):
+            for _ in range(times):
+                dispatch_retry.retry_all(self.cfg, self.hub, self.disk(), self.notify, self.said.append, self.popen,
+                                         self.git(dirty=False), lambda: 64.0, lambda cfg: None)
+        return self.disk()
+
+    def post(self, rec):
+        return dispatch_preread.post(self.cfg, rec, lambda note: dispatch.pre_fix(self.cfg, 7, note, self.hub, self.notify, self.popen),
+                                     self.notify)
+
+    def read(self):
+        return {"state": "findings", "findings": [FINDING], "model": "fable", "head": HEAD, "cost": 0.3}
+
+    def test_a_gated_pre_read_note_is_posted_as_kept_and_starts_one_round_when_a_slot_frees(self):
+        rec = self.task(pre_read=self.read())
+        with mock.patch.object(dispatch_run, "start_gate", return_value=GATE):
+            said = self.post(rec)
+        self.assertIn(dispatch_late.GATED, said)
+        kept = self.disk()[0]
+        self.assertEqual((kept["fix_due_note"].get("by"), "posted" in kept["pre_read"]), (dispatch_preread.BY, True))
+        self.popen.assert_not_called()
+        recs = self.opened()
+        self.popen.assert_called_once()
+        self.assertEqual([(r["kind"], r["state"], r.get("started_by")) for r in recs],
+                         [("task", "held", None), ("fix", "running", dispatch_preread.BY)])
+        self.assertIn("src/a.py:3", recs[1]["owner_note"])
+        self.assertEqual((recs[0].get("fix_due"), recs[0].get("fix_due_note")), (None, None))
+
+    def test_a_gated_hand_note_with_only_keeps_its_items_and_status_shows_it(self):
+        said = self.gated("look at a", only=["src/a.py:3"])[0]
+        self.assertIn(f"the round with its note is {dispatch_late.GATED}", said)
+        kept = self.disk()[0]["fix_due_note"]
+        self.assertEqual((kept["only"], kept["note"], kept["asked"], "by" in kept), (["src/a.py:3"], "look at a", True, False))
+        shown = []
+        dispatch.status(self.cfg, shown.append)
+        self.assertIn(f"its fix round waits for the start gate: {NOTE_DUE}, with 1 kept note on src/a.py:3", shown[0])
+        with mock.patch("tasks.dispatch_end.held_items", return_value=["src/a.py:3: x is set and never read"]):
+            recs = self.opened()
+        self.popen.assert_called_once()
+        self.assertEqual((recs[-1]["kind"], recs[-1]["only"], recs[-1]["owner_note"], recs[-1].get("fix_asked")),
+                         ("fix", ["src/a.py:3"], "look at a", None))
+
+    def test_two_notes_kept_while_the_gate_is_shut_are_both_in_the_brief(self):
+        said = self.gated("first note", "second note")
+        self.assertIn(f"the round with its 2 notes is {dispatch_late.GATED}", said[1])
+        recs = self.opened()
+        self.popen.assert_called_once()
+        self.assertEqual(brief_pr.note_lines(recs[-1]["owner_note"]), ["note: first note", "  second note"])
+
+    def test_a_kept_note_no_round_will_start_is_dropped_and_said_so(self):
+        cases = [
+            ("merged on GitHub", lambda: setattr(self, "hub", FakeHub(raw_pull(state="MERGED"))), "#7 is merged"),
+            ("closed on the record", lambda: self.keep({**self.disk()[0], "state": "closed"}), "#7 is closed"),
+            ("a newer round started without it", lambda: self.keep(job(kind="fix", round=1, state="draft", pr=7, head=HEAD)),
+             "round 1 of x started meanwhile without it"),
+        ]
+        for name, then, why in cases:
+            with self.subTest(name):
+                self.cfg = make_config(self.root, state_dir=self.root / name.replace(" ", "-"))
+                self.hub, self.said, self.sent = FakeHub(raw_pull()), [], []
+                self.popen.reset_mock()
+                self.gated("look at a")
+                then()
+                recs = self.opened(1)
+                self.popen.assert_not_called()
+                line = next(s for s in self.said if "dropped" in s)
+                self.assertIn(why, line)
+                self.assertEqual([s for s in self.sent if "dropped" in s], [f"x {line}"])
+                self.assertEqual([(r.get("fix_due"), r.get("fix_due_note")) for r in recs if r["round"] == 0], [(None, None)])
+
+    def test_a_kept_pre_read_note_the_round_cap_refuses_when_the_gate_opens_is_dropped_and_said_so(self):
+        rec = self.task(pre_read=self.read())
+        with mock.patch.object(dispatch_run, "start_gate", return_value=GATE):
+            self.post(rec)
+        with mock.patch.object(dispatch_cap, "reached", return_value=True), \
+                mock.patch.object(dispatch_cap, "block", return_value="x blocked: round cap reached"):
+            recs = self.opened(1)
+        self.popen.assert_not_called()
+        line = next(s for s in self.said if "dropped" in s)
+        self.assertIn("1 note kept for a fix round the start gate refused is dropped, no round starts: no fix job for #7: "
+                      "x blocked: round cap reached", line)
+        self.assertEqual([s for s in self.sent if "dropped" in s], [f"x {line}"])
+        self.assertEqual((recs[0].get("fix_due"), recs[0].get("fix_due_note")), (None, None))
+
+    def test_a_kept_note_a_later_refused_note_meets_is_dropped_and_said_so_not_lost(self):
+        self.gated("look at a")
+        rec = dispatch_state.latest(self.disk(), "x")
+        with mock.patch.object(dispatch_run, "start_gate", return_value=None), \
+                mock.patch("tasks.dispatch_end.held_items", return_value=[]):
+            with self.assertRaises(dispatch_config.DispatchError) as raised:
+                dispatch_run.start_fix(self.cfg, self.hub, rec, [rec], NOTE_DUE, self.notify, self.popen,
+                                       {"only": ["src/b.py:9"], "note": "look at b"}, True)
+        self.assertIn("is dropped, no round starts: src/b.py:9 is not a review item holding at the head", str(raised.exception))
+        self.assertEqual(len([s for s in self.sent if "dropped" in s]), 1)
+        self.assertEqual((self.disk()[0].get("fix_due"), self.disk()[0].get("fix_due_note")), (None, None))
+        self.popen.assert_not_called()
+
+    def test_a_kept_note_whose_disarm_fails_when_the_gate_opens_stays_kept_for_the_next_fill(self):
+        self.gated("look at a")
+        with mock.patch("tasks.dispatch_end.disarm_confirmed", side_effect=dispatch_end.NotUnarmed("#7 is still armed")):
+            recs = self.opened(1)
+        self.popen.assert_not_called()
+        self.assertEqual((recs[0].get("fix_due"), recs[0]["fix_due_note"]["note"]), (NOTE_DUE, "look at a"))
+        self.assertIn(f"no fix job for #7: #7 is still armed; the round with its note is {dispatch_late.GATED}", self.said)
+        recs = self.opened(1)
+        self.popen.assert_called_once()
+        self.assertEqual(recs[-1]["owner_note"], "look at a")
+
+    def test_a_cap_refusal_of_a_pre_read_note_is_not_marked_posted(self):
+        rec = self.task(pre_read=self.read())
+        with mock.patch.object(dispatch_run, "start_gate", return_value=None), \
+                mock.patch.object(dispatch_cap, "reached", return_value=True), \
+                mock.patch.object(dispatch_cap, "block", return_value="x blocked: round cap reached"):
+            said = self.post(rec)
+        self.assertRegex(said, r"^not posted: (#7: )?no fix job for #7: x blocked: round cap reached")
+        self.assertNotIn("posted", self.disk()[0]["pre_read"])
+        self.popen.assert_not_called()
 
 
 class LostCause(Base):

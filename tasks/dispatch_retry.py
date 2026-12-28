@@ -569,6 +569,8 @@ def retry_all(cfg: Config, hub: Optional[Hub], records: List[dict], notify: disp
             say(start(cfg, hub, rec, records, notify, popen, run))
         except (JobError, OSError) as exc:
             say(f"{rec['item']}: no retry: {exc}")
+    for rec, why in dispatch_late.stale(records):
+        say(dispatch_late.drop(cfg, rec, why, notify))
     for rec in fix_due(records):
         try:
             say(dispatch_run.start_due(cfg, hub, rec, records, notify, popen))

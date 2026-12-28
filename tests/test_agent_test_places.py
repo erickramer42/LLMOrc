@@ -480,7 +480,7 @@ class ReadingTests(unittest.TestCase):
                  ({"settle_s": -1}, r"settle_s is a number of seconds"),
                  ({"env": {"A": 1}}, r"env is an object of strings"), ({"env": {"A": "{tree}"}}, r"env names \{tree\}")]
         names = r'verify\.tests\.ignore is a list of process names without a path, such as \["llama-server"\]'
-        cases += [({"ignore": bad}, names) for bad in ("llama-server", {"a": 1}, [""], [" "], [3], [None],
+        cases += [({"ignore": bad}, names) for bad in ("llama-server", {"a": 1}, [""], [" "], [".exe"], [" .EXE "], [3], [None],
                                                        ["C:/x/llama-server.exe"], ["bin\\llama-server"], ["/usr/bin/x"])]
         for value, want in cases:
             with self.subTest(value=value), self.assertRaisesRegex(build_lock.TurnError, want):
