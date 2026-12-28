@@ -184,6 +184,9 @@ class AdrCheckTests(unittest.TestCase):
             ("pending staged", "pending", True, []),
             ("a sha staged", first, True, []),
             ("a short sha staged", first[:12], True, [short]),
+            ("a sha with a note after it", first + " (the squash commit of #1)", False,
+             [f"`Registered: {first} (the squash commit of #1)`, words after the sha"]),
+            ("a sha with a note after it staged", head + " note", True, ["words after the sha"]),
             ("pending with a suffix staged", "pending soon", True, [short]),
             ("capitalized pending staged", "Pending", True, [short]),
             ("not a commit staged", SHA, True, ["registers aaaaaaaaaaaa, which isn't a commit here"]),
@@ -228,6 +231,8 @@ class AdrCheckTests(unittest.TestCase):
             ("amended pending in CI", on_trunk, ["pending"], None,
              ["is `Amended: pending`: fill in the amending commit's full sha before pushing"]),
             ("amended with a short sha", on_trunk, [on_trunk[:12]], None, ["has `Amended: " + on_trunk[:12]]),
+            ("amended with a note after the sha", on_trunk, [on_trunk + " (the squash commit of #408)"], "trunk",
+             ["words after the sha: a cite line holds the bare sha alone, so write `Amended: " + on_trunk + "`"]),
             ("amended with no commit", on_trunk, [SHA], None, ["cites the amendment aaaaaaaaaaaa, which isn't a commit here"]),
             ("a trunk that is not a ref", on_trunk, [], "gone", ["the trunk gone isn't a commit here: fetch it"]),
         ]

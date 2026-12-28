@@ -100,11 +100,11 @@ blocked with no person's step. The successor is [M-73](measurements-72-on.md#m-7
 
 ## M-71: Releasing a Hosted-Supported Blocker From the Hand Check, on M-54's Labels
 
-Status: Parked, unscored. The hosted blocker check is off after [M-54](measurements-48-59.md#m-54-the-hosted-blocker-check-on-pull-request-reads-live) (17 of 63 valid blockers demoted, all `unclear`, none `refuted`), and the replay is unbuilt. M-71 is scored on M-54's labels only if a registered rerun of the hosted check that demotes only `refuted` ships. Registered 2026-12-22. The primary score is the release rule `rl2`, set 2026-12-23 before any label, under the prediction and ship rule as registered; `rl1` is scored beside it in the same replay and reported apart, to show what the stricter rule costs. Measure (3) counts rl2's quote tie with the located-quote check and its reason shape with the hedge re-read. Amended 2026-12-24, before any label: `rl5` and `rl6` are scored in the same replay and reported apart, under rl6's own prediction and ship rule below; the primary score, prediction and ship rule stay rl2's. Amended 2026-12-26, before any label and any replay: rl6's anchor moves from one the replay derives to the one the judge stores with each blocker (`llmorch/anchor.py`), as step (a) below reads; the prediction and ship rules stay.
+Status: Parked, unscored. The hosted blocker check is off after [M-54](measurements-48-59.md#m-54-the-hosted-blocker-check-on-pull-request-reads-live) (17 of 63 valid blockers demoted, all `unclear`, none `refuted`), and the replay is unbuilt. M-71 is scored on M-54's labels only if a registered rerun of the hosted check that demotes only `refuted` ships. Registered 2026-12-22. The primary score is the release rule `rl2`, set 2026-12-23 before any label, under the prediction and ship rule as registered; `rl1` is scored beside it in the same replay and reported apart, to show what the stricter rule costs. Measure (3) counts rl2's quote tie with the located-quote check and its reason shape with the hedge re-read. Amended 2026-12-24, before any label: `rl5` and `rl6` are scored in the same replay and reported apart, under rl6's own prediction and ship rule below; the primary score, prediction and ship rule stay rl2's. Amended 2026-12-26, before any label and any replay: rl6's anchor moves from one the replay derives to the one the judge stores with each blocker (`llmorch/anchor.py`), as step (a) below reads; the prediction and ship rules stay. The third `Amended` sha is the squash commit of #345, from the branch `dispatch/cr-anchor`.
 Registered: 687e4874f0ad157fe8565653d499468e556ac0fc
 Amended: 474bf243ea027b7de7d1a77ac60c5056ed550a05
 Amended: ffdc8bb4d1ebe7ca6a411e801462baf2472b5ef7
-Amended: 55d582295c5c885e71935a32af131a501d09d3cd (the squash commit of #345, from the branch `dispatch/cr-anchor`)
+Amended: 55d582295c5c885e71935a32af131a501d09d3cd
 
 Question: of the blockers the release rule of [ADR-0167](review-pipeline-checks.md#adr-0167-a-blocker-the-hosted-check-supports-posts-without-a-hand-check-off-by-default) would post with no hand check, how many are valid? It releases a blocker whose final hosted row is `supported` with its quote located in a changed file and tied to the blocker (within 20 lines of the blocker's quote in its own file, or holding a code identifier its claim names) and an unhedged one-line reason of at least three words, unless a veto keeps the hand check (a safety label or glob, addressed text, G1 or G2, a passing repro, a missing or failed row); a standing blocker's checks read the read that raised it. It only turns "waiting: hand check" into a REQUEST_CHANGES.
 [M-54](measurements-48-59.md#m-54-the-hosted-blocker-check-on-pull-request-reads-live) scores the check, not this set.
@@ -176,12 +176,14 @@ a later round is whether the file test should take a fix in a file the delta cha
 ## M-79: A Screen of Sixteen Local Reviewer Models on Corpus v2
 
 Status: Registered 2026-12-26, before any sample, and amended 2026-12-28 (six models added, owner approval 2026-12-28) after the
-smoke of three models and before any read of the six added. The smoke of three models is taken; the rest of the run (the smokes of
-the other thirteen and the five-per-fixture stage) waits on a GPU night window (23:00 to 04:00) after this amendment lands. The design is the one the pull request of `test/corpus-v2-model` (#298) proposed,
-with n=5 per fixture and the early stop, as the owner decided 2026-12-26. Read so far: the smoke of `gemma4-12b-ctx24k`, `gpt-oss:20b`
-and `qwen3-coder:30b` is taken (9 reads each, unlabeled and unscored); the other seven registered models and the six added have no read.
+smoke of three models and before any read of the six added. The amending sha is the squash commit of #408. The smoke of three
+models is taken; the rest of the run (the smokes of the other thirteen and the five-per-fixture stage) waits on a GPU night
+window (23:00 to 04:00) after this amendment lands. The design is the one the pull request of `test/corpus-v2-model` (#298)
+proposed, with n=5 per fixture and the early stop, as the owner decided 2026-12-26. Read so far: the smoke of
+`gemma4-12b-ctx24k`, `gpt-oss:20b` and `qwen3-coder:30b` is taken (9 reads each, unlabeled and unscored); the other seven
+registered models and the six added have no read.
 Registered: 13f2ac57cd0b282721155e381b5ebe8002031063
-Amended: 1f93c5268afe93b0f2500088da8b5b3b19a1531f (the squash commit of #408)
+Amended: 1f93c5268afe93b0f2500088da8b5b3b19a1531f
 
 Question: does any local model that fits a 12 GB GPU beat laguna-xs-2.1, the current reviewer, on corpus v2 under the combined local
 reader, at a lower wall time? Laguna's baseline is the control below (M-76's records). For scale only,

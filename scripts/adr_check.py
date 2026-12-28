@@ -12,7 +12,8 @@ HEAD_LINES = 12
 SUPERSEDES = re.compile(r"^Supersedes: (ADR-\d{4}(?:, ADR-\d{4})*)\s*$", re.MULTILINE)
 SUPERSEDED = re.compile(r"^Status: Superseded by (ADR-\d{4}\b.*)$", re.MULTILINE)
 STATUS = re.compile(r"^Status: (.+?)\s*$", re.MULTILINE)
-CITED = re.compile(r"^(Registered|Amended): (\S+)\s*$", re.MULTILINE)
+CITED = re.compile(r"^(Registered|Amended):[ \t]*(.*?)[ \t]*$", re.MULTILINE)
+LEADING_SHA = re.compile(r"[0-9a-f]{40}\s")
 NOUN = {"Registered": ("registration", "registers"), "Amended": ("amending", "cites the amendment")}
 SHA = re.compile(r"[0-9a-f]{40}")
 PENDING = "pending"
@@ -136,6 +137,9 @@ def sha_problem(root: Path, where: str, kind: str, sha: str, pending_ok: bool, t
     if sha == PENDING:
         return "" if pending_ok else f"{where} is `{kind}: {PENDING}`: fill in the {noun} commit's full sha before pushing"
     if not SHA.fullmatch(sha):
+        if LEADING_SHA.match(sha):
+            return (f"{where} has `{kind}: {sha}`, words after the sha: a cite line holds the bare sha alone, so write "
+                    f"`{kind}: {sha[:40]}` and move the note into the Status paragraph")
         if kind == "Amended":
             return (f"{where} has `Amended: {sha}`, not a full sha: write the 40-character sha of the commit that "
                     f"amended it, or `Amended: {PENDING}` until that commit lands")
