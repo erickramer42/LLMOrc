@@ -174,7 +174,7 @@ The headless worker pool's budget, ledger and reply parsing, and the adapter thr
 - Each Commit Merged to the Main Line Gets One Cold Read Through the Side Route (0080)
 - One Adapter Module Owns the Headless Client's Command Lines, Stream Events and Result Fields (0197)
 - A Headless Job Loads Only the Tools, Skills and Servers It Uses (0198)
-- Jobs Wait When the Client's Usage Runs Low or the Client Is Down, and Two Such Ends in a Row Open a Breaker for Every Job (0199)
+- Jobs Wait When the Client's Usage Runs Low or the Client Is Down, and Two Such Ends in a Row Open a Breaker for Every Job (0201)
 
 ## [Agent Tools](agent-tools.md)
 

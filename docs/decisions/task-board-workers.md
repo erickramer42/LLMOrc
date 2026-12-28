@@ -284,7 +284,7 @@ A job's first turn held a median of 35,744 tokens in the LLMOrc rounds' stream l
 
 **Not changed:** the pre-read's and the safety read's command lines (ADR-0197's `read_argv`), which take the same switches when they next change.
 
-## ADR-0199: Jobs Wait When the Client's Usage Runs Low or the Client Is Down, and Two Such Ends in a Row Open a Breaker for Every Job
+## ADR-0201: Jobs Wait When the Client's Usage Runs Low or the Client Is Down, and Two Such Ends in a Row Open a Breaker for Every Job
 
 Status: Accepted
 Date: 2026-12-28

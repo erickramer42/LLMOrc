@@ -1,4 +1,4 @@
-"""The client's usage and availability (ADR-0198): rate limit events and error kinds read through the adapter, the hold over a window threshold with its urgent exception, the breaker two outage ends across jobs open and a window reset or a cheap check closes, the waiting end of a job, and a review stage that cannot run, each replayed against a fake client."""
+"""The client's usage and availability (ADR-0201): rate limit events and error kinds read through the adapter, the hold over a window threshold with its urgent exception, the breaker two outage ends across jobs open and a window reset or a cheap check closes, the waiting end of a job, and a review stage that cannot run, each replayed against a fake client."""
 
 import clean_env  # noqa: F401  # isort: skip
 import json

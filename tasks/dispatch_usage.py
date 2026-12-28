@@ -1,4 +1,4 @@
-"""The client's usage and availability: its rate limit windows read from the stream logs, the hold on new jobs over a threshold, and the breaker that two outage ends in a row across jobs open for every job until a window resets or a cheap check passes (ADR-0198)."""
+"""The client's usage and availability: its rate limit windows read from the stream logs, the hold on new jobs over a threshold, and the breaker that two outage ends in a row across jobs open for every job until a window resets or a cheap check passes (ADR-0201)."""
 
 import contextlib
 import json
