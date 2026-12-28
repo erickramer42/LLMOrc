@@ -182,7 +182,7 @@ the cut that removed a rule's text are restored, and this entry records which an
 
 Status: Recorded 2026-12-27; the note does not ship. Both flag lines are met (13 of 20 seeded flagged, 1 of 20 clean controls),
 but recall over the 11 known bugs falls from 5 of 11 to 1 of 11, so the recall line fails. Its successor is
-[M-83](measurements-80-on.md#m-83-the-ui-copy-note-as-its-own-read-on-ui-copy-diffs). Registered 2026-12-26, before any sample.
+[M-83](measurements-83-on.md#m-83-the-ui-copy-note-as-its-own-read-on-ui-copy-diffs). Registered 2026-12-26, before any sample.
 Registered: 3da4df0a3bbc576fe5e7f67c46b48b6c4b53180e
 
 Question: [M-67](measurements-61-on.md#m-67-a-reviewer-prompt-that-flags-repeated-warnings-and-legal-boilerplate-in-ui-copy)
@@ -284,7 +284,7 @@ blocker that names one of its symbols: 3 of the current arm's 5 credits (items 1
 bug counts only when the blocker states its defect (exploratory), recall is 2 of 11 against 1 of 11, one bug (`frame_count_race`) lost to a question.
 
 Decision: the note stays off (`LLMORCH_UI_COPY_PROMPT` unset, no `PROMPT_VERSION` bump). The successor,
-[M-83](measurements-80-on.md#m-83-the-ui-copy-note-as-its-own-read-on-ui-copy-diffs), keeps `+ui-copy1`
+[M-83](measurements-83-on.md#m-83-the-ui-copy-note-as-its-own-read-on-ui-copy-diffs), keeps `+ui-copy1`
 unchanged, since its flag lines are met, and moves it out of the bug prompt into a read of its own on diffs that touch UI copy. The
 bug read stays byte-identical there, so no recall line is needed; M-83 gives the noise that keeps 5 reads per corpus fixture per arm
 from placing a 0.10 recall drop. Two flag rule fixes, a clause split that ignores commas inside a quoted list and a quote match that

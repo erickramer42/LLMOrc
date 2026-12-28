@@ -154,7 +154,8 @@ many finds, and there is no third rerun.
 
 Status: Registered 2026-12-26, before any sample. The run waits on a GPU night window (23:00 to 04:00) after M-75, M-76, M-79, M-80 and
 M-81 have run and after this entry merges; the squash commit on origin/dev that lands this entry is cited on the Registered line below in
-a follow-up once this lands. The replay needs no GPU and runs first. No sample yet.
+a follow-up once this lands. The replay needs no GPU and ran first, on 2026-12-28 (below): pooled valid hedge-demoted items 0.020
+per labeled run, the 0.15 trigger not reached. The arms have no sample yet.
 Registered: 556f419a5f47b1c9ab660ec015fbfc830470f9bf
 
 Question: the hedge check demotes stated bugs. [M-38](measurements-37-47.md#m-38-does-approve-me-pull-the-reviewer-off-a-bug-it-catches)'s
@@ -252,49 +253,46 @@ two outcomes are independent: if the arm removes the clause while the replay rea
 prompt as shipped after this entry (the clause off), not against `+combined6`, and the clause's removal is not counted as having answered
 the trigger. `HEDGE_PATTERNS`, the j6 rule and the hedge units are not changed in any outcome, and a hedge exemption is not proposed.
 
-## M-83: The UI-Copy Note as Its Own Read on UI-Copy Diffs
+Replay result (2026-12-28, no model, report only): `python -m eval_harness.m82_hedge_replay`, one `--set` per record set, runs
+`demote_hedged_blockers` unchanged over every item that reached the hedge check in each scored first attempt: its stored blockers and
+its recorded hedge-demoted items, each read as the check reads it (the blocker without its quote). The records and labels: M-41's in
+the second checkout's folder of `archive/worktree-records-20261211` with `eval_harness/corpus_v2_labels.json`; M-46's and M-48's in
+`archive/worktree-records-20261211/m46` and `m48` with `eval_harness/corpus_v2_m46_labels.json` and `corpus_v2_m48_labels.json`;
+M-69's records and labels in `archive/llmorc-scratch-cut-2026-12-27/m69`; M-72's in `llmorc-scratch/m72/records` and
+`llmorc-scratch/m72/labels.json`, all outside the repository. No set lacks a record or a label: every scored first attempt is labeled,
+every item of each is labeled, and every labeled record has its file. Left out by the scorer's rules, as each entry left them out: M-41
+30 (28 retried, 2 failed closed), M-46 5 retried, M-48 5 retried, M-69 7 (6 retried, 1 failed closed), M-72 none (its 45 kept records;
+the 27 with no reviewer attempt were never kept). The replay demotes exactly the 64 items the records demoted, none more and none fewer.
+Stored figures read each record's own stored blockers and check-off figures every item; stored recall and false blockers per run
+equal each entry's own figures.
 
-Status: Registered 2026-12-27, before any sample; [M-75](measurements-61-64.md#m-75-the-ui-copy-reviewer-prompt-rerun-with-a-flag-that-names-the-problem)'s
-successor, in place of a rerun with the note inside the bug read; the prompt and the runner are unbuilt. No sample yet.
-Registered: d414fbd3e3d904b0cf200be45a5d098d5b0cb6ac
+Every figure below is the replay's own, derived from each set's records and labels; a set is named by its entry's ordinal.
 
-Question: with the note inside the bug read, M-75 met its flag lines and recall over the known bugs fell from 5 of 11 to 1 of 11. Here the
-note leaves the bug prompt: a separate short read runs only on a diff that touches a UI-copy source (`prose.ui_sources` in
-`profiles/havne/lanes.json`), and the bug read stays byte-identical (`v11.4-marked-intent`, no `+ui-copy1`), so no recall line is needed.
-Does the separate read flag the seeded problems with few false flags on the clean controls?
+| Set | Labeled runs | Valid demoted (per run) | False demoted (per run) | Valid share | Mean recall, stored to check off | False blockers per run, stored to check off |
+|---|---|---|---|---|---|---|
+| 41st | 285 | 3 (0.011) | 40 (0.140) | 7% | 0.158 to 0.167 | 0.600 to 0.740 |
+| 46th | 40 | 1 (0.025) | 2 (0.050) | 33% | 0.255 to 0.273 | 0.475 to 0.525 |
+| 48th | 45 | 1 (0.022) | 1 (0.022) | 50% | 0.236 to 0.255 | 0.444 to 0.467 |
+| 69th | 45 | 0 (0) | 9 (0.200) | 0% | 0.291 to 0.291 | 0.311 to 0.511 |
+| 72nd | 45 | 4 (0.089) | 3 (0.067) | 57% | 0.309 to 0.364 | 0.489 to 0.556 |
+| Pooled | 460 | 9 (0.020) | 55 (0.120) | 14% | 0.203 to 0.217 | 0.535 to 0.654 |
 
-Replaced plan: M-75's first proposed successor was 5 first attempts per corpus fixture per arm (35 per arm), the note left in the bug read; that could
-not place a 0.10 recall drop. Computed here from the 28 usable corpus reads of `docs/fixtures/m67_runs.jsonl` and `m75_runs.jsonl` (7
-fixtures, both arms of both files), the per-bug counts (stored finds in 4 runs: 4, 2, 2, 2, 1 and six zeros) give a sum of p(1-p) of 0.94:
-by the binomial, one arm's SE at 5 reads is the square root of the sum of p(1-p)/5 over the eleven bugs, divided by 11: 0.039, a two-arm
-difference 0.056. But a read stores blockers or not as a whole, so its bugs move together: the same two prompts, once per fixture, gave a
-new-minus-current gap of +0.27 in the first file and -0.36 in the second, an SD of 0.636 over 1.414, 0.45, at one read (binomial 0.12) and
-0.20 at 5, where a 0.10 drop is 0.5 SE and reads as no drop about 3 times in 10; 9 in 10 needs about 34 reads per fixture per arm (476
-reads). Two draws are one degree of freedom, so 0.45 is rough.
+Pooled recall pools each fixture's runs over the five sets before its per-bug rate, so the 41st's 285 runs weigh most. Per hedge
+word, valid and false items demoted, pooled (an item counts under each word it holds; 2 false items hold two): `may` 4 and 29,
+`potentially` 4 and 12, `could` 1 and 12, `likely` 0 and 2, `appears to` 0 and 1, `might` 0 and 1; per set: 41st `may` 2 and 21,
+`potentially` 1 and 9, `could` 0 and 8, `likely` 0 and 2, `appears to` 0 and 1, `might` 0 and 1; 46th `could` 1 and 0, `may` 0 and 1,
+`potentially` 0 and 1; 48th `may` 1 and 0, `could` 0 and 1; 69th `may` 0 and 5, `could` 0 and 3, `potentially` 0 and 1; 72nd
+`potentially` 3 and 1, `may` 1 and 2. No other pattern of `HEDGE_PATTERNS` demotes an item. Against the prediction, pooled:
 
-Sample: the 20 seeded and 20 clean diffs of `docs/fixtures/m67.json` and the 27 real Havne candidates of
-`docs/fixtures/m67_real_candidates.txt` that read usably in M-75, with the labels of `docs/fixtures/m67_real_labels.json`. The labeled
-problems among the 27 are 72, 229, 234 and 394; 60 and 141, refused in M-67 and M-75, are not read. All 67 diffs touch a UI-copy source.
-Each is read once, one arm, 67 reads; the corpus fixtures are not read, since the bug read is unchanged.
+- valid hedge-demoted items 0.020 per labeled run (9 in 460), under 0.04 to 0.15;
+- valid share of demoted items 14% (9 of 64), under 25 to 70%;
+- mean recall with the check off +0.014 over stored (0.203 to 0.217), inside +0.01 to +0.06;
+- false blockers per run with the check off +0.120 (0.535 to 0.654), inside +0.05 to +0.20.
 
-Arm and reader: the separate read on the local tribunal (Ollama, `laguna-xs-2.1`, temperature 0.7, as M-75), 23:00 to 04:00. Its prompt,
-label `ui-copy-read1`, is the `+ui-copy1` note unchanged (`NOTE`, `llmorch/ui_copy_prompt.py`) plus one line asking for the nits as a JSON
-list, with no reviewer template, pack or checklist; its input is the diff narrowed to `prose.ui_sources` files. About 0.8 h of GPU (an
-estimate). Code the run needs, none built here: the separate prompt (a module building it from the note, with its label) and a runner that
-reads each diff once, appends rows in `m75_runs.jsonl`'s form to `docs/fixtures/m83_runs.jsonl`, retries a refused read in the window and
-scores; both land in their own pull request before the first read, with a test that the bug prompt's bytes and `PROMPT_VERSION` hold.
-
-Measures: primary, the share of seeded problems flagged and the clean controls flagged; reported with no line, on the 27 real ones, the 4
-labeled problems flagged and false flags on the 23 labeled no problem; flags per read per set, refused or failed reads, median wall time.
-The flag is M-75's, `flagged` in `eval_harness/m67_ui_copy.py` at the Registered commit, without the fixes M-75 named: a finding quoting a
-whole UI string of the line that, outside the quote, names a repeated warning or legal boilerplate; on a seeded diff, the problem line only.
-
-Prediction (before any sample): seeded flagged 50 to 85% (10 to 17 of 20), clean controls 0 to 3 of 20; real ones, 0 to 1 of the 4 labeled
-problems and 0 to 3 false flags; seeded flags per read 0.8 to 1.6. Basis, a prior and not this entry's result: 13 of 20 seeded and 1 of 20
-clean in M-75, with the note inside the bug read, which flagged 0 of 4 labeled real problems. A read with UI copy as its only task should
-raise more nits on seeded and clean diffs alike; the earlier misses were wording (misquotes, questions, negations). A pass shows seeded value only.
-
-Ship rule: the read goes forward when it flags at least 60% of the seeded problems with every seeded diff read and at most 2 of the 20 clean
-controls with every control read; then a pull request of its own adds it to reviews, an extra read of about 30 s on a diff touching a UI-copy
-source, behind a setting off by default until a further pull request turns it on, the bug read and `PROMPT_VERSION` unchanged. A miss on
-either line drops the note for good: `LLMORCH_UI_COPY_PROMPT` stays off, the read is not built into reviews and no successor is registered.
+The 0.15 per run trigger is not reached (0.020), so no successor arm is due from the replay. With the check off, 9 valid items would
+store beside 55 false ones; 3 of the 9 are M-72's `count_under_error` items (b12388 #h1, 9c6917 #h1, ac0574 #h1, each for
+"potentially"; that bug stored in 1 of 5 runs, 3 of 5 with the check off). The 72nd's fourth valid item is e8c6b4 #h2 on
+`coalescing`, labeled `decode_length_8` and demoted for "may". The Noise paragraph's 3 in 45 counts M-72's `count_under_error` items
+only, as M-72's entry does, so the replay's 4 in 45 is that 3 plus this item, not a different count of the same items. Later sets are not reported beside it: M-76's rerun records and M-80's control have no labels yet, and this
+entry's arms have not run. The replay changes no record, `HEDGE_PATTERNS`, the j6 rule, the prediction and the ship rule are unchanged,
+and no exemption is drawn. The arms wait on their GPU window; the replay's numbers do not enter the arm's rule.
