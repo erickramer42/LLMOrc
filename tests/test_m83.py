@@ -234,9 +234,25 @@ class RunTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.go(self.model(), now=lambda: DAY)
         got = m83.run(self.out, "repo", self.model(), lambda: DAY, fetch, dry_run=True)
-        self.assertEqual((got["written"], got["left"]), (0, 67))
+        self.assertEqual((got["written"], got["left"], got["missing"]), (0, 67, []))
+        self.assertEqual(len(set(got["to_read"])), 67)
+        self.assertEqual([x.split("/")[0] for x in got["to_read"]].count("real"), 27)
         self.assertEqual(self.calls, [])
         self.assertFalse(self.out.exists())
+
+    def test_a_dry_run_lists_only_the_reads_left_and_none_missing_after_a_partial_run(self):
+        self.go(self.model(), now=lambda: NIGHT if len(self.calls) < 10 else DAY)
+        got = m83.run(self.out, "repo", self.model(), lambda: DAY, fetch, dry_run=True)
+        self.assertEqual((got["reads"], got["left"], len(got["to_read"]), got["missing"]), (67, 57, 57, []))
+        done = {f"{r['set']}/{r['id']}" for r in m67.read_rows(self.out)}
+        self.assertEqual(done & set(got["to_read"]), set())
+
+    def test_a_dry_run_names_a_registered_diff_with_no_row_and_no_read_left(self):
+        dropped = m83.units("repo", fetch)[1:]
+        with mock.patch.object(m83, "units", lambda repo, fetch: dropped):
+            got = m83.run(self.out, "repo", self.model(), lambda: DAY, fetch, dry_run=True)
+        first = m83.fixtures()[0]
+        self.assertEqual((got["left"], got["missing"]), (66, [f"{first['set']}/{first['id']}"]))
 
 
 class ScoreTests(unittest.TestCase):

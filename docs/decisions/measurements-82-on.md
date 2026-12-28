@@ -152,7 +152,8 @@ and no exemption is drawn. The arms wait on their GPU window; the replay's numbe
 ## M-83: The UI-Copy Note as Its Own Read on UI-Copy Diffs
 
 Status: Registered 2026-12-27, before any sample; [M-75](measurements-61-64.md#m-75-the-ui-copy-reviewer-prompt-rerun-with-a-flag-that-names-the-problem)'s
-successor, in place of a rerun with the note inside the bug read; the prompt and the runner are unbuilt. No sample yet.
+successor, in place of a rerun with the note inside the bug read; the prompt (`llmorch/ui_copy_read.py`) and the runner
+(`eval_harness/m83_ui_copy_read.py`) are built (#407); a dry run on 2026-12-28 listed 67 reads, none missing. No sample yet.
 Registered: d414fbd3e3d904b0cf200be45a5d098d5b0cb6ac
 
 Question: with the note inside the bug read, M-75 met its flag lines and recall over the known bugs fell from 5 of 11 to 1 of 11. Here the

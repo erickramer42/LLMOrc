@@ -107,7 +107,8 @@ def run(out: Path, repo: Optional[str], measure: Measure, now: Callable[[], date
         dry_run: bool = False, records: Path = RECORDS) -> dict:
     """Appends one row per diff with no usable row yet (a refused or failed one is read again); stops when the 23:00
     to 04:00 window closes, or when the GPU guard closes it (a queued build or the run limit), with its reason in
-    gpu_closed and no row for the diff it stopped on. A dry run reads nothing and may run any time."""
+    gpu_closed and no row for the diff it stopped on. A dry run reads nothing and may run any time; it lists each
+    read left as set/id, and as missing each registered diff with neither a usable row nor a read left."""
     if not dry_run and not m67.in_window(now()):
         raise SystemExit("ERROR: outside the 23:00 to 04:00 window; run again then")
     have = m67.done_keys(m67.read_rows(out))
@@ -115,7 +116,10 @@ def run(out: Path, repo: Optional[str], measure: Measure, now: Callable[[], date
     summary = {"reads": len(todo) + sum(k[0] == ARM for k in have), "left": len(todo), "written": 0,
                "stopped_at_window_end": False, "gpu_closed": None}
     if dry_run:
-        return summary
+        registered = [(f["set"], f["id"]) for f in fixtures()] + [("real", c["pr"]) for c in real_candidates()]
+        covered = {(u["set"], u["id"]) for u in todo} | {(k[1], k[2]) for k in have if k[0] == ARM}
+        return {**summary, "to_read": [f"{u['set']}/{u['id']}" for u in todo],
+                "missing": [f"{s}/{i}" for s, i in registered if (s, i) not in covered]}
     with frame():
         for unit in todo:
             if not m67.in_window(now()):
