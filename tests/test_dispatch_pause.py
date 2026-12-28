@@ -68,7 +68,8 @@ class Pause(unittest.TestCase):
     def test_status_says_the_fills_are_paused_and_the_key_takes_a_boolean(self):
         lines = []
         dispatch.status(self.cfg, lines.append)
-        self.assertTrue(any(x.startswith("fills paused: dispatch.pause_fill") for x in lines))
+        self.assertIn("fills paused: dispatch.pause_fill is on, so the webhook, a job's exit and the scheduled task start no fill and an "
+                      "event's job recovery starts no retry round, `dispatch fill` and `dispatch fix` by hand still do", lines)
         proj = mock.Mock(github="o/p", coordination=None)
         proj.name = "p"
         ok = {"client": "c", "settings_flag": "--s", "worktree_root": "w"}

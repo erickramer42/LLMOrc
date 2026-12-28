@@ -434,7 +434,7 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
     for line in dispatch_fill_holds.lines(cfg) + dispatch_hold_text.lines(cfg):
         say(line)
     if cfg.pause_fill:
-        say("fills paused: dispatch.pause_fill is on, so the webhook, a job's exit and the scheduled task start nothing; `dispatch fill` by hand does")
+        say(f"fills paused: dispatch.pause_fill is on, so {dispatch_hold.EFFECT['fill']}")
     if quiet := dispatch_quiet.why(cfg.quiet_hours, datetime.now()):
         say(f"fills held: {quiet}; a running job's next build-slot claim waits too")
     if held := dispatch_prepare.barred(cfg):
