@@ -266,6 +266,9 @@
     "slots": {
       "build": {
         "count": 2,
+        "gpu_idle": {
+          "count": 3
+        },
         "jobs": 8,
         "env": {
           "HAVNE_BUILD_JOBS": "{jobs}",

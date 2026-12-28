@@ -1,14 +1,15 @@
 """The build slots lanes.json's turn section names: how many builds each runs at once, the jobs a build takes, and the time a widened slot falls back to one build by itself."""
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
 DEFAULT = "build"
 NAME = re.compile(r"^[a-z][a-z0-9]*$")
 FOLDER = re.compile(r"^build(?:-([a-z][a-z0-9]*))?(?:\.(\d+))?\.(lock|queue)$")
-KEYS = ("count", "until", "jobs", "env", "counts_in")
+KEYS = ("count", "until", "jobs", "env", "counts_in", "gpu_idle")
+GPU_IDLE = "gpu_idle"
 SSH = "ssh"
 SSH_KEYS = ("kind", "host_env", "fallback", "src", "connect_timeout_s")
 VARIABLE = re.compile(r"^[A-Z_][A-Z0-9_]*$")
@@ -25,7 +26,8 @@ class Rule:
     """One slot: `count` builds at once and `env` on each build until `until` (always, without one); one build and no env after.
     With `counts_in`, each of its builds also takes a place in that slot, the pool, or waits for one. A `kind` of ssh
     runs its builds on the Linux host the `host_env` variable names, in its `src` copy of the tree, and serves only the
-    parity build of the slot named `fallback`, which takes the build whenever the host does not answer (ADR-0168)."""
+    parity build of the slot named `fallback`, which takes the build whenever the host does not answer (ADR-0168).
+    With `idle_count` (lanes.json's `gpu_idle.count`), that count replaces `count` while no GPU run is on."""
     name: str = DEFAULT
     count: int = 1
     until: float | None = None
@@ -37,10 +39,16 @@ class Rule:
     fallback: str = ""
     src: str = ""
     connect_timeout_s: int = CONNECT_S
+    idle_count: int | None = None
 
     @property
     def remote(self) -> bool:
         return self.kind == SSH
+
+    @property
+    def leveled(self) -> bool:
+        """Whether the slot has a `gpu_idle` level, so its room depends on whether a GPU run is on."""
+        return self.idle_count is not None
 
     @property
     def line(self) -> str:
@@ -49,19 +57,30 @@ class Rule:
     def wide(self, now: float) -> bool:
         return self.until is None or now < self.until
 
-    def room(self, now: float) -> int:
-        return self.count if self.wide(now) else 1
+    def room(self, now: float, idle: bool = False) -> int:
+        """The builds at once now: `idle_count` while `idle` (no GPU run on) and the slot has one, else `count`; one
+        from `until` on."""
+        if not self.wide(now):
+            return 1
+        return self.idle_count if idle and self.idle_count is not None else self.count
 
     def build_env(self, now: float) -> dict:
         if not self.wide(now):
             return {}
         return {k: v.replace(JOBS, str(self.jobs)) for k, v in self.env.items()}
 
-    def note(self, now: float) -> str:
-        """What a status line says of a widened slot: `2 at once until 12-25 02:00`, empty for one build."""
-        if self.room(now) < 2:
+    def note(self, now: float, level=None) -> str:
+        """What a status line says of a widened slot: `2 at once until 12-25 02:00`, empty for one build. A slot with a
+        `gpu_idle` level says it while widened, with the level in force and why (`level`, a `gpu_level.Level`):
+        `3 at once, gpu_idle level: no GPU run`."""
+        idle = bool(level is not None and level.idle)
+        room = self.room(now, idle)
+        if room < 2 and not (self.leveled and self.wide(now)):
             return ""
-        return f"{self.count} at once" + ("" if self.until is None else f" until {when(self.until)}")
+        until = "" if self.until is None else f" until {when(self.until)}"
+        if not self.leveled:
+            return f"{self.count} at once{until}"
+        return f"{room} at once{until}" + (f", {level.text()}" if level is not None else "")
 
     def label(self) -> str:
         return "build lock" if self.name == DEFAULT else f"{self.name} build lock"
@@ -230,7 +249,21 @@ def _rule(name: str, entry) -> Rule:
     if pool is not None and not (isinstance(pool, str) and NAME.match(pool)):
         raise SlotError(f"turn.slots.{name}.counts_in is a slot name in lowercase letters and digits: the slot whose "
                         f"places this slot's builds also take")
-    return Rule(name, entry.get("count", 1), until, entry.get("jobs"), dict(env), pool)
+    return replace(Rule(name, entry.get("count", 1), until, entry.get("jobs"), dict(env), pool),
+                   idle_count=_idle_count(name, entry))
+
+
+def _idle_count(name: str, entry: dict) -> int | None:
+    """`turn.slots.<name>.gpu_idle.count` checked, None without the key."""
+    if GPU_IDLE not in entry:
+        return None
+    value = entry[GPU_IDLE]
+    count = value.get("count") if isinstance(value, dict) else None
+    if not isinstance(value, dict) or set(value) != {"count"} or isinstance(count, bool) or not isinstance(count, int) \
+            or count < 1:
+        raise SlotError(f"turn.slots.{name}.{GPU_IDLE} is an object with count, a whole number, 1 or more: the builds "
+                        f"at once while no GPU run is on (no Ollama model loaded and no run marker of a live process)")
+    return count
 
 
 def _ssh_rule(name: str, entry: dict, base: Rule) -> Rule:
@@ -244,6 +277,9 @@ def _ssh_rule(name: str, entry: dict, base: Rule) -> Rule:
     if base.counts_in is not None:
         raise SlotError(f"{at}.counts_in is not for an ssh slot: its builds run on the host, so they take no place "
                         f"and read no free memory on this machine")
+    if base.leveled:
+        raise SlotError(f"{at}.{GPU_IDLE} is not for an ssh slot: its builds run on the host, so this machine's GPU "
+                        f"runs do not hold them back")
     for key in ("fallback", "src"):
         if not (isinstance(entry.get(key), str) and entry[key].strip()):
             raise SlotError(f"{at}.{key} is a non-empty string: " + (
