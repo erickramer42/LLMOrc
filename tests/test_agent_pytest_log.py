@@ -119,8 +119,20 @@ class PytestCliTest(unittest.TestCase):
         self.assertRegex(lines[0], r"^tests ci\.log \(\d+ KB\): 1 Python unittest runs, 1 pytest runs$")
         self.assertIn("FAIL tests/test_cli.py::MainTests::test_usage", lines)
         self.assertEqual(digest(["tests"], "4 passed in 0.31s\n")[0], 0)
-        self.assertEqual(digest(["tests"], "building...\ndone\n")[::2],
-                         (2, "no pytest or unittest results in ci.log\n"))
+        code, _, err = digest(["tests"], "building...\ndone\n")
+        self.assertEqual(code, 2)
+        self.assertRegex(err, r"^no pytest, unittest or ctest results in ci\.log: a build log reads with "
+                              r"agent_tools build \S+ci\.log\n$")
+
+    def test_tests_reads_a_ctest_log_as_ctest_does(self):
+        text = "\n".join([
+            "1/2 Test #1: a.one ............................   Passed    0.01 sec",
+            "2/2 Test #2: a.two ............................***Failed    0.02 sec",
+            "", "50% tests passed, 1 tests failed out of 2"])
+        code, lines, _ = digest(["tests"], text)
+        self.assertEqual((code, lines), digest(["ctest", "--no-stale"], text)[:2])
+        self.assertEqual(code, 1)
+        self.assertTrue(lines[0].startswith("ctest ci.log"))
 
     def test_ctest_and_build_digest_pytest_runs(self):
         code, lines, _ = digest(["ctest", "--no-stale"], "\n".join(QUIET))

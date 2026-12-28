@@ -40,7 +40,7 @@ def render(parsers):
         out = [HEADER, ""]
         for parser in parsers:
             for name, node in walk(parser, parser.prog):
-                out += [f"== {name}", "", node.format_help().rstrip(), ""]
+                out += [f"== {name}", "", getattr(node, "full_help", node.format_help)().rstrip(), ""]
     finally:
         if previous is None:
             os.environ.pop("COLUMNS", None)

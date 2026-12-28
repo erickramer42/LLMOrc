@@ -167,6 +167,8 @@ class UsageLogTest(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertEqual(out.splitlines(), [
             f"usage {self.log}: 3 calls since 2026-06-01, 1 unreadable lines",
+            "exit 2 (a refused call): 1 of 3 calls (33.3%), by command:",
+            "  unknown: 1 of 1 (100.0%)",
             "caller unknown: 3 calls",
             "  where: 2 calls (exit 0: 1, 1: 1), output median 2.5 KB, max 4.0 KB, "
             "input 0 KB, median 0.30 s",
@@ -174,7 +176,20 @@ class UsageLogTest(unittest.TestCase):
             "input 0 KB, median 0.00 s"])
         status, out, _ = self.call(["usage", "--json"])
         self.assertEqual(json.loads(out)["callers"]["unknown"]["ctest"]["in_bytes"], 9000)
+        self.assertEqual(json.loads(out)["misuse"], {"calls": 4, "exit_2": 1, "share": 0.25, "commands": {
+            "unknown": {"calls": 1, "exit_2": 1, "share": 1.0}}})
         self.assertEqual(len(self.log.read_text(encoding="utf-8").splitlines()), 5)
+
+    def test_usage_reports_each_commands_exit_2_share_over_every_caller(self):
+        lines = ([usage_log.entry("board", 0, 0, 0, 0, 0.1, VERSION, who="a")] * 3
+                 + [usage_log.entry("board", 0, 0, 9, 2, 0.1, VERSION, who="b"),
+                    usage_log.entry("tests", 0, 0, 9, 2, 0.1, VERSION, who="a"),
+                    usage_log.entry("tests", 0, 0, 9, 2, 0.1, VERSION, who="b"),
+                    usage_log.entry("where", 0, 0, 0, 1, 0.1, VERSION, who="a")])
+        self.log.write_text("".join(json.dumps(r) + "\n" for r in lines), encoding="utf-8")
+        _, out, _ = self.call(["usage"])
+        self.assertEqual(out.splitlines()[1:4], ["exit 2 (a refused call): 3 of 7 calls (42.9%), by command:",
+                                                 "  tests: 2 of 2 (100.0%)", "  board: 1 of 4 (25.0%)"])
 
     def test_usage_groups_by_caller_reads_old_lines_as_unknown_and_filters_one(self):
         old = usage_log.entry("where", 0, 0, 0, 0, 0.1, VERSION)
