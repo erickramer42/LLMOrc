@@ -61,6 +61,8 @@ TABLE = {
                              "<Delay>PT2M</Delay>", "OnStartupSec=2min", "@reboot sleep 120 && ", {"RunAtLoad": True}),
     "weekly-cleanup": ("llmorch drift-prs demo", ["-m", "agent_tools", "weekly-cleanup", "demo", "--days", "1", "--pr"],
                        *daily(2, 0)),
+    "state-backup": ("llmorch state-backup demo", ["-m", "agent_tools", "state-backup", "--project", "demo", "--apply"],
+                     *daily(1, 15)),
     "prune": ("llmorch prune demo", ["-m", "agent_tools", "tidy", "--scheduled", "--project", "demo", "--apply"],
               *daily(5, 15)),
 }

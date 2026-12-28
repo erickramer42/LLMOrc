@@ -1,6 +1,6 @@
-# Measurements 65 to 69
+# Measurements 65 to 69, and 87
 
-The measurements M-65 to M-69: each prediction as registered, the result and the decision.
+The measurements M-65 to M-69 and M-87: each prediction as registered, the result and the decision.
 
 ## M-65: The Dispatcher's Headless Jobs on Mid-Size Roadmap Items, Merge-Ready Rate and Tokens per Item
 
@@ -208,3 +208,76 @@ conditions fail.
 Decision: not a candidate; the setting stays off by default and corpus v3 stays unopened. Questions 2 and 4 led to no valid stored
 blocker and question 3 to one; three of the seven valid demoted items are checklist finds the evidence check demoted, and with
 them stored mean recall would be 0.345, still under 0.35.
+
+## M-87: The Combined Local Reader Against the Facts-On Default on Corpus v3, Held Out
+
+Status: Registered 2026-12-28, before any sample and before any read of corpus v3's diffs, indexes, proposals or known-bug text; the
+design is the owner's, approved 2026-12-28. The 240 reads wait on a free GPU, at any hour, after M-79's smoke and after this entry
+lands; the squash commit on origin/dev that lands it is cited on the Registered line in a follow-up.
+Registered: 94f4be45f242ac983e7ecb7e9705485f57bebce0
+
+Question: does [M-76](measurements-72-on.md#m-76-the-combined-local-reader-with-a-plain-count-claim-and-gates-that-read-the-base-files-on-corpus-v2)'s
+combined reader hold up on diffs nothing was tuned on, and does it beat the facts-on default there? Both settings were fitted on corpus
+v2, so their v2 numbers are tuned-on: M-76's mean recall 0.364 and
+[M-81](measurements-80-on.md#m-81-the-computed-facts-rerun-at-ten-reads-per-corpus-v2-fixture)'s facts arm's 0.300. Corpus v3
+(`docs/fixtures/corpus_v3.json`, built 2026-12-22) is the held-out set: 12 fixtures, 10 known bugs in 9 of them, 3 clean. This entry
+uses only its counts and its notes: Havne commits that brought a bug in, none used in any tuning, in corpus v1 or v2 or in an earlier
+measurement, chosen without running a model on any of them; forward diffs of the commits, tests and docs left out; the clean fixtures
+are refactors that no later commit names. No prompt, fact, gate or judge was fitted to v3, and none of its diffs, indexes, proposals or
+known-bug text is read before all 240 reads are taken.
+
+Arms: two, one entry, 120 first attempts each (the 12 corpus v3 fixtures at 10 per fixture, retries excluded, no top-up), 240 reads
+in all. Labels as the code gives them at this registration:
+
+1. Combined: `LLMORCH_LOCAL_READER_COMBINED=1`, as M-76. Prompt `v11.4-marked-intent+combined6`, pack
+   `f11-diff-facts-lean-flow-unread-base`, judge `j37-comment-state-hosted-refuted`. None of the combined reader's arm settings
+   (`LLMORCH_LOCAL_READER_REMOVAL_QUOTES`, `_REMOVED_LINE_QUOTES`, `_KEEP_REMOVED_PACK`, `_HEDGE_BAN_OFF`) is set, so no suffix is added.
+2. Facts: `LLMORCH_PACK_FACTS=1` set explicitly, otherwise the shipped defaults. Prompt `v11.4-marked-intent+diff-facts2`, pack
+   `f6-diff-facts`, judge `j36-hosted-refuted-demotes`.
+
+Both: `LLMORCH_PACK_FACTS_REPO` naming the Havne clone; `LLMORCH_BLOCKER_GATES` and `LLMORCH_GATES_REPO` unset, so the default thread
+and claim gates run and read the base files from the facts repository (ADR-0090); `LLMORCH_UI_COPY_PROMPT` unset; hosted check off;
+laguna-xs-2.1; M-41's first stage otherwise. M-81 ran with the gates off, so its facts arm is another setting and its numbers are no
+control here. All 240 reads run at one dev commit and one Ollama model digest, both pinned in the run's first record and checked at
+each start; a record at another commit, digest, prompt, pack or judge label, or with gates other than thread and claim, is not kept.
+Order: by fixture, and within each fixture the combined and facts reads alternate, so a window that closes early leaves the arms
+matched by fixture. A first attempt that fails closed or hits the `NUM_PREDICT` cap stays in its arm's 120 as a zero-find run, and the
+count is reported per arm.
+
+Labels: as M-81. One listing of both arms' first attempts, taken after all 240 reads, shuffled and stripped of arm, prompt, pack, time
+and record name; an Opus-family labeler and a blind Sonnet-family second labeler, each given only that listing, the fixtures' known
+bugs and M-69's rules and classes; `corpus score --labels --labels2` with the v3 manifest reports kappa (valid against false, and whole
+labels) and each score under both sets; the first set decides. No labeled score runs before all 240 reads are in.
+
+Measures, per arm: reads; first attempts that fail closed or hit the cap; mean recall over the ten known bugs, stored and with demoted
+items; valid share of stored blockers; false blockers per run; stored blockers per run on the three clean fixtures; per bug the runs
+whose stored blocker finds it; false blockers by class; evidence-, hedge- and gate-demoted items; median first-attempt wall time; and
+the gain, combined less facts mean recall. Recall is reported beside precision, and the ship call reads both.
+
+Noise: as M-81, one arm's SE of mean recall is the square root of the sum of p(1-p)/n over the bugs, divided by the number of bugs.
+The combined reader's v2 per-bug rates in M-76 (stored finds in 5 runs: 4, 2, 2, 3, 4, 5 and five zeros) give a sum of p(1-p) of 1.04
+over eleven bugs. The facts arm's in M-81 (stored finds in 10 runs: 8, 8, 8, 5, 1, 2, 1 and four zeros) give 1.07. Taken over ten bugs
+at the same spread per bug, the sums are 0.945 and 0.973. At n = 10 the combined arm's SE is the square root of 0.945/10 over 10,
+0.031, and the facts arm's is the square root of 0.973/10 over 10, 0.031; the arms are independent, so the gain's is the square root
+of 1.918/10 over 10, 0.044. One stored find of one bug moves an arm's mean recall by 0.010. The 0.25 recall line sits at the middle of
+the predicted range, 3.7 SE under the combined reader's v2 mean and 1.6 SE under the facts arm's. The +0.05 gain line is 1.1 SE of the
+gain. On the other two lines, with about 100 stored blockers per arm, a valid share near 60% has an SE of about 5 points, so the 50%
+line is about 2 SE under a share of 60%; false blockers at 0.3 per run have an SE of about 0.05 over 120 runs, so the 0.6 line is about
+6 SE above. These SEs count run-to-run spread on these ten bugs only: ten bugs is a small sample of bugs, and the spread from one set of
+ten bugs to another, which this SE leaves out, is likely larger.
+
+Prediction (before any sample): combined arm mean recall 0.15 to 0.35 (the 0.25 line met with probability 0.5); valid share of stored
+blockers 40 to 65%; false blockers per run 0.2 to 0.5; stored blockers per run on the three clean fixtures 0.0 to 0.4. Facts arm mean
+recall 0.10 to 0.28. Gain 0.00 to +0.12. All four lines met with probability 0.25. Basis: both v2 numbers are tuned-on, and the move
+from tuned to fresh diffs cost recall before: [M-41](measurements-37-47.md#m-41-the-corpus-v2-baseline) read 0.158 on corpus v2
+against corpus v1's 0.41.
+
+Ship rule, on the combined arm's 120 reads, first labels: mean recall over the ten bugs at least 0.25, valid share of stored blockers at
+least 50%, false blockers per run at most 0.6, and mean recall at least 0.05 over the facts arm. All four met: the combined setting is
+ready for a default decision by the owner, and `LLMORCH_LOCAL_READER_COMBINED` stays off by default until then. Mean recall under 0.25:
+tuning of the local reader stops, and the effort moves to the blocker check and the repro stages (owner decision of 2026-12-22). Recall
+met and another line missed: the setting stays off, and the result names the line and by how many finds. In every outcome corpus v3 is
+spent as a held-out set for the local reader, there is no second run, and corpus v4 stays unopened.
+
+Cost: the median first-attempt wall time is 121 s in M-76; it is 103 s in M-81. Derived from them, 120 reads per arm come to about
+4.0 h and 3.4 h, about 7.5 h of GPU in all, at any hour, after M-79's smoke; wall time enters no line.

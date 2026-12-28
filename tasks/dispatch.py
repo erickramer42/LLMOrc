@@ -72,7 +72,7 @@ def add_parser(sub) -> None:
     d = sub.add_parser("dispatch", help="Run queued roadmap items as headless jobs, each ending merge-ready (ADR-0143)")
     d.add_argument("action", choices=ACTIONS)
     d.add_argument("target", nargs="?", help="job, resume, recheck, drop, requeue, stop: the item id; fix, safety-read, pre-read: the pull request number; hold-arm, hold-fill: on, off or status")
-    d.add_argument("--project", required=True)
+    d.add_argument("--project", help="the project; every action needs it but stop --all, which without it stops every project's jobs")
     d.add_argument("--extra-round", "--extra", action="store_true",
                    help="fix: one round past fix_rounds or past the round cap, a person's call, counted in the record")
     d.add_argument("--apply", action="store_true", help="prune: delete what the dry run lists as deletable; without it prune only reports")
@@ -90,7 +90,7 @@ def add_parser(sub) -> None:
     d.add_argument("--log", help=f"m68: the hand-step log, one JSON line per step (default: the file {dispatch_m68.LOG_ENV} names)")
     d.add_argument("--hours", type=int, default=dispatch_nightly.HOURS, help="nightly: how far back a job counts as touched")
     d.add_argument("--send", action="store_true", help="nightly: also send the report to report_to's inbox")
-    d.add_argument("--all", action="store_true", help="status: every job, not only the running ones")
+    d.add_argument("--all", action="store_true", help="status: every job, not only the running ones; stop: every running job of --project, or of every project without it")
     d.add_argument("--json", action="store_true", help="status: one JSON array of the records shown, nothing else on stdout")
     d.add_argument("--as", dest="mark_as", choices=dispatch_state.CAP_SKIPS,
                    help="mark: the job pull request is folded into another or held for merge order, and max_open does not count it")
@@ -102,7 +102,7 @@ def add_parser(sub) -> None:
                         "crontab line, or a launchd plist), run nothing; with --apply, register it on this machine")
     d.add_argument("--os", choices=("windows", "linux", "macos"), help="resume-lost --install: the target OS (default: this one)")
     d.add_argument("--close", action="store_true", help="drop: also close the job's open pull request (without it the pull request stays open)")
-    d.add_argument("--dry-run", action="store_true", help="fill: print the plan and the command lines, start nothing; fix: print the job it would start, start nothing; pre-read: read and print the note, write and post nothing; drop, requeue: print what would change, write nothing")
+    d.add_argument("--dry-run", action="store_true", help="fill: print the plan and the command lines, start nothing; fix: print the job it would start, start nothing; pre-read: read and print the note, write and post nothing; drop, requeue: print what would change, write nothing; stop --all: name each job it would end, end none")
 
 
 def lines_of(cfg: Config) -> List[str]:
@@ -652,8 +652,21 @@ def note_of(text: Optional[str], path: Optional[str]) -> str:
     return note
 
 
+def stop_all_command(args: argparse.Namespace, say: Say = print) -> int:
+    """`dispatch stop --all [--project P] --why TEXT [--dry-run]`: every running job of P, or of each project with a dispatch
+    block when no --project is given."""
+    from tasks import services_install
+    names = [args.project] if args.project else services_install.dispatch_projects()
+    return dispatch_stop.stop_all(names, dispatch_config.load, args.why or "", say, args.dry_run)
+
+
 def command(args: argparse.Namespace, say: Say = print) -> int:
     try:
+        if args.action == "stop" and getattr(args, "all", False):
+            return stop_all_command(args, say)
+        if not args.project:
+            print("dispatch: --project is required (only stop --all runs without it, over every project)", file=sys.stderr)
+            return 2
         cfg = dispatch_config.load(args.project)
         dispatch_env.apply(cfg)
         if args.action == "plan":

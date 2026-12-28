@@ -54,7 +54,8 @@ class SanctionedCalls(unittest.TestCase):
                        f"git -C {TREE} worktree remove --force {SCRATCH}/../../dispatch-other-0",
                        f"git -C {TREE} worktree remove --force D:/wt/.scratch/a/b/c",
                        f"git -C {TREE} worktree remove --force {SCRATCH}/parent; git branch -D dispatch/other",
-                       f"git -C {TREE} worktree remove --force {SCRATCH}/parent && git push origin HEAD:main",
+                       f"git -C {TREE} worktree remove --force {SCRATCH}/parent {TREE}",
+                       f"git -C {TREE} worktree remove --force {TREE} && git worktree remove --force {SCRATCH}/parent",
                        f"W={SCRATCH}/parent; git -C {TREE} worktree remove --force $W", f"git -C {TREE} worktree prune",
                        f"git -C {TREE} branch -D dispatch/other"):
             with self.subTest(remove=remove):

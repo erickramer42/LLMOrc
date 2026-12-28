@@ -104,6 +104,9 @@ def problems(report: Report) -> list:
                     f"add {tool} to {file}, or list it in lane_docs.exclude in projects.json")
             for tool, file in report.unnamed_tools]
     out += [p for p in [_budget_problem(report)] if p]
+    if report.state_backup:
+        out.append(Problem(WARN, "state-backup", report.state_backup, f"mcp_records/state_backup/{report.project}.json",
+                           f"python -m agent_tools state-backup --project {report.project} --apply"))
     return sorted(out, key=lambda p: p.level != FAIL)
 
 

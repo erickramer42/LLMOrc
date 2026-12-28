@@ -1,8 +1,42 @@
 """The agent_tools command line's parser, one subparser per tool."""
 
 import argparse
+import difflib
+import textwrap
 
 from agent_tools import ci, conflicts, flake_history, fuzz_rerun, mistakes, usage_log
+
+PROG = "python -m agent_tools"
+DESCRIPTION = "Short answers about builds, tests, findings, mutants and symbols."
+LISTED_CHOICES = 12
+HELP_POINTER = f"{PROG} <command> -h prints one command's flags"
+
+
+def nearest(value: str, choices) -> list[str]:
+    """Up to three choices close to the value: by spelling, else the ones that hold it or that it holds."""
+    names = [str(c) for c in choices]
+    close = difflib.get_close_matches(value, names, n=3, cutoff=0.6)
+    return close or [n for n in names if value and (value in n or n in value)][:3]
+
+
+class Parser(argparse.ArgumentParser):
+    """argparse with a long choice list's refusal cut to the nearest names and one help pointer."""
+
+    def _check_value(self, action, value):
+        choices = action.choices
+        if choices is None or value in choices or len(choices) <= LISTED_CHOICES:
+            return super()._check_value(action, value)
+        near = nearest(str(value), choices)
+        raise argparse.ArgumentError(action, f"unknown {action.dest or 'choice'} {value!r}"
+                                     + (f"; nearest: {', '.join(near)}" if near else "; nothing close")
+                                     + f"; {self.prog} -h lists them all")
+
+
+def short_help(names) -> str:
+    """The top-level help: the command names in a few lines, not each command's help."""
+    listed = textwrap.fill(", ".join(names), width=100, initial_indent="commands: ", subsequent_indent="  ",
+                           break_on_hyphens=False, break_long_words=False)
+    return f"usage: {PROG} <command> [args]\n{DESCRIPTION}\n{listed}\n{HELP_POINTER}\n"
 
 
 def _leaves(parent):
@@ -28,7 +62,7 @@ def _add_log_commands(sub) -> None:
     b = sub.add_parser("build", help="What broke in a build log")
     b.add_argument("log")
     b.add_argument("--build-dir")
-    t = sub.add_parser("tests", help="What failed in a pytest or unittest log")
+    t = sub.add_parser("tests", help="What failed in a pytest or unittest log (a ctest log reads as ctest reads it)")
     t.add_argument("log")
     s = sub.add_parser("stale", help="Test binaries older than their sources")
     s.add_argument("--build-dir", required=True)
@@ -169,6 +203,17 @@ def _add_range_commands(sub) -> None:
     br.add_argument("--remote-name", help="the clone's backup remote (default: the host's first name label, else backup)")
     br.add_argument("--mirror-hook", action="store_true", help="no backup push URL: set precheck.mirror, so the pre-push hook sends each pushed ref (deletes too) to the backup remote in the background once GitHub took it")
     br.add_argument("--apply", action="store_true", help="run each missing step; without it every step is printed with whether it is done")
+    sb = sub.add_parser("state-backup", help="Copy the state outside git (projects.json, .claude, mcp_records, the board folders, the memory folder, transcripts) to the backup host over ssh; a dry run unless --apply")
+    sb.add_argument("--project", required=True, help="the projects.json project with a state_backup block")
+    sb.add_argument("--apply", action="store_true", help="copy (with --install: register the nightly job); without it the files, sizes, refusals and drops are only printed")
+    sb.add_argument("--install", action="store_true", help="print the nightly job for one OS and the transcript key setup; --apply registers it on this machine")
+    sb.add_argument("--os", choices=("windows", "linux", "macos"), help="with --install, the target OS (default: this one)")
+    sr = sub.add_parser("state-restore", help="List the backup host's state archives, print one's contents, or restore one to a new empty folder; never over live state")
+    sr.add_argument("--project", required=True, help="the projects.json project with a state_backup block")
+    sr.add_argument("--show", metavar="NAME", help="print the files in one archive")
+    sr.add_argument("--to", metavar="DIR", help="restore into this new or empty folder (default archive: the newest state archive)")
+    sr.add_argument("--name", help="with --to, the archive or transcript to restore")
+    sr.add_argument("--key", help="with --to and a transcript, the private key file kept offline")
 
 
 def _add_pr_commands(sub) -> None:
@@ -198,11 +243,12 @@ def _add_pr_commands(sub) -> None:
     x.add_argument("--apply", action="store_true", help="run the plan, gate it and push (ADR-0059)")
     h = sub.add_parser("flake-history", help="A ctest case's or CI job's pass or fail on each recent "
                                              "commit of a branch, and a drafted flake line")
-    h.add_argument("target", help="a ctest case, or a CI job's name (a matrix leg's too)")
+    h.add_argument("target", nargs="?", help="a ctest case, or a CI job's name (a matrix leg's too); none lists "
+                                             "every case a failed job's log names in the window")
     h.add_argument("--branch", default="main")
     h.add_argument("--runs", type=int, default=flake_history.DEFAULT_RUNS,
-                   help=f"commits to read, 1 to {flake_history.MAX_RUNS} (default "
-                        f"{flake_history.DEFAULT_RUNS})")
+                   help=f"commits to read, 1 to {flake_history.MAX_RUNS}, more reads {flake_history.MAX_RUNS} "
+                        f"(default {flake_history.DEFAULT_RUNS})")
     h.add_argument("--project", help="the projects.json project (default: the one with github)")
     h.add_argument("--kind", choices=("auto", "job", "case"), default="auto")
     r = sub.add_parser("restack", help="Replay a branch onto its target without the commits a squash "
@@ -297,6 +343,9 @@ def _add_lane_commands(sub) -> None:
                                                               "never main, dev or the default branch, never --force, never reap; --apply removes them")
     td.add_argument("--reap", action="store_true", help="with --apply: also stop the processes the reap section lists")
     td.add_argument("--orphans", action="store_true", help="with --apply: also remove the synced WSL and Linux-host copies no worktree names (the dry run lists them)")
+    cs = sub.add_parser("clear-stale", help="This worktree's build-win32 link removed as a link (never the files it points at) and its stale index.lock removed when no git process holds it; nothing else")
+    cs.add_argument("--repo", default=".", help="the worktree (default: here; inside a dispatcher job, only the job's own)")
+    cs.add_argument("--link", default="build-win32", help="the link's name in the worktree (default build-win32; a name starting with build)")
     rp = sub.add_parser("reap", help="Processes a dead session left behind: parentless trees with no coding-agent client, live "
                                      "dispatch job, lock or listed service in them, past the grace; a dry run by default")
     rp.add_argument("--project", help="the projects.json project whose lanes.json reap section applies (default: the one with github)")
@@ -419,7 +468,12 @@ def _add_project_commands(sub) -> None:
     rp.add_argument("id", nargs="?", help="the item's id (take, done, add, rank, ready; intake: default from the title)")
     rp.add_argument("tag", nargs="?", help="ready: the dispatcher's tag, <model> <effort> [safety] [report] [docs] [area=..] "
                                            "[slug=..] [after=..] [size=..]")
-    rp.add_argument("--clear", action="store_true", help="ready: take the item out of the dispatcher's queue")
+    rp.add_argument("--clear", action="store_true", help="ready: take the item out of the dispatcher's queue (needs --why)")
+    rp.add_argument("--why", help="ready --clear: the reason the item leaves the queue; a drop with no reason is refused")
+    rp.add_argument("--source", help="add, intake, ready: where the ask came from, with the names and decisions the text rules "
+                                     "refuse in a commit; the brief a job gets leaves it out")
+    rp.add_argument("--moves", help="add, intake, ready: the Havne number a new feature item should move: time to merge, cost "
+                                    "per item, defects or refusals, then ': how' (required for llmorch features until 2027-01-25)")
     rp.add_argument("--lane", help="take: the lane taking the item")
     rp.add_argument("--sha", help="done: the landed commit, on the trunk")
     rp.add_argument("--state", choices=("open", "doing", "done", "all"), help="list: only items in this state")
@@ -642,10 +696,9 @@ def _add_lane_open_command(sub) -> None:
 
 def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     """The command line's parser and its subcommands' names."""
-    parser = argparse.ArgumentParser(prog="python -m agent_tools",
-                                     description="Short answers about builds, tests, findings, "
-                                                 "mutants and symbols.")
-    sub = parser.add_subparsers(dest="command", required=True)
+    parser = Parser(prog=PROG, usage="%(prog)s <command> [args]", description=DESCRIPTION)
+    # trap: without prog, argparse before 3.14 builds each command's prog from the custom usage above
+    sub = parser.add_subparsers(dest="command", required=True, prog=PROG)
     _add_log_commands(sub)
     _add_github_commands(sub)
     _add_range_commands(sub)
@@ -658,4 +711,7 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     _add_verify_commands(sub)
     _add_batch_command(sub)
     _add_common(sub)
-    return parser, tuple(sub.choices)
+    names = tuple(sub.choices)
+    parser.full_help = parser.format_help
+    parser.format_help = lambda: short_help(names)
+    return parser, names
