@@ -520,8 +520,9 @@ def _add_board_commands(sub) -> None:
     pc.add_argument("--parity-report", action="store_true",
                     help="each logged local parity result beside CI's for the same sha, and how many agree")
     pc.add_argument("--fix-round-report", action="store_true",
-                    help="each logged quick fix-round push with its skipped steps' CI results, then the count of quick "
-                         "pushes, the reds a skipped step would have caught and the minutes saved")
+                    help="each logged quick push (a fix round or a first push) with its skipped steps' CI results, then "
+                         "the count of quick pushes and the reds a skipped step would have caught, each by kind, and "
+                         "the minutes saved")
     skip = pc.add_mutually_exclusive_group()
     skip.add_argument("--owner-skip", metavar="UNTIL",
                       help="owner only, at a console after a typed yes: every precheck of this repository skips its "
