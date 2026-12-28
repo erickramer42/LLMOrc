@@ -273,7 +273,7 @@ CONFIG_INDIRECTION = (
     + r"""|(?<![\w$"'-])""" + HOME_VARS + r"""\s*=|\b(?:export|env|declare|typeset|readonly|local)\b[^\n;&|]*["']""" + HOME_VARS
     + r"\s*=|\benv:(?:HOME|USERPROFILE|XDG_CONFIG_HOME)\s*=")
 END = r"(?=[\s;&|)'\"]|$)"
-FIRST_GIT_PUSH_IN_COMMAND = r"(?:^|[\n;&|])(?>[^\n;&|]*?" + GIT_HEAD + r"""(?:[ \t]|\\\n)+["']?push\b(?!-))"""
+FIRST_GIT_PUSH_IN_COMMAND = r"(?:^|[\n;&|])(?>[^\n;&|]*?\bgit\b)(?>[^\n;&|]*?(?<![\w/\\.:=-])push\b(?![/\\.:-]))"
 REPORT_PUSH = r"(?i)" + FIRST_GIT_PUSH_IN_COMMAND
 
 

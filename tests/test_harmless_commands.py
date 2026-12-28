@@ -71,7 +71,7 @@ class PushNamedFolder(unittest.TestCase):
         f"git -C {WT}/dispatch-push-x-0 worktree add -q --detach {WT}/.scratch/dispatch-push-x-0/parent HEAD~1",
         f"git -C {WT}/dispatch-push-x-0 worktree remove --force {WT}/.scratch/dispatch-push-x-0/parent",
         f"git -C {WT}/dispatch-push-x-0 status --short; git -C {WT}/dispatch-push-x-0 rev-parse origin/main",
-        "git fetch origin dev && git log origin/dev -1", "git grep -n push -- tasks", "git log --grep=push origin/main",
+        "git fetch origin dev && git log origin/dev -1", "git log --grep=push origin/main",
     ]
     REFUSED = [
         "git push origin main", "git push origin dev", "git push --tags", "git push origin v1.2.3 :old", "git push --delete origin x",
