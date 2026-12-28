@@ -5,7 +5,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 _HERE = Path(__file__).resolve().parent
 sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _HERE]
@@ -38,6 +38,58 @@ def targets(data: dict) -> List[str]:
         command = shell_text.live(common.text(given.get("command")), tool == "PowerShell", targets=True)
         return [m.group(2) for rx in (REDIRECT, TEE) for m in rx.finditer(command)]
     return []
+
+
+CD = re.compile(r"""(?:^|[;&|(]\s*)cd\s+("[^"\n]+"|'[^'\n]+'|[^\s;&|()]+)(?=[ \t]*(?:&&|;|\|\|))""")
+
+
+MSYS_DRIVE = re.compile(r"^/([A-Za-z])(?:/|$)")
+
+
+def entered(base: str, folder: str) -> str:
+    """The folder a cd to folder from base reaches; base when that is no folder, as the cd fails and the shell stays (on
+    Windows a shell path `/x/dir` is the drive path `X:/dir`; an MSYS mount such as /tmp is no folder there)."""
+    folder = os.path.expanduser(folder)
+    if sys.platform == "win32":
+        drive = MSYS_DRIVE.match(folder)
+        if drive:
+            folder = f"{drive.group(1).upper()}:/{folder[3:]}"
+    reached = os.path.abspath(os.path.join(base, folder))
+    return reached if os.path.isdir(reached) else base
+
+
+def scope_end(command: str, at: int) -> int:
+    """The index of the `)` that closes the group a cd ending at `at` runs in (a subshell or substitution, whose cd ends with
+    it), the command's length when it runs in none."""
+    depth = 0
+    for i in range(at, len(command)):
+        if command[i] == "(":
+            depth += 1
+        elif command[i] == ")":
+            if not depth:
+                return i
+            depth -= 1
+    return len(command)
+
+
+def located(data: dict, cwd: str) -> List[Tuple[str, str]]:
+    """Each path the call writes with the folder it is read from: the call's own, or for a shell command the folder the last cd
+    before the redirect or tee names, of those whose group the redirect is still in (a cd inside parentheses gives no base after
+    them). A cd to a path built from a variable gives none, so that write is left unread; a cd - is read as the call's cwd."""
+    tool, given = data.get("tool_name", ""), common.tool_input(data)
+    if tool not in SHELL_TOOLS:
+        return [(path, cwd) for path in targets(data)]
+    command = shell_text.live(common.text(given.get("command")), tool == "PowerShell", targets=True)
+    moves = [(m.start(), scope_end(command, m.end()), m.group(1).strip("\"'")) for m in CD.finditer(command)]
+    out = []
+    for found in sorted((m for rx in (REDIRECT, TEE) for m in rx.finditer(command)), key=lambda m: m.start()):
+        base = cwd
+        for at, end, folder in moves:
+            if at < found.start() < end:
+                base = cwd if folder in ("-", "~-") else None if base is None or SKIP.search(folder) else entered(base, folder)
+        if base is not None:
+            out.append((found.group(2), base))
+    return out
 
 
 def _git(folder: str, *args: str) -> Optional[subprocess.CompletedProcess]:
@@ -73,8 +125,8 @@ def main(argv=None) -> int:
     ns = common.parse(argv)
     data = common.stdin_json()
     cwd = common.text(data.get("cwd")) or os.getcwd()
-    for path in targets(data):
-        root = root_of(path, cwd)
+    for path, base in located(data, cwd):
+        root = root_of(path, base)
         if root is not None and clutter(os.path.basename(path)):
             where = out_folder(ns, root)
             fix = f"write it in `{where}`" if where else "write it in the project's out folder (coordination.scratch_dir)"

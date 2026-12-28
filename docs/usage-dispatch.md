@@ -22,6 +22,10 @@ python -m tasks dispatch resume-lost --project <name> --install [--os <os>] [--a
 
 With `"web_guard": true` in a project's `dispatch` block (absent by default, false), a job whose session has called WebSearch or WebFetch is refused any shell command that sends data out for the rest of the job, its fix rounds included (curl, wget, Invoke-WebRequest, nc, ssh, scp, inline or piped Python or node code that names a network module or starts a process, a PowerShell -EncodedCommand, gh api writes, gh gist, gh issue, a git push but to origin); its own push, ci-wait, pull request text and the project's package restores stay allowed. The job record's `web` keeps each call's query or url and time, and the hand-check packet (`round --pr`) and the pre-read's brief say the job used the web, with flags from the diff: new URLs and hosts, dependency, workflow, build script, hook and installer changes, and encoded blobs. The flags inform and hold nothing (ADR-0196).
 
+## Refused job commands
+
+A job's refusal ends with the form that works: the job's own scratch folder and `scratch-run` command for inline Python, the exact verify-script command for a build or test run another way, the edit tool for `sed -i`, and the runtime snapshot and records a job may read for git in the main checkout. The pull request text rules fire on the command that creates or edits, not on a read or a line that only ends in a push; a body edit may be followed by a git read or push, a tail, a `gh pr view` or a ci-wait, and after a `cd` to the tree's top its body file is read from there. A `sed -i` on an untracked scratch file and a redirect to an absolute scratch path after a `cd` pass; a `cd` inside parentheses or a `cd -` does not move where a later redirect is read from. Every dangerous spelling stays refused. A job starts two hook processes per shell call (one before, one after) instead of six; `message_shape` still checks a job's SendMessage, Agent and Task calls (ADR-0200).
+
 ## Emergency stop drill
 
 Dry mode changes nothing; run it to see what a real stop would reach (ADR-0103):
