@@ -10,6 +10,7 @@ import unittest
 from datetime import datetime
 from fractions import Fraction
 from pathlib import Path
+from unittest import mock
 
 TESTS = Path(__file__).resolve().parent
 for p in (TESTS.parent, TESTS):
@@ -84,6 +85,13 @@ class RunTests(unittest.TestCase):
     def test_both_arms_read_with_the_facts_off_as_registered(self):
         self.go(self.measure())
         self.assertEqual(set(self.facts), {False})
+
+    def test_the_combined_setting_keeps_its_own_facts(self):
+        """Under LLMORCH_LOCAL_READER_COMBINED=1 (M-83 reads these units) the read is told nothing, so its pack is
+        the combined one, f11 with the lean facts, and its fingerprint stays as measured."""
+        with mock.patch.object(m67.pack_facts, "LEAN", True):
+            self.go(self.measure())
+        self.assertEqual(set(self.facts), {None})
 
     def test_a_rerun_resumes_and_a_failed_row_runs_again(self):
         self.assertEqual(self.go(self.measure())["written"], 40)

@@ -391,7 +391,7 @@ class Tribunal:
         if idempotency_key is not None and not IDEMPOTENCY_KEY.fullmatch(idempotency_key):
             raise ToolError("idempotency_key: 1-128 letters, digits, dots, underscores "
                             "or hyphens")
-        check = debate.check_input(proposal, diff, context, header, index_path, facts=pack_facts.REQUESTED)
+        check = debate.check_input(proposal, diff, context, header, index_path, facts=pack_facts.ON_REQUEST)
         if check["verdict"] is not None:
             result = debate.run_debate_facts_on_request(
                 proposal, diff, context, header_artifact=header, index_path=index_path,

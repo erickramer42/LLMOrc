@@ -289,7 +289,7 @@ def eligibility(board: Board, project: str, task: dict, profile: profiles.Profil
         index = base_index(board, project, task, profile, records_dir)
         check = debate.check_input(proposal_of(task), diff_of(board, task), "",
                                    index_path=str(index) if index else None, profile=profile,
-                                   facts=pack_facts.REQUESTED)
+                                   facts=pack_facts.ON_REQUEST)
     except (ProjectError, OSError, KeyError, ValueError) as exc:
         return False, None, f"{type(exc).__name__}: {exc}"
     if check["verdict"] is not None:

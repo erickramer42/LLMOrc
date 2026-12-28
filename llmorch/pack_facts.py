@@ -13,6 +13,7 @@ ENV = "LLMORCH_PACK_FACTS"
 SETTING = os.environ.get(ENV, "").strip()
 ENABLED = LEAN or SETTING != "0"
 REQUESTED = LEAN or SETTING == "1"
+ON_REQUEST = "on-request"
 REPO_ENV = "LLMORCH_PACK_FACTS_REPO"
 PACK_FORMAT = local_reader.PACK_FORMAT if LEAN else "f6-diff-facts"
 

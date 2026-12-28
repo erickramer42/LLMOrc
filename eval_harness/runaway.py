@@ -151,10 +151,8 @@ def rebuild(record: dict, attempt: int) -> Tuple[List[dict], float, str]:
     if not 0 <= attempt < len(calls):
         raise SystemExit(f"ERROR: the record has {len(calls)} attempt(s)")
     diff, index_path = fixture_for(record)
-    sent_format = (meta.get("repo_context_pack") or {}).get("format_version", retrieval.PACK_FORMAT_BASE)
-    facts = sent_format != retrieval.PACK_FORMAT_BASE
     setup = debate._prepare(diff, "", record["inputs"].get("header_artifact", False),
-                            index_path, facts=facts)
+                            index_path, facts=retrieval.record_facts(record))
     fingerprint = debate._run_settings(setup, debate.MEASUREMENT_MODE, 1, {})["prompt_fingerprint"]
     version = reviewer_prompt.prompt_version(setup.facts)
     if (version, fingerprint) != (meta.get("prompt_version"), meta.get("prompt_fingerprint")):

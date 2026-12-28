@@ -319,13 +319,30 @@ class RepositoryFallback(unittest.TestCase):
         self.index.write_text(json.dumps({"files": [{"path": "x.cpp", "layer": "core", "purpose": "Parses."}],
                                           "types": [], "constants": [], "callsites": []}), encoding="utf-8")
 
-    def pack(self, repo_env, clone):
+    def setup_of(self, repo_env, clone, facts=None):
         profile = dataclasses.replace(profiles.load(), repo=clone)
         env = {k: v for k, v in os.environ.items() if k != pack_facts.REPO_ENV}
         if repo_env is not None:
             env[pack_facts.REPO_ENV] = repo_env
         with mock.patch.dict(os.environ, env, clear=True):
-            return debate._prepare(self.diff, "", False, str(self.index), profile).pack_text
+            return debate._prepare(self.diff, "", False, str(self.index), profile, facts)
+
+    def pack(self, repo_env, clone, facts=None):
+        return self.setup_of(repo_env, clone, facts).pack_text
+
+    def test_the_other_readers_never_read_the_clone(self):
+        """The MCP server, the tribunal worker and the golden suite (ON_REQUEST) under LLMORCH_PACK_FACTS=1 take
+        the base files from the variable alone, as before M-81; with it 0 or unset they have no facts at all."""
+        with mock.patch.object(pack_facts, "REQUESTED", True):
+            on = self.setup_of(None, self.clone, pack_facts.ON_REQUEST)
+            self.assertEqual((on.facts, on.pack_report["format_version"]), (True, "f6-diff-facts"))
+            self.assertNotIn("guard kept in parse_query", on.pack_text)
+            self.assertIn("guard kept in parse_query", self.pack(str(self.clone), self.clone, pack_facts.ON_REQUEST))
+        with mock.patch.object(pack_facts, "REQUESTED", False):
+            off = self.setup_of(str(self.clone), self.clone, pack_facts.ON_REQUEST)
+            self.assertEqual((off.facts, off.pack_report["format_version"]), (False, "f3-diff-authoritative"))
+            self.assertNotIn(pack_facts.SECTION_TITLE, off.pack_text)
+        self.assertIn("guard kept in parse_query", self.pack(None, self.clone, True))
 
     def test_the_clone_supplies_the_base_file_when_the_variable_is_unset(self):
         self.assertIn("guard kept in parse_query", self.pack(None, self.clone))

@@ -18,7 +18,7 @@ from eval_harness.common import (
     read_input,
     reviewer_status,
 )
-from llmorch import debate, step_journal
+from llmorch import debate, pack_facts, step_journal
 from llmorch.debate import run_round1_engineer, run_round1_review, text_sha256
 from llmorch.diff_reader import diff_paths
 from llmorch.gpu_run import live_run
@@ -543,6 +543,20 @@ def _summary(res: dict) -> str:
     return f"{res['blockers']} blockers, {res['attempts']} attempt(s)"
 
 
+def run_round1_review_facts_off(*args, **kwargs) -> dict:
+    """run_round1_review with the pack's computed facts off whatever
+    LLMORCH_PACK_FACTS says (run --facts off): a facts-off arm, such as
+    M-81's control, since the local reader has them on by default. Its own
+    name keeps its journal key apart from the default read's."""
+    return run_round1_review(*args, **{**kwargs, "facts": False})
+
+
+def run_round1_review_facts_on(*args, **kwargs) -> dict:
+    """run_round1_review with the pack's computed facts on whatever
+    LLMORCH_PACK_FACTS says (run --facts on)."""
+    return run_round1_review(*args, **{**kwargs, "facts": True})
+
+
 def main(argv: Optional[List[str]] = None) -> None:
     parser = argparse.ArgumentParser(
         description="The real-diff corpus: list fixtures, collect round-1 "
@@ -571,6 +585,10 @@ def main(argv: Optional[List[str]] = None) -> None:
     run_p.add_argument("--engineer-model", metavar="NAME",
                        help="With --engineer: an Ollama model instead of "
                             "config.MODELS['auto_engineer']")
+    run_p.add_argument("--facts", choices=("on", "off"),
+                       help="Read with the pack's computed facts on or off whatever "
+                            "LLMORCH_PACK_FACTS says (default: the local reader's, on "
+                            "since M-81); a facts-off arm such as M-81's control passes off")
     score_p = sub.add_parser("score", help="Score records against the known bugs")
     score_p.add_argument("records", nargs="+", metavar="RECORD",
                          help="Record paths or globs (expanded here)")
@@ -620,9 +638,15 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, manifest: di
         parser.error("--engineer-model goes with --engineer")
     if args.engineer and args.reviewer_model:
         parser.error("--engineer samples no reviewer")
+    if args.facts and args.engineer:
+        parser.error("--facts goes with the reviewer's read")
+    if args.facts and pack_facts.LEAN:
+        parser.error("--facts: the combined setting (LLMORCH_LOCAL_READER_COMBINED=1) sets its own facts")
     role, measure, name = (("auto_engineer", run_round1_engineer, args.engineer_model)
                            if args.engineer else
-                           ("code_reviewer", run_round1_review, args.reviewer_model))
+                           ("code_reviewer", {None: run_round1_review, "off": run_round1_review_facts_off,
+                                              "on": run_round1_review_facts_on}[args.facts],
+                            args.reviewer_model))
     journal = step_journal.Journal(args.journal) if args.journal else None
     with live_run(), agent_model(role, name) as model:
         for fixture in select(manifest, args.fixture):

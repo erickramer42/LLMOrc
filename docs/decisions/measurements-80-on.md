@@ -213,8 +213,9 @@ Decision: facts on by default for the local reader, approved by the owner 2026-1
 `0` turns it off, with the `PACK_FORMAT_VERSION` and `PROMPT_VERSION` change the setting carries (`f6-diff-facts`,
 `v11.4-marked-intent+diff-facts2`, the labels this entry's facts arm ran at), so every later local-reader record moves to them. The
 other readers of the pack, which this entry did not read, keep the facts off unless the variable is `1`
-([ADR-0069](pr-reviews.md#adr-0069-computed-facts-in-the-reviewers-pack-on-by-default-for-the-local-reader)). The numbers are on
-corpus v2, tuned-on evidence; corpus v3 stays unopened.
+([ADR-0069](pr-reviews.md#adr-0069-computed-facts-in-the-reviewers-pack-on-by-default-for-the-local-reader)). A rerun of this
+entry's control arm passes `--facts off` to `eval_harness/corpus.py run`, since the variable unset now reads with the facts on.
+The numbers are on corpus v2, tuned-on evidence; corpus v3 stays unopened.
 
 ## M-85: Sonnet Against Opus on Mid-Size LLMOrchestrator Dispatcher Items
 

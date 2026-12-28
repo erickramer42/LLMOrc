@@ -173,7 +173,7 @@ def run_golden_tests() -> dict:
     for tc in TEST_CASES:
         entry = review_round1(GOLDEN_PROPOSAL, code_context=tc["snippet"],
                               header_artifact=tc.get("header", False),
-                              temperature=GOLDEN_TEMPERATURE, facts=pack_facts.REQUESTED)
+                              temperature=GOLDEN_TEMPERATURE, facts=pack_facts.ON_REQUEST)
         results.append({
             "test_name": tc["name"],
             **score_fixture(entry["reviewer"], tc.get("expected_to_block", False)),

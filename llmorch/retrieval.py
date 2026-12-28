@@ -52,6 +52,14 @@ def format_version(facts: bool) -> str:
 
 PACK_FORMAT_VERSION = format_version(pack_facts.ENABLED)
 
+
+def record_facts(record: dict) -> bool:
+    """Whether a stored record's pack carried the computed facts, from its
+    format (a record with no pack format had none), so a rebuild of its
+    setup reads as it was sent whatever today's default."""
+    pack = (record.get("metadata") or {}).get("repo_context_pack") or {}
+    return not str(pack.get("format_version") or PACK_FORMAT_BASE).startswith(PACK_FORMAT_BASE)
+
 # Presentation limits for model-facing pack lines.
 SNIPPET_LIMIT = 300      # one rendered call site
 TYPE_DECL_LIMIT = 400    # one compact typedef declaration
