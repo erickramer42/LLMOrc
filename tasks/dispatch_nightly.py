@@ -62,7 +62,7 @@ def lines_of(cfg: Config, since: datetime, now: datetime, hub=None, log: str = "
         number = next((r["pr"] for r in reversed(rounds) if r.get("pr")), None)
         if number and hub is not None and (recent or rounds[-1]["state"] not in SETTLED):
             try:
-                found = dispatch_m68.push_steps(item, rounds, recent_commits(hub, number, since), now)
+                found = dispatch_m68.push_steps(item, dispatch_m68.on_pr(groups, item, number), recent_commits(hub, number, since), now)
             except HubError as exc:
                 notes.append(f"github unread for {item} #{number}, its pushes unchecked: {exc}")
                 found = []
