@@ -355,14 +355,9 @@ def ready(cfg: Config, key: str, tag: str | None, records: list[dict] | None = N
     """The coordinator queues an open item for the dispatcher with a ready tag, checked the way the dispatcher reads it; no
     tag clears it, which needs a reason (`why`). A tag with no model takes the model and effort the item's area and size most
     often merged with, from at least three jobs without a fault; a hand tag that costs more than that gets the suggestion
-    named beside it, in notes. `extra` sets the item's source and moves fields; `guard` is the intake rules."""
-    def change(items):
-        item = _item(items, key)
-        if tag is None:
-            if not why.strip():
-                raise RoadmapError(f'clearing the tag drops {key} from the queue and needs a reason: pass --why "<text>"')
-            item.pop("ready", None)
-            return dict(item)
+    named beside it, in notes. `extra` sets the item's source and moves fields; `guard` is the intake rules, run on the item
+    with the tag applied before the lock is taken, so its git and GitHub reads never hold the roadmap file."""
+    def apply(item, notes):
         if item["state"] != "open":
             raise RoadmapError(f"{key} is {item['state']}: only an open item is queued")
         words = " ".join(tag.split())
@@ -388,9 +383,30 @@ def ready(cfg: Config, key: str, tag: str | None, records: list[dict] | None = N
                 notes.append(beside)
         item["ready"] = words
         item.update({k: v for k, v in (extra or {}).items() if v})
-        guarded(item, guard, warn)
+
+    def change(items):
+        item = _item(items, key)
+        if tag is None:
+            if not why.strip():
+                raise RoadmapError(f'clearing the tag drops {key} from the queue and needs a reason: pass --why "<text>"')
+            item.pop("ready", None)
+            return dict(item, cleared_why=" ".join(why.split()))
+        apply(item, notes)
         return dict(item)
+
+    if guard is not None and tag is not None:
+        candidate = current(cfg, key)
+        apply(candidate, None)
+        guarded(candidate, guard, warn)
     return _mutate(cfg, change, coordinator=True)
+
+
+def _guard_candidate(guard, warn: list[str] | None, key: str, title: str, rank: int, tags: list, size: str, detail: str,
+                     extra: dict | None) -> None:
+    """The intake rules on the item a new add or intake would write, run before the lock is taken: they read git and GitHub,
+    and other writers wait only LOCK_WAIT_S for the file. An id that cannot be made is left to the change to refuse."""
+    if guard is not None and key:
+        guarded(_insert([], key, title, rank, tags, size, detail, extra), guard, warn)
 
 
 def _insert(items: list, key: str, title: str, rank: int, tags: list, size: str, detail: str = "", extra: dict | None = None) -> dict:
@@ -409,9 +425,8 @@ def _insert(items: list, key: str, title: str, rank: int, tags: list, size: str,
 def add(cfg: Config, key: str, title: str, rank: int, tags: list, size: str, detail: str = "", extra: dict | None = None,
         guard=None, warn: list[str] | None = None) -> dict:
     def change(items):
-        fresh = _insert(items, key, title, rank, tags, size, detail, extra)
-        guarded(fresh, guard, warn)
-        return fresh
+        return _insert(items, key, title, rank, tags, size, detail, extra)
+    _guard_candidate(guard, warn, key, title, rank, tags, size, detail, extra)
     return _mutate(cfg, change, coordinator=True)
 
 
@@ -443,9 +458,8 @@ def intake(cfg: Config, title: str, size: str, tags: list, detail: str = "", key
                                    f"differently")
         if any(i["id"] == name for i in items):
             raise RoadmapError(f"{name} exists: pass a new id as the first argument, or extend that item")
-        fresh = _insert(items, name, title, rank or 1 + max((i["rank"] for i in items), default=0), tags, size, detail, extra)
-        guarded(fresh, guard, warn)
-        return fresh
+        return _insert(items, name, title, rank or 1 + max((i["rank"] for i in items), default=0), tags, size, detail, extra)
+    _guard_candidate(guard, warn, key or slug(title), title, rank, tags, size, detail, extra)
     return _mutate(cfg, change, coordinator=True)
 
 
@@ -494,6 +508,18 @@ def _need_coordinator(args) -> None:
         raise RoadmapError(f"roadmap {args.action} is the coordinator's: {ASK}, who passes --coordinator")
 
 
+def _unknown_on_error(state_of):
+    """A pull request lookup that answers None (state unknown) when GitHub cannot be asked (gh missing, offline, timed out, or
+    the number is no pull request), with one line on stderr per failure: the rule about a stale reference only warns."""
+    def look(number):
+        try:
+            return state_of(number)
+        except OSError as exc:
+            print(f"pull request {number}: state unknown ({exc})", file=sys.stderr)
+            return None
+    return look
+
+
 def intake_guard(cfg: Config, project: str):
     """The intake rules for the project (roadmap_intake), as the function add, intake and ready call on an item: (warnings,
     refusals). None when the project is unnamed. Pull request states come from the dispatch records, the trunk's log and GitHub."""
@@ -505,7 +531,7 @@ def intake_guard(cfg: Config, project: str):
         github = load_project(project).github
         if github:
             from tasks.dispatch_hub import Hub
-            state_of = Hub(github).state
+            state_of = _unknown_on_error(Hub(github).state)
     facts = roadmap_intake.Facts(cfg.root, cfg.trunk or lane_status.trunk(cfg.root), history(project), state_of)
     return roadmap_intake.Intake(project, facts, roadmap_stale.other_projects(project),
                                  foreign=frozenset(roadmap_stale.foreign_names(project))).split
@@ -547,7 +573,8 @@ def _run(args, cfg: Config, project: str = "", warn: list[str] | None = None) ->
         notes: list[str] = []
         item = ready(cfg, args.id, None if args.clear else args.tag, history(project) if not args.clear else None, notes,
                      None if args.clear else intake_guard(cfg, project), _extra(args), args.why or "", warn)
-        return item, [f"{item['id']}: ready {item['ready']}" if item.get("ready") else f"{item['id']}: not queued", *notes]
+        queued = f"{item['id']}: ready {item['ready']}" if item.get("ready") else f"{item['id']}: not queued ({item['cleared_why']})"
+        return item, [queued, *notes]
     count = snapshot(cfg)
     return count, [f"snapshot saved: {count} items"]
 

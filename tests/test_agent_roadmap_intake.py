@@ -262,7 +262,41 @@ class CommandTests(RoadmapCase):
         self.assertIn("needs a reason", err)
         self.assertEqual(self.by_id()["one"]["ready"], "sonnet low")
         status, out, _ = self.run_cmd("ready", "one", "--clear", "--coordinator", "--why", "replaced by two")
-        self.assertEqual((status, out.strip()), (0, "one: not queued"))
+        self.assertEqual((status, out.strip()), (0, "one: not queued (replaced by two)"))
+
+    def test_the_reason_for_clearing_a_tag_is_kept_in_the_result(self):
+        self.run_cmd("ready", "one", "sonnet low", "--coordinator")
+        status, out, _ = self.run_cmd("ready", "one", "--clear", "--coordinator", "--why", "replaced   by two", "--json")
+        self.assertEqual(status, 0)
+        self.assertEqual(json.loads(out)["result"]["cleared_why"], "replaced by two")
+        self.assertNotIn("cleared_why", self.by_id()["one"])
+
+    def test_a_github_lookup_that_fails_leaves_the_state_unknown_and_writes_the_item(self):
+        def lookup(number):
+            raise OSError(f"gh pr view {number}: offline")
+        seen = []
+        got = roadmap._unknown_on_error(lookup)
+        with mock.patch.object(sys, "stderr", new=mock.Mock(write=seen.append)):
+            self.assertIsNone(got(7))
+        self.assertIn("pull request 7: state unknown (gh pr view 7: offline)", "".join(seen))
+        facts = ri.Facts(self.root, "HEAD", [], got)
+        guard = ri.Intake("p", facts).split
+        with mock.patch.object(sys, "stderr", new=mock.Mock(write=seen.append)):
+            self.assertIsNone(facts.pr_state(7))
+            item_ = roadmap.add(self.cfg, "new", "Change a thing", 5, [], "S", "Waits for #7.", None, guard)
+        self.assertEqual(item_["id"], "new")
+
+    def test_the_rules_run_before_the_roadmap_lock_is_taken(self):
+        lock = self.file.with_name(f"{self.file.name}.lock")
+        held = []
+
+        def guard(item_):
+            held.append(lock.exists())
+            return [], []
+        roadmap.add(self.cfg, "new", "Change a thing", 5, [], "S", "", None, guard)
+        roadmap.intake(self.cfg, "Another thing", "S", [], "", "", 0, None, guard)
+        roadmap.ready(self.cfg, "one", "sonnet low", None, [], guard)
+        self.assertEqual(held, [False, False, False])
 
     def test_json_output_keeps_the_warning_off_stdout(self):
         status, out, err = self.add("--detail", "Waits for #1.", "--json")
