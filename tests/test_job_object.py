@@ -1,4 +1,4 @@
-"""A runner detached from a process in the webhook supervisor's job outlives the job's close at a main pull; one in a job without breakaway ends with it."""
+"""A detached runner outlives the close of the job its starter is in, with or without breakaway; the job still ends the rest."""
 
 import clean_env  # noqa: F401  # isort: skip
 import os
@@ -21,7 +21,8 @@ CHILD = NL.join([
     "sys.path.insert(0, sys.argv[1])",
     "from tasks import dispatch_detach, hidden_console",
     "sys.stdin.readline()",
-    "argv = [sys.executable, '-c', 'import time; time.sleep(120)']",
+    "argv = [sys.executable, '-c', 'import os, time; print(\"up\", os.environ.get(\"DETACH_MARK\"), flush=True); time.sleep(120)']",
+    "os.environ['DETACH_MARK'] = 'kept'",
     "pid = dispatch_detach.start(argv, sys.argv[2], sys.argv[1], dict(os.environ), hidden_console.flags(new_group=True, breakaway=True),",
     "                            hidden_console.flags(new_group=True))",
     "print(pid, flush=True)",
@@ -68,13 +69,36 @@ class RunnerOutlivesTheSupervisorsJob(unittest.TestCase):
         parent.wait(timeout=10)
         self.assertFalse(self.gone(pid, 3.0), "the runner died with the supervisor's job")
 
-    def test_without_breakaway_the_job_ends_the_runner_too_as_a_runner_keeps_its_client_tree(self):
+    def test_a_runner_started_in_a_job_that_refuses_breakaway_outlives_the_jobs_kill_with_its_log_and_environment(self):
         from tasks.job_object import KillOnClose
         job = KillOnClose()
         pid, parent = self.runner_under(job)
         job.close()
         parent.wait(timeout=10)
-        self.assertTrue(self.gone(pid), "a runner in a job without breakaway outlived its close")
+        self.assertFalse(self.gone(pid, 3.0), "the runner died with a job that refuses breakaway")
+        log = Path(self.tmp.name) / "runner.log"
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and "up" not in log.read_text(encoding="utf-8", errors="replace"):
+            time.sleep(0.2)
+        self.assertEqual(log.read_text(encoding="utf-8", errors="replace").split(), ["up", "kept"])
+
+    def test_the_job_without_breakaway_still_ends_a_process_started_in_it_the_plain_way(self):
+        from tasks.job_object import KillOnClose
+        job = KillOnClose()
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+        self.addCleanup(child.kill)
+        job.assign(child)
+        job.close()
+        child.wait(timeout=10)
+
+
+class Ancestors(unittest.TestCase):
+    def test_the_parent_chain_is_nearest_first_and_ends_at_a_loop_or_pid_zero(self):
+        from tasks import dispatch_detach
+        self.assertEqual(dispatch_detach.ancestors({5: 4, 4: 3, 3: 0}, 5), [4, 3])
+        self.assertEqual(dispatch_detach.ancestors({5: 4, 4: 5}, 5), [4])
+        self.assertEqual(dispatch_detach.ancestors({5: 4, 4: 3, 3: 4}, 5), [4, 3])
+        self.assertEqual(dispatch_detach.ancestors({}, 5), [])
 
 
 if __name__ == "__main__":
