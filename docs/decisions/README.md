@@ -39,6 +39,7 @@ How a dispatcher runs queued roadmap items as headless jobs, each ending merge-r
 - Dispatch per_area Also Takes a Number for Each Area (0185)
 - Every Rule Reads the Canonical Names, a Built Git Word Is Refused, and One Table Holds the Discarding Git Forms (0186)
 - A Safety Task Writes Its State Table and Its Tests Before It Codes, and Its First Push Is Refused Without Them (0187)
+- A Queue May Run More Than One Test Turn at Once, Each Place Past the First Behind a CPU Idle Floor and in a Temp Folder of Its Own (0188)
 
 ## [Pull Request Reviews](pr-reviews.md)
 

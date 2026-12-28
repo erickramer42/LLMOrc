@@ -304,6 +304,15 @@
         "env": {
           "HAVNE_VS_DIR": "${HAVNE_VS_DIR:-C:/Program Files (x86)/Microsoft Visual Studio/18/BuildTools}"
         },
+        "tests": {
+          "count": 2,
+          "min_idle_pct": 40,
+          "settle_s": 20,
+          "env": {
+            "HAVNE_SETTINGS_DIR": "{turn_tmp}/settings",
+            "VERIFY_TURN_DIR": "{state}"
+          }
+        },
         "route": {
           "queue": "linux",
           "args": [
