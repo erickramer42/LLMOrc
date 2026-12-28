@@ -549,7 +549,8 @@ def _add_verify_commands(sub) -> None:
                                        "stopped by PID")
     ur.add_argument("--repo", help="the worktree (default: the current folder)")
     ur.add_argument("--project", help="the projects.json project whose build slot the build takes (default: none)")
-    ur.add_argument("--build", action="store_true", help="build the x86 surrogate, then the main tree")
+    ur.add_argument("--build", action="store_true", help="build the x86 surrogate, then the main tree, each in the "
+                                                          "environment its lanes.json ui_run.env command prints, if any")
     ur.add_argument("--cmake-option", action="append", metavar="-DNAME=VALUE",
                     help="reconfigure the main tree with this option first (repeatable), e.g. a test-only grab hook")
     ur.add_argument("--build-dir", default="build", help="the main build folder (default build)")

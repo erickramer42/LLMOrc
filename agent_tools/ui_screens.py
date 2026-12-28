@@ -12,6 +12,8 @@ from agent_tools import ui_copy, ui_run
 NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
 SHAPE = "screens is a non-empty list of {name, paths: [globs], optional uri: a mock:// or replay:// URI}, names unique"
 REV_CHARS = 12
+SIZE_VAR = "HAVNE_GRAB_SIZE"
+SIZE = re.compile(r"^[1-9][0-9]{0,4}x[1-9][0-9]{0,4}$")
 
 
 def problem(screens) -> str:
@@ -34,9 +36,19 @@ def problem(screens) -> str:
     return ""
 
 
-def artifact(folder: Path, rev: str, name: str) -> Path:
-    """Where the grab of one screen at one revision lives under the worktree's scratch folder."""
-    return folder / "screens" / rev[:REV_CHARS] / f"{name}.png"
+def artifact(folder: Path, rev: str, name: str, size: str = "") -> Path:
+    """Where the grab of one screen at one revision lives under the worktree's scratch folder; a grab at a set
+    HAVNE_GRAB_SIZE goes in a folder of that size below it, so grabs at two sizes keep two files."""
+    at = folder / "screens" / rev[:REV_CHARS]
+    return (at / size if size else at) / f"{name}.png"
+
+
+def grab_size(env: dict) -> str:
+    """HAVNE_GRAB_SIZE from the environment, checked (<width>x<height>); empty when it is unset or empty."""
+    size = env.get(SIZE_VAR, "")
+    if size and not SIZE.match(size):
+        raise ui_run.UiRunError(f"{SIZE_VAR}={size!r} is refused: <width>x<height> in pixels, such as 412x915")
+    return size
 
 
 def touched(screens: List[dict], changed: List[str]) -> List[dict]:
@@ -66,23 +78,26 @@ def check(repo: str, head: str, screens: Optional[List[dict]], changed: List[str
 
 
 def run_screen(plan: "ui_run.Plan", name: str, rev: str, uri: Optional[str], timeout: float, popen=subprocess.Popen,
-               clock=time.monotonic, sleep=time.sleep, kill=None, base: Optional[Path] = None) -> dict:
+               clock=time.monotonic, sleep=time.sleep, kill=None, base: Optional[Path] = None,
+               environ: Optional[dict] = None) -> dict:
     """Starts the app offscreen with HAVNE_GRAB_DIR and HAVNE_GRAB_SCREEN set, waits for the screen's PNG to appear
     (the app's grab hook writes it), then stops the app by PID; rc 0 with the PNG's path, else 1."""
     if not NAME.match(name):
         raise ui_run.UiRunError(f"screen name {name!r} is refused: a letter, then letters, digits, - or _")
+    environ = dict(os.environ) if environ is None else environ
+    size = grab_size(environ)
     exe = plan.repo / plan.build_dir / ui_run.APP
     if not exe.exists():
         raise ui_run.UiRunError(f"{exe} is not built: run ui-run --build first")
     args = [uri] if uri else []
     ui_run.offline_only(args)
-    plugins = ui_run.plugin_path(plan, dict(os.environ))
+    plugins = ui_run.plugin_path(plan, environ)
     folder = ui_run.scratch(plan.repo, base)
-    png = artifact(folder, rev, name)
+    png = artifact(folder, rev, name, size)
     png.parent.mkdir(parents=True, exist_ok=True)
     png.unlink(missing_ok=True)
-    env = ui_run.app_env(folder, dict(os.environ), plugins) | {"HAVNE_GRAB_DIR": str(png.parent), "HAVNE_GRAB_SCREEN": name}
-    log = folder / f"screen-{name}.log"
+    env = ui_run.app_env(folder, environ, plugins) | {"HAVNE_GRAB_DIR": str(png.parent), "HAVNE_GRAB_SCREEN": name}
+    log = folder / (f"screen-{name}-{size}.log" if size else f"screen-{name}.log")
     with log.open("wb") as out:
         proc = popen([str(exe), *args], cwd=str(plan.repo), env=env, stdout=out, stderr=subprocess.STDOUT)
         (folder / "app.pid").write_text(f"{proc.pid}\n", encoding="utf-8")

@@ -13,6 +13,12 @@
     "trees": ["build", "build-win32"],
     "old_roots_env": "HAVNE_OLD_BUILD_ROOTS"
   },
+  "ui_run": {
+    "env": {
+      "build": ["bash", "scripts/msvc_env.sh", "x64"],
+      "build-win32": ["bash", "scripts/msvc_env.sh", "x86"]
+    }
+  },
   "template": [
     "You are {lane}. SILENT TERMINAL from your first turn (owner): print nothing in your terminal: no plans, no progress, no \"waiting\" lines, no CI results, no recap, no reply to callbacks or harness nudges (end such turns with no text at all). Status goes to havne1 by SendMessage only (one line when waiting >15 min on CI or blocked). Your only terminal text ever is the last line: `Reported to havne1: <branch>@<sha>.`",
     "Read havne-state/coordination.md \"Now\", then do this one task: {task}",

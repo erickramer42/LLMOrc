@@ -238,9 +238,23 @@ def turn_command(args) -> int:
         return 2
 
 
+def _ui_run_envs(args, proj) -> dict:
+    """ui_run.env for a --build run: from --project, else from the project whose checkout holds the worktree, a lookup
+    that fails counting as no setting; a run with no --build reads none."""
+    if not getattr(args, "build", False):
+        return {}
+    if not proj:
+        try:
+            proj = review.project_of_checkout(args.repo or ".")
+        except (review.ReviewError, OSError):
+            return {}
+    return lane_config.ui_run_env(proj) if proj else {}
+
+
 def ui_run_command(args) -> int:
     try:
-        return ui_run.main(args, _lane_project(args.project) if args.project else None)
+        proj = _lane_project(args.project) if args.project else None
+        return ui_run.main(args, proj, envs=_ui_run_envs(args, proj))
     except (lane_config.LaneConfigError, OSError) as exc:
         print(f"cannot run: {exc}", file=sys.stderr)
         return 2
