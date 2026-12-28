@@ -9,15 +9,17 @@ from plugin.hooks import shell_text
 class Wrapper(NamedTuple):
     """A command that runs the command after it: values are its options that take the next word, operands the words it
     reads before the command (timeout's duration), stops the options with which it runs no command, dash whether a bare
-    `-` is one of its options (env's `-`, as `-i`) rather than the command."""
+    `-` is one of its options (env's `-`, as `-i`) rather than the command, numeric whether an operand is read only when
+    it is a number (chrt's priority, which a policy such as `-b` may leave out)."""
     values: frozenset = frozenset()
     operands: int = 0
     stops: frozenset = frozenset()
     dash: bool = False
+    numeric: bool = False
 
 
-def _w(values: str = "", operands: int = 0, stops: str = "", dash: bool = False) -> Wrapper:
-    return Wrapper(frozenset(values.split()), operands, frozenset(stops.split()), dash)
+def _w(values: str = "", operands: int = 0, stops: str = "", dash: bool = False, numeric: bool = False) -> Wrapper:
+    return Wrapper(frozenset(values.split()), operands, frozenset(stops.split()), dash, numeric)
 
 
 WRAPPERS = {
@@ -27,7 +29,7 @@ WRAPPERS = {
     "doas": _w("-u -C", stops="-L"),
     "env": _w("-u --unset -C --chdir -S --split-string", dash=True),
     "chrt": _w("-T --sched-runtime -P --sched-period -D --sched-deadline", operands=1,
-               stops="-p --pid -m --max -h --help -V --version"),
+               stops="-p --pid -m --max -h --help -V --version", numeric=True),
     "taskset": _w(operands=1, stops="-p --pid -h --help -V --version"),
     "timeout": _w("-s --signal -k --kill-after", operands=1),
     "stdbuf": _w("-i -o -e --input --output --error"),
@@ -136,7 +138,9 @@ def _peel(segment: str, words: List["re.Match[str]"], at: int, powershell: bool,
                 i += 2 if option in wrapper.values else 1
                 if option == "--":
                     break
-            i += wrapper.operands
+            for _ in range(wrapper.operands):
+                if i < len(words) and (not wrapper.numeric or QUOTES.sub("", words[i].group()).isdigit()):
+                    i += 1
             depth += 1
         else:
             return [_line(segment, words, i, powershell)]

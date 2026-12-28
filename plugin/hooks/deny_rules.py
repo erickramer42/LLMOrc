@@ -613,12 +613,12 @@ class _Walk:
 
 def paths_clean(command: str, cwd: str, powershell: bool = False) -> bool:
     """Whether no git command in the command can lose uncommitted work, read by DISCARDS (checkout, restore, reset --hard,
-    switch -f, clean -f;a stash drop or clear is never clean, and clean counts untracked files): each lands in a tree a git worktree
-    add made earlier in the command, at a path that is empty now, joined to it by && alone and with only checkouts,
-    restores, reads and cds between; or every path it names, or its whole tree when it names none it can tell, has no
-    uncommitted change to a tracked file, read where it runs. A tree may be named by a variable a bash line set to a plain
-    value, but not by one the shell owns (SHELL_OWNED), and a line that sets IFS is never clean. An untracked file does
-    not count, nor does a path a merge, rebase or cherry-pick left unmerged."""
+    switch -f, clean -f; a stash drop or clear is never clean, and clean counts untracked files): each lands in a tree a
+    git worktree add made earlier in the command, at a path that is empty now, joined to it by && alone and with only
+    checkouts, restores, reads and cds between; or every path it names, or its whole tree when it names none it can
+    tell, has no uncommitted change to a tracked file, read where it runs. A tree may be named by a variable a bash line
+    set to a plain value, but not by one the shell owns (SHELL_OWNED), and a line that sets IFS is never clean. An
+    untracked file does not count, nor does a path a merge, rebase or cherry-pick left unmerged."""
     steps = None if not powershell and IFS_SET.search(command) else _steps(command)
     if steps is None:
         return False

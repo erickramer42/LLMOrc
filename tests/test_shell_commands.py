@@ -54,6 +54,7 @@ PEELED = [
     "find . -exec true {} \\; -exec pkill {} \\;", "case a in a) sudo pkill x;; esac", "time pkill x",
     "taskkill.exe /im x", "C:\\Windows\\System32\\taskkill.exe /IM x", "sudo killall x",
     "sudo -k pkill x", "sudo -k -u root pkill x", "env - pkill x", "env - A=1 pkill x", "chrt 5 pkill x",
+    "chrt -b pkill x", "chrt -b 0 pkill x",
     "taskset 1 pkill x", "taskset -a 0x3 pkill x",
 ]
 NOT_PEELED = [
