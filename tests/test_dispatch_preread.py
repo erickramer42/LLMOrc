@@ -277,6 +277,27 @@ class RoundEnd(Base):
         self.assertIsNone(dispatch_preread.post(self.cfg, rec, sent.append, print))
         self.assertEqual(sent, [])
 
+    def test_a_record_gone_from_disk_is_not_written_back_or_sent(self):
+        rec = self.job(pre_read={"state": "findings", "findings": [finding()], "model": "fable", "head": HEAD, "cost": 0.3})
+        path = dispatch_state.record_path(self.cfg.state_dir, rec)
+        path.rename(path.with_name("x-was1-1.json"))
+        sent = []
+        self.assertIsNone(dispatch_preread.post(self.cfg, rec, sent.append, lambda key, text: sent.append(key)))
+        self.assertIsNone(dispatch_preread.keep(self.cfg, rec, {"state": "clean", "findings": []}))
+        self.assertEqual((sent, path.exists()), ([], False))
+
+    def test_a_fix_note_handle_pull_did_not_keep_is_not_posted(self):
+        rec = self.job(pre_read={"state": "findings", "findings": [finding()], "model": "fable", "head": HEAD, "cost": 0.3})
+
+        def pull(cfg, number, say, *args, **kw):
+            say(f"#{number}: the note was not kept: its job ended as the note came; run the command again")
+            return 1
+        with mock.patch.object(dispatch, "handle_pull", side_effect=pull):
+            said = dispatch_preread.post(self.cfg, rec, lambda note: dispatch.pre_fix(self.cfg, 7, note), print)
+        self.assertTrue(said.startswith("not posted: #7: the note was not kept"), said)
+        kept = dispatch_state.for_pr(dispatch_state.read_all(self.cfg.state_dir), 7)["pre_read"]
+        self.assertEqual(("posted" in kept, kept["post"][:11]), (False, "not posted:"))
+
     def test_the_note_round_is_the_dispatchers_in_m68(self):
         fix = dispatch_state.new_record("x", "fix", "t", "sonnet", "high", False, None, 1)
         fix.update(owner_note="n", started_by=dispatch_preread.BY)
@@ -320,6 +341,49 @@ class ByHand(Base):
                           tell=lambda key, text: sent.append(key))
         kept = dispatch_state.for_pr(dispatch_state.read_all(self.cfg.state_dir), 7)
         self.assertEqual((kept["state"], kept["merged_at"], kept["pre_read"]["state"], sent), ("merged", "now", "findings", []))
+
+    def test_a_requeue_during_the_read_writes_nothing_back(self):
+        rec = self.job()
+        path = dispatch_state.record_path(self.cfg.state_dir, rec)
+        inner = FakeClient(answer([finding()]))
+
+        def client(*args):
+            path.rename(path.with_name("x-was1-1.json"))
+            return inner(*args)
+        out, sent = [], []
+        code = dispatch.pre_read(self.cfg, 7, out.append, run=git_run(), client=client, fix=sent.append,
+                                 tell=lambda key, text: sent.append(key))
+        self.assertEqual((code, sent, path.exists()), (1, [], False))
+        self.assertIn("the read is not kept", out[-1])
+
+    def test_a_hand_read_during_a_live_send_sends_once_and_the_newer_read_goes_later(self):
+        me, other = os.getpid(), 4242
+        old = {"state": "findings", "findings": [finding()], "model": "fable", "head": HEAD, "cost": 0.3, "at": "t0",
+               "sending": {"pid": other, "at": "t0"}}
+        rec = self.job()
+        inner = FakeClient(answer([finding(line=4)]))
+
+        def client(*args):
+            dispatch_state.write(self.cfg.state_dir, dict(rec, pre_read=old))
+            return inner(*args)
+        sent = []
+        with mock.patch.object(dispatch_state, "alive_pid", side_effect=lambda pid: pid in (me, other)):
+            dispatch.pre_read(self.cfg, 7, [].append, run=git_run(), client=client, fix=sent.append,
+                              tell=lambda key, text: sent.append(key))
+            self.assertEqual(sent, [])
+            kept = dispatch_state.for_pr(dispatch_state.read_all(self.cfg.state_dir), 7)["pre_read"]
+            self.assertEqual((kept["sending"]["pid"], kept["findings"][0]["line"]), (other, 4))
+            with mock.patch.object(dispatch_preread.os, "getpid", return_value=other):
+                dispatch_preread._settle(self.cfg, dict(rec), old, "fix job 1 for #7 started", True)
+            kept = dispatch_state.for_pr(dispatch_state.read_all(self.cfg.state_dir), 7)["pre_read"]
+            self.assertEqual(({"posted", "post", "sending"} & set(kept), kept["findings"][0]["line"]), (set(), 4))
+            out = []
+            code = dispatch.pre_read(self.cfg, 7, out.append, client=FakeClient(ValueError("no new read")),
+                                     fix=lambda text: sent.append(text) or "fix job 2 for #7 started", tell=print)
+        self.assertEqual((code, len(sent)), (0, 1))
+        self.assertIn("src/a.py:4", sent[0])
+        self.assertIn("sent again, no new read: fix job 2 for #7 started", out[-1])
+        self.assertIn("posted", dispatch_state.for_pr(dispatch_state.read_all(self.cfg.state_dir), 7)["pre_read"])
 
     def test_no_block_or_no_round_refuses(self):
         with self.assertRaises(DispatchError):

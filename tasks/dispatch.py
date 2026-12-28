@@ -749,9 +749,14 @@ def _runner(cfg: Config, item_id: Optional[str]) -> int:
 
 
 def pre_fix(cfg: Config, number: int, note: str, hub: Optional[Hub] = None, notify=None, popen: Callable = subprocess.Popen) -> str:
-    """`dispatch fix <pr> --note <the pre-read's findings>`, its round marked started_by pre-read; what it said."""
+    """`dispatch fix <pr> --note <the pre-read's findings>`, its round marked started_by pre-read; what it said.
+    DispatchError with those words when handle_pull returns 1 (the note was not kept, or the pull request is not a job's),
+    so the send is kept as not posted."""
     said: List[str] = []
-    handle_pull(cfg, number, said.append, hub, notify, popen, extra={"only": [], "note": note, "by": dispatch_preread.BY}, asked=True)
+    code = handle_pull(cfg, number, said.append, hub, notify, popen,
+                       extra={"only": [], "note": note, "by": dispatch_preread.BY}, asked=True)
+    if code:
+        raise DispatchError("; ".join(said) or f"#{number}: dispatch fix --note returned {code}")
     return "; ".join(said)
 
 
@@ -759,7 +764,8 @@ def pre_read(cfg: Config, number: int, say: Say, dry: bool = False, run: Callabl
              client: Optional[dispatch_preread.Client] = None, fix: Optional[Callable[[str], str]] = None,
              tell: Optional[Callable[[str, str], str]] = None) -> int:
     """`dispatch pre-read <pr>`: the pull request's newest job round read again by hand at its head in its worktree, whatever
-    pre_read.on says; the record and the fix note (on a safety job, the line to report_to) as at a round's end. dry reads and
+    pre_read.on says; the record and the fix note (on a safety job, the line to report_to) as at a round's end. Findings
+    kept at the record's head and not posted yet (a send that failed) are sent again with no new read. dry reads and
     prints the note, writes and posts nothing."""
     if cfg.pre_read is None:
         raise DispatchError(f"project {cfg.project!r}: dispatch.pre_read is not set, so no model is named for the read")
@@ -767,14 +773,24 @@ def pre_read(cfg: Config, number: int, say: Say, dry: bool = False, run: Callabl
     if rec is None or rec["state"] == "running" or not rec.get("head") or not rec.get("worktree"):
         say(f"#{number}: no ended job round with a head and a worktree holds it, nothing read")
         return 1
+    def send() -> Optional[str]:
+        return dispatch_preread.post(cfg, rec, fix or (lambda note: pre_fix(cfg, number, note)), tell or notifier(cfg))
+    old = rec.get("pre_read") or {}
+    if not dry and old.get("state") == dispatch_preread.FINDINGS and old.get("head") == rec["head"] and "posted" not in old:
+        said = send()
+        say(f"#{number}: the findings kept at {rec['head'][:7]} sent again, no new read: "
+            + (said or "nothing sent: the pull request is not open or another send holds them"))
+        return 0 if said and not said.startswith("not posted") else 1
     got = dispatch_preread.read(cfg, rec, number, rec["head"], Path(rec["worktree"]), run, client)
     say(f"#{number}: pre-read {got['note']}, ${got['cost']:.2f}")
     if dry:
         if got["state"] == dispatch_preread.FINDINGS:
             say(dispatch_preread.note(got["findings"], got["model"], got["head"]))
         return 0
-    dispatch_preread.keep(cfg, rec, got)
-    said = dispatch_preread.post(cfg, rec, fix or (lambda note: pre_fix(cfg, number, note)), tell or notifier(cfg))
+    if dispatch_preread.keep(cfg, rec, got) is None:
+        say(f"#{number}: the job record is gone (requeued?), the read is not kept and nothing is sent")
+        return 1
+    said = send()
     if said:
         say(f"#{number}: {said}")
     return 0

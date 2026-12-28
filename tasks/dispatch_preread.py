@@ -196,41 +196,58 @@ def line(rec: dict) -> str:
     return f", pre-read {got['state']}{count} ${got['cost']:.2f}"
 
 
-def keep(cfg: Config, rec: dict, got: dict) -> dict:
+def _live(got: dict) -> dict:
+    """The read's `sending` claim when the process that holds it still runs, else an empty dict."""
+    sending = got.get("sending") or {}
+    return sending if sending.get("pid") and dispatch_state.alive_pid(int(sending["pid"])) else {}
+
+
+def keep(cfg: Config, rec: dict, got: dict) -> Optional[dict]:
     """The read put on the record as it is on disk now, under the start lock, with only `pre_read` changed, so a close or a
-    settle written since the caller read the record (a merge, a mark) stays; the record written."""
+    settle written since the caller read the record (a merge, a mark) stays; the record written. A live process's send
+    claim on the read it replaces stays on, so no second send starts while that one runs. None, and nothing written, when
+    the record's file is gone or unreadable (a requeue renamed it during the read)."""
     with dispatch_state.start_lock(cfg.state_dir):
-        fresh = dispatch_state.on_disk(cfg.state_dir, rec) or rec
-        fresh["pre_read"] = got
+        fresh = dispatch_state.on_disk(cfg.state_dir, rec)
+        if fresh is None:
+            return None
+        claim = _live(fresh.get("pre_read") or {})
+        fresh["pre_read"] = {**got, "sending": claim} if claim else got
         dispatch_state.write(cfg.state_dir, fresh)
-    rec["pre_read"] = got
+    rec["pre_read"] = fresh["pre_read"]
     return fresh
 
 
 def _claim(cfg: Config, rec: dict) -> Optional[dict]:
-    """The record on disk with its read claimed for one send, under the start lock: None when the fresh record has no
-    findings to send, was sent already, is being sent by a live process, or its pull request is no longer open."""
+    """The record on disk with its read claimed for one send, under the start lock: None when the record's file is gone,
+    the read on it has no findings to send, was sent already, is being sent by a live process, or its pull request is no
+    longer open."""
     with dispatch_state.start_lock(cfg.state_dir):
-        fresh = dispatch_state.on_disk(cfg.state_dir, rec) or rec
-        got = fresh.get("pre_read") or rec.get("pre_read") or {}
-        sending = got.get("sending") or {}
-        if (got.get("state") != FINDINGS or "posted" in got or fresh["state"] not in OPEN or not fresh.get("pr")
-                or (sending.get("pid") and dispatch_state.alive_pid(int(sending["pid"])))):
+        fresh = dispatch_state.on_disk(cfg.state_dir, rec)
+        got = (fresh or {}).get("pre_read") or {}
+        if (fresh is None or got.get("state") != FINDINGS or "posted" in got or fresh["state"] not in OPEN
+                or not fresh.get("pr") or _live(got)):
             return None
         fresh["pre_read"] = {**got, "sending": {"pid": os.getpid(), "at": dispatch_state.stamp()}}
         dispatch_state.write(cfg.state_dir, fresh)
     return fresh
 
 
-def _settle(cfg: Config, rec: dict, said: str, sent: bool) -> None:
+def _settle(cfg: Config, rec: dict, claimed: dict, said: str, sent: bool) -> None:
     """The send's outcome on the record as it is on disk now, only `pre_read` changed: `posted` after a send that worked;
-    after one that failed, no `posted`, so a later post sends again."""
+    after one that failed, no `posted`, so a later post sends again. Written only on the read this process claimed (its
+    pid on the claim, the same head and time); on a newer read that replaced it meanwhile only the claim is taken off, so
+    that read is sent later. Nothing is written when the record's file is gone."""
     with dispatch_state.start_lock(cfg.state_dir):
-        fresh = dispatch_state.on_disk(cfg.state_dir, rec) or rec
-        got = {k: v for k, v in (fresh.get("pre_read") or rec.get("pre_read") or {}).items() if k != "sending"}
-        got["post"] = " ".join(str(said).split())[:300]
-        if sent:
-            got["posted"] = dispatch_state.stamp()
+        fresh = dispatch_state.on_disk(cfg.state_dir, rec)
+        now = (fresh or {}).get("pre_read") or {}
+        if fresh is None or (now.get("sending") or {}).get("pid") != os.getpid():
+            return
+        got = {k: v for k, v in now.items() if k != "sending"}
+        if (got.get("head"), got.get("at")) == (claimed.get("head"), claimed.get("at")):
+            got["post"] = " ".join(str(said).split())[:300]
+            if sent:
+                got["posted"] = dispatch_state.stamp()
         fresh["pre_read"] = got
         dispatch_state.write(cfg.state_dir, fresh)
     rec["pre_read"] = got
@@ -256,5 +273,5 @@ def post(cfg: Config, rec: dict, fix: Callable[[str], str], tell: Callable[[str,
     except (DispatchError, HubError, OSError, ValueError) as exc:
         said = f"not posted: {exc}"
     finally:
-        _settle(cfg, rec, said, sent)
+        _settle(cfg, rec, got, said, sent)
     return said
