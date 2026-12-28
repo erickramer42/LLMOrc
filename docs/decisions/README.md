@@ -45,6 +45,7 @@ How a dispatcher runs queued roadmap items as headless jobs, each ending merge-r
 - Batches of Different Areas That Are Ready Together Close as One Pull Request (0189)
 - A Project's Notify Level Can Send Its Coordinator Only Decisions, Failures and Finished Pushes (0191)
 - Before a Draft Is Made Ready, Its Head Merged With the Current Trunk Passes the Project's Merge Checks (0193)
+- A Weekly Outcome Report Reads Only Records, and a Part It Cannot Read Is Not Shown as Zero (0195)
 
 ## [Pull Request Reviews](pr-reviews.md)
 

@@ -1,0 +1,349 @@
+"""Tests of the outcome report: each part's figures from fixed inputs, a part that cannot be read never shown as zero, the stored row and its change, and the weekly job's plans."""
+
+import clean_env  # noqa: F401  # isort: skip
+import json
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from agent_tools import cli_parser, outcome_install, outcome_read, outcome_report  # noqa: E402
+from agent_tools import outcome_calc as calc  # noqa: E402
+from agent_tools.outcome_read import Unread  # noqa: E402
+
+UTC = timezone.utc
+T0 = datetime(2026, 12, 20, 10, 0, tzinfo=UTC)
+SINCE, UNTIL = T0 - timedelta(days=1), T0 + timedelta(days=7)
+
+
+def rec(item, rnd=0, kind="task", state="merged", pr=7, minutes=0, **extra):
+    return {"item": item, "round": rnd, "kind": kind, "state": state, "pr": pr, "client_pid": 1, "wait_min": 0,
+            "started": (T0 + timedelta(minutes=minutes)).isoformat(), "cost": 1.0, "tokens": 1000, "cache_read_tokens": 5000,
+            **extra}
+
+
+def pr(number, hours, sha=""):
+    return {"number": number, "merged": T0 + timedelta(hours=hours), "sha": sha or f"{number:040d}"}
+
+
+def commit(sha, subject, parents=("p",), number=None):
+    kind, _, rest = subject.partition(":")
+    scope = kind[kind.find("(") + 1:-1] if "(" in kind else ""
+    return {"sha": sha, "parents": list(parents), "subject": subject, "type": kind.split("(")[0], "scope": scope, "pr": number}
+
+
+class SpreadTest(unittest.TestCase):
+    def test_empty_has_only_a_count(self):
+        self.assertEqual(calc.spread([]), {"n": 0})
+
+    def test_median_mean_and_p90_by_nearest_rank(self):
+        got = calc.spread([float(n) for n in range(1, 11)])
+        self.assertEqual((got["n"], got["median"], got["mean"], got["p90"]), (10, 5.5, 5.5, 9.0))
+
+    def test_times_parse(self):
+        now = datetime(2026, 12, 28, 12, 0, tzinfo=UTC)
+        self.assertEqual(outcome_read.parse_when("7d", now), now - timedelta(days=7))
+        self.assertEqual(outcome_read.parse_when("2026-12-23", now).date().isoformat(), "2026-12-23")
+        self.assertEqual(outcome_read.parse_when("2026-12-23 08:30", now).strftime("%H:%M"), "08:30")
+        with self.assertRaises(Unread):
+            outcome_read.parse_when("last week", now)
+
+
+class TimeTest(unittest.TestCase):
+    def rows(self, recs, merged=3.0):
+        return calc.merged_rows(recs, [pr(7, merged)])
+
+    def test_split_adds_up_to_start_to_merge(self):
+        times = {"model": 1800.0, "build": 3600.0, "ci": 600.0}
+        part = calc.time_part(self.rows([rec("a", wait_min=30)]), lambda r: times)
+        self.assertEqual(part["total"]["median"], 3.0)
+        self.assertEqual((part["model"]["median"], part["queue"]["median"], part["build"]["median"]), (0.5, 0.5, 0.5))
+        self.assertAlmostEqual(part["wait"]["median"], 3.0 - 0.5 - 0.5 - 0.5)
+
+    def test_a_log_that_cannot_be_read_leaves_the_pull_request_out_of_the_split_and_says_why(self):
+        def times(record):
+            raise Unread("no stream log")
+        part = calc.time_part(self.rows([rec("a")]), times)
+        self.assertEqual(part["total"]["n"], 1)
+        for name in ("model", "build", "wait"):
+            self.assertEqual(part[name], {"n": 0})
+        self.assertEqual(part["unread"], {"no stream log": 1})
+
+    def test_a_batch_shares_one_row_and_a_pull_request_nothing_merged_has_none(self):
+        recs = [rec("a"), rec("b"), rec("c", state="closed", pr=8)]
+        rows = calc.merged_rows(recs, [pr(7, 1), pr(8, 1)])
+        self.assertEqual([(r["number"], sorted(r["items"])) for r in rows], [(7, ["a", "b"])])
+
+    def test_a_record_with_no_recorded_wait_has_no_queue_and_no_build(self):
+        bad = rec("a")
+        del bad["wait_min"]
+        part = calc.time_part(self.rows([bad]), lambda r: {"model": 1.0, "build": 1.0, "ci": 0.0})
+        self.assertEqual(part["queue"], {"n": 0})
+        self.assertEqual(part["build"], {"n": 0})
+        self.assertEqual(part["model"]["n"], 1)
+
+
+class FixTest(unittest.TestCase):
+    def test_cause_by_starter_then_due_then_note(self):
+        cases = [({"started_by": "pre-read", "due": "held: x"}, "pre-read"), ({"started_by": "hand-check"}, "hand check"),
+                 ({"due": "red", "owner_note": "n"}, "red CI"), ({"due": "conflict"}, "conflict"),
+                 ({"due": "held: an extra round", "owner_note": "n"}, "note"), ({"due": "held: an extra round"}, "held"),
+                 ({}, "not recorded")]
+        for given, want in cases:
+            self.assertEqual(calc.cause_of(given), want, given)
+
+    def test_rounds_per_item_and_share_with_none(self):
+        recs = [rec("a"), rec("a", 1, "fix", due="red"), rec("a", 2, "fix", started_by="pre-read"), rec("b", pr=8)]
+        rows = calc.merged_rows(recs, [pr(7, 1), pr(8, 1)])
+        part = calc.fix_part(rows)
+        self.assertEqual(part["rounds"]["mean"], 1.0)
+        self.assertEqual(part["zero_share"], 0.5)
+        self.assertEqual(part["causes"], {"red CI": 1, "pre-read": 1})
+
+
+class CommitTest(unittest.TestCase):
+    def test_share_of_fix_commits_by_scope(self):
+        commits = [commit("1", "fix(dispatch): a"), commit("2", "fix(dispatch): b"), commit("3", "fix: c"),
+                   commit("4", "feat(dispatch): d"), commit("5", "fix(hooks): e")]
+        part = calc.scope_part(commits)
+        self.assertEqual((part["commits"], part["fixes"]), (5, 4))
+        self.assertEqual(part["scopes"]["dispatch"], [2, 0.5])
+        self.assertEqual(part["scopes"]["(none)"], [1, 0.25])
+
+    def test_no_fix_commit_is_a_real_zero_and_an_unread_log_is_not(self):
+        self.assertEqual(calc.scope_part([commit("1", "feat: a")])["fixes"], 0)
+        self.assertFalse(calc.scope_part(Unread("no branch"))["ok"])
+
+    def test_subjects_parse_with_scope_and_pull_request(self):
+        def run(argv, cwd=None):
+            return 0, "aaa\x1fp1\x1ffix(dispatch): mend (#12)\nbbb\x1fp2 p3\x1fMerge branch x\n"
+        rows = outcome_read.trunk_commits("r", "origin/dev", SINCE, UNTIL, run)
+        self.assertEqual((rows[0]["type"], rows[0]["scope"], rows[0]["pr"]), ("fix", "dispatch", 12))
+        self.assertEqual((rows[1]["type"], rows[1]["parents"]), ("", ["p2", "p3"]))
+
+
+class EscapeTest(unittest.TestCase):
+    def setUp(self):
+        self.prs = [pr(1, 1, "a" * 40), pr(2, 2, "b" * 40)]
+        self.commits = [commit("f1", "fix(x): one (#3)", number=3), commit("f2", "fix(x): two (#4)", number=4),
+                        commit("f3", "fix(x): merge", parents=("p", "q"), number=5)]
+
+    def test_a_fix_on_the_lines_a_pull_request_wrote_is_a_candidate_against_it(self):
+        blame = {"f1": [("a" * 40, True)], "f2": [("a" * 40, True), ("b" * 40, True), ("c" * 40, True)]}
+        part = calc.escape_part(self.prs, self.commits, lambda fix: blame[fix["sha"]], 2)
+        self.assertEqual((part["candidates"], part["prs_with"], part["per_pr"]), (3, 2, 1.5))
+        self.assertEqual(part["top"], [[1, 2], [2, 1]])
+        self.assertEqual(part["skipped"], {"not a single-parent commit": 1})
+
+    def test_docs_lines_are_counted_apart_and_a_fix_never_counts_against_its_own_pull_request(self):
+        commits = [commit("f1", "fix(x): one (#1)", number=1), commit("f2", "fix(x): two (#4)", number=4)]
+        blame = {"f1": [("a" * 40, True)], "f2": [("a" * 40, False)]}
+        part = calc.escape_part(self.prs, commits, lambda fix: blame[fix["sha"]], 2)
+        self.assertEqual((part["candidates"], part["docs_only"]), (0, 1))
+
+    def test_a_fix_whose_lines_cannot_be_blamed_is_skipped_with_the_reason(self):
+        def blame(fix):
+            raise Unread("git diff failed")
+        part = calc.escape_part(self.prs, self.commits[:1], blame, 2)
+        self.assertEqual(part["skipped"], {"git diff failed": 1})
+
+    def test_ranges_and_blamed_commits_parse_from_git_output(self):
+        diff = "--- a/f.py\n+++ b/f.py\n@@ -3,2 +3,0 @@\n@@ -9 +7,2 @@\n--- /dev/null\n+++ b/new.py\n@@ -0,0 +1,3 @@\n"
+
+        def run(argv, cwd=None):
+            if "diff" in argv:
+                return 0, diff
+            return 0, ("a" * 40) + " 3 3 1\nauthor x\n" + ("b" * 40) + " 4 4 1\n"
+        self.assertEqual(outcome_read.old_ranges("r", "s", run), {"f.py": [(3, 4), (9, 9)]})
+        self.assertEqual(outcome_read.blamed("r", "s", "f.py", (3, 4), run), ["a" * 40, "b" * 40])
+
+
+class RefusedTest(unittest.TestCase):
+    def test_ids_come_from_the_record_then_the_log_and_the_rest_is_counted_apart(self):
+        recs = [rec("a", denials=2, denial_ids=["r1", "r1"]), rec("b", denials=3), rec("c", denials=1), rec("d", denials=0),
+                rec("old", denials=5, minutes=-60 * 24 * 30)]
+
+        def ids_of(record):
+            if record["item"] == "b":
+                return ["r2", "hook:x"]
+            raise Unread("no stream log")
+        part = calc.refused_part(recs, SINCE, UNTIL, ids_of)
+        self.assertEqual((part["records"], part["denials"]), (4, 6))
+        self.assertEqual(part["ids"], {"r1": 2, "r2": 1, "hook:x": 1})
+        self.assertEqual((part["unnamed"], part["from_logs"]), (2, 3))
+
+
+class CostTest(unittest.TestCase):
+    sessions = {"sessions": 2, "calls": 10, "buckets": {"cache_read": 900, "output": 100}, "cost": 20.0, "unpriced": {}, "why": ""}
+
+    def test_job_cost_adds_the_pre_read_and_sessions_divide_by_every_merged_pull_request(self):
+        recs = [rec("a", pre_read={"cost": 0.5}), rec("a", 1, "fix", cost=2.0)]
+        part = calc.cost_part(calc.merged_rows(recs, [pr(7, 1)]), self.sessions, 4)
+        self.assertEqual(part["cost"]["median"], 3.5)
+        self.assertEqual((part["sessions"]["cost_per_pr"], part["sessions"]["tokens_per_pr"]), (5.0, 250.0))
+
+    def test_sessions_with_no_price_have_no_cost_and_no_merged_pull_request_has_no_figure(self):
+        unpriced = dict(self.sessions, cost=0.0, unpriced={"m": 3})
+        self.assertIsNone(calc.session_part(unpriced, 4)["cost_per_pr"])
+        self.assertFalse(calc.session_part(self.sessions, 0)["ok"])
+        self.assertFalse(calc.session_part(Unread("no transcript folder"), 4)["ok"])
+
+    def test_folder_name_follows_the_clients_rule(self):
+        folder = outcome_read.sessions_folder(Path("/x/My Repo"), Path("/h"))
+        self.assertEqual(folder.parent, Path("/h") / ".claude" / "projects")
+        self.assertTrue(folder.name.endswith("-x-My-Repo"), folder.name)
+        self.assertNotRegex(folder.name, "[^A-Za-z0-9-]")
+
+
+class UsageTest(unittest.TestCase):
+    def test_exit_two_share_overall_and_for_the_projects_caller(self):
+        part = calc.usage_part({"calls": 10, "misuse": 2, "bad": 0, "callers": {"Repo": [4, 1], "other": [6, 1]}}, "repo")
+        self.assertEqual((part["share"], part["own_share"]), (0.2, 0.25))
+
+    def test_missing_log_and_empty_window_are_unread(self):
+        self.assertFalse(calc.usage_part(Unread("no usage log"))["ok"])
+        self.assertFalse(calc.usage_part({"calls": 0, "misuse": 0, "bad": 0, "callers": {}})["ok"])
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaises(Unread):
+            outcome_read.usage_calls(Path(tmp) / "none.jsonl", SINCE, UNTIL)
+
+    def test_log_lines_are_counted_inside_the_window_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "u.jsonl"
+            rows = [{"utc": "2026-12-21T00:00:00Z", "caller": "r", "exit": 2}, {"utc": "2026-12-21T00:00:01Z", "caller": "r", "exit": 0},
+                    {"utc": "2026-01-01T00:00:00Z", "caller": "r", "exit": 2}]
+            path.write_text("\n".join(json.dumps(r) for r in rows) + "\nnot json\n", encoding="utf-8")
+            got = outcome_read.usage_calls(path, SINCE, UNTIL)
+        self.assertEqual((got["calls"], got["misuse"], got["bad"]), (2, 1, 1))
+
+
+class PullRequestTest(unittest.TestCase):
+    def test_merged_inside_the_window_only(self):
+        rows = [{"number": 1, "mergedAt": "2026-12-21T00:00:00Z", "mergeCommit": {"oid": "abc"}},
+                {"number": 2, "mergedAt": "2026-11-01T00:00:00Z"}]
+        got = outcome_read.merged_prs("o/r", "dev", SINCE, UNTIL, lambda argv, cwd=None: (0, json.dumps(rows)))
+        self.assertEqual([(p["number"], p["sha"]) for p in got], [(1, "abc")])
+
+    def test_a_failed_gh_or_a_full_page_is_unread(self):
+        with self.assertRaises(Unread):
+            outcome_read.merged_prs("o/r", "dev", SINCE, UNTIL, lambda argv, cwd=None: (1, ""))
+        full = json.dumps([{"number": n, "mergedAt": "2026-12-21T00:00:00Z"} for n in range(outcome_read.PR_LIMIT)])
+        with self.assertRaises(Unread):
+            outcome_read.merged_prs("o/r", "dev", SINCE, UNTIL, lambda argv, cwd=None: (0, full))
+
+
+class StreamTest(unittest.TestCase):
+    def log(self, tmp, events):
+        path = Path(tmp) / "s.log"
+        path.write_text("\n".join(json.dumps(e) for e in events), encoding="utf-8")
+        return path
+
+    def test_model_build_and_ci_seconds(self):
+        def use(ident, command, at):
+            return {"type": "assistant", "timestamp": at, "message": {"content": [
+                {"type": "tool_use", "id": ident, "name": "Bash", "input": {"command": command}}]}}
+
+        def got(ident, at):
+            return {"type": "user", "timestamp": at, "message": {"content": [{"type": "tool_result", "tool_use_id": ident}]}}
+        events = [use("1", "python -m unittest x", "2026-12-21T10:00:00Z"), got("1", "2026-12-21T10:01:00Z"),
+                  use("2", "run_tasks.py ci-wait --block", "2026-12-21T10:01:00Z"), got("2", "2026-12-21T10:03:00Z"),
+                  use("3", "ls", "2026-12-21T10:03:00Z"), got("3", "2026-12-21T10:04:00Z"),
+                  {"type": "result", "duration_api_ms": 90000}]
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(outcome_read.stream_times(self.log(tmp, events)), {"model": 90.0, "build": 60.0, "ci": 120.0})
+
+    def test_a_missing_log_or_one_with_no_result_is_unread(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(Unread):
+                outcome_read.stream_times(Path(tmp) / "none.log")
+            with self.assertRaises(Unread):
+                outcome_read.stream_times(self.log(tmp, [{"type": "assistant"}]))
+        with self.assertRaises(Unread):
+            outcome_read.stream_times(None)
+
+
+def good_got():
+    return {"jobs": [rec("a", wait_min=0, denials=1, denial_ids=["job-own-branch"])], "prs": [pr(7, 2, "z" * 40)],
+            "commits": [commit("f1", "fix(x): a (#9)", number=9)], "repo": "r", "own": "repo",
+            "sessions": {"sessions": 1, "calls": 2, "buckets": {"cache_read": 100}, "cost": 1.0, "unpriced": {}, "why": ""},
+            "usage": {"calls": 4, "misuse": 1, "bad": 0, "callers": {"repo": [4, 1]}}}
+
+
+class ReportTest(unittest.TestCase):
+    def build(self, got):
+        def times(record):
+            return {"model": 60.0, "build": 60.0, "ci": 0.0}
+        return outcome_report.build(got, SINCE, UNTIL, lambda argv, cwd=None: (0, ""), times, lambda record: ["x"])
+
+    def test_a_readable_report_shows_every_part(self):
+        row = outcome_report.make_row("p", self.build(good_got()), SINCE, UNTIL, UNTIL)
+        text = "\n".join(outcome_report.describe(row))
+        for words in ("Start to merge", "per merged job item", "Main checkout sessions", "Fix rounds", "Fix commits by scope",
+                      "Escapes", "Refused commands", "exit-2 share"):
+            self.assertIn(words, text)
+        self.assertNotIn("cannot read", text)
+
+    def test_an_unread_source_says_so_and_stores_no_number_for_it(self):
+        got = dict(good_got(), prs=Unread("gh pr list failed"), usage=Unread("no usage log"))
+        row = outcome_report.make_row("p", self.build(got), SINCE, UNTIL, UNTIL)
+        text = "\n".join(outcome_report.describe(row))
+        self.assertIn("Time: cannot read: gh pr list failed", text)
+        self.assertIn("Escapes: cannot read: gh pr list failed", text)
+        self.assertIn("agent_tools exit-2 share: cannot read: no usage log", text)
+        self.assertIsNone(row["metrics"]["time.total.median_h"])
+        self.assertIsNone(row["metrics"]["agent_tools.exit2_share"])
+        self.assertEqual(row["metrics"]["refused.total"], 1)
+
+    def test_a_row_survives_json_and_a_second_row_prints_the_change(self):
+        first = outcome_report.make_row("p", self.build(good_got()), SINCE, UNTIL, UNTIL)
+        again = json.loads(json.dumps(first))
+        later = dict(first, key="2026-12-21..2026-12-28", generated="2026-12-28T00:00:00+00:00",
+                     metrics=dict(first["metrics"], **{"cost.job_item.median_usd": 3.0, "time.total.median_h": None}))
+        lines = outcome_report.change_lines(later, again)
+        self.assertIn("  cost.job_item.median_usd: 1.000 -> 3.000 (+2.000)", lines)
+        self.assertTrue(any("time.total.median_h" in line and "unread in one" in line for line in lines))
+        self.assertEqual(outcome_report.change_lines(first, None), ["Change: no earlier stored row to compare with"])
+        self.assertIn("  no figure moved", outcome_report.change_lines(dict(first, key="other"), first))
+
+    def test_rows_replace_the_same_window_and_compare_with_another(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "x" / "p.jsonl"
+            one = {"key": "a", "generated": "1", "metrics": {}}
+            two = {"key": "b", "generated": "2", "metrics": {}}
+            outcome_report.write_rows(path, [one, two])
+            path.write_text(path.read_text(encoding="utf-8") + "garbage\n", encoding="utf-8")
+            rows = outcome_report.read_rows(path)
+            self.assertEqual([r["key"] for r in rows], ["a", "b"])
+            self.assertEqual(outcome_report.prior_row(rows, "b")["key"], "a")
+            self.assertIsNone(outcome_report.prior_row([two], "b"))
+
+
+class InstallTest(unittest.TestCase):
+    def test_each_os_gets_a_weekly_plan_that_runs_the_report(self):
+        for os_name, marker in (("windows", "Monday"), ("linux", "OnCalendar=Mon"), ("macos", "Weekday")):
+            text = "\n".join(outcome_install.describe("llmorch", os_name=os_name))
+            self.assertIn(marker, text, os_name)
+            self.assertIn("outcome-report", text, os_name)
+            self.assertIn("llmorch", text, os_name)
+
+    def test_describing_registers_nothing(self):
+        calls = []
+        outcome_install.describe("llmorch", os_name="linux")
+        self.assertEqual(calls, [])
+        from agent_tools import schedule_os
+        other = "windows" if schedule_os.current_os() != "windows" else "linux"
+        with self.assertRaises(schedule_os.ScheduleError):
+            outcome_install.register("llmorch", os_name=other, run=calls.append)
+        self.assertEqual(calls, [])
+
+    def test_the_command_takes_the_documented_flags(self):
+        args = cli_parser.build_parser()[0].parse_args(["outcome-report", "--project", "p", "--since", "2026-12-23", "--install", "--os", "macos"])
+        self.assertEqual((args.since, args.install, args.os, args.apply), ("2026-12-23", True, "macos", False))
+
+
+if __name__ == "__main__":
+    unittest.main()

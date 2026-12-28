@@ -45,6 +45,7 @@ from agent_tools import (  # noqa: E402
     mutate_changed,
     ninja_state,
     open_claims,
+    outcome_report,
     preland,
     prs,
     pytest_log,
@@ -847,7 +848,7 @@ def dispatch(args) -> int:
             "lane-gate": lane_gates.main, "lane": lane_open.main, "lane-status": lane_status_command, "lanes": lanes_command, "prune": prune_command, "tidy": tidy_command,
             "round": round_command, "turn": turn_command, "ui-run": ui_run_command, "health": health_command, "health-digest": health_digest_command,
             "rules-map": rules_map.main, "context-cost": context_cost.main, "rule-check": rule_checks.main, "roadmap": roadmap.main, "measure": measure.main, "task-tokens": task_tokens.main, "mistakes": mistakes.main, "grades": grades.main, "router": router.main, "doc-check": doc_check.main, "config-check": config_check.main, "features": features.main,
-            "reap": reap.main, "start": start_command, "batch": batch_command}[args.command](args)
+            "reap": reap.main, "start": start_command, "batch": batch_command, "outcome-report": outcome_report.main}[args.command](args)
 
 
 def main(argv=None) -> int:

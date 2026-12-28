@@ -271,3 +271,22 @@ Havne #592 went ready and then failed CI on its test-registration cases and the 
 
 Tests (`tests/test_pr_ready_merge.py`, real git merges and a fake step runner) pin the setting off with no section, `on` false or no `lanes.json`; a pass with both steps run on the merged tree, the build step in the slot; the pass kept and a moved trunk or a changed setting running again; a failure's note with each step's lines sent once; a note not taken sent at the next pass; the note keyed by trunk and setting; an inbox or safety note unsent or with no inbox not taken; the steps' one deadline, with a slot wait in it; a state file that cannot be read; a conflict naming the file with no step run; a tree that cannot be made, reported and not kept; a taken slot; a setting that does not load; the dispatcher route and `m68`. `tests/test_pr_ready.py` pins the hold in pr-watch's pass.
 
+## ADR-0195: A Weekly Outcome Report Reads Only Records, and a Part It Cannot Read Is Not Shown as Zero
+
+Status: Accepted
+Date: 2026-12-28
+
+The figures that say whether the loop improves (hours to merge, tokens, fix rounds, escapes, refusals) sat in job records, stream logs, transcripts and git, and each review scripted its own reads. `python -m agent_tools outcome-report --project P --since D` prints one page and stores one JSON row, with no model.
+
+- **Window.** `--since` and `--until` take `YYYY-MM-DD`, `YYYY-MM-DD HH:MM` (local) or `Nd`. The window holds the pull requests gh lists as merged into the dispatch block's trunk in it; a job record joins by pull request number and the items of a batch share a row.
+- **Time.** Start (the first record's) to merge in hours, split into model (the client's API time from the stream logs), build (verify, test, check, commit and push calls, less the queue), queue (the recorded waits) and wait (the rest: CI, between rounds, hand check, the merge). A pull request whose stream log cannot be read keeps its total and queue and has no model, build or wait.
+- **Cost.** Per merged job item the records' own cost (pre-read included) and tokens. For the main checkout's sessions, the list-price cost and tokens of its transcripts in the window divided by every merged pull request, job or not, since a session coordinates both.
+- **Fix rounds and commits.** Rounds per merged item and what started each: the starter when it was not a person, else red CI, a conflict, a person's note or the recorded problem's first word. Fix commits by conventional scope on the trunk's first-parent history.
+- **Escapes.** A fix commit counts once against a merged pull request when the lines it changed were last written by it (git blame on the fix's parent, at most 40 hunks a fix): a candidate, not a verdict. Lines of Markdown and docs files are counted apart, being shared hot spots.
+- **Refusals.** By rule id from the record's denial ids, else from the job's stream log; a refusal that names no rule is the hook's name. The exit-2 share is the usage log's calls with exit 2, overall and for the project's caller.
+- **Unread.** A source that cannot be read (gh not signed in, no stream log, no usage log, a model with no price) leaves its part as `cannot read: <why>` and `null` in the row.
+- **Row.** The row goes to `outcome_report/<project>.jsonl` under the records folder, replacing one of the same window; a later run prints each figure that moved since the latest row of another window and says when one was unread in either.
+- **Weekly run.** `--install` prints the job through `schedule_os` for Windows, Linux and macOS (Mondays 07:30, `--since 7d`) and registers nothing; `--apply` registers it on this machine.
+
+`tests/test_outcome_report.py` pins each part's figures, the unread cases, the parsing of gh, git and stream output, the stored row and its change, and the three plans.
+
