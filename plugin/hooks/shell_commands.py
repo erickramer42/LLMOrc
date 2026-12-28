@@ -8,21 +8,27 @@ from plugin.hooks import shell_text
 
 class Wrapper(NamedTuple):
     """A command that runs the command after it: values are its options that take the next word, operands the words it
-    reads before the command (timeout's duration), stops the options with which it runs no command."""
+    reads before the command (timeout's duration), stops the options with which it runs no command, dash whether a bare
+    `-` is one of its options (env's `-`, as `-i`) rather than the command."""
     values: frozenset = frozenset()
     operands: int = 0
     stops: frozenset = frozenset()
+    dash: bool = False
 
 
-def _w(values: str = "", operands: int = 0, stops: str = "") -> Wrapper:
-    return Wrapper(frozenset(values.split()), operands, frozenset(stops.split()))
+def _w(values: str = "", operands: int = 0, stops: str = "", dash: bool = False) -> Wrapper:
+    return Wrapper(frozenset(values.split()), operands, frozenset(stops.split()), dash)
 
 
 WRAPPERS = {
     "sudo": _w("-u -g -h -p -C -D -R -T -U -r -t --user --group --host --prompt --close-from --chdir --role --type "
-               "--other-user --command-timeout", stops="-l --list -v --validate -e --edit -V --version -k -K"),
+               "--other-user --command-timeout", stops="-l --list -v --validate -e --edit -V --version -K "
+               "--remove-timestamp"),
     "doas": _w("-u -C", stops="-L"),
-    "env": _w("-u --unset -C --chdir -S --split-string"),
+    "env": _w("-u --unset -C --chdir -S --split-string", dash=True),
+    "chrt": _w("-T --sched-runtime -P --sched-period -D --sched-deadline", operands=1,
+               stops="-p --pid -m --max -h --help -V --version"),
+    "taskset": _w(operands=1, stops="-p --pid -h --help -V --version"),
     "timeout": _w("-s --signal -k --kill-after", operands=1),
     "stdbuf": _w("-i -o -e --input --output --error"),
     "nice": _w("-n --adjustment"),
@@ -123,7 +129,7 @@ def _peel(segment: str, words: List["re.Match[str]"], at: int, powershell: bool,
             return _find(segment, words, i, powershell, depth)
         elif name in WRAPPERS and not powershell:
             wrapper, start, i = WRAPPERS[name], i, i + 1
-            while i < len(words) and words[i].group().startswith("-") and len(words[i].group()) > 1:
+            while i < len(words) and words[i].group().startswith("-") and (len(words[i].group()) > 1 or wrapper.dash):
                 option = QUOTES.sub("", words[i].group())
                 if option in wrapper.stops:
                     return [_line(segment, words, start, powershell)]

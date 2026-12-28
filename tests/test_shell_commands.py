@@ -32,6 +32,8 @@ WRAPPER_ROWS = {
     "flock": "flock -w 5 /tmp/lock pkill x",
     "winpty": "winpty pkill x",
     "unbuffer": "unbuffer -p pkill x",
+    "chrt": "chrt -f -T 5 99 pkill x",
+    "taskset": "taskset -c 0 pkill x",
 }
 KEYWORD_ROWS = {
     "if": "if pkill x; then :; fi",
@@ -51,9 +53,12 @@ PEELED = [
     'bash -c "sudo pkill x"', "echo \\\\; sudo pkill x", "find . -exec pkill {} \\;", "find . -name a -execdir sudo pkill {} +",
     "find . -exec true {} \\; -exec pkill {} \\;", "case a in a) sudo pkill x;; esac", "time pkill x",
     "taskkill.exe /im x", "C:\\Windows\\System32\\taskkill.exe /IM x", "sudo killall x",
+    "sudo -k pkill x", "sudo -k -u root pkill x", "env - pkill x", "env - A=1 pkill x", "chrt 5 pkill x",
+    "taskset 1 pkill x", "taskset -a 0x3 pkill x",
 ]
 NOT_PEELED = [
     "grep -rn pkill docs", 'git commit -m "fix pkill now"', "git commit -m pkill", "echo pkill", "sudo -l pkill",
+    "sudo -K pkill", "chrt -p 5 pkill", "taskset -p 1 pkill", "env -",
     "command -v pkill", "cat <<EOF\npkill x\nEOF", "man pkill", "grep -E '(a|pkill x)' f", 'grep -n "x\\|^pkill()" f',
     "find . -name pkill", "echo 'sudo pkill x'",
 ]
@@ -217,7 +222,8 @@ class BuiltWordTests(unittest.TestCase):
 DISCARD_FORMS = {
     "git reset --hard": "a.txt", "git checkout .": "a.txt", "git checkout -f": "a.txt",
     "git checkout HEAD a.txt": "a.txt", "git checkout -- a.txt": "a.txt", "git restore a.txt": "a.txt",
-    "git clean -fd": "u.txt",
+    "git clean -fd": "u.txt", "git switch -f main": "a.txt", "git switch --force main": "a.txt",
+    "git switch --discard-changes main": "a.txt",
 }
 STASH_FORMS = ["git stash drop", "git stash clear"]
 
@@ -269,7 +275,7 @@ class DiscardFormTests(unittest.TestCase):
     def test_forms_that_discard_nothing_pass_over_uncommitted_work(self):
         (self.repo / "a.txt").write_text("y\n", encoding="utf-8")
         for command in ("git checkout -b x", "git reset --soft HEAD", "git clean -n", "git stash list",
-                        "git checkout main 2>/dev/null", "git stash push -m t -- a.txt"):
+                        "git checkout main 2>/dev/null", "git stash push -m t -- a.txt", "git switch main"):
             with self.subTest(command):
                 self.assertEqual(self.ids(command), [])
 
