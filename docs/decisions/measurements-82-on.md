@@ -29,8 +29,8 @@ here and get no exemption in either part. Two questions:
    The reviewer template's two ban lines were removed once and put back: [M-08](measurements-01-12.md#m-08-arm-h-no-hedging-ban)
    (prompt `v7-no-hedge-ban`, 10 samples) saw hedge demotions of 0.11 per run against 0.1 with the ban, and its decision was "not
    supported", the prompt returning to v6, which keeps the ban; so no measurement here shows a ban's removal on this reader.
-   `LLMORCH_LOCAL_READER_HEDGE_BAN_OFF=1`, prompt `v11.4-marked-intent+combined6+hedge-ban-off1`, a setting the run's pull request
-   builds, off by default, with a test that the two prompts differ by that clause alone; it does not exist on dev at this registration.
+   `LLMORCH_LOCAL_READER_HEDGE_BAN_OFF=1`, prompt `v11.4-marked-intent+combined6+hedge-ban-off1`, a setting off by default, with a test
+   that the two prompts differ by that clause alone; it did not exist on dev at this registration and is built since (`llmorch/local_reader.py`).
 2. Replay (no model). Over stored, labeled corpus v2 records, how many valid items does the unchanged hedge check demote, and what does it
    keep out? This bounds what any prompt arm could recover.
 
