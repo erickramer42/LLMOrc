@@ -154,7 +154,8 @@ many finds, and there is no third rerun.
 
 Status: Registered 2026-12-26, before any sample. The run waits on a GPU night window (23:00 to 04:00) after M-75, M-76, M-79, M-80 and
 M-81 have run and after this entry merges; the squash commit on origin/dev that lands this entry is cited on the Registered line below in
-a follow-up once this lands. The replay needs no GPU and runs first. No sample yet.
+a follow-up once this lands. The replay needs no GPU and ran first, on 2026-12-28 (below): pooled valid hedge-demoted items 0.020
+per labeled run, the 0.15 trigger not reached. The arms have no sample yet.
 Registered: 556f419a5f47b1c9ab660ec015fbfc830470f9bf
 
 Question: the hedge check demotes stated bugs. [M-38](measurements-37-47.md#m-38-does-approve-me-pull-the-reviewer-off-a-bug-it-catches)'s
@@ -251,6 +252,47 @@ prompt-side successor arm, registered before its first sample, that asks for eve
 two outcomes are independent: if the arm removes the clause while the replay reaches 0.15, the successor arm is registered against the
 prompt as shipped after this entry (the clause off), not against `+combined6`, and the clause's removal is not counted as having answered
 the trigger. `HEDGE_PATTERNS`, the j6 rule and the hedge units are not changed in any outcome, and a hedge exemption is not proposed.
+
+Replay result (2026-12-28, no model, report only): `python -m eval_harness.m82_hedge_replay`, one `--set` per record set, runs
+`demote_hedged_blockers` unchanged over every item that reached the hedge check in each scored first attempt: its stored blockers and
+its recorded hedge-demoted items, each read as the check reads it (the blocker without its quote). The records and labels: M-41's in
+the second checkout's folder of `archive/worktree-records-20261211` with `eval_harness/corpus_v2_labels.json`; M-46's and M-48's in
+`archive/worktree-records-20261211/m46` and `m48` with `eval_harness/corpus_v2_m46_labels.json` and `corpus_v2_m48_labels.json`;
+M-69's records and labels in `archive/llmorc-scratch-cut-2026-12-27/m69`; M-72's in `llmorc-scratch/m72/records` and
+`llmorc-scratch/m72/labels.json`, all outside the repository. No set lacks a record or a label: every scored first attempt is labeled,
+every item of each is labeled, and every labeled record has its file. Left out by the scorer's rules, as each entry left them out: M-41
+30 (28 retried, 2 failed closed), M-46 5 retried, M-48 5 retried, M-69 7 (6 retried, 1 failed closed), M-72 none (its 45 kept records;
+the 27 with no reviewer attempt were never kept). The replay demotes exactly the 64 items the records demoted, none more and none fewer.
+Stored recall and false blockers per run equal each entry's own figures.
+
+Every figure below is the replay's own, derived from each set's records and labels; a set is named by its entry's ordinal.
+
+| Set | Labeled runs | Valid demoted (per run) | False demoted (per run) | Valid share | Mean recall, stored to check off | False blockers per run, stored to check off |
+|---|---|---|---|---|---|---|
+| 41st | 285 | 3 (0.011) | 40 (0.140) | 7% | 0.158 to 0.167 | 0.600 to 0.740 |
+| 46th | 40 | 1 (0.025) | 2 (0.050) | 33% | 0.255 to 0.273 | 0.475 to 0.525 |
+| 48th | 45 | 1 (0.022) | 1 (0.022) | 50% | 0.236 to 0.255 | 0.444 to 0.467 |
+| 69th | 45 | 0 (0) | 9 (0.200) | 0% | 0.291 to 0.291 | 0.311 to 0.511 |
+| 72nd | 45 | 4 (0.089) | 3 (0.067) | 57% | 0.309 to 0.364 | 0.489 to 0.556 |
+| Pooled | 460 | 9 (0.020) | 55 (0.120) | 14% | 0.203 to 0.217 | 0.535 to 0.654 |
+
+Pooled recall pools each fixture's runs over the five sets before its per-bug rate, so the 41st's 285 runs weigh most. Per hedge
+word, valid and false items demoted, pooled (an item counts under each word it holds; 2 false items hold two): `may` 4 and 29,
+`potentially` 4 and 12, `could` 1 and 12, `likely` 0 and 2, `appears to` 0 and 1, `might` 0 and 1; per set: 41st `may` 2 and 21,
+`potentially` 1 and 9, `could` 0 and 8, `likely` 0 and 2, `appears to` 0 and 1, `might` 0 and 1; 46th `could` 1 and 0, `may` 0 and 1,
+`potentially` 0 and 1; 48th `may` 1 and 0, `could` 0 and 1; 69th `may` 0 and 5, `could` 0 and 3, `potentially` 0 and 1; 72nd
+`potentially` 3 and 1, `may` 1 and 2. No other pattern of `HEDGE_PATTERNS` demotes an item. Against the prediction, pooled:
+
+- valid hedge-demoted items 0.020 per labeled run (9 in 460), under 0.04 to 0.15;
+- valid share of demoted items 14% (9 of 64), under 25 to 70%;
+- mean recall with the check off +0.014 over stored (0.203 to 0.217), inside +0.01 to +0.06;
+- false blockers per run with the check off +0.120 (0.535 to 0.654), inside +0.05 to +0.20.
+
+The 0.15 per run trigger is not reached (0.020), so no successor arm is due from the replay. With the check off, 9 valid items would
+store beside 55 false ones; 3 of the 9 are M-72's `count_under_error` items (that bug stored in 1 of 5 runs, 3 of 5 with the check
+off). Later sets are not reported beside it: M-76's rerun records and M-80's control have no labels yet, and this
+entry's arms have not run. The replay changes no record, `HEDGE_PATTERNS`, the j6 rule, the prediction and the ship rule are unchanged,
+and no exemption is drawn. The arms wait on their GPU window; the replay's numbers do not enter the arm's rule.
 
 ## M-83: The UI-Copy Note as Its Own Read on UI-Copy Diffs
 
