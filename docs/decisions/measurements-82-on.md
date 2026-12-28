@@ -4,11 +4,13 @@ The measurements from M-82: each prediction as registered, the result and the de
 
 ## M-82: The Plain-Claim Clause Off on the Combined Local Reader, and a No-Model Replay of Hedge Demotion
 
-Status: Registered 2026-12-26, before any sample. The run waits on a GPU night window (23:00 to 04:00) after M-75, M-76, M-79, M-80 and
-M-81 have run and after this entry merges; the squash commit on origin/dev that lands this entry is cited on the Registered line below in
+Status: Registered 2026-12-26, before any sample, and amended 2026-12-28, before any sample of the arms: they read
+whenever the GPU is free, at any hour (owner approval 2026-12-28), in place of the 23:00 to 04:00 window, after M-75, M-76, M-79,
+M-80 and M-81 have run and after this entry merges; the squash commit on origin/dev that lands this entry is cited on the Registered line below in
 a follow-up once this lands. The replay needs no GPU and ran first, on 2026-12-28 (below): pooled valid hedge-demoted items 0.020
 per labeled run, the 0.15 trigger not reached. The arms have no sample yet.
 Registered: 556f419a5f47b1c9ab660ec015fbfc830470f9bf
+Amended: pending
 
 Question: the hedge check demotes stated bugs. [M-38](measurements-37-47.md#m-38-does-approve-me-pull-the-reviewer-off-a-bug-it-catches)'s
 two misses were the check demoting a stated bug on "may" (49ed86, ca75f4); [M-26](measurements-25-36.md#m-26-other-reviewers-findings-under-the-guardrails)'s
@@ -42,8 +44,8 @@ across arms: pack `f11-diff-facts-lean-flow-unread-base`, judge `j37-comment-sta
 The rest as M-76: `LLMORCH_PACK_FACTS_REPO` naming the Havne clone, gates G1+G2, the M-41 first stage, hosted check off, laguna-xs-2.1,
 each kept record showing `files_read` above 0. Order: interleaved by fixture, the control read then the arm read alternating, so the 60
 `loader_count` reads per arm are spread through the run and a window that closes early leaves the arms matched. Cost: 200 reads at M-72's
-median of 75 s is about 4.2 h of GPU (the 110 extra reads are about 2.3 h), which fits one 5 h window with 0.8 h to spare; a median
-over 90 s needs a second window, and the interleave leaves the arms matched at the break. Labels: as M-80, one pass over the pooled shuffled
+median of 75 s is about 4.2 h of GPU (the 110 extra reads are about 2.3 h); the interleave
+leaves the arms matched at any break. Labels: as M-80, one pass over the pooled shuffled
 listing of both arms, blind to arm, by an Opus-family model under M-69's rules and classes, with the second blind labeler and `corpus score
 --labels2`; the decision reads the first set. v2 numbers are tuned-on evidence; corpus v3 stays unopened.
 
@@ -151,11 +153,12 @@ and no exemption is drawn. The arms wait on their GPU window; the replay's numbe
 
 ## M-83: The UI-Copy Note as Its Own Read on UI-Copy Diffs
 
-Status: Registered 2026-12-27, before any sample; [M-75](measurements-61-64.md#m-75-the-ui-copy-reviewer-prompt-rerun-with-a-flag-that-names-the-problem)'s
+Status: Registered 2026-12-27, before any sample, and amended 2026-12-28, also before any sample (the hours below); [M-75](measurements-61-64.md#m-75-the-ui-copy-reviewer-prompt-rerun-with-a-flag-that-names-the-problem)'s
 successor, in place of a rerun with the note inside the bug read; the prompt (`llmorch/ui_copy_read.py`) and the runner
 (`eval_harness/m83_ui_copy_read.py`) are built (#407); its dry run lists the reads left and any diff of the sample, pinned
 at d414fbd, missing, and with a stand-in fetch in place of a Havne clone it lists 67 reads, none missing. No sample yet.
 Registered: d414fbd3e3d904b0cf200be45a5d098d5b0cb6ac
+Amended: pending
 
 Question: with the note inside the bug read, M-75 met its flag lines and recall over the known bugs fell from 5 of 11 to 1 of 11. Here the
 note leaves the bug prompt: a separate short read runs only on a diff that touches a UI-copy source (`prose.ui_sources` in
@@ -176,11 +179,12 @@ Sample: the 20 seeded and 20 clean diffs of `docs/fixtures/m67.json` and the 27 
 problems among the 27 are 72, 229, 234 and 394; 60 and 141, refused in M-67 and M-75, are not read. All 67 diffs touch a UI-copy source.
 Each is read once, one arm, 67 reads; the corpus fixtures are not read, since the bug read is unchanged.
 
-Arm and reader: the separate read on the local tribunal (Ollama, `laguna-xs-2.1`, temperature 0.7, as M-75), 23:00 to 04:00. Its prompt,
+Arm and reader: the separate read on the local tribunal (Ollama, `laguna-xs-2.1`, temperature 0.7, as M-75),
+whenever the GPU is free, at any hour (owner approval 2026-12-28), in place of 23:00 to 04:00. Its prompt,
 label `ui-copy-read1`, is the `+ui-copy1` note unchanged (`NOTE`, `llmorch/ui_copy_prompt.py`) plus one line asking for the nits as a JSON
 list, with no reviewer template, pack or checklist; its input is the diff narrowed to `prose.ui_sources` files. About 0.8 h of GPU (an
 estimate). Code the run needs, none built here: the separate prompt (a module building it from the note, with its label) and a runner that
-reads each diff once, appends rows in `m75_runs.jsonl`'s form to `docs/fixtures/m83_runs.jsonl`, retries a refused read in the window and
+reads each diff once, appends rows in `m75_runs.jsonl`'s form to `docs/fixtures/m83_runs.jsonl`, retries a refused read in the same run and
 scores; both land in their own pull request before the first read, with a test that the bug prompt's bytes and `PROMPT_VERSION` hold.
 
 Measures: primary, the share of seeded problems flagged and the clean controls flagged; reported with no line, on the 27 real ones, the 4

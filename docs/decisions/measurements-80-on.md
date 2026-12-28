@@ -4,12 +4,14 @@ The measurements from M-80: each prediction as registered, the result and the de
 
 ## M-80: Two Quote Arms on the Combined Local Reader Against a Fresh Control on Corpus v2
 
-Status: Registered 2026-12-26, before any sample. The run waits on a GPU night window (23:00 to 04:00) after this entry merges; the
+Status: Registered 2026-12-26, before any sample, and amended 2026-12-28, also before any sample: the run reads
+whenever the GPU is free, at any hour (owner approval 2026-12-28), in place of the 23:00 to 04:00 window; the
 squash commit on origin/dev that lands this entry is cited on the Registered line below in a follow-up once this lands. The design was
 decided 2026-12-26; it replaces the two proposals in the pull request bodies of #302 (removal quotes) and #306 (removed-line
 quotes and a kept removed-only pack), which were never registered, so neither has an entry (M-77 is the fixed-label drop test; no M-78
 entry exists). No sample yet.
 Registered: d4374dcbc4ca97672443d5f9198ea39da0aa69d6
+Amended: pending
 
 Question: on corpus v2, does either of two quote changes lift the combined local reader's stored recall over a control run in the same
 window? (1) Removal quotes, `LLMORCH_LOCAL_READER_REMOVAL_QUOTES=1`: M-19's rule that a removal-caused defect is quoted from the
@@ -35,8 +37,8 @@ metadata, and a record at another version is not kept. The rest as M-76: `LLMORC
 the M-41 first stage, hosted check off, laguna-xs-2.1, each kept record showing `files_read` above 0.
 
 Order: interleaved by fixture, so a window that closes early leaves the arms matched by fixture. Per fixture, the 5 first attempts of the
-control, then of the removal-quotes arm, then of arm A. Cost: 135 reads at M-72's median of 75 s is about 2.8 h of GPU, one 23:00 to
-04:00 window; the GPU is not run by this entry's pull request.
+control, then of the removal-quotes arm, then of arm A. Cost: 135 reads at M-72's median of 75 s is about 2.8 h of GPU;
+the GPU is not run by this entry's pull request.
 
 Labels: one labeling pass over the pooled unlabeled listing of all three arms, before any labeled score runs, by an Opus-family model under
 M-69's rules and classes. Each item carries a code, never the arm, the prompt version or the judge version, and the listing is shuffled
