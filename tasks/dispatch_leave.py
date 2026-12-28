@@ -12,7 +12,7 @@ from tasks.dispatch_job import JobError
 def due(rec: dict, records: List[dict]) -> bool:
     """Whether the record left a batch after members that pushed to the batch branch, and the batch has merged."""
     left = rec.get("left_batch")
-    return bool(left and rec.get("left_from")) and any(r.get("batch") == left and r["state"] == "merged" for r in records)
+    return bool(left and rec.get("left_from")) and any(left in (r.get("batch"), (r.get("fold") or {}).get("from")) and r["state"] == "merged" for r in records)
 
 
 def _git(tree: Path, *args: str, run: Callable) -> subprocess.CompletedProcess:

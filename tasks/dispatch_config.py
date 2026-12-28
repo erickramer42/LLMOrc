@@ -61,6 +61,14 @@ class PreRead(NamedTuple):
     timeout_min: int = 15
 
 
+class FoldAreas(NamedTuple):
+    """dispatch.fold_areas: batches of different areas close as one pull request, at most `parts` batches and `files`
+    changed files, each ready to close within `window_min` minutes of the first (ADR-0189)."""
+    parts: int = 3
+    files: int = 20
+    window_min: int = 60
+
+
 class Config(NamedTuple):
     project: str
     repo: Path
@@ -86,6 +94,7 @@ class Config(NamedTuple):
     area_limits: Tuple[Tuple[str, int], ...] = ()
     fold_parts: int = 3
     fold_files: int = 20
+    fold_areas: Optional[FoldAreas] = None
     deny_file: Optional[Path] = None
     report_to: Optional[str] = None
     role_env: Optional[str] = None
@@ -153,6 +162,19 @@ def _flag(entry: dict, key: str, name: str, needed: bool = True) -> str:
     if not isinstance(value, str) or (needed and not value.strip()) or re.search(r"\s", value) or (value and not value.startswith("-")):
         raise DispatchError(f"project {name!r}: dispatch.{key} takes the client's command-line flag, such as --name")
     return value
+
+
+def _fold_areas(value: object, name: str) -> Optional[FoldAreas]:
+    """dispatch.fold_areas: None when the key is absent (off), else the caps of an object whose keys are parts, files and
+    window_min, each a whole number of 1 or more and each optional."""
+    if value is None:
+        return None
+    defaults = FoldAreas()._asdict()
+    if not isinstance(value, dict) or set(value) - set(defaults) \
+            or any(isinstance(v, bool) or not isinstance(v, int) or v < 1 for v in value.values()):
+        raise DispatchError(f"project {name!r}: dispatch.fold_areas takes an object with optional parts, files and window_min, each a "
+                            f"whole number, 1 or more (defaults {defaults['parts']}, {defaults['files']} and {defaults['window_min']})")
+    return FoldAreas(**{**defaults, **value})
 
 
 def _count(entry: dict, key: str, default: int, name: str) -> int:
@@ -448,7 +470,7 @@ def _safety_read(value, name: str) -> Optional[SafetyRead]:
 
 def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: Optional[Path] = None) -> Config:
     keys = ("client", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
-            "budgets", "prices", "fix_rounds", "round_cap", "branch_keep_days", "resume_max", "max_open", "batch_max", "batch_age_h", "per_area", "fold_parts", "fold_files", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "quiet_hours", "task_note",
+            "budgets", "prices", "fix_rounds", "round_cap", "branch_keep_days", "resume_max", "max_open", "batch_max", "batch_age_h", "per_area", "fold_parts", "fold_files", "fold_areas", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "quiet_hours", "task_note",
             "pause_fill", "prepare", "admission", "fix_models", "fix_step_from", "rerun", "docs", "area_trees", "warm_pool", "run_in", "safety_read", "state_table",
             "pre_read")
     name = proj.name
@@ -494,6 +516,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
         allowed_tools=_tools(entry.get("allowed_tools"), name), budgets=_budgets(entry.get("budgets"), name), prices=_prices(entry.get("prices"), name),
         fix_rounds=_count(entry, "fix_rounds", 2, name), round_cap=_count(entry, "round_cap", 3, name), branch_keep_days=_count(entry, "branch_keep_days", 7, name), resume_max=_count(entry, "resume_max", 2, name), max_open=_count(entry, "max_open", 4, name), batch_max=_count(entry, "batch_max", 1, name), batch_age_h=_count(entry, "batch_age_h", 4, name), per_area=per_area, area_limits=area_limits,
         fold_parts=_count(entry, "fold_parts", coord.fold_parts if coord else 3, name), fold_files=_count(entry, "fold_files", 20, name),
+        fold_areas=_fold_areas(entry.get("fold_areas"), name),
         deny_file=_path(entry, "deny_file", base, name) if deny else None,
         report_to=report or (coord.coordinator if coord else None),
         role_env=coord.role_env if coord else None,

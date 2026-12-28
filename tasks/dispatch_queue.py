@@ -181,7 +181,7 @@ def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, f
     slots = sum(1 for r in busy if dispatch_state.takes_slot(r))
     forming = dispatch_batch.forming(records)
     inside = {id(r) for rows in forming.values() for r in rows}
-    by_area = {rows[0].get("area"): (batch, rows) for batch, rows in forming.items()}
+    by_area = {r.get("area"): (batch, rows) for batch, rows in forming.items() for r in rows}
     alone = [r for r in dispatch_state.latest_per_item(records) if id(r) not in inside]
     coming = sum(1 for r in alone if dispatch_state.holds(r, live) and r.get("kind", "task") == "task"
                  and not r.get("pr") and not r.get("report"))

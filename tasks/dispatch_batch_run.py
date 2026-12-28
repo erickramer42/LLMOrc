@@ -7,6 +7,7 @@ from typing import Callable, List, Optional
 
 from tasks import (
     dispatch_batch,
+    dispatch_batch_areas,
     dispatch_batch_rebuild,
     dispatch_batch_text,
     dispatch_fill_holds,
@@ -262,8 +263,10 @@ def settle(cfg: Config, records: List[dict], items: list, hub: Optional[Hub], no
            run: Callable = subprocess.run) -> None:
     """Each batch with no job at work: a member that did not end batched leaves it and goes on as a job of its own on its own
     branch, and a batch that closes gets its pull request for the members before that one. A batch with a member dropped as
-    landed is rebuilt without it first, and a batch pull request has its conflicts with the trunk read for status."""
-    closing = set()
+    landed is rebuilt without it first, and a batch pull request has its conflicts with the trunk read for status. With
+    `dispatch.fold_areas`, batches that are ready to close together get one pull request, and one may wait for another
+    (dispatch_batch_areas)."""
+    closing, ready = set(), []
     dispatch_batch_rebuild.rebuild(cfg, records, say, run)
     for verdict in dispatch_batch.review(records, items, cfg.batch_max, waits, landed=landed, caps=dispatch_fold.caps(cfg), known=known,
                                          per_area=cfg.areas(), admit=admit, age_h=cfg.batch_age_h):
@@ -272,8 +275,10 @@ def settle(cfg: Config, records: List[dict], items: list, hub: Optional[Hub], no
             dispatch_state.write(cfg.state_dir, rec)
             say(f"{rec['item']} left batch {verdict.batch} ({rec['state']}): it goes on as a job of its own on {rec['branch']}")
         if verdict.close and verdict.good and hub is not None:
-            closing.add(verdict.batch)
-            open_pull(cfg, hub, verdict.batch, verdict.good, notify, say, run)
+            ready.append(verdict)
+    for batch, good in dispatch_batch_areas.plan(cfg, records, ready, say, run):
+        closing.add(batch)
+        open_pull(cfg, hub, batch, good, notify, say, run)
     if hub is not None:
         dispatch_fill_holds.clear_batches(cfg, frozenset(closing))
         dispatch_hold_text.drop_except(cfg, frozenset(closing))

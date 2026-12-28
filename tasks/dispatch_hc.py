@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from typing import List, Optional, Set, Union
 
 from agent_tools import person_review, review
-from tasks import dispatch_end, dispatch_state
+from tasks import dispatch_batch_areas, dispatch_end, dispatch_state
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import Hub, HubError, Pull
 
@@ -50,9 +50,10 @@ def posted(cfg: Config, hub: Hub, pull: Pull, rounds: List[dict]) -> List[dict]:
     return [rev for rev in found if not during_a_round(rev, rounds)]
 
 
-def used(records: List[dict], item: str) -> Set[str]:
-    """The review ids the item's rounds already took; a round whose start ended before its client took none."""
-    return {str(i) for r in records if r["item"] == item and dispatch_state.spent(r) for i in r.get("hand_reviews") or []}
+def used(records: List[dict], rec: dict) -> Set[str]:
+    """The review ids the job's rounds already took (for batches closed as one pull request, any member's round on it); a
+    round whose start ended before its client took none."""
+    return {str(i) for r in records if dispatch_batch_areas.same(rec, r) and dispatch_state.spent(r) for i in r.get("hand_reviews") or []}
 
 
 def all_red(fixes: List[dict]) -> bool:
@@ -70,10 +71,10 @@ def fields(cfg: Config, hub: Hub, rec: dict, records: List[dict], fixes: List[di
         pull = hub.view(rec["pr"])
         if rec["safety"] or dispatch_end.is_safety(cfg, pull):
             return SAFETY if alone else {}
-        found = posted(cfg, hub, pull, [r for r in records if r["item"] == rec["item"]])
+        found = posted(cfg, hub, pull, [r for r in records if dispatch_batch_areas.same(rec, r)])
     except (HubError, dispatch_end.ReviewUnread) as exc:
         return f"the hand check could not be read, no round starts from it: {exc}" if alone else {}
-    taken = used(records, rec["item"])
+    taken = used(records, rec)
     fresh = [str(r["id"]) for r in found if r.get("id") is not None and str(r["id"]) not in taken]
     if not fresh:
         why = "each review at the head already started a round" if found else "no review at the head is the hand checker's"
@@ -88,7 +89,7 @@ def fields(cfg: Config, hub: Hub, rec: dict, records: List[dict], fixes: List[di
 
 def due(cfg: Config, hub: Hub, rec: dict, records: List[dict]) -> bool:
     """Whether a posted hand check starts a round on a job blocked at the fix_rounds cap, the one round past it."""
-    fixes = [r for r in records if r["item"] == rec["item"] and r["kind"] == "fix" and not r.get("retry") and not r.get("config")
+    fixes = [r for r in records if dispatch_batch_areas.same(rec, r) and r["kind"] == "fix" and not r.get("retry") and not r.get("config")
              and dispatch_state.spent(r)]
     got = fields(cfg, hub, rec, records, fixes, PERSON)
     return isinstance(got, dict) and bool(got)

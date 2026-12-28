@@ -11,6 +11,7 @@ from typing import Callable, List, Optional
 from agent_tools import build_lock, lane_config, lane_status
 from tasks import (
     context_warn,
+    dispatch_batch_areas,
     dispatch_batch_run,
     dispatch_budget,
     dispatch_cap,
@@ -614,7 +615,7 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
         rec.pop("fix_due_asked", None)
         dispatch_state.write(cfg.state_dir, rec)
     known = {(r["item"], r["round"]): r for r in [*records, *disk]}.values()
-    fixes = [r for r in known if r["item"] == rec["item"] and r["kind"] == "fix" and not r.get("retry") and not r.get("config")
+    fixes = [r for r in known if dispatch_batch_areas.same(rec, r) and r["kind"] == "fix" and not r.get("retry") and not r.get("config")
              and not r.get("merge_main") and dispatch_state.spent(r)]
     capped = dispatch_cap.reached(cfg, list(known), rec["item"])
     scope = _scope(hub, cfg, rec, fixes, extra) if extra and not capped else _past_cap(extra) if extra and capped and asked else {}
@@ -637,11 +638,14 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     except dispatch_end.NotUnarmed as exc:
         return f"no fix job for #{rec['pr']}: {exc}"
     rnd = len(fixes) + 1
-    model = cfg.stepped(rec["model"]) if rnd >= cfg.fix_step_from else rec["model"]
-    first = min((r for r in known if r["item"] == rec["item"]), key=lambda r: r["round"], default=rec)
-    new = dispatch_state.new_record(rec["item"], "fix", rec["text"], model, _raised(first["effort"], rnd),
-                                    rec["safety"], rec["area"], rec["round"] + 1, rec.get("intent"))
+    who = _fold_member(cfg, hub, rec, list(known), problem, scope)
+    model = cfg.stepped(who["model"]) if rnd >= cfg.fix_step_from else who["model"]
+    first = min((r for r in known if r["item"] == who["item"]), key=lambda r: r["round"], default=who)
+    new = dispatch_state.new_record(who["item"], "fix", who["text"], model, _raised(first["effort"], rnd),
+                                    who["safety"], who["area"], who["round"] + 1, who.get("intent"))
     dispatch_state.carry(new, rec)
+    if who is not rec:
+        new["fold"] = who["fold"]
     dispatch_docs.turn_to_code(rec, new)
     new.update(pr=rec["pr"], head=rec["head"], lane=rec["lane"], note=problem, due=problem, prev_worktree=rec.get("worktree"),
                **scope, **hand, **({"fix_asked": True} if asked and not scope else {}))
@@ -650,7 +654,23 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
         return f"no fix job for #{rec['pr']}: {new['note']}"
     on = f" on {model}" if model != rec["model"] else ""
     how = (" as the extra round" if new.get("extra_round") else "") + (" on a posted hand check" if hand else "")
+    how += f" as {who['item']}, whose files hold what is held" if who is not rec else ""
     return f"fix job {rnd} for #{rec['pr']} started{on}{how}: {problem}"
+
+
+def _fold_member(cfg: Config, hub: Hub, rec: dict, known: List[dict], problem: str, scope: dict) -> dict:
+    """The record a fix round starts from: `rec`, or for batches closed as one pull request (ADR-0189) the member whose files
+    hold every item a person named or the review holds; a red or conflicting pull request, or items that cannot be read,
+    stay one job for all."""
+    if not rec.get("fold"):
+        return rec
+    held = [f"{name}:" for name in scope.get("only") or []]
+    if not held and problem.startswith("held"):
+        try:
+            held = dispatch_end.held_items(cfg, hub.view(rec["pr"]))
+        except (HubError, dispatch_end.ReviewUnread):
+            return rec
+    return dispatch_batch_areas.owner(rec, known, held)
 
 
 def _past_cap(extra: dict) -> dict:

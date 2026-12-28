@@ -48,15 +48,25 @@ def forming(records: List[dict]) -> Dict[str, List[dict]]:
 def next_id(records: List[dict], area: str) -> str:
     """<area>-<n>, n one past the highest the records hold for the area, a batch every member left included."""
     pattern = re.compile(re.escape(area) + r"-(\d+)")
-    used = [int(found.group(1)) for rec in records for name in (rec.get("batch"), rec.get("left_batch"))
+    used = [int(found.group(1)) for rec in records for name in (rec.get("batch"), rec.get("left_batch"), was(rec))
             if name and (found := pattern.fullmatch(name))]
     return f"{area}-{max(used, default=0) + 1}"
 
 
+def was(rec: dict) -> Optional[str]:
+    """The batch the record was in before its batch closed with others as one pull request (ADR-0189); None for any other."""
+    return (rec.get("fold") or {}).get("from")
+
+
+def folded(rows: List[dict]) -> bool:
+    """Whether the rows are a set of batches closed as one: it takes no member and waits for nothing but its pull request."""
+    return any(r.get("fold") for r in rows)
+
+
 def joinable(rows: List[dict], batch_max: int, caps: Optional[Caps] = None) -> bool:
-    """Whether a batch takes one more job now: every member ended batched, so no job writes to it, and it has room under
-    batch_max and the fold cap."""
-    return all(r["state"] == DONE for r in rows) and not full(rows, batch_max, caps)
+    """Whether a batch takes one more job now: every member ended batched, so no job writes to it, it has room under
+    batch_max and the fold cap, and it is not a set of batches closed as one."""
+    return all(r["state"] == DONE for r in rows) and not full(rows, batch_max, caps) and not folded(rows)
 
 
 def enter(rec: dict, batch: str, records: List[dict]) -> dict:
@@ -141,7 +151,7 @@ def review(records: List[dict], items: list, batch_max: int, waits: tuple = (),
         left = [r for r in rows if r["state"] != DONE]
         inside = {r["item"] for r in good}
         area = rows[0].get("area")
-        close = bool(left) or full(good, batch_max, caps) or aged(rows, age_h, now)
+        close = bool(left) or full(good, batch_max, caps) or aged(rows, age_h, now) or folded(rows)
         if not close:
             close = not any(i.id not in have and joins(i, batch_max) and i.area == area
                             and startable(i, area, merged, inside, names, busy, per_area, admit) for i in items)
