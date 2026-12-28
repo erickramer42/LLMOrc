@@ -176,14 +176,18 @@ a later round is whether the file test should take a fix in a file the delta cha
 ## M-79: A Screen of Sixteen Local Reviewer Models on Corpus v2
 
 Status: Registered 2026-12-26, before any sample, and amended 2026-12-28 (six models added, owner approval 2026-12-28) after the
-smoke of three models and before any read of the six added. The amending sha is the squash commit of #408. The smoke of three
-models is taken; the rest of the run (the smokes of the other thirteen and the five-per-fixture stage) waits on a GPU night
-window (23:00 to 04:00) after this amendment lands. The design is the one the pull request of `test/corpus-v2-model` (#298)
+smoke of three models and before any read of the six added. The amending sha is the squash commit of #408. A second amendment
+the same day (owner approval 2026-12-28), before any further read, changes when the run may read and takes three smokes again: the
+smokes of all sixteen models and the five-per-fixture stage run whenever the GPU is free, at any hour, after it
+lands, in place of the 23:00 to 04:00 window. The design is the one the pull request of `test/corpus-v2-model` (#298)
 proposed, with n=5 per fixture and the early stop, as the owner decided 2026-12-26. Read so far: the smoke of
-`gemma4-12b-ctx24k`, `gpt-oss:20b` and `qwen3-coder:30b` is taken (9 reads each, unlabeled and unscored); the other seven
-registered models and the six added have no read.
+`gemma4-12b-ctx24k`, `gpt-oss:20b` and `qwen3-coder:30b` was taken (9 reads each, unlabeled and unscored) and its 27 records are
+lost, with only a summary row per read left; the other seven registered models and the six added have no read. Those 27 reads are
+taken again, once, as the three models' smoke: the new reads alone decide their drop and count toward the 45, whatever the
+summaries say, and the lost ones enter no figure.
 Registered: 13f2ac57cd0b282721155e381b5ebe8002031063
 Amended: 1f93c5268afe93b0f2500088da8b5b3b19a1531f
+Amended: pending
 
 Question: does any local model that fits a 12 GB GPU beat laguna-xs-2.1, the current reviewer, on corpus v2 under the combined local
 reader, at a lower wall time? Laguna's baseline is the control below (M-76's records). For scale only,
@@ -230,7 +234,7 @@ Sample, in two stages:
 1. Smoke, 1 first attempt per fixture (9 reads per model). A model is dropped when more than 2 of its 9 reads fail closed, hit the
    `NUM_PREDICT` cap or are refused, or when its median wall time is over 225 s (3 times laguna's 75 s).
 2. Survivors take 5 first attempts per fixture (45 reads, M-72's size); the smoke's reads count toward the 45 as the first
-   attempt per fixture, and no smoke read is dropped or redone. After 3 per fixture
+   attempt per fixture, and no smoke read is dropped or redone, the 27 lost ones named in the Status apart. After 3 per fixture
    (27 reads) a model is stopped when its mean recall over the eleven known bugs is under 0.20 and its false blockers per run are
    over 0.6; otherwise it runs to 45.
 
