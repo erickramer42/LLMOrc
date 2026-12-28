@@ -401,7 +401,9 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
     stuck = {id(r) for r in records if (r["state"] in ("blocked", "stopped", "question") or (r["state"] == "unfinished" and r.get("prepare_stale")))
              and r is dispatch_state.latest(records, r["item"])}
     orphans = {id(r) for r in records if r.get("orphan") and Path(r["orphan"]).exists()}
-    shown = [r for r in records if every or r["state"] in ("running", "unreadable") or id(r) in stuck or id(r) in orphans]
+    due = {id(r) for r in dispatch_retry.fix_due(records)}
+    shown = [r for r in records if every or r["state"] in ("running", "unreadable") or id(r) in stuck or id(r) in orphans
+             or id(r) in due]
     if as_json:
         say(json.dumps([{**r, "age_min": int((now - datetime.fromisoformat(r["started"])).total_seconds() // 60),
                          "restart": dispatch_retry.restart_command(cfg, r) if id(r) in stuck else ""} for r in shown],
@@ -749,12 +751,13 @@ def _runner(cfg: Config, item_id: Optional[str]) -> int:
 
 def pre_fix(cfg: Config, number: int, note: str, hub: Optional[Hub] = None, notify=None, popen: Callable = subprocess.Popen) -> str:
     """`dispatch fix <pr> --note <the pre-read's findings>`, its round marked started_by pre-read; what it said.
-    DispatchError with those words when handle_pull returns 1 (the note was not kept, or the pull request is not a job's),
-    so the send is kept as not posted."""
+    DispatchError with those words when handle_pull returns 1 (the note was not kept, or the pull request is not a job's)
+    or the note was refused (a cap, a moved round: no round started, the start gate did not keep it and no running job
+    holds it), so the send is kept as not posted."""
     said: List[str] = []
     code = handle_pull(cfg, number, said.append, hub, notify, popen,
                        extra={"only": [], "note": note, "by": dispatch_preread.BY}, asked=True)
-    if code:
+    if code or not dispatch_late.taken("; ".join(said)):
         raise DispatchError("; ".join(said) or f"#{number}: dispatch fix --note returned {code}")
     return "; ".join(said)
 

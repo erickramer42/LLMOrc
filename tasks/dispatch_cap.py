@@ -9,7 +9,7 @@ from tasks.dispatch_config import Config
 from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_notify import Notify, notifier
 
-RETAKEN = ("prepare_failed", "prepare_memory", "transient", "fix_due", "fix_due_asked", "queued")
+RETAKEN = ("prepare_failed", "prepare_memory", "transient", "fix_due", "fix_due_asked", "fix_due_note", "queued")
 
 
 def reached(cfg: Config, records: List[dict], item: str) -> bool:

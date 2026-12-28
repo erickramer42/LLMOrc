@@ -26,6 +26,7 @@ from tasks import (
     dispatch_hold,
     dispatch_iso,
     dispatch_job,
+    dispatch_late,
     dispatch_leave,
     dispatch_merge,
     dispatch_pause,
@@ -585,8 +586,23 @@ def _unneeded(cfg: Config, hub: Hub, rec: dict, problem: str) -> Optional[dict]:
 
 
 def start_due(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: Notify, popen: Callable) -> str:
-    """The fix round the start gate refused for this record, tried again; the caller holds the start lock."""
-    return _fix_locked(cfg, hub, rec, records, rec["fix_due"], notify, popen, None, bool(rec.get("fix_due_asked")))
+    """The fix round the start gate refused for this record, tried again with the note kept on it; the caller holds the start
+    lock. A kept note whose pull request merged or closed meanwhile, or that the round refuses, is dropped and said so."""
+    kept = rec.get(dispatch_late.KEPT)
+    if kept:
+        try:
+            state = hub.view(rec["pr"])["state"]
+        except HubError:
+            state = None
+        if state in ("MERGED", "CLOSED"):
+            return dispatch_late.drop(cfg, rec, f"its pull request #{rec['pr']} is {state.lower()}", notify)
+    try:
+        return _fix_locked(cfg, hub, rec, records, rec["fix_due"], notify, popen, None, bool(rec.get("fix_due_asked")))
+    except DispatchError as exc:
+        if not kept:
+            raise
+        rec[dispatch_late.KEPT] = kept
+        return dispatch_late.drop(cfg, rec, str(exc), notify)
 
 
 def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: str, notify: Notify,
@@ -597,6 +613,8 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     fresh = dispatch_state.latest(disk, rec["item"])
     if fresh is not None and fresh["round"] != rec["round"]:
         return f"no fix job for #{rec['pr']}: {rec['item']} moved to round {fresh['round']} {fresh['state']} since round {rec['round']} was read"
+    extra = dispatch_late.gated(rec, extra)
+    asked = asked or bool(extra and extra.get("asked"))
     if problem in MERGEABLE and not extra:
         clean = dispatch_merge.clean(cfg, hub, rec)
         if clean:
@@ -605,21 +623,26 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
         if merged:
             return merged
     waits = start_gate(cfg, disk)
-    if waits and extra:
-        return f"no fix job for #{rec['pr']}: {waits}"
     if waits:
         rec.update(fix_due=problem, fix_due_asked=asked)
+        if extra:
+            dispatch_late.keep(rec, extra, asked)
         dispatch_state.write(cfg.state_dir, rec)
-        return f"no fix job for #{rec['pr']}: {waits}; kept, fill starts it when the gate opens"
-    if rec.pop("fix_due", None):
+        n = (rec.get(dispatch_late.KEPT) or {}).get("notes", 0)
+        noted = f" with its {n} note{'s' if n != 1 else ''}" if n > 1 else " with its note" if extra else ""
+        return f"no fix job for #{rec['pr']}: {waits}; the round{noted} is {dispatch_late.GATED}"
+    if rec.pop("fix_due", None) is not None or rec.pop(dispatch_late.KEPT, None) is not None:
         rec.pop("fix_due_asked", None)
+        rec.pop(dispatch_late.KEPT, None)
         dispatch_state.write(cfg.state_dir, rec)
     known = {(r["item"], r["round"]): r for r in [*records, *disk]}.values()
     fixes = [r for r in known if dispatch_batch_areas.same(rec, r) and r["kind"] == "fix" and not r.get("retry") and not r.get("config")
              and not r.get("merge_main") and dispatch_state.spent(r)]
     capped = dispatch_cap.reached(cfg, list(known), rec["item"])
-    scope = _scope(hub, cfg, rec, fixes, extra) if extra and not capped else _past_cap(extra) if extra and capped and asked else {}
-    settled = None if scope else _unneeded(cfg, hub, rec, problem)
+    by_person = asked and not (extra or {}).get("by")
+    scope = (_scope(hub, cfg, rec, fixes, extra) if extra and not capped
+             else _past_cap(extra) if extra and capped and by_person else {})
+    settled = None if scope or extra else _unneeded(cfg, hub, rec, problem)
     if settled:
         dispatch_end.update(cfg.state_dir, rec, settled)
         return f"#{rec['pr']}: nothing to fix, {rec['state']}"

@@ -74,7 +74,7 @@ def parse(value, queue: str) -> Rule:
         raise PlacesError(f"{at}.env names {{{bad[0]}}}; the placeholders are "
                           f"{', '.join('{' + k + '}' for k in PLACES)}")
     ignore = value.get("ignore", [])
-    if not isinstance(ignore, list) or not all(isinstance(n, str) and n.strip() and not re.search(r"[/\\:]", n)
+    if not isinstance(ignore, list) or not all(isinstance(n, str) and _base(n) and not re.search(r"[/\\:]", n)
                                                for n in ignore):
         raise PlacesError(f'{at}.ignore is a list of process names without a path, such as ["llama-server"]: the '
                           f"processes whose CPU time counts as idle")
