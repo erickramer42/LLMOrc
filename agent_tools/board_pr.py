@@ -135,10 +135,11 @@ def settle_roadmap(proj, number: int, sha: str, run=None) -> list[str]:
 SETTLE_FAILS = (roadmap.RoadmapError, followups.FollowupsError, BoardPrError, OSError, ValueError, KeyError)
 
 
-def apply(path: Path, r: board_check.Rules, edit, drop: bool = False, before_write=None) -> Done:
+def apply(path: Path, r: board_check.Rules, edit, drop: bool = False, before_write=None, root=None, run=None) -> Done:
     """The edit written under the board's lock when the board it leaves breaks no limit and has no shape problem the
-    old board did not (a drop always may: it only shrinks the board); `before_write` runs once the edit is known good and before it is written, and when it raises
-    the board stays as it was; a board write that fails after it is a refusal that keeps what it said."""
+    old board did not, nor, given `root`, a branch it names that git lacks or the trunk holds (a drop always may: it
+    only shrinks the board); `before_write` runs once the edit is known good and before it is written, and when it
+    raises the board stays as it was; a board write that fails after it is a refusal that keeps what it said."""
     try:
         with board_edit.locked(path):
             try:
@@ -153,6 +154,8 @@ def apply(path: Path, r: board_check.Rules, edit, drop: bool = False, before_wri
             if broken:
                 return Done(1, ["refused, board unchanged: over its limits:", *(f"- {x}" for x in broken)])
             fresh = [] if drop else board_check.new_form_problems(text, new, r)
+            if not drop and root is not None:
+                fresh += board_check.new_branch_problems(text, new, r, root, run)
             if fresh:
                 return Done(1, ["refused, board unchanged: board check would refuse it:", *(f"- {x}" for x in fresh)])
             try:

@@ -262,6 +262,19 @@ class CommandTests(ProjectCase):
         self.assertEqual(status, 1)
         self.assertIn("name an existing one", err)
 
+    def test_add_line_and_board_pr_refuse_a_new_branch_board_check_would_refuse_and_keep_an_old_one(self):
+        before = self.board.read_bytes()
+        for args in (("add-line", "--section", "Owner", "- see `fix/gone`"),
+                     ("pr", "603", "opened `fix/gone`", "--section", "Owner")):
+            with self.subTest(args):
+                status, _, err = call("board", *args)
+                self.assertEqual(status, 1)
+                self.assertIn("fix/gone: no such branch here or on origin: drop its line", err)
+                self.assertEqual(self.board.read_bytes(), before)
+        self.write_board(self.lines + ["- old `fix/gone`"])
+        self.assertEqual(call("board", "add-line", "--section", "Owner", "- unrelated")[0], 0)
+        self.assertIn("- unrelated", self.board.read_text(encoding="utf-8"))
+
     def test_an_edit_that_breaks_a_limit_is_refused_and_the_file_is_unchanged(self):
         before = self.board.read_bytes()
         status, _, err = call("board", "session", "s2", "x" * 450)

@@ -177,17 +177,18 @@ def locked(path: Path, wait: float = LOCK_WAIT_S, stale: float = LOCK_STALE_S):
             lock.unlink()
 
 
-def apply(path: Path, r: board_check.Rules, edit, form: bool = False) -> Outcome:
+def apply(path: Path, r: board_check.Rules, edit, form: bool = False, root=None) -> Outcome:
     """The edit written when it adds no broken limit after trimming, and with `form` no shape problem the old board
-    did not have; the file is untouched otherwise."""
+    did not have, nor, given `root`, a branch it names that git lacks or the trunk holds; the file is untouched
+    otherwise."""
     try:
         with locked(path):
-            return _apply(path, r, edit, form)
+            return _apply(path, r, edit, form, root)
     except BlockingIOError as exc:
         return Outcome(1, [f"refused: {exc}: retry"])
 
 
-def _apply(path: Path, r: board_check.Rules, edit, form: bool) -> Outcome:
+def _apply(path: Path, r: board_check.Rules, edit, form: bool, root=None) -> Outcome:
     try:
         text, eol = read(path)
     except OSError:
@@ -202,6 +203,8 @@ def _apply(path: Path, r: board_check.Rules, edit, form: bool) -> Outcome:
     if new is None:
         return Outcome(1, lines + [f"refused: still over {r.max_bytes} bytes, file unchanged"])
     added = sorted(_limits(new, r) - before) + (board_check.new_form_problems(text, new, r) if form else [])
+    if form and root is not None:
+        added += board_check.new_branch_problems(text, new, r, root)
     if added:
         return Outcome(1, lines + ["refused, file unchanged: " + "; ".join(added)])
     if new == text:

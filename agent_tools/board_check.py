@@ -182,9 +182,27 @@ def branch_problems(text: str, r: Rules, root, run=None) -> list[str]:
     """Each branch the board names that git has nowhere, or that the trunk already holds."""
     if not r.branch_pattern:
         return []
+    return _named_problems(sorted(set(re.findall(r.branch_pattern, text))), root, run)
+
+
+def new_branch_problems(old: str, new: str, r: Rules, root, run=None) -> list[str]:
+    """The branch problems of the branches `new` names that `old` did not: a branch the old board already named never
+    blocks an unrelated edit. A git lookup that gives no answer is one problem, so nothing is written on a guess."""
+    if not r.branch_pattern:
+        return []
+    names = sorted(set(re.findall(r.branch_pattern, new)) - set(re.findall(r.branch_pattern, old)))
+    if not names:
+        return []
+    try:
+        return _named_problems(names, root, run)
+    except lane_status.LaneStatusError as exc:
+        return [f"the branches {', '.join(names)} could not be checked: {' '.join(str(exc).split())}"]
+
+
+def _named_problems(names: list[str], root, run) -> list[str]:
     top = lane_status.trunk(root, run)
     out = []
-    for name in sorted(set(re.findall(r.branch_pattern, text))):
+    for name in names:
         ref = f"refs/remotes/origin/{name}"
         if _git(root, ["rev-parse", "-q", "--verify", ref], run) != 0:
             ref = f"refs/heads/{name}"
