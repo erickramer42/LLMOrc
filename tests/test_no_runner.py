@@ -44,6 +44,16 @@ class Rule(unittest.TestCase):
             with self.subTest(given=given):
                 self.assertIs(no_runner.unstarted(given), want)
 
+    def test_a_run_is_not_judged_when_its_failed_jobs_apart_from_a_gate_ran_no_step(self):
+        real = job("tests", "failure", ["failure"])
+        cases = [([STUCK], ["core-macos"]), ([STUCK, GATE, GREEN], ["core-macos"]),
+                 ([STUCK, job("b", "failure")], ["core-macos", "b"]), ([GATE], []), ([GREEN], []), ([], []),
+                 ([STUCK, real], []), ([STUCK, real, GATE], []), ([real], [])]
+        for jobs, want in cases:
+            with self.subTest(jobs=[j["name"] for j in jobs]):
+                self.assertEqual(no_runner.not_judged(jobs), want)
+        self.assertEqual(no_runner.not_judged([STUCK, GATE], gates=()), [])
+
     def test_a_run_whose_only_failure_is_a_job_no_runner_took_is_rerun(self):
         for jobs in ([STUCK], [STUCK, GATE, GREEN], [STUCK, job("b", "failure", id=2), GATE],
                      [STUCK, job("skipped", "skipped")]):

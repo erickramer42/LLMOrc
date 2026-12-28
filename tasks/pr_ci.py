@@ -325,8 +325,9 @@ def _settle(gh: GitHub, waiters: List[dict], branches: Dict[str, List[dict]], no
             pending: Optional[Dict[int, str]] = None,
             flake: Optional["flake_rerun.Flake"] = None) -> Tuple[List[dict], List[Tuple[dict, str]], List[str]]:
     """Each waiter kept, each (waiter, text) to send and each line to log. A
-    failed run whose jobs were all canceled is told once as not judged and
-    waited on; as an attempt of a rerun it is red. A told key is added to told
+    failed run whose jobs were all canceled, or whose failed jobs ran no step
+    (no_runner.not_judged, whatever their conclusion), is told once as not
+    judged and waited on; canceled jobs as an attempt of a rerun are red. A told key is added to told
     and to pending under its waiter's id, for the caller to undo when unsent."""
     told = {} if told is None else told
     pending = {} if pending is None else pending
@@ -352,16 +353,18 @@ def _settle(gh: GitHub, waiters: List[dict], branches: Dict[str, List[dict]], no
             lines.append(f"error: ci: jobs of {_name(w)}: {exc}")
             continue
         failed = {rid: [j["name"] for j in js] for rid, js in jobs.items()}
-        twice = (verdict == RED and undecided(chosen, jobs) and repeated(chosen)
-                 and not all(no_runner.unstarted(j) for js in jobs.values() for j in js))
-        if verdict == RED and undecided(chosen, jobs) and not twice:
+        stuck = verdict == RED and bool(jobs) and all(no_runner.not_judged(js) for js in jobs.values())
+        cancelled = verdict == RED and undecided(chosen, jobs)
+        twice = cancelled and repeated(chosen) and not stuck
+        if (cancelled or stuck) and not twice:
             ids = ",".join(str(r["id"]) for r in chosen)
             key = f"{_name(w)}:{ids}"
             if key not in told:
                 told[key] = 1
                 pending[id(w)] = key
                 names = ", ".join(n for rid in failed for n in failed[rid])
-                outbox.append((w, f"CI {ids} {_name(w)}: jobs canceled, not judged: {names}"))
+                why = "jobs canceled" if cancelled else "no runner took the jobs"
+                outbox.append((w, f"CI {ids} {_name(w)}: {why}, not judged: {names}"))
             if now - _registered(w) < timedelta(hours=WAIT_HOURS):
                 keep.append(w)
                 continue
