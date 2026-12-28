@@ -77,14 +77,12 @@ def record_ref(path: Path) -> str:
 
 
 def read(unit: dict, measure: Measure, now: Callable[[], datetime], records: Path) -> Optional[dict]:
-    """One row: up to ATTEMPTS calls while the window is open, a refused (no JSON list) or failed (no reply) call
-    retried; the record keeps the prompt and every reply. None, with no record, once the GPU guard has closed the
-    window: a call then fails at once without the model."""
+    """One row: up to ATTEMPTS calls, a refused (no JSON list) or failed (no reply) call retried; the record keeps
+    the prompt and every reply. None, with no record, once the GPU guard has closed (a queued build or the run
+    limit): a call then fails at once without the model."""
     system, user = ui_copy_read.SYSTEM, unit["diff"]
     calls, nits, status = [], None, "failed"
     for attempt in range(ATTEMPTS):
-        if attempt and not m67.in_window(now()):
-            break
         if gpu_guard.closed():
             return None
         reply, info = measure(system, user)
@@ -111,26 +109,21 @@ def read(unit: dict, measure: Measure, now: Callable[[], datetime], records: Pat
 def run(out: Path, repo: Optional[str], measure: Measure, now: Callable[[], datetime] = datetime.now,
         fetch: m67.Fetch = m67.git_diff, frame: Callable[[], object] = contextlib.nullcontext,
         dry_run: bool = False, records: Path = RECORDS) -> dict:
-    """Appends one row per diff with no usable row yet (a refused or failed one is read again); stops when the 23:00
-    to 04:00 window closes, or when the GPU guard closes it (a queued build or the run limit), with its reason in
-    gpu_closed and no row for the diff it stopped on. A dry run reads nothing and may run any time; it lists each
-    read left as set/id, and as missing each diff of the pinned REGISTERED sample with neither a usable row nor a
-    read left."""
-    if not dry_run and not m67.in_window(now()):
-        raise SystemExit("ERROR: outside the 23:00 to 04:00 window; run again then")
+    """Appends one row per diff with no usable row yet (a refused or failed one is read again), at any hour the GPU
+    is free; stops when the GPU guard closes (a queued build or the run limit), with its reason in gpu_closed and no
+    row for the diff it stopped on, and a later run resumes from out. A dry run reads nothing; it lists each read
+    left as set/id, and as missing each diff of the pinned REGISTERED sample with neither a usable row nor a read
+    left."""
     have = m67.done_keys(m67.read_rows(out))
     todo = [u for u in units(repo, fetch) if (ARM, u["set"], u["id"], 1) not in have]
     summary = {"reads": len(todo) + sum(k[0] == ARM for k in have), "left": len(todo), "written": 0,
-               "stopped_at_window_end": False, "gpu_closed": None}
+               "gpu_closed": None}
     if dry_run:
         covered = {(u["set"], u["id"]) for u in todo} | {(k[1], k[2]) for k in have if k[0] == ARM}
         return {**summary, "to_read": [f"{u['set']}/{u['id']}" for u in todo],
                 "missing": [f"{s}/{i}" for s, i in REGISTERED if (s, i) not in covered]}
     with frame():
         for unit in todo:
-            if not m67.in_window(now()):
-                summary["stopped_at_window_end"] = True
-                break
             row = read(unit, measure, now, records)
             if row is None:
                 summary["gpu_closed"] = gpu_guard.closed()
@@ -179,10 +172,10 @@ def main(argv=None, measure: Optional[Measure] = None, now: Callable[[], datetim
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out", type=Path, default=OUT)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    go = sub.add_parser("run", help="read each diff once, 23:00 to 04:00 only; resumes from --out")
+    go = sub.add_parser("run", help="read each diff once, whenever the GPU is free; resumes from --out")
     go.add_argument("--repo", required=True, help="a clone of the project, for the real set's diffs")
     go.add_argument("--records", type=Path, default=RECORDS, help="where each read's record goes")
-    go.add_argument("--dry-run", action="store_true", help="print the reads left as set/id and any registered diff missing; read nothing, any hour")
+    go.add_argument("--dry-run", action="store_true", help="print the reads left as set/id and any registered diff missing; read nothing")
     sub.add_parser("score", help="the registered measures and both ship lines, no model")
     args = ap.parse_args(argv)
     if args.cmd == "score":

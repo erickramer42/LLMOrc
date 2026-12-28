@@ -156,12 +156,25 @@ class RunTests(unittest.TestCase):
             return reply, {"error": error, "wall_s": 2.0}
         return measure
 
-    def go(self, measure, now=lambda: NIGHT, records=None):
+    def guarded(self, reads):
+        """A model that answers `reads` calls, then closes the GPU guard as a queued build does and fails."""
+        self.addCleanup(gpu_guard.reset)
+
+        def measure(system, user):
+            self.calls.append(user)
+            if len(self.calls) <= reads:
+                return "[]", {"error": None, "wall_s": 2.0}
+            gpu_guard.close("a build was queued")
+            return "", {"error": f"GPU window closed: {gpu_guard.closed()}"}
+        return measure
+
+    def go(self, measure, now=lambda: DAY, records=None):
         return m83.run(self.out, "repo", measure, now, fetch, records=records or self.dir / "records")
 
     def test_a_fake_run_writes_67_rows_in_m75s_form(self):
         got = self.go(self.model())
-        self.assertEqual((got["written"], got["left"], got["stopped_at_window_end"]), (67, 67, False))
+        self.assertEqual((got["written"], got["left"], got["gpu_closed"]), (67, 67, None))
+        self.assertNotIn("stopped_at_window_end", got)
         rows = m67.read_rows(self.out)
         self.assertEqual(len(rows), 67)
         m75 = m67.read_rows(m67.FIXTURES / "m75_runs.jsonl")[0]
@@ -174,8 +187,9 @@ class RunTests(unittest.TestCase):
         self.assertEqual(len(self.calls), 67)
 
     def test_a_stopped_run_resumes_with_no_row_twice(self):
-        got = self.go(self.model(), now=lambda: NIGHT if len(self.calls) < 30 else DAY)
-        self.assertEqual((got["written"], got["stopped_at_window_end"]), (30, True))
+        got = self.go(self.guarded(30))
+        self.assertEqual((got["written"], got["gpu_closed"]), (30, "a build was queued"))
+        gpu_guard.reset()
         got = self.go(self.model())
         self.assertEqual((got["written"], got["left"]), (37, 37))
         keys = [m67.row_key(r) for r in m67.read_rows(self.out)]
@@ -203,17 +217,8 @@ class RunTests(unittest.TestCase):
         self.assertEqual({r["status"] for r in m67.read_rows(self.out)}, {"failed"})
 
     def test_a_closed_gpu_window_stops_the_run_with_no_row_for_the_diff_it_stopped_on(self):
-        self.addCleanup(gpu_guard.reset)
-
-        def measure(system, user):
-            self.calls.append(user)
-            if len(self.calls) < 5:
-                return "[]", {"error": None, "wall_s": 2.0}
-            gpu_guard.close("a build was queued")
-            return "", {"error": f"GPU window closed: {gpu_guard.closed()}"}
-        got = self.go(measure)
-        self.assertEqual((got["written"], got["gpu_closed"], got["stopped_at_window_end"]),
-                         (4, "a build was queued", False))
+        got = self.go(self.guarded(4))
+        self.assertEqual((got["written"], got["gpu_closed"]), (4, "a build was queued"))
         self.assertEqual(len(self.calls), 5)
         self.assertEqual([r["status"] for r in m67.read_rows(self.out)], ["first"] * 4)
         self.assertEqual(len(list((self.dir / "records").iterdir())), 4)
@@ -230,9 +235,15 @@ class RunTests(unittest.TestCase):
         self.assertTrue((self.dir / row["record_path"]).is_file())
         self.assertEqual(m83.record_ref(m83.RECORDS / "x.json"), str(Path("coach_artifacts") / "x.json"))
 
-    def test_no_read_outside_the_window_and_a_dry_run_reads_nothing(self):
-        with self.assertRaises(SystemExit):
-            self.go(self.model(), now=lambda: DAY)
+    def test_a_read_starts_at_a_daytime_hour_and_at_night_alike(self):
+        for hour in (DAY, NIGHT):
+            self.calls.clear()
+            self.out.unlink(missing_ok=True)
+            got = self.go(self.model(), now=lambda hour=hour: hour)
+            self.assertEqual((got["written"], len(self.calls)), (67, 67), hour)
+        self.assertEqual(len(m67.read_rows(self.out)), 67)
+
+    def test_a_dry_run_reads_nothing(self):
         got = m83.run(self.out, "repo", self.model(), lambda: DAY, fetch, dry_run=True)
         self.assertEqual((got["written"], got["left"], got["missing"]), (0, 67, []))
         self.assertEqual(len(set(got["to_read"])), 67)
@@ -241,7 +252,7 @@ class RunTests(unittest.TestCase):
         self.assertFalse(self.out.exists())
 
     def test_a_dry_run_lists_only_the_reads_left_and_none_missing_after_a_partial_run(self):
-        self.go(self.model(), now=lambda: NIGHT if len(self.calls) < 10 else DAY)
+        self.go(self.guarded(10))
         got = m83.run(self.out, "repo", self.model(), lambda: DAY, fetch, dry_run=True)
         self.assertEqual((got["reads"], got["left"], len(got["to_read"]), got["missing"]), (67, 57, 57, []))
         done = {f"{r['set']}/{r['id']}" for r in m67.read_rows(self.out)}
