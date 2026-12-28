@@ -216,7 +216,7 @@ corpus v2, tuned-on evidence; corpus v3 stays unopened.
 ## M-85: Sonnet Against Opus on Mid-Size LLMOrchestrator Dispatcher Items
 
 Status: Registered 2026-12-28, before any sample. No result yet.
-Registered: pending
+Registered: 704a7f9a77be345754ae63a7dc10913166fb931d
 
 Question: dispatcher items of size S-M and M go to `opus high` by habit. In the job records at registration a finished `opus high` item
 has a median cost of 3.57 USD (90 items) and a `sonnet high` item 1.04 USD (87 items), but the model was chosen by how hard the item
@@ -252,7 +252,7 @@ Twenty items an arm show only a large quality gap, so the result gives the inter
 ## M-86: A Headless Hand Check Beside the Coordinator's
 
 Status: Registered 2026-12-28, before any sample. No result yet.
-Registered: pending
+Registered: 704a7f9a77be345754ae63a7dc10913166fb931d
 
 Question: every pull request into dev is hand-checked by the coordinator's session, whose context is large by the time it reads a diff.
 Does a headless read with a fixed input (the `round --pr` packet, the task, the diff and read-only access to the worktree) find what
