@@ -131,6 +131,12 @@ def outside(argv: List[str], log: str, cwd: str, flags: int, fallback: int, env:
     k32.DeleteProcThreadAttributeList.argtypes = [w.LPVOID]
     k32.CreateProcessW.argtypes = [w.LPCWSTR, w.LPWSTR, w.LPVOID, w.LPVOID, w.BOOL, w.DWORD, w.LPVOID, w.LPCWSTR,
                                    w.LPVOID, w.LPVOID]
+    k32.CreatePipe.argtypes = [ctypes.POINTER(w.HANDLE), ctypes.POINTER(w.HANDLE), w.LPVOID, w.DWORD]
+    k32.WaitForSingleObject.restype = w.DWORD
+    k32.WaitForSingleObject.argtypes = [w.HANDLE, w.DWORD]
+    k32.TerminateProcess.argtypes = [w.HANDLE, w.UINT]
+    k32.PeekNamedPipe.argtypes = [w.HANDLE, w.LPVOID, w.DWORD, w.LPVOID, ctypes.POINTER(w.DWORD), w.LPVOID]
+    k32.ReadFile.argtypes = [w.HANDLE, w.LPVOID, w.DWORD, ctypes.POINTER(w.DWORD), w.LPVOID]
 
     def started(handle) -> Optional[int]:
         stamps = [ctypes.c_ulonglong() for _ in range(4)]
@@ -207,14 +213,7 @@ def _create(k32, w, parent, me, middle: List[str], cwd: str, null, flags: int, e
     class ProcessInfo(ctypes.Structure):
         _fields_ = [("hProcess", w.HANDLE), ("hThread", w.HANDLE), ("dwProcessId", w.DWORD), ("dwThreadId", w.DWORD)]
 
-    k32.CreatePipe.argtypes = [ctypes.POINTER(w.HANDLE), ctypes.POINTER(w.HANDLE), w.LPVOID, w.DWORD]
-    k32.WaitForSingleObject.restype = w.DWORD
-    k32.WaitForSingleObject.argtypes = [w.HANDLE, w.DWORD]
-    k32.TerminateProcess.argtypes = [w.HANDLE, w.UINT]
-    k32.PeekNamedPipe.argtypes = [w.HANDLE, w.LPVOID, w.DWORD, w.LPVOID, ctypes.POINTER(w.DWORD), w.LPVOID]
-    k32.ReadFile.argtypes = [w.HANDLE, w.LPVOID, w.DWORD, ctypes.POINTER(w.DWORD), w.LPVOID]
-
-    text = "".join(f"{k}={v}\0" for k, v in sorted(env.items(), key=lambda kv: kv[0].upper())) + "\0"
+    text ="".join(f"{k}={v}\0" for k, v in sorted(env.items(), key=lambda kv: kv[0].upper())) + "\0"
     block = (ctypes.c_wchar * len(text))(*text)
     line = ctypes.create_unicode_buffer(subprocess.list2cmdline(middle))
     size = ctypes.c_size_t()
