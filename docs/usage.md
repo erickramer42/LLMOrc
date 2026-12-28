@@ -29,10 +29,7 @@ python orchestrator.py --index <repo> --no-llm   # build the context index of th
 python -m tasks profile-init <repo> --name <name>   # draft a profile, its index and its projects.json entry
 ```
 
-Exit status: 0 approved, 1 blockers stand, 2 usage error, 3 no decision
-(a person reviews it). A record goes to `coach_artifacts/`. Another
-codebase takes a profile ([portability_guide.md](portability_guide.md)).
-A reviewer reply takes a median of 83 s on a 12 GB GPU.
+Exit status: 0 approved, 1 blockers stand, 2 usage error, 3 no decision (a person reviews it). A record goes to `coach_artifacts/`. Another codebase takes a profile ([portability_guide.md](portability_guide.md)). A reviewer reply takes a median of 83 s on a 12 GB GPU.
 
 A corpus run names the reviewer model with `LLMORCH_LOCAL_READER_COMBINED=1 python -m eval_harness.corpus
 --manifest docs/fixtures/corpus_v2.json run --fixture all --reviewer-model gpt-oss:20b`; each record stamps it
@@ -161,18 +158,7 @@ which that field requires with a price table
 runs one head's reads on one model in turn, so later ones hit the prompt cache; each ledger
 row carries the call's token counts ([ADR-0130](decisions/task-board-splits.md)).
 
-`"uncopied_route"` in the `pool` entry (`command` with `--max-tokens N`, `model`,
-`prices`, `"estimate_from_prompt": true`, `daily_usd`) reads, while the shadow-only
-mode is on, the heads with no shadow copy through a hosted endpoint under its own day
-cap, never a copied head. A failed route read reopens at once for the next pass;
-a head with two route failures, and every uncopied head once an HTTP 402 or 429
-turns the route off for the local day (one inbox line), go to the pool
-([ADR-0077](decisions/task-board-workers.md#adr-0077-the-pool-can-read-heads-with-no-shadow-copy-through-a-side-route)).
-`merge-review` reads each merged commit once through that route's command and
-model, whatever the shadow-only mode, under `"merge_review": {"daily_usd": 5}`
-in the `pool` entry, its own ledger key; it posts nothing, keeps a record per
-merge and a dated digest, and sends one inbox line when it finds anything
-([ADR-0080](decisions/task-board-workers.md#adr-0080-each-commit-merged-to-the-main-line-gets-one-cold-read-through-the-side-route)).
+`"uncopied_route"` in the `pool` entry (`command` with `--max-tokens N`, `model`, `prices`, `"estimate_from_prompt": true`, `daily_usd`) reads, while the shadow-only mode is on, the heads with no shadow copy through a hosted endpoint under its own day cap, never a copied head. A failed route read reopens at once for the next pass; a head with two route failures, and every uncopied head once an HTTP 402 or 429 turns the route off for the local day (one inbox line), go to the pool ([ADR-0077](decisions/task-board-workers.md#adr-0077-the-pool-can-read-heads-with-no-shadow-copy-through-a-side-route)). `merge-review` reads each merged commit once through that route's command and model, whatever the shadow-only mode, under `"merge_review": {"daily_usd": 5}` in the `pool` entry, its own ledger key; it posts nothing, keeps a record per merge and a dated digest, and sends one inbox line when it finds anything ([ADR-0080](decisions/task-board-workers.md#adr-0080-each-commit-merged-to-the-main-line-gets-one-cold-read-through-the-side-route)).
 
 Scheduled jobs: each command below prints its job for one OS (`--os windows|linux|macos`, default this one: the task XML and its `schtasks /Create /XML` line, a systemd user service and timer with a crontab line, or a launchd plist) and runs nothing; `--apply` registers it on this machine through `agent_tools/schedule_os.py`, as `services-install` does (ADR-0174). Off Windows `--apply` first writes `~/.config/llmorch/env` (mode 600) with this shell's `PATH` and `LLMORC_GH_TOKEN`, `LLMORCH_PROJECTS_FILE` and `LLMORCH_RECORDS_DIR` when set, over what the file held (a rerun from a shell without the token keeps the stored one; a value with a single quote or a line break is refused): a systemd unit reads it as `EnvironmentFile=`, a crontab line sources it before its command, and a launchd plist carries `PATH` and the two file variables as `EnvironmentVariables`, never the token; off Windows the review account's token falls back to this file, as it falls back to the stored user environment on Windows:
 
