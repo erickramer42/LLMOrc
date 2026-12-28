@@ -194,6 +194,26 @@ class SizeTests(WarnCase):
         self.assertIn("past 100,000", self.call(self.grow(path, 104_000)))
         self.assertIn("past 160,000", self.call(self.grow(path, 163_000)))
 
+    def test_an_unreadable_transcript_between_calls_is_no_compaction(self):
+        self.on()
+        path = self.grow(self.tmp / "t.jsonl", 162_000)
+        self.assertIn("past 160,000", self.call(path))
+        aside = path.rename(self.tmp / "aside.jsonl")
+        path.mkdir()  # trap: a folder in its place passes the stat and fails the read
+        self.assertEqual(self.call(path), "")
+        self.assertEqual(hook.state_of(hook.marker({"session_id": f"{self.tmp.name}-s1"}))["size_said"], [100_000, 160_000])
+        path.rmdir()
+        aside.rename(path)
+        self.assertEqual(self.call(self.grow(path, 163_000)), "")
+        self.assertEqual(context_warn.advance(self.tmp / "gone.jsonl", {"offset": 9, "seen": {"a": 4}, "size": 7}),
+                         (1, 4, {"offset": 9, "seen": {"a": 4}, "size": 7}))
+
+    def test_a_bad_entry_of_any_kind_gives_no_marks_and_the_hook_returns_0(self):
+        self.on()
+        for exc in (TypeError("always"), AttributeError("projects"), KeyError("profile")):
+            with mock.patch.object(hook.projects, "load_project", side_effect=exc):
+                self.assertEqual(hook.size_marks(Namespace(project="demo", projects_file=self.projects)), ())
+
     def test_a_half_written_last_line_is_sized_once_its_newline_lands(self):
         self.on()
         path = self.grow(self.tmp / "t.jsonl", 50_000)
@@ -261,6 +281,34 @@ class DigestTests(WarnCase):
         self.assertIn("coordinator demo lane1: 2 messages", health_digest.message([], datetime(2026, 12, 28), found))
         self.configure()
         self.assertEqual(health_digest.coordinator_lines(self.projects), [])
+
+    def lead(self, folder, name="lead"):
+        rows_in = [json.dumps({"type": "agent-name", "agentName": "lane1"}),
+                   json.dumps({"type": "assistant", "message": {"id": "a", "usage": {"cache_read_input_tokens": 1000}}})]
+        (folder / f"{name}.jsonl").write_text("\n".join(rows_in) + "\n", encoding="utf-8")
+
+    def test_a_transcript_gone_since_the_glob_is_left_out_and_a_failed_lookup_drops_only_its_line(self):
+        folder = self.tmp / "sessions"
+        folder.mkdir()
+        self.lead(folder)
+        self.configure(task_tokens={"transcripts": [str(folder)]})
+        real = health_digest.lane_session.glob.glob
+        with mock.patch.object(health_digest.lane_session.glob, "glob", lambda p: real(p) + [str(folder / "gone.jsonl")]):
+            self.assertEqual(len(health_digest.coordinator_lines(self.projects)), 1)
+        with mock.patch.object(health_digest.lane_session, "transcript_files", side_effect=PermissionError("locked")):
+            self.assertEqual(health_digest.coordinator_lines(self.projects), [])
+
+    def test_the_coordinator_is_found_past_the_newest_sixty_transcripts(self):
+        folder = self.tmp / "sessions"
+        folder.mkdir()
+        self.lead(folder)
+        os.utime(folder / "lead.jsonl", (1_000_000, 1_000_000))
+        for n in range(health_digest.lane_session.FILES_READ + 5):
+            (folder / f"job{n}.jsonl").write_text("\n".join([json.dumps({"type": "agent-name", "agentName": "lane2"})] + rows(1)) + "\n",
+                                                  encoding="utf-8")
+        self.configure(task_tokens={"transcripts": [str(folder)]})
+        self.assertEqual(health_digest.coordinator_lines(self.projects),
+                         ["demo lane1: 1 messages, 1,000 cache-read tokens per message, 1,000 tokens in its last message's context"])
 
 
 class DispatchTests(WarnCase):

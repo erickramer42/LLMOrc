@@ -39,12 +39,12 @@ def said_of(state: dict, key: str = "said") -> List[int]:
 
 def size_marks(ns) -> Tuple[int, ...]:
     """The project's context size marks for an interactive session; none under a dispatcher job, which keeps its turn marks
-    alone, and none when the profile's value is bad (a warning hook never stops a call)."""
+    alone, and none when the entry or the profile's value is bad, whatever it raises (a warning hook never stops a call)."""
     if job_guard.in_job():
         return ()
     try:
         return context_warn.size_marks(projects.load_project(ns.project, common.projects_file(ns)).profile)
-    except (ProjectError, ValueError, OSError):
+    except Exception:  # trap: any error here is a bad entry or profile, and the hook must still return 0
         return ()
 
 

@@ -20,11 +20,12 @@ def message_size(use: dict) -> int:
 
 
 def advance(path: Path, state: Optional[dict] = None) -> Tuple[int, int, dict]:
-    """(turns, cache-read tokens, the state to hand back next time, whose "size" is the last message's context): reads only the complete lines appended since state's byte offset, and starts over when the file got shorter. A turn is one API message however many rows repeat it, a helper's rows are not the context's."""
+    """(turns, cache-read tokens, the state to hand back next time, whose "size" is the last message's context): reads only the complete lines appended since state's byte offset, and starts over when the file got shorter; a read that fails hands the given state back unchanged. A turn is one API message however many rows repeat it, a helper's rows are not the context's."""
     state = state if isinstance(state, dict) else {}
     seen = state.get("seen") if isinstance(state.get("seen"), dict) else {}
     offset = state.get("offset") if isinstance(state.get("offset"), int) else 0
     last = state.get("size") if isinstance(state.get("size"), int) else 0
+    kept = (len(seen), sum(seen.values()), {"offset": offset, "seen": dict(seen), "size": last})
     try:
         size = path.stat().st_size
         if size < offset or offset < 0:
@@ -33,7 +34,7 @@ def advance(path: Path, state: Optional[dict] = None) -> Tuple[int, int, dict]:
             handle.seek(offset)
             chunk = handle.read()
     except OSError:
-        return 0, 0, {"offset": 0, "seen": {}, "size": 0}
+        return kept  # trap: a failed read is not a fall in size; a reset here would say the size marks again
     end = chunk.rfind(b"\n") + 1  # trap: a half-written last line waits for the next call
     seen = dict(seen)
     for raw in chunk[:end].splitlines():

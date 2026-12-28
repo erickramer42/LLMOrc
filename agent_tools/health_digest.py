@@ -177,7 +177,9 @@ def changed(entries: List[Entry], state: dict) -> List[tuple]:
 
 def coordinator_lines(projects_file: Path) -> List[str]:
     """One line per project with a coordinator and transcript folders (task_tokens.transcripts): the newest session named as its
-    coordinator, its messages, cache-read tokens per message and last message's context, by the context warning's reader."""
+    coordinator, searched over every transcript there, newest first, and stopping at the first, with its messages, cache-read tokens
+    per message and last message's context, by the context warning's reader. No line when no session has the name or it has no
+    messages, and none for a project whose transcripts cannot be read (an added line never stops the digest)."""
     try:
         found = json.loads(Path(projects_file).read_text(encoding="utf-8")).get("projects", {})
     except (OSError, ValueError, AttributeError):
@@ -190,9 +192,12 @@ def coordinator_lines(projects_file: Path) -> List[str]:
         folders = tokens.get("transcripts") if isinstance(tokens, dict) else None
         if not isinstance(who, str) or not isinstance(folders, list):
             continue
-        path = next((p for p in lane_session.transcript_files([f for f in folders if isinstance(f, str)])
-                     if lane_session.session_name(p).replace("-", "") == who), None)
-        turns, cache, read = context_warn.advance(path) if path else (0, 0, {})
+        try:
+            path = next((p for p in lane_session.transcript_files([f for f in folders if isinstance(f, str)], limit=None)
+                         if lane_session.session_name(p).replace("-", "") == who), None)
+            turns, cache, read = context_warn.advance(path) if path else (0, 0, {})
+        except OSError:
+            continue
         if turns:
             out.append(f"{name} {who}: {turns} messages, {cache // turns:,} cache-read tokens per message, "
                        f"{read.get('size', 0):,} tokens in its last message's context")
