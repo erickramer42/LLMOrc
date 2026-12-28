@@ -1,12 +1,16 @@
 """Tests of the outcome report: each part's figures from fixed inputs, a part that cannot be read never shown as zero, the stored row and its change, and the weekly job's plans."""
 
 import clean_env  # noqa: F401  # isort: skip
+import contextlib
+import io
 import json
 import sys
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -340,8 +344,12 @@ class ReportTest(unittest.TestCase):
         lines = outcome_report.change_lines(later, again)
         self.assertIn("  cost.job_item.median_usd: 1.000 -> 3.000 (+2.000)", lines)
         self.assertTrue(any("time.total.median_h" in line and "unread in one" in line for line in lines))
-        self.assertEqual(outcome_report.change_lines(first, None), ["Change: no earlier stored row to compare with"])
+        self.assertEqual(outcome_report.change_lines(first, None), [
+            "Change: no stored row of a window of the same length (8.0 days), to within half a day, that ended before this one "
+            "to compare with"])
         self.assertIn("  no figure moved", outcome_report.change_lines(dict(first, key="other"), first))
+        self.assertEqual(first["metrics"]["refused.per_round"], 1.0)
+        self.assertEqual(first["metrics"]["refused.per_round.id.job-own-branch"], 1.0)
 
     def test_a_scope_or_rule_with_no_count_in_a_read_part_is_zero_and_in_an_unread_part_is_unread(self):
         def row(metrics, **ok):
@@ -356,18 +364,95 @@ class ReportTest(unittest.TestCase):
         text = "\n".join(outcome_report.change_lines(unread, old))
         self.assertIn("fix_commits.share.dispatch: 0.500 -> n/a (unread in one of the two)", text)
         self.assertIn("refused.id.r1: 3.000 -> n/a (unread in one of the two)", text)
+        old["metrics"].update({"refused.per_round": 0.5, "refused.per_round.id.r1": 0.5})
+        read["metrics"]["refused.per_round"] = 0.0
+        self.assertIn("  refused.per_round.id.r1: 0.500 -> 0.000 (-0.500)", outcome_report.change_lines(read, old))
+        no_rounds = row({"refused.total": 0, "refused.per_round": None}, scope=True, refused=True)
+        self.assertIn("refused.per_round.id.r1: 0.500 -> n/a (unread in one of the two)",
+                      "\n".join(outcome_report.change_lines(no_rounds, old)))
 
-    def test_rows_replace_the_same_window_and_compare_with_another(self):
+
+def window_row(key, start, hours, generated=None, **metrics):
+    return {"key": key, "project": "p", "since": start.isoformat(), "until": (start + timedelta(hours=hours)).isoformat(),
+            "generated": (generated or start + timedelta(hours=hours)).isoformat(), "metrics": metrics, "parts": {}}
+
+
+class StoreTest(unittest.TestCase):
+    WEEK = window_row("week", UNTIL - timedelta(days=14), 168, **{"refused.total": 4, "refused.per_round": 0.5,
+                                                                  "refused.id.job-own-branch": 4,
+                                                                  "refused.per_round.id.job-own-branch": 0.5})
+    DAY = window_row("day", UNTIL - timedelta(days=2), 24, generated=UNTIL - timedelta(hours=1), **{"refused.total": 1})
+
+    @staticmethod
+    def lines(*rows):
+        return "".join((r if isinstance(r, str) else json.dumps(r)) + "\n" for r in rows)
+
+    def run_main(self, path):
+        parts = ReportTest.build(None, good_got())
+        args = cli_parser.build_parser()[0].parse_args(["outcome-report", "--project", "p", "--since", "7d", "--store", str(path),
+                                                        "--json"])
+        out = io.StringIO()
+        with mock.patch.object(outcome_report.review, "project", return_value=SimpleNamespace(name="p")), \
+                mock.patch.object(outcome_report, "gather", return_value=good_got()), \
+                mock.patch.object(outcome_report, "build", return_value=parts), contextlib.redirect_stdout(out):
+            code = outcome_report.main(args, now=UNTIL)
+        return code, json.loads(out.getvalue())
+
+    def test_a_store_that_cannot_be_read_stays_whole_and_nothing_is_compared(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "p.jsonl"
+            path.write_text(self.lines(self.WEEK, self.DAY), encoding="utf-8")
+            before = path.read_bytes()
+            locked = mock.Mock(side_effect=PermissionError("the file is locked"))
+            with mock.patch.object(Path, "read_text", locked), mock.patch.object(Path, "read_bytes", locked):
+                code, got = self.run_main(path)
+            self.assertEqual(code, 0)
+            self.assertEqual(path.read_bytes(), before)
+            self.assertEqual(got["change"], ["Change: the stored rows cannot be read, so nothing is compared and the row is not "
+                                             "stored: the file is locked"])
+
+    def test_a_line_that_is_not_a_row_stays_in_the_file_and_is_named(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "p.jsonl"
+            path.write_text(self.lines(self.WEEK, "garbage {", self.DAY), encoding="utf-8")
+            path.write_bytes(path.read_bytes() + b"\xff\xfe\n")
+            _, got = self.run_main(path)
+            kept = path.read_bytes().splitlines()
+            self.assertEqual(kept[1:4:2], [b"garbage {", b"\xff\xfe"])
+            self.assertEqual([json.loads(kept[i])["key"] for i in (0, 2, 4)], ["week", "day", f"{UNTIL - timedelta(days=7):%Y-%m-%d}..{UNTIL:%Y-%m-%d}"])
+            self.assertIn(f"  line 2 of {path} is not a stored row and stays as it is: 'garbage {{'", got["change"])
+            self.assertTrue(any(line.startswith(f"  line 4 of {path} is not a stored row") for line in got["change"]))
+
+    def test_the_change_is_from_a_window_of_the_same_length_and_reads_the_refusal_rate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "p.jsonl"
+            path.write_text(self.lines(self.WEEK, self.DAY), encoding="utf-8")
+            _, got = self.run_main(path)
+            self.assertTrue(got["change"][0].startswith(f"Change since the row of {self.WEEK['since'][:10]} to "))
+            self.assertIn("  refused.per_round: 0.500 -> 1.000 (+0.500)", got["change"])
+            self.assertIn("  refused.per_round.id.job-own-branch: 0.500 -> 1.000 (+0.500)", got["change"])
+            path.write_text(self.lines(self.DAY), encoding="utf-8")
+            _, got = self.run_main(path)
+            self.assertEqual(got["change"][0], "Change: no stored row of a window of the same length (7.0 days), to within half a "
+                                               "day, that ended before this one to compare with")
+
+    def test_prior_is_the_last_to_end_of_the_same_length_to_within_half_a_day_that_ended_before(self):
+        now = window_row("now", UNTIL - timedelta(days=7), 168)
+        rows = [window_row("old", UNTIL - timedelta(days=21), 168), window_row("near", UNTIL - timedelta(days=14), 179),
+                window_row("far", UNTIL - timedelta(days=13), 181), window_row("after", UNTIL - timedelta(days=6), 168),
+                window_row("day", UNTIL - timedelta(days=1), 12), dict(now, generated="z"), {"key": "bad", "since": "x", "metrics": {}}]
+        self.assertEqual(outcome_report.prior_row(rows, now)["key"], "near")
+        self.assertIsNone(outcome_report.prior_row(rows[2:], now))
+
+    def test_a_missing_store_starts_empty_and_a_row_replaces_one_of_its_window(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "x" / "p.jsonl"
-            one = {"key": "a", "generated": "1", "metrics": {}}
-            two = {"key": "b", "generated": "2", "metrics": {}}
-            outcome_report.write_rows(path, [one, two])
-            path.write_text(path.read_text(encoding="utf-8") + "garbage\n", encoding="utf-8")
-            rows = outcome_report.read_rows(path)
-            self.assertEqual([r["key"] for r in rows], ["a", "b"])
-            self.assertEqual(outcome_report.prior_row(rows, "b")["key"], "a")
-            self.assertIsNone(outcome_report.prior_row([two], "b"))
+            row = window_row("k", SINCE, 24)
+            self.assertTrue(outcome_report.record(path, row)[0].startswith("Change: no stored row"))
+            outcome_report.record(path, dict(row, generated="later"))
+            self.assertEqual([json.loads(line)["generated"] for line in path.read_bytes().splitlines()], ["later"])
+            outcome_report.record(path, dict(row, key="other"), store=False)
+            self.assertEqual(len(path.read_bytes().splitlines()), 1)
 
 
 class InstallTest(unittest.TestCase):

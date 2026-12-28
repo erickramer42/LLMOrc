@@ -1,9 +1,9 @@
-"""The weekly outcome report: quality, time and tokens per merged pull request from job records, stream logs, session transcripts, git and gh, one page and one stored JSON row, with the change from the last stored row (ADR-0195)."""
+"""The weekly outcome report: quality, time and tokens per merged pull request from job records, stream logs, session transcripts, git and gh, one page and one stored JSON row, with the change from the last stored row of a window of the same length (ADR-0195)."""
 
 import json
 import os
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -204,60 +204,87 @@ def store_path(project: str) -> Path:
     return records_dir() / "outcome_report" / f"{project}.jsonl"
 
 
-def read_rows(path: Path) -> List[dict]:
+def read_lines(path: Path) -> List[bytes]:
+    """The store's lines as they are; a missing file has none, and any other read error raises OSError."""
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError:
+        return path.read_bytes().splitlines()
+    except FileNotFoundError:
         return []
-    rows = []
-    for line in lines:
-        try:
-            row = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(row, dict) and "key" in row and isinstance(row.get("metrics"), dict):
-            rows.append(row)
-    return rows
 
 
-def write_rows(path: Path, rows: List[dict]) -> None:
+def as_row(line: bytes) -> Optional[dict]:
+    """The stored row a line holds, or None for a line that is not one."""
+    try:
+        row = json.loads(line.decode("utf-8"))
+    except ValueError:
+        return None
+    return row if isinstance(row, dict) and "key" in row and isinstance(row.get("metrics"), dict) else None
+
+
+def dump(row: dict) -> bytes:
+    return json.dumps(row, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def write_lines(path: Path, lines: List[bytes]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(f".{os.getpid()}.tmp")
-    tmp.write_text("".join(json.dumps(r, sort_keys=True, separators=(",", ":")) + "\n" for r in rows), encoding="utf-8")
+    tmp.write_bytes(b"".join(line + b"\n" for line in lines))
     os.replace(tmp, path)
 
 
-def prior_row(rows: List[dict], key: str) -> Optional[dict]:
-    """The latest stored row of another window."""
-    other = [r for r in rows if r["key"] != key]
-    return max(other, key=lambda r: r.get("generated") or "") if other else None
+HALF_DAY = timedelta(hours=12)
 
 
-COUNTED_KEYS = (("fix_commits.share.", "scope"), ("refused.id.", "refused"))
+def _window(row: dict) -> Optional[Tuple[datetime, datetime]]:
+    since, until = outcome_read.stamp(row.get("since")), outcome_read.stamp(row.get("until"))
+    return (since, until) if since and until and until > since else None
+
+
+def prior_row(rows: List[dict], row: dict) -> Optional[dict]:
+    """The stored row to compare with: of another window of the same length to within half a day that ended before this
+    one, the one that ended last."""
+    mine = _window(row)
+    if mine is None:
+        return None
+    length, same = mine[1] - mine[0], []
+    for other in rows:
+        theirs = _window(other)
+        if (other["key"] != row["key"] and theirs and theirs[1] < mine[1]
+                and abs(theirs[1] - theirs[0] - length) <= HALF_DAY):
+            same.append((theirs[1], str(other.get("generated") or ""), len(same), other))
+    return max(same)[3] if same else None
+
+
+COUNTED_KEYS = (("fix_commits.share.", "scope", None), ("refused.id.", "refused", "refused.total"),
+                ("refused.per_round.id.", "refused", "refused.per_round"))
 
 
 def _figure(row: dict, name: str) -> Optional[float]:
     """A stored figure; a per-scope or per-rule one is only written when its count is not zero, so a missing one is 0 when its
-    part was read and unread when the part was not."""
+    part (and the total it divides) was read and unread when not."""
     value = row["metrics"].get(name)
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
     if value is not None:
-        return value
-    for prefix, part in COUNTED_KEYS:
+        return None
+    for prefix, part, total in COUNTED_KEYS:
         if name.startswith(prefix):
             parts = row.get("parts")
-            if isinstance(parts, dict) and part in parts:
-                read = bool(parts[part].get("ok"))
-            else:
-                read = part == "refused" and row["metrics"].get("refused.total") is not None
-            return 0.0 if read else None
+            known = isinstance(parts, dict) and isinstance(parts.get(part), dict)
+            read = bool(parts[part].get("ok")) if known else total is not None
+            return 0.0 if read and (total is None or row["metrics"].get(total) is not None) else None
     return None
 
 
 def change_lines(row: dict, prior: Optional[dict]) -> List[str]:
-    """The change from the last stored row, one line per figure that moved; a figure unread in either is said so."""
+    """The change from the stored row `prior_row` picks, one line per figure that moved; a figure unread in either is said so."""
     if prior is None:
-        return ["Change: no earlier stored row to compare with"]
-    out = [f"Change since the row of {prior['since'][:10]} to {prior['until'][:10]} (stored {prior['generated'][:16]}):"]
+        mine = _window(row)
+        days = f" ({(mine[1] - mine[0]).total_seconds() / 86400:.1f} days)" if mine else ""
+        return [f"Change: no stored row of a window of the same length{days}, to within half a day, that ended before this one "
+                "to compare with"]
+    out = [f"Change since the row of {str(prior['since'])[:10]} to {str(prior['until'])[:10]} "
+           f"(stored {str(prior.get('generated') or '')[:16]}):"]
     now, then = row["metrics"], prior["metrics"]
     for name in sorted(set(now) | set(then)):
         new, old = _figure(row, name), _figure(prior, name)
@@ -274,6 +301,31 @@ def make_row(proj_name: str, parts: Dict[str, dict], since: datetime, until: dat
     return {"key": f"{since:%Y-%m-%d}..{until:%Y-%m-%d}", "project": proj_name, "since": since.isoformat(timespec="seconds"),
             "until": until.isoformat(timespec="seconds"), "generated": now.isoformat(timespec="seconds"),
             "metrics": calc.metrics(parts), "parts": parts}
+
+
+def _shown(line: bytes) -> str:
+    text = line.decode("utf-8", "replace")
+    return repr(text if len(text) <= 60 else text[:60] + "...")
+
+
+def record(path: Path, row: dict, store: bool = True) -> List[str]:
+    """The change from the stored row to compare with, and the row stored in place of one of the same window. A missing file
+    holds no row; a file that cannot be read stores nothing and compares with nothing, so a failed read never rewrites the
+    rows; a line that is not a row stays in the file as it is and is named."""
+    try:
+        lines = read_lines(path)
+    except OSError as exc:
+        return [f"Change: the stored rows cannot be read, so nothing is compared and the row is not stored: {exc}"]
+    held = [(line, as_row(line)) for line in lines]
+    out = change_lines(row, prior_row([r for _, r in held if r is not None], row))
+    out += [f"  line {n} of {path} is not a stored row and stays as it is: {_shown(line)}"
+            for n, (line, r) in enumerate(held, 1) if r is None]
+    if store:
+        try:
+            write_lines(path, [line for line, r in held if r is None or r["key"] != row["key"]] + [dump(row)])
+        except OSError as exc:
+            out.append(f"the row was not stored: {exc}")
+    return out
 
 
 def install_command(args) -> int:
@@ -309,14 +361,7 @@ def main(args, now: Optional[datetime] = None, run=outcome_read.default_run) -> 
         return 2
     parts = build(gather(proj, since, until, args, run), since, until, run)
     row = make_row(proj.name, parts, since, until, now)
-    path = Path(args.store) if args.store else store_path(proj.name)
-    rows = read_rows(path)
-    changes = change_lines(row, prior_row(rows, row["key"]))
-    if not args.no_store:
-        try:
-            write_rows(path, [r for r in rows if r["key"] != row["key"]] + [row])
-        except OSError as exc:
-            changes.append(f"the row was not stored: {exc}")
+    changes = record(Path(args.store) if args.store else store_path(proj.name), row, store=not args.no_store)
     if args.json:
         print(json.dumps({**row, "change": changes}, indent=1, sort_keys=True))
     else:

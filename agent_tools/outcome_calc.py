@@ -245,7 +245,8 @@ def usage_part(usage: object, own: str = "") -> dict:
 
 
 def metrics(parts: Dict[str, dict]) -> Dict[str, Optional[float]]:
-    """The stored row's numbers, flat; None for a part that could not be read."""
+    """The stored row's numbers, flat; None for a part that could not be read. Refusals are kept as counts and per job round,
+    so a change between windows reads the rate."""
     out: Dict[str, Optional[float]] = {}
     time = parts["time"]
     for name in ("total", "model", "build", "queue", "wait"):
@@ -268,8 +269,12 @@ def metrics(parts: Dict[str, dict]) -> Dict[str, Optional[float]]:
     out["escapes.per_pr"] = parts["escape"].get("per_pr") if parts["escape"].get("ok") else None
     refused = parts["refused"]
     out["refused.total"] = refused["denials"] if refused.get("ok") else None
+    rounds = refused.get("records") if refused.get("ok") else None
+    out["refused.per_round"] = refused["denials"] / rounds if rounds else None
     for rule, count in (refused["ids"].items() if refused.get("ok") else []):
         out[f"refused.id.{rule}"] = count
+        if rounds:
+            out[f"refused.per_round.id.{rule}"] = count / rounds
     out["agent_tools.exit2_share"] = parts["usage"].get("share") if parts["usage"].get("ok") else None
     out["agent_tools.exit2_share_project"] = parts["usage"].get("own_share") if parts["usage"].get("ok") else None
     return out
