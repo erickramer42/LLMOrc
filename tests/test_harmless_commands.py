@@ -269,7 +269,7 @@ class OwnPullRequestBody(unittest.TestCase):
                         "gh pr edit --body-file .dispatch-body.md; gh pr -R o/r edit --title x --body y",
                         "gh pr edit --body-file .dispatch-body.md; gh pr --repo o/r edit --title x --body y",
                         "gh pr edit --body-file .dispatch-body.md && gh pr -R=o/r create --title x --body y",
-                        "gh pr edit --body-file .dispatch-body.md; git rev-parse HEAD",
+                        "gh pr edit --body-file .dispatch-body.md; git checkout main",
                         "gh pr edit --body-file .dispatch-body.md | tee out.txt",
                         "gh pr edit --body-file .dispatch-body.md | tail -3 > out.txt",
                         "gh pr edit --body-file .dispatch-body.md > out.txt",

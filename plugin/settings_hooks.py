@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from typing import Callable, List, NamedTuple, Optional, Tuple
 
-SCRIPTS = ("start_gate", "clear_gate", "deny_commands", "state_check", "ci_inbox", "premise_loop", "root_clutter", "where_hint", "message_shape", "prompt_alert", "model_gate", "context_warn")
+SCRIPTS = ("start_gate", "clear_gate", "deny_commands", "state_check", "ci_inbox", "premise_loop", "root_clutter", "where_hint", "message_shape", "prompt_alert", "model_gate", "context_warn", "job_hook")
 OURS = re.compile(r"plugin/hooks/(" + "|".join(SCRIPTS) + r")\.py\b")
 EDITS = "Bash|PowerShell|Edit|Write|NotebookEdit|MultiEdit"
 SHELLS = "Bash|PowerShell"
@@ -69,6 +69,21 @@ def wanted(llmorch: str, args: str, deny: bool, inbox: bool, python: str = "pyth
         out.append(Hook("SessionStart", None, "ci_inbox", command("ci_inbox")))
         out.append(Hook("Notification", "permission_prompt", "prompt_alert", command("prompt_alert")))
     return out
+
+
+def job_wanted(llmorch: str, args: str, python: str = "python", matcher: str = EDITS) -> List[Hook]:
+    """A dispatcher job's hooks: its tool calls are headless, so the lane gates (start_gate, clear_gate, model_gate,
+    message_shape) are left out, and the rest run as one process per event (plugin/hooks/job_hook.py): the deny rules, the root
+    clutter check and the where hint before a call, the context, premise and state checks after it."""
+    base = llmorch if re.match(r"(/|[A-Za-z]:)", llmorch) else f"{MAIN_ROOT}/{llmorch}"
+
+    def command(script: str, extra: str = "") -> str:
+        return f'{shell_word(python)} -I "{base}/plugin/hooks/{script}.py" {args}{extra}'
+
+    return [Hook("PreToolUse", matcher, "job_hook", command("job_hook", " pre")),
+            Hook("SessionStart", None, "state_check", command("state_check", " --session")),
+            Hook("PostToolUse", None, "job_hook", command("job_hook", " post")),
+            Hook("PostToolUseFailure", SHELLS, "premise_loop", command("premise_loop"))]
 
 
 def read(path: Path) -> dict:
