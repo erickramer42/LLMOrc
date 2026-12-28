@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: write
   contents: write
   pull-requests: write
 
@@ -37,14 +38,15 @@ jobs:
           fi
           sha=$(git rev-parse origin/dev)
           ci=$(gh api "repos/${{ github.repository }}/commits/$sha/check-runs" --jq '[.check_runs[] | select(.name == "ci-ok")] | sort_by(.started_at) | last | .conclusion // "none"')
-          mac=$(gh api "repos/${{ github.repository }}/commits/$sha/check-runs?per_page=100" --jq '[.check_runs[] | select(.name | endswith("core-macos")) | select(.conclusion != "skipped")] | sort_by(.started_at) | last | .conclusion // "none"')
           held=$(gh pr view "$n" --json labels --jq '[.labels[].name] | index("hold") != null')
           if [ "$held" = "true" ]; then
             reason="PR #$n has the hold label"
           elif [ "$ci" != "success" ]; then
             reason="ci-ok on ${sha:0:12} is $ci"
-          elif [ "$mac" != "success" ]; then
-            reason="core-macos on ${sha:0:12} is $mac: gh workflow run macos.yml --ref dev, then run this again"
+          elif ! mac=$(python scripts/release_macos.py "${{ github.repository }}" "$sha"); then
+            reason="$mac"
+          else
+            echo "$mac" >> "$GITHUB_STEP_SUMMARY"
           fi
           if [ -n "$reason" ]; then
             gh pr merge "$n" --disable-auto || true

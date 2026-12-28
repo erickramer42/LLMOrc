@@ -102,10 +102,12 @@ class CiTriggers(unittest.TestCase):
         self.assertIn("persist-credentials: false", text)
         self.assertIn("run: python3 -m tasks.no_runner", text)
 
-    def test_the_release_arm_needs_core_macos_green_at_dev_head(self):
+    def test_the_release_arm_reads_core_macos_through_the_carry_rule_and_may_ask_for_a_run(self):
         text = (WORKFLOWS / "release-pr.yml").read_text(encoding="utf-8")
-        self.assertIn('select(.name | endswith("core-macos"))', text)
-        self.assertIn('elif [ "$mac" != "success" ]; then', text)
+        self.assertIn('elif ! mac=$(python scripts/release_macos.py "${{ github.repository }}" "$sha"); then\n'
+                      '            reason="$mac"\n', text)
+        self.assertNotIn("core-macos", text)
+        self.assertIn("permissions:\n  actions: write\n", text)
 
     def test_pr_text_runs_on_pull_requests_only(self):
         text = (WORKFLOWS / "pr-text.yml").read_text(encoding="utf-8")
