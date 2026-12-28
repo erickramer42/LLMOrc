@@ -118,7 +118,7 @@ The measurements M-70, M-71, M-77 and M-79: each prediction as registered, the r
 - Dispatcher Jobs That Finish Unattended After the Intervention Fixes (M-70)
 - Releasing a Hosted-Supported Blocker From the Hand Check, on M-54's Labels (M-71)
 - The Fixed-Label Drop Test of a Delta Read, Replayed on the Stored Delta Reads (M-77)
-- A Screen of Ten Local Reviewer Models on Corpus v2 (M-79)
+- A Screen of Sixteen Local Reviewer Models on Corpus v2 (M-79)
 
 ## [Measurements 72 and after](measurements-72-on.md)
 

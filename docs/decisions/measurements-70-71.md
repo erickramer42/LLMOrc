@@ -173,19 +173,24 @@ The share is between the 10% and 60% marks, so neither report named in the decis
 `fixed` answer that quotes another file than its blocker's holds 4 drops whose fix may lie in a second file; the next question for
 a later round is whether the file test should take a fix in a file the delta changed.
 
-## M-79: A Screen of Ten Local Reviewer Models on Corpus v2
+## M-79: A Screen of Sixteen Local Reviewer Models on Corpus v2
 
-Status: Registered 2026-12-26, before any sample. The run waits on a GPU night window (23:00 to 04:00) after this entry merges; the
-squash commit on origin/dev that lands this entry is cited on the Registered line below in a follow-up once this lands. The design is the one the pull request of `test/corpus-v2-model` (#298) proposed,
-with n=5 per fixture and the early stop, as the owner decided 2026-12-26. No sample yet.
+Status: Registered 2026-12-26, before any sample, and amended 2026-12-28 (six models added, owner approval 2026-12-28) after the
+smoke of three models and before any read of the six added. The smoke of three models is taken; the rest of the run (the smokes of
+the other thirteen and the five-per-fixture stage) waits on a GPU night window (23:00 to 04:00) after this amendment lands. The
+squash commit on origin/dev that lands this amendment is cited on the Amended line below in a follow-up once it lands; the Registered
+line already holds the commit that landed the entry. The design is the one the pull request of `test/corpus-v2-model` (#298) proposed,
+with n=5 per fixture and the early stop, as the owner decided 2026-12-26. Read so far: the smoke of `gemma4-12b-ctx24k`, `gpt-oss:20b`
+and `qwen3-coder:30b` is taken (9 reads each, unlabeled and unscored); the other seven registered models and the six added have no read.
 Registered: 13f2ac57cd0b282721155e381b5ebe8002031063
+Amended: pending
 
 Question: does any local model that fits a 12 GB GPU beat laguna-xs-2.1, the current reviewer, on corpus v2 under the combined local
 reader, at a lower wall time? Laguna's baseline is the control below (M-76's records). For scale only,
 [M-72](measurements-72-on.md#m-72-the-combined-local-reader-with-flow-facts-and-a-comment-tolerant-quote-match-on-corpus-v2)
 measured laguna at valid share 48.8%, mean recall 0.309 and 0.489 false blockers per run, with a median wall time of 75 s; it
 runs with CPU offload, since its weights (20 GB) do not fit. A model that fits runs faster per sample, so the screen asks which of
-the ten, if any, reaches M-72's ship rule.
+the sixteen, if any, reaches M-72's ship rule.
 
 Models: six already pulled, `laguna-xs-2.1`, `gemma4-12b-ctx24k`, `gpt-oss:20b`, `qwen3-coder:30b`, `qwen3.8` and
 `nemotron-3.5-lightning:30b`, and four 12 GB models pulled 2026-12-26, `mimo-v2.6:9b`, `qwen3.5:9b`, `ministral-3:14b` and
@@ -193,6 +198,17 @@ Models: six already pulled, `laguna-xs-2.1`, `gemma4-12b-ctx24k`, `gpt-oss:20b`,
 cache; the other five offload to CPU (`gpt-oss:20b` 13 GB, `qwen3.8` 17 GB, `qwen3-coder:30b` 18 GB, `laguna-xs-2.1` 20 GB,
 `nemotron-3.5-lightning:30b` 25 GB). The four new models were not in that list when this was registered, so their sizes are not
 recorded here; the run lists them first. [Usage](../usage.md) has the Modelfile step for each new model's 24576 variant, not run.
+
+Added models (amendment, owner approval 2026-12-28), each through a 24576-token Modelfile variant with nothing else set, at the pipeline's own temperature and with the model's default thinking (Qwen4's default level is `high`), so no model gets its own tuning:
+
+1. `qwen4:35b-a3b-q4_K_M` (Ollama library; 36.1 GB; Apache 2.0; released December 2026): 35B with 3B active, plus a 20B n-gram embedding table and a 2B draft head by its [model card](https://huggingface.co/Qwen/Qwen4-35B-A3B).
+2. ThinkingCap-Qwen4-35B-A3B at Q4_K_M ([file](https://huggingface.co/bottlecapai/ThinkingCap-Qwen4-35B-A3B-GGUF); 35.2 GB; Apache 2.0): a finetune of the first whose card claims 29% fewer output tokens on average and 76.7% average accuracy against the base's 77.9%. Ollama refused its two-part file, so the parts (both sha256 equal to the listed ones) were merged with Ollama's own llama-quantize COPY (tensors copied, none requantized) and loaded as `thinkingcap-qwen4-35b:q4_K_M`. A plain GGUF import gets no renderer, parser or sampling defaults, so that tag carries those of `qwen4:35b-a3b-q4_K_M` (RENDERER and PARSER qwen4, top_k 20, top_p 0.95, min_p 0, repeat and presence penalties as there): the two differ by their weights, not by how they are served.
+3. Mellum2.1-12B-A2.5B-Thinking at Q4_K_M ([file](https://huggingface.co/JetBrains/Mellum2.1-12B-A2.5B-Thinking-GGUF); 8.1 GB; Apache 2.0): a coding model with 2.5B active; the only one of the six whose file is under 12 GB.
+4. SWE-Review-30B-A3B at Q4_K_M ([card](https://huggingface.co/Lego-X/SWE-Review-30B-A3B), file from [mradermacher](https://huggingface.co/mradermacher/SWE-Review-30B-A3B-i1-GGUF); 18.6 GB; Apache 2.0): Qwen3-30B-A3B finetuned on 8,914 code review trajectories. Its card describes a reviewer that explores a repository with tools and judges a patch against an issue; here it reads one diff with no tools, so a miss says nothing about its own use.
+5. Nemotron-Labs-Cascade-3-30B-A3B at Q4_K_M ([card](https://huggingface.co/nvidia/Nemotron-Labs-Cascade-3-30B-A3B), file from [bartowski](https://huggingface.co/bartowski/Nemotron-Labs-Cascade-3-30B-A3B-GGUF); 24.7 GB; OpenMDW 1.1): a coding model with 3B active.
+6. `inkling-2-mini:26b-a5b-iq4_NL` (Ollama library; 19 GB by `ollama list` on 2026-12-28; [card](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF); Apache 2.0): a looped mixture of experts, 26.2B with 3.4B active by its card.
+
+All but Mellum2.1 offload weights to system RAM (64 GB since 2026-12-27). A model that Ollama cannot load is listed in the result as not run, with the reason, and no other quant or model takes its place. The prediction, ship rule, control, configuration, two stages, drop rules and selection below stay as registered and apply to the added models. One change, made by this amendment and applying to every model with no read yet: other jobs may use the CPU during the runs, which slows an offloaded model, so the smoke of every model with no read yet (laguna's, the six added models' and the other registered models' with none) records whether other jobs ran, and a drop on the 225 s median alone for a read taken beside other jobs is repeated once with the machine idle before it stands.
 
 Control: the records of
 [M-76](measurements-72-on.md#m-76-the-combined-local-reader-with-a-plain-count-claim-and-gates-that-read-the-base-files-on-corpus-v2)
@@ -233,3 +249,30 @@ model that meets all four is a candidate for the one held-out measurement on cor
 one model goes to that run, the one that meets the ship rule with the highest mean recall; a tie goes to the lowest false blockers
 per run, then to the lowest median wall time. Nothing ships from this entry and the reviewer stays laguna. Otherwise the result lists, per model, the stage it stopped at and why, so a model that failed the smoke on wall time
 and one that failed on recall are told apart.
+
+Prediction for the added models (2026-12-28, before their first read): Qwen4-35B-A3B passes the smoke and reaches 45 reads with mean recall 0.20 to 0.40 and valid share 40 to 60%, and meets the whole ship rule with probability about 0.25. ThinkingCap's mean recall is within 0.08 of Qwen4's at a lower median output token count. Mellum2.1 passes the smoke on wall time with a median under half of laguna's and misses the recall line. SWE-Review misses the recall line, with mean recall within 0.08 of `qwen3-coder:30b`'s. Cascade-3's mean recall is within 0.08 of Qwen4's. Inkling-2-Mini passes the smoke and misses the recall line. At most one of the six meets the whole ship rule. Basis: a prior from model size and the vendors' own cards; a code review result was found only for SWE-Review, on its authors' own benchmark, which is not this task. Sixteen models give chance more tries at the ship rule than ten did; the one held-out run on corpus v3 is what guards against a pass by chance on v2.
+
+Published scores beside ours (owner, 2026-12-28), fixed before the added models' first read, for comparison only: no line, no part in the ship rule or the selection. A published score is for full-precision weights in an agent harness with tools, except the two hosted quantized Bug Hunt Bench copies the table marks (hosted 8-bit for `qwen3.8`, hosted 4-bit for `qwen4:35b-a3b-q4_K_M`); ours is for a 4-bit file reading one diff with no tools, so the levels are not comparable, only the order. Most published scores are the maker's own, so the column is published, not independent. DeepSWE is v1.1 only; SWE-bench (Verified / Pro) is given only where no DeepSWE score was found and never stands in for one. Bug Hunt Bench is planted bugs fixed out of 105, the mean of three runs, read from [its data file](https://bughunt.productcompass.pm/data/benchmark.json) ([author's page](https://bughunt.productcompass.pm), [results](https://github.com/phuryn/bug-hunt-bench/tree/main/results)), all run with one hosted coding-agent client as the harness: an agent with tools finds and fixes bugs in two whole TypeScript repositories and a blind judge scores the diff. The author reports three-run ranges of up to 17 points, so a gap of a few points means nothing. Our columns are filled with the result.
+
+| Model | DeepSWE v1.1 (by; harness; source) | SWE-bench Verified / Pro | Bug Hunt Bench | Our mean recall | Our valid share | Our false blockers per run |
+|---|---|---|---|---|---|---|
+| `laguna-xs-2.1` | none found | 70.9 / 47.6 (maker; [card](https://huggingface.co/poolside/Laguna-XS-2.1)) | none | | | |
+| `gemma4-12b-ctx24k` | none found | none found | none | | | |
+| `gpt-oss:20b` | none found | 52.44 / none (NVIDIA's Nemotron card, not its maker's; [card](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16)) | 0 | | | |
+| `qwen3-coder:30b` | none found | none found | none | | | |
+| `qwen3.8` (27.3B by `ollama show`) | 42.2 (maker; a hosted coding-agent client, the same one Bug Hunt Bench uses, 256K context; [card](https://huggingface.co/Qwen/Qwen3.8-27B)); 49.1 (in Meta's table; mini-swe-agent v2, xhigh; [table](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B)); median 45.65 | | 15 (Alibaba's API, xhigh); 10.7 (hosted 8-bit, Parasail through OpenRouter) | | | |
+| `nemotron-3.5-lightning:30b` | none found | 51.56 / none (maker; [card](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16)) | none | | | |
+| `mimo-v2.6:9b` | none found | 61.1 / 44.6 (maker, the 9B distill; [card](https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Distill-Qwen-9B)) | none | | | |
+| `qwen3.5:9b` | none found | 60.0 / 32.0 (in the MiMo card above, mean of 3); 50.0 / 38.0 (in JetBrains' [Mellum2.1 card](https://huggingface.co/JetBrains/Mellum2.1-12B-A2.5B-Thinking-GGUF)) | none | | | |
+| `ministral-3:14b` | none found | none found | none | | | |
+| `granite4.2:8b` | none found | 47.67 / 19.11 (maker; [card](https://huggingface.co/ibm-granite/granite-4.2-8b)) | none | | | |
+| `qwen4:35b-a3b-q4_K_M` | 61.8 (maker; the score figure on its [card](https://huggingface.co/Qwen/Qwen4-35B-A3B), repeated in NVIDIA's [table](https://huggingface.co/nvidia/Nemotron-Labs-Cascade-3-30B-A3B)); 63.0 (in Meta's table; mini-swe-agent v2, xhigh; [table](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B)); 59.07 +/- 5.32 (BottleCap AI; 4 seeds, the hosted coding-agent client Bug Hunt Bench uses; [card](https://huggingface.co/bottlecapai/ThinkingCap-Qwen4-35B-A3B)); median 61.8 | | 19 (Alibaba's API, xhigh); 15 (hosted 4-bit, DeepInfra through OpenRouter, not our file) | | | |
+| ThinkingCap-Qwen4-35B-A3B | 52.21 +/- 3.64 (maker; 4 seeds, same page and client as its base's 59.07) | | none | | | |
+| Mellum2.1-12B-A2.5B-Thinking | none found | 47.0 / 28.0 (maker; the first of its card's four columns, its own) | none | | | |
+| SWE-Review-30B-A3B | none found | none found | none | | | |
+| Nemotron-Labs-Cascade-3-30B-A3B | 55.4 (maker; harness not stated; [card](https://huggingface.co/nvidia/Nemotron-Labs-Cascade-3-30B-A3B)) | | none | | | |
+| `inkling-2-mini:26b-a5b-iq4_NL` | 48.2 (maker; mini-swe-agent v2.4.6, repeated in other makers' tables; [card](https://huggingface.co/thinkingmachines/Inkling-2-Mini)) | | none | | | |
+
+The values were read against their pages on 2026-12-28. "None found" means no score on the model's own card or, for DeepSWE, among the 69 models of [llm-stats](https://llm-stats.com/benchmarks/deepswe-1.1). The one SWE-bench row for `qwen3.5:9b` holds two values from two parties, 10 points apart on Verified for one model, which shows how far such scores move with the harness.
+
+Reported with no line, beside the table: Spearman's rank correlation of published DeepSWE (a model's median where it has several) with our mean recall, and with our valid share, over the models that have both, with the count of models; under 8 models it is a description and no evidence either way. Five models have a DeepSWE score, so the correlation is over at most 5, under the 8, and is a description only. A model dropped at the smoke has no 45-read recall and is listed apart. Bug Hunt Bench has three models with a score, too few for a rank correlation: the values are shown and none is computed. Prediction (2026-12-28): the correlation with mean recall is positive, 0.2 to 0.7, and ThinkingCap's lower DeepSWE against its base shows up as no difference our 45 reads can resolve.
