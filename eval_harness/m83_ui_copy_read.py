@@ -26,6 +26,12 @@ NOT_READ = ("60", "141")
 ATTEMPTS = 3
 SEEDED_MIN = Fraction(60, 100)
 CLEAN_MAX = 2
+REGISTERED = ([("seeded", f"ui_repeat_{n:02d}") for n in range(1, 11)]
+              + [("seeded", f"ui_boilerplate_{n}") for n in range(11, 21)]
+              + [("clean", f"ui_clean_{n:02d}") for n in range(1, 21)]
+              + [("real", pr) for pr in ("68", "87", "72", "89", "126", "124", "148", "139", "164", "186", "229",
+                                         "234", "262", "276", "304", "323", "358", "362", "382", "395", "397",
+                                         "401", "394", "408", "406", "410", "413")])
 
 Measure = Callable[[str, str], Tuple[str, dict]]
 
@@ -108,7 +114,8 @@ def run(out: Path, repo: Optional[str], measure: Measure, now: Callable[[], date
     """Appends one row per diff with no usable row yet (a refused or failed one is read again); stops when the 23:00
     to 04:00 window closes, or when the GPU guard closes it (a queued build or the run limit), with its reason in
     gpu_closed and no row for the diff it stopped on. A dry run reads nothing and may run any time; it lists each
-    read left as set/id, and as missing each registered diff with neither a usable row nor a read left."""
+    read left as set/id, and as missing each diff of the pinned REGISTERED sample with neither a usable row nor a
+    read left."""
     if not dry_run and not m67.in_window(now()):
         raise SystemExit("ERROR: outside the 23:00 to 04:00 window; run again then")
     have = m67.done_keys(m67.read_rows(out))
@@ -116,10 +123,9 @@ def run(out: Path, repo: Optional[str], measure: Measure, now: Callable[[], date
     summary = {"reads": len(todo) + sum(k[0] == ARM for k in have), "left": len(todo), "written": 0,
                "stopped_at_window_end": False, "gpu_closed": None}
     if dry_run:
-        registered = [(f["set"], f["id"]) for f in fixtures()] + [("real", c["pr"]) for c in real_candidates()]
         covered = {(u["set"], u["id"]) for u in todo} | {(k[1], k[2]) for k in have if k[0] == ARM}
         return {**summary, "to_read": [f"{u['set']}/{u['id']}" for u in todo],
-                "missing": [f"{s}/{i}" for s, i in registered if (s, i) not in covered]}
+                "missing": [f"{s}/{i}" for s, i in REGISTERED if (s, i) not in covered]}
     with frame():
         for unit in todo:
             if not m67.in_window(now()):
@@ -176,7 +182,7 @@ def main(argv=None, measure: Optional[Measure] = None, now: Callable[[], datetim
     go = sub.add_parser("run", help="read each diff once, 23:00 to 04:00 only; resumes from --out")
     go.add_argument("--repo", required=True, help="a clone of the project, for the real set's diffs")
     go.add_argument("--records", type=Path, default=RECORDS, help="where each read's record goes")
-    go.add_argument("--dry-run", action="store_true", help="print the read count; read nothing, any hour")
+    go.add_argument("--dry-run", action="store_true", help="print the reads left as set/id and any registered diff missing; read nothing, any hour")
     sub.add_parser("score", help="the registered measures and both ship lines, no model")
     args = ap.parse_args(argv)
     if args.cmd == "score":

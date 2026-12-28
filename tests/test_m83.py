@@ -247,12 +247,21 @@ class RunTests(unittest.TestCase):
         done = {f"{r['set']}/{r['id']}" for r in m67.read_rows(self.out)}
         self.assertEqual(done & set(got["to_read"]), set())
 
-    def test_a_dry_run_names_a_registered_diff_with_no_row_and_no_read_left(self):
-        dropped = m83.units("repo", fetch)[1:]
-        with mock.patch.object(m83, "units", lambda repo, fetch: dropped):
+    def test_a_dry_run_names_a_registered_diff_lost_from_the_fixture_files(self):
+        first, fixtures = m83.fixtures()[0], m83.fixtures()[1:]
+        last, candidates = m83.real_candidates()[-1], m83.real_candidates()[:-1]
+        with mock.patch.object(m83, "fixtures", lambda: fixtures), \
+                mock.patch.object(m83, "real_candidates", lambda: candidates):
             got = m83.run(self.out, "repo", self.model(), lambda: DAY, fetch, dry_run=True)
-        first = m83.fixtures()[0]
-        self.assertEqual((got["left"], got["missing"]), (66, [f"{first['set']}/{first['id']}"]))
+        self.assertEqual((got["left"], got["missing"]),
+                         (65, [f"{first['set']}/{first['id']}", f"real/{last['pr']}"]))
+
+    def test_the_pinned_sample_is_the_one_the_fixture_files_hold(self):
+        files = [(f["set"], f["id"]) for f in m83.fixtures()] + [("real", c["pr"]) for c in m83.real_candidates()]
+        self.assertEqual(files, m83.REGISTERED)
+        self.assertEqual([s for s, _ in m83.REGISTERED].count("seeded"), 20)
+        self.assertEqual([s for s, _ in m83.REGISTERED].count("clean"), 20)
+        self.assertEqual(len(m83.REGISTERED), 67)
 
 
 class ScoreTests(unittest.TestCase):
