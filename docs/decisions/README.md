@@ -22,6 +22,7 @@ How this repository records decisions, checks its comments and Markdown (size, c
 - A Lane Is Told What Became of a Push Whose Client Died During the Precheck, and the Parity Build Is Capped (0149)
 - A Changed Command-Line File Must Touch Its Doc, Known Gaps Are a Baseline, and the Command Reference Prints on Demand (0153)
 - A Standing Pull Request From Dev to Main Is Kept and Armed by a Nightly Workflow (0173)
+- The macOS Job Runs in Its Own Workflow, Gates Only the Way to Main, and a Job No Runner Took Is Rerun (0190)
 
 ## [Dispatch](dispatch.md)
 

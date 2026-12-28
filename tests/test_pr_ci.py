@@ -324,6 +324,17 @@ class ResultTests(CiTestCase):
                 self.gh.runs = [dict(run(11, 1, conclusion="failure"), run_attempt=2)]
                 self.assertEqual(self.poll(2), [f"sent: CI 11 dev@{SHA[:12]}: red, jobs canceled twice: macos"])
 
+    def test_a_canceled_run_whose_job_no_runner_took_is_never_red(self):
+        stuck = {"id": 501, "name": "core-macos", "status": "completed", "conclusion": "cancelled", "steps": []}
+        said = f"sent: CI 11 dev@{SHA[:12]}: jobs canceled, not judged: core-macos"
+        self.gh.runs, self.gh.jobs = [run(11, 1, conclusion="cancelled")], {11: [stuck]}
+        self.wait()
+        self.assertEqual((self.poll(1), self.gh.reruns, len(self.waiting())), ([said], [], 1))
+        self.gh.runs = [dict(run(11, 1, conclusion="cancelled"), run_attempt=3)]
+        self.assertEqual((self.poll(2), len(self.waiting())), ([], 1))
+        self.gh.runs = [dict(run(11, 1), run_attempt=4)]
+        self.assertEqual(self.poll(3), [f"sent: CI 11 dev@{SHA[:12]}: green"])
+
     def test_an_unfinished_commit_waits_and_asks_again_with_its_etag(self):
         self.gh.runs = [run(11, 1, status="in_progress"), run(12, 2)]
         self.wait()
