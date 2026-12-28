@@ -17,6 +17,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
+from eval_harness import m67_facts_off  # noqa: E402
 from eval_harness import m67_ui_copy as m67  # noqa: E402
 from llmorch import profiles, ui_copy_prompt  # noqa: E402
 
@@ -58,12 +59,10 @@ class RunTests(unittest.TestCase):
         self.dir = Path(tmp.name)
         self.out = self.dir / "runs.jsonl"
         self.seen = []
-        self.facts = []
 
     def measure(self, status_attempt=0, items=("a nit",)):
         def measure(proposal, diff, ctx, header_artifact=False, **kw):
             self.seen.append((os.environ.get(ui_copy_prompt.ENV), diff[:12]))
-            self.facts.append(kw.get("facts"))
             path = self.dir / f"rec{len(self.seen)}.json"
             reply = {"blockers": [], "questions": [], "nits": list(items)}
             entry = {"reviewer": reply, "telemetry": {"reviewer": [{"attempt": status_attempt}]}}
@@ -81,17 +80,6 @@ class RunTests(unittest.TestCase):
         self.assertEqual({s for s, _ in self.seen[:20]}, {None})
         self.assertEqual({s for s, _ in self.seen[20:]}, {"1"})
         self.assertNotIn(ui_copy_prompt.ENV, os.environ)
-
-    def test_both_arms_read_with_the_facts_off_as_registered(self):
-        self.go(self.measure())
-        self.assertEqual(set(self.facts), {False})
-
-    def test_the_combined_setting_keeps_its_own_facts(self):
-        """Under LLMORCH_LOCAL_READER_COMBINED=1 (M-83 reads these units) the read is told nothing, so its pack is
-        the combined one, f11 with the lean facts, and its fingerprint stays as measured."""
-        with mock.patch.object(m67.pack_facts, "LEAN", True):
-            self.go(self.measure())
-        self.assertEqual(set(self.facts), {None})
 
     def test_a_rerun_resumes_and_a_failed_row_runs_again(self):
         self.assertEqual(self.go(self.measure())["written"], 40)
@@ -313,6 +301,31 @@ class FixtureTests(unittest.TestCase):
         rows = m67.candidates()
         self.assertLessEqual(len(rows), 30)
         self.assertTrue(all(r["pr"].isdigit() and r["sha"] for r in rows))
+
+
+class FactsOffRunnerTests(unittest.TestCase):
+    """m67_facts_off reads both arms with the facts off, as registered, and leaves the combined setting's read alone."""
+
+    def read_kwargs(self, lean):
+        calls = []
+        with mock.patch.object(m67_facts_off, "run_round1_review", lambda *a, **kw: calls.append(kw) or {}), \
+                mock.patch.object(m67_facts_off.pack_facts, "LEAN", lean):
+            m67_facts_off.registered_measure()("p", "d", "", header_artifact=False, index_path="i")
+        return calls
+
+    def test_both_arms_read_with_the_facts_off_as_registered(self):
+        self.assertEqual(self.read_kwargs(False), [{"header_artifact": False, "index_path": "i", "facts": False}])
+
+    def test_the_combined_setting_keeps_its_own_facts(self):
+        self.assertEqual(self.read_kwargs(True), [{"header_artifact": False, "index_path": "i"}])
+
+    def test_main_runs_the_registered_runner_with_that_read_and_the_live_frame(self):
+        from llmorch.gpu_run import live_run
+        with mock.patch.object(m67_facts_off.m67_ui_copy, "main", return_value=0) as main, \
+                mock.patch.object(m67_facts_off.pack_facts, "LEAN", False):
+            self.assertEqual(m67_facts_off.main(["score"]), 0)
+        self.assertEqual(main.call_args.args, (["score"],))
+        self.assertEqual(main.call_args.kwargs, {"measure": m67_facts_off.facts_off_review, "frame": live_run})
 
 
 if __name__ == "__main__":

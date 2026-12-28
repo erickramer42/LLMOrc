@@ -263,13 +263,13 @@ class Wiring(unittest.TestCase):
 
     def test_versions_follow_the_flag(self):
         """Unset, blank and 1 give the labels M-81 measured; 0 gives the off ones. The other readers' labels
-        (the MCP server's checkpoint versions, the golden suite's) stay off unless the flag is 1."""
+        (the golden suite's here, the MCP server's in tests_mcp) stay off unless the flag is 1."""
         code = ("import json; from llmorch import debate, pack_facts, retrieval, reviewer_prompt; "
-                "from mcp_server import jobs; "
                 "d = 'diff --git a/core/x.cpp b/core/x.cpp\\n--- a/core/x.cpp\\n+++ b/core/x.cpp\\n@@ -1 +1 @@\\n-a\\n+b\\n'; "
                 "pack = retrieval.build_context_pack(d, {'files': [{'path': 'core/x.cpp', 'purpose': 'x'}]}); "
                 "print(json.dumps([retrieval.PACK_FORMAT_VERSION, reviewer_prompt.PROMPT_VERSION, pack[1]['format_version'], "
-                "jobs.versions()['pack'], jobs.versions()['prompt'], pack_facts.REQUESTED]))")
+                "retrieval.format_version(pack_facts.REQUESTED), reviewer_prompt.prompt_version(pack_facts.REQUESTED), "
+                "pack_facts.REQUESTED]))")
         on = ["f6-diff-facts", "v11.4-marked-intent+diff-facts2", "f6-diff-facts"]
         off = ["f3-diff-authoritative", "v11.4-marked-intent", "f3-diff-authoritative"]
         for flag, expected in ((None, on + off[:2] + [False]), ("", on + off[:2] + [False]),

@@ -15,7 +15,7 @@ from typing import Callable, Dict, Iterator, List, Optional
 from eval_harness.common import m1_hits, parse_blocker, read_input, reviewer_status
 from eval_harness.corpus import MANIFEST_V2 as CORPUS_MANIFEST
 from eval_harness.corpus import REPO_ROOT, load_manifest
-from llmorch import pack_facts, ui_copy_prompt
+from llmorch import ui_copy_prompt
 
 REGISTRATION = "f745ea5"
 FIXTURES = REPO_ROOT / "docs" / "fixtures"
@@ -131,13 +131,7 @@ def units(sets: List[str], repo: Optional[str], fetch: Fetch = git_diff) -> List
 
 
 def sample(unit: dict, arm: str, run: int, measure: Measure) -> dict:
-    """One read; both arms with the pack's computed facts off, as M-67 and M-75 registered them, since the local
-    reader has them on by default since M-81 (the flag is read at import, so the read is told, not the variable).
-    The combined setting (LLMORCH_LOCAL_READER_COMBINED=1, as M-83 reads these units) keeps its own lean facts,
-    so its pack and fingerprint stay as measured: the read is told nothing there."""
-    kwargs = {} if pack_facts.LEAN else {"facts": False}
-    if unit.get("index"):
-        kwargs["index_path"] = unit["index"]
+    kwargs = {"index_path": unit["index"]} if unit.get("index") else {}
     if unit.get("manifest") is not None:
         kwargs["corpus_manifest"] = unit["manifest"]
     with arm_env(arm):
