@@ -325,18 +325,33 @@ def _operands(rest: List[str], values: Set[str]) -> List[str]:
     return paths
 
 
-SCRATCH_TREE = re.compile(r"(?:^|/)\.scratch/[^/]+/[^/]+(?:/|$)")
+def _toplevel(path: str) -> str:
+    """The top of the working tree git finds at path, real and case-folded; empty when git finds none or is slow."""
+    try:
+        done = subprocess.run(["git", "--no-optional-locks", "-C", path, "rev-parse", "--show-toplevel"], capture_output=True,
+                              text=True, timeout=2)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return os.path.normcase(os.path.realpath(done.stdout.strip())) if done.returncode == 0 and done.stdout.strip() else ""
 
 
-def _scratch(where: str) -> bool:
-    """Whether a git command runs in a tree under a job's scratch folder (<worktree parent>/.scratch/<job>/<tree>), a copy
-    the job made to check a test against the parent and removes again: a restore there loses nothing of the job's own work,
-    and a tree outside the folder, or a path that climbs out of it, is not one."""
-    path = os.path.normpath(where).replace("\\", "/")
-    return bool(SCRATCH_TREE.search(path)) and ".." not in path.split("/")
+def _scratch(where: str, job: str) -> bool:
+    """Whether a git command runs in the top of a worktree under this job's own scratch folder (<parent of the job's tree>/
+    .scratch/<the job's tree name>/<tree>), a copy the job made to check a test against the parent and removes again: a
+    restore there loses nothing of the job's own work. A tree outside the folder, a path that climbs out of it, a plain
+    folder, another job's folder and the job's own tree are not one."""
+    if not job or ".." in os.path.normpath(where).replace("\\", "/").split("/"):
+        return False
+    tree = _toplevel(job)
+    if not tree:
+        return False
+    folder = os.path.join(os.path.dirname(tree), os.path.normcase(".scratch"), os.path.basename(tree))
+    found = _toplevel(where)
+    return bool(found) and found != tree and os.path.dirname(found) == os.path.normcase(os.path.normpath(folder)) \
+        and os.path.normcase(os.path.realpath(where)) == found
 
 
-def _discarded(words: List[str], base: str, fresh: Set[str]) -> Optional[Check]:
+def _discarded(words: List[str], base: str, fresh: Set[str], job: str = "") -> Optional[Check]:
     """The check a git command that discards uncommitted work needs, by DISCARDS; a check of no paths in no tree for a
     git command that discards nothing, and None when the command cannot be followed or is never clean."""
     at = _git_at(words, base, fresh)
@@ -349,7 +364,7 @@ def _discarded(words: List[str], base: str, fresh: Set[str]) -> Optional[Check]:
         return Check("", [])
     if form.reads == "never":
         return None
-    if _scratch(where):
+    if _scratch(where, job):
         return Check(where, [], scratch=True)
     if form.reads == "tree":
         return Check(where, [])
@@ -537,6 +552,7 @@ class _Walk:
     def __init__(self, cwd: str, powershell: bool = False, cdpath: bool = False):
         self.powershell, self.cdpath = powershell, cdpath
         self.here: Optional[str] = cwd if cwd and os.path.isdir(cwd) else None
+        self.job = self.here or ""
         self.checks: List[Tuple[str, List[str]]] = []
         self.fresh: Set[str] = set()
         self.kept: Dict[str, str] = {}
@@ -615,7 +631,7 @@ class _Walk:
             self.fresh.clear()
         if not set(DISCARDS) & set(git):
             return True
-        found = _discarded(git, self.here, self.fresh)
+        found = _discarded(git, self.here, self.fresh, self.job)
         if found is None or any(_expands(p) for p in found.paths):
             return False
         if not found.where:

@@ -116,9 +116,25 @@ class ScratchRestoreAndRemove(unittest.TestCase):
         root = Path(cls.tmp.name).resolve()
         cls.tree = (root / "dispatch-demo-0").as_posix()
         cls.parent = (root / ".scratch" / "dispatch-demo-0" / "parent").as_posix()
+        cls.theirs = (root / ".scratch" / "dispatch-other-0" / "parent").as_posix()
         cls.other = (root / "elsewhere").as_posix()
-        for folder in (cls.tree, cls.parent, cls.other):
-            Path(folder).mkdir(parents=True)
+        cls.plain = f"{cls.tree}/.scratch/a/b"
+        cls.beside = (root / ".scratch" / "dispatch-demo-0" / "plain").as_posix()
+        Path(cls.other).mkdir(parents=True)
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run([*git, "init", "-q", cls.tree], check=True, capture_output=True)
+        for name in ("a.py", "tests/a.py", "tasks/x.py"):
+            (Path(cls.tree) / name).parent.mkdir(exist_ok=True)
+            (Path(cls.tree) / name).write_text("x\n", encoding="utf-8")
+        subprocess.run([*git, "-C", cls.tree, "add", "-A"], check=True, capture_output=True)
+        subprocess.run([*git, "-C", cls.tree, "commit", "-q", "-m", "m"], check=True, capture_output=True)
+        for name in ("a.py", "tests/a.py", "tasks/x.py"):
+            (Path(cls.tree) / name).write_text("changed\n", encoding="utf-8")
+        for folder in (cls.parent, cls.theirs):
+            subprocess.run([*git, "-C", cls.tree, "worktree", "add", "-q", "--detach", folder], check=True, capture_output=True)
+        (Path(cls.theirs) / "a.py").write_text("their work\n", encoding="utf-8")
+        Path(cls.plain).mkdir(parents=True)
+        Path(cls.beside).mkdir(parents=True)
         cls.rules = rules_of(EXAMPLE_DENY)
         cls.llmorch = rules_of(PROFILES / "llmorch" / "dispatch-deny.json")
 
@@ -139,7 +155,10 @@ class ScratchRestoreAndRemove(unittest.TestCase):
     def test_a_restore_anywhere_else_stays_refused(self):
         for command in (f"git -C {self.other} restore tests/a.py", f"git -C {self.tree} checkout -- a.py", "git restore tests/a.py",
                         f"git -C {self.parent}/../../elsewhere restore a.py", f"git -C {self.parent}/../../../dispatch-demo-0 restore a.py",
-                        f"git -C {self.tree} checkout HEAD~1 -- tasks/", f"git -C {self.parent} stash drop"):
+                        f"git -C {self.tree} checkout HEAD~1 -- tasks/", f"git -C {self.parent} stash drop",
+                        f"git -C {self.plain} reset --hard", f"git -C {self.plain} clean -f", f"git -C {self.plain} switch -f main",
+                        f"cd {self.plain} && git reset --hard", f"git -C {self.theirs} reset --hard",
+                        f"git -C {self.beside} restore a.py", f"git -C {self.tree} reset --hard"):
             with self.subTest(command=command):
                 self.assertNotEqual(self.restore_ids(command) + [i for i in ids(self.rules, command, cwd=self.tree) if i == "stash-drop"], [])
 
@@ -205,7 +224,8 @@ class OwnPullRequestBody(unittest.TestCase):
 
     def test_a_body_file_edit_of_the_own_pull_request_passes_when_the_text_rules_pass_the_file(self):
         for command in ("gh pr edit --body-file .dispatch-body.md 2>&1 | tail -3", "gh pr edit --body-file=.dispatch-body.md",
-                        f"gh pr edit -F {(self.tree / '.dispatch-body.md').as_posix()}; git rev-parse HEAD"):
+                        f"gh pr edit -F {(self.tree / '.dispatch-body.md').as_posix()} | head -n 5",
+                        "gh pr edit --body-file .dispatch-body.md 2>&1 | tail -3 | head -2"):
             with self.subTest(command=command):
                 self.assertFalse(self.hit(command))
 
@@ -221,7 +241,18 @@ class OwnPullRequestBody(unittest.TestCase):
         for command in ("gh pr edit --body-file bad.md", "gh pr edit --body-file missing.md", "gh pr edit --title t --body-file .dispatch-body.md",
                         "gh pr edit --body x", "gh pr edit --body-file .dispatch-body.md --add-label x", "gh pr create --body-file .dispatch-body.md",
                         "gh pr edit --body-file .dispatch-body.md; gh pr create --body-file bad.md", "gh pr edit 428 --body-file .dispatch-body.md",
-                        "gh pr edit --body-file $F", "gh pr edit --body-file .dispatch-body.md --repo o/r", "gh pr edit --web"):
+                        "gh pr edit --body-file $F", "gh pr edit --body-file .dispatch-body.md --repo o/r", "gh pr edit --web",
+                        "gh pr edit --body-file .dispatch-body.md; gh pr -R o/r edit --title x --body y",
+                        "gh pr edit --body-file .dispatch-body.md; gh pr --repo o/r edit --title x --body y",
+                        "gh pr edit --body-file .dispatch-body.md && gh pr -R=o/r create --title x --body y",
+                        "gh pr edit --body-file .dispatch-body.md; git rev-parse HEAD",
+                        "gh pr edit --body-file .dispatch-body.md | tee out.txt",
+                        "gh pr edit --body-file .dispatch-body.md | tail -3 > out.txt",
+                        "gh pr edit --body-file .dispatch-body.md > out.txt",
+                        "cp bad.md .dispatch-body.md && gh pr edit --body-file .dispatch-body.md",
+                        "cp bad.md .dispatch-body.md; gh pr edit --body-file .dispatch-body.md",
+                        "cd ../other-tree && gh pr edit --body-file .dispatch-body.md",
+                        "cd ../other-tree && gh pr edit --body-file /abs/clean.md"):
             with self.subTest(command=command):
                 self.assertTrue(self.hit(command))
 

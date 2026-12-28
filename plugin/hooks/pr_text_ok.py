@@ -6,9 +6,8 @@ import subprocess
 from pathlib import Path
 from typing import List, Optional
 
-SEPARATOR = re.compile(r"&&|\|\||[;|\n]")
-PR_WRITE = re.compile(r"(?i)\bpr\s+(?:create|edit)\b")
-REDIRECT = re.compile(r"\d*>>?(?:&\d+|\S*)")
+SPLIT = re.compile(r"(&&|\|\||[;|\n])")
+REDIRECT = re.compile(r"2>&1")
 GH_WORD = re.compile(r"(?i)(?:.*[\\/])?gh(?:\.exe)?")
 MAX_BODY = 200_000
 GH_SECONDS = 1.2
@@ -54,26 +53,30 @@ def _text_clean(body: str, repo: str) -> bool:
     return not prose_tells.check_message(body, subject=False, git_comments=False, extra=extra)
 
 
+def _read_after(separator: str, segment: str) -> bool:
+    """Whether a part after the edit only reads its output: a pipe into tail or head with a count and no redirect, no
+    substitution and no file operand."""
+    if separator != "|" or re.search(r"[$`()<>&]", segment):
+        return False
+    words = shlex.split(segment, posix=True)
+    return bool(words) and words[0] in ("tail", "head") and all(re.fullmatch(r"[-+]?[nc]?\d+|-[nc]", w) for w in words[1:])
+
+
 def passes(command: str, cwd: str) -> bool:
-    """Whether every gh pr create or gh pr edit in the command is gh pr edit [N] --body-file F on this job's own pull request
-    (no number: the checked-out branch's; a number: read through gh as that branch's) and the text rules pass F's body. Any
-    other form, an unreadable file, a hit or a fault is false, so the rule that asked refuses as it did."""
-    seen = False
+    """Whether the whole command is gh pr edit [N] --body-file F on this job's own pull request (no number: the checked-out
+    branch's; a number: read through gh as that branch's), the text rules pass F's body, and nothing runs before it (a copy
+    over F, a cd to another tree) or beside it: only a 2>&1 and a pipe into tail or head may follow. Any other form, an
+    unreadable file, a hit or a fault is false, so the rule that asked refuses as it did."""
     try:
-        for segment in SEPARATOR.split(command):
-            if not PR_WRITE.search(segment):
-                continue
-            words = [w for w in shlex.split(segment, posix=True) if not REDIRECT.fullmatch(w)]
-            found = _body_file(words)
-            if found is None:
-                return False
-            number, name = found
-            path = Path(name) if Path(name).is_absolute() else Path(cwd) / name
-            if not path.is_file() or path.stat().st_size > MAX_BODY:
-                return False
-            if (number and not _own(number, cwd)) or not _text_clean(path.read_text(encoding="utf-8"), cwd):
-                return False
-            seen = True
+        parts = SPLIT.split(command.strip())
+        words = [w for w in shlex.split(parts[0], posix=True) if not REDIRECT.fullmatch(w)]
+        found = _body_file(words)
+        if found is None or not all(_read_after(parts[i], parts[i + 1]) for i in range(1, len(parts) - 1, 2)):
+            return False
+        number, name = found
+        path = Path(name) if Path(name).is_absolute() else Path(cwd) / name
+        if not path.is_file() or path.stat().st_size > MAX_BODY:
+            return False
+        return (not number or _own(number, cwd)) and _text_clean(path.read_text(encoding="utf-8"), cwd)
     except Exception:  # trap: any fault (a quote shlex cannot read, a file, the rules) leaves the refusal in force
         return False
-    return seen
