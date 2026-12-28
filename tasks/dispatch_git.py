@@ -8,6 +8,7 @@ from typing import Callable, Tuple
 CONFIG_BUSY = ".git/config: Permission denied"
 CONFIG_TRIES = 4
 CONFIG_WAIT_S = 0.5
+RETRIED = (("worktree", "add"), ("worktree", "remove"))
 
 
 def again(args: Tuple[str, ...]) -> Tuple[str, ...]:
@@ -21,7 +22,7 @@ def call(cwd: Path, args: Tuple[str, ...], run: Callable = subprocess.run) -> su
     run's result comes back, whatever its code."""
     out = run(["git", "-C", str(cwd), *args], capture_output=True, text=True, encoding="utf-8", check=False)
     for attempt in range(1, CONFIG_TRIES):
-        if out.returncode == 0 or args[:1] != ("worktree",) or CONFIG_BUSY not in (out.stderr or ""):
+        if out.returncode == 0 or tuple(args[:2]) not in RETRIED or CONFIG_BUSY not in (out.stderr or ""):
             break
         time.sleep(CONFIG_WAIT_S * attempt)
         args = again(args)

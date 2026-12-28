@@ -121,8 +121,16 @@ class WorktreeAdd(unittest.TestCase):
         self.assertEqual(self.calls[0], self.calls[1])
 
     def test_a_busy_config_on_a_call_that_is_no_worktree_add_or_remove_is_not_retried(self):
-        with self.assertRaises(dispatch_job.Transient):
-            dispatch_job._git(self.root, "fetch", run=lambda args, **kw: completed("", 255, BUSY))
+        for args in (("fetch",), ("worktree", "prune")):
+            with self.subTest(args=args):
+                calls = []
+
+                def run(cmd, calls=calls, **kw):
+                    calls.append(cmd)
+                    return completed("", 255, BUSY)
+                with self.assertRaises(dispatch_job.Transient):
+                    dispatch_job._git(self.root, *args, run=run)
+                self.assertEqual(len(calls), 1)
         self.sleep.assert_not_called()
 
 
