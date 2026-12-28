@@ -13,6 +13,7 @@ RUN_FIX = "write the script to a file with the Write tool and run the file"
 TEST_ROOT = re.compile(r"(?<![\w.-])ctest(?:\.exe)?(?![\w.-])")
 VERIFY_ARGS = re.compile(r"(?<![\w.-])verify\.sh(?![\w.-])([^;&|\n]*)")
 TESTS_REGEX = re.compile(r"""(?:^|\s)(?:-R|--tests-regex)(?:\s+|=)("[^"\n]*"|'[^'\n]*'|[^\s;&|]+)""")
+REDIRECTS = re.compile(r"""("[^"\n]*"|'[^'\n]*')|(?:\d|&)?(?:>>?|<)(?:&\d+|&-|\s*(?:"[^"\n]*"|'[^'\n]*'|[^\s;&|<>]+))""")
 VERIFY = "bash scripts/verify-turn.sh"
 
 
@@ -34,13 +35,13 @@ def script(data: dict) -> str:
 
 
 def verify(data: dict) -> str:
-    """The verify-turn command for the ctest or verify.sh call that was tried."""
+    """The verify-turn command for the ctest or verify.sh call that was tried, its redirects left out (a quoted word kept)."""
     command = str((data.get("tool_input") or {}).get("command") or "")
     ran = TEST_ROOT.search(command)
     if ran:
         pattern = TESTS_REGEX.search(re.split(r"[;&|\n]", command[ran.end():], maxsplit=1)[0])
         return f"run it as {VERIFY} --tests-only" + (f" -R {pattern.group(1)}" if pattern else "")
-    found = VERIFY_ARGS.search(command)
+    found = VERIFY_ARGS.search(REDIRECTS.sub(lambda m: m.group(1) or " ", command))
     args = " ".join((found.group(1) if found else "").split())
     return f"run it as {VERIFY}" + (f" {args}" if args else "") + " (verify.sh itself is refused)"
 

@@ -1,4 +1,4 @@
-"""The one gh pr edit a dispatcher job may run: the body of its own pull request from a file the public text rules pass, alone or with the reads around it a job runs in one call (a cd into its own tree first; a git read, a gh pr view, a ci-wait or a tail after it)."""
+"""The one gh pr edit a dispatcher job may run: the body of its own pull request from a file the public text rules pass, alone or with the reads around it a job runs in one call (a cd into its own tree first; a git read or push, a gh pr view, a ci-wait or a tail after it)."""
 
 import os
 import re
@@ -135,44 +135,48 @@ def _companion(separator: str, segment: str) -> bool:
     if words[0] in ("python", "python3", "py") and words[2:3] == ["ci-wait"] and len(words) > 1 and (
             words[1].replace("\\", "/") == f"{job_hints.ROOT}/scripts/run_tasks.py" or RUNTIME_RUNNER.fullmatch(words[1].replace("\\", "/"))):
         return not re.search(r"[<>$`()]", segment)
-    return deny_narrow.inert(segment, shell_commands.lines(shell_text.read(segment).texts), deny_narrow.GIT_MENTIONS)
+    return deny_narrow.inert(segment, shell_commands.lines(shell_text.read(segment).texts), deny_narrow.GIT_READS | {"push"})
 
 
-def _own_tree(segment: str, cwd: str) -> bool:
-    """Whether the part is a cd into the tree cwd is in (its top or cwd itself), nothing else."""
+def _own_tree(segment: str, cwd: str) -> Optional[str]:
+    """The folder the part reaches when it is a cd into the tree cwd is in (its top or cwd itself), nothing else; None otherwise."""
     words = segment.split()
     if len(words) != 2 or words[0] != "cd" or not cwd:
-        return False
+        return None
     target = words[1].strip("\"'")
     path = target if os.path.isabs(target) or re.match(r"[A-Za-z]:", target) else os.path.join(cwd, target)
-    real = os.path.normcase(os.path.realpath(path))
-    return real in {os.path.normcase(os.path.realpath(cwd)), os.path.normcase(os.path.realpath(_git(cwd, "rev-parse", "--show-toplevel") or cwd))}
+    real = os.path.realpath(path)
+    own = {os.path.normcase(os.path.realpath(cwd)), os.path.normcase(os.path.realpath(_git(cwd, "rev-parse", "--show-toplevel") or cwd))}
+    return real if os.path.normcase(real) in own else None
 
 
-def _edit(parts: List[str], cwd: str) -> Optional[Tuple[int, tuple]]:
-    """(the index of the part that is the edit, its number and body file) when the call is the edit with only a cd into the
-    tree before it; None when there is none, more than one, or anything else before it."""
+def _edit(parts: List[str], cwd: str) -> Optional[Tuple[int, tuple, str]]:
+    """(the index of the part that is the edit, its number and body file, the folder it runs in) when the call is the edit with
+    only a cd into the tree before it, the edit's --repo and body file read from the folder that cd reached; None when there
+    is none, more than one, or anything else before it."""
     from plugin.hooks import deny_narrow
+    reached = _own_tree(parts[0], cwd) if len(parts) > 2 and parts[1] == "&&" else None
     found = []
     for i in range(0, len(parts), 2):
         words = [w for w in shlex.split(deny_narrow.QUIET.sub(" ", parts[i]), posix=True) if not REDIRECT.fullmatch(w)]
-        edit = _body_file(words, cwd)
+        edit = _body_file(words, reached if i and reached else cwd)
         if edit is not None:
             found.append((i, edit))
     if len(found) != 1:
         return None
     i, edit = found[0]
-    if i and not (i == 2 and parts[1] == "&&" and _own_tree(parts[0], cwd)):
+    if i and not (i == 2 and reached):
         return None
-    return i, edit
+    return i, edit, reached if i else cwd
 
 
 def passes(command: str, cwd: str) -> bool:
     """Whether the whole command is gh pr edit [N] --body-file F on this job's own pull request (no number: the checked-out
     branch's; a number: read through gh as that branch's; a --repo only when it is the origin's), the text rules pass F's
     body, and nothing else runs but a cd into this tree before it and, after it, a tail or head of its output, a git read or
-    push, a grep or cat, a gh pr view, checks, status, list or diff, or this runtime's ci-wait. Any other form, an unreadable
-    file, a hit or a fault is false, so the rule that asked refuses as it did."""
+    push, a grep or cat, a gh pr view, checks, status, list or diff, or this runtime's ci-wait. F, the branch and the origin
+    are read from the folder the edit runs in (the one a cd before it reached). Any other form, an unreadable file, a hit or a
+    fault is false, so the rule that asked refuses as it did."""
     try:
         parts = split(command.strip())
         if parts is None:
@@ -180,7 +184,7 @@ def passes(command: str, cwd: str) -> bool:
         found = _edit(parts, cwd)
         if found is None or not all(_companion(parts[i], parts[i + 1]) for i in range(found[0] + 1, len(parts) - 1, 2)):
             return False
-        number, name = found[1]
-        return _body_ok(name, cwd) and (not number or _own(number, cwd))
+        (number, name), base = found[1], found[2]
+        return _body_ok(name, base) and (not number or _own(number, base))
     except Exception:  # trap: any fault (a quote shlex cannot read, a file, the rules) leaves the refusal in force
         return False

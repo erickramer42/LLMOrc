@@ -79,7 +79,9 @@ class WorkingForm(unittest.TestCase):
         for command, want in (("ctest -R '^Frames[.]' --output-on-failure", "bash scripts/verify-turn.sh --tests-only -R '^Frames[.]'"),
                               ("cd build && ctest -j4", "bash scripts/verify-turn.sh --tests-only"),
                               ("ctest --tests-regex Frames", "bash scripts/verify-turn.sh --tests-only -R Frames"),
-                              ("bash scripts/verify.sh --no-cross -R X", "bash scripts/verify-turn.sh --no-cross -R X")):
+                              ("bash scripts/verify.sh --no-cross -R X", "bash scripts/verify-turn.sh --no-cross -R X"),
+                              ("bash scripts/verify.sh -R X 2>&1 | tail -5", "bash scripts/verify-turn.sh -R X (verify.sh"),
+                              ("bash scripts/verify.sh -R 'a>b' > log.txt", "bash scripts/verify-turn.sh -R 'a>b' (verify.sh")):
             with self.subTest(command=command):
                 self.assertIn(want, self.refusal(self.rules, command, str(self.tree)))
 
@@ -106,7 +108,7 @@ class ReadsARuleMisread(unittest.TestCase):
         cls.tmp, cls.tree = tree_with(["a.py"], untracked=["body.md", "other.md"])
         (cls.tree / ".github" / "workflows").mkdir(parents=True)
         (cls.tree / ".github" / "workflows" / "pr-text.yml").write_text("name: PR text\n", encoding="utf-8")
-        cls.rules =rules_of("havne/coordination-deny.json", "llmorch/dispatch-deny.json")
+        cls.rules = rules_of("havne/coordination-deny.json", "llmorch/dispatch-deny.json")
         cfg = make_config(Path(cls.tmp.name), repo=cls.tree)
         cls.gate = deny_rules.load_rules(dispatch_deny.write(cfg, Path(cls.tmp.name) / "deny.json", branch="dispatch/x"))
 
@@ -206,9 +208,28 @@ class ReadsARuleMisread(unittest.TestCase):
                             "gh pr edit --repo p/q --body-file .dispatch-body.md", "gh pr edit 7 --repo p/q --body-file .dispatch-body.md",
                             f"cd {tree}/.. && gh pr edit --body-file .dispatch-body.md", "cd sub && gh pr edit --body-file .dispatch-body.md",
                             "git add -A; gh pr edit --body-file .dispatch-body.md", "gh pr edit --body-file .dispatch-body.md 'a",
-                            "gh pr edit --body-file .dispatch-body.md & gh pr create --body x", "gh pr edit --body-file .dispatch-body.md\\; rm x"):
+                            "gh pr edit --body-file .dispatch-body.md & gh pr create --body x", "gh pr edit --body-file .dispatch-body.md\\; rm x",
+                            "gh pr edit --body-file .dispatch-body.md; git commit -m x", "gh pr edit --body-file .dispatch-body.md && git add -A"):
                 with self.subTest(command=command):
                     self.assertFalse(pr_text_ok.passes(command, tree), command)
+
+    def test_a_body_edit_after_a_cd_to_the_top_reads_the_body_branch_and_origin_from_the_top(self):
+        tmp, top = tree_with(["a.py"])
+        self.addCleanup(tmp.cleanup)
+        (top / "sub").mkdir()
+        sub = (top / "sub").as_posix()
+        at_top = lambda folder: os.path.normcase(os.path.realpath(folder)) == os.path.normcase(str(top))  # noqa: E731
+        text = "Adds a refusal for a push to the trunk.\n\nDocs: none (test only)\n"
+        commands = [f"cd {top.as_posix()} && gh pr edit {rest}--body-file .dispatch-body.md" for rest in ("", "7 --repo o/r ")]
+        with mock.patch.object(pr_text_ok, "_own", side_effect=lambda number, folder: at_top(folder)), \
+                mock.patch.object(pr_text_ok, "_origin", side_effect=lambda folder: "o/r" if at_top(folder) else ""):
+            for holder, want in ((top / "sub", False), (top, True)):
+                for stale in (top, top / "sub"):
+                    (stale / ".dispatch-body.md").unlink(missing_ok=True)
+                (holder / ".dispatch-body.md").write_text(text, encoding="utf-8")
+                for command in commands:
+                    with self.subTest(body=holder.name, command=command):
+                        self.assertEqual(pr_text_ok.passes(command, sub), want)
 
     def test_the_job_gate_clears_a_grep_naming_the_edit_and_still_refuses_the_edit_it_cannot_pass(self):
         self.assertFalse(self.hit("job-pr-text-gate", "grep -rn 'gh pr edit' docs | head -3", self.gate))
@@ -225,11 +246,14 @@ class RootClutterAfterACd(CoordCase):
         (tree / "sub").mkdir()
         self.configure(coordination={"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "scratch_dir": ".scratch"})
         for command in (f"cd {scratch.as_posix()} && printf x > body.md", f"cd {tree.as_posix()}/sub && printf x > notes.md",
-                        f"printf x > {scratch.as_posix()}/body.md", "cd sub && cat a > log.txt", "printf x > sub/notes.md"):
+                        f"printf x > {scratch.as_posix()}/body.md", "cd sub && cat a > log.txt", "printf x > sub/notes.md",
+                        f"(cd {scratch.as_posix()} && printf x > body.md)"):
             with self.subTest(command=command):
                 self.assertEqual(self.run_clutter(command, tree)[0], 0)
         for command in ("printf x > notes.md", f"cd {tree.as_posix()} && printf x > notes.md", "cd sub && cd .. && printf x > draft.txt",
-                        "cd sub; cd ..; printf x > scratch.log", f"cd {scratch.as_posix()}; cd {tree.as_posix()} && printf x > tmp.out"):
+                        "cd sub; cd ..; printf x > scratch.log", f"cd {scratch.as_posix()}; cd {tree.as_posix()} && printf x > tmp.out",
+                        f"(cd {scratch.as_posix()} && true); printf x > notes.md", f"x=$(cd {scratch.as_posix()}; pwd); printf x > notes.md",
+                        f"cd {scratch.as_posix()} && cd - && printf x > notes.md", "cd nothere; printf x > notes.md"):
             with self.subTest(command=command):
                 self.assertEqual(self.run_clutter(command, tree)[0], 2)
         self.assertEqual(self.run_clutter("cd $W && printf x > notes.md", tree)[0], 0)
@@ -243,8 +267,9 @@ class RootClutterAfterACd(CoordCase):
             self.assertEqual(root_clutter.entered(base, "X:/trees/wt/job"), job)
             self.assertEqual(root_clutter.entered(base, "job"), job)
             self.assertEqual(root_clutter.entered(base, "/tmp/nowhere"), base)
-        with mock.patch.object(root_clutter.sys, "platform", "linux"):
-            self.assertEqual(root_clutter.entered("/a", "/b/c"), os.path.abspath("/b/c"))
+        with mock.patch.object(root_clutter.sys, "platform", "linux"), tempfile.TemporaryDirectory() as there:
+            self.assertEqual(root_clutter.entered("/a", there), os.path.abspath(there))
+            self.assertEqual(root_clutter.entered("/a", os.path.join(there, "nothere")), "/a")
 
     def run_clutter(self, command, cwd):
         out, err = io.StringIO(), io.StringIO()
@@ -261,14 +286,15 @@ def starts(hooks, event, tool):
 class OneProcessPerEvent(CoordCase):
     ARGS = "--project demo --projects-file p.json"
 
-    def test_a_job_starts_one_process_before_and_one_after_a_call_and_no_lane_gate(self):
+    def test_a_job_starts_one_process_before_and_one_after_a_call_no_lane_gate_and_the_message_shape_on_a_message(self):
         old = settings_hooks.wanted("/r", self.ARGS, True, False)
         new = settings_hooks.job_wanted("/r", self.ARGS)
         counts = {tool: (len(starts(old, "PreToolUse", tool)), len(starts(old, "PostToolUse", tool)),
                          len(starts(new, "PreToolUse", tool)), len(starts(new, "PostToolUse", tool))) for tool in ("Bash", "Write", "Edit")}
         self.assertEqual(counts, {"Bash": (4, 2, 1, 1), "Write": (4, 2, 1, 1), "Edit": (3, 2, 1, 1)})
-        self.assertEqual(starts(new, "PreToolUse", "SendMessage"), [])
-        for gone in ("start_gate", "clear_gate", "model_gate", "message_shape"):
+        for tool in ("SendMessage", "Agent", "Task"):
+            self.assertEqual(starts(new, "PreToolUse", tool), ["message_shape"], tool)
+        for gone in ("start_gate", "clear_gate", "model_gate"):
             self.assertNotIn(gone, [h.script for h in new])
         self.assertEqual(starts(new, "UserPromptSubmit", ""), [])
 
@@ -311,7 +337,7 @@ class OneProcessPerEvent(CoordCase):
     def test_a_rule_that_crashes_refuses_the_call_and_a_hint_that_crashes_does_not(self):
         raw = json.dumps({"tool_name": "Bash", "tool_input": {"command": "git push origin HEAD"}})
         err = io.StringIO()
-        parts =[job_hook.Part("deny_commands", None), job_hook.Part("where_hint", ("Bash",), advises=True)]
+        parts = [job_hook.Part("deny_commands", None), job_hook.Part("where_hint", ("Bash",), advises=True)]
         results = [job_hook.Result(-1, "", "RuntimeError: boom"), job_hook.Result(0, "", "")]
         with contextlib.redirect_stderr(err):
             self.assertEqual(job_hook.merge("PreToolUse", parts, results, raw), 2)
@@ -322,6 +348,13 @@ class OneProcessPerEvent(CoordCase):
             self.assertEqual(job_hook.merge("PreToolUse", parts, results, raw), 1)
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(job_hook.merge("PostToolUse", parts, [job_hook.Result(-1, "", "x"), job_hook.Result(0, "", "")], raw), 1)
+
+    def test_a_refusal_with_no_words_still_refuses_and_names_its_hook(self):
+        parts = [job_hook.Part("deny_commands", None), job_hook.Part("root_clutter", ("Bash",))]
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(job_hook.merge("PreToolUse", parts, [job_hook.Result(0, "", ""), job_hook.Result(2, "", " \n")], "{}"), 2)
+        self.assertEqual(err.getvalue().strip(), "denied by the root_clutter hook")
 
     def test_a_crash_lets_a_plain_read_through_so_the_hook_can_be_looked_at(self):
         parts = [job_hook.Part("deny_commands", None)]

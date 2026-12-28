@@ -167,7 +167,7 @@ def build(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
     args = f'--project {cfg.project} --projects-file "{cfg.projects_file.as_posix()}"'
     matcher = settings_hooks.EDITS + (WEB_MATCHER if getattr(cfg, "web_guard", False) else "")
     data, _ = settings_hooks.merge({}, settings_hooks.job_wanted(root.as_posix(), args, matcher=matcher))
-    ms =str(CLIENT_TOOL_CEILING_MIN * 60_000)
+    ms = str(CLIENT_TOOL_CEILING_MIN * 60_000)
     data["env"] = {job_guard.ENV: str(files.deny), "BASH_MAX_TIMEOUT_MS": ms, "BASH_DEFAULT_TIMEOUT_MS": ms}
     files.settings.parent.mkdir(parents=True, exist_ok=True)
     files.settings.write_text(json.dumps(data, indent=2), encoding="utf-8")

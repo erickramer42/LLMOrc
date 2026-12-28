@@ -76,10 +76,10 @@ def _context(results: List[Result]) -> List[str]:
 
 
 def merge(event: str, parts: List[Part], results: List[Result], raw: str, say: Callable[[str], None] = print) -> int:
-    """The one answer for the hooks' results: refused (2) with every refusal's words when any refused, 2 too when a rule crashed
-    before a call (unless the call is a plain read), 1 with the error when only an advising hook or a hook after a call crashed,
-    else 0 with the notes joined into one."""
-    refused = [r.err.strip() for r in results if r.code == REFUSED and r.err.strip()]
+    """The one answer for the hooks' results: refused (2) with every refusal's words when any refused (a refusal with no words
+    says which hook gave it), 2 too when a rule crashed before a call (unless the call is a plain read), 1 with the error when
+    only an advising hook or a hook after a call crashed, else 0 with the notes joined into one."""
+    refused = [r.err.strip() or f"denied by the {p.module} hook" for p, r in zip(parts, results) if r.code == REFUSED]
     broke = [(p, f"the {p.module} hook failed ({r.err.strip() or 'exit ' + str(r.code)})") for p, r in zip(parts, results)
              if r.code == -1 or r.code not in (0, REFUSED)]
     hard = [f"denied: {why}, so nothing runs until it is fixed" for p, why in broke if event == "PreToolUse" and not p.advises]

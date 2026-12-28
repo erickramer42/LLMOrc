@@ -72,15 +72,17 @@ def wanted(llmorch: str, args: str, deny: bool, inbox: bool, python: str = "pyth
 
 
 def job_wanted(llmorch: str, args: str, python: str = "python", matcher: str = EDITS) -> List[Hook]:
-    """A dispatcher job's hooks: its tool calls are headless, so the lane gates (start_gate, clear_gate, model_gate,
-    message_shape) are left out, and the rest run as one process per event (plugin/hooks/job_hook.py): the deny rules, the root
-    clutter check and the where hint before a call, the context, premise and state checks after it."""
+    """A dispatcher job's hooks: its tool calls are headless, so the lane gates a job cannot trigger (start_gate, clear_gate,
+    model_gate) are left out; message_shape stays on SendMessage, Agent and Task, as a job's message to its coordinator can run
+    over its lines, and starts on those calls alone; the rest run as one process per event (plugin/hooks/job_hook.py): the
+    deny rules, the root clutter check and the where hint before a call, the context, premise and state checks after it."""
     base = llmorch if re.match(r"(/|[A-Za-z]:)", llmorch) else f"{MAIN_ROOT}/{llmorch}"
 
     def command(script: str, extra: str = "") -> str:
         return f'{shell_word(python)} -I "{base}/plugin/hooks/{script}.py" {args}{extra}'
 
-    return [Hook("PreToolUse", matcher, "job_hook", command("job_hook", " pre")),
+    return [Hook("PreToolUse", "SendMessage|Agent|Task", "message_shape", command("message_shape")),
+            Hook("PreToolUse", matcher, "job_hook", command("job_hook", " pre")),
             Hook("SessionStart", None, "state_check", command("state_check", " --session")),
             Hook("PostToolUse", None, "job_hook", command("job_hook", " post")),
             Hook("PostToolUseFailure", SHELLS, "premise_loop", command("premise_loop"))]
