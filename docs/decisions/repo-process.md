@@ -291,7 +291,7 @@ Of the 45 `core-macos` jobs of 2026-12-27 17:15 to 12-28 06:48 UTC, 10 never got
 
 Tests pin the rule (a job that ran a step is never rerun, a job is rerun only on GitHub's no-runner annotation, the fifth rerun is the last, a newer run supersedes), the rerun job's reads and call through a fake `gh`, the module and its stop switch run with site-packages off, the arm's carry rule and its ask for a run on real commits, the path rule on real commits, the workflows' triggers and permissions, and the waiter's reading of a canceled run; the rule's tests were seen failing on the parent commit.
 
-## ADR-0198: A Job's Refusal Names the Working Form, a Rule Reads What a Command Does, and a Job Starts One Hook Process per Event
+## ADR-0199: A Job's Refusal Names the Working Form, a Rule Reads What a Command Does, and a Job Starts One Hook Process per Event
 Status: Accepted
 Date: 2026-12-28
 

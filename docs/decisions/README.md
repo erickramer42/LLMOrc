@@ -24,7 +24,7 @@ How this repository records decisions, checks its comments and Markdown (size, c
 - A Changed Command-Line File Must Touch Its Doc, Known Gaps Are a Baseline, and the Command Reference Prints on Demand (0153)
 - A Standing Pull Request From Dev to Main Is Kept and Armed by a Nightly Workflow (0173)
 - The macOS Job Runs in Its Own Workflow, Gates Only the Way to Main, and a Job No Runner Took Is Rerun (0190)
-- A Job's Refusal Names the Working Form, a Rule Reads What a Command Does, and a Job Starts One Hook Process per Event (0198)
+- A Job's Refusal Names the Working Form, a Rule Reads What a Command Does, and a Job Starts One Hook Process per Event (0199)
 
 ## [Dispatch](dispatch.md)
 
