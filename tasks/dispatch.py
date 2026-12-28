@@ -609,8 +609,9 @@ def _with_blocker(rec: dict, extra: Optional[dict]) -> Optional[dict]:
 
 
 def _recover(cfg: Config, hub: Hub, number: int, say: Say, notify, popen: Callable) -> int:
-    """A lost, failed or transiently blocked job at an event for its pull request: its one automatic retry, under the start lock."""
-    why = stop_writes.reason(project=cfg.project, repo=cfg.github)
+    """A lost, failed or transiently blocked job at an event for its pull request: its one automatic retry, under the start lock,
+    and under the fill hold (`dispatch hold-fill`) that the scheduled, webhook and exit fills obey."""
+    why = stop_writes.reason(project=cfg.project, repo=cfg.github) or dispatch_hold.fill_paused(cfg)
     if why:
         say(f"#{number}: no retry: {why}")
         return 0

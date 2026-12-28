@@ -72,8 +72,10 @@ FIX_CHECKS = (*GATED, FIX_ROUNDS)
 
 
 def _starts(src, writer, cause, acts, checks, by=(FILL, EVENT), fill_pass=True) -> Tuple[Move, ...]:
-    """One start row per pass that reaches the writer; a fill's row carries the fill hold, an event's carries what its path checks."""
-    return tuple(Move(src, "running", b, writer, cause, acts, (*checks, FILL_HOLD) if b == FILL else checks, True, fill_pass)
+    """One start row per pass that reaches the writer; a fill's row and an event's recovery row (a fill pass) carry the fill hold,
+    an event's other row carries what its path checks."""
+    return tuple(Move(src, "running", b, writer, cause, acts, (*checks, FILL_HOLD) if b == FILL or (b == EVENT and fill_pass) else checks,
+                      True, fill_pass)
                  for b in by)
 
 
@@ -220,16 +222,9 @@ COMPUTED: Dict[str, Tuple[str, ...]] = {
     "dispatch_retry.dispose": ("merged", "closed"),
 }
 
-_EVENT_PASS = ("an event's recovery (dispatch._recover) runs the fill's retry pass under a fill hold that the scheduled, "
-               "webhook and exit fills and `dispatch resume-lost` obey; decide whether the hold covers it")
 FOLLOW_UPS: Dict[str, str] = {
     "dead end: no move leaves unreadable": "an unreadable record holds its slot until a person fixes or removes the file; no "
                                            "pass says so beyond status",
-    "start skips fill_hold: dispatch_resume.resume_one by event (lost -> running)": _EVENT_PASS,
-    "start skips fill_hold: dispatch_retry._continue by event (stopped, unfinished, lost, failed, blocked -> running)": _EVENT_PASS,
-    "start skips fill_hold: dispatch_retry.start by event (lost, failed, blocked, stopped -> running)": _EVENT_PASS,
-    "start skips fill_hold: dispatch_run._fix_locked by event (draft, ready, held, armed, merge-ready, blocked, stopped, "
-    "unfinished -> running)": _EVENT_PASS + " (its kept fix_due rounds)",
 }
 
 
