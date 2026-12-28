@@ -135,6 +135,8 @@ The measurements from M-80: each prediction as registered, the result and the de
 
 - Two Quote Arms on the Combined Local Reader Against a Fresh Control on Corpus v2 (M-80)
 - The Computed Facts Rerun at Ten Reads per Corpus v2 Fixture (M-81)
+- Sonnet Against Opus on Mid-Size LLMOrchestrator Dispatcher Items (M-85)
+- A Headless Hand Check Beside the Coordinator's (M-86)
 
 ## [Measurements 82 and after](measurements-82-on.md)
 
