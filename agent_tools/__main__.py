@@ -726,11 +726,13 @@ def run_command(args) -> int:
     return 1 if failed else 0
 
 
-def _failed_cases(args, rows, read: int) -> int:
-    out, status = flake_history.describe_failed(rows, read, args.branch), 1 if rows else 0
+def _failed_cases(args, rows, read: int, unread_runs: int) -> int:
+    """Exit 1 with a failed case or a red run whose logs went unread: the window is not shown clean."""
+    out = flake_history.describe_failed(rows, read, args.branch, unread_runs)
+    status = 1 if rows or unread_runs else 0
     if args.json:
-        return _json({"branch": args.branch, "commits": read, "cases": [dataclasses.asdict(r) for r in rows],
-                      "digest": out}, status)
+        return _json({"branch": args.branch, "commits": read, "unread_runs": unread_runs,
+                      "cases": [dataclasses.asdict(r) for r in rows], "digest": out}, status)
     print("\n".join(out))
     return status
 

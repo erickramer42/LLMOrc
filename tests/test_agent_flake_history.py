@@ -208,13 +208,41 @@ class CaseHistoryTest(unittest.TestCase):
         self.assertEqual((hist.kind, fh.first_red(hist.points)), (fh.CASE, None))
 
     def test_no_target_lists_every_case_a_failed_log_names_most_commits_first(self):
-        rows, read = fh.failed_cases(ci.Gh("owner/name", run=FakeGh()), "main", 10)
+        rows, read, unread = fh.failed_cases(ci.Gh("owner/name", run=FakeGh()), "main", 10)
         named = {r.case: r for r in rows}
         self.assertGreaterEqual(read, 10)
+        self.assertGreater(unread, 0)
         self.assertEqual(named[CASE].commits, 3)
         self.assertEqual(named[CASE].jobs, ["win-coverage"])
         self.assertIn("CliConnectTest.AConnectPastItsDeadlineEnds", named)
         self.assertEqual(rows, sorted(rows, key=lambda r: (-r.commits, r.case)))
+
+    def test_red_runs_whose_logs_are_gone_are_counted_not_read_as_a_clean_window(self):
+        jobs = {"jobs": [{"id": 5, "name": "win-coverage (ctest-1, 1/3)", "status": "completed",
+                          "conclusion": "failure", "steps": [{"name": "Run ctest", "conclusion": "failure"}]}]}
+        runs = {"workflow_runs": [{"id": n, "workflow_id": 1, "name": "CI", "status": "completed",
+                                   "conclusion": "failure", "head_sha": f"{n:040d}",
+                                   "created_at": f"2026-12-1{n}T00:00:00Z"} for n in (1, 2)]}
+
+        def gh_run(args, **_):
+            path = args[4]
+            if "actions/runs?branch=" in path:
+                return subprocess.CompletedProcess(args, 0, json.dumps(runs).encode(), b"")
+            if path.endswith("/jobs?per_page=100"):
+                return subprocess.CompletedProcess(args, 0, json.dumps(jobs).encode(), b"")
+            return subprocess.CompletedProcess(args, 1, b"", b"gh: Not Found (HTTP 404)")
+
+        rows, read, unread = fh.failed_cases(ci.Gh("owner/name", run=gh_run), "main", 10)
+        self.assertEqual((rows, read, unread), ([], 2, 2))
+        text = "\n".join(fh.describe_failed(rows, read, "main", unread))
+        self.assertIn("0 ctest cases failed in a job log of the last 2 commits, 2 red runs", text)
+        self.assertIn("not a clean window", text)
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {usage_log.ENV: "off"}), \
+                mock.patch.object(cli.review, "project", lambda name: SimpleNamespace(name="h", github="o/n")), \
+                mock.patch.object(ci.subprocess, "run", gh_run), contextlib.redirect_stdout(out):
+            status = cli.run(["flake-history", "--json"])
+        self.assertEqual((status, json.loads(out.getvalue())["unread_runs"]), (1, 2))
 
 
 class CommandTest(unittest.TestCase):

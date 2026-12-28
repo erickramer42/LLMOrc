@@ -224,33 +224,43 @@ class FailedCase:
     jobs: list[str]
 
 
-def failed_cases(gh: ci.Gh, branch: str, count: int) -> tuple[list[FailedCase], int]:
-    """Every ctest case a failed job's log names in each workflow's last `count` commits, most commits first, and the
-    commits read."""
+def failed_cases(gh: ci.Gh, branch: str, count: int) -> tuple[list[FailedCase], int, int]:
+    """Every ctest case a failed job's log names in each workflow's last `count` commits, most commits first, the
+    commits read, and the red runs with a failed job's log unread (past the read cap or gone), whose cases are unknown."""
     flows = commits(_runs(gh, branch), count)
     if not flows:
         raise FlakeError(f"no completed push run on {branch}: name the branch with --branch")
     hits: dict[str, tuple[set, set]] = {}
     shas = set()
+    unread_runs = 0
     for runs in flows.values():
         for run in runs:
             shas.add(run.get("head_sha") or "")
             if run.get("conclusion") in PASSED_CHECKS or run.get("conclusion") in _CANCELS:
                 continue
-            for job in ci.run_jobs(gh, run)[0]:
+            jobs, unread = ci.run_jobs(gh, run)
+            if unread or any(j.line.startswith(ci.NO_LOGS) for j in jobs):
+                unread_runs += 1
+            for job in jobs:
                 for case in job.tests:
                     where, legs = hits.setdefault(case, (set(), set()))
                     where.add(run.get("head_sha") or "")
                     legs.add(base_name(job.name))
     rows = [FailedCase(case, len(where), sorted(legs)) for case, (where, legs) in hits.items()]
-    return sorted(rows, key=lambda r: (-r.commits, r.case)), len(shas)
+    return sorted(rows, key=lambda r: (-r.commits, r.case)), len(shas), unread_runs
 
 
-def describe_failed(rows: list[FailedCase], read: int, branch: str) -> list[str]:
-    out = [f"flake-history on {branch}: {len(rows)} ctest cases failed in a job log of the last {read} commits, most first"]
+def describe_failed(rows: list[FailedCase], read: int, branch: str, unread_runs: int = 0) -> list[str]:
+    head = f"flake-history on {branch}: {len(rows)} ctest cases failed in a job log of the last {read} commits"
+    if unread_runs:
+        head += f", {unread_runs} red runs with a failed job's log unread"
+    out = [head + ", most first"]
     out += [f"  {r.case}: red on {r.commits} of {read} commits ({', '.join(r.jobs[:2])})" for r in rows[:LISTED]]
     if len(rows) > LISTED:
         out.append(f"... {len(rows) - LISTED} more: --json lists all")
+    if unread_runs:
+        out.append(f"not a clean window: the cases of {unread_runs} red runs are unknown (a log past the read cap "
+                   "or no longer kept)")
     if rows:
         out.append("pass one case for its per-commit history and a drafted flake line")
     return out

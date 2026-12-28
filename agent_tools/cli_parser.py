@@ -661,7 +661,8 @@ def _add_lane_open_command(sub) -> None:
 def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     """The command line's parser and its subcommands' names."""
     parser = Parser(prog=PROG, usage="%(prog)s <command> [args]", description=DESCRIPTION)
-    sub = parser.add_subparsers(dest="command", required=True)
+    # trap: without prog, argparse before 3.14 builds each command's prog from the custom usage above
+    sub = parser.add_subparsers(dest="command", required=True, prog=PROG)
     _add_log_commands(sub)
     _add_github_commands(sub)
     _add_range_commands(sub)

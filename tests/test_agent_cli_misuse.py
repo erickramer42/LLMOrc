@@ -53,6 +53,15 @@ class HelpTest(unittest.TestCase):
         self.assertLess(len(err.encode("utf-8")), 300)
         self.assertIn("usage: python -m agent_tools <command> [args]", err)
 
+    def test_a_commands_usage_and_error_name_the_command_not_the_short_usage(self):
+        status, out, _ = call("tests", "-h")
+        self.assertEqual(status, 0)
+        self.assertTrue(out.startswith("usage: python -m agent_tools tests"), out[:80])
+        status, _, err = call("tests", "--bogus")
+        self.assertEqual(status, 2)
+        self.assertNotIn("<command> [args]", err)
+        self.assertIn("python -m agent_tools tests: error:", err)
+
 
 class UnknownChoiceTest(unittest.TestCase):
     def test_an_unknown_command_names_the_nearest_and_one_help_pointer_not_the_list(self):
