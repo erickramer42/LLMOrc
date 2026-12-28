@@ -88,9 +88,9 @@ def _has(root: Path, ref: str, run) -> bool:
     return _git(root, ["rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"], run)[0] == 0
 
 
-def _range(root: Path, pull: dict, last: str, run) -> tuple[list[str], str]:
+def _range(root: Path, pull: dict, last: str, run, unread: bool = False) -> tuple[list[str], str]:
     """The git log range of the branch's own commits since `last` (merges and the trunk's commits left out), and a
-    note when `last` is not in the clone."""
+    note when `last` is not in the clone or the hand check could not be read (`unread`)."""
     head, base = pull["headRefOid"], f"origin/{pull.get('baseRefName') or 'main'}"
     if not _has(root, head, run) or not _has(root, base, run):
         _git(root, ["fetch", "-q", "--no-tags", "origin", pull.get("baseRefName") or "main",
@@ -100,6 +100,8 @@ def _range(root: Path, pull: dict, last: str, run) -> tuple[list[str], str]:
     if not _has(root, base, run):
         raise PacketError(f"no {base} in {root}")
     spec = [head, f"^{base}"]
+    if unread:
+        return spec, f"since {base} (last hand check not read)"
     if not last:
         return spec, f"never hand-checked: every commit since {base}"
     if not _has(root, last, run):
@@ -107,9 +109,10 @@ def _range(root: Path, pull: dict, last: str, run) -> tuple[list[str], str]:
     return spec + [f"^{last}"], f"since the last hand check at {last[:8]}"
 
 
-def commit_lines(root: Path, pull: dict, last: str, run=None) -> list[str]:
-    """Each own commit since the last hand-checked head, newest first, then the diff stat of those commits."""
-    spec, said = _range(root, pull, last, run)
+def commit_lines(root: Path, pull: dict, last: str, run=None, unread: bool = False) -> list[str]:
+    """Each own commit since the last hand-checked head (every one since the base when that is `unread`), newest
+    first, then the diff stat of those commits."""
+    spec, said = _range(root, pull, last, run, unread)
     code, log = _git(root, ["log", "--no-merges", "--format=%h %s", *spec, "--"], run)
     if code != 0:
         raise PacketError("git log failed")
@@ -153,8 +156,12 @@ def note_lines(project: str, number: int) -> list[str]:
         cfg = dispatch_config.load(project)
     except dispatch_config.DispatchError as exc:
         return [f"fix note: no dispatcher ({_why(exc)})"]
-    rec = dispatch_state.for_pr(dispatch_state.read_all(cfg.state_dir), int(number))
+    records = dispatch_state.read_all(cfg.state_dir)
+    rec = dispatch_state.for_pr(records, int(number))
     if rec is None:
+        bad = sum(1 for r in records if r.get("state") == "unreadable")
+        if bad:
+            return [f"fix note: not read ({bad} job record{'s' if bad > 1 else ''} unreadable)"]
         return [f"fix note: none, no dispatcher job holds #{number}"]
     out = [shorten(f"fix note: {rec.get('item')} round {rec.get('round')} {rec.get('state')}"
                    + (f": {' '.join(str(rec['note']).split())}" if rec.get("note") else ""), NOTE_CHARS)]
@@ -164,13 +171,17 @@ def note_lines(project: str, number: int) -> list[str]:
     return out
 
 
-def state_lines(proj, pull: dict, last: str) -> list[str]:
-    """Draft or ready, armed or not, whether the head is the checked one, and the dispatcher's arm hold."""
+def state_lines(proj, pull: dict, last: str, unread: bool = False) -> list[str]:
+    """Draft or ready, armed or not, whether the head is the checked one (not read when the hand check is `unread`),
+    and the dispatcher's arm hold."""
     auto = pull.get("autoMergeRequest")
     armed = f"armed ({str(auto.get('mergeMethod') or '').lower() or 'auto'})" if auto else "not armed"
     labels = [str(x.get("name")) for x in pull.get("labels") or [] if isinstance(x, dict)]
     held = [x for x in labels if "hold" in x.lower()]
-    checked = "head checked" if last == pull["headRefOid"] else "head not checked"
+    if unread:
+        checked = "head check not read"
+    else:
+        checked = "head checked" if last == pull["headRefOid"] else "head not checked"
     out = [f"state: {str(pull.get('state')).lower()}, {'draft' if pull.get('isDraft') else 'ready'}, {armed}, {checked}"
            + (f", labels {', '.join(held)}" if held else "")]
     try:
@@ -195,17 +206,18 @@ def build(proj, records: Path, number: int, run=None, budget: int = PACKET_BYTES
         pull = view(proj.github, number, run)
     except FAILS + (PacketError,) as exc:
         return [f"#{number}: not read ({_why(exc)})"], None
+    unread = False
     try:
         last, how = last_checked(records, proj.github, number)
         since = f"last hand check {last[:8]} ({how})" if last else "never hand-checked"
     except FAILS as exc:
-        last, since = "", f"last hand check: not read ({_why(exc)})"
+        last, since, unread = "", f"last hand check: not read ({_why(exc)})", True
     head = [shorten(f"#{number} {pull.get('title') or ''}", 120),
             f"branch {pull.get('headRefName')} -> {pull.get('baseRefName')}, head {pull['headRefOid'][:8]}; {since}"]
     answer = SimpleNamespace(pr=int(number), head=pull["headRefOid"], state=str(pull.get("state") or "").lower())
-    body = _part("state", lambda: state_lines(proj, pull, last))
+    body = _part("state", lambda: state_lines(proj, pull, last, unread))
     body += _part("fix note", lambda: note_lines(proj.name, number))
-    body += _part("commits", lambda: commit_lines(proj.root, pull, last, run))
+    body += _part("commits", lambda: commit_lines(proj.root, pull, last, run, unread))
     body += brief_pr.ci_lines(proj, answer, run)
     body += brief_pr.item_lines(proj, answer)
     out, cut = fit(head, body, budget - CUT_NOTE_BYTES)

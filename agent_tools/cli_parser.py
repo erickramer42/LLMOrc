@@ -491,7 +491,9 @@ def _add_board_commands(sub) -> None:
     bp.add_argument("--section", help="where to add the line when the board has none, such as Open or ## Open")
     bp.add_argument("--drop", action="store_true", help="instead: take the pull request's line out")
     bp.add_argument("--merged", action="store_true", help="instead: once GitHub says it merged, take its line out and "
-                                                          "settle its roadmap line, both or neither")
+                                                          "settle its roadmap line; every cited item is checked "
+                                                          "before any changes, and a failed board write after the "
+                                                          "roadmap settles says so: rerun to drop the line")
     for p in (bc, bs, br, ba, bp):
         p.add_argument("--project", help="the projects.json project (default: the one with github)")
     pc = sub.add_parser("precheck", allow_abbrev=False, help="A project's cheap CI checks run locally on a git range, "

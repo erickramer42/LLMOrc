@@ -177,6 +177,7 @@ class DropTest(Case):
         with mock.patch.object(board_pr.followups, "load_config", return_value={"source": "roadmap"}), \
                 mock.patch.object(board_pr.followups, "roadmap_rows", return_value=rows), \
                 mock.patch.object(board_pr.roadmap, "config", return_value="cfg"), \
+                mock.patch.object(board_pr.roadmap, "on_trunk", return_value=MERGE), \
                 mock.patch.object(board_pr.roadmap, "done", done):
             status, out, _ = self.run_board("254", "--merged")
         self.assertEqual(status, 0)
@@ -184,6 +185,56 @@ class DropTest(Case):
         self.assertEqual(done.call_args.args[:3], ("cfg", "zero-rows", MERGE))
         self.assertIn("roadmap: zero-rows done at 9a9a9a9a", out)
         self.assertIn("roadmap: other is open, not doing: settle it by hand", out)
+
+    def roadmap_file(self, rows):
+        return (mock.patch.object(board_pr.followups, "load_config", return_value={"source": "roadmap"}),
+                mock.patch.object(board_pr.followups, "roadmap_rows", return_value=rows),
+                mock.patch.object(board_pr.roadmap, "config", return_value="cfg"))
+
+    def test_a_merge_commit_off_the_trunk_changes_no_item_and_no_board(self):
+        rows = [{"id": "a", "state": "doing", "title": "first (#254)"},
+                {"id": "b", "state": "doing", "title": "second (#254)"}]
+        done = mock.Mock(return_value={})
+        off = board_pr.roadmap.RoadmapError(f"{MERGE} is not on origin/dev: land it first, then mark it done")
+        with contextlib.ExitStack() as stack:
+            for p in self.roadmap_file(rows):
+                stack.enter_context(p)
+            stack.enter_context(mock.patch.object(board_pr.roadmap, "on_trunk", side_effect=off))
+            stack.enter_context(mock.patch.object(board_pr.roadmap, "done", done))
+            status, _, err = self.run_board("254", "--merged")
+        self.assertEqual(status, 1)
+        self.assertIn("refused, board unchanged: ", err)
+        self.assertIn("is not on origin/dev", err)
+        done.assert_not_called()
+        self.assertEqual(self.lines(), BOARD)
+
+    def test_a_failed_board_write_after_the_settle_is_a_refusal_that_names_it(self):
+        rows = [{"id": "zero-rows", "state": "doing", "title": "zero-row reads (#254)"}]
+        with contextlib.ExitStack() as stack:
+            for p in self.roadmap_file(rows):
+                stack.enter_context(p)
+            stack.enter_context(mock.patch.object(board_pr.roadmap, "on_trunk", return_value=MERGE))
+            stack.enter_context(mock.patch.object(board_pr.roadmap, "done", return_value={}))
+            stack.enter_context(mock.patch.object(board_pr.board_edit, "write", side_effect=PermissionError("locked")))
+            status, _, err = self.run_board("254", "--merged")
+        self.assertEqual(status, 1)
+        self.assertIn("roadmap: zero-rows done at 9a9a9a9a", err)
+        self.assertIn("refused: the board write failed (locked), so the line is still there, the roadmap lines above "
+                      "stay settled: rerun to drop it", err)
+        self.assertEqual(self.lines(), BOARD)
+
+    def test_a_line_with_no_bullet_is_set_and_dropped(self):
+        status, _, _ = self.run_board("260", "opened, draft", "--section", "Open")
+        self.assertEqual(status, 0)
+        self.assertIn("#260 opened, draft", self.lines())
+        status, _, _ = self.run_board("260", "green")
+        self.assertEqual(status, 0)
+        lines = self.lines()
+        self.assertIn("#260 green", lines)
+        self.assertNotIn("#260 opened, draft", lines)
+        self.run_board("260", "--drop")
+        self.assertFalse([x for x in self.lines() if x.startswith("#260")])
+        self.assertEqual(board_pr.owned(["## #260 heading", "#260 line"], 260), [1])
 
 
 if __name__ == "__main__":

@@ -172,6 +172,16 @@ class PacketTest(Case):
         self.assertIn("job said: Moved the bound check before the read.", out)
         self.assertIn("hold: arm=hold (owner, release)", out)
 
+    def test_an_unreadable_job_record_reads_as_not_read_never_as_none(self):
+        bad = round_packet.dispatch_state.unreadable_record(self.dir / "zero-rows-3.json", "JSONDecodeError")
+        with mock.patch.object(dispatch_config, "load", return_value=SimpleNamespace(state_dir=self.dir)), \
+                mock.patch.object(round_packet.dispatch_state, "read_all", return_value=[bad]), \
+                mock.patch.object(round_packet.dispatch_hold, "arm_held", return_value=""):
+            status, out, _, _ = self.packet()
+        self.assertEqual(status, 0)
+        self.assertIn("fix note: not read (1 job record unreadable)", out)
+        self.assertNotIn("no dispatcher job holds", out)
+
     def test_checked_records_the_head_and_the_next_packet_starts_there(self):
         status, out, _, _ = self.packet("--checked")
         self.assertEqual(status, 0)
@@ -198,6 +208,10 @@ class PacketTest(Case):
             status, out, _, _ = self.packet(fake=Fake(fail="actions/runs?branch=fix"))
         self.assertEqual(status, 0)
         self.assertIn("last hand check: not read (", out)
+        self.assertIn("head check not read", out)
+        self.assertIn("commits since origin/main (last hand check not read) (2, no merges):", out)
+        self.assertNotIn("never hand-checked", out)
+        self.assertNotIn("head not checked", out)
         self.assertIn("ci: not read (", out)
         self.assertIn("review items: not read (records folder gone)", out)
         self.assertNotIn("ci: green", out)

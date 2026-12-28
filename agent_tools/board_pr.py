@@ -9,6 +9,7 @@ from pathlib import Path
 from agent_tools import board_check, board_edit, bounded, followups, md_roadmap, roadmap, roadmap_stale
 
 BULLET = re.compile(r"^(\s*(?:[-*+]\s+)?)")
+HEADING = re.compile(r"#+\s")
 MERGED = "MERGED"
 
 
@@ -31,7 +32,8 @@ def owned(lines: list[str], number: int) -> list[int]:
     """The 0-based indexes of the pull request's lines: lines that are neither a heading nor a table row and that start,
     after an optional bullet, with #N."""
     lead = _leads(number)
-    return [i for i, x in enumerate(lines) if not x.lstrip().startswith(("|", "#")) and lead.match(x)]
+    return [i for i, x in enumerate(lines) if not x.lstrip().startswith("|") and not HEADING.match(x.lstrip())
+            and lead.match(x)]
 
 
 def line_for(number: int, text: str) -> str:
@@ -107,7 +109,7 @@ def settle_roadmap(proj, number: int, sha: str, run=None) -> list[str]:
                                         md_roadmap.settings(cfg), other)
         return [md_roadmap.report(result) or f"roadmap: no line names #{number}"]
     rc = roadmap.config(proj)
-    out = []
+    out, doing = [], []
     for row in followups.roadmap_rows(proj.name):
         if row["state"] == "done":
             continue
@@ -116,8 +118,12 @@ def settle_roadmap(proj, number: int, sha: str, run=None) -> list[str]:
         if row["state"] != "doing":
             out.append(f"roadmap: {row['id']} is {row['state']}, not doing: settle it by hand")
             continue
-        roadmap.done(rc, row["id"], sha, run=run)
-        out.append(f"roadmap: {row['id']} done at {sha[:8]}")
+        doing.append(row["id"])
+    if doing:
+        roadmap.on_trunk(rc, sha, run)
+    for key in doing:
+        roadmap.done(rc, key, sha, run=run)
+        out.append(f"roadmap: {key} done at {sha[:8]}")
     return out or [f"roadmap: no item names #{number}"]
 
 
@@ -127,7 +133,7 @@ SETTLE_FAILS = (roadmap.RoadmapError, followups.FollowupsError, BoardPrError, OS
 def apply(path: Path, r: board_check.Rules, edit, drop: bool = False, before_write=None) -> Done:
     """The edit written under the board's lock when the board it leaves breaks no limit (a drop always may: it only
     shrinks the board); `before_write` runs once the edit is known good and before it is written, and when it raises
-    the board stays as it was."""
+    the board stays as it was; a board write that fails after it is a refusal that keeps what it said."""
     try:
         with board_edit.locked(path):
             try:
@@ -147,7 +153,12 @@ def apply(path: Path, r: board_check.Rules, edit, drop: bool = False, before_wri
                 return Done(1, [f"refused, board unchanged: {' '.join(str(exc).split())}"])
             if new == text:
                 return Done(0, said + ["board: no change"])
-            board_edit.write(path, new, eol)
+            try:
+                board_edit.write(path, new, eol)
+            except OSError as exc:
+                kept = ", the roadmap lines above stay settled" if said else ""
+                return Done(1, said + [f"refused: the board write failed ({' '.join(str(exc).split())}), so the line "
+                                       f"is still there{kept}: rerun to drop it"])
             return Done(0, said + [f"board: {len(new.encode('utf-8'))} bytes, {len(new.splitlines())} lines"], True)
     except BlockingIOError as exc:
         return Done(1, [f"refused: {exc}: retry"])
