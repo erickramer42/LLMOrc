@@ -35,10 +35,12 @@ def _fenced(text: str) -> str:
     return "\n".join("  " + line for line in [fence, *text.splitlines(), fence])
 
 
-def _item(item: dict, show: Callable[[str], Optional[str]], with_quote: bool, tail: str = "") -> str:
+def _item(item: dict, show: Callable[[str], Optional[str]], with_quote: bool, tail: str = "",
+          said: str = "") -> str:
+    """The item by post_fence.item: tail the board's or a person's words, said a model's (a re-read's reason)."""
     line = line_of(show(item["file"]), item["quote"])
     where = f"{item['file']}:{line}" if line else item["file"]
-    out = post_fence.item(where, item["claim"], tail)
+    out = post_fence.item(where, item["claim"], tail, said)
     return out + "\n\n" + _fenced(item["quote"]) if with_quote else out
 
 
@@ -78,11 +80,11 @@ def render(view: dict, event: str, why: str, show: Callable[[str], Optional[str]
             out += [_item(i, show, False, f" Refuted: {how}") for i, how in rows]
     if earlier:
         out += ["", "Concerns a re-read refuted earlier at this head:", ""]
-        out += [_item(i, show, False, f" Refuted: {r['how']}") for i, r in earlier]
+        out += [_item(i, show, False, " Refuted: ", r["how"]) for i, r in earlier]
     if dropped:
         out += ["", "Concerns decided by hand after the review:" if reread[0] == "pr-decide"
                 else f"Concerns the re-read {reread[0]} refuted after the author's reply:", ""]
-        out += [_item(c, show, False, f" Refuted from {post_fence.span(r['file'])}: {r['reason']}") + "\n\n"
+        out += [_item(c, show, False, f" Refuted from {post_fence.span(r['file'])}: ", r["reason"]) + "\n\n"
                 + _fenced(r["quote"]) for c, r in dropped]
     extra = list(extra)
     out += extra

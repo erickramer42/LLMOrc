@@ -285,7 +285,7 @@ class FlowTests(PullTestCase):
         self.assertIn("Not every quote could be checked against the code, so this is not an approval.",
                       out["review"]["body"])
         self.assertIn("Blockers whose quote the board could not read at this head (each holds this review):"
-                      "\n\n- `core/a.cpp`: tick() is never called. (the quote is not in core/a.cpp at ",
+                      "\n\n- `core/a.cpp`: tick() is never called.\n\n  ```\n  the quote is not in core/a.cpp at ",
                       out["review"]["body"])
         self.assertEqual([(s["severity"], s["claim"]) for s in out["standing"]],
                          [("blocker", "tick() is never called.")])
@@ -301,7 +301,8 @@ class FlowTests(PullTestCase):
         self.assertEqual([(f["finding"], f["why"][:11]) for f in out["review"]["followups"]],
                          [(0, "unverified:")])
         self.assertIn("Follow-ups (these do not hold this review):\n\n- `core/a.cpp`: tick() is "
-                      "never called. (unverified: ", out["review"]["body"])
+                      "never called. (unverified:)\n\n  ```\n  the quote is not in core/a.cpp at ",
+                      out["review"]["body"])
         rows = pr_rules.followups_path(self.board, "owner/demo").read_text(encoding="utf-8")
         self.assertEqual([json.loads(r)["claim"] for r in rows.splitlines()],
                          ["tick() is never called."])

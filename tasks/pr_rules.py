@@ -12,7 +12,7 @@ from tasks.board import DONE, Board, TaskError
 from tasks.projects import Project, ProjectError, _glob
 from tasks.quotes import quote_lines
 
-REVIEW_RULES = "r23"
+REVIEW_RULES = "r24"
 SETTLED_RULES = 19
 GATED = {"items_gate": "g1"}
 NO_HOLD = "a concern does not hold a review"
@@ -485,15 +485,18 @@ def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
             if key == "blockers" and not why and split_claim and (note := split_claim(item)):
                 split_notes.append({**{k: item.get(k) for k in ("finding", "file", "quote")},
                                     "why": note})
+            said = _said(why, refuted) if why else {}
             why = why or (NO_HOLD if key == "concerns" else None)
-            (followups.append({**item, "why": why}) if why else held[key].append(item))
+            (followups.append({**item, "why": why, **said}) if why else held[key].append(item))
     unread = []
     for u in result.get("unverified") or []:
         item = sent(board, view, u)
         if is_new(u["finding"]) and unread_blocker(item, u["why"]):
-            unread.append({**item, "why": u["why"]})
+            unread.append({**item, "why": u["why"], "said": u["why"]})
+        elif is_new(u["finding"]) and item and u["finding"] in confirmed:
+            followups.append({**item, "why": NO_HOLD})
         elif is_new(u["finding"]) and item:
-            followups.append({**item, "why": NO_HOLD if u["finding"] in confirmed else f"unverified: {u['why']}"})
+            followups.append({**item, "why": f"unverified: {u['why']}", "said": u["why"]})
     stand, dropped = _earlier(record, result, proj)
     held["blockers"] += [f for f in stand if f["severity"] == "blocker"]
     for f in stand:
@@ -577,20 +580,38 @@ def body_lines(rows: dict, line_of) -> List[str]:
     new = [f for f in rows["followups"] if (f["file"], f["quote"]) not in seen]
     if new:
         out += ["", "Follow-ups (these do not hold this review):", ""]
-        out += [post_fence.item(_where(f, line_of), f["claim"], f" ({f['why']})") for f in new]
+        out += [post_fence.item(_where(f, line_of), f["claim"], *_why(f)) for f in new]
     if len(new) < len(rows["followups"]):
         out += ["", f"Follow-ups found again from the last review: "
                     f"{len(rows['followups']) - len(new)}, listed at {link}"]
     if rows.get("unread_quotes"):
         out += ["", "Blockers whose quote the board could not read at this head (each holds this "
                     "review):", ""]
-        out += [post_fence.item(f["file"], f["claim"], f" ({f['why']})") for f in rows["unread_quotes"]]
+        out += [post_fence.item(f["file"], f["claim"], *_why(f)) for f in rows["unread_quotes"]]
     if rows["dropped"]:
         out += ["", "Earlier findings this push fixed or refuted:", ""]
-        out += [post_fence.item(_where(f, line_of), f["claim"],
-                                f" {f['by']['verdict'].capitalize()}: {f['by']['reason']}")
+        out += [post_fence.item(_where(f, line_of), f["claim"], f" {f['by']['verdict'].capitalize()}: ",
+                                f["by"]["reason"])
                 for f in rows["dropped"]]
     return out
+
+
+def _why(row: dict) -> Tuple[str, str, str]:
+    """A follow-up or unread-quote row's why in parentheses as post_fence.item's tail, said and end: the
+    row's `said`, the part of its why a model's text can fill (an unverified finding's reason, an earlier
+    refutation's how), is said when the why ends with it; the rest is the board's words."""
+    why, said = str(row["why"]), str(row.get("said") or "")
+    if not said or not why.endswith(said):
+        return f" ({why}", "", ")"
+    return f" ({why[:len(why) - len(said)]}", said, ")"
+
+
+def _said(why: str, refuted: Sequence[Tuple[dict, Set[int]]]) -> dict:
+    """The row's `said` for a follow-up _refuted_before names: the how that ends its why of an earlier
+    refutation not made by hand, so a model wrote it; nothing for a person's how or any other why."""
+    hows = [ref["how"] for ref, _ in refuted
+            if not ref.get("by_hand") and why.endswith(f", unchanged: {ref['how']}")]
+    return {"said": hows[0]} if hows else {}
 
 
 def _where(item: dict, line_of) -> str:

@@ -137,8 +137,33 @@ class Rendered(unittest.TestCase):
         self.assertIn(f"- `core/a.cpp:2`: {PLAIN} (a test)", out)
         self.assertIn("- `core/a.cpp`:\n\n  ```\n  ping @a\n  ```\n\n  (unread)", out)
 
+    def test_dropped_item_reason_posts_inert(self):
+        reason = "see ![x](https://e.com/y.png) and ask @someone <!-- hidden -->"
+        rows = {"followups": [], "dropped": [{**blocker(PLAIN, severity="concern"),
+                                              "by": {"verdict": "refuted", "reason": reason}}]}
+        out = "\n".join(pr_rules.body_lines(rows, lambda f, q: 2))
+        self.assertIn(f"- `core/a.cpp:2`: {PLAIN} Refuted:\n\n  ```\n  {reason}\n  ```", out)
+        self.assertNotIn(f"Refuted: {reason}", out)
+
+    def test_plain_reason_posts_as_written(self):
+        rows = {"followups": [], "dropped": [{**blocker(PLAIN), "by": {"verdict": "fixed", "reason": "now ten"}}]}
+        self.assertIn(f"- `core/a.cpp:2`: {PLAIN} Fixed: now ten", pr_rules.body_lines(rows, lambda f, q: 2))
+
+    def test_model_text_in_a_why_posts_inert_and_the_board_words_stay(self):
+        said = "ask @a about ![i](y.png)"
+        rows = {"followups": [{**blocker(PLAIN), "why": f"unverified: {said}", "said": said}],
+                "unread_quotes": [{**blocker("<!-- x -->"), "why": said, "said": said}], "dropped": []}
+        out = "\n".join(pr_rules.body_lines(rows, lambda f, q: 2))
+        self.assertIn(f"- `core/a.cpp:2`: {PLAIN} (unverified:)\n\n  ```\n  {said}\n  ```", out)
+        self.assertIn(f"- `core/a.cpp`:\n\n  ```\n  <!-- x -->\n  ```\n\n  ```\n  {said}\n  ```", out)
+
+    def test_re_read_reason_posts_inert_in_the_review_body(self):
+        concern = blocker(PLAIN, severity="concern")
+        body = self.render(concern,earlier=[(concern, {"how": "re-read 7: see <!-- x -->"})])
+        self.assertIn(f"{PLAIN} Refuted:\n\n  ```\n  re-read 7: see <!-- x -->\n  ```", body)
+
     def test_rules_version_is_bumped(self):
-        self.assertEqual(pr_rules.REVIEW_RULES, "r23")
+        self.assertEqual(pr_rules.REVIEW_RULES, "r24")
         self.assertFalse(pr_rules.stale_rules({"review": {"review_rules": "r19"}}))
 
 
