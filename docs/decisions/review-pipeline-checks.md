@@ -278,8 +278,10 @@ earlier blocker, and a reader that found nothing approved the head.
   on a delta read.
 - **Fail closed.** A standing list that is not a list, or an entry that is not a blocker or concern with a file, quote
   and claim of text, stops the submit with an error naming the head, so no later read posts until it is mended.
-- **What it costs.** A full read with carried blockers over the review cap is not split into groups (ADR-0034's rule
-  for a read with earlier findings); unless its moves cut it, it posts the over-cap COMMENT.
+- **What it costs.** From `review_rules` `r23` a full read with carried blockers that is over the file cap is read in
+  groups that carry them (`pr_groups.carried`, `pr_groups.earlier`). Only a read that neither its moves cut nor
+  `pr_groups.plan` takes (over the line cap after the cut, more than 12 groups, or a group diff that differs from the
+  cut) posts the over-cap COMMENT.
 
 The kind's wording that the diff is the change since the last read stays: a full read's diff holds that change. No
 prompt, kind, judge or `review_rules` version changes; the record's `earlier_findings` names what each read was given.

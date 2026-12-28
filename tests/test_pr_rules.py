@@ -213,7 +213,7 @@ class DeltaTests(PullTestCase):
         line = "void tick() { if (count < 10) count++; else report(); }"
         out = self.fixed_answer(5, lambda: self.edit(NEW_LINE, line), line)
         self.assertEqual((out["review"]["event"], out["standing"]), (APPROVE, []))
-        self.assertEqual(out["review"]["review_rules"], "r22")
+        self.assertEqual(out["review"]["review_rules"], "r23")
         mark = self.board.peek(self.first_task)["result"]["blockers"][0]["anchor"]
         self.assertEqual((mark["file"], mark["side"], mark["head"]), ("core/a.cpp", "new", self.head))
 

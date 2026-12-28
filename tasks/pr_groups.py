@@ -97,15 +97,61 @@ def plan(proj: Project, base: str, head: str) -> Optional[dict]:
     return {"record": record, "groups": groups}
 
 
-def payloads(base_payload: dict, groups: List[dict]) -> List[dict]:
-    """Each group's task payload: the read's own, the group's files whole and its cut, and the
-    first files of the other groups it does not read as elsewhere."""
+def carried(earlier: List[dict], groups: List[dict]) -> List[List[int]]:
+    """Each group's share of the read's earlier findings, as indices into earlier: those whose
+    file the group reads whole or deleted, and on every group those no group's files hold."""
+    files = [set(g["whole"]) | set(g["deleted"]) for g in groups]
+    loose = [k for k, f in enumerate(earlier) if not any(f["file"] in mine for mine in files)]
+    return [sorted([k for k, f in enumerate(earlier) if f["file"] in mine] + loose)
+            for mine in files]
+
+
+def payloads(base_payload: dict, groups: List[dict],
+             shares: Optional[List[List[int]]] = None) -> List[dict]:
+    """Each group's task payload: the read's own, the group's files whole and its cut, the
+    first files of the other groups it does not read as elsewhere, and its share (carried) of
+    the read's earlier findings."""
+    earlier = base_payload.get("earlier") or []
+    shares = shares if shares is not None else carried(earlier, groups)
     out = []
     for k, g in enumerate(groups):
         rest = [p for j, o in enumerate(groups) if j != k for p in o["whole"]]
         out.append({**base_payload, "whole": g["whole"], "moves": g["moves"],
+                    "earlier": [earlier[i] for i in shares[k]],
                     **({"deleted": g["deleted"]} if g["deleted"] else {}),
                     **({"elsewhere": rest[:kinds.MAX_DIFF_FILES]} if rest else {})})
+    return out
+
+
+def earlier(record: dict, results: List[dict]) -> Optional[dict]:
+    """The groups' verdicts on the read's earlier findings, each numbered by its index in the
+    record's earlier_findings; None when it has none. A finding passes only when every group that
+    carried it (group_earlier) answered fixed or refuted, as refuted when any said so, so a blocker
+    drops only on every carrier's fixed; with no readable share map every finding stands."""
+    findings = record.get("earlier_findings") or []
+    if not findings:
+        return None
+    out: Dict[str, List[dict]] = {v: [] for v in kinds.EARLIER_VERDICTS}
+    shares = record.get("group_earlier")
+    if not (isinstance(shares, list) and len(shares) == len(results)
+            and all(isinstance(s, list) for s in shares)):
+        return out
+    answers: Dict[int, List[Optional[dict]]] = {}
+    for share, result in zip(shares, results):
+        got = {i["earlier"]: i for found in ((result or {}).get("earlier") or {}).values()
+               for i in found}
+        for j, k in enumerate(share):
+            if isinstance(k, int) and not isinstance(k, bool) and 0 <= k < len(findings):
+                answers.setdefault(k, []).append(got.get(j))
+    for k in sorted(answers):
+        said = answers[k]
+        passed = [i for i in said if i and i["verdict"] in ("fixed", "refuted")]
+        if len(passed) < len(said):
+            item = next((i for i in said if i and i["verdict"] == "stands"), None)
+        else:
+            item = next((i for i in passed if i["verdict"] == "refuted"), passed[0])
+        if item:
+            out[item["verdict"]].append({**item, "earlier": k, "finding": kinds.MAX_FINDINGS + k})
     return out
 
 
@@ -127,7 +173,8 @@ def _settle(states: List[str]) -> str:
 def view(record: dict, get: Callable[[str], dict], union: Callable[[List[Tuple[str, dict, str]]],
                                                                    dict]) -> dict:
     """One view of the read's groups: the first group's task fields, the state of all, a row
-    per group, the first failure's reason, and the groups' union once all are done."""
+    per group, the first failure's reason, and the groups' union once all are done, with their
+    verdicts on the read's earlier findings (earlier)."""
     views = [get(t) for t in ids(record)]
     rows = [{"group": k + 1, "task_id": v["task_id"], "state": v["state"],
              "worker": v.get("worker"),
@@ -141,8 +188,10 @@ def view(record: dict, get: Callable[[str], dict], union: Callable[[List[Tuple[s
                                             for r in rows if r["state"] in (FAILED, WITHDRAWN))}
     if settled != DONE:
         return out
+    result = union([(f"G{k}", v["result"], v["task_id"]) for k, v in enumerate(views)])
+    verdicts = earlier(record, [v["result"] for v in views])
     return {**out, "worker": views[0].get("worker"),
-            "result": union([(f"G{k}", v["result"], v["task_id"]) for k, v in enumerate(views)])}
+            "result": {**result, **({"earlier": verdicts} if verdicts is not None else {})}}
 
 
 def readers(view: dict, name: Callable[[Optional[str]], str]) -> str:

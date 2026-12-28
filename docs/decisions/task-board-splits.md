@@ -185,8 +185,12 @@ plan is refused when a group's cut diff differs from its files' part of the whol
 read's view is done when all groups are, failed or withdrawn when one is, and its result is the
 union (`pr_pair.union` with `disjoint`): findings numbered from `pr_groups.shift`, a file in
 part or unread when any group has it so, so a blocker of any group holds the pull request and a
-group that failed never approves. A read with earlier findings or a delta that is over the cap
-after the cut keeps the COMMENT.
+group that failed never approves. From `review_rules` `r23` a read with earlier findings is
+grouped too: each finding goes to the group whose files (`whole` or `deleted`) hold it, and to
+every group when none does (`pr_groups.carried`, kept as the record's `group_earlier`). A
+finding passes only when every group that carried it answered `fixed` or `refuted`, as
+`refuted` when any did (`pr_groups.earlier`), so a blocker still drops only by
+`pr_rules._earlier`'s rules; a record with no readable `group_earlier` keeps every finding.
 
 **The record.** Each moved block (`from`, `to`, `lines`) is in the task's `diff.moved`, the
 result's `moved`, the record's `moves` and the review's "Checked: moved unchanged" lines, and
