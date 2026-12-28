@@ -16,7 +16,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import dispatch, dispatch_m68, pr_notify, pr_ready_merge  # noqa: E402
+from tasks import dispatch, dispatch_config, dispatch_m68, dispatch_notify, pr_ci, pr_notify, pr_ready_merge  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tasks.projects import ProjectError  # noqa: E402
 
@@ -80,7 +80,7 @@ class ReadyCheck(unittest.TestCase):
         self.proj = SimpleNamespace(name="demo", root=root, github="o/r", profile=self.profile, git=run_git,
                                     resolve=lambda s: git(root, "rev-parse", s))
         self.board = SimpleNamespace(dir=self.tmp / "state" / "board", projects_file=None)
-        self.ran, self.fixes, self.slot = [], [], Slot()
+        self.ran, self.fixes, self.tags, self.slot = [], [], [], Slot()
         self.codes = {}
 
     def commit(self, text, path=FILE):
@@ -99,8 +99,9 @@ class ReadyCheck(unittest.TestCase):
         self.ran.append((argv, {p: (tree / p).is_file() for p in ("src/topic.txt", "src/other.txt")}, env.get("SLOT")))
         return self.codes.get(argv[0], (0, "ok\n"))
 
-    def fix(self, board, proj, number, head, text):
+    def fix(self, board, proj, number, head, text, tag):
         self.fixes.append(text)
+        self.tags.append(tag)
         return "fix job 1 for #5 started"
 
     def check(self, head=None, trunk=None):
@@ -209,13 +210,79 @@ class ReadyCheck(unittest.TestCase):
         for section, words in ((["x"], "is an object"), ({"on": True}, "steps is a non-empty list"),
                                ({"on": True, "steps": [{"name": "x", "run": ["{nope}"]}]}, "names {nope}"),
                                ({"on": True, "steps": [{"name": "x", "run": ["x"], "build": "yes"}]}, "build is true"),
-                               ({"on": "yes", "steps": []}, "on is true or false")):
+                               ({"on": "yes", "steps": []}, "on is true or false"),
+                               ({**SECTION, "timeout_s": pr_ready_merge.MAX_TIMEOUT + 1},
+                                f"at most {pr_ready_merge.MAX_TIMEOUT}")):
             self.setting(section)
             self.assertIn(words, self.check())
         self.assertEqual(self.ran, [])
 
+    def test_the_timeout_cap_follows_pr_watchs_silent_limit(self):
+        from tasks import pr_stall
+        self.assertEqual(pr_ready_merge.SILENT_MINUTES, pr_stall.SILENT_MINUTES)
+
+    def test_the_steps_share_one_deadline_and_a_wait_for_the_slot_counts_in_it(self):
+        cfg = pr_ready_merge.config({**SECTION, "timeout_s": 60})
+        for times, gave, abi in (([0, 0, 0, 50, 50], [60, 10], []), ([0, 0, 0, 61], [60], ["not run"]),
+                                 ([0, 0, 0, 30, 61], [60], ["not run"])):
+            got, self.slot = [], Slot()
+
+            def step(argv, cwd, env, timeout, got=got):
+                got.append(timeout)
+                return 0, "ok\n"
+            clock = iter(times).__next__
+            failed = pr_ready_merge.run_steps(self.proj, self.tmp, cfg, self.trunk, self.head, step, self.slot, clock)
+            self.assertEqual(got, gave)
+            self.assertEqual([w.split(":")[0] for n, why in failed for w in why], abi)
+            self.assertEqual(self.slot.taken, ["abi-check"] if times[3] < 60 else [])
+
+    def test_a_fix_note_is_keyed_by_the_trunk_and_the_setting(self):
+        self.codes["abi-check"] = (1, "FAILED: x\n")
+        self.check()
+        moved = self.commit("a\nb\nc\ne\nf\n", "src/other.txt")
+        self.check(trunk=moved)
+        digest = pr_ready_merge.read_config(self.profile).digest
+        self.assertEqual(self.tags, [f"{self.trunk[:12]} {digest}", f"{moved[:12]} {digest}"])
+
+    def test_a_state_file_that_cannot_be_read_holds_the_ready_with_its_own_reason(self):
+        with mock.patch.object(pr_ci, "read_json", side_effect=OSError("disk gone")):
+            why = self.check()
+        self.assertIn("the ready check's state", why)
+        self.assertIn("disk gone", why)
+
 
 class Routes(unittest.TestCase):
+
+    def send(self, rec, line, told=False, report_to="coord"):
+        cfg = SimpleNamespace(state_dir=Path("s"), report_to=report_to, project="demo")
+        board, proj = SimpleNamespace(projects_file=None), SimpleNamespace(name="demo")
+        keys = []
+
+        def notify(cfg_, board_):
+            return lambda key, text: keys.append(key) or line
+        load = mock.patch("tasks.dispatch_config.load", return_value=cfg) if rec else \
+            mock.patch("tasks.dispatch_config.load", side_effect=dispatch_config.NoDispatch("none"))
+        with load, mock.patch("tasks.dispatch_state.read_all", return_value=[rec] if rec else []), \
+                mock.patch("tasks.dispatch_state.for_pr", return_value=rec), \
+                mock.patch.object(dispatch_notify, "notifier", side_effect=notify), \
+                mock.patch.object(pr_notify, "note", side_effect=lambda b, p, key, text: keys.append(key) or line), \
+                mock.patch.object(pr_notify, "told", return_value=told):
+            try:
+                return pr_ready_merge.send_fix(board, proj, 5, "a" * 40, "the note", "b" * 12 + " d1"), keys
+            except TaskError as exc:
+                return f"refused: {exc}", keys
+
+    def test_an_inbox_or_safety_note_not_delivered_is_not_taken(self):
+        safety = {"item": "x", "round": 1, "pr": 5, "safety": True}
+        unsent = "notify: the line for k is unsent, pipe p closed (OSError)"
+        for rec in (None, safety):
+            self.assertEqual(self.send(rec, unsent)[0], f"refused: {unsent}")
+            self.assertEqual(self.send(rec, "")[0], "refused: no inbox is configured for the note")
+            self.assertTrue(self.send(rec, "", told=True)[0].endswith(": sent before"))
+            said, keys = self.send(rec, "noted: the note")
+            self.assertTrue(said.endswith(": sent"), said)
+            self.assertIn("a" * 40 + " " + "b" * 12 + " d1", keys[0])
+        self.assertTrue(self.send(safety, "noted: n")[0].startswith("fix note for coord: "))
 
     def test_a_dispatcher_job_takes_the_note_as_a_fix_round_started_by_the_ready_check(self):
         cfg = SimpleNamespace(state_dir=Path("s"))

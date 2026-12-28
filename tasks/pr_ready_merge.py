@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 import tempfile
+import time
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
@@ -15,10 +16,13 @@ from tasks.projects import Project, ProjectError
 BY = "ready-check"
 SECTION = "ready_check"
 KNOWN = ("main", "tree", "tmp", "trunk", "head")
-TIMEOUT = 900
+SILENT_MINUTES = 20
+PASS_REST_MINUTES = 5
+MAX_TIMEOUT = (SILENT_MINUTES - PASS_REST_MINUTES) * 60
+TIMEOUT = MAX_TIMEOUT
 PASS, FAIL, CONFLICT = "pass", "fail", "conflict"
 FILES_SHOWN = 12
-Fix = Callable[[Board, Project, int, str, str], str]
+Fix = Callable[[Board, Project, int, str, str, str], str]
 
 
 class ReadyCheckError(Exception):
@@ -83,8 +87,9 @@ def config(section) -> Optional[Config]:
     if not isinstance(env, dict) or not all(isinstance(v, str) for v in env.values()):
         raise _bad("env is an object of strings")
     timeout = section.get("timeout_s", TIMEOUT)
-    if isinstance(timeout, bool) or not isinstance(timeout, int) or timeout < 1:
-        raise _bad("timeout_s is a whole number of seconds")
+    if isinstance(timeout, bool) or not isinstance(timeout, int) or not 1 <= timeout <= MAX_TIMEOUT:
+        raise _bad(f"timeout_s is a whole number of seconds for every step together, at most {MAX_TIMEOUT} "
+                   f"(pr-watch's pass is ended as silent at {SILENT_MINUTES} minutes)")
     slot = section.get("slot")
     if slot is not None and not (isinstance(slot, str) and slot):
         raise _bad("slot is the name of the build slot a build step takes")
@@ -127,19 +132,26 @@ def merged_tree(proj: Project, where: Path, trunk: str, head: str) -> List[str]:
 
 
 def run_steps(proj: Project, where: Path, cfg: Config, trunk: str, head: str, step=preland.run_step,
-              build=None) -> List[Tuple[str, List[str]]]:
+              build=None, clock: Callable[[], float] = time.monotonic) -> List[Tuple[str, List[str]]]:
     """Each failing step's name and lines (its exit and last lines, as pre-land judges a step); empty when every step
-    passed. A step marked build runs holding the build slot."""
+    passed. A step marked build runs holding the build slot. The steps share one deadline, timeout_s from the first:
+    each gets the time left, a wait for the slot counted in it, and a step with none left fails unrun."""
     places = {"main": Path(proj.root).as_posix(), "tree": where.as_posix(), "tmp": tempfile.gettempdir(),
               "trunk": trunk, "head": head}
     env = dict(zip(cfg.env, preland.expand(list(cfg.env.values()), places)))
     failed = []
+    end = clock() + cfg.timeout
+    late = [f"not run: the ready check's timeout_s of {cfg.timeout} s for every step together ran out before it"]
     for s in cfg.steps:
         argv = preland.expand(s.argv, places)
         slot = build if s.build else None
-        with preland._slot(slot, argv):
-            code, out = step(argv, str(where), env if slot is None else slot.child_env(env), cfg.timeout)
-        code, why = preland.judge(code, out, cfg)
+        ran = None
+        if end - clock() >= 1:
+            with preland._slot(slot, argv):
+                left = int(end - clock())
+                if left >= 1:
+                    ran = step(argv, str(where), env if slot is None else slot.child_env(env), left)
+        code, why = (1, late) if ran is None else preland.judge(*ran, cfg)
         if code:
             failed.append((s.name, why))
     return failed
@@ -231,7 +243,15 @@ def refusal(board: Board, proj: Project, pull: dict, trunk_of: Callable[[Project
     """None when the ready may go on: the setting is off, or the head merged with the trunk's current head passed (kept
     by head, trunk and setting, so a pass is not run again). Else why the draft stays one, for after `not ready: `: a
     failure or a conflict, its fix note sent once to the pull request's job (fix), or a tree that cannot be made, which
-    is reported and checked again at the next pass."""
+    is reported and checked again at the next pass. A state file that cannot be read or written holds the ready with
+    its own reason, not the caller's."""
+    try:
+        return _refusal(board, proj, pull, trunk_of, step, build_of, fix)
+    except OSError as exc:
+        return f"the ready check's state {state_path(board, proj.name)} cannot be read or written: {exc}"
+
+
+def _refusal(board: Board, proj: Project, pull: dict, trunk_of, step, build_of, fix: Optional[Fix]) -> Optional[str]:
     try:
         cfg = read_config(proj.profile)
     except ReadyCheckError as exc:
@@ -262,7 +282,7 @@ def refusal(board: Board, proj: Project, pull: dict, trunk_of: Callable[[Project
     if got.get("sent"):
         return f"{got['why']}; fix note sent at {got['sent']}"
     try:
-        said = (fix or send_fix)(board, proj, number, head, got["note"])
+        said = (fix or send_fix)(board, proj, number, head, got["note"], f"{trunk[:12]} {cfg.digest}")
         got.update(sent=_now(), said=" ".join(said.split())[:300])
     except TaskError as exc:
         said = f"fix note not sent, tried again next pass: {exc}"
@@ -271,11 +291,25 @@ def refusal(board: Board, proj: Project, pull: dict, trunk_of: Callable[[Project
     return f"{got['why']}; {said}"
 
 
-def send_fix(board: Board, proj: Project, number: int, head: str, text: str) -> str:
+def _taken(board: Board, proj: Project, key: str, line: str) -> str:
+    """Whether a keyed line was taken: sent or kept now, or sent before under the same key; TaskError when its send
+    failed or no inbox is configured, so the note is tried again at the next pass."""
+    if line.startswith("notify:"):
+        raise TaskError(line)
+    if line:
+        return "sent"
+    if pr_notify.told(board, proj.name, key):
+        return "sent before"
+    raise TaskError("no inbox is configured for the note")
+
+
+def send_fix(board: Board, proj: Project, number: int, head: str, text: str, tag: str = "") -> str:
     """The note to the pull request's job: a fix round through `dispatch fix --note` (started_by ready-check) for a
-    dispatcher's job, report_to alone for a safety job's, whose fix rounds are the owner's, else the project's inbox
-    once per head. TaskError when it was not taken. The dispatch modules are imported here: they import pr-watch's."""
-    from tasks import dispatch, dispatch_config, dispatch_state
+    dispatcher's job; for a safety job's, whose fix rounds are the owner's, the dispatcher's notifier (report_to's
+    session, else the project's inbox for report_to); else the project's inbox. The two inbox lines are keyed by the
+    head and tag (the trunk and the setting's hash), so a check run again after a moved trunk or a changed setting sends
+    its note. TaskError when it was not taken. The dispatch modules are imported here: they import pr-watch's."""
+    from tasks import dispatch, dispatch_config, dispatch_notify, dispatch_state
     from tasks.dispatch_hub import HubError
     try:
         cfg = dispatch_config.load(proj.name, board.projects_file)
@@ -286,13 +320,14 @@ def send_fix(board: Board, proj: Project, number: int, head: str, text: str) -> 
         raise TaskError(f"the dispatcher's records cannot be read: {exc}") from None
     try:
         if rec is None:
-            line = pr_notify.note(board, proj.name, f"#{number} {head} {BY}", f"#{number} {head[:8]} | {text}")
-            if line.startswith("notify:"):
-                raise TaskError(line)
-            return "fix note to the project's inbox: " + ("sent" if line else "no inbox, or sent before")
+            key = f"#{number} {head} {tag} {BY}"
+            line = pr_notify.note(board, proj.name, key, f"#{number} {head[:8]} | {text}")
+            return "fix note to the project's inbox: " + _taken(board, proj, key, line)
         if rec.get("safety"):
-            return dispatch.notifier(cfg)(f"dispatch:{rec['item']}:{rec['round']}:{BY}",
-                                          f"{rec['item']} #{number} is a safety pull request, so no fix round starts: {text}")
+            key = f"dispatch:{rec['item']}:{rec['round']}:{head} {tag}:{BY}"
+            line = dispatch_notify.notifier(cfg, board)(
+                key, f"{rec['item']} #{number} is a safety pull request, so no fix round starts: {text}")
+            return f"fix note for {cfg.report_to or 'the inbox'}: {_taken(board, proj, key, line)}"
         return "fix note: " + dispatch.pre_fix(cfg, number, text, by=BY)
     except (dispatch_config.DispatchError, HubError, OSError) as exc:
         raise TaskError(str(exc)) from None
