@@ -203,6 +203,17 @@ def _add_range_commands(sub) -> None:
     br.add_argument("--remote-name", help="the clone's backup remote (default: the host's first name label, else backup)")
     br.add_argument("--mirror-hook", action="store_true", help="no backup push URL: set precheck.mirror, so the pre-push hook sends each pushed ref (deletes too) to the backup remote in the background once GitHub took it")
     br.add_argument("--apply", action="store_true", help="run each missing step; without it every step is printed with whether it is done")
+    sb = sub.add_parser("state-backup", help="Copy the state outside git (projects.json, .claude, mcp_records, the board folders, the memory folder, transcripts) to the backup host over ssh; a dry run unless --apply")
+    sb.add_argument("--project", required=True, help="the projects.json project with a state_backup block")
+    sb.add_argument("--apply", action="store_true", help="copy (with --install: register the nightly job); without it the files, sizes, refusals and drops are only printed")
+    sb.add_argument("--install", action="store_true", help="print the nightly job for one OS and the transcript key setup; --apply registers it on this machine")
+    sb.add_argument("--os", choices=("windows", "linux", "macos"), help="with --install, the target OS (default: this one)")
+    sr = sub.add_parser("state-restore", help="List the backup host's state archives, print one's contents, or restore one to a new empty folder; never over live state")
+    sr.add_argument("--project", required=True, help="the projects.json project with a state_backup block")
+    sr.add_argument("--show", metavar="NAME", help="print the files in one archive")
+    sr.add_argument("--to", metavar="DIR", help="restore into this new or empty folder (default archive: the newest state archive)")
+    sr.add_argument("--name", help="with --to, the archive or transcript to restore")
+    sr.add_argument("--key", help="with --to and a transcript, the private key file kept offline")
 
 
 def _add_pr_commands(sub) -> None:
@@ -332,6 +343,9 @@ def _add_lane_commands(sub) -> None:
                                                               "never main, dev or the default branch, never --force, never reap; --apply removes them")
     td.add_argument("--reap", action="store_true", help="with --apply: also stop the processes the reap section lists")
     td.add_argument("--orphans", action="store_true", help="with --apply: also remove the synced WSL and Linux-host copies no worktree names (the dry run lists them)")
+    cs = sub.add_parser("clear-stale", help="This worktree's build-win32 link removed as a link (never the files it points at) and its stale index.lock removed when no git process holds it; nothing else")
+    cs.add_argument("--repo", default=".", help="the worktree (default: here; inside a dispatcher job, only the job's own)")
+    cs.add_argument("--link", default="build-win32", help="the link's name in the worktree (default build-win32; a name starting with build)")
     rp = sub.add_parser("reap", help="Processes a dead session left behind: parentless trees with no coding-agent client, live "
                                      "dispatch job, lock or listed service in them, past the grace; a dry run by default")
     rp.add_argument("--project", help="the projects.json project whose lanes.json reap section applies (default: the one with github)")

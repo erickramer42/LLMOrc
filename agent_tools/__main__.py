@@ -20,6 +20,7 @@ from agent_tools import (  # noqa: E402
     build_log,
     ci,
     ci_cost,
+    clear_stale,
     config_check,
     conflicts,
     context_cost,
@@ -58,6 +59,8 @@ from agent_tools import (  # noqa: E402
     rule_checks,
     rules_map,
     runlog,
+    state_backup,
+    state_restore,
     sweeps,
     task_tokens,
     unittest_log,
@@ -862,7 +865,7 @@ def dispatch(args) -> int:
             "fuzz": fuzz_command, "usage": usage_command, "run": run_command,
             "review": review_command,
             "affected": affected_command, "moves": moves_command, "unslop": unslop_command,
-            "prose-check": prose_check_command, "pr-create": pr_create_command, "weekly-cleanup": weekly_cleanup_command, "backup-remote": backup_remote.main, "sweeps": sweeps.main,
+            "prose-check": prose_check_command, "pr-create": pr_create_command, "weekly-cleanup": weekly_cleanup_command, "backup-remote": backup_remote.main, "state-backup": state_backup.main, "state-restore": state_restore.main, "sweeps": sweeps.main,
             "conflicts": conflicts_command, "prs": prs_command,
             "release": release_command, "fix-pr": fix_pr_command,
             "flake-history": flake_history_command, "restack": restack_command, "land": land.main,
@@ -872,7 +875,7 @@ def dispatch(args) -> int:
             "lane-gate": lane_gates.main, "lane": lane_open.main, "lane-status": lane_status_command, "lanes": lanes_command, "prune": prune_command, "tidy": tidy_command,
             "round": round_command, "turn": turn_command, "ui-run": ui_run_command, "health": health_command, "health-digest": health_digest_command,
             "rules-map": rules_map.main, "context-cost": context_cost.main, "rule-check": rule_checks.main, "roadmap": roadmap.main, "measure": measure.main, "task-tokens": task_tokens.main, "mistakes": mistakes.main, "grades": grades.main, "router": router.main, "doc-check": doc_check.main, "config-check": config_check.main, "features": features.main,
-            "reap": reap.main, "start": start_command, "batch": batch_command}[args.command](args)
+            "reap": reap.main, "clear-stale": clear_stale.main, "start": start_command, "batch": batch_command}[args.command](args)
 
 
 def main(argv=None) -> int:
