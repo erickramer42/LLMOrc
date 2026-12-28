@@ -43,6 +43,21 @@ def other_projects(project: str, file: Optional[Path] = None) -> Optional[re.Pat
     return md_roadmap.other_projects(names - own_names, prefixes - own_prefixes)
 
 
+def foreign_names(project: str, file: Optional[Path] = None) -> Set[str]:
+    """The names (a project's, its github repository's) of every projects.json project but this one, lower-cased, less any name
+    this project also goes by; empty when the file is unread."""
+    try:
+        entries = json.loads((file or projects_path()).read_text(encoding="utf-8"))["projects"]
+        items = [(n, e) for n, e in entries.items() if isinstance(e, dict)]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return set()
+    own: Set[str] = set()
+    names: Set[str] = set()
+    for name, entry in items:
+        (own if name == project else names).update(_names(name, entry)[0])
+    return names - own
+
+
 def records_of(project: str) -> List[dict]:
     """The project's job records; none when it runs no dispatcher."""
     try:
