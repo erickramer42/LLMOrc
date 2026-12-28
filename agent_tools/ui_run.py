@@ -32,6 +32,7 @@ class Plan:
     x86_dir: str = "build-win32"
     options: list = field(default_factory=list)
     config: str = "Release"
+    envs: dict = field(default_factory=dict)
 
 
 def offline_only(args: list[str]) -> None:
@@ -110,12 +111,30 @@ def stop(pid: int, kill=None, windows: bool = os.name == "nt") -> None:
         os.kill(pid, 15)
 
 
-def run_build(plan: Plan, popen=subprocess.Popen, slot=None, say=print) -> int:
-    """Each build step in the repo, inside the machine's build slot when one is given; the first failure's code."""
+def step_tree(argv: list[str]) -> str:
+    """The build folder a build step works in: the one after --build or -B."""
+    flag = "--build" if "--build" in argv else "-B"
+    return argv[argv.index(flag) + 1]
+
+
+def run_build(plan: Plan, popen=subprocess.Popen, slot=None, say=print, run=subprocess.run, which=None,
+              windows: bool = os.name == "nt", base: dict | None = None) -> int:
+    """Each build step in the repo, inside the machine's build slot when one is given; the first failure's code. A tree
+    the project gives an environment command (plan.envs) configures and builds in that command's environment alone."""
+    from agent_tools import ui_build_env
+
     def go() -> int:
+        envs: dict = {}
         for argv in build_steps(plan):
+            tree = step_tree(argv)
+            if tree not in envs:
+                envs[tree] = ui_build_env.tree_env(plan, tree, dict(os.environ) if base is None else base, run,
+                                                   which, windows)
+                if envs[tree] is not None:
+                    say(f"ui-run: {tree} builds in the environment {' '.join(plan.envs[tree])} prints")
             say("ui-run: " + " ".join(argv))
-            rc = popen(argv, cwd=str(plan.repo)).wait()
+            extra = {} if envs[tree] is None else {"env": envs[tree]}
+            rc = popen(argv, cwd=str(plan.repo), **extra).wait()
             if rc:
                 return rc
         return 0
@@ -201,9 +220,10 @@ def run_cli(plan: Plan, argv: list[str], runner=subprocess.run, base: Path | Non
     return {"rc": done.returncode, "jsonl": str(out), "lines": len(lines)}
 
 
-def main(args, project=None, popen=subprocess.Popen, runner=subprocess.run) -> int:
-    """Exit: the step's status; 2 when it cannot run."""
-    plan = Plan(Path(args.repo or ".").resolve(), args.build_dir, args.x86_dir, list(args.cmake_option or []))
+def main(args, project=None, popen=subprocess.Popen, runner=subprocess.run, envs: dict | None = None) -> int:
+    """Exit: the step's status; 2 when it cannot run. `envs` maps a build folder to its environment command."""
+    plan = Plan(Path(args.repo or ".").resolve(), args.build_dir, args.x86_dir, list(args.cmake_option or []),
+                envs=dict(envs or {}))
     extra = list(args.extra or [])
     extra = extra[1:] if extra[:1] == ["--"] else extra
     result: dict = {}

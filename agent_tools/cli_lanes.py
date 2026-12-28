@@ -240,8 +240,10 @@ def turn_command(args) -> int:
 
 def ui_run_command(args) -> int:
     try:
-        return ui_run.main(args, _lane_project(args.project) if args.project else None)
-    except (lane_config.LaneConfigError, OSError) as exc:
+        proj = _lane_project(args.project) if args.project else None
+        settings = proj or review.project_of_checkout(args.repo or ".")
+        return ui_run.main(args, proj, envs=lane_config.ui_run_env(settings) if settings else {})
+    except (lane_config.LaneConfigError, review.ReviewError, OSError) as exc:
         print(f"cannot run: {exc}", file=sys.stderr)
         return 2
 

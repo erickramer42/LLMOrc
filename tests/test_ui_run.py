@@ -74,6 +74,115 @@ class Build(Tree):
         self.assertEqual(1, len(ran))
 
 
+ENVS = {"build": ["bash", "env.sh", "x64"], "build-win32": ["bash", "env.sh", "x86"]}
+X64_SHELL_WITH_SLOT_CL = {"PATH": "C:/VS/VC/Tools/MSVC/14/bin/Hostx64/x64;C:/Windows", "VSINSTALLDIR": "C:/VS/", "LIB": "C:/VS/lib/x64",
+         "VSCMD_ARG_TGT_ARCH": "x64", "_CL_": "-MP8", "CL": "/W4", "KEEP": "1"}
+
+
+def printed(arch):
+    return (f"export PATH='/c/VS/bin/{arch}:/c/Windows'\nexport LIB='C:/VS/lib/{arch}'\n"
+            f"export VSCMD_ARG_TGT_ARCH='{arch}'\nexport QUOTED='it'\\''s'\n")
+
+
+class TreeEnv(Tree):
+    """Each step's environment per tree: the tree's own command's on Windows for a Ninja tree, else inherited (None)."""
+
+    def build(self, envs, generator="Ninja", windows=True, out=printed, rc=0):
+        for tree in ("build", "build-win32"):
+            (self.repo / tree).mkdir(exist_ok=True)
+            (self.repo / tree / "CMakeCache.txt").write_text(f"CMAKE_GENERATOR:INTERNAL={generator}\n", encoding="utf-8")
+        self.plan.options, self.plan.envs = ["-DHAVNE_APP_GRAB=ON"], envs
+        self.steps, self.commands = [], []
+
+        def popen(argv, cwd, env=None):
+            self.steps.append((ui_run.step_tree(argv), argv[1], env))
+            return Proc(rc=0)
+
+        def run(argv, **kw):
+            self.commands.append((argv, kw["env"]))
+            return subprocess.CompletedProcess(argv, rc, out(argv[-1]), "vcvars: no such kit\n")
+
+        return ui_run.run_build(self.plan, popen, say=lambda t: None, run=run, which=lambda name: None,
+                                windows=windows, base=dict(X64_SHELL_WITH_SLOT_CL))
+
+    def test_each_step_gets_its_trees_environment_or_the_inherited_one(self):
+        x86 = ("x86", "C:/VS/bin/x86;C:/Windows")
+        x64 = ("x64", "C:/VS/bin/x64;C:/Windows")
+        cases = [
+            ("both trees set, Ninja, Windows", ENVS, "Ninja", True, [x86, x64, x64]),
+            ("no setting builds as today", {}, "Ninja", True, [None, None, None]),
+            ("another generator builds as today", ENVS, "Visual Studio 18 2026", True, [None, None, None]),
+            ("another system builds as today", ENVS, "Ninja", False, [None, None, None]),
+            ("only the x86 tree set", {"build-win32": ENVS["build-win32"]}, "Ninja", True, [x86, None, None]),
+        ]
+        for name, envs, gen, windows, want in cases:
+            with self.subTest(name):
+                self.assertEqual(0, self.build(envs, gen, windows))
+                self.assertEqual([("build-win32", "--build"), ("build", "-S"), ("build", "--build")],
+                                 [s[:2] for s in self.steps])
+                got = [None if env is None else (env["VSCMD_ARG_TGT_ARCH"], env["PATH"]) for _, _, env in self.steps]
+                self.assertEqual(want, got)
+                for _, _, env in self.steps:
+                    if env is not None:
+                        self.assertEqual(("1", "it's", env["VSCMD_ARG_TGT_ARCH"]), (env["KEEP"], env["QUOTED"], env["LIB"][-3:]))
+                        self.assertFalse({"_CL_", "CL", "VSINSTALLDIR"} & set(env))
+                self.assertEqual(len({w for w in want if w}), len(self.commands), "one command run per tree")
+
+    def test_the_command_runs_without_the_other_architectures_variables(self):
+        self.build(ENVS)
+        for argv, env in self.commands:
+            self.assertEqual({"PATH": "C:/Windows", "KEEP": "1"}, env, argv)
+
+    def test_a_failing_or_silent_command_stops_the_build_naming_it(self):
+        for rc, out, why in ((1, printed, "exited 1: vcvars: no such kit"), (0, lambda a: "\n", "printed no environment"),
+                             (0, lambda a: "set -x\n", "not an export line")):
+            with self.subTest(why), self.assertRaisesRegex(ui_run.UiRunError, r"build-win32's .*bash env\.sh x86.*" + why):
+                self.build(ENVS, out=out, rc=rc)
+            self.assertEqual([], self.steps)
+
+    def test_a_git_bash_path_maps_back_to_drive_letters_or_through_cygpath(self):
+        from agent_tools import ui_build_env
+        self.assertEqual("C:/a b;D:/x;/usr/bin", ui_build_env.windows_path("/c/a b:/d/x:/usr/bin", lambda n: None))
+        ran = []
+
+        def run(argv, **kw):
+            ran.append(argv)
+            return subprocess.CompletedProcess(argv, 0, "C:\\a\n", "")
+
+        self.assertEqual("C:\\a", ui_build_env.windows_path("/c/a", lambda n: "cygpath", run))
+        self.assertEqual([["cygpath", "-w", "-p", "/c/a"]], ran)
+        self.assertEqual("C:\\a;D:\\b", ui_build_env.windows_path("C:\\a;D:\\b", lambda n: "cygpath", run))
+
+    def test_a_generator_option_on_the_main_tree_counts(self):
+        from agent_tools import ui_build_env
+        self.plan.options = ["-G", "Ninja Multi-Config"]
+        self.assertEqual("Ninja Multi-Config", ui_build_env.generator(self.plan, "build"))
+        self.assertEqual("", ui_build_env.generator(self.plan, "build-win32"))
+
+
+class TreeEnvConfig(unittest.TestCase):
+    def test_lanes_json_ui_run_env(self):
+        import json
+        from types import SimpleNamespace
+
+        from agent_tools import lane_config
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = SimpleNamespace(profile=Path(tmp))
+            path = Path(tmp) / "lanes.json"
+            path.write_text("{}", encoding="utf-8")
+            self.assertEqual({}, lane_config.ui_run_env(proj))
+            path.write_text(json.dumps({"ui_run": {"env": ENVS}}), encoding="utf-8")
+            self.assertEqual(ENVS, lane_config.ui_run_env(proj))
+            for bad in ({"env": {"build": "bash x"}}, {"env": {"a/b": ["x"]}}, {"env": {"build": []}}, {"env": []},
+                        {"other": 1}):
+                path.write_text(json.dumps({"ui_run": bad}), encoding="utf-8")
+                with self.assertRaises(lane_config.LaneConfigError, msg=str(bad)):
+                    lane_config.ui_run_env(proj)
+        havne = lane_config.ui_run_env(SimpleNamespace(profile=REPO_ROOT / "profiles" / "havne"))
+        self.assertEqual({"build": ["bash", "scripts/msvc_env.sh", "x64"],
+                          "build-win32": ["bash", "scripts/msvc_env.sh", "x86"]}, havne)
+
+
 class Environment(Tree):
     def test_scratch_is_per_worktree_and_env_is_isolated(self):
         a, b = ui_run.scratch(self.repo, self.base), ui_run.scratch(self.repo.parent / "other", self.base)

@@ -68,11 +68,38 @@ class Grab(Tree):
             return Proc(pid=91, rc=None)
         return popen
 
-    def grab(self, data, name="consent", uri="mock://demo"):
+    def grab(self, data, name="consent", uri="mock://demo", environ=None):
         calls, killed, clock = [], [], iter(range(1000))
         out = ui_screens.run_screen(self.plan, name, HEAD, uri, 5.0, self.popen_writing(data, calls),
-                                    clock=lambda: next(clock), sleep=lambda s: None, kill=killed.append, base=self.base)
+                                    clock=lambda: next(clock), sleep=lambda s: None, kill=killed.append, base=self.base,
+                                    environ={} if environ is None else environ)
         return out, calls, killed
+
+    def test_two_sizes_keep_two_files_and_the_precheck_still_finds_the_default_grab(self):
+        folder = ui_run.scratch(self.repo, self.base)
+        default = folder / "screens" / HEAD[:12] / "consent.png"
+        self.assertEqual(default, ui_screens.artifact(folder, HEAD, "consent"))
+        out, _, _ = self.grab(b"default")
+        self.assertEqual(str(default), out["png"])
+        pngs = {}
+        for size in ("412x915", "1280x800"):
+            out, calls, _ = self.grab(size.encode("ascii"), environ={"HAVNE_GRAB_SIZE": size})
+            self.assertEqual((0, size), (out["rc"], calls[0][1]["HAVNE_GRAB_SIZE"]))
+            pngs[size] = Path(out["png"])
+        self.assertEqual(folder / "screens" / HEAD[:12] / "412x915" / "consent.png", pngs["412x915"])
+        self.assertEqual({b"412x915", b"1280x800"}, {p.read_bytes() for p in pngs.values()})
+        self.assertEqual(b"default", default.read_bytes())
+        (got,) = ui_screens.check(str(self.repo), HEAD, SCREENS, ["app/qml/ConsentDialog.qml"], precheck.Result, self.base)
+        self.assertEqual("pass", got.status)
+        self.assertIn(str(default), got.detail[0])
+
+    def test_an_unsafe_size_is_refused_before_the_app_starts(self):
+        for size in ("../x", "412", "412x915/..", "0x5", "a x b"):
+            calls = []
+            with self.assertRaises(ui_run.UiRunError, msg=size):
+                ui_screens.run_screen(self.plan, "consent", HEAD, None, 5.0, self.popen_writing(b"png", calls),
+                                      base=self.base, environ={"HAVNE_GRAB_SIZE": size})
+            self.assertEqual([], calls)
 
     def test_the_png_is_found_and_the_app_stopped_by_pid(self):
         out, calls, killed = self.grab(b"png")

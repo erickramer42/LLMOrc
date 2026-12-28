@@ -155,6 +155,23 @@ def build_home(proj) -> dict:
     return section
 
 
+UI_RUN_ENV = ("lanes.json: ui_run.env maps a build folder name in the worktree to the command (a list of non-empty "
+              "strings, run there) that prints that tree's compiler environment as export lines")
+
+
+def ui_run_env(proj) -> dict:
+    """The project's optional ui_run.env: for each build folder name, the command that prints its compiler environment
+    as `export NAME='value'` lines, used by ui-run --build for that tree's configure and build when it is a Ninja tree
+    on Windows; empty when absent."""
+    env = _paths(proj, "ui_run", raw=("env",)).get("env", {})
+    ok = isinstance(env, dict) and all(
+        isinstance(k, str) and k.strip() and k not in (".", "..") and "/" not in k and chr(92) not in k
+        and isinstance(v, list) and v and all(isinstance(a, str) and a.strip() for a in v) for k, v in env.items())
+    if not ok:
+        raise LaneConfigError(UI_RUN_ENV)
+    return env
+
+
 def reap(proj) -> dict:
     """The project's optional reap section: keep, more command line patterns of long-lived services that stay; names, the
     process names reap may stop in place of its own list; grace_min, how old a parentless process is before it goes."""
