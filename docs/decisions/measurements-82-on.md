@@ -156,7 +156,9 @@ and no exemption is drawn. The arms wait on their GPU window; the replay's numbe
 ## M-83: The UI-Copy Note as Its Own Read on UI-Copy Diffs
 
 Status: Registered 2026-12-27, before any sample, and amended 2026-12-28, also before any sample (the hours below); [M-75](measurements-61-64.md#m-75-the-ui-copy-reviewer-prompt-rerun-with-a-flag-that-names-the-problem)'s
-successor, in place of a rerun with the note inside the bug read; the prompt and the runner are unbuilt. No sample yet.
+successor, in place of a rerun with the note inside the bug read; the prompt (`llmorch/ui_copy_read.py`) and the runner
+(`eval_harness/m83_ui_copy_read.py`) are built (#407); its dry run lists the reads left and any diff of the sample, pinned
+at d414fbd, missing, and with a stand-in fetch in place of a Havne clone it lists 67 reads, none missing. No sample yet.
 Registered: d414fbd3e3d904b0cf200be45a5d098d5b0cb6ac
 Amended: 6badb08be0460f7c7d39b73a68d0ed71226b2bfa
 
