@@ -113,9 +113,19 @@ class Pushes(Base):
         dispatch_state.write(self.cfg.state_dir, second)
         self.retry_all([first, second])
 
-    def retry_all(self, records):
+    def retry_all(self, records, machine=lambda cfg: None):
         dispatch_retry.retry_all(self.cfg, FakeHub(), records, self.notify, self.said.append, run=self.git,
-                                 free=lambda: None, machine=lambda cfg: None)
+                                 free=lambda: None, machine=machine)
+
+    def test_a_push_only_retry_runs_with_no_gate_while_free_memory_cannot_be_read_and_the_machine_holds(self):
+        self.cfg = self.cfg._replace(min_free_gb=8)
+        rec = self.blocked("b", transient="push")
+        self.held, self.answers, self.passed = "", [], True
+        with mock.patch.object(dispatch_run, "start_gate", side_effect=AssertionError("no gate for a push")):
+            self.retry_all([rec], machine=lambda cfg: "the GPU holds x 1 GB")
+        got = self.disk()["b"]
+        self.assertEqual((got["state"], got["round"], len(self.pushes)), ("batched", 0, 1))
+        self.launch.assert_not_called()
 
     def test_a_hook_slower_than_the_old_limit_still_pushes(self):
         out = self.finish()
