@@ -3,7 +3,7 @@
 import os
 import tempfile
 
-VERSION = "0.36.2"
+VERSION = "0.37.0"
 MACHINE_TMP = "AGENT_TOOLS_MACHINE_TMP"
 
 

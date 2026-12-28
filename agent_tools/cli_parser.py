@@ -1,8 +1,42 @@
 """The agent_tools command line's parser, one subparser per tool."""
 
 import argparse
+import difflib
+import textwrap
 
 from agent_tools import ci, conflicts, flake_history, fuzz_rerun, mistakes, usage_log
+
+PROG = "python -m agent_tools"
+DESCRIPTION = "Short answers about builds, tests, findings, mutants and symbols."
+LISTED_CHOICES = 12
+HELP_POINTER = f"{PROG} <command> -h prints one command's flags"
+
+
+def nearest(value: str, choices) -> list[str]:
+    """Up to three choices close to the value: by spelling, else the ones that hold it or that it holds."""
+    names = [str(c) for c in choices]
+    close = difflib.get_close_matches(value, names, n=3, cutoff=0.6)
+    return close or [n for n in names if value and (value in n or n in value)][:3]
+
+
+class Parser(argparse.ArgumentParser):
+    """argparse with a long choice list's refusal cut to the nearest names and one help pointer."""
+
+    def _check_value(self, action, value):
+        choices = action.choices
+        if choices is None or value in choices or len(choices) <= LISTED_CHOICES:
+            return super()._check_value(action, value)
+        near = nearest(str(value), choices)
+        raise argparse.ArgumentError(action, f"unknown {action.dest or 'choice'} {value!r}"
+                                     + (f"; nearest: {', '.join(near)}" if near else "; nothing close")
+                                     + f"; {self.prog} -h lists them all")
+
+
+def short_help(names) -> str:
+    """The top-level help: the command names in a few lines, not each command's help."""
+    listed = textwrap.fill(", ".join(names), width=100, initial_indent="commands: ", subsequent_indent="  ",
+                           break_on_hyphens=False, break_long_words=False)
+    return f"usage: {PROG} <command> [args]\n{DESCRIPTION}\n{listed}\n{HELP_POINTER}\n"
 
 
 def _leaves(parent):
@@ -28,7 +62,7 @@ def _add_log_commands(sub) -> None:
     b = sub.add_parser("build", help="What broke in a build log")
     b.add_argument("log")
     b.add_argument("--build-dir")
-    t = sub.add_parser("tests", help="What failed in a pytest or unittest log")
+    t = sub.add_parser("tests", help="What failed in a pytest or unittest log (a ctest log reads as ctest reads it)")
     t.add_argument("log")
     s = sub.add_parser("stale", help="Test binaries older than their sources")
     s.add_argument("--build-dir", required=True)
@@ -198,11 +232,12 @@ def _add_pr_commands(sub) -> None:
     x.add_argument("--apply", action="store_true", help="run the plan, gate it and push (ADR-0059)")
     h = sub.add_parser("flake-history", help="A ctest case's or CI job's pass or fail on each recent "
                                              "commit of a branch, and a drafted flake line")
-    h.add_argument("target", help="a ctest case, or a CI job's name (a matrix leg's too)")
+    h.add_argument("target", nargs="?", help="a ctest case, or a CI job's name (a matrix leg's too); none lists "
+                                             "every case a failed job's log names in the window")
     h.add_argument("--branch", default="main")
     h.add_argument("--runs", type=int, default=flake_history.DEFAULT_RUNS,
-                   help=f"commits to read, 1 to {flake_history.MAX_RUNS} (default "
-                        f"{flake_history.DEFAULT_RUNS})")
+                   help=f"commits to read, 1 to {flake_history.MAX_RUNS}, more reads {flake_history.MAX_RUNS} "
+                        f"(default {flake_history.DEFAULT_RUNS})")
     h.add_argument("--project", help="the projects.json project (default: the one with github)")
     h.add_argument("--kind", choices=("auto", "job", "case"), default="auto")
     r = sub.add_parser("restack", help="Replay a branch onto its target without the commits a squash "
@@ -626,10 +661,9 @@ def _add_lane_open_command(sub) -> None:
 
 def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     """The command line's parser and its subcommands' names."""
-    parser = argparse.ArgumentParser(prog="python -m agent_tools",
-                                     description="Short answers about builds, tests, findings, "
-                                                 "mutants and symbols.")
-    sub = parser.add_subparsers(dest="command", required=True)
+    parser = Parser(prog=PROG, usage="%(prog)s <command> [args]", description=DESCRIPTION)
+    # trap: without prog, argparse before 3.14 builds each command's prog from the custom usage above
+    sub = parser.add_subparsers(dest="command", required=True, prog=PROG)
     _add_log_commands(sub)
     _add_github_commands(sub)
     _add_range_commands(sub)
@@ -642,4 +676,7 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     _add_verify_commands(sub)
     _add_batch_command(sub)
     _add_common(sub)
-    return parser, tuple(sub.choices)
+    names = tuple(sub.choices)
+    parser.full_help = parser.format_help
+    parser.format_help = lambda: short_help(names)
+    return parser, names

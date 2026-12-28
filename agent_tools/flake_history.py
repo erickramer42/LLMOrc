@@ -1,6 +1,7 @@
 """A ctest case's or CI job's pass or fail on each recent commit of a branch, its first red, whether pull request CI runs it, and a drafted known-flakes line, through gh read-only (ADR-0060)."""
 
 import datetime
+import difflib
 import re
 from dataclasses import dataclass, field
 from urllib.parse import quote
@@ -14,6 +15,8 @@ EXPIRY_DAYS = 7
 PR_RUNS = 3
 PASS, FAIL, SKIPPED, CANCELED, UNKNOWN = "pass", "fail", "skipped", "canceled", "unknown"
 JOB, CASE = "job", "case"
+ANY = "any"
+LISTED = 15
 _CANCELS = {"cancelled", "startup_failure"}
 
 
@@ -52,6 +55,7 @@ class History:
     workflow_id: int
     points: list[Point]
     pr: list[PrCheck] = field(default_factory=list)
+    near: list[str] = field(default_factory=list)
 
 
 def base_name(name: str) -> str:
@@ -179,6 +183,7 @@ def find(gh: ci.Gh, target: str, branch: str, count: int, kind: str = "auto") ->
     if kind == JOB:
         raise FlakeError(f"no job named {target} in the newest run of any workflow on {branch}: "
                          "pass a job's name or its name without the matrix leg")
+    read = []
     for flow, runs in sorted(flows.items(), key=lambda kv: names[kv[0]]):
         points = case_points(gh, runs, target)
         failed = sorted({n for p in points for n in p.jobs})
@@ -186,9 +191,79 @@ def find(gh: ci.Gh, target: str, branch: str, count: int, kind: str = "auto") ->
             hist = History(target, CASE, branch, names[flow], flow, points)
             hist.pr = pr_checks(gh, flow, list(dict.fromkeys(base_name(n) for n in failed)), cache)
             return hist
-    raise FlakeError(f"no job named {target}, and no failed job log in the last {count} commits "
-                     f"on {branch} names it as a failed ctest case: pass a job's name, or a case "
-                     "that failed there (agent_tools ci <pr> --errors names one)")
+        read.append(points)
+    return History(target, CASE, branch, ANY, 0, merged(read, count), near=near_jobs(gh, flows, target, cache))
+
+
+def merged(per_flow: list[list[Point]], count: int) -> list[Point]:
+    """One point per commit across the workflows: unknown when any run is unread, canceled when all were, else a pass."""
+    by_sha: dict[str, list[Point]] = {}
+    for points in per_flow:
+        for p in points:
+            by_sha.setdefault(p.sha, []).append(p)
+    out = []
+    for sha, points in by_sha.items():
+        seen = {p.state for p in points}
+        state = UNKNOWN if UNKNOWN in seen else CANCELED if seen == {CANCELED} else PASS
+        newest = max(points, key=lambda p: p.created)
+        out.append(Point(sha, newest.run, newest.created, state))
+    return sorted(out, key=lambda p: p.created, reverse=True)[:count]
+
+
+def near_jobs(gh: ci.Gh, flows: dict[int, list[dict]], target: str, cache: dict) -> list[str]:
+    """Up to three job names, without their matrix legs, close to the target: a misspelled job reads as a clean case."""
+    jobs = {base_name(j.get("name") or "") for runs in flows.values() for j in _jobs(gh, runs[0], cache)} - {""}
+    lower = {name.lower(): name for name in sorted(jobs)}
+    return [lower[n] for n in difflib.get_close_matches(target.strip().lower(), list(lower), n=3, cutoff=0.6)]
+
+
+@dataclass
+class FailedCase:
+    case: str
+    commits: int
+    jobs: list[str]
+
+
+def failed_cases(gh: ci.Gh, branch: str, count: int) -> tuple[list[FailedCase], int, int]:
+    """Every ctest case a failed job's log names in each workflow's last `count` commits, most commits first, the
+    commits read, and the red runs with a failed job's log unread (past the read cap or gone), whose cases are unknown."""
+    flows = commits(_runs(gh, branch), count)
+    if not flows:
+        raise FlakeError(f"no completed push run on {branch}: name the branch with --branch")
+    hits: dict[str, tuple[set, set]] = {}
+    shas = set()
+    unread_runs = 0
+    for runs in flows.values():
+        for run in runs:
+            shas.add(run.get("head_sha") or "")
+            if run.get("conclusion") in PASSED_CHECKS or run.get("conclusion") in _CANCELS:
+                continue
+            jobs, unread = ci.run_jobs(gh, run)
+            if unread or any(j.line.startswith(ci.NO_LOGS) for j in jobs):
+                unread_runs += 1
+            for job in jobs:
+                for case in job.tests:
+                    where, legs = hits.setdefault(case, (set(), set()))
+                    where.add(run.get("head_sha") or "")
+                    legs.add(base_name(job.name))
+    rows = [FailedCase(case, len(where), sorted(legs)) for case, (where, legs) in hits.items()]
+    return sorted(rows, key=lambda r: (-r.commits, r.case)), len(shas), unread_runs
+
+
+def describe_failed(rows: list[FailedCase], read: int, branch: str, unread_runs: int = 0) -> list[str]:
+    head = f"flake-history on {branch}: {len(rows)} ctest cases failed in a job log of the last {read} commits"
+    if unread_runs:
+        head += f", {unread_runs} red runs with a failed job's log unread"
+    out = [head + ", most first"]
+    out += [f"  {r.case}: red on {r.commits} of {read} commits ({', '.join(r.jobs[:2])})" for r in rows[:LISTED]]
+    if len(rows) > LISTED:
+        out.append(f"... {len(rows) - LISTED} more: --json lists all")
+    if unread_runs:
+        out.append(f"not a clean window: the cases of {unread_runs} red runs are unknown (a log past the read cap "
+                   "or no longer kept)")
+    if rows:
+        out.append("pass one case for its per-commit history and a drafted flake line")
+    return out
 
 
 def first_red(points: list[Point]) -> Point | None:
@@ -249,6 +324,10 @@ def describe(hist: History, today: datetime.date) -> list[str]:
                + f"; {shape(hist.points)}")
     if hist.kind == CASE:
         out.append("pass here: the run was green, or no failed job's ctest log names the case")
+    if hist.workflow == ANY:
+        out.append(f"no job is named {hist.target} either" + (
+            f"; nearest job names: {', '.join(hist.near)}" if hist.near else
+            ": a misspelled job name reads here as a clean case"))
     out.extend(f"PR CI: {c.note}" for c in hist.pr)
     line = draft(hist, today)
     if line:
@@ -267,4 +346,4 @@ def as_json(hist: History, today: datetime.date) -> dict:
                          "jobs": p.jobs} for p in hist.points],
             "pr_ci": [{"job": c.job, "runs_it": c.runs_it, "ran": c.ran, "seen": c.seen,
                        "newest_run": c.newest} for c in hist.pr],
-            "draft": draft(hist, today)}
+            "draft": draft(hist, today), "near_jobs": hist.near}

@@ -249,9 +249,14 @@ def tests_digest(log: Path, lines: list[str]) -> tuple[list[str], bool, dict] | 
 
 def tests_command(args) -> int:
     log = Path(args.log)
-    digest = tests_digest(log, read_log(log))
+    lines = read_log(log)
+    digest = tests_digest(log, lines)
     if digest is None:
-        print(f"no pytest or unittest results in {log.name}", file=sys.stderr)
+        run = ctest_log.parse(lines)
+        if run.results or run.total is not None:
+            return _answer(args, *ctest_digest(log, lines, None, "Release", True))
+        print(f"no pytest, unittest or ctest results in {log.name}: a build log reads with "
+              f"agent_tools build {args.log}", file=sys.stderr)
         return 2
     return _answer(args, *digest)
 
@@ -492,7 +497,8 @@ def usage_command(args) -> int:
     out = usage_log.describe(tallies, bad, path, args.since)
     if args.json:
         return _json({"log": str(path), "unreadable_lines": bad,
-                      "callers": usage_log.as_json(tallies), "digest": out}, 0)
+                      "callers": usage_log.as_json(tallies), "misuse": usage_log.misuse_json(tallies),
+                      "digest": out}, 0)
     print("\n".join(out))
     return 0
 
@@ -720,13 +726,32 @@ def run_command(args) -> int:
     return 1 if failed else 0
 
 
+def _failed_cases(args, rows, read: int, unread_runs: int) -> int:
+    """Exit 1 with a failed case or a red run whose logs went unread: the window is not shown clean."""
+    out = flake_history.describe_failed(rows, read, args.branch, unread_runs)
+    status = 1 if rows or unread_runs else 0
+    if args.json:
+        return _json({"branch": args.branch, "commits": read, "unread_runs": unread_runs,
+                      "cases": [dataclasses.asdict(r) for r in rows], "digest": out}, status)
+    print("\n".join(out))
+    return status
+
+
 def flake_history_command(args) -> int:
     gh = None
-    if not 1 <= args.runs <= flake_history.MAX_RUNS:
+    if args.runs < 1:
         print(f"--runs is 1 to {flake_history.MAX_RUNS}", file=sys.stderr)
+        return 2
+    if args.runs > flake_history.MAX_RUNS:
+        print(f"--runs {args.runs} is past {flake_history.MAX_RUNS}: reading {flake_history.MAX_RUNS}", file=sys.stderr)
+        args.runs = flake_history.MAX_RUNS
+    if args.target is None and args.kind == flake_history.JOB:
+        print("--kind job needs a job's name: agent_tools ci <pr> names the failed ones", file=sys.stderr)
         return 2
     try:
         gh = ci.Gh(review.project(args.project).github)
+        if args.target is None:
+            return _failed_cases(args, *flake_history.failed_cases(gh, args.branch, args.runs))
         hist = flake_history.find(gh, args.target, args.branch, args.runs, args.kind)
     except (flake_history.FlakeError, ci.CiError, review.ReviewError, json.JSONDecodeError,
             KeyError, TypeError) as exc:
