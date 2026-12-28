@@ -311,7 +311,10 @@
           "env": {
             "HAVNE_SETTINGS_DIR": "{turn_tmp}/settings",
             "VERIFY_TURN_DIR": "{state}"
-          }
+          },
+          "ignore": [
+            "llama-server"
+          ]
         },
         "route": {
           "queue": "linux",

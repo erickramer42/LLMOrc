@@ -40,8 +40,8 @@ class PlacesCase(LockCase):
         self.lanes.write_text(json.dumps({"turn": {"queues": {queue: entry} | (more or {})}}), encoding="utf-8")
         test_places._cache.clear()
 
-    def read_idle(self):
-        self.asked.append(1)
+    def read_idle(self, **given):
+        self.asked.append(given or 1)
         return self.idle[0]
 
     def line(self, pid, mode="tests", sleep=None, name="verify", clock=time.time) -> test_lock.Queue:
@@ -223,6 +223,22 @@ class MorePlacesTests(PlacesCase):
         b, took = self.asks(B)
         self.assertFalse(took)
         self.setting(TWO | {"min_idle_pct": 25})
+        self.assertTrue(b.attempt(False))
+
+    def test_an_ignore_list_set_in_lanes_json_is_read_at_the_next_ask_and_named_in_the_refusal(self):
+        self.asks(A)
+        self.idle[0] = 30.0
+        b, took = self.asks(B)
+        self.assertEqual((took, b.gate.why, self.asked), (False, "no further test place: CPU 30% idle, 40 needed", [1]))
+        self.setting(TWO | {"ignore": ["llama-server", "ollama"]})
+        self.assertFalse(b.attempt(False))
+        self.assertEqual(b.gate.why, "no further test place: CPU 30% idle with llama-server, ollama left out, 40 needed")
+        self.assertEqual(self.asked, [1, {"ignore": ("llama-server", "ollama")}])
+        self.setting(TWO)
+        self.assertFalse(b.attempt(False))
+        self.assertEqual((b.gate.why, self.asked[-1]), ("no further test place: CPU 30% idle, 40 needed", 1))
+        self.setting(TWO | {"ignore": ["llama-server"]})
+        self.idle[0] = 45.0
         self.assertTrue(b.attempt(False))
 
 
@@ -463,11 +479,100 @@ class ReadingTests(unittest.TestCase):
                  ({"count": True}, r"count is a whole number"), ({"min_idle_pct": 101}, r"min_idle_pct is a number from 0 to 100"),
                  ({"settle_s": -1}, r"settle_s is a number of seconds"),
                  ({"env": {"A": 1}}, r"env is an object of strings"), ({"env": {"A": "{tree}"}}, r"env names \{tree\}")]
+        names = r'verify\.tests\.ignore is a list of process names without a path, such as \["llama-server"\]'
+        cases += [({"ignore": bad}, names) for bad in ("llama-server", {"a": 1}, [""], [" "], [3], [None],
+                                                       ["C:/x/llama-server.exe"], ["bin\\llama-server"], ["/usr/bin/x"])]
         for value, want in cases:
             with self.subTest(value=value), self.assertRaisesRegex(build_lock.TurnError, want):
                 test_places.parse(value, "verify")
         self.assertEqual(test_places.parse(None, "verify"), test_places.Rule())
         self.assertEqual(test_places.parse({"count": 7}, "verify"), test_places.Rule(7, 40.0, {}, True, 20.0))
+        self.assertEqual(test_places.parse({"ignore": ["llama-server", "Ollama.exe"]}, "verify").ignore,
+                         ("llama-server", "Ollama.exe"))
+        self.assertEqual(test_places.parse({"ignore": []}, "verify").ignore, ())
+
+
+class IgnoreTests(unittest.TestCase):
+    """The idle share over a fake /proc whose stat files the sample's sleep rewrites: 10% idle before any process is
+    left out (10 of 100 ticks), llama-server pid 11 and python pid 12 each at 100 ticks when the sample starts."""
+
+    def setUp(self):
+        side = tempfile.TemporaryDirectory()
+        self.addCleanup(side.cleanup)
+        self.proc = Path(side.name)
+        self.stat(11, "llama-server", 100)
+        self.stat(12, "python", 100)
+
+    def stat(self, pid, comm, used, start=7, text=None):
+        (self.proc / str(pid)).mkdir(exist_ok=True)
+        rest = ["S"] + ["0"] * 10 + [str(used - 1), "1"] + ["0"] * 6 + [str(start)] + ["0"] * 5
+        (self.proc / str(pid) / "stat").write_text(text or f"{pid} ({comm}) {' '.join(rest)}\n", encoding="utf-8")
+
+    def share(self, during, ignore=("llama-server",), procs=None):
+        readings = [(100.0, 1000.0), (110.0, 1100.0)]
+        return test_places.idle_pct(5.0, lambda: readings.pop(0), lambda _: during(), ignore,
+                                    procs or (lambda names: test_places.process_times(names, self.proc, False)))
+
+    def used(self, llama=150, python=130):
+        self.stat(11, "llama-server", llama)
+        self.stat(12, "python", python)
+
+    def test_a_named_process_counts_as_idle_and_an_unnamed_one_does_not(self):
+        for ignore, want in ((("llama-server",), 60.0), (("LLAMA-SERVER.exe",), 60.0), (("python",), 40.0),
+                             (("llama-server", "Python.EXE"), 90.0), (("other",), 10.0)):
+            with self.subTest(ignore=ignore):
+                self.setUp()
+                self.assertEqual(self.share(self.used, ignore), want)
+
+    def test_the_share_is_capped_at_100(self):
+        self.assertEqual(self.share(lambda: self.used(llama=400)), 100.0)
+
+    def test_a_reused_pid_a_process_gone_or_started_mid_sample_and_one_that_cannot_be_read_add_nothing(self):
+        cases = {"a reused pid": lambda: self.stat(11, "llama-server", 150, start=8),
+                 "gone": lambda: shutil.rmtree(self.proc / "11"),
+                 "started": lambda: (shutil.rmtree(self.proc / "11"), self.stat(13, "llama-server", 150)),
+                 "unreadable": lambda: self.stat(11, "", 0, text="11 (llama-server"),
+                 "no such folder": lambda: shutil.rmtree(self.proc)}
+        for name, during in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                self.assertEqual(self.share(during), 10.0)
+        self.setUp()
+        self.stat(11, "", 0, text="11 (llama-server) S x")
+        self.assertEqual(self.share(lambda: self.used(llama=150)), 10.0)
+
+    def test_no_ignore_reads_no_process_and_a_failed_total_admits_nobody(self):
+        calls = []
+        self.assertEqual(self.share(self.used, (), lambda names: calls.append(names) or {}), 10.0)
+        self.assertEqual(calls, [])
+        self.assertEqual(test_places.process_times([], self.proc, False), {})
+        for readings in ([None], [(100.0, 1000.0), None]):
+            with self.subTest(readings=readings):
+                got = test_places.idle_pct(5.0, lambda left=list(readings): left.pop(0), lambda _: None,
+                                           ("llama-server",), lambda names: {(11, "7"): 1e9})
+                self.assertIsNone(got)
+
+    def test_a_long_name_matches_the_15_characters_linux_keeps(self):
+        self.stat(14, "a-very-long-ser", 100)
+        found = test_places.process_times(["a-very-long-server"], self.proc, False)
+        self.assertEqual(found, {(14, "7"): 100.0})
+
+    def test_the_machines_reader_finds_this_process_and_finds_nothing_where_none_reads(self):
+        own = Path("/proc/self/stat")
+        if os.name == "nt":
+            names = [Path(sys.executable).name, Path(getattr(sys, "_base_executable", sys.executable)).name]
+        elif own.exists():
+            text = own.read_text(encoding="utf-8")
+            names = [text[text.index("(") + 1:text.rindex(")")]]
+        else:
+            self.assertEqual(test_places.process_times([Path(sys.executable).name]), {})
+            return
+        found = test_places.process_times(names)
+        mine = [used for (pid, _), used in found.items() if pid == os.getpid()]
+        self.assertEqual(len(mine), 1, found)
+        self.assertGreater(mine[0], 0)
+        again = test_places.process_times(names)
+        self.assertEqual([key for key in again if key[0] == os.getpid()], [key for key in found if key[0] == os.getpid()])
 
 
 class StatusTests(PlacesCase):
