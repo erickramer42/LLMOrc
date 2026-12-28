@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
-from plugin.hooks import common, dispatch_live, last_good, pr_text_ok, shell_commands, shell_text
+from plugin.hooks import common, dispatch_live, last_good, pr_text_ok, shell_commands, shell_text, web_mark
 from plugin.hooks.deny_hook import plain_read
 from tasks import profile_pin
 from tasks.projects import ProjectError
@@ -20,8 +20,8 @@ READ_TOOLS = ("Read", "Glob", "Grep")
 GROUPS = {"shell": SHELL_TOOLS, "edit": EDIT_TOOLS, "read": READ_TOOLS}
 JOB_ENV = "LLMORCH_JOB_DENY_FILE"
 FIELDS = {"id", "tools", "match", "unless", "unless_whole", "cwd", "message", "ask", "unless_clean", "people_only", "live_branch",
-          "outside_cwd", "unless_pr_text"}
-FLAGS = ("ask", "unless_clean", "people_only", "live_branch", "outside_cwd", "unless_pr_text")
+          "outside_cwd", "unless_pr_text", "after_web"}
+FLAGS = ("ask", "unless_clean", "people_only", "live_branch", "outside_cwd", "unless_pr_text", "after_web")
 
 
 class DenyFileError(ValueError):
@@ -50,6 +50,7 @@ class Rule(NamedTuple):
     live_branch: bool = False
     outside_cwd: bool = False
     unless_pr_text: bool = False
+    after_web: bool = False
 
 
 def _regex(value, where: str, key: str) -> "re.Pattern[str]":
@@ -65,7 +66,7 @@ def _rule(raw, index: int, seen: set) -> Rule:
     where = f"rule {index + 1}"
     if not isinstance(raw, dict) or set(raw) - FIELDS or not {"id", "tools", "match", "message"} <= set(raw):
         raise DenyFileError(f"{where}: takes id, tools, match and message, and optional unless, unless_whole, cwd, "
-                            "unless_clean, people_only, live_branch, outside_cwd and unless_pr_text")
+                            "unless_clean, people_only, live_branch, outside_cwd, unless_pr_text and after_web")
     name = raw["id"]
     if not isinstance(name, str) or not name.strip() or name in seen:
         raise DenyFileError(f"{where}: id takes a name no other rule has")
@@ -78,12 +79,14 @@ def _rule(raw, index: int, seen: set) -> Rule:
     if not isinstance(raw["message"], str) or not raw["message"].strip():
         raise DenyFileError(f"{where}: message takes the fix, in one sentence, shown with the refusal")
     if any(not isinstance(raw.get(k, False), bool) for k in FLAGS):
-        raise DenyFileError(f"{where}: ask, unless_clean, outside_cwd, unless_pr_text, people_only and live_branch take true or false")
+        raise DenyFileError(f"{where}: ask, unless_clean, outside_cwd, unless_pr_text, people_only, live_branch and after_web "
+                            "take true or false")
     optional = {k: _regex(raw[k], where, k) for k in ("unless", "unless_whole", "cwd") if k in raw}
     return Rule(name, tuple(dict.fromkeys(t for g in tools for t in GROUPS[g])), _regex(raw["match"], where, "match"),
                 raw["message"].strip(), unless_clean=raw.get("unless_clean", False),
                 people_only=raw.get("people_only", False), live_branch=raw.get("live_branch", False),
-                outside_cwd=raw.get("outside_cwd", False), unless_pr_text=raw.get("unless_pr_text", False), **optional)
+                outside_cwd=raw.get("outside_cwd", False), unless_pr_text=raw.get("unless_pr_text", False),
+                after_web=raw.get("after_web", False), **optional)
 
 
 def load_rules(path: Path) -> List[Rule]:
@@ -761,11 +764,13 @@ def hits(rules: List[Rule], data: dict, live_on: Optional[LiveOn] = None) -> Lis
     matched on the canonical line of each simple command too (shell_commands), so a keyword, assignment or wrapper before
     the command, or a command word in another case, path or alias (`GH`, `spps`), does not hide it; a git or gh command
     word the shell builds at run time hits BUILT. A shell command over a size limit hits that limit's rule alone, matched
-    against no other."""
+    against no other. An after_web rule applies only once the job's web-use mark is there or cannot be read (web_mark)."""
     tool = data.get("tool_name", "")
     given = subject(tool, common.tool_input(data))
     job = bool(os.environ.get(JOB_ENV, "").strip())
     live = [r for r in rules if tool in r.tools and not (job and r.people_only)]
+    if any(r.after_web for r in live) and not web_mark.used():
+        live = [r for r in live if not r.after_web]
     shell = tool in SHELL_TOOLS and bool(live)
     if shell and len(given) > MAX_COMMAND:
         return [LONG]
@@ -933,6 +938,8 @@ def main(argv=None) -> int:
         print(f"denied: the deny hook cannot read the call on stdin ({type(exc).__name__}: {exc}), so it refuses it",
               file=sys.stderr)
         return 2
+    if data.get("tool_name") in web_mark.WEB_TOOLS:
+        return web_mark.mark(data)
     if data.get("tool_name") not in SHELL_TOOLS + EDIT_TOOLS + READ_TOOLS:
         return 0
     try:

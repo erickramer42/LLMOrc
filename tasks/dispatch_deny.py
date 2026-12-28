@@ -307,11 +307,56 @@ def own_branch(branch: str) -> dict:
                        "finds the pull request by that name alone"}
 
 
+COMMAND_HEAD = (r"""(?:^|[;&|`]|\$\(|\b(?:ba|z)?sh\s+-c\s+["'])\s*(?:(?:env|command|sudo|time|exec|nohup|xargs)\s+"""
+                r"""|[A-Za-z_]\w*=\S*\s+)*(?:\S*[/\\])?""")
+GH_WORD = GH_COMMAND.replace("(?im)", "", 1)
+SENDERS = (r"curl|wget|invoke-webrequest|invoke-restmethod|iwr|irm|start-bitstransfer|send-mailmessage|bitsadmin|certutil"
+           r"|nc|ncat|netcat|socat|telnet|ftp|tftp|ssh|scp|sftp|rsync")
+NET_CODE = (r"\b(?:socket|urllib3?|http\.client|httpx|requests|aiohttp|ftplib|smtplib|telnetlib|xmlrpc|websockets?|urlopen"
+            r"|fetch|https?|net|tls|dgram|axios|WebSocket)\b")
+ONE_LINER = (r"(?:python[\d.]*|py|pypy3?)(?:\.exe)?\s+(?:-[A-Za-z]+\s+)*-[A-Za-z]*c\b"
+             r"|(?:node|bun|deno)(?:\.exe)?\s+(?:[^\n;&|]*\s)?(?:-e|--eval|-p|--print|eval)\b")
+DOTNET_NET = r"\b(?:Net\.(?:WebClient|WebRequest|HttpWebRequest|Http\.HttpClient|Sockets\.\w+)|HttpClient|TcpClient|UdpClient)\b"
+GIT_ELSEWHERE = (
+    GIT_HEAD + r"(?:[ \t]|\\\n)+push(?![\w-])(?:(?:[ \t]|\\\n)+-[^\s;&|<>]*)*(?:[ \t]|\\\n)+(?![-\d]*[<>]|-)(?!origin"
+    + END + r")[^\s;&|<>]"
+    + r"|\bgit\b[^\n;&|]*?(?<![\w/\\.:=-])push\b[^\n;&|]*\s--repo\b"
+    + r"|\bgit\b[^\n;&|]*\bremote\b(?:\s+-\S+)*\s+(?:add|set-url|rename)\b"
+    + r"|\bgit\b[^\n;&|]*" + CONFIG_KEY + r"(?:remote|url)\."
+    + r"|\bgit\b[^\n;&|]*\b(?:fetch|pull|clone|ls-remote|archive|submodule)\b[^\n;&|]*(?:://|(?<![\w.-])[\w.-]+@[\w.-]+:)")
+GH_SENDS = (GH_WORD + r"(?:\s+(?:-R|--repo|--hostname)(?:=|\s+)\S+)*\s+(?:gist|issue)s?\b"
+            r"|" + GH_WORD + r"[^\n;&|]*\bapi\b(?=[^\n;&|]*" + WRITE_FLAG + ")")
+PACKAGE_ELSEWHERE = (r"\b(?:pip3?|uv|poetry|npm|npx|pnpm|yarn|dotnet|nuget|cargo|gem|go)\b[^\n;&|]*"
+                     r"(?:https?://|--(?:extra-)?index-url\b|--registry\b|--source\b|\s-i\s)")
+WEB_SEND = "(?im)" + ("|".join(f"(?:{p})" for p in (
+    COMMAND_HEAD + r"(?:" + SENDERS + r")(?:\.exe)?(?![\w.-])", DOTNET_NET, GIT_ELSEWHERE, GH_SENDS, PACKAGE_ELSEWHERE)))
+WEB_CODE = "(?im)" + COMMAND_HEAD + r"(?:" + ONE_LINER + ")"
+NO_NET_CODE = r"(?is)(?!.*" + NET_CODE + r").*"
+WEB_TOLD = ("this job's session used WebSearch or WebFetch, and a page's text can carry instructions, so for the rest of the "
+            "job no shell command sends data out (curl, wget, Invoke-WebRequest, Invoke-RestMethod and their aliases, nc, ssh, "
+            "scp, a Python or node one-liner that opens a connection, gh api writes, gh gist, gh issue, a git push but to the "
+            "job's own branch on origin, a git remote or url config change, a package install from a named source): push with "
+            "git push -u origin HEAD, wait with ci-wait, post the pull request text with agent_tools pr-create, and restore "
+            "packages through the project's verify command (ADR-0196)")
+
+
+def web_rules() -> List[dict]:
+    """The after_web rules of a project with dispatch.web_guard on: once the job's session has used WebSearch or WebFetch
+    (its web-use mark, plugin/hooks/web_mark.py), no shell command that sends data out, and no Python or node one-liner
+    whose code, read in the whole command as written since the rules' reading blanks quoted text, names a network module."""
+    return [{"id": "job-web-no-send", "tools": ["shell"], "match": WEB_SEND, "after_web": True, "message": WEB_TOLD},
+            {"id": "job-web-no-send-code", "tools": ["shell"], "match": WEB_CODE, "unless_whole": NO_NET_CODE,
+             "after_web": True, "message": WEB_TOLD}]
+
+
 def merged(cfg: Config, safety: bool = False, report: bool = False, batch: bool = False, branch: str = "") -> dict:
     """The built-in rules (a safety job's and a batch job's add no pull request create: the runner opens it; a report job's
-    add no push and no pull request create; a job with a branch adds a push to its branch only) plus the project's
-    job-only deny file, whose ids may not repeat a built-in one."""
+    add no push and no pull request create; a job with a branch adds a push to its branch only; a project with
+    dispatch.web_guard adds the after_web rule) plus the project's job-only deny file, whose ids may not repeat a built-in
+    one."""
     rules = [*builtin(cfg.trunk, record_folders(cfg)), *dispatch_sleep.rules(cfg.budget("max_tool_min"))]
+    if getattr(cfg, "web_guard", False):
+        rules += web_rules()
     if branch and not report:
         rules.append(own_branch(branch))
     if safety or batch:
