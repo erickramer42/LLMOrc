@@ -135,6 +135,8 @@ The measurements from M-80: each prediction as registered, the result and the de
 
 - Two Quote Arms on the Combined Local Reader Against a Fresh Control on Corpus v2 (M-80)
 - The Computed Facts Rerun at Ten Reads per Corpus v2 Fixture (M-81)
+- Sonnet Against Opus on Mid-Size LLMOrchestrator Dispatcher Items (M-85)
+- A Headless Hand Check Beside the Coordinator's (M-86)
 
 ## [Measurements 82 and after](measurements-82-on.md)
 
@@ -143,9 +145,6 @@ The measurements from M-82: each prediction as registered, the result and the de
 - The Plain-Claim Clause Off on the Combined Local Reader, and a No-Model Replay of Hedge Demotion (M-82)
 - The UI-Copy Note as Its Own Read on UI-Copy Diffs (M-83)
 - The Model Pre-Read on Havne's Dispatch Pull Requests (M-84)
-- Sonnet Against Opus on Mid-Size LLMOrchestrator Dispatcher Items (M-85)
-- A Headless Hand Check Beside the Coordinator's (M-86)
-
 ## Measurements
 
 The eval harness runs ADR-0002's measurements; each module's `--help` lists its subcommands.
