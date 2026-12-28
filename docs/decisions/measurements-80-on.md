@@ -255,15 +255,15 @@ the trigger. `HEDGE_PATTERNS`, the j6 rule and the hedge units are not changed i
 ## M-83: The UI-Copy Note as Its Own Read on UI-Copy Diffs
 
 Status: Registered 2026-12-27, before any sample; [M-75](measurements-61-64.md#m-75-the-ui-copy-reviewer-prompt-rerun-with-a-flag-that-names-the-problem)'s
-successor, replacing its Decision's plan (the commit filling Registered adds that to M-75's Decision and Status); prompt, runner unbuilt.
-Registered: pending
+successor, in place of a rerun with the note inside the bug read; the prompt and the runner are unbuilt. No sample yet.
+Registered: d414fbd3e3d904b0cf200be45a5d098d5b0cb6ac
 
 Question: with the note inside the bug read, M-75 met its flag lines and recall over the known bugs fell from 5 of 11 to 1 of 11. Here the
 note leaves the bug prompt: a separate short read runs only on a diff that touches a UI-copy source (`prose.ui_sources` in
 `profiles/havne/lanes.json`), and the bug read stays byte-identical (`v11.4-marked-intent`, no `+ui-copy1`), so no recall line is needed.
 Does the separate read flag the seeded problems with few false flags on the clean controls?
 
-Replaced plan: M-75's Decision proposed 5 first attempts per corpus fixture per arm (35 per arm), the note left in the bug read; that could
+Replaced plan: M-75's first proposed successor was 5 first attempts per corpus fixture per arm (35 per arm), the note left in the bug read; that could
 not place a 0.10 recall drop. Computed here from the 28 usable corpus reads of `docs/fixtures/m67_runs.jsonl` and `m75_runs.jsonl` (7
 fixtures, both arms of both files), the per-bug counts (stored finds in 4 runs: 4, 2, 2, 2, 1 and six zeros) give a sum of p(1-p) of 0.94:
 by the binomial, one arm's SE at 5 reads is the square root of the sum of p(1-p)/5 over the eleven bugs, divided by 11: 0.039, a two-arm
