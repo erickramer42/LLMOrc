@@ -110,6 +110,7 @@ The measurements M-65 to M-69: each prediction as registered, the result and the
 - A Reviewer Prompt That Flags Repeated Warnings and Legal Boilerplate in UI Copy (M-67)
 - Dispatcher Jobs That Finish Unattended After the Self-Recovery Fixes (M-68)
 - The Combined Local Reader on Corpus v2 (M-69)
+- The Combined Local Reader Against the Facts-On Default on Corpus v3, Held Out (M-87)
 
 ## [Measurements 70, 71, 77 and 79](measurements-70-71.md)
 
