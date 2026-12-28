@@ -5,7 +5,7 @@ The measurements from M-84: each prediction as registered, the result and the de
 ## M-84: The Model Pre-Read on Havne's Dispatch Pull Requests
 
 Status: Registered 2026-12-27, before any sample: `dispatch.pre_read` is off for Havne, and no Havne record holds a `pre_read` row.
-Registered: pending
+Registered: 35c52eb38636f16f67a8f59e0fc94ed6c9876cf7
 
 Question: `dispatch.pre_read` ([ADR-0143](dispatch.md#adr-0143-a-dispatcher-runs-queued-roadmap-items-as-headless-jobs-each-ending-merge-ready),
 the pre-read: a model reads each job's pull request once while its CI runs, and its findings start one fix note) is on for LLMOrchestrator
