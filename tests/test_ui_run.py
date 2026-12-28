@@ -1,6 +1,7 @@
 """agent_tools ui-run: the offline-transport guard, the build steps, the per-worktree environment, and the app and CLI runs."""
 
 import clean_env  # noqa: F401  # isort: skip
+import os
 import subprocess
 import sys
 import tempfile
@@ -88,7 +89,8 @@ def printed(arch):
 class TreeEnv(Tree):
     """Each step's environment per tree: the tree's own command's on Windows for a Ninja tree, else inherited (None)."""
 
-    def build(self, envs, generator="Ninja", windows=True, out=printed, rc=0, bash=lambda: GIT_BASH, say=None):
+    def build(self, envs, generator="Ninja", windows=True, out=printed, rc=0, bash=lambda: GIT_BASH, say=None,
+              base=X64_SHELL_WITH_SLOT_CL, block=lambda: ""):
         for tree in ("build", "build-win32"):
             (self.repo / tree).mkdir(exist_ok=True)
             (self.repo / tree / "CMakeCache.txt").write_text(f"CMAKE_GENERATOR:INTERNAL={generator}\n", encoding="utf-8")
@@ -104,7 +106,7 @@ class TreeEnv(Tree):
             return subprocess.CompletedProcess(argv, rc, out(argv[-1]), "vcvars: no such kit\n")
 
         return ui_run.run_build(self.plan, popen, say=say or (lambda t: None), run=run, which=lambda name: None,
-                                windows=windows, base=dict(X64_SHELL_WITH_SLOT_CL), bash=bash)
+                                windows=windows, base=dict(base), bash=bash, block=block)
 
     def test_each_step_gets_its_trees_environment_or_the_inherited_one(self):
         x86 = ("x86", "C:/VS/bin/x86;C:/Windows")
@@ -133,6 +135,32 @@ class TreeEnv(Tree):
         self.build(ENVS)
         for argv, env in self.commands:
             self.assertEqual({"PATH": "C:/Windows", "KEEP": "1"}, env, argv)
+
+    def test_a_mixed_case_name_reaches_the_command_in_its_own_case(self):
+        """Python upper-cases os.environ's names on Windows; the command gets each back in the case the block holds."""
+        block = "=C:=C:\\wt\0ProgramFiles(x86)=C:\\Program Files (x86)\0Path=C:\\Windows\0"
+        base = {"PROGRAMFILES(X86)": "C:/Program Files (x86)", "PATH": "C:/VS/bin;C:/Windows", "ONLY_HERE": "1",
+                "VSINSTALLDIR": "C:/VS/"}
+        self.assertEqual(0, self.build(ENVS, base=base, block=lambda: block))
+        for argv, env in self.commands:
+            self.assertEqual({"ProgramFiles(x86)": "C:/Program Files (x86)", "Path": "C:/Windows", "ONLY_HERE": "1"}, env,
+                             argv)
+        self.assertEqual(["C:/VS/bin/x86;C:/Windows", "C:/VS/bin/x64;C:/Windows"],
+                         [env["PATH"] for _, flag, env in self.steps if flag == "--build"])
+
+    @unittest.skipUnless(os.name == "nt", "Git Bash and an upper-cased os.environ are Windows only")
+    def test_a_real_git_bash_command_finds_program_files_x86(self):
+        from agent_tools import mutants, ui_build_env
+        try:
+            bash = mutants.git_bash()
+        except mutants.PlanError as exc:
+            self.skipTest(f"no Git Bash on this machine: {exc}")
+        if "PROGRAMFILES(X86)" not in os.environ:
+            self.skipTest("this Windows has no ProgramFiles(x86)")
+        (self.repo / "build" / "CMakeCache.txt").write_text("CMAKE_GENERATOR:INTERNAL=Ninja\n", encoding="utf-8")
+        self.plan.envs = {"build": ["bash", "-c", "v=$(printenv 'ProgramFiles(x86)') && echo \"export SEEN='$v'\""]}
+        env = ui_build_env.tree_env(self.plan, "build", dict(os.environ), windows=True, bash=lambda: bash)
+        self.assertEqual(os.environ["PROGRAMFILES(X86)"], env["SEEN"])
 
     def test_a_failing_or_silent_command_stops_the_build_naming_it(self):
         for rc, out, why in ((1, printed, "exited 1: vcvars: no such kit"), (0, lambda a: "\n", "printed no environment"),

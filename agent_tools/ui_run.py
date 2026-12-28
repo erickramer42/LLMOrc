@@ -118,7 +118,7 @@ def step_tree(argv: list[str]) -> str:
 
 
 def run_build(plan: Plan, popen=subprocess.Popen, slot=None, say=print, run=subprocess.run, which=None,
-              windows: bool = os.name == "nt", base: dict | None = None, bash=None) -> int:
+              windows: bool = os.name == "nt", base: dict | None = None, bash=None, block=None) -> int:
     """Each build step in the repo, inside the machine's build slot when one is given; the first failure's code. A tree
     the project gives an environment command (plan.envs) configures and builds in that command's environment alone."""
     from agent_tools import ui_build_env
@@ -129,7 +129,7 @@ def run_build(plan: Plan, popen=subprocess.Popen, slot=None, say=print, run=subp
             tree = step_tree(argv)
             if tree not in envs:
                 envs[tree] = ui_build_env.tree_env(plan, tree, dict(os.environ) if base is None else base, run,
-                                                   which, windows, bash)
+                                                   which, windows, bash, block)
                 command = ui_build_env.command_for(plan, tree)
                 if envs[tree] is not None:
                     say(f"ui-run: {tree} builds in the environment {' '.join(command)} prints")
