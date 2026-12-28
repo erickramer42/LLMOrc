@@ -244,6 +244,24 @@ class Reads(unittest.TestCase):
         self.assertNotEqual(Path(inner.cmds[0][-1]).parent, seen[2])
         self.assertEqual(list((Path(self.tmp.name) / "trees").iterdir()), [])
 
+    def test_a_stale_take_over_at_the_same_head_leaves_the_tree_of_the_read_still_running(self):
+        inner, seen = FakeClient({"checklist": [], "findings": []}), []
+        path = dispatch_safety_read.findings_path(self.cfg, 7, self.head1)
+
+        def outer(cmd, prompt, tree, timeout_s):
+            old = (datetime.now().astimezone() - timedelta(hours=2)).isoformat()
+            path.write_text(json.dumps({"pr": 7, "head": self.head1, "state": "running", "at": old, "pid": 1}), encoding="utf-8")
+            with mock.patch.object(dispatch_safety_read.os, "getpid", return_value=999999):
+                seen.append(self.read(inner, self.head1))
+            seen.extend([tree, (tree / GATE).is_file()])
+            return {"subtype": "success", "is_error": False, "total_cost_usd": 0.1,
+                    "result": json.dumps({"checklist": [], "findings": []})}
+        self.assertEqual(self.read(outer, self.head1), 0)
+        self.assertEqual(seen[0], 0)
+        self.assertNotEqual(inner.trees[0], seen[1])
+        self.assertTrue(seen[2])
+        self.assertEqual(list((Path(self.tmp.name) / "trees").iterdir()), [])
+
     def test_a_persons_read_refuses_a_head_a_read_runs_on_and_names_it(self):
         path = dispatch_safety_read.findings_path(self.cfg, 7, self.head1)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -327,6 +345,54 @@ class Trigger(unittest.TestCase):
             self.assertIn("started", self.push(datetime.now().astimezone() + timedelta(minutes=41)))
             self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["state"], "running")
         self.assertEqual(len(self.started), 2)
+        self.assertEqual([p.name for p in path.parent.iterdir()], [path.name])
+
+    def test_a_marker_whose_bytes_are_not_utf8_is_a_torn_one(self):
+        job(self.cfg)
+        path = dispatch_safety_read.findings_path(self.cfg, 7, "b" * 40)
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b'{"pr": 7, "head": "\xff\xfe')
+        self.assertIn("its marker does not parse", self.push(datetime.now().astimezone() + timedelta(minutes=20)))
+        self.assertIn("started", self.push(datetime.now().astimezone() + timedelta(minutes=41)))
+
+    def test_a_marker_that_cannot_be_read_holds_the_read_and_says_why(self):
+        job(self.cfg)
+        self.push()
+        with mock.patch.object(Path, "read_bytes", side_effect=PermissionError(13, "Access is denied")):
+            line = self.push(datetime.now().astimezone() + timedelta(days=1))
+        self.assertIn("its marker cannot be read", line)
+        self.assertIn("Access is denied", line)
+        self.assertEqual(len(self.started), 1)
+
+    def test_of_two_starters_that_find_a_stale_marker_only_one_takes_it(self):
+        job(self.cfg)
+        self.push()
+        path = dispatch_safety_read.findings_path(self.cfg, 7, "b" * 40)
+        lock = path.with_name(f"{path.name}.lock")
+        later = datetime.now().astimezone() + timedelta(minutes=41)
+        lock.write_text("1", encoding="utf-8")
+        before = path.read_text(encoding="utf-8")
+        why = dispatch_safety_read.claim(self.cfg, 7, "b" * 40, later)
+        self.assertIn("another starter is taking the read over", why)
+        self.assertEqual(path.read_text(encoding="utf-8"), before)
+        self.assertEqual(self.push(later), "")
+        self.assertEqual(len(self.started), 1)
+        old = datetime.now().timestamp() - 120
+        dispatch_safety_read.os.utime(lock, (old, old))
+        self.assertIn("left by a starter that ended", dispatch_safety_read.claim(self.cfg, 7, "b" * 40, later))
+        self.assertFalse(lock.exists())
+        self.assertIn("started", self.push(later))
+        self.assertEqual(len(self.started), 2)
+        self.assertEqual([p.name for p in path.parent.iterdir()], [path.name])
+
+    def test_a_state_folder_with_no_hard_links_still_takes_one_read_per_head(self):
+        job(self.cfg)
+        with mock.patch.object(dispatch_safety_read.os, "link", side_effect=OSError(1, "Operation not permitted")):
+            self.assertIn("started", self.push())
+            self.assertEqual(self.push(), "")
+        self.assertEqual(len(self.started), 1)
+        path = dispatch_safety_read.findings_path(self.cfg, 7, "b" * 40)
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["state"], "running")
         self.assertEqual([p.name for p in path.parent.iterdir()], [path.name])
 
     def test_a_pr_watch_pass_on_a_job_pull_request_starts_it(self):

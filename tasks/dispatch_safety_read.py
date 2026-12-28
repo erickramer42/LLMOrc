@@ -24,6 +24,9 @@ READ_TOOLS = ("Read", "Glob", "Grep")
 NO_TOOLS = ("Bash", "PowerShell", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Agent", "Task")
 RUNNING, DONE, FAILED, SKIPPED = "running", "done", "failed", "skipped"
 TORN = "its marker does not parse"
+UNREADABLE = "its marker cannot be read"
+TAKING = "another starter is taking the read over"
+LOCK_STALE_S = 60
 FIXED, HOLDS, UNCLEAR = "fixed", "holds", "unclear"
 BRIEF = """\
 You are a cold reader of safety pull request #{pr} (branch {branch}) at {head}. You did not write this code.
@@ -104,8 +107,23 @@ def stale(cfg: Config, got: dict, now: datetime) -> bool:
     return now - (began if began.tzinfo else began.astimezone()) > _limit(cfg)
 
 
+def _exclusive(path: Path, text: str) -> bool:
+    """A new file by an exclusive create, for a folder whose filesystem has no hard links: False when the file exists. A
+    write cut short leaves a torn file, which held_by reads as a marker that does not parse."""
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o644)
+    except FileExistsError:
+        return False
+    with os.fdopen(fd, "wb") as out:
+        out.write(text.encode("utf-8"))
+        out.flush()
+        os.fsync(out.fileno())
+    return True
+
+
 def _create(path: Path, text: str) -> bool:
-    """A new file written whole or not at all (a hard link of a written temporary file); False when the file exists."""
+    """A new file written whole or not at all (a hard link of a written temporary file), or by an exclusive create where
+    the filesystem has no hard links (exFAT, some network shares); False when the file exists."""
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     tmp.write_text(text, encoding="utf-8")
     try:
@@ -113,21 +131,26 @@ def _create(path: Path, text: str) -> bool:
         return True
     except FileExistsError:
         return False
+    except OSError:
+        return _exclusive(path, text)
     finally:
         tmp.unlink(missing_ok=True)
 
 
 def held_by(cfg: Config, path: Path, now: datetime, again: bool = False, take: bool = False) -> Optional[str]:
     """What holds the read at a marker, or None when a new read may take it: no marker; one that does not parse (an empty
-    or torn write) once older than the timeout; a stale running one; with take (the read a pass started), the pass's claim
-    no read took yet; with again (a person's read), a finished one."""
+    or torn write, or bytes that are not UTF-8) once older than the timeout; a stale running one; with take (the read a
+    pass started), the pass's claim no read took yet; with again (a person's read), a finished one. A marker that cannot
+    be read holds the read, with the reason."""
     try:
-        raw = path.read_text(encoding="utf-8")
+        data = path.read_bytes()
         age = now - datetime.fromtimestamp(path.stat().st_mtime).astimezone()
     except FileNotFoundError:
         return None
+    except OSError as exc:
+        return f"{UNREADABLE} ({path}): {exc}"
     try:
-        got = json.loads(raw)
+        got = json.loads(data.decode("utf-8"))
     except ValueError:
         got = None
     if not isinstance(got, dict):
@@ -144,17 +167,39 @@ def held_by(cfg: Config, path: Path, now: datetime, again: bool = False, take: b
 
 def claim(cfg: Config, pr: int, head: str, now: datetime, pid: Optional[int] = None, again: bool = False,
           take: bool = False) -> Optional[str]:
-    """Takes the read at this head for one starter: a new marker file, or one held_by lets go written over; None when
-    taken, else what holds it."""
+    """Takes the read at this head for one starter: a new marker file, or one held_by lets go written over under the
+    head's take-over lock; None when taken, else what holds it."""
     path = findings_path(cfg, pr, head)
     path.parent.mkdir(parents=True, exist_ok=True)
     text = _marker(pr, head, pid)
     if _create(path, text):
         return None
-    why = held_by(cfg, path, now, again, take)
-    if why is None:
-        _write(path, text)
-    return why
+    return take_over(cfg, path, text, now, again, take)
+
+
+def take_over(cfg: Config, path: Path, text: str, now: datetime, again: bool = False, take: bool = False) -> Optional[str]:
+    """Writes text over a marker that held_by lets go, under the head's take-over lock (a file beside the marker made by an
+    exclusive create and removed after), so of two starters that both find the marker free only one writes it and reads;
+    None when written, else what holds it. A lock older than LOCK_STALE_S was left by a starter that ended between its
+    create and its removal: it is cleared and this starter still yields, so the next pass takes the read."""
+    lock = path.with_name(f"{path.name}.lock")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not _create(lock, str(os.getpid())):
+        try:
+            left = time.time() - lock.stat().st_mtime > LOCK_STALE_S
+        except FileNotFoundError:
+            left = False
+        if left:
+            lock.unlink(missing_ok=True)
+        return f"{TAKING} ({lock})" + ("; it was left by a starter that ended and is cleared, so the next pass takes the read"
+                                       if left else "")
+    try:
+        why = held_by(cfg, path, now, again, take)
+        if why is None:
+            _write(path, text)
+        return why
+    finally:
+        lock.unlink(missing_ok=True)
 
 
 def last_read(cfg: Config, pr: int, head: str) -> Optional[dict]:
@@ -294,9 +339,10 @@ def _git(run: Run, where: Path, *args: str) -> Optional[str]:
 
 @contextlib.contextmanager
 def tree_at(cfg: Config, pr: int, head: str, run: Run) -> Iterator[Path]:
-    """A detached worktree of the project at the pull request's head, removed when the read ends; its path names the head,
-    so a read of a newer head never removes the tree of a read still running."""
-    path = cfg.worktree_root / f"{cfg.lane_name}-safety-read.{pr}.{head[:12]}"
+    """A detached worktree of the project at the pull request's head, removed when the read ends; its path names the head
+    and the reader's pid, so no read removes the tree of another read still running, of a newer head or of the same one
+    (a stale take-over starts a second read while the first may still live)."""
+    path = cfg.worktree_root / f"{cfg.lane_name}-safety-read.{pr}.{head[:12]}.{os.getpid()}"
     if path.exists():
         _git(run, cfg.repo, "worktree", "remove", "--force", str(path))
     if _git(run, cfg.repo, "fetch", "--quiet", "origin", cfg.trunk, f"refs/pull/{pr}/head") is None:
@@ -413,8 +459,8 @@ def command(cfg: Config, pr: int, head: Optional[str], given: Optional[str], dry
     if pull["state"] != "OPEN" or not dispatch_end.is_safety(cfg, pull):
         raise DispatchError(f"#{pr} is not an open safety pull request: a safety read reads only those")
     if head and pull["head"] != head:
-        if held_by(cfg, findings_path(cfg, pr, head), datetime.now().astimezone(), take=True) is None:
-            _write(findings_path(cfg, pr, head), json.dumps({"pr": pr, "head": head, "state": SKIPPED, "at": dispatch_state.stamp()}))
+        skip = json.dumps({"pr": pr, "head": head, "state": SKIPPED, "at": dispatch_state.stamp()})
+        take_over(cfg, findings_path(cfg, pr, head), skip, datetime.now().astimezone(), take=True)
         say(f"#{pr}: skipped: its head moved from {head[:7]} to {pull['head'][:7]}, which the next pass reads")
         return 0
     rec = dispatch_state.for_pr(dispatch_state.read_all(cfg.state_dir), pr)
@@ -466,7 +512,7 @@ def on_push(cfg: Config, number: int, start: Callable[[List[str], Path], int], h
         return ""
     why = claim(cfg, number, head, now or datetime.now().astimezone())
     if why is not None:
-        return f"safety read of {head[:7]} not started: {why}" if why.startswith(TORN) else ""
+        return f"safety read of {head[:7]} not started: {why}" if why.startswith((TORN, UNREADABLE)) else ""
     try:
         pid = start(["safety-read", str(number), "--head", head], cfg.state_dir / "logs" / f"safety-read-{number}.log")
     except OSError as exc:
