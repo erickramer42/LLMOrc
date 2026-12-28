@@ -231,6 +231,26 @@ def prior_row(rows: List[dict], key: str) -> Optional[dict]:
     return max(other, key=lambda r: r.get("generated") or "") if other else None
 
 
+COUNTED_KEYS = (("fix_commits.share.", "scope"), ("refused.id.", "refused"))
+
+
+def _figure(row: dict, name: str) -> Optional[float]:
+    """A stored figure; a per-scope or per-rule one is only written when its count is not zero, so a missing one is 0 when its
+    part was read and unread when the part was not."""
+    value = row["metrics"].get(name)
+    if value is not None:
+        return value
+    for prefix, part in COUNTED_KEYS:
+        if name.startswith(prefix):
+            parts = row.get("parts")
+            if isinstance(parts, dict) and part in parts:
+                read = bool(parts[part].get("ok"))
+            else:
+                read = part == "refused" and row["metrics"].get("refused.total") is not None
+            return 0.0 if read else None
+    return None
+
+
 def change_lines(row: dict, prior: Optional[dict]) -> List[str]:
     """The change from the last stored row, one line per figure that moved; a figure unread in either is said so."""
     if prior is None:
@@ -238,7 +258,7 @@ def change_lines(row: dict, prior: Optional[dict]) -> List[str]:
     out = [f"Change since the row of {prior['since'][:10]} to {prior['until'][:10]} (stored {prior['generated'][:16]}):"]
     now, then = row["metrics"], prior["metrics"]
     for name in sorted(set(now) | set(then)):
-        new, old = now.get(name), then.get(name)
+        new, old = _figure(row, name), _figure(prior, name)
         if new is None and old is None:
             continue
         if new is None or old is None:

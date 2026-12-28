@@ -129,15 +129,16 @@ def old_ranges(repo: str, sha: str, run: Run = default_run) -> Dict[str, List[Tu
             found = HUNK.match(line)
             if found:
                 first, count = int(found.group(1)), int(found.group(2) if found.group(2) is not None else 1)
-                ranges.setdefault(path, []).append((max(first, 1), max(first, 1) + max(count, 1) - 1))
+                if count > 0:
+                    ranges.setdefault(path, []).append((max(first, 1), max(first, 1) + count - 1))
     return ranges
 
 
 def blamed(repo: str, sha: str, path: str, span: Tuple[int, int], run: Run = default_run) -> List[str]:
-    """The commits that last wrote the lines of one range of a commit's parent."""
+    """The commits that last wrote the lines of one range of a commit's parent; raises Unread when git cannot blame them."""
     code, out = run(["git", "-C", repo, "blame", "--porcelain", "-L", f"{span[0]},{span[1]}", f"{sha}^1", "--", path])
     if code:
-        return []
+        raise Unread(f"git blame failed for {sha[:10]} {path} (exit {code})")
     return sorted({line.split()[0] for line in out.splitlines() if re.match(r"^[0-9a-f]{40} \d+ \d+", line)})
 
 
@@ -153,6 +154,7 @@ def stream_times(path: Optional[Path]) -> Dict[str, float]:
         raise Unread("no stream log")
     uses: Dict[str, tuple] = {}
     seen: Dict[str, float] = {}
+    untimed = set()
     api_ms, found = 0, False
     try:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -180,11 +182,15 @@ def stream_times(path: Optional[Path]) -> Dict[str, float]:
                 begun = uses.get(block.get("tool_use_id")) if isinstance(block, dict) else None
                 if begun and when and begun[1]:
                     seen[block["tool_use_id"]] = (when - begun[1]).total_seconds()
+                elif begun:
+                    untimed.add(block["tool_use_id"])
     if not found:
         raise Unread("stream log has no result event")
     out = {"model": api_ms / 1000.0, "build": 0.0, "ci": 0.0}
-    for ident, (kind, _) in uses.items():
+    for ident, (kind, begun) in uses.items():
         if kind in out:
+            if ident in untimed or begun is None:
+                raise Unread("stream log has no event times")
             out[kind] += max(seen.get(ident, 0.0), 0.0)
     return out
 

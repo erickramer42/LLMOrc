@@ -153,7 +153,7 @@ class EscapeTest(unittest.TestCase):
         self.assertEqual(part["skipped"], {"git diff failed": 1})
 
     def test_ranges_and_blamed_commits_parse_from_git_output(self):
-        diff = "--- a/f.py\n+++ b/f.py\n@@ -3,2 +3,0 @@\n@@ -9 +7,2 @@\n--- /dev/null\n+++ b/new.py\n@@ -0,0 +1,3 @@\n"
+        diff = "--- a/f.py\n+++ b/f.py\n@@ -3,2 +3,0 @@\n@@ -5,0 +4,2 @@\n@@ -9 +7,2 @@\n--- /dev/null\n+++ b/new.py\n@@ -0,0 +1,3 @@\n"
 
         def run(argv, cwd=None):
             if "diff" in argv:
@@ -161,6 +161,11 @@ class EscapeTest(unittest.TestCase):
             return 0, ("a" * 40) + " 3 3 1\nauthor x\n" + ("b" * 40) + " 4 4 1\n"
         self.assertEqual(outcome_read.old_ranges("r", "s", run), {"f.py": [(3, 4), (9, 9)]})
         self.assertEqual(outcome_read.blamed("r", "s", "f.py", (3, 4), run), ["a" * 40, "b" * 40])
+
+    def test_a_failed_blame_is_unread_not_an_empty_list(self):
+        with self.assertRaises(Unread) as caught:
+            outcome_read.blamed("r", "abcdef0123456", "f.py", (3, 4), lambda argv, cwd=None: (128, ""))
+        self.assertIn("git blame failed for abcdef0123 f.py", str(caught.exception))
 
 
 class RefusedTest(unittest.TestCase):
@@ -190,6 +195,9 @@ class CostTest(unittest.TestCase):
     def test_sessions_with_no_price_have_no_cost_and_no_merged_pull_request_has_no_figure(self):
         unpriced = dict(self.sessions, cost=0.0, unpriced={"m": 3})
         self.assertIsNone(calc.session_part(unpriced, 4)["cost_per_pr"])
+        partly = calc.session_part(dict(self.sessions, unpriced={"m": 3}), 4)
+        self.assertIsNone(partly["cost_per_pr"])
+        self.assertEqual(partly["tokens_per_pr"], 250.0)
         self.assertFalse(calc.session_part(self.sessions, 0)["ok"])
         self.assertFalse(calc.session_part(Unread("no transcript folder"), 4)["ok"])
 
@@ -256,6 +264,15 @@ class StreamTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(outcome_read.stream_times(self.log(tmp, events)), {"model": 90.0, "build": 60.0, "ci": 120.0})
 
+    def test_a_build_call_with_no_event_time_is_unread_not_zero_seconds(self):
+        events = [{"type": "assistant", "message": {"content": [
+                      {"type": "tool_use", "id": "1", "name": "Bash", "input": {"command": "python -m unittest x"}}]}},
+                  {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "1"}]}},
+                  {"type": "result", "duration_api_ms": 1000}]
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaises(Unread) as caught:
+            outcome_read.stream_times(self.log(tmp, events))
+        self.assertIn("no event times", str(caught.exception))
+
     def test_a_missing_log_or_one_with_no_result_is_unread(self):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(Unread):
@@ -308,6 +325,20 @@ class ReportTest(unittest.TestCase):
         self.assertTrue(any("time.total.median_h" in line and "unread in one" in line for line in lines))
         self.assertEqual(outcome_report.change_lines(first, None), ["Change: no earlier stored row to compare with"])
         self.assertIn("  no figure moved", outcome_report.change_lines(dict(first, key="other"), first))
+
+    def test_a_scope_or_rule_with_no_count_in_a_read_part_is_zero_and_in_an_unread_part_is_unread(self):
+        def row(metrics, **ok):
+            return {"key": "k", "since": "2026-12-01", "until": "2026-12-08", "generated": "2026-12-08T00:00:00",
+                    "metrics": metrics, "parts": {name: {"ok": value} for name, value in ok.items()}}
+        old = row({"fix_commits.share.dispatch": 0.5, "refused.id.r1": 3, "refused.total": 3}, scope=True, refused=True)
+        read = row({"refused.total": 0}, scope=True, refused=True)
+        lines = outcome_report.change_lines(read, old)
+        self.assertIn("  fix_commits.share.dispatch: 0.500 -> 0.000 (-0.500)", lines)
+        self.assertIn("  refused.id.r1: 3.000 -> 0.000 (-3.000)", lines)
+        unread = row({"refused.total": None}, scope=False, refused=False)
+        text = "\n".join(outcome_report.change_lines(unread, old))
+        self.assertIn("fix_commits.share.dispatch: 0.500 -> n/a (unread in one of the two)", text)
+        self.assertIn("refused.id.r1: 3.000 -> n/a (unread in one of the two)", text)
 
     def test_rows_replace_the_same_window_and_compare_with_another(self):
         with tempfile.TemporaryDirectory() as tmp:

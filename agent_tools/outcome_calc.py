@@ -119,9 +119,9 @@ def session_part(sessions: object, merged_total: int) -> dict:
     out = {"ok": True, "sessions": sessions["sessions"], "calls": sessions["calls"], "pr_count": merged_total,
            "tokens": tokens, "tokens_per_pr": tokens / merged_total,
            "cache_read_per_pr": sessions["buckets"].get("cache_read", 0) / merged_total, "unpriced": sessions["unpriced"]}
-    out["cost"] = None if sessions["unpriced"] and not sessions["cost"] else sessions["cost"]
+    out["cost"] = None if sessions["unpriced"] else sessions["cost"]
     out["cost_per_pr"] = None if out["cost"] is None else out["cost"] / merged_total
-    out["why"] = sessions["why"] or (f"cost leaves out {sum(sessions['unpriced'].values())} calls of a model with no price"
+    out["why"] = sessions["why"] or (f"no cost: {sum(sessions['unpriced'].values())} calls are of a model with no price"
                                      if sessions["unpriced"] else "")
     return out
 
