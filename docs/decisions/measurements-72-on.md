@@ -134,6 +134,7 @@ all started before that apart from the others, beside the whole. (2) A commit th
 to a shared pull request is not a person's push; the count had read it as one.
 Registered: 95b84168810c9b7a376ea82536d530eb61c915a1
 Amended: 7e5ba060c76bc61aa7ecbc539dad02031426c939
+Amended: c93a30f3880d7c24cc2e3b40be0a3643d5bf340a
 
 Question: with the prepare cause of [M-70](measurements-70-71.md#m-70-dispatcher-jobs-that-finish-unattended-after-the-intervention-fixes)'s
 first 20 items fixed in the dispatcher, do Havne's dispatch jobs reach a mergeable pull request with no person stepping in, often

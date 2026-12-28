@@ -85,6 +85,7 @@ Status: Registered 2026-12-26 and amended 2026-12-27, before any sample: the run
 hours the GPU is free, not only a night window, starting once this amendment is on dev; it pauses between two reads for M-76's rerun.
 Arms, reads, order, labels, prediction and ship rule are unchanged. No sample yet.
 Registered: 556f419a5f47b1c9ab660ec015fbfc830470f9bf
+Amended: c93a30f3880d7c24cc2e3b40be0a3643d5bf340a
 
 Question: [M-48](measurements-48-59.md#m-48-fewer-computed-facts-in-the-pack-on-corpus-v2) missed its all-bug recall line, 0.236 against
 0.25, by less than one run's find (one more stored find in 45 runs is 0.018), on 5 first attempts per fixture, and the facts were

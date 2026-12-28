@@ -105,7 +105,7 @@ holds their history).
   `precheck-verdicts` and push that HEAD unchecked; the job deny rules refuse the folder's name only. A job can also
   push with `LLMORC_DIR` at a missing folder, which lets the push through unchecked. A job can also write a batch
   pass by calling `precheck_pass.keep` from `python -c`, which `job-no-batch-apply` does not see, and its own
-  `turn` then reuses it. The branch rulesets of ADR-0182, once the owner applies them and a job pushes under its own
+  `turn` then reuses it. The branch rulesets of ADR-0182, applied 2026-12-27, once a job pushes under its own
   write-role credential, keep such a push off dev and main until CI's `ci-ok` and `prose` pass; what the precheck checks
   beyond CI stays local, for a pass signed by a service account the job cannot read.
 - **#41** A dispatcher job runs as the same user, so the review token in the user registry stays readable to it: the
@@ -131,6 +131,6 @@ holds their history).
   `extensions.worktreeConfig`, so a program the job writes and runs can pass `-c core.hooksPath`, rewrite either
   config file or push from another checkout of the repository, and no deny rule reads a written file. The branch
   rulesets of ADR-0182 (`scripts/branch_rules.py show`, then `check`) refuse a push, force or deletion of main and dev
-  under a job's own write-role credential; they wait on the owner's apply and on the job getting that credential, and
+  under a job's own write-role credential; they are applied (2026-12-27) and wait on the job getting that credential, and
   tags and other branches stay with the local guard. They do not reach #41, #42 or #62, which are files on this
   machine, and a job running as the owner's OS user can still read the owner's admin credential, which bypasses them.
