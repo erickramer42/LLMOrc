@@ -363,6 +363,8 @@ def ready(cfg: Config, key: str, tag: str | None, records: list[dict] | None = N
                 words = f"{words} area={area}"
             if notes is not None:
                 notes.append(f"suggestion applied (no model in the tag): {found[0]} {found[1]}: {found[2]}")
+        elif len(words.split()) < 2:
+            raise RoadmapError(f"the tag {words!r} names a model and no effort: write {TAG_FORM}")
         elif notes is not None:
             model, effort = words.split()[:2]
             beside = dispatch_suggest.beside(model, effort, area, text(item), records or [])

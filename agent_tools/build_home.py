@@ -48,8 +48,9 @@ def key(worktree) -> str:
     return f"{Path(worktree).name}-{hashlib.sha1(full.encode('utf-8')).hexdigest()[:8]}"
 
 
-def _users(path: Path, proc: str = "/proc", run: Callable = subprocess.run) -> bool:
-    """Whether a process has its working directory in path: read from /proc, else (macOS, the BSDs) from lsof."""
+def _users(path: Path, proc: str = "/proc", run: Callable = subprocess.run) -> bool | None:
+    """Whether a process has its working directory in path: read from /proc, else (macOS, the BSDs) from lsof, None when
+    lsof cannot tell. Windows answers False: its rename of a folder in use fails, and _swap says so."""
     if not Path(proc).is_dir():
         return posix_ps.users(path, run) if os.name != "nt" else False
     prefix = os.path.realpath(path)
@@ -65,9 +66,12 @@ def _users(path: Path, proc: str = "/proc", run: Callable = subprocess.run) -> b
     return False
 
 
-def _swap(link: Path, target: Path, busy: Callable[[Path], bool]) -> str:
+def _swap(link: Path, target: Path, busy: Callable[[Path], bool | None]) -> str:
     moved = link.with_name(f"{link.name}.moving-{os.getpid()}")
-    if busy(link):
+    using = busy(link)
+    if using is None:
+        return f"left {link}: cannot tell whether a process uses it (lsof gave no answer)"
+    if using:
         return f"left {link}: a process uses it"
     try:
         link.rename(moved)
@@ -82,7 +86,7 @@ def _swap(link: Path, target: Path, busy: Callable[[Path], bool]) -> str:
     return f"moved {link} to {target} (the old folder is removed)"
 
 
-def _one(link: Path, target: Path, held: bool, busy: Callable[[Path], bool]) -> str:
+def _one(link: Path, target: Path, held: bool, busy: Callable[[Path], bool | None]) -> str:
     if tree_links.is_link(link):
         if tree_links.points_to(link, target):
             return ""
@@ -99,9 +103,10 @@ def _one(link: Path, target: Path, held: bool, busy: Callable[[Path], bool]) -> 
     return f"linked {link} to {target}"
 
 
-def ensure(home: Home, worktree: Path, held: bool, busy: Callable[[Path], bool] = _users) -> list[str]:
+def ensure(home: Home, worktree: Path, held: bool, busy: Callable[[Path], bool | None] = _users) -> list[str]:
     """Each named tree of the worktree is a link to its folder under the build root; a real build folder is replaced
-    only while the build slot is held and nothing uses it, else it is left and said. The lines say what changed."""
+    only while the build slot is held and nothing is known to use it, else (in use, or busy cannot tell) it is left and
+    said. The lines say what changed."""
     folder = home.folder(worktree)
     said = []
     try:
