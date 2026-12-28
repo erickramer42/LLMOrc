@@ -5,7 +5,17 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from agent_tools.ci import digest_job
-from tasks import flake_rerun, infra_rerun, lane_merge, main_conflicts, main_precheck, pr_ci, pr_notify, pr_service
+from tasks import (
+    flake_rerun,
+    infra_rerun,
+    lane_merge,
+    main_conflicts,
+    main_precheck,
+    no_runner,
+    pr_ci,
+    pr_notify,
+    pr_service,
+)
 from tasks.board import Board, TaskError
 from tasks.pr_github import PASSED_CHECKS, GitHub, newest_workflow_runs
 from tasks.projects import ProjectError
@@ -18,6 +28,7 @@ CATCH_UP = 5
 UNDECIDED = {"cancelled"}
 JOBS_CANCELLED = "jobs_cancelled"
 CANCELED_TWICE = "jobs_cancelled_twice"
+UNSTARTED = "unstarted"
 MARKS_KEPT = 200
 GREEN, RED = pr_ci.GREEN, pr_ci.RED
 
@@ -81,7 +92,9 @@ def mark(gh: GitHub, state: dict, runs: List[dict]) -> List[dict]:
     """The runs with each failed run whose jobs were all canceled concluded
     JOBS_CANCELLED, or CANCELED_TWICE on a rerun's attempt (a job that hit its
     timeout reads the same, so a repeat is red); a run whose jobs cannot be
-    read stays failed."""
+    read stays failed. A run whose failed jobs ran no step (no_runner.not_judged,
+    ci-ok beside them) is JOBS_CANCELLED on any attempt, whatever their
+    conclusion: no runner took them, so nothing is judged."""
     seen = state.setdefault("jobs_cancelled", {})
     out = []
     for r in runs:
@@ -89,11 +102,12 @@ def mark(gh: GitHub, state: dict, runs: List[dict]) -> List[dict]:
             key = f"{r.get('id')}:{r.get('run_attempt') or 1}"
             if key not in seen:
                 try:
-                    seen[key] = pr_ci.undecided([r], {r["id"]: gh.red_jobs(r["id"])})
+                    jobs = gh.red_jobs(r["id"])
+                    seen[key] = UNSTARTED if no_runner.not_judged(jobs) else pr_ci.undecided([r], {r["id"]: jobs})
                 except TaskError:
                     seen[key] = None
             if seen[key]:
-                twice = pr_ci.repeated([r])
+                twice = pr_ci.repeated([r]) and seen[key] != UNSTARTED
                 r = {**r, "conclusion": CANCELED_TWICE if twice else JOBS_CANCELLED}
         out.append(r)
     for key in [k for k, v in seen.items() if v is None]:

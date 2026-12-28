@@ -243,6 +243,29 @@ class DispatchTests(LineCase):
                 self.deliver(payload())
                 self.assertEqual((self.gh.reruns, len(self.sent)), (reruns, 1))
 
+    def test_a_run_whose_failed_jobs_no_runner_took_is_not_judged_on_any_attempt(self):
+        stuck = {"id": 501, "name": "core-macos", "status": "completed", "conclusion": "failure", "runner_id": 0,
+                 "steps": []}
+        gate = job(502, "ci-ok")
+        said = f"CI 11 feat/x@{A[:12]}: not judged, no runner took core-macos: gh run rerun 11 --failed"
+        red = f"CI 11 feat/x@{A[:12]}: red (failure): tests, step Run ./fuzz.sh"
+        cases = [
+            ("one attempt", [stuck], 1, said),
+            ("two attempts", [stuck], 2, said),
+            ("beside the gate", [stuck, gate], 2, said),
+            ("a canceled job", [{**stuck, "conclusion": "cancelled"}, gate], 2, said),
+            ("a mixed run", [stuck, job(3, "tests")], 1, red),
+            ("a mixed run, the real failure second attempt", [stuck, gate, job(3, "tests")], 2, red),
+            ("a real failure alone", [job(3, "tests")], 2, red),
+        ]
+        for name, jobs, attempt, want in cases:
+            with self.subTest(name):
+                self.setUp()
+                self.__dict__.pop("_receiver", None)
+                self.gh.jobs, self.gh.logs, self.gh.rerun_refused = {11: jobs}, {501: LOG, 502: LOG, 3: LOG}, True
+                self.deliver(payload(attempt=attempt))
+                self.assertEqual((self.sent, self.gh.reruns), ([want], []))
+
     def test_a_run_one_watcher_reran_is_not_rerun_by_another(self):
         self.gh.logs[501] = INFRA_LOG
 

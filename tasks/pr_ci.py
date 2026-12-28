@@ -353,7 +353,7 @@ def _settle(gh: GitHub, waiters: List[dict], branches: Dict[str, List[dict]], no
             continue
         failed = {rid: [j["name"] for j in js] for rid, js in jobs.items()}
         twice = (verdict == RED and undecided(chosen, jobs) and repeated(chosen)
-                 and not all(no_runner.unstarted(j) for js in jobs.values() for j in js))
+                 and not all(no_runner.not_judged(js) for js in jobs.values()))
         if verdict == RED and undecided(chosen, jobs) and not twice:
             ids = ",".join(str(r["id"]) for r in chosen)
             key = f"{_name(w)}:{ids}"

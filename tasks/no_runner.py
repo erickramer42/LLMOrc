@@ -54,6 +54,19 @@ def red(jobs: Iterable[dict]) -> List[dict]:
     return [j for j in jobs if j.get("status") == "completed" and j.get("conclusion") not in PASSED]
 
 
+def not_judged(jobs: Iterable[dict], gates: Iterable[str] = GATES) -> List[str]:
+    """The names of the jobs no runner is known to have run, when they are the run's failure and nothing else is:
+    every job that did not pass is unstarted or a gate (ci-ok, which fails when a job it needs failed) and at
+    least one is unstarted; else []. The one rule the watchers read on any attempt (pr_ci's waiters, ci_line,
+    main_ci): such a run is not judged, a job that ran a step and failed keeps it red, also beside one with no
+    runner."""
+    gates = set(gates)
+    bad = red(jobs)
+    if any(not unstarted(j) and j.get("name") not in gates for j in bad):
+        return []
+    return [j.get("name") or "?" for j in bad if unstarted(j)]
+
+
 def why_not(jobs: List[dict], attempt: int, newer: Iterable[dict] = (), gates: Iterable[str] = GATES,
             most: int = MOST, notes: Optional[Notes] = None) -> str:
     """Why the run is not rerun, or "" to rerun its failed jobs: it is rerun when a job that did not pass ran no
