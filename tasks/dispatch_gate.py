@@ -6,12 +6,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
 
-from agent_tools import build_lock, lane_config, lane_status, turn
+from agent_tools import build_lock, gpu_level, lane_config, lane_status, turn
 from tasks import dispatch_quiet
 from tasks.dispatch_config import Config
 from tasks.projects import ProjectError, load_project
 
-NO_SERVER = "could not connect"
+NO_SERVER = gpu_level.NO_SERVER
 
 
 def _project(cfg: Config):
@@ -63,46 +63,32 @@ def probe(proj, tree: Optional[str]) -> Callable[[], Optional[str]]:
     return kind
 
 
-class GpuUnread(OSError):
-    """`ollama ps` gave no answer the gate can read; the message says what it gave."""
+GpuUnread = gpu_level.GpuUnread
 
 
 def gpu_holder(run: Callable = subprocess.run) -> str:
     """The Ollama model loaded on the GPU now, as `ollama <name> <size>`, empty when none is or no Ollama server runs to hold
     one; GpuUnread when `ollama ps` cannot run, times out, fails another way or answers with no table."""
-    try:
-        out = run(["ollama", "ps"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
-                  timeout=build_lock.READ_TIMEOUT_S)
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise GpuUnread(f"`ollama ps` could not run ({type(exc).__name__})") from None
-    said = " ".join((out.stderr or "").split())
-    if out.returncode != 0:
-        if NO_SERVER in said.lower():
-            return ""
-        raise GpuUnread(f"`ollama ps` exited {out.returncode}: {said[:200] or 'no message'}")
-    if not (out.stdout or "").lstrip().upper().startswith("NAME"):
-        raise GpuUnread("`ollama ps` answered with no table")
-    rows = [r.strip() for r in out.stdout.splitlines()[1:] if r.strip()]
-    if any(not build_lock.OLLAMA_ROW.match(r) for r in rows):
-        raise GpuUnread("`ollama ps` listed a row the gate cannot read: " + next(r for r in rows if not build_lock.OLLAMA_ROW.match(r))[:80])
-    return build_lock.ollama_model(out.stdout)
+    return gpu_level.holder(run)
 
 
-def slots_line(cfg: Config, proj=None, now: Optional[float] = None) -> str:
-    """Each build slot's holders, or free, and a widened slot's count and fallback time; empty for one plain free slot
-    or no state folder."""
+def slots_line(cfg: Config, proj=None, now: Optional[float] = None, gpu: Callable = gpu_level.level) -> str:
+    """Each build slot's holders, or free, and a widened slot's count and fallback time, with the load level in force
+    and why for a slot with `gpu_idle`; empty for one plain free slot or no state folder."""
     proj = proj or _project(cfg)
     root = state_folder(proj)
     if not root:
         return ""
     now = time.time() if now is None else now
     found, rules = build_lock.live_holders(root, now), turn.slot_rules(proj)
-    if not found and len(rules) == 1 and not any(r.note(now) for r in rules.values()):
+    level = gpu() if any(r.leveled for r in rules.values()) else None
+    notes = {name: rule.note(now, level if rule.leveled else None) for name, rule in rules.items()}
+    if not found and len(rules) == 1 and not any(notes.values()):
         return ""
     parts = []
     for name in sorted(rules, key=lambda n: (n != build_lock.NAME, n)):
         held = ", ".join(h.text for h in found if h.slot == name) or "free"
-        note = rules[name].note(now)
+        note = notes[name]
         parts.append(f"{name}: {held}" + (f" ({note})" if note else ""))
     return "build slots: " + "; ".join(parts)
 

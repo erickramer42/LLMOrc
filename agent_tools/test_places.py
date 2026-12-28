@@ -8,13 +8,14 @@ import sys
 import tempfile
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from agent_tools import MACHINE_TMP, build_lock
+from agent_tools import MACHINE_TMP, build_lock, gpu_level
 
 KEY = "tests"
-KEYS = ("count", "min_idle_pct", "settle_s", "env", "ignore")
+KEYS = ("count", "min_idle_pct", "settle_s", "env", "ignore", "gpu_idle")
+IDLE_KEYS = ("min_idle_pct", "count")
 MIN_IDLE_PCT = 40.0
 SETTLE_S = 20.0
 SAMPLE_S = 5.0
@@ -37,13 +38,20 @@ class PlacesError(build_lock.TurnError, ValueError):
 class Rule:
     """One queue's setting: `count` test runs at once, each one past the first only at `min_idle_pct` of CPU idle and
     `settle_s` after the last run took its place, `env` set on each test run where the variable is unset; `on` when
-    the queue has the setting at all; the CPU time of each process `ignore` names counts as idle."""
+    the queue has the setting at all; the CPU time of each process `ignore` names counts as idle. `gpu_idle` holds the
+    `count` and `min_idle_pct` that replace these while no GPU run is on, None without the key."""
     count: int = 1
     min_idle_pct: float = MIN_IDLE_PCT
     env: dict = field(default_factory=dict)
     on: bool = False
     settle_s: float = SETTLE_S
     ignore: tuple = ()
+    gpu_idle: dict | None = None
+
+    def at(self, level) -> "Rule":
+        """The rule at a load level (a `gpu_level.Level`): the `gpu_idle` values in place of the plain ones while no
+        GPU run is on, the rule itself otherwise and without the key."""
+        return replace(self, **self.gpu_idle) if self.gpu_idle and level is not None and level.idle else self
 
 
 def parse(value, queue: str) -> Rule:
@@ -56,16 +64,12 @@ def parse(value, queue: str) -> Rule:
     unknown = sorted(set(value) - set(KEYS))
     if unknown:
         raise PlacesError(f"{at} has {unknown[0]}; it takes {', '.join(KEYS)}")
-    count = value.get("count", 1)
-    if isinstance(count, bool) or not isinstance(count, int) or count < 1:
-        raise PlacesError(f"{at}.count is a whole number, 1 or more: the test runs of this queue at once")
+    count = _count(value.get("count", 1), f"{at}.count")
     settle = value.get("settle_s", SETTLE_S)
     if isinstance(settle, bool) or not isinstance(settle, (int, float)) or settle < 0:
         raise PlacesError(f"{at}.settle_s is a number of seconds, 0 or more: how long after a test run took its place "
                           f"the next one waits before the CPU is read")
-    idle = value.get("min_idle_pct", MIN_IDLE_PCT)
-    if isinstance(idle, bool) or not isinstance(idle, (int, float)) or not 0 <= idle <= 100:
-        raise PlacesError(f"{at}.min_idle_pct is a number from 0 to 100: the CPU idle share a second test run needs")
+    idle = _pct(value.get("min_idle_pct", MIN_IDLE_PCT), f"{at}.min_idle_pct")
     env = value.get("env", {})
     if not isinstance(env, dict) or not all(isinstance(v, str) for v in env.values()):
         raise PlacesError(f"{at}.env is an object of strings: variables set on a test run where they are unset")
@@ -78,7 +82,34 @@ def parse(value, queue: str) -> Rule:
                                                for n in ignore):
         raise PlacesError(f'{at}.ignore is a list of process names without a path, such as ["llama-server"]: the '
                           f"processes whose CPU time counts as idle")
-    return Rule(count, float(idle), dict(env), True, float(settle), tuple(n.strip() for n in ignore))
+    return Rule(count, float(idle), dict(env), True, float(settle), tuple(n.strip() for n in ignore),
+                _gpu_idle(value, at))
+
+
+def _count(value, at: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise PlacesError(f"{at} is a whole number, 1 or more: the test runs of this queue at once")
+    return value
+
+
+def _pct(value, at: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 100:
+        raise PlacesError(f"{at} is a number from 0 to 100: the CPU idle share a second test run needs")
+    return float(value)
+
+
+def _gpu_idle(value: dict, at: str) -> dict | None:
+    """`<at>.gpu_idle` checked, as the values that replace the plain ones while no GPU run is on; None without it."""
+    if gpu_level.KEY not in value:
+        return None
+    found = value[gpu_level.KEY]
+    at = f"{at}.{gpu_level.KEY}"
+    if not isinstance(found, dict) or not found or set(found) - set(IDLE_KEYS):
+        raise PlacesError(f"{at} is an object with {' and/or '.join(IDLE_KEYS)}: the values used while no GPU run is "
+                          f"on (no Ollama model loaded and no run marker of a live process)")
+    idle = {"count": _count(found["count"], f"{at}.count")} if "count" in found else {}
+    return idle | ({"min_idle_pct": _pct(found["min_idle_pct"], f"{at}.min_idle_pct")} if "min_idle_pct" in found
+                   else {})
 
 
 def rule_of(queues: dict, queue: str) -> Rule:
@@ -88,8 +119,10 @@ def rule_of(queues: dict, queue: str) -> Rule:
     rule = parse(entry.get(KEY) if isinstance(entry, dict) else None, queue)
     routed = sorted(name for name, other in queues.items() if isinstance(other, dict)
                     and isinstance(other.get("route"), dict) and other["route"].get("queue") == queue)
-    if rule.count > 1 and routed:
-        raise PlacesError(f"turn.queues.{queue}.{KEY}.count is 1 on a queue that turn.queues.{routed[0]}.route sends "
+    idle = (rule.gpu_idle or {}).get("count", 1)
+    if max(rule.count, idle) > 1 and routed:
+        where = KEY + ("" if rule.count > 1 else f".{gpu_level.KEY}")
+        raise PlacesError(f"turn.queues.{queue}.{where}.count is 1 on a queue that turn.queues.{routed[0]}.route sends "
                           f"runs to: its runs share one copy of the tree, so they stay one at a time")
     return rule
 
@@ -275,13 +308,24 @@ class Gate:
     seen: list = field(default_factory=lambda: [None, None])
     why: str = ""
     read_with: tuple = ()
+    gpu: object = gpu_level.level
+    level: object = None
 
     def rule(self) -> Rule:
-        return read(self.source, self.queue)
+        """The queue's rule at the load level in force: for a queue with `gpu_idle`, whether a GPU run is on is read
+        at each ask (kept in `level`), so the switch holds at the next ask with no restart."""
+        found = read(self.source, self.queue)
+        self.level = self.gpu() if found.gpu_idle else None
+        return found.at(self.level)
+
+    def status(self) -> str:
+        """What a waiting line adds: the refusal, then the load level in force and why for a queue with `gpu_idle`."""
+        level = f"test places at the {self.level.text()}" if self.level is not None else ""
+        return "; ".join(part for part in (self.why, level) if part)
 
     def for_line(self, queue: str, tmp: Path | None) -> "Gate":
         """The gate of another run or line that reads the same lanes.json, with that run's temp folder."""
-        return Gate(self.source, queue, self.clock, self.idle, tmp, self.base)
+        return Gate(self.source, queue, self.clock, self.idle, tmp, self.base, gpu=self.gpu)
 
     def armed(self, queue: str, mode: str, pid: int) -> "Gate":
         """The gate of a turn of `mode` in the queue: with a temp folder of its own, `<temp>/tt/<pid>`, when the queue

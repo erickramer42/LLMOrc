@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, NamedTuple
 
-from agent_tools import build_busy, build_slots, lane_status, posix_ps, test_lock
+from agent_tools import build_busy, build_slots, gpu_level, lane_status, posix_ps, test_lock
 
 MARKER = "AGENT_TOOLS_BUILD_LOCK"
 MARKER_SEP = "|"
@@ -23,8 +23,8 @@ PER_BUILD_GB = 5.0
 RAMP_MIN = 10.0
 GIB = 1024 ** 3
 DEFAULT_MEMORY_WAIT_S = 600.0
-OLLAMA_ROW = re.compile(r"^(\S+)\s+\S+\s+(\d+(?:\.\d+)?)\s*(GB|MB)\b")
-READ_TIMEOUT_S = 10
+OLLAMA_ROW = gpu_level.OLLAMA_ROW
+READ_TIMEOUT_S = gpu_level.READ_TIMEOUT_S
 
 
 class TurnError(Exception):
@@ -78,16 +78,7 @@ def _run(argv: list[str]) -> str:
     return done.stdout.decode("utf-8", "replace") if done.returncode == 0 else ""
 
 
-def ollama_model(listing: str) -> str:
-    """The largest model `ollama ps` lists, as `ollama <name> <size>`; empty when none is loaded."""
-    best = ("", 0.0, "")
-    for line in listing.splitlines()[1:]:
-        found = OLLAMA_ROW.match(line.strip())
-        if found:
-            size = float(found.group(2)) * (1 if found.group(3) == "GB" else 1 / 1024)
-            if size > best[1]:
-                best = (found.group(1), size, f"{found.group(2)} {found.group(3)}")
-    return f"ollama {best[0]} {best[2]}" if best[0] else ""
+ollama_model = gpu_level.ollama_model
 
 
 def biggest_process(listing: str, windows: bool) -> str:
@@ -250,17 +241,22 @@ class BuildLock:
     prepare: Callable[[], None] | None = None
     env_extra: dict = field(default_factory=dict)
     quiet: "object | None" = None
+    gpu: Callable[[], gpu_level.Level] = gpu_level.level
 
     @classmethod
     def of(cls, tests: test_lock.Queue, min_free_gb: float = 0.0, environ: dict | None = None,
            rule: build_slots.Rule | None = None, pool_rule: build_slots.Rule | None = None, **readers):
         """The slot's build line beside a test queue: its folder, identity and fakes; the default slot without a rule.
-        A rule that counts in a pool gets that pool's line too, given as `pool_rule`, with no memory floor of its own."""
+        A rule that counts in a pool gets that pool's line too, given as `pool_rule`, with no memory floor of its own.
+        A slot with a `gpu_idle` level reads whether a GPU run is on (`gpu`) each time the line counts its places, so
+        a run that starts or ends changes the room of the next build and never stops a running one."""
         rule = rule or build_slots.Rule()
         environ = dict(os.environ) if environ is None else environ
+        gpu = readers.get("gpu", gpu_level.level)
         q = test_lock.Queue(tests.root, rule.line, tests.me, is_alive=tests.is_alive, clock=tests.clock,
                             sleep=tests.sleep, windows=tests.windows, table=tests.table,
-                            room=lambda: rule.room(tests.clock()), start_of=tests.start_of, seed=tests.seed)
+                            room=lambda: rule.room(tests.clock(), rule.leveled and gpu().idle),
+                            start_of=tests.start_of, seed=tests.seed)
         pool = cls.of(tests, 0.0, environ, pool_rule, **readers) if rule.counts_in and pool_rule else None
         return cls(q, min_free_gb, environ, rule=rule, pool=pool, **readers)
 
@@ -297,7 +293,7 @@ class BuildLock:
         return live < self.q.places() and self.q.first_ticket() is None
 
     def what(self) -> str:
-        note = self.rule.note(self.q.clock())
+        note = self.rule.note(self.q.clock(), self.gpu() if self.rule.leveled else None)
         return self.rule.label() + (f", {note}" if note else "")
 
     def take(self, priority: bool, command: str, say=print) -> None:

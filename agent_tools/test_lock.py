@@ -543,7 +543,7 @@ class Queue:
 
     def waiting_text(self, detail: bool) -> str:
         line = len(set(self.listed(self.queue)) | set(self.listed(self.yields)))
-        why = self.gate.why if self.gate is not None else ""
+        why = self.gate.status() if self.gate is not None else ""
         return f"{line} in line, held by {self.holder_text(detail)}{'; ' + why if why else ''}"
 
     @property
