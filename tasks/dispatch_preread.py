@@ -1,6 +1,7 @@
 """The pre-read of a job pull request by the project's pre_read model while its CI runs, its findings sent as one fix note, or on a safety job to report_to alone (ADR-0143)."""
 
 import json
+import os
 import re
 import subprocess
 import time
@@ -195,23 +196,82 @@ def line(rec: dict) -> str:
     return f", pre-read {got['state']}{count} ${got['cost']:.2f}"
 
 
+def _live(got: dict) -> dict:
+    """The read's `sending` claim when the process that holds it still runs, else an empty dict."""
+    sending = got.get("sending") or {}
+    return sending if sending.get("pid") and dispatch_state.alive_pid(int(sending["pid"])) else {}
+
+
+def keep(cfg: Config, rec: dict, got: dict) -> Optional[dict]:
+    """The read put on the record as it is on disk now, under the start lock, with only `pre_read` changed, so a close or a
+    settle written since the caller read the record (a merge, a mark) stays; the record written. A live process's send
+    claim on the read it replaces stays on, so no second send starts while that one runs. None, and nothing written, when
+    the record's file is gone or unreadable (a requeue renamed it during the read)."""
+    with dispatch_state.start_lock(cfg.state_dir):
+        fresh = dispatch_state.on_disk(cfg.state_dir, rec)
+        if fresh is None:
+            return None
+        claim = _live(fresh.get("pre_read") or {})
+        fresh["pre_read"] = {**got, "sending": claim} if claim else got
+        dispatch_state.write(cfg.state_dir, fresh)
+    rec["pre_read"] = fresh["pre_read"]
+    return fresh
+
+
+def _claim(cfg: Config, rec: dict) -> Optional[dict]:
+    """The record on disk with its read claimed for one send, under the start lock: None when the record's file is gone,
+    the read on it has no findings to send, was sent already, is being sent by a live process, or its pull request is no
+    longer open."""
+    with dispatch_state.start_lock(cfg.state_dir):
+        fresh = dispatch_state.on_disk(cfg.state_dir, rec)
+        got = (fresh or {}).get("pre_read") or {}
+        if (fresh is None or got.get("state") != FINDINGS or "posted" in got or fresh["state"] not in OPEN
+                or not fresh.get("pr") or _live(got)):
+            return None
+        fresh["pre_read"] = {**got, "sending": {"pid": os.getpid(), "at": dispatch_state.stamp()}}
+        dispatch_state.write(cfg.state_dir, fresh)
+    return fresh
+
+
+def _settle(cfg: Config, rec: dict, claimed: dict, said: str, sent: bool) -> None:
+    """The send's outcome on the record as it is on disk now, only `pre_read` changed: `posted` after a send that worked;
+    after one that failed, no `posted`, so a later post sends again. Written only on the read this process claimed (its
+    pid on the claim, the same head and time); on a newer read that replaced it meanwhile only the claim is taken off, so
+    that read is sent later. Nothing is written when the record's file is gone."""
+    with dispatch_state.start_lock(cfg.state_dir):
+        fresh = dispatch_state.on_disk(cfg.state_dir, rec)
+        now = (fresh or {}).get("pre_read") or {}
+        if fresh is None or (now.get("sending") or {}).get("pid") != os.getpid():
+            return
+        got = {k: v for k, v in now.items() if k != "sending"}
+        if (got.get("head"), got.get("at")) == (claimed.get("head"), claimed.get("at")):
+            got["post"] = " ".join(str(said).split())[:300]
+            if sent:
+                got["posted"] = dispatch_state.stamp()
+        fresh["pre_read"] = got
+        dispatch_state.write(cfg.state_dir, fresh)
+    rec["pre_read"] = got
+
+
 def post(cfg: Config, rec: dict, fix: Callable[[str], str], tell: Callable[[str, str], str]) -> Optional[str]:
     """The read's findings sent once while the pull request is open, what was said kept in the record: to the job as one fix
     note through `fix` (dispatch fix --note), or for a safety job, whose fix rounds are the owner's to start, to report_to
-    alone through `tell` (the notifier), with no fix round. None when there is nothing to send."""
-    got = rec.get("pre_read") or {}
-    if got.get("state") != FINDINGS or "posted" in got or rec["state"] not in OPEN or not rec.get("pr"):
+    alone through `tell` (the notifier), with no fix round. The record and the open check are taken from disk under the
+    start lock, the send claimed there so two posts do not both send, and `posted` set only after a send that worked.
+    None when there is nothing to send."""
+    fresh = _claim(cfg, rec)
+    if fresh is None:
         return None
-    got["posted"] = dispatch_state.stamp()
-    dispatch_state.write(cfg.state_dir, rec)
+    got = fresh["pre_read"]
     text = note(got["findings"], got["model"], got["head"])
+    said, sent = "not posted: the send stopped", False
     try:
-        said = (tell(f"dispatch:{rec['item']}:{rec['round']}:{BY}",
-                     f"{rec['item']} #{rec['pr']} is a safety pull request, so no fix round starts: for its hand check. {text}")
-                if rec.get("safety") else fix(text))
+        said = (tell(f"dispatch:{fresh['item']}:{fresh['round']}:{BY}",
+                     f"{fresh['item']} #{fresh['pr']} is a safety pull request, so no fix round starts: for its hand check. {text}")
+                if fresh.get("safety") else fix(text))
+        sent = True
     except (DispatchError, HubError, OSError, ValueError) as exc:
         said = f"not posted: {exc}"
-    fresh = next((r for r in dispatch_state.read_all(cfg.state_dir) if r["item"] == rec["item"] and r["round"] == rec["round"]), rec)
-    fresh.setdefault("pre_read", got)["post"] = " ".join(str(said).split())[:300]
-    dispatch_state.write(cfg.state_dir, fresh)
+    finally:
+        _settle(cfg, rec, got, said, sent)
     return said

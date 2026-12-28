@@ -443,8 +443,10 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
 
 
 def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, notify=None, popen=subprocess.Popen,
-                extra: Optional[dict] = None, asked: bool = False, dry: bool = False) -> int:
+                extra: Optional[dict] = None, asked: bool = False, dry: bool = False, *, again: bool = False) -> int:
     """The event handler for a job pull request: settle it, or start its fix job; 1 when it is not a job's.
+    A note for a job that still runs waits for its next round (dispatch_late); when the job ends as the note comes, the
+    record is read again (again) and the note goes to the round that ended, and when it cannot be kept either way, 1.
     dry (`fix --dry-run`) says what would start and starts and writes nothing.
     extra (only, note) is a person's one round past fix_rounds. asked is `dispatch fix` itself, which takes the pull request
     of any ended job: a fix round when it has trouble or a note, else the record takes the pull request's state, and a head
@@ -460,9 +462,7 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
     if rec is None:
         return 1
     if rec["state"] == "running":
-        kept = dispatch_late.add(cfg, rec, extra["note"]) if extra and extra["note"] and not dry else ""
-        say(f"#{number}: its job is still running" + (f"; {kept}" if kept else ""))
-        return 0
+        return _running(cfg, rec, number, say, (hub, notify, popen), extra, asked, dry, again)
     spent = rec["state"] == "blocked" and dispatch_retry.retried(records, rec)
     if dry and not spent and any(r is rec for r in dispatch_retry.faulted(records)):
         say(f"#{number}: dry run: would recover the faulted job, nothing started")
@@ -552,6 +552,22 @@ def _reread(cfg: Config, hub: Hub, rec: dict, others: list, number: int, say: Sa
     dispatch_state.write(cfg.state_dir, rec)
     say(f"#{number}: {rec['state']}, no longer {was}" + (f" ({rec['note']})" if rec.get("note") else ""))
     return 0
+
+
+def _running(cfg: Config, rec: dict, number: int, say: Say, via: tuple, extra: Optional[dict], asked: bool, dry: bool,
+             again: bool) -> int:
+    """handle_pull on a job that still runs: a note kept for its next round; when the job ended meanwhile, handle_pull
+    again on the record read anew; 1 when the note is kept neither way. via is handle_pull's hub, notify and popen."""
+    noted = bool(extra and extra["note"] and not dry)
+    kept = dispatch_late.add(cfg, rec, extra["note"]) if noted else ""
+    if kept or not noted:
+        say(f"#{number}: its job is still running" + (f"; {kept}" if kept else ""))
+        return 0
+    if not again:
+        # trap: the job ended between the read and the add, so the record is read again and the note goes to the round
+        return handle_pull(cfg, number, say, *via, extra, asked, dry, again=True)
+    say(f"#{number}: the note was not kept: its job ended as the note came; run the command again")
+    return 1
 
 
 def _pull_job(cfg: Config, hub: Hub, records: List[dict], number: int, say: Say, asked: bool, dry: bool) -> Optional[dict]:
@@ -733,9 +749,14 @@ def _runner(cfg: Config, item_id: Optional[str]) -> int:
 
 
 def pre_fix(cfg: Config, number: int, note: str, hub: Optional[Hub] = None, notify=None, popen: Callable = subprocess.Popen) -> str:
-    """`dispatch fix <pr> --note <the pre-read's findings>`, its round marked started_by pre-read; what it said."""
+    """`dispatch fix <pr> --note <the pre-read's findings>`, its round marked started_by pre-read; what it said.
+    DispatchError with those words when handle_pull returns 1 (the note was not kept, or the pull request is not a job's),
+    so the send is kept as not posted."""
     said: List[str] = []
-    handle_pull(cfg, number, said.append, hub, notify, popen, extra={"only": [], "note": note, "by": dispatch_preread.BY}, asked=True)
+    code = handle_pull(cfg, number, said.append, hub, notify, popen,
+                       extra={"only": [], "note": note, "by": dispatch_preread.BY}, asked=True)
+    if code:
+        raise DispatchError("; ".join(said) or f"#{number}: dispatch fix --note returned {code}")
     return "; ".join(said)
 
 
@@ -743,7 +764,8 @@ def pre_read(cfg: Config, number: int, say: Say, dry: bool = False, run: Callabl
              client: Optional[dispatch_preread.Client] = None, fix: Optional[Callable[[str], str]] = None,
              tell: Optional[Callable[[str, str], str]] = None) -> int:
     """`dispatch pre-read <pr>`: the pull request's newest job round read again by hand at its head in its worktree, whatever
-    pre_read.on says; the record and the fix note (on a safety job, the line to report_to) as at a round's end. dry reads and
+    pre_read.on says; the record and the fix note (on a safety job, the line to report_to) as at a round's end. Findings
+    kept at the record's head and not posted yet (a send that failed) are sent again with no new read. dry reads and
     prints the note, writes and posts nothing."""
     if cfg.pre_read is None:
         raise DispatchError(f"project {cfg.project!r}: dispatch.pre_read is not set, so no model is named for the read")
@@ -751,15 +773,24 @@ def pre_read(cfg: Config, number: int, say: Say, dry: bool = False, run: Callabl
     if rec is None or rec["state"] == "running" or not rec.get("head") or not rec.get("worktree"):
         say(f"#{number}: no ended job round with a head and a worktree holds it, nothing read")
         return 1
+    def send() -> Optional[str]:
+        return dispatch_preread.post(cfg, rec, fix or (lambda note: pre_fix(cfg, number, note)), tell or notifier(cfg))
+    old = rec.get("pre_read") or {}
+    if not dry and old.get("state") == dispatch_preread.FINDINGS and old.get("head") == rec["head"] and "posted" not in old:
+        said = send()
+        say(f"#{number}: the findings kept at {rec['head'][:7]} sent again, no new read: "
+            + (said or "nothing sent: the pull request is not open or another send holds them"))
+        return 0 if said and not said.startswith("not posted") else 1
     got = dispatch_preread.read(cfg, rec, number, rec["head"], Path(rec["worktree"]), run, client)
     say(f"#{number}: pre-read {got['note']}, ${got['cost']:.2f}")
     if dry:
         if got["state"] == dispatch_preread.FINDINGS:
             say(dispatch_preread.note(got["findings"], got["model"], got["head"]))
         return 0
-    rec["pre_read"] = got
-    dispatch_state.write(cfg.state_dir, rec)
-    said = dispatch_preread.post(cfg, rec, fix or (lambda note: pre_fix(cfg, number, note)), tell or notifier(cfg))
+    if dispatch_preread.keep(cfg, rec, got) is None:
+        say(f"#{number}: the job record is gone (requeued?), the read is not kept and nothing is sent")
+        return 1
+    said = send()
     if said:
         say(f"#{number}: {said}")
     return 0

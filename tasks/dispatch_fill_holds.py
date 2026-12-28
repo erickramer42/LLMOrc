@@ -1,9 +1,10 @@
 """What stops a fill without a word: a batch pull request the text check refuses and a prepare canary that blocks fills, kept in one file of the state folder, listed by `dispatch status` and told once, when it is new, to the project's coordinator."""
 
+import contextlib
 import json
 import os
 from pathlib import Path
-from typing import Callable, List, Optional
+from typing import Callable, Iterator, List, Optional
 
 from tasks import dispatch_state
 from tasks.dispatch_config import Config
@@ -39,14 +40,25 @@ def _write(cfg: Config, holds: dict) -> None:
     os.replace(tmp, target)
 
 
+@contextlib.contextmanager
+def locked(target: Path) -> Iterator[None]:
+    """A read, change and write of a state file (fill-holds.json, fill-hold-text.json) held against another one's, by an
+    operating-system lock on a file beside it, so a fill and a person's command never write over what the other just
+    wrote; TimeoutError, an OSError, past the wait."""
+    with dispatch_state.os_lock(target.with_suffix(".lock"), dispatch_state.LOCK_WAIT_S,
+                                f"another update of {target.name} is running; run again in a minute"):
+        yield
+
+
 def put(cfg: Config, key: str, why: str, notify: Optional[Notify] = None) -> bool:
     """Records the hold and, when the key is new, tells the coordinator once; a hold already on record only has its reason
     brought up to date, and nothing is sent. Whether a message went out."""
-    holds = read(cfg)
-    new = key not in holds
-    holds[key] = {"why": why, "since": holds[key]["since"] if not new and holds[key].get("since") else dispatch_state.stamp()}
     try:
-        _write(cfg, holds)
+        with locked(path(cfg)):
+            holds = read(cfg)
+            new = key not in holds
+            holds[key] = {"why": why, "since": holds[key]["since"] if not new and holds[key].get("since") else dispatch_state.stamp()}
+            _write(cfg, holds)
     except OSError:
         return False
     if new and notify:
@@ -54,20 +66,22 @@ def put(cfg: Config, key: str, why: str, notify: Optional[Notify] = None) -> boo
     return new and notify is not None
 
 
+def _drop(cfg: Config, gone: Callable[[str], bool]) -> None:
+    """Drops each hold whose key `gone` names, under the lock."""
+    with contextlib.suppress(OSError), locked(path(cfg)):
+        holds = read(cfg)
+        left = {k: v for k, v in holds.items() if not gone(k)}
+        if left != holds:
+            _write(cfg, left)
+
+
 def clear(cfg: Config, key: str) -> None:
-    holds = read(cfg)
-    if holds.pop(key, None) is not None:
-        try:
-            _write(cfg, holds)
-        except OSError:
-            pass
+    _drop(cfg, lambda k: k == key)
 
 
 def clear_batches(cfg: Config, keep: frozenset = frozenset()) -> None:
     """Drops each batch hold whose batch is not one of those still closing (keep): its pull request opened or the batch is gone."""
-    for key in read(cfg):
-        if key.startswith(BATCH) and key[len(BATCH):] not in keep:
-            clear(cfg, key)
+    _drop(cfg, lambda k: k.startswith(BATCH) and k[len(BATCH):] not in keep)
 
 
 def canary(cfg: Config, held: Optional[str], state: dict, notify: Optional[Notify]) -> None:
