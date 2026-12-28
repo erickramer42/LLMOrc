@@ -184,7 +184,14 @@ class AdapterNames(unittest.TestCase):
         'grep -rnE "j2534://[^\\"\' ]*fake" app tests docs 2>/dev/null | head', 'grep -rln "dvi://" app core | head -20',
         "cat changelog.d/chore-recorder-seam.txt; grep -rn 'j2534://Fake' tests/qml | head", "head -c 4000 docs/adapters.md | grep -n elm327://",
         "git grep -n 'elm327://' -- docs", "git -C X:/w/dispatch-a-0 log --oneline -5 -S 'dvi://'", "rg -n 'j2534://' docs | cut -c1-200",
+        "grep -rn --text --include='*.qml' --exclude-dir=build 'j2534://' app", "git log --pretty=oneline --no-ext-diff -S 'dvi://'",
+        "git diff --output-indicator-new=+ --stat -S 'elm327://'",
     ]
+    ABBREVIATED = ["git log --outp=F -S 'dvi://'", "git log --out=F -S 'dvi://'", "git -C X:/w/a-0 diff --ext-d -S 'j2534://'",
+                   "git diff --ext -S 'j2534://'", "git show --textc HEAD:docs/a.md | grep elm327://", "git grep --open-f 'j2534://'",
+                   "git grep --op 'j2534://'", "rg --pr ./run.sh 'dvi://' docs", "rg --host=./x 'dvi://' docs", "git log --o=F -S 'dvi://'"]
+    SPLIT = ["git log --out\"\"put=F -S 'dvi://'", "git log --out\\put=F -S 'dvi://'", "git log -\"-output\"=F -S 'dvi://'",
+             "git log --'outp'=F -S 'dvi://'", "git grep -n\"O\" 'dvi://'", "git grep \"-O\" 'dvi://'", "rg -\\-pre ./run 'dvi://'"]
     REFUSED = ["python tools/open.py j2534://dev", "havne-cli --uri elm327://COM3", "grep -n x f; python -c 'open(1)' j2534://", "echo j2534://x > f",
                "cat docs/a.md | python - elm327://", "grep -rn x . | tee j2534://out", "grep --pre ./run.sh dvi:// f", "git grep -O./run dvi://",
                "grep x $(python y.py dvi://)", "grep x `dvi://`", "cat a < j2534://b", "ls dvi://; rm -rf x", "python run.py dvi://Dev1"]
@@ -200,6 +207,23 @@ class AdapterNames(unittest.TestCase):
 
     def test_opening_an_adapter_stays_refused(self):
         for command in self.REFUSED:
+            with self.subTest(command=command):
+                self.assertIn("job-no-real-adapter", ids(self.rules, command))
+
+    def test_an_option_that_writes_or_runs_a_file_is_refused_in_every_abbreviation_git_takes(self):
+        for name in ("output", "ext-diff", "textconv", "open-files-in-pager", "pre", "hostname-bin"):
+            for size in range(1, len(name) + 1):
+                if name[:size] == "text":
+                    continue
+                command = f"git log --{name[:size]}=F -S 'dvi://'"
+                with self.subTest(command=command):
+                    self.assertIn("job-no-real-adapter", ids(self.rules, command))
+        for command in self.ABBREVIATED:
+            with self.subTest(command=command):
+                self.assertIn("job-no-real-adapter", ids(self.rules, command))
+
+    def test_an_option_split_by_a_quote_or_a_backslash_is_refused(self):
+        for command in self.SPLIT:
             with self.subTest(command=command):
                 self.assertIn("job-no-real-adapter", ids(self.rules, command))
 
@@ -325,7 +349,8 @@ class ClearStale(unittest.TestCase):
         gitdir, tree = str(self.tree / ".git"), str(self.tree)
         cases = {"names the worktree": ([self.proc(command=f"git -C {tree} add -A")], 600),
                  "an unreadable command line": ([self.proc(command=None)], 600),
-                 "a young lock beside a git process": ([self.proc()], 5), "no process table": (None, 600)}
+                 "a young lock beside another tree's git process": ([self.proc(command="git -C X:/other/tree status")], 5),
+                 "no process table": (None, 600)}
         for label, (procs, age) in cases.items():
             self.lock.write_text("", encoding="utf-8")
             old = time.time() - age
@@ -336,13 +361,30 @@ class ClearStale(unittest.TestCase):
                 self.assertTrue(self.lock.exists())
                 self.assertIn("left in place", text)
 
+    def test_an_old_lock_beside_a_git_process_that_names_no_other_repository_stays(self):
+        gitdir, tree = str(self.tree / ".git"), str(self.tree)
+        for command in ('git commit -q -m "fix(x): a slow pre-commit hook"', '"C:\\Program Files\\Git\\cmd\\git.exe" commit -q',
+                        "git diff --cached --name-only", "git -C . status", "git -C sub log -1", "git -C X:/other/tree -C sub status",
+                        f"git --git-dir={gitdir} status", "git --work-tree=../tree status"):
+            self.lock.write_text("", encoding="utf-8")
+            old = time.time() - 3600
+            os.utime(self.lock, (old, old))
+            with self.subTest(command=command):
+                text, ok = clear_stale.clear_lock(tree, gitdir, [self.proc(command=command)])
+                self.assertFalse(ok)
+                self.assertTrue(self.lock.exists())
+                self.assertIn("left in place", text)
+
     def test_an_old_lock_beside_another_trees_git_process_goes(self):
-        self.lock.write_text("", encoding="utf-8")
-        old = time.time() - 600
-        os.utime(self.lock, (old, old))
-        text, ok = clear_stale.clear_lock(str(self.tree), str(self.tree / ".git"), [self.proc(command="git -C X:/other/tree status")])
-        self.assertTrue(ok)
-        self.assertFalse(self.lock.exists())
+        for command in ("git -C X:/other/tree status", "git --git-dir=/c/other/.git --work-tree=/c/other status",
+                        "git -C 'X:\\other tree' fetch origin dev", f"git -C {self.root.as_posix()}/main fetch"):
+            self.lock.write_text("", encoding="utf-8")
+            old = time.time() - 600
+            os.utime(self.lock, (old, old))
+            with self.subTest(command=command):
+                text, ok = clear_stale.clear_lock(str(self.tree), str(self.tree / ".git"), [self.proc(command=command)])
+                self.assertTrue(ok)
+                self.assertFalse(self.lock.exists())
 
     def test_the_command_runs_both_steps_in_the_worktree_and_exits_by_the_result(self):
         self.link()
@@ -354,6 +396,34 @@ class ClearStale(unittest.TestCase):
         self.assertIn("link removed", out.getvalue())
         self.assertIn("stale lock removed", out.getvalue())
         self.assertEqual(clear_stale.run(str(self.root / "builds"), "build-win32", read=lambda: []), 2)
+
+    def test_a_job_clears_only_its_own_worktree(self):
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(self.tree)]
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "m"], check=True, capture_output=True)
+        job, other = self.root / "dispatch-own-0", self.root / "dispatch-other-0"
+        for tree in (job, other):
+            subprocess.run([*git, "worktree", "add", "-q", "--detach", str(tree)], check=True, capture_output=True)
+        (job / "sub").mkdir()
+        old = time.time() - 600
+        locks = {tree: self.tree / ".git" / "worktrees" / tree.name / "index.lock" for tree in (job, other)}
+        locks[self.tree] = self.lock
+        for lock in locks.values():
+            lock.write_text("", encoding="utf-8")
+            os.utime(lock, (old, old))
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, {"LLMORCH_JOB_DENY_FILE": "job-files/x-1/deny.json"}), \
+                mock.patch.object(clear_stale.os, "getcwd", return_value=str(job)), mock.patch.object(clear_stale.sys, "stderr", err):
+            for repo in (self.tree, other):
+                with self.subTest(repo=repo.name):
+                    self.assertEqual(clear_stale.run(str(repo), "build-win32", read=lambda: [], out=io.StringIO()), 2)
+            self.assertEqual(clear_stale.run(str(job / "sub"), "build-win32", read=lambda: [], out=io.StringIO()), 0)
+        self.assertTrue(locks[self.tree].exists())
+        self.assertTrue(locks[other].exists())
+        self.assertFalse(locks[job].exists())
+        self.assertIn("clears only its own worktree", err.getvalue())
+        with mock.patch.object(clear_stale.os, "getcwd", return_value=str(job)):
+            self.assertEqual(clear_stale.run(str(other), "build-win32", read=lambda: [], out=io.StringIO()), 0)
+        self.assertFalse(locks[other].exists())
 
 
 class OneInstruction(unittest.TestCase):
@@ -372,8 +442,8 @@ class OneInstruction(unittest.TestCase):
 
 
 class HookAnswersInTime(unittest.TestCase):
-    """The 13 calls the deny hook refused on its 3-second limit (8 of them in the llmorch job logs) answer in milliseconds under
-    a job's rules: the limit's cost is the interpreter's start and the imports, not a rule."""
+    """Seven of the 13 calls the deny hook refused on its 3-second limit, each read by an LLMOrc job's rules (`deny_rules.hits`,
+    the rule read alone: the hook's start and imports are not timed here) in under half a second, so no rule is the slow part."""
     LOGGED = [
         "D=/x/mcp_records/pr_reviews; ls $D | wc -l; f=$(ls $D | head -1); echo \"$f\"",
         "grep -rn \"Follow-ups (these\\|claim\" tasks/*.py | grep -v \"^tasks/pr_release\" | head -40; grep -n \"^from\" tasks/pr_release.py",
