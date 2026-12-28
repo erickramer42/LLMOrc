@@ -1,26 +1,27 @@
-"""A dispatcher push: a limit that outlasts the pre-push precheck, its process tree ended at the limit, a timed-out push tried again alone (ADR-0143)."""
+"""A dispatcher push: a longer limit under a pre-push hook, its process tree ended at the limit, a timed-out push tried again alone (ADR-0143)."""
 
 import contextlib
 import subprocess
 from pathlib import Path
 from typing import Callable, Optional, Tuple
 
-from agent_tools import precheck, proc_tree
+from agent_tools import proc_tree
 from tasks import dispatch_readback
 
 PUSH_S = 120.0
-HOOK_STEPS = 4
-HOOK_PUSH_S = PUSH_S + HOOK_STEPS * precheck.TIMEOUT
+HOOK_S = 3600.0
+HOOK_PUSH_S = PUSH_S + HOOK_S
 TRIES = 3
+FILL_TRIES = 1
 BLOCK = "push"
 NOT_DONE = "git push did not finish"
 GIT_S = 30.0
 
 
 def limit(hooks: Optional[Path]) -> float:
-    """PUSH_S, or HOOK_PUSH_S when the hooks folder holds a pre-push hook, or cannot be read (None): precheck bounds each
-    command it runs, its wait for the build slot or the test lock included, by precheck.TIMEOUT, so the push outlasts
-    HOOK_STEPS of them and a hung push still ends."""
+    """PUSH_S, or HOOK_PUSH_S when the hooks folder holds a pre-push hook, or cannot be read (None). HOOK_S is a chosen
+    bound, not one derived from the hook: precheck ends each command it runs at precheck.TIMEOUT but has no deadline on
+    its whole run, so a hook slower than HOOK_S is ended with the push, which then fails as one that did not finish."""
     return HOOK_PUSH_S if hooks is None or (hooks / "pre-push").is_file() else PUSH_S
 
 

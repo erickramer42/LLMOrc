@@ -298,8 +298,9 @@ def slot_free(cfg: Config) -> bool:
 
 
 def _waits_retry(records: List[dict]) -> tuple:
-    """The records whose automatic retry or continued round is still due: a batch waits for them."""
-    return (*dispatch_retry.faulted(records), *dispatch_retry.paused(records))
+    """The records whose automatic retry or continued round is still due, and each member blocked on its push alone, which
+    waits for a person's push and `dispatch recheck` in its batch: a batch waits for them."""
+    return (*dispatch_retry.faulted(records), *dispatch_retry.paused(records), *dispatch_batch_run.push_blocked(records))
 
 
 def _skip_stale(cfg: Config, records: List[dict], say: Say, notify, run: Callable, free: Callable, machine: Callable,

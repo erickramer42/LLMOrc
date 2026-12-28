@@ -77,10 +77,10 @@ class Pushes(Base):
         blocked = member("c", "blocked", worktree=str(self.tree), base=BRANCH, note=NOTE, transient=True, body="fix(x): c")
         dispatch_state.write(self.cfg.state_dir, blocked)
         self.pushes.clear()
-        self.held, self.answers = "", ["timeout"]
+        self.held, self.answers = "", []
         self.retry_all([blocked])
         got = self.disk()["c"]
-        self.assertEqual((got["state"], got["round"], got.get("transient"), len(self.pushes)), ("batched", 0, None, 2))
+        self.assertEqual((got["state"], got["round"], got.get("transient"), len(self.pushes)), ("batched", 0, None, 1))
         self.launch.assert_not_called()
 
     def test_a_push_that_never_works_ends_blocked_with_the_reason_and_no_task_retry(self):
@@ -101,6 +101,47 @@ class Pushes(Base):
         before = len(self.pushes)
         self.retry_all([got])
         self.assertEqual(len(self.pushes), before)
+        self.launch.assert_not_called()
+
+    def test_the_fill_side_push_of_a_push_only_block_is_one_try(self):
+        rec = member("b", "blocked", worktree=str(self.tree), base=BRANCH, note=NOTE, transient="push", body="fix(x): b")
+        dispatch_state.write(self.cfg.state_dir, rec)
+        self.answers = ["timeout"] * 20
+        self.retry_all([rec])
+        self.assertEqual((self.disk()["b"]["state"], len(self.pushes)), ("blocked", 1))
+
+    def test_a_member_whose_repush_failed_stays_in_its_batch_through_a_fill_and_recheck_finishes_it(self):
+        from tasks import dispatch
+        rec = member("b", "blocked", worktree=str(self.tree), base=BRANCH, note=NOTE, transient="push", body="fix(x): b")
+        dispatch_state.write(self.cfg.state_dir, rec)
+        self.answers = ["timeout"] * 20
+        self.retry_all([rec])
+        records = list(self.disk().values())
+        dispatch_batch_run.settle(self.cfg, records, [], FakeHub(), self.notify, self.said.append,
+                                  dispatch._waits_retry(records), run=self.git)
+        got = self.disk()["b"]
+        self.assertEqual((got["state"], got["batch"], got.get("left_batch")), ("blocked", "x-1", None))
+        self.answers = []
+        line = dispatch_batch_run.recheck(self.cfg, got, self.git, dispatch_run._pushed, [got])
+        self.assertIn("batched at", line)
+        self.assertEqual(self.disk()["b"]["state"], "batched")
+
+    def test_a_retry_round_whose_push_still_fails_is_pushed_and_told_once_over_two_fills(self):
+        retry_tree = self.root / "retry"
+        retry_tree.mkdir()
+        first = member("b", "blocked", worktree=str(self.tree), base=BRANCH, note=NOTE, transient=True, body="fix(x): kept")
+        second = member("b", "failed", round=1, worktree=str(retry_tree), base=BRANCH, retry="resume", minute=5,
+                        note="retry after blocked")
+        for rec in (first, second):
+            dispatch_state.write(self.cfg.state_dir, rec)
+        self.answers = ["timeout"] * 20
+        self.retry_all([first, second])
+        self.assertEqual((second["state"], len(self.pushes)), ("blocked", 1))
+        self.assertTrue(second.get("repushed"))
+        told = len(self.sent)
+        self.assertGreater(told, 0)
+        self.retry_all([first, second])
+        self.assertEqual((len(self.pushes), len(self.sent)), (1, told))
         self.launch.assert_not_called()
 
     def test_a_retry_round_already_started_with_no_new_commit_is_finished_by_the_next_fill_as_the_push_alone(self):
