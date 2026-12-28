@@ -25,15 +25,22 @@ to `report_to` alone. A pull request closed or dropped before any hand check is 
 Each pull request is followed until it merges or closes, or 7 days after the stop, whichever comes first.
 
 Stop: at 20 pull requests, 14 days from the time the pre-read is on, or 40 USD of pre-read cost (the `pre_read` `cost` of every Havne
-record, safety ones included), whichever comes first. At the stop the pre-read is set off for Havne until the decision below.
+record, safety ones included), whichever comes first. At the stop the pre-read is set off for Havne until the decision below. No
+`dispatch pre-read <pr>` is run by hand on Havne from the time the pre-read is on to the end of the follow-up, dry or not: it reads
+whatever `pre_read.on` says, a real one overwrites the record's `pre_read` row and its cost, and a dry one is paid and writes nothing. If
+one runs anyway, the result lists it with the cost it printed and adds that cost to the 40 USD sum, and its pull request is listed and
+left out of the sample, the next one taking its place.
 
 Counted note: a fix round on the pull request, not a resume and not `started_by` pre-read, whose note from a person asks for a change to
 the pull request's own diff for a defect a hand check or a review found there (a bug, a wrong claim, a missing or weak test, a broken
 link). A note that only routes the job (merge or rebase onto the trunk, a conflict, a number or name main took meanwhile, a rescope or
 adoption, a wait on another pull request), an extra round with no note and a round cap's own note do not count. A round a posted hand
 check starts (`started_by` hand-check) counts when its review names such a defect. The classification is by hand from the note text,
-each counted note quoted by pull request and round in the result, so it is not blind to the arm; the judgment-free share beside it is
-M-68's record rule (`record_steps` in `tasks/dispatch_m68.py`: a fix round with a person's note, not resumed, not the pre-read's).
+each counted note quoted by pull request and round in the result, so it is not blind to the arm. The judgment-free share beside it is
+the record rule: a pull request counts when a record of its items gives a fix step of M-68's `record_steps` (`tasks/dispatch_m68.py`:
+a fix round with `owner_note`, not `resumes` and not `started_by` pre-read; a fix round with `fix_asked`; a round with `taken`) or is a
+fix round `started_by` hand-check, which `record_steps` leaves out (M-68's `hand_line` reports such rounds as never counted). Its
+resume, answer, recheck, drop and push steps do not count. The result gives the hand-check rounds' count apart as well.
 
 Baseline (computed at registration, by the rule above): the Havne dispatch job records (`jobs/*.json` in Havne's dispatch state folder,
 281 records), the 20 highest-numbered non-safety pull requests a job record names, #523 to #584 (523, 540, 544, 545, 552, 558, 561,
@@ -41,8 +48,9 @@ Baseline (computed at registration, by the rule above): the Havne dispatch job r
 that range (537, 554, 567, 571) are out. #581 was still open, its note already sent. Counted notes on 5 of 20 (25%): 552 (tests that
 pass by slowness), 561 (a status lost on a refused file), 570 (two rounds of moved-ADR links), 572 (two claims that contradict each
 other), 581 (a packed-reply blocker). Routing only, not counted: 523 (an ADR number main took), 544 and 545 (extra rounds with no note,
-then the round cap's note), 558 (a merge and its conflict), 577 (a merge taking main's side and a body rewrite). Record rule: 10 of 20
-(50%). Noise: binomial SE at 20 is 0.097, Wilson 95% 11 to 47%; reading 523 and 577 as defects gives 7 of 20 (35%). Cost per pull
+then the round cap's note), 558 (a merge and its conflict), 577 (a merge taking main's side and a body rewrite). Record rule, computed
+by that subset: 10 of 20 (50%: 523, 544, 545, 552, 558, 561, 570, 572, 577, 581), none of the 72 records is a round `started_by`
+hand-check; every step of `record_steps` would give 12, adding 578 and 579 for resume and push steps alone. Noise: binomial SE at 20 is 0.097, Wilson 95% 11 to 47%; reading 523 and 577 as defects gives 7 of 20 (35%). Cost per pull
 request (the job records' `cost` over every round of its items, before the pull request too): 73.83 USD in all, mean 3.69, median 2.19.
 Fix rounds: 31, 1.55 per pull request. Draft to merge-ready (the end of the first round that names the pull request to the end of its
 last round, as the records give them; 19, #581 open): median 3.1 h.
