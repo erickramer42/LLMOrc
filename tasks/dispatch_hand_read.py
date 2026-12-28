@@ -1,0 +1,461 @@
+"""A headless hand-check read beside the coordinator's, sealed until the coordinator's findings for the head are recorded (M-86, ADR-0199)."""
+
+import json
+import os
+import random
+import re
+import subprocess
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Callable, Dict, List, Optional, Tuple
+
+from tasks import client_adapter, dispatch_env, dispatch_preread, dispatch_state
+from tasks.dispatch_config import Config, DispatchError, HandRead
+
+FOLDER = "hand_reads"
+SERIOUS, MINOR, FALSE = "serious", "minor", "false"
+MAX_FINDINGS = 20
+DIFF_CHARS = 120000
+FULL_SHA = re.compile(r"[0-9a-f]{40}")
+RUNNING, DONE, FAILED, SKIPPED = "running", "done", "failed", "skipped"
+ACTIONS = ("hand-read", "hand-read-record", "hand-read-show", "hand-read-report")
+OPEN = dispatch_preread.OPEN
+BRIEF = """\
+You are a second reader of pull request #{pr} (branch {branch} at {head}), reading it as a person's hand check would,
+before that hand check. You did not write this code and you do not see the person's findings.
+You are in the pull request's worktree with read-only tools (Read, Glob, Grep): read the code around each change, not the
+diff alone, and read every changed doc claim against the code.
+Report each defect this change brings in and each changed doc claim the code does not bear out, the most serious first, at
+most {most}. Leave out style, taste and lines the change did not touch.
+Each finding names the file (its path from the worktree root), the line as the file stands at this head, the claim in a
+sentence, the fix, and its severity: "serious" when it holds against the code and, shipped, gives a wrong result, loses
+work, stops a run or opens a permission; "minor" for the rest (a test that does not test what it says, wording, a docs claim).
+Answer with one JSON object and nothing else: {{"findings": [{{"file": "path/to/file.py", "line": 12, "claim": "...",
+"fix": "...", "severity": "serious"}}]}}, an empty list when you find nothing.
+
+The hand-check packet (`round --pr`):
+{packet}
+
+Task:
+{task}
+
+Diff against {trunk}:
+{diff}"""
+Client = dispatch_preread.Client
+Packet = Callable[[Config, int], str]
+Notify = Callable[[str, str], str]
+
+
+def reads_dir(cfg: Config, pr: int) -> Path:
+    return cfg.state_dir / FOLDER / f"pr-{pr}"
+
+
+def read_path(cfg: Config, pr: int, head: str) -> Path:
+    """The headless read's record at a head: the sealed one."""
+    return reads_dir(cfg, pr) / f"{head[:12]}.json"
+
+
+def coordinator_path(cfg: Config, pr: int, head: str) -> Path:
+    """The coordinator's findings at a head, whose record lifts the seal."""
+    return reads_dir(cfg, pr) / f"{head[:12]}.coordinator.json"
+
+
+def run_dir(cfg: Config, pr: int, head: str) -> Path:
+    return reads_dir(cfg, pr) / f"{head[:12]}.run"
+
+
+def _write(path: Path, obj: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(obj, indent=1, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _load(path: Path) -> dict:
+    try:
+        got = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def _claim(path: Path, obj: dict) -> bool:
+    """A new file by an exclusive create: False when the file exists, so two starters never read one head."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o644)
+    except FileExistsError:
+        return False
+    with os.fdopen(fd, "wb") as out:
+        out.write(json.dumps(obj, indent=1, sort_keys=True).encode("utf-8"))
+    return True
+
+
+def records(cfg: Config) -> List[Tuple[dict, dict]]:
+    """(headless read, coordinator's record) of each head with either, the oldest read first; {} for the one missing."""
+    heads: Dict[Tuple[int, str], List[dict]] = {}
+    for path in sorted((cfg.state_dir / FOLDER).glob("pr-*/*.json")):
+        got = _load(path)
+        if not (isinstance(got.get("pr"), int) and FULL_SHA.fullmatch(str(got.get("head")))):
+            continue
+        slot = heads.setdefault((got["pr"], got["head"]), [{}, {}])
+        slot[1 if path.name.endswith(".coordinator.json") else 0] = got
+    out = [(a, b) for a, b in heads.values()]
+    return sorted(out, key=lambda ab: str((ab[0] or ab[1]).get("at")))
+
+
+def spent(cfg: Config) -> float:
+    """What the headless reads cost in all, a failed one retried included."""
+    return sum(float(r.get("cost") or 0.0) + float(r.get("earlier_cost") or 0.0) for r, _ in records(cfg))
+
+
+def stopped(cfg: Config, pr: int, now: Optional[datetime] = None) -> str:
+    """Why no read of this pull request may start, from the registered stop (20 pull requests, 21 days, the spend cap):
+    empty when one may."""
+    hand = cfg.hand_read or HandRead()
+    reads = [r for r, _ in records(cfg) if r]
+    if pr not in {r["pr"] for r in reads} and len({r["pr"] for r in reads}) >= hand.max_pulls:
+        return f"{hand.max_pulls} pull requests are read already"
+    began = [datetime.fromisoformat(r["at"]) for r in reads if r.get("at")]
+    if began and (now or datetime.now().astimezone()) - min(began) > timedelta(days=hand.days):
+        return f"{hand.days} days have passed since the first read"
+    if spent(cfg) + hand.max_cost_usd > hand.total_cap_usd:
+        return f"${spent(cfg):.2f} is spent of ${hand.total_cap_usd:.2f}, and one more read may cost ${hand.max_cost_usd:.2f}"
+    return ""
+
+
+def finding(raw: object) -> Optional[dict]:
+    """One finding as file, line, claim, fix and severity, or None when it lacks one of them."""
+    f = raw if isinstance(raw, dict) else {}
+    name, line, claim, fix = f.get("file"), f.get("line"), f.get("claim"), f.get("fix")
+    if not (isinstance(name, str) and name.strip() and isinstance(line, int) and not isinstance(line, bool) and line >= 1
+            and isinstance(claim, str) and claim.strip() and isinstance(fix, str) and fix.strip()
+            and f.get("severity") in (SERIOUS, MINOR)):
+        return None
+    return {"file": name.strip().replace("\\", "/").lstrip("/"), "line": line, "claim": " ".join(claim.split()),
+            "fix": " ".join(fix.split()), "severity": f["severity"]}
+
+
+def checked(found: list) -> Tuple[List[dict], int]:
+    """The reader's well-formed findings, the first MAX_FINDINGS; and how many were dropped. A finding that names a line the
+    file lacks stays, for the labeling to call false."""
+    keep = [f for f in (finding(x) for x in found) if f]
+    return keep[:MAX_FINDINGS], len(found) - len(keep[:MAX_FINDINGS])
+
+
+def default_packet(cfg: Config, pr: int) -> str:
+    """The `round --pr` packet's lines, or one line saying why they were not read. Imported here: through brief_pr it
+    brings tasks.board into the MCP server's imports, which main_pull.RESTART_FILES does not list."""
+    from agent_tools import round_packet
+    from tasks.board import records_dir
+    from tasks.projects import ProjectError, load_project
+    try:
+        return "\n".join(round_packet.build(load_project(cfg.project), records_dir(), pr)[0])
+    except (OSError, ValueError, KeyError, TypeError, ProjectError, round_packet.PacketError, subprocess.SubprocessError) as exc:
+        return f"the packet was not read: {' '.join(str(exc).split())[:200]}"
+
+
+def argv(cfg: Config, hand: HandRead, settings: Path) -> List[str]:
+    """The pre-read's command line (dispatch_preread.READ_TOOLS, the client adapter's read_argv) with the read's model,
+    effort and spend cap."""
+    return client_adapter.of(cfg).read_argv(cfg.client, hand.model, dispatch_preread.READ_TOOLS, dispatch_preread.NO_TOOLS,
+                                            hand.max_cost_usd, (cfg.settings_flag, settings), hand.effort)
+
+
+def settings_of(cfg: Config, pr: int, head: str, run: Callable) -> Path:
+    """The read's settings file in its run folder (dispatch_env.read_settings), whose hook confines Read, Glob and Grep to the
+    worktree; DispatchError when there is no settings flag, so no read runs unconfined."""
+    if not cfg.settings_flag:
+        raise DispatchError("dispatch.settings_flag is not set: the hand read passes its Read confinement hook with it")
+    try:
+        return dispatch_env.read_settings(cfg, run_dir(cfg, pr, head), run)
+    except dispatch_env.EnvError as exc:
+        raise DispatchError(str(exc)) from None
+
+
+def read(cfg: Config, rec: dict, pr: int, head: str, tree: Path, run: Callable = subprocess.run,
+         client: Optional[Client] = None, packet: Optional[Packet] = None) -> dict:
+    """One headless read of the pull request at `head` in the job's worktree: the record, not yet kept. The client is the
+    pre-read's runner (dispatch_preread.run_client); the input is the packet, the task, the diff and the worktree."""
+    hand = cfg.hand_read or HandRead()
+    out = {"pr": pr, "head": head, "item": rec.get("item"), "model": hand.model, "effort": hand.effort,
+           "at": dispatch_state.stamp(), "findings": [], "dropped": 0, "cost": 0.0, "secs": 0.0}
+    if (dispatch_preread._git(run, tree, "rev-parse", "HEAD") or "").strip() != head:
+        return {**out, "state": SKIPPED, "note": f"skipped: the worktree is not at the pushed head {head[:7]}"}
+    diff = dispatch_preread._git(run, tree, "diff", "--no-color", f"origin/{cfg.trunk}...HEAD")
+    if not (diff or "").strip():
+        return {**out, "state": SKIPPED, "note": f"skipped: no diff against origin/{cfg.trunk} could be read"}
+    if len(diff) > DIFF_CHARS:
+        diff = diff[:DIFF_CHARS] + "\n[the diff is cut here: read the rest of the changed files in the worktree]\n"
+    prompt = BRIEF.format(pr=pr, branch=rec.get("branch"), head=head, most=MAX_FINDINGS, task=rec.get("text") or "",
+                          trunk=cfg.trunk, diff=diff, packet=(packet or default_packet)(cfg, pr))
+    try:
+        settings = settings_of(cfg, pr, head, run)
+    except (DispatchError, OSError) as exc:
+        return {**out, "state": FAILED, "note": f"failed: {' '.join(str(exc).split())[:200]}"}
+    started, cost, adapter = time.monotonic(), 0.0, client_adapter.of(cfg)
+    try:
+        obj = (client or dispatch_preread.run_client)(argv(cfg, hand, settings), prompt, tree, hand.timeout_min * 60.0)
+        cost = adapter.cost(obj)
+        if not adapter.succeeded(obj):
+            raise ValueError(f"the client said: {str(obj.get('result'))[:200]}")
+        found, dropped = checked(dispatch_preread.parse(adapter.text(obj)))
+    except (subprocess.TimeoutExpired, OSError, ValueError, AttributeError, TypeError) as exc:
+        return {**out, "state": FAILED, "cost": round(cost, 4), "secs": round(time.monotonic() - started, 1),
+                "note": f"failed: {' '.join(str(exc).split())[:200]}"}
+    return {**out, "state": DONE, "findings": found, "dropped": dropped, "cost": round(cost, 4),
+            "secs": round(time.monotonic() - started, 1),
+            "note": f"{len(found)} finding(s) kept" if found else "no finding"}
+
+
+def keep(cfg: Config, rec: dict, pr: int, head: str, tree: Path, run: Callable = subprocess.run,
+         client: Optional[Client] = None, packet: Optional[Packet] = None) -> Tuple[Optional[dict], str]:
+    """The read of this head made and written sealed: (record, "") or (None, why not). One read stands at a head: its file
+    is made first by an exclusive create, so a second starter finds it and is refused; a failed read, or a running one whose
+    process ended, is read again and its cost carried in `earlier_cost`."""
+    hand = cfg.hand_read
+    if hand is None:
+        return None, "dispatch.hand_read is not set"
+    path = read_path(cfg, pr, head)
+    if coordinator_path(cfg, pr, head).is_file():
+        return None, f"the coordinator's findings at {head[:7]} are recorded: a read now would not be independent"
+    why = stopped(cfg, pr)
+    if why:
+        return None, f"no read: {why}"
+    mark = {"pr": pr, "head": head, "item": rec.get("item"), "state": RUNNING, "pid": os.getpid(), "at": dispatch_state.stamp(),
+            "cost": 0.0}
+    earlier = 0.0
+    if not _claim(path, mark):
+        old = _load(path)
+        pid = int(old.get("pid") or 0)
+        gone = old.get("state") == RUNNING and not (pid and dispatch_state.alive_pid(pid))
+        if not (old.get("state") == FAILED or gone):
+            return None, f"a read at {head[:7]} exists ({old.get('state') or 'unreadable'})"
+        earlier = float(old.get("cost") or 0.0) + float(old.get("earlier_cost") or 0.0)
+        _write(path, {**mark, "earlier_cost": round(earlier, 4)})
+    got = read(cfg, rec, pr, head, tree, run, client, packet)
+    if earlier:
+        got["earlier_cost"] = round(earlier, 4)
+    _write(path, got)
+    return got, ""
+
+
+def not_ready(cfg: Config, done: dict) -> str:
+    """Why a job pull request is not ready for its hand check at the end of this round, or "" when it is: hand_read on, a
+    non-safety pull request left open with a head and a worktree, the pre-read over (clean, failed, skipped or off, or this
+    round the fix round its findings started), no read of the pull request yet."""
+    hand = cfg.hand_read
+    if not (hand and hand.on):
+        return "hand_read is off"
+    if not (done.get("pr") and done.get("head") and done.get("worktree")) or done.get("state") not in OPEN:
+        return "no open pull request with a head and a worktree"
+    if done.get("safety"):
+        return "a safety pull request: its hand check is the owner's"
+    pre = done.get("pre_read") or {}
+    if pre.get("state") == dispatch_preread.FINDINGS and done.get("started_by") != dispatch_preread.BY:
+        return "the pre-read's fix round is not over"
+    if any(r["pr"] == done["pr"] for r, _ in records(cfg) if r):
+        return "this pull request is read already"
+    return ""
+
+
+def after_round(cfg: Config, done: dict, notify: Optional[Notify] = None, run: Callable = subprocess.run,
+                client: Optional[Client] = None, packet: Optional[Packet] = None) -> Optional[str]:
+    """At a job round's end: the read of its pull request when it is ready for its hand check (`not_ready` says ""), the one notice
+    saying only that a sealed read exists; its line, or None when nothing was read. It arms nothing, holds nothing and
+    starts no fix round."""
+    if not_ready(cfg, done):
+        return None
+    try:
+        got, why = keep(cfg, done, done["pr"], done["head"], Path(done["worktree"]), run, client, packet)
+    except (DispatchError, OSError, ValueError, KeyError) as exc:
+        got, why = None, " ".join(str(exc).split())[:200]
+    if got is None:
+        return f"#{done['pr']}: hand read not made: {why}"
+    line = f"#{done['pr']}: a headless hand read of {done['head'][:7]} is kept, sealed (${got['cost']:.2f}, {got['state']})"
+    if notify:
+        notify(f"dispatch:{done['item']}:{done['round']}:hand-read", line)
+    return line
+
+
+def _head_of(cfg: Config, pr: int, head: Optional[str]) -> Optional[str]:
+    """The head asked for, or the newest head of the pull request that has a read or the coordinator's record."""
+    if head:
+        return head
+    found = [a or b for a, b in records(cfg) if (a or b).get("pr") == pr]
+    return str(found[-1]["head"]) if found else None
+
+
+def _lines(items: List[dict]) -> List[str]:
+    return [f"  {i}. {f['file']}:{f['line']} [{f['severity']}] {f['claim']} Fix: {f['fix']}" for i, f in enumerate(items, 1)] or ["  none"]
+
+
+def command(cfg: Config, action: str, pr: int, head: Optional[str], say: Callable[[str], None],
+            findings_file: Optional[str] = None, cost: Optional[float] = None, labels: Optional[str] = None,
+            notify: Optional[Notify] = None, run: Callable = subprocess.run, client: Optional[Client] = None,
+            packet: Optional[Packet] = None) -> int:
+    """`dispatch hand-read | hand-read-record | hand-read-show <pr>` and `hand-read-report`: 0 done, 1 refused or failed."""
+    if cfg.hand_read is None:
+        raise DispatchError(f"project {cfg.project!r}: dispatch.hand_read is not set")
+    if action == "hand-read-report":
+        return report(cfg, say, labels)
+    if pr < 1:
+        raise DispatchError(f"{action} takes a pull request number")
+    if action == "hand-read-record":
+        return record(cfg, pr, head, findings_file, cost, say)
+    if action == "hand-read-show":
+        return show(cfg, pr, head, say)
+    rec = dispatch_state.for_pr(dispatch_state.read_all(cfg.state_dir), pr)
+    if rec is None or rec["state"] == "running" or not rec.get("head") or not rec.get("worktree"):
+        say(f"#{pr}: no ended job round with a head and a worktree holds it, nothing read")
+        return 1
+    if rec.get("safety"):
+        say(f"#{pr}: a safety pull request: its hand check is the owner's, nothing read")
+        return 1
+    got, why = keep(cfg, rec, pr, rec["head"], Path(rec["worktree"]), run, client, packet)
+    if got is None:
+        say(f"#{pr}: {why}")
+        return 1
+    say(f"#{pr}: a headless hand read of {rec['head'][:7]} is kept, sealed (${got['cost']:.2f}, {got['state']}): "
+        "`dispatch hand-read-record` opens it once your findings for the head are recorded")
+    return 0 if got["state"] == DONE else 1
+
+
+def record(cfg: Config, pr: int, head: Optional[str], path: Optional[str], cost: Optional[float], say: Callable[[str], None]) -> int:
+    """`dispatch hand-read-record <pr> --head <sha> --findings-file F [--cost-usd N]`: the coordinator's findings at the head,
+    written once, which lifts the seal. F is JSON, a list of findings or {"findings": [...]}, each with file, line, claim, fix
+    and severity (serious or minor); an empty list says the hand check found none."""
+    if not head or not FULL_SHA.fullmatch(head):
+        raise DispatchError("hand-read-record takes --head, the full 40-character commit id the hand check read")
+    if not path:
+        raise DispatchError("hand-read-record takes --findings-file, JSON: a list of {file, line, claim, fix, severity}, [] for none")
+    try:
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise DispatchError(f"the findings file cannot be read as JSON: {exc}") from None
+    raw = raw.get("findings") if isinstance(raw, dict) else raw
+    if not isinstance(raw, list):
+        raise DispatchError("the findings file holds a list of findings, or an object with a findings list")
+    found = [finding(x) for x in raw]
+    if not all(found):
+        bad = next(i for i, f in enumerate(found, 1) if not f)
+        raise DispatchError(f"finding {bad} lacks a file, a line from 1, a claim, a fix or a severity of serious or minor")
+    if cost is not None and cost < 0:
+        raise DispatchError("--cost-usd is the session's cost, not below 0")
+    where = coordinator_path(cfg, pr, head)
+    out = {"pr": pr, "head": head, "at": dispatch_state.stamp(), "findings": found, "cost_usd": cost}
+    if not _claim(where, out):
+        say(f"#{pr}: the coordinator's findings at {head[:7]} are recorded already, once only: nothing changed")
+        return 1
+    sealed = _load(read_path(cfg, pr, head))
+    say(f"#{pr}: {len(found)} finding(s) recorded at {head[:7]}; "
+        + ("the headless read is open: `dispatch hand-read-show`" if sealed else "no headless read is kept at that head"))
+    return 0
+
+
+def show(cfg: Config, pr: int, head: Optional[str], say: Callable[[str], None]) -> int:
+    """`dispatch hand-read-show <pr> [--head <sha>]`: both lists once the coordinator's findings for the head are recorded;
+    until then it says only that a read exists, nothing of what it found."""
+    head = _head_of(cfg, pr, head)
+    if not head:
+        say(f"#{pr}: no headless read is kept")
+        return 1
+    mine, theirs = _load(read_path(cfg, pr, head)), _load(coordinator_path(cfg, pr, head))
+    if not mine:
+        say(f"#{pr}: no headless read is kept at {head[:7]}")
+        return 1
+    if not theirs:
+        say(f"#{pr}: a headless read exists at {head[:7]}, sealed: record the coordinator's findings first "
+            f"(`dispatch hand-read-record {pr} --head {head} --findings-file F`)")
+        return 1
+    say(f"#{pr} at {head[:7]}: headless read ({mine.get('model')} {mine.get('effort')}, {mine.get('state')}, "
+        f"${float(mine.get('cost') or 0.0):.2f}), {mine.get('note') or ''}")
+    for line in _lines(mine.get("findings") or []):
+        say(line)
+    say("coordinator:")
+    for line in _lines(theirs.get("findings") or []):
+        say(line)
+    return 0
+
+
+def blind(mine: dict, theirs: dict) -> List[Tuple[str, str, dict]]:
+    """The merged list of a head's two reads, shuffled by a seed the head fixes so a second print is the same: (id, source,
+    finding), the id a number in the shuffled order after the head's first 7 characters. The source is for the counts only."""
+    items = [("headless", f) for f in mine.get("findings") or []] + [("coordinator", f) for f in theirs.get("findings") or []]
+    random.Random(mine["head"]).shuffle(items)
+    return [(f"{mine['head'][:7]}.{n}", src, f) for n, (src, f) in enumerate(items, 1)]
+
+
+def _paired(cfg: Config) -> List[Tuple[dict, dict]]:
+    return [(a, b) for a, b in records(cfg) if a.get("state") == DONE and b]
+
+
+def _label(raw: object) -> Tuple[str, Optional[str]]:
+    """(label, the id it repeats) of a labels-file entry: a label string, or {"label": ..., "same": id}."""
+    label, same = (raw.get("label"), raw.get("same")) if isinstance(raw, dict) else (raw, None)
+    if same is not None:
+        return (label if label in (SERIOUS, MINOR, FALSE) else ""), str(same)
+    if label not in (SERIOUS, MINOR, FALSE):
+        raise DispatchError(f"a label is serious, minor or false, not {raw!r}")
+    return label, None
+
+
+def counts(cfg: Config, labels: Dict[str, object]) -> dict:
+    """Per read, the valid serious and valid minor defects and the false findings from the labels, a finding that repeats
+    another's id (`same`) counted once with it, and the cost; findings with no label are counted apart."""
+    out = {src: {SERIOUS: set(), MINOR: set(), FALSE: 0, "unlabeled": 0} for src in ("headless", "coordinator")}
+    for mine, theirs in _paired(cfg):
+        merged = blind(mine, theirs)
+        known = {i: _label(labels[i]) for i, _, _ in merged if i in labels}
+        for ident, src, _ in merged:
+            if ident not in known:
+                out[src]["unlabeled"] += 1
+                continue
+            label, same = known[ident]
+            if same is not None:
+                if same not in known or known[same][1] is not None:
+                    raise DispatchError(f"{ident} repeats {same}, which is not a labeled finding of its own")
+                label = known[same][0]
+            ident = same or ident
+            if label == FALSE:
+                out[src][FALSE] += 1
+            elif label in (SERIOUS, MINOR):
+                out[src][label].add(ident)
+    return out
+
+
+def report(cfg: Config, say: Callable[[str], None], labels_file: Optional[str]) -> int:
+    """`dispatch hand-read-report [--labels F]`: without labels, the merged and shuffled list of each head both reads have
+    made, source left out, for labeling; with labels (JSON, finding id to serious, minor or false, or {"label", "same": id}
+    for a repeat), the two sides' counts and costs."""
+    pairs = _paired(cfg)
+    reads = [r for r, _ in records(cfg) if r]
+    say(f"{len({r['pr'] for r in reads})} pull request(s) read, {len(pairs)} with both reads open, headless spend "
+        f"${spent(cfg):.2f} of ${(cfg.hand_read or HandRead()).total_cap_usd:.2f}")
+    if not labels_file:
+        for mine, theirs in pairs:
+            say(f"#{mine['pr']} at {mine['head'][:7]}:")
+            for ident, _, f in blind(mine, theirs):
+                say(f"  {ident} {f['file']}:{f['line']} {f['claim']} Fix: {f['fix']}")
+            if not (mine.get("findings") or theirs.get("findings")):
+                say("  no finding from either read")
+        return 0
+    try:
+        labels = json.loads(Path(labels_file).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise DispatchError(f"the labels file cannot be read as JSON: {exc}") from None
+    if not isinstance(labels, dict):
+        raise DispatchError("the labels file is an object: finding id to serious, minor or false")
+    got = counts(cfg, labels)
+    cost = {"headless": spent(cfg), "coordinator": sum(float(b.get("cost_usd") or 0.0) for _, b in pairs)}
+    unpriced = sum(1 for _, b in pairs if b.get("cost_usd") is None)
+    for src, c in got.items():
+        say(f"{src}: valid serious {len(c[SERIOUS])}, valid minor {len(c[MINOR])}, false {c[FALSE]}, "
+            f"unlabeled {c['unlabeled']}, cost ${cost[src]:.2f}")
+    both = got["headless"][SERIOUS] | got["coordinator"][SERIOUS]
+    say(f"valid serious findings of the two together: {len(both)}; only the headless read's {len(both - got['coordinator'][SERIOUS])}, "
+        f"only the coordinator's {len(both - got['headless'][SERIOUS])}")
+    if unpriced:
+        say(f"{unpriced} coordinator record(s) carry no cost: its cost is that much short")
+    return 0
