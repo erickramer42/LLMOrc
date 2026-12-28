@@ -20,6 +20,7 @@ from tasks import (  # noqa: E402
     dispatch_cap,
     dispatch_config,
     dispatch_drop,
+    dispatch_end,
     dispatch_job,
     dispatch_late,
     dispatch_mark,
@@ -363,6 +364,44 @@ class GatedNote(Base):
                 self.assertIn(why, line)
                 self.assertEqual([s for s in self.sent if "dropped" in s], [f"x {line}"])
                 self.assertEqual([(r.get("fix_due"), r.get("fix_due_note")) for r in recs if r["round"] == 0], [(None, None)])
+
+    def test_a_kept_pre_read_note_the_round_cap_refuses_when_the_gate_opens_is_dropped_and_said_so(self):
+        rec = self.task(pre_read=self.read())
+        with mock.patch.object(dispatch_run, "start_gate", return_value=GATE):
+            self.post(rec)
+        with mock.patch.object(dispatch_cap, "reached", return_value=True), \
+                mock.patch.object(dispatch_cap, "block", return_value="x blocked: round cap reached"):
+            recs = self.opened(1)
+        self.popen.assert_not_called()
+        line = next(s for s in self.said if "dropped" in s)
+        self.assertIn("1 note kept for a fix round the start gate refused is dropped, no round starts: no fix job for #7: "
+                      "x blocked: round cap reached", line)
+        self.assertEqual([s for s in self.sent if "dropped" in s], [f"x {line}"])
+        self.assertEqual((recs[0].get("fix_due"), recs[0].get("fix_due_note")), (None, None))
+
+    def test_a_kept_note_a_later_refused_note_meets_is_dropped_and_said_so_not_lost(self):
+        self.gated("look at a")
+        rec = dispatch_state.latest(self.disk(), "x")
+        with mock.patch.object(dispatch_run, "start_gate", return_value=None), \
+                mock.patch("tasks.dispatch_end.held_items", return_value=[]):
+            with self.assertRaises(dispatch_config.DispatchError) as raised:
+                dispatch_run.start_fix(self.cfg, self.hub, rec, [rec], NOTE_DUE, self.notify, self.popen,
+                                       {"only": ["src/b.py:9"], "note": "look at b"}, True)
+        self.assertIn("is dropped, no round starts: src/b.py:9 is not a review item holding at the head", str(raised.exception))
+        self.assertEqual(len([s for s in self.sent if "dropped" in s]), 1)
+        self.assertEqual((self.disk()[0].get("fix_due"), self.disk()[0].get("fix_due_note")), (None, None))
+        self.popen.assert_not_called()
+
+    def test_a_kept_note_whose_disarm_fails_when_the_gate_opens_stays_kept_for_the_next_fill(self):
+        self.gated("look at a")
+        with mock.patch("tasks.dispatch_end.disarm_confirmed", side_effect=dispatch_end.NotUnarmed("#7 is still armed")):
+            recs = self.opened(1)
+        self.popen.assert_not_called()
+        self.assertEqual((recs[0].get("fix_due"), recs[0]["fix_due_note"]["note"]), (NOTE_DUE, "look at a"))
+        self.assertIn(f"no fix job for #7: #7 is still armed; the round with its note is {dispatch_late.GATED}", self.said)
+        recs = self.opened(1)
+        self.popen.assert_called_once()
+        self.assertEqual(recs[-1]["owner_note"], "look at a")
 
     def test_a_cap_refusal_of_a_pre_read_note_is_not_marked_posted(self):
         rec = self.task(pre_read=self.read())

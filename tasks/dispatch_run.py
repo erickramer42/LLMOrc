@@ -587,22 +587,46 @@ def _unneeded(cfg: Config, hub: Hub, rec: dict, problem: str) -> Optional[dict]:
 
 def start_due(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: Notify, popen: Callable) -> str:
     """The fix round the start gate refused for this record, tried again with the note kept on it; the caller holds the start
-    lock. A kept note whose pull request merged or closed meanwhile, or that the round refuses, is dropped and said so."""
-    kept = rec.get(dispatch_late.KEPT)
-    if kept:
+    lock. A kept note whose pull request merged or closed meanwhile, or that the round refuses (_fix_locked), is dropped and
+    said so."""
+    if rec.get(dispatch_late.KEPT):
         try:
             state = hub.view(rec["pr"])["state"]
         except HubError:
             state = None
         if state in ("MERGED", "CLOSED"):
             return dispatch_late.drop(cfg, rec, f"its pull request #{rec['pr']} is {state.lower()}", notify)
+    return _fix_locked(cfg, hub, rec, records, rec["fix_due"], notify, popen, None, bool(rec.get("fix_due_asked")))
+
+
+def _refused(cfg: Config, rec: dict, prior: Optional[dict], line: str, notify: Notify) -> str:
+    """The line of a round refused once the gate opened; a note kept before this call (prior) is put back and dropped through
+    dispatch_late.drop, so the line and report_to say so."""
+    if not prior:
+        return line
+    rec[dispatch_late.KEPT] = prior
+    return dispatch_late.drop(cfg, rec, line, notify)
+
+
+def _scoped(cfg: Config, hub: Hub, rec: dict, fixes: List[dict], extra: Optional[dict], capped: bool, by_person: bool,
+            prior: Optional[dict], notify: Notify) -> dict:
+    """The record fields of a round on a note (_scope under the cap, _past_cap past it for a person's), or {}; a refusal of
+    a round that met a note kept before this call drops that note and says so in the DispatchError."""
     try:
-        return _fix_locked(cfg, hub, rec, records, rec["fix_due"], notify, popen, None, bool(rec.get("fix_due_asked")))
+        return (_scope(hub, cfg, rec, fixes, extra) if extra and not capped
+                else _past_cap(extra) if extra and capped and by_person else {})
     except DispatchError as exc:
-        if not kept:
+        if not prior:
             raise
-        rec[dispatch_late.KEPT] = kept
-        return dispatch_late.drop(cfg, rec, str(exc), notify)
+        raise DispatchError(_refused(cfg, rec, prior, str(exc), notify)) from None
+
+
+def _rekept(cfg: Config, rec: dict, problem: str, extra: dict, asked: bool, line: str) -> str:
+    """The round's note kept again beside fix_due after a refusal the next fill may not meet (a failed disarm); the line."""
+    rec.update(fix_due=problem, fix_due_asked=asked)
+    dispatch_late.keep(rec, extra, asked)
+    dispatch_state.write(cfg.state_dir, rec)
+    return f"{line}; the round with its note is {dispatch_late.GATED}"
 
 
 def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: str, notify: Notify,
@@ -613,6 +637,7 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     fresh = dispatch_state.latest(disk, rec["item"])
     if fresh is not None and fresh["round"] != rec["round"]:
         return f"no fix job for #{rec['pr']}: {rec['item']} moved to round {fresh['round']} {fresh['state']} since round {rec['round']} was read"
+    prior = rec.get(dispatch_late.KEPT)
     extra = dispatch_late.gated(rec, extra)
     asked = asked or bool(extra and extra.get("asked"))
     if problem in MERGEABLE and not extra:
@@ -639,15 +664,13 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     fixes = [r for r in known if dispatch_batch_areas.same(rec, r) and r["kind"] == "fix" and not r.get("retry") and not r.get("config")
              and not r.get("merge_main") and dispatch_state.spent(r)]
     capped = dispatch_cap.reached(cfg, list(known), rec["item"])
-    by_person = asked and not (extra or {}).get("by")
-    scope = (_scope(hub, cfg, rec, fixes, extra) if extra and not capped
-             else _past_cap(extra) if extra and capped and by_person else {})
+    scope = _scoped(cfg, hub, rec, fixes, extra, capped, asked and not (extra or {}).get("by"), prior, notify)
     settled = None if scope or extra else _unneeded(cfg, hub, rec, problem)
     if settled:
         dispatch_end.update(cfg.state_dir, rec, settled)
         return f"#{rec['pr']}: nothing to fix, {rec['state']}"
     if capped and not scope:
-        return f"no fix job for #{rec['pr']}: " + dispatch_cap.block(cfg, rec, notify, hub)
+        return _refused(cfg, rec, prior, f"no fix job for #{rec['pr']}: " + dispatch_cap.block(cfg, rec, notify, hub), notify)
     hand = {} if extra or asked else dispatch_hc.fields(cfg, hub, rec, list(known), fixes, problem)
     if isinstance(hand, str):
         return _hand_held(cfg, rec, hand)
@@ -659,7 +682,8 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     try:
         dispatch_end.disarm_confirmed(hub, rec["pr"])
     except dispatch_end.NotUnarmed as exc:
-        return f"no fix job for #{rec['pr']}: {exc}"
+        line = f"no fix job for #{rec['pr']}: {exc}"
+        return _rekept(cfg, rec, problem, extra, asked, line) if prior else line
     rnd = len(fixes) + 1
     who = _fold_member(cfg, hub, rec, list(known), problem, scope)
     model = cfg.stepped(who["model"]) if rnd >= cfg.fix_step_from else who["model"]
