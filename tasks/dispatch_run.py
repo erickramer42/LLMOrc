@@ -39,6 +39,7 @@ from tasks import (
     dispatch_state,
     dispatch_strand,
     dispatch_unpushed,
+    dispatch_web,
     dispatch_wip,
     hidden_console,
     scratch_run,
@@ -516,7 +517,9 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
 
 def _ending(cfg: Config, hub: Hub, rec: dict, changes: dict, tree: Optional[Path], run: Callable) -> dict:
     """The round's last change: settled when its pull request was merged or closed meanwhile, else with the pre-read when
-    one is due (dispatch_preread), made before the record leaves running so the report has it."""
+    one is due (dispatch_preread), made before the record leaves running so the report has it; under dispatch.web_guard
+    with the round's web use and its diff's flags first (dispatch_web), which the pre-read's brief carries."""
+    changes = {**changes, **dispatch_web.fields(cfg, rec, tree, run)}
     gone = _gone(hub, {**rec, "pr": changes.get("pr") or rec.get("pr")})
     return {**changes, **(gone or dispatch_preread.fields(cfg, rec, changes, tree, run))}
 
