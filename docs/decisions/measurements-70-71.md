@@ -189,7 +189,7 @@ ten models it names, caps their CPU threads (CPU threads, below).
 Registered: 13f2ac57cd0b282721155e381b5ebe8002031063
 Amended: 1f93c5268afe93b0f2500088da8b5b3b19a1531f
 Amended: 6badb08be0460f7c7d39b73a68d0ed71226b2bfa
-Amended: pending
+Amended: ff4b1a03d44839b7067e0be4ad51054992629921
 
 Question: does any local model that fits a 12 GB GPU beat laguna-xs-2.1, the current reviewer, on corpus v2 under the combined local
 reader, at a lower wall time? Laguna's baseline is the control below (M-76's records). For scale only,

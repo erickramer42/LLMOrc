@@ -11,7 +11,7 @@ a follow-up once this lands. The replay needs no GPU and ran first, on 2026-12-2
 per labeled run, the 0.15 trigger not reached. The arms have no sample yet.
 Registered: 556f419a5f47b1c9ab660ec015fbfc830470f9bf
 Amended: 6badb08be0460f7c7d39b73a68d0ed71226b2bfa
-Amended: pending
+Amended: ff4b1a03d44839b7067e0be4ad51054992629921
 
 Question: the hedge check demotes stated bugs. [M-38](measurements-37-47.md#m-38-does-approve-me-pull-the-reviewer-off-a-bug-it-catches)'s
 two misses were the check demoting a stated bug on "may" (49ed86, ca75f4); [M-26](measurements-25-36.md#m-26-other-reviewers-findings-under-the-guardrails)'s
