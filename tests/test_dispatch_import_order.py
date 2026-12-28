@@ -1,5 +1,6 @@
 """Each tasks/dispatch*.py module loads first in a fresh interpreter: no import cycle depends on the order a test file happens to import in."""
 
+import clean_env  # noqa: F401  # isort: skip
 import subprocess
 import sys
 import unittest
