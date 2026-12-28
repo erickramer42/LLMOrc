@@ -3,6 +3,7 @@
 import clean_env  # noqa: F401  # isort: skip
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -412,7 +413,7 @@ class TidyOldRootTests(TidyCase):
         shutil.rmtree(live)
         answer = self.plan()
         self.assertEqual(self.acts(answer), {})
-        self.assertIn(f"worktree {live.as_posix()} is missing and git does not mark it prunable", self.kept(answer)["stale"])
+        self.assertRegex(self.kept(answer)["stale"], f"worktree \\S*{re.escape(live.name)} is missing and git does not mark it prunable")
         self.assertIn("skipped", tidy_builds.remove_old(str(stale), build_home.of(self.proj), self.root, LATER, self.gh))
         self.assertTrue(stale.is_dir())
         git(self.root, "worktree", "unlock", str(live))

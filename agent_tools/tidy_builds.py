@@ -84,8 +84,8 @@ def worktrees(root: Path, run) -> list[owner.Tree]:
 
 def live_targets(trees: list[owner.Tree]) -> set[str]:
     """Where every link directly in a listed worktree points (junctions read, never followed). OldRootError when a link
-    cannot be read, or a worktree's folder is missing and git does not mark it prunable (locked, or on a drive not there
-    now): its links cannot be read, so no old folder is judged unused then."""
+    cannot be read, or a worktree's folder is missing and git does not mark it prunable (git marks every missing unlocked
+    worktree prunable, so this is a locked one): its links cannot be read, so no old folder is judged unused then."""
     found = set()
     for tree in trees:
         if not os.path.isdir(tree.path):
