@@ -67,9 +67,8 @@ def _target(link: str) -> str:
     return _norm(os.path.join(os.path.dirname(link), where))
 
 
-def live_targets(root: Path, run) -> set[str]:
-    """Where every link directly in a worktree git lists points (junctions read, never followed). OldRootError when git
-    or a link cannot be read: no old folder is judged unused then."""
+def worktrees(root: Path, run) -> list[owner.Tree]:
+    """The worktrees git lists for the repository; OldRootError when git cannot be read or lists none."""
     try:
         done = run(["git", "--no-optional-locks", "-C", str(root), "worktree", "list", "--porcelain"],
                    capture_output=True, check=False)
@@ -80,10 +79,19 @@ def live_targets(root: Path, run) -> set[str]:
     trees = owner.parse_trees((done.stdout or b"").decode("utf-8", "replace"))
     if not trees:
         raise OldRootError("git worktree list gave no worktree")
+    return trees
+
+
+def live_targets(trees: list[owner.Tree]) -> set[str]:
+    """Where every link directly in a listed worktree points (junctions read, never followed). OldRootError when a link
+    cannot be read, or a worktree's folder is missing and git does not mark it prunable (git marks every missing unlocked
+    worktree prunable, so this is a locked one): its links cannot be read, so no old folder is judged unused then."""
     found = set()
     for tree in trees:
         if not os.path.isdir(tree.path):
-            continue
+            if tree.prunable:
+                continue
+            raise OldRootError(f"worktree {tree.path} is missing and git does not mark it prunable, so its links cannot be read")
         try:
             with os.scandir(tree.path) as entries:
                 links = [e.path for e in entries if tree_links.is_link(e.path)]
@@ -133,17 +141,35 @@ def _judge(folder: Path, home: build_home.Home, now: float, targets: set[str] | 
     return True, f"last written {_stamp(when)} ({days:.0f} days ago), not a live worktree's build link"
 
 
-def _check_roots(home: build_home.Home) -> None:
-    live = _norm(home.root)
+def _check_roots(home: build_home.Home, repo: Path, trees: list[owner.Tree] = ()) -> None:
+    """OldRootError when an old root is or holds the live build root, the repository or a worktree git lists."""
+    held = [("the root", home.root), ("the repository", repo), *(("the worktree", t.path) for t in trees)]
     for old in home.old_roots:
-        if _inside(live, _norm(old)):
-            raise OldRootError(f"build_home.old_roots names {old}, which is or holds the root {home.root}: fix lanes.json")
+        here = _norm(old)
+        for what, path in held:
+            if _inside(_norm(path), here):
+                raise OldRootError(f"build_home.old_roots names {old}, which is or holds {what} {path}: fix lanes.json")
+
+
+def _live(home: build_home.Home, repo: Path, run) -> set[str] | str:
+    """The live link targets, or why they cannot be read; OldRootError when an old root holds a listed worktree."""
+    try:
+        trees = worktrees(repo, run)
+    except OldRootError as exc:
+        return str(exc)
+    _check_roots(home, repo, trees)
+    try:
+        return live_targets(trees)
+    except OldRootError as exc:
+        return str(exc)
 
 
 def old_rows(home: build_home.Home, repo: Path, now: float, run) -> list[Row]:
     """(name, path, act, reason, size) for each folder directly under an old root: removed when unwritten for the idle
-    days and no live worktree's link points into it; a link is kept and never followed; unreadable git or links keep all."""
-    _check_roots(home)
+    days and no live worktree's link points into it; a link is kept and never followed; unreadable git or links, or a
+    listed worktree missing and not prunable, keep all. An old root that holds the root, the repository or a listed
+    worktree is refused."""
+    _check_roots(home, repo)
     found, targets = [], None
     for old in home.old_roots:
         if not old.is_dir():
@@ -158,10 +184,7 @@ def old_rows(home: build_home.Home, repo: Path, now: float, run) -> list[Row]:
                 found.append((folder.name, str(folder), False, "a link, never followed", 0))
                 continue
             if targets is None:
-                try:
-                    targets = live_targets(repo, run)
-                except OldRootError as exc:
-                    targets = str(exc)
+                targets = _live(home, repo, run)
             act, reason = _judge(folder, home, now, targets)
             size = tree_links.tree_size(folder)
             found.append((folder.name, str(folder), act, f"{reason} ({gb(size)})" if act else reason, size))
@@ -176,8 +199,10 @@ def remove_old(path: str, home: build_home.Home, repo: Path, now: float, run) ->
     if _norm(folder.parent) not in {_norm(o) for o in home.old_roots}:
         return f"skipped {path}: not directly in an old root"
     try:
-        _check_roots(home)
-        act, reason = _judge(folder, home, now, live_targets(repo, run))
+        _check_roots(home, repo)
+        trees = worktrees(repo, run)
+        _check_roots(home, repo, trees)
+        act, reason = _judge(folder, home, now, live_targets(trees))
     except OldRootError as exc:
         return f"skipped {path}: {exc}"
     if not act:

@@ -83,7 +83,17 @@ class PosixReaders(NoProc):
                                         ("sibling", f"p5\nfcwd\nn{home}x\n", False), ("none", "", False)):
                 with self.subTest(name):
                     self.assertEqual(posix_ps.users(tmp, ps(listing)), want)
-            self.assertFalse(posix_ps.users(tmp, mock.Mock(side_effect=FileNotFoundError())))
+
+    def test_lsof_missing_timed_out_failed_or_silent_cannot_tell_and_exit_1_with_output_is_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = os.path.realpath(tmp)
+            for name, run in (("no lsof", mock.Mock(side_effect=FileNotFoundError())),
+                              ("timeout", mock.Mock(side_effect=subprocess.TimeoutExpired("lsof", 10))),
+                              ("exit 2", ps(f"p5\nfcwd\nn{home}\n", 2)), ("exit 1, no output", ps("", 1, "lsof: denied"))):
+                with self.subTest(name):
+                    self.assertIsNone(posix_ps.users(tmp, run))
+            self.assertTrue(posix_ps.users(tmp, ps(f"p5\nfcwd\nn{home}\n", 1, "lsof: some processes not read")))
+            self.assertFalse(posix_ps.users(tmp, ps("p5\nfcwd\nn/elsewhere\n", 1)))
 
     def test_free_memory_adds_the_reclaimable_pages_and_never_passes_the_machine_total(self):
         got = posix_ps.free_gb(by_tool({"vm_stat": VM_STAT, "sysctl": str(2 ** 33) + "\n"}))
@@ -168,7 +178,7 @@ class FromPs(NoProc):
             with mock.patch.object(build_home.os, "name", "posix"):
                 self.assertTrue(build_home._users(Path(tmp), str(self.gone), ps(listing)))
                 self.assertFalse(build_home._users(Path(tmp), str(self.gone), ps("p5\nfcwd\nn/elsewhere\n")))
-                self.assertFalse(build_home._users(Path(tmp), str(self.gone), mock.Mock(side_effect=FileNotFoundError())))
+                self.assertIsNone(build_home._users(Path(tmp), str(self.gone), mock.Mock(side_effect=FileNotFoundError())))
 
     def test_free_memory_comes_from_vm_stat_when_there_is_no_proc_and_from_proc_where_there_is_one(self):
         run = by_tool({"vm_stat": VM_STAT, "sysctl": str(2 ** 40) + "\n"})

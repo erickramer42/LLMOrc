@@ -85,6 +85,7 @@ class ReadyTests(RoadmapCase):
         cases = [("no flag", ["one", "sonnet low"], "is the coordinator's"),
                  ("no tag", ["one", "--coordinator"], "needs a tag"),
                  ("bad model", ["one", "nope low", "--coordinator"], "unknown model 'nope'"),
+                 ("one word", ["one", "sonnet", "--coordinator"], f"names a model and no effort: write {roadmap.TAG_FORM}"),
                  ("bad option", ["one", "sonnet low colour=red", "--coordinator"], "cannot read 'colour=red'"),
                  ("safety needs intent", ["one", "sonnet low safety", "--coordinator"], "Design intent"),
                  ("not open", ["two", "sonnet low", "--coordinator"], "two is doing: only an open item is queued"),

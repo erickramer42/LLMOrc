@@ -20,14 +20,19 @@ def has_proc(proc: Path = Path("/proc")) -> bool:
     return proc.is_dir()
 
 
-def _read(run: Callable, argv: List[str]) -> Optional[str]:
-    """What the tool printed, None when it is missing, timed out or exited non-zero."""
+def _ran(run: Callable, argv: List[str]) -> Optional[subprocess.CompletedProcess]:
+    """The finished tool in the C locale, None when it is missing or timed out."""
     try:
-        out = run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT_S, check=False,
-                  stdin=subprocess.DEVNULL, env={**os.environ, "LC_ALL": "C"})
+        return run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT_S, check=False,
+                   stdin=subprocess.DEVNULL, env={**os.environ, "LC_ALL": "C"})
     except (OSError, subprocess.SubprocessError):
         return None
-    return out.stdout or "" if not out.returncode else None
+
+
+def _read(run: Callable, argv: List[str]) -> Optional[str]:
+    """What the tool printed, None when it is missing, timed out or exited non-zero."""
+    out = _ran(run, argv)
+    return None if out is None or out.returncode else out.stdout or ""
 
 
 def parent_of(pid: int, run: Callable = subprocess.run) -> Optional[int]:
@@ -79,11 +84,16 @@ def pids_matching(match: str, run: Callable = subprocess.run) -> Optional[List[i
     return [r["ProcessId"] for r in rows if match in (r["CommandLine"] or "") and r["ProcessId"] != os.getpid()]
 
 
-def users(path: str, run: Callable = subprocess.run) -> bool:
-    """Whether a process has its working directory at path or below it, from `lsof -d cwd`; False when lsof is missing."""
-    text = _read(run, ["lsof", "-d", "cwd", "-Fn"])
+def users(path: str, run: Callable = subprocess.run) -> Optional[bool]:
+    """Whether a process has its working directory at path or below it, from `lsof -d cwd`; None (cannot tell) when lsof
+    is missing, times out, exits above 1, or exits 1 with no output. lsof exits 1 when it could not read some processes, so
+    what it printed then is still read."""
+    out = _ran(run, ["lsof", "-d", "cwd", "-Fn"])
+    text = (out.stdout or "") if out is not None else ""
+    if out is None or out.returncode not in (0, 1) or (out.returncode == 1 and not text.strip()):
+        return None
     prefix = os.path.realpath(path)
-    for line in (text or "").splitlines():
+    for line in text.splitlines():
         if line.startswith("n") and (line[1:] == prefix or line[1:].startswith(prefix + os.sep)):
             return True
     return False
