@@ -42,6 +42,7 @@ How a dispatcher runs queued roadmap items as headless jobs, each ending merge-r
 - A Safety Task Writes Its State Table and Its Tests Before It Codes, and Its First Push Is Refused Without Them (0187)
 - A Queue May Run More Than One Test Turn at Once, Each Place Past the First Behind a CPU Idle Floor and in a Temp Folder of Its Own (0188)
 - Batches of Different Areas That Are Ready Together Close as One Pull Request (0189)
+- A Project's Notify Level Can Send Its Coordinator Only Decisions, Failures and Finished Pushes (0191)
 
 ## [Pull Request Reviews](pr-reviews.md)
 
