@@ -145,6 +145,7 @@ class ClientRun(unittest.TestCase):
         out = self.run_client(cfg, FakeClient([assistant("m1"), assistant("m2")]), clock=lambda: float(next(ticks)),
                               kill=lambda p: None, run=lambda cmd, **k: pushes.append(cmd) or completed())
         self.assertEqual(out.stop.kind, "wall")
+        pushes = [cmd for cmd in pushes if "push" in cmd]
         self.assertEqual(len(pushes), 1)
         self.assertEqual(pushes[0][-3:], ["push", "origin", "HEAD:refs/heads/dispatch/x"][-3:])
         self.assertFalse(dispatch_job.push_branch(self.root, "b", lambda *a, **k: completed(code=1)))

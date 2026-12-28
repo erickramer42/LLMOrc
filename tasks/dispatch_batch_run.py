@@ -14,10 +14,10 @@ from tasks import (
     dispatch_fold,
     dispatch_hold_text,
     dispatch_job,
+    dispatch_push,
     dispatch_push_guard,
     dispatch_readback,
     dispatch_state,
-    dispatch_stop,
     stop_writes,
 )
 from tasks.dispatch_config import Config
@@ -92,20 +92,23 @@ def onto_batch_head(tree: Path, target: str, head: str, run: Callable) -> tuple:
 def _forward(cfg: Config, tree: Path, head: str, target: str, run: Callable) -> Optional[str]:
     """The batch branch pushed to the head with no force, so git refuses anything but a fast-forward; the failure, or None.
     The runner pushes from the member's tree with the repository's own hooks in place of the job's push guard, which refuses
-    every ref but the job's own branch, the batch branch included (ADR-0143, Push guard)."""
+    every ref but the job's own branch, the batch branch included (ADR-0143, Push guard). The push's limit outlasts the
+    hooks' precheck, and one that timed out is tried again alone (dispatch_push)."""
     try:
         hooks = dispatch_push_guard.own_hooks(cfg.repo, run)
     except dispatch_push_guard.GuardError as exc:
         return str(exc)
-    try:
-        out = run(["git", "-C", str(tree), "-c", f"core.hooksPath={hooks.as_posix()}", "push", "origin",
-                   f"{head}:refs/heads/{target}"], capture_output=True, text=True, encoding="utf-8", check=False,
-                  timeout=dispatch_job.PUSH_S)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return None if dispatch_readback.holds(tree, target, head, run) else f"git push did not finish ({type(exc).__name__})"
-    if out.returncode == 0 or dispatch_readback.holds(tree, target, head, run):
-        return None
-    return " ".join((out.stderr or "git push failed").split())[:NOTE_CHARS]
+    argv = ["git", "-C", str(tree), "-c", f"core.hooksPath={hooks.as_posix()}", "push", "origin", f"{head}:refs/heads/{target}"]
+    _, failed = dispatch_push.push(tree, argv, target, head, dispatch_push.limit(hooks), run)
+    return failed[:NOTE_CHARS] or None
+
+
+def push_only(rec: dict) -> bool:
+    """Whether the record is a batch member blocked only because its push to the batch branch did not finish: its work is
+    committed, so what is due is that push again, never a task round."""
+    note = str(rec.get("note") or "")
+    return (rec["kind"] == "task" and rec["state"] == "blocked" and bool(rec.get("batch")) and bool(rec.get("head"))
+            and bool(rec.get("worktree")) and "did not fast-forward" in note and dispatch_push.NOT_DONE in note)
 
 
 def finish(cfg: Config, rec: dict, pushed: Optional[str], run: Callable, head_of: Callable, landed: bool = False) -> dict:
@@ -137,7 +140,8 @@ def finish(cfg: Config, rec: dict, pushed: Optional[str], run: Callable, head_of
         return {"state": "blocked", "head": pushed, "body": text, "note": f"the batch branch {target} was not moved: {refused}"}
     failed = None if landed else _forward(cfg, tree, head, target, run)
     if failed:
-        return {"state": "blocked", "head": pushed, "transient": "rejected" not in failed, "body": text,
+        transient = dispatch_push.BLOCK if failed.startswith(dispatch_push.NOT_DONE) else "rejected" not in failed
+        return {"state": "blocked", "head": pushed, "transient": transient, "body": text,
                 "note": f"the batch branch {target} did not fast-forward to {head[:7]}: {failed}"}
     now = head_of(tree, target, run)
     if now != head:
@@ -147,15 +151,19 @@ def finish(cfg: Config, rec: dict, pushed: Optional[str], run: Callable, head_of
     return {"state": dispatch_batch.DONE, "head": head, "body": text, "note": None, **replayed}
 
 
+RETRY_ENDS = ("stopped", "blocked", "failed", "lost", "unfinished")
+STILL = "still blocked"
+
+
 def _retry_of_blocked(rec: dict, records: list, run: Callable) -> tuple:
     """(the blocked round, the retry round, the refusal) when the newest record is a retry of a blocked round: the retry must
-    be a stop by a person with no push and no commit past the blocked round's head. Not a retry: (rec, None, "")."""
+    have ended (a stop, a block, a fault) with no push and no commit past the blocked round's head. Not a retry: (rec, None, "")."""
     before = next((r for r in records if r["item"] == rec["item"] and r["round"] == rec["round"] - 1), None)
     if before is None or before["state"] != "blocked" or rec.get("retry") not in dispatch_state.AUTO_RETRIES:
         return rec, None, ""
     item, head = rec["item"], before.get("head") or ""
-    if rec["state"] != "stopped" or rec.get("stop") != dispatch_stop.STOP:
-        return rec, None, f"{item}: its retry round {rec['round']} is {rec['state']}, not stopped by a person: no recheck"
+    if rec["state"] not in RETRY_ENDS:
+        return rec, None, f"{item}: its retry round {rec['round']} is {rec['state']}, not ended: no recheck"
     tree = rec.get("worktree")
     ahead = _own_commits(Path(tree), head, "HEAD", run) if tree and Path(tree).is_dir() else 0
     if rec.get("head") != before.get("head") or ahead != 0:
@@ -164,32 +172,56 @@ def _retry_of_blocked(rec: dict, records: list, run: Callable) -> tuple:
 
 
 def recheck(cfg: Config, rec: dict, run: Callable, head_of: Callable, records: Optional[list] = None) -> str:
-    """A member blocked because its push to the batch branch did not finish, whose head origin's batch branch now holds and
-    whose tree is clean, finished as `batched` with `finish`'s checks and no agent; the line saying what happened. The record
-    is written only when it ends batched, and no retry is counted. When the newest record is the automatic retry of that
-    blocked round, stopped by a person with no push and no commit past the blocked head, the blocked round is rechecked and
-    the retry round is written `dropped`, settled under it and out of the reads (ADR-0143, Push guard)."""
+    """A member blocked because its push to the batch branch did not finish, whose tree is clean, finished as `batched` with
+    `finish`'s checks and no agent: with no push when origin's batch branch now holds its head, else with that push alone
+    tried again (dispatch_push); the line saying what happened. The record is written only when it ends batched, and no
+    retry is counted. When the newest record is the automatic retry of that blocked round, ended with no push and no commit
+    past the blocked head, the blocked round is rechecked and the retry round is written `dropped`, settled under it and out
+    of the reads (ADR-0143, Push guard)."""
     rec, retry, refused = _retry_of_blocked(rec, records or [], run)
     if refused:
         return refused
     item = rec["item"]
-    target = dispatch_batch.branch(rec["batch"]) if rec.get("batch") else ""
-    note = str(rec.get("note") or "")
-    if rec["kind"] != "task" or rec["state"] != "blocked" or not target or not rec.get("head") or not rec.get("worktree") \
-            or "did not fast-forward" not in note or "git push did not finish" not in note:
+    if not push_only(rec):
         return f"{item}: not a batch member blocked on a push that did not finish: no recheck"
-    if not dispatch_readback.holds(Path(rec["worktree"]), target, rec["head"], run):
-        return f"{item}: {target} does not hold {rec['head'][:7]} on origin: no recheck, the retry pushes it again"
-    changes = finish(cfg, rec, rec["head"], run, head_of, landed=True)
+    landed = dispatch_readback.holds(Path(rec["worktree"]), dispatch_batch.branch(rec["batch"]), rec["head"], run)
+    changes = finish(cfg, rec, rec["head"], run, head_of, landed=landed)
     if changes["state"] != dispatch_batch.DONE:
-        return f"{item}: still blocked: {changes.get('note')}"
-    rec.update(changes, transient=None, rechecked=dispatch_state.stamp())
+        return f"{item}: {STILL}: {changes.get('note')}"
+    rec.update(changes, transient=None, rechecked=dispatch_state.stamp(), **({} if landed else {"repushed": True}))
     dispatch_state.write(cfg.state_dir, rec)
     if retry is not None:
         retry.update(state="dropped", dropped_why=f"settled under round {rec['round']} by its recheck", dropped=dispatch_state.stamp(),
                      settled_under=rec["round"])
         dispatch_state.write(cfg.state_dir, retry)
-    return f"{item}: batched at {rec['head'][:7]} after a recheck of the batch branch"
+    how = "a recheck of the batch branch" if landed else "its push alone was tried again"
+    return f"{item}: batched at {rec['head'][:7]} after {how}"
+
+
+def push_retried(records: List[dict]) -> List[dict]:
+    """The newest record of each item when it is an ended automatic retry round of a push-only block (push_only) that pushed
+    and committed nothing past the blocked head: `recheck` finishes it as the push alone, with no further round."""
+    found = []
+    for rec in dispatch_state.latest_per_item(records):
+        before = next((r for r in records if r["item"] == rec["item"] and r["round"] == rec["round"] - 1), None)
+        if (before is not None and push_only(before) and rec.get("retry") in dispatch_state.AUTO_RETRIES
+                and rec["state"] in RETRY_ENDS):
+            found.append(rec)
+    return found
+
+
+def repush(cfg: Config, rec: dict, run: Callable, head_of: Callable) -> Optional[str]:
+    """A push-only block (push_only) at the automatic retry: the push alone tried again, with no model and no new round;
+    the line when it ends batched, else None with the record blocked for a person, the reason kept and no retry left."""
+    changes = finish(cfg, rec, rec["head"], run, head_of)
+    if changes["state"] == dispatch_batch.DONE:
+        rec.update(changes, transient=None, repushed=dispatch_state.stamp())
+        dispatch_state.write(cfg.state_dir, rec)
+        return f"{rec['item']}: batched at {rec['head'][:7]} after its push alone was tried again"
+    rec.update(transient=None, repushed=dispatch_state.stamp(), body=changes.get("body") or rec.get("body"),
+               note=f"{changes.get('note')}; the push alone was tried again, no round started: push {rec['head'][:7]} to "
+                    f"{dispatch_batch.branch(rec['batch'])} by hand, then `dispatch recheck {rec['item']}`")
+    return None
 
 
 def title(good: List[dict]) -> str:

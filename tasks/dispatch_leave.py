@@ -4,7 +4,7 @@ import subprocess
 from pathlib import Path
 from typing import Callable, List
 
-from tasks import dispatch_job, stop_writes
+from tasks import dispatch_job, dispatch_push, dispatch_readback, stop_writes
 from tasks.dispatch_config import Config
 from tasks.dispatch_job import JobError
 
@@ -75,8 +75,11 @@ def rebase(cfg: Config, rec: dict, tree: Path, records: List[dict], run: Callabl
         push = ("push", f"--force-with-lease=refs/heads/{branch}:{held[0] if held else ''}", "origin", f"HEAD:refs/heads/{branch}")
         verb = "rebased onto"
     if held:
-        pushed = _git(tree, *push, run=run)
-        if pushed.returncode != 0:
-            raise JobError(f"{branch} was updated in {tree} but the push to replace it failed: {_failed(pushed)}")
+        out, failed = dispatch_push.push(tree, ["git", "-C", str(tree), *push], branch, dispatch_readback.head_of(tree, run),
+                                         dispatch_push.limit_in(tree, run), run)
+        if failed.startswith(dispatch_push.NOT_DONE):
+            raise dispatch_job.Transient(f"{branch} was updated in {tree} but {failed}")
+        if failed:
+            raise JobError(f"{branch} was updated in {tree} but the push to replace it failed: {_failed(out)}")
     rec.update(left_from=None, base=None)
     return f"{branch} {verb} {target}: batch {rec['left_batch']} merged"
