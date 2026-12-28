@@ -439,7 +439,11 @@ class ConfigBlock(unittest.TestCase):
                            ({**ok, "round_cap": 0}, "dispatch.round_cap takes a whole number, 1 or more (default 3)"),
                            ({**ok, "extra": 1}, "dispatch takes"),
                            ({**ok, "budgets": {"bogus": 1}}, "dispatch.budgets"),
-                           ({**ok, "lane_name": "Bad Name"}, "dispatch.lane_name")):
+                           ({**ok, "lane_name": "Bad Name"}, "dispatch.lane_name"),
+                           ({**ok, "tools": []}, "dispatch.tools takes"),
+                           ({**ok, "tools": ["Bash(git:*)"]}, "dispatch.tools takes"),
+                           ({**ok, "allowed_tools": ["Read", "Bash(git:*)"], "tools": ["Read"]},
+                            "dispatch.tools leaves out Bash, which allowed_tools names")):
             with self.subTest(entry=entry), self.assertRaises(dispatch_config.DispatchError) as ctx:
                 dispatch_config.parse(entry, proj, base, Path("rec"))
             self.assertIn(why, str(ctx.exception))
@@ -447,6 +451,21 @@ class ConfigBlock(unittest.TestCase):
         self.assertEqual((cfg.max_jobs, cfg.fix_rounds, cfg.round_cap, cfg.max_open, cfg.lane_name, cfg.mcp_flag, cfg.coordinated),
                          (2, 2, 3, 4, "dispatch", None, False))
         self.assertEqual(dispatch_config.parse({**ok, "round_cap": 5}, proj, base, Path("rec")).round_cap, 5)
+
+    def test_a_job_loads_the_named_tools_else_the_core_and_allowed_ones_and_always_the_helpers(self):
+        proj = mock.Mock(github="o/p", coordination=None)
+        proj.name = "p"
+        ok = {"client": "c", "settings_flag": "--s", "worktree_root": "w"}
+        for extra, tools in (({}, ("Read", "Edit", "Write", "Glob", "Grep", "Bash", "TaskStop", "ToolSearch")),
+                             ({"allowed_tools": ["Read", "Bash(git:*)", "Bash", "mcp__llmorch__x", "WebSearch"]},
+                              ("Read", "Edit", "Write", "Glob", "Grep", "Bash", "WebSearch", "TaskStop", "ToolSearch")),
+                             ({"allowed_tools": ["Bash(git:*)", "Edit", "Write"]},
+                              ("Read", "Edit", "Write", "Glob", "Grep", "Bash", "TaskStop", "ToolSearch")),
+                             ({"allowed_tools": ["Bash(git:*)"], "tools": ["Bash", "Skill", "Bash"]},
+                              ("Bash", "Skill", "TaskStop", "ToolSearch")),
+                             ({"tools": ["Bash", "ToolSearch"]}, ("Bash", "ToolSearch", "TaskStop"))):
+            with self.subTest(extra=extra):
+                self.assertEqual(dispatch_config.parse({**ok, **extra}, proj, Path("."), Path("rec")).job_tools(), tools)
 
 
 if __name__ == "__main__":
