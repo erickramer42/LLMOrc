@@ -127,7 +127,7 @@ How the MCP server is packaged and probed, the web API and dashboard it serves b
 
 ## [Task Board](task-board.md)
 
-The board between agents: its store, projects, task kinds and checks, holds, pairs and reload rule, the rules that keep a claim's inputs honest, and the route record of a pull request's class, reader and model.
+The board between agents: its store, projects, task kinds and checks, holds, pairs and reload rule, the rules that keep a claim's inputs honest, the route record of a pull request's class, reader and model, and the weekly outcome report read from the records.
 
 - A Task Board for Work Between Agents (0006)
 - Rule Files Pinned at Post (0020)
@@ -135,6 +135,7 @@ The board between agents: its store, projects, task kinds and checks, holds, pai
 - A Wrong-Worker Refusal That Names the Fix (0052)
 - Every Pull Request Record Carries Its Diff Class, Reader and Model (0112)
 - A Model of the Claim, Lease and Finish Protocol, Checked in CI (0131)
+- A Weekly Outcome Report Reads Only Records, and a Part It Cannot Read Is Not Shown as Zero (0195)
 
 ## [Task Board Claims](task-board-claims.md)
 
