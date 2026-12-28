@@ -64,17 +64,20 @@ def reason(project: Optional[str] = None, repo: Optional[str] = None, records: O
 
 
 def check(site: str, project: Optional[str] = None, repo: Optional[str] = None,
-          records: Optional[Path] = None) -> None:
-    """Raises WritesStopped when the switch is on for the project; logs a stopped write once per reason change."""
+          records: Optional[Path] = None, disarm: bool = False) -> None:
+    """Raises WritesStopped when the switch is on for the project; logs a stopped write once per reason change. `disarm` is
+    the one write the switch lets through, logged the same way: `stop-writes on --disarm` turning auto-merge off, which
+    only takes a merge away."""
     why = reason(project, repo, records)
     if why is None:
         _said.pop(site, None)
         return
     if _said.get(site) != why:
         _said[site] = why
-        log.warning("stop-writes: %s refused: %s", site, why)
-        _append(site, why, records)
-    raise WritesStopped(f"{site} refused: {why}")
+        log.warning("stop-writes: %s %s: %s", site, "let through" if disarm else "refused", why)
+        _append(site + (" (let through)" if disarm else ""), why, records)
+    if not disarm:
+        raise WritesStopped(f"{site} refused: {why}")
 
 
 def _append(site: str, why: str, records: Optional[Path]) -> None:

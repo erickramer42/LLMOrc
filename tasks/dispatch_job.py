@@ -863,11 +863,13 @@ def _event(line: bytes) -> object:
 def _watch(proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.Monitor, clock: Callable[[], float],
            kill: Callable, poll_s: float, on_push: Callable[[], object] = lambda: None,
            waiting: Callable[[], Optional[str]] = lambda: None,
-           beat: Callable[[], object] = lambda: None, pause=None) -> Optional[dispatch_budget.Trip]:
-    """Each stream line into the log and the monitor until the stream ends or a budget trips; a trip ends the client's tree; the branch is pushed once shortly before the wall budget; `beat` runs every BEAT_S while it watches; `pause` is armed once when the job is near its wall or token budget and fed each event."""
+           beat: Callable[[], object] = lambda: None, pause=None,
+           switch: Callable[[], Optional[str]] = lambda: None) -> Optional[dispatch_budget.Trip]:
+    """Each stream line into the log and the monitor until the stream ends or a budget trips; a trip ends the client's tree; the branch is pushed once shortly before the wall budget; `beat` runs every BEAT_S while it watches; `pause` is armed once when the job is near its wall or token budget and fed each event; `switch`, read once a poll, ends the client's tree as a person's stop when it names a reason (the stop-writes switch)."""
     gone = 0
     checked = None
     beaten = None
+    read = None
     while True:
         try:
             line = lines.get(timeout=poll_s)
@@ -889,6 +891,12 @@ def _watch(proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.M
         if beaten is None or now - beaten >= dispatch_state.BEAT_S:
             beat()
             beaten = now
+        if read is None or now - read >= poll_s:
+            read = now
+            why = switch()
+            if why is not None:
+                kill(proc)
+                return dispatch_budget.switch_trip(why)
         if monitor.pending and (checked is None or now - checked >= WAIT_POLL_S):
             monitor.observe(now, waiting())
             checked = now
@@ -931,11 +939,13 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
                popen: Callable = subprocess.Popen, on_start: Callable[[int], None] = lambda pid: None,
                contain: Callable = lambda proc: None, clock: Callable[[], float] = time.monotonic,
                kill: Callable = dispatch_budget.kill_tree, poll_s: float = 1.0, run: Callable = subprocess.run,
-               waiting: Callable[[], Optional[str]] = lambda: None, pause=None, push: Optional[Callable[[], object]] = None) -> Client:
+               waiting: Callable[[], Optional[str]] = lambda: None, pause=None, push: Optional[Callable[[], object]] = None,
+               switch: Callable[[], Optional[str]] = lambda: None) -> Client:
     """Starts the client in the worktree with the prompt on stdin, its stream into the log and the budget monitor, and waits
     for it; its exit code, the budget that stopped it (None when none), the tokens the stream showed and the minutes a pending
     call waited on the build slot or the memory floor (`waiting` names which, None when it does not; that time counts toward no budget).
-    `pause` (tasks/dispatch_pause.py) tells the job once when it is near its wall or token budget; `push` replaces the wall push."""
+    `pause` (tasks/dispatch_pause.py) tells the job once when it is near its wall or token budget; `push` replaces the wall push;
+    `switch` is the stop-writes switch read each poll."""
     log.parent.mkdir(parents=True, exist_ok=True)
     command = argv(cfg, rec, files)
     command[0] = shutil.which(command[0]) or command[0]
@@ -954,7 +964,7 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
         threading.Thread(target=_feed, args=(proc.stdin, text.encode("utf-8")), daemon=True).start()
         trip = _watch(proc, lines, out, monitor, clock, kill, poll_s, push or (lambda: push_branch(tree, rec["branch"], run)),
                       dispatch_env.reported(files.deny, waiting),
-                      lambda: touch(log), pause)
+                      lambda: touch(log), pause, switch)
     keep_tail(log)
     try:
         proc.wait(timeout=WAIT_S)

@@ -1,4 +1,4 @@
-"""`dispatch stop`: a running job's runner, its recorded pid and start time checked, ended by a stop request it polls, else by the OS, and the record set `stopped` with the reason."""
+"""`dispatch stop`: a running job's runner, its recorded pid and start time checked, ended by a stop request it polls, else by the OS, and the record set `stopped` with the reason; `--all` does so for every running job of one project or of every one."""
 
 import json
 import os
@@ -8,13 +8,13 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, List, Optional
 
 from agent_tools import lane_status, posix_ps
 from tasks import dispatch_budget, dispatch_job, dispatch_state
 from tasks.dispatch_config import Config, DispatchError
 
-STOP = "person"
+STOP = dispatch_budget.PERSON
 ASK_WAIT_S = 10.0
 END_WAIT_S = 15.0
 POLL_S = 0.25
@@ -189,3 +189,40 @@ def stop(cfg: Config, item_id: str, why: str, say: Callable[[str], None], end: C
         dispatch_state.write(cfg.state_dir, now)
     said = f"runner pid {pid} {how}" if ours else f"its runner pid {pid} was already gone, no process touched"
     say(f"{item_id} {now['kind']}{now['round']} stopped ({said}): {why.strip()}")
+
+
+def running(cfg: Config) -> List[dict]:
+    """The latest round of each item of the project while it is running."""
+    return [r for r in dispatch_state.latest_per_item(dispatch_state.read_all(cfg.state_dir)) if r["state"] == "running"]
+
+
+def stop_all(names: List[str], load: Callable[[str], Config], why: str, say: Callable[[str], None], dry: bool = False,
+             one: Callable = stop) -> int:
+    """`dispatch stop --all`: each running job of each named project ended as `dispatch stop <id>` ends one, every line led
+    by its project; dry names each job it would end and ends none. 1 when a project would not load or a job was not
+    ended, each named; the others are still stopped."""
+    if not why.strip():
+        raise DispatchError('stop needs --why "<text>"')
+    failed = 0
+    for name in names:
+        try:
+            cfg = load(name)
+            jobs = running(cfg)
+        except (DispatchError, OSError) as exc:
+            failed += 1
+            say(f"{name}: not read: {exc}")
+            continue
+        if not jobs:
+            say(f"{name}: no running job")
+        for rec in jobs:
+            if dry:
+                say(f"{name}: would stop {rec['item']} {rec['kind']}{rec['round']} (runner pid {rec.get('runner_pid')})")
+                continue
+            try:
+                one(cfg, rec["item"], why, lambda line, name=name: say(f"{name}: {line}"))
+            except DispatchError as exc:
+                failed += 1
+                say(f"{name}: not stopped: {exc}")
+    if dry:
+        say("dry run: no job ended")
+    return 1 if failed else 0

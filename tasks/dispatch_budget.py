@@ -22,10 +22,20 @@ PRICED = {"input": "input_tokens", "output": "output_tokens", "cache_read": CACH
           "cache_creation": "cache_creation_input_tokens"}
 
 
+PERSON = "person"
+SWITCH_BY = "stop-writes"
+SWITCH_NOTE = "stopped by the stop-writes switch: "
+
+
 class Trip(NamedTuple):
     kind: str
     text: str
     call: str = ""
+
+
+def switch_trip(why: str) -> Trip:
+    """The stop of a job whose project's stop-writes switch came on: a person's stop, so it spends no retry (ADR-0103)."""
+    return Trip(PERSON, SWITCH_NOTE + why)
 
 
 def _num(value) -> int:

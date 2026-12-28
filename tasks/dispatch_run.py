@@ -265,6 +265,8 @@ def _stopped(hub: Hub, rec: dict, trip: dispatch_budget.Trip, proj: Optional[Pro
     """A budget trip: stopped by kind, the pull request and head kept when the branch has one; a tool trip names the build-lock holder."""
     found = dispatch_end.end_check(hub, rec) if rec["kind"] == "task" else {}
     out = {"state": "stopped", "stop": trip.kind, "note": trip.text}
+    if trip.kind == dispatch_budget.PERSON:
+        out.update(stopped_by=dispatch_budget.SWITCH_BY, stopped_why=trip.text[len(dispatch_budget.SWITCH_NOTE):], fault=None)
     if trip.kind == "tool":
         out["holder"] = build_holder(proj)
         out["stop_call"] = trip.call
@@ -331,7 +333,8 @@ def _kept(cfg: Config, hub: Hub, rec: dict, changes: dict, tree: Path, run: Call
     request a round that ended at one of KEEPS is stopped on that work, its pull request disarmed first when it was armed
     (a safety job's is never disarmed or continued, a person sees it), so the next fill continues a non-safety one there
     once; the worktree is locked either way. A question keeps
-    its worktree locked, and a reused or taken worktree left clean is unlocked."""
+    its worktree locked, and a reused or taken worktree left clean is unlocked; a job the stop-writes switch stopped keeps
+    its worktree locked, clean or not."""
     out: dict = {}
     wip = dispatch_wip.save(cfg, rec, changes, tree, run)
     changes.update(wip)
@@ -357,20 +360,30 @@ def _kept(cfg: Config, hub: Hub, rec: dict, changes: dict, tree: Path, run: Call
         dispatch_job.keep_worktree(cfg, tree, run)
     elif (rec.get("retry") == "reuse" or rec.get("kept_work")) and not dispatch_job.dirty(tree, run):
         dispatch_job.release_worktree(cfg, tree, run)
+    if changes.get("stopped_by") == dispatch_budget.SWITCH_BY:
+        dispatch_job.keep_worktree(cfg, tree, run)
     return {**wip, **out}
+
+
+def switch_of(cfg: Config) -> Callable[[], Optional[str]]:
+    """The job's read of its project's stop-writes switch: the reason while it is on, else None (ADR-0103)."""
+    return lambda: stop_writes.reason(project=cfg.project, repo=cfg.github)
 
 
 def _left(cfg: Config, hub: Hub, rec: dict, iso, client, tree: Path, run: Callable) -> Optional[dict]:
     """Under run_in, the end of a job whose clone holds work origin's branch lacks (dispatch_iso.left): blocked naming the
     clone, in place of every end that reads the host tree (no change, a report, a draft, _kept), since that tree stays at the
     job's start; its pull request kept and disarmed as _kept disarms over work left in a host tree, and the host tree locked.
-    None with no run_in or nothing left in the clone."""
+    A switch's stop keeps its stop fields, so `stop-writes off` names it. None with no run_in or nothing left in the clone."""
     note = iso.left(_pushed(tree, rec["branch"], run)) if iso else None
     if not note:
         return None
     found = dispatch_end.end_check(hub, rec) if rec["kind"] == "task" else {}
     out = {"state": "blocked", "note": f"{client.stop.text}; {note}" if client.stop else note,
            **{k: found[k] for k in ("pr", "head") if found.get(k)}}
+    if client.stop and client.stop.kind == dispatch_budget.PERSON:
+        out.update(stop=client.stop.kind, stopped_by=dispatch_budget.SWITCH_BY,
+                   stopped_why=client.stop.text[len(dispatch_budget.SWITCH_NOTE):])
     pr = out.get("pr") or rec.get("pr")
     if pr and not rec["safety"]:
         try:
@@ -456,7 +469,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
         iso = dispatch_iso.Isolate(cfg, rec, tree, popen, dispatch_budget.kill_tree, run) if cfg.run_in else None
         client = dispatch_job.run_client(cfg, rec, rec["lane"], tree, text, log, files, contain=contain,
                                          on_start=lambda pid: rec.update(client_pid=pid), waiting=dispatch_gate.probe(proj, str(tree)),
-                                         pause=pause, **(iso.client_args() if iso else {"popen": popen}))
+                                         pause=pause, switch=switch_of(cfg), **(iso.client_args() if iso else {"popen": popen}))
         dispatch_job.restore_mutants(tree)
         tokens, cache, cost, done = dispatch_job.usage(log)
         changes = {"tokens": max(tokens, client.tokens), "cache_read_tokens": max(cache, client.cache_read), "cost": cost}

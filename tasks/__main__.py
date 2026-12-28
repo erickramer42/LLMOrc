@@ -315,11 +315,17 @@ def _hand_off(board: Board, args) -> int:
 
 
 def _stop_writes(args) -> int:
+    from tasks import stop_reach
+    if (args.disarm or args.dry_run) and args.mode != "on":
+        print(json.dumps({"error": "--disarm and --dry-run go with stop-writes on"}))
+        return 2
     try:
         if args.mode == "status":
             print(chr(10).join(stop_writes.status()))
+        elif args.mode == "on":
+            return stop_reach.on(args.project, args.reason or "", args.disarm, print, args.dry_run)
         else:
-            print(stop_writes.set_switch(args.mode == "on", args.project, args.reason or ""))
+            return stop_reach.off(args.project, print)
     except OSError as exc:
         print(json.dumps({"error": str(exc)}))
         return 1
@@ -331,6 +337,12 @@ def _session_parsers(sub) -> None:
     sw.add_argument("mode", choices=["on", "off", "status"])
     sw.add_argument("--project", help="stop or allow this project alone; without it, every project")
     sw.add_argument("--reason", help="text kept in the switch file and shown with each refused write")
+    sw.add_argument("--disarm", action="store_true",
+                    help="on: also turn auto-merge off on every open pull request of the project (every project without "
+                         "--project) and read it back, naming each one still armed")
+    sw.add_argument("--dry-run", action="store_true",
+                    help="on: print the running jobs the switch would end and the pull requests --disarm would disarm; "
+                         "change nothing")
     ni = sub.add_parser("pr-notify-inbox",
                         help="Save this agent session's messaging socket for pr-watch")
     ni.add_argument("--project", required=True)
