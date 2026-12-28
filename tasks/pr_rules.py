@@ -12,7 +12,7 @@ from tasks.board import DONE, Board, TaskError
 from tasks.projects import Project, ProjectError, _glob
 from tasks.quotes import quote_lines
 
-REVIEW_RULES = "r22"
+REVIEW_RULES = "r23"
 SETTLED_RULES = 19
 GATED = {"items_gate": "g1"}
 NO_HOLD = "a concern does not hold a review"

@@ -384,7 +384,7 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     over = read_lines > kinds.MAX_DIFF_LINES or read_files > kinds.MAX_DIFF_FILES
     cut = pr_moves.plan(proj, record.get("delta_from", base), head) if over else None
     grouped = None
-    if over and not cut and not record.get("earlier_findings"):
+    if over and not cut:
         grouped = pr_groups.plan(proj, record.get("delta_from", base), head)
     sides = None if grouped else pr_pair.sides(board, proj, records, record, changed,
                                                pull["labels"], pair)
@@ -424,8 +424,11 @@ def _start_read(board: Board, project: str, proj: Project, number: int, base: st
                    **_unread_first(board, proj, records, record, changed),
                    **({"moves": cut["payload"]} if cut else {})}
         if grouped:
+            shares = pr_groups.carried(payload["earlier"], grouped["groups"])
             out, record["group_tasks"] = _post_groups(board, project, number, head, payload,
-                                                      grouped["groups"], held)
+                                                      grouped["groups"], held, shares)
+            if payload["earlier"]:
+                record["group_earlier"] = shares
         elif sides:
             out = board.submit_pair(kinds.LARGE_DIFF_READ, project, head, payload,
                                     sides, caller=f"pr-{number}")
@@ -449,13 +452,15 @@ def _start_read(board: Board, project: str, proj: Project, number: int, base: st
 
 
 def _post_groups(board: Board, project: str, number: int, head: str, payload: dict,
-                 groups: List[dict], held: Optional[List[str]] = None) -> Tuple[dict, List[str]]:
+                 groups: List[dict], held: Optional[List[str]] = None,
+                 shares: Optional[List[List[int]]] = None) -> Tuple[dict, List[str]]:
     """Posts each group of a read in groups (pr_groups.plan) as a task, each held for the
-    held patterns; the first and the others' ids. A group the board refuses withdraws
-    those made, so no group reads alone."""
+    held patterns and carrying its share of the earlier findings (pr_groups.carried); the
+    first and the others' ids. A group the board refuses withdraws those made, so no group
+    reads alone."""
     made: List[dict] = []
     try:
-        for each in pr_groups.payloads(payload, groups):
+        for each in pr_groups.payloads(payload, groups, shares):
             made.append(board.submit(kinds.LARGE_DIFF_READ, project, head, each,
                                      caller=f"pr-{number}", workers=held))
     except TaskError:
