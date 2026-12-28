@@ -30,6 +30,7 @@ TAG_END = r"[ \t]*(?:$|[;&|)])"
 TAG_LIST = (r"(?:(?:[ \t]+" + TAG_FLAG + r")*" + TAG_END + r"|(?=[^\n;&|]*?[ \t]" + TAG_LISTS + r"(?=[ \t=]|$))"
             r"(?:[ \t]+(?:" + TAG_FLAG + r"|(?!-)" + TAG_ARG + r"))*" + TAG_END + ")")
 TAG_REF = r"(?i)\bgit\b(?>[^\n;&|]*?\b(?:fetch|pull|update-ref|symbolic-ref|replace|push)\b)[^\n;&|]*(?:\brefs/tags/|[\s:+]tags/)"
+FIRST_GIT_PUSH_IN_COMMAND = r"(?:^|[\n;&|])(?>[^\n;&|]*?\bgit\b)(?>[^\n;&|]*?\bpush\b)"
 VERDICT_STORE = r"(?i)precheck-verdicts"
 VERDICT_TOLD = ("never read or write the pre-push verdict store (precheck-verdicts in the git directory): a stored pass "
                 "skips the checks; fix what the hook refused")
@@ -81,7 +82,7 @@ def builtin(trunk: str, folders: List[str] = ()) -> List[dict]:
         {"id": "job-no-graphql", "tools": ["shell"], "match": r"(?is)\bgh(?:\.exe)?\b.*\bgraphql\b",
          "message": f"no gh graphql call (it is how a pull request is readied or armed): {STOP}"},
         {"id": "job-no-trunk-or-tag-push", "tools": ["shell"],
-         "match": r"(?i)\bgit\b[^\n;&|]*\bpush\b[^\n;&|]*(?:(?:^|[\s:+])(?:refs/heads/)?(?:origin/)?(?:" + names
+         "match": r"(?i)" + FIRST_GIT_PUSH_IN_COMMAND + r"[^\n;&|]*(?:(?:^|[\s:+])(?:refs/heads/)?(?:origin/)?(?:" + names
                   + r")(?=\s|$|[;&|)`'\"])|--tags\b|--follow-tags\b|--mirror\b|--all\b|--prune\b|--delete\b|\s-d\b|refs/tags/|\s:\S)",
          "message": "no push of the trunk, a tag or a deletion: push only your dispatch branch"},
         {"id": "job-no-tag", "tools": ["shell"], "match": r"(?i)\bgit\b[^\n;&|]*?(?<![\w-])tag(?![\w-])(?!" + TAG_LIST + ")",

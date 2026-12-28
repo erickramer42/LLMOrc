@@ -3,13 +3,13 @@
     {
       "id": "force-push",
       "tools": ["shell"],
-      "match": "\\bgit\\b(?:(?>[^;&|\\n]*?\\spush\\b)|[^;&|\\n]*\\npush\\b)[^;&|\\n]*(?:(?<![\\w-])(?:--for(?:c(?:e(?:-[\\w-]*)?)?)?(?:=\\S*)?|-(?!-)[a-z]*f[a-z]*)(?![\\w-])|\\s\\+\\S)",
+      "match": "(?:^|[;&|\\n])(?>[^;&|\\n]*?\\bgit\\b)(?:(?>[^;&|\\n]*?\\spush\\b)|[^;&|\\n]*\\npush\\b)[^;&|\\n]*(?:(?<![\\w-])(?:--for(?:c(?:e(?:-[\\w-]*)?)?)?(?:=\\S*)?|-(?!-)[a-z]*f[a-z]*)(?![\\w-])|\\s\\+\\S)",
       "message": "no force push; rebase or merge instead"
     },
     {
       "id": "push-main-or-tags",
       "tools": ["shell"],
-      "match": "\\bgit\\b[^;&|\\n]*\\spush\\b[^;&|\\n]*(?:(?:^|[\\s:+]|refs/heads/)main(?=[\\s;&|'\"]|$)|--tags|--follow-tags|--mirror\\b|--all\\b|--prune\\b|refs/tags|--delete\\s+(?:\\S+\\s+)?main\\b)",
+      "match": "(?:^|[;&|\\n])(?>[^;&|\\n]*?\\bgit\\b)(?>[^;&|\\n]*?\\spush\\b)[^;&|\\n]*(?:(?:^|[\\s:+]|refs/heads/)main(?=[\\s;&|'\"]|$)|--tags|--follow-tags|--mirror\\b|--all\\b|--prune\\b|refs/tags|--delete\\s+(?:\\S+\\s+)?main\\b)",
       "message": "no push of main, tags, every branch (--all, --mirror) or a deletion (--delete main, --prune): those are the owner's"
     },
     {
@@ -72,7 +72,7 @@
     {
       "id": "push-version-tag",
       "tools": ["shell"],
-      "match": "\\bgit\\b[^;&|\\n]*\\spush\\b[^;&|\\n]*\\s(?:tag\\s+)?[+:]?(?:refs/tags/)?v\\d+(?:\\.\\d+)+(?:[-+.][\\w.-]*)?(?::\\S*)?(?=[\\s;&|)'\\\"]|$)",
+      "match": "(?:^|[;&|\\n])(?>[^;&|\\n]*?\\bgit\\b)(?>[^;&|\\n]*?\\spush\\b)[^;&|\\n]*\\s(?:tag\\s+)?[+:]?(?:refs/tags/)?v\\d+(?:\\.\\d+)+(?:[-+.][\\w.-]*)?(?::\\S*)?(?=[\\s;&|)'\\\"]|$)",
       "message": "no push of a version tag (v1.2.3): a release tag is the owner's; push your branch, and the owner tags the release (the remote close is a GitHub tag ruleset on v*)"
     },
     {

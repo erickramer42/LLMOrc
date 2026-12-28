@@ -117,6 +117,26 @@ class RuleCost(unittest.TestCase):
                 self.assertLess(spent, bound, f"{name} took {spent * 1000:.1f} ms on its trigger words: rewrite the "
                                               "regular expression so no part of it backtracks over the line")
 
+    def test_each_push_rule_reads_a_line_of_repeated_git_push_under_the_bound(self):
+        """A line of git push said again and again, short enough for the hook to read, starts a match at every git; a rule
+        that takes back its reach to each later push reads it in cubic time."""
+        line = "git push " * 220
+        self.assertLess(len(line), deny_rules.MAX_SIMPLE)
+        with tempfile.TemporaryDirectory() as tmp:
+            found = [(n, p) for n, p in patterns(Path(tmp)) if n.endswith(" match") and re.search(r"push\\b", p.pattern)]
+        names = {n.split(" ")[1] for n, _ in found}
+        self.assertLessEqual({"force-push", "push-main-or-tags", "job-no-trunk-or-tag-push"}, names)
+        bound = BOUND_S * slowdown()
+        for name, pattern in found:
+            with self.subTest(name):
+                worst = 0.0
+                for _ in range(RUNS):
+                    start = time.perf_counter()
+                    pattern.search(line)
+                    worst = max(worst, time.perf_counter() - start)
+                self.assertLess(worst, bound, f"{name} took {worst * 1000:.1f} ms on a line of repeated git push: read the "
+                                              "push from its command's start so no later git or push is tried again")
+
     def test_the_review_and_worktree_config_rules_read_in_linear_time(self):
         """A line four times as long reads in under ten times the time (a linear read is about four, a quadratic one sixteen)."""
         with tempfile.TemporaryDirectory() as tmp:
