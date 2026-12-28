@@ -472,7 +472,7 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
         say(f"#{number}: dry run: would recover the faulted job, nothing started")
         return 0
     if not spent and any(r is rec for r in dispatch_retry.faulted(records)):
-        return _recover(cfg, hub, number, say, notify, popen)
+        return _recover(cfg, hub, number, say, notify, popen, asked)
     reread = rec["state"] == "blocked" and not extra and dispatch_end.rereadable(rec)
     takes = asked and not reread and dispatch_own.takes(rec)
     carried = not asked and not extra and dispatch_own.carried_on(hub, rec)
@@ -608,11 +608,18 @@ def _with_blocker(rec: dict, extra: Optional[dict]) -> Optional[dict]:
     return extra
 
 
-def _recover(cfg: Config, hub: Hub, number: int, say: Say, notify, popen: Callable) -> int:
-    """A lost, failed or transiently blocked job at an event for its pull request: its one automatic retry, under the start lock,
-    and under the fill hold (`dispatch hold-fill`) that the scheduled, webhook and exit fills obey."""
-    why = stop_writes.reason(project=cfg.project, repo=cfg.github) or dispatch_hold.fill_paused(cfg)
+def _recover(cfg: Config, hub: Hub, number: int, say: Say, notify, popen: Callable, asked: bool = False) -> int:
+    """A lost, failed or transiently blocked job at an event for its pull request: its one automatic retry, under the start lock.
+    An event obeys the fill hold (`dispatch hold-fill`) as the scheduled, webhook and exit fills do: it starts and pushes
+    nothing, but still settles the job's own record when its pull request is merged or closed. `dispatch fix` by hand (asked)
+    does not obey the hold."""
+    stopped = stop_writes.reason(project=cfg.project, repo=cfg.github)
+    why = stopped or (None if asked else dispatch_hold.fill_paused(cfg))
     if why:
+        if not stopped:
+            with dispatch_state.start_lock(cfg.state_dir):
+                if dispatch_retry.settle_pull(cfg, hub, dispatch_state.read_all(cfg.state_dir), number, notify, say):
+                    return 0
         say(f"#{number}: no retry: {why}")
         return 0
     with dispatch_state.start_lock(cfg.state_dir):
