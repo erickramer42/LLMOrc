@@ -462,16 +462,7 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
     if rec is None:
         return 1
     if rec["state"] == "running":
-        noted = bool(extra and extra["note"] and not dry)
-        kept = dispatch_late.add(cfg, rec, extra["note"]) if noted else ""
-        if kept or not noted:
-            say(f"#{number}: its job is still running" + (f"; {kept}" if kept else ""))
-            return 0
-        if not again:
-            # trap: the job ended between the read above and the add, so the record is read again and the note goes to the round
-            return handle_pull(cfg, number, say, hub, notify, popen, extra, asked, dry, again=True)
-        say(f"#{number}: the note was not kept: its job ended as the note came; run the command again")
-        return 1
+        return _running(cfg, rec, number, say, (hub, notify, popen), extra, asked, dry, again)
     spent = rec["state"] == "blocked" and dispatch_retry.retried(records, rec)
     if dry and not spent and any(r is rec for r in dispatch_retry.faulted(records)):
         say(f"#{number}: dry run: would recover the faulted job, nothing started")
@@ -561,6 +552,22 @@ def _reread(cfg: Config, hub: Hub, rec: dict, others: list, number: int, say: Sa
     dispatch_state.write(cfg.state_dir, rec)
     say(f"#{number}: {rec['state']}, no longer {was}" + (f" ({rec['note']})" if rec.get("note") else ""))
     return 0
+
+
+def _running(cfg: Config, rec: dict, number: int, say: Say, via: tuple, extra: Optional[dict], asked: bool, dry: bool,
+             again: bool) -> int:
+    """handle_pull on a job that still runs: a note kept for its next round; when the job ended meanwhile, handle_pull
+    again on the record read anew; 1 when the note is kept neither way. via is handle_pull's hub, notify and popen."""
+    noted = bool(extra and extra["note"] and not dry)
+    kept = dispatch_late.add(cfg, rec, extra["note"]) if noted else ""
+    if kept or not noted:
+        say(f"#{number}: its job is still running" + (f"; {kept}" if kept else ""))
+        return 0
+    if not again:
+        # trap: the job ended between the read and the add, so the record is read again and the note goes to the round
+        return handle_pull(cfg, number, say, *via, extra, asked, dry, again=True)
+    say(f"#{number}: the note was not kept: its job ended as the note came; run the command again")
+    return 1
 
 
 def _pull_job(cfg: Config, hub: Hub, records: List[dict], number: int, say: Say, asked: bool, dry: bool) -> Optional[dict]:
