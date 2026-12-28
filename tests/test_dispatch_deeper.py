@@ -379,15 +379,33 @@ class GatedNote(Base):
         self.assertEqual([s for s in self.sent if "dropped" in s], [f"x {line}"])
         self.assertEqual((recs[0].get("fix_due"), recs[0].get("fix_due_note")), (None, None))
 
-    def test_a_kept_note_a_later_refused_note_meets_is_dropped_and_said_so_not_lost(self):
-        self.gated("look at a")
+    def refused(self, kept_only, new_only):
+        """A note kept while the gate is shut, then a direct `dispatch fix --note` with the gate open and no item holding."""
+        self.gated("look at a", only=kept_only)
         rec = dispatch_state.latest(self.disk(), "x")
         with mock.patch.object(dispatch_run, "start_gate", return_value=None), \
                 mock.patch("tasks.dispatch_end.held_items", return_value=[]):
             with self.assertRaises(dispatch_config.DispatchError) as raised:
                 dispatch_run.start_fix(self.cfg, self.hub, rec, [rec], NOTE_DUE, self.notify, self.popen,
-                                       {"only": ["src/b.py:9"], "note": "look at b"}, True)
-        self.assertIn("is dropped, no round starts: src/b.py:9 is not a review item holding at the head", str(raised.exception))
+                                       {"only": new_only, "note": "look at b"}, True)
+        return str(raised.exception)
+
+    def test_a_kept_note_a_later_refused_note_meets(self):
+        said = self.refused([], ["src/b.py:9"])
+        self.assertIn("src/b.py:9 is not a review item holding at the head", said)
+        self.assertNotIn("dropped", said)
+        self.assertEqual([s for s in self.sent if "dropped" in s], [])
+        kept = self.disk()[0]
+        self.assertEqual((kept.get("fix_due"), kept["fix_due_note"]["note"], kept["fix_due_note"]["notes"]), (NOTE_DUE, "look at a", 1))
+        self.popen.assert_not_called()
+        recs = self.opened(1)
+        self.popen.assert_called_once()
+        self.assertEqual((recs[-1]["kind"], recs[-1]["round"], recs[-1]["owner_note"]), ("fix", 1, "look at a"))
+        self.assertEqual((recs[0].get("fix_due"), recs[0].get("fix_due_note")), (None, None))
+
+    def test_a_kept_note_that_is_itself_refused_when_a_later_note_comes_is_dropped_and_said_so(self):
+        said = self.refused(["src/a.py:3"], ["src/b.py:9"])
+        self.assertIn("is dropped, no round starts: src/a.py:3 is not a review item holding at the head", said)
         self.assertEqual(len([s for s in self.sent if "dropped" in s]), 1)
         self.assertEqual((self.disk()[0].get("fix_due"), self.disk()[0].get("fix_due_note")), (None, None))
         self.popen.assert_not_called()
