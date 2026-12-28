@@ -1,4 +1,4 @@
-"""The combined local-reader setting (M-69, M-72) and its opt-in arms (ADR-0166): lean computed facts, a class checklist, comment-tolerant quotes; M-19's quote rule, removed-line quotes, kept removed-only pack entries; off unless LLMORCH_LOCAL_READER_COMBINED=1."""
+"""The combined local-reader setting (M-69, M-72) and its opt-in arms (ADR-0166): lean computed facts, a class checklist, comment-tolerant quotes; M-19's quote rule, removed-line quotes, kept removed-only pack entries, question 2 without its plain-claim clause (M-82); off unless LLMORCH_LOCAL_READER_COMBINED=1."""
 
 import os
 
@@ -10,7 +10,11 @@ REMOVED_LINE_QUOTES = ENABLED and os.environ.get(REMOVED_LINES_ENV, "") == "1"
 KEEP_REMOVED_PACK = ENABLED and os.environ.get(KEEP_REMOVED_PACK_ENV, "") == "1"
 REMOVED_LINES_SUFFIX = "+removed-lines1"
 KEEP_REMOVED_PACK_SUFFIX = "+keep-removed1"
-PROMPT_SUFFIX_TEXT = ("+combined6" + (REMOVED_LINES_SUFFIX if REMOVED_LINE_QUOTES else "")
+HEDGE_BAN_OFF_ENV = "LLMORCH_LOCAL_READER_HEDGE_BAN_OFF"
+HEDGE_BAN_OFF = ENABLED and os.environ.get(HEDGE_BAN_OFF_ENV, "") == "1"
+HEDGE_BAN_OFF_SUFFIX = "+hedge-ban-off1"
+PROMPT_SUFFIX_TEXT = ("+combined6" + (HEDGE_BAN_OFF_SUFFIX if HEDGE_BAN_OFF else "")
+                      + (REMOVED_LINES_SUFFIX if REMOVED_LINE_QUOTES else "")
                       + (KEEP_REMOVED_PACK_SUFFIX if KEEP_REMOVED_PACK else ""))
 PACK_FORMAT = "f11-diff-facts-lean-flow-unread-base" + (KEEP_REMOVED_PACK_SUFFIX if KEEP_REMOVED_PACK else "")
 JUDGE_SUFFIX = REMOVED_LINES_SUFFIX if REMOVED_LINE_QUOTES else ""
@@ -32,6 +36,8 @@ Ask these five questions of the changed code. Report a defect as a blocker only 
 3. Started before owned: where a worker, session or callback is started on one thread for an owner that lives on another, can the owner be destroyed before it has taken the worker over, leaving the worker running against a freed owner?
 4. Total that never resets (DIFF FACTS "running total against a cap"): once the total reaches the cap, is every later item dropped until the total is set to 0 again, including the code that would report the drops?
 5. Length from input (DIFF FACTS "unchecked length"): can that length make the read or copy run past the fixed-size buffer?"""
+PLAIN_CLAIM_CLAUSE = (", so state a defect here plainly, as what the code does with the count under an error status, "
+                      "with no potentially, may, might or could")
 
 
 REMOVAL_ENV = "LLMORCH_LOCAL_READER_REMOVAL_QUOTES"
@@ -81,5 +87,14 @@ def quote_rule(reviewer: str) -> str:
     return reviewer
 
 
+def checklist() -> str:
+    """The class checklist; with the hedge-ban-off setting (M-82), question 2 without its plain-claim clause and nothing else changed."""
+    if not HEDGE_BAN_OFF:
+        return CHECKLIST
+    if CHECKLIST.count(PLAIN_CLAIM_CLAUSE) != 1:
+        raise ValueError(f"{HEDGE_BAN_OFF_ENV}=1 needs the plain-claim clause once in the checklist")
+    return CHECKLIST.replace(PLAIN_CLAIM_CLAUSE, "")
+
+
 def addendum() -> str:
-    return "\n\n" + CHECKLIST if ENABLED else ""
+    return "\n\n" + checklist() if ENABLED else ""

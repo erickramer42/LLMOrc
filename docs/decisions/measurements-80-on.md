@@ -11,6 +11,7 @@ decided 2026-12-26; it replaces the two proposals in the pull request bodies of 
 quotes and a kept removed-only pack), which were never registered, so neither has an entry (M-77 is the fixed-label drop test; no M-78
 entry exists). No sample yet.
 Registered: d4374dcbc4ca97672443d5f9198ea39da0aa69d6
+Amended: 6badb08be0460f7c7d39b73a68d0ed71226b2bfa
 Amended: pending
 
 Question: on corpus v2, does either of two quote changes lift the combined local reader's stored recall over a control run in the same
@@ -34,7 +35,9 @@ All three at one dev commit, the one the run starts from, after #302 and #306 ar
 apart from the arm's own label, across arms: prompt `v11.4-marked-intent+combined6` with the arm's suffix, pack
 `f11-diff-facts-lean-flow-unread-base`, judge `j37-comment-state-hosted-refuted` with arm A's suffix; checked from each record's
 metadata, and a record at another version is not kept. The rest as M-76: `LLMORCH_PACK_FACTS_REPO` naming the Havne clone, gates G1+G2,
-the M-41 first stage, hosted check off, laguna-xs-2.1, each kept record showing `files_read` above 0.
+the M-41 first stage, hosted check off, laguna-xs-2.1, each kept record showing `files_read` above 0. Every arm, the control too, reads
+through `laguna-xs-2.1-t4`, the same model at 4 CPU threads (amendment 2026-12-28, before any sample;
+[M-79](measurements-70-71.md#m-79-a-screen-of-sixteen-local-reviewer-models-on-corpus-v2) has the reason and the speeds).
 
 Order: interleaved by fixture, so a window that closes early leaves the arms matched by fixture. Per fixture, the 5 first attempts of the
 control, then of the removal-quotes arm, then of arm A. Cost: 135 reads at M-72's median of 75 s is about 2.8 h of GPU;
