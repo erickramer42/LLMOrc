@@ -431,6 +431,22 @@ def _add_report_commands(sub) -> None:
     tt.add_argument("--warn-turns", type=int, metavar="N", help="count the tasks that ran more than N turns (default: the project's first "
                                                                 "coordination.context_warn threshold)")
     tt.add_argument("--quality", action="store_true", help="add pushes and red CI runs of each task's branch (reads gh)")
+    oc = sub.add_parser("outcome-report", help="One page of quality, time and tokens per merged pull request for a window, no model: "
+                                               "start to merge split into model, build, queue and wait; cost and tokens per merged "
+                                               "item for jobs and for main checkout sessions; fix rounds and what started them; "
+                                               "fix commits by scope; candidate escapes; refused commands by rule id; the exit-2 share; "
+                                               "a part that cannot be read says so, never zero. The row is stored and the next run prints the change")
+    oc.add_argument("--project", help="the projects.json project with a dispatch block and a github repository (default: the one with github)")
+    oc.add_argument("--since", metavar="TIME", default="7d", help="the window's start: YYYY-MM-DD, 'YYYY-MM-DD HH:MM' or Nd for N days back (default 7d)")
+    oc.add_argument("--until", metavar="TIME", help="the window's end, same forms (default: now)")
+    oc.add_argument("--base", metavar="BRANCH", help="the branch merged pull requests and commits are read from (default: the dispatch block's trunk)")
+    oc.add_argument("--repo", metavar="DIR", help="the checkout git reads run in (default: the dispatch block's repo)")
+    oc.add_argument("--transcripts", metavar="DIR", help="the folder of the main checkout's session transcripts (default: the client's folder for the project's root path)")
+    oc.add_argument("--store", metavar="FILE", help="the JSON rows file (default: outcome_report/<project>.jsonl under the records folder)")
+    oc.add_argument("--no-store", action="store_true", help="print only: store no row")
+    oc.add_argument("--install", action="store_true", help="print the weekly job (task XML, a systemd user timer with a crontab line, or a launchd plist), run nothing; with --apply, register it on this machine")
+    oc.add_argument("--apply", action="store_true", help="with --install: register the weekly job on this machine")
+    oc.add_argument("--os", choices=("windows", "linux", "macos"), help="with --install: the target OS (default: this one)")
     rc = sub.add_parser("rule-check", help="A deterministic check for a rule the agent docs only state in prose, run "
                                            "on a checkout with no model: list names them, all runs each, exit 1 "
                                            "on a finding (each line names the fix)")
