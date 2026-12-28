@@ -333,7 +333,8 @@ def _kept(cfg: Config, hub: Hub, rec: dict, changes: dict, tree: Path, run: Call
     request a round that ended at one of KEEPS is stopped on that work, its pull request disarmed first when it was armed
     (a safety job's is never disarmed or continued, a person sees it), so the next fill continues a non-safety one there
     once; the worktree is locked either way. A question keeps
-    its worktree locked, and a reused or taken worktree left clean is unlocked."""
+    its worktree locked, and a reused or taken worktree left clean is unlocked; a job the stop-writes switch stopped keeps
+    its worktree locked, clean or not."""
     out: dict = {}
     wip = dispatch_wip.save(cfg, rec, changes, tree, run)
     changes.update(wip)
@@ -359,7 +360,14 @@ def _kept(cfg: Config, hub: Hub, rec: dict, changes: dict, tree: Path, run: Call
         dispatch_job.keep_worktree(cfg, tree, run)
     elif (rec.get("retry") == "reuse" or rec.get("kept_work")) and not dispatch_job.dirty(tree, run):
         dispatch_job.release_worktree(cfg, tree, run)
+    if changes.get("stopped_by") == dispatch_budget.SWITCH_BY:
+        dispatch_job.keep_worktree(cfg, tree, run)
     return {**wip, **out}
+
+
+def switch_of(cfg: Config) -> Callable[[], Optional[str]]:
+    """The job's read of its project's stop-writes switch: the reason while it is on, else None (ADR-0103)."""
+    return lambda: stop_writes.reason(project=cfg.project, repo=cfg.github)
 
 
 def _left(cfg: Config, hub: Hub, rec: dict, iso, client, tree: Path, run: Callable) -> Optional[dict]:
@@ -458,8 +466,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
         iso = dispatch_iso.Isolate(cfg, rec, tree, popen, dispatch_budget.kill_tree, run) if cfg.run_in else None
         client = dispatch_job.run_client(cfg, rec, rec["lane"], tree, text, log, files, contain=contain,
                                          on_start=lambda pid: rec.update(client_pid=pid), waiting=dispatch_gate.probe(proj, str(tree)),
-                                         pause=pause, switch=lambda: stop_writes.reason(project=cfg.project, repo=cfg.github),
-                                         **(iso.client_args() if iso else {"popen": popen}))
+                                         pause=pause, switch=switch_of(cfg), **(iso.client_args() if iso else {"popen": popen}))
         dispatch_job.restore_mutants(tree)
         tokens, cache, cost, done = dispatch_job.usage(log)
         changes = {"tokens": max(tokens, client.tokens), "cache_read_tokens": max(cache, client.cache_read), "cost": cost}
@@ -494,8 +501,6 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
                 changes["note"] = dispatch_done.no_pull_hint(cfg, rec, pushed, tree, run)
         if tree and not left:
             changes.update(_kept(cfg, hub, rec, changes, tree, run))
-        if tree and changes.get("stopped_by") == dispatch_budget.SWITCH_BY:
-            dispatch_job.keep_worktree(cfg, tree, run)
     except (dispatch_job.Transient, OSError) as exc:
         changes = {"state": "blocked", "note": f"the job could not run: {exc}", "transient": True}
     except dispatch_prepare.Stale as exc:

@@ -12,3 +12,15 @@ python -m tasks dispatch prune --project <name> [--apply]   # the dry run of the
 python -m tasks dispatch resume-lost --project <name> [--install [--os windows|linux|macos] [--apply]]   # each running job whose runner died marked lost, then each lost job whose runner died, not on its own error, resumed in its own worktree on its own branch, at most dispatch.resume_max times (default 2) over the item's whole lineage, before the one retry; fill and the retry pass at an event run the same pass (ADR-0143); --install prints its job two minutes after logon, below, and runs nothing (`--apply` registers it)
 python -m tasks dispatch resume-lost --project <name> --install [--os <os>] [--apply]   # llmorch dispatch-resume <name>, two minutes after logon
 ```
+
+## Emergency stop drill
+
+Dry mode changes nothing; run it to see what a real stop would reach (ADR-0103):
+
+```sh
+python -m tasks stop-writes on --disarm --dry-run --reason drill   # the jobs the switch ends, the pull requests it disarms
+python -m tasks dispatch stop --all --why drill --dry-run          # the jobs a direct stop ends, over every project
+python -m tasks stop-writes status                                 # still "no switch is set"
+```
+
+For a real stop drop `--dry-run`: `on --disarm` sets the switch, each runner ends its job within a poll and keeps the work, and each pull request still armed is named. `stop-writes off` lists the stopped jobs and the command that resumes each. `commit-freeze` stays the planned hold of scheduled commits and pull requests.

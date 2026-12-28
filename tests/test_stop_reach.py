@@ -32,7 +32,7 @@ from tasks.dispatch_config import DispatchError  # noqa: E402
 from tasks.dispatch_env import Files  # noqa: E402
 from tests.dispatch_fakes import FakeClient, FakeHub, assistant, completed, make_config  # noqa: E402
 
-SH = shutil.which("sh")
+SH = shutil.which("sh") or "sh"
 WHY = "STOP_WRITES is set: drill"
 
 
@@ -85,6 +85,19 @@ class RunnerEndsAtTheSwitch(Case):
         records = dispatch_state.read_all(self.cfg.state_dir)
         self.assertEqual((dispatch_retry.faulted(records), dispatch_retry.paused(records)), ([], []))
 
+    def test_a_switch_stop_keeps_its_worktree_locked_when_clean(self):
+        calls = []
+
+        def run(argv, **kw):
+            calls.append(argv)
+            return completed("")
+
+        rec = self.put(kind="fix", pr=7, worktree=str(self.root))
+        changes = {"state": "stopped", "stop": dispatch_stop.STOP, "stopped_by": dispatch_budget.SWITCH_BY, "pr": 7}
+        with mock.patch.object(dispatch_run.dispatch_strand, "push", return_value={}):
+            dispatch_run._kept(self.cfg, FakeHub(), rec, changes, self.root, run)
+        self.assertTrue(any(a[3:5] == ["worktree", "lock"] for a in calls), calls)
+
     def test_the_job_reads_its_projects_switch(self):
         seen = {}
 
@@ -109,7 +122,6 @@ class RunnerEndsAtTheSwitch(Case):
         self.assertEqual(seen["switch"](), "STOP_WRITES.demo is set: drill")
 
 
-@unittest.skipUnless(SH, "needs sh")
 class PushGuard(Case):
     def push(self, files):
         for name in list(self.records.iterdir()):
