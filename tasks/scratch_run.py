@@ -24,14 +24,20 @@ SCRATCH_NOTE = ("Your scratch folder is {dir}. To run a script of your own, writ
                 "pr-review or tribunal is denied as a live model run, and no cd or git goes into the main checkout.")
 PR_NOTE = (" Write the pull request text with the Write tool to {tree}/{body} (untracked; the runner ignores it) and open the "
            "pull request with gh pr create --body-file {tree}/{body}, never an inline --body.")
+PR_NOTE_GATED = (" Write the pull request text with the Write tool to {tree}/{body} (untracked; the runner ignores it) and open the "
+                 "pull request with python {root}/agent_tools pr-create --repo {tree} --title \"<type(scope): verb ...>\" --body-file "
+                 "{tree}/{body} -- --draft --base <branch>; change its text later with pr-create --edit [N] and the same flags: gh pr create "
+                 "and gh pr edit are denied, and pr-create refuses a text the PR text workflow would (first-person narration, a "
+                 "changed command-line file with no doc and no Docs: none line), naming the line and the fix, before anything posts.")
 
 
-def note(tree: Path, opens_pr: bool = True, root: Optional[str] = None) -> str:
+def note(tree: Path, opens_pr: bool = True, root: Optional[str] = None, gated: bool = False) -> str:
     """The brief's line on the job's scratch folder (made empty here): where a script and a parent-check worktree go, the
     command that runs a script, and the calls the hook refuses that the job would otherwise try; with opens_pr, how the job
-    writes its pull request text (a safety, batch or fix job's runner opens none, or the pull request is already open)."""
+    writes its pull request text (a safety, batch or fix job's runner opens none, or the pull request is already open); with
+    gated, it opens and edits the pull request through agent_tools pr-create, as the job's deny rules require."""
     fields = {"dir": prepare(tree).as_posix(), "root": root or REPO_ROOT.as_posix(), "tree": tree.as_posix(), "body": BODY_FILE}
-    return (SCRATCH_NOTE + (PR_NOTE if opens_pr else "")).format(**fields)
+    return (SCRATCH_NOTE + ((PR_NOTE_GATED if gated else PR_NOTE) if opens_pr else "")).format(**fields)
 
 
 def folder(tree: Path) -> Path:

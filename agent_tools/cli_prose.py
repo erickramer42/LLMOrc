@@ -74,14 +74,15 @@ def prose_check_command(args) -> int:
 
 
 def pr_create_command(args) -> int:
-    """Exit 0 when gh opened the pull request, 1 when a rule refused it or gh failed, 2 when the body cannot be read."""
+    """Exit 0 when gh opened (or with --edit, edited) the pull request, 1 when a rule refused it or gh failed, 2 when the body cannot be read."""
     try:
         body = sys.stdin.read() if args.body_file == "-" else open(args.body_file, encoding="utf-8").read()
     except OSError as exc:
         print(f"cannot read {args.body_file}: {exc.strerror}", file=sys.stderr)
         return 2
     try:
-        return pr_create.create(args.repo, args.title, body, [a for a in args.gh_args if a != "--"])
+        return pr_create.create(args.repo, args.title, body, [a for a in args.gh_args if a != "--"],
+                                edit=getattr(args, "edit", None))
     except prose_tells.ProseError as exc:
         print(f"cannot check prose: {exc}", file=sys.stderr)
         return 2
