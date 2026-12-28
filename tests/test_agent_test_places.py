@@ -557,9 +557,16 @@ class IgnoreTests(unittest.TestCase):
         found = test_places.process_times(["a-very-long-server"], self.proc, False)
         self.assertEqual(found, {(14, "7"): 100.0})
 
-    @unittest.skipUnless(os.name == "nt", "the Windows reader")
-    def test_the_windows_reader_finds_this_process(self):
-        names = [Path(sys.executable).name, Path(getattr(sys, "_base_executable", sys.executable)).name]
+    def test_the_machines_reader_finds_this_process_and_finds_nothing_where_none_reads(self):
+        own = Path("/proc/self/stat")
+        if os.name == "nt":
+            names = [Path(sys.executable).name, Path(getattr(sys, "_base_executable", sys.executable)).name]
+        elif own.exists():
+            text = own.read_text(encoding="utf-8")
+            names = [text[text.index("(") + 1:text.rindex(")")]]
+        else:
+            self.assertEqual(test_places.process_times([Path(sys.executable).name]), {})
+            return
         found = test_places.process_times(names)
         mine = [used for (pid, _), used in found.items() if pid == os.getpid()]
         self.assertEqual(len(mine), 1, found)
