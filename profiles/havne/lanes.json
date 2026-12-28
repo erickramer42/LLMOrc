@@ -28,7 +28,7 @@
   "board": {
     "file": "../havne-state/coordination.md",
     "section": "## Sessions",
-    "max_lines": 60,
+    "max_lines": 40,
     "max_line_chars": 400,
     "max_bytes": 6000,
     "headings": [
@@ -316,7 +316,7 @@
         },
         "tests": {
           "count": 2,
-          "min_idle_pct": 40,
+          "min_idle_pct": 25,
           "settle_s": 20,
           "env": {
             "HAVNE_SETTINGS_DIR": "{turn_tmp}/settings",
