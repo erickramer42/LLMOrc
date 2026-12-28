@@ -2,6 +2,7 @@
 
 import clean_env  # noqa: F401  # isort: skip
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -245,6 +246,37 @@ class RoundEnd(Base):
         self.assertEqual(dispatch_preread.post(self.cfg, rec, refuse, lambda key, text: "noted"),
                          "not posted: #7 has had its extra round")
 
+    def test_a_post_from_a_stale_record_keeps_the_newer_one_on_disk_and_sends_nothing_once_it_merged(self):
+        rec = self.job(pre_read={"state": "findings", "findings": [finding()], "model": "fable", "head": HEAD, "cost": 0.3})
+        dispatch_state.write(self.cfg.state_dir, dict(rec, state="merged", merged_at="now"))
+        sent = []
+        self.assertIsNone(dispatch_preread.post(self.cfg, rec, sent.append, lambda key, text: sent.append(key)))
+        kept = dispatch_state.for_pr(dispatch_state.read_all(self.cfg.state_dir), 7)
+        self.assertEqual((sent, kept["state"], kept["merged_at"]), ([], "merged", "now"))
+
+    def test_a_failed_send_is_not_marked_posted_and_the_next_post_sends_it_once(self):
+        rec = self.job(pre_read={"state": "findings", "findings": [finding()], "model": "fable", "head": HEAD, "cost": 0.3})
+
+        def refuse(text):
+            raise DispatchError("the hub is down")
+        self.assertEqual(dispatch_preread.post(self.cfg, rec, refuse, lambda key, text: "noted"), "not posted: the hub is down")
+        kept = dispatch_state.for_pr(dispatch_state.read_all(self.cfg.state_dir), 7)["pre_read"]
+        self.assertEqual(("posted" in kept, "sending" in kept, kept["post"]), (False, False, "not posted: the hub is down"))
+        sent = []
+        said = dispatch_preread.post(self.cfg, rec, lambda text: sent.append(text) or "fix job 1 for #7 started", print)
+        self.assertEqual((said, len(sent)), ("fix job 1 for #7 started", 1))
+        self.assertIn("posted", dispatch_state.for_pr(dispatch_state.read_all(self.cfg.state_dir), 7)["pre_read"])
+        self.assertIsNone(dispatch_preread.post(self.cfg, rec, sent.append, print))
+        self.assertEqual(len(sent), 1)
+
+    def test_a_send_another_live_process_has_claimed_is_not_sent_again(self):
+        got = {"state": "findings", "findings": [finding()], "model": "fable", "head": HEAD, "cost": 0.3,
+               "sending": {"pid": os.getpid(), "at": dispatch_state.stamp()}}
+        rec = self.job(pre_read=got)
+        sent = []
+        self.assertIsNone(dispatch_preread.post(self.cfg, rec, sent.append, print))
+        self.assertEqual(sent, [])
+
     def test_the_note_round_is_the_dispatchers_in_m68(self):
         fix = dispatch_state.new_record("x", "fix", "t", "sonnet", "high", False, None, 1)
         fix.update(owner_note="n", started_by=dispatch_preread.BY)
@@ -275,6 +307,19 @@ class ByHand(Base):
         kept = dispatch_state.for_pr(dispatch_state.read_all(self.cfg.state_dir), 7)["pre_read"]
         self.assertEqual(set(kept) - {"posted", "post"}, RECORD_KEYS)
         self.assertEqual(out[-1], "#7: fix job 1 for #7 started")
+
+    def test_a_merge_written_during_the_read_stays_and_no_note_goes_out(self):
+        rec = self.job()
+        inner = FakeClient(answer([finding()]))
+
+        def client(*args):
+            dispatch_state.write(self.cfg.state_dir, dict(rec, state="merged", merged_at="now"))
+            return inner(*args)
+        sent = []
+        dispatch.pre_read(self.cfg, 7, [].append, run=git_run(), client=client, fix=sent.append,
+                          tell=lambda key, text: sent.append(key))
+        kept = dispatch_state.for_pr(dispatch_state.read_all(self.cfg.state_dir), 7)
+        self.assertEqual((kept["state"], kept["merged_at"], kept["pre_read"]["state"], sent), ("merged", "now", "findings", []))
 
     def test_no_block_or_no_round_refuses(self):
         with self.assertRaises(DispatchError):

@@ -85,6 +85,32 @@ class Late(unittest.TestCase):
         self.assertIn("still running", said[-1])
         self.assertTrue(records)
 
+    def late_note(self, *found):
+        said = []
+        with mock.patch("tasks.dispatch._pull_job", side_effect=list(found)), \
+                mock.patch("tasks.dispatch_end.others", return_value=[]), \
+                mock.patch("tasks.dispatch_end.handle", return_value={}), \
+                mock.patch("tasks.dispatch_run.start_fix", return_value="fix job 2 for #7 started") as start:
+            code = dispatch.handle_pull(self.cfg, 7, said.append, hub=FakeHub(raw_pull(branch="dispatch/x")),
+                                        notify=lambda key, text: text, extra={"only": [], "note": "late fact"}, asked=True)
+        return code, said, start
+
+    def test_a_note_that_comes_as_the_job_ends_starts_the_round_with_it(self):
+        ended = dict(self.rec, state="draft", head="a" * 40)
+        dispatch_state.write(self.cfg.state_dir, ended)
+        code, said, start = self.late_note(dict(self.rec), ended)
+        self.assertEqual((code, said[-1]), (0, "fix job 2 for #7 started"))
+        start.assert_called_once()
+        self.assertEqual(start.call_args.args[7]["note"], "late fact")
+        self.assertNotIn("late_notes", self.stored())
+
+    def test_a_note_that_cannot_be_kept_says_so_and_fails(self):
+        dispatch_state.write(self.cfg.state_dir, dict(self.rec, state="draft"))
+        code, said, start = self.late_note(dict(self.rec), dict(self.rec))
+        self.assertEqual(code, 1)
+        self.assertIn("the note was not kept", said[-1])
+        start.assert_not_called()
+
     def _ended(self, state, **fields):
         dispatch_retry.answer(self.cfg, "x", "use the lock", [self.rec], self.popen)
         return dict(self.stored(), state=state, **fields)

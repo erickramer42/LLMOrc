@@ -1,5 +1,6 @@
 """`dispatch hold-text <batch> --body-file F [--title T]`: a person's reworded pull request text for a batch whose own text the prose rules hold. It is checked by the same rules at the command, kept beside fill-holds.json until the next fill opens the pull request with it, and dropped once the pull request is open."""
 
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -40,20 +41,22 @@ def get(cfg: Config, batch: str) -> Optional[dict]:
     return read(cfg).get(batch)
 
 
+def _drop(cfg: Config, gone: Callable[[str], bool]) -> None:
+    """Drops each kept text whose batch `gone` names, under the lock, so a text a person keeps meanwhile stays."""
+    with contextlib.suppress(OSError), dispatch_fill_holds.locked(path(cfg)):
+        texts = read(cfg)
+        left = {k: v for k, v in texts.items() if not gone(k)}
+        if left != texts:
+            _write(cfg, left)
+
+
 def drop(cfg: Config, batch: str) -> None:
-    texts = read(cfg)
-    if texts.pop(batch, None) is not None:
-        try:
-            _write(cfg, texts)
-        except OSError:
-            pass
+    _drop(cfg, lambda b: b == batch)
 
 
 def drop_except(cfg: Config, keep: frozenset) -> None:
     """Drops each kept text whose batch is not one still closing (keep): its pull request opened or the batch is gone."""
-    for batch in read(cfg):
-        if batch not in keep:
-            drop(cfg, batch)
+    _drop(cfg, lambda b: b not in keep)
 
 
 def lines(cfg: Config) -> List[str]:
@@ -73,9 +76,10 @@ def keep(cfg: Config, batch: str, body: str, title: Optional[str], say: Say) -> 
     except dispatch_hub.TextHeld as held:
         shown = "; ".join(f"{where} line {f.line} {f.rule}: {f.text.strip()[:80]}" for where, f in held.findings[:5])
         raise DispatchError(f"batch {batch}: the text rules refuse this text, nothing kept: {len(held.findings)} findings: {shown}") from held
-    texts = read(cfg)
-    texts[batch] = {"body": body, "title": title or None, "since": dispatch_state.stamp()}
-    _write(cfg, texts)
+    with dispatch_fill_holds.locked(path(cfg)):
+        texts = read(cfg)
+        texts[batch] = {"body": body, "title": title or None, "since": dispatch_state.stamp()}
+        _write(cfg, texts)
     say(f"batch {batch}: the text is kept; the next fill opens its pull request with it")
 
 

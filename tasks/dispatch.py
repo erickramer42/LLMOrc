@@ -443,8 +443,10 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
 
 
 def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, notify=None, popen=subprocess.Popen,
-                extra: Optional[dict] = None, asked: bool = False, dry: bool = False) -> int:
+                extra: Optional[dict] = None, asked: bool = False, dry: bool = False, *, again: bool = False) -> int:
     """The event handler for a job pull request: settle it, or start its fix job; 1 when it is not a job's.
+    A note for a job that still runs waits for its next round (dispatch_late); when the job ends as the note comes, the
+    record is read again (again) and the note goes to the round that ended, and when it cannot be kept either way, 1.
     dry (`fix --dry-run`) says what would start and starts and writes nothing.
     extra (only, note) is a person's one round past fix_rounds. asked is `dispatch fix` itself, which takes the pull request
     of any ended job: a fix round when it has trouble or a note, else the record takes the pull request's state, and a head
@@ -460,9 +462,16 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
     if rec is None:
         return 1
     if rec["state"] == "running":
-        kept = dispatch_late.add(cfg, rec, extra["note"]) if extra and extra["note"] and not dry else ""
-        say(f"#{number}: its job is still running" + (f"; {kept}" if kept else ""))
-        return 0
+        noted = bool(extra and extra["note"] and not dry)
+        kept = dispatch_late.add(cfg, rec, extra["note"]) if noted else ""
+        if kept or not noted:
+            say(f"#{number}: its job is still running" + (f"; {kept}" if kept else ""))
+            return 0
+        if not again:
+            # trap: the job ended between the read above and the add, so the record is read again and the note goes to the round
+            return handle_pull(cfg, number, say, hub, notify, popen, extra, asked, dry, again=True)
+        say(f"#{number}: the note was not kept: its job ended as the note came; run the command again")
+        return 1
     spent = rec["state"] == "blocked" and dispatch_retry.retried(records, rec)
     if dry and not spent and any(r is rec for r in dispatch_retry.faulted(records)):
         say(f"#{number}: dry run: would recover the faulted job, nothing started")
@@ -757,8 +766,7 @@ def pre_read(cfg: Config, number: int, say: Say, dry: bool = False, run: Callabl
         if got["state"] == dispatch_preread.FINDINGS:
             say(dispatch_preread.note(got["findings"], got["model"], got["head"]))
         return 0
-    rec["pre_read"] = got
-    dispatch_state.write(cfg.state_dir, rec)
+    dispatch_preread.keep(cfg, rec, got)
     said = dispatch_preread.post(cfg, rec, fix or (lambda note: pre_fix(cfg, number, note)), tell or notifier(cfg))
     if said:
         say(f"#{number}: {said}")
