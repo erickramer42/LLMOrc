@@ -68,11 +68,13 @@ def _json(text: str) -> object:
 
 def parse(reply: str) -> Optional[List[str]]:
     """The nits a reply lists, each as a string, or None when it holds no JSON list: the whole reply when it is JSON
-    (an object is no list), else the span from its first `[` to its last `]` (a fenced or prefaced list)."""
+    (an object is no list), else the span from its first `[` to its last `]` (a fenced or prefaced list). An item
+    that is no string is kept as its JSON text with non-ASCII characters as they are, so a quoted UI string still
+    matches its diff line."""
     text = reply.strip()
     found = _json(text)
     if found is _NOT_JSON and "[" in text and "]" in text:
         found = _json(text[text.index("["):text.rindex("]") + 1])
     if not isinstance(found, list):
         return None
-    return [x if isinstance(x, str) else json.dumps(x) for x in found]
+    return [x if isinstance(x, str) else json.dumps(x, ensure_ascii=False) for x in found]

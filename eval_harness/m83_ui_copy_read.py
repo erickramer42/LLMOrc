@@ -13,11 +13,12 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from eval_harness import m67_ui_copy as m67
 from eval_harness.common import read_input
-from llmorch import ui_copy_read
+from llmorch import gpu_guard, ui_copy_read
 
 REGISTRATION = "d414fbd"
 OUT = m67.FIXTURES / "m83_runs.jsonl"
-RECORDS = m67.REPO_ROOT / "coach_artifacts"
+ROOT = m67.REPO_ROOT
+RECORDS = ROOT / "coach_artifacts"
 MODEL = "laguna-xs-2.1"
 ARM = ui_copy_read.LABEL
 SETS = ("seeded", "clean", "real")
@@ -60,15 +61,29 @@ def units(repo: Optional[str], fetch: m67.Fetch = m67.git_diff, globs: Optional[
     return out
 
 
-def read(unit: dict, measure: Measure, now: Callable[[], datetime], records: Path) -> dict:
+def record_ref(path: Path) -> str:
+    """A record's path as a row keeps it: relative to the repository root when under it, as M-75's rows, else as
+    given."""
+    try:
+        return str(path.relative_to(ROOT))
+    except ValueError:
+        return str(path)
+
+
+def read(unit: dict, measure: Measure, now: Callable[[], datetime], records: Path) -> Optional[dict]:
     """One row: up to ATTEMPTS calls while the window is open, a refused (no JSON list) or failed (no reply) call
-    retried; the record keeps the prompt and every reply."""
+    retried; the record keeps the prompt and every reply. None, with no record, once the GPU guard has closed the
+    window: a call then fails at once without the model."""
     system, user = ui_copy_read.SYSTEM, unit["diff"]
     calls, nits, status = [], None, "failed"
     for attempt in range(ATTEMPTS):
         if attempt and not m67.in_window(now()):
             break
+        if gpu_guard.closed():
+            return None
         reply, info = measure(system, user)
+        if info.get("error") and gpu_guard.closed():
+            return None
         calls.append({"attempt": attempt, "reply": reply, "info": info})
         nits = None if info.get("error") else ui_copy_read.parse(reply)
         if nits is not None:
@@ -82,7 +97,7 @@ def read(unit: dict, measure: Measure, now: Callable[[], datetime], records: Pat
                     encoding="utf-8")
     items = nits or []
     walls = [c["info"].get("wall_s") for c in calls if c["info"].get("wall_s") is not None]
-    return {"arm": ARM, "set": unit["set"], "id": unit["id"], "run": 1, "record_path": str(path), "status": status,
+    return {"arm": ARM, "set": unit["set"], "id": unit["id"], "run": 1, "record_path": record_ref(path), "status": status,
             "items": items, "cites": m67.cited_lines(items, user) if items else [], "bugs": [],
             "prompt_version": ARM, "attempts": len(calls), "wall_s": round(sum(walls), 1) if walls else None}
 
@@ -91,13 +106,14 @@ def run(out: Path, repo: Optional[str], measure: Measure, now: Callable[[], date
         fetch: m67.Fetch = m67.git_diff, frame: Callable[[], object] = contextlib.nullcontext,
         dry_run: bool = False, records: Path = RECORDS) -> dict:
     """Appends one row per diff with no usable row yet (a refused or failed one is read again); stops when the 23:00
-    to 04:00 window closes. A dry run reads nothing and may run any time."""
+    to 04:00 window closes, or when the GPU guard closes it (a queued build or the run limit), with its reason in
+    gpu_closed and no row for the diff it stopped on. A dry run reads nothing and may run any time."""
     if not dry_run and not m67.in_window(now()):
         raise SystemExit("ERROR: outside the 23:00 to 04:00 window; run again then")
     have = m67.done_keys(m67.read_rows(out))
     todo = [u for u in units(repo, fetch) if (ARM, u["set"], u["id"], 1) not in have]
     summary = {"reads": len(todo) + sum(k[0] == ARM for k in have), "left": len(todo), "written": 0,
-               "stopped_at_window_end": False}
+               "stopped_at_window_end": False, "gpu_closed": None}
     if dry_run:
         return summary
     with frame():
@@ -106,6 +122,9 @@ def run(out: Path, repo: Optional[str], measure: Measure, now: Callable[[], date
                 summary["stopped_at_window_end"] = True
                 break
             row = read(unit, measure, now, records)
+            if row is None:
+                summary["gpu_closed"] = gpu_guard.closed()
+                break
             with out.open("a", encoding="utf-8", newline="\n") as fh:
                 fh.write(json.dumps(row) + "\n")
             summary["written"] += 1

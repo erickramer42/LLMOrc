@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
+from unittest import mock
 
 TESTS = Path(__file__).resolve().parent
 for p in (TESTS.parent, TESTS):
@@ -18,7 +19,7 @@ for p in (TESTS.parent, TESTS):
 
 from eval_harness import m67_ui_copy as m67  # noqa: E402
 from eval_harness import m83_ui_copy_read as m83  # noqa: E402
-from llmorch import profiles, ui_copy_prompt, ui_copy_read  # noqa: E402
+from llmorch import gpu_guard, profiles, ui_copy_prompt, ui_copy_read  # noqa: E402
 
 ROOT = TESTS.parent
 NIGHT = datetime(2026, 12, 28, 23, 30)
@@ -94,7 +95,8 @@ class PromptTests(unittest.TestCase):
 
     def test_a_reply_parses_to_its_list_of_strings_or_none(self):
         cases = [('["a", "b"]', ["a", "b"]), ("[]", []), ('```json\n["a"]\n```', ["a"]),
-                 ('Here: ["a"].', ["a"]), ('[{"nit": "a"}]', ['{"nit": "a"}']), ('{"nits": ["a"]}', None),
+                 ('Here: ["a"].', ["a"]), ('[{"nit": "a"}]', ['{"nit": "a"}']),
+                 ('[{"nit": "Café ✓"}]', ['{"nit": "Café ✓"}']), ('{"nits": ["a"]}', None),
                  ("no nits", None), ("", None), ("[not json]", None)]
         for reply, want in cases:
             self.assertEqual(ui_copy_read.parse(reply), want, reply)
@@ -154,8 +156,8 @@ class RunTests(unittest.TestCase):
             return reply, {"error": error, "wall_s": 2.0}
         return measure
 
-    def go(self, measure, now=lambda: NIGHT):
-        return m83.run(self.out, "repo", measure, now, fetch, records=self.dir / "records")
+    def go(self, measure, now=lambda: NIGHT, records=None):
+        return m83.run(self.out, "repo", measure, now, fetch, records=records or self.dir / "records")
 
     def test_a_fake_run_writes_67_rows_in_m75s_form(self):
         got = self.go(self.model())
@@ -199,6 +201,34 @@ class RunTests(unittest.TestCase):
     def test_a_failed_call_is_failed_not_refused(self):
         self.go(self.model(error="timeout after 1800s"))
         self.assertEqual({r["status"] for r in m67.read_rows(self.out)}, {"failed"})
+
+    def test_a_closed_gpu_window_stops_the_run_with_no_row_for_the_diff_it_stopped_on(self):
+        self.addCleanup(gpu_guard.reset)
+
+        def measure(system, user):
+            self.calls.append(user)
+            if len(self.calls) < 5:
+                return "[]", {"error": None, "wall_s": 2.0}
+            gpu_guard.close("a build was queued")
+            return "", {"error": f"GPU window closed: {gpu_guard.closed()}"}
+        got = self.go(measure)
+        self.assertEqual((got["written"], got["gpu_closed"], got["stopped_at_window_end"]),
+                         (4, "a build was queued", False))
+        self.assertEqual(len(self.calls), 5)
+        self.assertEqual([r["status"] for r in m67.read_rows(self.out)], ["first"] * 4)
+        self.assertEqual(len(list((self.dir / "records").iterdir())), 4)
+        got = self.go(self.model())
+        self.assertEqual((got["written"], got["gpu_closed"]), (0, "a build was queued"))
+        self.assertEqual(len(self.calls), 5)
+
+    def test_a_row_keeps_a_record_under_the_repository_relative(self):
+        with mock.patch.object(m83, "ROOT", self.dir):
+            self.go(self.model(), records=self.dir / "coach_artifacts")
+        row = m67.read_rows(self.out)[0]
+        self.assertFalse(Path(row["record_path"]).is_absolute())
+        self.assertEqual(Path(row["record_path"]).parts[0], "coach_artifacts")
+        self.assertTrue((self.dir / row["record_path"]).is_file())
+        self.assertEqual(m83.record_ref(m83.RECORDS / "x.json"), str(Path("coach_artifacts") / "x.json"))
 
     def test_no_read_outside_the_window_and_a_dry_run_reads_nothing(self):
         with self.assertRaises(SystemExit):

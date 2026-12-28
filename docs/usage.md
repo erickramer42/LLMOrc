@@ -40,7 +40,7 @@ under `models_used`. Ollama's `/api/chat` takes `num_ctx` 24576 per request; its
 so make a variant once: `printf 'FROM gpt-oss:20b\nPARAMETER num_ctx 24576\n' > Modelfile.ctx24k`, then
 `ollama create gpt-oss-20b-ctx24k -f Modelfile.ctx24k`. The same two steps, not run, for each 12 GB model of [M-79](decisions/measurements-70-71.md): `mimo-v2.6:9b` to `mimo-v2.6-9b-ctx24k`, `qwen3.5:9b` to `qwen3.5-9b-ctx24k`, `ministral-3:14b` to `ministral-3-14b-ctx24k`, `granite4.2:8b` to `granite4.2-8b-ctx24k`.
 
-[M-83](decisions/measurements-80-on.md#m-83-the-ui-copy-note-as-its-own-read-on-ui-copy-diffs)'s separate UI-copy read: `python -m eval_harness.m83_ui_copy_read run --repo <Havne clone>` reads each of its 67 diffs once, 23:00 to 04:00, appending to `docs/fixtures/m83_runs.jsonl` and resuming from it (`--dry-run` prints the reads left); `score` prints the measures and both ship lines, no model.
+[M-83](decisions/measurements-80-on.md#m-83-the-ui-copy-note-as-its-own-read-on-ui-copy-diffs)'s separate UI-copy read: `python -m eval_harness.m83_ui_copy_read run --repo <Havne clone>` reads each of its 67 diffs once, 23:00 to 04:00, appending to `docs/fixtures/m83_runs.jsonl` and resuming from it; it stops with no row for the diff in hand when the GPU guard closes the window and prints why as `gpu_closed` (`--dry-run` prints the reads left); `score` prints the measures and both ship lines, no model.
 
 ## MCP server
 
