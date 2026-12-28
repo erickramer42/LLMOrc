@@ -947,11 +947,13 @@ def _end(proc, kill: Callable) -> None:
 
 
 def push_branch(tree: Path, branch: str, run: Callable = subprocess.run) -> bool:
-    """The worktree's commits pushed to the job branch under a limit that outlasts the tree's pre-push hook, one try, its
-    process tree ended at the limit (dispatch_push); False when git refuses or does not answer and the remote does not hold HEAD."""
+    """The worktree's commits pushed to the job branch, one try under the short limit (dispatch_push.PUSH_S) whatever
+    pre-push hook runs, its process tree ended at the limit: the wall push runs in the client watch loop, which must not
+    wait past it to make the budget and wall checks. False when git refuses or does not answer and the remote does not
+    hold HEAD; the job then ends as any wall stop does, its branch not pushed."""
     head = dispatch_readback.head_of(tree, run)
     _, failed = dispatch_push.push(tree, ["git", "-C", str(tree), "push", "origin", f"HEAD:refs/heads/{branch}"], branch,
-                                   head, dispatch_push.limit_in(tree, run), run, tries=1)
+                                   head, PUSH_S, run, tries=1)
     return not failed
 
 

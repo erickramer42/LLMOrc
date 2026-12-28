@@ -89,17 +89,21 @@ def onto_batch_head(tree: Path, target: str, head: str, run: Callable) -> tuple:
     return _replay(tree, base, head, run)
 
 
-def _forward(cfg: Config, tree: Path, head: str, target: str, run: Callable, tries: int = dispatch_push.TRIES) -> Optional[str]:
+def _forward(cfg: Config, tree: Path, head: str, target: str, run: Callable, locked: bool = False) -> Optional[str]:
     """The batch branch pushed to the head with no force, so git refuses anything but a fast-forward; the failure, or None.
     The runner pushes from the member's tree with the repository's own hooks in place of the job's push guard, which refuses
-    every ref but the job's own branch, the batch branch included (ADR-0143, Push guard). The push runs under the hook
-    limit, and one that timed out is tried again alone, `tries` times in all (dispatch_push)."""
+    every ref but the job's own branch, the batch branch included (ADR-0143, Push guard). The member's own runner pushes
+    under the hook limit, and one that timed out is tried again alone (dispatch_push.push); under the start lock
+    (`locked`) it is one short try, only when precheck has no long run to make (dispatch_push.short_push)."""
     try:
         hooks = dispatch_push_guard.own_hooks(cfg.repo, run)
     except dispatch_push_guard.GuardError as exc:
         return str(exc)
     argv = ["git", "-C", str(tree), "-c", f"core.hooksPath={hooks.as_posix()}", "push", "origin", f"{head}:refs/heads/{target}"]
-    _, failed = dispatch_push.push(tree, argv, target, head, dispatch_push.limit(hooks), run, tries=tries)
+    if locked:
+        _, failed = dispatch_push.short_push(tree, argv, target, head, hooks, run)
+    else:
+        _, failed = dispatch_push.push(tree, argv, target, head, dispatch_push.limit(hooks), run)
     return failed[:NOTE_CHARS] or None
 
 
@@ -118,7 +122,7 @@ def push_blocked(records: List[dict]) -> List[dict]:
 
 
 def finish(cfg: Config, rec: dict, pushed: Optional[str], run: Callable, head_of: Callable, landed: bool = False,
-           tries: int = dispatch_push.TRIES) -> dict:
+           locked: bool = False) -> dict:
     """A batch member's end: `batched` once its pushed head has a commit of its own, its tree is clean and the batch branch
     fast-forwarded to that head and reads back there; else blocked with the reason, the batch branch not moved. A push that
     timed out or failed counts as done when origin's batch branch holds the head; `landed` skips the push for a member whose
@@ -126,7 +130,7 @@ def finish(cfg: Config, rec: dict, pushed: Optional[str], run: Callable, head_of
     batch branch already held (`landed_head`) and pushed nothing past it. A member from the batch branch whose head no longer
     holds the batch head (it amended or rebased it) has its commits replayed onto the batch head first, and the replayed head
     is the one pushed and kept (`replayed_from` names the job's own), or it is blocked when the replay fails its tree check.
-    `tries` is how many times a push that timed out is tried in all (dispatch_push)."""
+    `locked` is a finish under the start lock, whose push is one short try (_forward)."""
     tree = Path(rec["worktree"])
     text = rec.get("body") if landed and rec.get("body") else take_body(tree, {**rec, "text": rec.get("body") or rec["text"]})
     target = dispatch_batch.branch(rec["batch"])
@@ -146,7 +150,7 @@ def finish(cfg: Config, rec: dict, pushed: Optional[str], run: Callable, head_of
     head, refused = (pushed, "") if landed or rec.get("base") != target else onto_batch_head(tree, target, pushed, run)
     if refused:
         return {"state": "blocked", "head": pushed, "body": text, "note": f"the batch branch {target} was not moved: {refused}"}
-    failed = None if landed else _forward(cfg, tree, head, target, run, tries)
+    failed = None if landed else _forward(cfg, tree, head, target, run, locked)
     if failed:
         transient = dispatch_push.BLOCK if failed.startswith(dispatch_push.NOT_DONE) else "rejected" not in failed
         return {"state": "blocked", "head": pushed, "transient": transient, "body": text,
@@ -179,11 +183,11 @@ def _retry_of_blocked(rec: dict, records: list, run: Callable) -> tuple:
     return before, rec, ""
 
 
-def recheck(cfg: Config, rec: dict, run: Callable, head_of: Callable, records: Optional[list] = None,
-            tries: int = dispatch_push.TRIES) -> str:
+def recheck(cfg: Config, rec: dict, run: Callable, head_of: Callable, records: Optional[list] = None) -> str:
     """A member blocked because its push to the batch branch did not finish, whose tree is clean, finished as `batched` with
     `finish`'s checks and no agent: with no push when origin's batch branch now holds its head, else with that push alone
-    tried again, `tries` times at most (dispatch_push); the line saying what happened. The record is written only when it
+    tried again, one short try and only when precheck has no long run to make, since every caller holds the start lock
+    (dispatch_push.short_push); the line saying what happened. The record is written only when it
     ends batched, and no retry is counted. When the newest record is the automatic retry of that blocked round, ended with
     no push and no commit past the blocked head, the blocked round is rechecked and the retry round is written `dropped`,
     settled under it and out of the reads (ADR-0143, Push guard)."""
@@ -194,7 +198,7 @@ def recheck(cfg: Config, rec: dict, run: Callable, head_of: Callable, records: O
     if not push_only(rec):
         return f"{item}: not a batch member blocked on a push that did not finish: no recheck"
     landed = dispatch_readback.holds(Path(rec["worktree"]), dispatch_batch.branch(rec["batch"]), rec["head"], run)
-    changes = finish(cfg, rec, rec["head"], run, head_of, landed=landed, tries=tries)
+    changes = finish(cfg, rec, rec["head"], run, head_of, landed=landed, locked=True)
     if changes["state"] != dispatch_batch.DONE:
         return f"{item}: {STILL}: {changes.get('note')}"
     rec.update(changes, transient=None, rechecked=dispatch_state.stamp(), **({} if landed else {"repushed": True}))
@@ -221,16 +225,17 @@ def push_retried(records: List[dict]) -> List[dict]:
 
 
 def repush(cfg: Config, rec: dict, run: Callable, head_of: Callable) -> Optional[str]:
-    """A push-only block (push_only) at the automatic retry: the push alone tried again, once (dispatch_push.FILL_TRIES), with
-    no model and no new round, so a hung remote holds the fill for one push limit at most; the line when it ends batched,
-    else None with the record blocked for a person, the reason kept and no retry left."""
-    changes = finish(cfg, rec, rec["head"], run, head_of, tries=dispatch_push.FILL_TRIES)
+    """A push-only block (push_only) at the automatic retry, which runs under the start lock: the push alone, with no model
+    and no new round, one try under the short limit and only when precheck has no long run to make (_forward), so no fill
+    or event pass waits on a precheck run; the line when it ends batched, else None with the record blocked for a person,
+    the reason kept and no retry left."""
+    changes = finish(cfg, rec, rec["head"], run, head_of, locked=True)
     if changes["state"] == dispatch_batch.DONE:
         rec.update(changes, transient=None, repushed=dispatch_state.stamp())
         dispatch_state.write(cfg.state_dir, rec)
         return f"{rec['item']}: batched at {rec['head'][:7]} after its push alone was tried again"
     rec.update(transient=None, repushed=dispatch_state.stamp(), body=changes.get("body") or rec.get("body"),
-               note=f"{changes.get('note')}; the push alone was tried again, no round started: push {rec['head'][:7]} to "
+               note=f"{changes.get('note')}; no round started: push {rec['head'][:7]} to "
                     f"{dispatch_batch.branch(rec['batch'])} by hand, then `dispatch recheck {rec['item']}`")
     return None
 

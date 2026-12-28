@@ -1,20 +1,23 @@
-"""A dispatcher push: a longer limit under a pre-push hook, its process tree ended at the limit, a timed-out push tried again alone (ADR-0143)."""
+"""A dispatcher push: a runner's hook limit and lone retries, a short try under the start lock or at the wall, its tree ended (ADR-0143)."""
 
 import contextlib
+import os
 import subprocess
+import sys
 from pathlib import Path
 from typing import Callable, Optional, Tuple
 
-from agent_tools import proc_tree
+from agent_tools import precheck_hook, proc_tree
 from tasks import dispatch_readback
 
 PUSH_S = 120.0
 HOOK_S = 3600.0
 HOOK_PUSH_S = PUSH_S + HOOK_S
 TRIES = 3
-FILL_TRIES = 1
 BLOCK = "push"
 NOT_DONE = "git push did not finish"
+LEFT = ("not tried while the start lock is held: precheck holds no pass of this head, so the push is left to the member's "
+        "own runner or to a push by hand and `dispatch recheck`")
 GIT_S = 30.0
 
 
@@ -65,16 +68,58 @@ def push(tree: Path, argv: list, branch: str, head: str, limit_s: float, run: Ca
     read back (dispatch_readback) and, while origin lacks the head, tried again alone, `tries` times in all, with no model
     and no new round; one that git answered is not tried again. A second try at the same head is quick when the first one's
     precheck passed: the hook reuses that pass (precheck_pass.reuse)."""
-    why = ""
-    for _ in range(max(1, tries)):
+    why, count = "", max(1, tries)
+    for _ in range(count):
         try:
             out = runner(run)(argv, capture_output=True, text=True, encoding="utf-8", check=False, timeout=limit_s)
         except (OSError, subprocess.TimeoutExpired) as exc:
             if dispatch_readback.holds(tree, branch, head, run):
                 return None, ""
-            why = f"{NOT_DONE} ({type(exc).__name__}; {max(1, tries)} tries of {limit_s:g} s)"
+            why = f"{NOT_DONE} ({type(exc).__name__}; {count} {'try' if count == 1 else 'tries'} of {limit_s:g} s)"
             continue
         if out.returncode == 0 or dispatch_readback.holds(tree, branch, head, run):
             return out, ""
         return out, " ".join((out.stderr or "git push failed").split())
     return None, why
+
+
+def quick(tree: Path, hooks: Optional[Path], source: str, head: str, branch: str, run: Callable = subprocess.run) -> bool:
+    """Whether pushing `source` (at `head`) to origin's `branch` from the tree makes precheck run no long check: the hooks
+    hold no pre-push hook; or they hold precheck's own (precheck_hook.installed) and the tree has another commit checked
+    out, since precheck checks only the checked-out head (precheck_hook.pushed_ranges); or precheck already holds a passed
+    record of this head, as the hook's own `--reuse-only` step reads it (a pass of the ref at this HEAD in the last 15
+    minutes, a sha the project records as passed, or one origin already holds). A hooks folder that cannot be read, a
+    pre-push hook that is not precheck's, or a read that fails is not quick."""
+    if hooks is None:
+        return False
+    hook = hooks / "pre-push"
+    if not hook.is_file():
+        return True
+    try:
+        found = precheck_hook.installed(hook.read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        return False
+    if found is None:
+        return False
+    now = dispatch_readback.head_of(tree, run)
+    if now and now != head:
+        return True
+    root, project = os.environ.get("LLMORC_DIR") or found[0], found[1]
+    argv = [sys.executable, "-m", "agent_tools", "precheck", "--pre-push", "--reuse-only", "--remote", "origin",
+            "--project", project, "--repo", str(tree)]
+    try:
+        out = run(argv, input=f"{source} {head} refs/heads/{branch} {precheck_hook.ZERO}\n", capture_output=True, text=True,
+                  encoding="utf-8", check=False, timeout=GIT_S, cwd=str(tree), env={**os.environ, "PYTHONPATH": root})
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return out.returncode == 0
+
+
+def short_push(tree: Path, argv: list, branch: str, head: str, hooks: Optional[Path], run: Callable = subprocess.run,
+               source: str = "") -> Tuple[Optional[subprocess.CompletedProcess], str]:
+    """push's answer for a push while the start lock is held (a fill, an event pass, `dispatch recheck`): one try under
+    PUSH_S, and only when it makes precheck run no long check (`quick`); else no push, and while origin lacks the head the
+    failure is NOT_DONE with LEFT, so the member stays blocked on its push. No push here waits on a precheck run."""
+    if not quick(tree, hooks, source or head, head, branch, run):
+        return None, "" if dispatch_readback.holds(tree, branch, head, run) else f"{NOT_DONE}: {LEFT}"
+    return push(tree, argv, branch, head, PUSH_S, run, tries=1)

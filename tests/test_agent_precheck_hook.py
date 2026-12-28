@@ -491,5 +491,15 @@ class Config(unittest.TestCase):
                 self.section(bad)
 
 
+class Installed(unittest.TestCase):
+    def test_the_root_and_project_of_a_written_hook_read_back_and_any_other_hook_is_none(self):
+        for root in ("/r/llm orc", "C:/Code/LLMOrchestrator"):
+            with self.subTest(root):
+                self.assertEqual(precheck_hook.installed(precheck_hook.hook_text("havne", root)), (root, "havne"))
+        older = precheck_hook.hook_text("havne", "/r").replace(" --reuse-only", "")
+        for text in ("#!/bin/sh\nexit 0\n", older, ""):
+            self.assertIsNone(precheck_hook.installed(text))
+
+
 if __name__ == "__main__":
     unittest.main()

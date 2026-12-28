@@ -418,7 +418,7 @@ class Finish(Base):
         with mock.patch.object(dispatch_run, "_pushed", return_value=HEAD):
             line = dispatch_batch_run.recheck(self.cfg, dict(rec), run, dispatch_run._pushed)
         self.assertIn("still blocked", line)
-        self.assertEqual(len([c for c in calls if "push" in c]), dispatch_push.TRIES)
+        self.assertEqual(len([c for c in calls if "push" in c]), 1)
         self.assertNotIn("b", self.disk())
         calls.clear()
         self.held = HEAD

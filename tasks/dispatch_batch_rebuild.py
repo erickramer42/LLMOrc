@@ -84,14 +84,16 @@ def _replay(tree: Path, onto: str, base: str, head: str, run: Callable) -> Tuple
 
 
 def _push(cfg: Config, tree: Path, target: str, old: str, new: str, run: Callable) -> str:
-    """The batch branch replaced under a lease on the head it had; the failure, or an empty string."""
+    """The batch branch replaced under a lease on the head it had; the failure, or an empty string. A fill makes it under
+    the start lock, so it is one try under the short limit, only when precheck has no long run to make
+    (dispatch_push.short_push): a replayed head no tree has checked out is not one precheck checks."""
     try:
         hooks = dispatch_push_guard.own_hooks(cfg.repo, run)
     except dispatch_push_guard.GuardError as exc:
         return str(exc)
     argv = ["git", "-C", str(tree), "-c", f"core.hooksPath={hooks.as_posix()}", "push",
             f"--force-with-lease=refs/heads/{target}:{old}", "origin", f"{new}:refs/heads/{target}"]
-    return dispatch_push.push(tree, argv, target, new, dispatch_push.limit(hooks), run)[1][:NOTE_CHARS]
+    return dispatch_push.short_push(tree, argv, target, new, hooks, run)[1][:NOTE_CHARS]
 
 
 def _without(cfg: Config, batch: str, gone: dict, rows: List[dict], say: Say, run: Callable) -> bool:

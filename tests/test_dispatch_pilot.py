@@ -150,6 +150,26 @@ class ClientRun(unittest.TestCase):
         self.assertEqual(pushes[0][-3:], ["push", "origin", "HEAD:refs/heads/dispatch/x"][-3:])
         self.assertFalse(dispatch_job.push_branch(self.root, "b", lambda *a, **k: completed(code=1)))
 
+    def test_a_wall_push_under_a_pre_push_hook_is_one_short_try_and_the_job_still_ends_at_the_wall(self):
+        hooks = self.root / "hooks"
+        hooks.mkdir()
+        (hooks / "pre-push").write_text("#!/bin/sh\n", encoding="utf-8")
+        ticks = itertools.count(0, 4 * 60)
+        limits = []
+
+        def run(cmd, **kw):
+            if "--git-path" in cmd:
+                return completed(str(hooks))
+            if "push" in cmd:
+                limits.append(kw.get("timeout"))
+                raise subprocess.TimeoutExpired(cmd, kw.get("timeout") or 0)
+            return completed()
+
+        cfg = make_config(self.root, budgets=(("max_wall_min", 10.0),))
+        out = self.run_client(cfg, FakeClient([assistant("m1"), assistant("m2")]), clock=lambda: float(next(ticks)),
+                              kill=lambda p: None, run=run)
+        self.assertEqual((out.stop.kind, limits), ("wall", [dispatch_job.PUSH_S]))
+
     def test_a_branch_push_that_timed_out_counts_when_origin_holds_head(self):
         def run(cmd, **kw):
             if "push" in cmd:

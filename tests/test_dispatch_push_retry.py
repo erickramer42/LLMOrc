@@ -1,4 +1,4 @@
-"""A dispatcher push under a pre-push precheck: a limit that outlasts it, a timed-out push tried again alone, its tree ended."""
+"""A dispatcher push under a pre-push precheck: a runner's longer limit and lone retries, a short try under the start lock or at the wall."""
 
 import clean_env  # noqa: F401  # isort: skip
 import subprocess
@@ -13,12 +13,23 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from tasks import dispatch_batch_run, dispatch_retry, dispatch_run, dispatch_state  # noqa: E402
+from agent_tools import precheck_hook  # noqa: E402
+from tasks import (  # noqa: E402
+    dispatch_batch_rebuild,
+    dispatch_batch_run,
+    dispatch_job,
+    dispatch_push,
+    dispatch_retry,
+    dispatch_run,
+    dispatch_state,
+)
 from tests.dispatch_fakes import FakeHub, completed  # noqa: E402
 from tests.test_dispatch_batch import BRANCH, HEAD, Base, member  # noqa: E402
 
 HOOK_S = 600
+OTHER = "b" * 40
 NOTE = f"the batch branch {BRANCH} did not fast-forward to aaaaaaa: git push did not finish (TimeoutExpired)"
+LEFT = "not tried while the start lock is held"
 
 
 class Pushes(Base):
@@ -26,11 +37,12 @@ class Pushes(Base):
         super().setUp()
         self.hooks = self.root / "hooks"
         self.hooks.mkdir()
-        (self.hooks / "pre-push").write_text("#!/bin/sh\n", encoding="utf-8")
+        (self.hooks / "pre-push").write_text(precheck_hook.hook_text("llmorch", self.root.as_posix()), encoding="utf-8")
         self.tree = self.root / "tree"
         self.tree.mkdir()
         self.pushes, self.timeouts, self.held = [], [], ""
-        self.answers = []
+        self.answers, self.reads = [], []
+        self.passed, self.checked_out = False, ""
         pushed = mock.patch.object(dispatch_run, "_pushed", return_value=HEAD)
         pushed.start()
         self.addCleanup(pushed.stop)
@@ -39,13 +51,19 @@ class Pushes(Base):
         self.addCleanup(launch.stop)
 
     def git(self, cmd, **kw):
-        """git as the tests need it: the hook's precheck takes HOOK_S, so a push under a shorter limit times out; each
-        entry of `answers` says how one push ends ("timeout" or "ok"), and pushes past them work."""
+        """git as the tests need it: the hook's precheck takes HOOK_S unless it holds a pass of the head (`passed`, what
+        its `--reuse-only` step answers), so a push under a shorter limit times out; each entry of `answers` says how one
+        push ends ("timeout" or "ok"), and pushes past them work. The tree has `checked_out` at HEAD."""
+        if "--reuse-only" in cmd:
+            self.reads.append((cmd, kw))
+            return completed(code=0 if self.passed else 1)
+        if cmd[-2:] == ["rev-parse", "HEAD"]:
+            return completed(self.checked_out)
         if "push" in cmd:
             self.pushes.append(cmd)
             self.timeouts.append(kw.get("timeout"))
             how = self.answers.pop(0) if self.answers else "ok"
-            if how == "timeout" or (kw.get("timeout") or 0) < HOOK_S:
+            if how == "timeout" or ((kw.get("timeout") or 0) < HOOK_S and not self.passed):
                 raise subprocess.TimeoutExpired(cmd, kw.get("timeout") or 0)
             self.held = HEAD
             return completed("")
@@ -77,10 +95,12 @@ class Pushes(Base):
         blocked = member("c", "blocked", worktree=str(self.tree), base=BRANCH, note=NOTE, transient=True, body="fix(x): c")
         dispatch_state.write(self.cfg.state_dir, blocked)
         self.pushes.clear()
-        self.held, self.answers = "", []
+        self.timeouts.clear()
+        self.held, self.answers, self.passed = "", [], True
         self.retry_all([blocked])
         got = self.disk()["c"]
         self.assertEqual((got["state"], got["round"], got.get("transient"), len(self.pushes)), ("batched", 0, None, 1))
+        self.assertEqual(self.timeouts, [dispatch_push.PUSH_S])
         self.launch.assert_not_called()
 
     def test_a_push_that_never_works_ends_blocked_with_the_reason_and_no_task_retry(self):
@@ -92,23 +112,37 @@ class Pushes(Base):
         rec = member("b", "running", worktree=str(self.tree), base=BRANCH)
         rec.update(out)
         dispatch_state.write(self.cfg.state_dir, rec)
+        ran = len(self.pushes)
         self.retry_all([rec])
         got = self.disk()["b"]
-        self.assertEqual((got["state"], got["round"], got.get("transient")), ("blocked", 0, None))
+        self.assertEqual((got["state"], got["round"], got.get("transient"), len(self.pushes)), ("blocked", 0, None, ran))
         self.assertIn("git push did not finish", got["note"])
+        self.assertIn(LEFT, got["note"])
         self.assertIn("no round started", got["note"])
         self.launch.assert_not_called()
-        before = len(self.pushes)
         self.retry_all([got])
-        self.assertEqual(len(self.pushes), before)
+        self.assertEqual(len(self.pushes), ran)
         self.launch.assert_not_called()
 
-    def test_the_fill_side_push_of_a_push_only_block_is_one_try(self):
+    def test_the_fill_side_push_of_a_push_only_block_is_one_try_under_the_short_limit(self):
         rec = member("b", "blocked", worktree=str(self.tree), base=BRANCH, note=NOTE, transient="push", body="fix(x): b")
         dispatch_state.write(self.cfg.state_dir, rec)
-        self.answers = ["timeout"] * 20
+        self.answers, self.passed = ["timeout"] * 20, True
         self.retry_all([rec])
-        self.assertEqual((self.disk()["b"]["state"], len(self.pushes)), ("blocked", 1))
+        self.assertEqual((self.disk()["b"]["state"], self.timeouts), ("blocked", [dispatch_push.PUSH_S]))
+
+    def test_a_fill_or_an_event_pass_pushes_nothing_while_precheck_holds_no_pass_of_the_head(self):
+        rec = member("b", "blocked", worktree=str(self.tree), base=BRANCH, note=NOTE, transient="push", body="fix(x): b")
+        dispatch_state.write(self.cfg.state_dir, rec)
+        self.retry_all([rec])
+        got = self.disk()["b"]
+        self.assertEqual((got["state"], self.pushes), ("blocked", []))
+        self.assertIn(LEFT, got["note"])
+        self.assertEqual(len(self.reads), 1)
+        cmd, kw = self.reads[0]
+        self.assertEqual(cmd[-4:], ["--project", "llmorch", "--repo", str(self.tree)])
+        self.assertEqual(kw["input"], f"{HEAD} {HEAD} refs/heads/{BRANCH} {precheck_hook.ZERO}\n")
+        self.launch.assert_not_called()
 
     def test_a_member_whose_repush_failed_stays_in_its_batch_through_a_fill_and_recheck_finishes_it(self):
         from tasks import dispatch
@@ -122,9 +156,44 @@ class Pushes(Base):
         got = self.disk()["b"]
         self.assertEqual((got["state"], got["batch"], got.get("left_batch")), ("blocked", "x-1", None))
         self.answers = []
+        line = dispatch_batch_run.recheck(self.cfg, dict(got), self.git, dispatch_run._pushed, [got])
+        self.assertIn(f"still blocked: the batch branch {BRANCH} did not fast-forward", line)
+        self.assertIn(LEFT, line)
+        self.assertEqual(self.pushes, [])
+        self.passed = True
         line = dispatch_batch_run.recheck(self.cfg, got, self.git, dispatch_run._pushed, [got])
         self.assertIn("batched at", line)
-        self.assertEqual(self.disk()["b"]["state"], "batched")
+        self.assertEqual((self.disk()["b"]["state"], self.timeouts), ("batched", [dispatch_push.PUSH_S]))
+
+    def test_the_batch_rebuild_push_is_one_try_under_the_short_limit(self):
+        self.checked_out, self.answers = OTHER, ["timeout"]
+        failed = dispatch_batch_rebuild._push(self.cfg, self.tree, BRANCH, OTHER, HEAD, self.git)
+        self.assertIn("git push did not finish", failed)
+        self.assertEqual((self.timeouts, self.reads), ([dispatch_push.PUSH_S], []))
+        self.checked_out = HEAD
+        failed = dispatch_batch_rebuild._push(self.cfg, self.tree, BRANCH, OTHER, HEAD, self.git)
+        self.assertIn(LEFT, failed)
+        self.assertEqual(len(self.pushes), 1)
+
+    def test_quick_reads_precheck_s_own_hook_only(self):
+        cases = [("no pre-push hook", None, False, True), ("another hook", "#!/bin/sh\nexit 0\n", True, False),
+                 ("precheck's hook, a pass held", precheck_hook.hook_text("llmorch", "/r"), True, True),
+                 ("precheck's hook, no pass", precheck_hook.hook_text("llmorch", "/r"), False, False),
+                 ("an older precheck hook with no reuse step", f"#!/bin/sh\n{precheck_hook.MARKER}\n", True, False)]
+        for name, text, passed, want in cases:
+            with self.subTest(name):
+                hook = self.hooks / "pre-push"
+                hook.unlink(missing_ok=True)
+                if text is not None:
+                    hook.write_text(text, encoding="utf-8")
+                self.passed = passed
+                self.assertEqual(dispatch_push.quick(self.tree, self.hooks, HEAD, HEAD, BRANCH, self.git), want)
+        self.assertFalse(dispatch_push.quick(self.tree, None, HEAD, HEAD, BRANCH, self.git))
+
+    def test_the_wall_push_is_one_try_under_the_short_limit_whatever_hook_runs(self):
+        self.answers = ["timeout"]
+        self.assertFalse(dispatch_job.push_branch(self.tree, "dispatch/b", self.git))
+        self.assertEqual(self.timeouts, [dispatch_push.PUSH_S])
 
     def test_a_retry_round_whose_push_still_fails_is_pushed_and_told_once_over_two_fills(self):
         retry_tree = self.root / "retry"
@@ -134,9 +203,9 @@ class Pushes(Base):
                         note="retry after blocked")
         for rec in (first, second):
             dispatch_state.write(self.cfg.state_dir, rec)
-        self.answers = ["timeout"] * 20
+        self.answers, self.passed = ["timeout"] * 20, True
         self.retry_all([first, second])
-        self.assertEqual((second["state"], len(self.pushes)), ("blocked", 1))
+        self.assertEqual((second["state"], self.timeouts), ("blocked", [dispatch_push.PUSH_S]))
         self.assertTrue(second.get("repushed"))
         told = len(self.sent)
         self.assertGreater(told, 0)
@@ -152,8 +221,9 @@ class Pushes(Base):
                         note="retry after blocked")
         for rec in (first, second):
             dispatch_state.write(self.cfg.state_dir, rec)
+        self.passed = True
         self.retry_all([first, second])
-        self.assertEqual((self.disk()["b"]["state"], self.disk()["b"]["round"], len(self.pushes)), ("batched", 0, 1))
+        self.assertEqual((self.disk()["b"]["state"], self.disk()["b"]["round"], self.timeouts), ("batched", 0, [dispatch_push.PUSH_S]))
         self.assertEqual(second["state"], "dropped")
         self.launch.assert_not_called()
 

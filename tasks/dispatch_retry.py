@@ -15,7 +15,6 @@ from tasks import (
     dispatch_gate,
     dispatch_job,
     dispatch_late,
-    dispatch_push,
     dispatch_readback,
     dispatch_resume,
     dispatch_run,
@@ -579,12 +578,13 @@ def retry_all(cfg: Config, hub: Optional[Hub], records: List[dict], notify: disp
 
 def _push_retries(cfg: Config, records: List[dict], notify: dispatch_run.Notify, say: Say, run: Callable) -> set:
     """The items whose automatic retry round ran after a push-only block and ended with nothing past the blocked head: each
-    finished as that push alone, one try (dispatch_batch_run.recheck), and when the push still does not land, the retry
+    finished as that push alone, one short try when precheck has no long run to make (dispatch_batch_run.recheck), and
+    when the push still does not land, the retry
     round is blocked for a person with the reason and stamped `repushed`, so no later pass pushes it again; the items
     taken, which no later pass starts."""
     taken = set()
     for rec in dispatch_batch_run.push_retried(records):
-        line = dispatch_batch_run.recheck(cfg, rec, run, dispatch_run._pushed, records, tries=dispatch_push.FILL_TRIES)
+        line = dispatch_batch_run.recheck(cfg, rec, run, dispatch_run._pushed, records)
         say(line)
         if rec["state"] == "dropped":
             taken.add(rec["item"])
