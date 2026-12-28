@@ -242,6 +242,63 @@ class ArmTests(unittest.TestCase):
             self.assertGreater(got["judge_cases"], 0)
 
 
+BAN_OFF = {**COMBINED, "LLMORCH_LOCAL_READER_HEDGE_BAN_OFF": "1"}
+
+
+class HedgeBanOffTests(unittest.TestCase):
+    """M-82's arm: question 2 without its plain-claim clause, off by default."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.off, cls.combined, cls.ban_off = probe(), probe(**COMBINED), probe(**BAN_OFF)
+
+    def test_off_the_default_prompt_is_byte_identical(self):
+        self.assertEqual(self.combined["pinned"], COMBINED_PINNED)
+        self.assertEqual(self.combined["reviewer"], self.combined["bare"] + "\n\n" + local_reader.CHECKLIST)
+        self.assertIn(local_reader.PLAIN_CLAIM_CLAUSE, self.combined["reviewer"])
+        for env in ({**COMBINED, "LLMORCH_LOCAL_READER_HEDGE_BAN_OFF": value} for value in ("0", "true", "")):
+            self.assertEqual(probe(**env), self.combined)
+
+    def test_without_the_combined_setting_it_changes_nothing(self):
+        self.assertEqual(probe(LLMORCH_LOCAL_READER_HEDGE_BAN_OFF="1"), self.off)
+
+    def test_the_two_prompts_differ_by_the_plain_claim_clause_alone(self):
+        for key in ("reviewer", "header"):
+            on, ban = self.combined[key], self.ban_off[key]
+            self.assertNotEqual(on, ban)
+            self.assertEqual(on.count(local_reader.PLAIN_CLAIM_CLAUSE), 1)
+            self.assertEqual(on.replace(local_reader.PLAIN_CLAIM_CLAUSE, ""), ban)
+            self.assertNotIn("plainly", ban)
+        self.assertEqual((self.ban_off["bare"], self.ban_off["bare_header"]),
+                         (self.combined["bare"], self.combined["bare_header"]))
+
+    def test_question_two_keeps_its_question_and_the_other_four_are_unchanged(self):
+        ban = self.ban_off["reviewer"].splitlines()
+        base = self.combined["reviewer"].splitlines()
+        self.assertEqual(len(ban), len(base))
+        moved = [i for i, (a, b) in enumerate(zip(base, ban)) if a != b]
+        self.assertEqual([base[i][:2] for i in moved], ["2."])
+        self.assertIn("the fact line shows the order. Is the count acted on before the status is checked", ban[moved[0]])
+
+    def test_only_the_prompt_label_moves(self):
+        self.assertEqual(self.ban_off["prompt"], "v11.4-marked-intent+combined6+hedge-ban-off1")
+        self.assertEqual(self.ban_off["record_suffix"], "+combined6+hedge-ban-off1")
+        for key in ("pack", "judge", "removed_pack", "removed_outcomes", "hedge_failed", "judge_failed", "judge_cases"):
+            self.assertEqual(self.ban_off[key], self.combined[key], key)
+
+    def test_it_sits_beside_each_other_arm_and_names_every_suffix(self):
+        got = probe(**{**BAN_OFF, **REMOVED_ON, **KEEP_ON})
+        self.assertEqual(got["prompt"], "v11.4-marked-intent+combined6+hedge-ban-off1+removed-lines1+keep-removed1")
+        got = probe(**{**BAN_OFF, "LLMORCH_LOCAL_READER_REMOVAL_QUOTES": "1"})
+        self.assertEqual(got["prompt"], "v11.4-marked-intent+combined6+hedge-ban-off1+removal-quotes1")
+        self.assertNotIn("plainly", got["reviewer"])
+        self.assertIn("Never include a removed ('-') line", got["reviewer"])
+
+    def test_the_clause_is_in_the_shipped_checklist_once_and_the_hedge_words_stay_checked(self):
+        self.assertEqual(local_reader.CHECKLIST.count(local_reader.PLAIN_CLAIM_CLAUSE), 1)
+        self.assertEqual(self.ban_off["hedge_failed"], [])
+
+
 class RemovedSideTests(unittest.TestCase):
     """evidence_sources(removed=True) read in process: one side of one hunk at a time."""
 
